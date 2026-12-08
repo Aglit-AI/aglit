@@ -369,14 +369,15 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
             providerOwnsChat ? 'provider already owns the chat' : 'provider did not start; retry scheduled');
           if (!providerOwnsChat) schedule(retryDelay);
         }
-      } catch {
+      } catch (error) {
         // Inspection/storage can fail before launch too. Keep a memory delay even
         // when persisting the receipt fails; never drop the original receipt.
         try { retryDelay ??= deferRetry(chat); }
         catch { retryDelay ??= RECOVERY_RETRY_MAX_MS; }
         retryAfter.set(chat.sessionId, Date.now() + retryDelay);
         schedule(retryDelay);
-        logRecovery(chat, 'update', 'skipped', 'recovery failed; retry scheduled');
+        const message = (error instanceof Error ? error.message : String(error)).replace(/[\r\n\u2028\u2029]+/g, ' ');
+        logRecovery(chat, 'update', 'skipped', `recovery failed: ${message}; retry scheduled`);
       }
     }
 
