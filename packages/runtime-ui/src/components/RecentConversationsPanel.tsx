@@ -25,6 +25,7 @@ import {
   Plug,
   Search,
   Sparkles,
+  Star,
 } from 'lucide-react';
 
 import { getRemoteRuntime } from '../config/remote-runtime';
@@ -1921,8 +1922,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   ]);
   const renderStar = (
     summary: P1ChatConversationSummary,
-    displayTitle: string,
-    overlay = false
+    displayTitle: string
   ) => {
     const ref = starRefFor(summary);
     if (!isRemoteWorkspaceContext || !ref) return null;
@@ -1930,7 +1930,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     return (
       <ChatStarButton
         title={displayTitle}
-        overlay={overlay}
         starred={starred}
         disabled={!stars.ready || stars.pending.includes(chatStarIdentity(ref))}
         onToggle={() => {
@@ -1939,6 +1938,14 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       />
     );
   };
+  const renderStarredIndicator = (overlay = false) => (
+    <span
+      aria-hidden="true"
+      className={`pointer-events-none flex items-center justify-center text-amber-600 ${overlay ? 'absolute right-1 top-1 z-10 h-6 w-6 rounded-full bg-white/95 shadow-sm' : 'h-11 w-11'}`}
+    >
+      <Star size={overlay ? 14 : 17} fill="currentColor" />
+    </span>
+  );
   const receiptChats = React.useMemo(() => {
     if (!isRemoteWorkspaceContext || !remoteWorkspaceAuthReady) return [];
     return visibleDisplaySummaries.flatMap(({ summary }) => {
@@ -2526,7 +2533,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                       },
                       <MessageCircle size={16} />
                     )}
-                    {renderStar(summary, displayTitle)}
+                    {renderStarredIndicator()}
                   </div>
                 );
               })}
@@ -2968,7 +2975,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                       </span>
                     </>
                   )}
-                  {renderStar(summary, displayTitle, true)}
+                  {renderStarredIndicator(true)}
                 </div>
               );
             })}
