@@ -552,6 +552,25 @@ function runtimeStopped(installed) {
   }
   throw Error('Native process ownership proof unavailable');
 }
+function windowsGuestRestartHold(installed, desktopPid) {
+  if (process.platform !== 'win32') return null;
+  const powershell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe');
+  const script = `$ErrorActionPreference = 'Stop'
+    $engines = @(Get-CimInstance Win32_Process -Filter "Name='openvmm.exe'")
+    if (@($engines | Where-Object { $_.ParentProcessId -eq [int]$env:AGLIT_DESKTOP_PID -or $_.ExecutablePath -eq $env:AGLIT_GUEST_ENGINE }).Count) { 'active' }
+    elseif (@($engines | Where-Object { !$_.ExecutablePath }).Count) { 'unknown' }
+    else { 'clear' }`;
+  try {
+    const state = execFileSync(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], {
+      encoding: 'utf8', timeout: 15000, maxBuffer: 65536, windowsHide: true,
+      env: {...process.env, PSModulePath: path.join(path.dirname(powershell), 'Modules'), AGLIT_DESKTOP_PID: String(desktopPid),
+        AGLIT_GUEST_ENGINE: path.join(path.dirname(installed.executable), 'resources', 'windows-openvmm', 'openvmm.exe')},
+    }).trim();
+    if (state === 'clear') return null;
+    if (state === 'active') return 'the running Windows VM to stop';
+  } catch {}
+  return 'Windows VM activity to be confirmed';
+}
 function rememberStatus(value) {
   need(value?.running && Number.isSafeInteger(value.pid) && typeof value.deviceId === 'string' && value.deviceId.length > 0 &&
     (value.email === null || typeof value.email === 'string') && typeof value.enabled === 'boolean', 'Current runtime identity is incomplete');
@@ -854,6 +873,8 @@ async function activatePreparedUpdate({prepared, installed, cli, cancelled, sele
           'Authenticated installed runtime identity required before restart');
         // Builds older than the update handoff do not answer update-status.
         const ready = await control(config, 'update-status').catch(() => null);
+        const guestHold = windowsGuestRestartHold(installed, original.pid);
+        if (guestHold) return stageForNextLaunch({busyReason: guestHold});
         if (ready?.restartOnUpdate !== true || ready.pid !== original.pid) {
           // A Desktop that cannot restart for updates would otherwise keep an
           // old build for as long as it runs. Once the update is overdue and the
