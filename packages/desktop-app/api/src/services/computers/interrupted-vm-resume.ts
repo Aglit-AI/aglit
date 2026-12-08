@@ -16,7 +16,7 @@ const STARTUP_DELAY_MS = 5_000;
  * and tell the owner (and the team owner) which VM it was and why it stopped.
  */
 export function resumeInterruptedVmsAfterStartup(storage: FileStorageManager): void {
-  if (process.platform !== 'win32') return;
+  if (process.platform !== 'win32' && process.platform !== 'darwin') return;
   const timer = setTimeout(() => { void run(storage); }, STARTUP_DELAY_MS);
   timer.unref?.();
 }
@@ -49,7 +49,7 @@ async function run(storage: FileStorageManager): Promise<void> {
       const cause = 'The Aglit app on ' + host + ' exited (it was stopped, crashed or the computer restarted) while ' + name + ' was running, which stopped the VM.';
       const title = result.ok ? name + ' was restarted' : name + ' is stopped';
       const body = result.ok
-        ? cause + ' Aglit started it again; it reconnects once Windows finishes booting.'
+        ? cause + ' Aglit started it again; it reconnects once ' + (process.platform === 'darwin' ? 'macOS' : 'Windows') + ' finishes booting.'
         : cause + ' Restarting it failed: ' + result.reason.slice(0, 200) + ' Start it from Computers on ' + host + '.';
       const data = {
         employeeId: identity.employeeId, deviceId, eventId: 'computer-resume:' + randomUUID(),

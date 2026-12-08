@@ -231,7 +231,9 @@ export async function executeComputerCatalogControl(input: Record<string, string
 export async function resumeVmsInterruptedByHost(): Promise<Array<{ computer: VmComputer; result: VmResult }>> {
   const profile = process.env.AGLIT_USER_DATA_PATH;
   const platform = process.platform;
-  if (!profile || !isAbsolute(profile) || platform !== 'win32') return [];
+  // Windows: the engine's leftover running record. macOS: the RAM image the
+  // engine saves when Desktop quits (an update, a restart); see interruptedByHost.
+  if (!profile || !isAbsolute(profile) || (platform !== 'win32' && platform !== 'darwin')) return [];
   const vm = desktopVmModule(profile, platform);
   if (!vm?.interruptedByHost) return [];
   const resumed: Array<{ computer: VmComputer; result: VmResult }> = [];

@@ -91,11 +91,21 @@ export function startUpdaterWatchdog(root: string): () => void {
       running = true;
       process.stderr.write('[ComputerUseUpdate] Update worker is not running; asking the installed CLI to start it\n');
       const { spawn } = require('node:child_process') as typeof import('node:child_process');
+      // Keep the CLI's error: a launcher that cannot start the worker (for example
+      // "Original CLI startup installation required") otherwise fails unseen.
       const child = spawn(startup.nodeExecutable, [startup.launcher, 'status', '--json'],
-        { detached: true, windowsHide: true, stdio: 'ignore', env, cwd: root });
+        { detached: true, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'], env, cwd: root });
+      let stderr = '';
+      child.stderr?.setEncoding('utf8');
+      child.stderr?.on('data', (chunk: string) => { if (stderr.length < 4000) stderr += chunk; });
       const done = () => { running = false; };
       child.once('error', error => { done(); console.warn('[ComputerUseUpdate] Could not start the update worker', error); });
-      child.once('exit', done);
+      child.once('exit', code => {
+        done();
+        const worker = path.join(root, 'updater-worker.json');
+        if (code !== 0 || stderr.trim() || !fs.existsSync(worker))
+          console.warn('[ComputerUseUpdate] Update worker did not start', { exitCode: code, error: stderr.trim().slice(0, 1000) || undefined });
+      });
       child.unref();
     } catch (error) {
       running = false;

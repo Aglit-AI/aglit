@@ -436,7 +436,7 @@ async function status() {
   return {channel: value.channel, automatic: value.automatic, version, availableVersion: latest.cli.version,
     runtimeVersion: installedRuntimeVersion, availableRuntimeVersion: runtimeVersion(latest.runtime),
     updateAvailable: compareVersions(latest.cli.version, version) > 0 || installedRuntimeVersion !== null && compareVersions(runtimeVersion(latest.runtime), installedRuntimeVersion) > 0,
-    ...stagedUpdateStatus()};
+    worker: workerStatus(), ...stagedUpdateStatus()};
 }
 // How long this computer has had a newer Desktop staged that the running one
 // could not restart for. Keyed to the running build, so a new release offered
@@ -984,7 +984,30 @@ async function prepareUninstall() {
   try { if (!installation.development && !installation.miniComputer) require('./startup.cjs').setStartup({root:installation.root,profile:installation.profile,environment:installation.environment.name,executable:installation.readInstallation().executable},false); } catch (error) { unlock(); throw error; }
   return unlock;
 }
+// A worker that cannot start must say so: on 2026-12-07 Eglit's Production CLI
+// never updated because initialize() threw here and every caller swallowed it.
+const workerFailureFile = () => path.join(installation.root, 'updater-worker-failure.json');
 function ensureWorker(runtimePid) {
+  try {
+    startWorker(runtimePid);
+    try { fs.rmSync(workerFailureFile(), {force: true}); } catch { /* Cleared next start. */ }
+  } catch (error) {
+    const message = String(error?.message || error).slice(0, 500);
+    try {
+      fs.appendFileSync(path.join(installation.root, 'updater.log'), new Date().toISOString() + ' Update worker could not start: ' + message + '\n', {mode: 0o600});
+      if (fs.existsSync(workerFailureFile())) fs.unlinkSync(workerFailureFile());
+      writeJson(workerFailureFile(), {kind: 'aglit-cli-updater-worker-failure-v1', at: new Date().toISOString(), message});
+    } catch { /* The thrown error still reaches the caller. */ }
+    throw error;
+  }
+}
+function workerStatus() {
+  let pid = null, failure = null;
+  try { const value = privateJson(path.join(installation.root, 'updater-worker.json')); if (Number.isSafeInteger(value.pid) && live(value.pid)) pid = value.pid; } catch { /* Not running. */ }
+  try { const value = privateJson(workerFailureFile()); if (value?.kind === 'aglit-cli-updater-worker-failure-v1') failure = {at: value.at, message: value.message}; } catch { /* None recorded. */ }
+  return {running: pid !== null, pid, ...(failure && pid === null ? {lastFailure: failure} : {})};
+}
+function startWorker(runtimePid) {
   if (!settings().automatic) return;
   const stop = path.join(installation.root, 'updater-stop.json'); if (fs.existsSync(stop)) { privateJson(stop); fs.unlinkSync(stop); }
   const file = path.join(installation.root, 'updater-worker.json');
