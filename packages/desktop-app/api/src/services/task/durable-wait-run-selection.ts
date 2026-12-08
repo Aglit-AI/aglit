@@ -77,8 +77,12 @@ export function isDurableWaitPause(
   task: { status?: string | null } | null | undefined,
   run: { state?: string | null; waitCondition?: unknown } | null | undefined
 ): boolean {
+  // A stop or reassignment pause stores an empty `{}` condition. That is not a wake-up: treating
+  // it as one routed an operator's continue into a side turn that a stopped session cannot start,
+  // so the reply failed instead of resuming the task.
+  const condition = run?.waitCondition as { type?: unknown } | null | undefined;
   return task?.status === 'paused' && run?.state === 'paused' &&
-    run.waitCondition !== null && run.waitCondition !== undefined;
+    typeof condition?.type === 'string' && condition.type.length > 0;
 }
 
 /**
