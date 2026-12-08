@@ -37,7 +37,7 @@ export function registerComputerUseNativeControl(handler: NativeControl): void {
 /** Account, registration and team actions every computer runs from its own runtime
  * (electron/computer-account-control.ts), on this machine and on a VM computer. */
 export const COMPUTER_ACCOUNT_ACTIONS: readonly string[] = ['login', 'account-server', 'account-sign-out', 'account-reset', 'register-local-device', 'enable', 'disable',
-  'open-teams', 'teams', 'register-team', 'setup-team', 'enroll-team', 'invite', 'team-transfer-request', 'team-transfer-approve', 'remote-codes'];
+  'open-teams', 'teams', 'register-team', 'enroll-team', 'remote-codes'];
 export function registerMiniComputerNativeControl(handler: NativeControl):void {
   if (!process.argv.includes('--aglit-mini-computer-cli') || process.env.AGLIT_LOCAL_GUEST !== '1')
     throw Error('Original CLI mini computer runtime required');
@@ -63,9 +63,8 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
     'models-grant': ['connection_id','device_id','identity_fingerprint'], 'models-revoke': ['connection_id','device_id','identity_fingerprint'],
     'models-prefer': ['connection_id'], 'models-remove': ['connection_id'], 'models-publish': ['connection_id','model_id','published'], 'models-unpublish-all': [],
     'models-test': ['connection_id', 'model_id', 'harness'],
-    'register-local-device': [], enable: ['requireTwoFactor'], 'host-access-grant': ['grant', 'signature'], disable: [], teams: [], 'open-teams': [], 'setup-team': ['name', 'teamId'], 'register-team': ['teamId', 'sourceTeamId', 'deviceId', 'accountEmail'],
-    'team-transfer-request': ['sourceTeamId', 'targetTeamId'],
-    'team-transfer-approve': ['requestId', 'deviceId', 'recipientEmail', 'fingerprint', 'leaveSourceWithoutManager'], 'enroll-team': ['teamId', 'codes'], pipelines: [], 'open-pipelines': [], invite: ['teamId', 'email'], uninstall: [],
+    'register-local-device': [], enable: ['requireTwoFactor'], 'host-access-grant': ['grant', 'signature'], disable: [], teams: [], 'open-teams': [], 'register-team': ['teamId', 'sourceTeamId', 'deviceId', 'accountEmail'],
+    'enroll-team': ['teamId', 'codes'], pipelines: [], 'open-pipelines': [], uninstall: [],
   };
   if (typeof input.action !== 'string' || !Object.hasOwn(fields, input.action) || Object.keys(input).some(key => key !== 'action' && !fields[input.action].includes(key)))
     throw new Error('Unknown Computer Use command or field');
@@ -142,7 +141,7 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
   if(input.action==='models-proxying'&&!['true','false'].includes(input.enabled))throw Error('Choose whether model proxying is enabled');
   if(['models-login','models-login-status'].includes(input.action)&&(input.provider_id!=='copilot'||input.action==='models-login-status'&&!/^[a-f0-9-]{36}$/.test(input.attempt_id??'')))throw Error('Invalid model login request');
   if(input.action==='models-login'&&input.reauth!==undefined&&input.reauth!=='true')throw Error('Invalid model reauthentication request');
-  if (['configure', 'setup-team'].includes(input.action) && (typeof input.name !== 'string' || !input.name.trim() || input.name.length > 100 || /[\x00-\x1f\x7f]/.test(input.name)))
+  if (input.action === 'configure' && (typeof input.name !== 'string' || !input.name.trim() || input.name.length > 100 || /[\x00-\x1f\x7f]/.test(input.name)))
     throw new Error('Computer name must contain 1–100 printable characters');
   if (Object.hasOwn(input, 'model_id') && !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$/.test(input.model_id)) throw new Error('Invalid model');
   if (input.action === 'configure' && input.model_id && !input.model_connection_id) throw new Error('Choose a model connection');
@@ -170,8 +169,6 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
       Object.entries(codes).some(([id, code]) => !/^[A-Za-z0-9._:-]{1,128}$/.test(id) || typeof code !== 'string' || !/^\d{6}$/.test(code)))
       throw Error('Provide one computer security code');
   }
-  if (input.action === 'invite' && (!input.teamId || typeof input.email !== 'string' || input.email.length > 254 || !/^[^\s@*]+@[^\s@*]+\.[^\s@*]+$/.test(input.email)))
-    throw new Error('An individual email address and team ID are required');
   return input;
 }
 

@@ -14,6 +14,7 @@ const UserActionCardsPreview = lazy(() => import('./UserActionCardsPreview'));
 const ProPlanPreview = lazy(() => import('./ProPlanPreview'));
 const NotificationGesturesPreview = lazy(() => import('./NotificationGesturesPreview'));
 const NotificationStagePreview = lazy(() => import('./NotificationStagePreview'));
+const NotificationAttributionPreview = lazy(() => import('./NotificationAttributionPreview'));
 const ApprovalCardPreview = lazy(() => import('./ApprovalCardPreview'));
 const ToolDialogPreview = lazy(() => import('./ToolDialogPreview'));
 const TerminalGroupPreview = lazy(() => import('./TerminalGroupPreview'));
@@ -21,6 +22,10 @@ const TerminalGroupPreview = lazy(() => import('./TerminalGroupPreview'));
 export function ComponentPreview() {
   const [active, setActive] = useState('Tasks');
   const [clicks, setClicks] = useState(0);
+
+  if (new URLSearchParams(window.location.search).get('surface') === 'notification-attribution') {
+    return <Suspense fallback={<p>Loading notification preview…</p>}><NotificationAttributionPreview /></Suspense>;
+  }
 
   if (new URLSearchParams(window.location.search).get('surface') === 'employee-previews') return <Suspense fallback={<p>Loading employee previews…</p>}><EmployeePreviewsPreview /></Suspense>;
 

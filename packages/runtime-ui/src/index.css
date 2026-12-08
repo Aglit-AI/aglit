@@ -4234,18 +4234,43 @@ html[data-aglit-mobile-layout='true'] .aglit-new-chat-desktop-frame.has-mobile-s
   }
 
   html:not([data-aglit-mobile-layout='true']):not(.aglit-mobile-webview-embed) .aglit-new-chat-composer-surface .aglit-new-chat-composer {
-    min-height: 52px;
-    padding-block: 6px;
+    min-height: 44px;
+    padding-block: 4px;
     background: transparent !important;
   }
 
   html:not([data-aglit-mobile-layout='true']):not(.aglit-mobile-webview-embed) .aglit-new-chat-composer-surface .aglit-new-chat-composer-actions {
-    bottom: 6px;
+    bottom: 4px;
+  }
+
+  /* Compact desktop composer: 36px actions in the 44px input row. */
+  html:not([data-aglit-mobile-layout='true']):not(.aglit-mobile-webview-embed) .aglit-new-chat-composer-surface .aglit-new-chat-composer-actions > *,
+  html:not([data-aglit-mobile-layout='true']):not(.aglit-mobile-webview-embed) .aglit-new-chat-composer-surface .aglit-new-chat-composer-actions button {
+    min-height: 36px;
+    min-width: 36px;
+  }
+
+  html:not([data-aglit-mobile-layout='true']):not(.aglit-mobile-webview-embed) .aglit-new-chat-composer-surface .aglit-new-chat-composer-actions > *,
+  html:not([data-aglit-mobile-layout='true']):not(.aglit-mobile-webview-embed) .aglit-new-chat-composer-surface .aglit-new-chat-composer-actions button:not(.aglit-new-chat-speak-action) {
+    max-height: 36px;
+  }
+
+  html:not([data-aglit-mobile-layout='true']):not(.aglit-mobile-webview-embed) .aglit-new-chat-composer-surface .aglit-new-chat-speak-action {
+    height: 36px !important;
+  }
+
+  html:not([data-aglit-mobile-layout='true']):not(.aglit-mobile-webview-embed) .aglit-new-chat-composer-surface .aglit-new-chat-speak-action[style*='width: 40px'] {
+    width: 36px !important;
+  }
+
+  html:not([data-aglit-mobile-layout='true']):not(.aglit-mobile-webview-embed) .aglit-new-chat-composer-surface [data-testid='chat-context-controls'] {
+    padding-top: 4px;
+    padding-bottom: 0;
   }
 
   html:not([data-aglit-mobile-layout='true']):not(.aglit-mobile-webview-embed) .aglit-new-chat-composer-surface .aglit-new-chat-composer-input {
-    min-height: 40px;
-    padding-block: 8px;
+    min-height: 36px;
+    padding-block: 6px;
   }
 
   html:not([data-aglit-mobile-layout='true']):not(.aglit-mobile-webview-embed) .aglit-new-chat-composer-surface [data-testid='chat-context-controls'] .text-xs {
@@ -4265,9 +4290,9 @@ html[data-aglit-mobile-layout='true'] .aglit-new-chat-desktop-frame.has-mobile-s
 
   html:not([data-aglit-mobile-layout='true']):not(.aglit-mobile-webview-embed) .aglit-new-chat-composer-surface [data-testid='chat-context-controls'] button[aria-haspopup],
   html:not([data-aglit-mobile-layout='true']):not(.aglit-mobile-webview-embed) .aglit-new-chat-composer-surface [data-testid='chat-device-selector-slot'] button[aria-label='Assigned device'] {
-    height: 36px;
-    min-height: 36px;
-    padding: 3px 10px;
+    height: 30px;
+    min-height: 30px;
+    padding: 2px 10px;
     gap: 6px;
     font-size: 10px;
     border: 0;

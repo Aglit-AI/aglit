@@ -429,12 +429,13 @@ export const GuideSectionCard: React.FC<GuideSectionCardProps> = ({
             )}
 
             {section.overview && (
-              <div className="mt-3.5 space-y-2.5 md:flex-none">{host.renderProse ? host.renderProse(section.overview) : renderMarkdownProse(section.overview, { tone: 'muted', renderLink })}</div>
+              <div className="mt-3.5 space-y-2.5 md:flex-none">{(host.renderSectionOverview ?? host.renderProse)?.(section.overview) ?? renderMarkdownProse(section.overview, { tone: 'muted', renderLink })}</div>
             )}
 
             {narrativeAction && <div className="mt-3 md:flex-none">{narrativeAction}</div>}
             {host.renderSectionAction?.(index, { title: section.title }) ? <div className="mt-3 md:flex-none">{host.renderSectionAction(index, { title: section.title })}</div> : null}
 
+            {host.renderMergeAction && <div className="mt-3 md:flex-none">{host.renderMergeAction(index)}</div>}
             {section.diffs.length > 0 && (
               <div className="mt-5 space-y-1.5 md:min-h-[84px] md:overflow-y-auto md:overflow-x-hidden">
                 {chipGroups.map((group) => (

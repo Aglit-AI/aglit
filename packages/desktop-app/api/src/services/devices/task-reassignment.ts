@@ -13,9 +13,11 @@ import { TaskService } from '../task/task-service';
 import { describeReassignmentFailure } from './task-reassignment-receiver';
 import { TaskExecutionService } from '../task/task-execution-service';
 import { getTaskDefinitionEmployeeId } from '../task/task-definition-contract';
+import { explicitTaskReassignment } from '../tool/first-party-providers/system/tools/task-action-authorization';
 import { DurableTaskRuntimeStore } from '../../runtime/desktop-task-runtime';
 import { PausedToolService } from '../../runtime/desktop-approvals';
 import {
+  emitEventToSession,
   getResidentProviderInvocations,
   hasProviderInvocationOwnerForSession,
   isRequestFromOutsideSession,
@@ -165,7 +167,7 @@ const returnedRequestPath = (root: string, requestId: string) => {
 };
 /** The UI matches this text to start the next attempt under a new request id. */
 export const RETURNED_REQUEST_MESSAGE = 'This reassignment returned to the original chat. Reassign again to start a new transfer.';
-export async function reassignEmployeeTask(args: Record<string, unknown>, context?: ToolExecutionContext) {
+export async function reassignEmployeeTask(args: Record<string, unknown>, context?: ToolExecutionContext & { [explicitTaskReassignment]?: boolean }) {
   if (!context?.employeeId || !context.sessionId || context.employeeTaskDelegation)
     throw Error('An original employee session is required for task reassignment');
   if (Boolean(args.task_id) === Boolean(args.session_id))
@@ -189,7 +191,8 @@ export async function reassignEmployeeTask(args: Record<string, unknown>, contex
         throw Error('This task already has a reassignment. Reuse its original request_id and destination.');
       if (modelSettings && JSON.stringify(previous.modelSettings) !== JSON.stringify(modelSettings))
         throw Error('The model settings for this reassignment are already fixed.');
-      if (previous.status === 'pending' && isRequestFromOutsideSession(previous.sourceSessionId, context) &&
+      if (previous.status === 'pending' && (context[explicitTaskReassignment] === true ||
+          isRequestFromOutsideSession(previous.sourceSessionId, context)) &&
           hasProviderInvocationOwnerForSession(previous.sourceSessionId)) {
         await assertSource(storage, previous);
         await assertNoPendingApprovals(previous.sourceSessionId, previous.sourceEmployeeId);
@@ -267,7 +270,8 @@ export async function reassignEmployeeTask(args: Record<string, unknown>, contex
     // A person reassigning from the chat UI is not this turn's own tool call, so
     // stop the running turn now instead of waiting for it to finish by itself.
     await releaseProviderInvocationsForSession(sourceSessionId, {
-      reason: 'Task reassignment', pausedByUser: isRequestFromOutsideSession(sourceSessionId, context),
+      reason: 'Task reassignment', pausedByUser: context[explicitTaskReassignment] === true ||
+        isRequestFromOutsideSession(sourceSessionId, context),
     });
     // A self-handoff must let this exact native tool response finish before its
     // original writer exits. Recovery observes that release; it never forks live bytes.
@@ -404,6 +408,7 @@ export function advanceTaskReassignment(storage: FileStorageManager, value: Task
         if (activated.status !== 'activated') throw Error('Destination activation is not yet confirmed');
         current = { ...current, status: 'completed', updatedAt: Date.now(), retryAt: undefined, error: undefined };
         await saveState(storage, current);
+        emitEventToSession(current.sourceSessionId, { type: 'history_refresh' }, current.sourceEmployeeId);
         void notifyTaskHandoff(storage, current, 'transferred');
         const snapshotFile = taskReassignmentPath(storage.userDataPath, current.taskId) + '.snapshot.gz';
         if (fs.existsSync(snapshotFile) && fs.realpathSync(snapshotFile) === snapshotFile &&

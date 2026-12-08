@@ -2,6 +2,7 @@ import type { Task } from '@aglit-ai/types';
 import { getTaskDefinitionEmployeeId } from '../../../../task/task-definition-contract';
 export const explicitTaskCancel = Symbol('explicitTaskCancel');
 export const explicitTaskCompletion = Symbol('explicitTaskCompletion');
+export const explicitTaskReassignment = Symbol('explicitTaskReassignment');
 
 export const isTeamTaskDependency = (
   task: Pick<Task, 'id'>,

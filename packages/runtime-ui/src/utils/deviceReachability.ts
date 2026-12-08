@@ -17,6 +17,12 @@ const LIVE_REACHABLE_MS = 2 * 60_000;
 const LIVE_EVENT_MIN_INTERVAL_MS = 30_000;
 export const DEVICE_REACHABILITY_EVENT = 'aglit:device-reachability';
 const reachableAt = new Map<string, number>();
+const recoveryEvents = new EventTarget();
+export function subscribeToDeviceReachability(deviceId: string, callback: () => void): () => void {
+  const key = normalize(deviceId);
+  recoveryEvents.addEventListener(key, callback);
+  return () => recoveryEvents.removeEventListener(key, callback);
+}
 
 const announce = () => {
   if (typeof window !== 'undefined') window.dispatchEvent(new Event(DEVICE_REACHABILITY_EVENT));
@@ -31,7 +37,12 @@ export function markDeviceReachable(deviceId: string | null | undefined): void {
   reachableAt.delete(key);
   reachableAt.set(key, now);
   if (reachableAt.size > 256) reachableAt.delete(reachableAt.keys().next().value!);
-  if (now - previous >= LIVE_EVENT_MIN_INTERVAL_MS) announce();
+  const recovered = state.delete(key);
+  recoveryEvents.dispatchEvent(new Event(key));
+  if (recovered || now - previous >= LIVE_EVENT_MIN_INTERVAL_MS) announce();
+}
+export function deviceLastReachableAt(deviceId: string | null | undefined): number {
+  return deviceId ? reachableAt.get(normalize(deviceId)) ?? 0 : 0;
 }
 
 /** True while the device answered within the last two minutes. */
@@ -45,8 +56,8 @@ export function noteDeviceResponse(deviceId: string | null | undefined, status: 
   if (!deviceId) return;
   const key = normalize(deviceId);
   if (status >= 200 && status < 500 && status !== 408) {
-    state.delete(key);
     if (status < 300) markDeviceReachable(deviceId);
+    else state.delete(key);
     return;
   }
   if (!UNREACHABLE(status)) return;

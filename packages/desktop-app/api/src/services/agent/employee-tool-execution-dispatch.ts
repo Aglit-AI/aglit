@@ -1,6 +1,6 @@
 import { executeToolCall } from '@aglit-ai/runtime-api/provider/tools';
 import { manualTodoActor } from '../chat/todo-manual-completion';
-import { explicitTaskCancel, explicitTaskCompletion } from '../tool/first-party-providers/system/tools/task-action-authorization';
+import { explicitTaskCancel, explicitTaskCompletion, explicitTaskReassignment } from '../tool/first-party-providers/system/tools/task-action-authorization';
 import { explicitDashboardRefresh } from '../provider/project-dashboard';
 import { readTodoEditFollowUp } from '../chat/todo-edit-follow-up';
 import { resolveAuthenticatedMessageAuthor } from '../chat/authenticated-message-author';
@@ -479,6 +479,11 @@ export async function dispatchEmployeeTool(
           (!isAuthenticatedLocalSdkRequest(req) &&
             (getAuthenticatedRemoteChannel(req)?.kind === 'viewer' || Boolean(customerGuestConsoleReceipt(req))))),
       [explicitTaskCancel]: toolName === 'p1_task' && args.action === 'cancel' &&
+        args.__userInitiated === true && _meta.source === 'user' &&
+        (isDesktopRendererRequest(req) || (!isAuthenticatedLocalSdkRequest(req) &&
+          (Boolean(customerGuestConsoleReceipt(req)) ||
+            (getAuthenticatedRemoteChannel(req)?.kind === 'viewer' && Boolean(userAuthor))))),
+      [explicitTaskReassignment]: toolName === 'p1_employee' && args.action === 'reassign_task' &&
         args.__userInitiated === true && _meta.source === 'user' &&
         (isDesktopRendererRequest(req) || (!isAuthenticatedLocalSdkRequest(req) &&
           (Boolean(customerGuestConsoleReceipt(req)) ||

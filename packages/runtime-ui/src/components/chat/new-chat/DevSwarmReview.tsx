@@ -1,6 +1,6 @@
 import { createProjectReadCache, projectReadScope, useProjectReadScope } from './project-read-cache';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUpRight, GitPullRequest, Play } from 'lucide-react';
+import { ArrowUpRight, FlaskConical, GitPullRequest, Play } from 'lucide-react';
 import { MarkdownRenderer } from '../../MarkdownRenderer';
 import { p1_systemTools } from '../../../generated/tool-client';
 import { runtimeAPI } from '../../../api/runtime-api';
@@ -12,8 +12,10 @@ import { SplitDiffPreview } from '../live-stream/SplitDiffPreview';
 import { GuideHostProvider, type GuideDiffRendererProps } from './plannotator/host';
 import type { DiffFile } from './plannotator/types';
 import { plannotatorTheme } from './plannotator-theme';
+import type { FeatureEvidence, FeatureQaRequest } from './feature-qa';
 import { ReviewTaskProof, useReviewTaskProofIndex, type ReviewProofCommit } from './ReviewTaskProof';
 import { ReviewChatProgress, type ProjectChatRequest, type ReviewChatStarted } from './ReviewChatProgress';
+import { FeatureMergeButton, type FeatureMergeRequest } from './featureMerge';
 
 const GuideView = lazy(() => import('./plannotator/GuideView').then(module => ({ default: module.GuideView })));
 
@@ -26,10 +28,10 @@ type Props = {
   embedded?: boolean;
   collapseLocalChanges?: boolean;
   onCommitLocalChanges?(path: string): Promise<void>;
+  onMergeFeature?(request: FeatureMergeRequest): Promise<void>;
   /** Feature chapters of the loaded review; null while loading. */
   onGuideChange?(guide: NonNullable<Review['guide']> | null): void;
-  /** Starts a chat that shows one feature working; draws a Demonstrate button in each feature section. */
-  onDemonstrate?(feature: NonNullable<Review['guide']>[number], onStarted: ReviewChatStarted): Promise<void>;
+  onQaTest?(request: FeatureQaRequest, onStarted: ReviewChatStarted): Promise<void>;
 };
 
 class ReviewLoadError extends Error {}
@@ -90,20 +92,21 @@ const reviewKey = (value: { employeeId: string; deviceId?: string; teamId?: stri
 type ReviewCommit = ReviewProofCommit & {
   is_merge?: boolean;
   comment_url?: string;
-  proofs: { url: string; kind: 'image' | 'video'; title: string }[];
+  proofs: FeatureEvidence[];
 };
 type ReviewGuide = { title: string; overview: string; files: { path: string; commit: string; summary?: string }[] }[];
 type Review = NonNullable<Awaited<ReturnType<typeof loadReview>>>['review'] & {
   base?: string;
   base_branch?: string;
   integration_branch?: string;
-  guide?: ReviewGuide;
+  guide?: (ReviewGuide[number] & { evidence_commits?: string[]; merge_candidate?: { key: string; commits: string[] } })[];
 };
 
 type FeedbackScope = ReviewTarget & {
   number: number;
   base: string;
   head: string;
+  reviewUrl: string;
 };
 
 function LineFeedback({ scope, file, line, onCancel }: {
@@ -115,6 +118,7 @@ function LineFeedback({ scope, file, line, onCancel }: {
   const [comment, setComment] = useState('');
   const [pending, setPending] = useState(false);
   const [sent, setSent] = useState(false);
+  const [unroutable, setUnroutable] = useState(false);
   const [status, setStatus] = useState('');
   const inFlight = useRef(false);
   const request = useRef<{ id: string; comment: string } | undefined>(undefined);
@@ -124,6 +128,7 @@ function LineFeedback({ scope, file, line, onCancel }: {
     if (!text || inFlight.current || sent) return;
     inFlight.current = true;
     setPending(true);
+    setUnroutable(false);
     setStatus('');
     try {
       const { employeeId, deviceId, teamId, path, projectId } = scope;
@@ -150,7 +155,8 @@ function LineFeedback({ scope, file, line, onCancel }: {
       if (!result.success) throw Error('Review could not be verified');
       const destination = result.data && 'review_feedback' in result.data ? result.data.review_feedback : undefined;
       if (!destination) {
-        setStatus('No verified publishing chat for this line. Nothing was sent.');
+        setUnroutable(true);
+        setStatus('Nothing was sent: the publishing chat couldn’t be verified. You can copy your feedback with the review link and line number.');
         return;
       }
       if (!('delivered' in destination) || destination.delivered !== true) {
@@ -169,6 +175,15 @@ function LineFeedback({ scope, file, line, onCancel }: {
     }
   }
 
+  async function copyFeedback() {
+    try {
+      await navigator.clipboard.writeText(`Code review: ${scope.reviewUrl}\nAdded line: ${file}:${line} (head ${scope.head})\n\nReviewer feedback:\n${comment.trim()}`);
+      setStatus('Feedback copied with its review context. Nothing was sent.');
+    } catch {
+      setStatus('Couldn’t copy the feedback. Your draft is still here.');
+    }
+  }
+
   return <form aria-label={`Feedback on added line ${line}`} className="mt-2 space-y-2 rounded-md border border-[var(--aglit-color-border)] p-3 text-xs"
     onSubmit={event => { event.preventDefault(); void send(); }}>
     {!sent && <>
@@ -184,11 +199,44 @@ function LineFeedback({ scope, file, line, onCancel }: {
       {!sent && <button className="rounded bg-[var(--aglit-color-primary)] px-3 py-2 text-[var(--aglit-color-on-primary)] disabled:opacity-40" type="submit" disabled={pending || !comment.trim()}>
         {pending ? 'Sending…' : 'Send feedback'}
       </button>}
+      {unroutable && <button type="button" disabled={pending || !comment.trim()} onClick={() => void copyFeedback()}
+        className="rounded border border-[var(--aglit-color-border)] px-3 py-2 disabled:opacity-40">Copy feedback</button>}
       <button type="button" disabled={pending} onClick={onCancel} className="rounded border border-[var(--aglit-color-border)] px-3 py-2 disabled:opacity-40">
         {sent ? 'Done' : 'Cancel'}
       </button>
     </div>
   </form>;
+}
+
+function FeatureDescription({ text }: { text: string }) {
+  const compact = text.trim().replace(/\s+/g, ' ');
+  const prose = <MarkdownRenderer content={text} className="min-w-0 break-words text-xs text-[var(--aglit-color-secondary)]" />;
+  if (compact.length <= 160 && !text.trim().includes('\n')) return prose;
+  return <details className="group min-w-0 text-xs text-[var(--aglit-color-secondary)]">
+    <summary className="cursor-pointer rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500">
+      <span className="font-medium underline">Feature description</span>
+      <span className="mt-1 line-clamp-2 break-words group-open:hidden">{compact}</span>
+    </summary>
+    <div className="mt-1">{prose}</div>
+  </details>;
+}
+
+function EvidenceLinks({ evidence }: { evidence: FeatureEvidence[] }) {
+  return <ul aria-label="Feature evidence" className="flex flex-wrap gap-1.5 text-xs">
+    {evidence.map(({ kind, url, title }) => <li key={url} className="min-w-0 max-w-full">
+      {kind === 'image' || kind === 'video'
+        ? <button type="button" title={title} onClick={() => openExpandableMediaDialog({ src: url, kind, title })}
+            className="flex min-h-9 max-w-56 items-center gap-1.5 rounded-md border border-[var(--aglit-color-border)] p-1 text-left hover:bg-[var(--aglit-color-raised)]">
+            {kind === 'image'
+              ? <img src={url} alt="" referrerPolicy="no-referrer" loading="lazy" className="h-7 w-10 shrink-0 rounded object-cover" />
+              : <Play size={14} aria-hidden="true" />}
+            <span className="truncate">{title}</span>
+          </button>
+        : <a href={url} title={title} target="_blank" rel="noreferrer" className="inline-flex min-h-9 max-w-56 items-center gap-1 rounded-md border border-[var(--aglit-color-border)] px-2 hover:bg-[var(--aglit-color-raised)]">
+          <span className="truncate">{title}</span><ArrowUpRight size={13} aria-hidden="true" />
+        </a>}
+    </li>)}
+  </ul>;
 }
 
 function GuideMarkdown({ text }: { text: string }) {
@@ -282,17 +330,17 @@ function PlannotatorDiff({ files, mountCollapsed, fileScrollTarget, onFileCollap
   </details>;
 }
 
-function PublishedGuide({ review, feedback, onDemonstrate, proofIndex, proofDeviceId }: Pick<Props, 'onDemonstrate'> & {
+function PublishedGuide({ review, feedback, onQaTest, onMergeFeature, proofIndex, proofDeviceId }: Pick<Props, 'onQaTest' | 'onMergeFeature'> & {
   review: Review; feedback?: FeedbackScope;
   proofIndex: ReturnType<typeof useReviewTaskProofIndex>; proofDeviceId?: string;
 }) {
   const [starting, setStarting] = useState<number>();
   const [demos, setDemos] = useState<Record<number, { request?: ProjectChatRequest; error?: string }>>({});
-  const demonstrate = async (feature: NonNullable<Review['guide']>[number], index: number, retry = false) => {
-    if (!onDemonstrate || starting !== undefined || (!retry && demos[index]?.request)) return;
+  const testFeature = async (feature: FeatureQaRequest['feature'], evidence: FeatureEvidence[], index: number, retry = false) => {
+    if (!onQaTest || starting !== undefined || (!retry && demos[index]?.request)) return;
     setStarting(index);
     setDemos(previous => ({ ...previous, [index]: {} }));
-    try { await onDemonstrate(feature, request => setDemos(previous => ({ ...previous, [index]: { request } }))); }
+    try { await onQaTest({ head: review.head, feature, evidence }, request => setDemos(previous => ({ ...previous, [index]: { request } }))); }
     catch (failure) {
       const error = failure instanceof Error ? failure.message : 'Couldn’t start the chat.';
       setDemos(previous => ({ ...previous, [index]: { ...previous[index], error } }));
@@ -301,6 +349,7 @@ function PublishedGuide({ review, feedback, onDemonstrate, proofIndex, proofDevi
   const [reviewed, setReviewed] = useState<boolean[]>([]);
   const [focusedFile, setFocusedFile] = useState<string | null>(null);
   const [requestStatus, setRequestStatus] = useState('');
+  const proofsByCommit = useMemo(() => new Map<string, FeatureEvidence[]>(review.commits.map((commit: ReviewCommit) => [commit.sha, commit.proofs])), [review.commits]);
   const guide = useMemo(() => {
     const placed = new Set<string>();
     const sections = (review.guide ?? []).map(chapter => ({
@@ -324,25 +373,30 @@ function PublishedGuide({ review, feedback, onDemonstrate, proofIndex, proofDevi
     }),
     DiffRenderer: PlannotatorDiff,
     flushFiles: true,
-    renderProse: (text: string) => <GuideMarkdown text={text} />,
+    renderProse: (text: string) => <MarkdownRenderer content={text} className="min-w-0 break-words text-[var(--aglit-color-secondary)]" />,
+    renderSectionOverview: (text: string) => <FeatureDescription text={text} />,
     getDiffRendererProps: () => ({ feedback }),
     renderSectionAction: (index: number) => {
       const feature = review.guide?.[index];
       if (!feature) return null;
-      const commits = review.commits.filter(commit => feature.files.some(file => file.commit === commit.sha));
+      const commits = review.commits.filter((commit: ReviewCommit) => feature.files.some(file => file.commit === commit.sha));
       const mine = demos[index];
+      const evidence: FeatureEvidence[] = [...new Map<string, FeatureEvidence>((feature.evidence_commits ?? []).flatMap((commit: string) => proofsByCommit.get(commit) ?? []).map((proof: FeatureEvidence) => [proof.url, proof] as const)).values()];
       return <div className="min-w-0 space-y-2">
         <ReviewTaskProof commits={commits} index={proofIndex} deviceId={proofDeviceId} />
-        {onDemonstrate && !mine?.request && <button type="button" disabled={starting !== undefined} aria-label={`Demonstrate ${feature.title}`} onClick={() => void demonstrate(feature, index)}
+        {evidence.length ? <EvidenceLinks evidence={evidence} /> : <p className="text-xs text-[var(--aglit-color-secondary)]">
+          <strong>No feature evidence attached.</strong> Contributors: attach a screenshot, recording, audio, or another artifact from this feature’s revision.
+        </p>}
+        {onQaTest && !mine?.request && <button type="button" disabled={starting !== undefined} aria-label={`QA Test ${feature.title}`} onClick={() => void testFeature(feature, evidence, index)}
           className="inline-flex min-h-10 items-center gap-1.5 rounded-full border border-[var(--aglit-color-border)] px-3 text-sm font-medium hover:enabled:bg-[var(--aglit-color-raised)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 disabled:opacity-50">
-          <Play size={14} className={starting === index ? 'animate-pulse' : undefined} aria-hidden="true" />{starting === index ? 'Starting…' : 'Demonstrate'}</button>}
-        {mine?.request && <ReviewChatProgress key={mine.request.requestId} {...mine.request} kind="demonstration"
-          onRetry={starting === undefined ? () => void demonstrate(feature, index, true) : undefined} />}
+          <FlaskConical size={14} aria-hidden="true" />{starting === index ? 'Requesting QA…' : 'QA Test'}</button>}
+        {mine?.request && <ReviewChatProgress key={mine.request.requestId} {...mine.request} kind="qa"
+          onRetry={starting === undefined ? () => void testFeature(feature, evidence, index, true) : undefined} />}
         {mine?.error && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">{mine.error}</p>}
       </div>;
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [review.files, review.guide, review.commits, feedback, onDemonstrate, demos, starting, proofIndex, proofDeviceId]);
+  }), [review.files, review.guide, review.head, review.commits, feedback, onQaTest, demos, starting, proofsByCommit, proofIndex, proofDeviceId]);
 
   const regroupRequest = async () => {
     const request = [
@@ -362,7 +416,17 @@ function PublishedGuide({ review, feedback, onDemonstrate, proofIndex, proofDevi
 
   return <div className="aglit-plannotator min-w-0">
     <style>{plannotatorTheme}</style>
-    <GuideHostProvider value={host}>
+    <GuideHostProvider value={{ ...host, renderMergeAction: onMergeFeature ? index => {
+      const feature = review.guide?.[index];
+      if (!feature) return null;
+      const candidate = feature.merge_candidate;
+      const request = candidate && review.base && review.base_branch && review.integration_branch && !review.files_limited
+        ? { ...candidate, title: feature.title, base: review.base, head: review.head, baseBranch: review.base_branch, integrationBranch: review.integration_branch }
+        : undefined;
+      const dirty = !!(review.local_changes?.files.length || review.local_changes?.files_limited);
+      return <FeatureMergeButton key={JSON.stringify([review.base, review.head, candidate?.key, index])} title={feature.title}
+        request={dirty ? undefined : request} reason={dirty ? 'The selected checkout has uncommitted changes.' : 'The complete feature commit set is unavailable.'} onMerge={onMergeFeature} />;
+    } : undefined }}>
       <Suspense fallback={<p className="text-sm text-[var(--aglit-color-secondary)]">Loading review…</p>}>
         <GuideView bare guide={{ ...guide, reviewed }} reviewed={reviewed}
           onToggleReviewed={index => setReviewed(previous => guide.sections.map((_, position) => position === index ? !previous[position] : !!previous[position]))}
@@ -475,7 +539,7 @@ function ScopedDevSwarmReview(props: Props & { authScope: number }) {
   useEffect(() => { onGuideChange?.(review ? review.guide ?? [] : null); }, [review, onGuideChange]);
   const local = revision === 'local';
   const feedback = embedded && !local && current && review?.number && review.base
-    ? { ...current.target, number: review.number, base: review.base, head: review.head }
+    ? { ...current.target, number: review.number, base: review.base, head: review.head, reviewUrl: review.url }
     : undefined;
   const pending = !review && !error && !unavailable;
   const allCommits: ReviewCommit[] = review?.commits ?? [];
@@ -572,7 +636,7 @@ function ScopedDevSwarmReview(props: Props & { authScope: number }) {
             {embedded && !local && review.files.length > 0 && feedback && <p className="text-xs text-[var(--aglit-color-secondary)]">
               Open a file and use the comment icon next to an added line to send feedback to its publishing chat.</p>}
             {embedded && !local && !guide.length && ungroupedFiles.length > 0 && <p className="text-sm text-[var(--aglit-color-secondary)]">No feature chapters were published for this range. Files are still available below.</p>}
-            {embedded && !local && review.files.length > 0 && <PublishedGuide review={review} feedback={feedback} onDemonstrate={props.onDemonstrate} proofIndex={proofIndex} proofDeviceId={proofScope.deviceId} />}
+            {embedded && !local && review.files.length > 0 && <PublishedGuide key={review.head} review={review} feedback={feedback} onQaTest={props.onQaTest} onMergeFeature={props.onMergeFeature} proofIndex={proofIndex} proofDeviceId={proofScope.deviceId} />}
             {local && (embedded ? <LocalChangeGroups files={review.files} />
               : <div className="divide-y divide-neutral-200">{review.files.map(file => <FileDiff key={file.path} file={file} local />)}</div>)}
             {!embedded && guide.map(chapter => <article key={chapter.title + chapter.files[0]?.path} className="rounded-lg border border-[var(--aglit-color-border)]">
@@ -605,19 +669,7 @@ function ScopedDevSwarmReview(props: Props & { authScope: number }) {
                 {commit.comment_url && <a href={commit.comment_url} target="_blank" rel="noreferrer" className="underline">PR comment</a>}
               </p>
               {!isMergeCommit(commit) && <ReviewTaskProof commits={[commit]} index={proofIndex} deviceId={proofScope.deviceId} hasExtraProof={commit.proofs.length > 0} />}
-              {commit.proofs.length > 0 && <ul aria-label="Todo proof" className="flex flex-wrap gap-2">
-                {commit.proofs.map(proof => <li key={proof.url}>
-                  <button type="button" title={proof.title}
-                    onClick={() => openExpandableMediaDialog({ src: proof.url, kind: proof.kind, title: proof.title })}
-                    className="flex max-w-56 items-center gap-2 rounded-md border border-[var(--aglit-color-border)] bg-[var(--aglit-color-raised)] p-1.5 text-left hover:bg-[var(--aglit-color-raised)]">
-                    {proof.kind === 'image'
-                      ? <img src={proof.url} alt="" referrerPolicy="no-referrer" loading="lazy"
-                          className="h-9 w-14 shrink-0 rounded object-cover" />
-                      : <span className="flex h-9 w-14 shrink-0 items-center justify-center rounded bg-[var(--aglit-color-raised)]"><Play size={14} /></span>}
-                    <span className="truncate pr-1">{proof.title}</span>
-                  </button>
-                </li>)}
-              </ul>}
+              {commit.proofs.length > 0 && <EvidenceLinks evidence={commit.proofs} />}
             </article>}
             </VirtualList>
           </details>))}

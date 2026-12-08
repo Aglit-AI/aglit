@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { useTeamInvitations } from '../hooks/useTeamInvitations';
 import { oversightKey, type OpenTodoChat, type OversightItem, type ReviewChat } from './approvalOversightModel';
 import type { ApprovalOversightDialogProps } from './ApprovalOversightDialog';
+import type { OperationalNotice } from './notifications/operationalNotices';
 import { useWebChatDockStore } from '../stores/webChatDockStore';
 
 /** Requests the viewer cannot decide (another person must) wait at the end of the list. */
@@ -11,6 +12,7 @@ export type AttentionEntry =
   | { kind: 'request'; key: string; row: OversightItem }
   | { kind: 'stuck'; key: string; row: OpenTodoChat }
   | { kind: 'review'; key: string; row: ReviewChat }
+  | { kind: 'operational'; key: string; row: OperationalNotice }
   | { kind: 'invitation'; key: string; row: ReturnType<typeof useTeamInvitations>['invitations'][number] };
 
 type TaskNotice = Extract<AttentionEntry, { kind: 'stuck' | 'review' }>;
@@ -66,7 +68,7 @@ function useSteadyQueue<T extends { key: string }>(entries: readonly T[], handle
 }
 
 export function useNotificationAttention(
-  { items, todoChats = [], reviewChats = [], teamInvitations, isOpen }: Pick<ApprovalOversightDialogProps, 'items' | 'todoChats' | 'reviewChats' | 'teamInvitations' | 'isOpen'>,
+  { items, todoChats = [], reviewChats = [], teamInvitations, isOpen, operational = [] }: Pick<ApprovalOversightDialogProps, 'items' | 'todoChats' | 'reviewChats' | 'teamInvitations' | 'isOpen'> & { operational?: readonly OperationalNotice[] },
 ) {
   const accountScope = useWebChatDockStore(state => state.accountScopeKey);
   const persistedDismissals = useMemo(() => readDismissals(accountScope), [accountScope]);
@@ -107,6 +109,7 @@ export function useNotificationAttention(
   const arrived: AttentionEntry[] = [
     ...invitations.map(row => ({ kind: 'invitation' as const, key: `invitation:${row.teamId}`, row })),
     ...requests.filter(row => !undecidable(row)).map(request),
+    ...operational.map(row => ({ kind: 'operational' as const, key: row.key, row })),
     ...todoChats.filter(row => !hiddenStuck.has(stuckKey(row))).map(row => ({ kind: 'stuck' as const, key: stuckKey(row), row })),
     ...reviewChats.filter(row => !hiddenReviews.has(reviewKey(row))).map(row => ({ kind: 'review' as const, key: reviewKey(row), row })),
     ...requests.filter(undecidable).map(request),

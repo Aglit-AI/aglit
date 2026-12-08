@@ -9,6 +9,8 @@ $defs:
       team_id: {type: string, maxLength: 200}
       team_only: {type: boolean, description: Limit get_team_projects to registrations for the explicitly selected team.}
       project_id: {type: string, format: uuid, description: 'Stable registered project ID for opening a shared project, removal, local source adoption, or review on its original source computer.'}
+      challenge_id: {type: string, format: uuid, description: 'Security challenge returned when opening a shared project needs its source computer to confirm this computer again.'}
+      code: {type: string, pattern: '^[0-9]{4,12}$', description: 'Security code the source computer shows for challenge_id (aglit access codes on that computer).'}
       path: {type: string, minLength: 1, maxLength: 4096, description: 'Absolute project directory on this employee computer. Initialization creates missing directories and enables account sync.'}
       page: {type: string, minLength: 1, maxLength: 512, pattern: '^(?:[A-Za-z0-9][A-Za-z0-9_-]{0,80}/)*[A-Za-z0-9][A-Za-z0-9_-]{0,80}\.md$', description: 'Page path relative to .aglit/wiki. Omit to open index.md when that page exists.'}
       commit_sha: {type: string, pattern: '^(?:[a-f0-9]{40}|local)$', description: 'Optional end commit for the cumulative dev swarm review. Use local only to review the selected checkout’s working tree. Omit to review through the latest published commit.'}
@@ -312,6 +314,19 @@ $defs:
               properties:
                 title: {type: string}
                 overview: {type: string}
+                merge_candidate:
+                  type: object
+                  required: [key, commits]
+                  properties:
+                    key: {type: string, minLength: 1}
+                    commits:
+                      type: array
+                      minItems: 1
+                      uniqueItems: true
+                      items: {type: string, pattern: '^[a-f0-9]{40}$'}
+                evidence_commits:
+                  type: array
+                  items: {type: string, pattern: '^[a-f0-9]{40}$'}
                 files:
                   type: array
                   items:
@@ -343,7 +358,7 @@ $defs:
                     properties:
                       title: {type: string}
                       url: {type: string}
-                      kind: {type: string, enum: [image, video]}
+                      kind: {type: string, enum: [image, video, audio, artifact]}
           recently_merged:
             type: array
             items:

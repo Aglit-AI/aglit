@@ -12,10 +12,13 @@ import { ChatMessageSender, isDesktopRestartNotice, resolveMessageContentText, t
 import type { ChatScope } from './ChatScreenStage';
 
 type AskScope = ChatScope & { taskId?: string };
-type OriginScope = AskScope & { creation?: { taskId: string; before: number } };
+type HistoricalScope = ChatScope & { historyHandoffId: string };
+type OriginScope = AskScope & { creation?: { taskId: string; before: number }; historyHandoffId?: string };
+type ReadChat = typeof runtimeAPI.instance.getChat;
 type TaskOrigin = ChatScope & { taskId: string };
 type OriginalMessage = { text: string; sender: string };
-type ChatAsk = { message?: OriginalMessage; taskId?: string; agentName?: string; forwarding?: ChatScope };
+type RequestTurn = OriginalMessage & { timestamp: number; taskLaunch: boolean };
+type ChatAsk = { message?: RequestTurn; taskId?: string; agentName?: string; forwarding?: ChatScope; predecessor?: HistoricalScope };
 type TaskLineage = {
   id: string;
   createdAt?: string;
@@ -48,7 +51,7 @@ function readMessageText(value: string) {
 
 function readRequestTurn(message: AssistantChainMessage) {
   if (message.role !== 'user' || message.hidden || message.status === 'queued') return;
-  const { source, completionProofFollowUp } = message.metadata ?? {};
+  const { source, sourceDetail, completionProofFollowUp } = message.metadata ?? {};
   if (completionProofFollowUp === true || source === 'agent_coordination' ||
       source === 'hidden_queued_user_message' || source === 'task_provider_recovery' ||
       source === 'native_user_input_pending' || source === 'pending_todo_automation' || source === 'task_lifecycle' ||
@@ -57,30 +60,50 @@ function readRequestTurn(message: AssistantChainMessage) {
   if (/^Hint:\s/.test(text) || isDesktopRestartNotice({ role: message.role, content: text })) return;
   const body = text || message.attachments?.map(attachment => attachment.name).filter(Boolean).join(', ');
   if (!body) return;
+  const taskLaunch = source === 'p1_chat' && sourceDetail === 'background_task_execution';
   return {
     text: body.replace(/\s+/g, ' '),
-    sender: resolveMessageSenderLabel({ message, isAssistantMessage: false }),
+    sender: taskLaunch ? 'Task automation' : resolveMessageSenderLabel({ message, isAssistantMessage: false }),
     timestamp: Date.parse(String(message.timestamp)),
+    taskLaunch,
   };
 }
 
-async function readChatAsk(scope: OriginScope, signal: AbortSignal): Promise<ChatAsk> {
-  const { deviceId, employeeId, sessionId, creation } = scope;
+function sameChatScope(left: ChatScope, right: ChatScope) {
+  return left.deviceId === right.deviceId && left.employeeId === right.employeeId && left.sessionId === right.sessionId;
+}
+
+async function readChatAsk(scope: OriginScope, signal: AbortSignal, getChat: ReadChat): Promise<ChatAsk> {
+  const { deviceId, employeeId, sessionId, creation, historyHandoffId } = scope;
   let messageOffset = 0;
   let messageCursor: string | undefined;
   let firstTurn: ReturnType<typeof readRequestTurn>;
   let hasMultipleTurns = false;
   for (;;) {
-    const response = await runtimeAPI.instance.getChat(sessionId, employeeId, {
+    const response = await getChat(sessionId, employeeId, {
       includeMessages: true, includeToolExecutions: false, messageLimit: 50, messageOffset, messageCursor,
-    }, deviceId, { signal, revalidateAuthorization: true, notificationRead: true, timeoutMs: 10_000 });
+      historyHandoffId, compactHistory: historyHandoffId ? true : undefined,
+    }, deviceId, { signal, revalidateAuthorization: true, notificationRead: !historyHandoffId, timeoutMs: 10_000 });
     const conversation = resolveRuntimeChatConversation(response);
     if (response.success === false || !conversation?.sessionContext || conversation.id !== sessionId || conversation.employeeId !== employeeId ||
-        !customerHostChatDeviceMatches(deviceId, conversation.sessionContext?.deviceId, conversation.employeeId)) {
+        !customerHostChatDeviceMatches(deviceId, conversation.sessionContext.deviceId, conversation.employeeId) ||
+        (historyHandoffId && (conversation.sessionContext.historyHandoffId !== historyHandoffId ||
+          conversation.sessionContext.deviceId !== deviceId))) {
       throw new Error('The original chat could not be verified.');
     }
-    const { hasOlderMessages, nextMessageCursor, nextMessageOffset, totalMessages, taskId } = conversation.sessionContext;
+    const { hasOlderMessages, nextMessageCursor, nextMessageOffset, totalMessages, taskId,
+      taskReassignmentHistory } = conversation.sessionContext;
     const agentName = conversation.agentName?.trim();
+    if (!creation && taskReassignmentHistory?.length) {
+      let predecessor: HistoricalScope | undefined;
+      for (let index = taskReassignmentHistory.length - 1; index >= 0; index--) {
+        const move = taskReassignmentHistory[index];
+        if (sameChatScope(move.destination, predecessor ?? scope)) {
+          predecessor = { ...move.source, historyHandoffId: move.id };
+        }
+      }
+      if (predecessor) return { agentName, taskId, predecessor };
+    }
     const forwarding = readChatForwardingTarget(conversation, sessionId, scope);
     for (const message of conversation.messages) {
       const candidate = readRequestTurn(message);
@@ -89,6 +112,7 @@ async function readChatAsk(scope: OriginScope, signal: AbortSignal): Promise<Cha
         firstTurn = candidate;
         break;
       }
+      if (candidate.taskLaunch) continue;
       if (message.subtasks?.some(link => link.taskId === creation.taskId && link.parentSessionId === sessionId &&
           (!link.parentMessageId || link.parentMessageId === message.id))) return { message: candidate, agentName };
       if (candidate.timestamp > creation.before) continue;
@@ -111,7 +135,7 @@ async function readChatAsk(scope: OriginScope, signal: AbortSignal): Promise<Cha
   }
 }
 
-async function readOriginScope(scope: ChatScope, taskId: string, signal: AbortSignal): Promise<OriginScope | undefined> {
+async function readTaskLineage(scope: ChatScope, taskId: string, signal: AbortSignal): Promise<TaskLineage> {
   const result = await executeTool({
     toolName: 'p1_task', args: { action: 'get', taskId }, ...scope, persistExecution: false,
     signal: AbortSignal.any([signal, AbortSignal.timeout(8_000)]),
@@ -119,8 +143,11 @@ async function readOriginScope(scope: ChatScope, taskId: string, signal: AbortSi
   });
   const task = result.data?.task as TaskLineage | undefined;
   if (!result.success || task?.id !== taskId) throw new Error('The original task could not be verified.');
-  const origin = task.reassignmentOrigin;
-  if (origin?.taskId === taskId && origin.deviceId && origin.employeeId && origin.sessionId) return origin;
+  return task;
+}
+
+function readOriginScope(scope: ChatScope, task: TaskLineage): OriginScope | undefined {
+  const taskId = task.id;
   const execution = task.delegatedExecution;
   const createdBefore = Date.parse(task.createdAt ?? '');
   if (execution?.taskId === taskId && execution.originSessionId &&
@@ -145,41 +172,66 @@ async function readOriginScope(scope: ChatScope, taskId: string, signal: AbortSi
   }
 }
 
-async function readOriginalAsk(scope: AskScope, signal: AbortSignal) {
+export async function readOriginalAsk(scope: AskScope, signal: AbortSignal,
+  getChat: ReadChat = (...args) => runtimeAPI.instance.getChat(...args)) {
   let unavailable = false;
   let agentName: string | undefined;
   const visited = new Set<string>();
   let current: OriginScope | undefined = scope;
   let taskId = scope.taskId;
+  let reachedReassignmentOrigin = false;
   for (let hop = 0; current && hop < 5; hop++) {
-    const key = JSON.stringify([current.deviceId, current.employeeId, current.sessionId, current.creation?.taskId]);
+    const key = JSON.stringify([current.deviceId, current.employeeId, current.sessionId, current.historyHandoffId, current.creation?.taskId]);
     if (visited.has(key)) break;
     visited.add(key);
-    const chat: ChatAsk | undefined = await readChatAsk(current, signal).catch(() => {
+    const chat: ChatAsk | undefined = await readChatAsk(current, signal, getChat).catch(() => {
       signal.throwIfAborted();
       unavailable = true;
       return undefined;
     });
     if (hop === 0) agentName = chat?.agentName;
-    if (chat?.message) return { agentName, message: chat.message, unavailable: false };
-    if (current.creation) break;
-    if (chat?.forwarding) {
+    const message = chat?.message;
+    if (current.creation) return { agentName, message, unavailable };
+    taskId = current.taskId ?? chat?.taskId ?? taskId;
+    if (chat?.predecessor) {
+      current = chat.predecessor;
+      reachedReassignmentOrigin = true;
+      continue;
+    }
+    if (current.historyHandoffId) {
+      return { agentName, message: message?.taskLaunch ? undefined : message, unavailable: unavailable || !message || message.taskLaunch };
+    }
+    let task: TaskLineage | undefined;
+    if (taskId) {
+      try {
+        task = await readTaskLineage(current, taskId, signal);
+      } catch {
+        signal.throwIfAborted();
+        unavailable = true;
+      }
+    }
+    const origin = task?.reassignmentOrigin;
+    if (origin && origin.taskId === taskId && origin.deviceId && origin.employeeId && origin.sessionId) {
+      current = { ...origin, historyHandoffId: current.sessionId };
+      reachedReassignmentOrigin = true;
+      continue;
+    }
+    if (message && !message.taskLaunch && (task || !taskId)) {
+      return { agentName, message, unavailable: false };
+    }
+    const inherited: OriginScope | undefined = task ? readOriginScope(current, task) : undefined;
+    if (inherited) {
+      current = inherited;
+      continue;
+    }
+    if (!reachedReassignmentOrigin && chat?.forwarding) {
       current = chat.forwarding;
       continue;
     }
-    taskId = chat?.taskId || taskId;
-    if (!taskId) break;
-    try {
-      const origin = await readOriginScope(current, taskId, signal);
-      current = origin;
-      taskId = origin?.taskId || taskId;
-    } catch {
-      signal.throwIfAborted();
-      unavailable = true;
-      break;
-    }
+    if (message?.taskLaunch) unavailable = true;
+    break;
   }
-  return { agentName, message: undefined, unavailable };
+  return { agentName, message: undefined, unavailable: unavailable || reachedReassignmentOrigin };
 }
 
 export function useNotificationOriginalAsk(scope: AskScope) {
@@ -202,10 +254,14 @@ export function useNotificationOriginalAsk(scope: AskScope) {
 export function NotificationOriginalAsk({ scope }: { scope: AskScope }) {
   const { data: ask, isError, isPending } = useNotificationOriginalAsk(scope);
   if (!scope.deviceId || !scope.employeeId || !scope.sessionId) return null;
-  const message = ask?.message;
+  return <NotificationOriginalMessage message={ask?.message} unavailable={isError || ask?.unavailable} pending={isPending} />;
+}
+
+export function NotificationOriginalMessage({ message, unavailable, pending }: {
+  message?: OriginalMessage; unavailable?: boolean; pending?: boolean;
+}) {
   if (!message) {
-    const status = isError || ask?.unavailable ? 'Could not load the original message.' :
-      isPending ? 'Loading original message…' : null;
+    const status = unavailable ? 'Could not load the original message.' : pending ? 'Loading original message…' : null;
     return status && <p role="status" className="text-xs text-[var(--aglit-color-secondary)]">{status}</p>;
   }
   return <UserCard data-notification-original-ask data-swipe-ignore aria-label="Original message"

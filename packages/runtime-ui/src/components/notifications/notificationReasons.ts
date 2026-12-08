@@ -20,7 +20,8 @@
  *                          mark it complete. One per task chat.
  *   invitation             Someone invited you to a team. One per invitation.
  */
-export const NOTIFICATION_REASONS = ['approval', 'question', 'reply', 'stopped', 'review', 'invitation', 'approval_other_person'] as const;
+export const OPERATIONAL_REASONS = ['pipeline_hold', 'pipeline_failed', 'pipeline_cancelled', 'employee_unreachable', 'host_memory_pressure'] as const;
+export const NOTIFICATION_REASONS = ['approval', 'question', 'reply', 'stopped', 'review', 'invitation', 'approval_other_person', ...OPERATIONAL_REASONS] as const;
 export type NotificationReason = typeof NOTIFICATION_REASONS[number];
 export type NotificationReasonCounts = Record<NotificationReason, number>;
 
@@ -33,6 +34,11 @@ const WORDS: Record<NotificationReason, { label: string; one: string; many: stri
   stopped: { label: 'Stopped', one: 'stopped', many: 'stopped' },
   review: { label: 'Ready for review', one: 'to review', many: 'to review' },
   invitation: { label: 'Team invitation', one: 'invitation', many: 'invitations' },
+  pipeline_hold: { label: 'Pipeline on hold', one: 'pipeline on hold', many: 'pipelines on hold' },
+  pipeline_failed: { label: 'Pipeline run failed', one: 'failed run', many: 'failed runs' },
+  pipeline_cancelled: { label: 'Pipeline run cancelled', one: 'cancelled run', many: 'cancelled runs' },
+  employee_unreachable: { label: 'Employee unreachable', one: 'unreachable computer', many: 'unreachable computers' },
+  host_memory_pressure: { label: 'Computer low on memory', one: 'computer low on memory', many: 'computers low on memory' },
 };
 
 export const notificationReasonLabel = (reason: NotificationReason) => WORDS[reason].label;
@@ -45,6 +51,8 @@ type RowShape = { kind?: string; canApprove?: boolean; openTodoCount?: number };
  * reply), a stopped chat (it carries openTodoCount) or a chat ready for review.
  */
 export function notificationReasonOf(row: RowShape): NotificationReason {
+  const operational = OPERATIONAL_REASONS.find(reason => reason === row.kind);
+  if (operational) return operational;
   if (row.kind === 'approval') return row.canApprove === false ? 'approval_other_person' : 'approval';
   if (row.kind === 'clarification') return 'question';
   if (row.kind === 'reply') return 'reply';

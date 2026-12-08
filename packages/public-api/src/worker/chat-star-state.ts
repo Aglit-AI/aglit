@@ -1,5 +1,5 @@
 import type { DurableObjectNamespace, DurableObjectState } from '@cloudflare/workers-types';
-import { chatStarKey, parseChatStarChoice, parsePersistedChatStarChoice, type PublicApiChatStarChoice } from './chat-star-choice';
+import { chatStarKey, parseChatStarChoice, type PublicApiChatStarChoice } from './chat-star-choice';
 
 export type ChatStarStateEnv = { USER_CHAT_STARS?: DurableObjectNamespace };
 
@@ -11,7 +11,7 @@ export class UserChatStarState {
     if (new URL(request.url).pathname !== '/choices')
       return new Response('Not found', { status: 404 });
     if (request.method === 'GET') {
-      const choices = new Map<string, { choice: PublicApiChatStarChoice; canonical: boolean }>();
+      const choices: PublicApiChatStarChoice[] = [];
       let startAfter: string | undefined;
       do {
         const page = await this.ctx.storage.list<PublicApiChatStarChoice>({
@@ -20,17 +20,15 @@ export class UserChatStarState {
           ...(startAfter ? { startAfter } : {}),
         });
         for (const [storageKey, raw] of page) {
-          const choice = parsePersistedChatStarChoice(raw);
+          const choice = parseChatStarChoice(raw);
           // One unreadable saved entry must not hide every other star (it returned 503
           // on each page load). Skip it; the valid entries are still listed.
-          if (!choice) continue;
-          const key = chatStarKey(choice);
-          const canonical = storageKey === 'choice:' + key;
-          if (canonical || !choices.has(key)) choices.set(key, { choice, canonical });
+          if (!choice || storageKey !== 'choice:' + chatStarKey(choice)) continue;
+          choices.push(choice);
         }
         startAfter = page.size === 100 ? [...page.keys()].pop() : undefined;
       } while (startAfter);
-      return Response.json({ choices: [...choices.values()].map(entry => entry.choice) });
+      return Response.json({ choices });
     }
     return new Response('Method not allowed', { status: 405 });
   }

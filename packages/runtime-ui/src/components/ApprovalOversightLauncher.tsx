@@ -1,4 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
+import { buildRemoteBrowserRoutePath } from '@aglit-ai/types';
+import { useQuery } from '@tanstack/react-query';
+import { usePipelineNotices } from './notifications/DeploysTab';
+import { deviceNotices } from './notifications/operationalNotices';
+import { readFleet } from './tasks/FleetHealthDialog';
 
 import { Bell } from 'lucide-react';
 
@@ -57,7 +62,17 @@ export function ApprovalOversightLauncher({
     partial.length ? `Couldn’t finish checking notifications on ${partial.join(', ')}.` : '',
   ].filter(Boolean).join(' ');
   const teamInvitations = useTeamInvitations();
-  const attentionState = useNotificationAttention({ items, todoChats, reviewChats, teamInvitations, isOpen: open });
+  const live = open || visible;
+  const pipelines = usePipelineNotices(live);
+  const health = useQuery({
+    queryKey: ['notification-fleet', scope], enabled: live && hasDevices,
+    staleTime: 60_000, refetchInterval: live ? 120_000 : false, retry: false,
+    queryFn: ({ signal }) => readFleet(undefined, AbortSignal.any([signal, AbortSignal.timeout(60_000)])),
+  });
+  const snapshot = health.isError ? undefined : health.data?.snapshot;
+  const operational = [...pipelines, ...deviceNotices(snapshot?.devices ?? [],
+    Date.parse(snapshot?.observed_at ?? ''), deviceId => buildRemoteBrowserRoutePath('deviceHome', { deviceId }))];
+  const attentionState = useNotificationAttention({ items, todoChats, reviewChats, teamInvitations, isOpen: open, operational });
   // Computers still loading their cards contribute their early counts.
   const actionCount = (attentionState.actionCount ?? 0) + pendingCount;
   useEffect(() => setOpen(false), [scope]);
