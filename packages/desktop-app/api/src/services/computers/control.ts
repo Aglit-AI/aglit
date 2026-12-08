@@ -239,8 +239,10 @@ export async function resumeVmsInterruptedByHost(): Promise<Array<{ computer: Vm
   const resumed: Array<{ computer: VmComputer; result: VmResult }> = [];
   // The engine's leftover running record is the evidence, not the catalog: a
   // vm-list after startup may already have recorded the dead engine as stopped.
+  // 'starting' counts too: a Windows guest whose host enrollment check never
+  // finished stays 'starting', and an update then left it stopped (Eglit, 2026-12-08).
   for (const computer of new ComputerStore(profile).list().computers) {
-    if (computer.kind !== 'vm' || computer.platform !== platform || !['running', 'stopped'].includes(computer.state.status)) continue;
+    if (computer.kind !== 'vm' || computer.platform !== platform || !['running', 'starting', 'stopped'].includes(computer.state.status)) continue;
     if (!await vm.interruptedByHost(computer)) continue;
     let result: VmResult;
     try {
