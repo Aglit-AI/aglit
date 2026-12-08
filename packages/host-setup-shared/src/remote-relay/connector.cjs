@@ -20,10 +20,13 @@ function startDeviceRelay(config){
   const url=new URL(CONNECT_PATH,origin);url.protocol=url.protocol==='https:'?'wss:':'ws:';
   const socket=new WebSocket(url,config.shared ? sharedRelayProtocol : 'aglit-relay-v1',{ca:config.ca,followRedirects:false,handshakeTimeout:10000,maxPayload:config.shared ? MAX_FRAME_BYTES+ROUTE_BYTES : 65540,perMessageDeflate:false,headers:{'x-aglit-device-id':config.deviceId,'x-aglit-request-timestamp':timestamp,'x-aglit-request-nonce':nonce,'x-aglit-signed-path':CONNECT_PATH,'x-aglit-body-sha256':bodySha256,'x-aglit-request-signature':config.sign(Buffer.from(canonical)),'x-aglit-signature-version':'v1','x-aglit-signature-algorithm':'RSA-SHA256'}});
   const owned={socket,pipe:null};current=owned;
+  // A half-open socket never emits 'close'; ping it so a dead relay reconnects instead of reading as connected.
+  let alive=true;const liveness=setInterval(()=>{if(!alive)return socket.terminate();alive=false;try{socket.ping();}catch{socket.terminate();}},30000);liveness.unref?.();
+  socket.on('pong',()=>{alive=true;});
   socket.on('open',()=>{if(stopping)return socket.terminate();owned.pipe=config.shared ? attachHttpRelay(socket,config.localPort) : channel(socket,{initiator:false,target:config.localPort});connected=true;clearTimeout(deadline);resolveReady();config.onState?.(true);});
   socket.on('error',()=>{});
   socket.on('unexpected-response',(_request,response)=>{response.resume();socket.terminate();});
-  socket.on('close',()=>{owned.pipe?.close();if(current===owned){connected=false;config.onState?.(false);if(!stopping){retry=setTimeout(attempt,2000+Math.floor(Math.random()*2000));retry.unref?.();}}});
+  socket.on('close',()=>{clearInterval(liveness);owned.pipe?.close();if(current===owned){connected=false;config.onState?.(false);if(!stopping){retry=setTimeout(attempt,2000+Math.floor(Math.random()*2000));retry.unref?.();}}});
  }
  attempt();return {ready,done,stop,get connected(){return connected;}};
 }
