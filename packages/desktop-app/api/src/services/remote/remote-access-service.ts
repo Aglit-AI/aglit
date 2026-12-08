@@ -1087,8 +1087,17 @@ export class RemoteAccessService extends EventEmitter {
 
   private async getRegisteredDeviceInfo(): Promise<RegisteredRemoteAccessDeviceInfo> {
     const deviceId = await this.getRegisteredDeviceId();
-    const employee = await container.resolve<{ getInstalledEmployee(): Promise<{ name: string }> }>('EmployeeManagementService').getInstalledEmployee();
-    const info = await getDetailedDeviceInfo(this.getDevelopmentEmployeeName() ?? employee.name);
+    const employee = await container.resolve<{ getInstalledEmployee(): Promise<{ name: string }> }>('EmployeeManagementService')
+      .getInstalledEmployee().catch(async error => {
+        // A CLI mini computer registers before its first model setup: that setup
+        // reads the team's model pool, and joining the team needs this
+        // registration. Until then it is named by its machine.
+        const miniComputer = process.argv.includes('--aglit-mini-computer-cli') && process.env.AGLIT_LOCAL_GUEST === '1';
+        if (miniComputer && !readInstalledEmployeeIdentity(this.storageManager.userDataPath) &&
+            !await this.storageManager.get('customer-local-guest-configuration-v1', 'agent')) return null;
+        throw error;
+      });
+    const info = await getDetailedDeviceInfo(this.getDevelopmentEmployeeName() ?? employee?.name ?? os.hostname().replace(/\.local$/, ''));
     return {
       ...info,
       deviceId,
