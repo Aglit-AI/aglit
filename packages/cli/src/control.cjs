@@ -134,7 +134,7 @@ function control(configPath, action, fields = {}, sdkRequest, readTimeoutMs) {
       // The native SSH owner can retry a 15s registration read before returning.
       // Connect also admits the device and opens its authenticated WebSocket.
       : ['vm-init','vm-start'].includes(action) ? (process.platform === 'darwin' ? 6 * 60 : 140) * 60000
-      : action === 'vm-stop' ? 4 * 60000
+      : ['vm-stop','vm-guest'].includes(action) ? 4 * 60000
       : ['vm-view','vm-ssh'].includes(action) ? 75_000
       : action === 'ssh-exchange' ? 45_000
       : action === 'ssh-connect' ? 75_000

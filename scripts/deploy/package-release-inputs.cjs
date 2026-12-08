@@ -442,6 +442,7 @@ function releaseInputs(packageName,platform,readManifest){
   // These relative/native imports are outside host-app's npm dependency graph.
   paths.add('packages/desktop-app/api/src/services/user/account-server-service.ts');
   paths.add('packages/desktop-app/api/src/services/computers/control.ts');
+  paths.add('packages/desktop-app/api/src/services/computers/vm.ts');
   paths.add('packages/desktop-app/api/src/services/devices/operations-health-db.cjs');
   paths.add('packages/model-proxy-service/src/oauth-proxy-library.ts');
   paths.add('packages/model-proxy-service/src/grok-browser-oauth.ts');
@@ -530,6 +531,8 @@ function releaseInputs(packageName,platform,readManifest){
   for(const name of ['customer-vm-controller-main.ts','customer-controller-storage.ts','customer-controller-storage-preparation.ts','customer-local-os-owner.ts','customer-mac-store-consumer.ts','customer-mac-store-custody.ts','customer-windows-setup.ts','customer-windows-guest-runtime.ts','customer-mac-store-runtime.ts','customer-development-guest-baseline.ts','customer-mac-store-enrollment.ts','customer-mac-guest-authority.ts','local-mac-guest.ts','customer-mac-store-image.ts','customer-windows-custody.ts','customer-windows-openvmm-custody.ts','desktop-windows-vm-runtime.ts','customer-host-package.ts','customer-cli-bootstrap.ts','customer-windows-native.ts','customer-windows-acquisition.ts','customer-windows-iso.ts','customer-windows-setup-main.ts','customer-windows-setup-storage.ts','customer-windows-host-transport.ts','customer-windows-openvmm-assets.ts','customer-windows-profile-acl.ts','customer-windows-private-custody.ts','windows-npm-guest-application.ts'])paths.add('packages/desktop-app/electron/'+name);
   // customer-mac-store-runtime.ts reports VM failures through this shared helper.
   paths.add('packages/desktop-app/electron/vm-error-chain.ts');
+  // customer-mac-store-custody.ts signs host VM access grants with this shared format.
+  paths.add('packages/desktop-app/electron/mini-computer-host-access.ts');
   // prepare-signed-computer-use-container.cjs reads the macOS usage descriptions from this manifest.
   paths.add('packages/desktop-app/package.json');
   if(platform==='mac'){

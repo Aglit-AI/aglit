@@ -9,7 +9,7 @@ const { control } = require('./control.cjs');
 const vmId = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const options = {
   list: ['json'],
-  init: ['json', 'new', 'name', 'disk-gb'],
+  init: ['json', 'new', 'name', 'disk-gb', 'account', 'anywhere-access'],
   start: ['json'],
   stop: ['json'],
   view: ['json'],
@@ -29,6 +29,8 @@ function parseVm(arguments_, values) {
   const diskGB = values['disk-gb'];
   if (diskGB !== undefined && (!/^[1-9][0-9]{1,3}$/.test(diskGB) || Number(diskGB) < 64 || Number(diskGB) > 1024))
     throw Error('Choose a VM disk size from 64 to 1024 GB.');
+  if (values.account !== undefined && (values.account.length > 254 || !/^[^\s@*]+@[^\s@*]+\.[^\s@*]+$/.test(values.account)))
+    throw Error('An individual account email address is required for --account.');
   if (values.command !== undefined && (!values.command.trim() || values.command.includes('\0')))
     throw Error('Provide a guest command for --command.');
   return {
@@ -82,6 +84,64 @@ async function ssh(connection, command, tty) {
   process.exitCode = code;
 }
 
+function readCode(email) {
+  if (!process.stdin.isTTY || !process.stderr.isTTY)
+    throw Error(`Run aglit vm init --account ${email} from an interactive terminal on this host to enter the sign-in code.`);
+  const rl = require('node:readline').createInterface({ input: process.stdin, output: process.stderr });
+  return new Promise(resolve => rl.question(`Enter the 6-digit Aglit sign-in code sent to ${email}: `, answer => { rl.close(); resolve(answer.trim()); }));
+}
+
+// The host finishes the guest's account, Anywhere Access and browser checks
+// through its VM custody, so nobody needs to work inside the VM.
+async function setupGuestAccount(configFile, id, values, log) {
+  const guest = async (guestAction, fields = {}) => {
+    const result = await control(configFile, 'vm-guest', { id, guest_action: guestAction, ...fields }).catch(error => {
+      if (/Unknown Computer Use command or field/.test(error.message))
+        throw Object.assign(Error('Update Aglit Desktop on this host to set up the VM account from here.'), { unavailable: true });
+      throw error;
+    });
+    if (result?.ok === false) throw Object.assign(Error(result.reason), { unavailable: result.code === 'not-available' });
+    return result.guest;
+  };
+  let state = await guest('status');
+  if (values.account && state.email && state.email.toLowerCase() !== values.account.toLowerCase())
+    throw Error(`The VM is signed in as ${state.email}, not ${values.account}. Its account was kept; sign it out in the VM to change it.`);
+  if (!state.email) {
+    if (!values.account) throw Error('The VM is not signed in to Aglit. Rerun with --account EMAIL to sign it in from this host.');
+    await guest('login', { email: values.account });
+    log(`Sent an Aglit sign-in code to ${values.account}.`);
+    for (let attempt = 1; !state.email; attempt++) {
+      const code = await readCode(values.account);
+      if (!/^\d{6}$/.test(code)) { if (attempt >= 3) throw Error('Sign-in code required. Rerun aglit vm init to get a new code.'); continue; }
+      try { await guest('login', { email: values.account, code }); state = await guest('status'); }
+      catch (error) {
+        if (attempt >= 3) throw Error(error.message.replace(/\.$/, '') + '. Rerun aglit vm init to get a new code.');
+        log(error.message.replace(/\.$/, '') + '. Check the code and try again.');
+      }
+    }
+    log(`Signed the VM in as ${state.email}.`);
+  }
+  // Aglit always runs with Anywhere Access; the host's custody enables it for its own VM.
+  if (state.enabled !== true) {
+    state = await guest('enable-access');
+    log('Enabled Anywhere Access in the VM from this host.');
+  }
+  const deadline = Date.now() + 90_000;
+  while (state.connected !== true && Date.now() < deadline) {
+    await delay(2000);
+    state = await guest('status');
+  }
+  const browser = await guest('browser-status');
+  const granted = !state.permissions?.supported || state.permissions.screenRecording === 'granted' && state.permissions.accessibility === 'granted';
+  const ready = state.enabled === true && state.connected === true && Boolean(state.deviceId) && browser.connected === true && granted;
+  if (!ready && values['anywhere-access'])
+    throw Error(!granted ? 'Screen Recording or Accessibility is not granted in the VM. Run aglit vm init with this VM ID again to repeat permission setup.'
+      : state.connected !== true ? 'Anywhere Access in the VM is enabled but not connected yet. Run aglit vm init with this VM ID again to recheck.'
+      : 'The Aglit Chrome extension in the VM is not connected. Run aglit vm init with this VM ID again to repair it.');
+  return { email: state.email, deviceId: state.deviceId ?? null, anywhereAccess: state.enabled === true ? (state.connected === true ? 'connected' : 'connecting') : 'off',
+    teamId: state.teamId ?? null, permissions: granted ? 'granted' : 'missing', browserExtension: browser.connected === true ? 'connected' : 'not-connected' };
+}
+
 async function runVm(arguments_, values, installation) {
   const { action, fields } = parseVm(arguments_, values);
   if (!fs.existsSync(path.join(installation.root, 'installation.json')))
@@ -95,6 +155,18 @@ async function runVm(arguments_, values, installation) {
     await ssh(result?.value, values.command, values.tty);
     return;
   }
+  if (action === 'init' && result?.status === 'running') {
+    const requested = Boolean(values.account || values['anywhere-access']);
+    const log = message => process.stderr.write(message + '\n');
+    try { result.guest = await setupGuestAccount(configFile, result.id, values, log); }
+    catch (error) {
+      // Without --account or --anywhere-access the VM itself is ready; report
+      // the unfinished account step and its next command instead of failing.
+      if (requested) throw Error(error.message + ' VM ID ' + result.id + '.');
+      result.guest = error.unavailable ? null : { email: null, anywhereAccess: 'unknown', reason: error.message,
+        nextAction: `aglit vm ${result.id} init --account EMAIL --anywhere-access` };
+    }
+  }
   if (values.json) process.stdout.write(JSON.stringify(result, null, 2) + '\n');
   else if (action === 'list') {
     if (!Array.isArray(result?.computers)) throw Error('Desktop returned an invalid VM list.');
@@ -102,7 +174,12 @@ async function runVm(arguments_, values, installation) {
       process.stdout.write(id + '\t' + name + '\t' + state.status + '\n');
     if (result.computers.length === 0) process.stdout.write('No VMs are registered to this Desktop profile. If the VM was created in Aglit Host, keep using that app until the original VM is migrated. Run aglit vm init only to create a new VM.\n');
   } else if (action === 'view') process.stdout.write('Opened the console for ' + result.name + '.\n');
-  else process.stdout.write(result.name + ' (' + result.id + ') is ' + result.status + '.\n');
+  else {
+    process.stdout.write(result.name + ' (' + result.id + ') is ' + result.status + '.\n');
+    if (result.guest) process.stdout.write(result.guest.email
+      ? `Signed in as ${result.guest.email}. Anywhere Access: ${result.guest.anywhereAccess}. Permissions: ${result.guest.permissions}. Chrome extension: ${result.guest.browserExtension}.\n`
+      : `${result.guest.reason} Run ${result.guest.nextAction} to finish setup from this host.\n`);
+  }
 }
 
 module.exports = { runVm };

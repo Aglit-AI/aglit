@@ -63,7 +63,7 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
     'models-grant': ['connection_id','device_id','identity_fingerprint'], 'models-revoke': ['connection_id','device_id','identity_fingerprint'],
     'models-prefer': ['connection_id'], 'models-remove': ['connection_id'], 'models-publish': ['connection_id','model_id','published'], 'models-unpublish-all': [],
     'models-test': ['connection_id', 'model_id', 'harness'],
-    'register-local-device': [], enable: ['requireTwoFactor'], disable: [], teams: [], 'open-teams': [], 'setup-team': ['name', 'teamId'], 'register-team': ['teamId', 'sourceTeamId', 'deviceId', 'accountEmail'],
+    'register-local-device': [], enable: ['requireTwoFactor'], 'host-access-grant': ['grant', 'signature'], disable: [], teams: [], 'open-teams': [], 'setup-team': ['name', 'teamId'], 'register-team': ['teamId', 'sourceTeamId', 'deviceId', 'accountEmail'],
     'team-transfer-request': ['sourceTeamId', 'targetTeamId'],
     'team-transfer-approve': ['requestId', 'deviceId', 'recipientEmail', 'fingerprint', 'leaveSourceWithoutManager'], 'enroll-team': ['teamId', 'codes'], pipelines: [], 'open-pipelines': [], invite: ['teamId', 'email'], uninstall: [],
   };
@@ -241,7 +241,8 @@ async function dispatch(request: ControlRequest, permissionSignal?: AbortSignal)
       throw Error('Invalid native mini computer request');
     const input = validateComputerUseInput(request.body);
     // A VM computer signs in, registers and joins teams from its own runtime, like this machine.
-    const macBrowser = process.platform === 'darwin' && ['browser-setup','browser-status'].includes(input.action);
+    // The host-access grant is verified in the mini computer runtime against its enrolled host key.
+    const macBrowser = process.platform === 'darwin' && ['browser-setup','browser-status','host-access-grant'].includes(input.action);
     if (!macBrowser && !['status','transport-status','update-status','update-prepare','update-accept',...COMPUTER_ACCOUNT_ACTIONS].includes(input.action))
       throw Error('This command is not available on a VM computer');
     return state.miniComputerControl(input, permissionSignal);

@@ -24,6 +24,21 @@ local dispatcher serializes catalog operations in the owning Desktop process.
 The file is replaced atomically; a corrupt catalog is reported, not overwritten.
 Only this profile owner should write it.
 
+The CLI's `vm-init` finishes guest setup in `initializeGuest`: guest runtime,
+permissions and the managed Chrome extension. `vm-guest` with `id` and
+`guest_action` (`status`, `login` with `email` and optional `code`,
+`enable-access`, `browser-status`) then sets up the guest's account from the
+host, over the VM's enrolled SSH transport. For `enable-access` the host signs
+a two-minute grant (`aglit-mini-computer-access-grant-v1`, SSH signature
+namespace `aglit-mini-computer-access-v1`) with the VM's enrolled host
+identity. It binds the VM ID, the guest's installation ID and owner marker
+hash, the signed-in email and device ID, and a single-use nonce. Only the
+original mini computer runtime accepts it, as `host-access-grant`, after
+checking it against the single enrolled key in the guest user's
+`authorized_keys`; it then enables Anywhere Access without the local approval
+dialog. Physical computers do not accept the action and keep their dialog.
+Windows VMs do not offer `vm-guest` yet.
+
 Signed Apple Silicon direct Desktop packages can include the native Virtualization
 engine and the vendor guest bootstrap. The native release builder accepts the operator's
 existing sealed AglitVendorBootstrap bundle manifest at

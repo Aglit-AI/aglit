@@ -576,7 +576,9 @@ aglit vm list
 aglit vm init
 aglit vm init --new --name "Design"
 aglit vm init --new --name "Design" --disk-gb 64
+aglit vm init --new --name "Design" --account OWNER_EMAIL --anywhere-access
 aglit vm VM_ID init
+aglit vm VM_ID init --account OWNER_EMAIL --anywhere-access
 aglit vm start VM_ID
 aglit vm view VM_ID
 aglit vm ssh VM_ID
@@ -595,13 +597,30 @@ aglit vm stop VM_ID
   download. Provisioning still checks free space before importing and growing
   the disk.
 - `aglit vm VM_ID init` starts the specified VM if necessary and runs its
-  guest setup. It uses the existing guest installation, enrollment and
-  supported permissions. If setup needs attention, open the VM console and
-  retry using the same ID. The VM can sign in to Aglit from inside the guest.
+  guest setup from the host: it installs the guest's Aglit runtime, grants
+  Screen Recording and Accessibility, and installs and connects the Aglit
+  Chrome extension. On macOS it then finishes the guest's account from the
+  host, so nobody has to work inside the VM:
+  - `--account OWNER_EMAIL` signs the VM in to that Aglit account. A code is
+    sent to the address; type it in the host terminal. A VM that is already
+    signed in to another account is left unchanged and init stops.
+  - Anywhere Access is turned on for a signed-in VM. The host decides this
+    through its VM custody: it signs a short-lived grant with the SSH key the
+    VM enrolled, and only that VM's host-installed runtime accepts it, so no
+    "Enable Anywhere Access" dialog appears in the guest. Physical computers
+    still ask in their own local dialog.
+  - `--anywhere-access` makes init fail unless the VM ends signed in, with
+    Anywhere Access connected, permissions granted and the Chrome extension
+    connected. Without it, init reports what is still missing and the command
+    to finish it.
+  The app the host installs is the VM's only Aglit owner. If another Aglit
+  Desktop is running inside the VM, init stops at once and asks you to quit it.
+  If setup needs attention, open the VM console and retry using the same ID.
   If the Mac host cannot reach a booted VM over SSH, check Aglit under
   System Settings > Privacy & Security > Local Network on the host, then
   retry setup with the same VM ID. A successful `init` does not enroll the VM
-  in a team or verify remote access.
+  in a team. Windows VMs still sign in and enable Anywhere Access inside the
+  guest, as described below.
 - `aglit vm view [VM_ID]` opens the running VM's virtual monitor on the
   physical host. You can open it during first boot, before guest enrollment
   or Aglit setup. Wait for the hypervisor to start the display if the VM is
@@ -615,7 +634,8 @@ aglit vm stop VM_ID
   You can omit the ID for these commands, view or SSH when your profile
   contains exactly one VM. Run `aglit vm list` to find the exact ID.
 
-To set up the account in the guest, run the commands below inside it. Use
+To set up the account from inside a Windows guest, or to manage a guest's
+account later, run the commands below inside it. Use
 `aglit` for a standard Desktop installation. A guest initialized by `aglit vm
 VM_ID init` already has a private CLI. Use its existing launcher from the
 guest's terminal or after connecting with `aglit vm ssh VM_ID`.

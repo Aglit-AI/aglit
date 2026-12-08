@@ -8,10 +8,14 @@ export type VmResult<Value = void> = { ok: true; value: Value } | {
 
 export type VmObservation = 'unallocated' | 'setup-stopped' | 'setup-running' | 'stopped' | 'running' | 'unresolved';
 
+export type VmGuestAccountAction = 'status' | 'login' | 'enable-access' | 'browser-status';
+
 export type VmSshConnection = { executable: string; args: string[] };
 
 export interface VmModule {
   initializeGuest?(computer: VmComputer): Promise<VmResult>;
+  /** Account and Anywhere Access in the running guest, decided by the host's VM custody. */
+  guestAccount?(computer: VmComputer, action: VmGuestAccountAction, fields: Record<string, string>): Promise<VmResult<Record<string, unknown>>>;
   view?(computer: VmComputer): Promise<VmResult>;
   ssh?(computer: VmComputer): Promise<VmResult<VmSshConnection>>;
   checkAvailability?(): Promise<VmResult>;

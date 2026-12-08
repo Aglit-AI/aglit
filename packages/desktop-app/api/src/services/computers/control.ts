@@ -6,7 +6,7 @@ import { computerSetupDefaultDiskGB, parseComputerSetupResources } from '../../.
 import { computerIdPattern, computerNamePattern, employeeIdPattern, type VmComputer } from './model';
 import { admitVmStart, occupiesVmCapacity } from './running-policy';
 import { ComputerStore, supportsThisMachine } from './store';
-import { desktopVmModule, unavailableVm, type VmModule, type VmResult } from './vm';
+import { desktopVmModule, unavailableVm, type VmGuestAccountAction, type VmModule, type VmResult } from './vm';
 
 export const computerControlFields = {
   'computers-list': [],
@@ -23,6 +23,7 @@ export const vmCliControlFields = {
   'vm-stop': ['id'],
   'vm-view': ['id'],
   'vm-ssh': ['id'],
+  'vm-guest': ['id', 'guest_action', 'email', 'code'],
 } satisfies Record<string, string[]>;
 
 declare const __AGLIT_DESKTOP_VM_ONLY__: boolean;
@@ -108,7 +109,7 @@ export async function executeVmCliControl(input: Record<string, string>, scope: 
   };
   const vm = desktopVmModule(profile, platform);
   if (!vm) return unavailableVm(platform);
-  if (input.action === 'vm-view' || input.action === 'vm-ssh') {
+  if (input.action === 'vm-view' || input.action === 'vm-ssh' || input.action === 'vm-guest') {
     // A console or SSH session may be needed while setup waits on a guest
     // prompt. Both paths recheck live native custody before connecting.
     await scope.assertCurrent();
@@ -119,6 +120,19 @@ export async function executeVmCliControl(input: Record<string, string>, scope: 
       return viewed.ok ? { id: computer.id, name: computer.name, viewed: true } : viewed;
     }
     if (input.action === 'vm-ssh' && vm.ssh) return vm.ssh(computer);
+    if (input.action === 'vm-guest') {
+      const action = input.guest_action as VmGuestAccountAction;
+      if (!['status', 'login', 'enable-access', 'browser-status'].includes(action) ||
+          (action === 'login' ? typeof input.email !== 'string' || input.email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.email) ||
+            input.code !== undefined && !/^\d{6}$/.test(input.code) : input.email !== undefined || input.code !== undefined))
+        throw Error('Invalid VM guest account request.');
+      if (computer.state.status !== 'running') throw Error('Start the VM before setting up its account.');
+      if (!vm.guestAccount) return { ok: false, code: 'not-available', reason: 'Host-driven guest account setup is not available for this VM platform yet.' };
+      const fields: Record<string, string> = action === 'login'
+        ? { provider_id: 'email', email: input.email, ...(input.code ? { code: input.code } : {}) } : {};
+      const result = await vm.guestAccount(computer, action, fields);
+      return result.ok ? { id: computer.id, name: computer.name, guest: result.value } : { ...result, id: computer.id };
+    }
     return { ok: false, code: 'not-available', reason: 'This VM action is unavailable on the installed Desktop build.' };
   }
 

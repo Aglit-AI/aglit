@@ -10,6 +10,7 @@ import { LocalMacGuestController } from './local-mac-guest';
 import { CustomerMacStoreCustody } from './customer-mac-store-custody';
 import { admitDesktopMacVmRuntime } from './customer-mac-store-runtime';
 import { describeVmErrorChain, userFacingVmMessage } from './vm-error-chain';
+import { customerGuestAppInstallStepMessage } from '../../host-setup-shared/src/contracts/customer-guest-app-install-failure';
 
 const namespace = 'customer-mac-store-guest-v1';
 const bootstrapKey = 'desktop-runtime-ready';
@@ -131,6 +132,10 @@ export function createDesktopMacVmModule(input:{profile:string;version:string;as
         const retry = provision ? `aglit vm ${computer.id} init` : `aglit vm start ${computer.id}`;
         return failed(`The Mac host could not reach the VM over SSH. On the host, check Aglit in System Settings > Privacy & Security > Local Network and confirm the guest is running before retrying with ${retry}. The original files were preserved.`);
       }
+      // The host-installed CLI runtime is the guest's only Aglit owner.
+      for(let cause:unknown=error,depth=0;cause instanceof Error&&depth<6;cause=(cause as Error&{cause?:unknown}).cause,depth++)
+        if((cause as Error&{guestCommandFailure?:{installStep?:string}}).guestCommandFailure?.installStep==='legacy-desktop')
+          return failed(customerGuestAppInstallStepMessage('legacy-desktop')+` Then run aglit vm ${computer.id} init.`);
       const detail=userFacingVmMessage(error);
       return failed(detail?`${detail} The original files were preserved.`
         :`The macOS VM or its guest runtime could not finish starting (${stage}). The original files were preserved.`);
@@ -164,6 +169,16 @@ export function createDesktopMacVmModule(input:{profile:string;version:string;as
       } catch (error) {
         console.error(`[Desktop macOS VM] Guest setup failed: ${describeVmErrorChain(error)}`);
         return failed(userFacingVmMessage(error) ?? 'Guest setup is incomplete. Open the original VM to check for permission prompts, then retry.');
+      }
+    },
+    async guestAccount(computer, action, fields) {
+      try {
+        const context = await open(computer);
+        if (!context || await context.custody.inspectDesktop() !== 'running' || !await context.ready()) throw Error('Start the original VM first.');
+        return success(await context.custody.desktopGuestAccount(action, fields));
+      } catch (error) {
+        console.error(`[Desktop macOS VM] Guest account ${action} failed: ${describeVmErrorChain(error)}`);
+        return failed(userFacingVmMessage(error) ?? 'The VM account step did not complete. Check that the VM is running, then retry aglit vm init.');
       }
     },
     async view(computer) {

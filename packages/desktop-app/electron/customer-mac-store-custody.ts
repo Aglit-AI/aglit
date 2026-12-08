@@ -22,7 +22,9 @@ import {admittedCustomerGuestBaseline} from './customer-development-guest-baseli
 import {customerGuestArchiveIdentity} from '../controller-support/customer-guest-archive-identity';
 import {getMacDevelopmentSourceCapability} from '../controller-support/customer-mac-development-capability';
 import {installCustomerGuestLocalOwner} from '../controller-support/customer-guest-local-owner';
-import {customerMacCliBrowserSetupCommand,customerMacHostTransportCommand} from '../controller-support/customer-mac-cli-bootstrap';
+import {customerMacCliAccountCommand,customerMacCliBrowserSetupCommand,customerMacHostTransportCommand,type CustomerMacGuestAccountAction} from '../controller-support/customer-mac-cli-bootstrap';
+import {createMiniComputerAccessGrant,MINI_COMPUTER_ACCESS_GRANT_NAMESPACE} from './mini-computer-host-access';
+import {spawn} from 'node:child_process';
 import {customerCliBootstrapResource} from './customer-cli-bootstrap';
 import {parseCustomerCliBootstrap,type CustomerCliBootstrap} from '../../host-setup-shared/src/contracts/customer-cli-bootstrap.cjs';
 import type {OriginalDesktopSourceGuest} from '../controller-support/customer-desktop-source-receiver';
@@ -386,6 +388,39 @@ export class CustomerMacStoreCustody implements NativeCustomerGuestCustody {
     }
   }
 
+  /** Account and access actions for the original guest runtime, over the
+   * enrolled SSH transport. Enabling Anywhere Access is decided here, by the
+   * host's custody: the grant is signed with the host identity this guest
+   * enrolled, so the guest runtime needs no local approval click. */
+  async desktopGuestAccount(action:CustomerMacGuestAccountAction|'enable-access',fields:Record<string,string>={}):Promise<Record<string,unknown>>{
+    if (this.admission.mode !== 'desktop' || !this.issued?.enrollment.artifact.cliBootstrap) throw denied();
+    const { enrollment, record } = this.issued;
+    const assertLive = () => this.assertLive(enrollment);
+    const signal = AbortSignal.any([this.cancellation.signal, AbortSignal.timeout(5 * 60000)]);
+    const { options } = enrollment;
+    const destination = `${options.sshUser}@${await this.consumer.privateAddress(record, signal)}`;
+    const run = async (guestAction:CustomerMacGuestAccountAction, guestFields:Record<string,string>) => {
+      await assertLive();
+      const output = await runBounded('/usr/bin/ssh', [...customerGuestSshOptions(options), destination, customerMacCliAccountCommand()],
+        JSON.stringify({ action: guestAction, fields: guestFields }), signal, 150000);
+      await assertLive();
+      return JSON.parse(output) as Record<string, unknown>;
+    };
+    if (action !== 'enable-access') return run(action, fields);
+    const status = await run('status', {});
+    if (typeof status.email !== 'string' || !status.email) throw new VmUserFacingError('Sign in to Aglit in this VM before enabling Anywhere Access. Pass --account EMAIL to aglit vm init.');
+    if (status.enabled === true) return status;
+    if (status.hostAccessGrantVersion !== 1) throw new VmUserFacingError('Update the Aglit runtime in this VM before the host can enable Anywhere Access. Rerun aglit vm init after it updates.');
+    if (typeof status.miniComputerOwnerSha256 !== 'string') throw denied();
+    const grant = createMiniComputerAccessGrant({ vmId: options.vmId, installationId: enrollment.owner.installationId,
+      ownerSha256: status.miniComputerOwnerSha256, email: status.email,
+      deviceId: typeof status.deviceId === 'string' && status.deviceId ? status.deviceId : null });
+    await assertLive();
+    const signature = await runBounded('/usr/bin/ssh-keygen', ['-Y', 'sign', '-f', options.sshIdentityFile, '-n', MINI_COMPUTER_ACCESS_GRANT_NAMESPACE],
+      grant, signal, 15000);
+    return run('host-access-grant', { grant: grant.toString('base64'), signature: Buffer.from(signature).toString('base64') });
+  }
+
   async options(){return(await this.activate()).options}
   async renew(){await this.options()}
   async openSetup(signal?:AbortSignal){if(signal?.aborted)throw denied();this.live();return this.consumer.openSetup()}
@@ -421,4 +456,24 @@ export class CustomerMacStoreCustody implements NativeCustomerGuestCustody {
     await this.issuing?.catch(()=>undefined);
     for(const transport of this.transports.values())await transport.close();this.transports.clear();
     for(const relay of this.mediaRelays.values())await relay.close();this.mediaRelays.clear();await this.consumer.dispose()}
+}
+
+/** Runs one fixed host-side program with stdin, bounded stdout and a short guest error. */
+function runBounded(executable:string,args:readonly string[],input:string|Buffer,signal:AbortSignal,timeoutMs:number):Promise<string>{
+  return new Promise((resolve,reject)=>{
+    const child=spawn(executable,[...args],{stdio:['pipe','pipe','pipe'],signal});
+    let stdout='',stderr='';
+    child.stdout!.setEncoding('utf8').on('data',chunk=>{stdout+=chunk;if(stdout.length>65536)child.kill('SIGKILL')});
+    child.stderr!.setEncoding('utf8').on('data',chunk=>{stderr=(stderr+chunk).slice(-512)});
+    const timer=setTimeout(()=>child.kill('SIGKILL'),timeoutMs);
+    child.once('error',error=>{clearTimeout(timer);reject(error)});
+    child.once('close',code=>{
+      clearTimeout(timer);
+      if(code===0&&stdout.length<=65536)return resolve(stdout);
+      // Guest account errors (a wrong sign-in code, a changed account) are shown as text only.
+      const detail=stderr.replace(/[^\x20-\x7e]/g,' ').trim();
+      reject(new VmUserFacingError(detail&&path.basename(executable)==='ssh'?`The VM answered: ${detail}`:'The VM account step did not complete. Retry aglit vm init.'));
+    });
+    child.stdin!.end(input);
+  });
 }
