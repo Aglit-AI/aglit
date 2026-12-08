@@ -261,6 +261,19 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
     };
   }
 
+  // update-accept compares only these continuity fields, with the same meaning as
+  // status(). The full status also reads SSH tunnels, permissions, remote access
+  // and model connections, which took 7-28 s right after an update launch (Agle,
+  // Brian on 5.0.25152) while chat recovery waited for the acceptance.
+  async function continuityStatus() {
+    const config = await settings.getSettings();
+    let email: string | null = null;
+    try { email = (await account()).email; } catch { /* Signed out is a real status. */ }
+    return { running: true, pid: process.pid, version: app.getVersion(), email,
+      deviceId: config.remoteAccessDeviceId || null, enabled: config.enableAnywhereAccess === true,
+      provider: config.providerSettings?.chatProvider || null };
+  }
+
   app.once('before-quit', () => { void sshTunnels(storage).stop(); });
 
   registerUserModelConnectionPreparation(async () => {
@@ -314,7 +327,7 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
     app.once('will-quit', stopWatchdog);
   }
   const updateControl = createComputerUseUpdateControl({
-    root, profile, installation, pid: process.pid, status,
+    root, profile, installation, pid: process.pid, status: continuityStatus,
     drain: () => getRuntimeDrainStatus(process.env.NODE_ENV !== 'development' || !installation.sourceRoot),
     preparePipelinePromotion: prepareDevicePipelineNativeRetirement,
     // Updates install right away; running Pipeline work never defers them.
