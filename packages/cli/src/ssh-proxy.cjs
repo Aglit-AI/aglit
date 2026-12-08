@@ -14,6 +14,14 @@ async function main() {
   input.on('data', bytes => { pending = Buffer.concat([pending,bytes]); if (pending.length >= 65536) input.pause(); });
   input.on('end', () => { eof = true; });
   input.on('error', () => { eof = true; });
+  // The Desktop holds an empty exchange open until output arrives once a tunnel
+  // is idle. After delivering output, give the local ssh client a moment to
+  // answer so its reply rides the next exchange instead of waiting that out.
+  const replyWindow = ms => pending.length || eof ? undefined : new Promise(resolve => {
+    const done = () => { clearTimeout(timer); input.off('data', done); input.off('end', done); resolve(); };
+    const timer = setTimeout(done, ms);
+    input.once('data', done); input.once('end', done);
+  });
   try {
     for (;;) {
       const data = pending.subarray(0,16384); pending = pending.subarray(data.length);
@@ -24,6 +32,7 @@ async function main() {
       if (result.data && !process.stdout.write(Buffer.from(result.data,'base64'))) await once(process.stdout,'drain');
       sequence++;
       if (result.closed) break;
+      if (result.data) await replyWindow(30);
     }
   } finally { input.pause(); await control(configPath,'ssh-close',{tunnel_id:id}).catch(()=>undefined); }
 }

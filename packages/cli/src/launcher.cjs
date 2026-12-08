@@ -12,7 +12,13 @@ try {
   // The background updater holds this lock for each routine check (every minute on
   // Staging), so an explicit command waits briefly for it instead of failing.
   const explicitCommand = process.argv.length > 2;
-  const pipelineCommand = process.argv[2] === 'pipelines';
+  // These only ask the running Desktop. A routine check can hold the lock for a
+  // whole runtime download (10+ minutes on Mike, 2026-12-07), which made every
+  // delegated chat read or send on that computer stall and then fail. They wait
+  // only while a runtime is actually being swapped (transaction or activation).
+  // Forwarded chat commands arrive as `--environment NAME chats ...`.
+  const commandGroup = process.argv[2] === '--environment' ? process.argv[4] : process.argv[2];
+  const pipelineCommand = ['pipelines','chats','tasks','messages','employees','soul'].includes(commandGroup);
   const transaction = path.join(root, 'update-transaction.json');
   const activation = path.join(root, 'update-activation.json');
   for (const deadline = Date.now() + (explicitCommand ? 120000 : 0); fs.existsSync(updating);) {
