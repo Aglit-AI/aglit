@@ -58,12 +58,15 @@ if (flag('--disable')) {
   const poolDeviceId = value('--pool-device')?.trim().toLowerCase();
   const poolId = poolDeviceId ? undefined : value('--pool')?.trim().toLowerCase();
   const models = (value('--models') ?? '').split(',').map(model => model.trim()).filter(Boolean);
+  const hosted = flag('--discover-host-models');
+  if (hosted && (!poolDeviceId || flag('--models') || flag('--model-providers') || flag('--pool')))
+    throw Error('--discover-host-models requires only --pool-device as the model source');
   const dailyTokenLimit = Number(value('--daily-token-limit'));
   const tier = value('--tier') ?? 'demo';
   if (poolDeviceId ? !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(poolDeviceId)
       : !poolId || !/^[a-z0-9][a-z0-9._-]{0,63}$/.test(poolId) || ['default'].includes(poolId) || /^(local|device)/.test(poolId))
     throw Error('Pass --pool-device DEVICE_ID (a computer hosting the pool) or --pool POOL_ID (model-proxy-service pool)');
-  if (!models.length || models.length > 32 || models.some(model => !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(model)))
+  if (!hosted && (!models.length || models.length > 32 || models.some(model => !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(model))))
     throw Error('--models must list 1-32 model ids');
   const modelProviders = flag('--model-providers') ? Object.fromEntries(
     (value('--model-providers') ?? '').split(',').map(assignment => {
@@ -83,7 +86,7 @@ if (flag('--disable')) {
   if (attributeUsers && !poolDeviceId) throw Error('--attribute-users requires --pool-device');
   if (userDailyTokenLimit !== undefined && (!attributeUsers || !Number.isSafeInteger(userDailyTokenLimit) || userDailyTokenLimit <= 0))
     throw Error('--user-daily-token-limit must be a positive integer and requires --attribute-users');
-  record = { teamId, ...(poolDeviceId ? { poolDeviceId } : { poolId }), tier, enabled: true, models, dailyTokenLimit,
+  record = { teamId, ...(poolDeviceId ? { poolDeviceId } : { poolId }), tier, enabled: true, models: hosted ? 'hosted' : models, dailyTokenLimit,
     ...(modelProviders ? { modelProviders } : {}),
     ...(attributeUsers ? { attributeUsers: true } : {}), ...(userDailyTokenLimit ? { userDailyTokenLimit } : {}),
     updatedAt: new Date().toISOString() };

@@ -174,7 +174,8 @@ export async function resolveCustomerHarnessSelection(options: {
       options.sourceConnectionId === CLAUDE_CODE_CONNECTION_ID && selected.provider === 'claude')
     return {provider:'claude',accountProvider:selected.provider,model:selected.model};
   // The same through an account pool, when Claude Code logins in the pool serve the model.
-  if (selected.provider === 'claude' && options.connectionId?.startsWith('local:team-pool:')) {
+  if (selected.provider === 'claude' && options.connectionId && (options.connectionId.startsWith('local:team-pool:') ||
+      options.connectionId === 'local:aglit-account-pool')) {
     const [{container}, {FileStorageManager}, {userModelConnections}] = await Promise.all([
       import('tsyringe'), import('../core/file-storage-manager'), import('./user-model-connections')]);
     if (await (await userModelConnections(container.resolve(FileStorageManager))).poolRunsClaudeCode(options.connectionId, selected.model))
