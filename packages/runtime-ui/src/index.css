@@ -3502,6 +3502,12 @@ html[data-aglit-mobile-layout='true'].aglit-mobile-webview-embed .aglit-remote-w
     min-height: 48px;
   }
 
+/* Android pads the WebView to the screen edge; inset the brand and actions to the
+   composer and selector column so the header lines up with the page below it. */
+html[data-aglit-native-platform=android].aglit-mobile-webview-embed .aglit-remote-workspace-header {
+  padding-inline: 4px;
+}
+
 html[data-aglit-mobile-layout='true'] .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded) {
     position: relative;
     display: flex;

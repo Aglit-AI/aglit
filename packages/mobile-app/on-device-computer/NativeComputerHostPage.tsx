@@ -1,7 +1,6 @@
 import { useDevicePalette } from '../styles/devicePalette';
 import { buildMobileRemoteChatPath } from '../lib/mobileRemoteRoutes';
 import { REMOTE_ROUTE_PATTERNS } from '@aglit-ai/types';
-import { MobileSshConsole } from './MobileSshConsole';
 import type { MobileBrowserLinkRequest } from './browserLinks';
 import { consumeNativeTaskNotificationTarget, subscribeNativeTaskNotificationTarget } from './taskNotifications';
 import { MobileComputerTermsGate } from './MobileComputerTermsGate';
@@ -301,7 +300,6 @@ function ReadyNativeComputerHostPage({ browserLink, onBrowserLinkHandled, author
           onClose={() => setDesktop(false)} />
         </DesktopInputSurface>
       </View>}
-      {host && <MobileSshConsole employeeTool={employeeTool} />}
       {/* Preserve the chat viewport as well as its document while the desktop is open. */}
       {<View collapsable={false} style={[s.flex, { backgroundColor: palette.canvas }, showDesktop && { opacity: 0 }]} pointerEvents={showDesktop ? 'none' : 'auto'} accessibilityElementsHidden={showDesktop} importantForAccessibility={showDesktop ? 'no-hide-descendants' : 'auto'}>
         {opening && <NativeRuntimeWebView authorized={chatAuthorized} onSignIn={onSignIn} agentSettingsRequest={runtimeReady && configured ? editRequest : 0} onClose={back} active={active && runtimeReady && !showDesktop && !localApproval} onFullscreenChange={setFullscreen} onViewerDiagnostic={onDiagnostic ? stage => onDiagnostic({ operationId: 'viewer', status: 0, error: stage }) : undefined} onDocumentReset={() => { void host?.releaseViewers(); }} nativeRuntime={opening.deferred.bridge} computers={computers} readVerifiedAsset={readVerifiedAsset} onProjectSyncRequested={host?.subscribeProjectSync} onGetMemorySharing={chatAuthorized ? async () => (await opening.host).computer.nativeMemorySharingState() : undefined} onPrepareMemorySharing={chatAuthorized ? async enabled => (await opening.host).computer.prepareNativeMemorySharing(enabled) : undefined} sourceUrl={sourceUrl} routeUrl={taskRoute ?? restoredRoute} onOpenComputer={() => { if (!host || !runtimeReady) throw new Error('This computer is still opening'); if (!host.computer.state().configured) throw new Error('Finish setup first'); Keyboard.dismiss(); setDesktop(true); }} />}
