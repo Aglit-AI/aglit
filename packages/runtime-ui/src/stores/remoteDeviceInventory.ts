@@ -80,6 +80,17 @@ const fetchInventory: DeviceInventoryLoader = async () => {
   }
   return response as PublicApiDeviceListResponse;
 };
+/** The signed-in account's registered key fingerprint for a computer, used to anchor
+ * its identity proof when it enrolls a browser without a code (team 2FA off). */
+export const loadRegisteredDeviceFingerprint = async (deviceId: string): Promise<string | null> => {
+  try {
+    const inventory = await loadRemoteDeviceInventory();
+    const device = inventory?.devices.find(entry => entry.deviceId === deviceId &&
+      entry.enabled !== false && entry.localOnly !== true);
+    const fingerprint = device?.publicKeyFingerprint;
+    return typeof fingerprint === "string" && /^[a-f0-9]{64}$/.test(fingerprint) ? fingerprint : null;
+  } catch { return null; }
+};
 export const loadRemoteDeviceInventory = async (
   loader: DeviceInventoryLoader = fetchInventory,
   options: { force?: boolean; view?: 'roster' } = {}

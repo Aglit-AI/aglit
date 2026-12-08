@@ -6,6 +6,7 @@ import { withLocalUserMessageIdentity } from '../components/chat/dialog/localUse
 import { navigateWithinApp } from '../utils/appNavigation';
 import { closeTopDialog } from '../hooks/useEscapeToClose';
 import { authenticateRemoteDevicePairing, requiresRemoteDevicePairing, logRemoteAuthDiagnostic } from '@aglit-ai/public-api-client/browser-device-identity';
+import { loadRegisteredDeviceFingerprint } from '../stores/remoteDeviceInventory';
 import { fetchRemoteAuthenticatedAccountEmail } from '../utils/remoteAuthenticatedAccount';
 import { subscribeWarmChatReads, warmChatReadRevision, warmChatReadInvalidation, revokeWarmChatRead } from '../utils/warmChatRead';
 import { shouldEnrollMissingRemoteIdentityProof } from '../utils/remoteSurfaceAuthPayload';
@@ -3651,8 +3652,13 @@ function ResolvedRemoteChatPage({
             }
             delete enrollmentHeaders['x-aglit-request-nonce'];
             delete enrollmentHeaders['x-aglit-request-signature'];
+            // A computer first seen by this browser that skipped the code (team 2FA off)
+            // proves its identity against the account's registered key.
+            const enrollmentFingerprint = !isPublicChat && needsDevicePairing && identityDeviceId &&
+              !pendingPairingPayload?.challenge ? await loadRegisteredDeviceFingerprint(identityDeviceId) : null;
             const enrolled = await runtimeAPI.authenticateAndCommitSecurityBootstrap({
               clientInstanceId: enrollmentClientId,
+              ...(enrollmentFingerprint ? { registeredDeviceFingerprint: enrollmentFingerprint } : {}),
               logPrefix: '[RemoteChat enrollment]',
               request: async (authBody, { requestNonce }) => {
                 response = await fetch(remoteChatAuthPath, {
