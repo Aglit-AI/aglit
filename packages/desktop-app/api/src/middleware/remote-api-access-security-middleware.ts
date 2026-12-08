@@ -1454,7 +1454,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         if (error) return next(error);
         const isActiveSessionStream = normalizedSecurityPath.replace(/\/$/, '') === '/chats/active';
         const isChatStarPreferences = /^\/chats\/star-preferences\/?$/.test(normalizedSecurityPath);
-        const chatScopeMatch = req.method === 'GET' && !isActiveSessionStream && !isChatStarPreferences
+        const chatScopeMatch = req.method === 'GET' && !isChatStarPreferences
           ? /^\/chats\/([^/]+)(?:\/|$)/.exec(normalizedSecurityPath) : null;
         if (mode === 'remote' && chatScopeMatch && employeeId) {
           try {
