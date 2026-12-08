@@ -14,8 +14,8 @@ import { pendingApprovalItems } from '../utils/pendingApprovalGroups';
 import { CountBadge } from './CountBadge';
 import { Dialog } from './Dialog';
 import { NotificationUpdates } from './NotificationUpdates';
-import { notificationDataAttributes } from './notifications/notificationReasons';
-import { DeploysTab } from './notifications/DeploysTab';
+import { notificationDataAttributes, notificationReasonLabel } from './notifications/notificationReasons';
+import { DeploysTab, useBlockedPipelines } from './notifications/DeploysTab';
 import { NotificationPreferencesSettings } from './settings/NotificationPreferencesSettings';
 import { OversightClarification } from './OversightClarification';
 import { OversightReply } from './OversightReply';
@@ -252,6 +252,7 @@ export function NotificationAttentionDialog({
 }: Omit<ApprovalOversightDialogProps, 'items' | 'todoChats' | 'reviewChats'> & { attentionState: ReturnType<typeof useNotificationAttention> }) {
   const { attention, onScreen, handled, pendingActions, retryRequests, setResolved, setHiddenReviews, setHiddenStuck, dismissTaskNotice, invitations, actionCount } = attentionState;
   const [tab, setTab] = useState<'attention' | 'deploys' | 'updates' | 'settings'>('attention');
+  const blockedPipelines = useBlockedPipelines(isOpen);
   const [settingsOpened, setSettingsOpened] = useState(false);
   // Decisions run behind the next card, so no card waits on a send.
   const busy: 'approve' | 'reject' | null = null;
@@ -311,7 +312,7 @@ export function NotificationAttentionDialog({
   }, [isOpen, tab]);
 
   const attentionNotice = useTeammateNotice(attention.map(entry => entry.key), currentKey, handled);
-  type TaskCard = Exclude<AttentionEntry, { kind: 'invitation' }>;
+  type TaskCard = Exclude<AttentionEntry, { kind: 'invitation' | 'operational' }>;
   const hiddenSetter = (entry: TaskCard) => entry.kind === 'request' ? setResolved
     : entry.kind === 'review' ? setHiddenReviews : setHiddenStuck;
   const hideCard = (entry: TaskCard) => {
@@ -389,7 +390,7 @@ export function NotificationAttentionDialog({
         if (value === 'settings') setSettingsOpened(true);
       }} items={[
         { id: 'attention', label: <span className="inline-flex items-center gap-2">For You <CountBadge count={actionCount} /></span>, icon: <Inbox className="h-3.5 w-3.5 shrink-0" /> },
-        { id: 'deploys', label: 'Releases', icon: <Rocket className="h-3.5 w-3.5 shrink-0" /> },
+        { id: 'deploys', label: <span className="inline-flex items-center gap-2">Releases <CountBadge count={blockedPipelines.length} /></span>, icon: <Rocket className="h-3.5 w-3.5 shrink-0" /> },
         { id: 'updates', label: 'Updates', icon: <Bell className="h-3.5 w-3.5 shrink-0" /> },
         { id: 'settings', label: 'Settings', icon: <Settings className="h-3.5 w-3.5 shrink-0" /> },
       ]}>
@@ -397,7 +398,7 @@ export function NotificationAttentionDialog({
         {settingsOpened && <NotificationPreferencesSettings />}
       </div>
       <div hidden={tab !== 'deploys'}>
-        {tab === 'deploys' && <DeploysTab onNavigate={close} />}
+        {tab === 'deploys' && <DeploysTab blockedPipelines={blockedPipelines} onNavigate={close} />}
       </div>
       <div hidden={tab !== 'updates'}>
         {tab === 'updates' && <NotificationUpdates />}
@@ -405,6 +406,21 @@ export function NotificationAttentionDialog({
       <div hidden={tab !== 'attention'} className={`${tab === 'attention' ? 'flex' : 'hidden'} min-h-0 flex-col gap-3 pt-1`}>
         {(invitationError || teamInvitations?.error) && <p role="alert" className="text-sm text-[var(--aglit-color-danger)]">{invitationError || teamInvitations?.error}</p>}
         {selected ? (() => {
+          if (selected.kind === 'operational') {
+            const { row } = selected;
+            return <NotificationCardShell key={selected.key}>
+              <NotificationCardHeader title={<span className="break-words">{row.title}</span>}
+                status={notificationReasonLabel(row.kind)} at={row.requestedAt} attributes={notificationDataAttributes(row)} />
+              <p className="break-words text-sm leading-6">{row.detail}</p>
+              <NotificationActions>
+                <a className={`inline-flex items-center ${button}`} href={row.href} onClick={event => {
+                  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                  close();
+                  if (row.open) { event.preventDefault(); row.open(); }
+                }}>{row.action}</a>
+              </NotificationActions>
+            </NotificationCardShell>;
+          }
           if (selected.kind === 'invitation') {
             const invitation = selected.row;
             return <NotificationCardShell key={selected.key}>

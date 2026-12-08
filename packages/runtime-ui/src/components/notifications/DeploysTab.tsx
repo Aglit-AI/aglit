@@ -14,6 +14,8 @@ import { isVisibleProjectDirectory, isVisibleRegisteredProject } from '../chat/n
 import { readLastUsedProject, rememberLastUsedProject } from '../chat/new-chat/useNewChatProjectDirectory';
 
 import { ReadyToRelease, readReleaseCandidates, type ReleaseCandidate, type ReleasePipeline } from './ReadyToRelease';
+import { pipelineNotices, type OperationalPipeline } from './operationalNotices';
+import { collectBlockedPipelines } from './blockedPipelines';
 
 type Computer = { deviceId: string; employeeId: string; name: string };
 type Project = Computer & { id: string; key: string; projectName: string; path: string };
@@ -34,14 +36,14 @@ const outcomeOf = (status: string): StepRow['outcome'] | null =>
 const verb: Record<StepRow['outcome'], string> = { succeeded: 'succeeded', failed: 'failed', running: 'running', waiting: 'waiting' };
 const action = 'flex min-h-14 w-full items-center gap-3 rounded-2xl border border-[var(--aglit-color-border)] px-3 py-2 text-left hover:enabled:bg-[var(--aglit-color-raised)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 disabled:opacity-50';
 
-export function DeploysTab({ onNavigate }: { onNavigate?(): void } = {}) {
+function useDeployProjects(live = true) {
   const account = useWebChatDockStore(state => state.accountScopeKey);
   const devices = useRemoteBootstrapStore(state => state.remoteHeaderDevices);
   const identity = useTaskQueryIdentity();
   const canLoadRegistry = identity.ready || Boolean(account);
   const registry = useQuery({
     queryKey: ['deploys-registered-projects', identity.key, account],
-    enabled: canLoadRegistry, staleTime: 60_000, retry: false,
+    enabled: live && canLoadRegistry, staleTime: 60_000, retry: false,
     queryFn: async ({ signal }) => {
       const catalog = await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.GET_ACCOUNT_FOLDER_CATALOG, {
         input: {}, cache: 'no-store', signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
@@ -54,7 +56,7 @@ export function DeploysTab({ onNavigate }: { onNavigate?(): void } = {}) {
     deviceId: source.device_id, employeeId: source.employee_id,
     name: devices.find(device => device.deviceId === source.device_id)?.deviceName?.trim() || source.device_id,
   }])).values()];
-  const enabled = registry.isSuccess;
+  const enabled = live && registry.isSuccess;
 
   const catalogs = useQueries({ queries: computers.map(computer => ({
     queryKey: ['deploys-projects', identity.key, account, computer.deviceId, computer.employeeId],
@@ -82,6 +84,51 @@ export function DeploysTab({ onNavigate }: { onNavigate?(): void } = {}) {
   const loadingProjects = (registry.isPending && registry.fetchStatus !== 'idle')
     || catalogs.some(query => query.isPending && query.fetchStatus !== 'idle');
   const failedCatalogs = catalogs.flatMap((query, index) => query.isError ? [{ query, computer: computers[index] }] : []);
+  return { account, identity, canLoadRegistry, registry, computers, enabled, projects, loadingProjects, failedCatalogs };
+}
+
+function pipelineInventory(project: Project, identityKey: unknown, account: unknown) {
+  return {
+    queryKey: ['deploys-pipelines', identityKey, account, project.deviceId, project.employeeId, project.id],
+    staleTime: 30_000, retry: false,
+    queryFn: async ({ signal }: { signal: AbortSignal }) => {
+      const result = await executeTool({ toolName: 'p1_pipeline', args: { action: 'list', project_id: project.id }, ...hidden(project),
+        signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]), x_aglit_ai_tool_reason: 'Read current pipeline runs' } as Parameters<typeof executeTool>[0]);
+      const data = result.data as { pipelines?: unknown; projectId?: string; permissions?: { manage?: boolean } } | undefined;
+      if (!result.success || result.isError || result.deferred || data?.projectId !== project.id || !Array.isArray(data.pipelines)) {
+        throw new Error('Pipeline history unavailable');
+      }
+      return { pipelines: data.pipelines, permissions: data.permissions };
+    },
+  };
+}
+
+function useObservedPipelineInventory(live: boolean) {
+  const { projects, identity, account, enabled } = useDeployProjects(live);
+  const queries = useQueries({ queries: projects.map(project => ({ ...pipelineInventory(project, identity.key, account),
+    enabled, refetchInterval: live ? 60_000 : false as const })) });
+  return { projects, queries };
+}
+
+export function useBlockedPipelines(live: boolean) {
+  const { queries } = useObservedPipelineInventory(live);
+  return collectBlockedPipelines(queries.flatMap(query => query.isError ? [] : query.data?.pipelines ?? []));
+}
+
+export function usePipelineNotices(live: boolean) {
+  const { projects, queries } = useObservedPipelineInventory(live);
+  const notices = projects.flatMap((project, index) => pipelineNotices(
+    (queries[index]?.isError ? [] : queries[index]?.data?.pipelines ?? []) as OperationalPipeline[], project.deviceId, (pipelineId, runId, stage) => {
+      const target = runId && stage ? { pipelineId, runId, stage } : undefined;
+      return { href: projectUrl(project, 'pipelines', target), open: () => openProject(project, 'pipelines', target) };
+    }));
+  return [...new Map(notices.map(notice => [notice.key, notice])).values()];
+}
+
+export function DeploysTab({ blockedPipelines, onNavigate }: {
+  blockedPipelines: ReturnType<typeof collectBlockedPipelines>; onNavigate?(): void;
+}) {
+  const { account, identity, canLoadRegistry, registry, computers, enabled, projects, loadingProjects, failedCatalogs } = useDeployProjects();
   const [selection, setSelection] = useState<{ account: typeof account; key: string; deviceId: string }>();
   const choose = (key: string) => {
     const project = projects.find(project => project.key === key);
@@ -105,12 +152,7 @@ export function DeploysTab({ onNavigate }: { onNavigate?(): void } = {}) {
     queryFn: async ({ signal }) => {
       const computer = selected;
       if (!computer) return { steps: [], candidates: [], unavailable: false };
-      const result = await executeTool({ toolName: 'p1_pipeline', args: { action: 'list', project_id: computer.id }, ...hidden(computer),
-        signal, x_aglit_ai_tool_reason: 'Show Pipeline steps and release candidates' } as Parameters<typeof executeTool>[0]);
-      const data = result.data as { pipelines?: unknown; projectId?: string; permissions?: { manage?: boolean } } | undefined;
-      if (!result.success || result.isError || result.deferred || data?.projectId !== computer.id || !Array.isArray(data.pipelines)) {
-        throw new Error('Pipeline history unavailable');
-      }
+      const data = await queryClient.fetchQuery(pipelineInventory(computer, identity.key, account));
       const pipelines = data.pipelines as Array<Record<string, any>>;
       const steps: StepRow[] = pipelines.flatMap(pipeline => {
         const run = pipeline.currentRun;
@@ -167,6 +209,13 @@ export function DeploysTab({ onNavigate }: { onNavigate?(): void } = {}) {
     <ProjectActions projects={projects} selected={selected} loading={loadingProjects}
       showComputer={computers.length > 1} onChoose={choose} onNavigate={onNavigate} />
     <DeploysReadError label="Projects unavailable" failures={failedCatalogs} />
+    {blockedPipelines.length > 0 && <section aria-label="Blocked pipelines" className="space-y-1">
+      <h2 className="px-2 text-sm font-semibold">Blocked pipelines</h2>
+      <ul>{blockedPipelines.map(({ id, name, reason }) => <li key={id} className="border-b border-[var(--aglit-color-border)] px-2 py-2">
+        <h3 className="break-words text-sm font-medium">{name}</h3>
+        <p className="break-words text-xs text-[var(--aglit-color-secondary)]">{reason}</p>
+      </li>)}</ul>
+    </section>}
     {selected && <ReadyToRelease key={JSON.stringify(historyKey)} candidates={history.isError ? [] : history.data?.candidates ?? []}
       refreshing={history.isFetching} onPromote={promote} hrefFor={candidate => projectUrl(selected, 'pipelines', candidate)}
       onOpen={candidate => { onNavigate?.(); openProject(selected, 'pipelines', candidate); }} />}

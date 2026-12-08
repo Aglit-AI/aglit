@@ -71,7 +71,7 @@ function replyError(reply: unknown): string {
 
 // Any enrolled computer can read the whole fleet. Ask the Tasks page's computer first, then other
 // computers the relay reports online, so one stale or offline runtime never blanks the dialog.
-async function readFleet(deviceId: string | undefined, signal: AbortSignal) {
+export async function readFleet(deviceId: string | undefined, signal: AbortSignal) {
   const candidates: Array<{ id?: string; name?: string }> = [{ id: deviceId }];
   try {
     const registry = await createDesktopPublicApiClient().invoke('/users/me/devices', {}, { signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]) });

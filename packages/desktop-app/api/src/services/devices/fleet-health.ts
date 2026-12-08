@@ -29,6 +29,7 @@ type FleetDevice = {
   anywhere_access?: 'enabled' | 'disabled' | 'unknown';
   signed_in_accounts?: string[];
   metrics?: { cpu_percent?: number; memory_used_bytes?: number; memory_total_bytes?: number;
+    memory_pressure_level?: 'normal' | 'warn' | 'critical';
     disk_used_bytes?: number; disk_total_bytes?: number };
   tasks?: { running: number; queued: number };
   employees?: EmployeeWeek[];
@@ -86,6 +87,7 @@ function localMetrics(): FleetDevice['metrics'] {
     const { system } = container.resolve(ComputerMetricsService).getMetrics();
     return {
       cpu_percent: finite(system.cpuPercent), memory_used_bytes: finite(system.memoryUsedBytes),
+      memory_pressure_level: system.memoryPressureLevel ?? undefined,
       memory_total_bytes: finite(system.memoryTotalBytes), disk_used_bytes: finite(system.diskUsedBytes),
       disk_total_bytes: finite(system.diskTotalBytes),
     };
