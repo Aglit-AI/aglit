@@ -194,6 +194,7 @@ async function mountProject(args, port, share, user, secretFile, reuseDirectory)
       mounted = true;
       const mountedAt = Date.now();
       const volume = (await fs.stat(directory)).dev;
+      process.emit('aglit-project-mounted', directory);
       // A mount worker keeps running after the app that started it exits; tell only a live parent.
       if (process.send) { if (process.connected) try { process.send({ directory }); } catch { /* parent exited */ } }
       else process.stdout.write(directory + '\n');
