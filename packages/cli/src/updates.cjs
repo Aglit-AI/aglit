@@ -829,7 +829,16 @@ async function activatePreparedUpdate({prepared, installed, cli, cancelled, sele
     const pendingFile = path.join(installation.root, 'pending-update.json');
     const {candidate, runtime} = prepared; validatePointer(candidate);
     need(runtime.executable.startsWith(path.join(installation.root, 'runtimes') + path.sep), 'Invalid staged Desktop generation');
-    installation.canonical(runtime.executable); installation.verifyRuntime(runtime.executable, runtime); cancelled();
+    installation.canonical(runtime.executable);
+    const timing = require('./update-timing.cjs')(installation.root, installed, runtime);
+    timing.mark('preparationEntered');
+    let launched = null, switched = false, oldRetired = false, accepted = false, replacement = null;
+    try {
+    let preparedRuntime;
+    try {
+      preparedRuntime = await require('./runtime-preparation.cjs').prepare(runtime.executable, runtime, installation.verifyRuntime, timing.mark);
+    } catch (error) { timing.finish('preparation-failed'); throw error; }
+    cancelled();
     const config = path.join(installation.profile, 'ipc/sdk-ipc.json');
     let original;
     try { original = rememberStatus(await control(config, 'status')); }
@@ -865,7 +874,6 @@ async function activatePreparedUpdate({prepared, installed, cli, cancelled, sele
         runtimeStaged: true, availableRuntimeVersion: runtime.version, activation: 'next-launch', runtimePid: original.pid,
         ...(message ? {stagedUpdate: message} : {}), softwareRetention: collectSoftwareRetention()};
     };
-    let launched = null, switched = false, oldRetired = false, accepted = false, replacement = null;
     try {
       cancelled();
       if (!runtimeStopped(installed)) {
@@ -883,9 +891,13 @@ async function activatePreparedUpdate({prepared, installed, cli, cancelled, sele
           writeJson(transaction, {...before, retirementRequested: true, forcedRetirement: true});
           process.stderr.write('Aglit update overdue since ' + new Date(stagedSince(installed)).toISOString() +
             '; Desktop ' + original.pid + ' is idle and cannot restart itself, stopping it to apply Desktop ' + runtime.version + '.\n');
+          require('./runtime-preparation.cjs').assertPrepared(preparedRuntime, runtime.executable, runtime);
+          timing.mark('prepareSent');
           try { process.kill(original.pid, 'SIGTERM'); } catch { /* Already gone. */ }
         } else {
           writeJson(transaction, {...before, retirementRequested: true});
+          require('./runtime-preparation.cjs').assertPrepared(preparedRuntime, runtime.executable, runtime);
+          timing.mark('prepareSent');
           const closing = await control(config, 'update-prepare');
           // A genuine same-occurrence busy denial stages the existing candidate;
           // it never acknowledges a quit or retires the running Desktop.
@@ -895,6 +907,7 @@ async function activatePreparedUpdate({prepared, installed, cli, cancelled, sele
             return stageForNextLaunch(closing);
           }
           need(closing?.quitting === true && closing.pid === original.pid, 'The original Desktop did not accept the restart');
+          timing.mark('quittingAcknowledged');
         }
         // The API and its native controller can continue closing after the
         // app acknowledges the restart. Keep waiting for the original process.
@@ -908,27 +921,30 @@ async function activatePreparedUpdate({prepared, installed, cli, cancelled, sele
           return stageForNextLaunch({busyReason: 'the running Desktop to exit after its accepted update restart', busySince: new Date().toISOString()});
       }
       need(runtimeStopped(installed), 'Desktop did not exit after the update restart request');
+      timing.mark('oldProcessGone');
       oldRetired = true; cancelled();
       need(runtimeStopped(installed), 'A legacy Desktop started during activation; update remains staged');
       const authoritative = installation.readInstallation(); need(authoritative.sha256 === installed.sha256 && authoritative.executable === installed.executable, 'Installation changed during update');
       writeJson(path.join(installation.root, 'installation.previous.json'), installed);
       writeJson(activation, activationHold(runtime, original));
       writeJson(path.join(installation.root, 'installation.json'), {...installed, ...runtime}); switched = true;
+      timing.mark('installationSwitched');
       if (candidate.directory !== before.previousCli.current?.directory || candidate.sha256 !== before.previousCli.current?.sha256)
         savePointer({...state(), current: candidate, previous: before.previousCli.current});
       writeStartup();
-      cancelled(); launched = installation.start();
+      cancelled(); launched = installation.start({preparedRuntime, onTiming: timing.mark});
       const deadline = Date.now() + 120000;
       do {
         await delay(1000);
         try { const current = await control(config, 'status');
+          if (current?.version === runtime.version && launchedOccurrence(current.pid, launched)) timing.mark('firstStatusAnswer');
           if (continuity(current, original, runtime) && launchedOccurrence(current.pid, launched)) { replacement = current; break; }
         } catch { /* Allow the replacement account/provider settings to restore. */ }
       } while (live(launched.pid) && Date.now() < deadline);
       need(replacement, 'Updated Desktop continuity did not match before its readiness deadline'); cancelled();
       // The native acknowledgement names the occurrence that answered status.
       await acceptCandidate(config, replacement.pid, runtime, original);
-      accepted = true;
+      accepted = true; timing.mark('accept');
       let windowRestored = true;
       if (original.mode === 'headed') { try { await control(config, 'window', {mode: 'headed'}); } catch { windowRestored = false; } }
       try { fs.unlinkSync(pendingFile); fs.unlinkSync(transaction); } catch { /* Accepted runtime stays active; next start settles only metadata. */ }
@@ -955,6 +971,7 @@ async function activatePreparedUpdate({prepared, installed, cli, cancelled, sele
       // denial from a transport timeout or a candidate continuity failure.
       throw new Error(outcome + (typeof error?.message === 'string' ? ': ' + error.message : ''), {cause: error});
     }
+    } finally { timing.finish(accepted ? 'accepted' : oldRetired ? 'failed-after-retirement' : 'not-retired'); }
 }
 async function localBuildBundle(buildReceipt) {
   need(process.platform === 'darwin', 'Local signed build updates currently require macOS');
