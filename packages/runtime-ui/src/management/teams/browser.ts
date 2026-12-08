@@ -4,7 +4,6 @@ import { trackTopLoading } from '../../components/ui/top-loading-bar';
 import type { createTeamAccessClient } from '@aglit-ai/runtime-api/provider/teams';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 import { TEAM_ROLES, type TeamRole } from '@aglit-ai/types';
-import type { ConfirmTeamOwnership } from '../../components/settings/TeamOwnershipSettings';
 
 import type { managementComponents } from '../../../../shared-ui/src/management/index';
 
@@ -44,7 +43,6 @@ type TeamNavigation = {
   mountProjects?: TeamMount;
   mountSessions?: TeamMount;
   mountInviteLink?: TeamMount;
-  mountOwnership?: (host: HTMLElement, team: Team, signal: AbortSignal, confirm: ConfirmTeamOwnership, refresh: () => Promise<void>) => void;
   loadPasswordCount?: (team: Team, signal: AbortSignal) => TeamPasswordCount | Promise<TeamPasswordCount>;
   mountPasswords?: (host: HTMLElement, team: Team, signal: AbortSignal, onCount: (count: number | null, incomplete: boolean) => void) => { clear: () => void };
   securityStatus?: (team: Team) => Promise<TeamSecuritySnapshot>;
@@ -736,12 +734,6 @@ export async function teamManagementBrowser(management: typeof managementCompone
       const passwordsPanel = navigation?.mountPasswords ? addTab('passwords', 'Passwords') : undefined;
       const securityPanel = addTab('security', 'Security');
       const settingsPanel = addTab('settings', 'Settings');
-      const mountOwnership = navigation?.mountOwnership;
-      if (mountOwnership && snapshot.humanSession) {
-        lazyTabs.set('settings', () => mountSection(settingsPanel, (host, currentTeam, currentSignal) =>
-          mountOwnership(host, currentTeam, currentSignal, (title, detail, label) => confirm(title, el('p', detail), label),
-            async () => { await load(); })));
-      }
       lazyTabs.set('security', () => {
         if (navigation?.mountInviteLink && (team.inviteLink || team.inviteLinkUrl))
           mountSection(securityPanel, navigation.mountInviteLink);
@@ -972,21 +964,44 @@ export async function teamManagementBrowser(management: typeof managementCompone
         }
         append(row, person, acceptance);
         const controls = el('td');
-        if (team.canManage && !member.isSelf && !member.isOwner && member.status !== 'revoked') {
+        // Admins (and the owner) pick the owner straight from an accepted member's role, including their own.
+        const canPickOwner = team.canManage && snapshot.humanSession && !snapshot.partial &&
+          !member.isOwner && member.status === 'accepted';
+        const canSetRole = team.canManage && !member.isSelf && !member.isOwner && member.status !== 'revoked';
+        if (canSetRole || canPickOwner) {
           const role = el('select');
           role.setAttribute('aria-label', 'Role for ' + member.email);
           const roleLabel = el('span', teamRoleLabel[member.role]);
           roleLabel.setAttribute('aria-hidden', 'true');
-          for (const value of TEAM_ROLES) {
+          for (const value of canSetRole ? TEAM_ROLES : [member.role]) {
             const option = el('option', teamRoleLabel[value] + ' — ' + teamRoleDescription[value]);
             option.value = value;
             role.append(option);
           }
+          if (canPickOwner) {
+            const option = el('option', 'Owner — Admin who owns the team and its computers');
+            option.value = 'owner';
+            role.append(option);
+          }
           role.value = member.role;
           role.onchange = async () => {
-            const selected = role.value as TeamRole;
+            const selected = role.value as TeamRole | 'owner';
             role.disabled = true;
             try {
+              if (selected === 'owner') {
+                const previous = team.members.find(person => person.isOwner);
+                const who = member.isSelf ? 'yourself' : member.email;
+                if (!await confirm('Make ' + who + ' the owner?', el('p', (previous ? (previous.isSelf ? 'You' : previous.email) + ' will stay an admin. ' : '') +
+                    'Team computers stay in the team and reconnect under the new owner.'), 'Make owner')) {
+                  role.value = member.role;
+                  return;
+                }
+                roleLabel.textContent = 'Owner';
+                await request({ teamId: team.teamId, ownerEmail: member.email, expectedRevision: team.revision }, '/api/team/owner');
+                await load();
+                if (current()) message.textContent = member.email + ' now owns ' + team.teamName + '.';
+                return;
+              }
               if (selected === 'team_admin' && member.role !== 'team_admin' &&
                   !await confirm('Make ' + member.email + ' an admin?', el('p', 'Admins can manage the team and control team computers.'), 'Make admin')) {
                 role.value = member.role;

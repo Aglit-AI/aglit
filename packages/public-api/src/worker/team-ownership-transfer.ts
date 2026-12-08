@@ -1,4 +1,4 @@
-import type { operations, components } from '@aglit-ai/types/generated/public-api-types';
+import type { operations } from '@aglit-ai/types/generated/public-api-types';
 import { UserInformationService } from '../core/services/user-information-service';
 import type { TeamDirectoryActor } from './account-team-directory';
 import { accountTeamDirectory, teamDefinition } from './team-access-catalog';
@@ -7,83 +7,57 @@ import { enrolledComputerIdentities, type ComputerIdentityEnv } from './computer
 import { isIndividualEmail, requestTeamPolicy, TeamPolicyError } from './team-access-state';
 import type { TeamOwnershipInput, TeamOwnershipPreparation } from './team-ownership-policy';
 
-type Request = operations['manage_team_ownership_transfer']['requestBody']['content']['application/json'];
-type Transfer = components['schemas']['TeamOwnershipTransfer'];
+type Request = operations['set_team_owner']['requestBody']['content']['application/json'];
 const validTeamId = (value: unknown): value is string =>
   typeof value === 'string' && /^[A-Za-z0-9._:-]{1,128}$/.test(value);
-const validRequestId = (value: unknown): value is string =>
-  typeof value === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value);
 
-export function readOwnershipRequest(body: unknown): Request {
+export function readSetOwnerRequest(body: unknown): Request {
   if (!body || typeof body !== 'object' || Array.isArray(body))
-    throw new TeamPolicyError('Invalid ownership transfer', 400);
+    throw new TeamPolicyError('Invalid owner change', 400);
   const candidate = body as Record<string, unknown>;
-  const keys = Object.keys(candidate).sort().join(',');
   if (!validTeamId(candidate.teamId)) throw new TeamPolicyError('Invalid team selector', 400);
-  if (candidate.action === 'offer' && keys === 'action,expectedRevision,recipientEmail,teamId' &&
-      typeof candidate.recipientEmail === 'string' && isIndividualEmail(candidate.recipientEmail.trim().toLowerCase()) &&
+  if (Object.keys(candidate).sort().join(',') === 'expectedRevision,ownerEmail,teamId' &&
+      typeof candidate.ownerEmail === 'string' && isIndividualEmail(candidate.ownerEmail.trim().toLowerCase()) &&
       typeof candidate.expectedRevision === 'number' && Number.isSafeInteger(candidate.expectedRevision) &&
       candidate.expectedRevision >= 0) {
-    return { action: 'offer', teamId: candidate.teamId, recipientEmail: candidate.recipientEmail.trim().toLowerCase(),
+    return { teamId: candidate.teamId, ownerEmail: candidate.ownerEmail.trim().toLowerCase(),
       expectedRevision: candidate.expectedRevision };
   }
-  if ((candidate.action === 'accept' || candidate.action === 'cancel' || candidate.action === 'decline') &&
-      keys === 'action,requestId,teamId' && validRequestId(candidate.requestId)) {
-    return { action: candidate.action, teamId: candidate.teamId, requestId: candidate.requestId };
-  }
-  throw new TeamPolicyError('Invalid or unknown ownership transfer inputs', 400);
-}
-
-async function accountOwnedTeam(env: ComputerIdentityEnv, id: unknown): Promise<TeamDefinition> {
-  if (!validTeamId(id)) throw new TeamPolicyError('Invalid team selector', 400);
-  const team = await teamDefinition(env, id);
-  if (!team?.ownerUserId)
-    throw new TeamPolicyError('Team ownership unavailable');
-  return team;
+  throw new TeamPolicyError('Invalid or unknown owner change inputs', 400);
 }
 
 const policy = <T>(env: ComputerIdentityEnv, team: TeamDefinition, input: TeamOwnershipInput) =>
   requestTeamPolicy<T>(env, team, { action: 'ownership_transfer', email: input.actor.email, ownership: input });
 
-export async function readTeamOwnershipTransfer(env: ComputerIdentityEnv, actor: TeamDirectoryActor, id: unknown) {
-  const team = await accountOwnedTeam(env, id);
-  return { transfer: await policy<Transfer | null>(env, team, { action: 'view_ownership_transfer', actor }) };
-}
+/** Make an accepted member the team owner in one request. Team computers stay in the team;
+ * each re-enrolls under the new owner with its existing key. */
+export async function setTeamOwner(env: ComputerIdentityEnv, actor: TeamDirectoryActor, input: Request) {
+  let team = await teamDefinition(env, input.teamId);
+  if (!team?.ownerUserId) throw new TeamPolicyError('Team ownership unavailable');
+  if (!env.USER_REGISTRY) throw Error('Account registry unavailable');
+  const user = await new UserInformationService(env.USER_REGISTRY, env.EMAIL_TO_USER_ID).getUserByEmail(input.ownerEmail);
+  if (!user || user.email.trim().toLowerCase() !== input.ownerEmail)
+    throw new TeamPolicyError('Choose an accepted team member', 409);
+  const recipient = { userId: user.id, email: input.ownerEmail };
 
-export async function manageTeamOwnershipTransfer(env: ComputerIdentityEnv, actor: TeamDirectoryActor, input: Request) {
-  let team = await accountOwnedTeam(env, input.teamId);
-  if (input.action === 'offer') {
-    if (actor.userId !== team.ownerUserId) throw new TeamPolicyError('Only the current team owner can offer ownership');
-    if (!env.USER_REGISTRY) throw Error('Account registry unavailable');
-    const user = await new UserInformationService(env.USER_REGISTRY, env.EMAIL_TO_USER_ID).getUserByEmail(input.recipientEmail);
-    if (!user || user.email.trim().toLowerCase() !== input.recipientEmail)
-      throw new TeamPolicyError('Choose another accepted team member', 409);
-    return { transfer: await policy<Transfer>(env, team, { actor, action: 'offer_ownership_transfer',
-      expectedRevision: input.expectedRevision, recipient: { userId: user.id, email: input.recipientEmail } }) };
-  }
-  if (input.action === 'cancel' || input.action === 'decline') {
-    const action = input.action === 'cancel' ? 'cancel_ownership_transfer' : 'decline_ownership_transfer';
-    return { transfer: await policy<null>(env, team, { actor, action, requestId: input.requestId }) };
-  }
-
-  const prepared = await policy<TeamOwnershipPreparation>(env, team, { actor, action: 'prepare_ownership_transfer',
-    requestId: input.requestId });
+  const prepared = await policy<TeamOwnershipPreparation>(env, team, { actor, action: 'prepare_set_owner',
+    recipient, expectedRevision: input.expectedRevision });
   if (!prepared.completed) {
     const identities = await enrolledComputerIdentities(env, team.deviceIds, { requireEnabled: true });
     const enrollments = identities.flatMap(identity => identity?.ownerUserId === prepared.input.owner.userId
       ? [{ deviceId: identity.deviceId, fingerprint: identity.publicKeyFingerprint }] : []);
     if (enrollments.length !== team.deviceIds.length) {
-      // A concurrent acceptance may have committed and invalidated the original
-      // enrollments since this request received its policy claim.
+      // A concurrent request may already have committed this same change.
       const latest = await teamDefinition(env, team.teamId);
-      if (latest?.ownership?.requestId !== input.requestId || latest.ownerUserId !== actor.userId)
-        throw new TeamPolicyError('Verify each enrolled team computer before transferring ownership', 409);
+      if (latest?.ownership?.requestId !== prepared.input.requestId || latest.ownerUserId !== recipient.userId)
+        throw new TeamPolicyError('Each team computer must be enabled and enrolled under the current owner before ownership changes', 409);
       team = latest;
     } else {
       const [committed] = await accountTeamDirectory(env, { action: 'transfer_ownership', input: { ...prepared.input, enrollments } });
-      if (!committed) throw new TeamPolicyError('Teams or enrollments changed, or the recipient already owns a team with this name', 409);
+      if (!committed) throw new TeamPolicyError('Teams or enrollments changed, or the new owner already owns a team with this name', 409);
       team = committed;
     }
   }
-  return { transfer: await policy<Transfer>(env, team, { actor, action: 'view_ownership_transfer' }) };
+  // Apply the committed owner to the team's roles before answering.
+  return policy<{ ownerEmail: string }>(env, team, { actor, action: 'view_owner' });
 }

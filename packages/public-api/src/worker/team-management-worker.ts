@@ -21,7 +21,7 @@ import { createPublicKey } from 'node:crypto';
 import { listActiveAccountSessions, type PasskeyEnv } from '../services/passkey-service';
 import type { SessionAuthorityEnv } from '../services/session-authority';
 
-import { manageTeamOwnershipTransfer, readOwnershipRequest, readTeamOwnershipTransfer } from './team-ownership-transfer';
+import { readSetOwnerRequest, setTeamOwner } from './team-ownership-transfer';
 
 function trustedTeamOrigin(request: Request): boolean {
   const target = new URL(request.url).origin;
@@ -102,20 +102,13 @@ teamManagementApp.onError((error, c) => (error instanceof TeamPolicyError ? unde
   console.error('[TeamAccess] Team management request failed:', c.req.method, new URL(c.req.url).pathname,
     error instanceof Error ? error.message : String(error)), c.json({ error: error instanceof TeamPolicyError ? error.message : 'Team access storage unavailable' },
   error instanceof TeamPolicyError ? error.status : 503)));
-teamManagementApp.get('/api/team/ownership-transfer', async c => {
-  const denied = authorizeHumanTeamAction(c);
-  if (denied) return denied;
-  const query = new URL(c.req.url).searchParams;
-  if ([...query.keys()].length !== 1) return c.json({ error: 'Invalid team selector' }, 400);
-  return c.json(await readTeamOwnershipTransfer(c.env, getTeamManagementActor(c)!, query.get('teamId')));
-});
-teamManagementApp.post('/api/team/ownership-transfer', async c => {
-  if (!trustedTeamOrigin(c.req.raw)) return c.json({ error: 'Same-origin ownership transfer required' }, 403);
+teamManagementApp.post('/api/team/owner', async c => {
+  if (!trustedTeamOrigin(c.req.raw)) return c.json({ error: 'Same-origin owner change required' }, 403);
   const text = await c.req.text();
-  if (text.length > 4096) return c.json({ error: 'Ownership request too large' }, 400);
+  if (text.length > 4096) return c.json({ error: 'Owner change too large' }, 400);
   let body: unknown;
-  try { body = JSON.parse(text); } catch { return c.json({ error: 'Invalid ownership transfer' }, 400); }
-  return c.json(await manageTeamOwnershipTransfer(c.env, getTeamManagementActor(c)!, readOwnershipRequest(body)));
+  try { body = JSON.parse(text); } catch { return c.json({ error: 'Invalid owner change' }, 400); }
+  return c.json(await setTeamOwner(c.env, getTeamManagementActor(c)!, readSetOwnerRequest(body)));
 });
 teamManagementApp.post('/api/team/computer-transfer', async c => {
   if (!trustedTeamOrigin(c.req.raw)) return c.json({ error: 'Same-origin computer transfer required' }, 403);

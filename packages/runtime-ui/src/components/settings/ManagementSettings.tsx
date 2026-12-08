@@ -19,7 +19,6 @@ import { mountTeamAccountPool } from './TeamAccountPoolSettings';
 import { mountTeamProjects } from './TeamProjectsSettings';
 import { mountTeamSessions } from './TeamSessionsSettings';
 import { mountTeamInviteLink } from './TeamInviteLinkSettings';
-import { mountTeamOwnershipSettings } from './TeamOwnershipSettings';
 import { pipelineShell } from '../../management/pipelines';
 import { pipelineBrowser } from '../../management/pipelines/browser';
 import { mountPipelineRemote } from '../../management/pipelines/remote-browser.mjs';
@@ -203,7 +202,6 @@ export function ManagementSettings({ view, pipelineProjectId, pipelineDeviceId, 
         mountProjects: mountTeamProjects,
         mountSessions: mountTeamSessions,
         mountInviteLink: mountTeamInviteLink,
-        mountOwnership: mountTeamOwnershipSettings,
         loadPasswordCount: (team, signal) => {
           const cached = passwordCounts.get(team.teamId);
           if (countsCurrent() && cached?.roster === rosterKey(team) && cached.expires > performance.now()) return cached.value;

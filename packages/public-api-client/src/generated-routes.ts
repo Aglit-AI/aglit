@@ -550,20 +550,15 @@ export interface GeneratedPublicApiRoutes {
   "status": string;
 };
   };
-  '/team/ownership-transfer': {
+  '/team/owner': {
     input: {
   "teamId": string;
-} | {
-  "action": string;
-  "teamId": string;
-  "recipientEmail": string;
+  "ownerEmail": string;
   "expectedRevision": number;
-} | {
-  "action": "accept" | "decline" | "cancel";
-  "teamId": string;
-  "requestId": string;
 };
-    output: components['schemas']['TeamOwnershipTransferResponse'];
+    output: {
+  "ownerEmail": string;
+};
   };
   '/team/retire': {
     input: {
@@ -1906,13 +1901,13 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     responseKind: 'json',
     requestBodyKeys: ["action","teamId","expectedRevision"],
   },
-  '/team/ownership-transfer': {
-    pathTemplate: '/team/ownership-transfer',
-    method: 'GET',
-    methods: ["GET","POST"],
+  '/team/owner': {
+    pathTemplate: '/team/owner',
+    method: 'POST',
+    methods: ["POST"],
     target: 'api',
     responseKind: 'json',
-    requestBodyKeys: null,
+    requestBodyKeys: ["teamId","ownerEmail","expectedRevision"],
   },
   '/team/retire': {
     pathTemplate: '/team/retire',
