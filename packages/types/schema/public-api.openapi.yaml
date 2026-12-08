@@ -1578,6 +1578,55 @@ paths:
         '403': { description: Current email has no explicit invitation }
         '409': { description: An accepted membership cannot be rejected }
         '503': { description: Consistent storage unavailable }
+  /api/users/me/new-chat-project/{employeeId}:
+    parameters:
+      - { name: employeeId, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: get_user_new_chat_project
+      summary: Read the authenticated person's last used New Chat projects
+      responses:
+        '200':
+          description: Employee and overall project preferences; these IDs do not grant project access
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [employeeProjectId, overallProjectId]
+                properties:
+                  employeeProjectId: { type: string, nullable: true }
+                  overallProjectId: { type: string, nullable: true }
+        '400': { description: Invalid employee }
+        '401': { description: Authentication required }
+        '503': { description: Preference storage unavailable }
+  /api/users/me/new-chat-project/{employeeId}/use:
+    parameters:
+      - { name: employeeId, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: record_user_new_chat_project_use
+      summary: Record the registered project of an acknowledged initial New Chat send
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [projectId]
+              properties:
+                projectId: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Preference saved for the employee and overall
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [saved]
+                properties:
+                  saved: { type: boolean }
+        '400': { description: Invalid employee or project }
+        '401': { description: Authentication required }
+        '503': { description: Preference storage unavailable }
   /api/users/me/opened-chats:
     get:
       operationId: get_user_opened_chats

@@ -1,6 +1,7 @@
 import { Hono, type MiddlewareHandler } from 'hono';
 import type { WorkerEnvironment } from './user-management-worker';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
+import type { TeamAccessDurableObject } from './team-access-durable-object';
 type Chat = components['schemas']['PublicApiOpenedChat'];
 
 export function parseOpenedChats(value: unknown): Chat[] | null {
@@ -75,6 +76,34 @@ export function salvageOpenedChats(saved: unknown): Chat[] {
 export function createOpenedChatWorker(requireAuth: MiddlewareHandler) {
   const app = new Hono<WorkerEnvironment>();
   app.use('*', requireAuth);
+  const newChatProject = async (c: import('./user-management-worker').WorkerContext) => {
+    const userId = c.get('authenticatedUser')?.id;
+    if (!userId) return c.json({ error: 'Unauthorized' }, 401);
+    const employeeId = c.req.param('employeeId');
+    if (!employeeId || !/^[a-z0-9_-]{1,128}$/i.test(employeeId)) return c.json({ error: 'Invalid employee' }, 400);
+    const namespace = c.env.TEAM_ACCESS_STATE;
+    if (!namespace) return c.json({ error: 'New Chat preferences unavailable' }, 503);
+    const storage = namespace.get(namespace.idFromName(`new-chat-project:v1:${userId}`)) as unknown as DurableObjectStub<TeamAccessDurableObject>;
+    try {
+      if (c.req.method === 'GET') {
+        c.header('Cache-Control', 'private, no-store');
+        return c.json(await storage.readNewChatProject(employeeId));
+      }
+      const text = await c.req.text();
+      let body: unknown;
+      try { body = text.length <= 256 ? JSON.parse(text) : null; } catch { body = null; }
+      const projectId = body && typeof body === 'object' && Object.keys(body).length === 1 && 'projectId' in body ? body.projectId : null;
+      if (typeof projectId !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(projectId)) {
+        return c.json({ error: 'Invalid project' }, 400);
+      }
+      await storage.saveNewChatProject(employeeId, projectId);
+      return c.json({ saved: true });
+    } catch {
+      return c.json({ error: 'New Chat preferences unavailable' }, 503);
+    }
+  };
+  app.get('/me/new-chat-project/:employeeId', newChatProject);
+  app.post('/me/new-chat-project/:employeeId/use', newChatProject);
   app.get('/me/opened-chats', async c => {
     const user = c.get('authenticatedUser');
     if (!user?.id) return c.json({ error: 'Unauthorized' }, 401);

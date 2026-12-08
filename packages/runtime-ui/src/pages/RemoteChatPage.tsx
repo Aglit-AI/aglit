@@ -43,6 +43,7 @@ import type { SendMessageAttachmentInput } from '../api/runtime-api';
 import { isMobileNativeRuntimeView, isPrivateNativeRuntimeView, mobileNativeRuntimeDeviceId } from '../api/private-native-runtime';
 import { NativeRuntimeAgentContext } from '../components/setup/CustomerHostAgentContext';
 import { getRuntimeAPI } from '../api/runtime-api';
+import { confirmNewChatProjectUse } from '../components/chat/new-chat/newChatProjectPreference';
 import { runtimeAPI } from '../api/runtime-api';
 import {
   CompanyEmailLoginDialog,
@@ -5166,6 +5167,7 @@ function ResolvedRemoteChatPage({
           {
             attachments: launch.attachments ?? undefined,
             clientMessageId,
+            deviceId: launch.deviceId,
           }
         );
         if (sendResult.success === false) {
@@ -5180,6 +5182,10 @@ function ResolvedRemoteChatPage({
             .markMessageAsSent(normalizedSessionId, clientMessageId);
         }
         setError(null);
+        if (useRemoteNewChatLaunchStore.getState().peekLaunch(normalizedSessionId)) {
+          void confirmNewChatProjectUse({ ...launch, clientMessageId }, runtimeApi,
+            sendResult.sessionId ?? normalizedSessionId);
+        }
         useRemoteNewChatLaunchStore.getState().clearLaunch(normalizedSessionId);
         pendingRemoteNewChatLaunchRetryAttemptsRef.current.delete(normalizedSessionId);
         setRemoteNewChatLaunchGateVersion(version => version + 1);

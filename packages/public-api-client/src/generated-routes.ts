@@ -702,6 +702,25 @@ export interface GeneratedPublicApiRoutes {
     input: {};
     output: components['schemas']['GenericObject'];
   };
+  '/users/me/new-chat-project/:employeeId': {
+    input: {
+  "employeeId": string;
+};
+    output: {
+  "employeeProjectId": string | null;
+  "overallProjectId": string | null;
+};
+  };
+  '/users/me/new-chat-project/:employeeId/use': {
+    input: {
+  "employeeId": string;
+} & {
+  "projectId": string;
+};
+    output: {
+  "saved": boolean;
+};
+  };
   '/users/me/opened-chats': {
     input: {} | {
   "chats": components['schemas']['PublicApiOpenedChat'][];
@@ -2079,6 +2098,22 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     target: 'api',
     responseKind: 'json',
     requestBodyKeys: null,
+  },
+  '/users/me/new-chat-project/:employeeId': {
+    pathTemplate: '/users/me/new-chat-project/:employeeId',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: null,
+  },
+  '/users/me/new-chat-project/:employeeId/use': {
+    pathTemplate: '/users/me/new-chat-project/:employeeId/use',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: ["projectId"],
   },
   '/users/me/opened-chats': {
     pathTemplate: '/users/me/opened-chats',

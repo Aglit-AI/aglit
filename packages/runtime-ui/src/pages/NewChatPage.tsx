@@ -1181,6 +1181,8 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
       employeeId: string;
       agentName?: string;
       deviceId?: string | null;
+      projectId?: string;
+      projectAccount?: string | null;
       message: string;
       attachments?: SendMessageAttachmentInput[] | null;
     }) => {
@@ -1219,6 +1221,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
             employeeId: input.employeeId,
             deviceId: selectedDeviceId,
             accountScopeKey,
+            projectId: input.projectAccount === accountScopeKey ? input.projectId : undefined,
             message: trimmedMessage,
             attachments: attachments ?? null,
             clientMessageId,
@@ -1229,7 +1232,8 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
             attachments: attachments ?? null,
             deviceId: selectedDeviceId,
             clientMessageId,
-          })
+          }),
+          runtimeAPI.instance
         );
         markNewChatLaunchMessageSent(input, clientMessageId);
       } catch (error) {
@@ -2244,7 +2248,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
   const projectDeviceId = isProjectsSurface ? effectiveRemoteDeviceId : selectedLiveStreamDeviceId;
   const newChatProjectScope = JSON.stringify([submissionAccount, effectiveRemoteDeviceId ?? 'local', projectEmployeeId, isProjectsSurface ? projectEmployeeId : selectedEmployee.id]);
   const projectScopeKey = isProjectsSurface ? `code:${newChatProjectScope}` : newChatProjectScope;
-  const [selectedProjectDirectory, selectProjectDirectory, registeredProjects, projectPreferenceError, projectDirectoryLabel, clearDraftProject, registeredProjectId, registeredProjectSource] = useNewChatProjectDirectory(projectScopeKey, {employeeId: projectEmployeeId, deviceId: projectDeviceId, teamId: selectedEmployee.teamId || undefined, reviewOnly: isProjectsSurface});
+  const [selectedProjectDirectory, selectProjectDirectory, registeredProjects, projectPreferenceError, projectDirectoryLabel, clearDraftProject, registeredProjectId, registeredProjectSource, projectIdToRemember] = useNewChatProjectDirectory(projectScopeKey, {employeeId: projectEmployeeId, deviceId: projectDeviceId, teamId: selectedEmployee.teamId || undefined, reviewOnly: isProjectsSurface});
   const projectOncallKey = `aglit.project-oncall.v2:${JSON.stringify([submissionAccount ?? getRemoteUserEmail(), registeredProjectId ?? selectedProjectDirectory])}`;
   const projectTargetKey = JSON.stringify([projectOncallKey, projectEmployeeId, projectDeviceId, selectedEmployee.teamId, selectedProjectDirectory,
     registeredProjectSource?.device_id, registeredProjectSource?.employee_id]);
@@ -4496,6 +4500,8 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
               deviceId: effectiveRemoteDeviceId,
               message: trimmedDraft,
               attachments: initialAttachments,
+              projectId: projectIdToRemember,
+              projectAccount: submissionScope.account,
             });
             // Dispatch synchronously saves its own payload for failed-send retries.
             // Consume only this submission before navigation exposes a new composer;
@@ -4583,6 +4589,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
       buildAttachmentPayloadFromPending,
       createSession,
       selectedProjectDirectory,
+      projectIdToRemember,
       ensureDraftSession,
       getCreatedSessionEmployeeId,
       employeeId,
@@ -4649,6 +4656,8 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
               employeeId: voiceEmployeeId,
               sessionId: voiceSessionId,
               deviceId: effectiveRemoteDeviceId,
+              projectId: projectIdToRemember,
+              projectAccount: submissionAccount,
             });
           }
         } catch (error) {
@@ -4674,6 +4683,8 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
       openChatViewForSession,
       queuePendingRemoteNewChatLaunch,
       effectiveRemoteDeviceId,
+      projectIdToRemember,
+      submissionAccount,
     ]
   );
 
