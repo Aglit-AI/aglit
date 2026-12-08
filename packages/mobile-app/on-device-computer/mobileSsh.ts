@@ -17,7 +17,7 @@ type NativeSsh = {
 export function describeMobileSshAccess() {
   const available = Platform.OS === 'android' && !!NativeModules.MobileSsh;
   return { ...describeSshAccess(), mobile_native_client: available,
-    mobile: available ? 'Native SSH execution is available on this phone. Use p1_employee with ssh_execute and an exact paired device_id, or the SSH terminal. The original host must opt in through Anywhere Access.' : 'This installed phone build does not include native SSH.',
+    mobile: available ? 'Native SSH execution is available on this phone. Use p1_employee with ssh_execute and an exact paired device_id. The original host must opt in through Anywhere Access.' : 'This installed phone build does not include native SSH.',
     mobile_connect: available ? 'ssh DEVICE_ID --command "COMMAND" in the phone terminal, or p1_employee request_json {"action":"ssh_execute","device_id":"DEVICE_ID","command":"COMMAND"}' : null };
 }
 
