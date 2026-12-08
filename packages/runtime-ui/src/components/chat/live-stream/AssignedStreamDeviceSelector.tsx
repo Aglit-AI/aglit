@@ -33,7 +33,7 @@ export function AssignedStreamDeviceSelector({
     <div className="flex min-w-0 items-center gap-2">
       {screens.length > 0 ? (
         <AssignedDevicePicker devices={screens} selectedId={effectiveSelectedId} onSelect={onSelect}
-          notice={error}>
+          notice={error} showDevicePreviews>
           {normalizeDesktopPlatform(selected?.platform) !== 'other' ? (
             <DesktopPlatformIcon
               platform={normalizeDesktopPlatform(selected?.platform)}
