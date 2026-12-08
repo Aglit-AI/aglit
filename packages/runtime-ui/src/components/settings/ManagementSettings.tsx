@@ -200,7 +200,7 @@ export function ManagementSettings({ view, pipelineProjectId, pipelineDeviceId, 
       };
       void teamManagementBrowser(components, root, getRemotePublicApiAuthHeaders, '/api' + GENERATED_PUBLIC_API_ROUTE_SPECS['/team/access'].pathTemplate, current, viewSignal, { selected, select: selectTeam, connect: (id, name) => setEnrollingTeam({ id, name }),
         showTabs: setTeamTabs, focusActiveTab,
-        signIn: () => window.location.assign(buildBrowserHostedLoginUrl('google')),
+        signIn: () => window.location.assign(buildBrowserHostedLoginUrl('google', { reauthenticate: true })),
         showDetail: (name, owner, ownership) => onTeamDetail?.(name === null ? null : { name, owner, ownership, back: () => selectTeam(null) }),
         connectionWarning: id => warningsRef.current.get(id),
         computerLabel: (deviceId, employeeName) =>

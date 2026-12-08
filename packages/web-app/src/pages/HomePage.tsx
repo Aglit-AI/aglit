@@ -458,6 +458,11 @@ function MarketingHomePage() {
     'google' | 'apple' | 'facebook' | 'x' | null
   >(null);
   const autoStartProviderRef = useRef<string | null>(null);
+  // "Confirm it’s you" sends a signed-in person back here to sign in again with
+  // their provider; an existing session must not short-circuit that sign-in.
+  const reauthRequestedRef = useRef(
+    typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('reauth') === '1'
+  );
   const oauthCallbackStartedRef = useRef(false);
   const rootAutoRedirectStartedRef = useRef(false);
   const [isDemoModalOpen, setIsDemoModalOpen] = useState(false);
@@ -573,7 +578,7 @@ function MarketingHomePage() {
   }, []);
 
   useEffect(() => {
-    if (authLoading || !user) {
+    if (authLoading || !user || reauthRequestedRef.current) {
       return;
     }
     setIsLoginDialogOpen(false);
@@ -733,7 +738,13 @@ function MarketingHomePage() {
   );
 
   useEffect(() => {
-    if (authLoading || !user || isCompletingPostLoginRedirect || postLoginRedirectFailedRef.current) {
+    if (
+      authLoading ||
+      !user ||
+      reauthRequestedRef.current ||
+      isCompletingPostLoginRedirect ||
+      postLoginRedirectFailedRef.current
+    ) {
       return;
     }
 
@@ -756,7 +767,7 @@ function MarketingHomePage() {
   useEffect(() => {
     if (
       authLoading ||
-      user ||
+      (user && !reauthRequestedRef.current) ||
       typeof window === 'undefined' ||
       hasOAuthCallbackParams(window.location.search)
     ) {
