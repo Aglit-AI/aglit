@@ -361,8 +361,10 @@ async function managementCommand(configPath, control, command, argument, values,
     const message = sending ? await readMessage(values, true) : undefined;
     const messageId = sending ? values['request-id'] || require('node:crypto').randomUUID() : undefined;
     const sourceSessionLabel = sessionId || values._forwardedSourceSessionId;
-    if (target !== employee) {
-      if (process.env.AGLIT_CLI_CHAT_LOCAL_ONLY === '1') throw Error('The selected device does not own that employee.');
+    const remoteGet = command === 'chats-get' && target !== employee;
+    if (target !== employee && process.env.AGLIT_CLI_CHAT_LOCAL_ONLY === '1')
+      throw Error('The selected device does not own that employee.');
+    const forwardRemoteChat = async () => {
       const inventory = await control('ssh-discover');
       const platformOf = device => inventory.devices?.find(row => row.device_id === device)?.platform;
       // A live roster reads every enrolled computer. Ten delegated reads at once
@@ -418,7 +420,8 @@ async function managementCommand(configPath, control, command, argument, values,
         await attempt();
       }
       return {forwarded:true};
-    }
+    };
+    if (target !== employee && !remoteGet) return forwardRemoteChat();
     if (command === 'chats-wait') return values.any
       ? require('./chat-attention-wait.cjs').waitForAnyChat(configPath,request,employee,Number(values.timeout ?? 300),callInstalledTool)
       : waitForChat(configPath,request,employee,argument,Number(values.timeout ?? 300));
@@ -447,8 +450,12 @@ async function managementCommand(configPath, control, command, argument, values,
       const messages = [];
       const count = Number(values.last ?? 1);
       const cursors = new Set();
-      const query = {action:'get',employee_id:employee,session_id:argument,include_tool_executions:false,message_limit:50};
-      let compact = false;
+      const query = {action:'get',employee_id:target,session_id:argument,include_tool_executions:false,message_limit:50};
+      const known = remoteGet ? readKnownEmployees(configPath)[target]?.deviceId : undefined;
+      const validDeviceId = typeof known === 'string' && /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(known);
+      let remoteDevice = remoteGet ? (validDeviceId ? known : await resolveEmployeeDevice(call,configPath,target)) : undefined;
+      let refreshedRemoteDevice = false;
+      let compact = remoteGet;
       // Bound history traversal even when many pages contain no visible assistant reply.
       const signal = AbortSignal.timeout(30000), maxPages = 20;
       const read = args => callInstalledTool(input => request({...input,signal}),employee,
@@ -460,13 +467,19 @@ async function managementCommand(configPath, control, command, argument, values,
         }
         let page;
         try {
-          const result = compact ? await require('./control.cjs').control(configPath,'chat-history',{
-            sessionId:argument,employeeId:employee,messageLimit:query.message_limit,
+          const result = compact ? await require('./control.cjs').control(configPath,remoteGet ? 'remote-chat-history' : 'chat-history',{
+            sessionId:argument,employeeId:target,deviceId:remoteDevice,messageLimit:query.message_limit,
             messageCursor:query.message_cursor,messageOffset:query.message_offset,signal,
           }) : await read(query);
           page = result.conversation;
         }
         catch (error) {
+          if (remoteGet && pagesRead === 0 && error.nativeWorkspaceUnavailable) return forwardRemoteChat();
+          if (remoteGet && pagesRead === 0 && validDeviceId && !refreshedRemoteDevice && error.status === 404) {
+            refreshedRemoteDevice = true;
+            const liveDevice = await resolveEmployeeDevice(call,configPath,target);
+            if (liveDevice !== remoteDevice) { remoteDevice = liveDevice; continue; }
+          }
           if (!compact && error.message === 'Native response too large') { compact = true; continue; }
           if (error.message === 'Native response too large' && query.message_limit > 1) {
             query.message_limit = Math.ceil(query.message_limit / 2);
@@ -497,7 +510,7 @@ async function managementCommand(configPath, control, command, argument, values,
       if (!detail) throw Error('Selected chat history could not be verified before the read deadline.');
       const context = detail?.sessionContext ?? {};
       let summary;
-      if (!signal.aborted) {
+      if (!remoteGet && !signal.aborted) {
         try {
           const listing = await read({action:'list',employee_id:employee,limit:100});
           summary = listing.summaries?.find(row => row.id === argument);
@@ -510,7 +523,7 @@ async function managementCommand(configPath, control, command, argument, values,
         kind:paused.type === 'manual' ? 'question' : 'approval',tool:paused.tool?.name ?? null,
         question:String(paused.tool?.arguments?.x_aglit_ai_approval_request || paused.message || '').slice(0,2000) || null,
         since:paused.createdAt ?? null} : null;
-      return {employeeId:employee,sessionId:argument,title:detail?.title,
+      return {employeeId:target,sessionId:argument,title:detail?.title,
         executionStatus:summary?.executionStatus ?? detail?.executionStatus ?? context.executionStatus ?? 'unknown',
         ...(context.usage ? {usage:context.usage} : {}),
         // The newest reply is a model or provider failure note: surface its reason.
@@ -719,16 +732,9 @@ async function managementCommand(configPath, control, command, argument, values,
       : call('p1_task',{action:'get',taskId:argument});
     const filters = Object.fromEntries(['search','status','cursor'].filter(key => values[key] !== undefined).map(key => [key,values[key]]));
     if (values.limit !== undefined) filters.limit = Number(values.limit);
-    const result = await (values.employee && values.employee !== employee
+    return values.employee && values.employee !== employee
       ? call('p1_employee',{action:'list_tasks',employee_id:values.employee,...filters})
-      : call('p1_task',{action:'list',summary_only:true,...filters}));
-    if (!values.json || !Array.isArray(result.tasks)) return result;
-    return {...result,tasks:result.tasks.map(task => {
-      const taskId = task.id ?? task.task_id ?? null;
-      const ticketId = task.ticketId ?? task.ticket_id ?? null;
-      const chatSessionId = task.chatSessionId ?? task.chat_session_id ?? null;
-      return {id:taskId,ticketId,chatSessionId,task_id:taskId,ticket_id:ticketId,chat_session_id:chatSessionId,...task};
-    })};
+      : call('p1_task',{action:'list',summary_only:true,...filters});
   }
   if (['messages-send','tasks-send'].includes(command)) {
     const message = await readMessage(values);

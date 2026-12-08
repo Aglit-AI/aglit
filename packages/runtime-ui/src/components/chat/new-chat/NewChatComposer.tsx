@@ -278,7 +278,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
     if (
       !root.classList.contains('aglit-mobile-webview-embed') &&
       !('ReactNativeWebView' in window) &&
-      window.innerWidth > 960
+      !isMobileLayoutViewport(window)
     )
       return;
     const viewport = window.visualViewport;

@@ -116,7 +116,7 @@ export function MobileProviderAccountSettings({ employeeId, startWithLocalAccoun
           const value = await readCatalog(true, id); if (alive.current) setCatalog(value);
         }); }}>
         <option value="" disabled>Choose an account</option>
-        {accounts.map((account, index) => <option key={account.id} value={account.id}>{modelAccountDisplayName(account.name, index)}</option>)}
+        {accounts.map((account, index: number) => <option key={account.id} value={account.id}>{modelAccountDisplayName(account.name, index)}</option>)}
       </select>
     </label> : <>
     {localAccountControls && state && state.accounts && state.accounts.length > 0 && <label className="block space-y-2 text-sm font-medium">Account

@@ -41,6 +41,9 @@ export class TeamAccessDurableObject extends DurableObject {
     operation: TeamDirectoryOperation | TransferDirectoryOperation | EnrollmentTransferOperation
   ): Promise<TeamDefinition[] | TransferDirectoryResult | EnrollmentTransferResult> {
     switch (operation.action) {
+      // Workers deployed from a build before 62ca632930 still send the old name
+      // until every Public API Worker runs the same build.
+      case 'read_enrollment_retirements':
       case 'read_enrollment_transfers': {
         const { identities } = operation;
         if (!Array.isArray(identities) || identities.length > MAX_ENROLLMENT_CHECK_BATCH) {
@@ -75,6 +78,10 @@ export class TeamAccessDurableObject extends DurableObject {
   }
   invitationId(teamId: string) {
     return this.accountDirectory.invitationId(teamId);
+  }
+  /** Same check under its pre-62ca632930 RPC name, for Workers not yet on this build. */
+  retiredEnrollment(ownerId: string, deviceId: string, fingerprint?: string) {
+    return fingerprint ? this.accountDirectory.transferredEnrollment(ownerId, deviceId, fingerprint) : null;
   }
   transferredEnrollment(ownerId: string, deviceId: string, fingerprint: string) {
     return this.accountDirectory.transferredEnrollment(ownerId, deviceId, fingerprint);

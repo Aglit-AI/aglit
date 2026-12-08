@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { p1_systemTools } from '../../../generated/tool-client';
 import { useWebChatDockStore } from '../../../stores/webChatDockStore';
 import { newChatProjectSavedEvent, readNewChatProjectPreference } from './newChatProjectPreference';
+import { clearProjectConfirmation, projectConfirmationChallenge, setProjectConfirmation } from './ProjectConfirmation';
 
 const key = (scope: string) => `aglit.new-chat.project:${scope}`;
 const lastUsedProjectKey = (account: string) => `aglit.last-used-project:${account}`;
@@ -141,10 +142,10 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
     } catch { /* The current UI choice also works without browser storage. */ }
   }, [scope, reviewOnly]);
 
-  const openShared = useCallback(async (project: SharedProject, version: number) => {
+  const openShared = useCallback(async (project: SharedProject, version: number, authentication?: {challenge_id: string; code: string}) => {
     if (!employeeId) return;
     const result = await p1_systemTools.system({action:'get_team_projects', employee_id:employeeId, project_id:project.id,
-      ...(teamId ? {team_id:teamId} : {})}, 'Open shared project', {
+      ...(teamId ? {team_id:teamId} : {}), ...authentication}, 'Open shared project', {
       employeeId, deviceId, userInitiated:true, source:'user', userHidden:true, persistExecution:false,
     });
     if (activeIdentity.current !== identity || revision.current !== version) return;
@@ -155,6 +156,18 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
     persist(selected, recentProjects(selected, catalog.current.projects, readProjects(scope), true));
     setFailure({scope, error:''});
   }, [employeeId, deviceId, teamId, identity, persist, scope]);
+  // The source computer asked to confirm this computer again: offer the code entry
+  // in the picker instead of the raw tool error.
+  const offerConfirmation = useCallback((project: SharedProject, error: unknown) => {
+    const challengeId = projectConfirmationChallenge(error);
+    if (!challengeId) return undefined;
+    setProjectConfirmation({key: JSON.stringify([identity, scope, project.id, challengeId]), projectName: project.name, submit: async code => {
+      const version = ++revision.current;
+      refusedRestores.current.delete(JSON.stringify([identity, project.id]));
+      await openShared(project, version, {challenge_id: challengeId, code});
+    }});
+    return `Enter the security code from ${project.name}’s source computer to open it.`;
+  }, [identity, scope, openShared]);
 
   useEffect(() => {
     if (!employeeId) return;
@@ -229,14 +242,15 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
             if (attempt) await new Promise(resolve => setTimeout(resolve, RESTORE_RETRY_MS * attempt));
             if (!live()) return;
             try { await openShared(project, version); failure = undefined; break; }
-            catch (error) { failure = error; }
+            catch (error) { failure = error; if (projectConfirmationChallenge(error)) break; }
           }
           if (failure) {
             if (live()) {
               refusedRestores.current.add(restoreKey);
               setSelection({scope, path:null, projects:shared.map(item => item.path)});
-              setFailure({scope, error:failure instanceof Error ? failure.message : 'The synced project is unavailable. Check that its source computer is online, then select it again.'});
-              if (available.length > 1) setRefresh(value => value + 1);
+              const confirmation = offerConfirmation(project, failure);
+              setFailure({scope, error:confirmation ?? (failure instanceof Error ? failure.message : 'The synced project is unavailable. Check that its source computer is online, then select it again.')});
+              if (!confirmation && available.length > 1) setRefresh(value => value + 1);
             }
           }
         } else {
@@ -264,7 +278,7 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
     document.addEventListener('visibilitychange', visibility);
     window.addEventListener('aglitMobileAppStateChange', visibility);
     return () => { current = false; unsubscribe(); window.removeEventListener('focus', focus); window.removeEventListener(newChatProjectSavedEvent, focus); window.removeEventListener('aglit-projects-changed',focus); document.removeEventListener('visibilitychange', visibility); window.removeEventListener('aglitMobileAppStateChange', visibility); };
-  }, [scope, employeeId, deviceId, teamId, identity, persist, refresh, openShared, reviewOnly, account]);
+  }, [scope, employeeId, deviceId, teamId, identity, persist, refresh, openShared, offerConfirmation, reviewOnly, account]);
 
   const register = useCallback((next: string, version: number) => {
     if (!employeeId) { pending.current = {scope, next, version}; return; }
@@ -308,20 +322,21 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
     manualIdentity.current = identity;
     fallbackProject.current = undefined;
     pending.current = null;
+    clearProjectConfirmation();
     if (!reviewOnly && project?.requires_mount) {
       setSelection({scope, path:null, label:project.name, projects:readProjects(scope)});
       setFailure({scope, error:''});
       refusedRestores.current.delete(JSON.stringify([identity, project.id]));
       void openShared(project, version).catch(error => {
         if (activeIdentity.current === identity && revision.current === version)
-          setFailure({scope, error:error instanceof Error ? error.message : 'The shared project is unavailable.'});
+          setFailure({scope, error:offerConfirmation(project, error) ?? (error instanceof Error ? error.message : 'The shared project is unavailable.')});
       });
       return;
     }
     persist(next, [next, ...readProjects(scope).filter(path => pathKey(path) !== pathKey(next))].slice(0, 20));
     setFailure({scope, error: ''});
     if (catalog.current.scope !== scope || !catalog.current.projects.some(project => pathKey(project.path) === pathKey(next))) register(next, version);
-  }, [scope, persist, register, identity, openShared, reviewOnly]);
+  }, [scope, persist, register, identity, openShared, offerConfirmation, reviewOnly]);
   const clearDraftProject = useCallback(() => {
     if (reviewOnly || activeIdentity.current !== identity) return;
     revision.current++;

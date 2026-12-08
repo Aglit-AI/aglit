@@ -14,6 +14,7 @@ import { MergeSteps } from './MergeSteps';
 import { featureQaMessage } from './feature-qa';
 import { ProjectPickerButton } from './NewChatProjectCard';
 import { ProjectDirectoryPicker } from './ProjectDirectoryPicker';
+import { ProjectConfirmationPrompt } from './ProjectConfirmation';
 import { ProjectRemoval } from './ProjectRemoval';
 import { projectName } from './projectDirectory';
 import { rememberProjectsHost } from '../../../utils/appNavigation';
@@ -118,7 +119,10 @@ export function ProjectSyncDialog({ employeeId, deviceId, teamId, path, projectL
       </div>
       {path && <MiddleEllipsis text={path} className="mt-2 block text-xs text-[var(--aglit-color-secondary)]" />}
     </div>;
-  const error = preferenceError && <p role="alert" className="px-4 pt-3 text-sm text-[var(--aglit-color-danger)]">{preferenceError}</p>;
+  const error = preferenceError && <>
+    <p role="alert" className="px-4 pt-3 text-sm text-[var(--aglit-color-danger)]">{preferenceError}</p>
+    <ProjectConfirmationPrompt className="mx-4 mt-3" />
+  </>;
   const review = path && employeeId && <div hidden={standalone ? projectView !== 'Review' : view !== 'changes'} className={standalone ? 'space-y-4 py-4' : 'space-y-4 px-4 py-4 sm:px-6'}>
       {standalone && <MergeSteps key={reviewActionScope} reviewActionScope={reviewActionScope} path={path}
         active={projectView === 'Review'} onStartProjectChat={onStartProjectChat}
