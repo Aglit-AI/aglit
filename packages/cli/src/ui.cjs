@@ -133,7 +133,9 @@ async function createUi(interactive, prompts) {
       options: providers.map(provider => ({value:provider.id, label:clean(provider.displayName)})),
     })),
     account: email => answer(p.select({ message: 'Aglit account', initialValue: email ? 'keep' : 'login',
-      options: email ? [{value:'keep',label:clean(email)},{value:'change',label:'Use a different account'}] :
+      options: email ? [{value:'keep',label:clean(email)},
+        {value:'refresh',label:'Sign in again as '+clean(email),hint:'Keeps this computer’s pairings'},
+        {value:'change',label:'Use a different account',hint:'Signs out; other computers ask for their code again'}] :
         [{value:'login',label:'Sign in to Aglit',hint:'Recommended: use your teams and other computers'},{value:'local',label:'Continue locally',hint:'This computer only'}] })),
     async enrollmentCode(computers) {
       activeSpinner?.stop('Requested Anywhere Access verification');

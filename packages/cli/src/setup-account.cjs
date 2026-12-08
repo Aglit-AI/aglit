@@ -59,13 +59,24 @@ async function setupAccount(control, ui, state, {
   delay = ms => new Promise(resolve => setTimeout(resolve, ms)),
 } = {}) {
   let loginRequested = Boolean(expectedEmail || providerId);
+  // Signing in again as the same account (for example after the server rejected an
+  // expired session) replaces only the session. It never signs out, so this
+  // computer's pairings and other computers' trust in it are kept.
+  let refresh = null;
   if (state.email && interactive && (!expectedEmail || state.email.toLowerCase() !== expectedEmail.toLowerCase())) {
     const choice = await ui.account(state.email);
     if (choice === 'change') {
       loginRequested = true;
       state = await signOut(control);
+    } else if (choice === 'refresh') {
+      if (!state.accountSession) throw Error('Update the Aglit runtime to sign in again without signing out.');
+      refresh = { email: state.email, session: state.accountSession };
+      loginRequested = true;
+      expectedEmail = state.email;
+      state = { ...state, email: null };
     }
   }
+  const signedIn = current => current.email && (!refresh || current.accountSession && current.accountSession !== refresh.session);
   if (!state.email && !loginRequested && (!interactive || await ui.account() !== 'login')) return state;
   if (!state.email) {
     if (!providerId && interactive && accountServer?.custom) {
@@ -82,7 +93,10 @@ async function setupAccount(control, ui, state, {
       // A mistyped code is retried here; only a third failure ends setup.
       for (let attempt = 1; !state?.email; attempt++) {
         const code = await ui.signInCode(email);
-        try { state = await ui.step('Sign in to Aglit', () => control('login', { provider_id: 'email', email, code })); }
+        try {
+          state = await ui.step('Sign in to Aglit', () => control('login', { provider_id: 'email', email, code }));
+          if (state?.email && !signedIn(state)) state = { ...state, email: null };
+        }
         catch (error) {
           const reason = String(error.message).replace(/\.$/, '');
           if (attempt >= 3 || !interactive) throw Error(`${reason}. Run aglit init to get a new code.`);
@@ -100,7 +114,7 @@ async function setupAccount(control, ui, state, {
         ? `Open this link in a browser on this computer to sign in: ${opened.url}`
         : `A sign-in page opened in this computer's browser. If you don't see it, open: ${opened.url}`);
       const deadline = Date.now() + 5 * 60000;
-      while (Date.now() < deadline) { await delay(1500); const current = await control('status'); if (current.email) return current; }
+      while (Date.now() < deadline) { await delay(1500); const current = await control('status'); if (signedIn(current)) return current; }
       throw Error('Sign-in timed out. Run aglit init to resume.');
     });
     ui.selection('Aglit account', state.email);

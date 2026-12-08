@@ -216,8 +216,8 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
   async function status(includeRepairActivity = false) {
     const config = await settings.getSettings();
     const access = await remote.getUserRemoteAccessInfo({ repairManagedTunnel: false });
-    let email: string | null = null, userId: string | null = null, accountOrigin: string | null = null;
-    try { const current = await account(); email = current.email; userId = current.userId; accountOrigin = current.origin; } catch { /* Signed out is a real status. */ }
+    let email: string | null = null, userId: string | null = null, accountOrigin: string | null = null, accountSession: string | null = null;
+    try { const current = await account(); email = current.email; userId = current.userId; accountOrigin = current.origin; accountSession = current.session; } catch { /* Signed out is a real status. */ }
     const employee = await container.resolve<EmployeeManagementService>('EmployeeManagementService').getInstalledEmployee();
     const storedTeam = userId ? await storage.get<{ teamId?: string; accountUserId?: string }>('computer-use', 'team') : undefined;
     const teamOwner = storedTeam?.accountUserId ?? (storedTeam && (await storage.get<{ userId: string }>('computer-use', 'registration-owner'))?.userId);
@@ -247,7 +247,7 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
       applicationSource: getDesktopBuildInfo()?.gitCommit || null,
       nativeAccessApprovalVersion: 1,
       mode: 'headless', windowVisible: setup.windowVisible(),
-      email, name: employee.name, deviceId: config.remoteAccessDeviceId || null,
+      email, accountSession, name: employee.name, deviceId: config.remoteAccessDeviceId || null,
       teamId,
       sharing: 'owner-account',
       ssh: await sshTunnels(storage).status().catch(() => ({ enabled: false, available: false })),
