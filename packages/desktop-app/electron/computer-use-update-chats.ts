@@ -23,7 +23,7 @@ import {
 type RecoverableProvider = 'codex' | 'claude';
 type InterruptedChat = {
   employeeId: string; sessionId: string; startedAt: number; threadId: string;
-  provider?: 'claude'; recoveryAttempts?: number; nextRecoveryAt?: number;
+  provider?: 'claude'; taskRunId?: string; recoveryAttempts?: number; nextRecoveryAt?: number;
 };
 const recoverable = (provider: unknown): provider is RecoverableProvider =>
   provider === 'codex' || provider === 'claude';
@@ -135,7 +135,8 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
     }
     return data.chats.filter((chat: InterruptedChat) => chat && validId(chat.employeeId) &&
       validId(chat.sessionId) && validId(chat.threadId) && Number.isFinite(chat.startedAt) && chat.startedAt > 0 &&
-      (chat.provider === undefined || chat.provider === 'claude'));
+      (chat.provider === undefined || chat.provider === 'claude') &&
+      (chat.taskRunId === undefined || validId(chat.taskRunId)));
   }
 
   function write(chats: InterruptedChat[]) {
@@ -169,18 +170,26 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
       completedAt: config.terminalReason === 'completed' ? config.terminalAt : null };
   }
 
-  async function isTaskRecoveryOwned(sessionId: string, runId: string): Promise<boolean> {
+  async function taskRecoveryOwner(sessionId: string, runId: string) {
     const runtime = container.resolve(DurableTaskRuntimeStore);
     const run = await runtime.get(runId);
     if (run?.sessionId === sessionId &&
-        ['waiting', 'starting', 'running', 'paused'].includes(run.state)) return true;
+        ['waiting', 'starting', 'running'].includes(run.state)) return run;
     // The saved ID can refer to a previous occurrence. Check for a replacement
     // run before letting ordinary chat recovery resume the same thread.
     const [active, resumable] = await Promise.all([
       runtime.getActiveBySessionId(sessionId),
       runtime.getResumableBySessionId(sessionId),
     ]);
-    return Boolean(active || resumable?.state === 'waiting' || resumable?.state === 'paused');
+    return active ?? (resumable?.state === 'waiting' ||
+      (resumable?.state === 'paused' && resumable.id !== runId) ? resumable : null);
+  }
+  const loggedRecovery = new Set<string>();
+  function logRecovery(chat: InterruptedChat, owner: string, outcome: 'resumed' | 'skipped', reason: string) {
+    const key = `${chat.employeeId}:${chat.sessionId}:${chat.startedAt}`;
+    if (loggedRecovery.has(key)) return;
+    loggedRecovery.add(key);
+    console.info(`[Update chat recovery] chat=${chat.sessionId} owner=${owner} outcome=${outcome} reason=${reason}`);
   }
 
   // Persist the delay before launching. An app crash must not reset a failing
@@ -250,20 +259,27 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
       try {
         const current = inspect(chat, true);
         if (!current || current.threadId !== chat.threadId) {
+          logRecovery(chat, 'none', 'skipped', 'session no longer recoverable');
           remove(chat);
           continue;
         }
         watchSession(chat);
-        if (hasProviderInvocationOwnerForSession(chat.sessionId)) continue;
+        if (hasProviderInvocationOwnerForSession(chat.sessionId)) {
+          logRecovery(chat, 'provider', 'skipped', 'provider already owns the chat');
+          continue;
+        }
         const wait = Math.max(providerOf(chat) === 'codex'
           ? codexFailureCooldownRemaining(current.sessionPath, providerCooldownMs) : 0,
           Math.max(retryAfter.get(chat.sessionId) ?? 0,
             typeof chat.nextRecoveryAt === 'number' && Number.isFinite(chat.nextRecoveryAt)
               ? Math.min(chat.nextRecoveryAt, Date.now() + RECOVERY_RETRY_MAX_MS) : 0) - Date.now());
-        if (wait > 0) { schedule(wait); continue; }
+        if (wait > 0) {
+          logRecovery(chat, 'update', 'skipped', 'waiting for retry cooldown');
+          schedule(wait);
+          continue;
+        }
         if ((chat.recoveryAttempts ?? 0) >= RECOVERY_MAX_ATTEMPTS) {
-          console.warn('[Update chat recovery] Giving up on the saved chat after', RECOVERY_MAX_ATTEMPTS,
-            'launches that did not start', chat.sessionId);
+          logRecovery(chat, 'update', 'skipped', 'launch retry limit reached');
           remove(chat);
           continue;
         }
@@ -272,6 +288,12 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
         if (stopped) return;
         const fresh = inspect(chat, true);
         if (fresh?.threadId !== chat.threadId) {
+          logRecovery(chat, 'none', 'skipped', 'session changed before recovery');
+          remove(chat);
+          continue;
+        }
+        if (chat.taskRunId && fresh.taskRunId !== chat.taskRunId) {
+          logRecovery(chat, 'none', 'skipped', 'checkpointed task run was replaced');
           remove(chat);
           continue;
         }
@@ -281,25 +303,30 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
           // The session watcher wakes recovery on config changes; this is only a
           // backstop. A 2 s loop re-read every saved chat while an approval waited
           // on a person, which was most of idle Dev's file I/O.
+          logRecovery(chat, 'update', 'skipped', 'pending approval');
           schedule(PENDING_APPROVAL_RECHECK_MS);
           continue;
         }
-        if (hasProviderInvocationOwnerForSession(chat.sessionId)) continue;
+        if (hasProviderInvocationOwnerForSession(chat.sessionId)) {
+          logRecovery(chat, 'provider', 'skipped', 'provider already owns the chat');
+          continue;
+        }
         // A saved run ID is a hint. Only a current run can own this recovery.
         if (fresh.taskRunId) {
-          const taskOwned = await isTaskRecoveryOwned(chat.sessionId, fresh.taskRunId);
+          const taskOwner = await taskRecoveryOwner(chat.sessionId, fresh.taskRunId);
           if (stopped) return;
           const latest = inspect(chat);
           if (latest?.threadId !== chat.threadId) {
+            logRecovery(chat, 'none', 'skipped', 'session changed before recovery');
             remove(chat);
             continue;
           }
           if (latest.taskRunId !== fresh.taskRunId) { schedule(0); continue; }
-          if (taskOwned) {
+          if (taskOwner) {
+            logRecovery(chat, 'task', 'skipped', `task runtime owns ${taskOwner.state} run`);
             remove(chat);
             continue;
           }
-          if (hasProviderInvocationOwnerForSession(chat.sessionId)) continue;
         }
         if (typeof fresh.completedAt === 'number' && fresh.completedAt < chat.startedAt) {
           // Only remove the old turn's completion marker. A concurrent Stop or a
@@ -307,8 +334,16 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
           await patchSessionConfigFile(path.join(current.sessionPath, 'session-config.json'), config =>
             config.terminalReason === 'completed' && config.terminalAt === fresh.completedAt
               ? { terminalReason: null, terminalAt: null } : null);
-          if (stopped || inspect(chat)?.threadId !== chat.threadId ||
-              hasProviderInvocationOwnerForSession(chat.sessionId)) continue;
+          if (stopped) return;
+          const latest = inspect(chat);
+          if (latest?.threadId !== chat.threadId || latest.taskRunId !== fresh.taskRunId) {
+            schedule(0);
+            continue;
+          }
+        }
+        if (hasProviderInvocationOwnerForSession(chat.sessionId)) {
+          logRecovery(chat, 'provider', 'skipped', 'provider already owns the chat');
+          continue;
         }
         // Deliver the restart notice once per interrupted turn. A started turn is
         // owned by the normal provider lifecycle, which retries its own failures.
@@ -323,17 +358,23 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
           // Claude reads its saved conversation from the session; inspect() verified it matches.
           ...(provider === 'codex' ? { codexResumeSessionId: chat.threadId } : {}),
         });
-        if (started) remove(chat);
-        else if (!hasProviderInvocationOwnerForSession(chat.sessionId)) schedule(retryDelay);
-      } catch (error) {
+        if (started) {
+          logRecovery(chat, 'update', 'resumed', 'provider accepted the restart turn');
+          remove(chat);
+        } else {
+          const providerOwnsChat = hasProviderInvocationOwnerForSession(chat.sessionId);
+          logRecovery(chat, providerOwnsChat ? 'provider' : 'update', 'skipped',
+            providerOwnsChat ? 'provider already owns the chat' : 'provider did not start; retry scheduled');
+          if (!providerOwnsChat) schedule(retryDelay);
+        }
+      } catch {
         // Inspection/storage can fail before launch too. Keep a memory delay even
         // when persisting the receipt fails; never drop the original receipt.
         try { retryDelay ??= deferRetry(chat); }
         catch { retryDelay ??= RECOVERY_RETRY_MAX_MS; }
         retryAfter.set(chat.sessionId, Date.now() + retryDelay);
         schedule(retryDelay);
-        console.warn('[Update chat recovery] Will retry the saved chat', chat.sessionId,
-          'after', retryDelay, 'ms', error);
+        logRecovery(chat, 'update', 'skipped', 'recovery failed; retry scheduled');
       }
     }
 
@@ -365,9 +406,11 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
           turn.awaitingUserMessage || turn.prewarm) continue;
       const chat = { employeeId: turn.employeeId, sessionId: turn.sessionId, startedAt: turn.startTime,
         ...providerField(turn.provider) };
-      const threadId = inspect(chat, true)?.threadId;
-      if (threadId) chats.set(chat.sessionId, {
-        ...chat, threadId, ...retryState(chats.get(chat.sessionId), threadId),
+      const current = inspect(chat, true);
+      if (current?.threadId) chats.set(chat.sessionId, {
+        ...chat, threadId: current.threadId,
+        ...(current.taskRunId ? { taskRunId: current.taskRunId } : {}),
+        ...retryState(chats.get(chat.sessionId), current.threadId),
       });
     }
     write([...chats.values()]);
