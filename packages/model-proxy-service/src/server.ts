@@ -108,6 +108,7 @@ type ServiceConfig = GlmFallbackConfig & {
   grokHome?: string;
   grokHomes?: string[];
   grokAccountHomes?: Record<string, string>;
+  teamGrokHomes?: Record<string, Array<{ home: string; accountId: string }>>;
   grokOAuthTokenUrl?: string;
   grokOAuthClientId?: string;
   grokApiKey?: string | null;
@@ -1523,11 +1524,50 @@ const resolveConfiguredCodexHomes = (config: ServiceConfig): string[] => {
   return fallback && existsSync(fallback) ? [fallback] : [];
 };
 
+const resolveGrokHomePath = (home: string): string | null => {
+  try {
+    return realpathSync(home);
+  } catch {
+    return null;
+  }
+};
+
+const resolveReservedGrokHomes = (config: ServiceConfig): Set<string> => {
+  const homes = new Set<string>();
+  for (const members of Object.values(config.teamGrokHomes ?? {})) {
+    if (!Array.isArray(members)) continue;
+    for (const member of members) {
+      if (typeof member?.home !== 'string' || !member.home.trim()) continue;
+      const resolved = resolveGrokHomePath(member.home.trim());
+      if (resolved) homes.add(resolved);
+    }
+  }
+  return homes;
+};
+
+const resolveTeamGrokHomes = (config: ServiceConfig, poolId: string): Map<string, string> => {
+  const homes = new Map<string, string>();
+  if (!config.teamGrokHomes || !Object.hasOwn(config.teamGrokHomes, poolId)) return homes;
+  const members = config.teamGrokHomes[poolId];
+  if (!Array.isArray(members)) return homes;
+  for (const member of members) {
+    if (typeof member?.home !== 'string' || !member.home.trim() ||
+        typeof member.accountId !== 'string' || !/^[a-f0-9]{64}$/.test(member.accountId)) continue;
+    const resolved = protectedLocalHome(member.home.trim(), config);
+    if (resolved && resolveGrokHomePath(join(resolved, 'auth.json')) === join(resolved, 'auth.json')) {
+      if (homes.has(resolved) && homes.get(resolved) !== member.accountId) return new Map();
+      homes.set(resolved, member.accountId);
+    }
+  }
+  return homes;
+};
+
 export const resolveConfiguredGrokHomes = (config: ServiceConfig): string[] => {
+  const reserved = resolveReservedGrokHomes(config);
   const configured = [...(config.grokHomes || []), ...Object.values(config.grokAccountHomes || {})]
     .map(home => home.trim())
     .filter(Boolean);
-  const existingHomes = configured.filter(home => existsSync(home));
+  const existingHomes = configured.filter(home => existsSync(home) && !reserved.has(resolveGrokHomePath(home) ?? ''));
   if (existingHomes.length !== configured.length) {
     for (const home of configured) {
       if (!existsSync(home)) {
@@ -1542,6 +1582,7 @@ export const resolveConfiguredGrokHomes = (config: ServiceConfig): string[] => {
   }
   if (config.localAccountScoped) return [];
   const fallback = (config.grokHome || `${process.env.HOME}/.grok`).trim();
+  if (reserved.has(resolveGrokHomePath(fallback) ?? '')) return [];
   if (fallback && existsSync(join(fallback, 'auth.json'))) {
     return [fallback];
   }
@@ -1670,6 +1711,14 @@ const resolveGrokAccessToken = (config: ServiceConfig, grokHome: string): string
   return key || null;
 };
 
+const resolveGrokAccessTokenAccountId = (token: string | null): string | null => {
+  const payload = token ? decodeJwtPayload(token) : null;
+  if (typeof payload?.iss !== 'string' || !payload.iss || typeof payload.sub !== 'string' || !payload.sub) {
+    return null;
+  }
+  return createHash('sha256').update(JSON.stringify([payload.iss, payload.sub])).digest('hex');
+};
+
 const resolveGrokAccountId = (config: ServiceConfig, grokHome: string): string => {
   const entry = resolveGrokAuthEntry(grokHome);
   const email = typeof entry?.record.email === 'string' ? entry.record.email.trim() : '';
@@ -1792,13 +1841,23 @@ const handleGrokBackendProxyRequest = async (
   runtimeState: RuntimeState,
   responseMetrics: ResponseMetrics,
   attemptMetrics: UpstreamAttemptMetrics,
-  options: { writeFailure?: boolean; affinityKey?: string | null } = {}
+  options: { writeFailure?: boolean; affinityKey?: string | null; teamPool?: { id: string; homes: Map<string, string> } } = {}
 ): Promise<boolean> => {
   const writeFailure = options.writeFailure !== false;
-  const grokHomes = resolveConfiguredGrokHomes(config);
+  const teamPool = options.teamPool;
+  const grokHomes = teamPool ? Array.from(teamPool.homes.keys()) : resolveConfiguredGrokHomes(config);
+  const fallbackHome = config.grokHome || `${process.env.HOME}/.grok`;
+  const allowGlobalKey = !teamPool && Boolean(config.grokApiKey?.trim()) &&
+    !resolveReservedGrokHomes(config).has(resolveGrokHomePath(fallbackHome) ?? '');
+  const authConfig = teamPool ? { ...config, grokApiKey: null } : config;
+  const getAccessToken = (home: string): string | null => {
+    const token = resolveGrokAccessToken(authConfig, home);
+    if (teamPool && resolveGrokAccessTokenAccountId(token) !== teamPool.homes.get(home)) return null;
+    return token;
+  };
   const grokApiBaseUrl = resolveGrokApiBaseUrl(config);
   attemptMetrics.codexHomePoolSize = grokHomes.length;
-  if (grokHomes.length === 0 && !config.grokApiKey?.trim()) {
+  if (grokHomes.length === 0 && !allowGlobalKey) {
     if (!writeFailure) {
       return false;
     }
@@ -1808,8 +1867,8 @@ const handleGrokBackendProxyRequest = async (
     });
     return true;
   }
-  const homes = grokHomes.length > 0 ? grokHomes : [config.grokHome || `${process.env.HOME}/.grok`];
-  const grokPoolId = 'grok';
+  const homes = grokHomes.length > 0 ? grokHomes : [fallbackHome];
+  const grokPoolId = teamPool ? `team-grok:${teamPool.id}` : 'grok';
   const grokAffinityKey =
     options.affinityKey ??
     resolveCodexHomeAffinityKey(body, {
@@ -1826,7 +1885,7 @@ const handleGrokBackendProxyRequest = async (
   for (let attempts = 0; attempts < homes.length; attempts += 1) {
     const activeHome = homes[(startIndex + attempts) % homes.length];
     attemptMetrics.codexHomeAttempts += 1;
-    attemptMetrics.codexHome = activeHome;
+    if (!teamPool) attemptMetrics.codexHome = activeHome;
     attemptMetrics.upstreamAttempts += 1;
     const now = Date.now();
     const homeFailure = runtimeState.codexHomeFailures.get(activeHome);
@@ -1834,10 +1893,11 @@ const handleGrokBackendProxyRequest = async (
       lastError = `Grok home ${activeHome} is temporarily unavailable.`;
       continue;
     }
-    let accessToken = resolveGrokAccessToken(config, activeHome);
+    let accessToken = getAccessToken(activeHome);
+    if (teamPool && !accessToken) continue;
     if (grokAccessTokenExpiresSoon(accessToken, activeHome)) {
-      const refreshed = await refreshGrokAuthToken(config, activeHome);
-      accessToken = resolveGrokAccessToken(config, activeHome);
+      const refreshed = await refreshGrokAuthToken(authConfig, activeHome);
+      accessToken = getAccessToken(activeHome);
       const jwtExp = accessToken ? decodeJwtPayload(accessToken)?.exp : null;
       const jwtExpired =
         typeof jwtExp === 'number' && Number.isFinite(jwtExp)
@@ -1860,7 +1920,9 @@ const handleGrokBackendProxyRequest = async (
       requestUrl.search,
       grokApiBaseUrl
     );
-    const headers = stripHopByHopHeaders(req.headers);
+    const headers = teamPool
+      ? new Headers({ 'Content-Type': 'application/json', Accept: singleHeader(req.headers, 'accept') || '*/*' })
+      : stripHopByHopHeaders(req.headers);
     headers.set('Authorization', `Bearer ${accessToken}`);
     headers.delete('chatgpt-account-id');
     headers.delete('ChatGPT-Account-Id');
@@ -1876,10 +1938,10 @@ const handleGrokBackendProxyRequest = async (
       continue;
     }
     if (upstream.status === 401 || upstream.status === 403) {
-      const refreshed = await refreshGrokAuthToken(config, activeHome);
+      const refreshed = (!teamPool || getAccessToken(activeHome)) && await refreshGrokAuthToken(authConfig, activeHome);
       if (refreshed) {
         attemptMetrics.retriedAfter401 = true;
-        const retryToken = resolveGrokAccessToken(config, activeHome);
+        const retryToken = getAccessToken(activeHome);
         if (retryToken) {
           try {
             upstream = await fetch(upstreamUrl, {
@@ -1911,11 +1973,13 @@ const handleGrokBackendProxyRequest = async (
     }
     if (shouldRotateGrokHomeOnUpstreamStatus(upstream.status) && attempts < homes.length - 1) {
       lastError = `Grok upstream HTTP ${upstream.status} from home ${activeHome}.`;
-      console.warn('[ModelProxy] Rotating Grok home after upstream failure', {
-        grokHome: activeHome,
-        status: upstream.status,
-        remainingHomes: homes.length - attempts - 1,
-      });
+      if (!teamPool) {
+        console.warn('[ModelProxy] Rotating Grok home after upstream failure', {
+          grokHome: activeHome,
+          status: upstream.status,
+          remainingHomes: homes.length - attempts - 1,
+        });
+      }
       if (upstream.status === 401 || upstream.status === 403) {
         markCodexHomeFailure(config, runtimeState, activeHome, 'auth_unusable', {
           status: upstream.status,
@@ -1940,9 +2004,10 @@ const handleGrokBackendProxyRequest = async (
         successIndex >= 0 ? successIndex : startIndex
       );
       stickProviderAssignment(runtimeState, grokAffinityKey, 'grok');
-      attemptMetrics.routedModel = GROK_FALLBACK_MODEL;
-      attemptMetrics.fallbackProvider = 'grok';
-      res.setHeader('x-aglit-model-route', GROK_FALLBACK_MODEL);
+      const routedModel = teamPool ? summarizeModelRequestBody(body).model : GROK_FALLBACK_MODEL;
+      attemptMetrics.routedModel = routedModel;
+      if (!teamPool) attemptMetrics.fallbackProvider = 'grok';
+      if (routedModel) res.setHeader('x-aglit-model-route', routedModel);
       res.setHeader('x-aglit-routed-provider', 'grok');
       await pipeUpstreamResponse(req, res, upstream, responseMetrics, {
         rewriteFunctionCallsToCustomTools: !writeFailure,
@@ -1968,7 +2033,7 @@ const handleGrokBackendProxyRequest = async (
   }
   json(res, 502, {
     error: 'Bad Gateway',
-    message: lastError,
+    message: teamPool ? 'The granted Grok account is unavailable.' : lastError,
   });
   return true;
 };
@@ -5328,10 +5393,12 @@ const handleProxyRequest = async (
     const allowedPath =
       (req.method === 'POST' && (pathname === '/v1/responses' || pathname === '/backend-api/codex/responses')) ||
       (req.method === 'GET' && (pathname === '/v1/models' || pathname === '/backend-api/codex/models'));
+    const grokRequest = req.method === 'POST' && isGrokRequestedModel(requestedModel);
+    const teamGrokHomes = grokRequest && teamScope ? resolveTeamGrokHomes(config, teamScope.poolId) : new Map<string, string>();
     if (!teamDispatch || !teamScope || config.allowUnsignedRequests || config.backend !== 'codex' ||
-        codexPool.poolId === 'default' || codexPool.homes.length === 0 ||
+        codexPool.poolId === 'default' || (grokRequest ? teamGrokHomes.size === 0 : codexPool.homes.length === 0) ||
         codexPool.poolId !== teamScope.poolId || !allowedPath ||
-        (req.method === 'POST' && (!requestedModel || isGrokRequestedModel(requestedModel) ||
+        (req.method === 'POST' && (!requestedModel ||
           requestedModel === GLM_FALLBACK_MODEL))) {
       json(res, 403, { error: 'team_pool_unavailable', message: 'The Aglit Account Pool is unavailable for this request.' });
       return;
@@ -5345,6 +5412,13 @@ const handleProxyRequest = async (
     }
     if (!config.teamUsagePath) {
       json(res, 503, { error: 'team_pool_unavailable', message: 'Team usage accounting is not configured.' });
+      return;
+    }
+    if (grokRequest) {
+      await handleGrokBackendProxyRequest(req, res, body, config, runtimeState, responseMetrics, attemptMetrics, {
+        affinityKey: codexHomeAffinityKey,
+        teamPool: { id: teamScope.poolId, homes: teamGrokHomes },
+      });
       return;
     }
   }
@@ -5872,6 +5946,7 @@ export const loadConfigFromEnv = (env: NodeJS.ProcessEnv = process.env): Service
       .map(home => home.trim())
       .filter(Boolean),
     grokAccountHomes,
+    teamGrokHomes: parseObjectJson<NonNullable<ServiceConfig['teamGrokHomes']>>(env.MODEL_PROXY_TEAM_GROK_HOMES_JSON),
     grokOAuthTokenUrl: env.MODEL_PROXY_GROK_OAUTH_TOKEN_URL?.trim() || DEFAULT_GROK_OAUTH_TOKEN_URL,
     grokOAuthClientId: env.MODEL_PROXY_GROK_OAUTH_CLIENT_ID?.trim() || DEFAULT_GROK_OAUTH_CLIENT_ID,
     grokApiKey: env.MODEL_PROXY_GROK_API_KEY?.trim() || env.XAI_API_KEY?.trim() || null,
