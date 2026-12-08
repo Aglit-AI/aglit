@@ -23,6 +23,20 @@ export function invalidateCodexAccountQuota(ownerId: string, accountId: string, 
   quota.set(key, { available: false, binding, until: Date.now() + 60000 });
 }
 
+/** For error messages only: the soonest time an exhausted Codex account on this computer
+ * resets, from its last usage sample. Never used for admission. */
+export function earliestExhaustedCodexQuotaReset(now = Date.now()): number | undefined {
+  let earliest: number | undefined;
+  for (const entry of quota.values()) {
+    if (entry.available || !entry.sample) continue;
+    const resets = entry.sample.windows.filter(window => window.usedPercent >= 100 && window.resetAt !== undefined)
+      .map(window => window.resetAt!);
+    const reset = resets.length ? Math.max(...resets) : undefined;
+    if (reset !== undefined && reset > now && (earliest === undefined || reset < earliest)) earliest = reset;
+  }
+  return earliest;
+}
+
 /** A reset estimate, refreshed token or model catalog never establishes quota. */
 export async function codexAccountQuotaAvailable(
   binding: { ownerId: string; accountId: string; apiKey: string; upstreamAccountId?: string },
