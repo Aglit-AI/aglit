@@ -10,6 +10,9 @@ const files = ['README.md', 'bin/aglit.cjs', 'bin/aglit-mini-computer.cjs', 'src
 files.push('src/staging-host-recovery.cjs');
 files.push('src/devices.cjs', 'src/screen-control.cjs', 'src/screen-control-identity.cjs');
 files.push('src/management.cjs', 'src/setup-team.cjs', 'src/setup-repair.cjs');
+// updates.cjs verifies, registers and warms a candidate before retiring the
+// running Desktop, and records each activation's timing (28cf6dfdeb).
+files.push('src/runtime-preparation.cjs', 'src/update-timing.cjs');
 // init and setup readiness show Anywhere Access codes through this module.
 files.push('src/access-codes.cjs');
 // management.cjs runs `chats wait --any` through this module (e40f660221).

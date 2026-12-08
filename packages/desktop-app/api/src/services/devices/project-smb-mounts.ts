@@ -1,5 +1,8 @@
 import { fork } from 'node:child_process';
-import { stat } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { openSync, closeSync } from 'node:fs';
+import { mkdir, readFile, stat } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { PathManager } from '../../utils/path-manager';
 import type { FolderSyncRecord } from './project-share-registry.cjs';
@@ -101,17 +104,38 @@ export class ProjectSmbMounts {
         throw error;
       }
     }
+    // One fixed folder per profile and project, kept across reconnects and app restarts.
+    const directory = this.fixedDirectory(record);
+    const adopted = await this.runningWorker(directory);
+    if (adopted) {
+      // A worker started by an earlier app (before a restart or update) still holds this share.
+      const ready = this.waitForMount(directory, adopted).then(() => { mount.directory = directory; return directory; });
+      const mount: Mount = { ready, record };
+      this.mounts.set(key, mount);
+      const watch = setInterval(() => { if (!alive(adopted)) { clearInterval(watch); if (this.mounts.get(key) === mount) this.mounts.delete(key); } }, 5000);
+      watch.unref();
+      try {
+        await ready;
+        mount.volume = (await stat(directory)).dev;
+        return directory;
+      } catch (error) { if (this.mounts.get(key) === mount) this.mounts.delete(key); throw error; }
+    }
+    await mkdir(path.dirname(directory), { recursive: true, mode: 0o700 });
+    const log = openSync(directory + '.worker.log', 'a', 0o600);
     const source = process.env.NODE_ENV === 'development' && process.env.AGLIT_DEV_SOURCE_ROOT;
     const script = source ? path.join(source, 'packages/cli/src/project-mount-worker.cjs')
       : path.join(
         process.resourcesPath || process.env.AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT || PathManager.getAppInstallationPath(),
         'project-smb/client/project-mount-worker.cjs',
       );
+    // Detached, logging to its own file: the worker must outlive this app (see project-mount-worker.cjs).
     const child = fork(script, [], {
-      execPath: PathManager.getNodeExecutablePath(), execArgv: [],
+      execPath: PathManager.getNodeExecutablePath(), execArgv: [], detached: true,
       env: { ...process.env, AGLIT_PROJECT_MOUNT_PROFILE: this.profile },
-      stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
+      stdio: ['ignore', 'ignore', log, 'ipc'],
     });
+    closeSync(log);
+    child.unref();
     const ready = new Promise<string>((resolve, reject) => {
       child.once('error', reject);
       child.once('exit', () => {
@@ -148,7 +172,30 @@ export class ProjectSmbMounts {
       void stat(directory).then(volume => { mount.volume = volume.dev; }, () => undefined);
     });
     this.mounts.set(key, mount);
-    child.send({ groupId: record.folder.account_group_id, authentication, foreground, phase: failure?.phase });
+    child.send({ groupId: record.folder.account_group_id, directory, authentication, foreground, phase: failure?.phase });
     return ready;
   }
+  private fixedDirectory(record: FolderSyncRecord) {
+    const profile = createHash('sha256').update(this.profile).digest('hex').slice(0, 12);
+    return path.join(os.homedir(), '.aglit-ai', 'project-mounts', profile, 'aglit-smb-' + record.folder.account_group_id);
+  }
+  private async runningWorker(directory: string): Promise<number | undefined> {
+    const pid = await readFile(directory + '.worker.json', 'utf8').then(text => Number(JSON.parse(text).pid), () => undefined);
+    return pid && Number.isInteger(pid) && alive(pid) ? pid : undefined;
+  }
+  /** The adopted worker reconnects on its own; wait until its share answers at the fixed folder. */
+  private async waitForMount(directory: string, pid: number) {
+    for (let waited = 0; waited < 120_000; waited += 1000) {
+      const [own, parent] = await Promise.all([stat(directory), stat(path.dirname(directory))])
+        .then(([a, b]) => [a.dev, b.dev], () => [undefined, undefined]);
+      if (own !== undefined && own !== parent) return;
+      if (!alive(pid)) throw Error('Project share closed before it was mounted');
+      await new Promise(resolve => setTimeout(resolve, 1000));
+    }
+    throw Error('Project share is reconnecting; try again shortly');
+  }
+}
+
+function alive(pid: number) {
+  try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === 'EPERM'; }
 }
