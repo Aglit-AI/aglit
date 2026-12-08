@@ -356,6 +356,7 @@ export function applyTeamOperation(
     teamName: team.teamName,
     managerName: team.managerName,
     managerEmail: team.managerEmail,
+    ...(member?.invitedBy ? { invitedBy: member.invitedBy } : {}),
     invitedAt: member?.invitedAt ?? (member?.deliveryStartedAt ? new Date(member.deliveryStartedAt).toISOString() : member?.acceptedAt),
     revision: policy.accessRevision ?? 0,
     canDecline: member?.status === 'pending',
