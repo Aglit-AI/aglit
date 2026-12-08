@@ -1,5 +1,7 @@
 import { isCustomerHostGuestView } from '../../api/customer-host-transport';
+import { nativeWorkspaceResponse } from '../../api/native-workspace-transport';
 import { isMobileNativeRuntimeView, mobileNativeRuntimeDeviceId, privateNativeRuntimeResponse } from '../../api/private-native-runtime';
+import { isElectronDesktopContext } from '../../config/app-execution-context';
 import {
   getNativeRemoteDeviceId,
   hasNativeNotificationAttention,
@@ -48,6 +50,11 @@ export const fetchDeviceScopedMedia = async (
     return imageResponse(await requestNativeDeviceAssetRead({ deviceId, path: desktopPreviewPath(target), signal }));
   }
   if (isMobileNativeRuntimeView()) return null;
+  if (deviceId && isElectronDesktopContext() && target.origin === window.location.origin &&
+      target.searchParams.getAll('deviceId').length === 1 &&
+      isDeviceLatestFrameRequest(target.pathname)) {
+    return nativeWorkspaceResponse(deviceId, 'GET', desktopPreviewPath(target), undefined, { signal });
+  }
   if (!deviceId || (!target.pathname.includes('/session-assets/') && deviceId === selectedDeviceId)) {
     return null;
   }
