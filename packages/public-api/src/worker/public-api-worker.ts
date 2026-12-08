@@ -96,7 +96,7 @@ import { resolveRemoteRouteInputs } from './remote-access/request-scope';
 import { hasAuthorizedRemoteContext } from './remote-access/authorized-context';
 import { enrolledComputerIdentity } from './computer-identity';
 import {
-  connectHostedRelay, hostedRelaySelected, HOSTED_RELAY_PROTOCOL, type HostedRelayBindings,
+  connectHostedRelay, hostedRelayAllowed, HOSTED_RELAY_PROTOCOL, type HostedRelayBindings,
 } from './remote-access/hosted-relay-routing';
 import { readAccountSession, type SessionAuthorityEnv } from '../services/session-authority';
 
@@ -410,7 +410,7 @@ const authenticateManagedDeviceApiRequest = async (
 
   const signedNonce = c.req.header('x-aglit-request-nonce')?.trim() ?? '';
   if (isDeviceRelay) {
-    if (isHostedRelay && !hostedRelaySelected(c.env, deviceAuth.deviceId)) {
+    if (isHostedRelay && !hostedRelayAllowed(c.env, deviceAuth.deviceId)) {
       return c.json({ error: 'relay_not_selected' }, 403);
     }
     if (!isHostedRelay && !c.env.AGLIT_REVERSE_RELAY) return c.json({error:'relay_unavailable'},503);
@@ -969,7 +969,7 @@ app.get('/api/devices/relay', async c => {
   if (c.req.header('sec-websocket-protocol') === HOSTED_RELAY_PROTOCOL) {
     const proof = c.get('managedDeviceAuth');
     if (!proof?.ok || !proof.publicKeyFingerprint || !proof.ownerUserId) return c.json({ error: 'device_signature_required' }, 401);
-    if (!hostedRelaySelected(c.env, proof.deviceId)) return c.json({ error: 'relay_not_selected' }, 403);
+    if (!hostedRelayAllowed(c.env, proof.deviceId)) return c.json({ error: 'relay_not_selected' }, 403);
     if (!c.env.AGLIT_HOSTED_RELAY) return c.json({ error: 'relay_unavailable' }, 503);
     return connectHostedRelay(c.env, proof.deviceId, proof.ownerUserId, proof.publicKeyFingerprint,
       c.req.header('x-aglit-request-nonce') ?? '', c.req.header('Upgrade')?.toLowerCase() === 'websocket');

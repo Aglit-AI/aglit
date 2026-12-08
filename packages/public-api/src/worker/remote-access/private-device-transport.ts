@@ -1,6 +1,6 @@
 import type { KVNamespace } from '@cloudflare/workers-types';
 import { enrolledComputerIdentity, type ComputerIdentity } from '../computer-identity';
-import { fetchHostedRelay, hostedRelaySelected, type HostedRelayEnv } from './hosted-relay-routing';
+import { fetchHostedRelay, fetchHostedRelayIfConnected, hostedRelayAllowed, hostedRelaySelected, type HostedRelayEnv } from './hosted-relay-routing';
 
 /** Private routing is transport only; callers must authorize the device first. */
 export type PrivateDeviceTransportEnv = HostedRelayEnv & {
@@ -198,6 +198,16 @@ export const fetchDeviceRequest = async (
     const upstream = new Request(request, { ...options, signal, redirect: 'manual' });
     if (timing) timing.route = 'shared-relay';
     return fetchHostedRelay(env, deviceId, upstream);
+  }
+  if (hostedRelayAllowed(env, deviceId)) {
+    // A relay-only Desktop on a computer that still has a tunnel port: use the relay while it is held.
+    const signal = options?.signal ? AbortSignal.any([request.signal, options.signal]) : request.signal;
+    const relayed = await fetchHostedRelayIfConnected(env, deviceId,
+      new Request(request.clone(), { ...options, signal, redirect: 'manual' }), true);
+    if (relayed) {
+      if (timing) timing.route = 'shared-relay';
+      return relayed;
+    }
   }
   if(env.AGLIT_DEPLOYMENT_MODE==='self-hosted'&&env.AGLIT_REVERSE_RELAY){
     if(!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(deviceId))throw Error('Invalid relay device');

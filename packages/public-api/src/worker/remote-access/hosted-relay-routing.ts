@@ -40,16 +40,40 @@ async function openRelay(
   return stub.fetch('https://relay.internal' + path, { headers });
 }
 
-export async function connectHostedRelay(env: HostedRelayBindings, deviceId: string, ownerUserId: string,
+/**
+ * With relay-by-default, a computer that still has a private tunnel port may also connect through
+ * the shared relay: Desktop 5.0.24960 and later reach Aglit only through it. Requests to such a
+ * computer prefer a live relay connection and fall back to its tunnel when none is held.
+ */
+export function hostedRelayAllowed(env: HostedRelayBindings, deviceId: string): boolean {
+  if (hostedRelaySelected(env, deviceId)) return true;
+  if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(deviceId)) return false;
+  return env.AGLIT_PRIVATE_DEVICE_ROUTES?.relayFallback?.tunnelDeviceIds.includes(deviceId) === true;
+}
+
+export async function connectHostedRelay(env: HostedRelayEnv, deviceId: string, ownerUserId: string,
   fingerprint: string, nonce: string, upgrade: boolean) {
-  if (!hostedRelaySelected(env, deviceId)) return new Response(null, { status: 403 });
+  if (!hostedRelayAllowed(env, deviceId)) return new Response(null, { status: 403 });
+  if (!hostedRelaySelected(env, deviceId)) {
+    // A tunnel computer's relay was never given its enrollment at registration. Record the
+    // current verified enrollment first; an unchanged enrollment leaves the relay untouched.
+    const identity = await enrolledComputerIdentity(env, deviceId, { requireEnabled: true });
+    if (!identity || identity.ownerUserId !== ownerUserId || identity.publicKeyFingerprint !== fingerprint)
+      return new Response(null, { status: 403 });
+    await putRelayEnrollment(env, deviceId, ownerUserId, fingerprint);
+  }
   return await openRelay(env, deviceId, ownerUserId, fingerprint, upgrade ? '/connect' : '/probe', nonce) as unknown as Response;
 }
 
 /** Only verified owner registration and removal may update the relay's live enrollment. */
 export async function updateHostedRelayEnrollment(env: HostedRelayBindings, deviceId: string, ownerUserId: string,
   fingerprint: string | null): Promise<void> {
-  if (!hostedRelaySelected(env, deviceId)) return;
+  if (!hostedRelayAllowed(env, deviceId)) return;
+  await putRelayEnrollment(env, deviceId, ownerUserId, fingerprint);
+}
+
+async function putRelayEnrollment(env: HostedRelayBindings, deviceId: string, ownerUserId: string,
+  fingerprint: string | null): Promise<void> {
   const namespace = env.AGLIT_HOSTED_RELAY;
   if (!namespace) throw Error('Selected device relay is unavailable');
   const stub = namespace.get(namespace.idFromName(deviceId));
@@ -60,12 +84,18 @@ export async function updateHostedRelayEnrollment(env: HostedRelayBindings, devi
 }
 
 export async function fetchHostedRelay(env: HostedRelayEnv, deviceId: string, request: Request): Promise<Response> {
+  return await fetchHostedRelayIfConnected(env, deviceId, request, false) as Response;
+}
+
+/** With optional set, returns null instead of a failure when no Desktop holds the relay. */
+export async function fetchHostedRelayIfConnected(env: HostedRelayEnv, deviceId: string, request: Request,
+  optional: boolean): Promise<Response | null> {
   // The outer caller has already authorized the request. Recheck that the
   // socket still belongs to the current enrollment before sending any bytes.
   const identity = await enrolledComputerIdentity(env, deviceId, { requireEnabled: true });
-  if (!identity) return new Response(null, { status: 403 });
+  if (!identity) return optional ? null : new Response(null, { status: 403 });
   const connection = await openRelay(env, deviceId, identity.ownerUserId, identity.publicKeyFingerprint, '/request');
-  if (!connection.webSocket) return connection as unknown as Response;
+  if (!connection.webSocket) return optional ? null : connection as unknown as Response;
   return request.headers.get('Upgrade')?.toLowerCase() === 'websocket'
     ? forwardRelayWebSocket(request, connection.webSocket)
     : forwardRelayHttpRequest(request, connection.webSocket);
