@@ -16,8 +16,9 @@ export class HostedRelayState {
     if (path === '/enrollment') return this.updateEnrollment(request);
     // Internal presence read for the device list: whether this computer's Desktop
     // holds its relay socket now. Reachable only through the worker binding.
-    if (path === '/presence' && request.method === 'GET')
-      return Response.json({ connected: this.state.getWebSockets('desktop').length > 0 }, { headers: { 'Cache-Control': 'no-store' } });
+    if (path === '/presence' && request.method === 'GET') {
+      return Response.json({ connected: Boolean(this.desktopSocket()) }, { headers: { 'Cache-Control': 'no-store' } });
+    }
     const ownerUserId = request.headers.get('x-aglit-relay-owner');
     const fingerprint = request.headers.get('x-aglit-relay-fingerprint');
     const probe = path === '/probe';
@@ -36,7 +37,7 @@ export class HostedRelayState {
       }
       return this.state.blockConcurrencyWhile(async () => {
         if (!await this.hasEnrollment(ownerUserId, fingerprint)) return new Response(null, { status: 428 });
-        const [desktop] = this.state.getWebSockets('desktop');
+        const desktop = this.desktopSocket(true);
         const now = Date.now();
         const recent = (await this.state.storage.get<[string, number][]>('connect-nonces') ?? [])
           .filter(([, expiry]) => expiry > now);
@@ -59,8 +60,8 @@ export class HostedRelayState {
     }
     if (path !== '/request') return new Response(null, { status: 404 });
     if (!await this.hasEnrollment(ownerUserId, fingerprint)) return new Response(null, { status: 403 });
-    const [desktop] = this.state.getWebSockets('desktop');
-    if (!desktop || desktop.readyState !== 1) return new Response(null, { status: 503 });
+    const desktop = this.desktopSocket();
+    if (!desktop) return new Response(null, { status: 503 });
     if (desktop.deserializeAttachment() !== fingerprint) {
       this.disconnectDesktop(desktop);
       return new Response(null, { status: 403 });
@@ -85,12 +86,15 @@ export class HostedRelayState {
     }
     const bytes = new Uint8Array(message);
     if (desktop) {
-      if (this.state.getWebSockets('desktop').find(peer => peer.readyState === 1) !== socket) return;
+      if (this.desktopSocket() !== socket) return;
       try {
         const [id, payload] = readRoute(bytes);
         if (!validFrame(payload)) throw new Error('Invalid relay frame');
         const peer = /^[a-f0-9-]{36}$/.test(id) && this.state.getWebSockets(id)[0];
-        if (peer && peer.readyState === 1) peer.send(payload);
+        if (peer && peer.readyState === 1) {
+          try { peer.send(payload); }
+          catch { this.close(peer, 1011, 'Relay delivery failed'); }
+        }
       } catch {
         this.close(socket, 1008, 'Invalid relay frame');
       }
@@ -100,7 +104,7 @@ export class HostedRelayState {
       this.close(socket, 1008, 'Invalid relay frame');
       return;
     }
-    const destination = this.state.getWebSockets('desktop').find(peer => peer.readyState === 1);
+    const destination = this.desktopSocket();
     if (!destination) {
       this.close(socket, 1011, 'Desktop disconnected');
       return;
@@ -118,7 +122,7 @@ export class HostedRelayState {
         for (const request of this.state.getWebSockets('request')) this.close(request, 1011, 'Desktop disconnected');
       }
     } else {
-      const desktop = this.state.getWebSockets('desktop').find(peer => peer.readyState === 1);
+      const desktop = this.desktopSocket();
       if (desktop) {
         try { desktop.send(routeFrame(socket.deserializeAttachment() as string, frame(Kind.cancel))); }
         catch { this.close(desktop, 1011, 'Relay peer disconnected'); }
@@ -148,11 +152,16 @@ export class HostedRelayState {
         return new Response(null, { status: 204 });
       if (current?.ownerUserId !== next.ownerUserId || current.fingerprint !== next.fingerprint) {
         await this.state.storage.put('enabled-enrollment', next);
-        const [desktop] = this.state.getWebSockets('desktop');
+        const desktop = this.desktopSocket(true);
         if (desktop) this.disconnectDesktop(desktop);
       }
       return new Response(null, { status: 204 });
     });
+  }
+
+  private desktopSocket(includeClosing = false): WorkerWebSocket | undefined {
+    const sockets = this.state.getWebSockets('desktop');
+    return sockets.find(peer => peer.readyState === 1) ?? (includeClosing ? sockets[0] : undefined);
   }
 
   private disconnectDesktop(socket: WorkerWebSocket): void {
