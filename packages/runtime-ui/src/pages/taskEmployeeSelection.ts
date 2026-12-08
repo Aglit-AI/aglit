@@ -69,15 +69,13 @@ export function resolveTaskHeaderSelectedDeviceId(input: {
   ownerDeviceId?: string | null;
   collectionDeviceId?: string | null;
   firstDeviceId?: string | null;
-  fallbackDeviceId: string;
-}): string {
+}): string | undefined {
   return (
     trimmed(input.selectedEmployeeDeviceId) ||
     trimmed(input.routeDeviceId) ||
     trimmed(input.ownerDeviceId) ||
     trimmed(input.collectionDeviceId) ||
-    trimmed(input.firstDeviceId) ||
-    input.fallbackDeviceId
+    (trimmed(input.firstDeviceId) || undefined)
   );
 }
 

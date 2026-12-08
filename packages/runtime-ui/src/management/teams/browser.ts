@@ -919,10 +919,20 @@ export async function teamManagementBrowser(management: typeof managementCompone
         email.setAttribute('aria-describedby', accessWarning.id + ' ' + accessCodeNotice.id);
         append(form, accessWarning, address, save, accessCodeNotice);
         append(people, form);
+        let suggestedEmail = '';
         invite.onclick = () => {
           form.hidden = !form.hidden;
           invite.setAttribute('aria-expanded', String(!form.hidden));
-          if (!form.hidden) email.focus();
+          if (form.hidden) return;
+          if (email.value === suggestedEmail || !email.value) {
+            const candidate = search.value.trim();
+            const query = candidate.toLowerCase();
+            const hasMatch = team.members.some(member => member.email.toLowerCase().includes(query));
+            email.value = !hasMatch && candidate.length <= email.maxLength && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(candidate) ? candidate : '';
+            if (email.validity.typeMismatch) email.value = '';
+            suggestedEmail = email.value;
+          }
+          email.focus();
         };
         form.onsubmit = async event => {
           event.preventDefault();
