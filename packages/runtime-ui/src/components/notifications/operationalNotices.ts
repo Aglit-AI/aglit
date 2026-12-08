@@ -76,7 +76,6 @@ type HealthDevice = {
   name: string;
   availability: string;
   last_heartbeat?: string;
-  metrics?: { memory_pressure_level?: string; memory_used_bytes?: number };
 };
 
 const OFFLINE_AFTER_MS = 5 * 60_000;
@@ -87,7 +86,6 @@ export function deviceNotices(
   return devices.flatMap((device): OperationalNotice[] => {
     const deviceId = device.device_id;
     const heartbeat = Date.parse(device.last_heartbeat ?? '');
-    const pressure = device.metrics?.memory_pressure_level;
     const href = destination(deviceId);
     if (device.availability === 'offline' && now - heartbeat >= OFFLINE_AFTER_MS) {
       const kind = 'employee_unreachable';
@@ -95,13 +93,8 @@ export function deviceNotices(
         detail: 'This computer has been offline for at least five minutes. Check its power and network connection.',
         href, action: 'Open device', deviceId, requestedAt: device.last_heartbeat }];
     }
-    if (device.availability === 'online' && (pressure === 'warn' || pressure === 'critical')) {
-      const kind = 'host_memory_pressure';
-      return [{ kind, key: JSON.stringify([kind, deviceId]), title: device.name,
-        detail: pressure === 'critical' ? 'This computer is critically low on available memory. Close unused apps before starting more work.'
-          : 'This computer is running low on available memory. Check what is running before starting more work.',
-        href, action: 'Open device', deviceId }];
-    }
+    // Memory pressure is not a Notification: it was noise nobody could act on. Agents
+    // still see it in their resource hints and placement uses it.
     return [];
   });
 }
