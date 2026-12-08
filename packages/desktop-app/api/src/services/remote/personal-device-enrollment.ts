@@ -11,6 +11,8 @@ export type EnrolledAccountDevice = {
   /** Enrolled by the signed-in account itself (not another team member's computer). */
   owned?: boolean;
   lastSeen?: string; isHealthy?: boolean;
+  /** The computer reported, with its own device key, that its account session ended. */
+  accountSignedOutAt?: string;
   employeeTeam?: { id: string; kind: string; name?: string; ownerEmail?: string };
 };
 

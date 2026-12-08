@@ -7230,6 +7230,7 @@ components:
         teamName: { type: string }
         managerName: { type: string }
         managerEmail: { type: string, format: email }
+        invitedBy: { type: string, maxLength: 320, description: Email of the person who sent the invitation. }
         revision: { type: integer, minimum: 0 }
         invitedAt: { type: string, format: date-time }
         canDecline: { type: boolean }
@@ -8078,6 +8079,9 @@ components:
           type: string
         lastSeen:
           type: string
+        accountSignedOutAt:
+          type: string
+          description: Signed time at which this computer reported, with its own device key, that its Aglit account session ended. Present only while no later account heartbeat arrived. Presentation only; grants nothing.
         lastDesktopFrameUrl:
           type: string
         lastDesktopFrameUpdatedAt:

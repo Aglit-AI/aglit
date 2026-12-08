@@ -105,8 +105,11 @@ export function startEmployeeHealthMonitor(storage: FileStorageManager): void {
         episodes[item.key] = { ...item.episode, retryAt: Date.now() + RETRY_MS };
         await storage.put(namespace, key, episodes);
         const name = item.device.deviceName?.replace(/\s+/g, ' ').trim().slice(0, 100) || 'An enrolled computer';
-        const title = name + ' has been unreachable for several minutes';
-        const body = 'Its enrolled heartbeat is offline or stale. Work assigned there may be waiting. Open the computer and reconnect Aglit; this notice has not restarted it or changed its access.';
+        const signedOut = Boolean(item.device.accountSignedOutAt);
+        const title = signedOut ? name + ' is signed out' : name + ' has been unreachable for several minutes';
+        const body = signedOut
+          ? 'Its Aglit account session ended, so it cannot take work or be reached. Sign in on ' + name + ' to reconnect it; this notice has not changed its access.'
+          : 'Its enrolled heartbeat is offline or stale. Work assigned there may be waiting. Open the computer and reconnect Aglit; this notice has not restarted it or changed its access.';
         const data = {
           employeeId: identity.employeeId, deviceId, remoteDeviceId: item.device.deviceId,
           eventId: item.episode.eventId, createdAt: new Date(item.episode.since).toISOString(),
