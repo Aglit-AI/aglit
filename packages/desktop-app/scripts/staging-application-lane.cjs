@@ -110,9 +110,29 @@ function installedBaseline() {
   return {source: installed.sourceCommit, version: installed.version, fingerprint: baseline.fingerprint};
 }
 
+// The apply step runs in a pipeline checkout without installed packages, so the
+// staging-app build stages are read from the YAML text instead of require('yaml').
+function stagingAppBuildStages(text) {
+  const lines = text.split('\n'), stages = [];
+  for (let index = 0; index < lines.length; index++) {
+    const lane = /^(\s*)staging-app:\s*$/.exec(lines[index]);
+    if (!lane) continue;
+    let stage = null;
+    for (let next = index + 1; next < lines.length; next++) {
+      const line = lines[next];
+      if (!line.trim() || /^\s*#/.test(line)) continue;
+      if (line.search(/\S/) <= lane[1].length) break;
+      const item = /^\s*-\s+([A-Za-z]+):\s*(.*?)\s*$/.exec(line), field = /^\s+([A-Za-z]+):\s*(.*?)\s*$/.exec(line);
+      if (item) stages.push(stage = {[item[1]]: item[2]});
+      else if (field && stage) stage[field[1]] = field[2];
+    }
+  }
+  return stages;
+}
+
 function configuredBuilder() {
-  const definition = require('yaml').parse(fs.readFileSync(path.join(root, 'packages/cli/.aglit/pipelines.yaml'), 'utf8'));
-  const builds = definition.stages.flatMap(stage => stage.parallel?.['staging-app'] || []).filter(stage => stage.id === 'build');
+  const text = fs.readFileSync(path.join(root, 'packages/cli/.aglit/pipelines.yaml'), 'utf8');
+  const builds = stagingAppBuildStages(text).filter(stage => stage.id === 'build');
   const builder = builds.length === 1 && BUILDERS.get(builds[0].employeeId);
   if (!builder) throw Error('The Staging application pipeline does not select a trusted archive builder');
   return builder;
