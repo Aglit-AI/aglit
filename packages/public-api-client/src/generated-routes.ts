@@ -445,6 +445,10 @@ export interface GeneratedPublicApiRoutes {
   "sourceTeamId": string;
   "deviceId": string;
 } | {
+  "action": "locate_device" | "bring_in_device";
+  "teamId": string;
+  "deviceId": string;
+} | {
   "action": string;
   "teamId": string;
   "expectedRevision": number;
