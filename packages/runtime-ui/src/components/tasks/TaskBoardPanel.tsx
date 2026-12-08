@@ -846,7 +846,7 @@ const buildColumns = (
     },
     {
       id: 'paused',
-      title: 'Paused, blocked or in review',
+      title: 'Needs Attention',
       icon: <AlertCircle className="h-4 w-4" />,
       items: sortItems(blocked, 'paused'),
     },

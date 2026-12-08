@@ -399,8 +399,13 @@ export const isOnDemandTaskSummary = (summary: P1ChatConversationSummary): boole
   return hasOnDemandCategory(context.categories) || hasOnDemandCategory(taskRecord?.categories);
 };
 
-const getTaskResolution = (summary: P1ChatConversationSummary): string =>
-  normalizeText(getTaskRecord(summary)?.resolution ?? getSummaryContext(summary)?.resolution);
+// A task moved back to an open status drops its resolution; a stale summary must not keep it cancelled.
+const OPEN_TASK_STATUSES = new Set(['draft', 'active', 'paused', 'ready_for_review']);
+const getTaskResolution = (summary: P1ChatConversationSummary): string => {
+  const task = getTaskRecord(summary);
+  if (OPEN_TASK_STATUSES.has(normalizeText(task?.status))) return '';
+  return normalizeText(task?.resolution ?? getSummaryContext(summary)?.resolution);
+};
 
 export const taskCancellationReasons = [
   { resolution: 'duplicate', label: 'Duplicate' },
