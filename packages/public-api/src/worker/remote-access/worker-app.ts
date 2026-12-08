@@ -2918,16 +2918,21 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     };
     let responseShapeCategory = 'other';
     let errorCodeCategory = 'unknown';
+    // Closed categories only (no upstream text, accounts or keys), logged in every
+    // environment so a refused device answer can be diagnosed from the Worker tail.
+    const logUpstreamRefusal = (outcome: 'rejected' | 'unavailable') => {
+      const type = (response.headers.get('content-type') ?? '').toLowerCase();
+      console.warn('[RemoteAccessAuth] private bootstrap upstream ' + outcome, {
+        method: c.req.method,
+        upstreamStatus: response.status,
+        contentTypeCategory: !type ? 'empty' : type.includes('application/json') ? 'json' : type.includes('text/html') ? 'html' : 'other',
+        sealedHeader: response.headers.get('x-aglit-encrypted') === '1',
+        responseShapeCategory,
+        errorCodeCategory,
+      });
+    };
     const reject = (): Response => {
-      if (getRemoteEnv(c).ENVIRONMENT === 'development') {
-        const type = (response.headers.get('content-type') ?? '').toLowerCase();
-        console.warn('[RemoteAccessAuth] private bootstrap upstream rejected', {
-          upstreamStatus: response.status,
-          contentTypeCategory: !type ? 'empty' : type.includes('application/json') ? 'json' : type.includes('text/html') ? 'html' : 'other',
-          responseShapeCategory,
-          errorCodeCategory,
-        });
-      }
+      logUpstreamRefusal('rejected');
       return new Response(
         JSON.stringify({ authenticated: false, reason: 'encrypted_bootstrap_required' }),
         { status: 502, headers: authHeaders(false) }
@@ -2935,10 +2940,13 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     };
     // A Desktop that is restarting or unreachable answers with a transport error page,
     // not an auth answer. Report it as retryable unavailability, not as a protocol refusal.
-    const unavailable = (): Response => new Response(
-      JSON.stringify({ authenticated: false, reason: 'device_unavailable' }),
-      { status: 503, headers: authHeaders(false) }
-    );
+    const unavailable = (): Response => {
+      logUpstreamRefusal('unavailable');
+      return new Response(
+        JSON.stringify({ authenticated: false, reason: 'device_unavailable' }),
+        { status: 503, headers: authHeaders(false) }
+      );
+    };
     const contentType = response.headers.get('content-type') ?? '';
     if (!contentType.toLowerCase().includes('application/json') ||
         [204, 205, 304].includes(response.status)) {
