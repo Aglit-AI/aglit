@@ -300,6 +300,76 @@ function isPlatformProductionCli(manifest, platform = process.platform, arch = p
     new RegExp('^\\d+\\.\\d+\\.\\d+-runtime\\.' + key + '$').test(manifest.aglitDesktopRuntimeVersions[key]);
 }
 
+// The npm-free installer's command shim (Aglit CLI/<channel>/<command>.cjs). It
+// can outlive the installation it names: a mini computer guest keeps a retired
+// physical root whose CLI and runtime were removed. It therefore uses the first
+// launcher whose selected CLI and runtime still exist, then this bootstrap CLI.
+function bootstrapShimSource({installed, mini, entry, environment}) {
+  const launchers = [installed, mini].filter(Boolean);
+  return "'use strict';\n" +
+    "const fs = require('node:fs'), path = require('node:path');\n" +
+    "const {spawnSync} = require('node:child_process');\n" +
+    "const launchers = " + JSON.stringify(launchers) + ";\n" +
+    "const entry = " + JSON.stringify(entry) + ";\n" +
+    "// aglit-bootstrap-shim-v2: skip a launcher whose selected CLI or runtime is gone.\n" +
+    "function usable(launcher) {\n" +
+    "  try {\n" +
+    "    const root = path.dirname(launcher);\n" +
+    "    const cli = JSON.parse(fs.readFileSync(path.join(root, 'cli-installation.json'), 'utf8')).current;\n" +
+    "    const installed = JSON.parse(fs.readFileSync(path.join(root, 'installation.json'), 'utf8'));\n" +
+    "    return fs.existsSync(launcher) && fs.existsSync(path.join(cli.directory, 'node_modules/@aglit-ai/cli/bin/aglit.cjs')) &&\n" +
+    "      typeof installed.executable === 'string' && fs.existsSync(installed.executable);\n" +
+    "  } catch { return false; }\n" +
+    "}\n" +
+    "const target = launchers.find(usable) || entry;\n" +
+    "const env = {...process.env, AGLIT_CLI_ENVIRONMENT:" + JSON.stringify(environment) + "};\n" +
+    "const args = process.argv.slice(2);\n" +
+    "const result = spawnSync(process.execPath, [target, ...args], {stdio:'inherit', windowsHide:true, env});\n" +
+    "process.exitCode = result.status ?? 1;\n";
+}
+// The first shim form: it chose the physical launcher whenever that file existed.
+function firstBootstrapShimSource({installed, entry, environment}) {
+  return "'use strict';\n" +
+    "const {existsSync} = require('node:fs');\n" +
+    "const {spawnSync} = require('node:child_process');\n" +
+    "const installed = " + JSON.stringify(installed) + ";\n" +
+    "const target = existsSync(installed) ? installed : " + JSON.stringify(entry) + ";\n" +
+    "const env = {...process.env, AGLIT_CLI_ENVIRONMENT:" + JSON.stringify(environment) + "};\n" +
+    "const args = process.argv.slice(2);\n" +
+    "const result = spawnSync(process.execPath, [target, ...args], {stdio:'inherit', windowsHide:true, env});\n" +
+    "process.exitCode = result.status ?? 1;\n";
+}
+function miniComputerLauncher() {
+  const base = process.platform === 'darwin' ? path.join(os.homedir(), 'Library/Application Support') : process.env.LOCALAPPDATA;
+  return base ? path.join(base, 'Aglit Customer Guest', 'cli-installation', 'cli-launcher.cjs') : null;
+}
+// Rewrites first-form shims in place, so installs made before v2 stop routing to a
+// half-removed installation. Only an exact first-form file is replaced.
+function refreshBootstrapShims() {
+  const base = process.platform === 'darwin' ? path.join(os.homedir(), 'Library/Application Support') :
+    process.platform === 'win32' ? process.env.LOCALAPPDATA : null;
+  if (!base) return [];
+  const refreshed = [];
+  for (const [environment, command] of [['production', 'aglit'], ['staging', 'aglit-staging']]) {
+    const shim = path.join(base, 'Aglit CLI', environment, command + '.cjs');
+    let text;
+    try {
+      const stat = fs.lstatSync(shim);
+      if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 4096 || process.platform !== 'win32' && stat.uid !== process.getuid()) continue;
+      text = fs.readFileSync(shim, 'utf8');
+    } catch (error) { if (error.code === 'ENOENT') continue; throw error; }
+    const installed = /^const installed = (".*");$/m.exec(text), entry = /^const target = existsSync\(installed\) \? installed : (".*");$/m.exec(text);
+    if (!installed || !entry) continue;
+    const values = {installed: JSON.parse(installed[1]), entry: JSON.parse(entry[1]), environment};
+    if (text !== firstBootstrapShimSource(values)) continue;
+    const pending = shim + '.' + crypto.randomUUID();
+    fs.writeFileSync(pending, bootstrapShimSource({...values, mini: environment === 'production' ? miniComputerLauncher() : null}), {flag: 'wx', mode: 0o600});
+    try { fs.renameSync(pending, shim); } finally { if (fs.existsSync(pending)) fs.unlinkSync(pending); }
+    refreshed.push(shim);
+  }
+  return refreshed;
+}
+
 async function bootstrapCli(root, environment) {
   need(['production', 'staging'].includes(environment) &&
     (process.platform === 'darwin' && process.arch === 'arm64' ||
@@ -340,15 +410,7 @@ async function bootstrapCli(root, environment) {
     path.join(nativeBase, releaseEnvironment.current(environment).rootName);
   const installedLauncher = path.join(nativeRoot, 'cli-launcher.cjs');
   const launcher = path.join(root, command + '.cjs');
-  const source = "'use strict';\n" +
-    "const {existsSync} = require('node:fs');\n" +
-    "const {spawnSync} = require('node:child_process');\n" +
-    "const installed = " + JSON.stringify(installedLauncher) + ";\n" +
-    "const target = existsSync(installed) ? installed : " + JSON.stringify(entry) + ";\n" +
-    "const env = {...process.env, AGLIT_CLI_ENVIRONMENT:" + JSON.stringify(environment) + "};\n" +
-    "const args = process.argv.slice(2);\n" +
-    "const result = spawnSync(process.execPath, [target, ...args], {stdio:'inherit', windowsHide:true, env});\n" +
-    "process.exitCode = result.status ?? 1;\n";
+  const source = bootstrapShimSource({installed: installedLauncher, mini: environment === 'production' ? miniComputerLauncher() : null, entry, environment});
   const pending = launcher + '.' + crypto.randomUUID();
   fs.writeFileSync(pending, source, {flag: 'wx', mode: 0o600});
   try { fs.renameSync(pending, launcher); }
@@ -358,7 +420,7 @@ async function bootstrapCli(root, environment) {
   process.exitCode = result.status ?? 1;
 }
 
-Object.assign(module.exports, {registryArchive, stageRegistryPackages, isPlatformProductionCli});
+Object.assign(module.exports, {registryArchive, stageRegistryPackages, isPlatformProductionCli, bootstrapShimSource, refreshBootstrapShims});
 if (require.main === module) bootstrapCli(process.argv[2], process.argv[3]).catch(error => {
   process.stderr.write(error.message + '\n');
   process.exitCode = 1;
