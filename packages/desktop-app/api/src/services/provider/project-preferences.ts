@@ -224,7 +224,7 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
       if (!source) { hiddenGroups.add(folder.account_group_id); continue; }
       // Followers cannot read the source's .aglit-config without mounting it.
       const hidden = folder.picker_hidden || !local && /\bcredentials\b/i.test(folder.name);
-      if (hidden || /^(?:\/private)?\/(?:tmp|var\/folders)\//.test(source) || local && seenSources.has(source)) hiddenGroups.add(folder.account_group_id);
+      if (hidden || local && (/^(?:\/private)?\/(?:tmp|var\/folders)\//.test(source) || seenSources.has(source))) hiddenGroups.add(folder.account_group_id);
       else if (local) seenSources.add(source);
     }
   }

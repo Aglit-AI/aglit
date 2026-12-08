@@ -133,6 +133,7 @@ type DeviceInventory = {
 async function readDeviceInventory(
   deviceId: string, targets: readonly PendingTarget[], signal: AbortSignal, previous: DeviceInventory | undefined,
   settled: (row: OversightItem) => boolean,
+  liveFrame?: AttentionFrame,
 ): Promise<DeviceInventory> {
   const items = new Map<string, OversightItem>();
   const openTodoChats = new Map<string, OpenTodoChat>();
@@ -160,7 +161,10 @@ async function readDeviceInventory(
   };
   try {
     let sessions: ActiveSession[];
-    if (nativeSnapshot) {
+    if (liveFrame && Array.isArray(liveFrame.sessions)) {
+      appendAttention(liveFrame);
+      sessions = (liveFrame.sessions as ActiveSession[]).filter(needsAttention);
+    } else if (nativeSnapshot) {
       const frame = await requestNativeNotificationDeviceAction<AttentionFrame>(
         { deviceId, signal: snapshotSignal }, { operation: 'attentionSnapshot' });
       if (!Array.isArray(frame?.sessions)) throw new Error('No verified notification inventory');
@@ -244,6 +248,7 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
   const enabled = Boolean(account && deviceIds.length);
   const scope = JSON.stringify(account);
   const inventoryScope = JSON.stringify([account, deviceScopes]);
+  const connectedFrames = useRef(new Map<string, AttentionFrame>());
   const lifecycleKey = useSessionStreamingStore(state => JSON.stringify(
     Object.entries(state.activeSessions)
       .filter(([, row]) => row.deviceId ? deviceIds.includes(row.deviceId) : deviceIds.length === 1)
@@ -280,7 +285,8 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
       refetchInterval: live && nativeAttention && deviceId !== phoneDeviceId ? LEGACY_ATTENTION_RECONCILE_MS : false as const,
       queryFn: ({ signal, queryKey }: { signal: AbortSignal; queryKey: readonly unknown[] }) =>
         readDeviceInventory(deviceId, targets.filter(target => target.deviceId === deviceId), signal,
-          queryClient.getQueryData<DeviceInventory>(queryKey), row => settledRef.current(row)),
+          queryClient.getQueryData<DeviceInventory>(queryKey), row => settledRef.current(row),
+          live ? connectedFrames.current.get(JSON.stringify([inventoryScope, deviceId])) : undefined),
     })),
   });
   const currentQueries = new Map(deviceScopes.map(({ deviceId, employeeId }, index) =>
@@ -414,6 +420,7 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
       for (const deviceId of legacyDevices) scheduleRefresh(deviceId, 0);
     }, LEGACY_ATTENTION_RECONCILE_MS);
     for (const { deviceId, employeeId } of streamingDevices) void (async () => {
+      const frameKey = JSON.stringify([inventoryScope, deviceId]);
       // A computer without the follow stream answers once and closes; use its plain
       // active-chat stream from then on instead of reconnecting for snapshots.
       let follows = true;
@@ -440,6 +447,7 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
             }
             sawFrame = true;
             if (follows) {
+              connectedFrames.current.set(frameKey, frame);
               const attention = parseAttention(frame, deviceId);
               if (signal.aborted) return;
               setLiveAttention(previous => {
@@ -472,7 +480,10 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
             const held = JSON.stringify([...new Set((data?.items ?? []).filter(row => row.deviceId === deviceId)
               .map(row => row.sessionId))].sort());
             const pendingNow = JSON.stringify([...pending].sort());
-            if (lastPending === undefined ? held !== pendingNow : pendingKey !== lastPending)
+            const previousInventory = queriesRef.current.devices.get(deviceId)?.query.data;
+            const recovered = follows && frame.todoAttentionIncomplete !== true && previousInventory?.incomplete &&
+              (lastPending === undefined || previousInventory.snapshotUnavailable);
+            if (recovered || (lastPending === undefined ? held !== pendingNow : pendingKey !== lastPending))
               scheduleRefresh(deviceId, PENDING_REFRESH_MS, true);
             lastPending = pendingKey;
           }, count => {
@@ -486,6 +497,7 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
           failures++;
         }
         if (signal.aborted) return;
+        connectedFrames.current.delete(frameKey);
         if (awaitingFirstFrame.delete(deviceId)) scheduleRefresh(deviceId, 0);
         // Reconnect promptly after a normal close; back off while a computer is unreachable.
         const delayMs = Math.max(deviceCooldownRemaining(deviceId),
@@ -503,6 +515,7 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
     })();
     return () => {
       controller.abort();
+      for (const { deviceId } of streamingDevices) connectedFrames.current.delete(JSON.stringify([inventoryScope, deviceId]));
       clearTimeout(fallback);
       clearInterval(reconcile);
     };
