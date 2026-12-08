@@ -481,6 +481,16 @@ const getSharedRemoteAccessRuntimeState = (): SharedRemoteAccessRuntimeState => 
   return globalRecord[SHARED_REMOTE_ACCESS_RUNTIME_STATE_KEY]!;
 };
 
+/** The account server's "Signed out because …" explanation from a 401 body. */
+function accountSessionRejection(body: string): string | null {
+  try {
+    const parsed = JSON.parse(body) as { code?: unknown; message?: unknown };
+    return parsed.code === 'account_session_rejected' && typeof parsed.message === 'string' ? parsed.message : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * RemoteAccessService
  *
@@ -4979,8 +4989,8 @@ export class RemoteAccessService extends EventEmitter {
         }
 
         throw new RegistrationError(
-          'Authentication failed. Please authenticate through the OAuth flow in the desktop app. ' +
-            'Go to Settings > Account to sign in again.',
+          (accountSessionRejection(errorText) ?? 'Authentication failed.') +
+            ' Go to Settings > Account to sign in again.',
           false
         );
       }

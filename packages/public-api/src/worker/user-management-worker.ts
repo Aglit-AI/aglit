@@ -72,6 +72,7 @@ import {
   AuthorizationService,
   createAuthorizationService,
   PUBLIC_API_REMOTE_AUTH_SESSION_HEADER,
+  type SessionRevocationReason,
 } from '../services/authorization-service';
 import {
   getEmailDomain,
@@ -2555,6 +2556,7 @@ export const requireAuth = async (c: WorkerContext, next: () => Promise<void>) =
     }
   }
   const sessionId = authService.extractSessionFromCookie(cookieHeader);
+  let rejectedSessionToken: string | null = null;
 
   if (sessionId) {
     let session;
@@ -2625,6 +2627,7 @@ export const requireAuth = async (c: WorkerContext, next: () => Promise<void>) =
     }
   }
 
+  if (sessionId) rejectedSessionToken = sessionId;
   const publicSessionHeader =
     c.req.header(PUBLIC_API_REMOTE_AUTH_SESSION_HEADER) ??
     c.req.header('X-Aglit-Public-Chat-Session') ??
@@ -2697,8 +2700,16 @@ export const requireAuth = async (c: WorkerContext, next: () => Promise<void>) =
     }
   }
 
+  if (publicSessionId) rejectedSessionToken = publicSessionId;
+
   // Fall back to Google OAuth bearer token authentication
   // authHeader already defined above
+  if (!bearerToken && rejectedSessionToken) {
+    // Tell the signed-out device why, instead of a generic 401.
+    const rejection = await authService.explainSessionRejection(rejectedSessionToken);
+    console.warn('[Auth] Account session rejected', { reason: rejection.reason, path: c.req.path });
+    return c.json({ error: 'Unauthorized', code: 'account_session_rejected', ...rejection }, 401);
+  }
   if (!bearerToken) {
     return c.json(
       {
@@ -5518,7 +5529,7 @@ const handleAccountDeletion = async (c: WorkerContext) => {
     const deletionResult = await userService.deleteUser(authenticatedUser.id);
 
     if (sessionId) {
-      await authService.invalidateSession(sessionId);
+      await authService.invalidateSession(sessionId, 'account_deleted');
     }
 
     return c.json({
@@ -5651,10 +5662,12 @@ app.get('/me/session-transfer', requireAuth, async c => {
     }
 
     const tokens = await authService.getSessionTokens(session.sessionId);
+    // The browser gets its own sign-in; signing out there must not sign out this app.
+    const browserSession = await authService.createBrowserHandoffSession(session);
 
     return c.json({
-      sessionId: authService.toBrowserTransferSessionCookieValue(session),
-      csrfToken: session.csrfToken,
+      sessionId: authService.toBrowserTransferSessionCookieValue(browserSession),
+      csrfToken: browserSession.csrfToken,
       accessToken: session.principal === 'human' ? tokens?.accessToken ?? null : null,
       refreshToken: session.principal === 'human' ? tokens?.refreshToken ?? null : null,
       accessTokenExpiresAt: session.principal === 'human' ? tokens?.expiresAt ?? null : null,
@@ -5697,12 +5710,23 @@ function canRevokeOtherAccountSessions(env: Env, session: { sessionGeneration?: 
   return Boolean(env.PASSKEY_STATE && !env.SESSION_AUTHORITY && session.sessionGeneration);
 }
 
-async function revokeAccountSignIn(authService: AuthorizationService, sessionId: string): Promise<boolean> {
+async function revokeAccountSignIn(
+  authService: AuthorizationService,
+  sessionId: string,
+  reason: SessionRevocationReason,
+  by: string
+): Promise<boolean> {
   const tokens = await authService.getSessionTokens(sessionId);
   if (tokens?.refreshToken?.startsWith('aglit_email_refresh_')) {
     await authService.invalidateEmailSessionRefreshToken(tokens.refreshToken);
   }
-  return authService.invalidateSession(sessionId);
+  return authService.invalidateSession(sessionId, reason, { by });
+}
+
+function revocationCaller(c: WorkerContext): string {
+  const agent = c.req.header('User-Agent') ?? 'unknown client';
+  const origin = c.req.header('Origin');
+  return origin ? `${agent} via ${origin}` : agent;
 }
 
 app.post('/me/sessions/logout', requireAuth, async c => {
@@ -5729,7 +5753,9 @@ app.post('/me/sessions/logout', requireAuth, async c => {
     if (targetSessionId === session.sessionId) return c.json({ error: 'Use account sign-out for this device' }, 400);
     const observed = await listActiveAccountSessions(c.env, session.email, session);
     if (!observed.some(entry => entry.sessionId === targetSessionId)) return c.json({ error: 'Session not found' }, 404);
-    if (!await revokeAccountSignIn(authService, targetSessionId)) return c.json({ error: 'Session revocation unavailable' }, 503);
+    if (!await revokeAccountSignIn(authService, targetSessionId, 'signed_out_from_another_session',
+      `session ${session.sessionId.substring(0, 8)}... (${revocationCaller(c)})`))
+      return c.json({ error: 'Session revocation unavailable' }, 503);
     return c.json({ success: true });
   } catch {
     return c.json({ error: 'Session revocation unavailable' }, 503);
@@ -5742,7 +5768,7 @@ app.post('/me/logout', requireAuth, async c => {
     const authService = c.get('authService') as AuthorizationService;
     const sessionId = c.get('sessionId') as string | null;
 
-    if (sessionId && !await revokeAccountSignIn(authService, sessionId)) {
+    if (sessionId && !await revokeAccountSignIn(authService, sessionId, 'signed_out', revocationCaller(c))) {
       return c.json({ error: 'Session revocation unavailable' }, 503);
     }
 
