@@ -90,6 +90,13 @@ export class CustomerMacStoreConsumer {
     if(value==null)return;const record=parseMacStoreGuestRecord(value);if(!sameLocalOsIdentity(record.owner,owner)||this.deps.catalogId&&record.nativeVmId!==this.deps.catalogId)throw denied();return record;
   }
   async current():Promise<Readonly<MacStoreGuestRecord>|undefined>{return this.readCurrent()}
+  /** True when this enrolled VM is stopped with the RAM image its engine saved as Desktop quit (for example for an update). */
+  async hasSavedRunningState():Promise<boolean>{
+    const record=await this.current();
+    if(!record||record.state!=='enrolled'||this.vm||this.busy||this.pending)return false;
+    try{const st=await fs.promises.lstat(path.join(this.directory(record),'state.vzvmsave'));return st.isFile()&&!st.isSymbolicLink()}
+    catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return false;throw error}
+  }
   async inspectDesktop() {
     const id=this.deps.catalogId;
     if(!id)throw denied();

@@ -206,7 +206,7 @@ async function runVm(arguments_, values, installation) {
     if (!Array.isArray(result?.computers)) throw Error('Desktop returned an invalid VM list.');
     for (const { id, name, state } of result.computers)
       process.stdout.write(id + '\t' + name + '\t' + state.status + '\n');
-    if (result.computers.length === 0) process.stdout.write('No VMs are registered to this Desktop profile. If the VM was created in Aglit Host, keep using that app until the original VM is migrated. Run aglit vm init only to create a new VM.\n');
+    if (result.computers.length === 0) process.stdout.write('No VMs are registered to this Desktop profile. Run aglit vm init --name NAME to create one.\n');
   } else if (action === 'view') process.stdout.write('Opened the console for ' + result.name + '.\n');
   else {
     process.stdout.write(result.name + ' (' + result.id + ') is ' + result.status + '.\n');
