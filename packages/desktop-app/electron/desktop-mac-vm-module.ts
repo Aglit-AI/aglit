@@ -154,6 +154,14 @@ export function createDesktopMacVmModule(input:{profile:string;version:string;as
       }
     },
     inspect,
+    // Quitting Desktop (an update, a restart) saves a running VM's RAM image;
+    // a guest shutdown or vm stop leaves none. The saved image is the evidence.
+    async interruptedByHost(computer) {
+      try {
+        const context = await open(computer);
+        return context ? await context.custody.inspectDesktop() === 'stopped' && await context.custody.hasSavedRunningState() : false;
+      } catch { return false; }
+    },
     provision:computer=>connect(computer,true),
     start:computer=>connect(computer,false),
     async initializeGuest(computer) {
