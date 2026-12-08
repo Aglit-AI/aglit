@@ -14,7 +14,7 @@ import { requestPrivateDevice, openPrivateSshWebSocket, RemoteModelAuthenticatio
 import { SystemSettingsService } from '../system-settings-service';
 import { RemoteSessionService } from './remote-session-service';
 import { readRemoteDeviceIdentity } from './remote-device-identity';
-import { SshTunnelStreams, createPrivateSshSession, createSshKey, readSshPublicKey, sshHostingSupported } from './ssh-tunnel-stream';
+import { SshTunnelStreams, createPrivateSshSession, createSshKey, privateSshDirectory, readSshPublicKey, sshHostingSupported } from './ssh-tunnel-stream';
 import { getPublicApiBaseUrl, getAppBaseUrl } from '../../config/remote-config';
 import { createDesktopPublicApiClient, createBearerAuthHeaders } from '../../utils/public-api-client';
 import { describeSshAccess } from '@aglit-ai/runtime-api/provider/ssh-access';
@@ -55,6 +55,7 @@ export class SshTunnelService {
   private readonly outgoing = new Map<string, Outgoing>();
   private readonly projectSockets = new Set<WebSocket>();
   private registrationCheck?: RegistrationCheck;
+  private clientSweepAt = 0;
   private lastRegistration?: { scope: string; at: number; devices: ReadonlySet<string> };
   constructor(private readonly storage: FileStorageManager) {
     this.incoming = new SshTunnelStreams(storage.userDataPath);
@@ -303,6 +304,7 @@ export class SshTunnelService {
       nativeDeviceOnly: Boolean(input.project_id), endpoint, origin: getPublicApiBaseUrl(), consoleOrigin: getAppBaseUrl(),
       identity: () => identity(true),
       assertDevice: async (deviceId: string) => this.assertRegisteredOwner(await identity(true), deviceId) };
+    await this.sweepClientDirectories();
     const directory = await createPrivateSshSession(this.storage.userDataPath, 'client-');
     let remoteId: string | undefined;
     let socket: WebSocket | undefined;
@@ -381,6 +383,24 @@ export class SshTunnelService {
       return result;
     } catch (error) { await this.closeOutgoing(entry.id); throw error; }
     finally { entry.busy = false; }
+  }
+  /** Outgoing tunnel folders are removed on close, but an app quit, crash or killed mount
+   *  worker skipped that (Miki kept 47, the oldest from Nov 18). OpenSSH reads the key and
+   *  known_hosts only while connecting, so a folder an hour old is safe to remove. */
+  private async sweepClientDirectories() {
+    if (Date.now() - this.clientSweepAt < 60 * 60_000) return;
+    this.clientSweepAt = Date.now();
+    try {
+      const root = await privateSshDirectory(this.storage.userDataPath);
+      const live = new Set([...this.outgoing.values()].map(entry => path.resolve(entry.directory)));
+      for (const name of await fs.readdir(root)) {
+        const directory = path.join(root, name);
+        if (!name.startsWith('client-') || live.has(path.resolve(directory))) continue;
+        const stats = await fs.lstat(directory).catch(() => undefined);
+        if (stats?.isDirectory() && Date.now() - stats.mtimeMs > 60 * 60_000)
+          await fs.rm(directory, { recursive: true, force: true }).catch(() => undefined);
+      }
+    } catch (error) { console.warn('[SSH] Tunnel folder cleanup failed:', error instanceof Error ? error.message : error); }
   }
   async closeOutgoing(id: string) {
     const entry = this.outgoing.get(id); if (!entry) return;
