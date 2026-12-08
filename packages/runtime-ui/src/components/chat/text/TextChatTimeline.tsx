@@ -239,6 +239,7 @@ const EXAMPLE_CAROUSEL_AUTO_SWIPE_INTERVAL_MS = 4200;
 const TIMELINE_OLDER_HISTORY_TRIGGER_PX = 72;
 // Idle time after a chat settles before fetching the next older page ahead of the reader.
 const TIMELINE_OLDER_HISTORY_PREFETCH_DELAY_MS = 900;
+const OLDER_HISTORY_FAILED_RETRY_SPACING_MS = 3000;
 // Mount only the newest rows. Older loaded rows are rebuilt synchronously, with
 // the reading position restored before paint, once the reader scrolls within
 // TIMELINE_ROW_REVEAL_TRIGGER_PX of the top, so there is no loading state or
@@ -4061,8 +4062,15 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     scrollToTimelineEnd('auto');
     updateJumpToLatestVisibility(container);
   };
+  // A failed page retries when the reader comes back to the top (scrolling
+  // away and back re-triggers the boundary). Wheel and touch input at the top
+  // fire repeatedly, so failed retries are spaced out.
+  const failedOlderHistoryRetryAtRef = useRef(0);
   const requestOlderHistoryAtStart = useCallback(() => {
-    if (olderHistoryLoadFailed && rowWindowStartRef.current === 0) return;
+    if (olderHistoryLoadFailed && rowWindowStartRef.current === 0) {
+      if (Date.now() - failedOlderHistoryRetryAtRef.current < OLDER_HISTORY_FAILED_RETRY_SPACING_MS) return;
+      failedOlderHistoryRetryAtRef.current = Date.now();
+    }
     void handleLoadOlderHistory();
   }, [handleLoadOlderHistory, olderHistoryLoadFailed]);
   const requestOlderHistoryRef = useRef(requestOlderHistoryAtStart);
@@ -4712,29 +4720,29 @@ export const TextChatTimeline = memo(function TextChatTimeline({
             <div ref={olderHistoryBoundaryRef} aria-hidden="true" className="h-px w-full" />
           ) : effectiveHasOlderHistory || effectiveLoadingOlderHistory ? (
             <div ref={olderHistoryBoundaryRef} className="flex w-full items-center justify-center gap-1 pb-3">
-              {olderHistoryLoadFailed ? (
-                <span role="status" className="text-xs text-slate-500">
-                  {olderHistoryUnavailable
-                    ? `Earlier messages from ${olderHistoryUnavailable} are unavailable.`
-                    : t('common.error.loadFailed')}
-                </span>
-              ) : null}
+              {/* One state at a time: loading, or a failure that retries on its own
+                  when the reader scrolls back up (the line itself retries on click). */}
               <button
                 type="button"
                 onClick={() => {
                   void handleLoadOlderHistory();
                 }}
                 disabled={effectiveLoadingOlderHistory}
+                role={olderHistoryLoadFailed && !effectiveLoadingOlderHistory ? 'status' : undefined}
                 className="px-2 py-1 text-xs text-slate-400 transition hover:text-slate-200 hover:underline focus-visible:underline disabled:cursor-wait disabled:opacity-70"
               >
                 {effectiveLoadingOlderHistory
                   ? olderHistoryReconnectingTo ? `Reconnecting to ${olderHistoryReconnectingTo}…` : t('chat.timeline.loadingOlderHistory')
-                  : olderHistoryLoadFailed ? t('common.action.retry') : t('chat.timeline.loadOlderHistory')}
+                  : olderHistoryLoadFailed
+                    ? olderHistoryUnavailable
+                      ? `Couldn't reach ${olderHistoryUnavailable} for earlier messages. Retry`
+                      : `${t('common.error.loadFailed')} ${t('common.action.retry')}`
+                    : t('chat.timeline.loadOlderHistory')}
               </button>
-              {olderHistoryUnavailable && onSkipOlderHistory ? (
+              {olderHistoryLoadFailed && !effectiveLoadingOlderHistory && olderHistoryUnavailable && onSkipOlderHistory ? (
                 <button type="button" onClick={onSkipOlderHistory}
                   className="px-2 py-1 text-xs text-slate-400 hover:underline">
-                  Continue to earlier history
+                  Skip
                 </button>
               ) : null}
             </div>

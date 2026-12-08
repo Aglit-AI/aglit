@@ -54,7 +54,7 @@ function ancestorChain(session: SessionConversation): TaskReassignmentActivity[]
   return chain;
 }
 
-export function useHandoffHistory(session: SessionConversation, pageSize: number) {
+export function useHandoffHistory(session: SessionConversation, pageSize: number, ownHistoryRemaining = false) {
   const history = session.sessionContext?.taskReassignmentHistory;
   const deviceId = session.sessionContext?.deviceId;
   const chain = useMemo(() => ancestorChain(session), [session.id, session.employeeId, deviceId, history]);
@@ -119,8 +119,14 @@ export function useHandoffHistory(session: SessionConversation, pageSize: number
       write({ ...current, pages: [{ conversation: page, protectedRead }, ...current.pages],
         index: hasNext ? current.index : current.index + 1, boundary: hasNext ? next : undefined,
         loading: false, failed: false, version: current.version + 1 });
-    } catch {
-      if (scopeIsCurrent()) write({ ...current, loading: false, failed: true });
+    } catch (error) {
+      if (!scopeIsCurrent()) return;
+      // console.error reaches the desktop main.log; the reason was invisible before.
+      console.error('[HandoffHistory] Earlier history read failed', {
+        handoffId: move.id, sourceDeviceId: source.deviceId, sourceSessionId: source.sessionId,
+        error: error instanceof Error ? `${error.name}: ${error.message}` : String(error),
+      });
+      write({ ...current, loading: false, failed: true });
     } finally {
       if (request.current === controller) request.current = null;
     }
@@ -133,8 +139,8 @@ export function useHandoffHistory(session: SessionConversation, pageSize: number
   };
 
   useEffect(() => {
-    if (move && current.version === 0 && !current.loading && !current.failed) void retry();
-  }, [move, current.version, current.loading, current.failed, retry]);
+    if (move && !ownHistoryRemaining && current.version === 0 && !current.loading && !current.failed) void retry();
+  }, [move, ownHistoryRemaining, current.version, current.loading, current.failed, retry]);
   const pages = useMemo(() => {
     const messages = new Map<string, SessionConversation['messages'][number]>();
     const tools = new Map<string, SessionConversation['toolExecutions'][number]>();
