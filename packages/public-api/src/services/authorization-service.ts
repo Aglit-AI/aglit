@@ -66,6 +66,7 @@ const SESSION_REJECTION_MESSAGES: Record<string, string> = {
   session_signature_invalid: 'The account server no longer accepts this sign-in (its signing key changed).',
   session_not_registered: 'The account server no longer has this sign-in (its data was restored or reset).',
   session_policy_rejected: 'Your account signed out other sessions or requires verification again.',
+  parent_signed_out: 'The app that opened this browser was signed out.',
 };
 
 export function describeSessionRejection(reason: string): string {
@@ -1743,6 +1744,10 @@ export class AuthorizationService {
     if (!signedSession) {
       return null;
     }
+    if (await this.timeSessionRead('revocation', () => this.handoffParentRevoked(signedSession))) {
+      evictSessionValidation(this.sessions, signedSession.sessionId);
+      return null;
+    }
     const authority = this.passkeyEnv?.SESSION_AUTHORITY;
     if (authority) {
       const current = await this.timeSessionRead('authority', () =>
@@ -1805,6 +1810,12 @@ export class AuthorizationService {
     return this.isSessionRevoked(canonicalSessionId, options);
   }
 
+  /** A browser copy ends with the app sign-in it came from (sign-out, Sessions list, account deletion). */
+  private async handoffParentRevoked(session: AuthSession): Promise<boolean> {
+    return Boolean(session.handoffFrom) &&
+      await this.sessionIsRevoked(session.handoffFrom!, { throwOnUnavailable: true });
+  }
+
   /**
    * A browser handed a sign-in by an app (`aglit console`, mobile web views) gets
    * its own session. It must never carry the app's session id: signing out in
@@ -1812,8 +1823,9 @@ export class AuthorizationService {
    */
   async createBrowserHandoffSession(parent: AuthSession): Promise<AuthSession> {
     if (parent.handoffFrom) return parent;
+    // A browser copy keeps normal browser expiry, even when the app's own sign-in is persistent.
     const child = await this.createSession({ id: parent.userId, email: parent.email } as User, {
-      persistentNative: parent.sessionId.startsWith(NATIVE_SESSION_ID_PREFIX),
+      persistentNative: false,
       principal: parent.principal,
     });
     child.passkeyVersion = parent.passkeyVersion;
@@ -1833,6 +1845,7 @@ export class AuthorizationService {
     if (!signed) return result('session_signature_invalid');
     const id = this.canonicalSessionId(signed.sessionId);
     try {
+      if (await this.handoffParentRevoked(signed)) return result('parent_signed_out');
       const marker = await this.sessions.get(SESSION_REVOKE_PREFIX + id, 'text');
       if (marker) {
         let recorded: { reason?: string; at?: string } = {};

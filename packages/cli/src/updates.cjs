@@ -179,7 +179,17 @@ function writeStartup() {
     protectStartup?.(startupFile);
   }
   if(installation.development)writeSourceCommand();
-  if (!installation.development && !installation.miniComputer) require('./startup.cjs').setStartup({root:installation.root,profile:installation.profile,environment:installation.environment.name,executable:installation.readInstallation().executable},true,{refreshOnly:true});
+  // Refreshing the sign-in entry must never block updates: on 2026-12-07 a
+  // startup.cjs root mismatch threw here on every activation, so Windows
+  // Production CLIs could not update to the build that fixed it.
+  if (!installation.development && !installation.miniComputer) {
+    try { require('./startup.cjs').setStartup({root:installation.root,profile:installation.profile,environment:installation.environment.name,executable:installation.readInstallation().executable},true,{refreshOnly:true}); }
+    catch (error) {
+      const message = 'Sign-in startup entry could not be refreshed: ' + String(error?.message || error).slice(0, 500);
+      process.stderr.write('aglit: ' + message + '\n');
+      try { fs.appendFileSync(path.join(installation.root, 'updater.log'), new Date().toISOString() + ' ' + message + '\n', {mode: 0o600}); } catch { /* stderr has it. */ }
+    }
+  }
 }
 // A runtime activated by an older CLI keeps that CLI's sign-in entry until the
 // next activation. Refresh it once per installed runtime when the current CLI
