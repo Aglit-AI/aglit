@@ -52,6 +52,8 @@ MEMBER_COHORTS += (MEMBER_COHORTS[-1] | {'package/src/vm.cjs'},)
 MEMBER_COHORTS += (MEMBER_COHORTS[-1] | {'package/src/forwarded-chat-message.cjs'},)
 # installation.cjs requires src/startup-watchdog.cjs from this release on.
 MEMBER_COHORTS += tuple(members | {'package/src/startup-watchdog.cjs'} for members in MEMBER_COHORTS)
+# updates.cjs requires runtime preparation and update timing from this release on.
+MEMBER_COHORTS += tuple(members | {'package/src/runtime-preparation.cjs', 'package/src/update-timing.cjs'} for members in MEMBER_COHORTS)
 MEMBER_COHORTS += tuple(members | _INSTALLERS for members in MEMBER_COHORTS)
 MEMBER_COHORTS += tuple(members | {'package/LICENSE'} for members in MEMBER_COHORTS)
 
