@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { CSSProperties, DragEvent as ReactDragEvent, TouchEvent, WheelEvent } from 'react';
+import type { CSSProperties, DragEvent as ReactDragEvent, ReactNode, TouchEvent, WheelEvent } from 'react';
 
 import { FitAddon } from '@xterm/addon-fit';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
@@ -32,6 +32,7 @@ interface TerminalStreamViewProps {
   variant?: TerminalStreamVariant;
   /** Exact audited command for the small stream thumbnail. */
   thumbnailCommand?: string | null;
+  compactEmptyFallback?: ReactNode;
   title?: string;
   showHeader?: boolean;
   interactive?: boolean;
@@ -100,7 +101,7 @@ export function trimTrailingInvisibleLines(value: string): string {
 export function getCompactTerminalPreviewContent(value: string): string {
   const readableLines = value
     .split(/\r\n|\n|\r/)
-    .map(line => stripTerminalFormatting(line).trimEnd())
+    .map(line => stripTerminalFormatting(line).trim())
     .map(line => truncateTerminalLineToWidth(line, COMPACT_TERMINAL_PREVIEW_WIDTH))
     .join('\n');
   return trimTrailingInvisibleLines(readableLines).split('\n').slice(-12).join('\n');
@@ -223,6 +224,7 @@ export const TerminalStreamView = memo(function TerminalStreamView({
   autoScroll = true,
   variant = 'full',
   thumbnailCommand = null,
+  compactEmptyFallback,
   title = 'Terminal',
   showHeader = true,
   interactive = false,
@@ -883,7 +885,7 @@ export const TerminalStreamView = memo(function TerminalStreamView({
         onDragOver={interactive ? handleDragOver : undefined}
         onDrop={interactive ? handleDrop : undefined}
       >
-        {isCompact ? (
+        {isCompact && thumbnailCommand === null && !compactPreviewContent ? compactEmptyFallback : isCompact ? (
           <pre
             ref={compactPreviewRef}
             data-testid="terminal-compact-preview-content"

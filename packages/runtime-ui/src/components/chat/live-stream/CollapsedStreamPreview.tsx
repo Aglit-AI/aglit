@@ -530,11 +530,14 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
     displayEntry?.streamId ?? streamId, toolExecutions ?? []
   );
   const displayTerminalContent = terminalCommand ?? terminalContent ?? '';
-  // Keep native/RTC capture and frame hydration mounted without reserving an
-  // empty card. A later stream frame or terminal receipt reveals the same card.
-  const hideEmptyPreview = shouldRenderTerminalPreview
-    ? !hasVisibleTerminalText(displayTerminalContent)
-    : !displayFrameSrc && readyLiveVideoScope !== liveVideoScope;
+  const streamEnded = displayEntry?.status === 'ended';
+  const terminalPreviewPlaceholder = (
+    <CollapsedFramePlaceholder
+      loading={!isClosedPreview} ended={streamEnded}
+    />
+  );
+  const hideEmptyPreview = !shouldRenderTerminalPreview
+    && !displayFrameSrc && readyLiveVideoScope !== liveVideoScope;
   if (!displayEntry && !displayFrameSrc && !displayTerminalFramePath) {
     return null;
   }
@@ -672,8 +675,10 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
           style={frameStyle}
         >
           {shouldRenderTerminalPreview ? (
-            <DeferredStreamFrame placeholder={null}>
+            <DeferredStreamFrame placeholder={terminalPreviewPlaceholder}>
               <TerminalStreamView
+                loadingFallback={terminalPreviewPlaceholder}
+                compactEmptyFallback={terminalPreviewPlaceholder}
                 content={displayTerminalContent}
                 className="h-full w-full [&_pre]:text-[8px] [&_pre]:leading-[10px]"
                 variant="compact"
@@ -708,6 +713,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
           ) : (
             <CollapsedFramePlaceholder
               desktop={isDesktopPreviewStream && !isClosedPreview}
+              ended={streamEnded}
             />
           )}
         </StreamPreviewThumbnailFrame>
@@ -757,8 +763,10 @@ function getCachedStablePreviewFrame(
   return cached;
 }
 
-function CollapsedFramePlaceholder({ desktop = false }: {
+function CollapsedFramePlaceholder({ desktop = false, loading = false, ended = false }: {
   desktop?: boolean;
+  loading?: boolean;
+  ended?: boolean;
 }) {
   return (
     <div
@@ -767,7 +775,7 @@ function CollapsedFramePlaceholder({ desktop = false }: {
     >
       <div className="flex flex-col items-center gap-2 text-[10px] font-semibold uppercase tracking-normal text-white/70">
         <MonitorSmartphone className="h-4 w-4" aria-hidden="true" />
-        <span>{desktop ? 'Open desktop' : 'Preview unavailable'}</span>
+        <span>{ended ? 'Stream ended' : loading ? 'Loading preview' : desktop ? 'Open desktop' : 'Preview unavailable'}</span>
       </div>
     </div>
   );
