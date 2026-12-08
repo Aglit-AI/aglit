@@ -1298,15 +1298,21 @@ export class RemoteSessionService {
       return { success: false, reason: 'challenge_revoked' };
     }
     const key = this.enrollmentRevocationKey(context.userEmail, context.signingPublicKey ?? '');
-    const revoked = await this.storageManager.get<{ revokedAt: number; receivedAt?: number }>(STORAGE_DB, key);
-    if (revoked) {
+    type Revocation = { revokedAt: number; receivedAt?: number; reapprovedAt?: number };
+    // A key paired again here with its local code after the revocation stays trusted for
+    // certificates this computer issued since then, even after sign-out ended that session.
+    const reapproved = (record: Revocation) => locallyIssued && record.reapprovedAt !== undefined &&
+      record.reapprovedAt > (record.receivedAt ?? record.revokedAt) && enrollmentIssuedAt >= record.reapprovedAt;
+    const revoked = await this.storageManager.get<Revocation>(STORAGE_DB, key);
+    if (revoked && !reapproved(revoked)) {
       if (!locallyIssued) throw new RemoteClientEnrollmentRevokedError();
       const result = await this.resumeLocallyReapprovedSession(context, enrollmentIssuedAt, revoked.receivedAt ?? revoked.revokedAt);
       return this.checkRestoredAccountAccess(context.userEmail, enrollmentIssuedAt, result);
     }
     await this.cleanupExpiredEntries();
     const result = await this.mintSession(context, false, enrollmentIssuedAt);
-    if (await this.storageManager.get(STORAGE_DB, key)) {
+    const after = await this.storageManager.get<Revocation>(STORAGE_DB, key);
+    if (after && !reapproved(after)) {
       if (result.session) await this.revokeMintedSession(result.session.sessionId);
       throw new RemoteClientEnrollmentRevokedError();
     }
@@ -1408,6 +1414,21 @@ export class RemoteSessionService {
     const revoked = await this.storageManager.get<{ revokedAt: number; receivedAt?: number }>(STORAGE_DB,
       this.enrollmentRevocationKey(session.userEmail, session.signingPublicKey));
     return !!revoked && Date.parse(session.createdAt) <= (revoked.receivedAt ?? revoked.revokedAt);
+  }
+
+  /**
+   * Sign-out and turning Anywhere Access off keep keys trusted. A key revoked earlier
+   * whose session was paired again here with the local code keeps that approval, so the
+   * certificate this computer issued restores it after sign-in without another code.
+   * Any newer revocation of the key replaces the record and needs the code again.
+   */
+  private async keepLocalReapproval(session: StoredSession): Promise<void> {
+    if (!session.signingPublicKey) return;
+    const key = this.enrollmentRevocationKey(session.userEmail, session.signingPublicKey);
+    const revoked = await this.storageManager.get<{ revokedAt: number; receivedAt?: number; reapprovedAt?: number }>(STORAGE_DB, key);
+    const createdAt = Date.parse(session.createdAt);
+    if (!revoked || !(createdAt > (revoked.receivedAt ?? revoked.revokedAt)) || (revoked.reapprovedAt ?? 0) >= createdAt) return;
+    await this.storageManager.put(STORAGE_DB, key, { ...revoked, reapprovedAt: createdAt });
   }
 
   private async revokeClientEnrollment(session: StoredSession): Promise<void> {
@@ -1613,7 +1634,10 @@ export class RemoteSessionService {
     for (const session of this.sessions.values()) {
       if (session.status === 'active') {
         this.auditRevoked(session, by);
-        if (keepKeysTrusted) markRemoteClientLeaseRevoked(this.storageManager.userDataPath, session.sessionId);
+        if (keepKeysTrusted) {
+          await this.keepLocalReapproval(session);
+          markRemoteClientLeaseRevoked(this.storageManager.userDataPath, session.sessionId);
+        }
         else await this.revokeClientEnrollment(session);
         session.status = 'revoked';
         session.revokedAt = now;
