@@ -12,10 +12,65 @@ const {commandLog} = require('../scripts/package-cd-command-log.cjs');
 const {readCommandState}=require('./device-pipeline-result.cjs');
 const {nativeProcessIdentity}=require('../scripts/package-cd-dispatcher.cjs');
 const {publicationBindingVariable,publicationBindingFromEnvironment}=require('../../../scripts/deploy/pipeline-release-snapshot-binding.cjs');
+// Windows refuses to replace a file another process has open (a runner reading
+// receipt.json), and reports EPERM/EBUSY/EACCES. Retry briefly instead of losing
+// the final receipt; on final failure the temporary file stays for recovery.
+const RENAME_RETRY_CODES = new Set(['EPERM', 'EBUSY', 'EACCES']);
+const RENAME_DELAYS_MS = [20, 40, 60, 100, 150, 200, 250, 300, 400];
+const pause = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 function atomic(file, value) {
   const temporary = file + '.' + crypto.randomUUID() + '.tmp';
   fs.writeFileSync(temporary, JSON.stringify(value), {mode:0o600});
-  fs.renameSync(temporary, file);
+  for (let attempt = 0; ; attempt++) {
+    try { fs.renameSync(temporary, file); return; }
+    catch (error) {
+      if (!RENAME_RETRY_CODES.has(error?.code) || attempt >= RENAME_DELAYS_MS.length) throw error;
+      pause(RENAME_DELAYS_MS[attempt]);
+    }
+  }
+}
+
+const TERMINAL_RECEIPT = new Set(['succeeded', 'failed', 'cancelled', 'interrupted']);
+/**
+ * A supervisor that died after its final receipt rename failed leaves receipt.json
+ * "running" and its terminal receipts as receipt.json.<uuid>.tmp beside it. Once the
+ * recorded supervisor occurrence is provably gone, adopt the best of those written
+ * by that same supervisor and token: a closure-confirmed outcome wins over the
+ * "interrupted" fallbacks written after it, then the newest completion.
+ * Returns the adopted receipt, or null when nothing may be adopted.
+ */
+function recoverStrandedReceipt(attemptDirectory, current) {
+  if (!current || current.status !== 'running' || current.closureConfirmed === true) return null;
+  const identity = current.supervisorIdentity;
+  if (!identity || !Number.isSafeInteger(identity.pid) || identity.pid !== current.supervisorPid ||
+      typeof identity.birth !== 'string' || !identity.birth || typeof current.token !== 'string') return null;
+  let names;
+  try { names = fs.readdirSync(attemptDirectory).filter(name => /^receipt\.json\.[0-9a-f-]{36}\.tmp$/.test(name)); }
+  catch { return null; }
+  if (!names.length) return null;
+  // Only a positive observation that the supervisor occurrence is gone; a failed check refuses.
+  let alive;
+  try { alive = require('../scripts/package-cd-dispatcher.cjs').nativeProcessIdentity(identity.pid).birth === identity.birth; }
+  catch { return null; }
+  if (alive) return null;
+  const candidates = [];
+  for (const name of names) {
+    const file = path.join(attemptDirectory, name);
+    try {
+      const stat = fs.lstatSync(file);
+      if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 65536) continue;
+      const value = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (!value || value.token !== current.token || value.supervisorPid !== identity.pid ||
+          value.supervisorIdentity?.pid !== identity.pid || value.supervisorIdentity?.birth !== identity.birth ||
+          value.startedAt !== current.startedAt || !TERMINAL_RECEIPT.has(value.status)) continue;
+      candidates.push({ file, value, completed: Date.parse(value.completedAt) || stat.mtimeMs });
+    } catch { /* Unreadable or partial temporary file; never adopted. */ }
+  }
+  if (!candidates.length) return null;
+  candidates.sort((a, b) => Number(b.value.closureConfirmed === true) - Number(a.value.closureConfirmed === true) || b.completed - a.completed);
+  const adopted = candidates[0].value;
+  atomic(path.join(attemptDirectory, 'receipt.json'), adopted);
+  return adopted;
 }
 // A cancelled run stops these steps (POSIX only for now): the origin or the
 // runner writes CANCEL_FILE beside the receipt. Publication, upload and shell
@@ -170,4 +225,4 @@ async function supervise(file) {
   }
 }
 if (require.main === module) supervise(process.argv[2]).catch(()=>{process.exitCode=1;});
-module.exports = {supervise};
+module.exports = {supervise, recoverStrandedReceipt};
