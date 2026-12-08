@@ -123,7 +123,11 @@ function apiPortsClosed() {
    const value=execFileSync('/usr/sbin/lsof',['-nP','-a','-iTCP:'+port,'-sTCP:LISTEN','-t'],
     {encoding:'utf8',timeout:5000}).trim();
    if(value)return false;
-  }catch(error){if(error.status!==1)throw error;}
+  }catch(error){
+   // A slow lsof is not proof the port is free: poll again until the caller's deadline.
+   if(error.code==="ETIMEDOUT")return false;
+   if(error.status!==1)throw error;
+  }
  }
  return true;
 }
@@ -410,7 +414,7 @@ async function unloadSlot(domain,slot){
  const label=slotLabel(slot),{front,server}=SLOT_PORTS[slot];
  const portsClosed=()=>[front,server].every(port=>{
   try{return !execFileSync('/usr/sbin/lsof',['-nP','-a','-iTCP:'+port,'-sTCP:LISTEN','-t'],{encoding:'utf8',timeout:5000}).trim();}
-  catch(error){if(error.status===1)return true;throw error;}
+  catch(error){if(error.status===1)return true;if(error.code==="ETIMEDOUT")return false;throw error;}
  });
  if(agentIsLoaded(domain,label))await unloadAgent(domain,label,{timeoutMs:30000,closed:portsClosed});
 }
