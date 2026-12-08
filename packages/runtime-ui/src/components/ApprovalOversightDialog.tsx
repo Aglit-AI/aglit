@@ -1,5 +1,7 @@
 import { NotificationCardHeader, NotificationCardShell, NotificationHeaderContext, notificationAgeLabel } from './notifications/NotificationCardShell';
 import { Loader2 } from 'lucide-react';
+import { PublicApiClientError } from '@aglit-ai/public-api-client';
+import { getPublicAppOrigin } from '../config/service-endpoints';
 import { NotificationActions, NotificationActionsContext } from './notifications/NotificationActions';
 import { buildEmployeeChatPath, isNativeApprovalPausedAction, type LiveStream, type SessionPausedAction } from '@aglit-ai/types';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
@@ -261,7 +263,7 @@ export function NotificationAttentionDialog({
   const inFlight = useRef(false);
   const [sendingReply, setSendingReply] = useState(false);
   const [invitationBusy, setInvitationBusy] = useState<string | null>(null);
-  const [invitationError, setInvitationError] = useState('');
+  const [invitationError, setInvitationError] = useState<ReactNode>('');
   const decideOwnership = async (request: { teamId: string; requestId: string }, action: 'accept' | 'reject') => {
     if (inFlight.current || !teamInvitations) return;
     inFlight.current = true;
@@ -278,6 +280,12 @@ export function NotificationAttentionDialog({
     setInvitationError('');
     try { await teamInvitations.decide(teamId, action); }
     catch (failure) {
+      if (failure instanceof PublicApiClientError && failure.status === 403 &&
+          failure.payload && typeof failure.payload === 'object' && 'code' in failure.payload &&
+          failure.payload.code === 'human_team_session_required') {
+        setInvitationError(<>Your invitation is still pending. Open <a className="underline" href={`${getPublicAppOrigin()}/chats?settings=teams`} target="_blank" rel="noopener noreferrer">Team settings</a>, choose “Confirm it’s you”, then return to Notifications in that browser to accept or reject.</>);
+        return;
+      }
       // Show the account server's reason (for example, the team's computers are offline).
       const reason = failure instanceof Error && failure.message.trim() ? failure.message.trim() : '';
       setInvitationError(reason ? 'Could not ' + action + ' this invitation: ' + reason : 'Unable to resolve this invitation. Reopen Notifications and try again.');
