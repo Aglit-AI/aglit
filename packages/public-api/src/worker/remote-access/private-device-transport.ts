@@ -203,7 +203,7 @@ export const fetchDeviceRequest = async (
     // A relay-only Desktop on a computer that still has a tunnel port: use the relay while it is held.
     const signal = options?.signal ? AbortSignal.any([request.signal, options.signal]) : request.signal;
     const relayed = await fetchHostedRelayIfConnected(env, deviceId,
-      new Request(request.clone(), { ...options, signal, redirect: 'manual' }), true);
+      new Request(request.clone() as unknown as Request, { ...options, signal, redirect: 'manual' }), true);
     if (relayed) {
       if (timing) timing.route = 'shared-relay';
       return relayed;
