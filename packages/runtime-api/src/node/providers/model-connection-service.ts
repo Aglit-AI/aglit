@@ -312,7 +312,8 @@ export class ModelConnectionService {
       const views = (accounts ?? []).map(account => {
         const usable = account.models.filter(model => model.transport === 'private-endpoint' || grants.get(account.id)?.includes(model.id));
         return {...endpoint, id:endpoint.id+':'+createHash('sha256').update(account.id).digest('hex').slice(0,16),
-          name:account.name,kind:'remote' as const,available:account.available && usable.length>0,models:usable,
+          name:account.id === 'local:aglit-account-pool' ? 'Aglit Account Pool' : account.name,
+          kind:'remote' as const,available:account.available && usable.length>0,models:usable,
           source_connection_id:account.id,...(account.account_key?{account_key:account.account_key}:{}),
           ...(account.native_voice!==undefined?{native_voice:false}:{} )};
       });
