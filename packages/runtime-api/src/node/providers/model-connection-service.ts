@@ -470,7 +470,8 @@ export class ModelConnectionService {
     return { object:'list', ...(this.accountLabel()?{name:this.accountLabel()}:{}),
       accounts:serving.map(connection=>this.accountView(connection)), data:[...data.values()] };
   }
-  async dispatch(body: ModelResponseRequest, signal: AbortSignal, serving = false, rotations = 0): Promise<ModelDispatch> {
+  async dispatch(body: ModelResponseRequest, signal: AbortSignal, serving = false, rotations = 0,
+    avoid: ReadonlySet<string> = new Set()): Promise<ModelDispatch> {
     if (body.connection_id?.startsWith('account:')) {
       // Resolve before dispatch, never replay a request after inference starts.
       const account = (await this.snapshot(body.model, { connectionId: body.connection_id })).connections.find(value => value.id === body.connection_id);
@@ -479,7 +480,7 @@ export class ModelConnectionService {
       if (!account?.available || !account.routing_connection_id) {
         const { connection_id: _unavailable, ...rotated } = body;
         if (rotations >= 3) throw unavailable();
-        return this.dispatch(rotated as ModelResponseRequest, signal, false, rotations + 1);
+        return this.dispatch(rotated as ModelResponseRequest, signal, false, rotations + 1, new Set([...avoid, body.connection_id]));
       }
       return this.dispatch({...body,connection_id:account.routing_connection_id},signal);
     }
@@ -499,22 +500,43 @@ export class ModelConnectionService {
     if (selection.status !== 'selected') throw Object.assign(Error(selection.status), { code: selection.status === 'choice-required' ? 'MODEL_CONNECTION_CHOICE' : 'MODEL_CONNECTION_UNAVAILABLE' });
     const { connection_id: _, ...request } = body;
     await this.deps.assertOwner(); if (signal.aborted) throw unavailable();
+    // An account that refuses before inference starts (pool host down, out of usage,
+    // overloaded) rotates to another account serving the same model. Nothing was
+    // generated, so the request is not replayed. Up to three accounts per request.
+    const rotateOnRefusal = async (failedId: string, attempt: () => Promise<ModelDispatch>): Promise<ModelDispatch> => {
+      let result: ModelDispatch | undefined; let failure: unknown;
+      try { result = await attempt(); } catch (error) { failure = error; }
+      const refused = !result || [429, 502, 503, 504].includes(result.response.status);
+      const give = () => { if (result) return result; throw failure; };
+      if (serving || signal.aborted || !refused || rotations >= 3) return give();
+      const tried = new Set([...avoid, failedId, ...(chosen ? [chosen] : [])]);
+      const others = (await this.snapshot(body.model).catch(() => undefined))?.connections.filter(value =>
+        !tried.has(value.id) && !value.connection_ids?.some(id => tried.has(id))) ?? [];
+      const next = selectModelConnection(others, null, body.model);
+      if (next.status !== 'selected' || !next.connection_id || signal.aborted) return give();
+      await result?.release().catch(() => undefined);
+      console.warn('[ModelConnections] Account refused the request; rotating',
+        { from: failedId, to: next.connection_id, status: result?.response.status ?? null, model: body.model });
+      return this.dispatch({ ...body, connection_id: next.connection_id }, signal, false, rotations + 1, tried);
+    };
     const own = local.find(value => value.id === selection.connection_id);
     // Rotated to another account on this computer: dispatch it through its own route.
     if (!own && rotations < 3 && selection.connection_id !== chosen && /^(?:local|account):/.test(selection.connection_id ?? ''))
-      return this.dispatch({ ...body, connection_id: selection.connection_id! }, signal, serving, rotations + 1);
+      return this.dispatch({ ...body, connection_id: selection.connection_id! }, signal, serving, rotations + 1, avoid);
     if (own) {
       if (serving) {
         await this.assertPublished(body.model, own.id);
       }
-      return own.dispatch(request as ModelResponseRequest, signal);
+      return rotateOnRefusal(own.id, () => own.dispatch(request as ModelResponseRequest, signal));
     }
     const selectedConnection=candidates.find(value=>value.id===selection.connection_id);
     if (!selectedConnection?.device_id) throw unavailable();
     const endpoint = (await this.endpoints(state,true)).find(value => value.device_id === selectedConnection?.device_id && value.identity_fingerprint===selectedConnection.identity_fingerprint); if (!endpoint) throw unavailable();
     if (selectedConnection.models.some(model => model.id === request.model && model.transport === 'private-endpoint')) {
-      const response = await this.deps.remote(endpoint, 'responses', {...request, connection_id:selectedConnection.source_connection_id},signal);
-      return {response,release:async()=>{await response.body?.cancel().catch(()=>undefined);}};
+      return rotateOnRefusal(selectedConnection.id, async () => {
+        const response = await this.deps.remote(endpoint, 'responses', {...request, connection_id:selectedConnection.source_connection_id},signal);
+        return {response,release:async()=>{await response.body?.cancel().catch(()=>undefined);}};
+      });
     }
     if (!this.deps.dispatchCredential) throw unavailable();
     const matchesEndpoint = (value: RegisteredModelEndpoint) => value.id === endpoint.id &&
