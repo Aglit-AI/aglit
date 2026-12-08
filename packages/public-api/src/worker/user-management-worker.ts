@@ -6853,10 +6853,11 @@ export const authorizeChatStarDevices = async (
     } catch {
       /* Fail closed for malformed registration. */
     }
-    for (const device of personal ? getEnabledDevices(personal) : []) {
-      if (pending.delete(device.deviceId) && (await enrolledComputerIdentity(c.env, device.deviceId))?.ownerUserId === subject.id) {
-        authorized.add(device.deviceId);
-      }
+    const personalDeviceIds = (personal ? getEnabledDevices(personal) : [])
+      .map(device => device.deviceId)
+      .filter(deviceId => pending.delete(deviceId));
+    for (const identity of await enrolledComputerIdentities(c.env, personalDeviceIds)) {
+      if (identity?.ownerUserId === subject.id) authorized.add(identity.deviceId);
     }
   }
   return authorized;
