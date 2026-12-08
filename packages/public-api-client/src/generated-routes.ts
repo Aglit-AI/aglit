@@ -575,15 +575,6 @@ export interface GeneratedPublicApiRoutes {
   "status": string;
 };
   };
-  '/team/retirement': {
-    input: {
-  "deviceId": string;
-};
-    output: {
-  "deviceId": string;
-  "teamId": string | null;
-};
-  };
   '/team/sessions': {
     input: {
   "teamId": string;
@@ -1930,14 +1921,6 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     target: 'api',
     responseKind: 'json',
     requestBodyKeys: ["teamId","expectedRevision"],
-  },
-  '/team/retirement': {
-    pathTemplate: '/team/retirement',
-    method: 'GET',
-    methods: ["GET"],
-    target: 'api',
-    responseKind: 'json',
-    requestBodyKeys: null,
   },
   '/team/sessions': {
     pathTemplate: '/team/sessions',

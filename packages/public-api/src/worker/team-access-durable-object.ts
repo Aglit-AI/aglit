@@ -2,11 +2,11 @@
 import { DurableObject } from 'cloudflare:workers';
 import {
   accountTeamDirectory,
-  type EnrollmentRetirementOperation,
-  type EnrollmentRetirementResult,
+  type EnrollmentTransferOperation,
+  type EnrollmentTransferResult,
   type TeamDefinition,
 } from './team-access-catalog';
-import { MAX_ENROLLMENT_RETIREMENT_BATCH } from './team-access-catalog-shared';
+import { MAX_ENROLLMENT_CHECK_BATCH } from './team-access-catalog-shared';
 import type { TeamAccessEnv } from './team-access-state';
 import { AccountTeamDirectory, type TeamDirectoryOperation } from './account-team-directory';
 import type { TransferDirectoryOperation, TransferDirectoryResult } from './account-computer-transfers';
@@ -23,22 +23,22 @@ import {
 export class TeamAccessDurableObject extends DurableObject {
   private readonly accountDirectory = new AccountTeamDirectory(this.ctx as unknown as ConstructorParameters<typeof AccountTeamDirectory>[0]);
   async directory(
-    operation: TeamDirectoryOperation | TransferDirectoryOperation | EnrollmentRetirementOperation
-  ): Promise<TeamDefinition[] | TransferDirectoryResult | EnrollmentRetirementResult> {
+    operation: TeamDirectoryOperation | TransferDirectoryOperation | EnrollmentTransferOperation
+  ): Promise<TeamDefinition[] | TransferDirectoryResult | EnrollmentTransferResult> {
     switch (operation.action) {
-      case 'read_enrollment_retirements': {
+      case 'read_enrollment_transfers': {
         const { identities } = operation;
-        if (!Array.isArray(identities) || identities.length > MAX_ENROLLMENT_RETIREMENT_BATCH) {
-          throw Error('Invalid enrollment retirement batch');
+        if (!Array.isArray(identities) || identities.length > MAX_ENROLLMENT_CHECK_BATCH) {
+          throw Error('Invalid enrollment check batch');
         }
         for (const identity of identities) {
           if (!identity || typeof identity.ownerUserId !== 'string' || !identity.ownerUserId ||
               typeof identity.deviceId !== 'string' || !identity.deviceId ||
               typeof identity.publicKeyFingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(identity.publicKeyFingerprint)) {
-            throw Error('Invalid enrollment retirement batch');
+            throw Error('Invalid enrollment check batch');
           }
         }
-        return { retirements: this.accountDirectory.retiredEnrollments(identities) };
+        return { blocked: this.accountDirectory.transferredEnrollments(identities) };
       }
       case 'request_transfer':
         return { receipt: this.accountDirectory.computerTransfers().request(operation.actor, operation.input) ?? null };
@@ -61,8 +61,8 @@ export class TeamAccessDurableObject extends DurableObject {
   invitationId(teamId: string) {
     return this.accountDirectory.invitationId(teamId);
   }
-  retiredEnrollment(ownerId: string, deviceId: string, fingerprint?: string) {
-    return this.accountDirectory.retiredEnrollment(ownerId, deviceId, fingerprint);
+  transferredEnrollment(ownerId: string, deviceId: string, fingerprint: string) {
+    return this.accountDirectory.transferredEnrollment(ownerId, deviceId, fingerprint);
   }
   async alarm() {
     const record = await this.ctx.storage.get<{ teamId: string; actor: { userId: string; email: string } }>('pending-directory-retirement');

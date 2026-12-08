@@ -4,7 +4,7 @@ import { noApprovalDevicesMessage } from '@aglit-ai/runtime-api/provider/teams';
 import { Hono } from 'hono';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 import { isTeamRole } from '@aglit-ai/types';
-import { accountTeamDirectory, accountTeams, defaultAccountTeam, registeredTeamInvitationUrl, retiredEnrollment, teamDefinition, type TeamDefinition } from './team-access-catalog';
+import { accountTeamDirectory, accountTeams, defaultAccountTeam, registeredTeamInvitationUrl, teamDefinition, type TeamDefinition } from './team-access-catalog';
 import {
   isIndividualEmail, MAX_TEAM_POOL_ACCOUNTS, requestTeamAccountPool, requestTeamPolicy, requestTeamTaskIds, TeamPolicyError,
   defaultTeamInviteLinkPolicy, type TeamAccessEnv, type TeamAccountPoolReference, type TeamPolicyView,
@@ -333,14 +333,6 @@ teamManagementApp.post('/api/team/enrollment', async c => {
   if (!computers.length) return c.json({ error: noApprovalDevicesMessage }, 503);
   return c.json({ proposal: { teamId: team.teamId, requestId: crypto.randomUUID(), computers },
     computerNames: team.deviceNames ?? {} });
-});
-teamManagementApp.get('/api/team/retirement', async c => {
-  const actor = getTeamManagementActor(c)!;
-  const deviceId = c.req.query('deviceId');
-  if (!deviceId || !/^[a-z0-9][a-z0-9-]{0,127}$/.test(deviceId)) return c.json({ error: 'Invalid computer identity' }, 400);
-  const teamId = await retiredEnrollment(c.env, actor.userId, deviceId);
-  c.header('Cache-Control', 'private, no-store');
-  return c.json({ deviceId, teamId });
 });
 teamManagementApp.post('/api/team/retire', async c => {
   if (!trustedTeamOrigin(c.req.raw))

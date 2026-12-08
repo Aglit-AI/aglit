@@ -15,7 +15,7 @@ type Scope = {
   counts: Map<string, number>;
   closed: boolean;
   dev: boolean;
-  deviceRetirements?: WeakMap<object, Map<string, Promise<string | null>>>;
+  deviceChecks?: WeakMap<object, Map<string, Promise<string | null>>>;
 };
 // Development only: Dev's KV runs on one loaded Mac and its reads fail under load,
 // which every request's device authorization turned into authorization_unavailable.
@@ -28,14 +28,14 @@ const devReads = new WeakMap<object, Map<string, DevEntry>>();
 const scopes = new AsyncLocalStorage<Scope>();
 
 /** Eligible requests share one check for the same enrollment within that request. */
-export function readRequestDeviceRetirement(
+export function readRequestDeviceCheck(
   namespace: object, key: string, read: () => Promise<string | null>
 ): Promise<string | null> {
   const scope = scopes.getStore();
-  const retirements = scope && !scope.closed ? scope.deviceRetirements : undefined;
-  if (!retirements) return read();
-  let checks = retirements.get(namespace);
-  if (!checks) retirements.set(namespace, checks = new Map());
+  const shared = scope && !scope.closed ? scope.deviceChecks : undefined;
+  if (!shared) return read();
+  let checks = shared.get(namespace);
+  if (!checks) shared.set(namespace, checks = new Map());
   const existing = checks.get(key);
   if (existing) return existing;
   const pending = read();
@@ -135,7 +135,7 @@ function bindingWrapper(kv: KVNamespace, binding: string): KVNamespace {
  * and repeated reads of one key inside that request share it. */
 export const requestKvMiddleware = (): MiddlewareHandler => async (c, next) => {
   if (scopes.getStore() && !scopes.getStore()!.closed) return next();
-  const sharesDeviceRetirementReads =
+  const sharesDeviceCheckReads =
     (c.req.method === 'GET' && c.req.path === '/api/users/me/devices') ||
     // Tunnel registration writes connector metadata and leaves enrollment untouched.
     (c.req.method === 'POST' && c.req.path === '/api/subdomains/register-device') ||
@@ -146,7 +146,7 @@ export const requestKvMiddleware = (): MiddlewareHandler => async (c, next) => {
     counts: new Map(),
     closed: false,
     dev: c.env?.ENVIRONMENT === 'development',
-    ...(sharesDeviceRetirementReads ? { deviceRetirements: new WeakMap() } : {}),
+    ...(sharesDeviceCheckReads ? { deviceChecks: new WeakMap() } : {}),
   };
   const env = { ...c.env };
   for (const name of BINDINGS) if (env[name]) env[name] = bindingWrapper(env[name], name);
