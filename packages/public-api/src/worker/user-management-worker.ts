@@ -14,7 +14,7 @@ import { isDeviceHeartbeat } from './device-telemetry';
 import { accountLoginAllowed } from './account-login-access';
 import { createPublicKey, createHash } from 'node:crypto';
 import { accountTeamDirectory, accountTeams, computerTransferDirectory, defaultAccountTeam, type TeamDefinition } from './team-access-catalog';
-import { updateHostedRelayEnrollment, type HostedRelayBindings } from './remote-access/hosted-relay-routing';
+import { hostedRelayDesktopConnected, updateHostedRelayEnrollment, type HostedRelayBindings } from './remote-access/hosted-relay-routing';
 import { registeredTailscaleOrigin, type PrivateDeviceTransportEnv } from './remote-access/private-device-transport';
 import { extractBearerCredential } from './bearer-credential';
 /**
@@ -6555,6 +6555,14 @@ const listAccountDevices = async (
     return loadAccountSignedOutAt(c.env.SCOPED_REMOTE_DEVICES, { ...identity, deviceId: registration.deviceId }, device.lastSeen)
       .catch(() => undefined);
   }));
+  // A computer on the shared relay is reachable while its Desktop holds the relay
+  // socket, even when its last presence write is old (Desktops before the relay
+  // heartbeat wrote presence only when their relay started).
+  const relayLive = await Promise.all(registrations.map((registration, index) => {
+    const device = mergeDeviceTelemetry(registration, [telemetry.get(registration.deviceId)]);
+    if (!identities[index] || isRemoteDeviceHealthy(device, now)) return false;
+    return hostedRelayDesktopConnected(c.env as HostedRelayBindings, registration.deviceId).catch(() => false);
+  }));
   const devices = registrations.map((registration, index) => {
     const device = mergeDeviceTelemetry(registration, [telemetry.get(registration.deviceId)]);
     const employee = projectEmployee(device);
@@ -6573,11 +6581,11 @@ const listAccountDevices = async (
       tags: [employee.shared ? 'device:shared' : 'device:personal'],
       registeredAt: device.registeredAt,
       lastUpdated: device.lastUpdated,
-      lastSeen: device.lastSeen,
-      ...(accountSignedOut[index] ? { accountSignedOutAt: accountSignedOut[index] } : {}),
+      lastSeen: relayLive[index] ? new Date(now).toISOString() : device.lastSeen,
+      ...(accountSignedOut[index] && !relayLive[index] ? { accountSignedOutAt: accountSignedOut[index] } : {}),
       lastDesktopFrameUrl: buildLatestDesktopFrameUrl(device.deviceId),
       lastDesktopFrameUpdatedAt: device.lastSeen ?? device.lastUpdated,
-      isHealthy: isRemoteDeviceHealthy(device, now),
+      isHealthy: relayLive[index] || isRemoteDeviceHealthy(device, now),
     };
   }).sort((left, right) => getDeviceSortTimestamp(right) - getDeviceSortTimestamp(left));
   return {

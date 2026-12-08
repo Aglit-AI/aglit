@@ -65,6 +65,17 @@ export async function connectHostedRelay(env: HostedRelayEnv, deviceId: string, 
   return await openRelay(env, deviceId, ownerUserId, fingerprint, upgrade ? '/connect' : '/probe', nonce) as unknown as Response;
 }
 
+/** Whether the computer's Desktop holds its shared-relay socket right now. A relay
+ * computer is reachable while it does, whatever its last presence write. */
+export async function hostedRelayDesktopConnected(env: HostedRelayBindings, deviceId: string): Promise<boolean> {
+  if (!hostedRelayAllowed(env, deviceId)) return false;
+  const namespace = env.AGLIT_HOSTED_RELAY;
+  if (!namespace) return false;
+  const response = await namespace.get(namespace.idFromName(deviceId)).fetch('https://relay.internal/presence');
+  if (!response.ok) return false;
+  return ((await response.json()) as { connected?: unknown }).connected === true;
+}
+
 /** Only verified owner registration and removal may update the relay's live enrollment. */
 export async function updateHostedRelayEnrollment(env: HostedRelayBindings, deviceId: string, ownerUserId: string,
   fingerprint: string | null): Promise<void> {
