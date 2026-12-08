@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef } from 'react';
 import type { SessionConversation } from '@aglit-ai/types';
 import { normalizeProviderInput } from '@aglit-ai/types';
 import { getRuntimeAPI, type GetChatResponse } from '../../../api/runtime-api';
+import { readHistoryWithRecovery } from './historyRecovery';
 import { isPrivateNativeRuntimeView } from '../../../api/private-native-runtime';
 import { typedApi } from '../../../api/desktop-api';
 import { sessionEventsManager } from '../../../hooks/internal/sessionEventsManager';
@@ -198,8 +199,15 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
   } = params as any;
   const primedRuntimeHistorySessionsRef = useRef<Set<string>>(new Set());
   const pendingTerminalHydrationsRef = useRef<Set<string>>(new Set());
-  useEffect(() => () => {
-    pendingTerminalHydrationsRef.current.clear();
+  const historyScopeRef = useRef<AbortController | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    historyScopeRef.current = controller;
+    return () => {
+      controller.abort();
+      historyScopeRef.current = null;
+      pendingTerminalHydrationsRef.current.clear();
+    };
   }, [employeeId, deviceId]);
   const currentSessionRef = useRef<SessionConversation | null>(currentSession);
   currentSessionRef.current = currentSession;
@@ -685,14 +693,17 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
             console.warn('⚠️ Failed to prime runtime chat history auth:', error);
           }
         }
-        const result = await getRuntimeAPI().getChat(
+        const signal = historyScopeRef.current?.signal;
+        const result = await readHistoryWithRecovery(() => getRuntimeAPI().getChat(
               targetSessionId,
               targetEmployeeId,
               {
                 ...INITIAL_CHAT_HISTORY_READ,
               },
-              deviceId ?? undefined
-            );
+              deviceId ?? undefined,
+              { signal, timeoutMs: 15_000 }
+            ), { deviceId, signal, isCurrent: () => !signal?.aborted });
+        if (signal?.aborted) return;
         const conversation = resolveRuntimeChatConversation(result as GetChatResponse);
         const requestSucceeded = (result as any)?.success !== false && Boolean(conversation);
 

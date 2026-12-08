@@ -5,6 +5,7 @@ import { useCallback, useLayoutEffect, useRef, useSyncExternalStore, type Dispat
 import type { SessionConversation, SessionMessage, ToolExecutionRecord } from '@aglit-ai/types';
 import { getRuntimeAPI } from '../../../api/runtime-api';
 import { resolveRuntimeChatConversation } from './runtimeChatResponse';
+import { readHistoryWithRecovery } from './historyRecovery';
 import { getPublicChatAuthSessionId } from '../../../config/api';
 import { getRemoteRuntime } from '../../../config/remote-runtime';
 import { getMessageIdentityKeys } from '../../../stores/dedupeSessionMessages';
@@ -25,7 +26,27 @@ import {
   sanitizeConversationUserMessages,
 } from './chatDialogStateHelpers';
 
+const OLDER_HISTORY_TIMEOUT_MS = 15_000;
+
+async function withOlderReadDeadline<Result>(read: (signal: AbortSignal) => Promise<Result>) {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        const error = new DOMException('Older history request timed out', 'TimeoutError');
+        reject(error);
+        controller.abort(error);
+      }, OLDER_HISTORY_TIMEOUT_MS);
+    });
+    return await Promise.race([read(controller.signal), deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export type SessionHistoryPaginationState = {
+  reconnectingOlder?: boolean;
   nextMessageCursor?: string | null;
   loadedMessages: number;
   loadedToolExecutions: number;
@@ -203,11 +224,11 @@ export const useSessionHistory = ({
           : null;
         return cached ? { [cached.id]: deriveHistoryPaginationState(cached) } : {};
       }
-      if (!Object.values(previous).some(page => page.loadingOlder)) return previous;
+      if (!Object.values(previous).some(page => page.loadingOlder || page.reconnectingOlder)) return previous;
       // A request left behind by navigation no longer owns the visible page.
       // Clear its busy flag so navigating back can request the next older page.
       return Object.fromEntries(Object.entries(previous).map(([id, page]) => [
-        id, { ...page, loadingOlder: false },
+        id, { ...page, loadingOlder: false, reconnectingOlder: false },
       ]));
     });
   }, [historyIdentity, historyScopeKey, historySessionId, historyEmployeeId, deviceId,
@@ -296,7 +317,7 @@ export const useSessionHistory = ({
         const runtime = getRuntimeAPI();
         const requiresReadReceipt = !publicAuthSessionId && Boolean(deviceId) &&
           (runtime.getContext() === 'remote' || Boolean(nativeChatReadScope()) || customerHostChatReadAvailable());
-        const runtimeResult = await runtime.getChat(
+        const runtimeResult = await readHistoryWithRecovery(() => withOlderReadDeadline(signal => runtime.getChat(
           targetSessionId,
           targetEmployeeId,
           {
@@ -319,8 +340,18 @@ export const useSessionHistory = ({
               : {}),
           },
           deviceId ?? undefined,
-          requiresReadReceipt ? { revalidateAuthorization: true } : undefined
-        );
+          { revalidateAuthorization: requiresReadReceipt, signal }
+        )), {
+          deviceId, isCurrent: isCurrentRequest,
+          onReconnect: () => setHistoryPaginationBySession(prev => isCurrentRequest() ? {
+            ...prev,
+            [targetSessionId]: {
+              ...(prev[targetSessionId] ?? defaultHistoryPaginationState()),
+              loadingOlder: false,
+              reconnectingOlder: true,
+            },
+          } : prev),
+        });
         olderChunk = runtimeResult.success === false ? undefined : resolveRuntimeChatConversation(runtimeResult);
         if ((requiresReadReceipt || isCustomerHostGuestView()) && olderChunk) {
           responseCurrent = captureWarmChatRead(accountScopeKey, deviceId, olderChunk);
@@ -542,6 +573,7 @@ export const useSessionHistory = ({
         [targetSessionId]: {
           ...(prev[targetSessionId] ?? defaultHistoryPaginationState()),
           loadingOlder: false,
+          reconnectingOlder: false,
         },
       } : prev);
     }

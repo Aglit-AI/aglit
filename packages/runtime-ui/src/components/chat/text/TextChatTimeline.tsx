@@ -1810,6 +1810,7 @@ interface TextChatTimelineProps {
   loadingOlderHistory?: boolean;
   olderHistoryLoadFailed?: boolean;
   olderHistoryUnavailable?: string | null;
+  olderHistoryReconnectingTo?: string | null;
   skippedHistoryHandoffIds?: readonly string[];
   olderHistoryVersion?: number;
   onSkipOlderHistory?: () => void;
@@ -2232,6 +2233,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   loadingOlderHistory,
   olderHistoryLoadFailed = false,
   olderHistoryUnavailable,
+  olderHistoryReconnectingTo,
   skippedHistoryHandoffIds,
   olderHistoryVersion,
   onSkipOlderHistory,
@@ -4721,7 +4723,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
                 className="px-2 py-1 text-xs text-slate-400 transition hover:text-slate-200 hover:underline focus-visible:underline disabled:cursor-wait disabled:opacity-70"
               >
                 {effectiveLoadingOlderHistory
-                  ? t('chat.timeline.loadingOlderHistory')
+                  ? olderHistoryReconnectingTo ? `Reconnecting to ${olderHistoryReconnectingTo}…` : t('chat.timeline.loadingOlderHistory')
                   : olderHistoryLoadFailed ? t('common.action.retry') : t('chat.timeline.loadOlderHistory')}
               </button>
               {olderHistoryUnavailable && onSkipOlderHistory ? (

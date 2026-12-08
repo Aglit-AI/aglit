@@ -7,6 +7,7 @@ import { useWebChatDockStore } from '../../../stores/webChatDockStore';
 import { captureWarmChatRead, hasWarmChatRead, nativeChatReadScope, subscribeWarmChatReads, warmChatReadRevision } from '../../../utils/warmChatRead';
 import { customerHostChatReadAvailable } from '../../../api/customer-host-transport';
 import { resolveRuntimeChatConversation } from './runtimeChatResponse';
+import { readHistoryWithRecovery } from './historyRecovery';
 
 type Owner = TaskReassignmentActivity['source'];
 type Page = {
@@ -27,6 +28,7 @@ type State = {
   pages: Page[];
   skippedHandoffIds: string[];
   loading: boolean;
+  reconnecting?: boolean;
   failed: boolean;
   version: number;
 };
@@ -80,7 +82,7 @@ export function useHandoffHistory(session: SessionConversation, pageSize: number
     try {
       const runtime = getRuntimeAPI();
       const protectedRead = runtime.getContext() === 'remote' || Boolean(nativeChatReadScope()) || customerHostChatReadAvailable();
-      const result = await runtime.getChat(source.sessionId, source.employeeId, {
+      const result = await readHistoryWithRecovery(() => runtime.getChat(source.sessionId, source.employeeId, {
         compactHistory: true,
         historyHandoffId: move.id,
         includeMessages: boundary?.messages ?? true,
@@ -90,7 +92,10 @@ export function useHandoffHistory(session: SessionConversation, pageSize: number
         messageOffset: boundary?.messageOffset,
         toolExecutionOffset: boundary?.toolOffset,
         messageCursor: boundary?.cursor,
-      }, source.deviceId, { signal: controller.signal, timeoutMs: 12000, revalidateAuthorization: protectedRead });
+      }, source.deviceId, { signal: controller.signal, timeoutMs: 12000, revalidateAuthorization: protectedRead }), {
+        deviceId: source.deviceId, signal: controller.signal, isCurrent: scopeIsCurrent,
+        onReconnect: () => write({ ...current, loading: true, failed: false, reconnecting: true }),
+      });
       if (!scopeIsCurrent()) return;
       const page = result.success === false ? undefined : resolveRuntimeChatConversation(result);
       if (!page || page.id !== source.sessionId || page.employeeId !== source.employeeId ||
@@ -149,6 +154,7 @@ export function useHandoffHistory(session: SessionConversation, pageSize: number
   }, [current.pages, account, receiptRevision]);
   return {
     ...pages, skippedHandoffIds: current.skippedHandoffIds, hasOlder: Boolean(move), loading: current.loading,
+    reconnectingTo: current.reconnecting ? move?.source.name || 'Previous employee' : null,
     unavailable: current.failed ? move?.source.name || 'Previous employee' : null,
     canSkip: current.index + 1 < chain.length, version: current.version, retry, skip,
   };

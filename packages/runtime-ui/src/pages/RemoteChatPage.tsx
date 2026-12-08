@@ -1,4 +1,5 @@
 import { deviceFetch } from '../api/device-channel';
+import { isHistoryTransportFailure, readHistoryWithRecovery } from '../components/chat/dialog/historyRecovery';
 import { desktopUpdateDelay, readDesktopUpdate, subscribeDesktopUpdates } from '../utils/desktopUpdate';
 import { getPublicAppOrigin } from '../config/service-endpoints';
 import { withLocalUserMessageIdentity } from '../components/chat/dialog/localUserMessage';
@@ -1723,6 +1724,9 @@ function ResolvedRemoteChatPage({
   const auditRefreshTriggeredRef = useRef(false);
   const consumedRouteHistoryRef = useRef<AuthorizedChatHistorySnapshot | null>(null);
   const [isInitialSessionSnapshotLoading, setIsInitialSessionSnapshotLoading] = useState(false);
+  const [historyRetry, setHistoryRetry] = useState(0);
+  const [historyReconnectKey, setHistoryReconnectKey] = useState<string | null>(null);
+  const historyRouteKey = JSON.stringify([sessionIdParam, remoteRouteDeviceId]);
   const [isInitialSessionSnapshotReady, setIsInitialSessionSnapshotReady] = useState(true);
   const [initialSessionLoadError, setInitialSessionLoadError] = useState<{
     sessionId: string;
@@ -5693,6 +5697,8 @@ function ResolvedRemoteChatPage({
     // waiting for dispatch here leaves its shell blank after the launch clears.
 
     let cancelled = false;
+    const preloadController = new AbortController();
+    setHistoryReconnectKey(null);
     const preloadConversation = async () => {
       try {
         const runtimeApi = getRuntimeAPI();
@@ -5735,8 +5741,12 @@ function ResolvedRemoteChatPage({
                 ? { includeFullToolData: includeFullToolDataForAudit, messageLimit: 50, toolExecutionLimit: 50 }
                 : INITIAL_CHAT_HISTORY_READ),
             },
-            remoteRouteDeviceId
+            remoteRouteDeviceId,
+            { signal: preloadController.signal, timeoutMs: 15_000 }
           );
+          if (result.success === false && isHistoryTransportFailure(result.error)) {
+            throw new Error(String(result.error));
+          }
           return (
             ((result as any)?.conversation as SessionConversation | undefined) ??
             ((result as any)?.chat as SessionConversation | undefined) ??
@@ -5755,7 +5765,12 @@ function ResolvedRemoteChatPage({
               attempt: attempt + 1,
               maxAttempts,
             });
-            conversation = await loadConversation();
+            conversation = await readHistoryWithRecovery(loadConversation, {
+              deviceId: remoteRouteDeviceId,
+              signal: preloadController.signal,
+              isCurrent: () => !cancelled,
+              onReconnect: () => setHistoryReconnectKey(historyRouteKey),
+            });
             logRemoteChatDebug('preload:success', {
               sessionIdParam,
               sessionEmployeeId,
@@ -5771,7 +5786,8 @@ function ResolvedRemoteChatPage({
               maxAttempts,
               error,
             });
-            if (cancelled || !isTransientPreloadError(error) || attempt === maxAttempts - 1) {
+            if (cancelled || (remoteRouteDeviceId && isHistoryTransportFailure(error)) ||
+                !isTransientPreloadError(error) || attempt === maxAttempts - 1) {
               throw error;
             }
             const retryDelayMs = Math.min(baseRetryDelayMs * 2 ** attempt, 4_000);
@@ -5864,6 +5880,7 @@ function ResolvedRemoteChatPage({
           cancelled,
         });
         if (!cancelled) {
+          setHistoryReconnectKey(null);
           setIsInitialSessionSnapshotLoading(false);
           setIsInitialSessionSnapshotReady(true);
         }
@@ -5874,9 +5891,12 @@ function ResolvedRemoteChatPage({
 
     return () => {
       cancelled = true;
+      preloadController.abort();
     };
   }, [
     routeHistory,
+    historyRetry,
+    historyRouteKey,
     sessionIdParam,
     remoteRouteDeviceId,
     remoteResolvedContext?.deviceId,
@@ -6566,6 +6586,12 @@ function ResolvedRemoteChatPage({
           </div>
           <h1 className="text-xl font-semibold text-neutral-950">{t('common.error.loadFailed')}</h1>
           <p className="text-sm text-neutral-600">{visibleError || t('common.error.notFound')}</p>
+          {initialSessionLoadError?.sessionId === sessionIdParam ? (
+            <button type="button" onClick={() => setHistoryRetry(previous => previous + 1)}
+              className="text-sm font-medium text-neutral-900 underline">
+              {t('common.action.retry')}
+            </button>
+          ) : null}
           <div className="pt-2">
             <button
               type="button"
@@ -6598,6 +6624,11 @@ function ResolvedRemoteChatPage({
 
   return (
     <div className={rootContainerClassName} >
+      {historyReconnectKey === historyRouteKey ? (
+        <p role="status" className="py-2 text-center text-sm text-neutral-600">
+          Reconnecting to {agent?.name || 'computer'}…
+        </p>
+      ) : null}
       {showInitialAuthOverlay ? (
         <div className="fixed inset-0 z-[100003] flex items-center justify-center bg-[#fbfbfc]">
           <div className="aglit-remote-loading-mark" aria-label="Checking workspace access" />
