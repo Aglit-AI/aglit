@@ -11,6 +11,8 @@ import { readEnrolledAccountDevices, type EnrolledAccountDevice } from '../remot
 
 const SAMPLE_MS = 60_000;
 const SUSTAINED_MS = 3 * SAMPLE_MS;
+// A computer is reported once it has been offline for 5 minutes.
+const OFFLINE_MS = 5 * SAMPLE_MS;
 const RETRY_MS = 5 * SAMPLE_MS;
 const namespace = 'employee-health-notices';
 type Episode = {
@@ -39,9 +41,18 @@ function advance(previous: Episode | undefined, offline: boolean, now: number): 
   return { ...previous, sampledAt: now, healthySince: undefined };
 }
 
-/** Account roster health is advisory. This monitor reports offline peers; it
+function minuteUtc(time: number): string {
+  return new Date(time).toISOString().slice(11, 16) + ' UTC';
+}
+
+/** Account roster health is advisory. This monitor reports offline computers; it
  * never changes pairing, starts a remote tool, or interprets reachability as trust.
- * Authentication/channel refusals need their own authenticated incident producer. */
+ * Authentication/channel refusals need their own authenticated incident producer.
+ *
+ * It watches this account's computers in its team, and, when this account owns
+ * a team, every computer enrolled in that team: a team's demo computers can all
+ * be down at once (Eglit, Miki and Joe on 2026-12-07), leaving no same-account
+ * peer to observe them. Notices go to the computer's account and its team owner. */
 export function startEmployeeHealthMonitor(storage: FileStorageManager): void {
   if (running.has(storage)) return;
   running.add(storage);
@@ -65,7 +76,9 @@ export function startEmployeeHealthMonitor(storage: FileStorageManager): void {
       // Only this authenticated account's enrolled computers. A teammate's
       // computer is not ours merely because the roster permits discovery.
       if (!own?.owned || !own.employeeTeam?.id) return;
+      const teamOwner = (device: EnrolledAccountDevice) => device.employeeTeam?.ownerEmail?.trim().toLowerCase() || undefined;
       const peers = devices.filter(device => device.owned && device.employeeTeam?.id === own.employeeTeam?.id);
+      const watched = devices.filter(device => peers.includes(device) || (!device.owned && device.employeeTeam?.id && teamOwner(device) === owner));
       // All observers use the same enrolled heartbeat roster to select one live
       // publisher. Local leases prevent overlapping app generations duplicating it.
       // Failover across different computers is best effort: no distributed lease
@@ -79,7 +92,7 @@ export function startEmployeeHealthMonitor(storage: FileStorageManager): void {
       const saved = await storage.get<Record<string, Episode>>(namespace, key) ?? {};
       const episodes: Record<string, Episode> = {};
       const pending: Array<{ device: EnrolledAccountDevice; episode: Episode; key: string }> = [];
-      for (const device of peers) {
+      for (const device of watched) {
         if (device.deviceId === deviceId) continue;
         const age = heartbeatAge(device, now);
         // Key changes rearm only this peer if its enrolled identity changes.
@@ -88,11 +101,13 @@ export function startEmployeeHealthMonitor(storage: FileStorageManager): void {
           if (saved[peerKey]) episodes[peerKey] = saved[peerKey];
           continue;
         }
-        const offline = device.isHealthy === false || (age !== undefined && age >= SUSTAINED_MS);
+        const offline = device.isHealthy === false || (age !== undefined && age >= OFFLINE_MS);
         const episode = advance(saved[peerKey], offline, now);
         if (!episode) continue;
         episodes[peerKey] = episode;
-        if (offline && !episode.deliveredAt && now - episode.since >= SUSTAINED_MS && (episode.retryAt ?? 0) <= now)
+        // A stale heartbeat already proves its age; an unhealthy flag needs 5 observed minutes.
+        const offlineFor = Math.max(now - episode.since, age ?? 0);
+        if (offline && !episode.deliveredAt && offlineFor >= OFFLINE_MS && (episode.retryAt ?? 0) <= now)
           pending.push({ device, episode, key: peerKey });
       }
       // Removing disabled/de-enrolled peers also removes their retained episodes.
@@ -106,10 +121,16 @@ export function startEmployeeHealthMonitor(storage: FileStorageManager): void {
         await storage.put(namespace, key, episodes);
         const name = item.device.deviceName?.replace(/\s+/g, ' ').trim().slice(0, 100) || 'An enrolled computer';
         const signedOut = Boolean(item.device.accountSignedOutAt);
-        const title = signedOut ? name + ' is signed out' : name + ' has been unreachable for several minutes';
+        const seen = item.device.lastSeen ? Date.parse(item.device.lastSeen) : NaN;
+        const lastSeen = Number.isFinite(seen) ? ' since ' + minuteUtc(seen) : '';
+        const title = signedOut ? name + ' is signed out' : name + ' is offline' + lastSeen;
+        const team = item.device.employeeTeam?.name?.replace(/\s+/g, ' ').trim().slice(0, 80);
         const body = signedOut
           ? 'Its Aglit account session ended, so it cannot take work or be reached. Sign in on ' + name + ' to reconnect it; this notice has not changed its access.'
-          : 'Its enrolled heartbeat is offline or stale. Work assigned there may be waiting. Open the computer and reconnect Aglit; this notice has not restarted it or changed its access.';
+          : (Number.isFinite(seen) ? 'Its last heartbeat was at ' + minuteUtc(seen) : 'Aglit reports it unhealthy') +
+            (team ? ' (' + team + ')' : '') + '. The Aglit app there is not running or cannot reach Aglit: check that the computer is on and online, and start Aglit on it. ' +
+            'If it is a VM, start its host app and the VM. This notice has not restarted it or changed its access.';
+        const recipients = [...new Set([owner, teamOwner(item.device)].filter((email): email is string => Boolean(email)))];
         const data = {
           employeeId: identity.employeeId, deviceId, remoteDeviceId: item.device.deviceId,
           eventId: item.episode.eventId, createdAt: new Date(item.episode.since).toISOString(),
@@ -119,7 +140,7 @@ export function startEmployeeHealthMonitor(storage: FileStorageManager): void {
         const { PushNotificationService } = await import('../remote/push-notification-service');
         const push = container.resolve(PushNotificationService);
         const result = await push.sendToUser(null, { type: 'task_updated', title, body, actionable: false, data },
-          { type: 'task_updated', title, body, ...data }, { recipientEmails: [owner] });
+          { type: 'task_updated', title, body, ...data }, { recipientEmails: recipients });
         if (push.wasDeliveredInApp(result) || result.some(value => value.success)) {
           episodes[item.key] = { ...item.episode, deliveredAt: Date.now() };
           await storage.put(namespace, key, episodes);

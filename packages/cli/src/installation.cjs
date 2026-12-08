@@ -110,6 +110,42 @@ if(!$acl.AreAccessRulesProtected -or $acl.GetOwner($sidType).Value -ne $owner.Va
     env: { ...process.env, PSModulePath: path.join(path.dirname(powershell), 'Modules'), AGLIT_PRIVATE_STARTUP_FILE: file },
   });
 }
+// Windows OpenSSH sessions and "Run as administrator" terminals hold an elevated
+// token whose default owner is BUILTIN\Administrators, so every file they create
+// under this per-user root is owned by Administrators. Desktop's native custody
+// then refuses to start ("Native Windows build custody unavailable
+// (native-private-child-file)"); on 2026-12-07 that kept Eglit's Production
+// runtime down. An elevated install or update hands ownership back to the token
+// user (the same account, unelevated) before it returns.
+let elevatedWindows;
+function isElevatedWindows() {
+  if (process.platform !== 'win32') return false;
+  return elevatedWindows ??= run(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command',
+    '[Console]::Write([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))']).trim() === 'True';
+}
+function restoreWindowsUserOwnership() {
+  if (process.platform !== 'win32' || !fs.existsSync(root) || !isElevatedWindows()) return false;
+  run(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command',
+    '$ErrorActionPreference="Stop";$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;' +
+    '& icacls.exe $env:AGLIT_PRIVATE_ROOT /setowner ("*"+$sid) /T /C /Q | Out-Null;if($LASTEXITCODE){throw "icacls exited $LASTEXITCODE"}'],
+  { env: { ...process.env, PSModulePath: path.join(path.dirname(powershell), 'Modules'), AGLIT_PRIVATE_ROOT: root }, timeout: 15 * 60000 });
+  return true;
+}
+// Smaller writes (for example `aglit status` refreshing last-runtime-status.json
+// from an SSH session) are handed back once, when the process exits.
+const ownedOnExit = new Set();
+function restoreWindowsOwnershipOnExit(file) {
+  if (process.platform !== 'win32') return;
+  if (!ownedOnExit.size) process.once('exit', () => {
+    try {
+      if (!isElevatedWindows()) return;
+      run(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command',
+        '$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;foreach($f in ($env:AGLIT_OWNED_FILES -split "`n")){if($f -and (Test-Path -LiteralPath $f)){& icacls.exe $f /setowner ("*"+$sid) /C /Q | Out-Null}}'],
+      { env: { ...process.env, PSModulePath: path.join(path.dirname(powershell), 'Modules'), AGLIT_OWNED_FILES: [...ownedOnExit].join('\n') }, timeout: 60000 });
+    } catch (error) { process.stderr.write('Aglit could not restore file ownership: ' + (error?.message || error) + '\n'); }
+  });
+  ownedOnExit.add(file);
+}
 function readInstallation(allowPartialCleanup = false) {
   privateRoot();
   canonical(receiptPath);
@@ -500,7 +536,7 @@ async function install(channel, acceptUnsignedWindows = false, confirmUnsignedWi
   catch (error) { migration?.rollback(); throw error; }
   if (bootstrap && !miniComputer) require('./updates.cjs').adoptBootstrap(bootstrap);
   return { installed: true, ...receipt };
-  } finally {release?.();}
+  } finally {try { restoreWindowsUserOwnership(); } finally { release?.(); }}
 }
 function runtimePorts() {
   if (environment.identity) {
@@ -534,7 +570,12 @@ function start({watchStartup = true} = {}) {
   if (development) throw Error('Start the source runtime with scripts/dev/run-computer-use.cjs before invoking this CLI');
   if (fs.existsSync(path.join(root, 'uninstalling.json'))) throw Error('Computer Use is uninstalling. Run aglit uninstall to finish cleanup.');
   if (process.platform === 'win32') run(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command',
-    '$p=[Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent()); if($p.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){throw "Run aglit init from a non-elevated interactive user terminal"}']);
+    '$p=[Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent()); if($p.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){throw "Run aglit init from a non-elevated interactive user terminal"}' +
+    // Name files an elevated shell left owned by Administrators, with the fix,
+    // instead of letting Desktop fail later on native custody.
+    ';$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User;$foreign=@();foreach($d in @($env:AGLIT_PRIVATE_ROOT,$env:AGLIT_PRIVATE_PROFILE)|Select-Object -Unique){if(!(Test-Path -LiteralPath $d)){continue};foreach($i in @(Get-Item -LiteralPath $d -Force)+@(Get-ChildItem -LiteralPath $d -Force)){$o=(Get-Acl -LiteralPath $i.FullName).GetOwner([Security.Principal.SecurityIdentifier]);if($o.Value -ne $sid.Value){$foreign+=$i.FullName}}}' +
+    ';if($foreign.Count){throw ("$($foreign.Count) item(s) in Aglit\u0027s folder are not owned by "+$sid.Translate([Security.Principal.NTAccount]).Value+", so Aglit cannot start. An elevated shell (Windows OpenSSH sessions are elevated) wrote them. From an elevated shell run: icacls `""+$env:AGLIT_PRIVATE_ROOT+"`" /setowner `""+$sid.Translate([Security.Principal.NTAccount]).Value+"`" /T /C /Q  First items: "+(($foreign|Select-Object -First 5) -join \u0027; \u0027))}'],
+    { env: { ...process.env, AGLIT_PRIVATE_ROOT: root, AGLIT_PRIVATE_PROFILE: profile } });
   const installed = readInstallation();
   verifyRuntime(installed.executable, installed, {allowLegacyInstalled: true});
   // Desktop requires a protected profile DACL for native scheduler custody.
@@ -705,4 +746,4 @@ function readUninstall() {
       !Number.isSafeInteger(receipt.pid) || receipt.pid <= 0) throw Error('Invalid uninstall receipt');
   return receipt;
 }
-module.exports = { environment, runtimeTreeHash, runtimePorts, development, miniComputer, root, profile, readInstallation, install, start, purge, purgeIncomplete, readUninstall, privateRoot, protectWindowsSourceStartupRecord, canonical, verifyPublisher, embeddedRelease, copyArchive, stageRuntime, verifyRuntime };
+module.exports = { restoreWindowsUserOwnership, restoreWindowsOwnershipOnExit, environment, runtimeTreeHash, runtimePorts, development, miniComputer, root, profile, readInstallation, install, start, purge, purgeIncomplete, readUninstall, privateRoot, protectWindowsSourceStartupRecord, canonical, verifyPublisher, embeddedRelease, copyArchive, stageRuntime, verifyRuntime };

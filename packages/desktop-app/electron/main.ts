@@ -54,7 +54,7 @@ import {
   canControlLocalMacGuest,
   type LocalMacGuestOptions,
 } from './local-mac-guest';
-import { exec, execSync, spawn, spawnSync } from 'child_process';
+import { exec, spawn, spawnSync } from 'child_process';
 import { matchRoute as matchTerminalControlRoute, RUNTIME_API_ROUTE_DEFS } from '@aglit-ai/types';
 import { getLocalSdkAuthorizationHeaders, hasValidLocalSdkHttpAuthorization, markAuthenticatedLocalSdkRequest } from '../api/src/services/sdk/local-sdk-authorization';
 import { randomBytes, randomInt, randomUUID } from 'crypto';
@@ -116,6 +116,7 @@ import {
   selectStaleBridgeResourcePids,
   normalizeProcessCommand,
 } from './restart-resource-preservation';
+import { belongsToOtherAglitEnvironment, killOwnCloudflaredProcesses } from './aglit-environment-processes';
 protectConsoleOutput();
 
 export const logger = log;
@@ -768,7 +769,8 @@ const STALE_RESTART_RESOURCE_REAPER_INTERVAL_MS = Math.max(
 let staleRestartResourceReaperStarted = false;
 
 const isLikelyAglitProcessCommand = (command: string): boolean => {
-  if (!command) return false;
+  // Never another environment's app (Staging cleanup must not stop Production).
+  if (!command || belongsToOtherAglitEnvironment(command)) return false;
   const normalized = normalizeProcessCommand(command);
   return (
     normalized.includes('/aglit ai.app/contents/') ||
@@ -787,7 +789,7 @@ const parsePortValue = (value: string | undefined, fallback: number): number => 
 };
 
 const isLikelyAglitCloudflaredCommand = (command: string): boolean => {
-  if (!command) return false;
+  if (!command || belongsToOtherAglitEnvironment(command)) return false;
   const normalized = normalizeProcessCommand(command);
   if (!normalized.includes('cloudflared') || !normalized.includes(' tunnel ')) {
     return false;
@@ -1026,9 +1028,10 @@ const reapStaleRestartResourceProcesses = async (): Promise<number> => {
         .filter(entry => Number.isFinite(entry.pid) && entry.pid > 0 && entry.pid !== process.pid)
         .filter(
           entry =>
-            isProviderProcessCommand(entry.command) ||
-            (isBridgeResourceProcessCommand(entry.command) &&
-              isLikelyAglitProcessCommand(entry.command))
+            !belongsToOtherAglitEnvironment(entry.command) &&
+            (isProviderProcessCommand(entry.command) ||
+              (isBridgeResourceProcessCommand(entry.command) &&
+                isLikelyAglitProcessCommand(entry.command)))
         );
 
       const pids = selectStaleBridgeResourcePids(entries);
@@ -1086,6 +1089,7 @@ const reapStaleRestartResourceProcesses = async (): Promise<number> => {
           Number.isFinite(entry.pid) &&
           entry.pid > 0 &&
           entry.pid !== process.pid &&
+          !belongsToOtherAglitEnvironment(entry.command) &&
           (isProviderProcessCommand(entry.command) ||
             (isBridgeResourceProcessCommand(entry.command) &&
               isLikelyAglitProcessCommand(entry.command)))
@@ -1132,18 +1136,9 @@ const startStaleRestartResourceReaper = (): void => {
   interval.unref?.();
 };
 
-const killCloudflaredProcesses = (): boolean => {
-  try {
-    if (process.platform === 'win32') {
-      void execSync('taskkill /F /IM cloudflared.exe /T', { stdio: 'ignore' });
-    } else {
-      void execSync('pkill -f "cloudflared"', { stdio: 'ignore' });
-    }
-    return true;
-  } catch {
-    return false;
-  }
-};
+// Only this Desktop's tunnels: a machine-wide `taskkill /IM cloudflared.exe`
+// also cut the other environment's (e.g. Production's) remote access.
+const killCloudflaredProcesses = (): boolean => killOwnCloudflaredProcesses(isLikelyAglitCloudflaredCommand);
 
 const listOtherAglitProcessPids = async (): Promise<number[]> => {
   const pids = new Set<number>();
@@ -1460,7 +1455,7 @@ const resolveProcessCommand = async (pid: number): Promise<string> => {
 };
 
 const isAglitProcessCommand = (command: string): boolean => {
-  if (!command) return false;
+  if (!command || belongsToOtherAglitEnvironment(command)) return false;
   const normalized = normalizeProcessCommand(command);
   return (
     normalized.includes('/aglit ai.app/contents/') ||
