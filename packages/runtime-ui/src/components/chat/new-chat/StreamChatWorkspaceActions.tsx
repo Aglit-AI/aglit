@@ -1,18 +1,20 @@
 import { ChatWorkspaceControls } from './ChatWorkspaceControls';
 
 /**
- * Chat, Collapse/Expand Chats and Ask Oncall over the desktop stream: the same shared
- * controls, order and icons as the Tasks page, in their dark style.
+ * The shared chat workspace controls over the desktop stream, in their dark style
+ * (ChatWorkspaceControls decides which buttons show).
  * Windowed chats are a desktop surface, so the group is hidden on the mobile layout.
  */
 export function StreamChatWorkspaceActions({
   employeeId,
   deviceId,
+  showChat = true,
   onAskOncall,
   askingOncall = false,
 }: {
   employeeId?: string | null;
   deviceId?: string | null;
+  showChat?: boolean;
   onAskOncall?: () => void;
   askingOncall?: boolean;
 }) {
@@ -23,7 +25,7 @@ export function StreamChatWorkspaceActions({
       data-testid="stream-chat-workspace-actions"
       className="absolute right-2 top-2 z-[60] flex max-w-[calc(100%-3.5rem)] items-center [html[data-aglit-mobile-layout=true]_&]:hidden"
     >
-      <ChatWorkspaceControls employeeId={employeeId} deviceId={deviceId} tone="dark"
+      <ChatWorkspaceControls employeeId={employeeId} deviceId={deviceId} tone="dark" showChat={showChat}
         onAskOncall={onAskOncall} askingOncall={askingOncall} />
     </div>
   );

@@ -47,7 +47,7 @@ import { TaskFilterPanel } from '../components/tasks/TaskFilterPanel';
 import { TaskReassignForm, type TaskReassignScope } from '../components/tasks/TaskReassignForm';
 import { finishTasksPageTiming } from '../utils/operationsTiming';
 import { FleetHealthButton } from '../components/tasks/FleetHealthDialog';
-import { AskOncallButton, seedAskOncallPhrases } from '../components/chat/new-chat/AskOncallButton';
+import { seedAskOncallPhrases } from '../components/chat/new-chat/AskOncallButton';
 import { ChatWorkspaceControls } from '../components/chat/new-chat/ChatWorkspaceControls';
 import { TaskTimelinePanel } from '../components/tasks/TaskTimelinePanel';
 import { taskMatchesCreator } from '../components/tasks/projectUserFilter';
@@ -3714,9 +3714,9 @@ export const TasksPage = React.memo(function TasksPage({ active = true, showWork
                   </button>
                 ))}
               </nav>
-              <div className="ml-auto flex items-center gap-2">
-                <ChatWorkspaceControls employeeId={taskEmployeeId} deviceId={taskDeviceId} />
-                <AskOncallButton busy={askOncallBusy} onClick={() => { void handleAskOncall(); }} />
+              <div className="ml-auto">
+                <ChatWorkspaceControls employeeId={taskEmployeeId} deviceId={taskDeviceId}
+                  onAskOncall={() => { void handleAskOncall(); }} askingOncall={askOncallBusy} />
               </div>
             </div>
           </div>

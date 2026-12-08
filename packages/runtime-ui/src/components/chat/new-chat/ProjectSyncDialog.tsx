@@ -15,7 +15,6 @@ import { ProjectDirectoryPicker } from './ProjectDirectoryPicker';
 import { ProjectRemoval } from './ProjectRemoval';
 import { projectName } from './projectDirectory';
 import { rememberProjectsHost } from '../../../utils/appNavigation';
-import { AskOncallButton } from './AskOncallButton';
 import { ChatWorkspaceControls } from './ChatWorkspaceControls';
 
 type Props = {
@@ -135,9 +134,9 @@ export function ProjectSyncDialog({ employeeId, deviceId, teamId, path, projectL
         <div className="min-w-0"><ProjectPickerButton path={path} label={projectLabel} disabled={!employeeId} open={projectPicker === 'select'} onClick={() => setProjectPicker('select')} /></div>
         <button type="button" className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full px-3 text-sm text-[var(--aglit-color-text)] hover:bg-[var(--aglit-color-raised)]" onClick={() => setProjectPicker('add')}><Plus size={15} aria-hidden="true" />Add project</button>
         {onAskOncall && path ? (
-          <div className="ml-auto flex items-center gap-2">
-            <ChatWorkspaceControls employeeId={employeeId} deviceId={deviceId} />
-            <AskOncallButton busy={askingOncall} onClick={onAskOncall} />
+          <div className="ml-auto">
+            <ChatWorkspaceControls employeeId={employeeId} deviceId={deviceId}
+              onAskOncall={onAskOncall} askingOncall={askingOncall} />
           </div>
         ) : null}
       </div>
