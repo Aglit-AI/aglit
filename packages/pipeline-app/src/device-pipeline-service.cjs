@@ -1071,6 +1071,12 @@ function createDevicePipelineService(options = {}) {
           }
           if(receipt?.status==='waiting'&&receipt.closureConfirmed===true&&receipt.executionStarted===true&&receipt.exitCode===0&&receipt.result){command.status=attempt.status='pending';attempt.closureConfirmed=true;attempt.exitCode=0;attempt.completedAt=receipt.completedAt;command.waitReason=attempt.resultPreview||'Waiting for external progress';command.capacityRetryAt=Date.now()+pendingCommandDelay(run,command);}
           if(typeof receipt?.error==='string')attempt.error=receipt.error.slice(0,1000);
+          if(typeof receipt?.admissionRefusal==='string'&&attempt.admissionRefusal!==receipt.admissionRefusal){
+            attempt.admissionRefusal=receipt.admissionRefusal.slice(0,300);
+            // An unstarted command has no runner log; its refusal is the whole log.
+            if(!receipt.logSnapshot?.available)atomic(path.join(attemptDirectory(run,attempt),'log.json'),{available:true,complete:true,truncated:false,
+              chunks:[{sequence:1,stream:'stderr',text:'Runner refused admission before execution: '+attempt.admissionRefusal+'\n'}]});
+          }
           if(receipt?.logSnapshot){const snapshot=validateLogSnapshot(receipt.logSnapshot);if(snapshot.available)atomic(path.join(attemptDirectory(run,attempt),'log.json'),snapshot);}
           if (receipt?.status && terminal.has(receipt.status)) {attempt.closureConfirmed=receipt.closureConfirmed===true;command.status=attempt.status=attempt.closureConfirmed?receipt.status:'interrupted';attempt.completedAt=receipt.completedAt||now();if(Number.isInteger(receipt.exitCode))attempt.exitCode=receipt.exitCode; if(receipt.task)attempt.task=receipt.task;}
           if (receipt?.status === 'succeeded') recordFastLaneSkip(run, timeoutNode, command, attempt, receipt);

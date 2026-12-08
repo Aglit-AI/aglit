@@ -139,9 +139,11 @@ function attemptError(attempt: Json): string | undefined {
   const message = (value: unknown) => typeof value === 'string' && safe.has(value) ? value.slice(0, 2000) : undefined;
   const error = typeof attempt.error === 'string' && attempt.error
     ? message(attempt.error) || (attempt.kind === 'agent' ? 'Workflow did not succeed. Inspect its original response and proof.' : 'Command admission failed. Inspect the recorded attempt before retrying.') : undefined;
+  const refusal = typeof attempt.admissionRefusal === 'string' && attempt.admissionRefusal
+    ? 'Runner reason: ' + attempt.admissionRefusal.slice(0, 300) : undefined;
   const observation = typeof attempt.observationError === 'string' && attempt.observationError
     ? 'Observation error: ' + (message(attempt.observationError) || 'Execution evidence is unavailable. The original work was not replayed.') : undefined;
-  return [error, observation].filter(Boolean).join(' · ').slice(0, 2000) || undefined;
+  return [error, refusal, observation].filter(Boolean).join(' · ').slice(0, 2000) || undefined;
 }
 
 function taskReference(task: Json) {
