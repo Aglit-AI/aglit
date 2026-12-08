@@ -79,7 +79,15 @@ function createExternalNodeService(deps,options){
   function authorization(id){init();if(!uuid.test(id||'')||!index.authorizations[id])throw Error('Native pipeline authorization unavailable');const value=index.authorizations[id];if(!validScope(value))throw Error('Retired native pipeline authorization');const {revokedAt,...route}=value;return route;}
   function rowFile(id){if(!uuid.test(id||''))throw Error('Invalid native receipt');return path.join(root,'receipts',id+'.json');}
   function readRow(id){const value=deps.read(rowFile(id),null);if(!value||value.id!==id)throw Error('Native pipeline receipt unavailable');return value;}
-  const saveRow=value=>deps.atomic(rowFile(value.id),value);
+  const saveRow=value=>{
+    // A refusal before execution must name itself on the runner, not only in the receipt.
+    if(value.status==='failed'&&value.executionStarted!==true&&value.closureConfirmed===true&&value.reason&&value.refusalLogged!==value.reason){
+      value.refusalLogged=value.reason;
+      console.error('[NativePipeline] Admission refused before execution',{receiptId:value.id,runId:value.runId,nodeKey:value.nodeKey,
+        sourceCommit:String(value.sourceCommit||'').slice(0,12),reason:String(value.reason).slice(0,300)});
+    }
+    return deps.atomic(rowFile(value.id),value);
+  };
   function listRunnerActivity({deviceId,ownerId}){
     init();
     // Active receipts survive the recent-history window. Neither read contacts the source device.
