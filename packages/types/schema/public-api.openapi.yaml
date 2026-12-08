@@ -1603,6 +1603,8 @@ paths:
                 properties:
                   employeeProjectId: { type: string, nullable: true }
                   overallProjectId: { type: string, nullable: true }
+                  employeeProjectName: { type: string, nullable: true }
+                  overallProjectName: { type: string, nullable: true }
         '400': { description: Invalid employee }
         '401': { description: Authentication required }
         '503': { description: Preference storage unavailable }
@@ -1611,7 +1613,7 @@ paths:
       - { name: employeeId, in: path, required: true, schema: { type: string } }
     post:
       operationId: record_user_new_chat_project_use
-      summary: Record the registered project of an acknowledged initial New Chat send
+      summary: Record the registered project picked in New Chat or used to start a chat
       requestBody:
         required: true
         content:
@@ -1622,6 +1624,7 @@ paths:
               required: [projectId]
               properties:
                 projectId: { type: string, format: uuid }
+                projectName: { type: string, maxLength: 100 }
       responses:
         '200':
           description: Preference saved for the employee and overall

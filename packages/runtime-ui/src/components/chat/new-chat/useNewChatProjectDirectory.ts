@@ -4,12 +4,12 @@ import { useProjectEmployeeIdentity } from './useProjectEmployeeIdentity';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { p1_systemTools } from '../../../generated/tool-client';
 import { useWebChatDockStore } from '../../../stores/webChatDockStore';
-import { newChatProjectSavedEvent, readNewChatProjectPreference } from './newChatProjectPreference';
+import { newChatProjectSavedEvent, readNewChatProjectPreference, saveNewChatProjectChoice } from './newChatProjectPreference';
 import { clearProjectConfirmation, projectConfirmationChallenge, setProjectConfirmation } from './ProjectConfirmation';
 
 const key = (scope: string) => `aglit.new-chat.project:${scope}`;
 const lastUsedProjectKey = (account: string) => `aglit.last-used-project:${account}`;
-const RESTORE_ATTEMPTS = 3, RESTORE_RETRY_MS = 6000;
+const RESTORE_ATTEMPTS = 3, RESTORE_RETRY_MS = 6000, REFUSAL_RETRY_MS = 60_000, CATALOG_PATIENCE_MS = 12_000;
 type LastUsedChoice = { deviceId?: unknown; path?: unknown; byDevice?: Record<string, { path?: unknown; projectId?: unknown }> };
 const readLastUsedChoice = (account: string): LastUsedChoice | null => {
   try {
@@ -102,12 +102,10 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
   const catalog = useRef<{scope: string; projects: SharedProject[]}>({scope, projects: []});
   const rememberedChoice = useRef<{scope: string; path: string | null; id?: string; name?: string}>(readChoice(scope, reviewOnly));
   const registrations = useRef(new Map<string, Promise<void>>());
-  // Background restores that the runtime refused (for example a project outside this
-  // employee or team, often while the selected employee's team is still loading).
-  // They clear the choice quietly: an error the user didn't cause would only flash.
-  // Focus, visibility and phone-sync refreshes must not retry them in a loop; picking
-  // the project again still tries.
-  const refusedRestores = useRef(new Set<string>());
+  // Background restores that failed, with the reason shown next to the project's name.
+  // Focus, visibility and phone-sync refreshes retry one only after REFUSAL_RETRY_MS, so a
+  // short source outage heals by itself without a retry loop; picking it again retries now.
+  const refusedRestores = useRef(new Map<string, {reason: string; at: number}>());
   const pending = useRef<{scope: string; next: string; version: number} | null>(null);
   const employeeId = useProjectEmployeeIdentity(context?.employeeId);
   const deviceId = context?.deviceId ?? undefined, teamId = context?.teamId;
@@ -115,7 +113,8 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
   const activeIdentity = useRef(identity);
   activeIdentity.current = identity;
   const manualIdentity = useRef<string | null>(null);
-  const fallbackProject = useRef<string | undefined>(undefined);
+  const selectionRef = useRef(selection);
+  selectionRef.current = selection;
   const path = selection.scope === scope ? selection.path : null;
   const projects = selection.scope === scope ? selection.projects : [];
 
@@ -178,14 +177,37 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
       if (!current) return;
       const request = ++latestLoad;
       const version = revision.current;
+      const stale = () => !current || request !== latestLoad || version !== revision.current || activeIdentity.current !== identity;
+      const preference = !reviewOnly && account ? readNewChatProjectPreference(account, employeeId).catch(() => null) : null;
+      // The catalog could not be read: keep showing the current or remembered project by name
+      // and say why, never a bare "Select project".
+      const unavailable = async (reason: string) => {
+        const lastUsed = await preference;
+        if (stale() || !reviewOnly && manualIdentity.current === identity) return;
+        const known = catalog.current.scope === scope ? catalog.current.projects : [];
+        const rememberedId = reviewOnly ? rememberedChoice.current.id : lastUsed?.employeeProjectId ?? lastUsed?.overallProjectId;
+        const name = known.find(project => project.id === rememberedId)?.name ??
+          (reviewOnly ? rememberedChoice.current.name : lastUsed?.employeeProjectName ?? lastUsed?.overallProjectName) ?? undefined;
+        const shown = selectionRef.current.scope === scope ? selectionRef.current : undefined;
+        if (shown?.path) return;
+        setSelection(previous => previous.scope === scope && (previous.path || previous.label) ? previous
+          : {scope, path: null, label: name, projects: readProjects(scope)});
+        setFailure({scope, error: `Couldn’t load this computer’s projects: ${reason}`});
+      };
+      // An unreachable computer can leave the request pending for minutes: say so meanwhile.
+      // A late answer still applies normally.
+      const slow = setTimeout(() => { void unavailable('it is not answering. Check that Aglit is running on it.'); }, CATALOG_PATIENCE_MS);
       try {
-        const preference = !reviewOnly && account ? readNewChatProjectPreference(account, employeeId) : null;
         const result = await p1_systemTools.system({action: 'get_team_projects', employee_id: employeeId, ...(teamId ? {team_id: teamId} : {})}, 'Load synced projects from Console',
-          {employeeId, deviceId, userInitiated: true, source: 'user', userHidden: true, persistExecution: false});
-        if (!current || request !== latestLoad || version !== revision.current || activeIdentity.current !== identity) return;
+          {employeeId, deviceId, userInitiated: true, source: 'user', userHidden: true, persistExecution: false})
+          .finally(() => clearTimeout(slow));
+        if (stale()) return;
         const data = result.data;
         const shared = sharedProjects(data);
-        if (!result.success || !data || typeof data !== 'object' || !shared) return;
+        if (!result.success || !data || typeof data !== 'object' || !shared) {
+          await unavailable(result.error || 'the computer returned no project list.');
+          return;
+        }
         const authoritative = !('sync_unavailable' in data && data.sync_unavailable);
         const saved = rememberedChoice.current.scope === scope ? rememberedChoice.current : readChoice(scope, reviewOnly);
         if (!authoritative) {
@@ -202,9 +224,11 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
             ?? known.find(project => project.id === lastUsed?.overallProjectId);
           const keptPath = kept ? kept.mountedPath ?? (kept.requires_mount ? null : kept.path)
             : saved.path;
+          const keptName = kept?.name ?? (keptPath ? projectName(keptPath) : lastUsed?.employeeProjectName ?? lastUsed?.overallProjectName ?? undefined);
           setSelection(previous => previous.scope === scope && (previous.path || previous.label) ? previous
-            : {scope, path: keptPath, label: kept?.name ?? (keptPath ? projectName(keptPath) : undefined), projects: readProjects(scope)});
-          setFailure({scope, error: kept || keptPath ? '' : 'Projects are temporarily unavailable. Retry when sync reconnects.'});
+            : {scope, path: keptPath, label: keptName, projects: readProjects(scope)});
+          const shown = selectionRef.current.scope === scope ? selectionRef.current : undefined;
+          setFailure({scope, error: keptPath || shown?.path ? '' : 'Projects are temporarily unavailable. Retry when sync reconnects.'});
           return;
         }
         catalog.current = {scope, projects: shared};
@@ -212,28 +236,40 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
           ? {...previous, projects: recentProjects(null, shared, readProjects(scope), true)}
           : {scope, path: null, projects: recentProjects(null, shared, readProjects(scope), true)});
         if (!reviewOnly && manualIdentity.current === identity) return;
-        setFailure({scope, error:''});
         const local = saved.path, rememberedId = saved.id;
         const remembered = shared.find(project => project.enabled && (rememberedId ? project.id === rememberedId : !!local &&
           (pathKey(project.path) === pathKey(local) || project.mountedPath === local)));
         const lastUsed = await preference;
-        const available = shared.filter(project => !refusedRestores.current.has(JSON.stringify([identity, project.id])));
+        // The remembered project (this employee's, else the account's last one) wins; with none,
+        // the only or first registered project. A project that fails to open stays selected
+        // by name with its reason: silently moving to another project hid every failure.
         const preferred = [lastUsed?.employeeProjectId, lastUsed?.overallProjectId].map(projectId =>
-          available.find(project => project.id === projectId)).find(Boolean);
-        if (!current || request !== latestLoad || version !== revision.current || activeIdentity.current !== identity) return;
+          shared.find(project => project.id === projectId)).find(Boolean);
+        if (stale()) return;
         const restored = reviewOnly ? remembered : preferred;
-        const project = restored ?? defaultProject(reviewOnly ? shared : available, reviewOnly ? readProjects(scope) : []);
+        const project = restored ?? defaultProject(shared, reviewOnly ? readProjects(scope) : []);
         const selected = project?.path ?? null;
-        fallbackProject.current = restored ? undefined : project?.id;
-        if (!reviewOnly && project?.requires_mount) {
+        if (!project) {
+          persist(null, recentProjects(null, shared, readProjects(scope), true));
+          setFailure({scope, error: reviewOnly ? '' : 'No projects are registered for this employee on this computer. Add one from the project picker.'});
+          return;
+        }
+        if (!reviewOnly && project.requires_mount) {
           const restoreKey = JSON.stringify([identity, project.id]);
-          if (refusedRestores.current.has(restoreKey)) {
-            setSelection({scope, path:null, projects:shared.map(item => item.path)});
+          const refusal = refusedRestores.current.get(restoreKey);
+          const refused = refusal && Date.now() - refusal.at < REFUSAL_RETRY_MS ? refusal.reason : undefined;
+          if (refused !== undefined) {
+            const shown = selectionRef.current.scope === scope ? selectionRef.current : undefined;
+            if (!shown?.path) {
+              setSelection({scope, path:null, label:project.name, projects:recentProjects(null, shared, readProjects(scope), true)});
+              setFailure({scope, error:refused});
+            }
             return;
           }
           // Show the project while its share opens instead of "Select project".
           setSelection(previous => previous.scope === scope && previous.path ? previous
             : {scope, path:null, label:project.name, projects:recentProjects(null, shared, readProjects(scope), true)});
+          setFailure({scope, error:''});
           const live = () => current && version === revision.current && activeIdentity.current === identity;
           // A busy source computer can fail one open; try again before giving up. The runtime
           // repeats a failure for 5 s, so wait longer than that between attempts.
@@ -246,18 +282,21 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
           }
           if (failure) {
             if (live()) {
-              refusedRestores.current.add(restoreKey);
-              setSelection({scope, path:null, projects:shared.map(item => item.path)});
               const confirmation = offerConfirmation(project, failure);
-              setFailure({scope, error:confirmation ?? (failure instanceof Error ? failure.message : 'The synced project is unavailable. Check that its source computer is online, then select it again.')});
-              if (!confirmation && available.length > 1) setRefresh(value => value + 1);
+              const reason = confirmation ?? `${project.name} couldn’t open: ${failure instanceof Error ? failure.message : 'its source computer did not answer.'} Pick it again to retry.`;
+              refusedRestores.current.set(restoreKey, {reason, at: Date.now()});
+              setSelection({scope, path:null, label:project.name, projects:recentProjects(null, shared, readProjects(scope), true)});
+              setFailure({scope, error:reason});
             }
           }
         } else {
           persist(selected, recentProjects(selected, shared, readProjects(scope), true));
           setFailure({scope, error:''});
         }
-      } catch { /* Offline catalog refresh never replaces this UI's remembered choice. */ }
+      } catch (error) {
+        // An offline refresh keeps the remembered choice and says why.
+        if (!stale()) await unavailable(error instanceof Error && error.message ? error.message : 'the computer did not answer.');
+      }
     };
     let loading = false, requested = false;
     const reload = async () => {
@@ -298,6 +337,8 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
           if (revision.current === version) {
             const selected = result.data && typeof result.data === 'object' && 'selected' in result.data && typeof result.data.selected === 'string' ? result.data.selected : next;
             persist(selected, recentProjects(selected, catalog.current.scope === scope ? catalog.current.projects : [], readProjects(scope), false));
+            const added = shared?.find(project => pathKey(project.path) === pathKey(selected) || project.mountedPath === selected);
+            if (!reviewOnly && added) saveNewChatProjectChoice(account, employeeId, added.id, added.name);
           }
           setRefresh(value => value + 1);
         })();
@@ -308,7 +349,7 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
     }).catch(() => {
       if (activeIdentity.current === identity && revision.current === version) setFailure({scope, error: 'Couldn’t add repo.'});
     });
-  }, [scope, employeeId, deviceId, teamId, identity, persist]);
+  }, [scope, employeeId, deviceId, teamId, identity, persist, reviewOnly, account]);
   useEffect(() => {
     const request = pending.current;
     if (!employeeId || !request) return;
@@ -320,9 +361,10 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
     if (!isVisibleProjectDirectory(next) && (!project?.enabled || !isVisibleRegisteredProject(project))) return;
     const version = ++revision.current;
     manualIdentity.current = identity;
-    fallbackProject.current = undefined;
     pending.current = null;
     clearProjectConfirmation();
+    // A pick is the remembered project for this employee and the account, on every device.
+    if (!reviewOnly && project?.enabled) saveNewChatProjectChoice(account, employeeId, project.id, project.name);
     if (!reviewOnly && project?.requires_mount) {
       setSelection({scope, path:null, label:project.name, projects:readProjects(scope)});
       setFailure({scope, error:''});
@@ -336,13 +378,12 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
     persist(next, [next, ...readProjects(scope).filter(path => pathKey(path) !== pathKey(next))].slice(0, 20));
     setFailure({scope, error: ''});
     if (catalog.current.scope !== scope || !catalog.current.projects.some(project => pathKey(project.path) === pathKey(next))) register(next, version);
-  }, [scope, persist, register, identity, openShared, offerConfirmation, reviewOnly]);
+  }, [scope, persist, register, identity, openShared, offerConfirmation, reviewOnly, account, employeeId]);
   const clearDraftProject = useCallback(() => {
     if (reviewOnly || activeIdentity.current !== identity) return;
     revision.current++;
     pending.current = null;
     manualIdentity.current = null;
-    fallbackProject.current = undefined;
     rememberedChoice.current = readChoice(scope, false);
     setSelection(current => ({scope, path: null, projects: current.scope === scope ? current.projects : readProjects(scope)}));
     setFailure({scope, error: ''});
@@ -353,6 +394,6 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
     (pathKey(project.path) === pathKey(path) || project.mountedPath === path)) : undefined;
   const source = project?.source_device_id && project.source_employee_id
     ? {device_id:project.source_device_id, employee_id:project.source_employee_id} : undefined;
-  const projectIdToRemember = project?.id === fallbackProject.current ? undefined : project?.id;
+  const projectIdToRemember = reviewOnly ? undefined : project?.id;
   return [path, select, projects, failure.scope === scope ? failure.error : '', label, clearDraftProject, project?.id, source, projectIdToRemember] as const;
 }
