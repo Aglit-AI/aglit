@@ -22,6 +22,13 @@ function serialized<T>(storage: FileStorageManager, run: () => Promise<T>): Prom
 }
 const canonicalKey = (key: string) => createPublicKey(key.startsWith('-----BEGIN') ? key : { key: Buffer.from(key, 'base64'), type: 'spki', format: 'der' }).export({ type: 'spki', format: 'der' }).toString('base64');
 const roster = (computers: { deviceId: string; publicKey: string }[]) => JSON.stringify(computers.map(peer => [peer.deviceId, canonicalKey(peer.publicKey)]).sort((a,b) => a[0]<b[0]?-1:a[0]>b[0]?1:0));
+// A committed policy covers the computers that approved it. Computers added to the
+// team later do not void it; a removed or re-keyed computer does.
+const rosterIncludes = (team: { deviceId: string; publicKey: string }[], approved: { deviceId: string; publicKey: string }[]) => {
+  if (!Array.isArray(approved) || !approved.length) return false;
+  const keys = new Map(team.map(peer => [peer.deviceId, canonicalKey(peer.publicKey)]));
+  return approved.every(peer => keys.get(peer.deviceId) === canonicalKey(peer.publicKey));
+};
 const coordinator = (certificate: Certificate) => certificate.computers.map(peer => peer.deviceId).sort()[0];
 const ackData = (certificate: Certificate, deviceId: string) => JSON.stringify(['aglit-team-security-ack-v1', certificate.teamId, certificate.teamRequestId, certificate.signature, deviceId]);
 const same = (a: Certificate, b: Certificate) => a.signature === b.signature && a.teamRequestId === b.teamRequestId && enrollmentData(a,a.issuedAt) === enrollmentData(b,b.issuedAt);
@@ -141,6 +148,18 @@ async function enqueue(storage: FileStorageManager, deviceId: string, certificat
 /** Already admitted, encrypted native peer channel; no UI-only bypass or plain code. */
 export function receiveTeamSecurity(storage: FileStorageManager, deviceId: string, sourceDeviceId: string, value: unknown) {
   const read = value as {type?:string;phase?:string;certificate:Certificate};
+  // A computer that joined after the policy was committed reads the complete signed
+  // proof from a current peer and verifies it itself (adoptTeamSecurity).
+  if (read?.type === 'team_security' && read.phase === 'share') return (async () => {
+    const share = value as { teamId?: unknown };
+    if (Object.keys(share).sort().join(',') !== 'phase,teamId,type' || typeof share.teamId !== 'string') throw Error('Invalid share request');
+    const current = await storage.get<State>(database, 'current');
+    const team = await currentEnrollmentTeam(storage, deviceId, 'required');
+    if (!current || !team || current.teamId !== share.teamId || team.teamId !== share.teamId ||
+        !team.computers.some(peer => peer.deviceId === sourceDeviceId) ||
+        !rosterIncludes(team.computers, current.certificate.computers)) return { accepted: false };
+    return { accepted: true, certificate: current.certificate, acknowledgements: current.acknowledgements };
+  })();
   if (read?.type === 'team_security' && read.phase === 'recover') return (async () => {
     if (Object.keys(read).sort().join(',') !== 'certificate,phase,type') throw Error('Invalid recovery request');
     const cert = read.certificate;
@@ -286,10 +305,64 @@ export function recoverTeamSecurity(storage: FileStorageManager, deviceId: strin
   return operation;
 }
 
+const adoptionRetryAt = new WeakMap<FileStorageManager, number>();
+
+/** A computer that joins a team adopts the team's committed policy. The proof is
+ * self-verifying: the issuer and every approving computer must be current team
+ * computers with the same keys this device trusts, so the relaying peer adds no trust. */
+async function adoptTeamSecurity(storage: FileStorageManager, deviceId: string) {
+  const now = Date.now();
+  if ((adoptionRetryAt.get(storage) ?? 0) > now) return;
+  adoptionRetryAt.set(storage, now + 60_000);
+  const team = await currentEnrollmentTeam(storage, deviceId, true);
+  if (!team) return;
+  if ((await storage.get<State>(database, 'current'))?.teamId === team.teamId) return;
+  const peers = team.computers.filter(peer => peer.deviceId !== deviceId);
+  if (!peers.length) return;
+  const originForPeer = await teamPeerOrigins(storage, team.teamId);
+  const identity = await readRemoteDeviceIdentity(storage.userDataPath);
+  const privateKey = identity.key.export({ type: 'pkcs8', format: 'pem' }).toString();
+  for (const peer of peers) {
+    try {
+      const reply = await signedManagedDeviceRequest({ baseUrl: originForPeer(peer),
+        path: teamEnrollmentBroadcastPath(team.teamId), method: 'POST', deviceId, privateKey,
+        targetDeviceId: peer.deviceId, targetPublicKey: peer.publicKey,
+        body: { type: 'team_security', phase: 'share', teamId: team.teamId }, timeoutMs: 10000 });
+      if (reply.accepted !== true) continue;
+      const certificate = reply.certificate as Certificate;
+      const acknowledgements = reply.acknowledgements as Ack[];
+      if (!certificate?.security || typeof certificate.security.requireTwoFactor !== 'boolean' ||
+          !Number.isSafeInteger(certificate.security.revision) || certificate.security.revision < 1 ||
+          !certificate.teamRequestId || certificate.teamId !== team.teamId) continue;
+      teamEnrollmentHash({ teamId: certificate.teamId, requestId: certificate.teamRequestId,
+        computers: certificate.computers, security: certificate.security });
+      if (!rosterIncludes(team.computers, certificate.computers)) continue;
+      const issuer = team.computers.find(computer => computer.deviceId === certificate.issuerDeviceId);
+      if (!issuer || certificate.issuedAt > Date.now() + 30000 ||
+          !verify('RSA-SHA256', Buffer.from(enrollmentData(certificate, certificate.issuedAt)),
+            createPublicKey(issuer.publicKey), Buffer.from(certificate.signature, 'base64'))) continue;
+      verifyAcknowledgements(certificate, acknowledgements);
+      const adopted = await serialized(storage, async () => {
+        const latest = await storage.get<State>(database, 'current');
+        if (latest?.teamId === team.teamId) return false;
+        const fresh = await currentEnrollmentTeam(storage, deviceId);
+        if (!fresh || fresh.teamId !== team.teamId || !rosterIncludes(fresh.computers, certificate.computers)) return false;
+        await putTeamSecurity(storage, database, 'current', { teamId: team.teamId, revision: certificate.security.revision,
+          requireTwoFactor: certificate.security.requireTwoFactor, certificate, acknowledgements } satisfies State);
+        return true;
+      });
+      if (adopted) console.info('[TeamSecurity] Adopted committed team policy', {
+        teamId: team.teamId, fromDeviceId: peer.deviceId, requireTwoFactor: certificate.security.requireTwoFactor });
+      return;
+    } catch { /* Older or offline peers cannot share; try the next current computer. */ }
+  }
+}
+
 export async function retryTeamSecurity(storage: FileStorageManager, deviceId: string) {
   await Promise.allSettled([
     serialized(storage, () => deliver(storage, deviceId)),
     recoverTeamSecurity(storage, deviceId),
+    adoptTeamSecurity(storage, deviceId),
   ]);
 }
 export function applyTeamSecurity(storage: FileStorageManager, deviceId: string, certificate: Certificate) {
@@ -326,6 +399,6 @@ export async function teamSecurityRequired(storage: FileStorageManager, deviceId
     if (prepared?.certificate.teamId === current.teamId && prepared.certificate.security.requireTwoFactor &&
         prepared.certificate.security.revision === current.revision + 1) return true;
     const team = await currentEnrollmentTeam(storage,deviceId);
-    return !team || team.teamId !== current.teamId || roster(team.computers) !== roster(current.certificate.computers);
+    return !team || team.teamId !== current.teamId || !rosterIncludes(team.computers, current.certificate.computers);
   } catch { return true; }
 }
