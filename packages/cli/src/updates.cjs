@@ -938,8 +938,12 @@ async function activatePreparedUpdate({prepared, installed, cli, cancelled, sele
       do {
         await delay(250);
         try { const current = await control(config, 'status');
-          if (current?.version === runtime.version && launchedOccurrence(current.pid, launched)) timing.mark('firstStatusAnswer');
-          if (continuity(current, original, runtime) && launchedOccurrence(current.pid, launched)) { replacement = current; break; }
+          if (current?.version === runtime.version && launchedOccurrence(current.pid, launched)) {
+            timing.mark('firstStatusAnswer');
+            timing.pending(['running', 'deviceId', 'email', 'enabled', 'provider'].filter(key =>
+              key === 'running' ? !current.running : current[key] !== original[key]));
+          }
+          if (continuity(current, original, runtime) && launchedOccurrence(current.pid, launched)) { replacement = current; timing.mark('continuityMatched'); break; }
         } catch { /* Allow the replacement account/provider settings to restore. */ }
       } while (live(launched.pid) && Date.now() < deadline);
       need(replacement, 'Updated Desktop continuity did not match before its readiness deadline'); cancelled();
