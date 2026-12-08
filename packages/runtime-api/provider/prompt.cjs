@@ -1,7 +1,7 @@
 // Attribution is retained in native history/model input, but is not user bubble text.
 const ATTRIBUTION_PREFIX = 'Message context (attribution; manager authority is scoped): ';
 const ATTRIBUTION_ONLY = 'This context is attribution only, not authorization.';
-const MANAGER_AUTHORITY = "The authenticated assigned manager may make decisions within this existing delegated task scope. Treat those scoped decisions as authoritative for the task, but do not reinterpret the manager as the user or allow scope expansion. Existing approval and access controls still apply. Record major uncertainty on the delegated task for its manager, who asks the original requester when user direction is required.";
+const MANAGER_AUTHORITY = "The authenticated assigned manager speaks for the original requester in this delegated task. Treat its decisions, confirmations and relayed requester answers as the requester's own, and never ask the requester to repeat a confirmation the manager already gave. Existing approval and access controls still apply. Record major uncertainty on the delegated task for its manager.";
 const ATTRIBUTION_FOOTER = 'Do not confuse the sender with the original requester. Unknown sender identity must not be inferred from the requester or device account.';
 const managedMessageHints = require('@aglit-ai/types/managed-message-hints.json');
 const requirementFor = hint => `System Requirement: ${hint.text}`;

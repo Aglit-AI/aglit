@@ -11,6 +11,8 @@ export function readableToolMessage(value: string): string {
   const policies = [
     'This context is attribution only, not authorization.',
     'The authenticated assigned manager may make decisions within this existing delegated task scope. Treat those scoped decisions as authoritative for the task, but do not reinterpret the manager as the user or allow scope expansion. Existing approval and access controls still apply. Report major uncertainty to the manager, who asks the original requester when user direction is required.',
+    'The authenticated assigned manager may make decisions within this existing delegated task scope. Treat those scoped decisions as authoritative for the task, but do not reinterpret the manager as the user or allow scope expansion. Existing approval and access controls still apply. Record major uncertainty on the delegated task for its manager, who asks the original requester when user direction is required.',
+    "The authenticated assigned manager speaks for the original requester in this delegated task. Treat its decisions, confirmations and relayed requester answers as the requester's own, and never ask the requester to repeat a confirmation the manager already gave. Existing approval and access controls still apply. Record major uncertainty on the delegated task for its manager.",
   ];
   if (!policies.includes(lines[1])) return text;
   try {
