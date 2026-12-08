@@ -89,8 +89,19 @@ export async function resolveUserModelConnection(storage: FileStorageManager, pr
   const candidates = snapshot.connections.filter(value => value.available && value.models.some(model =>
     model.provider === provider && (!configuredModel || model.id === configuredModel)));
   const preferredId = connectionId ?? snapshot.preferred_connection_id;
-  const preferred = candidates.find(value => value.id === preferredId || value.connection_ids?.includes(preferredId ?? ''));
-  if (connectionId && !preferred) throw unavailableAccount('Selected model account is unavailable', connectionId);
+  const serves = (value: typeof candidates[number], id?: string | null) =>
+    Boolean(id) && (value.id === id || Boolean(value.connection_ids?.includes(id!)));
+  let preferred = candidates.find(value => serves(value, preferredId));
+  if (connectionId && !preferred) {
+    // The chosen account ran out of usage or signed out: rotate to another account that
+    // runs the same model, the saved default (usually the team pool) first.
+    preferred = candidates.find(value => serves(value, snapshot.preferred_connection_id)) ??
+      candidates.find(value => value.id.startsWith('local:team-pool:') || value.id === 'local:aglit-account-pool') ??
+      candidates[0];
+    if (!preferred) throw unavailableAccount('Selected model account is unavailable', connectionId);
+    console.warn('[ModelConnections] Selected account unavailable; rotating', { from: connectionId, to: preferred.id, model: configuredModel ?? null });
+    return preferred;
+  }
   // Exact-model discovery may fall back when the saved account cannot serve the model.
   const requiredId = connectionId ?? (preferRequestedModel ? undefined : preferredId);
   const selection = selectModelConnection(candidates, preferred?.id ?? requiredId ?? null, configuredModel);
