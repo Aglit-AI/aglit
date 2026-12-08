@@ -1057,9 +1057,15 @@ function createDevicePipelineService(options = {}) {
             throw Error('Original native receipt closure is still unconfirmed');
           const receipt=admitWorkflowAcceptance(run,command,attempt,observation);
           delete attempt.observationError;
+          delete attempt.remoteObservationFailedAt;
           delete attempt.remoteReceiptReady;
           retainResult(run,attempt,receipt);
           if(receipt?.task)attempt.task=receipt.task;
+          if(attempt.execution.kind==='command'){
+            if(receipt?.status==='waiting'&&receipt.executionStarted===false){
+              command.waitReason='Runner has not started: '+(receipt.reason||receipt.error||'waiting for admission');
+            }else if(command.waitReason?.startsWith('Runner has not started: '))delete command.waitReason;
+          }
           if(receipt?.status==='running'&&command.status==='interrupted'){
             command.status=attempt.status='running';delete attempt.completedAt;
           }
@@ -1073,7 +1079,18 @@ function createDevicePipelineService(options = {}) {
             attempt.status='interrupted';attempt.error='Lost when the controller restarted; the runner never started it, so it was sent again';
             command.status='pending';for(const key of ['retryAt','reason','waitReason','capacityRetryAt','admissionNotStarted'])delete command[key];
           }
-        } catch(error) {attempt.observationError=String(error.message||error).slice(0,1000);}
+        } catch(error) {
+          attempt.observationError=String(error.message||error).slice(0,1000);
+          if(attempt.execution.kind==='command'&&command.status==='running'){
+            attempt.remoteObservationFailedAt??=Date.now();
+            if(Date.now()-attempt.remoteObservationFailedAt>=5*60_000){
+              command.status=attempt.status='interrupted';
+              attempt.completedAt??=now();
+              attempt.error='Runner status could not be confirmed; no command was replayed';
+              delete command.waitReason;
+            }
+          }
+        }
       } else {
         const receipt=read(path.join(attemptDirectory(run,attempt),'receipt.json'),null);
         if (receipt && receipt.token!==attempt.token) {command.status=attempt.status='interrupted';attempt.error='Command receipt ownership mismatch';continue;}
