@@ -20,6 +20,11 @@ function memoryStorage() {
     async list(db: string, prefix = '') {
       return [...data.keys()].filter(k => k.startsWith(db + '\u0000' + prefix)).map(k => k.slice(db.length + 1));
     },
+    async listLatestGroup(db: string, prefix: string, groupLength: number) {
+      const keys = (await this.list(db, prefix)).sort().reverse();
+      const group = keys[0]?.slice(0, groupLength);
+      return group ? keys.filter(key => key.startsWith(group)) : [];
+    },
     async entries(db: string, prefix = '') {
       return (await this.list(db, prefix)).map(key => [key, structuredClone(data.get(id(db, key)))]);
     },
@@ -75,3 +80,82 @@ test('an explicit revoke-all still bans the carried enrollment', async () => {
 function stop(service: RemoteSessionService) {
   clearInterval((service as unknown as { nonceCleanupTimer?: NodeJS.Timeout }).nonceCleanupTimer);
 }
+
+test('account removal preserves a newer same-key grant and retries failed cleanup after persistence', async () => {
+  const storage = memoryStorage();
+  const service = new RemoteSessionService(storage as never);
+  const receiver = new RemoteSessionService(storage as never);
+  try {
+    const email = 'owner@example.com';
+    const keys = device();
+    const newerApproval = Date.now() - 30_000;
+    const first = await enroll(service, keys, newerApproval);
+    assert.ok(first.success && first.session);
+    const sessionId = first.session.sessionId;
+    let cleanupCalls = 0;
+    const cleanupFailure = new Error('stream cleanup failed');
+    service.onClientRevoked(summary => {
+      const active = summary.sessions.some(session => session.sessionId === sessionId && session.status === 'active');
+      cleanupCalls += 1;
+      assert.equal(active, cleanupCalls <= 2);
+      if (cleanupCalls === 3) throw cleanupFailure;
+    });
+
+    assert.equal(await service.revokeAccount(email, newerApproval - 1, 'team_removal:test'), 0);
+    assert.equal(await service.revokeAccount(email, newerApproval - 1, 'team_removal:test'), 0);
+    assert.equal((await enroll(service, keys, newerApproval)).session?.sessionId, sessionId);
+
+    await assert.rejects(service.revokeAccount(email, newerApproval, 'team_removal:test'), cleanupFailure);
+    const blocked = await enroll(receiver, keys, newerApproval);
+    assert.equal(blocked.success, false);
+    assert.equal(blocked.reason, 'challenge_revoked');
+    assert.equal(await service.revokeAccount(email, newerApproval, 'team_removal:test'), 0);
+    assert.equal(cleanupCalls, 4);
+    assert.equal((await enroll(service, keys, newerApproval + 1)).success, true);
+  } finally { stop(service); stop(receiver); storage.cleanup(); }
+});
+
+test('an in-flight restore cannot return a session approved before a concurrent removal', async () => {
+  const storage = memoryStorage();
+  const writeStarted = Promise.withResolvers<void>();
+  const resumeWrite = Promise.withResolvers<void>();
+  let heldWrite = false;
+  const restoringStorage = {
+    ...storage,
+    async put(database: string, key: string, value: unknown) {
+      if (key === 'twoFactorState' && !heldWrite) {
+        heldWrite = true;
+        writeStarted.resolve();
+        await resumeWrite.promise;
+      }
+      await storage.put(database, key, value);
+    },
+  };
+  const restoring = new RemoteSessionService(restoringStorage as never);
+  const removing = new RemoteSessionService(storage as never);
+  const email = 'owner@example.com';
+  const keys = device();
+  const approval = Date.now() - 30_000;
+  const pendingRestore = enroll(restoring, keys, approval);
+  try {
+    await Promise.race([
+      writeStarted.promise,
+      pendingRestore.then(() => assert.fail('restore returned before saving the session')),
+    ]);
+    assert.equal(await removing.revokeAccount(email, approval + 1, 'team_removal:test'), 0);
+    assert.equal(await removing.revokeAccount(email, approval - 1, 'team_removal:test'), 0);
+    resumeWrite.resolve();
+
+    const result = await pendingRestore;
+    assert.equal(result.success, false);
+    assert.equal(result.reason, 'challenge_revoked');
+    assert.equal(result.sessionToken, undefined);
+    assert.equal((await enroll(restoring, keys, approval + 2)).success, true);
+  } finally {
+    resumeWrite.resolve();
+    await pendingRestore.catch(() => undefined);
+    stop(restoring);
+    stop(removing);
+    storage.cleanup();
+  }
+});
