@@ -36,6 +36,9 @@ process.once('message', async ({ groupId, directory: fixedDirectory, authenticat
   // One fixed folder per project: the first mount and every reconnect use it.
   let directory = fixedDirectory, mounted = false, lastMounted = 0, attempt = 0, activePhase, firstFailures = 0;
   const pidFile = fixedDirectory + '.worker.json';
+  // Mark the share mounted the moment it mounts: the session can later end with an error
+  // (the app quit mid-session), and that must count as a reconnect, not a failed first mount.
+  process.on('aglit-project-mounted', () => { mounted = true; lastMounted = Date.now(); });
   await fs.mkdir(path.dirname(fixedDirectory), { recursive: true, mode: 0o700 });
   await fs.writeFile(pidFile, JSON.stringify({ pid: process.pid, groupId }), { mode: 0o600 });
   try {
@@ -57,7 +60,6 @@ process.once('message', async ({ groupId, directory: fixedDirectory, authenticat
         const result = await sshCommand(invoke, source.device_id, {
           'smb-project': groupId, 'smb-port': String(await availablePort()), 'smb-directory': directory,
         }, undefined, undefined, !mounted && !firstFailures && phase === 'transport' ? authentication : undefined, !mounted && foreground);
-        mounted = true;
         lastMounted = Date.now();
         // Only a mount that held resets the backoff; a share that drops right after mounting
         // used to reconnect every second, each time through a new tunnel.
