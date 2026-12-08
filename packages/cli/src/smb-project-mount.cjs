@@ -71,7 +71,9 @@ async function clearStaleProjectMounts(log = message => process.stderr.write(mes
     } finally {
       eject.unref();
     }
-    await releaseMountPoint(directory);
+    // A project's fixed folder stays (sealed) for the worker that remounts there; old random folders go.
+    if (directory.includes('/project-mounts/')) await sealMountPoint(directory, true).catch(() => {});
+    else await releaseMountPoint(directory);
     log('Ejected stale project mount ' + directory + ' (forward 127.0.0.1:' + port + ' closed)');
     cleared.push(directory);
   }
@@ -192,7 +194,8 @@ async function mountProject(args, port, share, user, secretFile, reuseDirectory)
       mounted = true;
       const mountedAt = Date.now();
       const volume = (await fs.stat(directory)).dev;
-      if (process.send) process.send({ directory });
+      // A mount worker keeps running after the app that started it exits; tell only a live parent.
+      if (process.send) { if (process.connected) try { process.send({ directory }); } catch { /* parent exited */ } }
       else process.stdout.write(directory + '\n');
       // Finder eject or a lost enrolled connection ends this mount session.
       // An error or a hang (EFTO-503: Mike's aglit-smb-BN6Qap returned ENOTCONN on writes
