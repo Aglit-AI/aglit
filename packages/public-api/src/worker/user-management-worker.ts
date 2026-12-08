@@ -1939,7 +1939,7 @@ const deleteGlobalRemoteDeviceIndexes = async (env: Env, deviceId: string): Prom
 
 /** Directory entries select candidates; fresh membership and persisted registration grant access. */
 const getAccountTeamDeviceCatalog = async (
-  env: Env, user: AuthenticatedContextUser | undefined
+  env: Env, user: AuthenticatedContextUser | undefined, requestedDeviceIds?: ReadonlySet<string>
 ): Promise<{ devices: Array<ScopedRemoteDeviceListRow & { shared: boolean }>; teams: TeamDefinition[] }> => {
   if (!user?.id || !user.email) return { devices: [], teams: [] };
   const actor = { userId: user.id, email: user.email };
@@ -1968,7 +1968,9 @@ const getAccountTeamDeviceCatalog = async (
   for (let offset = 0; offset < catalog.length; offset += 4) {
     const batch = catalog.slice(offset, offset + 4);
     const authorized = await Promise.all(batch.map(team =>
-      authorizedDevicesInTeam(env, team, team.deviceIds, user.email)));
+      authorizedDevicesInTeam(env, team, requestedDeviceIds
+        ? team.deviceIds.filter(id => requestedDeviceIds.has(id))
+        : team.deviceIds, user.email)));
     batch.forEach((team, index) => {
       const ids = authorized[index];
       if (ids.size || team.ownerUserId === user.id) teams.push(team);
@@ -6838,7 +6840,7 @@ export const authorizeChatStarDevices = async (
   if (!user?.id || !deviceIds.length) return authorized;
   const subject = resolveCurrentDeviceSubject(c, user);
   const pending = new Set(deviceIds);
-  const shared = (await getAccountTeamDeviceCatalog(c.env, subject)).devices;
+  const shared = (await getAccountTeamDeviceCatalog(c.env, subject, pending)).devices;
   for (const device of shared) {
     if (pending.delete(device.deviceId)) authorized.add(device.deviceId);
   }
