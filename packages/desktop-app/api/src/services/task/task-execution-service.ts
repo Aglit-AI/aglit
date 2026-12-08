@@ -3426,6 +3426,10 @@ export class TaskExecutionService {
       liveRuns
         .filter(run =>
           run.state === 'waiting' &&
+          // A never-started admission (attempt 0) is launched by the due scan, not by recovery,
+          // and maintenance skips it. Counting it fenced every due task behind a row nothing
+          // would ever start (Mike, EFTO-1036 waiting since 2026-12-07 held all retries).
+          run.attempt > 0 &&
           !this.dependencyBlockedDurableRunIds.has(run.id) &&
           !this.inactiveTaskDurableRunIds.has(run.id) &&
           this.getRecoveredProviderRetry(run.id, now).retryAt <= now

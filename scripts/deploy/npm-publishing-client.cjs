@@ -20,7 +20,11 @@ function entry(packageRoot) {
 }
 function run(packageRoot, args, options = {}) {
   const result = spawnSync(process.execPath, [entry(packageRoot), ...args], {encoding: 'utf8', timeout: 120000, maxBuffer: 4 * 1024 ** 2, stdio: 'pipe', windowsHide: true, ...options});
-  if (result.error || result.signal || result.status !== 0) throw Error('RELEASE_NPM_COMMAND_FAILED');
+  if (result.error || result.signal || result.status !== 0) {
+    const code = result.error?.code || String(result.stderr || '').match(/^npm (?:error|ERR!) code ([A-Z][A-Z0-9_]{1,30})\r?$/m)?.[1];
+    process.stderr.write(JSON.stringify({phase: 'npm-command-failed', command: args[0], code: code ?? null, exitCode: result.status, signal: result.signal ?? null}) + '\n');
+    throw Error('RELEASE_NPM_COMMAND_FAILED');
+  }
   return result.stdout;
 }
 function runAsync(packageRoot, args, options = {}) {
@@ -47,6 +51,9 @@ function runAsync(packageRoot, args, options = {}) {
       try { registryCode = JSON.parse(stdout)?.error?.code; } catch {}
       const stderrCode = stderr.match(/^npm (?:error|ERR!) code ([A-Z][A-Z0-9_]{1,30})\r?$/m)?.[1];
       const code = [failure, registryCode, stderrCode, signal].find(value => typeof value === 'string' && /^[A-Z][A-Z0-9_]{1,30}$/.test(value));
+      // Name npm's own code in the step log: a bare RELEASE_NPM_COMMAND_FAILED hid why
+      // the 5.0.25084 part-06 re-upload kept failing (2026-12-08).
+      process.stderr.write(JSON.stringify({phase: 'npm-command-failed', command: args[0], code: code ?? null, exitCode: status, signal: signal ?? null}) + '\n');
       reject(Object.assign(Error('RELEASE_NPM_COMMAND_FAILED'), {code, exitCode: status}));
     });
   });

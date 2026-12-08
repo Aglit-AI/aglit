@@ -700,9 +700,10 @@ class BrowserBackend {
           delete cleanup.abandoned[key];
           continue;
         }
+        if (tab.audible || tab.status === "loading") continue;
         const lastUsed = Math.max(releasedAt, tab.lastAccessed ?? 0);
         if (now - lastUsed < ABANDONED_TAB_GRACE_MS) {
-          if (!tab.active && !tab.audible && tab.status !== "loading") {
+          if (!tab.active) {
             idleReleased.push({ id: tab.id, lastUsed });
           }
           continue;
