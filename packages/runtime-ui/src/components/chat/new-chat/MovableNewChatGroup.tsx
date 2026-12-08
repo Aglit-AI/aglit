@@ -37,7 +37,7 @@ const streamButtonRects = (): DOMRect[] =>
     .filter(rect => rect.width > 0 && rect.height > 0);
 
 /**
- * The new-chat composer group, draggable by its grip on wide screens. Placement is
+ * The new-chat composer group, draggable by its grip whenever it has room to move. Placement is
  * presentation only and is remembered. The group stays inside the new-chat frame and
  * the window, and never sits on top of a windowed chat (one that opens under it moves
  * it up) or of the stream's floating buttons (it goes below them).
@@ -104,7 +104,7 @@ export function MovableNewChatGroup({ children }: { children: React.ReactNode })
         minY: Math.max(area.top, 0) + EDGE_GAP - top,
         maxY: Math.min(area.bottom, window.innerHeight) - EDGE_GAP - top - rect.height,
       };
-      const movable = window.innerWidth >= 900 && next.maxX - next.minX >= 64 && next.maxY - next.minY >= 64;
+      const movable = next.maxX - next.minX >= 64 && next.maxY - next.minY >= 64;
       bounds.current = movable ? next : null;
       box.current = movable ? { left, top, width: rect.width, height: rect.height } : null;
       const saved = position.current;

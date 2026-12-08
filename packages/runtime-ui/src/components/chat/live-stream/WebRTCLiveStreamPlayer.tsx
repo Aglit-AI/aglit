@@ -1564,7 +1564,8 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   const desktopActionBarRef = useRef<HTMLDivElement>(null);
   const desktopActionGripRef = useRef<HTMLButtonElement>(null);
   const desktopActionDragRef = useRef<{ pointerId: number; startX: number; startY: number; offsetX: number; offsetY: number } | null>(null);
-  const desktopActionPositionKey = 'aglit.fullscreenDesktopControls.offset';
+  // v2: offsets are relative to the bottom-centre start (v1 was relative to the top right).
+  const desktopActionPositionKey = 'aglit.fullscreenDesktopControls.offset.v2';
   const [savedDesktopActionOffset, setSavedDesktopActionOffset] = useState<{ x: number; y: number } | null>(() => {
     try {
       const saved = JSON.parse(window.localStorage.getItem(desktopActionPositionKey) ?? 'null');
@@ -1575,8 +1576,8 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   });
   const desktopActionOffsetX = savedDesktopActionOffset?.x ?? 0;
   const desktopActionOffsetY = savedDesktopActionOffset?.y ?? 0;
-  const desktopActionsStartTopRight = useDesktopBottomActionRail && streamType === 'desktop' &&
-    !manualLandscapeRotation && !shouldUseTinyLandscapeStreamLayout && !phoneSizedViewer;
+  // Desktop actions always start bottom centre; viewers can drag them elsewhere.
+  const desktopActionsStartTopRight = false as boolean;
   const canMoveDesktopActions = useDesktopBottomActionRail && !mobileClient && !phoneSizedViewer && streamType === 'desktop' &&
     !manualLandscapeRotation && showControls && !isPreview && Boolean(floatingRightContent);
   const desktopActionsMoved = desktopActionOffsetX !== 0 || desktopActionOffsetY !== 0;
@@ -1593,6 +1594,18 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     } catch {}
   }, [desktopActionPositionKey, savedDesktopActionOffset]);
 
+  // A saved place that is no longer inside the stream (a smaller window) goes back to the start.
+  useLayoutEffect(() => {
+    if (!savedDesktopActionOffset) return;
+    const rootRect = playerRootRef.current?.getBoundingClientRect();
+    const barRect = desktopActionBarRef.current?.getBoundingClientRect();
+    if (!rootRect || !barRect || rootRect.width === 0 || barRect.width === 0) return;
+    if (barRect.left < rootRect.left - 1 || barRect.right > rootRect.right + 1 ||
+        barRect.top < rootRect.top - 1 || barRect.bottom > rootRect.bottom + 1) {
+      setSavedDesktopActionOffset(null);
+      try { window.localStorage.removeItem(desktopActionPositionKey); } catch { /* storage unavailable */ }
+    }
+  });
   const moveDesktopActions = useCallback((nextX: number, nextY: number) => {
     const rootRect = playerRootRef.current?.getBoundingClientRect();
     const barRect = desktopActionBarRef.current?.getBoundingClientRect();
@@ -1863,9 +1876,9 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             } ${useDesktopBottomActionRail
               ? `left-[max(0.5rem,var(--aglit-native-safe-area-left,0px),env(safe-area-inset-left,0px))] right-[max(0.5rem,var(--aglit-native-safe-area-right,0px),env(safe-area-inset-right,0px))] ${desktopActionsStartTopRight
                   ? hideWindowChrome
-                    ? 'top-[calc(3.5rem+max(var(--aglit-native-safe-area-top,0px),env(safe-area-inset-top,0px)))]'
+                    ? 'top-[calc(0.5rem+max(var(--aglit-native-safe-area-top,0px),env(safe-area-inset-top,0px)))]'
                     : 'top-[8rem]'
-                  : 'bottom-[max(0.25rem,var(--aglit-native-safe-area-bottom,0px),env(safe-area-inset-bottom,0px))]'}`
+                  : 'bottom-[max(0.75rem,var(--aglit-native-safe-area-bottom,0px),env(safe-area-inset-bottom,0px))]'}`
               : `touch-none max-h-[calc(100%-4.5rem)] ${dockPositionClassName}`} ${showDesktopActionGrip
               ? `grid grid-cols-[minmax(0,max-content)_auto] items-center gap-1 ${desktopActionsStartTopRight ? 'justify-end' : 'justify-center'}`
               : ''}`}
@@ -2073,6 +2086,9 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     (showDemoDeviceBanner && Boolean(desktopControlBanner.demoWarning)) ||
     showDesktopControlCard;
   const phoneBottomBanner = showDesktopControlBanner && (isFullscreenLike ? phoneSizedViewer : inlineBottomActions);
+  // Full screen on a desktop layout: "… is in control" is centred at the top, clear of
+  // the bottom-centre desktop actions.
+  const bannerBelowDock = showDesktopControlBanner && isFullscreenLike && !mobileClient && !phoneBottomBanner;
   const stableDesktopSurfaceStyle = useStableDesktopMediaSurface
     ? mobileClient && isFullscreenLike
       ? {
@@ -2361,7 +2377,9 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
           <div
             data-testid="webrtc-live-stream-status-banner"
             className={`pointer-events-none absolute z-40 flex flex-col items-center gap-1 ${
-              inlineBottomActions && showDesktopControlBanner
+              bannerBelowDock
+                ? 'inset-x-4'
+                : inlineBottomActions && showDesktopControlBanner
                 ? showMinimizedActions ? 'left-2 right-[6.75rem]' : 'left-2 right-14'
                 : (mobileClient || phoneBottomBanner)
                 ? 'left-[max(1rem,var(--aglit-native-safe-area-left,0px),env(safe-area-inset-left,0px))] right-[max(1rem,var(--aglit-native-safe-area-right,0px),env(safe-area-inset-right,0px))]'
@@ -2369,6 +2387,8 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             } ${
               phoneBottomBanner
                 ? ''
+                : bannerBelowDock
+                ? 'top-[max(1rem,var(--aglit-native-safe-area-top,0px),env(safe-area-inset-top,0px))]'
                 : showDesktopControlBanner
                 ? resolveDesktopControlBannerTopClassName(mobileClient, isFullscreenLike)
                 : 'top-4'
