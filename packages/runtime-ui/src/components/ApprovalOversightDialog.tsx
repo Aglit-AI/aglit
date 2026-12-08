@@ -277,7 +277,11 @@ export function NotificationAttentionDialog({
     setInvitationBusy(teamId);
     setInvitationError('');
     try { await teamInvitations.decide(teamId, action); }
-    catch { setInvitationError('Unable to resolve this invitation. Reopen Notifications and try again.'); }
+    catch (failure) {
+      // Show the account server's reason (for example, the team's computers are offline).
+      const reason = failure instanceof Error && failure.message.trim() ? failure.message.trim() : '';
+      setInvitationError(reason ? 'Could not ' + action + ' this invitation: ' + reason : 'Unable to resolve this invitation. Reopen Notifications and try again.');
+    }
     finally { inFlight.current = false; setInvitationBusy(null); }
   };
   const { selected, index: selectedIndex, currentKey, adjacent: adjacentRequest, select: setSelectedKey } =
