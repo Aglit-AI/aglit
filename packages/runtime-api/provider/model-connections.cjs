@@ -9,7 +9,13 @@ function selectModelConnection(connections, preferred, model) {
   if (preferred) {
     const selected = connections.find(connection => connection.id === preferred);
     if (selected && eligible(selected)) return { status: 'selected', connection_id: selected.id };
-    return { status: 'preferred-unavailable', connection_id: null };
+    // A chosen account that is rate limited, expired or offline rotates to another
+    // eligible account serving the same model (team pool first) instead of failing the
+    // chat. The model, and so the provider, never changes; only the account does.
+    const rotated = model ? selectModelConnection(connections.filter(connection => connection.id !== preferred), null, model)
+      : { status: 'preferred-unavailable' };
+    return rotated.status === 'selected' ? { ...rotated, rotated_from: preferred }
+      : { status: 'preferred-unavailable', connection_id: null };
   }
   const available = connections.filter(connection => eligible(connection) && !explicitOnly(connection));
   const isTeamPool = connection => (connection.source_connection_id ?? connection.id).startsWith('local:team-pool:');

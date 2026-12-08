@@ -465,7 +465,12 @@ export class ModelConnectionService {
     if (body.connection_id?.startsWith('account:')) {
       // Resolve before dispatch, never replay a request after inference starts.
       const account = (await this.snapshot(body.model, { connectionId: body.connection_id })).connections.find(value => value.id === body.connection_id);
-      if (!account?.available || !account.routing_connection_id || serving) throw unavailable();
+      if (serving) throw unavailable();
+      // An unavailable account rotates through the normal selection for this model.
+      if (!account?.available || !account.routing_connection_id) {
+        const { connection_id: _unavailable, ...rotated } = body;
+        return this.dispatch(rotated as ModelResponseRequest, signal);
+      }
       return this.dispatch({...body,connection_id:account.routing_connection_id},signal);
     }
     const state = await this.state();
@@ -477,7 +482,8 @@ export class ModelConnectionService {
       : chosen?.startsWith('remote:') ? [] : await this.local(chosen?.startsWith('local:') ? chosen : undefined, undefined, body.model);
     const localCandidates = local.filter(value => (value.expiresAt ?? Infinity) > Date.now());
     const localSelection = selectModelConnection(localCandidates, chosen, body.model);
-    const candidates = serving || chosen?.startsWith('local:') || localSelection.status === 'selected'
+    // An unavailable local choice can rotate to an account another device shares.
+    const candidates = serving || localSelection.status === 'selected'
       ? localCandidates : (await this.snapshot(body.model,{connectionId:chosen ?? undefined})).connections;
     const selection = selectModelConnection(candidates, chosen, body.model);
     if (selection.status !== 'selected') throw Object.assign(Error(selection.status), { code: selection.status === 'choice-required' ? 'MODEL_CONNECTION_CHOICE' : 'MODEL_CONNECTION_UNAVAILABLE' });
