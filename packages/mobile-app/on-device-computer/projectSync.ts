@@ -94,14 +94,16 @@ export function createMobileProjectSync(getContext: () => NativeDeviceAssetConte
     }
     throw Error('Connect to a verified computer to manage synced projects');
   }
-  async function manage(source: Source, deviceId: string, args: {action: 'initialize_project' | 'rename_project' | 'remove_project'; name?: string; path?: string; project_id?:string; team_id?: string},
+  type ProjectChange = {action: 'initialize_project' | 'rename_project' | 'remove_project'; name?: string; path?: string; project_id?: string; team_id?: string};
+  type WikiRead = {action: 'read_project_wiki'; project_id: string; team_id?: string; page?: string};
+  async function requestProject(source: Source, deviceId: string, args: ProjectChange | WikiRead,
     execution?: MobileEmployeeExecutionMetadata, signal?: AbortSignal) {
     source.current();
     if (signal?.aborted) throw Error('Project request cancelled');
     const reply = await performVerifiedMobileDeviceRequest(source.scopeId, deviceId, {method: 'POST',
       path: source.client.url(RuntimeApiEndpoint.EXECUTE_TOOL_PUBLIC, {}, {query: {deviceId}}), timeoutMs: 60000,
       body: {jsonrpc: '2.0', id: 'native-project-' + Date.now(), method: 'tools/call', params: {name: 'p1_system', arguments: {
-        ...args, employee_id: source.employeeId, x_aglit_ai_tool_reason: execution?.toolReason || 'Manage synced projects',
+        ...args, employee_id: source.employeeId, x_aglit_ai_tool_reason: execution?.toolReason || (args.action === 'read_project_wiki' ? 'Read the project wiki' : 'Manage synced projects'),
         ...(execution ? {x_aglit_ai_risk_score: execution.riskScore} : {__userInitiated: true}),
       }}, context: {employeeId: source.employeeId, userHidden: true}, _meta: {source: execution ? 'agent' : 'user', persistExecution: execution !== undefined}},
     }, () => ({...getContext(), ...(signal ? {signal} : {})}));
@@ -109,10 +111,24 @@ export function createMobileProjectSync(getContext: () => NativeDeviceAssetConte
     const result = reply.result as {isError?: boolean; _meta?: {result?: Record<string, unknown>}; content?: {type: string; text?: string}[]} | undefined;
     const text = result?.content?.find(item => item.type === 'text')?.text;
     const data = result?._meta?.result ?? (text ? JSON.parse(text) : null);
-    if (reply.error || !result || result.isError || !data || data.success !== true || typeof data.project_id !== 'string') throw Error('Project change could not be verified');
+    return reply.error || !result || result.isError || data?.success !== true ? undefined : data as Record<string, unknown>;
+  }
+  async function manage(source: Source, deviceId: string, args: ProjectChange, execution?: MobileEmployeeExecutionMetadata, signal?: AbortSignal) {
+    const data = await requestProject(source, deviceId, args, execution, signal);
+    if (typeof data?.project_id !== 'string') throw Error('Project change could not be verified');
     return data as Record<string, unknown> & {project_id: string};
   }
   return {
+    async readWiki(groupId: string, teamId: string | undefined, page: string | undefined, signal?: AbortSignal) {
+      const {folder, deviceId, source} = await projectSource(groupId, teamId, signal, true, true);
+      if (!folder?.enabled) throw Error('Original project source unavailable');
+      const data = await requestProject(source, deviceId, {action: 'read_project_wiki', project_id: groupId,
+        ...(teamId ? {team_id: teamId} : {}), ...(page ? {page} : {})}, undefined, signal);
+      if (!data || data.action !== 'read_project_wiki' || typeof data.project_wiki !== 'object' || data.project_wiki === null) {
+        throw Error('The project computer could not read this wiki');
+      }
+      return data;
+    },
     async file(groupId:string, teamId:string|undefined, operation:Parameters<typeof mobileProjectFile>[4], local:Parameters<typeof mobileProjectFile>[5], signal?:AbortSignal) {
       const {folder,deviceId,source} = await projectSource(groupId,teamId,signal,true,true);
       if (!folder?.enabled || folder.role !== 'share') throw Error('Original project source unavailable');

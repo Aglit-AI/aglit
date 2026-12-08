@@ -479,7 +479,7 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
             const selectors = [(context as Record<string, unknown>).sessionId, (meta as Record<string, unknown>).sessionId, (meta as Record<string, unknown>).conversationSessionId, ...(name === 'p1_system' && values.action === 'stop_session' ? [values.sessionId] : [])].filter(value => value !== undefined && value !== 'hidden');
             if (new Set(selectors).size > 1) throw new Error('Tool session selectors disagree');
             const settingsControl=name==='p1_system'&&['get_account_server','inspect_account_server','set_account_server','sign_in_account_server','get_device_metadata','get_agent_settings','update_agent_settings','model_proxy_read','model_proxy'].includes(String(values.action));
-            const projectPreferences = name === 'p1_system' && ['get_team_projects','initialize_project','rename_project','remove_project'].includes(String(values.action));
+            const projectPreferences = name === 'p1_system' && ['get_team_projects','initialize_project','rename_project','remove_project','read_project_wiki'].includes(String(values.action));
             const projectRead = name === 'p1_file' && values.action === 'browse';
             const projectSchemaRead = name === 'p1_system' && values.action === 'view_action_input_schema';
             const employeeDirectory = name === 'p1_employee' && values.action === 'list';
@@ -526,7 +526,30 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
                 options.validate(schema as Schema, values);
                 if (values.employee_id !== sessions.employeeId) throw Error('Foreign project employee denied');
                 let folders = await options.computer.projectDirectories(values.team_id as string | undefined);
-                if(values.action==='remove_project'){
+                if (values.action === 'read_project_wiki') {
+                  const wikiMeta = meta as Record<string, unknown>;
+                  if (selectors.length || wikiMeta.source !== 'user' || wikiMeta.persistExecution !== false || args.__userInitiated !== true) {
+                    throw Error('Opening the project wiki requires an explicit user request');
+                  }
+                  const sync = options.employeeTool?.projectSync;
+                  if (!sync || !options.accountNamespace) throw Error('Link this computer to the native account first');
+                  const assertProjectOwner = await sync.acquireOwner(options.accountNamespace);
+                  admit(input); assertProjectOwner();
+                  const target = folders.find(folder => folder.enabled && (values.project_id !== undefined
+                    ? folder.id === values.project_id && (values.path === undefined || folder.path === values.path)
+                    : folder.path === values.path));
+                  if (!target) throw Error('Choose an exact registered project in this team');
+                  const controller = new AbortController();
+                  const cancel = () => controller.abort();
+                  invalidationListeners.add(cancel);
+                  try {
+                    data = await sync.readWiki(target.id, values.team_id as string | undefined, values.page as string | undefined, controller.signal);
+                    admit(input); assertProjectOwner();
+                    if (controller.signal.aborted) throw Error('Project request cancelled');
+                  } finally {
+                    invalidationListeners.delete(cancel);
+                  }
+                } else if(values.action==='remove_project'){
                   const sync=options.employeeTool?.projectSync;
                   if(!sync||!options.accountNamespace)throw Error('Link this computer to the native account first');
                   const assertProjectOwner=await sync.acquireOwner(options.accountNamespace);admit(input);assertProjectOwner();
