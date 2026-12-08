@@ -565,7 +565,6 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
   ]);
   const {
     desktopControlTakenOver,
-    markDesktopControlTakenOver,
     reconnectAfterDesktopControlTakeover,
     takeDesktopControlOnConnectRef,
     restartNonce,
@@ -711,8 +710,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     ownerEmail: null,
   });
   const takeDesktopInputControlRef = useRef<(() => void) | null>(null);
-  const collaboration = useStreamCollaboration(webRtcInputReliableChannelRef.current, webRtcConnected, setDesktopInputControl,
-    markDesktopControlTakenOver);
+  const collaboration = useStreamCollaboration(webRtcInputReliableChannelRef.current, webRtcConnected, setDesktopInputControl);
   const collaborationConnected = Boolean(collaboration.state);
   const sendCollaborationPacket = collaboration.send;
   useEffect(() => {

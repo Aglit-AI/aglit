@@ -5,7 +5,7 @@ export type StreamCollaborationState = {
   type: 'streamCollaboration'; selfId: string; ownerId: string | null;
   viewers: StreamViewer[]; strokes: StreamStroke[];
 };
-/** Sent to the viewer that held control when another viewer takes it; that viewer disconnects. */
+/** Sent by older hosts to the viewer that lost control. Viewers keep watching when they get it. */
 export type StreamControlRevoked = {
   type: 'inputControlRevoked'; protocolVersion: 2; viewerSessionId: string; takenByEmail?: string; sentAt: number;
 };
@@ -45,10 +45,8 @@ export class StreamCollaborationRoom {
     if (!['streamPresence', 'streamAnnotate', 'streamClear', 'takeControl'].includes(String(packet.type))) return false;
     member.seenAt = Date.now();
     if (packet.type === 'takeControl') {
-      const previous = this.ownerId;
+      // Control moves; every other viewer keeps watching the stream and sees the new holder.
       this.ownerId = id;
-      // Take control boots the previous holder instead of leaving it watching with a stale banner.
-      if (previous && previous !== id) this.boot(previous, member.email);
     }
     if (packet.type === 'streamClear') this.strokes = this.strokes.filter(stroke => stroke.viewerId !== id);
     if (packet.type === 'streamPresence') {
@@ -67,16 +65,6 @@ export class StreamCollaborationRoom {
     }
     this.broadcast();
     return true;
-  }
-  private boot(id: string, takenByEmail: string | null) {
-    const booted = this.members.get(id);
-    if (!booted) return;
-    this.members.delete(id);
-    this.strokes = this.strokes.filter(stroke => stroke.viewerId !== id);
-    try {
-      booted.send({ type: 'inputControlRevoked', protocolVersion: 2, viewerSessionId: id, sentAt: Date.now(),
-        ...(takenByEmail ? { takenByEmail } : {}) });
-    } catch { /* Its peer is closing anyway. */ }
   }
   private broadcast() {
     const viewers = [...this.members.values()].map(({ id, email, point, seenAt }) =>
