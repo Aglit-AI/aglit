@@ -56,6 +56,7 @@ export interface ApprovalOversightDialogProps {
 }
 
 const button = 'min-h-10 rounded-lg border border-[var(--aglit-color-border)] px-3 py-2 text-sm font-medium hover:enabled:bg-[var(--aglit-color-raised)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 disabled:opacity-50';
+const primaryButton = 'min-h-10 rounded-lg bg-[var(--aglit-color-primary)] px-3 py-2 text-sm font-medium text-[var(--aglit-color-on-primary)] hover:enabled:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 disabled:opacity-50';
 const queueAction = `${secondaryApprovalActionClass} min-w-0 flex-1 basis-0`;
 
 // One verified read per pending request, shared by the open card and the
@@ -276,7 +277,11 @@ export function NotificationAttentionDialog({
     setInvitationBusy(teamId);
     setInvitationError('');
     try { await teamInvitations.decide(teamId, action); }
-    catch { setInvitationError('Unable to resolve this invitation. Reopen Notifications and try again.'); }
+    catch (failure) {
+      // Show the account server's reason (for example, the team's computers are offline).
+      const reason = failure instanceof Error && failure.message.trim() ? failure.message.trim() : '';
+      setInvitationError(reason ? 'Could not ' + action + ' this invitation: ' + reason : 'Unable to resolve this invitation. Reopen Notifications and try again.');
+    }
     finally { inFlight.current = false; setInvitationBusy(null); }
   };
   const { selected, index: selectedIndex, currentKey, adjacent: adjacentRequest, select: setSelectedKey } =
@@ -435,11 +440,11 @@ export function NotificationAttentionDialog({
             return <NotificationCardShell key={selected.key}>
               <NotificationCardHeader
                 title={<span className="block truncate">{invitation.conversation?.ticketId ? `${invitation.conversation.ticketId} · ` : ''}{invitation.teamName}</span>}
-                status="Invited you" identity={invitation.managerName} scope={invitation.conversation}
+                status="Invited you" identity={invitation.invitedBy || invitation.managerName} scope={invitation.conversation}
                 at={invitation.invitedAt} />
-              <p className="text-sm leading-6">{invitation.managerName} invited you to join this team.</p>
+              <p className="text-sm leading-6">{invitation.invitedBy || invitation.managerName} invited you to join <span className="font-medium">{invitation.teamName}</span>.</p>
               <NotificationActions><div className="flex flex-wrap gap-2">
-                <button type="button" className={button} disabled={Boolean(invitationBusy || busy || sendingReply)} onClick={() => void decideInvitation(invitation.teamId, 'accept')}>Accept invitation</button>
+                <button type="button" className={primaryButton} disabled={Boolean(invitationBusy || busy || sendingReply)} onClick={() => void decideInvitation(invitation.teamId, 'accept')}>Accept invitation</button>
                 <button type="button" className={button} disabled={Boolean(invitationBusy || busy || sendingReply)} onClick={() => void decideInvitation(invitation.teamId, 'reject')}>Reject invitation</button>
               </div>
               {invitationBusy === invitation.teamId && <p role="status" className="text-xs text-[var(--aglit-color-secondary)]">Saving decision…</p>}
