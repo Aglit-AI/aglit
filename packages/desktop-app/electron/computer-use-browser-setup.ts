@@ -180,7 +180,7 @@ export function refreshComputerUseBrowserRegistration() {
   return host.refreshExistingRegistration(PathManager.getUserDataPath(), browserHostNodeExecutable());
 }
 
-export async function setupComputerUseBrowser({ managedStore = false } = {}) {
+export async function setupComputerUseBrowser({ managedStore = false, soleOwner = false } = {}) {
   const { resources, host, prepare, scoped } = browserExtensionRuntime();
   if (!path.isAbsolute(resources) || !fs.existsSync(path.join(resources, 'manifest.json')))
     throw new Error('The bundled Aglit AI extension is unavailable.');
@@ -190,6 +190,9 @@ export async function setupComputerUseBrowser({ managedStore = false } = {}) {
   const userData = PathManager.getUserDataPath();
   const prepared = prepare(resources, userData, scoped);
   const node = browserHostNodeExecutable();
+  // The mini computer guest is its user's only Aglit owner (see aglit vm init).
+  if (soleOwner && process.platform === 'darwin' && host.replaceRetiredAglitRegistration(userData))
+    console.warn('[ComputerUseBrowser] Replaced a Chrome native host registration left by another Aglit install');
   if (process.platform !== 'darwin' || !host.refreshExistingRegistration(userData, node)) {
     host.register(userData, undefined, node,
       process.platform === 'darwin' ? (scoped ? 'managed' : 'store') : undefined);

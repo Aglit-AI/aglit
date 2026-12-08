@@ -86,6 +86,15 @@ export async function executeVmCliControl(input: Record<string, string>, scope: 
     entry.kind === 'vm' && entry.platform === platform && entry.employeeId === scope.employeeId);
   if (input.action === 'vm-list') {
     await scope.assertCurrent();
+    // Quitting Desktop (for example for an update) saves running VMs without a
+    // vm-stop, so confirm each VM recorded running with its engine before listing.
+    const engine = desktopVmModule(profile, platform);
+    if (engine) for (const computer of list()) {
+      if (computer.state.status !== 'running') continue;
+      const observed = await engine.inspect(computer).catch(() => null);
+      if (observed?.ok && (observed.value === 'stopped' || observed.value === 'setup-stopped'))
+        store.recordVmState(computer.id, 'stopped');
+    }
     return { computers: list() };
   }
   if (input.id !== undefined && !computerIdPattern.test(input.id)) throw Error('Provide an exact VM ID.');

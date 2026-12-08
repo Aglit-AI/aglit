@@ -2,6 +2,7 @@ export function inspect(userData: string, chromeRoot?: string): {root: string; i
 export function register(userData: string, file?: string, node?: string, channel?: 'managed' | 'store'): string;
 export function nativeManifest(browser?: string): string;
 export function refreshExistingRegistration(userData: string, node?: string): boolean;
+export function replaceRetiredAglitRegistration(userData: string): boolean;
 export function resolveMacChromeBundle(): string;
 export function resolveConnection(userData: string): Promise<{
   socketPath: string; token: string; extensionId: string;

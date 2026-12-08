@@ -101,7 +101,7 @@ export function initializeMiniComputerCli(
     if (input.action === 'status') return status();
     if (input.action === 'transport-status') return readTransportStatus();
     if (process.platform === 'darwin' && input.action === 'browser-setup')
-      return setupComputerUseBrowser({managedStore:true});
+      return setupComputerUseBrowser({managedStore:true,soleOwner:true});
     if (process.platform === 'darwin' && input.action === 'browser-status') return getComputerUseBrowserStatus();
     if (process.platform === 'darwin' && input.action === 'host-access-grant')
       return account.enableHostGranted(current => verifyHostGrant(input.grant, input.signature, current));
