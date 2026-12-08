@@ -1,5 +1,11 @@
 #!/usr/bin/env node
 'use strict';
+// Earlier npm-free installs wrote an `aglit` shim that preferred the physical
+// Production launcher whenever its file existed, even after that installation's
+// CLI and runtime were removed, so `aglit` failed instead of reaching this mini
+// computer. The Desktop runs this entry for status checks, so repair it here.
+try { require('../src/runtime-download.cjs').refreshBootstrapShims(); }
+catch (error) { process.stderr.write('Aglit command shim was not refreshed: ' + error.message + '\n'); }
 // Enrolled guest entry. Account and team commands use the same parser and
 // original VM profile as the installed CLI, while lifecycle commands keep their own contract.
 if (['init', 'access', 'teams', 'devices', '--help', '-h'].includes(process.argv[2])) {
