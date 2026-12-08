@@ -14,6 +14,10 @@ export class HostedRelayState {
   async fetch(request: Request): Promise<Response> {
     const path = new URL(request.url).pathname;
     if (path === '/enrollment') return this.updateEnrollment(request);
+    // Internal presence read for the device list: whether this computer's Desktop
+    // holds its relay socket now. Reachable only through the worker binding.
+    if (path === '/presence' && request.method === 'GET')
+      return Response.json({ connected: this.state.getWebSockets('desktop').length > 0 }, { headers: { 'Cache-Control': 'no-store' } });
     const ownerUserId = request.headers.get('x-aglit-relay-owner');
     const fingerprint = request.headers.get('x-aglit-relay-fingerprint');
     const probe = path === '/probe';
