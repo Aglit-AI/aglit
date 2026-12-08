@@ -45,8 +45,10 @@ function tailscaleCli(env) {
 async function readTailscaleHost(cli = tailscaleCli(process.env)) {
   const status = cli.read(await cli.run(['status', '--json']));
   const dnsName = status.Self?.DNSName?.replace(/\.$/, '');
-  if (status.BackendState !== 'Running' || status.Self?.Online !== true ||
-      !/^[a-z0-9-]+\.[a-z0-9-]+\.ts\.net$/.test(dnsName || ''))
+  // Self.Online tracks the coordination server and flickers on relayed (DERP) networks while
+  // the tailnet keeps carrying traffic. Treating that flicker as signed out took the device's
+  // private route, and every model account behind it, offline. Running + a tailnet name is enough.
+  if (status.BackendState !== 'Running' || !/^[a-z0-9-]+\.[a-z0-9-]+\.ts\.net$/.test(dnsName || ''))
     throw Error('Sign in to Tailscale on this computer before enabling Anywhere Access');
   return dnsName;
 }
