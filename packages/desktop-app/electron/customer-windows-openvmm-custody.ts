@@ -359,7 +359,18 @@ if([AglitPrivateGuestFile]::Exists($file)){$existing=[AglitPrivateGuestFile]::Re
    let settled=false;
    const finish=(error?:Error)=>{if(settled)return;settled=true;clearTimeout(timer);c.off('close',closed);error?reject(error):resolve();};
    let requestFailure:Error|undefined;
-   const closed=()=>finish(),timer=setTimeout(()=>finish(requestFailure??Error('Graceful OpenVMM shutdown remains unconfirmed')),180000);
+   // A guest that never runs the shutdown (hung boot, dead sshd) used to leave the
+   // engine running and the CLI unable to stop or restart it (Eglit, 2026-12-08).
+   // After the graceful window, power off through this owner's engine pipe, then
+   // end the engine process; disk, TPM and identity are kept either way.
+   let forced:NodeJS.Timeout|undefined;
+   const closed=()=>{if(forced)clearTimeout(forced);finish();},timer=setTimeout(()=>{
+    try{if(c.exitCode===null&&c.stdin?.writable)c.stdin.write('quit\n');}catch{/* Fall through to the process stop. */}
+    forced=setTimeout(()=>{
+     try{if(c.exitCode===null&&c.signalCode===null)c.kill();}catch{/* Reported below. */}
+     forced=setTimeout(()=>finish(requestFailure??Error('Graceful OpenVMM shutdown remains unconfirmed')),15000);
+    },30000);
+   },180000);
    c.once('close',closed);
    if(c.exitCode!==null||c.signalCode!==null){finish();return;}
    void request().catch(error=>{requestFailure=error instanceof Error?error:Error('Original OpenVMM shutdown unavailable');});
