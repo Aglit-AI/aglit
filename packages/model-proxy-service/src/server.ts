@@ -5394,11 +5394,12 @@ const handleProxyRequest = async (
       (req.method === 'POST' && (pathname === '/v1/responses' || pathname === '/backend-api/codex/responses')) ||
       (req.method === 'GET' && (pathname === '/v1/models' || pathname === '/backend-api/codex/models'));
     const grokRequest = req.method === 'POST' && isGrokRequestedModel(requestedModel);
+    const requiresOAuthAccount = /^(?:models\/)?(?:claude|gemini)(?:[-\/]|$)/i.test(requestedModel ?? '');
     const teamGrokHomes = grokRequest && teamScope ? resolveTeamGrokHomes(config, teamScope.poolId) : new Map<string, string>();
     if (!teamDispatch || !teamScope || config.allowUnsignedRequests || config.backend !== 'codex' ||
         codexPool.poolId === 'default' || (grokRequest ? teamGrokHomes.size === 0 : codexPool.homes.length === 0) ||
         codexPool.poolId !== teamScope.poolId || !allowedPath ||
-        (req.method === 'POST' && (!requestedModel ||
+        (req.method === 'POST' && (!requestedModel || requiresOAuthAccount ||
           requestedModel === GLM_FALLBACK_MODEL))) {
       json(res, 403, { error: 'team_pool_unavailable', message: 'The Aglit Account Pool is unavailable for this request.' });
       return;

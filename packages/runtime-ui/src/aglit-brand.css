@@ -647,7 +647,8 @@ html.dark {
 .aglit-stream-tray-root:not([data-open]) .aglit-stream-tray-row { zoom: 0.6; gap: 10px; }
 /* Undo most of the shrink on the title and live dot so they stay readable. */
 .aglit-stream-tray-root:not([data-open]) :is(.stream-preview-label, [role='status'][aria-label='Live']) { zoom: 1.5; }
-.aglit-stream-tray-root:not([data-open]) :is([data-testid='open-stream-audit'], [data-testid='collapsed-preview-loading'] > div) { display: none; }
+.aglit-stream-tray-root:not([data-open]) [data-testid='open-stream-audit'] { display: none; }
+.aglit-stream-tray-root:not([data-open]) [data-testid='collapsed-preview-loading'] > div { zoom: 1.5; }
 .aglit-stream-tray-root:not([data-open]) .stream-preview-card { transition: transform 120ms var(--aglit-ease-out); }
 .aglit-stream-tray-root:not([data-open]) .stream-preview-card:active { transform: scale(0.97); }
 .aglit-stream-tray-root:not([data-open]) .aglit-horizontal-scrollbar { display: none; }

@@ -2320,6 +2320,11 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     reassignmentEmployees.find(employee =>
       employee.deviceId === target.deviceId && employee.employeeId === target.employeeId
     )?.name;
+  // " (gpt-6.2-sol, high)": what each side ran at the hand-off; empty when unknown.
+  const reassignmentModel = (target: TaskReassignmentActivity['source']) => {
+    const parts = [target.model, target.reasoningEffort].filter(Boolean);
+    return parts.length ? ` (${parts.join(', ')})` : '';
+  };
 
   // Get user info for variable substitution in streaming text
   const { user } = useAuth();
@@ -3862,8 +3867,8 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       return (
         <div className="px-1 sm:px-3">
           <TaskActivityCard icon={ArrowRightLeft} navigation={null}>
-            {reassignmentName(move.source) || 'The previous agent'} re-assigned this task to{' '}
-            {reassignmentName(move.destination) || 'the receiving agent'}
+            {reassignmentName(move.source) || 'The previous agent'}{reassignmentModel(move.source)} handed task off to{' '}
+            {reassignmentName(move.destination) || 'the receiving agent'}{reassignmentModel(move.destination)}
           </TaskActivityCard>
           {skippedHistoryHandoffIds?.includes(move.id) ? (
             <p className="mt-1 text-xs text-slate-500">

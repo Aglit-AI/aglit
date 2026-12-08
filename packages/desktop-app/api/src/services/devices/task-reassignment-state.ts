@@ -72,13 +72,57 @@ export function readTaskReassignmentConfig(sessionPath: string): {
   }
 }
 
+const displayLabel = (value: unknown) =>
+  typeof value === 'string' && value.trim() && value.length <= 128 ? value.trim() : undefined;
+const labels = (modelValue: unknown, effortValue: unknown) => {
+  const model = displayLabel(modelValue), reasoningEffort = displayLabel(effortValue);
+  return model || reasoningEffort ? { ...(model ? { model } : {}), ...(reasoningEffort ? { reasoningEffort } : {}) } : undefined;
+};
+
+/** What the sending chat ran, for the hand-off card. Display only. The latest reply's own
+ * metadata wins; the chat's saved choice covers a chat with no reply yet. */
+export function readReassignmentSourceModel(sessionPath: string): { model?: string; reasoningEffort?: string } | undefined {
+  const fromReply = lastReplyModel(sessionPath);
+  if (fromReply) return fromReply;
+  try {
+    const { value: config } = parseSessionConfigPayload<{ providerSettings?: { chatModel?: unknown; reasoningEffort?: unknown } }>(
+      fs.readFileSync(path.join(sessionPath, 'session-config.json'), 'utf8'));
+    return labels(config?.providerSettings?.chatModel, config?.providerSettings?.reasoningEffort);
+  } catch { return undefined; }
+}
+
+/** Model and reasoning on the chat's latest assistant reply, from its newest timeline chunks.
+ * An unreadable timeline just leaves the hand-off card without a model. */
+function lastReplyModel(sessionPath: string): { model?: string; reasoningEffort?: string } | undefined {
+  try {
+    const directory = path.join(sessionPath, 'timeline');
+    const chunks = fs.readdirSync(directory).filter(name => /^chunk-\d+\.jsonl$/.test(name)).sort().reverse().slice(0, 3);
+    for (const chunk of chunks) {
+      const file = path.join(directory, chunk);
+      const stat = fs.lstatSync(file);
+      if (!stat.isFile() || stat.size > 16 * 1024 * 1024) continue;
+      for (const line of fs.readFileSync(file, 'utf8').split('\n').reverse()) {
+        if (!line.includes('"assistant"')) continue;
+        let entry: { role?: unknown; metadata?: Record<string, unknown> };
+        try { entry = JSON.parse(line); } catch { continue; }
+        if (entry.role !== 'assistant') continue;
+        const found = labels(entry.metadata?.model ?? entry.metadata?.chatModel,
+          entry.metadata?.reasoningEffort ?? entry.metadata?.reasoning_effort);
+        if (found?.model) return found;
+      }
+    }
+  } catch { /* No timeline yet. */ }
+  return undefined;
+}
+
 export function parseTaskReassignmentHistory(value: unknown): TaskReassignmentActivity[] {
   const validTarget = (target: unknown): target is TaskReassignmentActivity['source'] => {
     if (!target || typeof target !== 'object') return false;
     const entry = target as Record<string, unknown>;
     return [entry.deviceId, entry.employeeId, entry.sessionId].every(id =>
       typeof id === 'string' && id.trim().length > 0 && id.length <= 256
-    ) && (entry.name === undefined || typeof entry.name === 'string' && entry.name.length <= 256);
+    ) && (entry.name === undefined || typeof entry.name === 'string' && entry.name.length <= 256) &&
+      [entry.model, entry.reasoningEffort].every(label => label === undefined || displayLabel(label) !== undefined);
   };
   return Array.isArray(value) ? value.filter((entry): entry is TaskReassignmentActivity =>
     entry && typeof entry.id === 'string' && entry.id.length <= 256 &&
@@ -102,13 +146,18 @@ export function getTaskReassignmentHistory(
   }]);
 }
 
-export function taskReassignmentActivity(task: TaskReassignment, at: number): TaskReassignmentActivity {
+export function taskReassignmentActivity(
+  task: TaskReassignment, at: number, sourceModel?: { model?: string; reasoningEffort?: string },
+): TaskReassignmentActivity {
+  const destinationModel = task.modelSettings;
   return {
     id: task.requestId,
     at,
     source: { deviceId: task.sourceDeviceId, employeeId: task.sourceEmployeeId,
-      sessionId: task.sourceSessionId, name: task.sourceName },
-    destination: { ...task.destination, name: task.destinationName },
+      sessionId: task.sourceSessionId, name: task.sourceName, ...sourceModel },
+    destination: { ...task.destination, name: task.destinationName,
+      ...(destinationModel?.chatModel ? { model: destinationModel.chatModel } : {}),
+      ...(destinationModel?.reasoningEffort ? { reasoningEffort: destinationModel.reasoningEffort } : {}) },
   };
 }
 const id = (value: string) => {

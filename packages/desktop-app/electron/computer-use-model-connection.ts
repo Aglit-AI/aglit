@@ -1,5 +1,6 @@
 import { antigravityConnection } from '@aglit-ai/runtime-api/node/providers/antigravity-acp';
 import { codexAccountQuotaAvailable, invalidateCodexAccountQuota } from './codex-account-quota';
+import { unavailableModelAccount } from '../api/src/services/provider/model-account-unavailable';
 import { createOriginalGrokCredentialReader } from '@aglit-ai/runtime-api/node/providers/original-grok-credential';
 import { discoveredGrokConnection } from '@aglit-ai/runtime-api/node/providers/discovered-grok-connection';
 import { nativeInferenceBinding } from './native-inference-binding';
@@ -200,7 +201,7 @@ export async function localCodexModelConnection(ownerId: string, assertOwner: ()
       await assertOwner();
       if (!models.some(value => value.id === request.model) || signal.aborted) throw Error('Model unavailable for this account');
       const current = await readAccount();
-      if (!current.available) throw Error('Model account quota unavailable');
+      if (!current.available) return unavailableModelAccount(current.quota);
       const transport = createLiteLLMAccountTransport({ ownerId, accountId, provider: 'codex',
         python: getVenvPythonPath('litellm'), prepare: ensureModelPythonRuntime, signal: lifetime.signal, assertOwner, readBinding });
       try {

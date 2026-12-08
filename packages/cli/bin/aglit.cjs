@@ -554,7 +554,10 @@ async function main() {
   ui.finish('Done');
 }
 
-function run() { return main().catch(error => {
+function run() { return Promise.resolve().then(() => {
+  require('../src/windows-command-shims.cjs').repairWindowsCommandShims();
+  return main();
+}).catch(error => {
   // A capacity wait (75) already printed its waiting frame; adding a line after
   // it would hide the wait from Pipelines, which requires the frame to be last.
   if (!error.cancelled && error.exitCode !== 75) process.stderr.write(`aglit: ${error.message}\n`);

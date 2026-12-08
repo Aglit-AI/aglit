@@ -278,11 +278,17 @@ export interface SessionRecording {
 /**
  * Session-level context information
  */
+/** One side of a task hand-off. `model` and `reasoningEffort` name what that agent ran
+ * when the task moved; older records omit them and readers fall back to message metadata. */
+export type TaskReassignmentParty = {
+  sessionId: string; employeeId: string; deviceId: string; name?: string;
+  model?: string; reasoningEffort?: string;
+};
 export type TaskReassignmentActivity = {
   id: string;
   at: number;
-  source: { sessionId: string; employeeId: string; deviceId: string; name?: string };
-  destination: { sessionId: string; employeeId: string; deviceId: string; name?: string };
+  source: TaskReassignmentParty;
+  destination: TaskReassignmentParty;
 };
 
 export interface SessionModelUsage {

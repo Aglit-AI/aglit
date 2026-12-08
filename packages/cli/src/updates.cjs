@@ -195,6 +195,7 @@ function writeStartup() {
 // next activation. Refresh it once per installed runtime when the current CLI
 // sees that runtime serving.
 function refreshWindowsLaunchers(current) {
+  require('./windows-command-shims.cjs').repairWindowsCommandShims();
   if (process.platform !== 'win32' || installation.development || installation.miniComputer) return;
   const installed = installation.readInstallation();
   if (!current?.running || current.version !== installed.version) return;

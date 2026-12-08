@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { NotificationActions } from './notifications/NotificationActions';
 import { glassButtonClass, glassPrimaryClass } from './glass/LiquidGlass';
@@ -11,7 +11,7 @@ import { ActionResultLine, failedOutcome, type ActionOutcome } from './notificat
 import type { OpenTodoChat, SendNotificationAction } from './approvalOversightModel';
 import { ChatScreenStage, clearCardDraft, notificationComposerClass, notificationComposerProps, notificationMessageClass, readComposerAttachments, type StageChrome, useCardDraft } from './notifications/ChatScreenStage';
 import { ChatInputPanel } from './chat/shared/ChatInputPanel';
-import { taskCardCopy } from './tasks/taskCardCopy';
+import { MarkdownRenderer } from './MarkdownRenderer';
 import { useAttachmentStorageKey } from '../stores/attachmentStore';
 import type { SendMessageAttachmentInput } from '../api/runtime-api';
 
@@ -69,7 +69,6 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend, o
   const label = ticket ?? 'the task';
   const attachmentKey = useAttachmentStorageKey(`notification-${sessionId}`, deviceId);
   const latestReply = row.lastReply?.trim();
-  const statusCopy = latestReply ? taskCardCopy(latestReply) : null;
 
   const runAction = async (action: NonNullable<typeof busy>, work: () => Promise<void>) => {
     if (inFlight.current) return;
@@ -137,13 +136,11 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend, o
     row, disabled: locked, onSend, onDismissNotification,
     onResolved: () => { clearCardDraft(draftKey); onResolved(); },
   });
-  const card = (preview: ReactNode) => <>
+  const card = <>
     {chrome.header}
     <div data-swipe-ignore className={notificationMessageClass}>
-      <p>Stopped with {row.openTodoCount} {row.openTodoCount === 1 ? 'step' : 'steps'} unfinished.</p>
-      <p>{statusCopy?.outcome ?? 'The employee stopped before finishing; this card does not have a clear reason.'}</p>
-      {preview}
-      <p>{statusCopy?.next ?? 'You need to: press Resume on the task card, or send instructions from this notification.'}</p>
+      {latestReply ? <MarkdownRenderer content={latestReply} /> : <p>No agent message available.</p>}
+      {latestReply && row.lastReplyTruncated && <p>Open the task chat to read the full message.</p>}
     </div>
     <NotificationActions>
     <div className="space-y-2">
@@ -170,6 +167,6 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend, o
     </NotificationActions>
   </>;
 
-  return <ChatScreenStage scope={scope} top={chrome.top} onOpenScreen={chrome.onOpenScreen}
+  return <ChatScreenStage cardOnly scope={scope} top={chrome.top}
     card={card} />;
 }
