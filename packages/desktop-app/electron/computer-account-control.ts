@@ -44,7 +44,10 @@ export function createComputerAccountControl(deps: {
     const headers: Record<string, string> = current.user.provider === 'oidc'
       ? createBearerAuthHeaders(token) as Record<string, string>
       : { Cookie: `aglit_session_id=${encodeURIComponent(credentials.sessionId)}`, 'X-AGLIT-CSRF': credentials.csrfToken };
-    return { userId: current.user.id, email: current.user.email, headers, origin };
+    // A one-way marker of the current account session, so a fresh sign-in can be told
+    // apart from the stored one without exposing the session.
+    const session = createHash('sha256').update(credentials.sessionId).digest('hex').slice(0, 16);
+    return { userId: current.user.id, email: current.user.email, headers, origin, session };
   }
 
   async function publicRequest(route: string, input: Record<string, unknown>, method: 'GET' | 'POST' | 'DELETE' = 'GET', expectedUserId?: string) {
@@ -72,10 +75,12 @@ export function createComputerAccountControl(deps: {
     return response.json();
   }
 
-  async function disable() {
+  async function disable(by: 'anywhere_access_disabled' | 'account_signed_out' = 'anywhere_access_disabled') {
     await sshTunnels(storage).stop();
     await settings.updateSettings({ enableAnywhereAccess: false });
-    await container.resolve(RemoteSessionService).revokeAllSessions('anywhere_access_disabled');
+    // Turning Anywhere Access off keeps paired keys trusted. A sign-out the person
+    // chooses revokes them, so every device pairs again with its code.
+    await container.resolve(RemoteSessionService).revokeAllSessions(by);
     await remote.stopComputerUseRemoteAccess();
     const config = await settings.getSettings();
     let cloudRevocation = 'not-registered';
@@ -89,6 +94,16 @@ export function createComputerAccountControl(deps: {
   }
 
   const teams = (expectedUserId?: string) => createTeamAccessClient(body => publicRequest('/team/access', body ?? {}, body ? 'POST' : 'GET', expectedUserId));
+  // A chosen sign-out also clears the keys this computer stored to reach other
+  // computers, so signing back in pairs again with each computer's code.
+  const forgetPairingKeys = async (userId: string) => {
+    const owned = (key: string, prefix: unknown[]) => key.startsWith(JSON.stringify(prefix).slice(0, -1) + ',');
+    for (const key of await storage.list('security/peer-recovery-clients'))
+      if (owned(key, [userId]) || owned(key, ['native', userId])) await storage.delete('security/peer-recovery-clients', key);
+    for (const key of await storage.list('security/team-client-grants'))
+      if (owned(key, [userId])) await storage.delete('security/team-client-grants', key);
+    await storage.delete('security/team-client-identities', userId);
+  };
   const forgetRegistration = async () => {
     await storage.delete('computer-use', 'team');
     await storage.delete('computer-use', 'pending-team-setup');
@@ -108,16 +123,16 @@ export function createComputerAccountControl(deps: {
   async function run(input: Record<string, string>, approvalSignal?: AbortSignal): Promise<unknown> {
     switch (input.action) {
       case 'account-sign-out': {
-        await account();
+        const { userId } = await account();
         await require('./computer-use-sign-out.cjs').signOutComputerUse({
           registeredDevice: async () => {
             const config = await settings.getSettings();
             return config.remoteAccessDeviceId && await storage.get('computer-use','registration-owner') ? config.remoteAccessDeviceId : null;
-          }, disable,
+          }, disable: () => disable('account_signed_out'),
           isDisabled: async () => !(await settings.getSettings()).enableAnywhereAccess,
           revoke: async (deviceId: string) => publicRequest('/users/me/devices/:deviceId', {deviceId}, 'DELETE'),
           logout: () => local('POST','/oauth/logout'),
-          forgetRegistration,
+          forgetRegistration: async () => { await forgetPairingKeys(userId); await forgetRegistration(); },
         });
         return status();
       }
