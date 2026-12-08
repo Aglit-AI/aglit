@@ -8277,6 +8277,13 @@ export class TaskExecutionService {
         : null;
     if (!terminalReason) return false;
 
+    if (terminalReason.type === 'handoff' && terminalReason.action === 'request_clarification') {
+      const employeeId = getConfiguredTaskEmployeeId(task);
+      if (employeeId && (await this.hasLivePausedTaskQuestion(task, run, employeeId, run.sessionId))) {
+        return false;
+      }
+    }
+
     try {
       const handoffResult = await this.recordUserHandoffRunningTaskRun(
         task,
