@@ -572,8 +572,10 @@ function start({watchStartup = true} = {}) {
   if (process.platform === 'win32') run(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command',
     '$p=[Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent()); if($p.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){throw "Run aglit init from a non-elevated interactive user terminal"}' +
     // Name files an elevated shell left owned by Administrators, with the fix,
-    // instead of letting Desktop fail later on native custody.
-    ';$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User;$foreign=@();foreach($d in @($env:AGLIT_PRIVATE_ROOT,$env:AGLIT_PRIVATE_PROFILE)|Select-Object -Unique){if(!(Test-Path -LiteralPath $d)){continue};foreach($i in @(Get-Item -LiteralPath $d -Force)+@(Get-ChildItem -LiteralPath $d -Force)){$o=(Get-Acl -LiteralPath $i.FullName).GetOwner([Security.Principal.SecurityIdentifier]);if($o.Value -ne $sid.Value){$foreign+=$i.FullName}}}' +
+    // instead of letting Desktop fail later on native custody. Each one is first
+    // taken back without elevation: the inherited ACL grants the user WRITE_OWNER,
+    // so an update relaunch no longer leaves the computer stopped (Eglit, 2026-12-08).
+    ';$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User;$foreign=@();foreach($d in @($env:AGLIT_PRIVATE_ROOT,$env:AGLIT_PRIVATE_PROFILE)|Select-Object -Unique){if(!(Test-Path -LiteralPath $d)){continue};foreach($i in @(Get-Item -LiteralPath $d -Force)+@(Get-ChildItem -LiteralPath $d -Force)){$o=(Get-Acl -LiteralPath $i.FullName).GetOwner([Security.Principal.SecurityIdentifier]);if($o.Value -ne $sid.Value){& icacls $i.FullName /setowner $sid.Translate([Security.Principal.NTAccount]).Value /T /C /Q *>$null;$o=(Get-Acl -LiteralPath $i.FullName).GetOwner([Security.Principal.SecurityIdentifier]);if($o.Value -ne $sid.Value){$foreign+=$i.FullName}}}}' +
     ';if($foreign.Count){throw ("$($foreign.Count) item(s) in Aglit\u0027s folder are not owned by "+$sid.Translate([Security.Principal.NTAccount]).Value+", so Aglit cannot start. An elevated shell (Windows OpenSSH sessions are elevated) wrote them. From an elevated shell run: icacls `""+$env:AGLIT_PRIVATE_ROOT+"`" /setowner `""+$sid.Translate([Security.Principal.NTAccount]).Value+"`" /T /C /Q  First items: "+(($foreign|Select-Object -First 5) -join \u0027; \u0027))}'],
     { env: { ...process.env, AGLIT_PRIVATE_ROOT: root, AGLIT_PRIVATE_PROFILE: profile } });
   const installed = readInstallation();
