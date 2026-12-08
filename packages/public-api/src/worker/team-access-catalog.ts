@@ -41,7 +41,7 @@ export function transferredEnrollment(env: TeamAccessEnv, ownerId: string, devic
 }
 
 export type EnrollmentTransferOperation = {
-  action: 'read_enrollment_transfers';
+  action: 'read_enrollment_transfers' | 'read_enrollment_retirements';
   identities: readonly EnrollmentIdentityLookup[];
 };
 export type EnrollmentTransferResult = { blocked: (string | null)[] };
