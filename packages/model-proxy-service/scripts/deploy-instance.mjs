@@ -649,6 +649,10 @@ if [ -z "$configured_team_pool_ids" ] && [ -f "$configuration_plist" ]; then
   configured_team_pool_ids="$(/usr/libexec/PlistBuddy -c 'Print :EnvironmentVariables:MODEL_PROXY_TEAM_POOL_IDS' "$configuration_plist" 2>/dev/null || true)"
 fi
 configured_team_usage_path=${JSON.stringify(teamUsagePath || '')}
+configured_team_grok_homes_json=""
+if [ -f "$plist" ] && [ ! -L "$plist" ] && [ "$(stat -f %u "$plist")" = "$(id -u)" ]; then
+  configured_team_grok_homes_json="$(/usr/libexec/PlistBuddy -c "Print :EnvironmentVariables:MODEL_PROXY_TEAM_GROK_HOMES_JSON" "$plist" 2>/dev/null || true)"
+fi
 if [ -z "$configured_team_usage_path" ] && [ -f "$configuration_plist" ]; then
   configured_team_usage_path="$(/usr/libexec/PlistBuddy -c 'Print :EnvironmentVariables:MODEL_PROXY_TEAM_USAGE_PATH' "$configuration_plist" 2>/dev/null || true)"
 fi
@@ -736,6 +740,10 @@ fi
 if [ -n "$configured_team_pool_ids" ]; then
   printf '    <key>MODEL_PROXY_TEAM_POOL_IDS</key>\n' >> "$plist"
   printf '    <string>%s</string>\n' "$configured_team_pool_ids" >> "$plist"
+fi
+if [ -n "$configured_team_grok_homes_json" ]; then
+  escaped_team_grok_homes="$(printf %s "$configured_team_grok_homes_json" | sed -e "s/&/\\&amp;/g" -e "s/</\\&lt;/g" -e "s/>/\\&gt;/g")"
+  printf "    <key>MODEL_PROXY_TEAM_GROK_HOMES_JSON</key>\n    <string>%s</string>\n" "$escaped_team_grok_homes" >> "$plist"
 fi
 if [ -n "$configured_team_usage_path" ]; then
   printf '    <key>MODEL_PROXY_TEAM_USAGE_PATH</key>\n' >> "$plist"

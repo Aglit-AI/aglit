@@ -1,5 +1,8 @@
 const REMOTE_AUTH_CHECK_RETRY_REASONS = new Set([
   'invalid_session',
+  // A stale token or a session another client replaced: re-bootstrap once, silently.
+  'invalid_signature',
+  'revoked',
   'missing_session',
   'missing_signing_key',
   'signing_key_missing',
