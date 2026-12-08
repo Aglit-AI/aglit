@@ -477,6 +477,7 @@ const ACTIVE_GENERATION_HEALTH_MONITOR_INTERVAL_MS = 10_000;
 // A first-run setup generation is spawned moments before the startup probe and
 // can need several seconds to listen (longer inside a cold VM).
 const PENDING_SETUP_STARTUP_HEALTH_DEADLINE_MS = 90_000;
+const REUSED_GENERATION_PID_SLACK_MS = 120_000;
 const PENDING_SETUP_STARTUP_HEALTH_RETRY_MS = 1_000;
 const PROMOTION_ACTIVE_RECOVERY_SUPPRESSION_MS =
   PROMOTE_TIMEOUT_MS +
@@ -3054,6 +3055,7 @@ export class RuntimeGenerationSupervisor {
     // the only live origin for the named tunnel while this replacement supervisor is
     // recovering state. ensureCloudflareTunnel() will preserve a healthy orphaned
     // connector, or replace it after the new connector has verified public health.
+    await this.retireReusedGenerationPids();
     if (!this.options.developmentEntryPath) await this.reapUntrackedAglitAppRoots('startup');
 
     const pendingDevelopment = this.getActiveGeneration();
@@ -6774,10 +6776,14 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     if (!generation.pid || isPidAlive(generation.pid)) {
       return true;
     }
+    this.markGenerationProcessExited(generation, 'Generation process is no longer running');
+    return false;
+  }
 
+  private markGenerationProcessExited(generation: RuntimeGeneration, error: string): void {
     generation.status = 'failed';
     generation.stoppedAt = now();
-    generation.lastError = 'Generation process is no longer running';
+    generation.lastError = error;
     generation.lastHealth = {
       ok: false,
       mainOk: false,
@@ -6797,7 +6803,31 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       }
     }
     this.persistState();
-    return false;
+  }
+
+  /**
+   * A persisted generation pid can name an unrelated process after a reboot (a customer
+   * guest kept a dead pending setup generation "alive" through a macOS XPC service that
+   * reused its pid, so no runtime ever started). A reused pid is always born after its
+   * generation was spawned; retire such generations before startup selects one.
+   */
+  private async retireReusedGenerationPids(): Promise<void> {
+    if (process.platform !== 'darwin') return;
+    const tracked = Object.values(this.state.generations).filter(generation =>
+      generation.pid && generation.status !== 'stopped' && generation.status !== 'failed' &&
+      Number.isFinite(generation.startedAt) && isPidAlive(generation.pid));
+    if (tracked.length === 0) return;
+    let occurrences: Map<number, ProviderProcessOccurrence>;
+    try { occurrences = await readProviderProcessOccurrences(tracked.map(generation => generation.pid!)); }
+    catch { return; }
+    for (const generation of tracked) {
+      const occurrence = occurrences.get(generation.pid!);
+      const born = occurrence ? Date.parse(occurrence.createdAt) : NaN;
+      // ps lstart has one-second resolution; allow spawn and clock slack.
+      if (!Number.isFinite(born) || born <= generation.startedAt + REUSED_GENERATION_PID_SLACK_MS) continue;
+      console.warn(`[DeploySupervisor] Generation ${generation.id} pid ${generation.pid} now belongs to ${occurrence!.executablePath}, born after the generation started; retiring it`);
+      this.markGenerationProcessExited(generation, 'Generation process is no longer running (pid reused)');
+    }
   }
 
 
