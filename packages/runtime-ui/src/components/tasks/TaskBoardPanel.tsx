@@ -1,6 +1,7 @@
 /* eslint-disable max-lines */
 import React from 'react';
 import { taskCardCopy } from './taskCardCopy';
+import { TaskWaitingReason } from './TaskWaitingReason';
 import { HorizontalScrollbar } from '../shared/HorizontalScrollbar';
 import { AnchoredMenu } from '../AnchoredMenu';
 import { ResponsiveOverlayMenuItem } from '../ResponsiveOverlay';
@@ -1282,8 +1283,10 @@ export function TaskBoardPanel({
                       outcome: 'Paused until you reply.',
                       next: 'You need to: reply in the task chat.',
                     } : blockedReason ? taskCardCopy(blockedReason) ?? (blockedReason === getTaskWaitingReason(summary) ? {
-                      outcome: 'Paused until the condition in Details is met.',
+                      // The task's own condition is the outcome; it renders inline and expandable.
+                      outcome: blockedReason,
                       next: 'Nothing needed from you',
+                      inlineReason: true,
                     } : null) : null;
                     const pendingApprovalId =
                       column.id === 'paused' ? getPendingApprovalId(summary) : null;
@@ -1464,9 +1467,9 @@ export function TaskBoardPanel({
                               ) : (
                                 <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                               )}
-                              {blockedCopy ? <div className="min-w-0 break-words">
-                                <p>{blockedCopy.outcome}</p>
-                                {blockedReason && <details onClick={event => event.stopPropagation()}>
+                              {blockedCopy ? <div className="min-w-0 flex-1 break-words">
+                                {'inlineReason' in blockedCopy ? <TaskWaitingReason text={blockedCopy.outcome} /> : <p>{blockedCopy.outcome}</p>}
+                                {blockedReason && !('inlineReason' in blockedCopy) && <details onClick={event => event.stopPropagation()}>
                                   <summary className="cursor-pointer">Details</summary>
                                   <p className="whitespace-pre-wrap">{blockedReason}</p>
                                 </details>}
