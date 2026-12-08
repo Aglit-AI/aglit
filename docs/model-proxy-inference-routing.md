@@ -184,6 +184,14 @@ whose Host VM guests are operated by external demo users and App Review.
   `<userData>/model-pool-hosting-usage.json`. Grant with
   `grant-team-model-pool.mjs --pool-device DEVICE_ID`, or with `modelGateway.teamGrants`
   on a self-hosted server.
+- **Discover hosted models.** A pool-device grant can opt into `models: "hosted"`
+  instead of listing model IDs (`--discover-host-models` in the grant tool).
+  The gateway asks the signed, opted-in host for the available models in its named
+  team pool. Discovery and inference both use that connection; neither searches other
+  connections for a replacement. The host supplies provider and Claude Code capability
+  per model. If it cannot confirm the catalog, the gateway does not offer the pool.
+  Fixed grants stay fixed. Enable discovery only after the host and gateway support it;
+  keep the team, host, attribution and token limits unchanged when migrating a grant.
 - **Quota.** The pool host keeps a rolling 24-hour token count per team in
   `MODEL_PROXY_TEAM_USAGE_PATH` (device-owned state) and returns 429
   `team_quota_exhausted` at the signed limit, without switching pools.

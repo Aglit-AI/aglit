@@ -19,7 +19,7 @@ type TeamPoolMetadata = {
   name: string;
   team: { id: string; name: string };
   pool: string;
-  models: { id: string; provider: string }[];
+  models: { id: string; provider: string; claudeCode?: boolean }[];
 };
 
 const METADATA_TTL_MS = 30_000;
@@ -53,7 +53,7 @@ const validMetadata = (value: unknown): value is TeamPoolMetadata => {
   const data = value as TeamPoolMetadata;
   return Boolean(data) && data.object === 'aglit.team_model_pool' && typeof data.team?.id === 'string' &&
     typeof data.team?.name === 'string' && typeof data.pool === 'string' && Array.isArray(data.models) &&
-    data.models.length > 0 && data.models.length <= 32 &&
+    data.models.length > 0 && data.models.length <= 512 &&
     data.models.every(model => typeof model?.id === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(model.id));
 };
 
@@ -94,6 +94,7 @@ export async function aglitAccountPoolConnections(deps: {
     kind: 'local',
     native_voice: false,
     available: true,
+    claudeCodeModels: pool.models.filter(model => model.provider === 'claude' && model.claudeCode === true).map(model => model.id),
     // Served by the pool host; this computer holds no provider credential for it.
     models: pool.models.map(({ id, provider }) => ({
       id, name: id, transport: 'private-endpoint',
