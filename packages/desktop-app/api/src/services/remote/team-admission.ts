@@ -180,6 +180,8 @@ export async function receiveTeamAdmissionFromPeer(storage: FileStorageManager, 
   if (!approved || !team || approved.teamId !== admission.teamId || team.teamId !== admission.teamId) return { accepted: false };
   const issuer = team.computers.find(peer => peer.deviceId === admission.issuerDeviceId);
   if (!issuer || der(issuer.publicKey) !== admission.issuerPublicKey) throw Error('Admission issuer is not a current team computer');
+  // Bound to the roster both computers approved, so a retried copy cannot re-add a computer after the roster changed.
+  if (admission.requestId !== approved.requestId) return { accepted: false };
   await admitEnrollmentComputer(storage, approved.requestId, { deviceId: admission.joinerDeviceId, publicKey: admission.joinerPublicKey });
   publishDeviceChange('team-security');
   return { accepted: true };

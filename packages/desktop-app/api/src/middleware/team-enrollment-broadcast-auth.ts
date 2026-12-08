@@ -24,7 +24,8 @@ export async function authenticateTeamEnrollmentBroadcast(req: Request, res: Res
   try {
     const storage = container.resolve<FileStorageManager>('StorageManager');
     const deviceId = await container.resolve<RemoteAccessService>('RemoteAccessService').getRegisteredDeviceId();
-    const team = await currentEnrollmentTeam(storage, deviceId, true);
+    // An unreadable roster still lets this computer receive an admission offer for itself.
+    const team = await currentEnrollmentTeam(storage, deviceId, true).catch(() => null);
     const body = JSON.stringify(req.body), envelope = parseManagedDeviceEnvelope(req.body);
     // A computer outside this roster may only offer this computer a signed team admission.
     if (!team || team.teamId !== route[1] || !team.computers.some(peer => peer.deviceId === envelope.sourceDeviceId))
