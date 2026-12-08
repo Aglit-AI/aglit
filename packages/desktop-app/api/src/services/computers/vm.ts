@@ -23,6 +23,8 @@ export interface VmModule {
   inspect(computer: VmComputer): Promise<VmResult<VmObservation>>;
   /** Allocate an owned VM, boot it and verify that its guest runtime is ready. */
   provision(computer: VmComputer): Promise<VmResult>;
+  /** True when a previous Desktop died (killed, crashed, computer restarted) while this VM ran, so its engine went with it. */
+  interruptedByHost?(computer: VmComputer): Promise<boolean>;
   /** Start an existing VM and reconnect to its installed guest runtime. */
   start(computer: VmComputer): Promise<VmResult>;
   /** Shut down and confirm exit before releasing capacity. Fails if ownership cannot be verified, shutdown times out or the engine remains active. */

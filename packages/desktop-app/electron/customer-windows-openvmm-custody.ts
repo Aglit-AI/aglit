@@ -145,6 +145,19 @@ export class CustomerWindowsOpenVmmCustody implements CustomerWindowsCustody {
   return{state:'setup',vmId:r.vmId,runtime:'stopped'};
  }
  async readControlState():Promise<'running'|'stopped'|'unavailable'>{return (await this.inspect()).runtime??'unavailable';}
+ /** The engine's running record outlived its process: the Desktop that owned it
+  * was killed, crashed or the computer restarted while the VM ran. An engine that
+  * exits while its Desktop watches (guest shutdown, stop) removes this record. */
+ async interruptedWhileRunning():Promise<boolean>{
+  this.deps.assertRuntime();
+  const r=await this.record();if(!r||live.get(this.root)?.exitCode===null)return false;
+  const file=path.join(this.root,'machines',r.installationId,'running.json');
+  let st:fs.Stats;try{st=fs.lstatSync(file);}catch{return false;}
+  if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.size>4096)return false;
+  let value:any;try{value=JSON.parse(fs.readFileSync(file,'utf8'));}catch{return false;}
+  if(value?.vmId!==r.vmId||!Number.isSafeInteger(value.pid)||value.pid<1||value.pid>0xffffffff)return false;
+  try{process.kill(value.pid,0);return false;}catch(error){return (error as NodeJS.ErrnoException).code==='ESRCH';}
+ }
  async readDisk(){
   await this.native(false);const paths=await this.ownedPaths();
   return JSON.parse(await runCustomerWindowsVerification(customerWindowsVhdxGrowth,{disk:path.join(paths.machine,'system.vhdx'),targetBytes:0,expected:null})) as {bytes:number;identifier:string};

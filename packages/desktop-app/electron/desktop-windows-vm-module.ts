@@ -209,6 +209,13 @@ export function createDesktopWindowsVmModule(input: {
 
   return {
     inspect,
+    async interruptedByHost(computer) {
+      try {
+        await admit();
+        const context = await open(computer);
+        return context ? await context.custody.interruptedWhileRunning() : false;
+      } catch { return false; }
+    },
     provision: computer => connect(computer, true),
     start: computer => connect(computer, false),
     async initializeGuest(computer) {
