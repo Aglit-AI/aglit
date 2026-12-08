@@ -1,7 +1,7 @@
 import { useProjectEmployeeIdentity } from './useProjectEmployeeIdentity';
 import { preserveEditableFocus } from '../../../utils/preserveEditableFocus';
 import { type ReactNode, type Ref, useEffect, useRef, useState } from 'react';
-import { ChevronDown, FolderOpen } from 'lucide-react';
+import { AlertCircle, ChevronDown, FolderOpen } from 'lucide-react';
 import { p1_systemTools } from '../../../generated/tool-client';
 import { ProjectDirectoryPicker } from './ProjectDirectoryPicker';
 import { projectName } from './projectDirectory';
@@ -24,17 +24,21 @@ type Props = {
 };
 const chip = 'inline-flex h-10 min-h-10 min-w-0 max-w-full items-center gap-1.5 rounded-xl border border-[var(--aglit-new-chat-hairline)] bg-[var(--aglit-new-chat-surface)] px-3 text-left font-[inherit] text-[var(--aglit-new-chat-ink)] shadow-[var(--aglit-new-chat-raised-shadow)] transition-colors hover:bg-[var(--aglit-color-raised)] disabled:opacity-50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--aglit-new-chat-hairline-strong)]';
 
-export function ProjectPickerButton({ path, label, disabled, open, onClick }: {
+export function ProjectPickerButton({ path, label, disabled, open, onClick, problem }: {
   path: string | null;
   label?: string;
   disabled?: boolean;
   open: boolean;
   onClick(): void;
+  /** Why the shown project is not open yet; visible on the chip, not only inside the picker. */
+  problem?: string;
 }) {
-  return <button type="button" disabled={disabled} onClick={onClick} className={chip} title={path ?? 'Choose a project'} aria-label={path ? 'Switch project' : 'Choose a project'} aria-haspopup="dialog" aria-expanded={open}>
-    <FolderOpen className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+  const warning = !path && problem ? problem : undefined;
+  return <button type="button" disabled={disabled} onClick={onClick} className={chip} title={warning ?? path ?? 'Choose a project'} aria-label={path ? 'Switch project' : 'Choose a project'} aria-description={warning} aria-haspopup="dialog" aria-expanded={open}>
+    {warning ? <AlertCircle className="h-3.5 w-3.5 shrink-0 text-[var(--aglit-color-danger)]" aria-hidden="true" />
+      : <FolderOpen className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
     <span className="flex min-w-0 flex-col">
-      <span className="text-[10px] font-medium leading-3 text-neutral-500">Project</span>
+      <span className={`text-[10px] font-medium leading-3 ${warning ? 'text-[var(--aglit-color-danger)]' : 'text-neutral-500'}`}>{warning ? 'Project unavailable' : 'Project'}</span>
       <span className="max-w-[220px] truncate text-xs font-medium leading-4">{label || (path ? projectName(path) : 'Select project')}</span>
     </span>
     <ChevronDown className="h-3 w-3 shrink-0 text-neutral-500" aria-hidden="true" />
@@ -104,7 +108,7 @@ export function NewChatProjectCard({ employeeSelector, deviceSelector, deviceSel
       {employeeSelector ? <div className="aglit-new-chat-employee-selector w-44 shrink-0" data-testid="chat-employee-selector-slot">{employeeSelector}</div> : null}
       <div ref={deviceSelectorHostRef} className="shrink-0 empty:hidden" data-testid="chat-device-selector-slot">{deviceSelector}</div>
       <div className="flex shrink-0 items-center gap-2">
-      <ProjectPickerButton path={value} label={projectLabel} disabled={disabled || !employeeId} open={isOpen} onClick={open} />
+      <ProjectPickerButton path={value} label={projectLabel} problem={preferenceError} disabled={disabled || !employeeId} open={isOpen} onClick={open} />
       </div>
     </div>
     {isOpen && employeeId && <ProjectDirectoryPicker key={`${employeeId}:${deviceId ?? ''}:${teamId ?? ''}`} employeeId={employeeId} teamId={teamId} value={value} projects={projects} preferenceError={preferenceError} supported={available} onSelect={onSelect} onClose={close} />}

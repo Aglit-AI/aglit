@@ -23,16 +23,24 @@ import {
 export class TeamAccessDurableObject extends DurableObject {
   async readNewChatProject(employeeId: string) {
     const entries = await this.ctx.storage.get<string>(['new-chat:overall', `new-chat:employee:${employeeId}`]);
+    const overallProjectId = entries.get('new-chat:overall') ?? null;
+    const employeeProjectId = entries.get(`new-chat:employee:${employeeId}`) ?? null;
+    // Names let the composer show the remembered project while the catalog is unreachable.
+    const names = await this.ctx.storage.get<string>([overallProjectId, employeeProjectId]
+      .filter((id): id is string => !!id).map(id => `new-chat:name:${id}`));
     return {
-      overallProjectId: entries.get('new-chat:overall') ?? null,
-      employeeProjectId: entries.get(`new-chat:employee:${employeeId}`) ?? null,
+      overallProjectId,
+      employeeProjectId,
+      overallProjectName: overallProjectId ? names.get(`new-chat:name:${overallProjectId}`) ?? null : null,
+      employeeProjectName: employeeProjectId ? names.get(`new-chat:name:${employeeProjectId}`) ?? null : null,
     };
   }
 
-  async saveNewChatProject(employeeId: string, projectId: string) {
+  async saveNewChatProject(employeeId: string, projectId: string, projectName?: string) {
     await this.ctx.storage.put({
       'new-chat:overall': projectId,
       [`new-chat:employee:${employeeId}`]: projectId,
+      ...(projectName ? { [`new-chat:name:${projectId}`]: projectName } : {}),
     });
   }
 
