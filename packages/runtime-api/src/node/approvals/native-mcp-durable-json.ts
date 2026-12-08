@@ -181,22 +181,42 @@ export function resolveWindowsProcessHelper(runtimeRoot = process.env.AGLIT_RUNT
   return helper;
 }
 
-function windowsInvocation(p: Plan) {
+function windowsInvocation(p: Plan): { bridge: 'helper' | 'powershell'; command: string; args: string[]; input: string } {
   const input = JSON.stringify({ source:p.source,target:p.target,beforeSource:p.beforeSource,beforeTarget:p.beforeTarget,nonce:p.nonce,payload:p.payload,priorHash:p.priorHash });
   const helper = resolveWindowsProcessHelper();
-  if (helper) return { command: helper, args: ['replace-json'], input };
+  if (helper) return { bridge: 'helper', command: helper, args: ['replace-json'], input };
   // Standalone callers outside a Desktop runtime keep the same durable bridge.
   const systemRoot = process.env.SystemRoot;
   if (!systemRoot || !path.isAbsolute(systemRoot)) throw new Error('Windows system bridge unavailable');
-  return { command: path.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+  return { bridge: 'powershell', command: path.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
     args: ['-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(WINDOWS_REPLACE,'utf16le').toString('base64')], input };
+}
+/**
+ * Name the real cause of an unconfirmed Windows replacement. Never return an
+ * empty detail: callers surface this text to the person who sent the message.
+ */
+export function windowsReplacementFailure(outcome: {
+  bridge: 'helper' | 'powershell'; status?: number | null; signal?: string | null;
+  error?: (Error & { code?: unknown }) | null; stdout?: string; stderr?: string;
+}): Error {
+  const stderr = (outcome.stderr ?? '').trim().split(/\r?\n/).filter(Boolean).slice(-3).join(' ');
+  const code = outcome.error?.code;
+  const exit = outcome.signal ? `signal ${outcome.signal}`
+    : typeof outcome.status === 'number' ? `exit ${outcome.status}`
+    : typeof code === 'number' ? `exit ${code}` : 'no exit status';
+  const reason = stderr
+    || (code === 'ETIMEDOUT' || outcome.signal === 'SIGTERM' ? 'timed out after 15 s' : '')
+    || (typeof code === 'string' ? code : '')
+    || outcome.error?.message.trim().split(/\r?\n/).pop()
+    || ((outcome.stdout ?? '').trim() ? 'replacement confirmation did not match' : 'no replacement confirmation was printed');
+  return new Error(`Windows replacement unconfirmed (${outcome.bridge}, ${exit}): ${reason}`);
 }
 function commitSync(p: Plan): void {
   if (process.platform === 'win32') {
     const call = windowsInvocation(p);
     const result = spawnSync(call.command,call.args,{input:call.input,encoding:'utf8',windowsHide:true,timeout:15000,maxBuffer:65536});
     if (result.error || result.status !== 0 || result.stdout.trim() !== p.nonce)
-      throw new Error('Windows replacement unconfirmed: ' + (result.error?.message ?? result.stderr.trim()));
+      throw windowsReplacementFailure({ bridge: call.bridge, status: result.status, signal: result.signal, error: result.error, stdout: result.stdout, stderr: result.stderr });
     return;
   }
   if (p.beforeSource) { fs.renameSync(p.beforeSource,p.beforeTarget!); flushDirectorySync(path.dirname(p.target)); }
@@ -208,7 +228,8 @@ async function commitAsync(p: Plan): Promise<void> {
     const call = windowsInvocation(p);
     await new Promise<void>((resolve,reject) => {
       const child = execFile(call.command,call.args,{encoding:'utf8',windowsHide:true,timeout:15000,maxBuffer:65536},(error,stdout,stderr) => {
-        if (error || stdout.trim() !== p.nonce) reject(new Error('Windows replacement unconfirmed: ' + (error?.message ?? stderr.trim())));
+        if (error || stdout.trim() !== p.nonce)
+          reject(windowsReplacementFailure({ bridge: call.bridge, status: error ? null : 0, signal: error?.signal ?? null, error, stdout, stderr }));
         else resolve();
       });
       child.stdin?.end(call.input);
@@ -240,7 +261,23 @@ export function replaceJsonFileDurablySync(target: string, payload: string): voi
   commitSync(p);
   if (p.beforeTarget) fs.unlinkSync(p.beforeTarget);
 }
+// Concurrent writers of one file (for example session activity and terminal
+// state on session-config.json) must not overlap: each replacement checks the
+// prior bytes, and on Windows an in-flight replacement holds the target open.
+const durableReplaceQueue = new Map<string, Promise<void>>();
+function durableReplaceKey(target: string): string {
+  const resolved = path.resolve(target);
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
 export async function replaceJsonFileDurably(target: string, payload: string): Promise<void> {
+  const key = durableReplaceKey(target);
+  const run = (durableReplaceQueue.get(key) ?? Promise.resolve()).then(() => replaceJsonFileDurablyNow(target, payload));
+  const tail = run.then(() => undefined, () => undefined);
+  durableReplaceQueue.set(key, tail);
+  try { await run; }
+  finally { if (durableReplaceQueue.get(key) === tail) durableReplaceQueue.delete(key); }
+}
+async function replaceJsonFileDurablyNow(target: string, payload: string): Promise<void> {
   const p = plan(target), next = bytes(payload), prior = await priorAsync(p);
   if (prior) { p.priorHash = sha(prior); if (process.platform !== 'win32') await stageAsync(p.beforeSource!,prior); }
   else { p.beforeSource = undefined; p.beforeTarget = undefined; }
