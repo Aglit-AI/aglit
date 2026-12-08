@@ -3,13 +3,17 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import type { FileStorageManager } from '../api/src/services/core/file-storage-manager';
 
 /** The physical host's VM custody decides Anywhere Access for its own mini
  * computer. The host signs a short-lived grant with the SSH identity it
  * enrolled into this guest; only the original mini computer runtime accepts
  * it, and only for its current account and device. Physical computers have no
  * such enrollment, so they keep the local approval dialog. */
+/** The runtime's FileStorageManager; structural so the Host build needs no API import. */
+type GrantStorage = {
+  get<T>(namespace: string, key: string): Promise<T | null | undefined>;
+  put(namespace: string, key: string, value: unknown): Promise<unknown>;
+};
 export const MINI_COMPUTER_ACCESS_GRANT_NAMESPACE = 'aglit-mini-computer-access-v1';
 export const MINI_COMPUTER_ACCESS_GRANT_KIND = 'aglit-mini-computer-access-grant-v1';
 const maxLifetimeMs = 5 * 60_000;
@@ -78,7 +82,7 @@ function verifySignature(payload: Buffer, signature: string, hostKey: string): P
 
 /** Verifies one host grant for this runtime's original owner and current account. */
 export function createMiniComputerAccessGrantVerifier(deps: {
-  storage: FileStorageManager;
+  storage: GrantStorage;
   owner: Readonly<Record<string, unknown>>;
   ownerSha256: string;
   now?: () => number;
