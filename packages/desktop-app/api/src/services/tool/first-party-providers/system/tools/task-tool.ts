@@ -1069,7 +1069,9 @@ export class TaskTool extends BaseTool {
       .filter(
         task =>
           (!args._nativeConsoleAuthority || args._nativeConsoleAuthority.canReadTask(task)) &&
-          task.status !== 'completed' &&
+          // Only explicit task or chat identifiers reach here; a follow-up to a completed or
+          // cancelled task reopens it (continueTaskRun), so finished tasks stay candidates.
+          task.status !== 'draft' &&
           this.canReadTask(task, args)
       )
       .sort((a, b) => String(b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''));

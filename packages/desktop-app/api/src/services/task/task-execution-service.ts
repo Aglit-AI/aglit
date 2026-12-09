@@ -4404,8 +4404,10 @@ export class TaskExecutionService {
     // A continuation into a paused task is a resume. A paused durable row goes through
     // resumeTaskRun below; any other row (including one just restored above) must reactivate
     // the task the same way, or the follow-up dispatcher refuses to launch a paused task's
-    // chat and the message is never read.
-    if (task.status === 'paused' && run.state !== 'paused') {
+    // chat and the message is never read. A follow-up to a completed, cancelled or in-review
+    // task reopens it the same way: finished tasks always take follow-ups.
+    const reopensFinishedTask = ['completed', 'cancelled', 'ready_for_review'].includes(task.status);
+    if ((task.status === 'paused' || reopensFinishedTask) && run.state !== 'paused') {
       this.pendingUserMessageService.discardMatching(sessionId, {
         messagePrefix: LEGACY_TASK_PROVIDER_RECOVERY_MESSAGE_PREFIX,
       });
@@ -4419,12 +4421,14 @@ export class TaskExecutionService {
         waitingReason: null,
         waitingResourceKey: null,
         waitingCondition: null,
+        ...(reopensFinishedTask ? { resolution: null, resolutionNote: null } : {}),
       });
       appendTaskSchedulerDebugLog('task.continuation.reactivated_paused_task', {
         taskId: task.id,
         runId: run.id,
         sessionId,
         runState: run.state,
+        priorTaskStatus: task.status,
       });
     }
 
