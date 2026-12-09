@@ -488,7 +488,10 @@ export class PushNotificationService {
     });
     console.log('🔔 [PushNotificationService] Initialized');
     subscribeMobileSignInNotifications(remoteSessionService, (payload, sensitive, options) =>
-      this.sendToUser(null, payload, sensitive, options));
+      this.sendToUser(null, payload, sensitive, options), async () => {
+      const deviceId = resolveNotificationRemoteDeviceId();
+      return deviceId ? resolveLocalAttentionOwner(storageManager, deviceId) : undefined;
+    });
   }
 
   private authenticateNotificationEnvelope(

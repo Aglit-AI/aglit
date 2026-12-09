@@ -19,6 +19,10 @@ export async function resolveVerifiedNotificationSource(
   const enrolled = await enrolledTeamForDevice(env, verifiedDeviceId);
   if (!enrolled) return undefined;
   const actualEmployeeId = enrolled.employeeId(verifiedDeviceId);
+  // A computer with no assigned agent is simply not a verified team source: callers
+  // refuse cross-account delivery with their own 403. Only a named agent that does
+  // not match the device is an error.
+  if (!actualEmployeeId && !employeeId) return undefined;
   if (!actualEmployeeId || employeeId && actualEmployeeId !== employeeId) throw new Error('Notification agent is not assigned to the authenticated device');
   const { team } = enrolled;
   const isManager = team.managerDeviceId === verifiedDeviceId;
