@@ -2531,10 +2531,20 @@ html[data-aglit-mobile-layout='false'] .aglit-new-chat-stream-stage
 }
 /* Too narrow for all three side by side: the pill drops just below the row. */
 @container (max-width: 900px) {
-  .aglit-new-chat-stream-stage:has([data-testid='stream-chat-workspace-actions'])
+  html:not([data-aglit-mobile-layout='true']) .aglit-new-chat-stream-stage:has([data-testid='stream-chat-workspace-actions'])
     [data-testid='webrtc-live-stream-status-banner'] {
     top: 3rem;
   }
+}
+html[data-aglit-mobile-layout='true'] .aglit-new-chat-stream-stage
+  [data-aglit-stream-type='desktop']:not([data-aglit-stream-fullscreen])
+  [data-testid='webrtc-live-stream-status-banner'] {
+  top: 0.5rem;
+  bottom: auto !important;
+  left: 3.5rem;
+  right: 0.5rem;
+  min-height: 2.75rem;
+  justify-content: center;
 }
 
 .aglit-new-chat-stream-primary [data-aglit-mobile-remote-stream-media='true'],

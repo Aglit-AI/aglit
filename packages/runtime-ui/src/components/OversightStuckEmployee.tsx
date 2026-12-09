@@ -12,6 +12,8 @@ import type { OpenTodoChat, SendNotificationAction } from './approvalOversightMo
 import { ChatScreenStage, clearCardDraft, notificationComposerClass, notificationComposerProps, notificationMessageClass, readComposerAttachments, type StageChrome, useCardDraft } from './notifications/ChatScreenStage';
 import { ChatInputPanel } from './chat/shared/ChatInputPanel';
 import { MarkdownRenderer } from './MarkdownRenderer';
+import { ChatMessageSender } from './chat/text/TextMessageItem';
+import { useNotificationOriginalAsk } from './notifications/NotificationOriginalAsk';
 import { useAttachmentStorageKey } from '../stores/attachmentStore';
 import type { SendMessageAttachmentInput } from '../api/runtime-api';
 
@@ -69,6 +71,7 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend, o
   const label = ticket ?? 'the task';
   const attachmentKey = useAttachmentStorageKey(`notification-${sessionId}`, deviceId);
   const latestReply = row.lastReply?.trim();
+  const agentName = useNotificationOriginalAsk(row).data?.agentName;
 
   const runAction = async (action: NonNullable<typeof busy>, work: () => Promise<void>) => {
     if (inFlight.current) return;
@@ -139,8 +142,11 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend, o
   const card = <>
     {chrome.header}
     <div data-swipe-ignore className={notificationMessageClass}>
+      <p>Stopped with {row.openTodoCount} {row.openTodoCount === 1 ? 'step' : 'steps'} unfinished.</p>
+      {latestReply && agentName && <ChatMessageSender role="assistant" name={agentName} />}
       {latestReply ? <MarkdownRenderer content={latestReply} /> : <p>No agent message available.</p>}
       {latestReply && row.lastReplyTruncated && <p>Open the task chat to read the full message.</p>}
+      <p>You need to: {taskId ? 'press Continue Task to pick up where it stopped.' : 'press Send Message and tell the employee what to do next.'}</p>
     </div>
     <NotificationActions>
     <div className="space-y-2">

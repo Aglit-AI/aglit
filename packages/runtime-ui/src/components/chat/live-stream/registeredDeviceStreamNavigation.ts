@@ -5,6 +5,8 @@ import { getPublicAppOrigin } from '../../../config/service-endpoints';
 import { openExternalUrl } from '../../../utils/externalLinks';
 import { navigateWithinApp } from '../../../utils/appNavigation';
 import { getAppHistoryDepth } from '../../../utils/appHistoryDepth';
+import { isFloatingChatViewport } from '../../../constants/responsiveLayout';
+import { minimizeExpandedChatForStream, selectMiniChatDesktop } from '../multi-chat/miniChatNavigation';
 
 const DEVICE_VIEW_RETURN_KEY = 'aglitDeviceViewReturn';
 
@@ -48,6 +50,14 @@ export function openLiveStreamDesktop(
   scope: { employeeId?: string | null; sessionId?: string | null; deviceId?: string | null }
 ): boolean {
   if (typeof window === 'undefined') return false;
+  if (isFloatingChatViewport(window)) {
+    if (openRegisteredDeviceStream(stream, scope.employeeId)) return true;
+    const employeeId = stream.employeeId || scope.employeeId;
+    if (employeeId && scope.deviceId) {
+      selectMiniChatDesktop({ employeeId, deviceId: scope.deviceId });
+      return true;
+    }
+  }
   const sessionId = stream.sessionId || scope.sessionId;
   if (sessionId) {
     const selection = new CustomEvent(`aglit-session-event-${sessionId}`, {
@@ -79,14 +89,16 @@ export function openRegisteredDeviceStream(
   if (!deviceId || !employeeId || typeof window === 'undefined') return false;
   const url = new URL(buildEmployeeChatPath(employeeId), getPublicAppOrigin());
   url.searchParams.set('deviceId', deviceId);
-  url.searchParams.set('desktopFullscreen', '1');
+  const inline = isFloatingChatViewport(window);
+  if (inline) minimizeExpandedChatForStream();
+  else url.searchParams.set('desktopFullscreen', '1');
   const path = `${url.pathname}${url.search}`;
   const openingChat = currentChatHref();
   // Open the device's stream on the new-chat page in place; a full reload drops every
   // open chat, stream and the device channel. The public app origin often differs from
   // the page's (Console subdomain, phone WebView), so route by path, not by origin.
   if (navigateWithinApp(path)) {
-    if (openingChat) {
+    if (openingChat && !inline) {
       const ret: DeviceViewReturn = { href: openingChat, depth: getAppHistoryDepth() };
       window.history.replaceState({ ...window.history.state, [DEVICE_VIEW_RETURN_KEY]: ret }, '');
     }

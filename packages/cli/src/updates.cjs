@@ -697,6 +697,7 @@ async function recoverActivation(ownedLock = false) {
     }
     return {recovered: false};
   }
+  need(!installation.isElevatedWindows(), 'Run aglit update from a non-elevated Windows terminal to recover the interrupted Desktop update.');
   const unlock = ownedLock ? () => {} : lock(path.join(installation.root, 'updating.lock')); if (!unlock) return {recovered: false, updating: true};
   try {
     const tx = privateJson(file), current = installation.readInstallation();
@@ -838,6 +839,7 @@ async function update({check = false, channel, cliFirst = false} = {}) {
 // Registry and owned local builds share the same native handoff, continuity
 // acknowledgement and rollback transaction. Local activation publishes nothing.
 async function activatePreparedUpdate({prepared, installed, cli, cancelled, selected, policy}) {
+    need(!installation.isElevatedWindows(), 'The Desktop update is staged. Run aglit update from a non-elevated Windows terminal to apply it.');
     const pendingFile = path.join(installation.root, 'pending-update.json');
     const {candidate, runtime} = prepared; validatePointer(candidate);
     need(runtime.executable.startsWith(path.join(installation.root, 'runtimes') + path.sep), 'Invalid staged Desktop generation');
@@ -1085,6 +1087,7 @@ function workerStatus() {
 }
 function startWorker(runtimePid) {
   if (!settings().automatic) return;
+  need(!installation.isElevatedWindows(), 'Start automatic updates from a non-elevated Windows terminal.');
   const stop = path.join(installation.root, 'updater-stop.json'); if (fs.existsSync(stop)) { privateJson(stop); fs.unlinkSync(stop); }
   const file = path.join(installation.root, 'updater-worker.json');
   if (fs.existsSync(file)) { const previous = privateJson(file); if (Number.isSafeInteger(previous.pid) && live(previous.pid)) return; fs.unlinkSync(file); }

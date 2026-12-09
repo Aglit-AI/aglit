@@ -13,6 +13,7 @@ import { receiveTaskReassignment } from '../services/devices/task-reassignment-r
 import { REASSIGNMENT_PROJECT_NOT_READY } from '../services/devices/task-reassignment-project';
 import { validateModelOperation } from './model-connections-router';
 import { readHandoffChatForPeer } from '../services/devices/task-handoff-chat-read';
+import { receiveHandoffMessage } from '../services/devices/task-handoff-message-forward';
 
 /** Transport adapter only. The same canonical service owns tool/UI transfers.
  * Consolidated middleware authenticates/decrypts first and seals all responses. */
@@ -87,6 +88,17 @@ export function createTaskReassignmentRouter(storage: FileStorageManager) {
         const request = body as { request_id: string; task_id: string; employee_id: string; session_id: string };
         return res.json({ request_id: request.request_id, task_id: request.task_id, employee_id: request.employee_id,
           device_id: getLocalSessionDeviceId(), session_id: request.session_id, status: 'read', conversation: payload.conversation });
+      }
+      if ((body as { operation?: unknown }).operation === 'deliver_message') {
+        // A message held on a computer that handed this task here. The signer must be in
+        // this chat's hand-off chain; the message joins the chat as a typed follow-up.
+        const delivered = await receiveHandoffMessage(storage, body as Record<string, unknown>, sourceDeviceId!);
+        await assertCurrent();
+        res.setHeader('Cache-Control', 'no-store');
+        if (delivered.status !== 200) return res.status(delivered.status).json(delivered.body);
+        const request = body as { request_id: string; task_id: string; employee_id: string; session_id: string };
+        return res.json({ request_id: request.request_id, task_id: request.task_id, employee_id: request.employee_id,
+          device_id: getLocalSessionDeviceId(), session_id: request.session_id, status: 'delivered' });
       }
       const result = await receiveTaskReassignment(storage, body, { deviceId: sourceDeviceId!, assertCurrent });
       await assertCurrent();

@@ -95,9 +95,17 @@ export async function resolveUserModelConnection(storage: FileStorageManager, pr
   if (connectionId && !preferred) {
     // The chosen account ran out of usage or signed out: rotate to another account that
     // runs the same model, the saved default (usually the team pool) first.
-    preferred = candidates.find(value => serves(value, snapshot.preferred_connection_id)) ??
-      candidates.find(value => value.id.startsWith('local:team-pool:') || value.id === 'local:aglit-account-pool') ??
-      candidates[0];
+    // The snapshot above is scoped to the chosen connection, so it can list nothing else.
+    // Look across every account this computer can reach before giving up.
+    const scoped = candidates.length ? candidates : await service.snapshot(configuredModel,
+      { provider, configuredCodexModel: provider === 'codex' && Boolean(configuredModel) })
+      .then(broad => broad.connections.filter(value => value.available && !serves(value, connectionId) &&
+        value.models.some(model => model.provider === provider && (!configuredModel || model.id === configuredModel))))
+      .catch(() => [] as typeof candidates);
+    preferred = scoped.find(value => serves(value, snapshot.preferred_connection_id)) ??
+      scoped.find(value => value.id.startsWith('local:team-pool:') || value.id === 'local:aglit-account-pool') ??
+      scoped.find(value => value.id.startsWith('account:') || value.id.startsWith('local:')) ??
+      scoped[0];
     if (!preferred) throw unavailableAccount('Selected model account is unavailable', connectionId);
     console.warn('[ModelConnections] Selected account unavailable; rotating', { from: connectionId, to: preferred.id, model: configuredModel ?? null });
     return preferred;

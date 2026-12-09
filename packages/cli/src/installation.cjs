@@ -755,4 +755,4 @@ function readUninstall() {
       !Number.isSafeInteger(receipt.pid) || receipt.pid <= 0) throw Error('Invalid uninstall receipt');
   return receipt;
 }
-module.exports = { restoreWindowsUserOwnership, restoreWindowsOwnershipOnExit, environment, runtimeTreeHash, runtimePorts, development, miniComputer, root, profile, readInstallation, install, start, purge, purgeIncomplete, readUninstall, privateRoot, protectWindowsSourceStartupRecord, canonical, verifyPublisher, embeddedRelease, copyArchive, stageRuntime, verifyRuntime };
+module.exports = { isElevatedWindows, restoreWindowsUserOwnership, restoreWindowsOwnershipOnExit, environment, runtimeTreeHash, runtimePorts, development, miniComputer, root, profile, readInstallation, install, start, purge, purgeIncomplete, readUninstall, privateRoot, protectWindowsSourceStartupRecord, canonical, verifyPublisher, embeddedRelease, copyArchive, stageRuntime, verifyRuntime };

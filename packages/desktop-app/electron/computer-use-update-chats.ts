@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { recordDesktopStartupPhase } from '../api/src/utils/desktop-startup-phase';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { container } from 'tsyringe';
@@ -361,6 +362,7 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
         if (started) {
           logRecovery(chat, 'update', 'resumed', 'provider accepted the restart turn');
           remove(chat);
+          recordDesktopStartupPhase('first_chat_resumed');
         } else {
           const providerOwnsChat = hasProviderInvocationOwnerForSession(chat.sessionId);
           logRecovery(chat, providerOwnsChat ? 'provider' : 'update', 'skipped',

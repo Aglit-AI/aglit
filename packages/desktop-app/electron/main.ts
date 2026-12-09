@@ -54,7 +54,7 @@ import {
   canControlLocalMacGuest,
   type LocalMacGuestOptions,
 } from './local-mac-guest';
-import { exec, spawn, spawnSync } from 'child_process';
+import { exec, execFile, spawn, spawnSync } from 'child_process';
 import { matchRoute as matchTerminalControlRoute, RUNTIME_API_ROUTE_DEFS } from '@aglit-ai/types';
 import { getLocalSdkAuthorizationHeaders, hasValidLocalSdkHttpAuthorization, markAuthenticatedLocalSdkRequest } from '../api/src/services/sdk/local-sdk-authorization';
 import { randomBytes, randomInt, randomUUID } from 'crypto';
@@ -2889,6 +2889,7 @@ import {
   startRuntimeGenerationSupervisor,
 } from '../api/src/services/deploy/runtime-generation-supervisor';
 import { startDevLogJanitor } from '../api/src/services/dev/dev-log-janitor';
+import { recordDesktopStartupPhase } from '../api/src/utils/desktop-startup-phase';
 
 import { getFetch } from '../api/src/utils/fetch';
 import { PathManager } from '../api/src/utils/path-manager';
@@ -7711,10 +7712,18 @@ function installManagedChromeExtensionResources(): void {
     console.warn('[ChromeExtension] Packaged extension or native Node runtime is missing.');
     return;
   }
-  const result = spawnSync(node, [installer, '--user-data', PathManager.getUserDataPath(),
-    '--browser', 'chrome', '--node', node, '--managed', '1', '--update', '1'], { timeout: 10_000, stdio: 'ignore' });
-  if (result.status !== 0) console.warn('[ChromeExtension] Native host registration failed.');
-  else {
+  const registration = new AbortController();
+  const stopRegistration = () => registration.abort();
+  app.once('will-quit', stopRegistration);
+  execFile(node, [installer, '--user-data', PathManager.getUserDataPath(),
+    '--browser', 'chrome', '--node', node, '--managed', '1', '--update', '1'],
+  { timeout: 10_000, signal: registration.signal }, error => {
+    app.removeListener('will-quit', stopRegistration);
+    if (registration.signal.aborted) return;
+    if (error) {
+      console.warn('[ChromeExtension] Native host registration failed.');
+      return;
+    }
     console.log('[ChromeExtension] Managed scripts and FIDO2 resources registered.');
     if (disposeManagedExtensionObservation || !isSupervisedRuntimeGeneration) return;
     disposeManagedExtensionObservation = startManagedExtensionObservation({
@@ -7739,7 +7748,7 @@ function installManagedChromeExtensionResources(): void {
       },
     });
     app.once('before-quit', () => { disposeManagedExtensionObservation?.();disposeManagedExtensionObservation=null; });
-  }
+  });
 }
 if (isElectronContext && app?.isPackaged) {
   console.log('[Startup] Single-instance policy', {
@@ -8032,6 +8041,7 @@ async function initializeServices() {
       // Register same instance as FileStorageManager for services that specifically need it
       container.registerInstance('FileStorageManager', storageManager);
       console.log('✅ StorageManager, StorageInterface, and FileStorageManager registered');
+      recordDesktopStartupPhase('stores_open');
 
       if (process.platform === 'win32' && (process.env.AGLIT_LOCAL_GUEST === '1' || process.argv.includes('--computer-use'))) {
         // Electron has its own service bootstrap; reuse the same receipt-bound
@@ -9470,7 +9480,9 @@ async function initializeServices() {
         return executeDesktopVmControl(request, { employeeId, assertCurrent });
       });
       const localChatSettings = container.resolve(SystemSettingsService);
+      logStartupMilestone('native_execution_admission_start');
       await localChatSettings.admitLocalExecution().catch(() => {});
+      logStartupMilestone('native_execution_admission_end');
       // Account bootstrap is available before a chat/session exists, only to the
       // same owned product frame admitted for native local presentation.
       ipcMain.removeHandler('account-server:manage');
@@ -9506,6 +9518,8 @@ async function initializeServices() {
         });
         localSdkServer = sdkHandle?.server ?? null;
         localSdkServerConfig = sdkHandle?.config ?? null;
+        if (localSdkServer?.listening) recordDesktopStartupPhase('sdk_ipc_ready');
+        else localSdkServer?.once('listening', () => recordDesktopStartupPhase('sdk_ipc_ready'));
         startSdkConsentServer();
         startSdkXpcBroker();
       } catch (error) {
@@ -9513,7 +9527,9 @@ async function initializeServices() {
       }
 
       // Source model admission needs the private IPC credential written above.
+      logStartupMilestone('source_model_catalog_start');
       await mountSourceDevelopmentModelCatalog();
+      logStartupMilestone('source_model_catalog_end');
 
       // Add installation info endpoint directly
       expressApp.get('/installation-info', (req: any, res: any) => {
@@ -10947,6 +10963,7 @@ async function initializeServices() {
             reject(error);
           });
         });
+        recordDesktopStartupPhase('api_listening');
         logStartupMilestone('express_listen_end', {
           host,
           port,
@@ -11811,6 +11828,8 @@ if (shouldRunRuntimeSupervisor) {
   // Electron application startup
   app.whenReady().then(async () => {
     logStartupMilestone('electron_whenReady_enter', { isPackaged: app.isPackaged });
+    recordDesktopStartupPhase('process_start');
+    recordDesktopStartupPhase('app_ready');
     logStartupMilestone('interrupted_chat_capture_enter');
     const interruptedComputerUseChats = await captureInterruptedComputerUseChats();
     logStartupMilestone('interrupted_chat_capture_exit', { count: interruptedComputerUseChats.length });
@@ -12363,6 +12382,7 @@ if (shouldRunRuntimeSupervisor) {
         );
         void requestStartupMacOSPermissions();
       } else if (skipManagedLocalWindow) {
+        recordDesktopStartupPhase('window_skipped');
         logStartupMilestone('createWindow_skipped', { reason: 'managed-runtime-headless' });
         console.log('[ManagedRuntime] Skipping local app window for managed hidden runtime.');
         // Capture still needs its isolated renderer when there is no local app window.
@@ -12949,6 +12969,7 @@ if (shouldStartElectronApp) {
       }
     });
     window.once('ready-to-show', () => {
+      recordDesktopStartupPhase('window_ready');
       if (isMacDemoModeHidden()) {
         applyDemoModeWindowHiddenState(window);
       }

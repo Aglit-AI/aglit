@@ -406,7 +406,6 @@ export function NotificationAttentionDialog({
         {selected && attention.length > 1 && <NotificationPager index={selectedIndex} total={attention.length}
           disabled={Boolean(busy || sendingReply || invitationBusy)} onNavigate={navigateRequest} />}
         <p className="px-4 text-center text-xs text-[var(--aglit-color-secondary)]">
-          For You counts notifications that need your action.{' '}
           <a href="/tasks" className="font-medium underline" onClick={close}>
             View the whole team&apos;s Tasks board
           </a>
