@@ -190,7 +190,7 @@ export function TaskAdmissionBanner({
       taskId,
       controller.signal
     ).catch(() => {
-      // Keep the original slot if the receiving computer cannot be read yet.
+      // The open chat dialog shows where the task went (ChatDialog's hand-off notice).
     });
     return () => controller.abort();
   }, [reassignmentStatus, reassignedAway, taskId, sessionId, deviceId, employeeId,

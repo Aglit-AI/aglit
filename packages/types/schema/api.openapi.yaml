@@ -5829,6 +5829,9 @@ components:
           type: string
         employeeId:
           type: string
+        name:
+          type: string
+          description: Display name of the computer, when the handoff recorded it.
     TaskRunExecution:
       type: object
       additionalProperties: false

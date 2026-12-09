@@ -12,6 +12,7 @@ import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversation
 import { receiveTaskReassignment } from '../services/devices/task-reassignment-receiver';
 import { REASSIGNMENT_PROJECT_NOT_READY } from '../services/devices/task-reassignment-project';
 import { validateModelOperation } from './model-connections-router';
+import { readHandoffChatForPeer } from '../services/devices/task-handoff-chat-read';
 
 /** Transport adapter only. The same canonical service owns tool/UI transfers.
  * Consolidated middleware authenticates/decrypts first and seals all responses. */
@@ -74,6 +75,19 @@ export function createTaskReassignmentRouter(storage: FileStorageManager) {
         throw abort.signal.aborted ? error : Object.assign(error instanceof Error ? error : Error('Access denied'), { access: true });
       });
       await assertCurrent();
+      if ((body as { operation?: unknown }).operation === 'read_chat') {
+        // Team-wide hand-off view: the signer is an enrolled team computer (checked above);
+        // the holder still requires the signer to be in this task's chain and the viewer
+        // to be a participant of its chat.
+        const read = await readHandoffChatForPeer(storage, body as Record<string, unknown>, sourceDeviceId!);
+        await assertCurrent();
+        res.setHeader('Cache-Control', 'no-store');
+        const payload = read.body as { conversation?: unknown; code?: unknown; error?: unknown };
+        if (read.status !== 200) return res.status(read.status).json({ error: payload?.error, code: payload?.code });
+        const request = body as { request_id: string; task_id: string; employee_id: string; session_id: string };
+        return res.json({ request_id: request.request_id, task_id: request.task_id, employee_id: request.employee_id,
+          device_id: getLocalSessionDeviceId(), session_id: request.session_id, status: 'read', conversation: payload.conversation });
+      }
       const result = await receiveTaskReassignment(storage, body, { deviceId: sourceDeviceId!, assertCurrent });
       await assertCurrent();
       res.setHeader('Cache-Control', 'no-store');
