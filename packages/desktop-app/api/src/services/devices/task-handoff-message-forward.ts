@@ -6,7 +6,7 @@ import type { FileStorageManager } from '../core/file-storage-manager';
 import { readSessionConfig } from '../chat/chat-history-service';
 import { PendingUserMessageService } from '../chat/pending-user-message-service';
 import type { FollowUpIntent } from '../chat/follow-up-dispatcher';
-import { accountModelEndpoints, privateAccountDeviceChannel } from '../remote/private-account-device-channel';
+import { privateAccountDeviceChannel } from '../remote/private-account-device-channel';
 import { requestPrivateDevice } from '../provider/remote-model-connection-client';
 import { readCompletedSessionHandoff } from './task-reassignment-state';
 import { chainDevices, sessionConfig } from './task-handoff-chat-read';
@@ -33,24 +33,29 @@ function readAuthor(value: unknown): Author | undefined {
   };
 }
 
-/** Source side. True once the receiving computer accepted the held message. */
-export async function forwardHeldHandoffMessage(storage: FileStorageManager, intent: FollowUpIntent): Promise<boolean> {
+/** Why a held message did or did not move; recorded in the chat's routing log. */
+export type HandoffForwardOutcome = 'forwarded' | 'not_task' | 'invalid_message_id' | 'handoff_not_completed' |
+  'not_pending' | 'entry_missing' | 'refused' | 'unreachable';
+
+/** Source side. `forwarded` once the receiving computer accepted the held message. */
+export async function forwardHeldHandoffMessage(storage: FileStorageManager, intent: FollowUpIntent): Promise<HandoffForwardOutcome> {
   const taskId = (readSessionConfig(intent.sessionPath) as { taskId?: unknown } | null)?.taskId;
-  if (typeof taskId !== 'string' || !MESSAGE_ID.test(intent.messageId)) return false;
+  if (typeof taskId !== 'string') return 'not_task';
+  if (!MESSAGE_ID.test(intent.messageId)) return 'invalid_message_id';
   const handoff = readCompletedSessionHandoff(storage.userDataPath, taskId, {
     deviceId: getLocalSessionDeviceId(), employeeId: intent.employeeId, sessionId: intent.sessionId,
   });
-  if (!handoff) return false;
+  if (!handoff) return 'handoff_not_completed';
   const destination = handoff.destination;
-  const endpoint = (await accountModelEndpoints(storage)).find(value => value.device_id === destination.deviceId);
-  if (!endpoint) return false;
+  // The same pinned identity the transfer itself used to reach the receiving computer.
+  const endpoint = { device_id: destination.deviceId, identity_fingerprint: handoff.fingerprint };
   const mailbox = container.resolve(PendingUserMessageService);
-  if (!mailbox.hasPending(intent.sessionId, intent.messageId)) return false;
+  if (!mailbox.hasPending(intent.sessionId, intent.messageId)) return 'not_pending';
   const entries = mailbox.consumeAllEntries(intent.sessionId);
   const entry = entries.find(value => value.idempotencyKey === intent.messageId);
   const others = entries.filter(value => value !== entry);
   if (others.length) mailbox.restoreEntries(intent.sessionId, others);
-  if (!entry) return false;
+  if (!entry) return 'entry_missing';
   const logged = readFirstSessionTimelineMatches(intent.sessionPath, {
     limit: 1,
     roles: ['user'],
@@ -59,6 +64,7 @@ export async function forwardHeldHandoffMessage(storage: FileStorageManager, int
   const author = readAuthor((logged?.metadata as Record<string, unknown> | undefined)?.author);
   const displayMessage = (entry.displayMessage ?? entry.message).slice(0, 262144);
   let delivered = false;
+  let failure: HandoffForwardOutcome = 'refused';
   try {
     const response = await requestPrivateDevice(privateAccountDeviceChannel(storage, endpoint), 'exchangeTaskReassignment', {
       version: 1, operation: 'deliver_message', request_id: randomUUID(), task_id: taskId,
@@ -72,19 +78,20 @@ export async function forwardHeldHandoffMessage(storage: FileStorageManager, int
       destinationDeviceId: destination.deviceId, status: response.status, code: result?.code,
     });
   } catch (error) {
+    failure = 'unreachable';
     console.warn('[HandoffMessage] Receiving computer unreachable; the message stays held', {
       destinationDeviceId: destination.deviceId, error: error instanceof Error ? error.message : String(error),
     });
   }
   if (!delivered) {
     mailbox.restoreEntries(intent.sessionId, [entry]);
-    return false;
+    return failure;
   }
   console.info('[HandoffMessage] Forwarded held message', {
     sessionId: intent.sessionId, messageId: intent.messageId, destinationDeviceId: destination.deviceId,
     destinationSessionId: destination.sessionId,
   });
-  return true;
+  return 'forwarded';
 }
 
 /** Destination side of `deliver_message`, after the signer is verified as an enrolled team computer. */
