@@ -4,7 +4,6 @@ const reasons: Record<string, string> = {
   handoff_holder_unreachable: 'is offline or not responding',
   handoff_holder_not_team_computer: 'is not an enrolled computer of this team',
   handoff_relay_unsupported: 'runs an older Aglit app that cannot share hand-off views; update it',
-  handoff_viewer_not_participant: 'does not list you as a participant of this chat',
   handoff_relay_not_in_chain: 'does not recognize the computer relaying the request',
   handoff_chat_not_found: 'no longer has this chat',
 };
@@ -19,9 +18,9 @@ export function describeUnreachableHandoff(error: HandoffUnreachableError,
   }
   const via = name(error.via.deviceId) || 'the computer you opened it from';
   const reason = error.code ? reasons[error.code] : null;
-  if (error.code === 'handoff_viewer_not_participant' || error.code === 'handoff_relay_not_in_chain' ||
+  if (error.code === 'handoff_relay_not_in_chain' ||
       error.code === 'handoff_chat_not_found')
-    return `This task moved to ${holder}, but ${holder} ${reason}. Ask someone on that chat to add you, or pair this browser with ${holder}.`;
+    return `This task moved to ${holder}, but ${holder} ${reason}. Pair this browser with ${holder} to open it directly.`;
   if (reason) return `This task moved to ${holder}. ${via} tried to read it for you, but ${holder} ${reason}. ` +
     `Pair this browser with ${holder} to open it directly.`;
   if (error.status === 403 || error.status === 401)

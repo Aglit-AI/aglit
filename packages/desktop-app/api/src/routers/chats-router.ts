@@ -1527,7 +1527,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         const viewerEmail = remote.remoteUser?.email?.trim().toLowerCase();
         if (!handoffQuery.every(value => typeof value === 'string' && value.trim()) || !explicitEmployeeId)
           return res.status(400).json({ success: false, error: 'Complete hand-off target and employee required' });
-        if (getAuthenticatedRemoteChannel(req)?.kind !== 'viewer' || !viewerEmail)
+        if (getAuthenticatedRemoteChannel(req)?.kind !== 'viewer' || !viewerEmail || getRestrictedTeamRole(req))
           return res.status(403).json({ success: false, code: 'handoff_viewer_required', error: 'An authenticated viewer is required' });
         const abort = new AbortController();
         const close = () => { if (!res.writableEnded) abort.abort(); };
