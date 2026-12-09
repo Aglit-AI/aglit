@@ -114,7 +114,7 @@ export class ProjectSmbMounts {
     if (adopted && !adopted.script) {
       // Workers from before the hand-over (5.0.25152-5.0.25163) never read the want file:
       // retire them once, so later fixes reach the share.
-      try { process.kill(adopted.pid, 'SIGTERM'); } catch { /* already gone */ }
+      stopWorker(adopted.pid);
       for (let waited = 0; waited < 30_000 && alive(adopted.pid); waited += 500) await new Promise(resolve => setTimeout(resolve, 500));
       adopted = alive(adopted.pid) ? adopted : undefined;
     }
@@ -173,7 +173,7 @@ export class ProjectSmbMounts {
           mount.volume = volume.dev;
           this.failureCounts.delete(key);
           resolve(message.directory);
-        } catch (error) { child.kill(); reject(error); }
+        } catch (error) { if (child.pid) stopWorker(child.pid); reject(error); }
       });
     });
     const mount: Mount = { ready, record };
@@ -218,6 +218,12 @@ export class ProjectSmbMounts {
   }
 }
 
+// A worker only checks for a stop between connections; a healthy session ignores it. The
+// worker leads its own process group (detached), so signal the group: its SSH forward ends,
+// the session closes and the worker exits (Mike, 2026-12-09: four retired workers stayed up).
+function stopWorker(pid: number) {
+  try { process.kill(-pid, 'SIGTERM'); } catch { try { process.kill(pid, 'SIGTERM'); } catch { /* already gone */ } }
+}
 function alive(pid: number) {
   try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === 'EPERM'; }
 }
