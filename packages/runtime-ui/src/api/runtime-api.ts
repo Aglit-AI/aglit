@@ -14,6 +14,7 @@ import { decodeRemoteHttpResponse } from '@aglit-ai/crypto/remote-http-channel';
 import { canRepairRemoteChannelRead } from '../utils/remoteChannelReadRecovery';
 import { verifyRemoteBootstrapIdentity, readVerifiedDeviceFingerprint } from './verified-device-identity';
 import { getRemoteUserEmail } from '../config/api-auth-storage';
+import { readHandoffRelay } from '../utils/handoffChatRelay';
 import {
   chatReadGeneration,
   invalidateChatReadsForWrite,
@@ -518,6 +519,8 @@ export interface GetChatOptions {
   historyHandoffId?: string;
   toolExecutionLimit?: number;
   toolExecutionOffset?: number;
+  /** Team hand-off view: read this later hop through the reachable computer that held an earlier one. */
+  handoffTarget?: { deviceId: string; employeeId: string; sessionId: string };
 }
 
 export interface StopChatResponse {
@@ -627,7 +630,9 @@ type RuntimeRequestOptions = {
   skipRemoteEncryption?: boolean;
   remoteTunnelRetryLimit?: number;
   confirmUserWrite?: boolean;
-  protectedChatRead?: { deviceId: string; sessionId: string; employeeId: string | null };
+  protectedChatRead?: { deviceId: string; sessionId: string; employeeId: string | null;
+    /** A team hand-off read: the response is this chat on this computer, not the requested one. */
+    handoffTarget?: { deviceId: string; employeeId: string; sessionId: string } };
 };
 
 type RuntimeBuildHeadersOptions = RuntimeRequestOptions & {
@@ -2487,7 +2492,9 @@ const makeRequest = async <T>(
   }
   const revokeRejectedChatRead = () => {
     if (chatRead && readAccount && [401, 403, 404, 410].includes(response.status)) {
-      revokeWarmChatRead(`email:${readAccount}`, chatRead.deviceId, chatRead.sessionId);
+      // A refused hand-off relay concerns the later hop, never the relaying chat.
+      revokeWarmChatRead(`email:${readAccount}`, chatRead.handoffTarget?.deviceId ?? chatRead.deviceId,
+        chatRead.handoffTarget?.sessionId ?? chatRead.sessionId);
     }
   };
   if (
@@ -2845,16 +2852,19 @@ const makeRequest = async <T>(
 
   if (chatRead && readAccount) {
     const conversation = (parsedBody?.conversation ?? parsedBody?.chat) as SessionConversation | undefined;
-    if (parsedBody?.success !== false && conversation?.id === chatRead.sessionId &&
-        (!chatRead.employeeId || conversation.employeeId === chatRead.employeeId)) {
-      rememberWarmChatRead(readAccount, chatRead.deviceId, conversation, () =>
+    const relayed = chatRead.handoffTarget;
+    if (parsedBody?.success !== false && conversation?.id === (relayed?.sessionId ?? chatRead.sessionId) &&
+        (relayed ? conversation.employeeId === relayed.employeeId
+          : !chatRead.employeeId || conversation.employeeId === chatRead.employeeId)) {
+      rememberWarmChatRead(readAccount, relayed?.deviceId ?? chatRead.deviceId, conversation, () =>
         getRemoteUserEmail()?.trim().toLowerCase() === readAccount &&
         getRemoteDeviceId() === chatRead.deviceId &&
         remoteSecurity().getAuthenticationScopeKey() === readScope &&
         useRemoteScopeStore.getState().cacheEpoch === readEpoch &&
         warmChatReadInvalidation(`email:${readAccount}`, chatRead.deviceId, chatRead.sessionId) === readGeneration
       );
-    } else revokeWarmChatRead(`email:${readAccount}`, chatRead.deviceId, chatRead.sessionId);
+    } else revokeWarmChatRead(`email:${readAccount}`, relayed?.deviceId ?? chatRead.deviceId,
+      relayed?.sessionId ?? chatRead.sessionId);
   }
   return parsedBody as T;
 };
@@ -3729,6 +3739,15 @@ export class RuntimeAPI {
     if (!targetSessionId) {
       throw new Error('Session ID is required');
     }
+    const relay = options?.handoffTarget ? null : readHandoffRelay(deviceId, targetSessionId);
+    if (relay) {
+      // This browser reached an earlier holder of the task, not this one. That computer reads
+      // the chat for us; both computers authorize the read again.
+      return this.getChat(relay.via.sessionId, relay.via.employeeId, {
+        ...options,
+        handoffTarget: { deviceId: deviceId!, employeeId: relay.employeeId, sessionId: targetSessionId },
+      }, relay.via.deviceId, { ...readPolicy, notificationRead: false });
+    }
 
     // Use consolidated route with endpoint enum
     const routePath = this.getRoutePath(RuntimeApiEndpoint.GET_CHAT, {
@@ -3759,6 +3778,11 @@ export class RuntimeAPI {
     appendNumberParam('messageOffset', options?.messageOffset);
     if (options?.messageCursor) queryParams.set('messageCursor', options.messageCursor);
     if (options?.historyHandoffId) queryParams.set('historyHandoffId', options.historyHandoffId);
+    if (options?.handoffTarget) {
+      queryParams.set('handoffDeviceId', options.handoffTarget.deviceId);
+      queryParams.set('handoffEmployeeId', options.handoffTarget.employeeId);
+      queryParams.set('handoffSessionId', options.handoffTarget.sessionId);
+    }
     appendNumberParam('toolExecutionLimit', options?.toolExecutionLimit);
     appendNumberParam('toolExecutionOffset', options?.toolExecutionOffset);
     // A device-scoped read resolves its employee on the server. An explicit
@@ -3809,7 +3833,8 @@ export class RuntimeAPI {
         signal,
         confirmUserWrite: readPolicy?.fresh === true && readPolicy.revalidateAuthorization === true,
         ...(readPolicy?.revalidateAuthorization && deviceId
-          ? { protectedChatRead: { deviceId, sessionId: targetSessionId, employeeId: normalizedEmployeeId } }
+          ? { protectedChatRead: { deviceId, sessionId: targetSessionId, employeeId: normalizedEmployeeId,
+              ...(options?.handoffTarget ? { handoffTarget: options.handoffTarget } : {}) } }
           : {}),
       });
       if (!signal) return pending;
@@ -3849,7 +3874,8 @@ export class RuntimeAPI {
           undefined,
           { sessionId: targetSessionId, cache: 'no-store', timeoutMs, signal: readPolicy.signal,
             enrollmentOnly: readPolicy.silentReconnect,
-            protectedChatRead: { sessionId: targetSessionId, employeeId: normalizedEmployeeId } }
+            protectedChatRead: { sessionId: targetSessionId, employeeId: normalizedEmployeeId,
+              ...(options?.handoffTarget ? { handoffTarget: options.handoffTarget } : {}) } }
         );
       }
       return request();

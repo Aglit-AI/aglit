@@ -137,6 +137,8 @@ import { createTypedHandler } from '../utils/typed-handler';
 import { RemoteCameraService } from '../services/core/camera/remote-camera-service';
 import { openChatSessionDeepLink, parseSessionFocusFlag } from '../utils/chat-session-focus';
 import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
+import { getAuthenticatedRemoteChannel } from '../middleware/remote-channel-principal';
+import { readHandoffChatQuery, registerHandoffChatReader, relayHandoffChatRead } from '../services/devices/task-handoff-chat-read';
 import {
   applyRemoteSseHeaders,
   wrapRemoteSseWrite,
@@ -1517,6 +1519,35 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
           ? req.query.employeeId.trim()
           : undefined;
 
+      const handoffQuery = [req.query.handoffDeviceId, req.query.handoffEmployeeId, req.query.handoffSessionId];
+      if (handoffQuery.some(value => value !== undefined)) {
+        // Team-wide hand-off view: this computer holds an earlier hop of the task and reads
+        // a later hop for a viewer who reached this computer but not the holder.
+        const remote = req as RemoteAccessRequest;
+        const viewerEmail = remote.remoteUser?.email?.trim().toLowerCase();
+        if (!handoffQuery.every(value => typeof value === 'string' && value.trim()) || !explicitEmployeeId)
+          return res.status(400).json({ success: false, error: 'Complete hand-off target and employee required' });
+        if (getAuthenticatedRemoteChannel(req)?.kind !== 'viewer' || !viewerEmail || getRestrictedTeamRole(req))
+          return res.status(403).json({ success: false, code: 'handoff_viewer_required', error: 'An authenticated viewer is required' });
+        const abort = new AbortController();
+        const close = () => { if (!res.writableEnded) abort.abort(); };
+        res.once?.('close', close);
+        try {
+          const [deviceId, employeeId, targetSessionId] = handoffQuery as string[];
+          const relayed = await relayHandoffChatRead(storageManager, {
+            viewerEmail,
+            via: { employeeId: explicitEmployeeId, sessionId },
+            target: { deviceId, employeeId, sessionId: targetSessionId },
+            read: readHandoffChatQuery(req.query as Record<string, unknown>),
+            signal: abort.signal,
+          });
+          res.setHeader('Cache-Control', 'no-store');
+          return res.status(relayed.status).json(relayed.body);
+        } finally {
+          res.off?.('close', close);
+        }
+      }
+
       const parseBooleanQuery = (name: string, defaultValue: boolean): boolean => {
         const value = req.query[name];
         if (typeof value !== 'string') {
@@ -1610,7 +1641,8 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
           ...conversation,
           messages: [],
           toolExecutions: [],
-          sessionContext: { ...conversation.sessionContext, reassignmentTarget: target },
+          sessionContext: { ...conversation.sessionContext, reassignmentTarget: {
+            ...target, ...(handoff?.destinationName ? { name: handoff.destinationName } : {}) } },
         });
       }
       const activity = reassignment && typeof sessionPath === 'string'
@@ -1684,6 +1716,24 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       });
     }
   };
+
+  // Peer hand-off reads run this computer's own chat read, so a relayed view gets exactly
+  // what a directly paired viewer would (forwarding, history receipts, compact history).
+  registerHandoffChatReader(({ sessionId, employeeId, read }) => new Promise(resolve => {
+    let statusCode = 200;
+    const response = {
+      statusCode,
+      status(code: number) { statusCode = code; response.statusCode = code; return response; },
+      json(body: unknown) { resolve({ status: statusCode, body }); return response; },
+      setHeader() { return response; },
+      append() { return response; },
+      write() { return true; },
+    };
+    const request = { method: 'GET', params: { sessionId }, query: { ...read, employeeId }, headers: {}, body: undefined,
+      get: () => undefined, header: () => undefined };
+    void getChatHandler(request as unknown as Request, response as unknown as Response)
+      .catch(() => resolve({ status: 500, body: { success: false, error: 'Chat read failed' } }));
+  }));
 
   const initSessionHandler = async (req: Request, res: Response) => {
     const role = getRestrictedTeamRole(req);

@@ -85,6 +85,9 @@ import { resolveConversationDisplayTitle } from '../../../utils/conversationDisp
 import { detectMobileEmbed } from '../../../utils/mobileEmbed';
 import { readPersistedTaskPresentationMetadata, readTaskCompletionStatus, resolveSessionTaskId, type PersistedTaskPresentationMetadata } from '../../../utils/persistedTaskTitle';
 import { followOpenTaskReassignment } from '../../../utils/taskReassignmentNavigation';
+import { HandoffUnreachableError } from '../../../utils/chatRouteTarget';
+import { describeUnreachableHandoff } from '../../../utils/handoffUnreachableMessage';
+import { peekRemoteDeviceInventory } from '../../../stores/remoteDeviceInventory';
 import {
   isRemoteScopedLocation,
   readPreferredRemoteChatDesktopSnapshot,
@@ -3051,7 +3054,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     chatSessionPendingApprovalActive ||
     sessionHasPersistedPendingApproval;
   const isChatActive = !wasManuallyStoppedSession && hasChatActiveRunSignals;
-  const nativeHistoryReadOnly = currentSession?.sessionContext?.nativeHistoryReadOnly === true;
+  // A team hand-off view read through another computer is read-only: replies and
+  // approvals need a direct, paired connection to the computer holding the task.
+  const handoffRelayed = Boolean(currentSession?.sessionContext?.handoffRelayDeviceId);
+  const nativeHistoryReadOnly = currentSession?.sessionContext?.nativeHistoryReadOnly === true || handoffRelayed;
   const canSend = !nativeHistoryReadOnly && canSendChatMessage({
     loading,
     queueing,
@@ -3232,16 +3238,28 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const handoffSessionId = handoffTarget?.sessionId;
   const handoffEmployeeId = handoffTarget?.employeeId;
   const handoffDeviceId = handoffTarget?.deviceId;
+  const [handoffNotice, setHandoffNotice] = useState<string | null>(null);
   useEffect(() => {
     if (!isOpen || nativeHistoryReadOnly || !handoffSessionId || !handoffEmployeeId || !handoffDeviceId ||
         !handoffTaskId || !conversationSessionKey || !effectiveRemoteDeviceId || !employeeId) return;
     const controller = new AbortController();
+    setHandoffNotice(null);
     void followOpenTaskReassignment(
       { sessionId: conversationSessionKey, deviceId: effectiveRemoteDeviceId, employeeId },
       { sessionId: handoffSessionId, deviceId: handoffDeviceId, employeeId: handoffEmployeeId },
       handoffTaskId,
       controller.signal
-    ).catch(() => false);
+    ).catch((error: unknown) => {
+      if (controller.signal.aborted) return;
+      // Say where the task went instead of leaving this stale source chat looking current.
+      const name = (deviceId: string) => (peekRemoteDeviceInventory() as {
+        devices?: Array<{ deviceId: string; deviceName: string }> } | null | undefined)?.devices
+        ?.find(device => device.deviceId === deviceId)?.deviceName;
+      setHandoffNotice(error instanceof HandoffUnreachableError
+        ? describeUnreachableHandoff(error, name)
+        : `This task moved to ${handoffConversation?.sessionContext?.reassignmentTarget?.name || name(handoffDeviceId) ||
+          'another computer'}, and it could not be opened from here. Retry, or open it from a computer you are verified with.`);
+    });
     return () => controller.abort();
   }, [isOpen, nativeHistoryReadOnly, handoffSessionId, handoffEmployeeId, handoffDeviceId, handoffTaskId,
     conversationSessionKey, effectiveRemoteDeviceId, employeeId]);
@@ -7101,6 +7119,15 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       },
     } : undefined}>
     <div ref={timelineContainerRef} className="flex flex-1 min-h-0 w-full flex-col overflow-hidden">
+      {handoffNotice && handoffSessionId ? (
+        <div role="status" className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-center text-xs text-amber-900">
+          {handoffNotice}
+        </div>
+      ) : handoffRelayed ? (
+        <div role="status" className="border-b border-gray-200 bg-gray-50 px-4 py-2 text-center text-xs text-gray-600">
+          Viewing this handed-off task through another team computer. Pair this browser with the computer holding it to reply.
+        </div>
+      ) : null}
       <TextChatTimeline
         deviceId={effectiveRemoteDeviceId}
         sessionId={sessionIdForStreams ?? sessionForTimeline.id}

@@ -315,7 +315,10 @@ export interface SessionContext {
   /** The initial messages and latest tool preview were read together. */
   compactHistory?: boolean;
   /** Authenticated routing hint; the destination must be independently authorized. */
-  reassignmentTarget?: { sessionId: string; employeeId: string; deviceId: string };
+  /** `name` is the receiving computer's display name, when the handoff recorded it. */
+  reassignmentTarget?: { sessionId: string; employeeId: string; deviceId: string; name?: string };
+  /** Set on a team hand-off view read through another computer that held this task. */
+  handoffRelayDeviceId?: string;
   taskReassignmentHistory?: TaskReassignmentActivity[];
   /** Verified receipt returned only by a historical handoff read. */
   historyHandoffId?: string;
