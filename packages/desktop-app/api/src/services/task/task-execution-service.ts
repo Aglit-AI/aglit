@@ -2286,6 +2286,21 @@ export class TaskExecutionService {
       });
       return { providerPid: null, dispatched: false };
     }
+    // A task handed off to another computer keeps its run here only as history. Restarting
+    // it launches a provider the reassignment guard stops at once, and each attempt posts
+    // "Task resumed automatically" in the source chat. Park it like a released session.
+    const { taskReassignmentTarget } = await import('../devices/task-reassignment-state');
+    const movedTo = taskReassignmentTarget(PathManager.getUserDataPath(), run.taskId);
+    if (movedTo) {
+      await this.durableRuntime.pause(run.id, this.leaseOwnerId);
+      appendTaskSchedulerDebugLog('durable_runtime.recovery_skipped_reassigned', {
+        taskId: run.taskId,
+        runId: run.id,
+        sessionId: run.sessionId,
+        destinationDeviceId: movedTo.deviceId,
+      });
+      return { providerPid: null, dispatched: false };
+    }
     await this.prepareRecoveredTaskProviderSession(task, run.sessionId, employeeId);
 
     // A recovery turn that ends without closing the run releases its provider, and lease recovery
