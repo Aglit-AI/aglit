@@ -28,6 +28,7 @@ import { currentModelOwner } from '../provider/user-model-connections';
 import { prepareNativeSessionHistory } from '../provider/codex-session-history';
 import { requestPrivateDevice } from '../provider/remote-model-connection-client';
 import { privateAccountDeviceChannel } from '../remote/private-account-device-channel';
+import { wakeHeldHandoffMessages } from './task-handoff-message-forward';
 import type { CallToolResult } from '@aglit-ai/types';
 import { privateEmployeeRoster, executePrivateEmployeeTool, type PrivateEmployee } from './private-employee-tools';
 import type { ToolExecutionContext } from '../tool/tool-provider-types';
@@ -410,6 +411,7 @@ export function advanceTaskReassignment(storage: FileStorageManager, value: Task
         await saveState(storage, current);
         emitEventToSession(current.sourceSessionId, { type: 'history_refresh' }, current.sourceEmployeeId);
         void notifyTaskHandoff(storage, current, 'transferred');
+        wakeHeldHandoffMessages(current.sourceSessionId);
         const snapshotFile = taskReassignmentPath(storage.userDataPath, current.taskId) + '.snapshot.gz';
         if (fs.existsSync(snapshotFile) && fs.realpathSync(snapshotFile) === snapshotFile &&
             fs.lstatSync(snapshotFile).isFile() && digest(fs.readFileSync(snapshotFile)) === current.snapshotSha256)
@@ -606,6 +608,7 @@ export async function abandonTaskReassignment(storage: FileStorageManager, taskI
     const file = taskReassignmentPath(storage.userDataPath, taskId);
     fs.rmSync(file + '.snapshot.gz', { force: true });
     fs.rmSync(file, { force: true });
+    wakeHeldHandoffMessages(current.sourceSessionId);
     const tasks = container.resolve(TaskService);
     await tasks.recordTaskReassignment(taskId, null);
     const task = await tasks.getTaskForLifecycle(taskId);
@@ -716,5 +719,6 @@ async function returnTaskReassignmentToSource(storage: FileStorageManager, value
   fs.writeFileSync(returnedRequestPath(storage.userDataPath, value.requestId), '', { mode: 0o600 });
   fs.rmSync(file + '.snapshot.gz', { force: true });
   fs.rmSync(file, { force: true });
+  wakeHeldHandoffMessages(value.sourceSessionId);
   return true;
 }

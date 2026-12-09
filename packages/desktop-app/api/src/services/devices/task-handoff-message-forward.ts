@@ -51,10 +51,18 @@ export async function forwardHeldHandoffMessage(storage: FileStorageManager, int
   const endpoint = { device_id: destination.deviceId, identity_fingerprint: handoff.fingerprint };
   const mailbox = container.resolve(PendingUserMessageService);
   if (!mailbox.hasPending(intent.sessionId, intent.messageId)) return 'not_pending';
-  const entries = mailbox.consumeAllEntries(intent.sessionId);
-  const entry = entries.find(value => value.idempotencyKey === intent.messageId);
-  const others = entries.filter(value => value !== entry);
-  if (others.length) mailbox.restoreEntries(intent.sessionId, others);
+  // Native-input chats keep typed messages in their native queue, which a plain consume
+  // skips. Read it in place and acknowledge only after the receiving computer accepts.
+  const native = mailbox.usesNativeUserInput(intent.sessionId);
+  let entry = native
+    ? mailbox.peekNativeUserEntries(intent.sessionId).find(value => value.idempotencyKey === intent.messageId)
+    : undefined;
+  if (!native) {
+    const entries = mailbox.consumeAllEntries(intent.sessionId);
+    entry = entries.find(value => value.idempotencyKey === intent.messageId);
+    const others = entries.filter(value => value !== entry);
+    if (others.length) mailbox.restoreEntries(intent.sessionId, others);
+  }
   if (!entry) return 'entry_missing';
   const logged = readFirstSessionTimelineMatches(intent.sessionPath, {
     limit: 1,
@@ -84,14 +92,22 @@ export async function forwardHeldHandoffMessage(storage: FileStorageManager, int
     });
   }
   if (!delivered) {
-    mailbox.restoreEntries(intent.sessionId, [entry]);
+    if (!native) mailbox.restoreEntries(intent.sessionId, [entry]);
     return failure;
   }
+  if (native) mailbox.acknowledgeNativeUserEntry(intent.sessionId, intent.messageId, entry.message);
   console.info('[HandoffMessage] Forwarded held message', {
     sessionId: intent.sessionId, messageId: intent.messageId, destinationDeviceId: destination.deviceId,
     destinationSessionId: destination.sessionId,
   });
   return 'forwarded';
+}
+
+/** A hand-off settled: messages held in its source chat move now, not at the next restart sweep. */
+export function wakeHeldHandoffMessages(sourceSessionId: string) {
+  void import('../chat/follow-up-dispatch-runtime')
+    .then(({ reconcilePendingFollowUps }) => reconcilePendingFollowUps(sourceSessionId))
+    .catch(error => console.warn('[HandoffMessage] Held messages will move on the next retry', error));
 }
 
 /** Destination side of `deliver_message`, after the signer is verified as an enrolled team computer. */
