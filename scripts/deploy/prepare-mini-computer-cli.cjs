@@ -186,7 +186,7 @@ function prepareMiniComputerCliWithReader(runtimeDirectory, options, selected, u
   const packed=JSON.parse(execFileSync(process.execPath,[path.join(runtimeDirectory,'node_modules/npm/bin/npm-cli.js'),'pack',target,'--pack-destination',qualification,'--ignore-scripts','--json'],{encoding:'utf8',windowsHide:true,timeout:60000,stdio:['ignore','pipe','pipe']}));
   if(packed.length!==1||path.basename(packed[0].filename)!==packed[0].filename)throw Error('Closed public CLI package required');
   execFileSync(options.python??process.env.PYTHON??'python3',[path.join(__dirname,'scan-npm-release.py'),path.join(qualification,packed[0].filename)],{
-    input:JSON.stringify({kind:'aglit-cli-scan-input-v1',privacyPolicy:require('./release-privacy-policy.cjs').readPolicy(),cliMembers:publication.sourceFiles(undefined,true).map(name=>'package/'+name).sort()}),encoding:'utf8',windowsHide:true,timeout:60000,stdio:['pipe','pipe','pipe'],
+    input:JSON.stringify({kind:'aglit-cli-scan-input-v1',privacyPolicy:require('./release-privacy-policy.cjs').readPolicy(),cliMembers:publication.sourceFiles(undefined,true).map(name=>'package/'+name).sort()}),encoding:'utf8',windowsHide:true,timeout:process.platform==='win32'?180000:60000,stdio:['pipe','pipe','pipe'],
   });
   selected.verify();
   return {kind:'aglit-mini-computer-cli-bootstrap-v1',entry:'mini-computer-cli/bin/aglit-mini-computer.cjs',files:count,bytes};
@@ -215,7 +215,7 @@ with zipfile.ZipFile(out,'x',compression=zipfile.ZIP_DEFLATED,compresslevel=6) a
   file=os.path.join(root,*name.split('/'));s=os.lstat(file);assert stat.S_ISREG(s.st_mode)
   info=zipfile.ZipInfo(name,(1980,1,1,0,0,0));info.create_system=3;info.external_attr=(stat.S_IFREG|stat.S_IMODE(s.st_mode))<<16;info.compress_type=zipfile.ZIP_DEFLATED
   with open(file,'rb') as source: archive.writestr(info,source.read())
-`,stage,archive],{windowsHide:true,timeout:60000,stdio:['ignore','pipe','pipe']});
+`,stage,archive],{windowsHide:true,timeout:process.platform==='win32'?180000:60000,stdio:['ignore','pipe','pipe']});
   const descriptor = contract.parseCustomerCliBootstrap({
     kind:'aglit-customer-cli-bootstrap-v1',protocol:1,
     cliVersion:JSON.parse(fs.readFileSync(path.join(stage,'mini-computer-cli/package.json'),'utf8')).version,
