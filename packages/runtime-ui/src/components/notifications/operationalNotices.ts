@@ -44,14 +44,15 @@ export function pipelineNotices(
   destination: (pipelineId: string, runId?: string, step?: string) => PipelineDestination,
 ): OperationalNotice[] {
   return pipelines.flatMap((pipeline): OperationalNotice[] => {
-    const run = pipeline.currentRunUnavailable || pipeline.admissionHold ? undefined : pipeline.currentRun;
+    if (pipeline.admissionHold) return [];
+    const run = pipeline.currentRunUnavailable ? undefined : pipeline.currentRun;
     const heldCommand = run?.commands?.find(command => command.status === 'blocked'
       || (command.status === 'queued' && isHold(command.waitReason)));
     const waiting = !run?.cancelRequestedAt && (run?.status === 'blocked'
       || ((run?.status === 'waiting' || run?.status === 'running') && (heldCommand || isHold(run.waitReason))));
-    const admissionReason = pipeline.preparationHold || pipeline.admissionHold || pipeline.waitReason;
+    const admissionReason = pipeline.preparationHold || pipeline.waitReason;
     const admissionHeld = pipeline.status === 'waiting' && pipeline.pendingSourceCommit
-      && (pipeline.preparationHold || pipeline.admissionHold || isHold(admissionReason));
+      && (pipeline.preparationHold || isHold(admissionReason));
     const kind = waiting || admissionHeld ? 'pipeline_hold'
       : run?.status === 'failed' || run?.status === 'interrupted' ? 'pipeline_failed'
         : run?.status === 'cancelled' ? 'pipeline_cancelled' : undefined;

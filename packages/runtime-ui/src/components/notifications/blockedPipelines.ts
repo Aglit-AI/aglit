@@ -25,7 +25,6 @@ const deviceInventoryWaits = new Set([
 function blockedReason(pipeline: PipelineSnapshot) {
   if (pipeline.removedSourceCommit) return;
   if (pipeline.status === 'configuration-error' || pipeline.configurationError) return 'Configuration error';
-  if (pipeline.admissionHold) return 'Controller admission hold';
   if (pipeline.currentRunUnavailable) return;
   const run = pipeline.currentRun;
   if (run?.status === 'failed' || run?.status === 'interrupted') return 'Latest run failed';
@@ -41,9 +40,8 @@ function blockedReason(pipeline: PipelineSnapshot) {
 export function collectBlockedPipelines(pipelines: readonly PipelineSnapshot[]) {
   const current = new Map<string, PipelineSnapshot>();
   for (const pipeline of pipelines) {
-    if (!pipeline.id) continue;
-    const previous = current.get(pipeline.id);
-    if (!previous || (previous.admissionHold && !pipeline.admissionHold)) current.set(pipeline.id, pipeline);
+    if (!pipeline.id || pipeline.admissionHold || current.has(pipeline.id)) continue;
+    current.set(pipeline.id, pipeline);
   }
   return [...current].flatMap(([id, pipeline]) => {
     const reason = blockedReason(pipeline);
