@@ -54,6 +54,18 @@ export function getFollowUpDispatcher(): FollowUpDispatcher {
           if ((error as { code?: string } | null)?.code === 'task_reassigned') skipped = 'task_reassigned';
         }
       }
+      if (skipped === 'task_reassigned') {
+        // A completed hand-off forwards held input to the receiving chat. A pending one
+        // keeps it here; an abandoned or returned one starts this chat normally later.
+        const { forwardHeldHandoffMessage } = await import('../devices/task-handoff-message-forward');
+        const forwarded = await forwardHeldHandoffMessage(
+          container.resolve<FileStorageManager>('StorageManager'), intent,
+        ).catch(error => {
+          console.warn('[HandoffMessage] Forward failed; the message stays held', error);
+          return false;
+        });
+        if (forwarded) skipped = 'task_handoff_forwarded';
+      }
       if (skipped) {
         try {
           fs.appendFileSync(path.join(intent.sessionPath, 'provider-routing-debug.jsonl'), `${JSON.stringify({
@@ -112,6 +124,46 @@ export function getFollowUpDispatcher(): FollowUpDispatcher {
 
 export async function reconcilePendingFollowUps(sessionId?: string): Promise<void> {
   if (await isCurrentManagedGenerationProcess()) await getFollowUpDispatcher().reconcile(sessionId);
+}
+
+/** Destination side of a hand-off forward: the same durable path as a typed follow-up. */
+export async function queueForwardedHandoffMessage(options: {
+  employeeId: string;
+  sessionId: string;
+  sessionPath: string;
+  messageId: string;
+  message: string;
+  displayMessage: string;
+  author: { kind: string; id: string; displayName: string; email?: string };
+  from: { deviceId: string; sessionId: string };
+}): Promise<void> {
+  const { employeeId, sessionId, messageId, displayMessage } = options;
+  const mailbox = container.resolve(PendingUserMessageService);
+  const timestamp = new Date();
+  await queueProviderFollowUp({
+    employeeId, sessionId, sessionPath: options.sessionPath, messageId,
+    message: options.message,
+    attachments: undefined,
+    metadata: {
+      source: 'queued_user_message', sourceDetail: 'task_handoff_forwarded',
+      author: options.author as never, forwardedFrom: options.from,
+    } as never,
+    dispatcher: getFollowUpDispatcher(),
+    dispatchInBackground: true,
+    deliver: content => mailbox.queue(sessionId, content, { displayMessage, idempotencyKey: messageId }),
+    logMessage: async metadata => {
+      await container.resolve(ChatHistoryService).logUserMessage(sessionId, employeeId, {
+        content: displayMessage, timestamp, metadata,
+      });
+      emitEventToSession(sessionId, {
+        type: 'message_added',
+        message: {
+          id: messageId, clientMessageId: messageId, role: 'user',
+          content: displayMessage, timestamp: timestamp.toISOString(), metadata,
+        },
+      }, employeeId);
+    },
+  });
 }
 
 export async function queueTodoEditFollowUp(options: {

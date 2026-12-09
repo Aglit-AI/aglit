@@ -921,6 +921,16 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
   const cardKind = getChatCardKind(message);
   const author = getMessageAuthor(message);
   const isAgentFollowUp = message.role === 'user' && Boolean(author);
+  // A message typed while this chat's task was being handed off is held, then delivered
+  // to the receiving chat (or here, if the hand-off is abandoned). Say so quietly.
+  const handoffTarget = session.sessionContext?.reassignmentTarget;
+  const latestAssistantAt = latestAssistantMessage?.timestamp ? Date.parse(String(latestAssistantMessage.timestamp)) : NaN;
+  const handoffCaption = message.role !== 'user' ? null
+    : message.metadata?.sourceDetail === 'task_handoff'
+      ? handoffTarget
+        ? `Forwarded to ${handoffTarget.name || 'the computer now holding this task'}`
+        : latestAssistantAt > item.timestamp.getTime() ? null : 'Will send when the hand-off finishes'
+      : message.metadata?.sourceDetail === 'task_handoff_forwarded' ? 'Sent during the hand-off' : null;
   const tools = (message.tools || []) as ToolExecutionRecord[];
   const isAssistantMessage = message.role === 'assistant';
   const isSystemMessage = message.role === 'system';
@@ -1326,7 +1336,11 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
             <>
               <ChatMessageSender role={message.role} name={labelText} details={timestampDetails}
                 title={senderEmail && senderEmail !== labelText ? `${senderEmail} · ${timestampLabel}` : timestampLabel}
-                origin={isAgentFollowUp ? <MessageOriginLink message={message} /> : null} />
+                origin={isAgentFollowUp || handoffCaption ? <>
+                  {isAgentFollowUp ? <MessageOriginLink message={message} /> : null}
+                  {handoffCaption ? <span role="status" data-handoff-message-state=""
+                    className="block text-[11px] leading-4 text-neutral-400">{handoffCaption}</span> : null}
+                </> : null} />
 
               <div className={truncateToOneLine ? 'relative min-w-0' : 'relative break-words'}>
                 {truncateToOneLine ? (

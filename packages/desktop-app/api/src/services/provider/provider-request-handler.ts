@@ -186,6 +186,7 @@ import {
 } from '../chat/chat-history-service';
 import { patchSessionConfigFile, writeSessionConfigFile } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
+import { assertSessionNotReassigning } from '../devices/task-reassignment-state';
 import {
   appendSessionTimelineEntry,
   hasSessionTimelineEntries,
@@ -2558,6 +2559,25 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           sessionId: actualSessionId,
           queryPreview: String(query || '').slice(0, 120),
         });
+      }
+
+      // A message sent while this chat's task is being handed off, or after it moved, is
+      // kept instead of bounced. The durable follow-up path holds it until the hand-off
+      // settles, then delivers it to the receiving chat (or here, if it is abandoned).
+      if (sessionId && isExplicitUserFollowUp && !internalDispatch &&
+          shouldQueueActiveSessionFollowUp({ query, isRecoverySession })) {
+        let heldForHandoff = false;
+        try {
+          assertSessionNotReassigning(storageManager.userDataPath,
+            resolveSessionPath(storageManager, { employeeId, sessionId }));
+        } catch (error) {
+          heldForHandoff = (error as { code?: string } | null)?.code === 'task_reassigned';
+        }
+        if (heldForHandoff) {
+          await queueFollowUpMessage(sessionId, query, 'task_handoff');
+          res.status(202).json({ status: 'in_progress', sessionId, reused: true, handoff: 'held' });
+          return;
+        }
       }
 
       // Existing controller chats retain their durable continuation owner.

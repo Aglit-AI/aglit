@@ -50,7 +50,7 @@ export function readHandoffChatQuery(query: Record<string, unknown>): HandoffCha
   return read;
 }
 
-function sessionConfig(employeeId: string, sessionId: string, userDataPath: string) {
+export function sessionConfig(employeeId: string, sessionId: string, userDataPath: string) {
   const sessionPath = employeeStoragePath(userDataPath, employeeId, 'sessions', sessionId);
   const config = readSessionConfig(sessionPath) as Record<string, unknown> | null;
   if (!config || (config.employeeId && config.employeeId !== employeeId)) return null;
@@ -60,7 +60,7 @@ function sessionConfig(employeeId: string, sessionId: string, userDataPath: stri
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /** Computers that held this chat's task, as this chat's own records say. */
-function chainDevices(userDataPath: string, sessionPath: string, taskId: string, self: HandoffChatTarget) {
+export function chainDevices(userDataPath: string, sessionPath: string, taskId: string, self: HandoffChatTarget) {
   const devices = new Set<string>();
   const activity = readTaskReassignmentConfig(sessionPath);
   if (activity.origin?.deviceId) devices.add(activity.origin.deviceId);
