@@ -12,5 +12,5 @@ export function recordDesktopStartupPhase(phase: StartupPhase): void {
   recorded.add(phase);
   const elapsedMs = phase === 'process_start' ? 0 : performance.now();
   const at = new Date(performance.timeOrigin + elapsedMs).toISOString();
-  console.log(`[DesktopStartup] ${at} pid=${process.pid} elapsedMs=${Math.round(elapsedMs)} phase=${phase}`);
+  console.warn(`[DesktopStartup] ${at} pid=${process.pid} elapsedMs=${Math.round(elapsedMs)} phase=${phase}`);
 }
