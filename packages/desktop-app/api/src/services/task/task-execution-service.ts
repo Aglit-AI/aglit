@@ -2286,6 +2286,21 @@ export class TaskExecutionService {
       });
       return { providerPid: null, dispatched: false };
     }
+    // A task handed off to another computer keeps its run here only as history. Restarting
+    // it launches a provider the reassignment guard stops at once, and each attempt posts
+    // "Task resumed automatically" in the source chat. Park it like a released session.
+    const { taskReassignmentTarget } = await import('../devices/task-reassignment-state');
+    const movedTo = taskReassignmentTarget(PathManager.getUserDataPath(), run.taskId);
+    if (movedTo) {
+      await this.durableRuntime.pause(run.id, this.leaseOwnerId);
+      appendTaskSchedulerDebugLog('durable_runtime.recovery_skipped_reassigned', {
+        taskId: run.taskId,
+        runId: run.id,
+        sessionId: run.sessionId,
+        destinationDeviceId: movedTo.deviceId,
+      });
+      return { providerPid: null, dispatched: false };
+    }
     await this.prepareRecoveredTaskProviderSession(task, run.sessionId, employeeId);
 
     // A recovery turn that ends without closing the run releases its provider, and lease recovery
@@ -4404,8 +4419,10 @@ export class TaskExecutionService {
     // A continuation into a paused task is a resume. A paused durable row goes through
     // resumeTaskRun below; any other row (including one just restored above) must reactivate
     // the task the same way, or the follow-up dispatcher refuses to launch a paused task's
-    // chat and the message is never read.
-    if (task.status === 'paused' && run.state !== 'paused') {
+    // chat and the message is never read. A follow-up to a completed, cancelled or in-review
+    // task reopens it the same way: finished tasks always take follow-ups.
+    const reopensFinishedTask = ['completed', 'cancelled', 'ready_for_review'].includes(task.status);
+    if ((task.status === 'paused' || reopensFinishedTask) && run.state !== 'paused') {
       this.pendingUserMessageService.discardMatching(sessionId, {
         messagePrefix: LEGACY_TASK_PROVIDER_RECOVERY_MESSAGE_PREFIX,
       });
@@ -4419,12 +4436,14 @@ export class TaskExecutionService {
         waitingReason: null,
         waitingResourceKey: null,
         waitingCondition: null,
+        ...(reopensFinishedTask ? { resolution: null, resolutionNote: null } : {}),
       });
       appendTaskSchedulerDebugLog('task.continuation.reactivated_paused_task', {
         taskId: task.id,
         runId: run.id,
         sessionId,
         runState: run.state,
+        priorTaskStatus: task.status,
       });
     }
 
