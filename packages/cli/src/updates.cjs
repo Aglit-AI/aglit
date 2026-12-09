@@ -830,6 +830,18 @@ async function activatePreparedUpdate({prepared, installed, cli, cancelled, sele
     const {candidate, runtime} = prepared; validatePointer(candidate);
     need(runtime.executable.startsWith(path.join(installation.root, 'runtimes') + path.sep), 'Invalid staged Desktop generation');
     installation.canonical(runtime.executable);
+    // A running Windows guest holds the restart. Re-check that hold before the
+    // multi-minute preparation (signature check, cache and execution warm-up),
+    // which otherwise repeated every retry on a busy build host for nothing.
+    if (process.platform === 'win32' && prepared.activation === 'next-launch' && prepared.waiting?.reason === 'the running Windows VM to stop') {
+      const running = await control(path.join(installation.profile, 'ipc/sdk-ipc.json'), 'status').catch(() => null);
+      if (Number.isSafeInteger(running?.pid) && running.version === installed.version &&
+        windowsGuestRestartHold(installed, running.pid) === prepared.waiting.reason) {
+        return {updated: false, version: cli.version, runtimeUpdated: false, runtimeStaged: true,
+          availableRuntimeVersion: runtime.version, activation: 'next-launch', runtimePid: running.pid,
+          stagedUpdate: stagedWaitMessage(prepared.waiting), softwareRetention: collectSoftwareRetention()};
+      }
+    }
     const timing = require('./update-timing.cjs')(installation.root, installed, runtime);
     timing.mark('preparationEntered');
     let launched = null, switched = false, oldRetired = false, accepted = false, replacement = null;
