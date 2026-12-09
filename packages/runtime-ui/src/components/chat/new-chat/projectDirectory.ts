@@ -23,6 +23,10 @@ export function isVisibleRegisteredProject(project: { id: string; name: string; 
   if (project.requires_mount !== true || isSystemProjectName(project.name)) return false;
   // A registered follower can point at a private placeholder until its project is opened by ID.
   const parts = project.path.split(/[\\/]/).filter(Boolean);
+  const [mountRoot, mountDirectory, profile, share] = parts.slice(-4);
+  if (mountRoot === '.aglit-ai' && mountDirectory === 'project-mounts' && /^[0-9a-f]{12}$/.test(profile) && share === `aglit-smb-${project.id}`) {
+    return !parts.slice(0, -4).some(part => isSystemProjectName(part) || isRetiredProjectName(part));
+  }
   const [app, drive, state, employee, binding, source] = parts.slice(-6);
   return app === '.aglit-ai' && /^drive(?:-dev|-staging)?$/.test(drive) && state === 'state' &&
     /^[a-z0-9][a-z0-9_.-]*$/i.test(employee) && binding.startsWith(`${project.id}.`) && source === 'source' &&
