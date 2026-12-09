@@ -11736,9 +11736,14 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
   }
 
   if (mode !== 'remote' && !managedHostOnlyWindow && !isCustomerVmOnlyHost()) {
+    // Start the hidden WebRTC host in the background: requests queue in the forwarder until it is
+    // ready, and waiting here held startup (and update acceptance) for up to 26 s on busy Macs.
     try {
       const loadedOrigin = new URL(mainWindow.webContents.getURL()).origin;
-      await ensureRemoteDesktopHostWindow(loadedOrigin);
+      const hostStart = Date.now();
+      void ensureRemoteDesktopHostWindow(loadedOrigin).then(
+        () => logStartupMilestone('remoteDesktopHostWindow_ready', { durationMs: Date.now() - hostStart }),
+        error => console.warn('[RemoteDesktopWebRtc] Failed to start isolated host renderer:', error));
     } catch (error) {
       console.warn('[RemoteDesktopWebRtc] Failed to start isolated host renderer:', error);
     }
