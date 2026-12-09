@@ -85,6 +85,9 @@ import { resolveConversationDisplayTitle } from '../../../utils/conversationDisp
 import { detectMobileEmbed } from '../../../utils/mobileEmbed';
 import { readPersistedTaskPresentationMetadata, readTaskCompletionStatus, resolveSessionTaskId, type PersistedTaskPresentationMetadata } from '../../../utils/persistedTaskTitle';
 import { followOpenTaskReassignment } from '../../../utils/taskReassignmentNavigation';
+import { HandoffUnreachableError } from '../../../utils/chatRouteTarget';
+import { describeUnreachableHandoff } from '../../../utils/handoffUnreachableMessage';
+import { peekRemoteDeviceInventory } from '../../../stores/remoteDeviceInventory';
 import {
   isRemoteScopedLocation,
   readPreferredRemoteChatDesktopSnapshot,
@@ -3051,7 +3054,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     chatSessionPendingApprovalActive ||
     sessionHasPersistedPendingApproval;
   const isChatActive = !wasManuallyStoppedSession && hasChatActiveRunSignals;
-  const nativeHistoryReadOnly = currentSession?.sessionContext?.nativeHistoryReadOnly === true;
+  // A team hand-off view read through another computer is read-only: replies and
+  // approvals need a direct, paired connection to the computer holding the task.
+  const handoffRelayed = Boolean(currentSession?.sessionContext?.handoffRelayDeviceId);
+  const nativeHistoryReadOnly = currentSession?.sessionContext?.nativeHistoryReadOnly === true || handoffRelayed;
   const canSend = !nativeHistoryReadOnly && canSendChatMessage({
     loading,
     queueing,
@@ -3232,16 +3238,28 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const handoffSessionId = handoffTarget?.sessionId;
   const handoffEmployeeId = handoffTarget?.employeeId;
   const handoffDeviceId = handoffTarget?.deviceId;
+  const [handoffNotice, setHandoffNotice] = useState<string | null>(null);
   useEffect(() => {
     if (!isOpen || nativeHistoryReadOnly || !handoffSessionId || !handoffEmployeeId || !handoffDeviceId ||
         !handoffTaskId || !conversationSessionKey || !effectiveRemoteDeviceId || !employeeId) return;
     const controller = new AbortController();
+    setHandoffNotice(null);
     void followOpenTaskReassignment(
       { sessionId: conversationSessionKey, deviceId: effectiveRemoteDeviceId, employeeId },
       { sessionId: handoffSessionId, deviceId: handoffDeviceId, employeeId: handoffEmployeeId },
       handoffTaskId,
       controller.signal
-    ).catch(() => false);
+    ).catch((error: unknown) => {
+      if (controller.signal.aborted) return;
+      // Say where the task went instead of leaving this stale source chat looking current.
+      const name = (deviceId: string) => (peekRemoteDeviceInventory() as {
+        devices?: Array<{ deviceId: string; deviceName: string }> } | null | undefined)?.devices
+        ?.find(device => device.deviceId === deviceId)?.deviceName;
+      setHandoffNotice(error instanceof HandoffUnreachableError
+        ? describeUnreachableHandoff(error, name)
+        : `This task moved to ${handoffConversation?.sessionContext?.reassignmentTarget?.name || name(handoffDeviceId) ||
+          'another computer'}, and it could not be opened from here. Retry, or open it from a computer you are verified with.`);
+    });
     return () => controller.abort();
   }, [isOpen, nativeHistoryReadOnly, handoffSessionId, handoffEmployeeId, handoffDeviceId, handoffTaskId,
     conversationSessionKey, effectiveRemoteDeviceId, employeeId]);
@@ -7083,7 +7101,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   ) : null, [canShowTaskReview, linkedTaskId, persistedTaskMetadata?.status, ratingTaskId, reviewRead, confirmedReviewRead,
     employeeId, effectiveRemoteDeviceId,
     setRatingTaskId, refreshReviewStatus, showError]);
-  const handoffHistory = useHandoffHistory(sessionForTimeline, OLDER_SESSION_HISTORY_PAGE_SIZE);
+  const handoffHistory = useHandoffHistory(sessionForTimeline, OLDER_SESSION_HISTORY_PAGE_SIZE, hasOlderHistory);
   const displayedTimeline = useMemo(() => handoffHistory.messages.length || handoffHistory.tools.length
     ? {
         ...sessionForTimeline,
@@ -7101,6 +7119,15 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       },
     } : undefined}>
     <div ref={timelineContainerRef} className="flex flex-1 min-h-0 w-full flex-col overflow-hidden">
+      {handoffNotice && handoffSessionId ? (
+        <div role="status" className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-center text-xs text-amber-900">
+          {handoffNotice}
+        </div>
+      ) : handoffRelayed ? (
+        <div role="status" className="border-b border-gray-200 bg-gray-50 px-4 py-2 text-center text-xs text-gray-600">
+          Viewing this handed-off task through another team computer. Pair this browser with the computer holding it to reply.
+        </div>
+      ) : null}
       <TextChatTimeline
         deviceId={effectiveRemoteDeviceId}
         sessionId={sessionIdForStreams ?? sessionForTimeline.id}
@@ -7138,14 +7165,21 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         showExampleChipsInEmptyState
         compactSizing={useUniversalWindowedSizing}
         hasOlderHistory={hasOlderHistory || handoffHistory.hasOlder}
-        loadingOlderHistory={loadingOlderHistory || activeHistoryState?.reconnectingOlder || handoffHistory.loading}
-        olderHistoryLoadFailed={activeHistoryState?.olderLoadFailed || Boolean(handoffHistory.unavailable)}
-        olderHistoryUnavailable={handoffHistory.unavailable}
-        olderHistoryReconnectingTo={activeHistoryState?.reconnectingOlder
-          ? agent?.name || currentSession?.agentName || 'computer' : handoffHistory.reconnectingTo}
+        // This chat's own older pages come first; the previous owner's history
+        // drives the header only once they are exhausted, so one state shows.
+        loadingOlderHistory={hasOlderHistory
+          ? loadingOlderHistory || activeHistoryState?.reconnectingOlder === true
+          : handoffHistory.loading}
+        olderHistoryLoadFailed={hasOlderHistory
+          ? activeHistoryState?.olderLoadFailed === true
+          : Boolean(handoffHistory.unavailable)}
+        olderHistoryUnavailable={hasOlderHistory ? null : handoffHistory.unavailable}
+        olderHistoryReconnectingTo={hasOlderHistory
+          ? activeHistoryState?.reconnectingOlder ? agent?.name || currentSession?.agentName || 'computer' : null
+          : handoffHistory.reconnectingTo}
         skippedHistoryHandoffIds={handoffHistory.skippedHandoffIds}
         olderHistoryVersion={handoffHistory.version}
-        onSkipOlderHistory={handoffHistory.canSkip ? handoffHistory.skip : undefined}
+        onSkipOlderHistory={!hasOlderHistory && handoffHistory.canSkip ? handoffHistory.skip : undefined}
         onLoadOlderHistory={hasOlderHistory ? loadOlderHistory : handoffHistory.retry}
         onReadingHistoryChange={props.onReadingHistoryChange}
         taskActionCard={taskActionCard}

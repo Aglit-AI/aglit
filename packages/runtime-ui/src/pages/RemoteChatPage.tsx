@@ -132,7 +132,11 @@ import {
   warmChatHistorySnapshot,
   type AuthorizedChatHistorySnapshot,
 } from '../utils/chatRouteSessionRead';
-import { resolveChatRouteTarget } from '../utils/chatRouteTarget';
+import { HandoffUnreachableError, resolveChatRouteTarget } from '../utils/chatRouteTarget';
+import { describeUnreachableHandoff } from '../utils/handoffUnreachableMessage';
+import { isHandoffRelayed } from '../utils/handoffChatRelay';
+import { HandoffRelayedChatView } from '../components/remote/HandoffRelayedChatView';
+import { peekRemoteDeviceInventory } from '../stores/remoteDeviceInventory';
 import { hasMobileRemoteAuthMaterial, requestMobileRemoteSessionMaterial } from '../utils/mobileEmbed';
 import { resolveSessionTaskId } from '../utils/persistedTaskTitle';
 import { publishRemoteChatSessionId } from '../utils/publishRemoteChatSessionId';
@@ -1242,10 +1246,13 @@ export function RemoteChatPage(props: RemoteChatPageProps = {}) {
     authorizedHistory.current = null;
   }
   const hasLocalSubmission = Boolean(props.localSubmissionPreview);
+  // Why a handed-off chat could not be opened, for this read generation only.
+  const unreachableHandoff = useRef<{ key: string; error: HandoffUnreachableError } | null>(null);
   const resolveTarget = useCallback(async () => {
     if (!identifier || !deviceId) return null;
     const generation = ++historyGeneration.current;
     const authorizedOwners = new Map<string, string>();
+    if (unreachableHandoff.current?.key === key) unreachableHandoff.current = null;
     const target = await resolveChatRouteTarget(
       identifier,
       { deviceId, employeeId },
@@ -1280,7 +1287,13 @@ export function RemoteChatPage(props: RemoteChatPageProps = {}) {
           return readChatRouteTasks(search, targetScope);
         },
       }
-    );
+    ).catch(error => {
+      if (!(error instanceof HandoffUnreachableError)) throw error;
+      unreachableHandoff.current = { key, error };
+      // Transient holder outages still retry; a refusal settles as unavailable.
+      if (error.status === undefined || [500, 502, 503, 504].includes(error.status)) throw error;
+      return null;
+    });
     if (!target) return null;
     const resolvedEmployeeId = authorizedOwners.get(
       JSON.stringify([target.deviceId, target.sessionId])
@@ -1298,7 +1311,8 @@ export function RemoteChatPage(props: RemoteChatPageProps = {}) {
         route.employeeId !== target.employeeId ||
         route.sessionInitEmployeeId !== target.employeeId
       ) {
-        route.replaceRoute({ ...target, view: 'chat', sessionInitEmployeeId: target.employeeId });
+        route.replaceRoute({ sessionId: target.sessionId, deviceId: target.deviceId, employeeId: target.employeeId,
+          view: 'chat', sessionInitEmployeeId: target.employeeId });
       }
     },
     [identifier, deviceId, route.deviceId, route.employeeId, route.sessionInitEmployeeId, route.replaceRoute]
@@ -1334,11 +1348,22 @@ export function RemoteChatPage(props: RemoteChatPageProps = {}) {
     if (resolution === 'loading' && !retainedHistory) return (
       <RemoteChatLoadingState key={key} onRetry={() => setRetryRevision(value => value + 1)} />
     );
-    if (resolution === 'unavailable')
+    if (resolution === 'unavailable') {
+      const handoff = unreachableHandoff.current?.key === key ? unreachableHandoff.current.error : null;
+      const message = handoff ? describeUnreachableHandoff(handoff, id => (peekRemoteDeviceInventory() as {
+        devices?: Array<{ deviceId: string; deviceName: string }> } | null | undefined)?.devices
+        ?.find(device => device.deviceId === id)?.deviceName) : undefined;
       return (
-        <RemoteChatLoadingState unavailable onRetry={() => setRetryRevision(value => value + 1)} />
+        <RemoteChatLoadingState unavailable message={message} onRetry={() => setRetryRevision(value => value + 1)} />
       );
+    }
   }
+  // A handed-off chat this browser reads through a teammate computer: show the whole
+  // task conversation read-only. The interactive page would try to pair with the holder.
+  const relayedConversation = (resolution === 'loading' ? retainedHistory : currentHistory)?.conversation;
+  if (identifier && isHandoffRelayed(deviceId, identifier) && relayedConversation?.id === identifier &&
+      relayedConversation.sessionContext?.deviceId === deviceId)
+    return <HandoffRelayedChatView key={key} conversation={relayedConversation} />;
   return (
     <ResolvedRemoteChatPage
       key={mobilePresentationKey}

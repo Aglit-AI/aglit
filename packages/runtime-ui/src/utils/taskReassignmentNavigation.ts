@@ -11,6 +11,7 @@ import {
 import { resolveSessionTaskId } from './persistedTaskTitle';
 import { readChatForwardingTarget } from './chatRouteSessionRead';
 import { resolveChatRouteTarget } from './chatRouteTarget';
+import { forgetHandoffRelay, rememberHandoffRelay } from './handoffChatRelay';
 
 type Destination = NonNullable<SessionContext['reassignmentTarget']>;
 
@@ -36,23 +37,36 @@ export async function followOpenTaskReassignment(
   );
   if (!account || (!isSourceRoute() && !hasDockSlot())) return false;
   let conversation: SessionConversation | undefined;
-  const destination = await resolveChatRouteTarget(target.sessionId, target, {
+  // Start from the source chat this view already reads, so a computer this browser
+  // cannot reach is read through it (team-wide hand-off view). Failures throw
+  // HandoffUnreachableError: callers show where the task went instead of the stale source.
+  if (!source.deviceId) return false;
+  const destination = await resolveChatRouteTarget(source.sessionId,
+    { deviceId: source.deviceId, employeeId: source.employeeId ?? null }, {
     findTasks: async () => [],
     readSession: async (sessionId, scope) => {
-      const result = await getRuntimeAPI().getChat(sessionId, scope.employeeId,
-        { includeMessages: false, includeToolExecutions: false }, scope.deviceId,
-        { revalidateAuthorization: true, signal });
-      const read = (result.conversation ?? result.chat) as SessionConversation | undefined;
-      if (signal.aborted || result.success === false || !read || read.id !== sessionId ||
-          read.employeeId !== scope.employeeId || resolveSessionTaskId(read) !== taskId ||
-          !customerHostChatDeviceMatches(scope.deviceId, read.sessionContext?.deviceId,
-            read.employeeId)) return false;
-      conversation = read;
-      return readChatForwardingTarget(read, sessionId, scope) ?? true;
+      if (scope.via && scope.employeeId)
+        rememberHandoffRelay({ deviceId: scope.deviceId, employeeId: scope.employeeId, sessionId },
+          { deviceId: scope.via.deviceId, employeeId: scope.via.employeeId ?? '', sessionId: scope.via.sessionId });
+      try {
+        const result = await getRuntimeAPI().getChat(sessionId, scope.employeeId,
+          { includeMessages: false, includeToolExecutions: false }, scope.deviceId,
+          { revalidateAuthorization: true, signal });
+        const read = (result.conversation ?? result.chat) as SessionConversation | undefined;
+        if (signal.aborted || result.success === false || !read || read.id !== sessionId ||
+            read.employeeId !== scope.employeeId || resolveSessionTaskId(read) !== taskId ||
+            !customerHostChatDeviceMatches(scope.deviceId, read.sessionContext?.deviceId,
+              read.employeeId)) return false;
+        conversation = read;
+        return readChatForwardingTarget(read, sessionId, scope) ?? true;
+      } catch (error) {
+        if (scope.via) forgetHandoffRelay(scope.deviceId, sessionId);
+        throw error;
+      }
     },
   });
   if (signal.aborted || account !== useWebChatDockStore.getState().accountScopeKey ||
-      !conversation || !destination?.employeeId ||
+      !conversation || !destination?.employeeId || conversation.id === source.sessionId ||
       sourceKey === miniChatIdentityKey({ ...destination, employeeId: destination.employeeId }))
     return false;
   const replaceRoute = isSourceRoute();
@@ -60,7 +74,7 @@ export async function followOpenTaskReassignment(
   if (replaceDock) {
     const title = resolveMiniChatTitle(conversation.title, conversation.sessionContext, { taskId });
     useWebChatDockStore.getState().replaceChat(source, {
-      ...destination,
+      sessionId: destination.sessionId, deviceId: destination.deviceId,
       employeeId: destination.employeeId,
       ...title,
       taskId,
@@ -68,7 +82,8 @@ export async function followOpenTaskReassignment(
     });
   }
   if (replaceRoute) useRemoteRouteStore.getState().replaceRoute({
-    ...destination, sessionInitEmployeeId: destination.employeeId,
+    sessionId: destination.sessionId, deviceId: destination.deviceId, employeeId: destination.employeeId,
+    sessionInitEmployeeId: destination.employeeId,
   });
   return replaceDock || replaceRoute;
 }

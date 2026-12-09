@@ -278,11 +278,17 @@ export interface SessionRecording {
 /**
  * Session-level context information
  */
+/** One side of a task hand-off. `model` and `reasoningEffort` name what that agent ran
+ * when the task moved; older records omit them and readers fall back to message metadata. */
+export type TaskReassignmentParty = {
+  sessionId: string; employeeId: string; deviceId: string; name?: string;
+  model?: string; reasoningEffort?: string;
+};
 export type TaskReassignmentActivity = {
   id: string;
   at: number;
-  source: { sessionId: string; employeeId: string; deviceId: string; name?: string };
-  destination: { sessionId: string; employeeId: string; deviceId: string; name?: string };
+  source: TaskReassignmentParty;
+  destination: TaskReassignmentParty;
 };
 
 export interface SessionModelUsage {
@@ -309,7 +315,10 @@ export interface SessionContext {
   /** The initial messages and latest tool preview were read together. */
   compactHistory?: boolean;
   /** Authenticated routing hint; the destination must be independently authorized. */
-  reassignmentTarget?: { sessionId: string; employeeId: string; deviceId: string };
+  /** `name` is the receiving computer's display name, when the handoff recorded it. */
+  reassignmentTarget?: { sessionId: string; employeeId: string; deviceId: string; name?: string };
+  /** Set on a team hand-off view read through another computer that held this task. */
+  handoffRelayDeviceId?: string;
   taskReassignmentHistory?: TaskReassignmentActivity[];
   /** Verified receipt returned only by a historical handoff read. */
   historyHandoffId?: string;

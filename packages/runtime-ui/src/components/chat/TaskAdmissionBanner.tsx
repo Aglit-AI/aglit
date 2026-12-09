@@ -11,9 +11,11 @@ import { useTaskScheduleClock } from '../../hooks/useTaskScheduleClock';
 import { useLiveTaskChanges } from '../../hooks/internal/useLiveTaskChanges';
 import { followOpenTaskReassignment } from '../../utils/taskReassignmentNavigation';
 import { getActiveTaskTriggers } from '../tasks/taskTriggerActivity';
+import { TaskWaitingReason } from '../tasks/TaskWaitingReason';
 import { UserActionChatDialogCard } from './UserActionChatDialogCard';
 import { TaskActivityCard } from './shared/TaskActivityCard';
 import {
+  getDurableWaitCardCopy,
   isTerminalTaskAdmissionStatus,
   resolveTaskAdmissionBannerState,
   resolveTaskAdmissionRunActivity,
@@ -116,7 +118,8 @@ export function TaskAdmissionBanner({
       const task = record(record(taskResult.data).task);
       const handoffStatus = record(task.reassignment).status;
       const transferring = isHandoffPending(handoffStatus) || handoffStatus === 'completed';
-      const runsResult = transferring || isTerminalTaskAdmissionStatus(task.status)
+      const durableWait = task.status === 'paused' && record(task.waitingCondition).type === 'wait_until';
+      const runsResult = transferring || durableWait || isTerminalTaskAdmissionStatus(task.status)
         ? null
         : await executeTool({
           toolName: 'p1_task',
@@ -187,7 +190,7 @@ export function TaskAdmissionBanner({
       taskId,
       controller.signal
     ).catch(() => {
-      // Keep the original slot if the receiving computer cannot be read yet.
+      // The open chat dialog shows where the task went (ChatDialog's hand-off notice).
     });
     return () => controller.abort();
   }, [reassignmentStatus, reassignedAway, taskId, sessionId, deviceId, employeeId,
@@ -340,6 +343,14 @@ export function TaskAdmissionBanner({
   ).some(trigger => trigger.type === 'time');
   if (isHandoffPending(reassignmentStatus)) {
     return <TaskActivityCard icon={ArrowRightLeft} navigation={null}>Handing off this task</TaskActivityCard>;
+  }
+  if (taskPaused && !reassignedAway && !userStopped && !awaitingClarification && !query.isLoading) {
+    const condition = record(task.waitingCondition);
+    const waitingSessionId = condition.session_id;
+    if (!waitingSessionId || waitingSessionId === sessionId) {
+      const waitCard = getDurableWaitCardCopy(condition, task.waitingReason);
+      if (waitCard) return <TaskWaitingReason {...waitCard} />;
+    }
   }
   if (
     reassignedAway ||

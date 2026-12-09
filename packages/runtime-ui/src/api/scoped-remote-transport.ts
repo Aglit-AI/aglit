@@ -421,7 +421,8 @@ async function requestScopedRemote<T>(
     rawResponse?: boolean;
     enrollmentOnly?: boolean;
     cachedDevicePreview?: boolean;
-    protectedChatRead?: { sessionId: string; employeeId: string | null };
+    protectedChatRead?: { sessionId: string; employeeId: string | null;
+      handoffTarget?: { deviceId: string; employeeId: string; sessionId: string } };
   },
   authRecoveryAttempted = false,
   transientRetry = 0
@@ -658,17 +659,20 @@ async function requestScopedRemote<T>(
   const conversation = (result?.conversation ?? result?.chat) as SessionConversation | undefined;
   const exactChatPath = chatRead && new URL(path, window.location.origin).pathname ===
     new URL(buildRuntimeApiPath(RuntimeApiEndpoint.GET_CHAT, { sessionId: chatRead.sessionId }, 'remote'), window.location.origin).pathname;
+  // A team hand-off read returns the later hop's chat, held on another computer.
+  const relayed = chatRead?.handoffTarget;
   if (method === 'GET' && exactChatPath && chatRead && result?.success !== false && conversation &&
-      conversation.id === chatRead.sessionId &&
-      (!chatRead.employeeId || conversation.employeeId === chatRead.employeeId)) {
-    rememberWarmChatRead(account, scope.deviceId, conversation, () =>
+      conversation.id === (relayed?.sessionId ?? chatRead.sessionId) &&
+      (relayed ? conversation.employeeId === relayed.employeeId
+        : !chatRead.employeeId || conversation.employeeId === chatRead.employeeId)) {
+    rememberWarmChatRead(account, relayed?.deviceId ?? scope.deviceId, conversation, () =>
       sessions.get(key) === pending && sessionAccount === account &&
       getRemoteUserEmail()?.trim().toLowerCase() === account &&
       getScopeEpoch() === requestEpoch &&
       warmChatReadInvalidation(`email:${account}`, scope.deviceId, chatRead.sessionId) === readGeneration
     );
   } else if (chatRead) {
-    revokeWarmChatRead(`email:${account}`, scope.deviceId, chatRead.sessionId);
+    revokeWarmChatRead(`email:${account}`, relayed?.deviceId ?? scope.deviceId, relayed?.sessionId ?? chatRead.sessionId);
   }
   return result as T;
 

@@ -2,7 +2,8 @@ import { hasWarmChatRead, revokeWarmChatRead } from './warmChatRead';
 import { shouldRevokeChatRead } from './restoredChatRead';
 import type { getRuntimeAPI } from '../api/runtime-api';
 import { customerHostChatDeviceMatches } from '../api/customer-host-transport';
-import type { ChatRouteScope, ChatRouteTarget } from './chatRouteTarget';
+import type { ChatRouteForwarding, ChatRouteScope } from './chatRouteTarget';
+import { forgetHandoffRelay, rememberHandoffRelay } from './handoffChatRelay';
 import type { SessionConversation } from '@aglit-ai/types';
 import { INITIAL_CHAT_HISTORY_READ } from '../constants/sessionHistoryPagination';
 import { deleteRecentChatSnapshot, readRecentChatSnapshot } from './recentChatSnapshotCache';
@@ -29,7 +30,7 @@ export function readChatForwardingTarget(
   conversation: SessionConversation,
   sessionId: string,
   scope: ChatRouteScope
-): ChatRouteTarget | null {
+): ChatRouteForwarding | null {
   const target = conversation.sessionContext?.reassignmentTarget;
   if (target === undefined) return null;
   if (conversation.id !== sessionId || !conversation.employeeId ||
@@ -41,7 +42,13 @@ export function readChatForwardingTarget(
       typeof target.deviceId !== 'string' || !target.deviceId.trim() ||
       typeof target.employeeId !== 'string' || !target.employeeId.trim())
     throw new Error('Invalid chat reassignment target');
-  return { sessionId: target.sessionId, deviceId: target.deviceId, employeeId: target.employeeId };
+  const name = (target as { name?: unknown }).name;
+  return {
+    sessionId: target.sessionId, deviceId: target.deviceId, employeeId: target.employeeId,
+    ...(typeof name === 'string' && name.trim() ? { name: name.trim() } : {}),
+    // The forwarding chat itself, on the computer that answered. It can relay later hops.
+    from: { sessionId, deviceId: scope.deviceId, employeeId: conversation.employeeId },
+  };
 }
 
 /** Route authorization checks must bypass prior authorized read coalescing. */
@@ -56,7 +63,26 @@ export async function readChatRouteSession(
     cachedConversation?: SessionConversation | null;
     onAuthorized: (snapshot: AuthorizedChatHistorySnapshot) => void;
   }
-): Promise<boolean | ChatRouteTarget> {
+): Promise<boolean | ChatRouteForwarding> {
+  if (scope.via && scope.employeeId) {
+    // This browser cannot reach the computer; a computer that held an earlier hop reads it.
+    rememberHandoffRelay({ deviceId: scope.deviceId, employeeId: scope.employeeId, sessionId },
+      { deviceId: scope.via.deviceId, employeeId: scope.via.employeeId ?? '', sessionId: scope.via.sessionId });
+  }
+  try {
+    return await readChatRouteSessionOnce(api, sessionId, scope, history);
+  } catch (error) {
+    if (scope.via) forgetHandoffRelay(scope.deviceId, sessionId);
+    throw error;
+  }
+}
+
+async function readChatRouteSessionOnce(
+  api: Pick<ReturnType<typeof getRuntimeAPI>, 'getChat'>,
+  sessionId: string,
+  scope: ChatRouteScope,
+  history?: Parameters<typeof readChatRouteSession>[3]
+): Promise<boolean | ChatRouteForwarding> {
   const identity =
     history?.account && scope.employeeId
       ? { account: history.account, deviceId: scope.deviceId, employeeId: scope.employeeId, sessionId }
