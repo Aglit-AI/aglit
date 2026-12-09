@@ -4,11 +4,17 @@ import { resolveSignInDeviceLabel } from './sign-in-device-label';
 import type { SignInRequester } from './trusted-notification-recipient';
 
 /** Subscribe once per runtime. The push service encrypts only to mobile keys
- * enrolled through an existing verified session on this destination computer. */
+ * enrolled through an existing verified session on this destination computer.
+ *
+ * Sign-in approval is team-wide: a sign-in request goes to every computer on the
+ * team, and each computer alerts both the person signing in and its own owner, so
+ * anyone on the team with a verified phone can approve and share the code. Each
+ * recipient is a separate delivery; a refused one never blocks the others. */
 export function subscribeMobileSignInNotifications(
   sessions: { subscribe(listener: (summary: RemoteSessionSummary) => void): () => void },
   send: (payload: PushNotificationPayload, sensitive: Record<string, unknown>,
-    options: { recipientEmails: string[]; shouldDeliver(): boolean; excludeRequester: SignInRequester }) => Promise<unknown>
+    options: { recipientEmails: string[]; shouldDeliver(): boolean; excludeRequester: SignInRequester }) => Promise<unknown>,
+  resolveOwnerEmail: () => Promise<string | undefined> = async () => undefined
 ): () => void {
   const sent = new Set<string>();
   let pending = new Set<string>();
@@ -32,7 +38,7 @@ export function subscribeMobileSignInNotifications(
         .filter(Boolean).join(', ') || challenge.location?.country || '';
       const location = tailnetDevice ? ` on ${tailnetDevice}` : near ? ` near ${near}` : '';
       // Keep the code out of banner text, routing metadata and notification logs.
-      void send({
+      const deliver = (recipient: string) => send({
         type: 'sign_in_requested', title: 'Approve sign-in',
         body: 'Open Aglit to review a sign-in request and reveal its security code.',
         data: { preferenceCategory: 'approvals' },
@@ -50,7 +56,7 @@ export function subscribeMobileSignInNotifications(
             ? { requesterClientHash: createHash('sha256').update(requesterClientId).digest('hex') } : {}),
         },
       }, {
-        recipientEmails: [challenge.userEmail],
+        recipientEmails: [recipient],
         // The requesting device must not receive its own code.
         excludeRequester: {
           deviceFingerprint: challenge.deviceFingerprint, clientInstanceId: requesterClientId,
@@ -58,9 +64,18 @@ export function subscribeMobileSignInNotifications(
         },
         shouldDeliver: () => pending.has(challenge.challengeId) &&
           Date.parse(challenge.expiresAt) > Date.now(),
-      }).catch(() => {
+      }).catch(error => {
         // The desktop approval remains available when mobile delivery is offline.
-        console.warn('[MobileSignIn] Notification delivery unavailable');
+        console.warn('[MobileSignIn] Notification delivery unavailable', {
+          recipient: recipient === challenge.userEmail ? 'requester' : 'computer-owner',
+          reason: error instanceof Error ? error.message : String(error),
+        });
+      });
+      const requester = challenge.userEmail.trim().toLowerCase();
+      void deliver(challenge.userEmail);
+      void resolveOwnerEmail().catch(() => undefined).then(owner => {
+        const approver = owner?.trim().toLowerCase();
+        if (approver && approver !== requester) void deliver(approver);
       });
     }
   });
