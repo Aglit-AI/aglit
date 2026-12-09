@@ -519,6 +519,20 @@ export class ModelConnectionService {
     const warm = selectModelConnection(cooled(candidates), chosen, body.model);
     // Every account cooling down: try the normal choice rather than fail outright.
     const selection = warm.status === 'selected' ? warm : selectModelConnection(candidates, chosen, body.model);
+    if (selection.status !== 'selected' && chosen && !serving && rotations < 3) {
+      // Candidates above are scoped to the chosen connection. When it cannot serve the
+      // model at all, look across every account for one that can, skipping those tried.
+      const tried = new Set([...avoid, chosen]);
+      const broad = (await this.snapshot(body.model).catch(() => undefined))?.connections.filter(value =>
+        !tried.has(value.id) && !value.connection_ids?.some(id => tried.has(id))) ?? [];
+      const alternative = selectModelConnection(cooled(broad), null, body.model);
+      if (alternative.status === 'selected' && alternative.connection_id && !signal.aborted) {
+        coolDown(this.deps.ownerId, chosen, body.model, null);
+        console.warn('[ModelConnections] Account cannot serve the model; rotating',
+          { from: chosen, to: alternative.connection_id, model: body.model });
+        return this.dispatch({ ...body, connection_id: alternative.connection_id }, signal, false, rotations + 1, tried);
+      }
+    }
     if (selection.status !== 'selected') throw Object.assign(Error(selection.status), { code: selection.status === 'choice-required' ? 'MODEL_CONNECTION_CHOICE' : 'MODEL_CONNECTION_UNAVAILABLE' });
     const { connection_id: _, ...request } = body;
     await this.deps.assertOwner(); if (signal.aborted) throw unavailable();
@@ -541,7 +555,8 @@ export class ModelConnectionService {
       await result?.release().catch(() => undefined);
       console.warn('[ModelConnections] Account refused the request; rotating',
         { from: failedId, to: next.connection_id, status: result?.response.status ?? null, model: body.model });
-      return this.dispatch({ ...body, connection_id: next.connection_id }, signal, false, rotations + 1, tried);
+      try { return await this.dispatch({ ...body, connection_id: next.connection_id }, signal, false, rotations + 1, tried); }
+      catch (error) { if (result || signal.aborted) return give(); throw error; }
     };
     const own = local.find(value => value.id === selection.connection_id);
     // Rotated to another account on this computer: dispatch it through its own route.
