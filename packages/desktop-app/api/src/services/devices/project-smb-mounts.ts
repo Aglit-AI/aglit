@@ -1,7 +1,7 @@
 import { fork } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { openSync, closeSync } from 'node:fs';
-import { mkdir, readFile, stat } from 'node:fs/promises';
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { PathManager } from '../../utils/path-manager';
@@ -106,13 +106,32 @@ export class ProjectSmbMounts {
     }
     // One fixed folder per profile and project, kept across reconnects and app restarts.
     const directory = this.fixedDirectory(record);
-    const adopted = await this.runningWorker(directory);
+    const script = this.workerScript();
+    await mkdir(path.dirname(directory), { recursive: true, mode: 0o700 });
+    // Name the current worker code; a worker on other code hands over at its next drop.
+    await writeFile(directory + '.worker.want', script, { mode: 0o600 });
+    let adopted = await this.runningWorker(directory);
+    if (adopted && !adopted.script) {
+      // Workers from before the hand-over (5.0.25152-5.0.25163) never read the want file:
+      // retire them once, so later fixes reach the share.
+      stopWorker(adopted.pid);
+      for (let waited = 0; waited < 30_000 && alive(adopted.pid); waited += 500) await new Promise(resolve => setTimeout(resolve, 500));
+      adopted = alive(adopted.pid) ? adopted : undefined;
+    }
     if (adopted) {
       // A worker started by an earlier app (before a restart or update) still holds this share.
-      const ready = this.waitForMount(directory, adopted).then(() => { mount.directory = directory; return directory; });
+      const pid = adopted.pid;
+      const ready = this.waitForMount(directory, pid).then(() => { mount.directory = directory; return directory; });
       const mount: Mount = { ready, record };
       this.mounts.set(key, mount);
-      const watch = setInterval(() => { if (!alive(adopted)) { clearInterval(watch); if (this.mounts.get(key) === mount) this.mounts.delete(key); } }, 5000);
+      const watch = setInterval(() => {
+        if (alive(pid)) return;
+        clearInterval(watch);
+        if (this.mounts.get(key) !== mount) return;
+        this.mounts.delete(key);
+        // Handed over (or ended): start this app's worker now instead of at the next keep-mounted pass.
+        void this.open(record).catch(error => console.warn('[Project Sync] Reopen of ' + record.folder.account_group_id + ' failed: ' + (error?.message || error)));
+      }, 5000);
       watch.unref();
       try {
         await ready;
@@ -120,14 +139,7 @@ export class ProjectSmbMounts {
         return directory;
       } catch (error) { if (this.mounts.get(key) === mount) this.mounts.delete(key); throw error; }
     }
-    await mkdir(path.dirname(directory), { recursive: true, mode: 0o700 });
     const log = openSync(directory + '.worker.log', 'a', 0o600);
-    const source = process.env.NODE_ENV === 'development' && process.env.AGLIT_DEV_SOURCE_ROOT;
-    const script = source ? path.join(source, 'packages/cli/src/project-mount-worker.cjs')
-      : path.join(
-        process.resourcesPath || process.env.AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT || PathManager.getAppInstallationPath(),
-        'project-smb/client/project-mount-worker.cjs',
-      );
     // Detached, logging to its own file: the worker must outlive this app (see project-mount-worker.cjs).
     const child = fork(script, [], {
       execPath: PathManager.getNodeExecutablePath(), execArgv: [], detached: true,
@@ -161,7 +173,7 @@ export class ProjectSmbMounts {
           mount.volume = volume.dev;
           this.failureCounts.delete(key);
           resolve(message.directory);
-        } catch (error) { child.kill(); reject(error); }
+        } catch (error) { if (child.pid) stopWorker(child.pid); reject(error); }
       });
     });
     const mount: Mount = { ready, record };
@@ -179,9 +191,19 @@ export class ProjectSmbMounts {
     const profile = createHash('sha256').update(this.profile).digest('hex').slice(0, 12);
     return path.join(os.homedir(), '.aglit-ai', 'project-mounts', profile, 'aglit-smb-' + record.folder.account_group_id);
   }
-  private async runningWorker(directory: string): Promise<number | undefined> {
-    const pid = await readFile(directory + '.worker.json', 'utf8').then(text => Number(JSON.parse(text).pid), () => undefined);
-    return pid && Number.isInteger(pid) && alive(pid) ? pid : undefined;
+  private workerScript() {
+    const source = process.env.NODE_ENV === 'development' && process.env.AGLIT_DEV_SOURCE_ROOT;
+    return source ? path.join(source, 'packages/cli/src/project-mount-worker.cjs')
+      : path.join(
+        process.resourcesPath || process.env.AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT || PathManager.getAppInstallationPath(),
+        'project-smb/client/project-mount-worker.cjs',
+      );
+  }
+  private async runningWorker(directory: string): Promise<{ pid: number; script?: string } | undefined> {
+    const recorded = await readFile(directory + '.worker.json', 'utf8').then(text => JSON.parse(text) as { pid?: unknown; script?: unknown }, () => undefined);
+    const pid = Number(recorded?.pid);
+    if (!pid || !Number.isInteger(pid) || !alive(pid)) return undefined;
+    return { pid, script: typeof recorded?.script === 'string' ? recorded.script : undefined };
   }
   /** The adopted worker reconnects on its own; wait until its share answers at the fixed folder. */
   private async waitForMount(directory: string, pid: number) {
@@ -196,6 +218,12 @@ export class ProjectSmbMounts {
   }
 }
 
+// A worker only checks for a stop between connections; a healthy session ignores it. The
+// worker leads its own process group (detached), so signal the group: its SSH forward ends,
+// the session closes and the worker exits (Mike, 2026-12-09: four retired workers stayed up).
+function stopWorker(pid: number) {
+  try { process.kill(-pid, 'SIGTERM'); } catch { try { process.kill(pid, 'SIGTERM'); } catch { /* already gone */ } }
+}
 function alive(pid: number) {
   try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === 'EPERM'; }
 }

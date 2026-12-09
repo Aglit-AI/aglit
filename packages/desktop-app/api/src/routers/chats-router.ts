@@ -1211,7 +1211,9 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       if (!task || !config || config.taskId && config.taskId !== task.id ||
         config.employeeId && config.employeeId !== employeeId ||
         customerGuestConsoleReceipt(request) || getRestrictedTeamRole(request) ||
-        !['active', 'paused'].includes(task.status)) return 'unavailable';
+        // A reply to a finished task reopens it: completed, cancelled and in-review tasks
+        // always take follow-ups (continueTaskRun reactivates them). Only drafts never ran.
+        task.status === 'draft') return 'unavailable';
       // Many task chats never recorded taskRunId in their session config. The durable store
       // knows which run owns this exact session; without one, continueTaskRun restores it.
       const runtime = container.resolve(DurableTaskRuntimeStore);

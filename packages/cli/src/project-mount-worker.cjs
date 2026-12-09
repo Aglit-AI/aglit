@@ -24,6 +24,11 @@ const SLEEP_SLACK_MS = 60_000;
 const FIRST_MOUNT_ATTEMPTS = 3;
 const HELD_MOUNT_MS = 60_000;
 let stopping = false;
+// This worker outlives app updates, so it keeps running the code it started with. Each app
+// writes the worker script it would start into <folder>.worker.want; when that names other
+// code, the worker hands over at its next dropped connection (the folder is already
+// unmounted then) and the app starts a worker on the current code at once.
+const ownScript = __filename;
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => { stopping = true; });
 // The worker outlives the app that started it: a Desktop restart or update used to end it,
 // which unmounted the share and the next app mounted it again at a new random folder, so
@@ -36,11 +41,13 @@ process.once('message', async ({ groupId, directory: fixedDirectory, authenticat
   // One fixed folder per project: the first mount and every reconnect use it.
   let directory = fixedDirectory, mounted = false, lastMounted = 0, attempt = 0, activePhase, firstFailures = 0;
   const pidFile = fixedDirectory + '.worker.json';
+  const superseded = () => fs.readFile(fixedDirectory + '.worker.want', 'utf8')
+    .then(want => Boolean(want.trim()) && want.trim() !== ownScript, () => false);
   // Mark the share mounted the moment it mounts: the session can later end with an error
   // (the app quit mid-session), and that must count as a reconnect, not a failed first mount.
   process.on('aglit-project-mounted', () => { mounted = true; lastMounted = Date.now(); });
   await fs.mkdir(path.dirname(fixedDirectory), { recursive: true, mode: 0o700 });
-  await fs.writeFile(pidFile, JSON.stringify({ pid: process.pid, groupId }), { mode: 0o600 });
+  await fs.writeFile(pidFile, JSON.stringify({ pid: process.pid, groupId, script: ownScript }), { mode: 0o600 });
   try {
     for (;;) {
       try {
@@ -85,6 +92,10 @@ process.once('message', async ({ groupId, directory: fixedDirectory, authenticat
           if (Date.now() - lastMounted > RECONNECT_WINDOW_MS) throw error;
           process.stderr.write('Project share reconnect failed: ' + (error?.message || error) + '\n');
         }
+      }
+      if (mounted && await superseded()) {
+        process.stderr.write('Project share ' + groupId + ' hands over to the current app\'s mount worker\n');
+        break;
       }
       const failingFor = mounted ? Date.now() - lastMounted : 0;
       const wait = Math.min(failingFor > FAST_RETRY_MS ? MAX_SLOW_DELAY_MS : MAX_FAST_DELAY_MS, 1000 * 2 ** attempt++);
