@@ -142,9 +142,11 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend, o
   const card = <>
     {chrome.header}
     <div data-swipe-ignore className={notificationMessageClass}>
+      <p>Stopped with {row.openTodoCount} {row.openTodoCount === 1 ? 'step' : 'steps'} unfinished.</p>
       {latestReply && agentName && <ChatMessageSender role="assistant" name={agentName} />}
       {latestReply ? <MarkdownRenderer content={latestReply} /> : <p>No agent message available.</p>}
       {latestReply && row.lastReplyTruncated && <p>Open the task chat to read the full message.</p>}
+      <p>You need to: {taskId ? 'press Continue Task to pick up where it stopped.' : 'press Send Message and tell the employee what to do next.'}</p>
     </div>
     <NotificationActions>
     <div className="space-y-2">
