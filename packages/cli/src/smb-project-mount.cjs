@@ -14,6 +14,10 @@ const PROBE_TIMEOUT_MS = 2_000;
 // A wedged smbfs session can block stat/readdir indefinitely instead of failing with
 // ENOTCONN, so every health check on the mount must be time-bounded.
 const HEALTH_TIMEOUT_MS = Number(process.env.AGLIT_SMB_HEALTH_TIMEOUT_MS) || 10_000;
+// Checks in a row that must go unanswered before the session counts as dead. Over a
+// relayed tailnet one listing can stall past HEALTH_TIMEOUT_MS while the session is fine;
+// remounting on a single miss blanked every project folder for a minute at a time.
+const HEALTH_MISSES = 3;
 
 // Returns the volume's device number, or undefined when the volume errors or does not
 // answer within HEALTH_TIMEOUT_MS. Listing the root forces a server round trip; a bare
@@ -201,10 +205,15 @@ async function mountProject(args, port, share, user, secretFile, reuseDirectory)
       // Finder eject or a lost enrolled connection ends this mount session.
       // An error or a hang (EFTO-503: Mike's aglit-smb-BN6Qap returned ENOTCONN on writes
       // while `ls` of the root blocked) means the SMB session died behind a live forward.
-      let dead = false;
+      let dead = false, misses = 0;
       while (forwardUp()) {
         const current = await respondingDevice(directory, { list: true });
-        if (current === undefined) { dead = true; break; }
+        if (current === undefined) {
+          if (++misses >= HEALTH_MISSES) { dead = true; break; }
+          await delay(2000);
+          continue;
+        }
+        misses = 0;
         if (current !== volume) { reason = 'ejected'; break; }
         await delay(2000);
       }
