@@ -47,9 +47,20 @@ function writeJson(file, value, prepareStage) {
   fs.writeFileSync(stage, JSON.stringify(value) + '\n', {flag: 'wx', mode: 0o600});
   try {
     prepareStage?.(stage);
-    fs.renameSync(stage, file);
+    renameRetrying(stage, file);
   } finally { if (fs.existsSync(stage)) fs.unlinkSync(stage); }
   installation.restoreWindowsOwnershipOnExit(file);
+}
+// Windows refuses a replacing rename while another process (Desktop reading its
+// status, an antivirus scan) briefly holds the target open. Retry for up to ~2 s
+// instead of deferring the whole update a cycle (EBUSY seen on Joe, Eglit, Iris).
+function renameRetrying(from, to) {
+  for (let attempt = 0; ; attempt++) {
+    try { fs.renameSync(from, to); return; } catch (error) {
+      if (process.platform !== 'win32' || attempt >= 20 || !['EBUSY', 'EPERM', 'EACCES'].includes(error.code)) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+    }
+  }
 }
 function packageDirectory(prefix) { return path.join(prefix, 'node_modules', '@aglit-ai', 'cli'); }
 function pointer(prefix, manifest, integrity = null) {
