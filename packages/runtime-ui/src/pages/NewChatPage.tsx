@@ -102,6 +102,7 @@ import { buildTitleFromMessage } from '../utils/conversationDisplayTitle';
 import { RecentConversationsPanel } from '../components/RecentConversationsPanel';
 import { deriveQueuedTodoPendingCount } from '../components/chat/dialog/todoPendingCount';
 import { chatPresentationTransitionName } from '../components/chat/multi-chat/chatPresentationTransition';
+import { selectMiniChatDesktop } from '../components/chat/multi-chat/miniChatNavigation';
 import {
   getRegisteredDeviceStreamId,
   openRegisteredDeviceStream,
@@ -2498,6 +2499,9 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
     setFocusedLiveStreamId(focusedLiveStreamRequest.streamId);
     if (focusedLiveStreamRequest.fullscreen) {
       setFullscreenLiveStreamId(focusedLiveStreamRequest.streamId);
+    } else if (focusedLiveStreamRequest.fullscreen === false) {
+      setFullscreenLiveStreamId(null);
+      setVmDisplayVisible?.(true);
     }
     clearFocusedLiveStreamRequest(focusedLiveStreamRequest.nonce);
   }, [
@@ -2506,6 +2510,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
     concreteRouteSessionId,
     deviceDesktopEmployeeId,
     focusedLiveStreamRequest,
+    setVmDisplayVisible,
     isRemoteScopedRoute,
     liveStreams,
     selectedLiveStreamDeviceId,
@@ -2650,12 +2655,12 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
     employeeId: string | null;
     deviceId?: string | null;
   } | null>(null);
-  const selectMountedDesktop = React.useCallback((target: NonNullable<typeof desktopStageTarget>) => {
+  const selectMountedDesktop = React.useCallback((target: NonNullable<typeof desktopStageTarget>, fullscreen = isCompactStreamViewport) => {
     setDesktopStageTarget(target);
     setFocusedLiveStreamId(target.stream.streamId);
-    setFullscreenLiveStreamId(target.stream.streamId);
+    setFullscreenLiveStreamId(fullscreen ? target.stream.streamId : null);
     setVmDisplayVisible?.(true);
-  }, [setVmDisplayVisible]);
+  }, [isCompactStreamViewport, setVmDisplayVisible]);
   const streamTileOpenRequest = React.useRef(0);
   React.useEffect(() => {
     setStreamAudit(null);
@@ -2720,7 +2725,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
         }
       }
       setDesktopStageTarget(null);
-      handleFocusLiveStream(targetSessionId, streamId, { requestRetry: false, fullscreen: true });
+      handleFocusLiveStream(targetSessionId, streamId, { requestRetry: false });
     },
     [
       desktopLiveStream,
@@ -4884,7 +4889,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
         setDesktopStageTarget(null);
         setParticipantDesktopOpenScope(null);
         setFocusedLiveStreamId(terminal.streamId);
-        setFullscreenLiveStreamId(terminal.streamId);
+        setFullscreenLiveStreamId(type === 'live_stream_expand' || isCompactStreamViewport ? terminal.streamId : null);
         return;
       }
       const selected = Object.values(allLiveStreamMaps[activeChatSessionId] ?? {}).find(stream =>
@@ -4897,7 +4902,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
         sessionId: selected.sessionId || activeChatSessionId,
         employeeId: activeChatEmployeeId,
         deviceId: runtimeDeviceId,
-      });
+      }, type === 'live_stream_expand' || isCompactStreamViewport);
     };
     window.addEventListener(eventName, revealLinkedDesktop);
     return () => window.removeEventListener(eventName, revealLinkedDesktop);
@@ -4906,6 +4911,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
     activeChatEmployeeId,
     allLiveStreamMaps,
     desktopLiveStream,
+    isCompactStreamViewport,
     runtimeDeviceId,
     handleSelectLiveStreamTile,
     selectMountedDesktop,
@@ -4968,6 +4974,11 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
   const fullscreenDesktopDeviceId = fullscreenDesktopStream?.streamId === desktopStageTarget?.stream.streamId
     ? desktopStageTarget?.deviceId : undefined;
   const openChatDesktopFullscreen = React.useCallback<NonNullable<ChatDialogProps['onRequestStreamSelect']>>(owner => {
+    if (owner && !isCompactStreamViewport &&
+        (owner.employeeId !== activeChatEmployeeId || owner.deviceId !== runtimeDeviceId)) {
+      selectMiniChatDesktop(owner);
+      return;
+    }
     if (!compactDesktopStream) return;
     if (!owner && openNativeMobileDesktop(compactDesktopStream)) return;
     const otherDevice = owner && owner.deviceId !== runtimeDeviceId;
@@ -4982,7 +4993,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
       employeeId: owner?.employeeId || activeChatEmployeeId,
       deviceId: owner?.deviceId || runtimeDeviceId,
     });
-  }, [compactDesktopStream, runtimeDeviceId, activeChatEmployeeId, selectMountedDesktop]);
+  }, [compactDesktopStream, runtimeDeviceId, activeChatEmployeeId, selectMountedDesktop, isCompactStreamViewport]);
   // Expand the desktop this page is already streaming, without a route change
   // that would reconnect it (e.g. after a provider sign-in opens on that device).
   React.useEffect(() => {

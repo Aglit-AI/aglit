@@ -40,6 +40,18 @@ export function clearExpandedMiniChat(chat: MiniChatDescriptor | null): void {
   if (expandedChat === chat) expandedChat = null;
 }
 
+export function minimizeExpandedChatForStream(): void {
+  const chat = expandedChat;
+  const route = useRemoteRouteStore.getState();
+  if (!chat || route.view !== 'chat' || route.sessionId !== chat.sessionId ||
+      (route.employeeId && route.employeeId !== chat.employeeId) ||
+      (route.deviceId && route.deviceId !== chat.deviceId)) return;
+  explicitLeaveSessionId = chat.sessionId;
+  const dock = useWebChatDockStore.getState();
+  dock.openChat({ ...chat, returnView: 'new-chat' });
+  dock.updateChat(chat, { minimized: true });
+}
+
 /**
  * Navigating from an expanded chat to another page keeps the chat open as a
  * window: it joins the dock, scrolls into view and pulses blue.
@@ -142,7 +154,11 @@ export function selectMiniChatDesktop(
   const desktop = desktops.find(stream => stream.status === 'running') ?? desktops[0];
   const streamId = desktop?.streamId || 'display-1';
   requestDesktopStreamHandoff(chat, streamId);
-  useRemoteRouteStore.getState().pushRoute({
+  const inline = typeof window !== 'undefined' && isFloatingChatViewport(window);
+  const route = useRemoteRouteStore.getState();
+  if (inline) minimizeExpandedChatForStream();
+  const selectOwner = inline && route.view === 'new-chat' ? route.replaceRoute : route.pushRoute;
+  selectOwner({
     view: 'new-chat',
     sessionId: null,
     employeeId: chat.employeeId,
@@ -150,7 +166,7 @@ export function selectMiniChatDesktop(
     deviceId: chat.deviceId,
   });
   useFocusedLiveStreamStore.getState().focusStream({
-    sessionId, streamId, source: 'mini-chat-thumbnail', fullscreen: true,
+    sessionId, streamId, source: 'mini-chat-thumbnail', fullscreen: !inline,
     employeeId: chat.employeeId, deviceId: chat.deviceId,
   });
   usePageStore.getState().setCurrentView('new-chat');

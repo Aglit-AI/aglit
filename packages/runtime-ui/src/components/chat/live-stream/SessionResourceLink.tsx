@@ -14,7 +14,8 @@ import {
 import { snapshotToLiveStreamEvent } from '../dialog/chatDialogStateLiveStreams';
 import { focusLiveStreamPreviewTarget } from '../tool-previews/preview-focus';
 import { parseSessionResourceUri } from './sessionResourceUri';
-import { openRegisteredDeviceStream } from './registeredDeviceStreamNavigation';
+import { openLiveStreamDesktop, openRegisteredDeviceStream } from './registeredDeviceStreamNavigation';
+import { isFloatingChatViewport } from '../../../constants/responsiveLayout';
 
 const TerminalMirroringDialog = lazy(() =>
   import('../dialog/TerminalMirroringDialog').then(module => ({
@@ -288,6 +289,12 @@ export function SessionResourceLink({
       if (!isDesktopStream(stream)) {
         const focused = await focusLiveStreamPreviewTarget({ stream, ...targetScope, reveal: false });
         if (!focused) throw new Error('Saved target is unavailable.');
+      }
+      if (isFloatingChatViewport(window)) {
+        if (!openLiveStreamDesktop(stream, targetScope)) throw new Error('The owning device is unavailable.');
+        setStatus('');
+        onLiveOpened?.();
+        return;
       }
       const selection = new CustomEvent(`aglit-session-event-${scope.sessionId}`, {
         cancelable: true,
