@@ -138,6 +138,7 @@ import { RemoteCameraService } from '../services/core/camera/remote-camera-servi
 import { openChatSessionDeepLink, parseSessionFocusFlag } from '../utils/chat-session-focus';
 import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
 import { getAuthenticatedRemoteChannel } from '../middleware/remote-channel-principal';
+import { assertSessionNotReassigning } from '../services/devices/task-reassignment-state';
 import { readHandoffChatQuery, registerHandoffChatReader, relayHandoffChatRead } from '../services/devices/task-handoff-chat-read';
 import {
   applyRemoteSseHeaders,
@@ -1226,13 +1227,26 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         owns(await runtime.getResumableBySessionId(sessionId));
       const { TaskExecutionService, getConfiguredTaskEmployeeId } = await import('../services/task/task-execution-service');
       if (getConfiguredTaskEmployeeId(task) !== employeeId) return 'unavailable';
-      const continued = await container.resolve(TaskExecutionService).continueTaskRun(task, {
-        ...(run ? { runId: run.id } : {}),
-        sessionId,
-        message,
-        clientMessageId,
-        userMetadata,
-      });
+      let continued: Awaited<ReturnType<InstanceType<typeof TaskExecutionService>["continueTaskRun"]>>;
+      try {
+        continued = await container.resolve(TaskExecutionService).continueTaskRun(task, {
+          ...(run ? { runId: run.id } : {}),
+          sessionId,
+          message,
+          clientMessageId,
+          userMetadata,
+        });
+      } catch (error) {
+        // During or after a hand-off the message is saved and held; it is delivered to the
+        // receiving chat when the hand-off completes (or here if it is abandoned).
+        if ((error as { code?: string } | null)?.code !== 'follow_up_not_delivered') throw error;
+        try {
+          assertSessionNotReassigning(storageManager.userDataPath, sessionPath);
+        } catch (handoff) {
+          if ((handoff as { code?: string } | null)?.code === 'task_reassigned') return 'queued';
+        }
+        throw error;
+      }
       if (!continued) return 'unavailable';
       return ['provider_started', 'question_released', 'question_answered'].includes(continued.delivery)
         ? 'resumed'

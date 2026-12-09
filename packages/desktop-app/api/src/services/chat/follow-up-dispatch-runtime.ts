@@ -46,6 +46,7 @@ export function getFollowUpDispatcher(): FollowUpDispatcher {
       // already starting, or its task moved to another computer and cannot start here.
       // The input stays pending either way; the dispatcher asks again later, spaced out.
       let skipped: string | null = hasProviderSessionLaunchClaim(intent.sessionId) ? 'launch_in_flight' : null;
+      let handoffForward: string | null = null;
       if (!skipped) {
         try {
           assertSessionNotReassigning(
@@ -58,18 +59,19 @@ export function getFollowUpDispatcher(): FollowUpDispatcher {
         // A completed hand-off forwards held input to the receiving chat. A pending one
         // keeps it here; an abandoned or returned one starts this chat normally later.
         const { forwardHeldHandoffMessage } = await import('../devices/task-handoff-message-forward');
-        const forwarded = await forwardHeldHandoffMessage(
+        handoffForward = await forwardHeldHandoffMessage(
           container.resolve<FileStorageManager>('StorageManager'), intent,
         ).catch(error => {
           console.warn('[HandoffMessage] Forward failed; the message stays held', error);
-          return false;
+          return 'failed';
         });
-        if (forwarded) skipped = 'task_handoff_forwarded';
+        if (handoffForward === 'forwarded') skipped = 'task_handoff_forwarded';
       }
       if (skipped) {
         try {
           fs.appendFileSync(path.join(intent.sessionPath, 'provider-routing-debug.jsonl'), `${JSON.stringify({
             timestamp: new Date().toISOString(), event: 'follow_up_launch_skipped', reason: skipped,
+            ...(handoffForward ? { handoffForward, messageId: intent.messageId } : {}),
           })}\n`, 'utf8');
         } catch { /* diagnostics only */ }
         return false;
