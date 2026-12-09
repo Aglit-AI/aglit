@@ -4,7 +4,6 @@ import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/install
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { readSessionConfig } from '../chat/chat-history-service';
-import { canReceiveSessionAttention, resolveLocalAttentionOwner } from '../remote/notification-session-scope';
 import { accountModelEndpoints, privateAccountDeviceChannel } from '../remote/private-account-device-channel';
 import { requestPrivateDevice } from '../provider/remote-model-connection-client';
 import { readCompletedSessionHandoff, readTaskReassignmentConfig } from './task-reassignment-state';
@@ -13,12 +12,15 @@ import { readCompletedSessionHandoff, readTaskReassignmentConfig } from './task-
  * Team-wide hand-off views. A viewer verified with one computer in a task's
  * hand-off chain reads the other hops through that computer.
  *
- * Authority stays where it was:
- * - the relaying computer admits the viewer through its normal remote boundary and
- *   requires them to be a participant of its own chat for the task;
- * - the holder admits only an enrolled team computer (task reassignment signer
- *   checks), only one that held this task (its hand-off chain), and only a viewer
- *   who is a participant of the holder's chat. It never widens a chat's audience.
+ * Authority matches a direct read:
+ * - the relaying computer admits the viewer through its normal remote boundary for its
+ *   own chat of the task (the Worker's team access plus this computer's pairing), and
+ *   refuses restricted team roles;
+ * - the holder admits only an enrolled computer of its own team (task reassignment
+ *   signer checks) that held this task (its hand-off chain), for that task's chat only.
+ *   A directly paired viewer's audience on a team computer is the team's verified
+ *   members; a viewer the relaying team computer admitted is one, so this never
+ *   reaches anyone who could not read the chat by pairing with the holder.
  */
 
 export const HANDOFF_READ_KEYS = [
@@ -55,14 +57,7 @@ function sessionConfig(employeeId: string, sessionId: string, userDataPath: stri
   return { sessionPath, config, taskId: typeof config.taskId === 'string' ? config.taskId : null };
 }
 
-async function viewerIsParticipant(storage: FileStorageManager, employeeId: string, sessionId: string, viewerEmail: string) {
-  const localOwnerEmail = await resolveLocalAttentionOwner(storage, getLocalSessionDeviceId());
-  try {
-    return canReceiveSessionAttention(storage, { employeeId, sessionId, viewerEmail, localOwnerEmail, recipientEmails: [] });
-  } catch {
-    return false;
-  }
-}
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /** Computers that held this chat's task, as this chat's own records say. */
 function chainDevices(userDataPath: string, sessionPath: string, taskId: string, self: HandoffChatTarget) {
@@ -86,7 +81,7 @@ export async function readHandoffChatForPeer(storage: FileStorageManager, body: 
   const employeeId = typeof body.employee_id === 'string' ? body.employee_id : '';
   const taskId = typeof body.task_id === 'string' ? body.task_id : '';
   const viewerEmail = typeof body.viewer_email === 'string' ? body.viewer_email.trim().toLowerCase() : '';
-  if (![sessionId, employeeId, taskId].every(value => ID.test(value)) || !viewerEmail)
+  if (![sessionId, employeeId, taskId].every(value => ID.test(value)) || !EMAIL.test(viewerEmail))
     return failure(400, 'handoff_read_invalid', 'Invalid hand-off read');
   const deviceId = getLocalSessionDeviceId();
   const local = sessionConfig(employeeId, sessionId, storage.userDataPath);
@@ -94,8 +89,7 @@ export async function readHandoffChatForPeer(storage: FileStorageManager, body: 
   if (!local || local.taskId !== taskId) return failure(404, 'handoff_chat_not_found', 'Hand-off chat not found');
   if (!chainDevices(storage.userDataPath, local.sessionPath, taskId, { deviceId, employeeId, sessionId }).has(requesterDeviceId))
     return failure(403, 'handoff_relay_not_in_chain', 'The relaying computer never held this task');
-  if (!(await viewerIsParticipant(storage, employeeId, sessionId, viewerEmail)))
-    return failure(403, 'handoff_viewer_not_participant', 'The viewer is not a participant of this chat');
+  console.info('[HandoffChatRelay] Serving hand-off read', { requesterDeviceId, sessionId, viewerEmail });
   if (!localReader) return failure(503, 'handoff_read_unavailable', 'Chat reads are not ready');
   const raw = body.read && typeof body.read === 'object' && !Array.isArray(body.read)
     ? readHandoffChatQuery(body.read as Record<string, unknown>) : {};
@@ -116,8 +110,7 @@ export async function relayHandoffChatRead(storage: FileStorageManager, input: {
     return failure(400, 'handoff_read_invalid', 'Invalid hand-off read');
   const local = sessionConfig(via.employeeId, via.sessionId, storage.userDataPath);
   if (!local?.taskId) return failure(404, 'handoff_chat_not_found', 'Hand-off chat not found');
-  if (!(await viewerIsParticipant(storage, via.employeeId, via.sessionId, viewerEmail)))
-    return failure(403, 'handoff_viewer_not_participant', 'The viewer is not a participant of this chat');
+  if (!EMAIL.test(viewerEmail)) return failure(403, 'handoff_viewer_required', 'An authenticated viewer is required');
   if (target.deviceId === getLocalSessionDeviceId())
     return failure(400, 'handoff_read_invalid', 'Read this computer directly');
   const endpoint = (await accountModelEndpoints(storage)).find(value => value.device_id === target.deviceId);
