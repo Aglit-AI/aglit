@@ -564,37 +564,24 @@ function runtimeStopped(installed) {
   }
   throw Error('Native process ownership proof unavailable');
 }
+// Restarting Desktop restarts its Windows guests, and a guest can be a
+// Production VM (Eglit hosts one). An update must never restart a running guest,
+// idle or not: hold for every running engine of this Desktop.
 function windowsGuestRestartHold(installed, desktopPid) {
   if (process.platform !== 'win32') return null;
   const powershell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe');
   const script = `$ErrorActionPreference = 'Stop'
     $engines = @(Get-CimInstance Win32_Process -Filter "Name='openvmm.exe'")
-    $ours = @($engines | Where-Object { $_.ParentProcessId -eq [int]$env:AGLIT_DESKTOP_PID -or $_.ExecutablePath -eq $env:AGLIT_GUEST_ENGINE })
-    if ($ours.Count) {
-      $busy = $false
-      foreach ($engine in $ours) {
-        if ([string]$engine.CommandLine -match '--vnc-port\s+(\d+)') {
-          if (@(Get-NetTCPConnection -LocalPort ([int]$Matches[1]) -State Established -ErrorAction SilentlyContinue).Count) { $busy = $true }
-        } else { $busy = $true }
-      }
-      if (!$busy -and @(Get-CimInstance Win32_Process -Filter "Name='ssh.exe' OR Name='sftp.exe'" |
-        Where-Object { ([string]$_.CommandLine).Contains($env:AGLIT_GUEST_TRANSPORT) }).Count) { $busy = $true }
-      if ($busy) { 'active' } else { 'idle' }
-    }
+    if (@($engines | Where-Object { $_.ParentProcessId -eq [int]$env:AGLIT_DESKTOP_PID -or $_.ExecutablePath -eq $env:AGLIT_GUEST_ENGINE }).Count) { 'active' }
     elseif (@($engines | Where-Object { !$_.ExecutablePath }).Count) { 'unknown' }
     else { 'clear' }`;
   try {
     const state = execFileSync(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], {
       encoding: 'utf8', timeout: 15000, maxBuffer: 65536, windowsHide: true,
       env: {...process.env, PSModulePath: path.join(path.dirname(powershell), 'Modules'), AGLIT_DESKTOP_PID: String(desktopPid),
-        AGLIT_GUEST_ENGINE: path.join(path.dirname(installed.executable), 'resources', 'windows-openvmm', 'openvmm.exe'),
-        AGLIT_GUEST_TRANSPORT: path.join(installation.profile, 'openvmm-v1.sock')},
+        AGLIT_GUEST_ENGINE: path.join(path.dirname(installed.executable), 'resources', 'windows-openvmm', 'openvmm.exe')},
     }).trim();
-    // An idle guest does not hold the update: Desktop restarts a VM that its own
-    // restart interrupted (resumeVmsInterruptedByHost). Holding for any running
-    // guest kept Eglit on a day-old build while nobody used its VM (2026-12-09).
-    // Hold only while a viewer is connected or a guest program is running.
-    if (state === 'clear' || state === 'idle') return null;
+    if (state === 'clear') return null;
     if (state === 'active') return 'the running Windows VM to stop';
   } catch {}
   return 'Windows VM activity to be confirmed';

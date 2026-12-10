@@ -1,6 +1,6 @@
 import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import type { CustomerGuestConsolePrincipal } from '../../../../sdk/customer-guest-console-principal';
-import { readModelUsage, readTaskListCardFacts, readTaskListModelUsage, USD_PER_MILLION_TOKENS } from '../../../../task/task-session-lifecycle';
+import { readModelUsage, readTaskListCardFacts, readTaskListModelUsage } from '../../../../task/task-session-lifecycle';
 /**
  * Unified Task Tool - Consolidated automation task management
  * Combines: create_or_update_task, delete_task, list_tasks, view_task
@@ -55,7 +55,7 @@ import { SessionTodoService } from '../../../../chat/session-todo-service';
 import { executeEmployeeTaskOperation } from '../../../../devices/employee-task-dispatch';
 import { SystemSettingsService } from '../../../../system-settings-service';
 import { DurableTaskRuntimeStore } from '../../../../../runtime/desktop-task-runtime';
-import { withResolvedTaskChatTarget } from '../../../../task/task-chat-target';
+import { resolveTaskChatTarget, resolveTaskUsageChat, withResolvedTaskChatTarget } from '../../../../task/task-chat-target';
 import { getTaskDefinitionEmployeeId } from '../../../../task/task-definition-contract';
 import {
   TaskEmailRelayService,
@@ -2361,6 +2361,29 @@ this.notifyTaskCreated(
       );
       scopedSnapshots.set(scope, scopedTasks);
     }
+    const localDeviceId = getLocalSessionDeviceId();
+    const usageSort = args.sort === 'duration-desc' || args.sort === 'cost-desc' ||
+      args.sort === 'input-desc' || args.sort === 'output-desc';
+    const sortSources = usageSort ? scopedTasks.map(task => ({
+      taskId: task.id,
+      ...resolveTaskUsageChat(task.id,
+        resolveTaskChatTarget(task, localDeviceId, getConfiguredTaskEmployeeId(task)), localDeviceId),
+    })) : undefined;
+    let usageMetrics: Record<string, number> | undefined;
+    if (sortSources) {
+      if (args.sort === 'duration-desc') {
+        const facts = await readTaskListCardFacts(sortSources);
+        usageMetrics = Object.fromEntries([...facts].flatMap(([id, { runDurationMs }]) =>
+          runDurationMs == null ? [] : [[id, runDurationMs]]));
+      } else {
+        const usage = await readTaskListModelUsage(sortSources);
+        usageMetrics = Object.fromEntries([...usage].flatMap(([id, row]) => {
+          const metric = args.sort === 'input-desc' ? row.inputTokens
+            : args.sort === 'output-desc' ? row.outputTokens : row.estimatedCostUsd;
+          return metric === null ? [] : [[id, metric]];
+        }));
+      }
+    }
     const { page, total, hasMore, nextCursor } = await container
       .resolve(FileStorageManager)
       .queryTaskList(scopedTasks, {
@@ -2371,7 +2394,7 @@ this.notifyTaskCreated(
         model: modelFilter,
         ...(assigneeFilter ? { assignee: assigneeFilter, defaultAssignee: originEmployeeId } : {}),
         sort: args.sort,
-        ...(args.sort === 'cost-desc' ? { modelRates: Object.fromEntries(USD_PER_MILLION_TOKENS) } : {}),
+        ...(usageMetrics ? { usageMetrics } : {}),
         prioritizeActionable: args.prioritize_actionable === true,
         rangeStart: args.range_start,
         rangeEnd: args.range_end,
@@ -2385,17 +2408,20 @@ this.notifyTaskCreated(
       undefined, args.summary_only === true ? undefined : allTasks
     );
 
-    const pageTaskIds = enriched.map(task => task.id);
+    const taskOutputs = materializeTasksForOutput(enriched);
+    const usageSources = taskOutputs.map(({ id, chatTarget }) => ({
+      taskId: id,
+      ...resolveTaskUsageChat(id, chatTarget, localDeviceId),
+    }));
     const [usageByTask, cardFactsByTask] = await Promise.all([
-      readTaskListModelUsage(pageTaskIds),
-      args.summary_only === true || pageTaskIds.length === 0 ? undefined : (async () => {
+      readTaskListModelUsage(usageSources),
+      args.summary_only === true || usageSources.length === 0 ? undefined : (async () => {
         const incidentScope = args._nativeConsoleAuthority ? undefined : await taskCardIncidentScope(
           container.resolve(FileStorageManager), context,
         ).catch(() => undefined);
-        return readTaskListCardFacts(pageTaskIds, incidentScope);
+        return readTaskListCardFacts(usageSources, incidentScope);
       })(),
     ]);
-    const taskOutputs = materializeTasksForOutput(enriched);
     const listedTasks = args.summary_only === true
       ? taskOutputs.map(summarizeTaskForNavigation)
       : compactTasksForList(taskOutputs);
@@ -2598,7 +2624,10 @@ this.notifyTaskCreated(
       ...(await this.taskService.attachCanonicalProgress([projectResolver.project(task)], latestRun))[0],
       participantEmails: await this.taskService.resolveTaskParticipantEmails(task),
     });
-    const usage = await readModelUsage({ taskId: task.id });
+    const usage = await readModelUsage({
+      taskId: task.id,
+      chat: resolveTaskUsageChat(task.id, outputTask.chatTarget, getLocalSessionDeviceId()),
+    });
     const chatLink = buildTaskChatRouteLink(outputTask);
     return this.createSuccessResult(
       {

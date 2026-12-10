@@ -36,6 +36,28 @@ function hasPersistedRunChat(employeeId: string, sessionId: string): boolean {
   });
 }
 
+export function resolveTaskUsageChat(
+  taskId: string,
+  target: TaskChatTarget | undefined,
+  localDeviceId: string | undefined,
+): { employeeId: string; sessionId: string } | undefined {
+  if (!target || !localDeviceId || target.deviceId !== localDeviceId ||
+      !/^[a-zA-Z0-9_-]+$/.test(target.employeeId) || !/^[a-zA-Z0-9_-]+$/.test(target.sessionId)) return;
+  const { employeeId, sessionId } = target;
+  const profileRoot = PathManager.getUserDataPath();
+  const text = readSessionConfigText(
+    employeeStoragePath(profileRoot, employeeId, 'sessions', sessionId, 'session-config.json'),
+  ) ?? readSessionConfigText(path.join(profileRoot, 'sessions', sessionId, 'session-config.json'));
+  if (!text) return;
+  try {
+    const config = JSON.parse(text);
+    if (config?.taskId === taskId && config.employeeId === employeeId &&
+        config.sessionId === sessionId && config.deviceId === localDeviceId) return { employeeId, sessionId };
+  } catch {
+    return;
+  }
+}
+
 /** Resolve routing from persisted task state without mutating the task or trusting caller IDs. */
 export function resolveTaskChatTarget(
   task: Task,

@@ -68,14 +68,16 @@ export function summarizeModelUsage(rows: ModelUsageRow[]) {
   return { inputTokens, outputTokens, cachedInputTokens, estimatedCostUsd: costEstimateComplete ? estimatedCostUsd : null, models };
 }
 
-export async function readTaskListCardFacts(taskIds: string[], scope?: {
+export type TaskUsageSource = { taskId: string; employeeId?: string; sessionId?: string };
+
+export async function readTaskListCardFacts(tasks: TaskUsageSource[], scope?: {
   ownerId: string;
   projects: { teamId: string; projectId: string }[];
 }) {
   type Row = { taskId: string; runDurationMs: number | null; highSeverity: number; lowSeverity: number; reviewRating: 'good' | 'poor' | null };
-  const rows = taskIds.length
+  const rows = tasks.length
     ? await container.resolve<FileStorageManager>('StorageManager').taskRuntime<Row[]>(
-        'session.lifecycle.taskListCardFacts', { taskIds, scope },
+        'session.lifecycle.taskListCardFacts', { tasks, scope },
       )
     : [];
   return new Map(rows.map(({ taskId, runDurationMs, highSeverity, lowSeverity, reviewRating }) => [taskId, {
@@ -84,11 +86,11 @@ export async function readTaskListCardFacts(taskIds: string[], scope?: {
     incidentSeverities: [...(highSeverity ? ['high'] : []), ...(lowSeverity ? ['low'] : [])],
   }]));
 }
-export async function readTaskListModelUsage(taskIds: string[]) {
+export async function readTaskListModelUsage(tasks: TaskUsageSource[]) {
   const grouped = new Map<string, ModelUsageRow[]>();
-  if (taskIds.length) {
+  if (tasks.length) {
     const rows = await container.resolve<FileStorageManager>('StorageManager').taskRuntime<Array<ModelUsageRow & { taskId: string }>>(
-      'session.lifecycle.taskListModelUsage', { taskIds },
+      'session.lifecycle.taskListModelUsage', { tasks },
     );
     for (const row of rows) {
       const taskRows = grouped.get(row.taskId);
@@ -99,7 +101,7 @@ export async function readTaskListModelUsage(taskIds: string[]) {
   return new Map(Array.from(grouped, ([taskId, rows]) => [taskId, summarizeModelUsage(rows)] as const));
 }
 
-export async function readModelUsage(scope: { employeeId: string; sessionId: string } | { taskId: string } | { runId: string }) {
+export async function readModelUsage(scope: { employeeId: string; sessionId: string } | { taskId: string; chat?: { employeeId: string; sessionId: string } } | { runId: string }) {
   const key = 'sessionId' in scope ? 'session' : 'taskId' in scope ? 'task' : 'run';
   const storage = container.resolve<FileStorageManager>('StorageManager');
   const [rows, eventRows] = await Promise.all([

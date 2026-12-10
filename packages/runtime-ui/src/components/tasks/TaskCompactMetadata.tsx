@@ -190,6 +190,7 @@ export function TaskCompactMetadata({
   const estimatedCost = showCost ? usage?.estimatedCostUsd : undefined;
 
   if (boardTags) {
+    const hasCost = typeof estimatedCost === 'number' && Number.isFinite(estimatedCost);
     const recordedMs = task?.runDurationMs;
     const recordedDuration = formatTaskDuration(recordedMs);
     const execution = getTaskExecution(summary);
@@ -237,11 +238,11 @@ export function TaskCompactMetadata({
           </div>
         ) : null}
         {showDuration || usage ? <div className="flex min-w-0 items-center overflow-x-auto whitespace-nowrap border-y border-neutral-200 py-2 tabular-nums dark:border-neutral-700 [scrollbar-width:none]">
-          {showDuration ? <span className={metric} title={showLiveDuration ? 'Run duration including current elapsed time' : recordedDuration === '—' ? 'No recorded run duration' : 'Recorded task run duration'}>
+          {showDuration ? <span className={metric} title={showLiveDuration ? 'Task time including current elapsed time' : recordedDuration === '—' ? 'No recorded task time' : 'Recorded task time'}>
             <Clock3 className={icon} aria-hidden="true" />
             {showLiveDuration ? <LiveRunDuration key={startedAt} startedAt={startedAt} recordedMs={typeof recordedMs === 'number' && recordedDuration !== '—' ? recordedMs : 0} /> : recordedDuration}
           </span> : null}
-          {typeof estimatedCost === 'number' && Number.isFinite(estimatedCost) ? <span className={`${metric} border-l border-neutral-200 dark:border-neutral-700`} title="Estimated model cost (USD)"><Database className={icon} aria-hidden="true" />{formatUsageCost(estimatedCost)}</span> : null}
+          {showCost && usage ? <span className={`${metric} border-l border-neutral-200 dark:border-neutral-700`} title={hasCost ? 'Estimated model cost (USD)' : 'Model cost unavailable'}><Database className={icon} aria-hidden="true" />{hasCost ? formatUsageCost(estimatedCost) : '—'}</span> : null}
           {showCost || usage ? <span className={`${metric} border-l border-neutral-200 first:border-l-0 dark:border-neutral-700`} title="Input and output tokens"><FileText className={icon} aria-hidden="true" />{usage ? `↓ ${tokenCount.format(usage.inputTokens)} ↑ ${tokenCount.format(usage.outputTokens)}` : '—'}</span> : null}
         </div> : null}
         <div className="flex min-w-0 items-center justify-between gap-2">
