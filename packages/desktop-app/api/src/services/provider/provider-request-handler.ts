@@ -3887,7 +3887,15 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         const nativeConnectionId = localCodexSelection
           ? selectedConnection?.routing_connection_id ?? directCodexConnectionId
           : directCodexConnectionId;
-        modelConnectionEnv = nativeConnectionId && isNativeCodexConnection(connection, catalogSelection.model)
+        // Pool turns can contain an Aglit-generated compaction summary. Keep
+        // the broker on this route when rotating to a native account so it
+        // translates that summary before dispatching to the selected account.
+        const requestedEndpoint = sessionChatEndpointId ?? connectionSettings?.chatEndpointId;
+        const rotatedFromPool = useModelProxy && (requestedEndpoint === 'local:aglit-account-pool' ||
+          requestedEndpoint?.startsWith('local:team-pool:')) &&
+          selectedConnection?.id !== requestedEndpoint &&
+          !selectedConnection?.connection_ids?.includes(requestedEndpoint);
+        modelConnectionEnv = !rotatedFromPool && nativeConnectionId && isNativeCodexConnection(connection, catalogSelection.model)
           ? { AGLIT_NATIVE_CODEX_OAUTH: '1', AGLIT_MODEL_CONNECTION_ID: nativeConnectionId,
               AGLIT_NATIVE_CODEX_MODEL: catalogSelection.model }
           : await buildNativeModelConnectionEnvironment();
