@@ -12,6 +12,7 @@ import { readSessionTerminalReason } from '../api/src/runtime/desktop-conversati
 import { DurableTaskRuntimeStore } from '../api/src/runtime/desktop-task-runtime';
 import type { FileStorageManager } from '../api/src/services/core/file-storage-manager';
 import { readSessionConfig } from '../api/src/services/chat/chat-history-service';
+import { readGeminiPendingTurn } from '../api/src/services/provider/gemini-antigravity-invocation';
 import { readClaudeSessionId } from '../api/src/services/provider/claude-code-invocation';
 import { PathManager } from '../api/src/utils/path-manager';
 import {
@@ -21,16 +22,16 @@ import {
 } from '../api/src/services/chat/chat-orchestrator-service';
 
 // Receipts written before Claude recovery have no provider and are Codex turns.
-type RecoverableProvider = 'codex' | 'claude';
+type RecoverableProvider = 'codex' | 'claude' | 'gemini';
 type InterruptedChat = {
   employeeId: string; sessionId: string; startedAt: number; threadId: string;
-  provider?: 'claude'; taskRunId?: string; recoveryAttempts?: number; nextRecoveryAt?: number;
+  provider?: 'claude' | 'gemini'; taskRunId?: string; recoveryAttempts?: number; nextRecoveryAt?: number;
 };
 const recoverable = (provider: unknown): provider is RecoverableProvider =>
-  provider === 'codex' || provider === 'claude';
+  provider === 'codex' || provider === 'claude' || provider === 'gemini';
 const providerOf = (chat: { provider?: string }): RecoverableProvider =>
-  chat.provider === 'claude' ? 'claude' : 'codex';
-const providerField = (provider: RecoverableProvider) => (provider === 'claude' ? { provider } as const : {});
+  recoverable(chat.provider) ? chat.provider : 'codex';
+const providerField = (provider: RecoverableProvider) => (provider === 'codex' ? {} : { provider });
 const RECOVERY_RETRY_MIN_MS = 10_000;
 const RECOVERY_RETRY_MAX_MS = 5 * 60_000;
 // Launches that never start a provider turn give up after this many tries.
@@ -136,7 +137,7 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
     }
     return data.chats.filter((chat: InterruptedChat) => chat && validId(chat.employeeId) &&
       validId(chat.sessionId) && validId(chat.threadId) && Number.isFinite(chat.startedAt) && chat.startedAt > 0 &&
-      (chat.provider === undefined || chat.provider === 'claude') &&
+      (chat.provider === undefined || chat.provider === 'claude' || chat.provider === 'gemini') &&
       (chat.taskRunId === undefined || validId(chat.taskRunId)));
   }
 
@@ -163,9 +164,9 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
         config.hiddenUntilUserMessage || terminal || wasSessionUserCancelled(chat.sessionId) ||
         (!includePending && wasSessionClarificationRequested(chat.sessionId)) || isSessionProviderExplicitlyReleased(chat.sessionId) ||
         (!includePending && container.resolve(PausedToolService).listPendingApprovalSessionIds().includes(chat.sessionId))) return null;
-    // Claude resumes the conversation saved after its first completed result.
-    const threadId = providerOf(chat) === 'claude'
-      ? readClaudeSessionId(sessionPath) : readCodexNativeSessionId(sessionPath);
+    const provider = providerOf(chat);
+    const threadId = provider === 'gemini' ? readGeminiPendingTurn(sessionPath)?.turnId
+      : provider === 'claude' ? readClaudeSessionId(sessionPath) : readCodexNativeSessionId(sessionPath);
     return { sessionPath, threadId,
       taskRunId: typeof config.taskRunId === 'string' ? config.taskRunId : null,
       completedAt: config.terminalReason === 'completed' ? config.terminalAt : null };
@@ -358,6 +359,7 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
           isRecoverySession: true, returnAfterStart: true,
           // Claude reads its saved conversation from the session; inspect() verified it matches.
           ...(provider === 'codex' ? { codexResumeSessionId: chat.threadId } : {}),
+          ...(provider === 'gemini' ? { geminiResumeTurnId: chat.threadId } : {}),
         });
         if (started) {
           logRecovery(chat, 'update', 'resumed', 'provider accepted the restart turn');

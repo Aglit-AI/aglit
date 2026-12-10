@@ -4713,6 +4713,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               imageAttachment: requestImageAttachment,
               disableTools: disableToolsRequested,
               codexResumeSessionId: codexResumeSessionIdForAttempt,
+              geminiResumeTurnId: internalDispatch && isRecoverySession === true && typeof req.body?.geminiResumeTurnId === 'string'
+                ? req.body.geminiResumeTurnId : undefined,
               taskRunId: sessionConfigTaskRunId,
               taskRunIdentity: sessionConfigTaskId && sessionConfigTaskRunId && sessionConfigTaskRunOwnerId
                 ? {taskId:sessionConfigTaskId,runId:sessionConfigTaskRunId,ownerId:sessionConfigTaskRunOwnerId}

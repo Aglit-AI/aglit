@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { Readable } from 'node:stream';
 import type { RuntimeApi } from '@aglit-ai/types';
@@ -10,10 +13,26 @@ type Request = RuntimeApi.ModelResponseRequest;
 export interface GeminiAntigravityInvocationOptions {
   storage: FileStorageManager;
   connectionId: string;
+  sessionPath: string;
+  resumeTurnId?: string;
   model: string;
   prompt: string;
   instructions?: string;
   signal?: AbortSignal;
+}
+
+// Gemini dispatch is stateless. Keep the exact input locally until its response completes.
+const pendingFile = (directory: string) => path.join(directory, 'gemini-pending-turn.json');
+export function readGeminiPendingTurn(directory: string): { turnId: string; model: string; prompt: string } | null {
+  try {
+    const file = pendingFile(directory);
+    const stat = fs.lstatSync(file);
+    if (!stat.isFile() || stat.nlink !== 1 || (process.platform !== 'win32' &&
+        (stat.uid !== process.getuid?.() || stat.mode & 0o077))) return null;
+    const value = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return typeof value?.turnId === 'string' && typeof value.model === 'string' &&
+      typeof value.prompt === 'string' ? value : null;
+  } catch { return null; }
 }
 
 const QUOTA = /quota|usage limit|rate limit|\b429\b|resource exhausted/i;
@@ -37,34 +56,38 @@ export async function spawnGeminiAntigravityInvocation(
   const controller = new AbortController();
   const stop = () => controller.abort();
   options.signal?.addEventListener('abort', stop, { once: true });
-  const stdout = new EventEmitter();
   const stderr = new EventEmitter();
+  const file = pendingFile(options.sessionPath);
+  let turn = options.resumeTurnId ? readGeminiPendingTurn(options.sessionPath) : null;
+  if (options.resumeTurnId && (turn?.turnId !== options.resumeTurnId || turn.model !== options.model)) {
+    throw new Error('The interrupted Gemini turn has changed');
+  }
+  if (!turn) {
+    turn = { turnId: randomUUID(), model: options.model, prompt: options.prompt };
+    const temp = file + '.' + turn.turnId;
+    try {
+      fs.writeFileSync(temp, JSON.stringify(turn), { mode: 0o600, flag: 'wx', flush: true });
+      fs.renameSync(temp, file);
+    } finally { fs.rmSync(temp, { force: true }); }
+  }
+  const turnId = turn.turnId;
   const body: Request = {
     connection_id: options.connectionId,
     model: options.model,
-    input: options.prompt,
+    input: turn.prompt,
     instructions: options.instructions ?? null,
     stream: true,
   };
   const service = await userModelConnections(options.storage);
-  const dispatched = await service.dispatch(body, controller.signal);
-  const reader = dispatched.response.body?.getReader();
-  if (!dispatched.response.ok || !reader) {
-    await dispatched.release().catch(() => undefined);
-    throw new Error(`Gemini could not start (${dispatched.response.status})`);
-  }
-  let released = false;
-  const release = async () => {
-    if (released) return;
-    released = true;
-    options.signal?.removeEventListener('abort', stop);
-    await dispatched.release().catch(() => undefined);
-  };
   const stream = Readable.from((async function* () {
     const decoder = new TextDecoder();
     let pending = '';
     let replied = false;
+    let dispatched: Awaited<ReturnType<typeof service.dispatch>> | undefined;
     try {
+      dispatched = await service.dispatch(body, controller.signal);
+      const reader = dispatched.response.body?.getReader();
+      if (!dispatched.response.ok || !reader) throw new Error(`Gemini could not start (${dispatched.response.status})`);
       for (;;) {
         const next = await reader.read();
         if (next.done) break;
@@ -82,9 +105,11 @@ export async function spawnGeminiAntigravityInvocation(
         }
       }
       if (!replied) throw new Error('Gemini returned no reply');
+      if (readGeminiPendingTurn(options.sessionPath)?.turnId === turnId) fs.rmSync(file, { force: true });
       yield JSON.stringify({ type: 'result', subtype: 'success', is_error: false }) + '\n';
     } finally {
-      await release();
+      options.signal?.removeEventListener('abort', stop);
+      await dispatched?.release().catch(() => undefined);
     }
   })());
   stream.on('error', error => stderr.emit('data', Buffer.from((error instanceof Error ? error.message : 'Gemini failed') + '\n')));
@@ -95,7 +120,7 @@ export async function spawnGeminiAntigravityInvocation(
     onExit: listener => { stream.once('end', () => listener(0, null)); stream.once('error', () => listener(1, null)); },
     onError: listener => { stream.once('error', error => listener(error instanceof Error ? error : new Error('Gemini failed'))); },
     kill: () => { stop(); stream.destroy(); },
-    cleanup: async () => { stop(); await release(); },
+    cleanup: async () => { stop(); stream.destroy(); },
     displayCommand: `gemini ${options.model}`,
     requiresContainer: false,
   };

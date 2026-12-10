@@ -224,6 +224,7 @@ export interface ProviderInvocationRequest {
    */
   isSubInvocation?: boolean;
   codexResumeSessionId?: string | null;
+  geminiResumeTurnId?: string;
   /** Set only after the internal provider route verifies durable launch ownership. */
   taskRunId?: string;
   taskRunIdentity?: Readonly<{taskId:string;runId:string;ownerId:string}>;
@@ -1259,6 +1260,8 @@ const pruneDeadActiveProviderInvocations = (): number => {
     if (entry.sessionId && (activeToolCounts.get(entry.sessionId) ?? 0) > 0) {
       continue;
     }
+    // Gemini runs in this process. Its stream's end/error handler releases the owner.
+    if (entry.provider === 'gemini' && entry.process) continue;
     if (typeof entry.pid !== 'number' || !Number.isFinite(entry.pid)) {
       // Cross-generation cancellation can terminate a provider tree from the new owner while the
       // old Electron process still retains its in-memory registry entry. Keep fresh pid-less
@@ -4161,6 +4164,7 @@ export interface InvokeSessionOptions {
   };
   requestScopedPublicApiToken?: string | null;
   codexResumeSessionId?: string | null;
+  geminiResumeTurnId?: string;
   /** Durable task ownership supplied by the scheduler for an exact recovery launch. */
   taskRunIdentity?: {
     taskId: string;
@@ -4430,6 +4434,7 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
     prewarm = false,
     requestScopedPublicApiToken = null,
     codexResumeSessionId = null,
+    geminiResumeTurnId,
 
     taskRunIdentity,
     signal,
@@ -4477,6 +4482,7 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
       voiceMode,
       prewarm,
       codexResumeSessionId,
+      geminiResumeTurnId,
 
       taskRunIdentity,
       imageAttachment: imageAttachment
@@ -4904,6 +4910,7 @@ export class ChatOrchestratorService {
       appendProviderStartupStage(sessionPath, 'start_invocation_entered', { provider: request.provider, sessionId });
       try {
         const handle = await spawnGeminiAntigravityInvocation({
+          sessionPath, resumeTurnId: request.geminiResumeTurnId,
           storage: container.resolve<FileStorageManager>('StorageManager'),
           connectionId,
           model: request.model,
