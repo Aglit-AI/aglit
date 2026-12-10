@@ -9,6 +9,7 @@ import { writeSessionConfigFile } from '@aglit-ai/runtime-api/node/conversations
 import type { PendingApprovalEntry } from '../../runtime/desktop-approvals';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
+import { isDesktopAppQuitting } from '../../utils/desktop-app-quitting';
 import { taskSessionLifecycle } from '../task/task-session-lifecycle';
 import { getLatestSessionResourceUri } from '../tool/session-resource-links';
 
@@ -166,10 +167,16 @@ export async function requestCodexUserInput(options: {
         isError: false, metadata: { ...entry, status: 'rejected', isExecuting: false, resolvedAt: new Date().toISOString() },
       });
     }
-    if (approvals.getPendingApproval(entry.id)?.status === 'pending') {
-      approvals.consumePendingApproval(entry.id, { status: 'rejected', message: 'Original native question closed' });
+    const pending = approvals.getPendingApproval(entry.id)?.status === 'pending';
+    const interruptedQuestion = registered && pending && isDesktopAppQuitting();
+    if (pending) {
+      approvals.consumePendingApproval(entry.id, { status: 'rejected', message: interruptedQuestion
+        ? 'Desktop restarted while waiting for your input. Continue in the original chat when ready.'
+        : 'Original native question closed' });
     }
-    await taskSessionLifecycle('input', {
+    // The RPC cannot survive its process. A shutdown is not a human answer:
+    // the next explicit chat turn supersedes this durable input handoff.
+    if (!interruptedQuestion) await taskSessionLifecycle('input', {
       employeeId: options.employeeId, sessionId: options.sessionId,
       turnId: options.request.turnId, requestId: options.request.itemId, pending: false,
     });

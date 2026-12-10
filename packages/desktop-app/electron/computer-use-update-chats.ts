@@ -9,6 +9,7 @@ import { codexFailureCooldownRemaining } from '@aglit-ai/runtime-api/node/conver
 import { resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 import { PausedToolService } from '../api/src/runtime/desktop-approvals';
 import { readSessionTerminalReason } from '../api/src/runtime/desktop-conversation-lifecycle';
+import { taskSessionLifecycle, type TaskSessionLifecycle } from '../api/src/services/task/task-session-lifecycle';
 import { DurableTaskRuntimeStore } from '../api/src/runtime/desktop-task-runtime';
 import type { FileStorageManager } from '../api/src/services/core/file-storage-manager';
 import { readSessionConfig } from '../api/src/services/chat/chat-history-service';
@@ -298,6 +299,17 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
           logRecovery(chat, 'none', 'skipped', 'checkpointed task run was replaced');
           remove(chat);
           continue;
+        }
+        if (providerOf(chat) === 'codex') {
+          const handoff = await taskSessionLifecycle<TaskSessionLifecycle | null>('get', {
+            employeeId: chat.employeeId, sessionId: chat.sessionId,
+          });
+          if (stopped) return;
+          if (handoff?.state === 'awaiting_input' && handoff.updated_at >= chat.startedAt) {
+            logRecovery(chat, 'user', 'skipped', 'original turn is waiting for input');
+            remove(chat);
+            continue;
+          }
         }
         if (approvals.listPendingApprovalSessionIds().includes(chat.sessionId)) {
           // Keep the original request visible and retain continuation until its
