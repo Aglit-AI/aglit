@@ -40,7 +40,7 @@ The source and staged destination are both fenced before cutover. The destinatio
 
 The destination chat renders messages and tool activity written to its own session. The imported native rollout supplies model context. Chat scrollback follows the saved handoff chain in reverse, authenticating each original device independently and reading the exact historical session with its completed handoff receipt. Each session has its own cursor. If an older device can't answer, the timeline offers a retry and can continue to an earlier session when another link exists, leaving a visible gap at the handoff.
 
-A self-reassignment returns its native tool response before the original provider releases its writer. The existing scheduler recovers the durable intent after the writer exits. It also resumes interrupted transfers; there is no additional daemon or automatic replay of an uncertain provider turn.
+A self-reassignment returns its native tool response before the original provider releases its writer. The existing scheduler recovers the durable intent after the writer exits. It also resumes interrupted transfers; there is no additional daemon or automatic replay of an uncertain provider turn. Accepted deferred release is delivered to the exact native conversation matching the persisted session, employee and child PID. It waits for the current tool response and turn boundary, then closes the original process before consulting an active goal or retaining a resident writer. The transfer still waits for observed child exit before exporting history; a release request alone is not proof of exit.
 
 ## State that moves
 
@@ -51,6 +51,8 @@ Credentials, provider configuration, SQLite indexes, native process leases, OS i
 Paused tasks stay paused; draft tasks stay drafts. Active tasks activate through the existing destination scheduler. Pending tool approvals must be resolved on their original computer before transfer.
 
 ## Recovery and limits
+
+A scheduler recovery pass reissues deferred release against the same durable pending intent. This also releases an active-goal conversation already parked between turns, without requiring another goal continuation. Resolve pending approvals on the original computer first. Inspect or recover the existing request ID; do not create another transfer to clear a waiting message. Before cutover, the supported source resume operation abandons the staged handoff as described below. After cutover, operations follow the saved destination and must never restart the source.
 
 The original private profile stores a small outgoing journal and a temporary immutable compressed snapshot. The destination stores a staged/activated receipt. Once cutover commits, failures never restore source execution: the destination may already own it. A lost staging response retries the identical saved bytes; a lost activation response resolves the exact preallocated run instead of launching another. Temporary transfer payloads retire after confirmed activation.
 

@@ -1853,8 +1853,14 @@ export const releaseProviderInvocationsForSession = async (
   if (!(options.stopNow ?? options.pausedByUser === true)) {
     // The caller may be this provider's in-flight MCP tool. Killing it here
     // truncates native tool history and corrupts the next resume. Let the
-    // one-shot native turn record the result and exit; keep its launch claim
-    // and releasing record until that exit is observed.
+    // native turn record the result and exit; keep its launch claim
+    // and releasing record until that exit is observed. Active native goals
+    // otherwise retain the resident process and start another source turn.
+    const { requestDeferredCodexProviderRelease } = await import('../provider/codex-native-invocation-ownership');
+    for (const record of recordsByStreamId.values()) {
+      if (record.provider === 'codex' && typeof record.pid === 'number')
+        requestDeferredCodexProviderRelease(normalizedSessionId, record.employeeId, record.pid);
+    }
     return {
       success: true,
       sessionId: normalizedSessionId,
