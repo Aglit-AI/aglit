@@ -5,6 +5,14 @@ const path = require('node:path');
 function scopedCodexHistoryRequest(request, home) {
   const owns = thread => typeof thread?.path === 'string' && path.isAbsolute(thread.path) &&
     path.resolve(thread.path).startsWith(path.resolve(home) + path.sep);
+  function logRejectedRead(method, phase, threadId, thread) {
+    const reason = !thread ? 'missing-thread' : thread.id !== threadId ? 'unexpected-thread-id' :
+      typeof thread.path !== 'string' || !thread.path ? 'missing-path' :
+      !path.isAbsolute(thread.path) ? 'relative-path' : 'outside-home';
+    console.error('[Codex] Native history read rejected', {
+      method, phase, reason, threadId, returnedThreadId: thread?.id, expectedHome: home, rolloutPath: thread?.path,
+    });
+  }
   return async (method, params) => {
     if (method === 'thread/list') {
       const limit = params.limit ?? 50;
@@ -26,12 +34,16 @@ function scopedCodexHistoryRequest(request, home) {
     if (!['thread/read', 'thread/turns/list', 'thread/items/list', 'thread/timeline/list'].includes(method))
       throw Error('Native history lease is readonly');
     const metadata = await request('thread/read', { threadId: params.threadId, includeTurns: false });
-    if (metadata?.thread?.id !== params.threadId || !owns(metadata.thread))
+    if (metadata?.thread?.id !== params.threadId || !owns(metadata.thread)) {
+      logRejectedRead(method, 'metadata', params.threadId, metadata?.thread);
       throw Error('Native history belongs to another home');
+    }
     if (method === 'thread/read' && params.includeTurns !== true) return metadata;
     const result = await request(method, params);
-    if (method === 'thread/read' && (result?.thread?.id !== params.threadId || !owns(result.thread)))
+    if (method === 'thread/read' && (result?.thread?.id !== params.threadId || !owns(result.thread))) {
+      logRejectedRead(method, 'content', params.threadId, result?.thread);
       throw Error('Native history owner changed');
+    }
     return result;
   };
 }
