@@ -1,3 +1,4 @@
+import { isDesktopAppQuitting } from '../../utils/desktop-app-quitting';
 import { avatarEmotionHint } from '@aglit-ai/runtime-api/node/avatar/avatar-emotion-hint';
 import { resolveAvatarChatSessionId } from '../tool/first-party-providers/avatar/avatar-session-scope';
 import { nativeHistoryRequestBinding } from '../../middleware/native-history-routing';
@@ -920,16 +921,6 @@ const NATIVE_TIMING_DIAGNOSTIC = /^\s*\{"type":"native\.[a-z_]+_timing"/;
 // the failure reason and must not replace the actual provider or pool error.
 const CODEX_CONFIG_WARNING = /unrecognized configuration|check for typos or deprecated settings|more ignored settings?\.?\s*$|`[^`]+` is ignored|^\W*ignored settings?:/i;
 
-const isDesktopAppQuitting = (): boolean => {
-  // The updater stops providers before it quits; see computer-use-update.ts.
-  if ((process as any)[Symbol.for('aglit.provider-update-retirement.v1')] === true) return true;
-  try {
-    const { app } = require('electron') as typeof import('electron');
-    return Boolean((app as any)?.isQuitting);
-  } catch {
-    return false;
-  }
-};
 
 export const createProviderRequestHandler = (deps: ProviderRequestHandlerDependencies) => {
   const {

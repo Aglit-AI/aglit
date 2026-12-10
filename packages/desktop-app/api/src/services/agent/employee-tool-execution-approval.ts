@@ -1,3 +1,4 @@
+import { isDesktopAppQuitting } from '../../utils/desktop-app-quitting';
 import { createToolApprovalRequestLifetime } from './tool-approval-request-lifetime';
 import * as crypto from 'crypto';
 import { Request, Response } from 'express';
@@ -383,6 +384,9 @@ export async function requestToolExecutionApproval(
     const pending = this.ports.toolApprovalService.getPendingApproval(pendingEntry.id);
     if (!pending || pending.status !== 'pending' || pending.employeeId !== employeeId ||
         pending.sessionId !== requestSessionId || pending.requestedAt !== pendingEntry.requestedAt) return;
+    // Desktop retirement closes this waiter. Keep the original pending card for
+    // startup recovery and its existing explicit post-restart decision path.
+    if (isDesktopAppQuitting()) return;
     void this.ports.rejectPendingTool(employeeId, pendingEntry.id,
       'The original tool request disconnected before approval.',
       { hideReasonFromConversation: true }

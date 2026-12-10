@@ -82,7 +82,7 @@ export async function spawnGeminiAntigravityInvocation(
   const stream = Readable.from((async function* () {
     const decoder = new TextDecoder();
     let pending = '';
-    let replied = false;
+    let reply = '';
     let dispatched: Awaited<ReturnType<typeof service.dispatch>> | undefined;
     try {
       dispatched = await service.dispatch(body, controller.signal);
@@ -99,12 +99,13 @@ export async function spawnGeminiAntigravityInvocation(
           const event = JSON.parse(line.slice(6)) as Record<string, unknown>;
           const text = textFromEvent(event);
           if (!text) continue;
-          replied = true;
-          if (QUOTA.test(text)) throw new Error(text);
-          yield JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text }] } }) + '\n';
+          // The completion contains the whole answer, including streamed deltas.
+          reply = event.type === 'response.completed' ? text : reply + text;
         }
       }
-      if (!replied) throw new Error('Gemini returned no reply');
+      if (!reply.trim()) throw new Error('Gemini returned no reply');
+      if (QUOTA.test(reply)) throw new Error(reply);
+      yield JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: reply }] } }) + '\n';
       if (readGeminiPendingTurn(options.sessionPath)?.turnId === turnId) fs.rmSync(file, { force: true });
       yield JSON.stringify({ type: 'result', subtype: 'success', is_error: false }) + '\n';
     } finally {
