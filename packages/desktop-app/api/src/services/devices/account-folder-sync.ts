@@ -89,7 +89,7 @@ export class AccountFolderSync {
     if(!saved||typeof saved!=='object')return;
     for(const [peer,entry] of Object.entries(saved)){
       if(this.peers.has(peer)||!entry||typeof entry.fingerprint!=='string'||typeof entry.at!=='number')continue;
-      if(Date.now()-entry.at>PEER_CACHE_MS||!validCatalog({version:1,groups:entry.groups}))continue;
+      if(Date.now()-entry.at>PEER_CACHE_MS||!validCatalog({groups:entry.groups}))continue;
       if(entry.groups.some(group=>group.source.device_id!==peer||group.source.identity_fingerprint!==entry.fingerprint))continue;
       this.peers.set(peer,{owner:ownerId,groups:entry.groups,fingerprint:entry.fingerprint,at:entry.at});
     }
