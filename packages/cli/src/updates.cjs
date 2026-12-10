@@ -564,6 +564,9 @@ function runtimeStopped(installed) {
   }
   throw Error('Native process ownership proof unavailable');
 }
+// Restarting Desktop restarts its Windows guests, and a guest can be a
+// Production VM (Eglit hosts one). An update must never restart a running guest,
+// idle or not: hold for every running engine of this Desktop.
 function windowsGuestRestartHold(installed, desktopPid) {
   if (process.platform !== 'win32') return null;
   const powershell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe');
