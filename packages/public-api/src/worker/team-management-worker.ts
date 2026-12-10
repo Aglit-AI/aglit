@@ -6,9 +6,10 @@ import type { components } from '@aglit-ai/types/generated/public-api-types';
 import { isTeamRole } from '@aglit-ai/types';
 import { accountTeamDirectory, accountTeams, defaultAccountTeam, registeredTeamInvitationUrl, teamDefinition, type TeamDefinition } from './team-access-catalog';
 import { teamEnrollmentOwner } from './team-access-catalog-shared';
+import { globalRemoteDeviceKey } from './global-device-registration-key';
 import {
   isIndividualEmail, MAX_TEAM_POOL_ACCOUNTS, requestTeamAccountPool, requestTeamPolicy, requestTeamTaskIds, TeamPolicyError,
-  defaultTeamInviteLinkPolicy, type TeamAccessEnv, type TeamAccountPoolReference, type TeamPolicyView,
+  defaultTeamInviteLinkPolicy, type TeamAccountPoolReference, type TeamPolicyView,
 } from './team-access-state';
 import type { TeamNotificationMembershipEnv } from './team-notification-recipient-policy';
 import { authorizeHumanTeamAction, authorizeTeamManagementActor, getTeamManagementActor, hasHumanAccountSession } from './team-management-access';
@@ -17,7 +18,7 @@ import { hasGmailSendCredentials } from './gmail-send-service';
 import { setupAccountTeam } from './account-team-setup';
 import { transferTeamComputer } from './team-computer-transfer';
 import type { KVNamespace } from '@cloudflare/workers-types';
-import { enrolledComputerIdentities, enrolledComputerIdentity, isProjectPhoneDeviceId } from './computer-identity';
+import { enrolledComputerIdentities, enrolledComputerIdentity, isProjectPhoneDeviceId, type ComputerIdentityEnv } from './computer-identity';
 import { createPublicKey } from 'node:crypto';
 import { listActiveAccountSessions, type PasskeyEnv } from '../services/passkey-service';
 import type { SessionAuthorityEnv } from '../services/session-authority';
@@ -31,35 +32,34 @@ function trustedTeamOrigin(request: Request): boolean {
 }
 
 type AccessTeam = components['schemas']['TeamManagementTeam'];
-type TeamViewEnv = TeamAccessEnv & GmailSendEnv & Parameters<typeof registeredTeamInvitationUrl>[0] & {
-  USER_TUNNELS?: KVNamespace;
-};
-type DeviceNameReads = Map<string, Promise<Map<string, string>>>;
+type TeamViewEnv = ComputerIdentityEnv & GmailSendEnv & Parameters<typeof registeredTeamInvitationUrl>[0];
+type DeviceNameRegistration = { deviceId: string; deviceName?: string; enabled?: boolean; ownerUserId?: string };
 
-function readTeamDeviceNames(env: TeamViewEnv, ownerUserId: string | undefined, reads: DeviceNameReads) {
-  if (!env.USER_TUNNELS || !ownerUserId) return Promise.resolve(new Map<string, string>());
-  const existing = reads.get(ownerUserId);
-  if (existing) return existing;
-  const pending = env.USER_TUNNELS.get<{ devices?: Array<{ deviceId: string; deviceName?: string; enabled?: boolean }> }>(
-    ownerUserId, 'json',
-  ).then(registration => {
-    const names = new Map<string, string>();
-    for (const device of registration?.devices ?? []) {
-      if (device?.enabled !== false && typeof device?.deviceName === 'string' && device.deviceName.trim())
-        names.set(device.deviceId, device.deviceName);
-    }
-    return names;
-  }).catch(() => new Map<string, string>());
-  reads.set(ownerUserId, pending);
-  return pending;
+async function readTeamDeviceNames(env: TeamViewEnv, team: TeamDefinition, deviceIds: readonly string[]) {
+  const names = new Map<string, string>();
+  const directory = env.SCOPED_REMOTE_DEVICES;
+  if (!directory) return names;
+  for (let offset = 0; offset < deviceIds.length; offset += 20) {
+    await Promise.all(deviceIds.slice(offset, offset + 20).map(async deviceId => {
+      const owner = teamEnrollmentOwner(team, deviceId);
+      if (!owner) return;
+      const row = await directory.get<DeviceNameRegistration>(globalRemoteDeviceKey(deviceId), {
+        type: 'json', cacheTtlBypass: true,
+      } as any).catch(() => null);
+      if (row?.deviceId === deviceId && row.ownerUserId === owner && row.enabled !== false &&
+          typeof row.deviceName === 'string' && row.deviceName.trim()) names.set(deviceId, row.deviceName);
+    }));
+  }
+  return names;
 }
 
-async function inspect(env: TeamViewEnv, team: TeamDefinition, email: string, userId: string, deviceNameReads: DeviceNameReads = new Map()): Promise<AccessTeam> {
+async function inspect(env: TeamViewEnv, team: TeamDefinition, email: string, userId: string): Promise<AccessTeam> {
   // The canonical view filters member details and derives current administration.
   const policy = await requestTeamPolicy<TeamPolicyView>(env, team, { action: 'view', email });
+  const deviceIds = team.deviceIds.filter(deviceId => !isProjectPhoneDeviceId(deviceId));
   const [taskIds, currentDeviceNames, ownershipRequest] = await Promise.all([
     requestTeamTaskIds(env, team, { action: 'read', email }),
-    readTeamDeviceNames(env, team.ownerUserId, deviceNameReads),
+    readTeamDeviceNames(env, team, deviceIds),
     team.ownerUserId ? readOwnershipRequest(env, team, { userId, email }).catch(() => null) : null,
   ]);
   const inviteLinkUrl = policy.inviteLinkEnabled ? await registeredTeamInvitationUrl(env, team.teamId) : undefined;
@@ -74,7 +74,7 @@ async function inspect(env: TeamViewEnv, team: TeamDefinition, email: string, us
     ...(policy.canManage ? { inviteLink: policy.inviteLink ?? defaultTeamInviteLinkPolicy } : {}),
     ...(inviteLinkUrl ? { inviteLinkUrl } : {}),
     ...(ownershipRequest ? { ownershipRequest } : {}),
-    agents: team.deviceIds.filter(deviceId => !isProjectPhoneDeviceId(deviceId)).map(deviceId => ({ deviceId,
+    agents: deviceIds.map(deviceId => ({ deviceId,
       name: currentDeviceNames.get(deviceId) ?? team.deviceNames?.[deviceId] ?? deviceId })),
     members: policy.members.map(member => ({ scope: 'team', isSelf: member.email === email,
       isOwner: member.email === (team.ownership?.ownerEmail ?? team.initialAdmins[0]),
@@ -182,11 +182,10 @@ teamManagementApp.get('/api/team/access', async c => {
   const defaultTeam = await defaultAccountTeam(c.env, actor, catalog);
   if (catalog.length > 100) return c.json({ error: 'Team catalog exceeds access-page limit' }, 503);
   const teams: AccessTeam[] = []; let partial = false;
-  const deviceNameReads: DeviceNameReads = new Map();
   // Three bounded team reads at a time, independently authorized; no permission cache.
   for (let start = 0; start < catalog.length; start += 3) {
     const batch = catalog.slice(start, start + 3);
-    const results = await Promise.allSettled(batch.map(team => inspect(c.env, team, actor.email, actor.userId, deviceNameReads)));
+    const results = await Promise.allSettled(batch.map(team => inspect(c.env, team, actor.email, actor.userId)));
     results.forEach(result => {
       if (result.status === 'fulfilled') teams.push({ ...result.value,
         kind: result.value.teamId === defaultTeam?.teamId ? 'personal' : 'managed',

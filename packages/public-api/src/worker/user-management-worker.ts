@@ -33,6 +33,7 @@ import { buildDeterministicDeviceApiOrigin } from './remote-access/device-regist
 import { loadAccountSignedOutAt, mergeDeviceTelemetry } from './device-telemetry';
 import { loadCurrentDeviceTelemetries, writeCurrentDeviceTelemetry } from './device-telemetry-store';
 import { authorizedDevicesInTeam } from './remote-access/team-device-access';
+import { globalRemoteDeviceKey } from './global-device-registration-key';
 import {
   isNoDeviceReviewLoginEmail,
 } from './review-login-accounts';
@@ -712,7 +713,6 @@ const normalizeScopedRemoteDeviceListRow = (
   };
 };
 
-const GLOBAL_REMOTE_DEVICE_KEY_PREFIX = 'workspace-device:global:device:';
 const SCOPED_REMOTE_DEVICE_BY_DEVICE_INDEX_PREFIX = 'workspace-device:index:device:';
 const SCOPED_REMOTE_DEVICE_SCOPE_INDEX_PREFIX = 'workspace-device:index:scope:';
 const GLOBAL_REMOTE_DEVICE_LIST_INDEX_KEY = 'workspace-device:index:global:devices';
@@ -720,8 +720,6 @@ const REMOTE_DEVICE_HEALTHY_MAX_AGE_MS = 10 * 60 * 1000;
 
 
 
-const globalRemoteDeviceKey = (deviceId: string): string =>
-  `${GLOBAL_REMOTE_DEVICE_KEY_PREFIX}${encodeURIComponent(normalizeRemoteDeviceId(deviceId))}`;
 
 const scopedRemoteDeviceByDeviceIndexKey = (deviceId: string): string =>
   `${SCOPED_REMOTE_DEVICE_BY_DEVICE_INDEX_PREFIX}${encodeURIComponent(
