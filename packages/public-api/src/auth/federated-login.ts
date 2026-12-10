@@ -29,7 +29,7 @@ export async function completeFederatedLogin(
   const email = identity.userEmail.trim().toLowerCase();
   const domain = email.slice(email.lastIndexOf('@') + 1);
   if (policy.loginDomains.length && !policy.loginDomains.includes(domain)) throw new AuthProviderError('login_domain_not_allowed', 403);
-  const users = new UserInformationService(env.USER_REGISTRY, env.EMAIL_TO_USER_ID);
+  const users = new UserInformationService(env.USER_REGISTRY, env.EMAIL_TO_USER_ID, env.TEAM_ACCESS_STATE);
   const internalId = 'oidc_' + subjectId;
   const linked = await linkedFederatedUser(env, identity);
   const byEmail = await users.getUserByEmail(email);
@@ -38,7 +38,7 @@ export async function completeFederatedLogin(
   if (!user) {
     if (!selfHostedIdentityProvisioningAllowed(env, email, identity.emailVerified === true) && !await accountLoginAllowed(env, email))
       throw new AuthProviderError('invitation_required', 403);
-    user = (await users.createUser({ email, firstName: identity.firstName ?? '', lastName: identity.lastName ?? '', provider: 'oidc' }, 'oidc', subjectId)).user;
+    user = (await users.createUser({ email, firstName: identity.firstName ?? '', lastName: identity.lastName ?? '', provider: 'oidc' }, 'oidc', subjectId, identity.emailVerified === true)).user;
   } else if (!linked && (user.provider !== 'oidc' || user.id !== internalId)) {
     throw new AuthProviderError('invalid_federated_account');
   } else if (user.email !== email) {

@@ -1268,15 +1268,33 @@ export const createPushNotificationManagementWorker = (
         }
       }
 
-      const deviceEntries = await listActivePushDevices(
+      const authorizedDeviceEntries = await listActivePushDevices(
         env.PUSH_DEVICES,
         deps,
         recipients.map(recipient => recipient.userId)
       );
-      const authorizedDeviceIds = new Set(deviceEntries.map(entry => entry.device.deviceId));
+      const authorizedDeviceIds = new Set(authorizedDeviceEntries.map(entry => entry.device.deviceId));
       if ([...payloadDeviceIds].some(deviceId => !authorizedDeviceIds.has(deviceId))) {
         return c.json({ success: false, error: 'Recipient device is not authorized' }, 403);
       }
+      const retiredHandoffDevices = new Set<string>();
+      body.perDevicePayloads = body.perDevicePayloads.filter(({ deviceId, payload }) => {
+        const eventId = payload.data?.eventId;
+        const category = payload.data?.preferenceCategory;
+        const retired = payload.type === 'task_updated' && (
+          category === 'taskReassigned' || category === 'handoffFailures' || category === 'handoffSettled' ||
+          (typeof eventId === 'string' && /^handoff:[a-f0-9]{64}$/.test(eventId))
+        );
+        if (retired) retiredHandoffDevices.add(deviceId);
+        return !retired;
+      });
+      const retiredHandoffResults = Array.from(retiredHandoffDevices, deviceId => ({
+        deviceId, success: true, suppressed: true, selected: false, reason: 'task_handoff_retired',
+      }));
+      if (!body.perDevicePayloads.length) {
+        return c.json({ success: true, sent: 0, results: retiredHandoffResults });
+      }
+      const deviceEntries = authorizedDeviceEntries.filter(({ device }) => !retiredHandoffDevices.has(device.deviceId));
       if (deviceEntries.length === 0) {
         const auditPayload = body.payload ?? body.perDevicePayloads?.[0]?.payload;
         if (auditPayload) {
@@ -1401,7 +1419,7 @@ export const createPushNotificationManagementWorker = (
         reason?: string;
         selectedDeviceId?: string;
         identitySources?: PushInstallationIdentitySource[];
-      }> = [];
+      }> = retiredHandoffResults;
       let successCount = 0;
       const perDevicePayloadMap = new Map<string, PushNotificationPayload>();
       if (body.perDevicePayloads) {
@@ -1663,6 +1681,9 @@ export const createPushNotificationManagementWorker = (
       await Promise.all(
         recipients.map(async recipient => {
           const recipientEntries = deviceEntries.filter(entry => entry.userId === recipient.userId);
+          if (retiredHandoffDevices.size && !recipientEntries.some(({ device }) => perDevicePayloadMap.has(device.deviceId))) {
+            return;
+          }
           const attempts: PushNotificationAuditAttempt[] = recipientEntries.map(({ device }) => {
             const result = results.find(candidate => candidate.deviceId === device.deviceId);
             return {
@@ -1675,7 +1696,7 @@ export const createPushNotificationManagementWorker = (
               error: result?.error,
             };
           });
-          const firstDeviceId = recipientEntries[0]?.device.deviceId;
+          const firstDeviceId = recipientEntries.find(({ device }) => perDevicePayloadMap.has(device.deviceId))?.device.deviceId;
           const auditPayload =
             body.payload ??
             (firstDeviceId ? perDevicePayloadMap.get(firstDeviceId) : undefined) ??

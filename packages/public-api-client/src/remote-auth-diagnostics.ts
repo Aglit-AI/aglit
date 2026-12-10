@@ -8,6 +8,7 @@ const reasons = new Set(['unknown', 'missing_pairing', 'cache_read_failed', 'cac
   'cache_invalid_shape', 'cache_entries_rejected', 'no_target_grant', 'no_matching_client',
   'keys_unavailable', 'issuer_unpinned', 'grant_verification_failed', 'proof_unavailable',
   'missing_session_after_bootstrap', 'active_challenge', 'transport_failed', 'authenticated',
+  'device_unavailable', 'tunnel_unreachable', 'key_enrollment_required',
   'enrollment_unavailable', 'enrollment_pairing_required', 'challenge_required',
   'invalid_session', 'revoked', 'expired', 'signature_required', 'invalid_signature',
   'signature_expired', 'invalid_timestamp', 'nonce_reused', 'no_signing_key',

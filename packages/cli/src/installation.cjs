@@ -523,7 +523,11 @@ async function install(channel, acceptUnsignedWindows = false, confirmUnsignedWi
   } else if (!miniComputer) {
     fs.mkdirSync(profile, { mode: 0o700 });
     if (process.platform === 'win32') privateDirectory(profile, {create: true});
-    fs.writeFileSync(path.join(profile, 'system-settings.json'), JSON.stringify({ settings: { enableAnywhereAccess: false, remoteAccessDeviceId: crypto.randomUUID() } }) + '\n', { flag: 'wx', mode: 0o600 });
+    const origin = environment.identity?.appOrigin || 'https://console.aglit.ai';
+    const enrollmentFile = path.join(base, 'Aglit Computer Use', 'native-devices', crypto.createHash('sha256').update(origin).digest('hex') + '.json');
+    const settings = { enableAnywhereAccess: false };
+    if (!fs.lstatSync(enrollmentFile, { throwIfNoEntry: false })) settings.remoteAccessDeviceId = crypto.randomUUID();
+    fs.writeFileSync(path.join(profile, 'system-settings.json'), JSON.stringify({ settings }) + '\n', { flag: 'wx', mode: 0o600 });
   } else if (!fs.existsSync(path.join(profile,'system-settings.json'))) {
     fs.writeFileSync(path.join(profile,'system-settings.json'),JSON.stringify({settings:{enableAnywhereAccess:false}})+'\n',{flag:'wx',mode:0o600});
   }

@@ -905,9 +905,10 @@ export function useMobileAuthSignIn(props: any) {
       );
 
       if (!exchangeResponse.ok) {
-        const reason = await exchangeResponse.text();
-        console.error('[auth] Apple OAuth exchange failed', exchangeResponse.status, reason);
-        throw new Error(reason || 'Failed to complete Apple Sign In.');
+        const payload = exchangeResponse.status === 403 ? await exchangeResponse.json().catch(() => null) : null;
+        throw new Error(payload?.error === 'Invitation required'
+          ? 'Ask a team administrator for an invitation to Aglit.'
+          : 'Unable to finish signing in to Aglit with Apple. Please try again.');
       }
 
       const payload = await exchangeResponse.json();

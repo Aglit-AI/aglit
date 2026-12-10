@@ -858,11 +858,8 @@ export class AuthorizationService {
       const userPayload = (await userResponse.json()) as MicrosoftUserInfo;
       const microsoftId = userPayload.id?.trim();
       const microsoftEmail = (userPayload.mail || userPayload.userPrincipalName || '').trim();
-      if (!microsoftId || !microsoftEmail) {
-        console.error(
-          '❌ [AuthService] Microsoft user profile missing required id/email fields',
-          userPayload
-        );
+      if (!microsoftId) {
+        console.error('Microsoft user profile did not provide an account ID');
         return null;
       }
 

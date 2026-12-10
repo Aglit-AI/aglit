@@ -20,6 +20,7 @@ import {
   Bot,
   CircleDot,
   CircleX,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clock3,
@@ -84,6 +85,47 @@ function getBoardAttentionBadge(summary: P1ChatConversationSummary) {
     return { reason: 'stopped', label: 'Employee stuck' };
   }
   return { reason: undefined, label: executionLabel === 'Paused' ? 'Paused' : 'Blocked' };
+}
+
+function TaskNoticeText({ text }: { text: string }) {
+  const textRef = React.useRef<HTMLParagraphElement>(null);
+  const [expanded, setExpanded] = React.useState(false);
+  const [overflows, setOverflows] = React.useState(false);
+
+  React.useLayoutEffect(() => {
+    const paragraph = textRef.current;
+    if (!paragraph || expanded) return;
+    const measure = () => setOverflows(paragraph.scrollHeight > paragraph.clientHeight + 1);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(paragraph);
+    return () => observer.disconnect();
+  }, [expanded, text]);
+
+  return (
+    <div className="relative min-w-0 flex-1 pr-7">
+      <p ref={textRef} className={`whitespace-pre-wrap break-words ${expanded ? '' : 'line-clamp-2'}`}>
+        {text}
+      </p>
+      {(overflows || expanded) && (
+        <button
+          type="button"
+          aria-label={expanded ? 'Collapse task notice' : 'Expand task notice'}
+          aria-expanded={expanded}
+          onPointerDown={event => event.stopPropagation()}
+          onKeyDown={event => event.stopPropagation()}
+          onClick={event => {
+            event.stopPropagation();
+            setExpanded(value => !value);
+          }}
+          className="absolute right-0 top-0 flex h-7 w-7 touch-manipulation items-center justify-center rounded hover:bg-black/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current dark:hover:bg-white/10"
+        >
+          <ChevronDown aria-hidden="true" className={`h-4 w-4 ${expanded ? 'rotate-180' : ''}`} />
+        </button>
+      )}
+    </div>
+  );
 }
 
 type TaskBoardPanelProps = {
@@ -1280,12 +1322,16 @@ export function TaskBoardPanel({
                     const blockedCopy = attentionBadge?.reason === 'approval' ? {
                       outcome: 'Paused until you review the approval request.',
                       next: 'You need to: open the approval request on the task card.',
-                    } : attentionBadge?.reason === 'reply' ? {
-                      outcome: 'Paused until you reply.',
-                      next: 'You need to: reply in the task chat.',
-                    } : blockedReason ? taskCardCopy(blockedReason) : null;
+                    } : attentionBadge?.reason !== 'reply' && blockedReason ? taskCardCopy(blockedReason) : null;
+                    const noticeText = blockedCopy
+                      ? [blockedCopy.outcome, blockedReason, blockedCopy.next].filter(Boolean).join('\n')
+                      : blockedReason;
                     const pendingApprovalId =
                       column.id === 'paused' ? getPendingApprovalId(summary) : null;
+                    const showNotice = blockedCopy || (blockedReason && (
+                      (blockedReason !== statusLabel && (column.id === 'paused' || !compactCards)) ||
+                      (!compactCards && pendingApprovalId)
+                    ));
                     const previewFrameSrc = getPreviewFrameSrc(summary, conversation);
                     const issueKey = issueKeyBySummaryId.get(summary.id) ?? `${issuePrefix}-?`;
                     const blockedByTaskIds = formatTaskReferences(
@@ -1453,12 +1499,12 @@ export function TaskBoardPanel({
                           <div className="mt-2">
                             <TaskWaitingReason text={blockedCopy?.outcome ?? waitingReason ?? ''} />
                           </div>
-                        ) : blockedCopy || (!compactCards && blockedReason && (blockedReason !== statusLabel || pendingApprovalId)) ? (
+                        ) : showNotice ? (
                           <div
                             className={`mt-2 rounded-md border px-2 py-1.5 text-xs leading-5 ${
                               column.id === 'active'
-                                ? 'border-neutral-200 bg-neutral-50 text-neutral-600'
-                                : 'border-red-100 bg-red-50 text-red-700'
+                                ? 'border-neutral-200 bg-neutral-50 text-neutral-600 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200'
+                                : 'border-red-100 bg-red-50 text-red-700 dark:border-red-900 dark:bg-red-950/50 dark:text-red-200'
                             }`}
                           >
                             {blockedCopy || blockedReason !== statusLabel ? <div className="flex items-start gap-1.5">
@@ -1467,14 +1513,7 @@ export function TaskBoardPanel({
                               ) : (
                                 <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                               )}
-                              {blockedCopy ? <div className="min-w-0 flex-1 break-words">
-                                <p>{blockedCopy.outcome}</p>
-                                {blockedReason && <details onClick={event => event.stopPropagation()}>
-                                  <summary className="cursor-pointer">Details</summary>
-                                  <p className="whitespace-pre-wrap">{blockedReason}</p>
-                                </details>}
-                                {blockedCopy.next ? <p>{blockedCopy.next}</p> : null}
-                              </div> : <span className="line-clamp-3">{blockedReason}</span>}
+                              {noticeText && <TaskNoticeText key={noticeText} text={noticeText} />}
                             </div> : null}
                             {showActions && pendingApprovalId ? (
                               <button

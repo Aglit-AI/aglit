@@ -456,7 +456,12 @@ async function requestScopedRemote<T>(
   // One verified connection per device serves all of its chats: the runtime
   // session header only routes a request to its generation and grants nothing.
   // A chat that generation refuses (during a swap) falls back to its own handshake.
-  const pinKey = runtimeSessionId ? JSON.stringify([scope.deviceId, runtimeSessionId]) : null;
+  const pathname = new URL(path, window.location.origin).pathname;
+  const followsActiveDesktopRuntime =
+    /\/remote-desktop\/webrtc(?:\/|$)/.test(pathname) ||
+    /\/live-streams\/desktop\/(?:start|state)\/?$/.test(pathname);
+  const pinKey = runtimeSessionId && !followsActiveDesktopRuntime
+    ? JSON.stringify([scope.deviceId, runtimeSessionId]) : null;
   const pinnedToChat = Boolean(pinKey && chatPinnedConnections.has(pinKey));
   const connectionSessionId = pinnedToChat ? runtimeSessionId : undefined;
   const interactiveKey = JSON.stringify([scope.deviceId, connectionSessionId ?? null]);

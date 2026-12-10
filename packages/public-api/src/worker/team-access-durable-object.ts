@@ -21,6 +21,21 @@ import {
 
 /** Private namespace RPC wrapper over the original state, with no public route. */
 export class TeamAccessDurableObject extends DurableObject {
+  async pendingAccount(email: string, action: 'reserve' | 'lookup' | 'activate', expectedId?: string) {
+    return this.ctx.storage.transaction(async transaction => {
+      const record = await transaction.get<{ email: string; userId: string }>('pending-account');
+      if (record && record.email !== email) throw Error('Pending account mismatch');
+      if (action === 'activate') {
+        if (record?.userId === expectedId && record) await transaction.delete('pending-account');
+        return null;
+      }
+      if (record || action === 'lookup') return record?.userId ?? null;
+      const userId = crypto.randomUUID();
+      await transaction.put('pending-account', { email, userId });
+      return userId;
+    });
+  }
+
   async readNewChatProject(employeeId: string) {
     const entries = await this.ctx.storage.get<string>(['new-chat:overall', `new-chat:employee:${employeeId}`]);
     const overallProjectId = entries.get('new-chat:overall') ?? null;

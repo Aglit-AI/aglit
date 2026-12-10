@@ -56,7 +56,9 @@ export function ChatSearchInput({
         className={`w-full rounded-full border border-neutral-200 bg-neutral-100 pl-8 pr-8 text-neutral-900 placeholder-neutral-500 transition-colors focus:border-blue-300 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-100 [&::-webkit-search-cancel-button]:hidden ${inputClassName}`}
       />
       {searching ? (
-        <span className="absolute right-3 top-1/2 h-3 w-3 -translate-y-1/2 animate-spin rounded-full border border-neutral-500 border-t-transparent" aria-hidden="true" />
+        <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" aria-hidden="true">
+          <span className="block h-3 w-3 animate-spin rounded-full border border-neutral-500 border-t-transparent" />
+        </span>
       ) : value ? (
         <button
           type="button"

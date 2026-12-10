@@ -106,7 +106,9 @@ export async function readModelUsage(scope: { employeeId: string; sessionId: str
   const storage = container.resolve<FileStorageManager>('StorageManager');
   const [rows, eventRows] = await Promise.all([
     storage.taskRuntime<ModelUsageRow[]>(`session.lifecycle.${key}ModelUsage`, scope),
-    storage.taskRuntime<Array<{ kind: string; count: number }>>(`session.lifecycle.${key}EventUsage`, scope),
+    storage.taskRuntime<Array<{ kind: string; count: number }>>(
+      `session.lifecycle.${key}EventUsage`, 'taskId' in scope ? { taskId: scope.taskId } : scope,
+    ),
   ]);
   if (!rows.length && !eventRows.length) return undefined;
   const eventCounts = new Map(eventRows.map(({ kind, count }) => [kind, count]));

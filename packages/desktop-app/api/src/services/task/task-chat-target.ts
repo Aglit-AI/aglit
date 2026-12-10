@@ -45,14 +45,16 @@ export function resolveTaskUsageChat(
       !/^[a-zA-Z0-9_-]+$/.test(target.employeeId) || !/^[a-zA-Z0-9_-]+$/.test(target.sessionId)) return;
   const { employeeId, sessionId } = target;
   const profileRoot = PathManager.getUserDataPath();
-  const text = readSessionConfigText(
+  const scopedText = readSessionConfigText(
     employeeStoragePath(profileRoot, employeeId, 'sessions', sessionId, 'session-config.json'),
-  ) ?? readSessionConfigText(path.join(profileRoot, 'sessions', sessionId, 'session-config.json'));
+  );
+  const text = scopedText ?? readSessionConfigText(path.join(profileRoot, 'sessions', sessionId, 'session-config.json'));
   if (!text) return;
   try {
     const config = JSON.parse(text);
+    const sessionMatches = config?.sessionId === sessionId || (scopedText != null && config?.sessionId === undefined);
     if (config?.taskId === taskId && config.employeeId === employeeId &&
-        config.sessionId === sessionId && config.deviceId === localDeviceId) return { employeeId, sessionId };
+        sessionMatches && config.deviceId === localDeviceId) return { employeeId, sessionId };
   } catch {
     return;
   }
