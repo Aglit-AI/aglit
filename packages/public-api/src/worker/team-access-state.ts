@@ -1,4 +1,4 @@
-import { UserInformationService } from '../core/services/user-information-service';
+import { pendingAccountStore, UserInformationService } from '../core/services/user-information-service';
 import { notificationEventStub, type NotificationEventEnv } from './notification-event-state';
 import { createHash, type KeyObject } from 'node:crypto';
 import type { DurableObjectNamespace, DurableObjectState, KVNamespace } from '@cloudflare/workers-types';
@@ -1165,12 +1165,14 @@ export class TeamAccessState {
         if (operation.action === 'view' || operation.action === 'list_squads')
           result = applyTeamOperation(policy, body.team, operation);
         const changed = priorInvitation !== pendingInvitation();
+        const approvedInvite = target && ['invite', 'approve_invite', 'retry_invitation', 'resend_invitation'].includes(operation.action) &&
+          policy.members.some(member => member.email === normalizedEmail(operation.email) && member.role === 'team_admin' && member.status === 'accepted') && pendingInvitation();
         const directory: DirectoryProjection | undefined = directoryActions.has(operation.action) ? {
           revision: policy.accessRevision ?? 0,
           emails: policy.members.filter(member => member.status !== 'revoked').map(member => member.email),
         } : undefined;
         return Response.json(directory ? { result, directory } : result,
-          changed ? { headers: { 'x-invitation-changed': '1' } } : undefined);
+          { headers: { ...(changed ? { 'x-invitation-changed': '1' } : {}), ...(approvedInvite ? { 'x-reserve-invited-account': '1' } : {}) } });
       });
     } catch (error) {
       if (error instanceof TeamPolicyError)
@@ -1206,6 +1208,12 @@ export async function requestTeamPolicy<T = TeamPolicy>(
     throw new Error('Team access storage failed');
   }
   if (data?.directory) await accountTeamDirectory(env, { action: 'index_members', teamId: team.teamId, ...data.directory });
+  if (response.headers.get('x-reserve-invited-account') === '1' && operation.value) {
+    if (!env.USER_REGISTRY || !env.EMAIL_TO_USER_ID) throw Error('Invited account storage unavailable');
+    const email = normalizedEmail(operation.value);
+    const users = new UserInformationService(env.USER_REGISTRY, env.EMAIL_TO_USER_ID);
+    if (!await users.getUserByEmail(email)) await pendingAccountStore(namespace, email).pendingAccount(email, 'reserve');
+  }
   if (response.headers.get('x-invitation-changed') === '1' && env.USER_NOTIFICATION_EVENTS &&
       env.USER_REGISTRY && env.EMAIL_TO_USER_ID) {
     try {

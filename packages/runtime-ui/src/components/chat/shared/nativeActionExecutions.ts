@@ -21,7 +21,7 @@ const invocation = (tool: ToolExecutionRecord): string | undefined => {
 };
 
 const nativeAudit = (tool: ToolExecutionRecord): boolean =>
-  object(tool.metadata)?.source === 'open_automation';
+  object(tool.metadata)?.source === 'open_automation' || object(tool.metadata)?.nativeActionAudit === true;
 
 /** Presentation only. The original execution and approval records stay intact. */
 export const getNativeActionExecutions = (tool: ToolExecutionRecord): ToolExecutionRecord[] => {

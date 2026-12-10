@@ -62,7 +62,7 @@ import {
   redactDatadogText,
 } from '../core/datadog-redaction';
 import { infoLog, initializeInfoLogging } from '../core/info-logging';
-import { UserInformationService } from '../core/services/user-information-service';
+import { pendingAccountStore, UserInformationService } from '../core/services/user-information-service';
 import { withoutAccountTrialPolicy } from '../core/services/account-trial-policy';
 import {
   isAccountIdentityView,
@@ -2239,7 +2239,7 @@ export const ensureUserManagementAuthServices = (c: WorkerContext): void => {
   if (c.get('userService') && c.get('authService')) {
     return;
   }
-  const userService = new UserInformationService(c.env.USER_REGISTRY, c.env.EMAIL_TO_USER_ID);
+  const userService = new UserInformationService(c.env.USER_REGISTRY, c.env.EMAIL_TO_USER_ID, c.env.TEAM_ACCESS_STATE);
   const authService = createAuthorizationService(c.env, accountSessionActivity(c.req.raw));
   c.set('userService', userService);
   c.set('authService', authService);
@@ -3551,7 +3551,8 @@ app.post('/auth/email/verify-code', async c => {
           provider: 'email' as User['provider'],
         },
         'email' as User['provider'],
-        `email_${crypto.randomUUID()}`
+        `email_${crypto.randomUUID()}`,
+        true
       );
       user = createResult.user;
     }
@@ -4000,18 +4001,18 @@ app.post('/create-with-oauth', async c => {
       const facebookEmail = facebookUserInfo?.email?.trim();
       const facebookId = facebookUserInfo?.id?.trim();
 
-      if (!facebookEmail || !facebookId) {
+      if (!facebookId) {
         return c.json(
           {
             error: 'Bad Request',
             message:
-              'Facebook account did not provide required id/email. Ensure email scope is granted on the app and user account.',
+              'Facebook did not provide an account ID.',
           },
           400
         );
       }
 
-      userEmail = facebookEmail;
+      userEmail = facebookEmail ?? '';
       userId = facebookId;
       firstName =
         facebookUserInfo?.first_name || facebookUserInfo?.name?.trim().split(/\s+/)[0] || undefined;
@@ -4078,7 +4079,7 @@ app.post('/create-with-oauth', async c => {
         }
       );
 
-      if (!tokenResult?.accessToken || !tokenResult.userInfo?.id || !tokenResult.userInfo.email) {
+      if (!tokenResult?.accessToken || !tokenResult.userInfo?.id) {
         return c.json(
           {
             error: 'Unauthorized',
@@ -4258,6 +4259,7 @@ app.post('/create-with-oauth', async c => {
       }
 
       userEmail = xEmail || buildSyntheticXEmail(xId);
+      verifiedEmail = Boolean(xEmail);
       userId = xId;
       xUsername = xUserInfo?.username?.trim() || undefined;
       const xDisplayName = xUserInfo?.name?.trim() || '';
@@ -4289,7 +4291,9 @@ app.post('/create-with-oauth', async c => {
 
     // ==================== Common User Creation/Update Logic =============
     const normalizedUserEmail = normalizeEmailAddress(userEmail);
-    if (!normalizedUserEmail) {
+    const hosted = !deploymentPolicy(c.env).selfHosted;
+    const profileOnly = provider === 'facebook' || provider === 'microsoft';
+    if (!normalizedUserEmail && !(hosted && profileOnly)) {
       return c.json(
         {
           error: 'Bad Request',
@@ -4298,13 +4302,32 @@ app.post('/create-with-oauth', async c => {
         400
       );
     }
-    userEmail = normalizedUserEmail;
-    if (!await accountLoginAllowed(c.env, userEmail) &&
+    userEmail = normalizedUserEmail ?? '';
+    const subjectAccount = await userService.getUserByOAuthSubject(provider, userId);
+    const subjectOnly = profileOnly ||
+      (provider === 'x' && userEmail === buildSyntheticXEmail(userId));
+    if (hosted && provider === 'x' && subjectAccount?.email === buildSyntheticXEmail(userId))
+      userEmail = subjectAccount.email;
+    if (subjectAccount && subjectAccount.email !== userEmail && authenticated.emailVerified === true)
+      return c.json({ error: 'explicit_account_link_required', message: 'Sign in with your original account to link a different email.' }, 409);
+    if (authenticated.emailVerified !== true) {
+      if (subjectAccount) userEmail = subjectAccount.email;
+      else if (hosted && subjectOnly) {
+        if (profileOnly && normalizedUserEmail && (await userService.getUserByEmail(userEmail) ||
+            (c.env.TEAM_ACCESS_STATE && await pendingAccountStore(c.env.TEAM_ACCESS_STATE, userEmail).pendingAccount(userEmail, 'lookup'))))
+          return c.json({ error: 'email_verification_required', message: 'Choose email sign-in and verify the code to use the account for this address.' }, 403);
+        if (profileOnly) userEmail = `${createHash('sha256').update(userId).digest('hex')}@users.${provider}.aglit.local`;
+      } else return c.json({ error: 'email_verification_required', message: 'Choose email sign-in to verify this address.' }, 403);
+    }
+    const hostedSignup = hosted && (authenticated.emailVerified === true || subjectOnly || !!subjectAccount);
+    if (!hostedSignup && !await accountLoginAllowed(c.env, userEmail) &&
         !selfHostedIdentityProvisioningAllowed(c.env, userEmail, authenticated.emailVerified === true))
       return c.json({ error: 'Invitation required', message: 'Ask a team administrator for an invitation.' }, 403);
 
     // Check if user already exists
-    let user = await userService.getUserByEmail(userEmail);
+    let user = subjectAccount ?? await userService.getUserByEmail(userEmail);
+    if (user && authenticated.emailVerified !== true && !subjectAccount)
+      return c.json({ error: 'explicit_account_link_required' }, 409);
     const userAlreadyExists = !!user;
     if (user?.provider === 'oidc') return c.json({error:'explicit_account_link_required'},409);
 
@@ -4319,7 +4342,8 @@ app.post('/create-with-oauth', async c => {
           provider,
         },
         provider,
-        userId
+        userId,
+        authenticated.emailVerified === true
       );
       user = createResult.user;
       infoLog(`✅ [Hono] Created new user via ${provider} OAuth:`, {

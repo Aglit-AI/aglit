@@ -14,17 +14,22 @@ import type {
 } from '@aglit-ai/types';
 
 // Import Cloudflare Workers types
-import type { KVNamespace } from '@cloudflare/workers-types';
+import type { DurableObjectNamespace, KVNamespace } from '@cloudflare/workers-types';
+import type { TeamAccessDurableObject } from '../../worker/team-access-durable-object';
 
 import { parsePublicUserProfileUpdate } from './public-user-profile';
 
 import { NEW_ACCOUNT_TRIAL_POLICY, NEW_ACCOUNT_TRIAL_DURATION_MS } from './account-trial-policy';
 
+export function pendingAccountStore(namespace: DurableObjectNamespace, email: string) {
+  return namespace.get(namespace.idFromName(`pending-account:v1:${email}`)) as unknown as Pick<TeamAccessDurableObject, 'pendingAccount'>;
+}
+
 export class UserInformationService {
   private kv: KVNamespace;
   private emailToUserIdKv: KVNamespace;
 
-  constructor(kv: KVNamespace, emailToUserIdKv?: KVNamespace) {
+  constructor(kv: KVNamespace, emailToUserIdKv?: KVNamespace, private readonly accounts?: DurableObjectNamespace) {
     this.kv = kv;
     // If EMAIL_TO_USER_ID KV is not provided, fall back to using the main KV
     // with the legacy 'user_email:' prefix (for backwards compatibility during migration)
@@ -61,7 +66,8 @@ export class UserInformationService {
   async createUser(
     request: CreateUserRequest,
     provider: OAuthProvider,
-    externalId: string
+    externalId: string,
+    emailVerified = false
   ): Promise<CreateUserResponse> {
     const { email, firstName, lastName } = request;
 
@@ -73,7 +79,9 @@ export class UserInformationService {
 
     const now = new Date().toISOString();
     const internalId = this.generateInternalId(provider, externalId);
-    const publicUserId = this.generatePublicUserId();
+    const pending = emailVerified && this.accounts ? pendingAccountStore(this.accounts, email) : undefined;
+    const reservedId = await pending?.pendingAccount(email, 'lookup');
+    const publicUserId = reservedId ?? this.generatePublicUserId();
 
     const user: User = {
       id: internalId,
@@ -100,6 +108,7 @@ export class UserInformationService {
       this.emailToUserIdKv.put(email, user.id),
       this.kv.put(`user_public:${publicUserId}`, user.id),
     ]);
+    if (reservedId) await pending?.pendingAccount(email, 'activate', reservedId);
 
     return {
       user,

@@ -907,9 +907,15 @@ function MarketingHomePage() {
         typeof state === 'string' && state.includes(FACEBOOK_DESKTOP_STATE_MARKER);
 
       // Handle Apple error
+      const showAppleLoginError = (message: string) => {
+        setLoginAuthProvider(null);
+        setIsLoginDialogEmailMode(false);
+        setIsLoginDialogOpen(true);
+        setLoginAuthError(message);
+        navigate('/?login=1', { replace: true });
+      };
       if (appleError) {
-        console.error('Apple Sign In error:', appleError);
-        navigate('/', { replace: true });
+        showAppleLoginError('Apple sign-in was cancelled or could not finish. Please try again.');
         return;
       }
 
@@ -923,8 +929,7 @@ function MarketingHomePage() {
 
           // Apple state is prefixed with 'apple::'
           if (!isNativeFlow && savedState && savedState !== appleState) {
-            console.error('Invalid Apple OAuth state');
-            navigate('/', { replace: true });
+            showAppleLoginError('This sign-in attempt expired. Please try again.');
             return;
           }
 
@@ -982,8 +987,13 @@ function MarketingHomePage() {
           navigate('/', { replace: true });
           await checkAuth();
         } catch (error) {
-          console.error('Apple OAuth callback error:', error);
-          navigate('/', { replace: true });
+          const payload = isPublicApiClientError(error) && error.status === 403 && 'payload' in error
+            ? error.payload : null;
+          const needsInvitation = payload && typeof payload === 'object' &&
+            'error' in payload && payload.error === 'Invitation required';
+          showAppleLoginError(needsInvitation
+            ? 'Ask a team administrator for an invitation to Aglit.'
+            : 'Unable to finish signing in to Aglit with Apple. Please try again.');
         }
         return;
       }
@@ -1929,7 +1939,7 @@ function MarketingHomePage() {
                     </button>
                     ) : null}
                   </Fragment>)}
-                  {loginAuthError && <p className="text-sm text-rose-300">{loginAuthError}</p>}
+                  {loginAuthError && <p role="alert" className="text-sm text-rose-300">{loginAuthError}</p>}
                 </div>
               </>
             )}

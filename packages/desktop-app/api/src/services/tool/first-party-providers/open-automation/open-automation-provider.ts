@@ -442,6 +442,10 @@ export class OpenAutomationProvider implements FirstPartyToolProvider {
         return { content: [{ type: 'text' as const, text: JSON.stringify(result) }], structuredContent: result };
       }
       if (args.action === 'focus' || args.action === 'focus_window') {
+        const actionContext = {
+          parentExecutionId: context.id,
+          ...(context.source === 'user' ? { source: 'user' as const } : {}),
+        };
         if (args.action === 'focus' && (typeof args.stream_id !== 'string' || !args.stream_id.trim() || args.stream_id.length > 240)) {
           throw new Error('Invalid native focus stream.');
         }
@@ -463,7 +467,7 @@ export class OpenAutomationProvider implements FirstPartyToolProvider {
           this.scopes.add(key);
           const target = await this.service.focusWindow(context.employeeId!, context.sessionId!, {
             appId:args.app_id, appName:args.app_id, windowName:'', windowId,
-          }, context.abortSignal, async () => { await this.authorize(name, context); await assertFocusOwner?.(); }, buildPresentationToolReason(args.x_aglit_ai_tool_reason, args.action, { toolId: name }));
+          }, context.abortSignal, async () => { await this.authorize(name, context); await assertFocusOwner?.(); }, buildPresentationToolReason(args.x_aglit_ai_tool_reason, args.action, { toolId: name }), actionContext);
           emitEventToSession(context.sessionId!, { type: 'live_stream_focus' });
           return {content:[{type:'text' as const,text:'Focused the verified native window.'}],
             structuredContent:{success:true,...target},_meta:{action:'focus_window',...target}};
@@ -480,13 +484,13 @@ export class OpenAutomationProvider implements FirstPartyToolProvider {
             if (!target.tabId) throw new Error('An exact browser tab is required for focus.');
             this.scopes.add(key);
             return this.browserService.focusTab(context.employeeId!, context.sessionId!,
-              target.tabId, context.abortSignal, () => this.authorize('p1_browser_use', context), buildPresentationToolReason(args.x_aglit_ai_tool_reason, args.action, { toolId: name }));
+              target.tabId, context.abortSignal, () => this.authorize('p1_browser_use', context), buildPresentationToolReason(args.x_aglit_ai_tool_reason, args.action, { toolId: name }), actionContext);
           },
           assertFocusOwner,
           async target => {
             this.scopes.add(key);
             await this.service.focusWindow(context.employeeId!, context.sessionId!, target,
-              context.abortSignal, async () => { await this.authorize(name, context); await assertFocusOwner?.(); }, buildPresentationToolReason(args.x_aglit_ai_tool_reason, args.action, { toolId: name }));
+              context.abortSignal, async () => { await this.authorize(name, context); await assertFocusOwner?.(); }, buildPresentationToolReason(args.x_aglit_ai_tool_reason, args.action, { toolId: name }), actionContext);
           }
         );
         emitEventToSession(context.sessionId!, { type: 'live_stream_focus', streamId: args.stream_id });

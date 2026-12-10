@@ -36,7 +36,6 @@ import { readTaskReassignment, writeTaskReassignment, taskReassignmentPath, read
   SINGLE_STAGE_BYTES, STAGE_PART_BYTES, MAX_CHUNKED_SNAPSHOT_BYTES, updateTaskReassignmentSettlement, getTaskReassignmentHistory } from './task-reassignment-state';
 
 import { requireReassignmentProject, REASSIGNMENT_PROJECT_NOT_READY } from './task-reassignment-project';
-import { notifyTaskHandoff } from './task-reassignment-notifications';
 
 const digest = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 async function saveState(storage: FileStorageManager, value: TaskReassignment) {
@@ -248,14 +247,8 @@ export async function reassignEmployeeTask(args: Record<string, unknown>, contex
       startedAt: Date.now(), updatedAt: Date.now(), ...(project ? { project } : {}),
       ...(modelSettings ? { modelSettings } : {}) };
     // Unsupported/old/offline destinations fail before touching the source.
-    let ready: Record<string, unknown>;
-    try {
-      ready = await exchange(storage, value, 'preflight');
-      if (ready.status !== 'ready') throw Error('Destination is not ready for reassignment');
-    } catch (error) {
-      void notifyTaskHandoff(storage, { ...value, error: error instanceof Error ? error.message : 'Receiver unavailable' }, 'refused');
-      throw error;
-    }
+    const ready = await exchange(storage, value, 'preflight');
+    if (ready.status !== 'ready') throw Error('Destination is not ready for reassignment');
     if (modelSettings && ready.model_settings_supported !== true)
       throw Error('The destination does not support reassignment with model and effort overrides.');
     if (ready.text_history_supported === true) value.historyText = true;
@@ -265,7 +258,6 @@ export async function reassignEmployeeTask(args: Record<string, unknown>, contex
     // Persist the fence before pausing, so another direct chat or scheduler launch
     // cannot race the transfer. A restart recovers this same durable intent.
     await saveState(storage, value);
-    void notifyTaskHandoff(storage, value, 'requested');
     await container.resolve(TaskExecutionService).pauseTaskRunForProviderRelease(sourceSessionId, 'Reassigning task: ' + value.reason);
     await tasks.updateTask(task.id, { status: 'paused', nextRunAt: null, waitingReason: 'Reassigning task: ' + value.reason });
     // A person reassigning from the chat UI is not this turn's own tool call, so
@@ -410,7 +402,6 @@ export function advanceTaskReassignment(storage: FileStorageManager, value: Task
         current = { ...current, status: 'completed', updatedAt: Date.now(), retryAt: undefined, error: undefined };
         await saveState(storage, current);
         emitEventToSession(current.sourceSessionId, { type: 'history_refresh' }, current.sourceEmployeeId);
-        void notifyTaskHandoff(storage, current, 'transferred');
         wakeHeldHandoffMessages(current.sourceSessionId);
         const snapshotFile = taskReassignmentPath(storage.userDataPath, current.taskId) + '.snapshot.gz';
         if (fs.existsSync(snapshotFile) && fs.realpathSync(snapshotFile) === snapshotFile &&
@@ -434,8 +425,6 @@ export function advanceTaskReassignment(storage: FileStorageManager, value: Task
       // with unknown activation retains its fence until the destination answers.
       await writeTaskReassignment(storage.userDataPath, failed);
       if (!failed.returning && !failed.resumeRunId && await returnTaskReassignmentToSource(storage, failed)) return;
-      if (!failed.returning && !failed.resumeRunId && Date.now() - (failed.startedAt ?? failed.updatedAt) >= 3 * 60_000)
-        void notifyTaskHandoff(storage, failed, 'overdue');
       throw error;
     }
   })().finally(() => { if (inFlight.get(key) === work) inFlight.delete(key); });
@@ -462,14 +451,10 @@ export async function recoverTaskReassignments(storage: FileStorageManager): Pro
     const value: TrackedReassignment | null = readTaskReassignment(storage.userDataPath, taskId, true);
     if (!value) continue;
     if (value.status !== 'completed') {
-      if (!value.returning && !value.resumeRunId && Date.now() - (value.startedAt ?? value.updatedAt) >= 3 * 60_000)
-        void notifyTaskHandoff(storage, value, 'overdue');
       if ((value.retryAt ?? 0) > Date.now()) continue;
       await advanceTaskReassignment(storage, value).catch(() => undefined);
       return; // Bound recovery to one transfer per scheduler pass.
     }
-    void notifyTaskHandoff(storage, value, 'transferred');
-    if (value.sourceSettledAt) void notifyTaskHandoff(storage, value, 'settled');
     if (value.sourceSettledAt || (value.settleCheckAt ?? 0) > Date.now()) continue;
     if (await updateTaskReassignmentSettlement(storage.userDataPath, value, {
       settleCheckAt: Date.now() + SETTLE_CHECK_INTERVAL_MS,
@@ -502,9 +487,7 @@ async function resolveSourceRecord(storage: FileStorageManager, value: TaskReass
       resolutionNote: note.slice(0, 2000) } as Parameters<TaskService['updateTask']>[1], undefined,
       { expectedChatSessionId: source.chatSessionId });
   }
-  if (await updateTaskReassignmentSettlement(storage.userDataPath, value, { sourceSettledAt: Date.now() })) {
-    void notifyTaskHandoff(storage, value, 'settled');
-  }
+  await updateTaskReassignmentSettlement(storage.userDataPath, value, { sourceSettledAt: Date.now() });
 }
 
 /** Mirror the receiving task's terminal state onto the original record. */
@@ -711,7 +694,6 @@ async function returnTaskReassignmentToSource(storage: FileStorageManager, value
     }
   }
 
-  await notifyTaskHandoff(storage, value, 'returned');
   const file = taskReassignmentPath(storage.userDataPath, value.taskId);
   // The receiver may still hold this request's staged copy or native fork (its abandon can be
   // lost while it restarts). Retire the id so a retry starts a new transfer instead of reusing it.

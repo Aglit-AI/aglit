@@ -11,7 +11,13 @@ export type OpenAutomationCapture = {
   mimeType: 'image/png' | 'image/jpeg';
   sha256: string;
 };
+/** Host-supplied attribution; never read from native JavaScript arguments. */
+export type OpenAutomationActionContext = {
+  parentExecutionId?: string;
+  source?: 'user';
+};
 export type OpenAutomationNativeCall = {
+  actionContext?: OpenAutomationActionContext;
   employeeId: string;
   sessionId: string;
   backend: 'open-computer-use' | 'open-browser-use';

@@ -23,7 +23,6 @@ const buildFocusContext = ({
   ...(deviceId ? { deviceId } : {}),
   source: 'user' as const,
   userInitiated: true,
-  userHidden: true,
 });
 
 const assertToolSucceeded = (
