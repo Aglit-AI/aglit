@@ -536,8 +536,15 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
     }
   },
   openChat: (chat, options) => {
-    if (get().viewedUpdates[viewedUpdateScopeKey(chat)]?.closed) {
+    // Reopening must clear this person's device close receipt. After a reload the
+    // receipt is not loaded yet; leaving it made the next reload close the chat again.
+    const observed = get().viewedUpdates[viewedUpdateScopeKey(chat)];
+    if (observed?.closed) {
       void get().viewChatUpdate(chat);
+    } else if (!observed && chat.deviceId?.trim()) {
+      void get().refreshViewedUpdate(chat)
+        .then(result => { if (result.closed) void get().viewChatUpdate(chat); })
+        .catch(() => undefined);
     }
     set(state => {
       const normalized = normalizeChat(chat);

@@ -276,7 +276,9 @@ const MiniChat = memo(function MiniChat({
   const isSessionActive = deriveSessionActivityState(activeSession).isRunActive;
   const hasPendingApproval = activeSession?.hasPendingApproval === true;
   const linkedTaskId = resolveSessionTaskId(conversation) || chat.taskId || null;
-  const automaticTask = Boolean(linkedTaskId && chat.openReason !== 'explicit');
+  // Only an attention-opened card is automatic. A saved card reloads as `restored`,
+  // but the person had it open: hiding or removing it closed their chats on refresh.
+  const automaticTask = Boolean(linkedTaskId && chat.openReason === 'attention');
   const { data: persistedTaskMetadata } = usePersistedTaskMetadata({
     enabled: automaticTask || isRuntimeInRange,
     taskId: linkedTaskId,
