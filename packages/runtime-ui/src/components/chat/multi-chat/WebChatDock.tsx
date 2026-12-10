@@ -68,26 +68,13 @@ import {
   WEB_CHAT_DOCK_SCROLL_CLASS_NAME,
   createChatDockViewport,
   restoredDockScrollLeft,
+  readPersistedDockScrollLeft,
 } from './webChatDockLayout';
 
 const isGenericAgentName = (value: string): boolean =>
   value.toLowerCase() === 'agent' || value.toLowerCase() === 'assistant';
 
 const DOCK_SCROLL_LEFT_STORAGE_KEY_PREFIX = 'aglit:web-chat-dock-scroll-left:v2:';
-
-const readPersistedDockScrollLeft = (accountScopeKey: string | null): number | null => {
-  if (!accountScopeKey) return null;
-  try {
-    const stored = window.sessionStorage.getItem(
-      DOCK_SCROLL_LEFT_STORAGE_KEY_PREFIX + accountScopeKey
-    );
-    if (stored === null) return null;
-    const scrollLeft = Number(stored);
-    return Number.isFinite(scrollLeft) && scrollLeft >= 0 ? scrollLeft : null;
-  } catch {
-    return null;
-  }
-};
 
 const persistDockScrollLeft = (scrollLeft: number, accountScopeKey: string | null): void => {
   if (!accountScopeKey) return;
@@ -1055,8 +1042,7 @@ export function WebChatDock({
       hasPresentedChatsRef.current = true;
       if (!hasUserScrollIntentRef.current) {
         const savedScrollLeft = readPersistedDockScrollLeft(accountScopeKey);
-        // A zero offset saved before an employee switch can strand the most
-        // recently opened chat beyond the viewport after restoration.
+        // Zero is a saved position too. Pending slots already reserve the full row.
         scrollContainer.scrollLeft = restoredDockScrollLeft(
           savedScrollLeft,
           scrollContainer.scrollWidth
@@ -1100,6 +1086,7 @@ export function WebChatDock({
       ref={scrollContainerRef}
       className={WEB_CHAT_DOCK_SCROLL_CLASS_NAME}
       aria-label="Open chats"
+      style={{ overflowAnchor: 'none' }}
       onWheelCapture={() => {
         hasUserScrollIntentRef.current = true;
       }}
