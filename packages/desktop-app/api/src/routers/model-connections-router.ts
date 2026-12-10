@@ -122,7 +122,7 @@ export function createModelConnectionsRouter(deps: { service(email: string): Pro
     try {
       if (req.team) {
         await assertCurrent();
-        const account = (await service.detectedAccounts([accountId])).find(value => value.id === accountId && value.available &&
+        const account = (await service.detectedAccounts([accountId])).find(value => value.id === accountId && value.available && value.shareable !== false &&
           (value.expiresAt ?? Infinity) > Date.now() && value.models.some(model => model.id === responseRequest.model));
         if (!account) throw Error('Team model account unavailable');
         await assertCurrent();

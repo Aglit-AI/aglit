@@ -300,9 +300,12 @@ export class ModelConnectionService {
       localViews = (await this.readLocalAccounts(explicitConnection?.startsWith('local:') ? [explicitConnection] : undefined, codexModel, { deviceOnly: true }))
         .map(connection => this.accountView(connection));
     } else if (original?.accounts) {
-      localViews = original.accounts;
-      const pool = await this.deps.teamPool?.();
-      if (pool) localViews = [...localViews, this.accountView(pool)];
+      const [managed, pool] = await Promise.all([
+        this.readLocalAccounts(['local:aglit-account-pool']), this.deps.teamPool?.(),
+      ]);
+      localViews = [...original.accounts.filter(account => account.id !== 'local:aglit-account-pool'),
+        ...managed.filter(account => account.id === 'local:aglit-account-pool').map(account => this.accountView(account))];
+      if (pool) localViews.push(this.accountView(pool));
     } else {
       const local = requestedRemote ? [] : await this.local(routing && chosen?.startsWith('local:') ? chosen : undefined, codexModel,
         model ?? (routing && chosen?.startsWith('local:team-pool:') ? '' : undefined));
@@ -326,11 +329,17 @@ export class ModelConnectionService {
         const data = await this.deps.catalogFolder.read(endpoint);
         if (data) { models = data.data; name = data.name ?? name; accounts = data.accounts; }
       } catch { /* Offline, revoked and failed identity checks remain unavailable. */ }
+      if (accounts?.some(account => account.id === 'local:aglit-account-pool')) {
+        accounts = accounts.filter(account => account.id !== 'local:aglit-account-pool');
+        const remaining = new Set(accounts.flatMap(account => account.models.map(model => model.id)));
+        models = models.filter(model => remaining.has(model.id));
+        if (!accounts.length) return [];
+      }
       const grants = accounts?.length ? await this.deps.grantModels(endpoint).catch(()=>new Map<string,string[]>()) : new Map<string,string[]>();
       const views = (accounts ?? []).map(account => {
         const usable = account.models.filter(model => model.transport === 'private-endpoint' || grants.get(account.id)?.includes(model.id));
         return {...endpoint, id:endpoint.id+':'+createHash('sha256').update(account.id).digest('hex').slice(0,16),
-          name:account.id === 'local:aglit-account-pool' ? 'Aglit Account Pool' : account.name,
+          name:account.name,
           kind:'remote' as const,available:account.available && usable.length>0,models:usable,
           source_connection_id:account.id,...(account.account_key?{account_key:account.account_key}:{}),
           ...(account.native_voice!==undefined?{native_voice:false}:{} )};
@@ -477,7 +486,8 @@ export class ModelConnectionService {
     return this.readLocalAccounts(connectionIds);
   }
   async catalog(accounts?: LocalModelConnection[], includeUnavailable = false): Promise<ModelEndpointCatalog> {
-    const local = accounts ?? await this.readLocalAccounts();
+    const local = (accounts ?? await this.readLocalAccounts(undefined, undefined, { deviceOnly: true }))
+      .filter(account => account.id !== 'local:aglit-account-pool');
     await this.deps.assertOwner();
     // Other computers see only accounts this computer can serve them; its own folder keeps every account.
     const serving = includeUnavailable ? local : local.filter(connection => connection.available && connection.models.length &&
@@ -505,9 +515,11 @@ export class ModelConnectionService {
     const state = await this.state();
     const preferred = state.preferred_connection_id;
     const chosen = body.connection_id ?? (serving && (!preferred?.startsWith('local:') || preferred.startsWith('local:team-pool:')) ? null : preferred);
-    if (serving && chosen?.startsWith('local:team-pool:')) throw unavailable();
+    const managedPool = chosen === 'local:aglit-account-pool';
+    if (serving && (managedPool || chosen?.startsWith('local:team-pool:'))) throw unavailable();
+    if (chosen?.startsWith('remote:') && chosen.endsWith(':' + createHash('sha256').update('local:aglit-account-pool').digest('hex').slice(0,16))) throw unavailable();
     if (chosen?.startsWith('account:')) return this.dispatch({...body,connection_id:chosen},signal,serving);
-    const local = serving ? await this.readLocalAccounts(chosen ? [chosen] : undefined)
+    const local = serving ? await this.readLocalAccounts(chosen ? [chosen] : undefined, undefined, { deviceOnly: true })
       : chosen?.startsWith('remote:') ? [] : await this.local(chosen?.startsWith('local:') ? chosen : undefined, undefined, body.model);
     const localCandidates = local.filter(value => (value.expiresAt ?? Infinity) > Date.now());
     const cooled = <T extends ModelConnection>(list: readonly T[]): T[] => serving ? [...list] :
@@ -519,7 +531,7 @@ export class ModelConnectionService {
     const warm = selectModelConnection(cooled(candidates), chosen, body.model);
     // Every account cooling down: try the normal choice rather than fail outright.
     const selection = warm.status === 'selected' ? warm : selectModelConnection(candidates, chosen, body.model);
-    if (selection.status !== 'selected' && chosen && !serving && rotations < 3) {
+    if (selection.status !== 'selected' && chosen && !managedPool && !serving && rotations < 3) {
       // Candidates above are scoped to the chosen connection. When it cannot serve the
       // model at all, look across every account for one that can, skipping those tried.
       const tried = new Set([...avoid, chosen]);
@@ -544,7 +556,7 @@ export class ModelConnectionService {
       try { result = await attempt(); } catch (error) { failure = error; }
       const refused = !result || [429, 502, 503, 504].includes(result.response.status);
       const give = () => { if (result) return result; throw failure; };
-      if (serving || signal.aborted || !refused) return give();
+      if (serving || managedPool || signal.aborted || !refused) return give();
       coolDown(this.deps.ownerId, failedId, body.model, result?.response.headers.get('retry-after'));
       if (rotations >= 3) return give();
       const tried = new Set([...avoid, failedId, ...(chosen ? [chosen] : [])]);

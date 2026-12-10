@@ -92,6 +92,7 @@ export async function aglitAccountPoolConnections(deps: {
     id: AGLIT_ACCOUNT_POOL_CONNECTION_ID,
     name: 'Aglit Account Pool',
     kind: 'local',
+    shareable: false,
     native_voice: false,
     available: true,
     claudeCodeModels: pool.models.filter(model => model.provider === 'claude' && model.claudeCode === true).map(model => model.id),
