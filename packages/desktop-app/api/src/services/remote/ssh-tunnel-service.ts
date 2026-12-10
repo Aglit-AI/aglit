@@ -211,7 +211,7 @@ export class SshTunnelService {
     return this.incoming.claim(JSON.stringify([email, sessionId]), tunnelId);
   }
   async mountWindowsProject(record: import('../devices/project-share-registry.cjs').FolderSyncRecord,
-      authentication?: {challenge_id:string; code:string}, foreground = false) {
+      authentication?: {challenge_id:string; code:string}, foreground = false, preferredDrive?: string) {
     const group = record.folder.account_group_id, source = record.folder.source;
     if (process.platform !== 'win32' || !group || !source || record.folder.role !== 'follow')
       throw Error('Registered Windows project required');
@@ -257,7 +257,7 @@ export class SshTunnelService {
       socket.once('close', () => { this.projectSockets.delete(socket); clearInterval(heartbeat); void close(); });
       try {
         const { mapWindowsProject } = await import('../devices/windows-project-volume');
-        return await mapWindowsProject(stream,group,project.user,project.password);
+        return await mapWindowsProject(stream,group,project.user,project.password,preferredDrive);
       } catch (error) { socket.terminate(); throw error; }
     } catch (error) { await close(); throw error; }
   }

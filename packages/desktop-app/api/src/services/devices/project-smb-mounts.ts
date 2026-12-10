@@ -78,7 +78,15 @@ export class ProjectSmbMounts {
     if (process.platform === 'win32') {
       const ready = Promise.resolve().then(async () => {
         const {sshTunnels} = await import('../remote/ssh-tunnel-service');
-        const volume = await sshTunnels(this.storage).mountWindowsProject(record,authentication,foreground);
+        // Keep each project on the same drive letter across reconnects and app restarts.
+        const driveFile = this.fixedDirectory(record) + '.drive';
+        const preferred = await readFile(driveFile, 'utf8').then(text => text.trim(), () => undefined);
+        const volume = await sshTunnels(this.storage).mountWindowsProject(record,authentication,foreground,preferred);
+        const letter = volume.directory.slice(0, 2);
+        if (letter !== preferred && /^[D-Z]:$/.test(letter)) {
+          await mkdir(path.dirname(driveFile), { recursive: true, mode: 0o700 });
+          await writeFile(driveFile, letter, { mode: 0o600 }).catch(() => undefined);
+        }
         void volume.closed.finally(() => { if (this.mounts.get(key) === mount) this.mounts.delete(key); }).catch(() => undefined);
         mount.closeWindows = volume.close;
         try {

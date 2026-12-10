@@ -8,8 +8,26 @@ import { createInterface } from 'node:readline';
 import type { Duplex } from 'node:stream';
 import { privateStreamFrames } from '../remote/private-stream-frames';
 
-export async function mapWindowsProject(stream: Duplex, share: string, user: string, password: string) {
+// Map one project at a time. The remount pass opens every project at once, and each
+// PowerShell picked the same "first free" letter, so all but one failed with Windows
+// error 85 (Eglit, 2026-12-10: EFTO-907's monorepo never mapped).
+let mappingTail: Promise<void> = Promise.resolve();
+function mappingTurn(): Promise<() => void> {
+  let release!: () => void;
+  const turn = new Promise<void>(resolve => { release = resolve; });
+  const previous = mappingTail;
+  mappingTail = previous.then(() => turn);
+  return previous.then(() => release);
+}
+
+/**
+ * Map the project share to a drive letter. `preferred` is the letter this project had
+ * before: reusing it keeps a running agent's project path (for example `P:\`) valid
+ * across reconnects and app restarts.
+ */
+export async function mapWindowsProject(stream: Duplex, share: string, user: string, password: string, preferred?: string) {
   if (!/^[a-f0-9-]{36}$/.test(share) || user !== 'projectmember' || !/^[a-f0-9]{64}$/.test(password)) throw Error('Invalid project session');
+  if (preferred !== undefined && !/^[D-Z]:$/.test(preferred)) preferred = undefined;
   if (process.platform !== 'win32') throw Error('Windows SMB mapping required');
   // Windows caches SMB credentials by server name across ports. Use a fresh
   // local name for each tunnel, because the project password changes on reconnect.
@@ -30,6 +48,7 @@ export async function mapWindowsProject(stream: Duplex, share: string, user: str
     stream.pipe(socket);
   });
   const stop = () => { server.close(); connection?.destroy(); };
+  let release: (() => void) | undefined;
   try {
     server.listen(0, host);
     await once(server, 'listening');
@@ -45,11 +64,13 @@ export async function mapWindowsProject(stream: Duplex, share: string, user: str
       "if (!(Get-Command New-SmbMapping).Parameters.ContainsKey('TcpPort')) { [Console]::WriteLine('PORT_UNSUPPORTED'); exit 1 }",
       "if (Get-SmbMapping -RemotePath $remote -ErrorAction SilentlyContinue) { throw 'Mapping already exists' }",
       "$used = [Environment]::GetLogicalDrives()",
-      "$drive = (90..68 | ForEach-Object { ([char]$_).ToString() + ':' } | Where-Object { $used -notcontains ($_ + [char]92) } | Select-Object -First 1)",
+      "$drive = $null; if ($request.preferred -and ($used -notcontains ($request.preferred + [char]92))) { $drive = $request.preferred }",
+      "if (!$drive) { $drive = (90..68 | ForEach-Object { ([char]$_).ToString() + ':' } | Where-Object { $used -notcontains ($_ + [char]92) } | Select-Object -First 1) }",
       "if (!$drive) { throw 'No drive letter available' }",
       "try { New-SmbMapping -LocalPath $drive -RemotePath $remote -UserName $request.user -Password $request.password -TcpPort $request.port -RequirePrivacy $true -Persistent $false | Out-Null } catch { $native = [regex]::Match($_.FullyQualifiedErrorId, '^Windows System Error ([0-9]{1,6})(?:,|$)'); $code = if ($native.Success) { $native.Groups[1].Value } else { '0x{0:X8}' -f $_.Exception.HResult }; [Console]::WriteLine('SMB_ERROR:' + $code); exit 1 }",
       "try { $request=$null; [Console]::WriteLine($drive); [void][Console]::ReadLine() } finally { Get-SmbMapping -LocalPath $drive -ErrorAction SilentlyContinue | Where-Object { $_.RemotePath -eq $remote } | Remove-SmbMapping -Force -Confirm:$false }",
     ].join('; ');
+    release = await mappingTurn();
     const child = spawn(powershell, ['-NoProfile','-NonInteractive','-Command',command], { windowsHide:true, stdio:['pipe','pipe','pipe'] });
     child.stderr.resume();
     child.stdin.on('error', () => stream.destroy());
@@ -63,7 +84,7 @@ export async function mapWindowsProject(stream: Duplex, share: string, user: str
       if (stream.destroyed) throw Error('Project stream disconnected');
       const ready = once(reader,'line');
       const directory = '\\\\' + serverName + '\\' + share;
-      child.stdin.write(JSON.stringify({directory,port:address.port,user,password})+'\n');
+      child.stdin.write(JSON.stringify({directory,port:address.port,user,password,preferred:preferred ?? null})+'\n');
       const line = await Promise.race([ready.then(([line]) => line), closed.then(() => undefined), deadline]);
       if (line === 'PORT_UNSUPPORTED') throw Error('Opening this project requires the Windows SMB client with alternate TCP port support (Windows 11 24H2 or later).');
       const mappingError = /^SMB_ERROR:(\d{1,6}|0x[0-9A-F]{8})$/.exec(line ?? '');
@@ -71,6 +92,6 @@ export async function mapWindowsProject(stream: Duplex, share: string, user: str
       if (typeof line !== 'string' || !/^[D-Z]:$/.test(line)) throw Error('Windows could not connect the encrypted project share');
       return {directory:line+'\\',closed,close:end};
     } catch (error) { end(); throw error; }
-    finally { clearTimeout(timer); reader.close(); }
-  } catch (error) { stop(); stream.destroy(); throw error; }
+    finally { clearTimeout(timer); reader.close(); release?.(); }
+  } catch (error) { release?.(); stop(); stream.destroy(); throw error; }
 }
