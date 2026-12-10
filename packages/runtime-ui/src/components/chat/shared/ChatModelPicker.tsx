@@ -235,7 +235,8 @@ function ChatModelFieldsContent({ value, defaults, disabled, forReassignment, on
   const [query, setQuery] = useState('');
   const modelList = useRef<HTMLDivElement>(null);
   const { data, connectionPending, loading, failed, retry } = catalog;
-  const accountOptions = (data?.accounts ?? []).flatMap(account => account.models.map(model => ({
+  const selectableAccounts = (data?.accounts ?? []).filter(account => account.source_connection_id !== 'local:aglit-account-pool');
+  const accountOptions = selectableAccounts.flatMap(account => account.models.map(model => ({
     key: modelKey(model.provider, model.id, account.id),
     provider: model.provider as Provider,
     model: model.id,
