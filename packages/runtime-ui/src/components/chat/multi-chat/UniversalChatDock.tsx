@@ -69,7 +69,7 @@ function FloatingChatDock({ accountScopeKey }: { accountScopeKey: string | null 
           chat.deviceId === `agent:${routeEmployeeId}`))
   );
   const excludedIdentity = expandedChat.length === 1 ? expandedChat[0] : null;
-  const { authorizedChatKeys, restoring, retry } = useRestoredDockChatState(
+  const { authorizedChatKeys, chatStatuses, restoring, retry } = useRestoredDockChatState(
     dockChats,
     activeAccountScopeKey === accountScopeKey ? accountScopeKey : null,
     layoutRestoring
@@ -106,6 +106,7 @@ function FloatingChatDock({ accountScopeKey }: { accountScopeKey: string | null 
               !visibleDockChats.some(visible => miniChatIdentityKey(visible) === miniChatIdentityKey(chat)))}
             restoringSavedChats={restoring || layoutRestoring}
             onRetryRestore={retry}
+            savedChatStatuses={chatStatuses}
             layoutChats={dockChats}
             excludedChatKey={excludedIdentity ? miniChatIdentityKey(excludedIdentity) : null}
             onClose={handleCloseDockChat}

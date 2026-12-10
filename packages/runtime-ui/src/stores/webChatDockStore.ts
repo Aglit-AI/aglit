@@ -37,6 +37,9 @@ export type MiniChatDescriptor = {
   title: string;
   participants: MiniChatParticipant[];
   requestedByEmail?: string | null;
+  // explicit: opened in this page. restored: loaded from this browser's saved layout;
+  // its content waits for an authorized read, but it stays open like any other card.
+  // attention: an unsaved pop-up. Only the person's own close removes a saved card.
   openReason?: 'explicit' | 'attention' | 'restored';
   taskId?: string | null;
   ticketLabel?: string | null;
@@ -135,7 +138,6 @@ type WebChatDockState = {
   toggleChatBodies: () => void;
   replaceSavedChats: (chats: MiniChatDescriptor[]) => void;
   removeAutomaticChat: (chat: MiniChatDescriptor) => void;
-  forgetRestoredChat: (accountScopeKey: string, chat: MiniChatDescriptor, closed?: boolean) => void;
   // Presentation cache only. Device receipt persistence is authoritative.
   viewedUpdates: Record<string, RuntimeApi.ChatViewedUpdateState>;
   viewedUpdateEpoch: number;
@@ -211,7 +213,12 @@ const uniqueDockChats = (chats: MiniChatDescriptor[]): MiniChatDescriptor[] => {
   });
   // Dock entries are presentation state, not conversation history. Keep the
   // newest windows while leaving older sessions available through Recent Chats.
-  return unique.slice(-MAX_OPEN_DOCK_CHATS);
+  // Unsaved attention pop-ups go first: they must never push out a chat the
+  // person opened, which would also drop it from the saved layout.
+  let excess = unique.length - MAX_OPEN_DOCK_CHATS;
+  if (excess <= 0) return unique;
+  const kept = unique.filter(chat => !(chat.openReason === 'attention' && excess-- > 0));
+  return kept.slice(-MAX_OPEN_DOCK_CHATS);
 };
 
 const mergeOpenedDockChat = (
@@ -430,28 +437,10 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
     persistChats(chats, state.accountScopeKey);
     return { chats };
   }),
-  forgetRestoredChat: (accountScopeKey, chat, closed) => set(state => {
-    if (state.accountScopeKey !== accountScopeKey || chat.openReason !== 'restored' ||
-        !state.chats.some(current => current === chat && sameChat(current, chat))) return state;
-    const identityKey = miniChatIdentityKey(chat);
-    const chats = state.chats.filter(current => !sameChat(current, chat));
-    if (closed) {
-      const attentionState = readAttentionState(accountScopeKey);
-      persistAttentionState({
-        ...attentionState,
-        dismissedAtBySessionId: pruneTimestampRecord({
-          ...attentionState.dismissedAtBySessionId,
-          [identityKey]: Date.now(),
-        }),
-      }, accountScopeKey);
-    }
-    persistChats(chats, accountScopeKey);
-    return { chats, chatRevealRequest: state.chatRevealRequest?.identityKey === identityKey
-      ? null : state.chatRevealRequest };
-  }),
   removeAutomaticChat: chat => set(state => {
     const existing = state.chats.find(candidate => sameChat(candidate, chat));
-    if (!existing || existing.openReason === 'explicit') return state;
+    // Only an unsaved attention pop-up is automatic; saved cards were opened by the person.
+    if (!existing || existing.openReason !== 'attention') return state;
     const chats = state.chats.filter(candidate => !sameChat(candidate, chat));
     persistChats(chats, state.accountScopeKey);
     return { chats };

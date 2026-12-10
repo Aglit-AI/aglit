@@ -25,6 +25,10 @@ import { readDocumentVisibility, useDocumentVisibility } from './useDocumentVisi
 
 const SAVED_CHAT_READ_CONCURRENCY = 3;
 
+/** Why a saved chat's content is not showing. The card itself always stays open. */
+export type SavedDockChatStatus = 'offline' | 'no-access' | 'deleted' | 'unavailable';
+type SavedDockChatStatuses = { account: string | null; byKey: Record<string, SavedDockChatStatus> };
+
 function waitForRestoreRetry(signal: AbortSignal, delayMs: number): Promise<void> {
   if (signal.aborted) return Promise.resolve();
   return new Promise(resolve => {
@@ -38,17 +42,26 @@ function waitForRestoreRetry(signal: AbortSignal, delayMs: number): Promise<void
   });
 }
 
-/** Restoring a saved layout requires a fresh read of each otherwise-unverified chat. */
+/**
+ * Each saved chat's content needs a fresh authorized read. This never removes a
+ * chat from the dock: only the person's own close does. A failed read reports why.
+ */
 export function useRestoredDockChatState(
   chats: MiniChatDescriptor[],
   accountScopeKey: string | null,
   layoutRestoring = false
-): { authorizedChatKeys: string[]; restoring: boolean; retry: () => void } {
+): {
+  authorizedChatKeys: string[];
+  chatStatuses: Record<string, SavedDockChatStatus>;
+  restoring: boolean;
+  retry: () => void;
+} {
   const isDocumentVisible = useDocumentVisibility();
   const [verified, setVerified] = useState<{ account: string | null; keys: string[] }>({
     account: null,
     keys: [],
   });
+  const [statuses, setStatuses] = useState<SavedDockChatStatuses>({ account: null, byKey: {} });
   const [refreshEpoch, setRefreshEpoch] = useState(0);
   const [retryRevision, setRetryRevision] = useState(0);
   const [restoreReads] = useState(() => new IdentitySingleFlight());
@@ -170,6 +183,14 @@ export function useRestoredDockChatState(
         setVerified(next);
       }
     };
+    const setStatus = (key: string, status: SavedDockChatStatus | null) => setStatuses(previous => {
+      const byKey = previous.account === accountScopeKey ? previous.byKey : {};
+      if ((byKey[key] ?? null) === status && previous.account === accountScopeKey) return previous;
+      const next = { ...byKey };
+      if (status) next[key] = status;
+      else delete next[key];
+      return { account: accountScopeKey, byKey: next };
+    });
     const legacyScope = nativeChatReadScope();
     const legacyBridge = legacyScope ? window.electronAPI?.nativeChatRead : undefined;
     const missing = savedChats.filter(chat => (chat.deviceId || legacyBridge) && !checkedKeys.has(miniChatIdentityKey(chat)));
@@ -214,9 +235,6 @@ export function useRestoredDockChatState(
             message.metadata?.isReasoning !== true && typeof message.content === 'string' && Boolean(message.content.trim())
           ) ? cached : null;
           if (cachedHistory) includeFirstPage = false;
-          const closedReceipt = chat.openReason === 'restored' && chat.deviceId && accountScopeKey.startsWith('email:')
-            ? useWebChatDockStore.getState().refreshViewedUpdate(chat).then(result => result.closed, () => false)
-            : null;
           let silentReconnect = false;
           const readQueued = () => restoreReads.run(
             JSON.stringify([accountScopeKey, key, requestGeneration]),
@@ -293,6 +311,7 @@ export function useRestoredDockChatState(
               if (cacheIdentity) void deleteRecentChatSnapshot(cacheIdentity);
               checkedKeys.add(key);
               revoke(key);
+              setStatus(key, 'unavailable');
               return;
             }
             const taskId = resolveSessionTaskId(conversation);
@@ -301,20 +320,8 @@ export function useRestoredDockChatState(
               chat, destination, taskId, controller.signal
             ).catch(() => false)) return;
             if (!currentRequest()) return;
-            if (closedReceipt) {
-              const applyClose = (closed: boolean) => {
-                if (!closed || !currentRequest()) return false;
-                const dock = useWebChatDockStore.getState();
-                const restored = dock.chats.find(candidate =>
-                  candidate.openReason === 'restored' && miniChatIdentityKey(candidate) === key);
-                if (!restored) return false;
-                dock.forgetRestoredChat(accountScopeKey, restored, true);
-                revoke(key);
-                return true;
-              };
-              const removed = closedReceipt.then(applyClose);
-              if (await Promise.race([removed, waitForRestoreRetry(controller.signal, 300).then(() => false)]) || !currentRequest()) return;
-            }
+            // A close in another browser or device clears unread state there; it never
+            // closes this browser's card. Only this person's close here removes it.
             const updateHistory = (history: SessionConversation) =>
               useSessionConversationStore.getState().updateConversation(chat.sessionId, {
                 ...history,
@@ -353,6 +360,7 @@ export function useRestoredDockChatState(
             retryCounts.delete(key);
             keys.add(key);
             checkedKeys.add(key);
+            setStatus(key, null);
             // Publish each authenticated identity in saved layout order without
             // waiting for another device. The dock reserves pending positions.
             publish();
@@ -380,15 +388,17 @@ export function useRestoredDockChatState(
             }
           } catch (error) {
             if (!currentRequest()) return;
-            if (isConfirmedMissingChatError(error)) {
-              useWebChatDockStore.getState().forgetRestoredChat(accountScopeKey, chat);
-            }
-            if (shouldRevokeChatRead(error)) {
+            const deleted = isConfirmedMissingChatError(error);
+            const denied = shouldRevokeChatRead(error);
+            if (denied) {
               if (cacheIdentity) void deleteRecentChatSnapshot(cacheIdentity);
               revoke(key);
             }
             const attempt = retryCounts.get(key) ?? (silentReconnect ? 1 : 0);
             const delayMs = chatReadReconnectDelay(error, attempt);
+            // The card stays either way; it shows why its content is missing.
+            setStatus(key, deleted ? 'deleted' : denied ? 'no-access'
+              : delayMs !== null ? 'offline' : keys.has(key) ? null : 'unavailable');
             if (delayMs !== null) {
               retryCounts.set(key, attempt + 1);
               retryDelayMs = Math.min(retryDelayMs, delayMs);
@@ -453,6 +463,7 @@ export function useRestoredDockChatState(
       setRefreshEpoch(epoch => epoch + 1);
     },
     authorizedChatKeys: verified.account === accountScopeKey ? verified.keys : [],
+    chatStatuses: statuses.account === accountScopeKey ? statuses.byKey : {},
     restoring: Boolean(
       accountScopeKey && chats.some(chat =>
         chat.deviceId && requiresDockChatRead(chat) &&

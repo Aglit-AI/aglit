@@ -1,5 +1,6 @@
 import { subscribeWarmChatReads, warmChatReadInvalidation, revokeWarmChatRead } from '../../../utils/warmChatRead';
 import { LoadState } from '../../shared/LoadState';
+import type { SavedDockChatStatus } from '../../../hooks/useRestoredDockChats';
 import { reportLoadFailure } from '../../../utils/failureLog';
 import { chatReadReconnectDelay, isInterruptedChatRead, shouldRevokeChatRead } from '../../../utils/restoredChatRead';
 import {
@@ -200,6 +201,13 @@ function chatHydrationFailureDescription(failure: ChatHydrationFailure | null, s
   return explanations[failure.reason];
 }
 
+const SAVED_CHAT_STATUS_MESSAGES: Record<SavedDockChatStatus, string> = {
+  offline: 'Device offline. Reconnecting…',
+  'no-access': 'You no longer have access to this chat.',
+  deleted: 'This chat was deleted.',
+  unavailable: 'Couldn’t open this saved chat.',
+};
+
 type WebChatDockProps = {
   chats: MiniChatDescriptor[];
   /** Complete saved layout: authorization and expanded-route filtering are not open actions. */
@@ -207,6 +215,8 @@ type WebChatDockProps = {
   reservePendingPositions?: boolean;
   restoringSavedChats?: boolean;
   onRetryRestore?: () => void;
+  /** Why a saved card's content is missing, by identity key. The card always stays. */
+  savedChatStatuses?: Record<string, SavedDockChatStatus>;
   excludedChatKey?: string | null;
   onClose: (chat: MiniChatDescriptor) => void;
   onExpand: (chat: MiniChatDescriptor) => void;
@@ -906,6 +916,7 @@ export function WebChatDock({
   reservePendingPositions = false,
   restoringSavedChats = true,
   onRetryRestore,
+  savedChatStatuses = {},
   excludedChatKey = null,
   onClose,
   onExpand,
@@ -1126,13 +1137,16 @@ export function WebChatDock({
       <div className={WEB_CHAT_DOCK_ROW_CLASS_NAME}>
         {positionedChats
           .filter(chat => miniChatIdentityKey(chat) !== excludedChatKey)
-          .map(chat =>
-            !visibleKeys.has(miniChatIdentityKey(chat)) ? (
+          .map(chat => {
+            const savedStatus = savedChatStatuses[miniChatIdentityKey(chat)];
+            const loadingSaved = restoringSavedChats && !savedStatus;
+            return !visibleKeys.has(miniChatIdentityKey(chat)) ? (
               <div
                 key={JSON.stringify([accountScopeKey, chat.windowKey ?? miniChatIdentityKey(chat)])}
                 data-pending-chat-position="true"
-                aria-label={restoringSavedChats ? "Loading saved chat" : "Saved chat unavailable"}
-                aria-busy={restoringSavedChats}
+                data-saved-chat-status={savedStatus ?? (loadingSaved ? 'loading' : 'unavailable')}
+                aria-label={loadingSaved ? "Loading saved chat" : "Saved chat unavailable"}
+                aria-busy={loadingSaved}
                 style={{ zoom: 0.9 }}
                 className={`pointer-events-auto flex shrink-0 flex-col overflow-hidden rounded-[4px] border border-neutral-200 bg-white text-sm text-neutral-600 shadow-[0_12px_40px_rgba(15,23,42,0.18)] ${
                   chat.minimized ? 'h-11 w-[280px]' : 'h-[min(480px,calc(66.666667dvh-112px))] w-[360px]'
@@ -1158,8 +1172,8 @@ export function WebChatDock({
                 {!chat.minimized && (
                   <LoadState
                     what="dock-saved-chat"
-                    error={restoringSavedChats ? undefined : 'Couldn’t open this saved chat.'}
-                    onRetry={onRetryRestore}
+                    error={loadingSaved ? undefined : SAVED_CHAT_STATUS_MESSAGES[savedStatus ?? 'unavailable']}
+                    onRetry={savedStatus === 'deleted' || savedStatus === 'no-access' ? undefined : onRetryRestore}
                     retryLabel="Retry opening saved chats"
                     className="flex flex-1 flex-col items-center justify-center gap-3 p-5 text-center"
                   />
@@ -1201,8 +1215,8 @@ export function WebChatDock({
                   onRestore={handleRestore}
                 />
               </ChatReconnectBoundary>
-            )
-          )}
+            );
+          })}
       </div>
       <div ref={wheelStripRef} className="aglit-web-chat-dock-wheel-strip pointer-events-auto fixed inset-x-0 bottom-0 h-4">
         <HorizontalScrollbar
