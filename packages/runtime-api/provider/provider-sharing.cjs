@@ -91,9 +91,10 @@ function sharedAccountHandling(account) {
   const mode = issues ? row.keyMode ?? row.mode : FULL_PROXY;
   // A key account runs like any other credential account: Codex harness, pools and the broker.
   const keyAccount = issues && row.keyMode !== undefined && row.mode === FULL_PROXY;
-  const pool = keyAccount ? true : row.pool;
+  const managedPool = account?.id === 'local:aglit-account-pool';
+  const pool = !managedPool && (keyAccount || row.pool);
   const broker = keyAccount ? true : row.broker;
-  const publish = account?.shareable !== false;
+  const publish = !managedPool && account?.shareable !== false;
   return {
     mode,
     transport: SHARING_TRANSPORT[mode],
