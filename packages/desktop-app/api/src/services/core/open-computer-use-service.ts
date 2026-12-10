@@ -7,7 +7,7 @@ import fs from 'fs';
 import path from 'path';
 import { pathToFileURL } from 'url';
 import { Worker } from 'worker_threads';
-import type { OpenAutomationCapture, OpenAutomationNativeCall } from './open-automation-evidence';
+import type { OpenAutomationActionContext, OpenAutomationCapture, OpenAutomationNativeCall } from './open-automation-evidence';
 import { OPEN_COMPUTER_WORKER_SOURCE } from './open-computer-use-worker';
 import { createOpenComputerPeer } from './open-computer-use-peer';
 import openComputerRelease from '../../../../scripts/utils/open-computer-use-release.json';
@@ -243,7 +243,7 @@ export class OpenComputerUseService {
   /** Called only with the scoped registry's verified native target. Snapshot-only
    * captures cannot be promoted to focusable windows by title or frontmost state. */
   async focusWindow(employeeId:string,sessionId:string,target:AppWindowFocusTarget,signal?:AbortSignal,
-    assertAdmitted:()=>Promise<void>=async()=>{},toolReason='Focus the window'):Promise<AppWindowFocusTarget & NativeWindowFocus>{
+    assertAdmitted:()=>Promise<void>=async()=>{},toolReason='Focus the window',actionContext?:OpenAutomationActionContext):Promise<AppWindowFocusTarget & NativeWindowFocus>{
     this.key(employeeId,sessionId);
     if (!this.options.focusWindow)
       throw Error('This capture has no verified native window focus target.');
@@ -251,7 +251,7 @@ export class OpenComputerUseService {
     await assertCurrent();
     const native = await this.options.focusWindow(target,assertCurrent);
     await this.options.onNativeCall?.({backend:'open-computer-use',employeeId,sessionId,invocationId:randomUUID(),callId:randomUUID(),
-      tool:'focus_window',toolReason,arguments:{appId:target.appId,windowId:target.windowId},target,
+      tool:'focus_window',toolReason,actionContext,arguments:{appId:target.appId,windowId:target.windowId},target,
       result:{content:[{type:'text',text:'Focused the verified native window.'}],structuredContent:{...target,...native},isError:false}});
     await assertCurrent();
     return {...target,...native};

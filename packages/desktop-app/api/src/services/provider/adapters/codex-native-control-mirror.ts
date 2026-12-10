@@ -169,7 +169,9 @@ export async function recordOpenAutomationNativeCall(call: OpenAutomationNativeC
       isError, _meta: { toolReason: title }, structuredContent: {
         success: !isError, ...(failure ? { error: failure.message, errorCode: failure.code } : {}), ...evidence,
       } } as any,
-    metadata: { provider: call.backend, source: 'open_automation', actionLabel: title, toolReason: title,
+    metadata: { provider: call.backend, source: call.actionContext?.source ?? 'open_automation',
+      nativeActionAudit: true, parentExecutionId: call.actionContext?.parentExecutionId,
+      actionLabel: title, toolReason: title,
       openAutomationInvocationId: call.invocationId,
       nativeTool: call.tool, nativeActionLabel, nativeCallId: call.callId, ...evidence },
   });

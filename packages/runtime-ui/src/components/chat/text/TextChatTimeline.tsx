@@ -1,5 +1,5 @@
 import { AgentHintCard, toolReminderText } from './AgentHintCard';
-import { getNativeActionExecutions } from '../shared/nativeActionExecutions';
+import { getNativeActionExecutions, groupNativeActionExecutions } from '../shared/nativeActionExecutions';
 import {
   Fragment,
   type ReactNode,
@@ -351,17 +351,23 @@ export function buildTimelineItems(
   const items: TextChatTimelineItem[] = [];
   const includeHiddenMessages = options?.includeHiddenMessages === true;
   const hidePrewarmGreeting = options?.hidePrewarmGreeting === true;
-  const userTools = filterExecuteToolsChildExecutions(session.toolExecutions ?? []).filter(
+  const timelineTools = groupNativeActionExecutions(session.toolExecutions ?? []);
+  const userTools = filterExecuteToolsChildExecutions(timelineTools).filter(
     tool => isUserTimelineExecution(tool) && isActionableTimelineTool(tool)
   );
   const userToolKeys = new Set(userTools.map(tool => resolveToolExecutionKey(tool, 'user-tool')));
   const isUserTool = (tool: ToolExecutionRecord) =>
     userToolKeys.has(resolveToolExecutionKey(tool, 'user-tool'));
-  const agentTools = (session.toolExecutions ?? []).filter(tool => !isUserTool(tool));
+  const agentTools = timelineTools.filter(tool => !isUserTool(tool));
+  const userActionKeys = new Set(userTools.flatMap(tool =>
+    [tool, ...getNativeActionExecutions(tool)].map(action => resolveToolExecutionKey(action, 'user-tool'))
+  ));
+  const isUserAction = (tool: ToolExecutionRecord) =>
+    userActionKeys.has(resolveToolExecutionKey(tool, 'user-tool'));
   const allMessages = (session.messages ?? []).map(message => {
     const tools = (message as AssistantChainMessage).tools;
-    return message.role === 'assistant' && Array.isArray(tools) && tools.some(isUserTool)
-      ? { ...message, tools: tools.filter(tool => !isUserTool(tool)) }
+    return message.role === 'assistant' && Array.isArray(tools) && tools.some(isUserAction)
+      ? { ...message, tools: tools.filter(tool => !isUserAction(tool)) }
       : message;
   });
   const hasOlderMessages =

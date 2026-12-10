@@ -3,7 +3,7 @@ import { bindChatResourceCleanup, unbindChatResourceCleanup } from './chat-resou
 import { trackChatResource } from './chat-resource-registry';
 import { Worker } from 'worker_threads';
 import { PathManager } from '../../utils/path-manager';
-import type { OpenAutomationCapture, OpenAutomationNativeCall } from './open-automation-evidence';
+import type { OpenAutomationActionContext, OpenAutomationCapture, OpenAutomationNativeCall } from './open-automation-evidence';
 import { OPEN_BROWSER_WORKER_SOURCE } from './open-browser-use-worker';
 // The same packaged extension helper owns registration and exact profile binding.
 // @ts-ignore CommonJS extension package has no TypeScript declarations.
@@ -14,6 +14,7 @@ type Connection = { socketPath: string; token: string; extensionId: string;
   browser: { pid?: number; appId: string; appName: string } };
 type Client = { request(method: string, params?: RecordValue): Promise<any>; close(): void };
 type Invocation = {
+  actionContext?: OpenAutomationActionContext;
   id: string; employeeId: string; sessionId: string; signal?: AbortSignal; captureOnly: boolean; toolReason: string;
   assertAdmitted: () => Promise<void>; captures: Map<string, OpenAutomationCapture | null>; previewTabs: Set<number>;
   previews: Map<number, RecordValue>; screenshotAttempts: number;
@@ -180,7 +181,7 @@ export class OpenBrowserUseService {
       if (record(info.metadata).extensionId !== connection.extensionId)
         throw new Error('Original Aglit browser extension identity changed.');
       await this.options.onNativeCall?.({backend:'open-browser-use',employeeId:invocation.employeeId,
-        sessionId:invocation.sessionId,invocationId:invocation.id,toolReason:invocation.toolReason,callId:randomUUID(),tool:'getInfo',arguments:{},
+        sessionId:invocation.sessionId,invocationId:invocation.id,toolReason:invocation.toolReason,actionContext:invocation.actionContext,callId:randomUUID(),tool:'getInfo',arguments:{},
         result:{content:[{type:'text',text:JSON.stringify(info)}],isError:false}});
       await this.admitted(session,invocation);
       if (!text(connection.browser.appId) || !text(connection.browser.appName))
@@ -249,7 +250,7 @@ export class OpenBrowserUseService {
     try { result = await client.request(method, params); }
     catch (error) {
       await this.options.onNativeCall?.({backend:'open-browser-use', employeeId:invocation.employeeId,
-        sessionId:invocation.sessionId, invocationId:invocation.id,toolReason:invocation.toolReason, callId, tool:method, arguments:params,
+        sessionId:invocation.sessionId, invocationId:invocation.id,toolReason:invocation.toolReason,actionContext:invocation.actionContext, callId, tool:method, arguments:params,
         result:{isError:true,content:[{type:'text',text:error instanceof Error ? error.message : String(error)}]}});
       // The extension can return a completed RPC with a CDP command timeout.
       // That is not a broken transport: report the error without replaying the
@@ -312,7 +313,7 @@ export class OpenBrowserUseService {
       auditResult = {content:[{type:'text',text:'Native action completed after cancellation; result withheld.'}],isError:false};
     try {
     await this.options.onNativeCall?.({backend:'open-browser-use',employeeId:invocation.employeeId,
-      sessionId:invocation.sessionId,invocationId:invocation.id,toolReason:invocation.toolReason,callId,tool:method,arguments:params,
+      sessionId:invocation.sessionId,invocationId:invocation.id,toolReason:invocation.toolReason,actionContext:invocation.actionContext,callId,tool:method,arguments:params,
       result:auditResult,...(target ? {target} : {})});
     } catch (error) {
       // A failed audit cannot authorize the evaluated script to continue acting.
@@ -560,7 +561,7 @@ export class OpenBrowserUseService {
   }
 
   async focusTab(employeeId: string, sessionId: string, exactTabId: string, signal?: AbortSignal,
-    assertAdmitted?: () => Promise<void>, toolReason = 'Focus the browser tab'): Promise<{success:boolean;error?:string;targetUnavailable?:boolean;timingMs?:Record<string, number>}> {
+    assertAdmitted?: () => Promise<void>, toolReason = 'Focus the browser tab', actionContext?: OpenAutomationActionContext): Promise<{success:boolean;error?:string;targetUnavailable?:boolean;timingMs?:Record<string, number>}> {
     try {
       if (!assertAdmitted) throw new Error('Canonical browser tool admission is required.');
       const id=tabId(exactTabId), key=this.key(employeeId,sessionId);
@@ -574,7 +575,7 @@ export class OpenBrowserUseService {
         const dequeuedAt = performance.now();
         if(session.closed || signal?.aborted)throw new Error('Browser focus cancelled.');
         if(session.idle)clearTimeout(session.idle);
-        const invocation:Invocation={id:randomUUID(),employeeId,sessionId,signal,captureOnly:false,toolReason,
+        const invocation:Invocation={id:randomUUID(),employeeId,sessionId,signal,captureOnly:false,toolReason,actionContext,
           assertAdmitted,captures:new Map(),previewTabs:new Set(),previews:new Map(),screenshotAttempts:0,resolve:()=>{},reject:()=>{}};
         session.active=invocation;
         const cancel=()=>{void this.retire(key,session);};
