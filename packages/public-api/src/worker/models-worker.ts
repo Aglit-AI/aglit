@@ -553,7 +553,12 @@ export const resolveProxyPath = (requestUrl: string, method: string): string => 
 const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
   const teamPool = await resolveTeamPoolAccess(c);
   if (teamPool instanceof Response) return teamPool;
-  if (teamPool && c.req.method === 'GET' && resolveProxyPath(c.req.url, 'GET') === TEAM_POOL_METADATA_PATH) {
+  const requestedPath = resolveProxyPath(c.req.url, c.req.method);
+  const explicitPool = requestedPath === TEAM_POOL_METADATA_PATH;
+  if (explicitPool && !teamPool) {
+    return proxyError(403, 'team_pool_unavailable', 'This computer has no active team pool grant.', { fallbackAllowed: false });
+  }
+  if (teamPool && c.req.method === 'GET' && explicitPool) {
     // Catalog metadata only. It names the pool and models; it never contains a credential.
     return c.json({
       object: 'aglit.team_model_pool', name: 'Aglit Account Pool',
@@ -582,7 +587,8 @@ const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
   if (allowlist instanceof Response) {
     return allowlist;
   }
-  if (teamPool && !teamPoolPathAllowed(c.req.method, resolveProxyPath(c.req.url, c.req.method))) {
+  const upstreamPath = explicitPool && c.req.method === 'POST' ? '/v1/responses' : requestedPath;
+  if (teamPool && !teamPoolPathAllowed(c.req.method, upstreamPath)) {
     return proxyError(404, 'team_pool_route_unavailable', 'This route is not available for the Aglit Account Pool.', { fallbackAllowed: false });
   }
 
@@ -590,7 +596,7 @@ const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
     c.req.method === 'POST' && new URL(c.req.url).pathname === '/api/models/voice/realtime';
   const proxyPath = isRealtimeCall
     ? CODEX_REALTIME_PATH
-    : resolveProxyPath(c.req.url, c.req.method);
+    : upstreamPath;
   const nativeUrl = new URL(proxyPath, 'https://model-proxy.invalid');
   const nativeBrowser = isNativeBrowserNamespace(nativeUrl.pathname);
   let nativeScope: NativeBrowserScope | undefined;

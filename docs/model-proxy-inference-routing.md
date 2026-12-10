@@ -198,8 +198,10 @@ whose Host VM guests are operated by external demo users and App Review.
 - **Client.** Model proxying offers **Aglit Account Pool (<team>)**
   (`local:aglit-account-pool`) only when signed `GET /api/models/team-pool` returns the
   team's grant. It is selected explicitly, like any connection (`useModelProxy` plus the
-  connection id), and it is never an automatic fallback. If it is unavailable, the turn
-  fails visibly.
+  connection id). Inference signs `POST /api/models/team-pool`. The gateway must confirm
+  the grant again before forwarding to Responses; a missing grant must not select an
+  ordinary account. Deploy gateway support before updating clients. Catalog discovery
+  allows for two bounded host reads and the gateway's retry delay.
 - **Revocation.** Removing the computer from the team, revoking or replacing its device
   key, or disabling or deleting the grant stops the next request. A removed user loses
   access to the team's computers and cannot start turns. In-flight responses end within

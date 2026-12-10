@@ -65,7 +65,7 @@ async function readTeamPool(userDataPath: string, force = false): Promise<TeamPo
   try {
     const url = new URL(`${modelsBaseUrl()}/team-pool`);
     const response = await fetch(url, {
-      method: 'GET', redirect: 'error', signal: AbortSignal.timeout(10_000),
+      method: 'GET', redirect: 'error', signal: AbortSignal.timeout(40_000),
       headers: await deviceSignedHeaders(userDataPath, 'GET', url, Buffer.alloc(0)),
     });
     const data = response.ok ? await response.json().catch(() => null) : null;
@@ -105,7 +105,7 @@ export async function aglitAccountPoolConnections(deps: {
       await deps.assertOwner();
       if (!models.includes(body.model) || signal.aborted) throw Error('Aglit Account Pool model unavailable');
       const payload = Buffer.from(JSON.stringify(body));
-      const url = new URL(`${modelsBaseUrl()}/v1/responses`);
+      const url = new URL(`${modelsBaseUrl()}/team-pool`);
       const response = await fetch(url, {
         method: 'POST', redirect: 'error', body: payload,
         signal: AbortSignal.any([signal, AbortSignal.timeout(300_000)]),
