@@ -76,10 +76,23 @@ export class ProviderProcessManagerService {
     return handle;
   }
 
+  async waitForInitialNativeTurns(): Promise<void> {
+    if (!this.nativeInvocations.size) return;
+    let deadline: NodeJS.Timeout | undefined;
+    try {
+      await Promise.race([
+        Promise.all(Array.from(this.nativeInvocations.keys(), handle => handle.initialTurnSettled)),
+        // Keep a stuck provider from holding an operator's quit indefinitely.
+        new Promise<void>(resolve => { deadline = setTimeout(resolve, 3000); }),
+      ]);
+    } finally { clearTimeout(deadline); }
+  }
+
   async stopForDesktopUpdate(checkpoint: () => void): Promise<void> {
     this.stoppingForUpdate = true;
     let deadline: NodeJS.Timeout | undefined;
     try {
+      await this.waitForInitialNativeTurns();
       checkpoint();
       await Promise.race([
         Promise.all([

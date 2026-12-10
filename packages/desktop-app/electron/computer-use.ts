@@ -47,6 +47,7 @@ import { runtimeReleasePublicKey } from '../api/src/services/deploy/runtime-rele
 import { getDesktopBuildInfo } from '../api/src/build-info';
 
 export const isComputerUse = (): boolean => process.argv.includes('--computer-use');
+export let checkpointStartingComputerUseChats: (() => Promise<void>) | undefined;
 export let readComputerUseTrayState: (() => Promise<ComputerUseTrayState>) | undefined;
 
 type NativeSetup = {
@@ -158,7 +159,8 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
     return { profileRoot: profile, deviceId: registered.deviceId, employeeId: employee.employeeId,
       ownerId: owner.ownerId, email: owner.email, sessionId: owner.sessionId };
   });
-  app.once('before-quit', releaseHistoryOwner);
+  // before-quit can be cancelled; admitted first turns still need their original owner.
+  app.once('will-quit', releaseHistoryOwner);
 
 
   const accountControl = createComputerAccountControl({ storage, settings, remote, status: () => status(),
@@ -315,6 +317,10 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
   const updateChatRecovery = createComputerUseUpdateChatRecovery(storage);
   updateChatRecovery.start(interruptedChats);
   recordDesktopStartupPhase('chat_recovery_started');
+  checkpointStartingComputerUseChats = async () => {
+    await container.resolve(ProviderProcessManagerService).waitForInitialNativeTurns();
+    updateChatRecovery.beforeQuit();
+  };
   app.on('before-quit', updateChatRecovery.beforeQuit);
   app.once('will-quit', updateChatRecovery.stop);
   // Any request to quit is deliberate and is never undone; see recordRuntimeLiveness.

@@ -46,6 +46,7 @@ export interface CodexNativeInvocationOptions {
 }
 
 export interface CodexNativeInvocationHandle extends ProviderInvocationHandle {
+  readonly initialTurnSettled: Promise<void>;
   canRetainNative(): boolean;
   reattachNative(options: CodexNativeInvocationOptions): Promise<CodexNativeInvocationHandle>;
   closeNative(): Promise<void>;
@@ -138,7 +139,14 @@ export const spawnCodexNativeInvocation = (initialOptions: CodexNativeInvocation
   let closed: {code: number | null; signal: NodeJS.Signals | null} | null = null;
   let cleaned = false;
   const cleanup = async () => { if (!cleaned) { cleaned = true; await lifetimeCleanup(); } };
-  const emit = (event: Record<string, unknown>) => turn.emit(event);
+  // thread/start can allocate a path before the first user turn creates the rollout.
+  let settleInitialTurn!: () => void;
+  const initialTurnSettled = new Promise<void>(resolve => { settleInitialTurn = resolve; });
+  if (initialOptions.input.resumeSessionId) settleInitialTurn();
+  const emit = (event: Record<string, unknown>) => {
+    if (event.type === 'turn.started') settleInitialTurn();
+    turn.emit(event);
+  };
   const nativeCommand = resolveCodexNativeCommand(options.command, options.args, options.env);
   // A receipt-verified owned build is adopted only for future invocations.
   // Stock binaries and already-running conversations retain their original host.
@@ -372,6 +380,7 @@ export const spawnCodexNativeInvocation = (initialOptions: CodexNativeInvocation
     releaseCodexHistoryHomeLaunch(nativeCommand.env.CODEX_HOME);
     turn.close(closed.code, closed.signal);
     void cleanup();
+    settleInitialTurn();
     onNativeClosed?.();
   });
   child.once('spawn', () => {
@@ -391,6 +400,7 @@ export const spawnCodexNativeInvocation = (initialOptions: CodexNativeInvocation
   const makeHandle = (): CodexNativeInvocationHandle => {
     const channels = turn;
     return {
+      initialTurnSettled,
       provider: 'codex', stdout: channels.stdout, stderr: channels.stderr,
       onExit: listener => channels.onExit(listener), onError: listener => channels.onError(listener),
       onTurnCompleted: listener => channels.onTurn(listener),

@@ -14,7 +14,7 @@ import { registerLocalFolderSyncCatalogRoute } from '../api/src/routers/folder-s
 import { createLocalModelConnectionsRouter } from '../api/src/routers/local-model-connections-router';
 
 import { registerNativeChatReads } from './native-chat-read';
-import { captureInterruptedComputerUseChats, initializeComputerUse, isComputerUse, readComputerUseTrayState } from './computer-use';
+import { captureInterruptedComputerUseChats, checkpointStartingComputerUseChats, initializeComputerUse, isComputerUse, readComputerUseTrayState } from './computer-use';
 import { setComputerUseWindowMode } from './computer-use-window';
 import { getComputerUsePermissionStatus, requestComputerUsePermissions } from './computer-use-permissions';
 import { configureComputerUseTray, setDesktopTrayIdentity } from './computer-use-tray';
@@ -13320,6 +13320,7 @@ if (shouldStartElectronApp) {
       };
       traceShutdown('begin');
       try {
+        if (!isUpdaterQuit) await checkpointStartingComputerUseChats?.();
         traceShutdown('native-automation');
         await closeCustomerNativeAutomationPreparation();
         traceShutdown('native-automation', 'completed');
