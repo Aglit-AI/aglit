@@ -37,4 +37,43 @@ async function setupOptionalBrowser(control, ui, interactive, options) {
   // A failed setup must not be followed by a successful init result.
   return setupBrowser(control, ui, interactive, options);
 }
-module.exports = {setupBrowser, setupOptionalBrowser};
+async function openConsole(control, environment, {employee, device} = {}) {
+  const targeted = employee !== undefined || device !== undefined;
+  const requested = process.env.AGLIT_CONSOLE_BROWSER;
+  if (requested !== undefined && !['automation', 'default'].includes(requested))
+    throw Error('AGLIT_CONSOLE_BROWSER must be automation or default.');
+  const browser = requested ?? (process.env.AGLIT_SESSION_ID ? 'automation' : undefined);
+  const open = withBrowser => control(targeted ? 'open-console' : 'open-web', {
+    environment,
+    ...(employee ? {employee_id: employee} : {}),
+    ...(device ? {device_id: device} : {}),
+    ...(withBrowser && browser ? {browser} : {}),
+  });
+  return open(true).catch(error => {
+    if (browser && /Unknown Computer Use command or field/.test(error.message)) return open(false);
+    throw error;
+  }).catch(error => {
+    if (targeted && /Unknown Computer Use command/.test(error.message))
+      throw Error('Update Aglit Desktop before opening a specific employee or device from the CLI.');
+    throw error;
+  });
+}
+
+async function showSetupNextSteps(control, ui, {interactive, connected, environment}) {
+  if (!interactive) return;
+  if (connected) {
+    const command = environment === 'production' ? 'aglit' : `aglit-${environment}`;
+    try {
+      const result = await openConsole(control, environment);
+      ui.info(result.signed_in === true ? 'Aglit Console is open and signed in with this computer.' :
+        'Check the opened Console tab to finish device verification.');
+    } catch {
+      ui.info(`Setup is saved. To open the Console, run ${command} console.`);
+    }
+  }
+  ui.info('On your phone, search for "Aglit AI" in the App Store or Google Play.');
+  ui.info('iPhone and iPad: https://apps.apple.com/app/id6754395814');
+  ui.info('Android: https://play.google.com/store/apps/details?id=ai.aglit.mobile');
+}
+
+module.exports = {setupBrowser, setupOptionalBrowser, openConsole, showSetupNextSteps};
