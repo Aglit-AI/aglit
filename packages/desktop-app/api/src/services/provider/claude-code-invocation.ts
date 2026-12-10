@@ -267,8 +267,19 @@ export async function spawnClaudeCodeInvocation(options: ClaudeCodeInvocationOpt
   createInterface({ input: child.stdout, crlfDelay: Infinity }).on('line', line => {
     let event;
     try { event = JSON.parse(line); } catch { return; }
-    if (event?.type === 'system' && event.subtype === 'init') reportedModel = modelName(event.model);
+    const initialized = event?.type === 'system' && event.subtype === 'init';
+    if (initialized) reportedModel = modelName(event.model);
     if (event?.type === 'assistant') reportedModel = modelName(event.message?.model) ?? reportedModel;
+    // Claude's init identifies the running conversation before the first model response.
+    // Older CLIs can still confirm the identity on a successful result.
+    if (!resumeId && ((initialized && event.session_id === sessionId) ||
+        (event?.type === 'result' && event.is_error !== true && (typeof event.subtype !== 'string' || event.subtype === 'success')))) {
+      try {
+        fs.writeFileSync(sessionFile(options.sessionPath), JSON.stringify({ sessionId, cliVersion: cli.version }), { mode: 0o600, flag: 'wx' });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') console.warn('[Claude Code] Could not save the conversation ID', error);
+      }
+    }
     if (event?.type !== 'result' || resultFailed !== undefined) return;
     resultFailed = event.is_error === true || (typeof event.subtype === 'string' && event.subtype !== 'success');
     const usage = event.usage;
@@ -284,13 +295,6 @@ export async function spawnClaudeCodeInvocation(options: ClaudeCodeInvocationOpt
         model, inputTokens, outputTokens, cachedInputTokens,
         providerCostUsd: typeof cost === 'number' && Number.isFinite(cost) && cost >= 0 ? cost : null,
       })).catch(warn);
-    }
-    if (!resumeId && !resultFailed) {
-      try {
-        if (!fs.existsSync(sessionFile(options.sessionPath))) {
-          fs.writeFileSync(sessionFile(options.sessionPath), JSON.stringify({ sessionId, cliVersion: cli.version }), { mode: 0o600 });
-        }
-      } catch (error) { console.warn('[Claude Code] Could not save the conversation ID', error); }
     }
   });
   child.once('close', (code, signal) => {
