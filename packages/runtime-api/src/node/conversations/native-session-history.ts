@@ -1,4 +1,4 @@
-import type { SessionConversation } from '@aglit-ai/types';
+import { isMessageAuthor, type RuntimeApi, type SessionConversation } from '@aglit-ai/types';
 import { isExactConversationTicketMatch, readConversationTicketId } from './conversation-search-ticket';
 import { employeeStoragePath } from '../identity/installed-employee-identity';
 import fs from 'node:fs';
@@ -1471,11 +1471,13 @@ async function hydrateNativeConversation(storage: FileStorageManager, conversati
     sessionContext: { deviceId: scope.originalDeviceId } };
   const assistantSettings = new Map<string, { model?: string; reasoningEffort?: string }>();
   const nativeInputReceipts: any[] = [];
+  const deliveryAuthors = new Map<string, RuntimeApi.MessageAuthor>();
   if (ownsDelivery && options.includeMessages) {
     // Each journal byte is read once per thread; reopening a chat parses only
     // lines appended since the previous open.
     const found = await scanSessionTimelineMessages<
-      { receipt: any } | { settings: [string, { model?: string; reasoningEffort?: string }] }
+      { receipt: any } | { settings: [string, { model?: string; reasoningEffort?: string }] } |
+      { clientMessageId: string; author: RuntimeApi.MessageAuthor }
     >(scope.sessionPath, `native-receipts:${binding.threadId}`, entry => {
       const details = entry.metadata as Record<string, unknown> | undefined;
       // Settings ride the same journal scan. Older native pages can join the
@@ -1488,12 +1490,19 @@ async function hydrateNativeConversation(storage: FileStorageManager, conversati
         return { settings: [JSON.stringify([details.providerTurnId, details.providerItemId]),
           { ...(model ? { model } : {}), ...(reasoningEffort ? { reasoningEffort } : {}) }] };
       }
-      return details?.source === 'native_user_input' && details.nativeThreadId === binding.threadId
-        ? { receipt: { ...entry, id: entry.metadata?.messageId } } : undefined;
+      if (details?.source === 'native_user_input' && details.nativeThreadId === binding.threadId) {
+        return { receipt: { ...entry, id: entry.metadata?.messageId } };
+      }
+      if (entry.role === 'user' && typeof details?.clientMessageId === 'string' &&
+          details.clientMessageId && isMessageAuthor(details.author)) {
+        return { clientMessageId: details.clientMessageId, author: details.author };
+      }
+      return undefined;
     });
     // The newest settings for an item win, as in the former newest-first scan.
     for (const item of found) {
       if ('settings' in item) assistantSettings.set(item.settings[0], item.settings[1]);
+      else if ('author' in item) deliveryAuthors.set(item.clientMessageId, item.author);
       else nativeInputReceipts.push(structuredClone(item.receipt));
     }
   }
@@ -1621,7 +1630,11 @@ async function hydrateNativeConversation(storage: FileStorageManager, conversati
       }
       const saved = message.role === 'user' && message.clientMessageId
         ? savedReceipts.get(message.clientMessageId) : undefined;
-      return saved ? { ...message,
+      if (!saved) {
+        const author = message.role === 'user' && deliveryAuthors.get(message.clientMessageId);
+        return author ? { ...message, metadata: { ...message.metadata, author } } : message;
+      }
+      return { ...message,
         ...(typeof saved.content === 'string' && !containsReservedAttribution(saved.content) ? { content: saved.content } : {}),
         ...(saved.attachments?.length ? { attachments: saved.attachments } : {}),
         metadata: {
@@ -1630,7 +1643,7 @@ async function hydrateNativeConversation(storage: FileStorageManager, conversati
           ...(typeof saved.metadata?.source === 'string' ? { source: saved.metadata.source } : {}),
           ...(typeof saved.metadata?.sourceDetail === 'string' ? { sourceDetail: saved.metadata.sourceDetail } : {}),
         },
-      } : message;
+      };
     });
     // Tool-heavy native item pages may contain replies with no corresponding input.
     // Keep the original delivery message on the initial page without advancing its cursor.
