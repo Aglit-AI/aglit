@@ -42,6 +42,7 @@ import { getActiveProviderInvocations, getResidentProviderInvocations, getActive
 import { RemoteDesktopWebRtcService } from '../api/src/services/core/desktop/remote-desktop-webrtc-service';
 import { activeFolderSyncTransfers } from '../api/src/services/devices/folder-sync-service';
 import { readDevicePipelineRepairActivity, prepareDevicePipelineNativeRetirement } from '../api/src/services/core/device-pipeline-runtime';
+import { stopClaudeCodeInvocationsForUpdate } from '../api/src/services/provider/claude-code-invocation';
 import { ProviderProcessManagerService } from '../api/src/services/provider/provider-process-manager-service';
 import { runtimeReleasePublicKey } from '../api/src/services/deploy/runtime-release-key';
 import { getDesktopBuildInfo } from '../api/src/build-info';
@@ -320,6 +321,7 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
   setup.registerChatShutdownCheckpoint(async () => {
     await container.resolve(ProviderProcessManagerService).waitForInitialNativeTurns();
     updateChatRecovery.beforeQuit();
+    await stopClaudeCodeInvocationsForUpdate();
   });
   app.on('before-quit', updateChatRecovery.beforeQuit);
   app.once('will-quit', updateChatRecovery.stop);

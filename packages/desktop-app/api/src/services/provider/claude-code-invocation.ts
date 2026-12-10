@@ -143,7 +143,17 @@ let stoppingForUpdate = false;
 export async function stopClaudeCodeInvocationsForUpdate(): Promise<void> {
   stoppingForUpdate = true;
   await Promise.all(Array.from(liveChildren, async ([child, exited]) => {
-    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+    if (child.pid && child.exitCode === null && child.signalCode === null) {
+      // The sealed JS launcher can own a second native Claude process. Both use
+      // this Desktop's stdio/broker and cannot deliver a turn after it closes.
+      if (process.platform === 'win32') {
+        try { await execute('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { timeout: 3000, windowsHide: true }); }
+        catch (error) { if (child.exitCode === null && child.signalCode === null) throw error; }
+      } else {
+        try { process.kill(-child.pid, 'SIGKILL'); }
+        catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error; }
+      }
+    }
     await exited;
   }));
 }
@@ -237,7 +247,7 @@ export async function spawnClaudeCodeInvocation(options: ClaudeCodeInvocationOpt
   const startedAt = Date.now();
   const child = spawn(cli.command, args, {
     cwd: options.workingDirectory, env,
-    stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
+    stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, detached: process.platform !== 'win32',
   });
   const turnId = randomUUID();
   const identity = { employeeId: options.employeeId, sessionId: options.aglitSessionId, turnId };
