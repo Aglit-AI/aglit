@@ -225,14 +225,6 @@ export function TaskAdmissionBanner({
     },
   }).data;
   const hasPauseCondition = Boolean(durableState.wait_condition);
-  const pauseCondition = record(durableState.wait_condition);
-  const pauseActor = record(pauseCondition.pause_actor);
-  const pausedBy =
-    typeof pauseActor.display_name === 'string'
-      ? pauseActor.display_name
-      : typeof pauseActor.id === 'string'
-        ? pauseActor.id
-        : null;
   const paused =
     taskPaused ||
     state === 'paused' ||
@@ -331,7 +323,6 @@ export function TaskAdmissionBanner({
     hasStartedRun: query.data?.hasStartedRun ?? false,
     providerOwnerPresent: query.data?.providerOwnerPresent ?? false,
     pauseReason: paused ? waitReason : null,
-    pausedBy: paused ? pausedBy : null,
   });
   // ChatDialog already renders the trigger card for this same task. Keep admission
   // failures/queue state, but present a scheduled run only once with its controls.
