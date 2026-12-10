@@ -188,7 +188,8 @@ module.exports = function createTaskListIndex(database) {
         WHERE runs.task_id = task_list_index.id AND usage.model = ? COLLATE NOCASE)`);
       params.push(query.model);
     }
-    const sortExpression = sortExpressions.get(query.sort);
+    const hasUsageMetrics = query.usageMetrics !== undefined;
+    const sortExpression = hasUsageMetrics ? 'COALESCE(usage_metrics.metric, -1)' : sortExpressions.get(query.sort);
     if (query.sort !== undefined && !sortExpression) throw new Error('Invalid task sort');
     const titleSort = query.sort === 'title-asc';
     const priority = query.prioritizeActionable && !sortExpression ? 'priority' : '0';
@@ -206,7 +207,7 @@ module.exports = function createTaskListIndex(database) {
           query.assignee,
           query.defaultAssignee,
           Boolean(query.prioritizeActionable),
-          ...(sortExpression ? [query.sort, query.modelRates] : []),
+          ...(sortExpression ? [query.sort, query.modelRates, hasUsageMetrics] : []),
         ])
       )
       .digest('hex')
@@ -243,12 +244,17 @@ module.exports = function createTaskListIndex(database) {
       }
     }
     const limit = Math.max(1, Math.min(100, Math.floor(query.limit || 50)));
-    const rows = sortExpression ? database.prepare(`WITH candidates AS MATERIALIZED (
+    const metricsCte = hasUsageMetrics
+      ? 'usage_metrics AS MATERIALIZED (SELECT key AS task_id, value AS metric FROM json_each(?)), '
+      : '';
+    const metricsJoin = hasUsageMetrics ? 'LEFT JOIN usage_metrics ON usage_metrics.task_id = task_list_index.id' : '';
+    const rows = sortExpression ? database.prepare(`WITH ${metricsCte}candidates AS MATERIALIZED (
         SELECT value, id, updated AS time, 0 AS rank, ${sortExpression} AS sort_value
-        FROM task_list_index WHERE ${where.join(' AND ')}
+        FROM task_list_index ${metricsJoin} WHERE ${where.join(' AND ')}
       ) SELECT * FROM candidates ${cursorFilter}
       ORDER BY sort_value ${titleSort ? 'ASC' : 'DESC'}, time DESC, id DESC LIMIT ?`)
-      .all(...(query.sort === 'cost-desc' ? [JSON.stringify(query.modelRates ?? {})] : []), ...params, ...cursorParams, limit + 1)
+      .all(...(hasUsageMetrics ? [JSON.stringify(query.usageMetrics)]
+        : query.sort === 'cost-desc' ? [JSON.stringify(query.modelRates ?? {})] : []), ...params, ...cursorParams, limit + 1)
       : database
       .prepare(
         `SELECT value, id, ${field} AS time, ${priority} AS rank

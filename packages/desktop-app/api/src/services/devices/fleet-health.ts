@@ -131,7 +131,7 @@ async function localTaskStats(): Promise<{ tasks: FleetDevice['tasks']; employee
   }
   // Past 7 days: tasks completed, tasks worked, and the estimated model spend on the worked
   // tasks (only models with a known price contribute).
-  const usage = await readTaskListModelUsage(recent.map(task => task.id)).catch(() => new Map());
+  const usage = await readTaskListModelUsage(recent.map(task => ({ taskId: task.id }))).catch(() => new Map());
   for (const task of recent) {
     const target = row(task.employeeId);
     target.worked += 1;

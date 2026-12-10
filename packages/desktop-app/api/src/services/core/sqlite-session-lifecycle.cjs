@@ -189,7 +189,6 @@ module.exports = function createSessionLifecycle(database, runTransaction = fn =
        ORDER BY started_at DESC, id DESC LIMIT 1),
       @model, @inputTokens, @outputTokens, @cachedInputTokens, @providerCostUsd)`;
   let putModelUsage;
-  let modelUsageByTask;
   let modelUsageByTasks;
   let cardFactsByTasks;
   let modelUsageByRun;
@@ -383,40 +382,61 @@ module.exports = function createSessionLifecycle(database, runTransaction = fn =
       if (stuck.count > 0) events.push(stuck);
       return events;
     }
-    if (action === 'session.lifecycle.taskModelUsage') {
-      modelUsageByTask ??= database.prepare(`SELECT ${modelUsageColumns} FROM task_runtime_runs AS runs
-        JOIN chat_session_model_usage AS usage ON usage.run_id = runs.id WHERE runs.task_id = ? GROUP BY model`);
-      return modelUsageByTask.all(input.taskId);
-    }
-    if (action === 'session.lifecycle.taskListModelUsage') {
-      modelUsageByTasks ??= database.prepare(`SELECT runs.task_id AS taskId, ${modelUsageColumns}
-        FROM json_each(?) AS selected JOIN task_runtime_runs AS runs ON runs.task_id = selected.value
-        JOIN chat_session_model_usage AS usage ON usage.run_id = runs.id GROUP BY runs.task_id, model`);
-      return modelUsageByTasks.all(JSON.stringify(input.taskIds));
+    if (action === 'session.lifecycle.taskListModelUsage' || action === 'session.lifecycle.taskModelUsage') {
+      modelUsageByTasks ??= database.prepare(`WITH selected AS (
+        SELECT json_extract(value, '$.taskId') AS task_id,
+          json_extract(value, '$.employeeId') AS employee_id,
+          json_extract(value, '$.sessionId') AS session_id FROM json_each(?)
+      ), task_usage AS (
+        SELECT selected.task_id, usage.* FROM selected
+          JOIN task_runtime_runs AS runs ON runs.task_id = selected.task_id
+          JOIN chat_session_model_usage AS usage ON usage.run_id = runs.id
+        UNION ALL
+        SELECT selected.task_id, usage.* FROM selected
+          JOIN chat_session_model_usage AS usage USING (employee_id, session_id)
+          WHERE usage.run_id IS NULL
+      ) SELECT task_id AS taskId, ${modelUsageColumns} FROM task_usage GROUP BY task_id, model`);
+      return modelUsageByTasks.all(JSON.stringify(action === 'session.lifecycle.taskModelUsage'
+        ? [{ taskId: input.taskId, ...input.chat }] : input.tasks));
     }
     if (action === 'session.lifecycle.taskListCardFacts') {
       const hasIncident = severity => `(
-        EXISTS(SELECT 1 FROM chat_incidents WHERE task_id = selected.value AND severity = '${severity}' AND owner_id = @ownerId) OR
-        EXISTS(SELECT 1 FROM team_incidents WHERE reporter_task_id = selected.value AND severity = '${severity}'
+        EXISTS(SELECT 1 FROM chat_incidents WHERE task_id = selected.task_id AND severity = '${severity}' AND owner_id = @ownerId) OR
+        EXISTS(SELECT 1 FROM team_incidents WHERE reporter_task_id = selected.task_id AND severity = '${severity}'
           AND (team_id, project_id) IN (SELECT team_id, project_id FROM visible_projects)) OR
-        EXISTS(SELECT 1 FROM team_incidents WHERE cause_task_id = selected.value AND severity = '${severity}'
+        EXISTS(SELECT 1 FROM team_incidents WHERE cause_task_id = selected.task_id AND severity = '${severity}'
           AND (team_id, project_id) IN (SELECT team_id, project_id FROM visible_projects))
       )`;
       cardFactsByTasks ??= database.prepare(`WITH visible_projects AS (
           SELECT json_extract(value, '$.teamId') AS team_id, json_extract(value, '$.projectId') AS project_id
           FROM json_each(@projects)
-        ) SELECT selected.value AS taskId,
-        (SELECT SUM(runs.finished_at - runs.started_at) FROM task_runtime_runs AS runs
-          WHERE runs.task_id = selected.value AND runs.finished_at >= runs.started_at) AS runDurationMs,
+        ), selected AS (
+          SELECT json_extract(value, '$.taskId') AS task_id,
+            json_extract(value, '$.employeeId') AS employee_id,
+            json_extract(value, '$.sessionId') AS session_id FROM json_each(@tasks)
+        ) SELECT selected.task_id AS taskId,
+        (SELECT SUM(duration) FROM (
+          SELECT runs.finished_at - runs.started_at AS duration FROM task_runtime_runs AS runs
+          WHERE runs.task_id = selected.task_id AND runs.finished_at >= runs.started_at
+          UNION ALL
+          SELECT MAX(0, turns.ended_at - turns.started_at - turns.waiting_ms) AS duration
+          FROM chat_session_turn_time AS turns
+          WHERE turns.employee_id = selected.employee_id AND turns.session_id = selected.session_id
+            AND turns.ended_at >= turns.started_at
+            AND NOT EXISTS (SELECT 1 FROM task_runtime_runs AS runs
+              WHERE runs.session_id = turns.session_id AND runs.started_at < turns.ended_at
+                AND (runs.finished_at > turns.started_at OR
+                  (runs.finished_at IS NULL AND runs.state IN ('starting', 'running'))))
+        )) AS runDurationMs,
         ${hasIncident('high')} AS highSeverity, ${hasIncident('low')} AS lowSeverity,
         CASE WHEN json_extract(task.value, '$.status') = 'completed' AND json_extract(task.value, '$.resolution') = 'completed' THEN
           CASE json_extract(task.value, '$.resolutionNote')
             WHEN 'Accepted after human review. Rating: good job.' THEN 'good'
             WHEN 'Accepted after human review. Rating: could be better.' THEN 'poor' END
         END AS reviewRating
-        FROM json_each(@taskIds) AS selected LEFT JOIN storage_entries AS task
-          ON task.namespace = 'tasks' AND task.key = 'task:' || selected.value AND task.deleted = 0`);
-      return cardFactsByTasks.all({ taskIds: JSON.stringify(input.taskIds), ownerId: input.scope?.ownerId ?? null,
+        FROM selected LEFT JOIN storage_entries AS task
+          ON task.namespace = 'tasks' AND task.key = 'task:' || selected.task_id AND task.deleted = 0`);
+      return cardFactsByTasks.all({ tasks: JSON.stringify(input.tasks), ownerId: input.scope?.ownerId ?? null,
         projects: JSON.stringify(input.scope?.projects ?? []) });
     }
     if (action === 'session.lifecycle.runModelUsage') {

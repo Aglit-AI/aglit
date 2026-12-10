@@ -11,6 +11,7 @@ export type TaskListQuery = {
   defaultAssignee?: string;
   sort?: string;
   modelRates?: Record<string, readonly [number, number, number]>;
+  usageMetrics?: Record<string, number>;
   prioritizeActionable?: boolean;
   limit?: number;
   cursor?: string;
