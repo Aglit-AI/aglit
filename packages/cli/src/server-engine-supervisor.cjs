@@ -1,46 +1,67 @@
 'use strict';
 
 // Internal entry point for the original storage device's service manager.
-const fs = require('node:fs');
-const { once } = require('node:events');
+const { setTimeout: delay } = require('node:timers/promises');
 const { startEngine } = require('./server-engine.cjs');
 const { tailnetCertificate, startEngineTls, startTailnetRoute } = require('./server-engine-tls.cjs');
 const { privateText } = require('./server-profile-file.cjs');
 
-async function superviseEngine({ directory, engineBinary, publicEndpoint, tailscaleBinary, signal, ready }) {
-  const endpoint = new URL(publicEndpoint);
-  if (signal.aborted) return;
-  const shutdown = once(signal, 'abort');
-  let engine, certificate, gateway, route;
-  try {
-    engine = await startEngine({ directory, engineBinary, publicEndpoint, signal });
-    signal.throwIfAborted();
-    certificate = await tailnetCertificate({ directory, tailscaleBinary, hostname: endpoint.hostname });
-    signal.throwIfAborted();
-    gateway = await startEngineTls({ engine, ...certificate });
-    route = await startTailnetRoute({ engine, gateway, tailscaleBinary, signal });
-    const url = new URL('/actors/names?namespace=default', route.endpoint);
-    const probe = async headers => {
-      const response = await fetch(url, { headers, redirect: 'error',
-        signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]) });
-      await response.body?.cancel();
-      return response.status;
-    };
-    const refused = await probe({});
-    const accepted = await probe({ authorization: 'Bearer ' + privateText(engine.tokenFile).trim() });
-    if (![401, 403].includes(refused) || accepted !== 200)
-      throw Error('Private engine readiness or authentication failed.');
-    ready();
-    await Promise.race([shutdown, engine.closed, route.closed]);
-    if (!signal.aborted) throw Error('The owned engine or private route stopped unexpectedly.');
-  } finally {
-    // Always attempt every owned cleanup. Never remove existing Serve routes.
-    const failures = [];
-    for (const stop of [route?.stop, gateway?.stop, engine?.stop, certificate?.dispose]) {
-      try { await stop?.(); } catch (error) { failures.push(error); }
+async function maintainRoute({ engine, directory, tailscaleBinary, signal, ready }) {
+  const endpoint = new URL(engine.publicEndpoint);
+  let retryMs = 1000;
+  while (!signal.aborted) {
+    let certificate, gateway, route;
+    try {
+      certificate = await tailnetCertificate({ directory, tailscaleBinary, hostname: endpoint.hostname });
+      signal.throwIfAborted();
+      gateway = await startEngineTls({ engine, ...certificate });
+      route = await startTailnetRoute({ engine, gateway, tailscaleBinary, signal });
+      const url = new URL('/actors/names?namespace=default', route.endpoint);
+      const probe = async headers => {
+        const response = await fetch(url, { headers, redirect: 'error',
+          signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]) });
+        await response.body?.cancel();
+        return response.status;
+      };
+      if (![401, 403].includes(await probe({})) ||
+          await probe({ authorization: 'Bearer ' + privateText(engine.tokenFile).trim() }) !== 200)
+        throw Error('Private engine readiness or authentication failed.');
+      signal.throwIfAborted();
+      ready();
+      retryMs = 1000;
+      await route.closed;
+    } catch (error) {
+      if (!signal.aborted) console.error('Private engine route unavailable; retrying.');
+    } finally {
+      // Stop the owned route before removing its TLS listener and certificate.
+      try { await route?.stop(); }
+      finally {
+        try { await gateway?.stop(); }
+        finally { await certificate?.dispose(); }
+      }
     }
-    if (failures.length) throw Error('Private engine shutdown could not be verified.');
+    if (!signal.aborted) {
+      console.error('Reconnecting private engine route in ' + retryMs + 'ms.');
+      await delay(retryMs, undefined, { signal });
+      retryMs = Math.min(retryMs * 2, 30000);
+    }
   }
+}
+
+async function superviseEngine({ directory, engineBinary, publicEndpoint, tailscaleBinary, signal, ready }) {
+  if (signal.aborted) return;
+  const engine = await startEngine({ directory, engineBinary, publicEndpoint, signal });
+  const exited = new AbortController();
+  void engine.closed.then(() => exited.abort());
+  const lifetime = AbortSignal.any([signal, exited.signal]);
+  try {
+    await maintainRoute({ engine, directory, tailscaleBinary, signal: lifetime, ready });
+  } catch (error) {
+    if (!lifetime.aborted) throw error;
+  } finally {
+    await engine.stop();
+  }
+  if (!signal.aborted) throw Error('The owned engine stopped unexpectedly.');
 }
 
 if (require.main === module) {
