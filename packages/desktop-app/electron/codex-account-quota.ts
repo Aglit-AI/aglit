@@ -103,8 +103,11 @@ export async function codexAccountQuotaAvailable(
       const status = JSON.parse(Buffer.concat(chunks).toString('utf8'));
       const limit = status?.rate_limit;
       const windows = [limit?.primary_window, limit?.secondary_window].filter(Boolean);
-      const planAvailable = limit?.allowed === true && limit.limit_reached === false && windows.length > 0 &&
-        windows.every(window => typeof window.used_percent === 'number' && Number.isFinite(window.used_percent) && window.used_percent >= 0 && window.used_percent < 100);
+      // OpenAI's allowed/limit_reached flags decide admission. A window can read
+      // 100% while the plan still admits requests (a Pro account on 2026-12-09:
+      // allowed, not limit_reached, primary window at 100%, and Codex answered);
+      // gating on used_percent marked every such account unavailable fleet-wide.
+      const planAvailable = limit?.allowed === true && limit.limit_reached === false;
       // The plan window and prepaid credits are separate funding sources.
       const credits = status?.credits;
       const balance = typeof credits?.balance === 'string' && /^\d+(?:\.\d+)?$/.test(credits.balance)

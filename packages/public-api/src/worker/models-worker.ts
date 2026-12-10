@@ -334,10 +334,26 @@ const resolveTeamPoolAccess = async (
       : {}),
   };
   if (record.models === 'hosted' && record.poolDeviceId) {
-    const unavailable = () => proxyError(503, 'team_pool_catalog_unavailable', 'The hosting computer has no available model catalog.', { fallbackAllowed: false });
+    const unavailable = () => proxyError(503, 'team_pool_catalog_unavailable', 'The hosting computer did not return a usable model catalog.', { fallbackAllowed: false });
     const body = new TextEncoder().encode(JSON.stringify({ catalog: 'hosted' })).buffer;
-    const response = await dispatchToPoolDevice(c, { ...access, poolDeviceId: record.poolDeviceId }, body, 'catalog');
-    if (!response.ok) { await response.body?.cancel(); return unavailable(); }
+    const host = { ...access, poolDeviceId: record.poolDeviceId };
+    let response = await dispatchToPoolDevice(c, host, body, 'catalog');
+    if ([502, 503, 504].includes(response.status) && !response.headers.has('retry-after') && !c.req.raw.signal.aborted) {
+      console.warn('[ModelsWorker] Retrying hosted catalog read', { status: response.status, dispatchId: response.headers.get('x-aglit-dispatch-id') });
+      await response.body?.cancel();
+      await new Promise(resolve => setTimeout(resolve, 5_000));
+      c.req.raw.signal.throwIfAborted();
+      response = await dispatchToPoolDevice(c, host, body, 'catalog');
+    }
+    if (!response.ok) {
+      console.warn('[ModelsWorker] Hosted catalog read failed', { status: response.status, dispatchId: response.headers.get('x-aglit-dispatch-id') });
+      await response.body?.cancel();
+      const failure = proxyError(response.status === 429 ? 429 : 503, 'team_pool_catalog_unavailable',
+        `The hosting computer could not complete the model catalog lookup (HTTP ${response.status}).`, { fallbackAllowed: false });
+      const retryAfter = response.headers.get('retry-after');
+      if (retryAfter) failure.headers.set('Retry-After', retryAfter);
+      return failure;
+    }
     try {
       const { models } = await response.json() as { models: { id: string; provider: TeamPoolModelProvider; claudeCode?: boolean }[] };
       if (!Array.isArray(models) || !models.length || models.length > 512 || models.some(model =>
