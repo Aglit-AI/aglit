@@ -42,6 +42,8 @@ export type ReleasePipeline = {
   stageCandidates?: Record<string, CandidateRecord[]>;
   gates?: Record<string, boolean>;
   gateRevision?: number;
+  releaseComputer?: { deviceId: string; employeeId: string; name: string };
+  canPromote?: boolean;
 };
 
 export type ReleaseCandidate = {
@@ -54,12 +56,15 @@ export type ReleaseCandidate = {
   subject?: string;
   revision: number;
   recordedAt: string;
+  warning?: string;
+  releaseComputer?: { deviceId: string; employeeId: string; name: string };
 };
 
 export async function readReleaseCandidates(pipelines: ReleasePipeline[], scope: Pick<Parameters<typeof executeTool>[0], 'deviceId' | 'employeeId' | 'userInitiated' | 'source' | 'userHidden' | 'persistExecution'>, signal: AbortSignal) {
   let unavailable = false;
   const candidates = (await Promise.all(pipelines.map(async pipeline => {
-    if (pipeline.admissionHold || pipeline.status === 'configuration-error') return [];
+    const owner = pipeline.releaseComputer;
+    if (!owner || pipeline.canPromote !== true || pipeline.admissionHold || pipeline.status === 'configuration-error') return [];
     const open = new Set(pipeline.openRunIds ?? (pipeline.activeRunId ? [pipeline.activeRunId] : []));
     const indexed = Object.entries(pipeline.stageCandidates ?? {}).flatMap(([stage, entries]) =>
       pipeline.gates?.[stage] === false
@@ -72,7 +77,7 @@ export async function readReleaseCandidates(pipelines: ReleasePipeline[], scope:
     const runs = await Promise.all([...runIds].map(async runId => {
       if (pipeline.currentRun?.id === runId) return pipeline.currentRun;
       try {
-        const result = await executeTool({ ...scope, toolName: 'p1_pipeline', signal,
+        const result = await executeTool({ ...scope, deviceId: owner.deviceId, employeeId: owner.employeeId, toolName: 'p1_pipeline', signal,
           args: { action: 'get_run', pipelineId: pipeline.id, runId }, x_aglit_ai_tool_reason: 'Read a pending release run' });
         const run = result.data as PipelineRun | undefined;
         if (result.success && !result.isError && !result.deferred && run?.id === runId) return run;
@@ -102,12 +107,22 @@ export async function readReleaseCandidates(pipelines: ReleasePipeline[], scope:
           ? laneLabel + ' / ' + node.name : node.name;
         return [{ key: JSON.stringify([pipeline.id, stage, entry.sourceCommit]),
           title: `${pipeline.name} · ${title}`, pipelineId: pipeline.id, runId: run.id, stage, commit: entry.sourceCommit,
-          subject: entry.subject, revision: pipeline.gateRevision ?? 0, recordedAt: entry.recordedAt }];
+          subject: entry.subject,
+          warning: run.commands.some(command => command.status === 'failed' || command.status === 'interrupted')
+            ? 'A workflow failed or was interrupted. Review its evidence before promoting.' : undefined,
+          releaseComputer: owner, revision: pipeline.gateRevision ?? 0, recordedAt: entry.recordedAt }];
       }
       return [];
     });
   }))).flat();
   return { candidates: candidates.sort((a, b) => b.recordedAt.localeCompare(a.recordedAt)), unavailable };
+}
+
+export function sameReleaseCandidate(current: ReleaseCandidate, prior: ReleaseCandidate) {
+  return current.key === prior.key && current.pipelineId === prior.pipelineId && current.runId === prior.runId &&
+    current.stage === prior.stage && current.commit === prior.commit && current.revision === prior.revision &&
+    Boolean(current.releaseComputer) && current.releaseComputer?.deviceId === prior.releaseComputer?.deviceId &&
+    current.releaseComputer?.employeeId === prior.releaseComputer?.employeeId;
 }
 
 export function ReadyToRelease({ candidates, refreshing, onPromote, hrefFor, onOpen }: {
@@ -121,8 +136,7 @@ export function ReadyToRelease({ candidates, refreshing, onPromote, hrefFor, onO
   const promote = useMutation({
     mutationFn: (candidate: ReleaseCandidate) => onPromote(candidate, crypto.randomUUID()),
   });
-  const confirming = confirmation && candidates.find(candidate => candidate.key === confirmation.key &&
-    candidate.runId === confirmation.runId && candidate.revision === confirmation.revision);
+  const confirming = !refreshing && confirmation && candidates.find(candidate => sameReleaseCandidate(candidate, confirmation));
   if (!candidates.length && !promote.isPending && !promote.isError) return null;
 
   return <section aria-label="Ready to release" className="rounded-2xl border border-[var(--aglit-color-border)]">
@@ -141,6 +155,7 @@ export function ReadyToRelease({ candidates, refreshing, onPromote, hrefFor, onO
               <code title={candidate.commit} className="mr-2 whitespace-nowrap">{candidate.commit.slice(0, 8)}</code>
               {candidate.subject || 'No commit message'}
             </p>
+            {candidate.warning && <p role="status" className="mt-1 break-words text-xs text-[var(--aglit-color-danger)]">{candidate.warning}</p>}
           </a>
           <button type="button" disabled={refreshing || promote.isPending}
             aria-label={`Promote ${candidate.title} at ${candidate.commit.slice(0, 8)}`}

@@ -302,9 +302,10 @@ export const spawnCodexNativeInvocation = (initialOptions: CodexNativeInvocation
       nativeStdin.write(JSON.stringify(message) + '\n');
     },
     emit,
-    finish: isFailed => {
+    finish: (isFailed, released) => {
       failed ||= isFailed;
-      if (isFailed) terminate();
+      // Transfer still waits for the original child close before exporting history.
+      if (isFailed || released) terminate();
       else if (resident && conversation.retainsNativeProcess()) {
         const completedTurn = turn, completedOptions = options;
         void completedTurn.complete().then(() => {

@@ -73,6 +73,10 @@ export type NativeStartupDiagnostics = {
 };
 
 export const activeNativeConversations = new Map<string, CodexNativeConversation>();
+/** The caller must first persist the matching provider lease as releasing. */
+export function requestDeferredCodexProviderRelease(sessionId: string, employeeId: string, pid: number): void {
+  activeNativeConversations.get(sessionId)?.requestProviderRelease(employeeId, pid);
+}
 
 const pendingNativeVoiceOffers = new Map<string, { employeeId: string; callId: string; abort: AbortController }>();
 

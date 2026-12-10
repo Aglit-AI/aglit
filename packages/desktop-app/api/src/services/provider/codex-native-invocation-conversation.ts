@@ -122,6 +122,7 @@ export class CodexNativeConversation {
   private completingTurn = false;
   private waitingForNativeGoal = false;
   private pendingTurnCompletion = false;
+  private providerReleaseRequested = false;
 
   constructor(
     private readonly options: {
@@ -141,7 +142,7 @@ export class CodexNativeConversation {
       history?: NativeUserHistory;
       write: (message: RpcMessage) => void;
       emit: (event: Record<string, unknown>) => void;
-      finish: (failed: boolean) => void;
+      finish: (failed: boolean, released?: boolean) => void;
       onTurnCompleted?: () => Promise<void>;
       onHistoryBinding?: (threadId: string, rolloutPath?: string) => Promise<void>;
       resident?: boolean;
@@ -582,7 +583,22 @@ export class CodexNativeConversation {
     if (this.voiceCallId === callId) { this.voiceLease = false; this.voiceCallId = undefined; this.voiceTranscript = undefined; }
   }
 
+  requestProviderRelease(employeeId: string, pid: number): void {
+    if (this.options.employeeId !== employeeId || this.nativeChild?.childPid !== pid ||
+        activeNativeConversations.get(this.options.sessionId) !== this) return;
+    this.providerReleaseRequested = true;
+    this.releaseAtTurnBoundary();
+  }
+  private releaseAtTurnBoundary(): boolean {
+    if (!this.providerReleaseRequested || this.stopped || this.sending || this.turnId !== null ||
+        this.pendingMcpCalls.size || this.nativeQuestions.size || this.voiceLease) return false;
+    // Fence before yielding so an active goal cannot retain the source writer.
+    this.stop();
+    this.options.finish(false, true);
+    return true;
+  }
   private async completeTurn(): Promise<void> {
+    if (this.releaseAtTurnBoundary()) return;
     if (
       this.stopped ||
       this.sending ||

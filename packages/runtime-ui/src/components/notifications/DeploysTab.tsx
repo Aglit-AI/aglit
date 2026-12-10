@@ -13,13 +13,13 @@ import { ProjectPickerButton } from '../chat/new-chat/NewChatProjectCard';
 import { isVisibleProjectDirectory, isVisibleRegisteredProject } from '../chat/new-chat/projectDirectory';
 import { readLastUsedProject, rememberLastUsedProject } from '../chat/new-chat/useNewChatProjectDirectory';
 
-import { ReadyToRelease, readReleaseCandidates, type ReleaseCandidate, type ReleasePipeline } from './ReadyToRelease';
+import { ReadyToRelease, readReleaseCandidates, sameReleaseCandidate, type ReleaseCandidate, type ReleasePipeline } from './ReadyToRelease';
 import { pipelineNotices, type OperationalPipeline } from './operationalNotices';
 import { collectBlockedPipelines } from './blockedPipelines';
 
 type Computer = { deviceId: string; employeeId: string; name: string };
-type Project = Computer & { id: string; key: string; projectName: string; path: string };
-type PipelineStepTarget = { pipelineId: string; runId: string; stage: string };
+type Project = Computer & { id: string; key: string; projectName: string; path: string; pipelineComputers: Computer[] };
+type PipelineStepTarget = { pipelineId: string; runId: string; stage: string; releaseComputer?: Computer };
 type StepRow = PipelineStepTarget & { key: string; title: string; outcome: 'succeeded' | 'failed' | 'running' | 'waiting';
   detail?: string; commit?: string; at?: string; deviceId: string; computer: string };
 
@@ -52,10 +52,12 @@ function useDeployProjects(live = true) {
     },
   });
   const groups = registry.data ?? [];
-  const computers = [...new Map(groups.map(({ source }) => [JSON.stringify([source.device_id, source.employee_id]), {
+  const computers = [...new Map([...groups.map(({ source }) => ({
     deviceId: source.device_id, employeeId: source.employee_id,
-    name: devices.find(device => device.deviceId === source.device_id)?.deviceName?.trim() || source.device_id,
-  }])).values()];
+    name: devices.find(device => device.deviceId === source.device_id)?.deviceName?.trim() || source.device_id })),
+    ...devices.flatMap(device => device.enabled !== false && device.employeeId
+      ? [{ deviceId: device.deviceId, employeeId: device.employeeId, name: device.deviceName }] : [])]
+    .map(computer => [JSON.stringify([computer.deviceId, computer.employeeId]), computer])).values()];
   const enabled = live && registry.isSuccess;
 
   const catalogs = useQueries({ queries: computers.map(computer => ({
@@ -75,12 +77,14 @@ function useDeployProjects(live = true) {
           typeof path === 'string' && path && isVisibleProjectDirectory(path, project.name) &&
           isVisibleRegisteredProject({id: project.id, name: project.name, path, hidden: project.hidden === true, kind: typeof project.kind === 'string' ? project.kind : undefined}) &&
           (typeof project.path !== 'string' || isVisibleProjectDirectory(project.path))
-          ? [{ ...computer, id: project.id, key: `${computer.deviceId}:${path}`, projectName: project.name, path }] : [];
+          ? [{ ...computer, id: project.id, key: `${computer.deviceId}:${path}`, projectName: project.name, path, pipelineComputers: [computer] }] : [];
       });
     },
   })) });
-  const projects = catalogs.flatMap(query => query.isError ? [] : query.data ?? []).filter(project => groups.some(group =>
-    group.id === project.id && group.source.device_id === project.deviceId && group.source.employee_id === project.employeeId));
+  const replicas = catalogs.flatMap(query => query.isError ? [] : query.data ?? []);
+  const projects = replicas.filter(project => groups.some(group =>
+    group.id === project.id && group.source.device_id === project.deviceId && group.source.employee_id === project.employeeId))
+    .map(project => ({ ...project, pipelineComputers: computers }));
   const loadingProjects = (registry.isPending && registry.fetchStatus !== 'idle')
     || catalogs.some(query => query.isPending && query.fetchStatus !== 'idle');
   const failedCatalogs = catalogs.flatMap((query, index) => query.isError ? [{ query, computer: computers[index] }] : []);
@@ -89,20 +93,41 @@ function useDeployProjects(live = true) {
 
 function pipelineInventory(project: Project, identityKey: unknown, account: unknown) {
   return {
-    queryKey: ['deploys-pipelines', identityKey, account, project.deviceId, project.employeeId, project.id],
+    queryKey: ['deploys-pipelines', identityKey, account, project.id, project.pipelineComputers],
     staleTime: 30_000, retry: false,
     queryFn: async ({ signal }: { signal: AbortSignal }) => {
-      const result = await executeTool({ toolName: 'p1_pipeline', args: { action: 'list', project_id: project.id }, ...hidden(project),
-        signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]), x_aglit_ai_tool_reason: 'Read current pipeline runs' } as Parameters<typeof executeTool>[0]);
-      const data = result.data as { pipelines?: unknown; projectId?: string; permissions?: { manage?: boolean } } | undefined;
-      if (!result.success || result.isError || result.deferred || data?.projectId !== project.id || !Array.isArray(data.pipelines)) {
-        throw new Error('Pipeline history unavailable');
+      const results = await Promise.allSettled(project.pipelineComputers.map(async computer => {
+        const result = await executeTool({ toolName: 'p1_pipeline', args: { action: 'list', project_id: project.id }, ...hidden(computer),
+          signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]), x_aglit_ai_tool_reason: 'Read current pipeline runs' } as Parameters<typeof executeTool>[0]);
+        const data = result.data as { pipelines?: unknown; deviceId?: string; projectId?: string; notice?: string; permissions?: { manage?: boolean } } | undefined;
+        if (!result.success || result.isError || result.deferred || data?.projectId !== project.id ||
+          data.deviceId !== computer.deviceId || data.notice || !Array.isArray(data.pipelines)) {
+          throw new Error('Pipeline history unavailable');
+        }
+        return (data.pipelines as ReleasePipeline[]).map(pipeline =>
+          ({ ...pipeline, releaseComputer: computer, canPromote: !pipeline.admissionHold && data.permissions?.manage === true }));
+      }));
+      signal.throwIfAborted();
+      const available = results.flatMap(result => result.status === 'fulfilled' ? result.value : []);
+      if (results.every(result => result.status === 'rejected')) throw new Error('Pipeline history unavailable');
+      // Retained source catalogs may be held after a controller handoff.
+      // Prefer the active device without changing either device's holds.
+      const pipelines = new Map<string, typeof available[number]>();
+      const ambiguous = new Set<string>();
+      for (const pipeline of available) {
+        if (ambiguous.has(pipeline.id)) continue;
+        const previous = pipelines.get(pipeline.id);
+        if (previous && !previous.admissionHold && !pipeline.admissionHold) {
+          pipelines.delete(pipeline.id);
+          ambiguous.add(pipeline.id);
+        } else if (!previous || (previous.admissionHold && !pipeline.admissionHold)) pipelines.set(pipeline.id, pipeline);
       }
-      return { pipelines: data.pipelines, permissions: data.permissions };
+      const resolved = [...pipelines.values()];
+      return { pipelines: resolved, permissions: { manage: resolved.some(pipeline => pipeline.canPromote) },
+        unavailable: ambiguous.size > 0 || results.some(result => result.status === 'rejected') };
     },
   };
 }
-
 function useObservedPipelineInventory(live: boolean) {
   const { projects, identity, account, enabled } = useDeployProjects(live);
   const queries = useQueries({ queries: projects.map(project => ({ ...pipelineInventory(project, identity.key, account),
@@ -119,7 +144,8 @@ export function usePipelineNotices(live: boolean) {
   const { projects, queries } = useObservedPipelineInventory(live);
   const notices = projects.flatMap((project, index) => pipelineNotices(
     (queries[index]?.isError ? [] : queries[index]?.data?.pipelines ?? []) as OperationalPipeline[], project.deviceId, (pipelineId, runId, stage) => {
-      const target = runId && stage ? { pipelineId, runId, stage } : undefined;
+      const releaseComputer = queries[index]?.data?.pipelines.find(pipeline => pipeline.id === pipelineId)?.releaseComputer;
+      const target = runId && stage ? { pipelineId, runId, stage, releaseComputer } : undefined;
       return { href: projectUrl(project, 'pipelines', target), open: () => openProject(project, 'pipelines', target) };
     }));
   return [...new Map(notices.map(notice => [notice.key, notice])).values()];
@@ -145,16 +171,17 @@ export function DeploysTab({ blockedPipelines, onNavigate }: {
     ?? (explicitSelection && (selectedCatalogFailed || loadingProjects) ? undefined : projects[0]);
 
   const queryClient = useQueryClient();
-  const historyKey = ['deploys-steps', identity.key, account, selected?.deviceId, selected?.employeeId, selected?.id];
+  const historyKey = ['deploys-steps', identity.key, account, selected?.deviceId, selected?.employeeId, selected?.id, selected?.pipelineComputers];
   const history = useQuery({
     queryKey: historyKey,
     enabled: enabled && Boolean(selected), staleTime: 30_000, refetchInterval: 60_000, retry: false,
     queryFn: async ({ signal }) => {
-      const computer = selected;
-      if (!computer) return { steps: [], candidates: [], unavailable: false };
-      const data = await queryClient.fetchQuery(pipelineInventory(computer, identity.key, account));
+      const project = selected;
+      if (!project) return { steps: [], candidates: [], unavailable: false };
+      const data = await queryClient.fetchQuery(pipelineInventory(project, identity.key, account));
       const pipelines = data.pipelines as Array<Record<string, any>>;
       const steps: StepRow[] = pipelines.flatMap(pipeline => {
+        const computer = pipeline.releaseComputer as Computer;
         const run = pipeline.currentRun;
         if (!run || !Array.isArray(run.commands)) return [];
         const name = String(pipeline.name || pipeline.packagePath || pipeline.id);
@@ -166,7 +193,7 @@ export function DeploysTab({ blockedPipelines, onNavigate }: {
           const step = nodes.find(node => node.key === command.key)?.name || String(command.key);
           const detail = outcome === 'failed' ? attempt?.error : outcome === 'waiting' ? command.waitReason : undefined;
           return [{ key: `${computer.deviceId}:${pipeline.id}:${run.id}:${command.key}`, title: `${name} · ${step}`, outcome,
-            pipelineId: pipeline.id, runId: run.id, stage: command.key,
+            pipelineId: pipeline.id, runId: run.id, stage: command.key, releaseComputer: computer,
             detail: typeof detail === 'string' && detail.trim() ? detail.trim() : undefined,
             commit: typeof run.sourceCommit === 'string' ? run.sourceCommit.slice(0, 10) : undefined,
             at: attempt?.completedAt || attempt?.startedAt || run.updatedAt || run.createdAt,
@@ -174,14 +201,19 @@ export function DeploysTab({ blockedPipelines, onNavigate }: {
         });
       });
       const readiness = data.permissions?.manage === true
-        ? await readReleaseCandidates(data.pipelines as ReleasePipeline[], hidden(computer), signal)
+        ? await readReleaseCandidates(data.pipelines as ReleasePipeline[], hidden(project), signal)
         : { candidates: [], unavailable: false };
-      return { steps, ...readiness };
+      return { steps, ...readiness, unavailable: data.unavailable || readiness.unavailable };
     },
   });
   const promote = async (candidate: ReleaseCandidate, requestId: string) => {
     if (!selected) throw new Error('Choose a project before promoting.');
-    const result = await executeTool({ toolName: 'p1_pipeline', ...hidden(selected), args: {
+    const latest = queryClient.getQueryState<NonNullable<typeof history.data>>(historyKey);
+    const owner = latest?.data?.candidates.find(row => sameReleaseCandidate(row, candidate))?.releaseComputer;
+    if (!owner || latest?.status !== 'success' || latest.fetchStatus !== 'idle' || latest.isInvalidated) {
+      throw new Error('The release status changed. Refresh and review the candidate again.');
+    }
+    const result = await executeTool({ toolName: 'p1_pipeline', ...hidden(owner), args: {
       action: 'promote', pipeline_id: candidate.pipelineId, run_id: candidate.runId, environment: candidate.stage,
       source_commit: candidate.commit, expected_revision: candidate.revision, request_id: requestId,
     }, x_aglit_ai_tool_reason: 'Promote ' + candidate.title });
@@ -195,7 +227,7 @@ export function DeploysTab({ blockedPipelines, onNavigate }: {
     }));
     await queryClient.invalidateQueries({ queryKey: historyKey, exact: true });
   };
-  const steps = [...(history.data?.steps ?? [])]
+  const steps = [...(history.isError ? [] : history.data?.steps ?? [])]
     .sort((a, b) => (Date.parse(b.at ?? '') || 0) - (Date.parse(a.at ?? '') || 0)).slice(0, 30);
 
   if (registry.isError) return <div className="space-y-2 py-6 text-center text-sm">
@@ -207,7 +239,7 @@ export function DeploysTab({ blockedPipelines, onNavigate }: {
   if (!computers.length) return <p className="py-6 text-center text-sm text-[var(--aglit-color-secondary)]">No registered projects.</p>;
   return <div className="space-y-4 py-2">
     <ProjectActions projects={projects} selected={selected} loading={loadingProjects}
-      showComputer={computers.length > 1} onChoose={choose} onNavigate={onNavigate} />
+      onChoose={choose} onNavigate={onNavigate} />
     <DeploysReadError label="Projects unavailable" failures={failedCatalogs} />
     {blockedPipelines.length > 0 && <section aria-label="Blocked pipelines" className="space-y-1">
       <h2 className="px-2 text-sm font-semibold">Blocked pipelines</h2>
@@ -275,7 +307,7 @@ function StepIcon({ outcome }: { outcome: StepRow['outcome'] }) {
 function projectUrl(project: Project, view: 'review' | 'pipelines', target?: PipelineStepTarget) {
   const params = new URLSearchParams({ view, project: project.path });
   if (target) {
-    params.set('pipelineDeviceId', project.deviceId);
+    params.set('pipelineDeviceId', target.releaseComputer?.deviceId ?? project.deviceId);
     params.set('pipelineId', target.pipelineId);
     params.set('pipelineRunId', target.runId);
     params.set('pipelineNodeKey', target.stage);
@@ -291,8 +323,8 @@ function openProject(project: Project, view: 'review' | 'pipelines', target?: Pi
   window.dispatchEvent(new PopStateEvent('popstate', { state }));
 }
 
-function ProjectActions({ projects, selected, loading, showComputer, onChoose, onNavigate }: {
-  projects: Project[]; selected?: Project; loading: boolean; showComputer: boolean; onChoose(key: string): void; onNavigate?(): void;
+function ProjectActions({ projects, selected, loading, onChoose, onNavigate }: {
+  projects: Project[]; selected?: Project; loading: boolean; onChoose(key: string): void; onNavigate?(): void;
 }) {
   const [open, setOpen] = useState(false);
   const menu = useRef<HTMLDivElement>(null);
@@ -304,7 +336,7 @@ function ProjectActions({ projects, selected, loading, showComputer, onChoose, o
     document.addEventListener('keydown', escape, true);
     return () => { document.removeEventListener('pointerdown', away); document.removeEventListener('keydown', escape, true); };
   }, [open]);
-  const label = (project: Project) => `${project.projectName}${showComputer ? ` · ${project.name}` : ''}`;
+  const label = (project: Project) => project.projectName;
   return <section aria-label="Project" className="space-y-3">
     <div ref={menu} className="relative min-w-0">
       <ProjectPickerButton path={selected?.path ?? null} label={selected ? label(selected) : loading ? 'Loading projects…' : projects.length ? 'Choose a project' : 'No projects'}

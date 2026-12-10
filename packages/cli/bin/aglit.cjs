@@ -369,30 +369,8 @@ async function main() {
     ui.finish('Employee devices'); return;
   }
   if (command === 'console') {
-    const targeted = values.employee !== undefined || values.device !== undefined;
     const environment = installation.development ? 'dev' : installation.environment.name;
-    // An agent's terminal carries its chat ID. Agents drive the connected automation
-    // Chrome profile, so sign that profile in instead of the system default browser.
-    // AGLIT_CONSOLE_BROWSER=automation|default overrides the choice.
-    const requested = process.env.AGLIT_CONSOLE_BROWSER;
-    if (requested !== undefined && !['automation', 'default'].includes(requested))
-      throw Error('AGLIT_CONSOLE_BROWSER must be automation or default.');
-    const browser = requested ?? (process.env.AGLIT_SESSION_ID ? 'automation' : undefined);
-    const open = withBrowser => control(targeted ? 'open-console' : 'open-web', {
-      environment,
-      ...(values.employee ? { employee_id: values.employee } : {}),
-      ...(values.device ? { device_id: values.device } : {}),
-      ...(withBrowser && browser ? { browser } : {}),
-    });
-    const result = await open(true).catch(error => {
-      // An older Desktop does not know the browser field; it still opens the Console.
-      if (browser && /Unknown Computer Use command or field/.test(error.message)) return open(false);
-      throw error;
-    }).catch(error => {
-      if (targeted && /Unknown Computer Use command/.test(error.message))
-        throw Error('Update Aglit Desktop before opening a specific employee or device from the CLI.');
-      throw error;
-    });
+    const result = await require('../src/browser-setup.cjs').openConsole(control, environment, values);
     ui.result(result);
     ui.finish('Opened Aglit Console');
     return;
@@ -472,6 +450,7 @@ async function main() {
         endToEndAcceptance: 'not-checked',
       } });
       if (accessPending && values['anywhere-access']) process.exitCode = 1;
+      if (!accessPending) await require('../src/browser-setup.cjs').showSetupNextSteps(control, ui, {interactive, connected: false});
       ui.finish(accessPending ? 'Anywhere Access setup pending' : connected ? 'Anywhere Access connected' : state.email ? 'Signed in to Aglit' : 'VM is signed out');
       return;
     }
@@ -515,6 +494,9 @@ async function main() {
     state = { ...state, ...(ssh ? {ssh} : {}), ...(registrationTeam ? {registrationTeam} : {}), browser, ...(useAnywhereAccess ?
       {employeeUrl: new URL(buildRemoteBrowserRoutePath('deviceHome', {deviceId: state.deviceId}), state.consoleUrl).href} : {}) };
     ui.result(state);
+    if (state.setup.complete) await require('../src/browser-setup.cjs').showSetupNextSteps(control, ui, {
+      interactive, connected: useAnywhereAccess, environment: installation.development ? 'dev' : installation.environment.name,
+    });
     ui.finish(useAnywhereAccess ? 'Anywhere Access connected' : accessPending ? 'Anywhere Access setup pending' : 'Ready for local use');
     return;
   }

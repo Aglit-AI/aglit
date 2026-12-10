@@ -46,6 +46,11 @@ installs Desktop if needed and opens it when setup finishes. An Aglit account
 is optional for local use. Sign in and approve Anywhere Access on this device
 to control it from another computer.
 
+When guided desktop setup finishes with Anywhere Access connected, it opens the
+Console in your browser. This computer verifies the sign-in using its enrolled
+identity. Local-only and unattended setup do not open the Console. To open it
+later, run `aglit console`.
+
 ### Set up with an SI agent
 
 Give your agent this prompt:
@@ -58,7 +63,8 @@ Help me set up Aglit on this computer. Read https://aglit.ai/docs/index.md. Run 
 
 Use the Aglit app for [iPhone and iPad](https://apps.apple.com/app/id6754395814)
 or [Android](https://play.google.com/store/apps/details?id=ai.aglit.mobile)
-to view and control an enrolled computer.
+to view and control an enrolled computer. On your phone, search for **Aglit AI**
+in the App Store or Google Play.
 
 1. Set up Aglit on the computer you want to control. Sign in, enable
    **Anywhere Access**, and approve the device verification prompts.

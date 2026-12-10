@@ -603,6 +603,11 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
         connector.className = 'gate-pill' + (approval ? ' approval' : ' paused');
         const gate = element('div', undefined, 'step-gate' + (approval ? ' approval' : ' paused'));
         append(gate, connector);
+        if (approval && view?.definition.steps.some((item: Step) => item.commandState === 'failed' || item.commandState === 'interrupted')) {
+          const warning = element('small', 'A workflow failed or was interrupted. Review its evidence before promoting.', 'muted');
+          warning.setAttribute('role', 'status');
+          append(gate, warning);
+        }
         append(flow, gate);
       }
     }
@@ -885,7 +890,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     description.textContent = selected?.description || ''; description.hidden = !selected?.description;
     badge.hidden = !selected;
     const newPipeline = scope.querySelector<HTMLButtonElement>('#new-pipeline');
-    if (newPipeline) newPipeline.hidden = Boolean(selected);
+    if (newPipeline) newPipeline.hidden = Boolean(selected) || newPipeline.dataset.canRegister !== 'true';
     list.replaceChildren(); detail.replaceChildren();
     if (!selected) {
       const nav = element('nav', undefined, 'pipeline-list'); nav.setAttribute('aria-label', 'Pipelines');
