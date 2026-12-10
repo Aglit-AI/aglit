@@ -8362,6 +8362,24 @@ async function initializeServices() {
 
       expressApp = express();
       expressApp.use(customerVmHostHttpBoundary);
+      // A page load of a client route (/chats, /tasks, ...) is a document request, not an
+      // API call. Serve the renderer before API routing: /chats also names the "list chats"
+      // API, so reloading a chat page returned {"error":"local_sdk_unauthorized"}. Only the
+      // static index.html is served here; API requests never send Sec-Fetch-Dest: document.
+      let serveRendererDocument: ((req: any, res: any, next: any) => void) | null = null;
+      expressApp.use((req: any, res: any, next: any) => {
+        if (
+          !serveRendererDocument ||
+          req.method !== 'GET' ||
+          req.headers['sec-fetch-dest'] !== 'document' ||
+          !String(req.headers.accept || '').includes('text/html') ||
+          req.path.endsWith('.html') ||
+          /^\/(?:api|mcp|remote-access|health|__aglit|proxy|assets)(?:\/|$)/.test(req.path)
+        ) {
+          return next();
+        }
+        return serveRendererDocument(req, res, next);
+      });
 
       // Debug flag for verbose logging (set DEBUG_LOGS=true to enable full request/response logging)
       const DEBUG_LOGS = process.env.DEBUG_LOGS === 'true' && !isCustomerVmOnlyHost();
@@ -9647,6 +9665,20 @@ async function initializeServices() {
         })
       );
 
+      const serveRendererIndex = (req: any, res: any, next: any) => {
+        if(customerDevelopmentRenderer){void customerDevelopmentRenderer(req,res);return;}
+        const indexPath = path.join(distDir, 'index.html');
+        if (fs.existsSync(indexPath)) {
+          console.log(`📄 [SPA] Serving index.html for client route: ${req.path}`);
+          // HTTP client routes resolve Vite's relative assets from the origin root.
+          const html = fs.readFileSync(indexPath, 'utf8');
+          res.type('html').send(html.replace(/<head(?:\s[^>]*)?>/i, '$&<base href="/">'));
+        } else {
+          next();
+        }
+      };
+      serveRendererDocument = serveRendererIndex;
+
       // SPA fallback - serve index.html for client-side routes
       // This ensures React Router routes work in production when served by Express
       // Note: Using {*splat} syntax for path-to-regexp v8+ compatibility ('*' alone is no longer valid)
@@ -9674,16 +9706,7 @@ async function initializeServices() {
         if (req.path.endsWith('.html')) {
           return next();
         }
-        if(customerDevelopmentRenderer){void customerDevelopmentRenderer(req,res);return;}
-        const indexPath = path.join(distDir, 'index.html');
-        if (fs.existsSync(indexPath)) {
-          console.log(`📄 [SPA] Serving index.html for client route: ${req.path}`);
-          // HTTP client routes resolve Vite's relative assets from the origin root.
-          const html = fs.readFileSync(indexPath, 'utf8');
-          res.type('html').send(html.replace(/<head(?:\s[^>]*)?>/i, '$&<base href="/">'));
-        } else {
-          next();
-        }
+        return serveRendererIndex(req, res, next);
       });
 
       // Start the Express server
