@@ -149,6 +149,26 @@ function patchStatusItemPress(source) {
             }
             guard let windowPoint = clickPoint(for: record, snapshot: snapshot) else {`);
 }
+// Content digest of a prepared tree: relative paths, executable bits, link
+// targets and file bytes. Comparing real contents keeps this receipt-free.
+function treeDigest(root) {
+  const hash = crypto.createHash('sha256');
+  const walk = relative => {
+    const entries = fs.readdirSync(path.join(root, relative), {withFileTypes:true})
+      .map(entry => entry.name).sort();
+    for (const name of entries) {
+      const child = path.join(relative, name);
+      const absolute = path.join(root, child);
+      const stat = fs.lstatSync(absolute);
+      if (stat.isSymbolicLink()) hash.update('L\0' + child + '\0' + fs.readlinkSync(absolute) + '\0');
+      else if (stat.isDirectory()) { hash.update('D\0' + child + '\0'); walk(child); }
+      else hash.update('F\0' + child + '\0' + (stat.mode & 0o111 ? 'x' : '-') + '\0')
+        .update(crypto.createHash('sha256').update(fs.readFileSync(absolute)).digest());
+    }
+  };
+  walk('');
+  return hash.digest('hex');
+}
 function prepare(helperSourceDir) {
   const build = path.join(helperSourceDir, '.build');
   fs.mkdirSync(build, {recursive:true});
@@ -185,6 +205,9 @@ function prepare(helperSourceDir) {
       '.package(url: "https://github.com/SDWebImage/libwebp-Xcode.git", exact: "1.6.0")',
       '.package(url: "https://github.com/SDWebImage/libwebp-Xcode.git", revision: "2b5256c29ff4e20f2a0d5ee863b62b1a22144434")'));
     // Recreate from the verified archive; no mutable checkout or sidecar receipt is trusted.
+    // Keep an identical existing tree: replacing it gave every patched file a new
+    // mtime, so SwiftPM recompiled the whole kit on every Desktop build.
+    if (fs.existsSync(destination) && treeDigest(destination) === treeDigest(temporary)) return destination;
     fs.rmSync(destination, {recursive:true,force:true});
     fs.renameSync(temporary, destination);
   } finally { fs.rmSync(temporary, {recursive:true,force:true}); }

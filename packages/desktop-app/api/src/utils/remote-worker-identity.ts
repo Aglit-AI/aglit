@@ -2,6 +2,7 @@ import {readAccountServerSelection} from '../services/user/account-server-state'
 import type { Request } from 'express';
 import { createHash, createPublicKey, verify } from 'crypto';
 import { isRestrictedTeamRole, type RestrictedTeamRole } from '@aglit-ai/types';
+import { PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER } from './remote-auth-headers';
 
 const WORKER_IDENTITY_PUBLIC_KEY_ENV = 'AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY';
 // SPKI of the public API worker signer. Verification always trusts this key.
@@ -310,6 +311,61 @@ export function verifyWorkerIdentitySignature(
   return verifyPayloadWithWorkerKeys(payload, signature);
 }
 
+/**
+ * Diagnostics for a failed signature: which single change to the verified fields
+ * would have matched. Logs field shapes and lengths only, never header values that
+ * carry proofs or the signature itself.
+ */
+function describeSignatureMismatch(input: {
+  req: Request;
+  path: string;
+  signedPath: string | null;
+  claims: RemoteWorkerIdentityClaims;
+  timestamp: string;
+  nonce: string;
+  bodyHash: string;
+  signature: string;
+  issuedAt: number;
+  now: number;
+}): string {
+  const { req, path, signedPath, claims, timestamp, nonce, bodyHash, signature } = input;
+  const base = {
+    method: req.method,
+    path: signedPath ?? path,
+    email: claims.email,
+    userId: claims.userId,
+    authMode: claims.authMode,
+    timestamp,
+    nonce,
+    bodyHash,
+    squadScope: claims.squadScope,
+    restrictedTeamRole: claims.restrictedTeamRole,
+  };
+  const queryless = (value: string) => value.split('?')[0] ?? value;
+  let decodedScope: string | undefined;
+  try { decodedScope = claims.squadScope ? decodeURIComponent(claims.squadScope) : undefined; } catch { decodedScope = undefined; }
+  const variants: Array<[string, typeof base]> = [
+    ['no-squad-scope', { ...base, squadScope: undefined }],
+    ['decoded-squad-scope', { ...base, squadScope: decodedScope }],
+    ['no-team-role', { ...base, restrictedTeamRole: undefined }],
+    ['no-scope-or-role', { ...base, squadScope: undefined, restrictedTeamRole: undefined }],
+    ['actual-path', { ...base, path }],
+    ['queryless-path', { ...base, path: queryless(signedPath ?? path) }],
+    ['empty-body', { ...base, bodyHash: sha256Base64Url('') }],
+    ['raw-email', { ...base, email: String(req.headers[PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER] ?? '').trim() }],
+  ];
+  const matched = variants
+    .filter(([, variant]) => verifyPayloadWithWorkerKeys(buildWorkerIdentityPayload(variant), signature).ok)
+    .map(([name]) => name);
+  return [
+    `matchedVariant=${matched.join(',') || 'none'}`,
+    `signedPath=${signedPath == null ? 'absent' : signedPath === path ? 'same' : 'differs'}`,
+    `squadScopeLength=${claims.squadScope?.length ?? 0}`,
+    `teamRole=${claims.restrictedTeamRole ?? 'none'}`,
+    `ageMs=${input.now - input.issuedAt}`,
+  ].join(' ');
+}
+
 export function verifyRemoteWorkerIdentity(
   req: Request,
   identity: Omit<RemoteWorkerIdentityClaims, 'squadScope' | 'restrictedTeamRole'>
@@ -427,6 +483,9 @@ export function verifyRemoteWorkerIdentity(
         : 'REMOTE_WORKER_IDENTITY_INVALID';
     console.warn(
       `[RemoteWorkerIdentity] Verification failed: method=${req.method.toUpperCase()} path=${path} email=${claims.email} userId=${claims.userId ?? ''} authMode=${claims.authMode} bodyHash=${bodyHash} rawBody=${(req as RequestWithRawBody).rawBody != null} bodyType=${verificationBody == null ? 'null' : Buffer.isBuffer(verificationBody) ? 'buffer' : typeof verificationBody}`
+      + ` ${describeSignatureMismatch({
+        req, path, signedPath, claims, timestamp, nonce, bodyHash, signature, issuedAt, now,
+      })}`
     );
     return {
       ok: false,

@@ -643,8 +643,11 @@ export class SqliteStorageBackend {
     this.pending.delete(response.id);
     const durationMs = performance.now() - request.startedAt;
     if (durationMs >= 100) {
+      // Namespace-less operations (task-runtime, model-connections) name their action;
+      // labelling them all "health" hid which query was slow.
+      const action = typeof request.message.action === 'string' ? request.message.action : '';
       console.warn(
-        `[SqliteStorageBackend] Slow ${request.operation} for ${request.namespace || 'health'}: ${durationMs.toFixed(1)}ms (pending=${this.pending.size})`
+        `[SqliteStorageBackend] Slow ${request.operation} for ${request.namespace || action || 'health'}: ${durationMs.toFixed(1)}ms (pending=${this.pending.size})`
       );
     }
     request.flight?.finish(response.error ? 'error' : 'ok', response.result, this.pending.size);

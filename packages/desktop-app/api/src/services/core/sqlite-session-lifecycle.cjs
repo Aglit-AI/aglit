@@ -383,7 +383,10 @@ module.exports = function createSessionLifecycle(database, runTransaction = fn =
       return events;
     }
     if (action === 'session.lifecycle.taskListModelUsage' || action === 'session.lifecycle.taskModelUsage') {
-      modelUsageByTasks ??= database.prepare(`WITH selected AS (
+      // Drive the chat branch from the selected tasks through the usage primary key.
+      // Left to the planner, it walked every run-less usage row via the run_id index
+      // and rescanned the JSON selection for each: 26.7 s for 1,065 tasks on Agle.
+      modelUsageByTasks ??= database.prepare(`WITH selected AS MATERIALIZED (
         SELECT json_extract(value, '$.taskId') AS task_id,
           json_extract(value, '$.employeeId') AS employee_id,
           json_extract(value, '$.sessionId') AS session_id FROM json_each(?)
@@ -393,8 +396,9 @@ module.exports = function createSessionLifecycle(database, runTransaction = fn =
           JOIN chat_session_model_usage AS usage ON usage.run_id = runs.id
         UNION ALL
         SELECT selected.task_id, usage.* FROM selected
-          JOIN chat_session_model_usage AS usage USING (employee_id, session_id)
-          WHERE usage.run_id IS NULL
+          CROSS JOIN chat_session_model_usage AS usage
+            ON usage.employee_id = selected.employee_id AND usage.session_id = selected.session_id
+          WHERE +usage.run_id IS NULL
       ) SELECT task_id AS taskId, ${modelUsageColumns} FROM task_usage GROUP BY task_id, model`);
       return modelUsageByTasks.all(JSON.stringify(action === 'session.lifecycle.taskModelUsage'
         ? [{ taskId: input.taskId, ...input.chat }] : input.tasks));

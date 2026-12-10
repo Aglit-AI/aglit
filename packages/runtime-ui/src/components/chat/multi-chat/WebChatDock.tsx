@@ -592,7 +592,14 @@ const MiniChat = memo(function MiniChat({
           setHistoryRetry({ scopeKey: chatReadScopeKey, delayMs, reconnect: true });
           return;
         }
-        setHydrationFailure({ scopeKey: chatReadScopeKey, reason: classifyChatHydrationFailure(error) });
+        const failureReason = classifyChatHydrationFailure(error);
+        const failureDetail = error as { status?: number; code?: string; message?: string } | null;
+        // Every visible failure is logged with its cause, so a flood is traceable.
+        console.warn('[WebChatDock] Chat read failed', {
+          reason: failureReason, status: failureDetail?.status, code: failureDetail?.code,
+          message: failureDetail?.message, deviceId: chat.deviceId, sessionId: chat.sessionId,
+        });
+        setHydrationFailure({ scopeKey: chatReadScopeKey, reason: failureReason });
         setHydrationError(chatReadScopeKey);
         reportLoadFailure({ what: 'dock-chat', reason: 'The chat could not be read', deviceId: chat.deviceId, sessionId: chat.sessionId });
         // Open-chat layout is user state. A remote 404 is not safe deletion evidence: during
