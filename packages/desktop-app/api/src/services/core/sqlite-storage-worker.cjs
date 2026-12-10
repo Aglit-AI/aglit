@@ -500,6 +500,10 @@ runSqliteStartup(`
   );
   CREATE INDEX IF NOT EXISTS task_runtime_run_queue
     ON task_runtime_runs(state, priority, available_at, enqueued_at, id);
+  -- Task card facts look up runs per chat turn by session. Without this index each
+  -- board refresh scanned every run once per turn and starved task and to-do reads.
+  CREATE INDEX IF NOT EXISTS task_runtime_runs_session
+    ON task_runtime_runs(session_id, started_at);
   CREATE TABLE IF NOT EXISTS task_runtime_events (
     sequence INTEGER PRIMARY KEY AUTOINCREMENT,
     run_id TEXT NOT NULL,
