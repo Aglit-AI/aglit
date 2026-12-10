@@ -14,7 +14,7 @@ import { registerLocalFolderSyncCatalogRoute } from '../api/src/routers/folder-s
 import { createLocalModelConnectionsRouter } from '../api/src/routers/local-model-connections-router';
 
 import { registerNativeChatReads } from './native-chat-read';
-import { captureInterruptedComputerUseChats, checkpointStartingComputerUseChats, initializeComputerUse, isComputerUse, readComputerUseTrayState } from './computer-use';
+import { captureInterruptedComputerUseChats, initializeComputerUse, isComputerUse, readComputerUseTrayState } from './computer-use';
 import { setComputerUseWindowMode } from './computer-use-window';
 import { getComputerUsePermissionStatus, requestComputerUsePermissions } from './computer-use-permissions';
 import { configureComputerUseTray, setDesktopTrayIdentity } from './computer-use-tray';
@@ -4650,6 +4650,7 @@ const ensureRemoteDesktopHostWindow = async (baseUrl: string): Promise<void> => 
 };
 
 let gracefulQuitRequestedFromSignal = false;
+let checkpointStartingComputerUseChats: (() => Promise<void>) | undefined;
 let beforeQuitCleanupPromise: Promise<void> | null = null;
 let beforeQuitCleanupCompleted = false;
 const TRAY_REFRESH_INTERVAL_MS = 15000;
@@ -12266,6 +12267,7 @@ if (shouldRunRuntimeSupervisor) {
       initializeTeamAdmissionPrompt(container.resolve<FileStorageManager>('StorageManager'), async () =>
         (await container.resolve(SystemSettingsService).getSettings()).remoteAccessDeviceId || undefined);
       await initializeComputerUse({
+        registerChatShutdownCheckpoint: checkpoint => { checkpointStartingComputerUseChats = checkpoint; },
         permissions: getComputerUsePermissionStatus,
         readTransportStatus: readComputerUseTransportStatus,
         windowVisible: () => Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()),

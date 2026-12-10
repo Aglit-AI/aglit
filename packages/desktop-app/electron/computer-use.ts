@@ -47,10 +47,10 @@ import { runtimeReleasePublicKey } from '../api/src/services/deploy/runtime-rele
 import { getDesktopBuildInfo } from '../api/src/build-info';
 
 export const isComputerUse = (): boolean => process.argv.includes('--computer-use');
-export let checkpointStartingComputerUseChats: (() => Promise<void>) | undefined;
 export let readComputerUseTrayState: (() => Promise<ComputerUseTrayState>) | undefined;
 
 type NativeSetup = {
+  registerChatShutdownCheckpoint: (checkpoint: () => Promise<void>) => void;
   permissions: typeof getComputerUsePermissionStatus;
   requestPermissions: (options?: { permission?: 'screen-recording' | 'accessibility'; signal?: AbortSignal }) => Promise<unknown>;
   setWindowMode: (mode: 'headless' | 'headed') => Promise<void>;
@@ -317,10 +317,10 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
   const updateChatRecovery = createComputerUseUpdateChatRecovery(storage);
   updateChatRecovery.start(interruptedChats);
   recordDesktopStartupPhase('chat_recovery_started');
-  checkpointStartingComputerUseChats = async () => {
+  setup.registerChatShutdownCheckpoint(async () => {
     await container.resolve(ProviderProcessManagerService).waitForInitialNativeTurns();
     updateChatRecovery.beforeQuit();
-  };
+  });
   app.on('before-quit', updateChatRecovery.beforeQuit);
   app.once('will-quit', updateChatRecovery.stop);
   // Any request to quit is deliberate and is never undone; see recordRuntimeLiveness.
