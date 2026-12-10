@@ -93,7 +93,7 @@ export class CustomerMacStoreConsumer {
   /** True when this enrolled VM is stopped with the RAM image its engine saved as Desktop quit (for example for an update). */
   async hasSavedRunningState():Promise<boolean>{
     const record=await this.current();
-    if(!record||record.state!=='enrolled'||this.vm||this.busy||this.pending)return false;
+    if(!record||record.state!=='enrolled'||record.manuallyStopped||this.vm||this.busy||this.pending)return false;
     try{const st=await fs.promises.lstat(path.join(this.directory(record),'state.vzvmsave'));return st.isFile()&&!st.isSymbolicLink()}
     catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return false;throw error}
   }
