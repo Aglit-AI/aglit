@@ -1861,6 +1861,17 @@ const handleGrokBackendProxyRequest = async (
     if (teamPool && resolveGrokAccessTokenAccountId(token) !== teamPool.homes.get(home)) return null;
     return token;
   };
+  // xAI's OAuth Responses route reliably consumes user turns as message items.
+  // The gateway signature above covers the original bytes, including string shorthand.
+  let providerBody = body;
+  if (teamPool) {
+    const request = JSON.parse(body.toString('utf8'));
+    if (typeof request.input === 'string') {
+      providerBody = Buffer.from(JSON.stringify({ ...request, input: [
+        { role: 'user', content: [{ type: 'input_text', text: request.input }] },
+      ] }));
+    }
+  }
   const grokApiBaseUrl = resolveGrokApiBaseUrl(config);
   attemptMetrics.codexHomePoolSize = grokHomes.length;
   if (grokHomes.length === 0 && !allowGlobalKey) {
@@ -1937,7 +1948,7 @@ const handleGrokBackendProxyRequest = async (
       upstream = await fetch(upstreamUrl, {
         method: req.method,
         headers,
-        body: req.method === 'GET' || req.method === 'HEAD' ? undefined : new Uint8Array(body),
+        body: req.method === 'GET' || req.method === 'HEAD' ? undefined : new Uint8Array(providerBody),
       });
     } catch (error) {
       lastError = error instanceof Error ? error.message : 'Grok upstream request failed.';
@@ -1956,7 +1967,7 @@ const handleGrokBackendProxyRequest = async (
                 ...Object.fromEntries(headers.entries()),
                 Authorization: `Bearer ${retryToken}`,
               },
-              body: req.method === 'GET' || req.method === 'HEAD' ? undefined : new Uint8Array(body),
+              body: req.method === 'GET' || req.method === 'HEAD' ? undefined : new Uint8Array(providerBody),
             });
           } catch (error) {
             lastError = error instanceof Error ? error.message : 'Grok upstream retry failed.';
