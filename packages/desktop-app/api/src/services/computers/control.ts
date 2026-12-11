@@ -91,10 +91,17 @@ export async function executeVmCliControl(input: Record<string, string>, scope: 
     // vm-stop, so confirm each VM recorded running with its engine before listing.
     const engine = desktopVmModule(profile, platform);
     if (engine) for (const computer of list()) {
-      if (computer.state.status !== 'running') continue;
+      const recorded = computer.state.status;
+      if (recorded !== 'running' && recorded !== 'starting') continue;
       const observed = await engine.inspect(computer).catch(() => null);
-      if (observed?.ok && (observed.value === 'stopped' || observed.value === 'setup-stopped'))
-        store.recordVmState(computer.id, 'stopped');
+      if (!observed?.ok) continue;
+      const next = recorded === 'starting' && observed.value === 'running' ? 'running'
+        : recorded === 'running' && (observed.value === 'stopped' || observed.value === 'setup-stopped') ? 'stopped' : null;
+      if (!next) continue;
+      await scope.assertCurrent();
+      // A concurrent start or stop owns its transition. Only reconcile an unchanged, idle catalog.
+      if (!pendingCatalogMutations.has(profile) && list().some(entry => entry.id === computer.id && entry.state.status === recorded))
+        store.recordVmState(computer.id, next);
     }
     return { computers: list() };
   }

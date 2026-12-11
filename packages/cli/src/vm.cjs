@@ -121,12 +121,19 @@ async function setupGuestAccount(configFile, id, values, log) {
   const lifecycle = async () => {
     const current = await control(configFile, 'status').catch(() => null);
     if (current?.running !== true || owner?.pid && current.pid !== owner.pid)
-      return `Aglit Desktop on this host stopped or restarted (for example, to install an update), which also stops the VM. Rerun aglit vm ${id} init.`;
+      return `Setup lost its original Desktop controller. Check aglit vm status ${id} before resuming setup.`;
     const listed = await control(configFile, 'vm-list').catch(() => null);
-    const computer = Array.isArray(listed?.computers) ? listed.computers.find(entry => entry.id === id) : undefined;
-    if (listed && computer?.state?.status !== 'running')
-      return computer ? `The VM is ${computer.state.status} now. Rerun aglit vm ${id} init.` : 'The VM is no longer registered to this Desktop. Run aglit vm list.';
-    return null;
+    if (!Array.isArray(listed?.computers))
+      return `Desktop could not confirm the VM registration. Check aglit vm status ${id} before resuming setup.`;
+    const computer = listed.computers.find(entry => entry.id === id);
+    if (!computer) return 'The VM is no longer registered to this Desktop. Run aglit vm list.';
+    if (computer.state?.status === 'running') return null;
+    // A live guest can remain listed as starting. Confirm its state with the original owner.
+    const observed = await control(configFile, 'vm-status', { id }).catch(() => null);
+    if (observed?.id === id && observed.state === 'running') return null;
+    if (observed?.id === id && ['stopped', 'setup-stopped'].includes(observed.state))
+      return `The VM is stopped. Rerun aglit vm ${id} init.`;
+    return `Desktop lists the VM as ${computer.state?.status ?? 'unknown'} and could not confirm it is ready. Check aglit vm status ${id} before resuming setup.`;
   };
   const guest = async (guestAction, fields = {}) => {
     const result = await control(configFile, 'vm-guest', { id, guest_action: guestAction, ...fields }).catch(async error => {
