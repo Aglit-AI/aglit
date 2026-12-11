@@ -56,7 +56,11 @@ async function packageRuntime(options) {
   const keyStat = fs.lstatSync(options.signingKeyPath);
   if (!keyStat.isFile() || keyStat.isSymbolicLink() || keyStat.size > 16000 ||
       process.platform !== 'win32' && (keyStat.mode & 0o077)) throw Error('Release signing key must be an owner-protected file');
-  const key = crypto.createPrivateKey(fs.readFileSync(options.signingKeyPath));
+  const keyBytes = process.platform === 'win32'
+    ? require('../../../scripts/deploy/pipeline-operator-config.cjs').readOperatorFile(options.signingKeyPath, {bound: true, maximumBytes: 16000, optional: false})
+    : fs.readFileSync(options.signingKeyPath);
+  const key = crypto.createPrivateKey(keyBytes);
+  keyBytes.fill(0);
   const publicKey = crypto.createPublicKey(key).export({ type: 'spki', format: 'pem' });
   if (key.asymmetricKeyType !== 'ed25519' || !publicKey) throw Error('Release signing key must be Ed25519');
   if (baseline.runtimeReleaseKeyId !== sha(crypto.createPublicKey(key).export({ type: 'spki', format: 'der' }))) {

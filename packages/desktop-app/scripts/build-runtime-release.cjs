@@ -20,7 +20,11 @@ async function buildRuntimeRelease(options) {
   if (process.env.AGLIT_RUNTIME_RELEASE_FEED_URL) throw Error('Git runtime feeds are retired');
   const keyStat=fs.lstatSync(options.signingKeyPath);
   if(!keyStat.isFile()||keyStat.isSymbolicLink()||keyStat.size>16000||process.platform!=='win32'&&(keyStat.mode&0o077))throw Error('Protected release signing key required');
-  const key = require('node:crypto').createPrivateKey(fs.readFileSync(options.signingKeyPath));
+  const keyBytes = process.platform === 'win32'
+    ? require('../../../scripts/deploy/pipeline-operator-config.cjs').readOperatorFile(options.signingKeyPath, {bound: true, maximumBytes: 16000, optional: false})
+    : fs.readFileSync(options.signingKeyPath);
+  const key = require('node:crypto').createPrivateKey(keyBytes);
+  keyBytes.fill(0);
   const publicKey = require('node:crypto').createPublicKey(key).export({ type: 'spki', format: 'pem' });
   const { sha } = require('../api/src/services/deploy/runtime-release.cjs');
   if (baselineInfo.runtimeReleaseKeyId !== sha(require('node:crypto').createPublicKey(key).export({ type: 'spki', format: 'der' }))) {

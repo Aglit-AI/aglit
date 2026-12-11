@@ -19,9 +19,10 @@ function configuration(){
  const read=process.platform==='win32'?files.readProtectedWindowsConfiguration:files.read;
  const file=configPath(),saved=read(file);if(!saved)return null;
  const value=JSON.parse(saved.bytes);
- need(exact(value,[...configSchema.required,...(Object.hasOwn(value,'macNotaryProfile')?['macNotaryProfile']:[])])&&value.version===1&&typeof value.repositoryUrl==='string'&&value.repositoryUrl.length<=2048&&
+ need(exact(value,[...configSchema.required,...['macNotaryProfile','windowsRuntimePublisherConfiguration'].filter(key=>Object.hasOwn(value,key))])&&value.version===1&&typeof value.repositoryUrl==='string'&&value.repositoryUrl.length<=2048&&
   [value.nodeExecutable,value.operatorConfigRoot,value.stateDirectory].every(absolute)&&Array.isArray(value.nativeInputs)&&value.nativeInputs.length<=64,'Invalid private Pipeline execution configuration');
  need(value.macNotaryProfile===undefined||process.platform==='darwin'&&typeof value.macNotaryProfile==='string'&&!/[\r\n\0]/.test(value.macNotaryProfile)&&new RegExp(configSchema.properties.macNotaryProfile.pattern).test(value.macNotaryProfile),'Invalid local Mac notarization profile');
+ need(value.windowsRuntimePublisherConfiguration===undefined||process.platform==='win32'&&absolute(value.windowsRuntimePublisherConfiguration),'Invalid original Windows runtime publisher configuration path');
  repositoryIdentity(value.repositoryUrl);
  const seen=new Set();
  for(const input of value.nativeInputs){
