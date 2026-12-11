@@ -56,6 +56,9 @@ async function activateApplication(archive) {
   catch (error) { if (error.code !== 'EEXIST') throw error; }
   const prepared = await control(config, 'application-prepare', { archive_sha256: hash });
   if (!prepared.prepared || !/^[a-f0-9]{40}$/.test(prepared.source || '')) throw Error('Application preparation was not acknowledged');
+  const expectedSource = process.platform === 'win32' ? process.env.AGLIT_PIPELINE_SOURCE_COMMIT : undefined;
+  if (expectedSource !== undefined && prepared.source !== expectedSource)
+    throw Error('Prepared application source differs from the Windows Staging Pipeline source');
   if (prepared.source === before.source) return { updated: false, source: before.source, nativeUpdated: false };
   const activated = await control(config, 'application-activate', { archive_sha256: hash });
   if (activated.busy) return { updated: false, deferred: true, reason: 'active-runtime-work', source: before.source };
