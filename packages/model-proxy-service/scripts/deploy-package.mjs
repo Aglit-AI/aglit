@@ -211,7 +211,8 @@ Object.assign(env, current.environment, {
   MODEL_PROXY_DEPLOY_SERVICE_DIR: current.matchesBuild ? current.directory : `${agle ? '/Users/allen' : '/Users/aglit'}/aglit-model-proxy-${release}`,
   MODEL_PROXY_DEPLOY_LAUNCHD_LABEL: current.matchesBuild ? current.label : `ai.aglit.model-proxy.${release}`,
   MODEL_PROXY_DEPLOY_REFERENCE_LAUNCHD_LABEL: current.label,
-  MODEL_PROXY_SHARED_NODE_RUNTIME: current.nodeRuntime,
+  // The original Agle wrapper uses an older Node. Install the package pin in the new instance.
+  MODEL_PROXY_SHARED_NODE_RUNTIME: agle && current.label === 'ai.aglit.model-proxy' ? '' : current.nodeRuntime,
   ...(agle ? { MODEL_PROXY_BIND_LOOPBACK: '1',
     MODEL_PROXY_GROK_HOMES: current.environment.MODEL_PROXY_GROK_HOMES || current.environment.MODEL_PROXY_GROK_HOME } : {}),
   MODEL_PROXY_PORT: String(current.port), MODEL_PROXY_HTTP2_PORT: String(current.http2),
