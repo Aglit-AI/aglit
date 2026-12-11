@@ -113,6 +113,7 @@ type ServiceConfig = GlmFallbackConfig & {
   grokHome?: string;
   grokHomes?: string[];
   grokAccountHomes?: Record<string, string>;
+  teamGatewayKeys?: Record<string, Record<string, string>>;
   teamClaudeCommands?: Record<string, string>;
   teamGeminiCommands?: Record<string, string>;
   teamGrokHomes?: Record<string, Array<{ home: string; accountId: string }>>;
@@ -2502,7 +2503,8 @@ const signedTeamScope = (headers: IncomingHttpHeaders): SignedTeamScope | undefi
 const verifyDispatch = (
   req: IncomingMessage,
   body: Buffer,
-  config: ServiceConfig
+  config: ServiceConfig,
+  allowTeamGateway = false
 ): { ok: true } | { ok: false; status: number; message: string } => {
   const timestamp = singleHeader(req.headers, 'x-aglit-request-timestamp');
   const nonce = singleHeader(req.headers, 'x-aglit-request-nonce');
@@ -2608,6 +2610,14 @@ const verifyDispatch = (
     (configuredWorkerKey !== '' &&
       configuredWorkerKey !== committedWorkerKey &&
       verifyRsaSha256(configuredWorkerKey, canonical, normalizedSignature));
+  if (!workerSignatureMatches && allowTeamGateway && team &&
+      singleHeader(req.headers, 'x-aglit-company-id') === team.teamId) {
+    const key = config.teamGatewayKeys?.[team.poolId]?.[team.teamId];
+    const pathname = new URL(path, 'http://model-proxy.local').pathname;
+    const catalog = req.method === 'GET' && ['/v1/models', '/backend-api/codex/models'].includes(pathname);
+    const inference = req.method === 'POST' && ['/v1/responses', '/backend-api/codex/responses'].includes(pathname);
+    if ((catalog || inference) && key && verifyRsaSha256(key, canonical, normalizedSignature)) return { ok: true };
+  }
   if (!workerSignatureMatches) {
     return { ok: false, status: 401, message: 'Invalid dispatch signature.' };
   }
@@ -5399,7 +5409,7 @@ const handleProxyRequest = async (
     ? resolveCodexHomeAffinityKey(body, { sessionId })
     : null;
   if (!config.allowUnsignedRequests && !localDispatch) {
-    const verification = verifyDispatch(req, body, config);
+    const verification = verifyDispatch(req, body, config, true);
     if (!verification.ok) {
       console.warn('[ModelProxy] Dispatch verification failed', {
         dispatchId,
@@ -5912,11 +5922,12 @@ export const createModelProxyHttp2Server = (config: ServiceConfig) => {
 
 /** Operator-owned, host-local account bindings. A team grant selects a pool, never a path. */
 function readTeamProviderBindings(file: string | undefined): {
+  gatewayKeys: NonNullable<ServiceConfig['teamGatewayKeys']>;
   grok: NonNullable<ServiceConfig['teamGrokHomes']>;
   gemini: Record<string, string>;
   claude: Record<string, string>;
 } {
-  if (!file) return { grok: {}, gemini: {}, claude: {} };
+  if (!file) return { gatewayKeys: {}, grok: {}, gemini: {}, claude: {} };
   if (realpathSync(file) !== file) throw Error('Original model pool binding file required.');
   const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
@@ -5925,12 +5936,27 @@ function readTeamProviderBindings(file: string | undefined): {
         (info.mode & 0o077) || info.size < 2 || info.size > 65536)
       throw Error('Private model pool binding file required.');
     const value = JSON.parse(readFileSync(fd, 'utf8'));
+    const gatewayKeys: NonNullable<ServiceConfig['teamGatewayKeys']> = Object.create(null);
     const grok: NonNullable<ServiceConfig['teamGrokHomes']> = Object.create(null);
     const claude: Record<string, string> = Object.create(null);
     const gemini: Record<string, string> = Object.create(null);
     for (const [pool, binding] of Object.entries(value)) {
       if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(pool) || pool === 'default' ||
           !binding || typeof binding !== 'object') throw Error('Invalid team provider binding.');
+      if ('teamGatewayKeys' in binding) {
+        const keys = binding.teamGatewayKeys;
+        if (!keys || typeof keys !== 'object' || Array.isArray(keys)) throw Error('Invalid team gateway keys.');
+        const tenants: Record<string, string> = Object.create(null);
+        for (const [teamId, publicKey] of Object.entries(keys)) {
+          if (!teamId || teamId.length > 200 || typeof publicKey !== 'string') throw Error('Invalid team gateway identity.');
+          const der = Buffer.from(normalizePublicKeyMaterial(publicKey), 'base64');
+          const key = createPublicKey({ key: der, format: 'der', type: 'spki' });
+          if (key.asymmetricKeyType !== 'rsa' || (key.asymmetricKeyDetails?.modulusLength ?? 0) < 2048)
+            throw Error('RSA team gateway public key required.');
+          tenants[teamId] = der.toString('base64');
+        }
+        gatewayKeys[pool] = tenants;
+      }
       if ('grok' in binding) {
         if (!Array.isArray(binding.grok) || !binding.grok.length ||
             binding.grok.some(member => typeof member?.home !== 'string' ||
@@ -5950,7 +5976,7 @@ function readTeamProviderBindings(file: string | undefined): {
         commands[pool] = command;
       }
     }
-    return { grok, gemini, claude };
+    return { gatewayKeys, grok, gemini, claude };
   } finally { closeSync(fd); }
 }
 
@@ -6065,6 +6091,7 @@ export const loadConfigFromEnv = (env: NodeJS.ProcessEnv = process.env): Service
       .map(home => home.trim())
       .filter(Boolean),
     grokAccountHomes,
+    teamGatewayKeys: bindings.gatewayKeys,
     teamGeminiCommands: bindings.gemini,
     teamClaudeCommands: bindings.claude,
     teamGrokHomes: { ...parseObjectJson<NonNullable<ServiceConfig['teamGrokHomes']>>(env.MODEL_PROXY_TEAM_GROK_HOMES_JSON), ...bindings.grok },
