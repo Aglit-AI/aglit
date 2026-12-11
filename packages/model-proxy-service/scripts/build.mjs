@@ -15,8 +15,8 @@ const pnpm = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
 execFileSync(pnpm, ['--dir', '../host-setup-shared', 'run', 'build:native'], { stdio: 'inherit' });
 execFileSync(pnpm, ['exec', 'tsc'], { stdio: 'inherit' });
 await build({
-  entryPoints: [resolve(root, 'packages/runtime-api/src/node/providers/antigravity-acp.ts')],
-  outfile: resolve(root, 'packages/model-proxy-service/dist/src/antigravity-acp.js'),
+  entryPoints: ['antigravity-acp', 'claude-pool'].map(name => resolve(root, 'packages/runtime-api/src/node/providers/' + name + '.ts')),
+  outdir: resolve(root, 'packages/model-proxy-service/dist/src'),
   bundle: true, platform: 'node', target: 'node22', format: 'esm',
 });
 if (git(['rev-parse', 'HEAD']) !== source || git(['status', '--porcelain', '--untracked-files=normal'])) {

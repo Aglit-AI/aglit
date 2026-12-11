@@ -113,6 +113,7 @@ type ServiceConfig = GlmFallbackConfig & {
   grokHome?: string;
   grokHomes?: string[];
   grokAccountHomes?: Record<string, string>;
+  teamClaudeCommands?: Record<string, string>;
   teamGeminiCommands?: Record<string, string>;
   teamGrokHomes?: Record<string, Array<{ home: string; accountId: string }>>;
   grokOAuthTokenUrl?: string;
@@ -4431,6 +4432,17 @@ const handleCodexBackendProxyRequest = async (
     return;
   }
 
+  if (req.method === 'GET' && req.url?.split('?')[0] === '/v1/models' && upstream.ok) {
+    const catalog = recordValue(await upstream.json());
+    if (!Array.isArray(catalog?.models)) {
+      json(res, 502, { error: 'Native model catalog unavailable.' });
+      return;
+    }
+    const ids = catalog.models.map((item: Record<string, unknown>) => item?.slug || item?.id || item?.model)
+      .filter((id: unknown): id is string => typeof id === 'string' && id.length > 0);
+    json(res, 200, { object: 'list', data: ids.map((id: string) => ({ id, object: 'model', owned_by: 'openai' })) });
+    return;
+  }
   await pipeUpstreamResponse(req, res, upstream, responseMetrics);
 };
 
@@ -5413,12 +5425,14 @@ const handleProxyRequest = async (
     const grokRequest = req.method === 'POST' && isGrokRequestedModel(requestedModel);
     const geminiCommand = req.method === 'POST' && teamScope && /^gemini-[a-z0-9.-]+$/i.test(requestedModel ?? '')
       ? config.teamGeminiCommands?.[teamScope.poolId] : undefined;
+    const claudeCommand = req.method === 'POST' && teamScope && /^claude-[a-z0-9.-]+$/i.test(requestedModel ?? '')
+      ? config.teamClaudeCommands?.[teamScope.poolId] : undefined;
     const requiresOAuthAccount = /^(?:models\/)?(?:claude|gemini)(?:[-\/]|$)/i.test(requestedModel ?? '');
     const teamGrokHomes = grokRequest && teamScope ? resolveTeamGrokHomes(config, teamScope.poolId) : new Map<string, string>();
     if (!teamDispatch || !teamScope || config.allowUnsignedRequests || config.backend !== 'codex' ||
-        codexPool.poolId === 'default' || (!geminiCommand && (grokRequest ? teamGrokHomes.size === 0 : codexPool.homes.length === 0)) ||
+        codexPool.poolId === 'default' || (!claudeCommand && !geminiCommand && (grokRequest ? teamGrokHomes.size === 0 : codexPool.homes.length === 0)) ||
         codexPool.poolId !== teamScope.poolId || !allowedPath ||
-        (req.method === 'POST' && (!requestedModel || (requiresOAuthAccount && !geminiCommand) ||
+        (req.method === 'POST' && (!requestedModel || (requiresOAuthAccount && !geminiCommand && !claudeCommand) ||
           requestedModel === GLM_FALLBACK_MODEL))) {
       json(res, 403, { error: 'team_pool_unavailable', message: 'The Aglit Account Pool is unavailable for this request.' });
       return;
@@ -5432,6 +5446,23 @@ const handleProxyRequest = async (
     }
     if (!config.teamUsagePath) {
       json(res, 503, { error: 'team_pool_unavailable', message: 'Team usage accounting is not configured.' });
+      return;
+    }
+    if (claudeCommand) {
+      const controller = new AbortController();
+      const cancel = () => controller.abort();
+      res.once('close', cancel);
+      try {
+        const adapterPath = './claude-pool.js';
+        const { dispatchClaudePool } = await import(adapterPath);
+        attemptMetrics.routedModel = requestedModel;
+        attemptMetrics.upstreamAttempts += 1;
+        const response = await dispatchClaudePool(claudeCommand, JSON.parse(body.toString('utf8')), controller.signal);
+        await pipeUpstreamResponse(req, res, response, responseMetrics);
+      } catch {
+        if (!res.headersSent && !res.destroyed) json(res, 503, { error: 'team_claude_unavailable' });
+        else if (!res.destroyed) res.destroy();
+      } finally { res.off('close', cancel); }
       return;
     }
     if (geminiCommand) {
@@ -5883,8 +5914,9 @@ export const createModelProxyHttp2Server = (config: ServiceConfig) => {
 function readTeamProviderBindings(file: string | undefined): {
   grok: NonNullable<ServiceConfig['teamGrokHomes']>;
   gemini: Record<string, string>;
+  claude: Record<string, string>;
 } {
-  if (!file) return { grok: {}, gemini: {} };
+  if (!file) return { grok: {}, gemini: {}, claude: {} };
   if (realpathSync(file) !== file) throw Error('Original model pool binding file required.');
   const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
@@ -5894,6 +5926,7 @@ function readTeamProviderBindings(file: string | undefined): {
       throw Error('Private model pool binding file required.');
     const value = JSON.parse(readFileSync(fd, 'utf8'));
     const grok: NonNullable<ServiceConfig['teamGrokHomes']> = Object.create(null);
+    const claude: Record<string, string> = Object.create(null);
     const gemini: Record<string, string> = Object.create(null);
     for (const [pool, binding] of Object.entries(value)) {
       if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(pool) || pool === 'default' ||
@@ -5905,18 +5938,19 @@ function readTeamProviderBindings(file: string | undefined): {
           throw Error('Invalid team Grok binding.');
         grok[pool] = binding.grok;
       }
-      if ('geminiCommand' in binding) {
-        const command = binding.geminiCommand;
+      for (const [key, commands] of [['geminiCommand', gemini], ['claudeCommand', claude]] as const) {
+        if (!(key in binding)) continue;
+        const command = (binding as Record<string, unknown>)[key];
         if (typeof command !== 'string' || realpathSync(command) !== command)
-          throw Error('Original Gemini executable required.');
+          throw Error('Original provider executable required.');
         const executable = lstatSync(command);
         if (!executable.isFile() || ![0, info.uid].includes(executable.uid) ||
             (executable.mode & 0o022) || !(executable.mode & 0o111))
-          throw Error('Protected Gemini executable required.');
-        gemini[pool] = command;
+          throw Error('Protected provider executable required.');
+        commands[pool] = command;
       }
     }
-    return { grok, gemini };
+    return { grok, gemini, claude };
   } finally { closeSync(fd); }
 }
 
@@ -6032,6 +6066,7 @@ export const loadConfigFromEnv = (env: NodeJS.ProcessEnv = process.env): Service
       .filter(Boolean),
     grokAccountHomes,
     teamGeminiCommands: bindings.gemini,
+    teamClaudeCommands: bindings.claude,
     teamGrokHomes: { ...parseObjectJson<NonNullable<ServiceConfig['teamGrokHomes']>>(env.MODEL_PROXY_TEAM_GROK_HOMES_JSON), ...bindings.grok },
     grokOAuthTokenUrl: env.MODEL_PROXY_GROK_OAUTH_TOKEN_URL?.trim() || DEFAULT_GROK_OAUTH_TOKEN_URL,
     grokOAuthClientId: env.MODEL_PROXY_GROK_OAUTH_CLIENT_ID?.trim() || DEFAULT_GROK_OAUTH_CLIENT_ID,
