@@ -137,7 +137,7 @@ export async function aglitAccountPoolConnections(deps: {
         ? { ...body, input: [{ role: 'user', content: [{ type: 'input_text', text: body.input }] }] }
         : body));
       const url = new URL(`${modelsBaseUrl()}/team-pool`);
-      const response = await fetch(url, {
+      let response = await fetch(url, {
         method: 'POST', redirect: 'error', body: payload,
         signal: AbortSignal.any([signal, AbortSignal.timeout(300_000)]),
         headers: {
@@ -148,6 +148,18 @@ export async function aglitAccountPoolConnections(deps: {
       });
       // A revoked team grant or removed device shows up here; refresh the offer next time.
       if ([401, 403, 404].includes(response.status)) cached = undefined;
+      if (response.status === 404 && response.headers.get('content-type')?.includes('application/json')) {
+        const rejection = await response.clone().json().catch(() => null);
+        if (rejection?.error?.code === 'team_pool_route_unavailable') {
+          // A gateway rolled back between discovery and dispatch. It rejected
+          // this route before inference, so the original turn can retry safely.
+          await response.body?.cancel();
+          response = Response.json({ error: {
+            type: 'aglit_model_proxy_error', code: 'team_pool_route_unavailable', fallback_allowed: false,
+            message: 'The Aglit Account Pool gateway is temporarily unable to serve this chat.',
+          } }, { status: 503, headers: { 'retry-after': '15' } });
+        }
+      }
       return { response, release: async () => { await response.body?.cancel().catch(() => undefined); } };
     },
   }];
