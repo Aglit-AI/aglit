@@ -24,7 +24,17 @@ export function resumeInterruptedVmsAfterStartup(storage: FileStorageManager): v
 async function run(storage: FileStorageManager): Promise<void> {
   let resumed: Awaited<ReturnType<typeof resumeVmsInterruptedByHost>>;
   try {
-    resumed = await resumeVmsInterruptedByHost();
+    const identity = readInstalledEmployeeIdentity(storage.userDataPath);
+    if (!identity || storage.userDataPath !== process.env.AGLIT_USER_DATA_PATH) return;
+    resumed = await resumeVmsInterruptedByHost({
+      employeeId: identity.employeeId,
+      async assertCurrent() {
+        const current = readInstalledEmployeeIdentity(storage.userDataPath);
+        if (current?.employeeId !== identity.employeeId || current.deviceId !== identity.deviceId ||
+            current.deviceIdentityFingerprint !== identity.deviceIdentityFingerprint)
+          throw Error('The VM owner changed during startup recovery.');
+      },
+    });
   } catch (error) {
     console.warn('[ComputerResume] Interrupted VM check failed:', error instanceof Error ? error.message : 'unavailable');
     return;

@@ -567,7 +567,26 @@ function runtimeStopped(installed) {
 // Restarting Desktop restarts its Windows guests, and a guest can be a
 // Production VM (Eglit hosts one). An update must never restart a running guest,
 // idle or not: hold for every running engine of this Desktop.
-function windowsGuestRestartHold(installed, desktopPid) {
+function guestRestartHold(installed, desktopPid) {
+  if (process.platform === 'darwin') {
+    // The VZ service itself is reparented to launchd. Its store-vm-engine
+    // controller is a direct child of the exact Desktop asked to retire.
+    try {
+      const rows = execFileSync('/bin/ps', ['-axo', 'pid=,ppid=,comm='], {
+        encoding: 'utf8', timeout: 15000, maxBuffer: 8 * 1024 ** 2,
+      }).trim().split('\n');
+      let foundDesktop = false;
+      for (const row of rows) {
+        const processRow = /^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(row);
+        if (!processRow) return 'macOS VM activity to be confirmed';
+        const [, pid, parent, executable] = processRow;
+        if (Number(parent) === desktopPid && path.basename(executable.trim()) === 'store-vm-engine')
+          return 'the running macOS VM to stop';
+        if (Number(pid) === desktopPid) foundDesktop = true;
+      }
+      return foundDesktop ? null : 'macOS VM activity to be confirmed';
+    } catch { return 'macOS VM activity to be confirmed'; }
+  }
   if (process.platform !== 'win32') return null;
   const powershell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe');
   const script = `$ErrorActionPreference = 'Stop'
@@ -847,13 +866,13 @@ async function activatePreparedUpdate({prepared, installed, cli, cancelled, sele
     const {candidate, runtime} = prepared; validatePointer(candidate);
     need(runtime.executable.startsWith(path.join(installation.root, 'runtimes') + path.sep), 'Invalid staged Desktop generation');
     installation.canonical(runtime.executable);
-    // A running Windows guest holds the restart. Re-check that hold before the
+    // A running guest holds the restart. Re-check that hold before the
     // multi-minute preparation (signature check, cache and execution warm-up),
     // which otherwise repeated every retry on a busy build host for nothing.
-    if (process.platform === 'win32' && prepared.activation === 'next-launch' && prepared.waiting?.reason === 'the running Windows VM to stop') {
+    if (prepared.activation === 'next-launch' && ['the running Windows VM to stop', 'the running macOS VM to stop'].includes(prepared.waiting?.reason)) {
       const running = await control(path.join(installation.profile, 'ipc/sdk-ipc.json'), 'status').catch(() => null);
       if (Number.isSafeInteger(running?.pid) && running.version === installed.version &&
-        windowsGuestRestartHold(installed, running.pid) === prepared.waiting.reason) {
+        guestRestartHold(installed, running.pid) === prepared.waiting.reason) {
         return {updated: false, version: cli.version, runtimeUpdated: false, runtimeStaged: true,
           availableRuntimeVersion: runtime.version, activation: 'next-launch', runtimePid: running.pid,
           stagedUpdate: stagedWaitMessage(prepared.waiting), softwareRetention: collectSoftwareRetention()};
@@ -910,7 +929,7 @@ async function activatePreparedUpdate({prepared, installed, cli, cancelled, sele
           'Authenticated installed runtime identity required before restart');
         // Builds older than the update handoff do not answer update-status.
         const ready = await control(config, 'update-status').catch(() => null);
-        const guestHold = windowsGuestRestartHold(installed, original.pid);
+        const guestHold = guestRestartHold(installed, original.pid);
         if (guestHold) return stageForNextLaunch({busyReason: guestHold});
         if (ready?.restartOnUpdate !== true || ready.pid !== original.pid) {
           // A Desktop that cannot restart for updates would otherwise keep an

@@ -10997,6 +10997,10 @@ async function initializeServices() {
 
       // Electron owns its HTTP startup; the standalone API entry point is not invoked here.
       startDevLogJanitor();
+      if (isDirectVmOwner()) {
+        const { resumeInterruptedVmsAfterStartup } = await import('../api/src/services/computers/interrupted-vm-resume');
+        resumeInterruptedVmsAfterStartup(storageManager);
+      }
       // Resume the shared device-owned sync engine in Electron as in API bootstrap.
       folderSync(storageManager);
 

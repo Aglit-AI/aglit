@@ -228,7 +228,7 @@ export async function executeComputerCatalogControl(input: Record<string, string
  * until someone starts it by hand. A VM that its guest or a person shut down is
  * left stopped: its engine exited while the Desktop watched and removed the record.
  */
-export async function resumeVmsInterruptedByHost(): Promise<Array<{ computer: VmComputer; result: VmResult }>> {
+export async function resumeVmsInterruptedByHost(scope: DesktopVmScope): Promise<Array<{ computer: VmComputer; result: VmResult }>> {
   const profile = process.env.AGLIT_USER_DATA_PATH;
   const platform = process.platform;
   // Windows: the engine's leftover running record. macOS: the RAM image the
@@ -241,16 +241,23 @@ export async function resumeVmsInterruptedByHost(): Promise<Array<{ computer: Vm
   // vm-list after startup may already have recorded the dead engine as stopped.
   // 'starting' counts too: a Windows guest whose host enrollment check never
   // finished stays 'starting', and an update then left it stopped (Eglit, 2026-12-08).
-  for (const computer of new ComputerStore(profile).list().computers) {
-    if (computer.kind !== 'vm' || computer.platform !== platform || !['running', 'starting', 'stopped'].includes(computer.state.status)) continue;
-    if (!await vm.interruptedByHost(computer)) continue;
-    let result: VmResult;
+  const store = new ComputerStore(profile);
+  const interrupted = vm.interruptedByHost.bind(vm);
+  for (const candidate of store.list().computers) {
+    if (candidate.kind !== 'vm' || candidate.platform !== platform || candidate.employeeId !== scope.employeeId) continue;
     try {
-      result = await executeComputerCatalogControl({ action: 'computers-start', id: computer.id }) as VmResult;
+      await serializeCatalogMutation(profile, async () => {
+        await scope.assertCurrent();
+        const computer = store.list().computers.find(entry => entry.id === candidate.id);
+        if (computer?.kind !== 'vm' || computer.platform !== platform || computer.employeeId !== scope.employeeId ||
+            !['running', 'starting', 'stopped'].includes(computer.state.status) || !await interrupted(computer)) return;
+        const result = await mutateComputerCatalog({ action: 'computers-start', id: computer.id }, profile, store, scope) as VmResult;
+        resumed.push({ computer, result });
+      });
     } catch (error) {
-      result = { ok: false, code: 'engine-failed', reason: error instanceof Error ? error.message : 'The VM could not be started.' };
+      resumed.push({ computer: candidate, result: { ok: false, code: 'engine-failed',
+        reason: error instanceof Error ? error.message : 'The VM could not be started.' } });
     }
-    resumed.push({ computer, result });
   }
   return resumed;
 }
