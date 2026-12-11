@@ -5946,8 +5946,6 @@ function ResolvedRemoteChatPage({
     remoteResolvedContext?.resolvedEmployeeId,
     isAuditMode,
     includeFullToolDataForAudit,
-    remoteNewChatLaunchGateVersion,
-    pendingLaunchState,
     t,
   ]);
 
