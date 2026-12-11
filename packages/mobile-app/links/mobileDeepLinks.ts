@@ -88,6 +88,19 @@ export function parseDeepLink(url: string): DeepLinkTarget {
   const teamId = parseTeamInvitationUrl(url);
   if (teamId) return { type: 'invitation', teamId };
   try {
+    if (url.startsWith('/chats?')) {
+      const relative = new URL(url, 'https://relative.invalid');
+      const chat = parseChatRoute(relative.pathname, relative.searchParams);
+      if (!chat?.employeeId || !chat.sessionId || !chat.deviceId) return null;
+      const mode = relative.searchParams.get('mode');
+      return {
+        type: 'session',
+        employeeId: chat.employeeId,
+        deviceId: chat.deviceId,
+        sessionId: chat.sessionId,
+        mode: isValidChatModeParam(mode) ? mode : null,
+      };
+    }
     const parsed = parseNativeAglitUrl(url);
     if (!parsed) {
       return null;

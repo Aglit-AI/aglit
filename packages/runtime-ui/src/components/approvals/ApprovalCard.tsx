@@ -2,6 +2,7 @@ import { NotificationActions } from '../notifications/NotificationActions';
 import { type ReactNode, useEffect, useState } from 'react';
 import type { SessionPausedAction } from '@aglit-ai/types';
 import { MousePointerClick } from 'lucide-react';
+import { openExpandableMediaDialog } from '../shared/ExpandableSecureMedia';
 import { SecureImage } from '../shared/SecureMedia';
 import type { ApprovalPreview } from '../chat/dialog/approvalPreview';
 import { ApprovalActions } from './ApprovalActions';
@@ -80,7 +81,16 @@ export function ApprovalCard({
     {!target && toolExecution ? <ApprovalToolPreview execution={toolExecution} sessionId={approval.sessionId} />
       : subject && subject !== question && <p className={`line-clamp-2 break-all font-mono text-xs ${muted}`}>{subject}</p>}
     {target?.frameSrc && <figure data-swipe-ignore className="relative max-w-[11rem] overflow-hidden rounded-lg bg-black shadow-[0_0_0_0.5px_rgba(15,23,42,0.18),0_6px_16px_-10px_rgba(0,0,0,0.45)]">
-      <div className="relative">
+      <button type="button" aria-label="Enlarge approval screenshot" aria-haspopup="dialog"
+        className="relative block w-full cursor-zoom-in focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-white"
+        onClick={(event) => {
+          event.stopPropagation();
+          openExpandableMediaDialog({
+            src: target.frameSrc ?? undefined,
+            kind: 'image',
+            title: target.streamLabel ? `Approval screenshot: ${target.streamLabel.split('\n')[0]}` : 'Approval screenshot',
+          });
+        }}>
         <SecureImage src={target.frameSrc} alt={target.streamLabel ? `Screen: ${target.streamLabel}` : 'The screen this acts on'}
           className="block h-auto w-full" loading="eager"
           errorFallback={<OnImageFailure onFail={() => setFailedFrame(target.frameSrc ?? undefined)} />} />
@@ -89,7 +99,7 @@ export function ApprovalCard({
           <span className="absolute inset-0 animate-ping rounded-full bg-red-500/60" />
           <span className="absolute inset-1 rounded-full border-2 border-white bg-red-500 shadow-[0_0_0_2px_rgba(0,0,0,0.25)]" />
         </span>}
-      </div>
+      </button>
       {(target.streamLabel || target.overlay) && <figcaption className="flex items-center gap-1 truncate bg-black/70 px-2 py-0.5 text-[10px] font-medium text-white">
         {target.overlay && <MousePointerClick size={11} aria-hidden="true" />}
         {[target.overlay ? 'Clicks here' : null, target.streamLabel?.split('\n')[0]].filter(Boolean).join(' · ')}

@@ -4698,13 +4698,17 @@ export class TaskExecutionService {
       });
       if (!paused) throw new Error(`Durable run ${run.id} changed before provider release.`);
     }
-    await this.taskService.updateTask(task.id, {
+    const parked = await this.taskService.updateTask(task.id, {
       status: 'paused',
       nextRunAt: null,
       waitingReason: run.waitReason || reason,
       waitingResourceKey: run.resourceKey,
       waitingCondition: run.waitCondition,
-    });
+    }, undefined, { preserveCompleted: true });
+    if (isTaskTerminalForAutomaticScheduling(parked)) {
+      await this.retirePausedRunsForTerminalTask(parked);
+      return null;
+    }
     await this.durableRuntime.appendEvent({
       runId: run.id,
       type: 'run.provider_released',
@@ -4767,13 +4771,17 @@ export class TaskExecutionService {
         resourceKey,
       }));
     if (!paused) throw new Error(`Durable run ${run.id} could not be paused atomically.`);
-    await this.taskService.updateTask(input.task.id, {
+    const parked = await this.taskService.updateTask(input.task.id, {
       status: 'paused',
       nextRunAt: null,
       waitingReason: input.reason,
       waitingResourceKey: resourceKey ?? null,
       waitingCondition: input.condition,
-    });
+    }, undefined, { preserveCompleted: true });
+    if (isTaskTerminalForAutomaticScheduling(parked)) {
+      await this.retirePausedRunsForTerminalTask(parked);
+      throw new Error('Task closed before the wait was registered.');
+    }
     if (run.sessionId) {
       const externalPause = input.callerSessionId !== run.sessionId;
       if (externalPause) {
@@ -5002,13 +5010,17 @@ export class TaskExecutionService {
     // Publish the active task state before reopening the durable row. Recovery maintenance uses
     // this record as the pause authority, so the reverse order leaves a window where a stale
     // maintenance pass can immediately put the just-resumed run back into `paused`.
-    await this.taskService.updateTask(task.id, {
+    const resumed = await this.taskService.updateTask(task.id, {
       status: 'active',
       nextRunAt: null,
       waitingReason: null,
       waitingResourceKey: null,
       waitingCondition: null,
-    });
+    }, undefined, { preserveCompleted: Boolean(options.automaticWait) });
+    if (isTaskTerminalForAutomaticScheduling(resumed)) {
+      await this.retirePausedRunsForTerminalTask(resumed);
+      return null;
+    }
     const durableReopened = resumeSucceededRun
       ? await this.durableRuntime.reopenSucceededContinuation(run.id)
       : await this.durableRuntime.resume(run.id);
@@ -5019,7 +5031,7 @@ export class TaskExecutionService {
       await this.taskService.updateTask(task.id, {
         status: task.status,
         nextRunAt: null,
-      });
+      }, undefined, { preserveCompleted: true });
       return null;
     }
     appendTaskSchedulerDebugLog('durable_runtime.resume_committed', {
@@ -7366,7 +7378,7 @@ export class TaskExecutionService {
               type: 'resource_available',
               resource_key: durableRun.resourceKey,
             },
-          });
+          }, undefined, { preserveCompleted: true });
           await this.durableRuntime.appendEvent({
             runId,
             type: 'run.waiting_for_resource',

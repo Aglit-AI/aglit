@@ -91,7 +91,7 @@ export function useTaskMoreActions({ row, disabled = false, taskActionsDisabled 
       focusMenu.current = !open;
     }
     setOpen(true);
-    if (pin && open) cancelRef.current?.parentElement?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
+    if (pin && open) cancelRef.current?.closest('[role="group"]')?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
   };
   const scheduleHoverClose = (event: PointerEvent) => {
     if (event.pointerType !== 'mouse' || pinned.current) return;
@@ -137,22 +137,27 @@ export function useTaskMoreActions({ row, disabled = false, taskActionsDisabled 
           onSend={onSend} onCompleted={() => { pinned.current = false; setOpen(false); onResolved(); }} ticket={ticket} onOutcome={setOutcome} />
         : <div className={step === 'cancel' ? 'grid grid-cols-2 items-start' : undefined}>
           <div role="group" aria-label="Task actions" className="min-w-0">
-            <button ref={node => {
+            <div className="flex" onPointerEnter={event => {
+              if (event.pointerType === 'mouse' && !locked && !taskActionsDisabled && taskId && step !== 'cancel') showReasons(false);
+            }}>
+              <button ref={node => {
               cancelRef.current = node;
               if (!node || !focusMenu.current) return;
               focusMenu.current = false;
-              (node.disabled ? node.parentElement?.querySelector<HTMLButtonElement>('button:not(:disabled)') : node)?.focus();
-            }} type="button" className={`${menuItemClass} text-[var(--aglit-color-danger)]`}
-              disabled={locked || taskActionsDisabled || !taskId} aria-expanded={step === 'cancel'} aria-controls={step === 'cancel' ? `${menuId}-cancel` : undefined}
-              onPointerEnter={event => { if (event.pointerType === 'mouse' && step !== 'cancel') showReasons(false); }}
+              (node.disabled ? node.closest('[role="group"]')?.querySelector<HTMLButtonElement>('button:not(:disabled)') : node)?.focus();
+            }} type="button" className={`${menuItemClass} min-w-0 flex-1 text-[var(--aglit-color-danger)]`}
+              disabled={locked || taskActionsDisabled || !taskId}
               onKeyDown={event => {
                 if (event.key !== 'ArrowRight') return;
                 event.preventDefault();
                 showReasons(true);
               }}
-              onClick={() => showReasons(true)}>
-              {TASK_LIFECYCLE_ACTIONS[0].buttonTitle}<ChevronRight size={14} className="ml-auto shrink-0" aria-hidden="true" />
-            </button>
+              onClick={() => cancel('cancelled')}>{TASK_LIFECYCLE_ACTIONS[0].buttonTitle}</button>
+              <button type="button" className={`${menuItemClass} !w-11 shrink-0 justify-center`}
+                disabled={locked || taskActionsDisabled || !taskId} aria-label="Choose a cancellation reason"
+                aria-expanded={step === 'cancel'} aria-controls={step === 'cancel' ? `${menuId}-cancel` : undefined}
+                onClick={() => showReasons(true)}><ChevronRight size={14} aria-hidden="true" /></button>
+            </div>
             <button type="button" className={menuItemClass} disabled={locked || taskActionsDisabled} onPointerEnter={hoverMainItem}
               onClick={() => { pinned.current = true; setStep('reassign'); }}>{TASK_LIFECYCLE_ACTIONS[1].buttonTitle}</button>
             <button type="button" className={menuItemClass} disabled={locked || taskActionsDisabled || !taskId} onPointerEnter={hoverMainItem} onClick={complete}>
@@ -176,7 +181,6 @@ export function useTaskMoreActions({ row, disabled = false, taskActionsDisabled 
                 node.focus();
               } : undefined} type="button" className={menuItemClass} disabled={locked} onClick={() => cancel(resolution)}>{reason}</button>
             ))}
-            <button type="button" className={menuItemClass} disabled={locked} onClick={() => cancel('cancelled')}>Skip reason</button>
           </div>}
         </div>}
       </div>
