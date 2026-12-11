@@ -15,6 +15,8 @@
     "smoke": "tsx scripts/smoke.ts",
     "summarize:usage": "node scripts/summarize-usage.mjs",
     "deploy": "node scripts/deploy-package.mjs",
+    "deploy:check-agle": "node scripts/agle-release.mjs check",
+    "deploy:agle": "node scripts/agle-release.mjs promote",
     "deploy:verify-production": "node scripts/deploy-package.mjs --verify-production"
   },
   "dependencies": {

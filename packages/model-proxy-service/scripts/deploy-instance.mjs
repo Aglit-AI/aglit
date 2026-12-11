@@ -650,8 +650,8 @@ if [ -z "$configured_team_pool_ids" ] && [ -f "$configuration_plist" ]; then
 fi
 configured_team_usage_path=${JSON.stringify(teamUsagePath || '')}
 configured_team_grok_homes_json=""
-if [ -f "$plist" ] && [ ! -L "$plist" ] && [ "$(stat -f %u "$plist")" = "$(id -u)" ]; then
-  configured_team_grok_homes_json="$(/usr/libexec/PlistBuddy -c "Print :EnvironmentVariables:MODEL_PROXY_TEAM_GROK_HOMES_JSON" "$plist" 2>/dev/null || true)"
+if [ -f "$configuration_plist" ] && [ ! -L "$configuration_plist" ] && [ "$(stat -f %u "$configuration_plist")" = "$(id -u)" ]; then
+  configured_team_grok_homes_json="$(/usr/libexec/PlistBuddy -c "Print :EnvironmentVariables:MODEL_PROXY_TEAM_GROK_HOMES_JSON" "$configuration_plist" 2>/dev/null || true)"
 fi
 if [ -z "$configured_team_usage_path" ] && [ -f "$configuration_plist" ]; then
   configured_team_usage_path="$(/usr/libexec/PlistBuddy -c 'Print :EnvironmentVariables:MODEL_PROXY_TEAM_USAGE_PATH' "$configuration_plist" 2>/dev/null || true)"
@@ -771,7 +771,7 @@ if [ -n "$configured_force_reasoning_effort" ]; then
 fi
 cat >> "$plist" <<PLIST
     <key>MODEL_PROXY_HOST</key>
-    <string>0.0.0.0</string>
+    <string>${process.env.MODEL_PROXY_BIND_LOOPBACK === '1' ? '127.0.0.1' : '0.0.0.0'}</string>
     <key>MODEL_PROXY_PORT</key>
     <string>$HTTP_PORT</string>
     <key>MODEL_PROXY_HTTP2_PORT</key>
