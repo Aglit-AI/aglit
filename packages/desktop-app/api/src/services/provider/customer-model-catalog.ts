@@ -1,6 +1,7 @@
 import { resolveModelExecutionSelection } from '@aglit-ai/runtime-api/provider/account-model';
 import { CLAUDE_CODE_CONNECTION_ID } from './claude-code-invocation';
 import { isProviderDefaultModelSelection } from '@aglit-ai/types';
+import { AGLIT_ACCOUNT_POOL_CONNECTION_ID } from './aglit-account-pool-connection';
 import type { FileStorageManager } from '../core/file-storage-manager';
 type Model = Readonly<{ id: string; name: string; provider: string }>;
 export type CustomerModelCatalog = Readonly<{ models: readonly Model[]; defaultModel: string | null }>;
@@ -120,31 +121,22 @@ export const readCustomerModelCatalog = (connectionId?: string, model?: string |
   shared.binding ? shared.binding.read(connectionId, connectionId && isCustomerCatalogModelId(model) ? model : undefined) : Promise.resolve(null);
 
 // An enrolled guest can select its team's pool before it has a local provider.
-export async function guestTeamPoolServesModel(storage: FileStorageManager, connectionId: string, provider: string, model: string) {
-  if (!shared.binding || !isCustomerCatalogModelId(model)) return false;
+export async function guestManagedPoolServesModel(storage: FileStorageManager, provider: string, model: string) {
   const binding = shared.binding;
-  const [{ currentEnrollmentTeam }, { teamPoolId }, { getLocalSessionDeviceId }, { discoverExplicitModelRoute }] = await Promise.all([
-    import('../remote/team-enrollment-trust'), import('./team-model-account-pool'),
-    import('@aglit-ai/runtime-api/node/conversations/session-config-utils'), import('./model-connection-broker'),
-  ]);
-  const device = getLocalSessionDeviceId();
-  const matchesTeam = async () => {
-    await binding.assertOwner();
-    const team = await currentEnrollmentTeam(storage, device, 'required');
-    await binding.assertOwner();
-    return team && teamPoolId(team.teamId) === connectionId && getLocalSessionDeviceId() === device && shared.binding === binding;
-  };
-  if (!await matchesTeam()) return false;
-  const route = await discoverExplicitModelRoute(storage, { model, provider, endpointId: connectionId, useModelProxy: true });
-  return route.provider === provider && Boolean(await matchesTeam());
+  if (!binding || !isCustomerCatalogModelId(model)) return false;
+  const { managedPoolServesGuestModel } = await import('./aglit-account-pool-connection');
+  await binding.assertOwner();
+  const available = await managedPoolServesGuestModel(storage.userDataPath, provider, model);
+  await binding.assertOwner();
+  return available && shared.binding === binding;
 }
 
 export async function assertCustomerModelSelection(provider: unknown, model: unknown, useModelProxy?: boolean, connectionId?: string): Promise<void> {
   if (!shared.binding) return;
-  if (process.env.AGLIT_LOCAL_GUEST === '1' && useModelProxy && connectionId?.startsWith('local:team-pool:')) {
+  if (process.env.AGLIT_LOCAL_GUEST === '1' && useModelProxy && connectionId === AGLIT_ACCOUNT_POOL_CONNECTION_ID) {
     const { container } = await import('tsyringe');
     if (typeof provider === 'string' && typeof model === 'string' &&
-        await guestTeamPoolServesModel(container.resolve<FileStorageManager>('StorageManager'), connectionId, provider, model)) return;
+        await guestManagedPoolServesModel(container.resolve<FileStorageManager>('StorageManager'), provider, model)) return;
     throw new Error('Selected model is unavailable for the enrolled team');
   }
   let selectedConnectionId:string|undefined;

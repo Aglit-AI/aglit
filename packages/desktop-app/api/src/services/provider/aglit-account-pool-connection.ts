@@ -78,6 +78,14 @@ async function readTeamPool(userDataPath: string, force = false): Promise<TeamPo
   return value;
 }
 
+// Setup needs a fresh, device-signed grant before recording a pool selection.
+export async function managedPoolServesGuestModel(userDataPath: string, provider: string, model: string) {
+  const deviceId = getLocalSessionDeviceId();
+  const grant = await readTeamPool(userDataPath, true);
+  return Boolean(deviceId && getLocalSessionDeviceId() === deviceId &&
+    grant?.models.some(entry => entry.id === model && entry.provider === provider));
+}
+
 export async function aglitAccountPoolConnections(deps: {
   userDataPath: string;
   assertOwner(): Promise<unknown>;
