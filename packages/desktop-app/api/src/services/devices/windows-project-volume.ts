@@ -20,6 +20,17 @@ function mappingTurn(): Promise<() => void> {
   return previous.then(() => release);
 }
 
+// Windows accepts IPv6 literals in UNC server names with hyphens in place of
+// colons. The leading zeroes give each SMB credential session its own spelling
+// of ::1 without requiring the machine to resolve wildcard .localhost names.
+function ipv6LoopbackName(id: number): string {
+  const fields = Array.from({ length: 8 }, (_, index) => {
+    const width = 1 + ((id >>> (index * 2)) & 3);
+    return (index === 7 ? '1' : '0').padStart(width, '0');
+  });
+  return fields.join('-') + '.ipv6-literal.net';
+}
+
 /**
  * Map the project share to a drive letter. `preferred` is the letter this project had
  * before: reusing it keeps a running agent's project path (for example `P:\`) valid
@@ -31,12 +42,7 @@ export async function mapWindowsProject(stream: Duplex, share: string, user: str
   if (process.platform !== 'win32') throw Error('Windows SMB mapping required');
   // Windows caches SMB credentials by server name across ports. Use a fresh
   // local name for each tunnel, because the project password changes on reconnect.
-  const host = '127.0.0.1';
   const serverName = 'aglit-project-' + randomBytes(8).toString('hex') + '.localhost';
-  const addresses = await lookup(serverName, { all: true });
-  if (!addresses.some(address => address.address === host) ||
-      addresses.some(address => address.address !== host && address.address !== '::1'))
-    throw Error('Windows project hostname did not resolve to the local computer');
   let connection: net.Socket | undefined;
   const server = net.createServer(socket => {
     if (connection) { socket.destroy(); return; }
@@ -50,7 +56,10 @@ export async function mapWindowsProject(stream: Duplex, share: string, user: str
   const stop = () => { server.close(); connection?.destroy(); };
   let release: (() => void) | undefined;
   try {
-    server.listen(0, host);
+    const addresses = await lookup(serverName, { all: true }).catch(() => []);
+    const useLocalhost = addresses.some(entry => entry.address === '127.0.0.1') &&
+      addresses.every(entry => entry.address === '127.0.0.1' || entry.address === '::1');
+    server.listen(0, useLocalhost ? '127.0.0.1' : '::1');
     await once(server, 'listening');
     const address = server.address();
     if (!address || typeof address === 'string') throw Error('Private SMB listener unavailable');
@@ -60,13 +69,17 @@ export async function mapWindowsProject(stream: Duplex, share: string, user: str
     const command = [
       "$ErrorActionPreference = 'Stop'",
       "$request = [Console]::ReadLine() | ConvertFrom-Json",
-      "$remote = $request.directory",
+      "$mappings = @(Get-SmbMapping)",
+      "$serversInUse = @($mappings | ForEach-Object { $_.RemotePath.Split([char]92)[2] })",
+      "$server = $request.servers | Where-Object { $serversInUse -notcontains $_ } | Select-Object -First 1",
+      "if (!$server) { throw 'No private SMB server name available' }",
+      "$remote = ([string][char]92) * 2 + $server + [char]92 + $request.share",
       "if (!(Get-Command New-SmbMapping).Parameters.ContainsKey('TcpPort')) { [Console]::WriteLine('PORT_UNSUPPORTED'); exit 1 }",
       "if (Get-SmbMapping -RemotePath $remote -ErrorAction SilentlyContinue) { throw 'Mapping already exists' }",
       // A killed mount worker leaves its nonpersistent drive in the logon session.
       // Reclaim only this share's disconnected, private loopback mappings after
       // their one-use forward has neither a listener nor a remaining connection.
-      "$sharePattern = '^\\\\\\\\aglit-project-[0-9a-f]{16}\\.localhost\\\\' + [regex]::Escape($remote.Split([char]92)[-1]) + '$'",
+      "$sharePattern = '^\\\\\\\\(?:aglit-project-[0-9a-f]{16}\\.localhost|(?:0{1,4}-){7}0{0,3}1\\.ipv6-literal\\.net)\\\\' + [regex]::Escape($remote.Split([char]92)[-1]) + '$'",
       "$stale = @(Get-SmbMapping | Where-Object { [string]$_.Status -eq 'Disconnected' -and !$_.GlobalMapping -and $_.RequirePrivacy -and $_.LocalPath -match '^[D-Z]:$' -and $_.RemotePath -match $sharePattern -and $_.TcpPort -gt 0 })",
       "if ($stale.Count) {",
       "  $network = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties()",
@@ -103,8 +116,11 @@ export async function mapWindowsProject(stream: Duplex, share: string, user: str
     try {
       if (stream.destroyed) throw Error('Project stream disconnected');
       const ready = once(reader,'line');
-      const directory = '\\\\' + serverName + '\\' + share;
-      child.stdin.write(JSON.stringify({directory,port:address.port,user,password,preferred:preferred ?? null})+'\n');
+      // Start with this listener's port. If Windows retained an old mapping after
+      // port reuse, offer a distinct name for every possible project drive (D–Z).
+      const servers = useLocalhost ? [serverName] :
+        Array.from({ length: 24 }, (_, offset) => ipv6LoopbackName(address.port + offset));
+      child.stdin.write(JSON.stringify({servers,share,port:address.port,user,password,preferred:preferred ?? null})+'\n');
       const line = await Promise.race([ready.then(([line]) => line), closed.then(() => undefined), deadline]);
       if (line === 'PORT_UNSUPPORTED') throw Error('Opening this project requires the Windows SMB client with alternate TCP port support (Windows 11 24H2 or later).');
       if (line === 'NO_DRIVE') throw Error('No drive letter is available for the Windows project share');
