@@ -528,6 +528,20 @@ const stripHopByHopHeaders = (headers: Headers): Headers => {
     'upgrade',
     'x-api-key',
     'x-smoke-user-email',
+    // The model origin is a new ingress hop, including for a self-hosted gateway.
+    'cdn-loop',
+    'cf-connecting-ip',
+    'cf-connecting-ipv6',
+    'cf-ipcountry',
+    'cf-ray',
+    'cf-visitor',
+    'cf-worker',
+    'forwarded',
+    'true-client-ip',
+    'x-forwarded-for',
+    'x-forwarded-host',
+    'x-forwarded-proto',
+    'x-real-ip',
   ].forEach(header => forwarded.delete(header));
   return forwarded;
 };
