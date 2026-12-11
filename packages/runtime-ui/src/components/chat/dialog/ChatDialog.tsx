@@ -1567,7 +1567,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       null;
     const hydrateConnectedSession = (connectedSessionId: string) => {
       const targetSessionId = currentTargetSessionId();
-      if (!targetSessionId || connectedSessionId !== targetSessionId) {
+      if (!targetSessionId || connectedSessionId !== targetSessionId ||
+          (hydratedSessionsRef.current.has(targetSessionId) &&
+            sessionEventsManager.isResumedConnection(targetSessionId))) {
         return;
       }
       // A renderer replacement loses its in-memory event cursor. Reconcile the durable session
@@ -2320,7 +2322,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         employeeId: targetEmployeeId,
         reason,
       });
-      void hydrateSession(targetSessionId, { force: true });
+      if (!targetEmployeeId || !hydratedSessionsRef.current.has(targetSessionId)) {
+        void hydrateSession(targetSessionId, { force: true });
+      }
       if (targetEmployeeId) {
         void sessionEventsManager.forceReconnect(targetSessionId, targetEmployeeId).catch(error => {
           console.warn('[ChatDialogController] Failed visible session SSE recovery', {
