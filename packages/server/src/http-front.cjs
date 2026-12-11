@@ -83,20 +83,28 @@ function resolveStaticFile(artifact,pathname,req,origin='http://localhost'){
  return null;
 }
 
+function httpHopHeaders(headers){
+ // Each connection negotiates its own lifetime and message framing.
+ const forwarded={...headers};
+ const nominated=String(headers.connection||'').toLowerCase().split(',').map(name=>name.trim());
+ for(const name of ['connection','keep-alive','proxy-connection','proxy-authenticate','proxy-authorization','te','trailer','transfer-encoding','upgrade',...nominated])delete forwarded[name];
+ return forwarded;
+}
+
 function proxyRequest(req,res,headers,port){
  const fail=()=>{
   if(res.destroyed||res.writableEnded)return;
   if(res.headersSent){res.destroy();return;}
   res.writeHead(502,{'cache-control':'no-store'});res.end('Server service unavailable');
  };
- const upstream=http.request({host:'127.0.0.1',port,path:req.url,method:req.method,headers},response=>{
+ const upstream=http.request({host:'127.0.0.1',port,path:req.url,method:req.method,headers:httpHopHeaders(headers)},response=>{
   response.on('error',fail);
-  res.writeHead(response.statusCode||502,response.headers);response.pipe(res);
+  res.writeHead(response.statusCode||502,httpHopHeaders(response.headers));response.pipe(res);
  });
  upstream.on('error',fail);
  req.on('error',()=>upstream.destroy());
  req.once('aborted',()=>upstream.destroy());
- res.once('close',()=>upstream.destroy());
+ res.once('close',()=>{if(!res.writableFinished)upstream.destroy();});
  req.pipe(upstream);
 }
 
