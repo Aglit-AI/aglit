@@ -152,7 +152,10 @@ const durableExecutionStatus = (
 export const resolveTodoAwareExecutionStatus = (
   nominal: ConversationExecutionStatus,
   sessionContext: Record<string, unknown> | undefined
-): { executionStatus: ConversationExecutionStatus; unfinished: boolean } => {
+): { executionStatus: ConversationExecutionStatus; unfinished: boolean; failureReason?: string } => {
+  if (nominal === 'completed' && sessionContext?.latestTurnFailed === true) {
+    return { executionStatus: 'blocked', unfinished: false, failureReason: 'The latest provider turn failed.' };
+  }
   const todoSummary = sessionContext?.todoSummary as { unresolved?: number } | undefined;
   const unfinished = nominal === 'completed' && (todoSummary?.unresolved ?? 0) > 0;
   return { executionStatus: unfinished ? 'unfinished' : nominal, unfinished };
@@ -178,7 +181,7 @@ export const serializeRecentConversationSummary = (
           ? lastMessageActivityRaw
           : undefined;
 
-  const nativeActive = sessionContext?.nativeHistory === true && fullConversation.status === 'active';
+  const nativeActive = sessionContext?.latestTurnFailed !== true && sessionContext?.nativeHistory === true && fullConversation.status === 'active';
   const unownedTaskTurn = !activeEntry && nativeActive && sessionContext?.nativeSelected === true &&
     typeof sessionContext.taskId === 'string' &&
     ((sessionContext.todoSummary as { unresolved?: number } | undefined)?.unresolved ?? 0) > 0;
@@ -196,11 +199,12 @@ export const serializeRecentConversationSummary = (
   }
   const nominalExecutionStatus = activeEntry?.executionStatus ??
     (unownedTaskTurn ? 'interrupted' : nativeActive && !activeEntry ? 'running' : 'completed');
-  const { executionStatus, unfinished } = resolveTodoAwareExecutionStatus(nominalExecutionStatus, sessionContext);
-  if (unfinished) status = 'paused';
+  const { executionStatus, unfinished, failureReason } = resolveTodoAwareExecutionStatus(nominalExecutionStatus, sessionContext);
+  if (unfinished || failureReason) status = 'paused';
   const awaitingUserMessage = activeEntry?.awaitingUserMessage === true;
   const serializedSessionContext = sessionContext
-    ? { ...Object.fromEntries(Object.entries(sessionContext).filter(([key]) => key !== 'workspaceId')), executionStatus, awaitingUserMessage }
+    ? { ...Object.fromEntries(Object.entries(sessionContext).filter(([key]) => key !== 'workspaceId')), executionStatus, awaitingUserMessage,
+        ...(failureReason ? { providerTurnError: failureReason } : {}) }
     : { executionStatus, awaitingUserMessage };
 
   return {
@@ -227,9 +231,10 @@ export const serializeRecentConversationSummary = (
             Array.isArray((conversation as SessionConversation).toolExecutions)
           ? (conversation as SessionConversation).toolExecutions.length
           : 0,
-    hasErrors: fullConversation.hasErrors === true,
+    hasErrors: Boolean(failureReason) || fullConversation.hasErrors === true,
     hasPendingApproval: activeEntry?.hasPendingApproval ?? false,
     awaitingUserMessage,
+    ...(failureReason ? { blockingReason: failureReason } : {}),
     ...(executionStatus === 'blocked' && activeEntry?.blockingReason ? { blockingReason: activeEntry.blockingReason } : {}),
     ...(fullConversation.pausedAction ? { pausedAction: fullConversation.pausedAction } : {}),
     ...(typeof fullConversation.preview === 'string' ? { preview: fullConversation.preview } : {}),

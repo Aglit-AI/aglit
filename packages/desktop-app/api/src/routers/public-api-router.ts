@@ -11,6 +11,7 @@
  * 3. Full remote access enabled
  */
 
+import { withLatestTurnFailures } from '../services/task/task-session-lifecycle';
 import { Request, Response } from 'express';
 import { SessionHistoryQuery } from '@aglit-ai/types';
 import { container } from 'tsyringe';
@@ -285,7 +286,7 @@ export function createPublicApiRouter(
       // Transform conversations to include status field
       const conversations = result.conversations || [];
       const conversationsWithStatus = serializeRecentConversationSummaries(
-        conversations,
+        await withLatestTurnFailures(conversations),
         activeSessionMap
       );
 

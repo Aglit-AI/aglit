@@ -523,12 +523,14 @@ async function managementCommand(configPath, control, command, argument, values,
         kind:paused.type === 'manual' ? 'question' : 'approval',tool:paused.tool?.name ?? null,
         question:String(paused.tool?.arguments?.x_aglit_ai_approval_request || paused.message || '').slice(0,2000) || null,
         since:paused.createdAt ?? null} : null;
+      const executionStatus = summary?.executionStatus ?? detail?.executionStatus ?? context.executionStatus ?? 'unknown';
+      const failedTurnReason = (summary?.sessionContext ?? context).providerTurnError;
       return {employeeId:target,sessionId:argument,title:detail?.title,
-        executionStatus:summary?.executionStatus ?? detail?.executionStatus ?? context.executionStatus ?? 'unknown',
+        executionStatus,
         ...(context.usage ? {usage:context.usage} : {}),
         // The newest reply is a model or provider failure note: surface its reason.
         lastError:['provider_error','provider_quota_exceeded'].includes(newestAssistant?.metadata?.providerEventType)
-          ? String(newestAssistant.content).split('\n')[0].replace(/[\s\x00-\x1f\x7f-\x9f]+/g,' ').trim().slice(0,400) : null,
+          ? String(newestAssistant.content).split('\n')[0].replace(/[\s\x00-\x1f\x7f-\x9f]+/g,' ').trim().slice(0,400) : failedTurnReason ?? null,
         waiting,todoSummary:context.todoSummary ?? null,messages:messages.slice(0,count),
         history:{truncated,reason:truncationReason,pagesRead,requestedAssistantReplies:count}};
     }
@@ -536,8 +538,8 @@ async function managementCommand(configPath, control, command, argument, values,
       const result = await call('p1_chat',{action:'list',employee_id:employee,limit:Number(values.limit ?? 20)});
       const summaries = [];
       for (const row of result.summaries ?? []) {
-        let lastError = null;
-        if (row.hasErrors) {
+        let lastError = row.sessionContext?.providerTurnError ?? null;
+        if (row.hasErrors && !lastError) {
           try {
             const {errors} = await call('p1_chat',{action:'errors',employee_id:employee,session_id:row.id});
             const latest = errors?.reduce((newest, error) => !newest || error.timestamp >= newest.timestamp ? error : newest, null);

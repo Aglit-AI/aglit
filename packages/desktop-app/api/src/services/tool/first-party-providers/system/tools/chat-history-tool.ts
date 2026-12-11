@@ -13,7 +13,7 @@ import { isAnySessionAssetUri, stripAnySessionAssetScheme } from '@aglit-ai/runt
 
 import { ConversationSearchService } from '../../../../chat/conversation-search-service';
 import { ChatHistoryService } from '../../../../chat/chat-history-service';
-import { readModelUsage } from '../../../../task/task-session-lifecycle';
+import { readModelUsage, withLatestTurnFailures } from '../../../../task/task-session-lifecycle';
 import { FileStorageManager } from '../../../../core/file-storage-manager';
 import { hydrateNativeConversation, listNativeEmployeeConversations, resolveNativeSessionHistory } from '../../../../provider/codex-session-history';
 import { getActiveProviderInvocations } from '../../../../chat/chat-orchestrator-service';
@@ -174,11 +174,11 @@ const normalizeSummary = (
     status = 'paused';
   }
   // Same rule as the Codex history path: open todos mean the turn stopped short.
-  const { executionStatus, unfinished } = resolveTodoAwareExecutionStatus(
+  const { executionStatus, unfinished, failureReason } = resolveTodoAwareExecutionStatus(
     activeEntry?.executionStatus ?? 'completed',
     conversation.sessionContext as Record<string, unknown> | undefined
   );
-  if (unfinished) status = 'paused';
+  if (unfinished || failureReason) status = 'paused';
 
   const sanitizedTitle =
     stripPastedTags(conversation.title || '').trim() ||
@@ -227,7 +227,8 @@ const normalizeSummary = (
     ...(lastMessageActivity ? { lastMessageActivity } : {}),
     messageCount,
     toolExecutionCount,
-    hasErrors,
+    hasErrors: Boolean(failureReason) || hasErrors,
+    ...(failureReason ? { blockingReason: failureReason } : {}),
     ...(hasPendingApproval ? { hasPendingApproval } : {}),
     ...(pausedAction ? { pausedAction } : {}),
     ...(executionStatus === 'blocked' && activeEntry?.blockingReason
@@ -236,7 +237,8 @@ const normalizeSummary = (
     ...(preview ? { preview } : {}),
     status,
     executionStatus,
-    sessionContext: { ...(conversation.sessionContext ?? {}), executionStatus },
+    sessionContext: { ...(conversation.sessionContext ?? {}), executionStatus,
+      ...(failureReason ? { providerTurnError: failureReason } : {}) },
   };
 };
 
@@ -686,7 +688,7 @@ export class ChatHistoryTool extends BaseTool {
       const sourceState = typeof source === 'string' ? active.get(source) : undefined;
       if (conversation.sessionContext?.nativeSelected && sourceState) active.set(conversation.id, sourceState);
     }
-    const summaries = serializeRecentConversationSummaries(page.conversations, active);
+    const summaries = serializeRecentConversationSummaries(await withLatestTurnFailures(page.conversations), active);
     return this.createSuccessResult({
       action: 'list',
       success: true,
@@ -811,7 +813,7 @@ export class ChatHistoryTool extends BaseTool {
       lastScanTime = result.lastScanTime;
 
       // Normalize and filter out empty sessions
-      for (const conversation of result.conversations) {
+      for (const conversation of await withLatestTurnFailures(result.conversations)) {
         const id = (conversation as any).id;
         if (seenIds.has(id)) {
           continue;
@@ -977,6 +979,7 @@ export class ChatHistoryTool extends BaseTool {
       return this.createErrorResult(`Session not found: ${sessionId}`);
     }
 
+    [conversation] = await withLatestTurnFailures([conversation]);
     const normalized = normalizeConversation(conversation);
     const sessionContext = normalized.sessionContext as Record<string, unknown>;
     const source = sessionContext.nativeSourceSessionId;
@@ -997,7 +1000,7 @@ export class ChatHistoryTool extends BaseTool {
     const activeEntry = sessionContext.nativeSelected === true && sourceState
       ? sourceState
       : active.get(conversation.id);
-    const { executionStatus } = serializeRecentConversationSummary(conversation, activeEntry);
+    const { executionStatus, blockingReason, sessionContext: state } = serializeRecentConversationSummary(conversation, activeEntry);
     return this.createSuccessResult(
       {
         success: true,
@@ -1005,7 +1008,9 @@ export class ChatHistoryTool extends BaseTool {
         conversation: {
           ...normalized,
           executionStatus,
-          sessionContext: { ...normalized.sessionContext, ...(usage ? { usage } : {}), executionStatus },
+          ...(blockingReason ? { blockingReason } : {}),
+          sessionContext: { ...normalized.sessionContext, ...(usage ? { usage } : {}), executionStatus,
+            ...(state?.providerTurnError ? { providerTurnError: state.providerTurnError } : {}) },
         },
       },
       'system',

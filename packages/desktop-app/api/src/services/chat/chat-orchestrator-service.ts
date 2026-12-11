@@ -2026,6 +2026,34 @@ export const hasLiveInvocationForSession = (sessionId: string): boolean => {
   );
 };
 
+export async function canRecoverFailedTurn(employeeId: string, sessionId: string, sessionPath: string): Promise<boolean> {
+  const { PausedToolService } = await import('../../runtime/desktop-approvals');
+  const config = readSessionConfig(sessionPath);
+  const terminalReason = readSessionTerminalReason(sessionId, employeeId, sessionPath);
+  const run = typeof config?.taskRunId === 'string'
+    ? await container.resolve(DurableTaskRuntimeStore).get(config.taskRunId) : null;
+  const taskPause = await import('../task/task-service').then(async ({ TaskService }) => {
+    const tasks = container.resolve(TaskService);
+    const task = await tasks.resolveTaskBySessionId(sessionId);
+    return { terminal: task?.status === 'completed' || task?.status === 'cancelled' || task?.status === 'ready_for_review',
+      paused: task?.status === 'paused' && !tasks.isTodoReminderPaused(task, sessionId) };
+  }).catch(() => ({ terminal: false, paused: true }));
+  return canQueuePendingTodoFollowUp({
+    userStopped: wasSessionUserCancelled(sessionId) ||
+      terminalReason === 'stopped' || terminalReason === 'cancelled' ||
+      taskPause.terminal,
+    // A new owner (user follow-up, recovery) already has the next turn.
+    released: hasProviderInvocationOwnerForSession(sessionId) ||
+      isSessionProviderExplicitlyReleased(sessionId),
+    paused: config?.pausedByUser === true || run?.state === 'paused' || taskPause.paused,
+    awaitingInput: wasSessionClarificationRequested(sessionId),
+    pendingApproval: listPendingNativeApprovalSessionIds().has(sessionId) ||
+      container.resolve(PausedToolService).listPendingApprovalSessionIds().includes(sessionId),
+    pendingTool: (activeToolCounts.get(sessionId) ?? 0) > 0,
+    subInvocation: false,
+  });
+}
+
 /**
  * Cross-generation ownership check used before launching a provider. During a
  * seamless deploy the old and candidate app hosts may overlap, but a chat
@@ -5710,33 +5738,7 @@ configEnv.OPENAI_MODEL = requestedModel;
           readBlocker: () => readSessionTaskAttentionReason(sessionId),
           escalate: input => escalateStalledTaskTodos(employeeId, sessionId, input),
           emit: event => emitEventToSession(sessionId, event),
-          canContinue: async () => {
-            const { PausedToolService } = await import('../../runtime/desktop-approvals');
-            const config = readSessionConfig(sessionPath);
-            const terminalReason = readSessionTerminalReason(sessionId, employeeId, sessionPath);
-            const run = typeof config?.taskRunId === 'string'
-              ? await container.resolve(DurableTaskRuntimeStore).get(config.taskRunId) : null;
-            const taskPause = await import('../task/task-service').then(async ({ TaskService }) => {
-              const tasks = container.resolve(TaskService);
-              const task = await tasks.resolveTaskBySessionId(sessionId);
-              return { completed: task?.status === 'completed',
-                paused: task?.status === 'paused' && !tasks.isTodoReminderPaused(task, sessionId) };
-            }).catch(() => ({ completed: false, paused: true }));
-            return canQueuePendingTodoFollowUp({
-              userStopped: wasSessionUserCancelled(sessionId) ||
-                terminalReason === 'stopped' || terminalReason === 'cancelled' ||
-                taskPause.completed,
-              // A new owner (user follow-up, recovery) already has the next turn.
-              released: hasProviderInvocationOwnerForSession(sessionId) ||
-                isSessionProviderExplicitlyReleased(sessionId),
-              paused: config?.pausedByUser === true || run?.state === 'paused' || taskPause.paused,
-              awaitingInput: wasSessionClarificationRequested(sessionId),
-              pendingApproval: listPendingNativeApprovalSessionIds().has(sessionId) ||
-                container.resolve(PausedToolService).listPendingApprovalSessionIds().includes(sessionId),
-              pendingTool: (activeToolCounts.get(sessionId) ?? 0) > 0,
-              subInvocation: false,
-            });
-          },
+          canContinue: () => canRecoverFailedTurn(employeeId, sessionId, sessionPath),
         });
       } catch (error) {
         console.warn(`[ChatOrchestratorService] Failed-turn recovery skipped for ${sessionId}:`, error);

@@ -11,6 +11,10 @@ const turnFailurePath = (sessionPath: string): string => path.join(sessionPath, 
 // A failed context compaction (422) is not one: it repeats on every retry of a long thread.
 const TRANSIENT_FAILURE = /\b50[0234]\b|service unavailable|bad gateway|gateway time-?out|internal server error|server_error|overloaded|model connection unavailable|provider invocation failed|provider[_ ]unavailable|provider request unavailable|stream disconnected|stream (?:closed|ended) before|connection (?:reset|closed|refused|error)|econnreset|etimedout|econnrefused|eai_again|socket hang up|network error|fetch failed|temporarily unavailable|upstream (?:error|connect)/i;
 
+// Codex strips the proxy error code from some native 404s. Match only our explicit
+// pre-inference pool rejection on the local Responses route, never a generic 404.
+const POOL_ROUTE_REJECTION = /^unexpected status 404 Not Found: (?:This route is not available for the Aglit Account Pool\.|Unsupported team pool request\.), url: http:\/\/127\.0\.0\.1:\d+\/connections\/local(?:%3A|:)(?:aglit-account-pool|team-pool(?:%3A|:)[a-f0-9]{32})\/v1\/responses$/i;
+
 export type CodexTurnFailure = { at: number; message: string; transient: boolean };
 
 /** Recovery needs a small terminal status, never a second provider transcript. */
@@ -32,7 +36,8 @@ export function recordCodexFailureEvent(sessionPath: string, event: any): void {
     const failurePath = turnFailurePath(sessionPath);
     fs.mkdirSync(path.dirname(failurePath), { recursive: true });
     replaceJsonFileDurablySync(failurePath, JSON.stringify({
-      at: Date.now(), message: message.slice(0, 500), transient: !kind && TRANSIENT_FAILURE.test(error),
+      at: Date.now(), message: message.slice(0, 500), transient: !kind && (TRANSIENT_FAILURE.test(error) ||
+        event.error?.code === 'team_pool_route_unavailable' || POOL_ROUTE_REJECTION.test(message)),
     } satisfies CodexTurnFailure) + '\n');
   }
   if (!kind) return;

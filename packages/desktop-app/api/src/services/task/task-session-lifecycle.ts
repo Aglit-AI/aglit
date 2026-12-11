@@ -16,6 +16,32 @@ export function taskSessionLifecycle<T>(action: 'get' | 'begin' | 'input' | 'set
   );
 }
 
+// Only the selected local native thread owns the source session's durable turn.
+export async function withLatestTurnFailures<T extends Array<{
+  employeeId: string; id: string; sessionContext?: object;
+}>>(conversations: T): Promise<T[number][]> {
+  const scopes = conversations.map(chat => {
+    const ctx = chat.sessionContext as Record<string, unknown> | undefined;
+    if (ctx?.nativeHistoryForeignProfile === true || ctx?.nativeSelected === false) return null;
+    const sessionId = ctx?.nativeSelected === true && typeof ctx.nativeSourceSessionId === 'string'
+      ? ctx.nativeSourceSessionId : chat.id;
+    return { employeeId: chat.employeeId, sessionId };
+  });
+  const localScopes = scopes.filter((scope): scope is NonNullable<typeof scope> => scope !== null);
+  if (!localScopes.length) return conversations;
+  const storage = container.resolve<FileStorageManager>('StorageManager');
+  const failed = await storage.taskRuntime<Array<{ employeeId: string; sessionId: string }>>(
+    'session.lifecycle.failedTurnScopes', { scopes: localScopes }
+  );
+  const key = (scope: { employeeId: string; sessionId: string }) => JSON.stringify([scope.employeeId, scope.sessionId]);
+  const failedKeys = new Set(failed.map(key));
+  return conversations.map((chat, index) => {
+    const scope = scopes[index];
+    return scope && failedKeys.has(key(scope))
+      ? { ...chat, sessionContext: { ...chat.sessionContext, latestTurnFailed: true } } : chat;
+  });
+}
+
 export function recordSessionModelUsage(input: {
   employeeId: string; sessionId: string; threadId: string; turnId: string;
   model: string | null; cumulativeTokens: number; inputTokens: number; outputTokens: number;
