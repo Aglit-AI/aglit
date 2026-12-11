@@ -1,9 +1,11 @@
 import { resolveModelExecutionSelection } from '@aglit-ai/runtime-api/provider/account-model';
 import { CLAUDE_CODE_CONNECTION_ID } from './claude-code-invocation';
 import { isProviderDefaultModelSelection } from '@aglit-ai/types';
+import type { FileStorageManager } from '../core/file-storage-manager';
 type Model = Readonly<{ id: string; name: string; provider: string }>;
 export type CustomerModelCatalog = Readonly<{ models: readonly Model[]; defaultModel: string | null }>;
 type Binding = {
+  assertOwner(): Promise<void>;
   read(connectionId?: string, model?: string): Promise<CustomerModelCatalog>;
 };
 const globals = globalThis as typeof globalThis & { __aglitCustomerModelCatalogV1?: { binding?: Binding } };
@@ -36,7 +38,7 @@ export function mountCustomerModelCatalog(deps: {
   connection();
   const lifetime = new AbortController();
   const pending = new Map<string,Promise<CustomerModelCatalog>>();
-  const current: Binding = { read: (connectionId, model) => { const key = JSON.stringify([connectionId, model]); const existing = pending.get(key); if (existing) return existing; const request = (async () => {
+  const current: Binding = { assertOwner: deps.assertOwner, read: (connectionId, model) => { const key = JSON.stringify([connectionId, model]); const existing = pending.get(key); if (existing) return existing; const request = (async () => {
     const startedAt = Date.now();
     let phase = 'owner-before', timedOut = false, httpStatus: number | undefined;
     const requestLifetime = new AbortController(), stop = () => requestLifetime.abort();
@@ -117,8 +119,34 @@ export const hasCustomerModelCatalog = () => shared.binding !== undefined;
 export const readCustomerModelCatalog = (connectionId?: string, model?: string | null): Promise<CustomerModelCatalog | null> =>
   shared.binding ? shared.binding.read(connectionId, connectionId && isCustomerCatalogModelId(model) ? model : undefined) : Promise.resolve(null);
 
+// An enrolled guest can select its team's pool before it has a local provider.
+export async function guestTeamPoolServesModel(storage: FileStorageManager, connectionId: string, provider: string, model: string) {
+  if (!shared.binding || !isCustomerCatalogModelId(model)) return false;
+  const binding = shared.binding;
+  const [{ currentEnrollmentTeam }, { teamPoolId }, { getLocalSessionDeviceId }, { discoverExplicitModelRoute }] = await Promise.all([
+    import('../remote/team-enrollment-trust'), import('./team-model-account-pool'),
+    import('@aglit-ai/runtime-api/node/conversations/session-config-utils'), import('./model-connection-broker'),
+  ]);
+  const device = getLocalSessionDeviceId();
+  const matchesTeam = async () => {
+    await binding.assertOwner();
+    const team = await currentEnrollmentTeam(storage, device, 'required');
+    await binding.assertOwner();
+    return team && teamPoolId(team.teamId) === connectionId && getLocalSessionDeviceId() === device && shared.binding === binding;
+  };
+  if (!await matchesTeam()) return false;
+  const route = await discoverExplicitModelRoute(storage, { model, provider, endpointId: connectionId, useModelProxy: true });
+  return route.provider === provider && Boolean(await matchesTeam());
+}
+
 export async function assertCustomerModelSelection(provider: unknown, model: unknown, useModelProxy?: boolean, connectionId?: string): Promise<void> {
   if (!shared.binding) return;
+  if (process.env.AGLIT_LOCAL_GUEST === '1' && useModelProxy && connectionId?.startsWith('local:team-pool:')) {
+    const { container } = await import('tsyringe');
+    if (typeof provider === 'string' && typeof model === 'string' &&
+        await guestTeamPoolServesModel(container.resolve<FileStorageManager>('StorageManager'), connectionId, provider, model)) return;
+    throw new Error('Selected model is unavailable for the enrolled team');
+  }
   let selectedConnectionId:string|undefined;
   const {hasUserModelConnectionBroker,resolveUserModelConnectionId}=await import('./model-connection-broker');
   if(hasUserModelConnectionBroker()&&typeof provider==='string'){
