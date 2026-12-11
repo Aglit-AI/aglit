@@ -1,20 +1,11 @@
 #!/usr/bin/env node
 'use strict';
 
-// Staging-only JavaScript fast lane for Mac Desktop (Allen approved, 2026-11-24).
-//   build (Miki, the Mac signer): when the commit changes only application code
-//     relative to the installed Staging baseline, compile and sign
-//     application.runtime.gz with the pinned runtime key. Otherwise skip; the
-//     native build and npm publication behind it are unchanged and remain the
-//     release of record.
-//   apply (Agle): when Agle's installed Staging baseline is the one the archive
-//     was built against, pull it from Miki over the tailnet and run
-//     `aglit-staging update --application` in a detached process. The app's own
-//     signature, baseline, restart and acceptance checks decide. The update stays
-//     pending while the runtime defers its restart (for example while pipeline
-//     runs are working) and applies when the device is next idle, unless a newer
-//     lane build or a native install supersedes it.
-// Production, npm, promotion and gates are not touched by this lane.
+// The platform publisher builds one signed application archive per eligible
+// Staging source and installed native fingerprint. An enrolled recipient uses
+// its local archive or pulls it from the publisher, then starts its installed
+// CLI in a detached process. Deferred restarts wait for the runtime to be idle.
+// A superseding native install or newer lane build ends an older pending update.
 if (process.env.AGLIT_DESKTOP_ENVIRONMENT && process.env.AGLIT_DESKTOP_ENVIRONMENT !== 'staging')
   throw Error('The application fast lane is Staging only');
 process.env.AGLIT_DESKTOP_ENVIRONMENT = 'staging';
@@ -33,9 +24,12 @@ const BUILDERS = new Map([
   ['39469cef-b153-4de8-8975-ef881ec5c4ee', 'allen@aglit.ai'],
 ]);
 const SSH_OPTIONS = ['-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=15'];
-const ARTIFACTS = '.aglit-ai/pipelines/artifacts/mac-application';
-const INBOUND = path.join(os.homedir(), '.aglit-ai/pipelines/artifacts/mac-application-inbound');
-const STAGING_ROOT = path.join(os.homedir(), 'Library/Application Support/Aglit Computer Use (Staging)');
+const windows = process.platform === 'win32' && process.arch === 'x64';
+const windowsApplication = windows && require('./utils/windows-staging-application.cjs');
+const ARTIFACTS = '.aglit-ai/pipelines/artifacts/' + (windows ? 'windows-application' : 'mac-application');
+const INBOUND = path.join(os.homedir(), ARTIFACTS + '-inbound');
+const STAGING_ROOT = windows ? path.join(process.env.APPDATA, 'Aglit Computer Use (Staging)') :
+  path.join(os.homedir(), 'Library/Application Support/Aglit Computer Use (Staging)');
 const MAX_ARCHIVE = 128 * 1024 ** 2;
 const TRANSFER_BUDGET_MS = 20 * 60 * 1000;
 // Retry every 30 s for the first 20 min, then every 2 min. The backstop only
@@ -73,21 +67,22 @@ function pipelineSource() {
 }
 
 async function build() {
-  if (process.platform !== 'darwin') throw Error('The application fast lane builds on the Mac signer');
+  if (!windows && process.platform !== 'darwin') throw Error('Native Staging application signer required');
   const source = pipelineSource();
   const {installedMacEligibility} = require('./utils/mac-application-eligibility.cjs');
-  const eligibility = installedMacEligibility(root, source, 'staging');
-  const {baselineRoot, baselineFingerprint, ...decision} = eligibility;
+  const eligibility = windows ? await windowsApplication.eligibility(root, source) : installedMacEligibility(root, source, 'staging');
+  const {baselineRoot, baselineFingerprint, signing, ...decision} = eligibility;
   if (eligibility.decision !== 'application-candidate') {
     // Native inputs changed (or the baseline is newer than this source): a deliberate skip.
     // Anything else means the baseline or signer could not be verified, which is a lane failure.
-    if (!DELIBERATE_SKIPS.has(eligibility.reason)) throw Error('Staging baseline or signer unverified: ' + eligibility.reason);
+    const awaitingWindowsEnrollment = windows && ['windows-native-enrollment-required', 'windows-publisher-not-configured'].includes(eligibility.reason);
+    if (!awaitingWindowsEnrollment && !DELIBERATE_SKIPS.has(eligibility.reason)) throw Error('Staging baseline or signer unverified: ' + eligibility.reason);
     return log({phase: 'skipped', source, ...decision});
   }
   const started = Date.now();
   require('../../../scripts/deploy/package-build-dependencies.cjs').ensurePackageDependencies(path.join(root, 'packages/desktop-app'));
-  const {buildMacApplication, lastApplicationSkip} = require('./utils/build-mac-application.cjs');
-  const result = await buildMacApplication({source, environment: 'staging', eligibility});
+  const {buildApplication, lastApplicationSkip} = require('./utils/build-mac-application.cjs');
+  const result = await buildApplication({source, environment: 'staging', eligibility});
   if (!result) {
     const skipped = lastApplicationSkip() || {reason: 'compiled-native-comparison-changed'};
     if (!BUILD_SKIPS.has(skipped.reason)) throw Error('Unrecognized application build skip: ' + JSON.stringify(skipped));
@@ -100,6 +95,10 @@ async function build() {
 
 // Agle's installed Staging baseline, read the same way eligibility reads it.
 function installedBaseline() {
+  if (windows) {
+    const {source, version, fingerprint, enrolled} = windowsApplication.installedBaseline();
+    return {source, version, fingerprint, enrolled};
+  }
   const installed = JSON.parse(fs.readFileSync(path.join(STAGING_ROOT, 'installation.json'), 'utf8'));
   if (installed.kind !== 'aglit-computer-use-installation-v1' || installed.environment !== 'staging' ||
       typeof installed.executable !== 'string' || !installed.executable.startsWith(STAGING_ROOT + path.sep))
@@ -113,11 +112,11 @@ function installedBaseline() {
 
 // The apply step runs in a pipeline checkout without installed packages, so the
 // staging-app build stages are read from the YAML text instead of require('yaml').
-function stagingAppBuildStages(text) {
+function stagingAppBuildStages(text, branch) {
   const lines = text.split('\n'), stages = [];
   for (let index = 0; index < lines.length; index++) {
-    const lane = /^(\s*)staging-app:\s*$/.exec(lines[index]);
-    if (!lane) continue;
+    const lane = /^(\s*)([a-z-]+):\s*$/.exec(lines[index]);
+    if (!lane || lane[2] !== branch) continue;
     let stage = null;
     for (let next = index + 1; next < lines.length; next++) {
       const line = lines[next];
@@ -133,24 +132,38 @@ function stagingAppBuildStages(text) {
 
 function configuredBuilder() {
   const text = fs.readFileSync(path.join(root, 'packages/cli/.aglit/pipelines.yaml'), 'utf8');
-  const builds = stagingAppBuildStages(text).filter(stage => stage.id === 'build');
-  const builder = builds.length === 1 && BUILDERS.get(builds[0].employeeId);
+  const builds = stagingAppBuildStages(text, windows ? 'windows-staging-app' : 'staging-app').filter(stage => stage.id === 'build');
+  const builders = windows ? new Map([['d942cdcb-a4d8-4ecd-bfa7-c55106a6bc18', 'allen@aglit.ai']]) : BUILDERS;
+  const builder = builds.length === 1 && builders.get(builds[0].employeeId);
   if (!builder) throw Error('The Staging application pipeline does not select a trusted archive builder');
   return builder;
 }
 
 async function apply() {
-  if (process.platform !== 'darwin') throw Error('The application fast lane applies on the Mac Staging host');
+  if (!windows && process.platform !== 'darwin') throw Error('Enrolled native Staging host required');
   const source = pipelineSource();
+  if (windows && fs.existsSync(INBOUND)) require('../../../scripts/deploy/package-receipt-files.cjs').directory(INBOUND, true);
   reportPreviousApply(source);
   const baseline = installedBaseline();
+  if (windows && !baseline.enrolled) return log({phase: 'skipped', source, reason: 'windows-native-enrollment-required'});
   if (!fs.existsSync(ENABLED)) return log({phase: 'skipped', source, reason: 'lane-not-enabled-on-this-host', enable: ENABLED});
   if (baseline.source === source) return log({phase: 'skipped', source, reason: 'already-running'});
   const builder = configuredBuilder();
   const remote = ARTIFACTS + '/staging-' + source + '-' + baseline.fingerprint + '/application.runtime.gz';
+  // Eglit consumes the archive directly. Other Windows devices pull the same bytes.
+  const localArchive = windows && process.argv[2] === 'apply-local' ? path.join(os.homedir(), remote) : null;
+  if (localArchive && fs.existsSync(localArchive)) {
+    require('../../../scripts/deploy/package-receipt-files.cjs').directory(path.dirname(localArchive), true);
+    return scheduleApply(localArchive, source);
+  }
+  if (windows && process.argv[2] === 'apply-local') return log({phase: 'skipped', source, reason: 'no-archive-for-installed-baseline', baseline, builder});
+  const ssh = windows ? path.join(process.env.SystemRoot, 'System32/OpenSSH/ssh.exe') : '/usr/bin/ssh';
+  const commands = windows ? windowsApplication.remoteTransfer(remote) : {
+    probe: 'if ! test -f ' + remote + '; then exit 44; fi; /usr/bin/shasum -a 256 ' + remote + ' && /usr/bin/stat -f %z ' + remote,
+    copy: offset => '/usr/bin/tail -c +' + (offset + 1) + ' ' + remote,
+  };
   // The builder prints the archive hash only when it built this exact source against this baseline.
-  const probe = spawnSync('/usr/bin/ssh', [...SSH_OPTIONS, builder,
-    'if ! test -f ' + remote + '; then exit 44; fi; /usr/bin/shasum -a 256 ' + remote + ' && /usr/bin/stat -f %z ' + remote],
+  const probe = spawnSync(ssh, [...SSH_OPTIONS, builder, commands.probe],
     {encoding: 'utf8', timeout: 60000});
   if (probe.status === 44) return log({phase: 'skipped', source, reason: 'no-archive-for-installed-baseline', baseline, builder});
   const [hashLine, sizeLine] = (probe.stdout || '').trim().split('\n');
@@ -158,10 +171,9 @@ async function apply() {
   if (probe.status !== 0 || !/^[a-f0-9]{64}$/.test(sha256) || !Number.isSafeInteger(size) || size < 1 || size > MAX_ARCHIVE)
     throw Error('Could not read the signed application archive from the builder: ' + (probe.stderr || '').trim().slice(0, 300));
 
-  fs.mkdirSync(INBOUND, {recursive: true, mode: 0o700});
-  fs.chmodSync(INBOUND, 0o700);
+  await require('../../../scripts/deploy/package-receipt-files.cjs').privateDirectory(INBOUND, true);
   const target = path.join(fs.realpathSync(INBOUND), source + '-' + baseline.fingerprint + '.runtime.gz');
-  const partial = target + '.' + process.pid + '.partial';
+  const partial = target + '.' + crypto.randomUUID() + '.partial';
   const started = Date.now();
   try {
     // Devices on client-isolated Wi-Fi reach the builder only through a Tailscale
@@ -170,14 +182,13 @@ async function apply() {
     // still proves it.
     const deadline = Date.now() + TRANSFER_BUDGET_MS;
     let failure = '';
-    fs.writeFileSync(partial, '', {mode: 0o600});
+    fs.writeFileSync(partial, '', {mode: 0o600, flag: 'wx'});
     for (let attempt = 1; fs.statSync(partial).size < size; attempt++) {
       const remaining = deadline - Date.now();
       if (remaining <= 0) throw Error('Archive transfer failed after ' + (attempt - 1) + ' attempts (' + fs.statSync(partial).size + ' of ' + size + ' bytes): ' + failure);
       const offset = fs.statSync(partial).size, out = fs.openSync(partial, 'a');
       try {
-        const copied = spawnSync('/usr/bin/ssh', [...SSH_OPTIONS, '-o', 'ServerAliveInterval=15', builder,
-          '/usr/bin/tail -c +' + (offset + 1) + ' ' + remote], {stdio: ['ignore', out, 'pipe'], encoding: 'utf8', timeout: Math.min(remaining, 5 * 60000)});
+        const copied = spawnSync(ssh, [...SSH_OPTIONS, '-o', 'ServerAliveInterval=15', builder, commands.copy(offset)], {stdio: ['ignore', out, 'pipe'], encoding: 'utf8', timeout: Math.min(remaining, 5 * 60000)});
         if (copied.status !== 0) failure = copied.error?.code === 'ETIMEDOUT' ? 'attempt timed out' : (copied.stderr || '').trim().slice(0, 300) || 'exit ' + copied.status;
       } finally { fs.closeSync(out); }
       const received = fs.statSync(partial).size;
@@ -185,7 +196,7 @@ async function apply() {
       // Retry only a transfer that moved; an attempt that fails with nothing received is not a slow link.
       if (received === offset && received < size) throw Error('Archive transfer failed: ' + failure);
     }
-    fs.chmodSync(partial, 0o600);
+    if (!windows) fs.chmodSync(partial, 0o600);
     if (crypto.createHash('sha256').update(fs.readFileSync(partial)).digest('hex') !== sha256) throw Error('Transferred archive hash differs');
     fs.rmSync(target, {force: true});
     fs.renameSync(partial, target);
@@ -194,15 +205,23 @@ async function apply() {
   }
   log({phase: 'delivered', source, baseline, builder, sha256, bytes: size, transferMs: Date.now() - started});
 
+  return scheduleApply(target, source);
+}
+
+async function scheduleApply(target, source) {
+  await require('../../../scripts/deploy/package-receipt-files.cjs').privateDirectory(INBOUND, true);
   // The update restarts the Staging app that runs this step, so apply after the
   // step has reported, from a process outside the step's process group.
   const latest = LATEST + '.' + process.pid + '.tmp';
   fs.writeFileSync(latest, JSON.stringify({source, at: new Date().toISOString()}), {mode: 0o600});
   fs.renameSync(latest, LATEST);
   const output = fs.openSync(path.join(INBOUND, source + '.apply.log'), 'a', 0o600);
+  const detachedEnvironment = {...process.env};
+  delete detachedEnvironment.AGLIT_PIPELINE_RESULT_FILE;
   const child = spawn(process.execPath, [__filename, 'apply-detached', target, source], {
-    cwd: INBOUND, detached: true, stdio: ['ignore', output, output], env: process.env,
+    cwd: INBOUND, detached: true, windowsHide: true, stdio: ['ignore', output, output], env: detachedEnvironment,
   });
+  fs.closeSync(output);
   child.unref();
   log({phase: 'apply-scheduled', source, pid: child.pid, log: path.join(INBOUND, source + '.apply.log')});
 }
@@ -241,9 +260,12 @@ function deferralRecord(since) {
 
 async function applyDetached(archive, source) {
   const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
-  const cli = path.join(os.homedir(), '.local/bin/aglit-staging');
+  const cli = windows ? process.execPath : path.join(os.homedir(), '.local/bin/aglit-staging');
+  const prefix = windows ? [windowsApplication.cli()] : [];
   const started = Date.now();
-  const initial = installedBaseline();
+  const coordinate = /(?:^|[/\\])(?:staging-)?([a-f0-9]{40})-([a-f0-9]{64})(?:\.runtime\.gz|[/\\]application\.runtime\.gz)$/.exec(archive);
+  if (!coordinate || coordinate[1] !== source) throw Error('Signed archive source coordinate differs');
+  const expectedFingerprint = coordinate[2];
   let lastReason = null;
   await delay(15000);
   for (let attempt = 1; Date.now() - started < APPLY_BACKSTOP_MS; attempt++) {
@@ -257,15 +279,15 @@ async function applyDetached(archive, source) {
     }
     if (installed.source === source) return log({phase: 'skipped', source, reason: 'already-running'});
     // A native install moved the baseline this archive was signed against.
-    if (installed.source !== initial.source || installed.fingerprint !== initial.fingerprint)
+    if (installed.fingerprint !== expectedFingerprint)
       return log({phase: 'superseded', source, reason: 'native-install', installed, attempt});
     const latest = latestScheduled();
     if (latest && latest !== source) return log({phase: 'superseded', source, reason: 'newer-lane-build', newer: latest, attempt});
     const attemptStarted = Date.now();
-    const run = spawnSync(cli, ['update', '--application', archive, '--json'], {encoding: 'utf8', timeout: 5 * 60000});
+    const run = spawnSync(cli, [...prefix, 'update', '--application', archive, '--json'], {encoding: 'utf8', timeout: 5 * 60000});
     let result = null;
     try { result = JSON.parse(run.stdout); } catch { /* reported below */ }
-    if (run.status === 0 && result?.updated === true)
+    if (run.status === 0 && result?.source === source && (result.updated === true || result.updated === false && !result.deferred && !result.updating))
       return log({phase: 'running', source, attempt, pendingMs: Date.now() - started, result});
     if (run.status === 0 && (result?.deferred || result?.updating)) {
       const why = deferralRecord(attemptStarted);
@@ -285,7 +307,7 @@ async function applyDetached(archive, source) {
 }
 
 const [command, ...rest] = process.argv.slice(2);
-const actions = {build, apply, 'apply-detached': () => applyDetached(...rest)};
+const actions = {build, apply, ...(windows ? {'apply-local': apply} : {}), 'apply-detached': () => applyDetached(...rest)};
 if (!actions[command] || (command === 'apply-detached' ? rest.length !== 2 || !hex40(rest[1]) || !path.isAbsolute(rest[0]) : rest.length))
   throw Error('Use build or apply');
 // Deliberate skips exit 0; errors fail this separate pipeline visibly. It blocks

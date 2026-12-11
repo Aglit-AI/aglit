@@ -321,7 +321,7 @@ async function inspectArchive(archive, key) {
   if (offset !== decoded.length) throw Error('Unexpected runtime archive bytes');
   return { envelope, envelopeBytes, files, archiveSha256:sha(archiveBytes) };
 }
-function verifyRuntimeDirectory(root, key, baseline, nativeRoot, profileRoot) {
+function verifyRuntimeDirectory(root, key, baseline, nativeRoot, profileRoot, installedWindowsResources = false) {
   privateRuntimeTree(root, profileRoot);
   if (!path.isAbsolute(root) || fs.lstatSync(root).isSymbolicLink() || fs.realpathSync(root) !== root) {
     throw Error('Runtime release directory must be private and canonical');
@@ -332,7 +332,17 @@ function verifyRuntimeDirectory(root, key, baseline, nativeRoot, profileRoot) {
   assertBaseline(envelope.manifest, baseline);
   if (fs.readdirSync(root).some(name => !['package.json', MANIFEST, 'dist', 'dist-electron', 'node_modules'].includes(name))) throw Error('Unexpected runtime root content');
   const overlay = assertOverlay(envelope.manifest, nativeRoot);
-  const actual = ['package.json', ...walk(root, 'dist'), ...walk(root, 'dist-electron', [], nativeRoot),
+  if (installedWindowsResources) {
+    // The sealed Windows application resolves dependencies and native scripts
+    // directly from the installed resources. A generation must never shadow them.
+    if (process.platform !== 'win32' || overlay ||
+        ['node_modules', 'dist-electron/runtime', 'dist-electron/desktop-app/scripts'].some(name =>
+          fs.lstatSync(path.join(root, name), { throwIfNoEntry: false })))
+      throw Error('Windows application must use the original installed native resources');
+    if (!fs.statSync(path.join(nativeRoot, 'node_modules')).isDirectory())
+      throw Error('Installed Windows dependencies are unavailable');
+  }
+  const actual = ['package.json', ...walk(root, 'dist'), ...walk(root, 'dist-electron', [], installedWindowsResources ? undefined : nativeRoot),
     ...(overlay ? walk(root, 'node_modules/@aglit-ai') : [])].sort();
   const expected = envelope.manifest.files.map(file => file.path).sort();
   if (JSON.stringify(actual) !== JSON.stringify(expected)) throw Error('Runtime file set changed');
@@ -358,10 +368,10 @@ function verifyRuntimeDirectory(root, key, baseline, nativeRoot, profileRoot) {
         bound.some(name => !fs.lstatSync(path.join(modules, name)).isSymbolicLink() ||
           fs.realpathSync(path.join(modules, name)) !== fs.realpathSync(path.join(nativeModules, name))))
       throw Error('Runtime native dependency binding changed');
-  } else if (nativeRoot && fs.realpathSync(path.join(root, 'node_modules')) !== fs.realpathSync(path.join(nativeRoot, 'node_modules'))) {
+  } else if (!installedWindowsResources && nativeRoot && fs.realpathSync(path.join(root, 'node_modules')) !== fs.realpathSync(path.join(nativeRoot, 'node_modules'))) {
     throw Error('Runtime native dependency binding changed');
   }
-  if (nativeRoot) {
+  if (nativeRoot && !installedWindowsResources) {
     const name = process.platform === 'win32' ? 'node.exe' : 'node';
     const installed = path.join(nativeRoot, 'dist-electron/runtime', name), selected = path.join(root, 'dist-electron/runtime', name);
     if (process.platform === 'win32') {
@@ -370,13 +380,15 @@ function verifyRuntimeDirectory(root, key, baseline, nativeRoot, profileRoot) {
   }
   return { root, entryPath: path.join(root, ENTRY), manifest: envelope.manifest };
 }
-async function stageRuntimeRelease(options) {
+async function stageRuntimeRelease(options, expectedArchiveSha256, installedWindowsResources = false) {
   object(options, ['archive', 'directory', 'publicKey', 'baseline', 'nativeRoot', 'profileRoot']);
   if (!path.isAbsolute(options.directory) || !path.isAbsolute(options.nativeRoot)) throw Error('Invalid runtime staging paths');
   const inspected = await inspectArchive(options.archive, options.publicKey);
-  return stageRuntimeFiles({ ...options, inspected });
+  if (expectedArchiveSha256 !== undefined && inspected.archiveSha256 !== expectedArchiveSha256)
+    throw Error('Application archive checksum differs');
+  return stageRuntimeFiles({ ...options, inspected }, installedWindowsResources);
 }
-function stageRuntimeFiles(options) {
+function stageRuntimeFiles(options, installedWindowsResources = false) {
   const inspected = options.inspected;
   inspected.envelope = readEnvelope(inspected.envelopeBytes, options.publicKey);
   if (inspected.files.length !== inspected.envelope.manifest.files.length) throw Error('Runtime staged file count mismatch');
@@ -391,7 +403,7 @@ function stageRuntimeFiles(options) {
   privateSubdirectory(options.profileRoot, options.directory);
   const directory = fs.realpathSync(options.directory);
   const root = path.join(directory, sha(inspected.envelopeBytes));
-  if (fs.existsSync(root)) return verifyRuntimeDirectory(root, options.publicKey, options.baseline, options.nativeRoot, options.profileRoot);
+  if (fs.existsSync(root)) return verifyRuntimeDirectory(root, options.publicKey, options.baseline, options.nativeRoot, options.profileRoot, installedWindowsResources);
   const temporary = fs.mkdtempSync(path.join(directory, '.incoming-'));
   try {
     for (const file of inspected.files) {
@@ -400,33 +412,36 @@ function stageRuntimeFiles(options) {
       fs.writeFileSync(destination, file.data, { flag: 'wx', mode: 0o444 });
     }
     fs.writeFileSync(path.join(temporary, MANIFEST), inspected.envelopeBytes, { flag: 'wx', mode: 0o444 });
-    // Only this locally resolved installed baseline can provide native dependencies.
-    const nativeModules = path.join(options.nativeRoot, 'node_modules');
-    if (overlay) {
-      for (const name of fs.readdirSync(nativeModules)) if (name !== '@aglit-ai')
-        fs.symlinkSync(path.join(nativeModules, name), path.join(temporary, 'node_modules', name));
-    } else fs.symlinkSync(nativeModules, path.join(temporary, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir');
-    const scripts = path.join(options.nativeRoot, 'dist-electron/desktop-app/scripts');
-    if (fs.existsSync(scripts)) fs.symlinkSync(scripts, path.join(temporary, 'dist-electron/desktop-app/scripts'),
-      process.platform === 'win32' ? 'junction' : 'dir');
-    fs.mkdirSync(path.join(temporary, 'dist-electron/runtime'), { recursive: true });
-    const node = process.platform === 'win32' ? 'node.exe' : 'node';
-    const nativeNode = path.join(options.nativeRoot, 'dist-electron/runtime', node);
-    const runtimeNode = path.join(temporary, 'dist-electron/runtime', node);
-    // A hard link changes the sealed baseline's link count and ctime. Keep the
-    // Windows native file unlinked and bind a fresh copy by its complete bytes.
-    if (process.platform === 'win32') {
-      const original = nativeWindowsNodeDigest(nativeNode, runtimeNode);
-      verifyNativeWindowsNode(nativeNode, runtimeNode, options.profileRoot);
-      if (identity(fs.lstatSync(nativeNode)) !== original.identity) throw Error('Sealed native Node changed during copy');
-    }
-    else fs.symlinkSync(nativeNode, runtimeNode);
+    if (!installedWindowsResources) bindInstalledRuntime(temporary, options, overlay);
     fs.renameSync(temporary, root);
-    return verifyRuntimeDirectory(root, options.publicKey, options.baseline, options.nativeRoot, options.profileRoot);
+    return verifyRuntimeDirectory(root, options.publicKey, options.baseline, options.nativeRoot, options.profileRoot, installedWindowsResources);
   } catch (error) {
     fs.rmSync(temporary, { recursive: true, force: true });
     throw error;
   }
+}
+function bindInstalledRuntime(temporary, options, overlay) {
+  // Only this locally resolved installed baseline can provide native dependencies.
+  const nativeModules = path.join(options.nativeRoot, 'node_modules');
+  if (overlay) {
+    for (const name of fs.readdirSync(nativeModules)) if (name !== '@aglit-ai')
+      fs.symlinkSync(path.join(nativeModules, name), path.join(temporary, 'node_modules', name));
+  } else fs.symlinkSync(nativeModules, path.join(temporary, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir');
+  const scripts = path.join(options.nativeRoot, 'dist-electron/desktop-app/scripts');
+  if (fs.existsSync(scripts)) fs.symlinkSync(scripts, path.join(temporary, 'dist-electron/desktop-app/scripts'),
+    process.platform === 'win32' ? 'junction' : 'dir');
+  fs.mkdirSync(path.join(temporary, 'dist-electron/runtime'), { recursive: true });
+  const node = process.platform === 'win32' ? 'node.exe' : 'node';
+  const nativeNode = path.join(options.nativeRoot, 'dist-electron/runtime', node);
+  const runtimeNode = path.join(temporary, 'dist-electron/runtime', node);
+  // A hard link changes the sealed baseline's link count and ctime. Keep the
+  // Windows native file unlinked and bind a fresh copy by its complete bytes.
+  if (process.platform === 'win32') {
+    const original = nativeWindowsNodeDigest(nativeNode, runtimeNode);
+    verifyNativeWindowsNode(nativeNode, runtimeNode, options.profileRoot);
+    if (identity(fs.lstatSync(nativeNode)) !== original.identity) throw Error('Sealed native Node changed during copy');
+  }
+  else fs.symlinkSync(nativeNode, runtimeNode);
 }
 module.exports = { MAX_BYTES, LEGACY_MAX_BYTES, OVERLAY_MARKER, ENTRY, MANIFEST, sha, safeName, publicKey, packRuntimeRelease, inspectArchive,
   stageRuntimeRelease, stageRuntimeFiles, readEnvelope, verifyRuntimeDirectory, assertBaseline, holdRuntimeCustody, privateDirectory, privateSubdirectory, regularFile };

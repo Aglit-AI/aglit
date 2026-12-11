@@ -259,6 +259,8 @@ try {
     return appendPreferredNodeModulePaths([...paths, ...packagedPaths]);
   };
 
+  let windowsApplicationRoot = null;
+  const installedRoot = path.join(process.resourcesPath || '', 'app.asar.unpacked');
   Module._resolveFilename = function bootstrapResolveFilename(request, parent, isMain, options) {
     const parentFile = parent?.filename || '';
     const isBareRequest =
@@ -277,6 +279,20 @@ try {
       );
       return resolvedParent;
     };
+
+    if (windowsApplicationRoot && parentFile.startsWith(windowsApplicationRoot + path.sep)) {
+      if (isBareRequest) {
+        const installedParent = Object.create(parent);
+        installedParent.paths = preferredNodePathEntries;
+        return originalResolveFilename.call(this, request, installedParent, isMain, options);
+      }
+      if (request.startsWith('.')) {
+        const relative = path.relative(windowsApplicationRoot, path.resolve(path.dirname(parentFile), request));
+        const scripts = path.join('dist-electron', 'desktop-app', 'scripts');
+        if (relative.startsWith(scripts + path.sep))
+          return originalResolveFilename.call(this, path.join(installedRoot, relative), parent, isMain, options);
+      }
+    }
 
     if (isBareRequest && parentFile.includes('.asar') && !parentFile.includes('.asar.unpacked')) {
       const unpackedParent = withParentLookupPaths(parentFile.replace(/\.asar/g, '.asar.unpacked'));
@@ -354,12 +370,17 @@ try {
   const applicationProfile = scopedComputerUseRoot ? process.env.AGLIT_USER_DATA_PATH : path.join(computerUseRoot, 'profile');
   const applicationSelector = path.join(applicationProfile, 'deploy', 'computer-use-application.json');
   let computerUseApplication = null;
-  if (computerUseRequested && (!scopedComputerUseRoot || process.platform === 'darwin') && fs.existsSync(applicationSelector)) {
+  const windowsStagingApplication = process.platform === 'win32' && process.arch === 'x64' && scopedComputerUseRoot &&
+    require('./package.json').aglitDesktopEnvironment?.environment === 'staging';
+  const pendingApplication = path.join(applicationProfile, 'deploy', 'computer-use-application-activation.json');
+  if (computerUseRequested && (!scopedComputerUseRoot || process.platform === 'darwin' || windowsStagingApplication) &&
+      (fs.existsSync(applicationSelector) || fs.existsSync(pendingApplication))) {
     const nativeEntry = path.join(process.resourcesPath, 'app.asar.unpacked',
       'dist-electron', 'desktop-app', 'electron', 'runtime-native-entry.js');
     computerUseApplication = require(nativeEntry).loadComputerUseApplication(applicationProfile);
+    if (windowsStagingApplication && computerUseApplication) windowsApplicationRoot = computerUseApplication.root;
     if (computerUseApplication) Object.assign(process.env, {
-      AGLIT_RUNTIME_ROOT: computerUseApplication.root,
+      AGLIT_RUNTIME_ROOT: windowsApplicationRoot ? installedRoot : computerUseApplication.root,
       AGLIT_PRODUCTION_RUNTIME_RELEASE: '1',
       AGLIT_ELECTRON_DIST_DIR: path.join(computerUseApplication.root, 'dist-electron'),
       AGLIT_DESKTOP_DIST_DIR: path.join(computerUseApplication.root, 'dist'),

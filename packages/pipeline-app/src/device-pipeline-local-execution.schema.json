@@ -10,6 +10,7 @@
     "nodeExecutable": {"type": "string", "minLength": 1, "maxLength": 4096},
     "operatorConfigRoot": {"type": "string", "minLength": 1, "maxLength": 4096},
     "stateDirectory": {"type": "string", "minLength": 1, "maxLength": 4096},
+    "windowsRuntimePublisherConfiguration": {"type": "string", "minLength": 1, "maxLength": 4096},
     "macNotaryProfile": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$", "not": {"pattern": "[\\r\\n]"}},
     "nativeInputs": {
       "type": "array", "maxItems": 64,

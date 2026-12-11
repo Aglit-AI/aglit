@@ -63,13 +63,23 @@ export async function mapWindowsProject(stream: Duplex, share: string, user: str
       "$remote = $request.directory",
       "if (!(Get-Command New-SmbMapping).Parameters.ContainsKey('TcpPort')) { [Console]::WriteLine('PORT_UNSUPPORTED'); exit 1 }",
       "if (Get-SmbMapping -RemotePath $remote -ErrorAction SilentlyContinue) { throw 'Mapping already exists' }",
+      // A killed mount worker leaves its nonpersistent drive in the logon session.
+      // Reclaim only this share's disconnected, private loopback mappings after
+      // their one-use forward has neither a listener nor a remaining connection.
+      "$sharePattern = '^\\\\\\\\aglit-project-[0-9a-f]{16}\\.localhost\\\\' + [regex]::Escape($remote.Split([char]92)[-1]) + '$'",
+      "$stale = @(Get-SmbMapping | Where-Object { [string]$_.Status -eq 'Disconnected' -and !$_.GlobalMapping -and $_.RequirePrivacy -and $_.LocalPath -match '^[D-Z]:$' -and $_.RemotePath -match $sharePattern -and $_.TcpPort -gt 0 })",
+      "if ($stale.Count) {",
+      "  $network = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties()",
+      "  $livePorts = @($network.GetActiveTcpListeners() | ForEach-Object Port) + @($network.GetActiveTcpConnections() | ForEach-Object { $_.LocalEndPoint.Port })",
+      "  foreach ($old in $stale) { if ($livePorts -notcontains $old.TcpPort) { Remove-SmbMapping -RemotePath $old.RemotePath -Confirm:$false -ErrorAction SilentlyContinue } }",
+      "}",
       "$used = [Environment]::GetLogicalDrives()",
       "$drive = $null; if ($request.preferred -and ($used -notcontains ($request.preferred + [char]92))) { $drive = $request.preferred }",
       "if (!$drive) { $drive = (90..68 | ForEach-Object { ([char]$_).ToString() + ':' } | Where-Object { $used -notcontains ($_ + [char]92) } | Select-Object -First 1) }",
       "if (!$drive) { throw 'No drive letter available' }",
       "try { New-SmbMapping -LocalPath $drive -RemotePath $remote -UserName $request.user -Password $request.password -TcpPort $request.port -RequirePrivacy $true -Persistent $false | Out-Null } catch { $native = [regex]::Match($_.FullyQualifiedErrorId, '^Windows System Error ([0-9]{1,6})(?:,|$)'); $code = if ($native.Success) { $native.Groups[1].Value } else { '0x{0:X8}' -f $_.Exception.HResult }; [Console]::WriteLine('SMB_ERROR:' + $code); exit 1 }",
       "try { $request=$null; [Console]::WriteLine($drive); [void][Console]::ReadLine() } finally { Get-SmbMapping -LocalPath $drive -ErrorAction SilentlyContinue | Where-Object { $_.RemotePath -eq $remote } | Remove-SmbMapping -Force -Confirm:$false }",
-    ].join('; ');
+    ].join('\n');
     release = await mappingTurn();
     const child = spawn(powershell, ['-NoProfile','-NonInteractive','-Command',command], { windowsHide:true, stdio:['pipe','pipe','pipe'] });
     child.stderr.resume();

@@ -66,14 +66,15 @@ function sourceChangesSupportRuntimeRelease(names) {
 // Mac Desktop release-input coverage at an exact source. A changed path the
 // release never reads (docs, wiki, other apps' files, README/PRD) is not an
 // input at all. Covered paths keep the classification above.
-function macDesktopReleaseInputs(repo, source) {
+function desktopReleaseInputs(repo, source, platform) {
   const { execFileSync } = require('node:child_process');
   const { releaseInputs, affectsRelease } = require('../../../../scripts/deploy/package-release-inputs.cjs');
-  const inputs = releaseInputs('desktop-app', 'mac', relative => JSON.parse(execFileSync('git', ['show', source + ':' + relative],
+  const inputs = releaseInputs('desktop-app', platform, relative => JSON.parse(execFileSync('git', ['show', source + ':' + relative],
     { cwd: repo, encoding: 'utf8', timeout: 15000, maxBuffer: 2 * 1024 ** 2 })));
   // packages/cli is covered as a whole; its README is product documentation (Allen, 2026-11-24).
   return name => name !== 'packages/cli/README.md' && !name.startsWith('.aglit/wiki/') && affectsRelease(inputs, name);
 }
+const macDesktopReleaseInputs = (repo, source) => desktopReleaseInputs(repo, source, 'mac');
 // Staging application lane only (AGLIT_STAGING_APPLICATION_LANE=1, Allen 2026-11-24).
 // A signed application update replaces package.json, dist/ and
 // dist-electron/{desktop-app,public-api,types}. It keeps the installed
@@ -232,7 +233,7 @@ const PACKAGE_DOCUMENT = /^packages\/[^/]+\/(?:README|CHANGELOG)\.md$/;
 function stagingLaneNativeInputs({ repo, from, to, baselineRoot }) {
   const { execFileSync } = require('node:child_process');
   if (![from, to].every(value => /^[a-f0-9]{40}$/.test(value || ''))) throw Error('Exact lane sources required');
-  const releaseInput = macDesktopReleaseInputs(repo, to);
+  const releaseInput = desktopReleaseInputs(repo, to, process.platform === 'win32' ? 'win' : 'mac');
   const retained = retainedWorkspacePackages(baselineRoot);
   const overlay = require('./application-overlay.cjs');
   let overlaySupported;

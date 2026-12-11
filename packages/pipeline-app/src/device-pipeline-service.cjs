@@ -61,7 +61,10 @@ const stagingSnapshotStep=(packagePath,node)=>Boolean(node&&node.manualApproval!
 
 function recordFastLaneSkip(run, node, command, attempt, receipt) {
   if (attempt.status !== 'succeeded' || receipt.exitCode !== 0 || attempt.closureConfirmed !== true ||
-      run.packagePath !== 'packages/cli' || !stagingSnapshotStep(run.packagePath, node) ||
+      run.packagePath !== 'packages/cli' || !(stagingSnapshotStep(run.packagePath, node) ||
+        node?.key === 'windows-staging-app/build' && node.command === 'desktop:staging-application' ||
+        node?.key === 'windows-staging-app/apply' && node.command === 'desktop:windows-staging-application-local' ||
+        node?.key === 'windows-staging-app/apply-joe' && node.command === 'desktop:staging-application-apply') ||
       command.cancelRequestedAt || run.cancelRequestedAt || !receipt.result) return;
   let report;
   try {

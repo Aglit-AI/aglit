@@ -155,7 +155,7 @@ async function main() {
   if (command === 'update') {
     if (values.application !== undefined) {
       if (values.check || values.channel !== undefined || values.build !== undefined) throw Error('--application requires an explicit archive and cannot be combined with --check, --channel or --build');
-      if (!installed()) throw Error('Install the enrolled Mac Desktop release before applying an application update');
+      if (!installed()) throw Error('Install an enrolled Desktop release before applying an application update');
       ui.result(await ui.step('Apply signed application update', () => require('../src/application-updates.cjs').applyApplication(values.application)));
       ui.finish('Application update complete'); return;
     }

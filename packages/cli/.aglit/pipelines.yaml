@@ -104,6 +104,22 @@ stages:
           command: pnpm run desktop:staging-application-apply
           workingDirectory: .
           employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
+      windows-staging-app:
+        - id: build
+          name: Sign Windows app update
+          command: pnpm run desktop:staging-application
+          workingDirectory: .
+          employeeId: d942cdcb-a4d8-4ecd-bfa7-c55106a6bc18
+        - id: apply
+          name: Update Eglit Staging
+          command: pnpm run desktop:windows-staging-application-local
+          workingDirectory: .
+          employeeId: d942cdcb-a4d8-4ecd-bfa7-c55106a6bc18
+        - id: apply-joe
+          name: Update Joe Staging
+          command: pnpm run desktop:staging-application-apply
+          workingDirectory: .
+          employeeId: 0d049cf5-b508-4f33-ac42-b6c4b6154a72
       windows:
         - id: desktop-cli-build
           name: Build

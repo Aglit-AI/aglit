@@ -139,6 +139,8 @@ function control(configPath, action, fields = {}, sdkRequest, readTimeoutMs) {
       : action === 'ssh-exchange' ? 45_000
       : action === 'ssh-connect' ? 75_000
       : action === 'login' && fields.provider_id === 'email' ? 90_000
+      // Windows verifies the signed archive and NTFS custody of the entire staged tree.
+      : process.platform === 'win32' && ['application-prepare','application-activate','application-status','application-accept'].includes(action) ? 5 * 60000
       : ['permissions','enroll-team','enable'].includes(action) ? 5 * 60000
       : ['models-list','configure','models-setup','models-test','models-login'].includes(action) ? 120000 : 30000;
     const timeout = setTimeout(() => {

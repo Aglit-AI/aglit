@@ -172,7 +172,7 @@ function verify(root,profile,extra){
  try{if(execFileSync(executable(),args(),{input:JSON.stringify(input(root,profile,extra))+'\n',encoding:'utf8',timeout:20000,maxBuffer:4096,windowsHide:true,env:environment(),stdio:['pipe','pipe','ignore']})!=='private')throw Error();}
  catch{throw Error('Native Windows runtime ACL verification failed');}
 }
-async function hold(root,profile){
+async function hold(root,profile,onLost){
  const held=[];
  // No rename/delete sharing on the original profile's full ancestor chain.
  for(let current=root;;current=path.dirname(current)){held.push({path:current,directory:true});if(path.dirname(current)===current)break;}
@@ -181,6 +181,7 @@ async function hold(root,profile){
  child.stdin.on('error',()=>{});
  let closed=false;
  const close=()=>{if(!closed){closed=true;child.stdin.end();child.kill();}};
+ child.once('exit',()=>{if(!closed)onLost?.();});
  try{
   await new Promise((resolve,reject)=>{
    const timer=setTimeout(()=>{close();reject(Error('Native Windows runtime custody timed out'));},20000);
