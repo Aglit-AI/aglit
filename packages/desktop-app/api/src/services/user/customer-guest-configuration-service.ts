@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { prepareCustomerNativeAutomation } from '../core/desktop/customer-native-automation-preparation';
 import { ensureConfiguredNativeBrowserExtension, NativeBrowserExtensionDisabledError, NativeBrowserExtensionFileAccessRequiredError } from '../core/browser/native-browser-extension-setup';
 import { PROVIDER_MODELS } from '@aglit-ai/types';
-import { readCustomerModelCatalog } from '../provider/customer-model-catalog';
+import { guestTeamPoolServesModel, readCustomerModelCatalog } from '../provider/customer-model-catalog';
 import { teamPoolId } from '../provider/team-model-account-pool';
 import { currentEnrollmentTeam } from '../remote/team-enrollment-trust';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
@@ -112,11 +112,12 @@ export class CustomerGuestConfigurationService {
         if (!team?.teamId) throw new LocalHostTargetError(409, 'guest_team_pool_unavailable');
         poolId = teamPoolId(team.teamId);
       }
-      const catalog = await readCustomerModelCatalog(poolId, pool ? input.model : undefined);
-      if (pool && !catalog) throw new LocalHostTargetError(409, 'guest_team_pool_unavailable');
-      const allowed = catalog ? catalog.models.some(model => model.provider === input.provider && model.id === input.model) :
+      const catalog = pool ? null : await readCustomerModelCatalog();
+      if (poolId && !await guestTeamPoolServesModel(this.storage, poolId, input.provider, input.model))
+        throw new LocalHostTargetError(409, 'guest_team_pool_unavailable');
+      const allowed = poolId || (catalog ? catalog.models.some(model => model.provider === input.provider && model.id === input.model) :
         (input.provider === 'codex' || input.provider === 'grok' || input.provider === 'claude') &&
-          PROVIDER_MODELS[input.provider].some(model => model.id === input.model);
+          PROVIDER_MODELS[input.provider].some(model => model.id === input.model));
       await live();
       if (!allowed)
         throw new LocalHostTargetError(400, 'invalid_guest_configuration');
