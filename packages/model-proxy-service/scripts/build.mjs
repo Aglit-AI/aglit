@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { execFileSync } from 'node:child_process';
+import { build } from 'esbuild';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { writeBuildManifest } from './deployment-bundle.mjs';
@@ -13,6 +14,11 @@ if (git(['status', '--porcelain', '--untracked-files=normal']) ||
 const pnpm = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
 execFileSync(pnpm, ['--dir', '../host-setup-shared', 'run', 'build:native'], { stdio: 'inherit' });
 execFileSync(pnpm, ['exec', 'tsc'], { stdio: 'inherit' });
+await build({
+  entryPoints: [resolve(root, 'packages/runtime-api/src/node/providers/antigravity-acp.ts')],
+  outfile: resolve(root, 'packages/model-proxy-service/dist/src/antigravity-acp.js'),
+  bundle: true, platform: 'node', target: 'node22', format: 'esm',
+});
 if (git(['rev-parse', 'HEAD']) !== source || git(['status', '--porcelain', '--untracked-files=normal'])) {
   throw new Error('Model source changed during compilation.');
 }
