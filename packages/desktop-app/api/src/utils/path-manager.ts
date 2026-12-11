@@ -1295,6 +1295,20 @@ export class PathManager {
   }
 
   static getMCPStandalonePath(): string {
+    // Windows Computer Use keeps native tools in the original installation.
+    // The signed JS process must launch its own matching MCP bundle.
+    const selectedDist = process.env.AGLIT_ELECTRON_DIST_DIR;
+    if (process.platform === 'win32' && process.env.AGLIT_PRODUCTION_RUNTIME_RELEASE === '1' &&
+        selectedDist && path.isAbsolute(selectedDist) && path.basename(selectedDist) === 'dist-electron' &&
+        path.basename(path.resolve(selectedDist, '../..')) === 'computer-use-runtime-releases' &&
+        /^[a-f0-9]{64}$/.test(path.basename(path.dirname(selectedDist))) &&
+        __filename.startsWith(selectedDist + path.sep)) {
+      const directory = path.join(selectedDist, 'desktop-app', 'standalone');
+      const entry = path.join(directory, 'mcp-stdio-server.js');
+      if (!fs.existsSync(entry) || !fs.existsSync(path.join(directory, 'mcp-stdio-server.bundle.js')))
+        throw Error('Signed Windows application MCP bundle is unavailable');
+      return entry;
+    }
     // Development generations receive their own immutable AGLIT_ELECTRON_DIST_DIR.
     // The supervisor's emulated runtime root can still point at its original build.
     // Resolve MCP from the selected generation, including when it is supervised.

@@ -56,7 +56,7 @@ export function loadComputerUseApplication(profile: string) {
   application.beginApplicationBoot(profile, baseline);
   const selection = application.readSelection(profile);
   if (staging && selection?.nativeFingerprint === baseline.fingerprint)
-    retainWindowsApplication(path.join(profile, 'deploy', 'runtime-releases', selection.release), profile);
+    retainWindowsApplication(path.join(application.releaseDirectory(profile), selection.release), profile);
   return application.selectedApplication({
     profile, nativeRoot, baseline, publicKey: runtimeReleasePublicKey,
   }, selection);

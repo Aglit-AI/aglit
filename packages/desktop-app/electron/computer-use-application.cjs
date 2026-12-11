@@ -14,6 +14,9 @@ function validateSelection(value) {
     throw Error('Invalid signed application selection');
   return value;
 }
+function releaseDirectory(profile) {
+  return path.join(profile, 'deploy', process.platform === 'win32' ? 'computer-use-runtime-releases' : 'runtime-releases');
+}
 function selectionFile(profile) { return path.join(profile, 'deploy', 'computer-use-application.json'); }
 function activationFile(profile) { return path.join(profile, 'deploy', 'computer-use-application-activation.json'); }
 function writePrivate(file, value) {
@@ -80,8 +83,8 @@ function selectedApplication({ profile, nativeRoot, publicKey, baseline }, selec
   // selector for rollback, but never execute it against a different native ABI.
   if (selection.nativeFingerprint !== baseline.fingerprint) return null;
   release.publicKey(publicKey);
-  const root = path.join(profile, 'deploy', 'runtime-releases', selection.release);
-  const verified = release.verifyRuntimeDirectory(root, publicKey, baseline, nativeRoot, profile);
+  const root = path.join(releaseDirectory(profile), selection.release);
+  const verified = release.verifyRuntimeDirectory(root, publicKey, baseline, nativeRoot, profile, process.platform === 'win32');
   if (verified.manifest.source !== selection.source) throw Error('Application source differs');
   const bytes = release.regularFile(verified.entryPath);
   const entry = verified.manifest.files.find(file => file.path === release.ENTRY);
@@ -91,8 +94,8 @@ function selectedApplication({ profile, nativeRoot, publicKey, baseline }, selec
 }
 async function prepareApplication({ archive, archiveSha256, profile, nativeRoot, publicKey, baseline }) {
   const staged = await release.stageRuntimeRelease({ archive,
-    directory: path.join(profile, 'deploy', 'runtime-releases'), profileRoot: profile,
-    nativeRoot, publicKey, baseline }, archiveSha256);
+    directory: releaseDirectory(profile), profileRoot: profile,
+    nativeRoot, publicKey, baseline }, archiveSha256, process.platform === 'win32');
   return validateSelection({ kind: 'aglit-computer-use-application-v1', release: path.basename(staged.root),
     source: staged.manifest.source, nativeFingerprint: baseline.fingerprint });
 }
@@ -166,4 +169,4 @@ function selectApplication(profile, selection) {
   release.privateSubdirectory(profile, path.join(profile, 'deploy'));
   writePrivate(selectionFile(profile), selection);
 }
-module.exports = { recordApplicationDeferral, validateSelection, readSelection, selectedApplication, prepareApplication, selectApplication, applicationStatus, createApplicationControl, beginApplicationBoot, cancelApplicationActivation };
+module.exports = { releaseDirectory, recordApplicationDeferral, validateSelection, readSelection, selectedApplication, prepareApplication, selectApplication, applicationStatus, createApplicationControl, beginApplicationBoot, cancelApplicationActivation };
