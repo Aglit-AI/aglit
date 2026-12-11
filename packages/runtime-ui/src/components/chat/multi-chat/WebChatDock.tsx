@@ -799,8 +799,8 @@ const MiniChat = memo(function MiniChat({
       style={{ viewTransitionName: chatPresentationTransitionName(miniChatIdentityKey(chat)) }}
       className={`aglit-web-mini-chat aglit-remote-chat-light-theme pointer-events-auto flex shrink-0 flex-col overflow-hidden rounded-[4px] border border-neutral-200 bg-white shadow-[0_12px_40px_rgba(15,23,42,0.18)] ${
         minimized
-          ? 'aglit-web-mini-chat-minimized h-11 w-[280px]'
-          : 'h-[min(480px,calc(66.666667dvh-112px))] w-[360px]'
+          ? 'aglit-web-mini-chat-minimized h-11'
+          : 'h-[min(480px,calc(66.666667dvh-112px))]'
       } ${minimized && attention && attention !== 'input' ? 'border-neutral-950 shadow-[0_12px_40px_rgba(0,0,0,0.3)]' : ''}`}
       aria-label={renderedChat.title || 'Open chat'}
     >
@@ -1143,7 +1143,7 @@ export function WebChatDock({
                 aria-busy={loadingSaved}
                 style={{ zoom: 0.9 }}
                 className={`pointer-events-auto flex shrink-0 flex-col overflow-hidden rounded-[4px] border border-neutral-200 bg-white text-sm text-neutral-600 shadow-[0_12px_40px_rgba(15,23,42,0.18)] ${
-                  chat.minimized ? 'h-11 w-[280px]' : 'h-[min(480px,calc(66.666667dvh-112px))] w-[360px]'
+                  chat.minimized ? 'h-11' : 'h-[min(480px,calc(66.666667dvh-112px))]'
                 }`}
               >
                 <CompactChatHeader
@@ -1182,7 +1182,7 @@ export function WebChatDock({
                     aria-busy="true"
                     style={{ zoom: 0.9 }}
                     className={`pointer-events-auto flex shrink-0 flex-col overflow-hidden rounded-[4px] border border-neutral-200 bg-white shadow-[0_12px_40px_rgba(15,23,42,0.18)] ${
-                      chat.minimized ? 'h-11 w-[280px]' : 'h-[min(480px,calc(66.666667dvh-112px))] w-[360px]'
+                      chat.minimized ? 'h-11' : 'h-[min(480px,calc(66.666667dvh-112px))]'
                     }`}
                   >
                     <CompactChatHeader
