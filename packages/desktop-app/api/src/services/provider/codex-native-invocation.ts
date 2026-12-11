@@ -12,7 +12,7 @@ import { withWindowsHideSpawn } from '../../utils/subprocess';
 import type { ProviderInvocationHandle } from '../chat/chat-orchestrator-service';
 import type { CodexNativeGuard } from './codex-native-hooks';
 import { codexNativeGuardManifest } from './codex-native-hooks';
-import { resolveCodexNativeCommand } from './codex-native-command';
+import { describeCodexSpawnError, resolveCodexNativeCommand } from './codex-native-command';
 import {
   usesCustomerDevelopmentCodexAccount,
 } from './customer-development-codex-account';
@@ -246,7 +246,7 @@ export const spawnCodexNativeInvocation = (initialOptions: CodexNativeInvocation
     } catch {
       // Diagnostics must never replace the original launch error.
     }
-    throw error;
+    throw error instanceof Error ? describeCodexSpawnError(error, nativeCommand.command, options.cwd) : error;
   }
   const nativeStdin = child.stdin;
   const nativeStdout = child.stdout;
@@ -361,7 +361,7 @@ export const spawnCodexNativeInvocation = (initialOptions: CodexNativeInvocation
   });
   child.on('error', error => {
     conversation.stop();
-    turn.error(error);
+    turn.error(child.pid === undefined ? describeCodexSpawnError(error, nativeCommand.command, options.cwd) : error);
   });
   child.on('close', (code, signal) => {
     admission.reject(new Error('Original native process closed before turn admission'));

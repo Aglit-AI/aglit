@@ -1,7 +1,7 @@
 import { fork } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { openSync, closeSync } from 'node:fs';
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { mkdir, opendir, readFile, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { PathManager } from '../../utils/path-manager';
@@ -11,6 +11,21 @@ type Authentication = { challenge_id: string; code: string };
 type Mount = { ready: Promise<string>; directory?: string; volume?: number; closeWindows?: () => void; record: FolderSyncRecord };
 type ChallengePhase = 'catalog' | 'transport';
 type Challenge = { message: string; challengeId?: string; consoleUrl?: string; phase?: ChallengePhase; until: number };
+
+// A mapped drive can retain its root metadata while its SMB tunnel is down.
+export async function canReadProjectDirectory(directory: string): Promise<boolean> {
+  try {
+    const handle = await opendir(directory);
+    try {
+      await handle.read();
+      return true;
+    } finally {
+      await handle.close();
+    }
+  } catch {
+    return false;
+  }
+}
 
 export class ProjectSmbMounts {
   private mounts = new Map<string, Mount>();
@@ -57,6 +72,8 @@ export class ProjectSmbMounts {
         const [own, parent] = await Promise.all([stat(directory), stat(path.dirname(directory))])
           .then(([a, b]) => [a.dev, b.dev], () => [undefined, undefined]);
         if (own !== undefined && (own === existing.volume || (process.platform === 'darwin' && own !== parent))) {
+          if (existing.closeWindows && !await canReadProjectDirectory(directory)) break;
+          if (this.mounts.get(key) !== existing) break;
           existing.volume = own;
           return directory;
         }
@@ -91,7 +108,7 @@ export class ProjectSmbMounts {
         mount.closeWindows = volume.close;
         try {
           const stats = await stat(volume.directory);
-          if (!stats.isDirectory() || this.mounts.get(key) !== mount) throw Error('Project volume is unavailable');
+          if (!stats.isDirectory() || !await canReadProjectDirectory(volume.directory) || this.mounts.get(key) !== mount) throw Error('Project volume is unavailable');
           mount.volume = stats.dev;
           mount.directory = volume.directory;
         }

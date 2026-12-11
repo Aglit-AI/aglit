@@ -73,11 +73,21 @@ export async function mapWindowsProject(stream: Duplex, share: string, user: str
       "  $livePorts = @($network.GetActiveTcpListeners() | ForEach-Object Port) + @($network.GetActiveTcpConnections() | ForEach-Object { $_.LocalEndPoint.Port })",
       "  foreach ($old in $stale) { if ($livePorts -notcontains $old.TcpPort) { Remove-SmbMapping -RemotePath $old.RemotePath -Confirm:$false -ErrorAction SilentlyContinue } }",
       "}",
-      "$used = [Environment]::GetLogicalDrives()",
-      "$drive = $null; if ($request.preferred -and ($used -notcontains ($request.preferred + [char]92))) { $drive = $request.preferred }",
-      "if (!$drive) { $drive = (90..68 | ForEach-Object { ([char]$_).ToString() + ':' } | Where-Object { $used -notcontains ($_ + [char]92) } | Select-Object -First 1) }",
-      "if (!$drive) { throw 'No drive letter available' }",
-      "try { New-SmbMapping -LocalPath $drive -RemotePath $remote -UserName $request.user -Password $request.password -TcpPort $request.port -RequirePrivacy $true -Persistent $false | Out-Null } catch { $native = [regex]::Match($_.FullyQualifiedErrorId, '^Windows System Error ([0-9]{1,6})(?:,|$)'); $code = if ($native.Success) { $native.Groups[1].Value } else { '0x{0:X8}' -f $_.Exception.HResult }; [Console]::WriteLine('SMB_ERROR:' + $code); exit 1 }",
+      // Disconnected SMB mappings can still reserve a letter absent from GetLogicalDrives.
+      "$used = @([Environment]::GetLogicalDrives()) + @(Get-SmbMapping | Where-Object LocalPath | ForEach-Object { $_.LocalPath + [char]92 })",
+      "$letters = @($request.preferred) + @(90..68 | ForEach-Object { ([char]$_).ToString() + ':' })",
+      "$drive = $null",
+      "foreach ($letter in ($letters | Where-Object { $_ -and $used -notcontains ($_ + [char]92) } | Select-Object -Unique)) {",
+      "  try { New-SmbMapping -LocalPath $letter -RemotePath $remote -UserName $request.user -Password $request.password -TcpPort $request.port -RequirePrivacy $true -Persistent $false -ErrorAction Stop | Out-Null; $drive = $letter; break }",
+      "  catch {",
+      "    $native = [regex]::Match($_.FullyQualifiedErrorId, '^Windows System Error ([0-9]{1,6})(?:,|$)')",
+      // Another process may have claimed the letter after the inventory read.
+      "    if ($native.Success -and $native.Groups[1].Value -eq '85') { continue }",
+      "    $code = if ($native.Success) { $native.Groups[1].Value } else { '0x{0:X8}' -f $_.Exception.HResult }",
+      "    [Console]::WriteLine('SMB_ERROR:' + $code); exit 1",
+      "  }",
+      "}",
+      "if (!$drive) { [Console]::WriteLine('NO_DRIVE'); exit 1 }",
       "try { $request=$null; [Console]::WriteLine($drive); [void][Console]::ReadLine() } finally { Get-SmbMapping -LocalPath $drive -ErrorAction SilentlyContinue | Where-Object { $_.RemotePath -eq $remote } | Remove-SmbMapping -Force -Confirm:$false }",
     ].join('\n');
     release = await mappingTurn();
@@ -97,6 +107,7 @@ export async function mapWindowsProject(stream: Duplex, share: string, user: str
       child.stdin.write(JSON.stringify({directory,port:address.port,user,password,preferred:preferred ?? null})+'\n');
       const line = await Promise.race([ready.then(([line]) => line), closed.then(() => undefined), deadline]);
       if (line === 'PORT_UNSUPPORTED') throw Error('Opening this project requires the Windows SMB client with alternate TCP port support (Windows 11 24H2 or later).');
+      if (line === 'NO_DRIVE') throw Error('No drive letter is available for the Windows project share');
       const mappingError = /^SMB_ERROR:(\d{1,6}|0x[0-9A-F]{8})$/.exec(line ?? '');
       if (mappingError) throw Error('Windows could not connect the encrypted project share (Windows error ' + mappingError[1] + ')');
       if (typeof line !== 'string' || !/^[D-Z]:$/.test(line)) throw Error('Windows could not connect the encrypted project share');
