@@ -124,6 +124,7 @@ export function CompactChatHeader({
                 }`}
                 title={title || undefined}
               >
+                {ticketLabel ? <ChatTaskIdPill ticketId={ticketLabel} /> : null}
                 {taskIcon ? (
                   <TaskHeaderIcon icon={taskIcon} />
                 ) : null}
