@@ -2,7 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
-const { normalizeNativeRolloutPath } = require('./codex-scoped-history.cjs');
+const { normalizeNativeRolloutPath, originalWindowsRollout } = require('./codex-scoped-history.cjs');
 const { validateCodexHistoryBinding } = require('./codex-history.cjs');
 
 const MAX_HISTORY_BYTES = 64 * 1024 * 1024;
@@ -10,7 +10,8 @@ const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
 function regular(file, root) {
   if (!path.isAbsolute(root) || fs.realpathSync(root) !== root ||
-      !path.resolve(file).startsWith(root + path.sep) || fs.realpathSync(file) !== file)
+      (process.platform === 'win32' ? !originalWindowsRollout(root, file) :
+        !path.resolve(file).startsWith(root + path.sep) || fs.realpathSync(file) !== file))
     throw Error('Admitted native history path required');
   const stat = fs.lstatSync(file);
   if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1)

@@ -3,12 +3,13 @@ import { Loader2 } from 'lucide-react';
 import { PublicApiClientError } from '@aglit-ai/public-api-client';
 import { getPublicAppOrigin } from '../config/service-endpoints';
 import { NotificationActions, NotificationActionsContext } from './notifications/NotificationActions';
-import { buildEmployeeChatPath, isNativeApprovalPausedAction, type LiveStream, type SessionPausedAction } from '@aglit-ai/types';
+import { buildEmployeeChatPath, isNativeApprovalPausedAction, type LiveStream, type SessionConversation, type SessionPausedAction } from '@aglit-ai/types';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Bell, ChevronLeft, ChevronRight, Inbox, PartyPopper, Rocket, Settings } from 'lucide-react';
 import { DialogTabs } from './DialogTabs';
 import type { useTeamInvitations } from '../hooks/useTeamInvitations';
 
+import { tools } from '../generated/tool-client';
 import { runtimeAPI } from '../api/runtime-api';
 import { NotificationChatLink, NotificationChatTitleLink } from './NotificationChatLink';
 import { useNotificationAttention, type AttentionEntry } from './useNotificationAttention';
@@ -78,8 +79,25 @@ function readPendingRequest(row: OversightItem, fresh = false): Promise<PendingR
     { includeMessages: false, includeToolExecutions: true, toolExecutionLimit: 1 }, deviceId,
     { revalidateAuthorization: true, notificationRead: true, timeoutMs: 10_000 })
     .then(response => {
-      const chat = response.conversation;
-      if (response.success === false || !chat) throw new Error('The original chat could not be verified.');
+      if (response.success === false || !response.conversation) throw new Error('The original chat could not be verified.');
+      return response.conversation;
+    })
+    .catch(async error => {
+      // Old Windows hosts can verify pending questions in their own index even
+      // when their native reader rejects the path spelling of the transcript.
+      if (kind !== 'clarification' || !(error instanceof Error) ||
+          error.message !== 'Native history belongs to another home') throw error;
+      const result = await tools.p1_chat({
+        action: 'list_pending_requests', targets: [{ employee_id: employeeId, session_id: sessionId }],
+      }, 'Verify the current question in the original chat', { employeeId, deviceId, persistExecution: false });
+      const data = result.data;
+      if (!result.success || data?.action !== 'list_pending_requests' || !data.success ||
+          !Array.isArray(data.conversations)) throw error;
+      if (!data.conversations.length) throw new Error('This request is no longer pending. Reopen Notifications to check for new requests.');
+      if (data.conversations.length !== 1) throw error;
+      return data.conversations[0] as unknown as SessionConversation;
+    })
+    .then(chat => {
       const action = pendingApprovalItems(chat, scope)
         .find(item => item.approval.id === id &&
           (kind === 'approval' ? isNativeApprovalPausedAction(item.approval) : item.approval.type === 'manual'));

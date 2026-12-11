@@ -5,33 +5,60 @@ const path = require('node:path');
 // Codex uses the extended DOS spelling for existing local Windows rollout files.
 // Extended paths can also name devices, streams and names with different Win32
 // semantics. Only translate an ordinary drive-absolute path component by component.
-function ordinaryDrivePath(value) {
-  return /^[a-z]:\\/i.test(value) && value.slice(3).split('\\').every(part =>
+function ordinaryWindowsPath(value) {
+  const drive = /^[a-z]:\\/i.test(value);
+  if (!drive && !/^\\\\[^\\]+\\[^\\]+\\/.test(value)) return false;
+  return value.slice(drive ? 3 : 2).split('\\').every(part =>
     part && !/[. ]$|[\/:*?"<>|\x00-\x1f]/.test(part) && !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part));
 }
 
 function normalizeNativeRolloutPath(value) {
   if (process.platform !== 'win32' || typeof value !== 'string') return value;
-  const extended = value.startsWith('\\\\?\\');
-  const dos = extended ? value.slice(4) : value;
-  if (!ordinaryDrivePath(dos)) return value;
+  const dos = value.startsWith('\\\\?\\') ? value.slice(4) : value;
+  if (!/^[a-z]:\\/i.test(dos) || !ordinaryWindowsPath(dos)) return value;
   return dos[0].toUpperCase() + dos.slice(1);
 }
 
-function ownsRollout(home, rollout) {
-  if (typeof rollout !== 'string' || !path.isAbsolute(rollout)) return false;
-  if (process.platform !== 'win32') return path.resolve(rollout).startsWith(path.resolve(home) + path.sep);
+function originalWindowsRollout(home, rollout) {
+  if (process.platform !== 'win32' || typeof rollout !== 'string' || !path.isAbsolute(rollout)) return;
   const file = normalizeNativeRolloutPath(rollout);
   const root = normalizeNativeRolloutPath(home);
-  if (!ordinaryDrivePath(file) || path.normalize(file) !== file || !file.startsWith(root + path.sep)) return false;
+  if (!ordinaryWindowsPath(file) || !ordinaryWindowsPath(root) || path.normalize(file) !== file) return;
+  const relative = path.relative(root, file);
+  if (!relative || relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) return;
   try {
+    let current = root;
+    for (const part of relative.split(path.sep).slice(0, -1)) {
+      current = path.join(current, part);
+      if (!fs.lstatSync(current).isDirectory()) return;
+    }
     const stat = fs.lstatSync(file);
-    return stat.isFile() && stat.nlink === 1 && !stat.isSymbolicLink() &&
-      fs.realpathSync.native(root) === root && fs.realpathSync.native(file) === file;
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1) return;
+    // Windows may display an ancestor with different casing. Its real path must
+    // still have the exact admitted parent, including on case-sensitive NTFS.
+    const realRoot = fs.realpathSync.native(root);
+    const realFile = fs.realpathSync.native(file);
+    if (!realFile.startsWith(realRoot + path.sep) ||
+        path.relative(realRoot, realFile).toLowerCase() !== relative.toLowerCase()) return;
+    return path.join(root, path.relative(realRoot, realFile));
   } catch (error) {
-    if (['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM', 'ELOOP'].includes(error.code)) return false;
+    if (['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM', 'ELOOP'].includes(error.code)) return;
     throw error;
   }
+}
+
+function ownsRollout(home, rollout) {
+  if (process.platform === 'win32') return Boolean(originalWindowsRollout(home, rollout));
+  return typeof rollout === 'string' && path.isAbsolute(rollout) && path.resolve(rollout).startsWith(path.resolve(home) + path.sep);
+}
+
+function sameNativeRollout(home, left, right) {
+  const a = normalizeNativeRolloutPath(left), b = normalizeNativeRolloutPath(right);
+  if (a === b) return true;
+  if (process.platform !== 'win32' || typeof a !== 'string' || typeof b !== 'string' ||
+      a.toLowerCase() !== b.toLowerCase()) return false;
+  const original = originalWindowsRollout(home, a);
+  return Boolean(original && original === originalWindowsRollout(home, b));
 }
 
 /** A shared native index is discovery, never authority to read another chat. */
@@ -79,4 +106,4 @@ function scopedCodexHistoryRequest(request, home) {
     return result;
   };
 }
-module.exports = { scopedCodexHistoryRequest, normalizeNativeRolloutPath, ownsRollout };
+module.exports = { scopedCodexHistoryRequest, normalizeNativeRolloutPath, originalWindowsRollout, sameNativeRollout, ownsRollout };

@@ -6,7 +6,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { normalizeNativeRolloutPath } from '../../../provider/codex-scoped-history.cjs';
+import { normalizeNativeRolloutPath, originalWindowsRollout, sameNativeRollout } from '../../../provider/codex-scoped-history.cjs';
 import { CodexHistory, validateCodexHistoryBinding, type CodexHistoryBinding, type CodexHistoryOwner } from '../../../provider/codex-history.cjs';
 import { containsReservedAttribution, visibleNativeUserPreview } from '../../../provider/prompt.cjs';
 import { createNativeImportReader, installOwnerPlan, type NativeImportReader } from '../../../provider/history-import/import-provider-codex.cjs';
@@ -138,8 +138,10 @@ const deviceNativeResumeSupported = process.platform === 'darwin' && process.arc
 const canResumeNativeHistory = (scope: NativeSessionHistoryScope, ownsDelivery: boolean) =>
   !scope.foreignProfile && (scope.deviceNative ? deviceNativeResumeSupported : ownsDelivery);
 const isRolloutInHome = (home: string, rollout: unknown): rollout is string =>
-  typeof rollout === 'string' && path.normalize(rollout) === rollout && normalizeNativeRolloutPath(rollout).startsWith(home + path.sep);
+  process.platform === 'win32' ? Boolean(originalWindowsRollout(home, rollout)) :
+    typeof rollout === 'string' && path.normalize(rollout) === rollout && rollout.startsWith(home + path.sep);
 async function hasOriginalDeviceRollout(home: string, raw: unknown): Promise<boolean> {
+  if (process.platform === 'win32') return Boolean(originalWindowsRollout(home, raw));
   if (!isRolloutInHome(home, raw)) return false;
   const rollout = normalizeNativeRolloutPath(raw);
   try {
@@ -692,9 +694,10 @@ function isNativeHistoryDeliveryTarget(scope: NativeSessionHistoryScope, binding
 async function foreignDeviceHistory(parent: NativeSessionHistoryScope, profiles: readonly NativeHistoryProfileRoot[],
   threadId: string, raw: unknown): Promise<{ scope: NativeSessionHistoryScope; binding: CodexHistoryBinding } | null> {
   if (!parent.deviceNative || !safeId(threadId) || typeof raw !== 'string') return null;
-  const rollout = normalizeNativeRolloutPath(raw);
   for (const profile of profiles) {
-    if (profile.profileRoot === parent.profileRoot || !rollout.startsWith(profile.profileRoot + path.sep)) continue;
+    if (profile.profileRoot === parent.profileRoot) continue;
+    const rollout = process.platform === 'win32' ? originalWindowsRollout(profile.profileRoot, raw) : raw;
+    if (!rollout || !rollout.startsWith(profile.profileRoot + path.sep)) continue;
     await parent.assertCurrent(); await profile.assertCurrent();
     const parts = path.relative(profile.profileRoot, rollout).split(path.sep);
     if (parts.length < 9 || parts[0] !== 'agents' || !safeId(parts[1]) || parts[2] !== 'sessions' ||
@@ -717,7 +720,7 @@ async function foreignDeviceHistory(parent: NativeSessionHistoryScope, profiles:
     const config = await readConfigAsync(configFile);
     const binding = config?.nativeCodexHistory as CodexHistoryBinding | undefined;
     if (!binding || binding.threadId !== threadId || binding.originalCodexHome !== home ||
-        typeof binding.rolloutPath !== 'string' || normalizeNativeRolloutPath(binding.rolloutPath) !== rollout || binding.employeeId !== parts[1] ||
+        typeof binding.rolloutPath !== 'string' || !sameNativeRollout(home, binding.rolloutPath, rollout) || binding.employeeId !== parts[1] ||
         config?.employeeId !== parts[1] || config?.deviceId !== binding.originalDeviceId ||
         config?.nativeHistoryAccountNamespace !== binding.accountNamespace) return null;
     const original = validateCodexHistoryBinding(binding, binding);
@@ -1070,7 +1073,7 @@ async function prepareNativeResume(scope: NativeSessionHistoryScope, threadId: s
 
 function assertBoundNativeRollout(binding: CodexHistoryBinding, rolloutPath: unknown): void {
   if (binding.rolloutPath && (typeof rolloutPath !== 'string' ||
-      normalizeNativeRolloutPath(rolloutPath) !== normalizeNativeRolloutPath(binding.rolloutPath)))
+      !sameNativeRollout(binding.originalCodexHome, rolloutPath, binding.rolloutPath)))
     throw scopeDenied('Original native rollout changed');
 }
 
