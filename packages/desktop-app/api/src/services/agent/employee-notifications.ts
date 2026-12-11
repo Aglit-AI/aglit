@@ -545,6 +545,7 @@ export class EmployeeNotifications {
           recipientName:
             (await this.resolveNotificationAgentName(employeeId)),
           message,
+          taskName: task?.taskName,
           ticketId: task?.taskTicketId,
           deviceId: scope.deviceId,
           allowedNotificationRecipientEmails: await this.resolveNotificationRecipientEmails(

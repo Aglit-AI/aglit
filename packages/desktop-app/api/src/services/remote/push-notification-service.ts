@@ -1866,13 +1866,14 @@ export class PushNotificationService {
     // Generic title/body for unencrypted envelope (what Apple servers see)
     const agentLabel = notificationFallbackBody(options?.agentName, 'Agent');
     const taskTicketId = options?.taskTicketId?.trim();
+    const taskIdentity = notificationTaskIdentity(taskTicketId, options?.taskName);
     const genericTitle = `⚠️ ${agentLabel} needs approval${taskTicketId ? ` (${taskTicketId})` : ''}`;
     const genericBody = 'Needs your approval';
 
     // Sensitive title/body for encrypted payload (what user sees after decryption)
     const toolLabel = options?.toolName || 'Tool';
     const actionLabel = notificationFallbackBody(options?.actionLabel ?? undefined, toolLabel);
-    const sensitiveTitle = genericTitle;
+    const sensitiveTitle = `⚠️ ${agentLabel} needs approval${taskIdentity ? ` (${taskIdentity})` : ''}`;
     const sensitiveBody = notificationFallbackBody(
       [options?.approvalRequest ?? options?.toolReason, options?.toolArgs]
         .map(value => value?.trim())
@@ -2089,13 +2090,15 @@ export class PushNotificationService {
       recipientName: string;
       message: string;
       deviceId?: string;
-          ticketId?: string;
+      ticketId?: string;
+      taskName?: string;
       allowedNotificationRecipientEmails?: string[];
     }
   ): Promise<PushNotificationDeliveryResult[]> {
     const senderName = notificationFallbackBody(options.senderName, 'Agent');
     const recipientName = notificationFallbackBody(options.recipientName, 'Agent');
-    const title = `${senderName} messaged ${recipientName}${options.ticketId ? ` (${options.ticketId})` : ''}`;
+    const taskIdentity = notificationTaskIdentity(options.ticketId, options.taskName);
+    const title = `${senderName} messaged ${recipientName}${taskIdentity ? ` (${taskIdentity})` : ''}`;
     const body = notificationFallbackBody(options.message, 'Open the chat to read the message');
     const deviceId = resolveNotificationRemoteDeviceId(options.deviceId);
     const deepLink = buildSessionNotificationDeepLink(employeeId, sessionId, {
@@ -2219,7 +2222,7 @@ ${proof.length} proof ${proof.length === 1 ? 'attachment' : 'attachments'}. Open
     const taskLabel = notificationFallbackBody(options.taskName, 'New task');
     const publicTaskId = notificationFallbackBody(options.ticketId, taskId);
     const title = options.assignedByName
-      ? `${notificationFallbackBody(options.assignedByName, 'Agent')} assigned ${publicTaskId} to ${agentLabel}`
+      ? `${notificationFallbackBody(options.assignedByName, 'Agent')} assigned ${publicTaskId} to ${agentLabel}${options.taskName.trim() ? `: ${taskLabel}` : ''}`
       : `${agentLabel} created task ${publicTaskId}: ${taskLabel}`;
     const body = options.assignedByName
       ? taskLabel
@@ -2342,14 +2345,15 @@ ${proof.length} proof ${proof.length === 1 ? 'attachment' : 'attachments'}. Open
       statusLabel.toLowerCase() === 'ready_for_review' ? 'reviews'
         : isCompleted ? 'taskCompleted' : 'taskUpdates';
     const taskPublicId = options.ticketId?.trim();
+    const taskIdentity = notificationTaskIdentity(taskPublicId, options.taskName);
     const taskTitle = notificationFallbackBody(options.taskName, 'Task');
     const progressMessage = notificationFallbackBody(options.progressMessage, '');
     const title = isCompleted
-      ? `${options.isRecurring ? '🔁' : '✨'} ${agentLabel} finished task${taskPublicId ? ` (${taskPublicId})` : ''}`
+      ? `${options.isRecurring ? '🔁' : '✨'} ${agentLabel} finished task${taskIdentity ? ` (${taskIdentity})` : ''}`
       : options.attentionKind === 'speak'
         ? options.taskUpdateInterval === 0
-          ? `${agentLabel} has started task (${taskPublicId || taskId})`
-          : `${agentLabel}${taskPublicId ? ` (${taskPublicId})` : ''} says`
+          ? `${agentLabel} has started task (${taskIdentity || taskId})`
+          : `${agentLabel}${taskIdentity ? ` (${taskIdentity})` : ''} says`
         : progressMessage
           ? `${agentLabel} task update${taskPublicId ? ` (${taskPublicId})` : ''}: ${taskTitle}`
           : taskLabel;
@@ -2492,7 +2496,7 @@ ${proof.length} proof ${proof.length === 1 ? 'attachment' : 'attachments'}. Open
     });
 
     // Sensitive title/body for encrypted payload (what user sees after decryption)
-    const sensitiveTitle = genericTitle;
+    const sensitiveTitle = taskIdentity ? `${agentLabel} (${taskIdentity}) says` : genericTitle;
     const sensitiveBody = genericBody;
 
     const sensitivePayload = {
@@ -2600,8 +2604,8 @@ ${proof.length} proof ${proof.length === 1 ? 'attachment' : 'attachments'}. Open
     const agentLabel = notificationFallbackBody(options.agentName, 'Aglit AI');
     const todoLabel = notificationFallbackBody(options.todoContent, 'Todo completed');
     const completionLabel = notificationFallbackBody(options.completionSummary, 'Step completed');
-    const taskTicketId = options.taskTicketId?.trim();
-    const title = `✅ ${agentLabel} finished todo${taskTicketId ? ` (${taskTicketId})` : ''}`;
+    const taskIdentity = notificationTaskIdentity(options.taskTicketId, options.taskName);
+    const title = `✅ ${agentLabel} finished todo${taskIdentity ? ` (${taskIdentity})` : ''}`;
     const body =
       todoLabel.trim().toLowerCase() === completionLabel.trim().toLowerCase()
         ? todoLabel
