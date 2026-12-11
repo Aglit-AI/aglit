@@ -40,13 +40,15 @@ function readIndex(home, method, input, rolloutRoots = [], indexHome = home) {
           !fs.lstatSync(root).isDirectory() || process.getuid && fs.lstatSync(root).uid !== process.getuid())
         throw Error('Original native profile owner required');
     }
-    // Both spellings occur in original Windows Codex databases. Bind exact
-    // prefixes so case-sensitive directories and neighboring homes stay distinct.
+    // Windows may vary the prefix and directory name casing in the original
+    // index. Verify every candidate's physical location before returning it.
     const prefixes = process.platform === 'win32'
       ? roots.flatMap(root => /^[a-z]:\\/i.test(root) ? [root, path.toNamespacedPath(root)] : [root])
       : roots;
     if (process.platform === 'win32') db.function('aglit_owns_rollout', file => Number(roots.some(root => ownsRollout(root, file))));
-    const pathCondition = '(' + prefixes.map(() => '(substr(rollout_path, 1, length(?)) = ? AND instr(rollout_path, ?) = 0)').join(' OR ') + ')';
+    const compare = process.platform === 'win32' ? ' = ? COLLATE NOCASE' : ' = ?';
+    const pathCondition = '(' + prefixes.map(() =>
+      '(substr(rollout_path, 1, length(?))' + compare + ' AND instr(rollout_path, ?) = 0)').join(' OR ') + ')';
     const inHome = process.platform === 'win32' ? pathCondition + ' AND aglit_owns_rollout(rollout_path)' : pathCondition;
     const homeValues = prefixes.flatMap(root => [root + path.sep, root + path.sep, path.sep + '..' + path.sep]);
     if (method === 'thread/read') {
