@@ -23,6 +23,8 @@ const buildFocusContext = ({
   ...(deviceId ? { deviceId } : {}),
   source: 'user' as const,
   userInitiated: true,
+  // executeTool defaults UI actions to hidden; explicit focus belongs in the user card.
+  userHidden: false,
 });
 
 const assertToolSucceeded = (
