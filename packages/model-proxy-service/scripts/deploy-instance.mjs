@@ -717,7 +717,7 @@ cat > "$plist" <<PLIST
     <key>MODEL_PROXY_CODEX_CLI_PATH</key>
     <string>$codex_bin</string>
     <key>MODEL_PROXY_CODEX_EXTRA_PATH</key>
-    <string>$node_dir/bin:$release_dir/node_modules/.bin:/Users/aglit/.local/bin</string>
+    <string>$node_dir/bin:$release_dir/node_modules/.bin:$HOME/.local/bin</string>
     <key>MODEL_PROXY_CODEX_HOME</key>
     <string>${process.env.MODEL_PROXY_CODEX_HOME || '/Users/aglit/.codex'}</string>
     ${process.env.MODEL_PROXY_BIND_LOOPBACK === '1' && user === 'allen' && host === '127.0.0.1' ? '<key>MODEL_PROXY_TEAM_PROVIDER_BINDINGS_FILE</key><string>/Users/allen/aglit-model-proxy-service/team-provider-bindings.json</string>' : ''}
@@ -808,7 +808,7 @@ if [ -n "$configured_glm_fallback_spend_limit_usd" ]; then
 fi
 cat >> "$plist" <<PLIST
     <key>PATH</key>
-    <string>$node_dir/bin:$release_dir/node_modules/.bin:/Users/aglit/.local/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <string>$node_dir/bin:$release_dir/node_modules/.bin:$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
   </dict>
   <key>StandardOutPath</key>
   <string>$SERVICE_DIR/logs/service.log</string>
