@@ -10,6 +10,8 @@ An explicit pause survives provider teardown. A stop event arriving after a paus
 
 ## Scheduling and recovery
 
+Cancelling a task removes its schedule, email and webhook triggers, and any pending recheck. A cancelled task keeps its chat and run history. An explicit follow-up can reopen it, but does not restore its old triggers.
+
 The scheduler validates persisted task definitions against their version and tool schemas. It migrates known legacy records before admission and rejects unknown versions. On automatic ticks, it rechecks the current task and due time before enqueuing work.
 
 Durable run records and leases prevent duplicate execution. Recover an interrupted run with the existing task, run, and chat IDs; startup or a generation change alone is not permission to create a replacement. A normal follow-up after a successful run does not reopen that run. Preserve explicit pauses during recovery.

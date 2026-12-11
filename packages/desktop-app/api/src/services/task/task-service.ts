@@ -3956,6 +3956,15 @@ export class TaskService {
           : existing.attentionReason,
       updatedAt: now,
     };
+    if (resolvedStatus === 'cancelled' || updates.status === 'cancelled' ||
+        (resolvedStatus === 'completed' && (resolution === 'duplicate' || resolution === 'wont_do'))) {
+      mergedWithoutTicket.trigger = [];
+      delete mergedWithoutTicket.reportHandoffPolicy;
+      delete mergedWithoutTicket.nextRunAt;
+      delete mergedWithoutTicket.waitingCondition;
+      delete mergedWithoutTicket.waitingResourceKey;
+      delete mergedWithoutTicket.waitingReason;
+    }
     if (options?.clearReassignment) delete mergedWithoutTicket.reassignment;
     const internalTask = mergedWithoutTicket as Task & { todoReminderPauseSessionId?: string };
     internalTask.todoReminderPauseSessionId = options?.todoReminderPauseSessionId ?? (
