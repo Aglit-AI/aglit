@@ -6,6 +6,7 @@ const {sourceCustodyChanged,isClosedSourcePreflight}=require('./device-pipeline-
 // never registers an autonomous repository or interprets a remote shell string.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {spawn}=require('node:child_process');
+const {isDeepStrictEqual}=require('node:util');
 const {redactPipelineResult}=require('./device-pipeline-result.cjs');
 const {createHostPipelineQueue}=require('./device-pipeline-host-queue.cjs');
 const {stepRepair,isRepairActive}=require('./pipeline-automatic-repair.cjs');
@@ -295,7 +296,12 @@ function createExternalNodeService(deps,options){
     const pipeline=deps.getPipeline(input.sourcePipelineId);
     if(input.nodeKey!==undefined&&(!/^[a-z0-9][a-z0-9-]{0,63}(?:\/[a-z0-9][a-z0-9-]{0,63}){0,8}$/.test(input.nodeKey)||!pipeline.nodes.some(node=>node.key===input.nodeKey&&(node.platform===input.platform||!node.platform&&node.employeeId))))throw Error('Invalid native pipeline node binding');
     const key=input.sourcePipelineId+':'+(input.nodeKey?'node:'+input.nodeKey:input.platform);
-    if(!index.bindings[key]&&Object.keys(index.bindings).length>=512)throw Error('Native source binding limit reached');
+    const previous=index.bindings[key];
+    // A second run may register the same grant while the first is publishing.
+    // Its receipt includes createdAt, so preserve the complete original binding.
+    if(previous && Number.isFinite(Date.parse(previous.createdAt)) &&
+      isDeepStrictEqual(previous,{...copy(input),createdAt:previous.createdAt}))return copy(previous);
+    if(!previous&&Object.keys(index.bindings).length>=512)throw Error('Native source binding limit reached');
     const value={...copy(input),createdAt:instant()};index.bindings[key]=value;save();return copy(value);
   }
   function getNativeBinding(pipelineId,platform,nodeKey){init();deps.getPipeline(pipelineId);if(platform!==undefined&&!['darwin','win32','linux'].includes(platform))throw Error('Invalid native pipeline platform');const exact=nodeKey&&index.bindings[pipelineId+':node:'+nodeKey];if(exact)return copy((platform===undefined||exact.platform===platform)&&validScope(exact)?exact:null);if(platform===undefined)return null;if(Object.values(index.bindings).some(value=>value.sourcePipelineId===pipelineId&&value.platform===platform&&value.nodeKey))return null;const saved=index.bindings[pipelineId+':'+platform];return copy(saved&&validScope(saved)?saved:null);}
