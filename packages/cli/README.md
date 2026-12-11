@@ -584,6 +584,8 @@ approve automatic sign-in in the VM, or select the verified Windows ISO.
 
 ```sh
 aglit vm list
+aglit vm status VM_ID --json
+aglit vm create --name "Design"
 aglit vm init
 aglit vm init --new --name "Design"
 aglit vm init --new --name "Design" --disk-gb 64
@@ -597,6 +599,8 @@ aglit vm ssh VM_ID --command whoami
 aglit vm stop VM_ID
 ```
 
+- `aglit vm status [VM_ID]` reports the local VM state and queries the running guest for its Anywhere Access status when supported. Run it with the owning Desktop open. Confirm remote video separately in Console.
+- `aglit vm create --name NAME` uses the existing named creation workflow. Retry the same name to resume setup on the same disk.
 - `aglit vm init` creates and initializes a VM when the profile is empty. It
   reuses the VM when the profile contains exactly one. Use `--name` to name the
   first VM or `--new --name NAME` to add another. Repeating the same new name

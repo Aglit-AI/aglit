@@ -18,6 +18,7 @@ export const computerControlFields = {
 
 export const vmCliControlFields = {
   'vm-list': [],
+  'vm-status': ['id'],
   'vm-init': ['id', 'name', 'create', 'disk_gb'],
   'vm-start': ['id'],
   'vm-stop': ['id'],
@@ -118,6 +119,28 @@ export async function executeVmCliControl(input: Record<string, string>, scope: 
   };
   const vm = desktopVmModule(profile, platform);
   if (!vm) return unavailableVm(platform);
+  if (input.action === 'vm-status') {
+    await scope.assertCurrent();
+    const computer = select();
+    if (!computer) throw Error('VM not found in this Desktop profile. Run aglit vm list.');
+    const observation = await vm.inspect(computer);
+    await scope.assertCurrent();
+    const state = observation.ok ? observation.value : 'unresolved';
+    let guest: { connected?: boolean; enabled?: boolean; deviceId?: string; reason?: string } | null = null;
+    if (state === 'running' && vm.guestAccount) {
+      const result = await vm.guestAccount(computer, 'status', {});
+      await scope.assertCurrent();
+      guest = result.ok ? {
+        connected: typeof result.value.connected === 'boolean' ? result.value.connected : undefined,
+        enabled: typeof result.value.enabled === 'boolean' ? result.value.enabled : undefined,
+        deviceId: typeof result.value.deviceId === 'string' ? result.value.deviceId : undefined,
+      } : { reason: result.reason };
+    } else if (state === 'running') {
+      guest = { reason: 'This host cannot query guest access. Check the guest with vm ssh or vm view.' };
+    }
+    return { id: computer.id, name: computer.name, catalogState: computer.state.status, state, guest,
+      ...(!observation.ok ? { reason: observation.reason } : {}) };
+  }
   if (input.action === 'vm-view' || input.action === 'vm-ssh' || input.action === 'vm-guest') {
     // A console or SSH session may be needed while setup waits on a guest
     // prompt. Both paths recheck live native custody before connecting.
