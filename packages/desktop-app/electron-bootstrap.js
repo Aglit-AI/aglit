@@ -354,7 +354,11 @@ try {
   const applicationProfile = scopedComputerUseRoot ? process.env.AGLIT_USER_DATA_PATH : path.join(computerUseRoot, 'profile');
   const applicationSelector = path.join(applicationProfile, 'deploy', 'computer-use-application.json');
   let computerUseApplication = null;
-  if (computerUseRequested && (!scopedComputerUseRoot || process.platform === 'darwin') && fs.existsSync(applicationSelector)) {
+  const windowsStagingApplication = process.platform === 'win32' && process.arch === 'x64' && scopedComputerUseRoot &&
+    require('./package.json').aglitDesktopEnvironment?.environment === 'staging';
+  const pendingApplication = path.join(applicationProfile, 'deploy', 'computer-use-application-activation.json');
+  if (computerUseRequested && (!scopedComputerUseRoot || process.platform === 'darwin' || windowsStagingApplication) &&
+      (fs.existsSync(applicationSelector) || fs.existsSync(pendingApplication))) {
     const nativeEntry = path.join(process.resourcesPath, 'app.asar.unpacked',
       'dist-electron', 'desktop-app', 'electron', 'runtime-native-entry.js');
     computerUseApplication = require(nativeEntry).loadComputerUseApplication(applicationProfile);

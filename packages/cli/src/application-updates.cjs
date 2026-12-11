@@ -7,7 +7,9 @@ const { control } = require('./control.cjs');
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 async function applyApplication(archive) {
-  if (process.platform !== 'darwin') throw Error('Signed application updates require an enrolled Mac Desktop release');
+  if (process.platform !== 'darwin' && !(process.platform === 'win32' && process.arch === 'x64' &&
+      installation.environment.name === 'staging' && !installation.development && !installation.miniComputer))
+    throw Error('Signed application updates require an enrolled Mac Desktop or Windows Staging installation');
   const unlock = require('./updates.cjs').lock(path.join(installation.root, 'updating.lock'));
   if (!unlock) return { updated: false, updating: true };
   try { return await activateApplication(archive); } finally { unlock(); }
@@ -33,9 +35,21 @@ async function activateApplication(archive) {
   const config = path.join(installation.profile, 'ipc/sdk-ipc.json');
   const original = await control(config, 'status');
   const before = await control(config, 'application-status');
-  if (!before.supported) throw Error('Install the native migration release before applying signed JavaScript updates');
+  if (!before.supported || process.platform === 'win32' && (before.windowsStagingApplicationVersion !== 1 ||
+      !/^[a-f0-9]{64}$/.test(before.runtimeReleaseKeyId || ''))) throw Error('Install the native migration release before applying signed JavaScript updates');
+  if (process.platform === 'win32' && (!original.running || !Number.isSafeInteger(original.pid) || original.pid <= 0 ||
+      !original.deviceId || !original.email || before.source !== original.applicationSource))
+    throw Error('Start the original enrolled Windows Staging Desktop before applying an application update');
+  if (before.activationPending)
+    throw Error('A previous application activation is awaiting acceptance or rollback on the next normal startup');
   const directory = path.join(installation.profile, 'deploy/application-updates');
-  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+  if (process.platform === 'win32') {
+    installation.privateDirectory(installation.profile);
+    for (const child of [path.dirname(directory), directory]) {
+      try { fs.mkdirSync(child); } catch (error) { if (error.code !== 'EEXIST') throw error; }
+      installation.privateDirectory(child, { protectInherited: true });
+    }
+  } else fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
   installation.canonical(directory);
   const file = path.join(directory, hash + '.runtime.gz');
   try { fs.writeFileSync(file, bytes, { flag: 'wx', mode: 0o600 }); }
@@ -54,6 +68,9 @@ async function activateApplication(archive) {
       if (current.pid === original.pid && current.applicationSource === before.source &&
           application.source === before.source && application.activationPending === false)
         return { updated: false, deferred: true, reason: 'active-runtime-work', source: before.source };
+      if (current.pid !== original.pid && current.running && current.applicationSource === before.source &&
+          application.source === before.source && application.activationPending === false)
+        return { updated: false, rolledBack: true, source: before.source };
       if (current.pid !== original.pid && current.running && current.applicationSource === prepared.source && application.source === prepared.source &&
           ['deviceId', 'email', 'enabled', 'provider'].every(key => current[key] === original[key])) {
         const accepted = await control(config, 'application-accept', { source: prepared.source });

@@ -374,9 +374,13 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
     },
   });
   const nativeRoot = path.join(process.resourcesPath, 'app.asar.unpacked');
+  const nativeApplicationBaseline = development ? {} : JSON.parse(fs.readFileSync(path.join(nativeRoot, 'dist-electron/desktop-app/build-info.json'), 'utf8'));
+  const windowsStaging = process.platform === 'win32' && scope?.environment === 'staging';
+  const windowsStagingVersion = windowsStaging && app.isPackaged && !development
+    ? require(path.join(nativeRoot, 'dist-electron/desktop-app/electron/runtime-native-entry.js')).windowsStagingApplicationVersion?.(nativeApplicationBaseline) || 0 : 0;
   const applicationControl = require('./computer-use-application.cjs').createApplicationControl({
     profile, nativeRoot, publicKey: runtimeReleasePublicKey,
-    baseline: development ? {} : JSON.parse(fs.readFileSync(path.join(nativeRoot, 'dist-electron/desktop-app/build-info.json'), 'utf8')),
+    baseline: nativeApplicationBaseline, windowsStagingApplicationVersion: windowsStagingVersion,
     drain: getRuntimeDrainStatus,
     relaunch: () => { setTimeout(() => {
       // Use the same pipeline hold, durable chat checkpoint and bounded provider
@@ -401,7 +405,12 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
       case 'application-status':
       case 'application-accept':
       case 'application-prepare':
-      case 'application-activate': return applicationControl(input);
+      case 'application-activate':
+        if (process.platform === 'win32' && !windowsStagingVersion) {
+          if (input.action === 'application-status') return {supported: false};
+          throw Error('Install an enrolled Windows Staging native release before application activation');
+        }
+        return applicationControl(input);
       case 'update-status':
       case 'update-prepare': return updateControl(input.action, permissionSignal);
       case 'update-accept': {

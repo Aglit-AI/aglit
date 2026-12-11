@@ -17,18 +17,25 @@ function validateSelection(value) {
 function selectionFile(profile) { return path.join(profile, 'deploy', 'computer-use-application.json'); }
 function activationFile(profile) { return path.join(profile, 'deploy', 'computer-use-application-activation.json'); }
 function writePrivate(file, value) {
-  const temporary = file + '.incoming';
+  const temporary = file + '.' + require('node:crypto').randomUUID() + '.incoming';
   fs.writeFileSync(temporary, JSON.stringify(value) + '\n', { flag: 'wx', mode: 0o600 });
   try { fs.renameSync(temporary, file); } finally { if (fs.existsSync(temporary)) fs.unlinkSync(temporary); }
+}
+function privateRecord(file, profile, limit) {
+  if (process.platform === 'win32')
+    require('../api/src/services/deploy/runtime-release-windows-custody.cjs').verify(path.dirname(file), profile, { file, privateFiles: true });
+  else {
+    release.privateDirectory(profile, true);
+    release.privateDirectory(path.dirname(file), true);
+    const stat = fs.lstatSync(file);
+    if (stat.uid !== process.getuid() || stat.mode & 0o077) throw Error('Private application record required');
+  }
+  return release.regularFile(file, limit);
 }
 function readActivation(profile) {
   const file = activationFile(profile);
   if (!fs.existsSync(file)) return null;
-  release.privateDirectory(profile, true);
-  release.privateDirectory(path.dirname(file), true);
-  const stat = fs.lstatSync(file);
-  if (process.platform !== 'win32' && (stat.uid !== process.getuid() || stat.mode & 0o077)) throw Error('Private activation required');
-  const value = JSON.parse(release.regularFile(file, 8192).toString('utf8'));
+  const value = JSON.parse(privateRecord(file, profile, 8192).toString('utf8'));
   if (!value || Object.keys(value).sort().join(',') !== 'bootPid,previous,selection' ||
       !Number.isSafeInteger(value.bootPid) || value.bootPid < 0) throw Error('Invalid application activation');
   validateSelection(value.selection);
@@ -37,14 +44,14 @@ function readActivation(profile) {
 }
 function beginApplicationBoot(profile, baseline) {
   const pending = readActivation(profile);
-  if (!pending || pending.selection.nativeFingerprint !== baseline.fingerprint) return;
+  if (!pending) return;
   const current = readSelection(profile);
-  if (pending.bootPid === 0 && JSON.stringify(current) === JSON.stringify(pending.previous)) {
+  if (JSON.stringify(current) === JSON.stringify(pending.previous)) {
     fs.unlinkSync(activationFile(profile));
     return;
   }
   if (JSON.stringify(current) !== JSON.stringify(pending.selection)) throw Error('Application activation selection changed');
-  if (pending.bootPid !== 0) {
+  if (pending.bootPid !== 0 || pending.selection.nativeFingerprint !== baseline.fingerprint) {
     // An unacknowledged prior startup gets one rollback on its next normal
     // launch. The previous application is reverified by the sealed loader.
     if (pending.previous) selectApplication(profile, pending.previous);
@@ -65,15 +72,9 @@ function cancelApplicationActivation(profile) {
 function readSelection(profile) {
   const file = selectionFile(profile);
   if (!fs.existsSync(file)) return null;
-  release.privateDirectory(profile, true);
-  release.privateDirectory(path.dirname(file), true);
-  const stat = fs.lstatSync(file);
-  if (process.platform !== 'win32' && (stat.uid !== process.getuid() || stat.mode & 0o077))
-    throw Error('Private application selection required');
-  return validateSelection(JSON.parse(release.regularFile(file, 4096).toString('utf8')));
+  return validateSelection(JSON.parse(privateRecord(file, profile, 4096).toString('utf8')));
 }
-function selectedApplication({ profile, nativeRoot, publicKey, baseline }) {
-  const selection = readSelection(profile);
+function selectedApplication({ profile, nativeRoot, publicKey, baseline }, selection = readSelection(profile)) {
   if (!selection) return null;
   // A later native update starts its own bundled application. Retain the old
   // selector for rollback, but never execute it against a different native ABI.
@@ -88,10 +89,10 @@ function selectedApplication({ profile, nativeRoot, publicKey, baseline }) {
     throw Error('Application entry changed before compilation');
   return { ...verified, bytes };
 }
-async function prepareApplication({ archive, profile, nativeRoot, publicKey, baseline }) {
+async function prepareApplication({ archive, archiveSha256, profile, nativeRoot, publicKey, baseline }) {
   const staged = await release.stageRuntimeRelease({ archive,
     directory: path.join(profile, 'deploy', 'runtime-releases'), profileRoot: profile,
-    nativeRoot, publicKey, baseline });
+    nativeRoot, publicKey, baseline }, archiveSha256);
   return validateSelection({ kind: 'aglit-computer-use-application-v1', release: path.basename(staged.root),
     source: staged.manifest.source, nativeFingerprint: baseline.fingerprint });
 }
@@ -111,6 +112,10 @@ function applicationStatus(options) {
   const selected = selectedApplication(options);
   const pending = readActivation(options.profile);
   return { supported: Boolean(options.publicKey), nativeFingerprint: options.baseline.fingerprint,
+    ...(options.windowsStagingApplicationVersion ? {
+      windowsStagingApplicationVersion: options.windowsStagingApplicationVersion,
+      runtimeReleaseKeyId: options.baseline.runtimeReleaseKeyId,
+    } : {}),
     activationPending: Boolean(pending && pending.selection.nativeFingerprint === options.baseline.fingerprint),
     source: selected?.manifest.source || options.baseline.gitCommit,
     release: selected ? path.basename(selected.root) : null };
@@ -128,9 +133,10 @@ function createApplicationControl(options) {
     }
     if (!/^[a-f0-9]{64}$/.test(input.archive_sha256 || '')) throw Error('Application archive checksum required');
     const archive = path.join(options.profile, 'deploy', 'application-updates', input.archive_sha256 + '.runtime.gz');
-    if (release.sha(release.regularFile(archive)) !== input.archive_sha256) throw Error('Application archive checksum differs');
+    if (process.platform === 'win32')
+      require('../api/src/services/deploy/runtime-release-windows-custody.cjs').verify(path.dirname(archive), options.profile, { file: archive, privateFiles: true });
     if (input.action === 'application-prepare') {
-      const selection = await prepareApplication({ ...options, archive });
+      const selection = await prepareApplication({ ...options, archive, archiveSha256: input.archive_sha256 });
       prepared = { archive: input.archive_sha256, selection };
       return { prepared: true, ...selection };
     }
@@ -139,7 +145,7 @@ function createApplicationControl(options) {
     // The native relaunch checkpoints and retires active turns for recovery.
     // Reverify every byte against the sealed key/native baseline immediately
     // before committing the selector. A failed candidate leaves the current one.
-    const selection = await prepareApplication({ ...options, archive });
+    const selection = await prepareApplication({ ...options, archive, archiveSha256: input.archive_sha256 });
     if (JSON.stringify(selection) !== JSON.stringify(prepared.selection)) throw Error('Prepared application changed');
     const current = readSelection(options.profile);
     if (readActivation(options.profile)) throw Error('Finish the previous application activation first');
@@ -147,7 +153,7 @@ function createApplicationControl(options) {
     try { selectApplication(options.profile, selection); options.relaunch(); }
     catch (error) {
       if (current) selectApplication(options.profile, current);
-      else fs.unlinkSync(selectionFile(options.profile));
+      else if (fs.existsSync(selectionFile(options.profile))) fs.unlinkSync(selectionFile(options.profile));
       fs.unlinkSync(activationFile(options.profile));
       throw error;
     }

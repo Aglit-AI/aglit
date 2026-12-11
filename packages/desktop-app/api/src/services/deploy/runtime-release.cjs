@@ -370,10 +370,12 @@ function verifyRuntimeDirectory(root, key, baseline, nativeRoot, profileRoot) {
   }
   return { root, entryPath: path.join(root, ENTRY), manifest: envelope.manifest };
 }
-async function stageRuntimeRelease(options) {
+async function stageRuntimeRelease(options, expectedArchiveSha256) {
   object(options, ['archive', 'directory', 'publicKey', 'baseline', 'nativeRoot', 'profileRoot']);
   if (!path.isAbsolute(options.directory) || !path.isAbsolute(options.nativeRoot)) throw Error('Invalid runtime staging paths');
   const inspected = await inspectArchive(options.archive, options.publicKey);
+  if (expectedArchiveSha256 !== undefined && inspected.archiveSha256 !== expectedArchiveSha256)
+    throw Error('Application archive checksum differs');
   return stageRuntimeFiles({ ...options, inspected });
 }
 function stageRuntimeFiles(options) {
