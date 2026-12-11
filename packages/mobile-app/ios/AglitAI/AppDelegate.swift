@@ -240,7 +240,7 @@ private final class AglitForegroundNotificationDelegate: NSObject, UNUserNotific
         }
         let key = request.identifier + ":" + response.actionIdentifier
         guard AglitNotificationApprovalExecution.shared.begin(
-          key, response: response, isForegroundReply: isSuggestedReply, completion: completionHandler
+          key, response: response, budget: isSuggestedReply ? 120 : 20, completion: completionHandler
         ) else { return }
         if isSuggestedReply { self.replyLogger.notice("Retained verified suggested reply") }
         self.downstream.userNotificationCenter?(center, didReceive: response, withCompletionHandler: {})
@@ -258,7 +258,7 @@ private final class AglitForegroundNotificationDelegate: NSObject, UNUserNotific
 }
 
 // Expo acknowledges when it emits the event. Keep background responses open
-// through delivery. Foreground replies can finish after acknowledging iOS.
+// through delivery.
 final class AglitNotificationApprovalExecution {
   static let shared = AglitNotificationApprovalExecution()
   private struct Execution {
@@ -273,27 +273,20 @@ final class AglitNotificationApprovalExecution {
   private init() {}
 
   func begin(
-    _ key: String, response: UNNotificationResponse, isForegroundReply: Bool, completion: @escaping () -> Void
+    _ key: String, response: UNNotificationResponse, budget: TimeInterval, completion: @escaping () -> Void
   ) -> Bool {
     precondition(Thread.isMainThread)
     guard active[key] == nil else {
       completion()
       return false
     }
-    let budget: TimeInterval = isForegroundReply ? 120 : 20
     let timeout = DispatchWorkItem { [weak self] in self?.finish(key) }
-    let task: UIBackgroundTaskIdentifier
-    if isForegroundReply {
-      task = .invalid
-    } else {
-      task = UIApplication.shared.beginBackgroundTask(withName: "Aglit notification approval") { [weak self] in
-        DispatchQueue.main.async { self?.finish(key) }
-      }
+    let task = UIApplication.shared.beginBackgroundTask(withName: "Aglit notification action") { [weak self] in
+      DispatchQueue.main.async { self?.finish(key) }
     }
     active[key] = Execution(task: task, response: response, deadline: (Date().timeIntervalSince1970 + budget) * 1000,
-                            completion: isForegroundReply ? {} : completion, timeout: timeout)
+                            completion: completion, timeout: timeout)
     DispatchQueue.main.asyncAfter(deadline: .now() + budget, execute: timeout)
-    if isForegroundReply { completion() }
     return true
   }
 

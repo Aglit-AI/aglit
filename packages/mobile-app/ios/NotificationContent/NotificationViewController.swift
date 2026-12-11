@@ -41,7 +41,7 @@ final class NotificationViewController: UIViewController, UNNotificationContentE
             UNNotificationAction(
                 identifier: "reply_suggestion_\(index)",
                 title: title,
-                options: [.authenticationRequired, .foreground]
+                options: [.authenticationRequired]
             )
         }
         context.notificationActions = actions + fallback.filter { $0.identifier == "reply" }

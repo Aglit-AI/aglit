@@ -2908,7 +2908,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         const sourceSession = typeof source === 'string' && account
           ? readVerifiedNotificationSource(source, account) : null;
         if (!account || notificationEnrollmentPausedRef.current ||
-            ((isDefaultTap || category === 'local_chat_reply') && !rosterReady) ||
+            ((isDefaultTap || isSuggestedReply || category === 'local_chat_reply') && !rosterReady) ||
             (typeof source === 'string' && (!sourceSession?.verifiedIdentityPublicKey ||
               sourceSession.verifiedAccountId !== account))) {
           if (Date.now() < pending.expiresAt) {
