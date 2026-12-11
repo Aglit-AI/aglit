@@ -189,7 +189,7 @@ export class CustomerWindowsOpenVmmCustody implements CustomerWindowsCustody {
  async recordUnattendedPreparation(){if(!await this.hasPreparedInstallation())throw Error('Prepared OpenVMM media required');}
  async retireAnswerMedia(){await this.native();await this.recordUnattendedPreparation();const s=this.settings();s.installed=true;this.writeSettings(s);}
  async retireDevelopmentInstallationMedia(_apply:boolean){throw Error('Experimental OpenVMM installation media retirement unavailable');}
- private sshArgs(user:CustomerWindowsGuestUser,remote:string){const s=this.settings();if(s.user!==user)throw Error('Original SSH guest user required');const proxy=[this.assetHandle!.paths.proxy,path.join(this.deps.profile,'openvmm-v1.sock')];if(proxy?.some(v=>/[&|<>^%!\"\r\n]/.test(v)))throw Error('Literal local VSocket command paths required');return['-F','NUL','-T',...(proxy?['-o','ProxyCommand='+proxy.map(v=>'"'+v+'"').join(' ')]:[]),'-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','UserKnownHostsFile='+path.join(this.root,'known_hosts'),'-o','IdentitiesOnly=yes','-o','ConnectTimeout=30','-i',path.join(this.root,'client'),'-p',String(s.sshPort),user+'@127.0.0.1',remote];}
+ private sshArgs(user:CustomerWindowsGuestUser,remote:string){const s=this.settings();if(s.user!==user)throw Error('Original SSH guest user required');const proxy=[this.assetHandle!.paths.proxy,path.join(this.deps.profile,'openvmm-v1.sock')];if(proxy?.some(v=>/[&|<>^%!\"\r\n]/.test(v)))throw Error('Literal local VSocket command paths required');return['-F','NUL','-T',...(proxy?['-o','ProxyCommand='+proxy.map(v=>'"'+v+'"').join(' ')]:[]),'-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','UserKnownHostsFile="'+path.join(this.root,'known_hosts').replaceAll('\\','/')+'"','-o','IdentitiesOnly=yes','-o','ConnectTimeout=30','-i',path.join(this.root,'client'),'-p',String(s.sshPort),user+'@127.0.0.1',remote];}
  private async resumeRequestedGuest(signal?:AbortSignal){
   if(!this.development||!process.argv.includes('--resume-mini-computer'))return;
   await (this.resumed??=(async()=>{
@@ -394,8 +394,7 @@ if([AglitPrivateGuestFile]::Exists($file)){$existing=[AglitPrivateGuestFile]::Re
   const child=live.get(this.root);
   if(!child||child.exitCode!==null||child.signalCode!==null)throw Error('Original running OpenVMM guest required');
   for (const name of ['client', 'known_hosts']) readOriginalMetadataBytes(path.join(this.root,name));
-  const args=this.sshArgs(this.settings().user,'').slice(0,-1).filter(argument=>argument!=='-T').map(argument=>
-    argument.startsWith('UserKnownHostsFile=') ? 'UserKnownHostsFile="'+argument.slice('UserKnownHostsFile='.length).replaceAll('\\','/')+'"' : argument);
+  const args=this.sshArgs(this.settings().user,'').slice(0,-1).filter(argument=>argument!=='-T');
   return {executable:this.ssh,args:[
    '-o','GlobalKnownHostsFile=NUL','-o','IdentityAgent=none','-o','ForwardAgent=no',
    '-o','PasswordAuthentication=no','-o','KbdInteractiveAuthentication=no',...args,
