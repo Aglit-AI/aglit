@@ -213,10 +213,13 @@ export class CodexNativeConversation {
         }
       }
       const resumed = Boolean(this.options.input.resumeSessionId);
+      // A resumed thread can remember a directory inside a retired app generation.
+      const workingDirectory = this.options.cwd ? { cwd: this.options.cwd } : {};
       const response = await this.harness.openThread({
         threadId: this.options.input.resumeSessionId,
-        start: { approvalPolicy: 'never', config: codexRuntimeApprovalConfig(), ...(this.options.nativeAccount ? { modelProvider: 'openai' } : {}), experimentalRawEvents: true, dynamicTools: this.options.tools.definitions, ...(this.coldFallback || this.options.nativeMemoryTools ? { developerInstructions: this.options.input.developerInstructions } : {}) },
+        start: { ...workingDirectory, approvalPolicy: 'never', config: codexRuntimeApprovalConfig(), ...(this.options.nativeAccount ? { modelProvider: 'openai' } : {}), experimentalRawEvents: true, dynamicTools: this.options.tools.definitions, ...(this.coldFallback || this.options.nativeMemoryTools ? { developerInstructions: this.options.input.developerInstructions } : {}) },
         resume: {
+          ...workingDirectory,
           approvalPolicy: 'never', config: codexRuntimeApprovalConfig(),
           ...(this.options.nativeAccount ? { modelProvider: 'openai' } : {}),
           ...(this.options.input.resumeRolloutPath ? { path: this.options.input.resumeRolloutPath } : {}),
