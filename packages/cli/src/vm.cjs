@@ -9,6 +9,7 @@ const { control } = require('./control.cjs');
 const vmId = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const options = {
   list: ['json'],
+  status: ['json'],
   init: ['json', 'new', 'name', 'disk-gb', 'account', 'anywhere-access'],
   start: ['json'],
   stop: ['json'],
@@ -19,13 +20,15 @@ const options = {
 function parseVm(arguments_, values) {
   const [first, second, ...extra] = arguments_;
   const initById = vmId.test(first) && second === 'init';
-  const action = initById ? 'init' : first;
+  const create = first === 'create';
+  if (create && (!values.name?.trim() || second !== undefined)) throw Error('Use aglit vm create --name NAME.');
+  const action = initById || create ? 'init' : first;
   const id = initById ? first : second;
   if (!Object.hasOwn(options, action) || extra.length || (id !== undefined && !vmId.test(id)) ||
       (action === 'list' && id !== undefined) || (action === 'init' && id !== undefined && !initById) ||
       (id && (values.new || values.name !== undefined || values['disk-gb'] !== undefined)) || (values.new && !values.name) ||
       Object.keys(values).some(key => key !== 'environment' && !options[action].includes(key)))
-    throw Error('Use aglit vm list|init, aglit vm VM_ID init, or aglit vm start|stop|view|ssh [VM_ID]. See aglit vm --help.');
+    throw Error('See aglit vm --help for create, init, list, status, start, stop, view and ssh.');
   const diskGB = values['disk-gb'];
   if (diskGB !== undefined && (!/^[1-9][0-9]{1,3}$/.test(diskGB) || Number(diskGB) < 64 || Number(diskGB) > 1024))
     throw Error('Choose a VM disk size from 64 to 1024 GB.');
@@ -38,7 +41,7 @@ function parseVm(arguments_, values) {
     fields: {
       ...(id ? { id } : {}),
       ...(values.name !== undefined ? { name: values.name } : {}),
-      ...(values.new ? { create: 'true' } : {}),
+      ...(create || values.new ? { create: 'true' } : {}),
       ...(diskGB !== undefined ? { disk_gb: diskGB } : {}),
     },
   };
@@ -182,6 +185,22 @@ async function runVm(arguments_, values, installation) {
     throw Error('Install Aglit Desktop on this computer before using aglit vm.');
   installation.readInstallation();
   const configFile = path.join(installation.profile, 'ipc', 'sdk-ipc.json');
+  if (action === 'status') {
+    const status = await control(configFile, 'vm-status', fields).catch(error => {
+      if (/Unknown Computer Use command or field/.test(error.message)) throw Error('Update the host Desktop to use vm status.');
+      if (['ENOENT','ECONNREFUSED'].includes(error.code)) throw Error('Open the owning Desktop on this host to check VM status.');
+      throw error;
+    });
+    if (status?.ok === false) throw Error(status.reason);
+    if (values.json) process.stdout.write(JSON.stringify(status, null, 2) + '\n');
+    else {
+      process.stdout.write(status.name + ' (' + status.id + ') is ' + status.state + ' (catalog: ' + status.catalogState + ').\n');
+      if (status.reason) process.stdout.write(status.reason + '\n');
+      if (status.guest) process.stdout.write((status.guest.reason ?? ('Guest reports Anywhere Access ' +
+        (status.guest.connected === true ? 'connected' : status.guest.connected === false ? 'disconnected' : 'unknown') + '.')) + '\n');
+    }
+    return;
+  }
   const list = await waitForVmOwner(installation, configFile);
   const result = action === 'list' ? list : await control(configFile, 'vm-' + action, fields);
   if (result?.ok === false) throw Error(result.reason + (result.id ? ' VM ID ' + result.id + '.' : ''));

@@ -179,7 +179,7 @@ export function executeComputerUseControl(request: ControlRequest, clientSignal?
   // settings. Catalog discovery can wait on providers and remote devices.
   const action = (request.body as { action?: string })?.action;
   const sshTransport = action === 'ssh-connect' || action === 'ssh-exchange' || action === 'ssh-close';
-  if (sshTransport || action && ['status','update-status','remote-codes','models-list','teams','vm-list','vm-view','vm-ssh'].includes(action)) {
+  if (sshTransport || action && ['status','update-status','remote-codes','models-list','teams','vm-list','vm-status','vm-view','vm-ssh'].includes(action)) {
     if (state.retiring) return Promise.reject(new Error('Computer Use is uninstalling'));
     return dispatch(request);
   }

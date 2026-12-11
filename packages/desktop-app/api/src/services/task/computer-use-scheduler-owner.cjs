@@ -4,14 +4,25 @@ const {execFile,execFileSync}=require('node:child_process');
 const runFile=require('node:util').promisify(execFile);
 const desktopEnvironment=require('../../../../shared/desktop-environment.cjs');
 let mounted;
+class WindowsProcessProbeUnavailable extends Error {}
 async function occurrence(pid){
  if(!Number.isSafeInteger(pid)||pid<1)throw Error('Native scheduler process required');
  if(process.platform==='win32'){
   if(pid!==process.pid)throw Error('Original Windows scheduler process required');
   const ps=path.join(process.env.SystemRoot||'C:\\Windows','System32/WindowsPowerShell/v1.0/powershell.exe');
   const script='$ErrorActionPreference="Stop";$p=Get-Process -Id '+pid+';[ordered]@{pid=$p.Id;birth=$p.StartTime.ToUniversalTime().Ticks.ToString();executable=$p.Path;security=(Get-Acl -LiteralPath $p.Path).Sddl;owner=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value}|ConvertTo-Json -Compress';
-  const {stdout}=await runFile(ps,['-NoProfile','-NonInteractive','-Command',script],{encoding:'utf8',timeout:3000,maxBuffer:8192,windowsHide:true});
-  return JSON.parse(stdout);
+  let stdout;
+  try {
+   ({stdout}=await runFile(ps,['-NoProfile','-NonInteractive','-Command',script],{encoding:'utf8',timeout:15000,maxBuffer:8192,windowsHide:true}));
+  } catch (error) {
+   if (!error.killed) throw error;
+   throw new WindowsProcessProbeUnavailable('Windows scheduler process query timed out');
+  }
+  try { return JSON.parse(stdout); }
+  catch (error) {
+   if (!(error instanceof SyntaxError)) throw error;
+   throw new WindowsProcessProbeUnavailable('Windows scheduler process query returned incomplete JSON');
+  }
  }
  // Asynchronous: a synchronous spawn here stalled every request on the main thread.
  const value=(await runFile('/bin/ps',['-ww','-p',String(pid),'-o','uid=,lstart=,comm='],{encoding:'utf8',timeout:2000,maxBuffer:8192,env:{...process.env,LC_ALL:'C'}})).stdout.trim();
@@ -76,7 +87,14 @@ function nativeApp(){const app=require('electron').app;if(!app||process.type!=='
 async function mount(profile){
  if(mounted)throw Error('Computer Use scheduler owner already mounted');
  const app=nativeApp();if(fs.realpathSync(app.getPath('userData'))!==profile)throw Error('Native primary profile differs');
- const facts=await inspect(profile,app.getPath('exe'));
+ let facts;
+ try { facts=await inspect(profile,app.getPath('exe')); }
+ catch (error) {
+  if (!(error instanceof WindowsProcessProbeUnavailable)) throw error;
+  // No owner is mounted, so qualifies() denies all scheduler work.
+  console.warn('[Computer Use] Scheduler unavailable:',error.message);
+  return ()=>{};
+ }
  if(mounted||nativeApp()!==app||fs.realpathSync(app.getPath('userData'))!==profile)throw Error('Native primary profile differs');
  const root=path.dirname(profile);if(!facts.executable.startsWith(root+path.sep))throw Error('Installed native application required');
  const owner={facts,app};mounted=owner;return()=>{if(mounted===owner)mounted=undefined;};
