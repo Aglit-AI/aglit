@@ -10,7 +10,7 @@ import type { CustomerAccountPoolOffer, CustomerLocalDraft } from '../../host-se
  */
 export async function readCustomerAccountPoolOffer(): Promise<CustomerAccountPoolOffer | null> {
   const models = [...new Set(['gpt-6.2-sol', ...PROVIDER_MODELS.codex.map(model => model.id)])];
-  return models.length ? { name: "Your team's account pool", models } : null;
+  return models.length ? { name: 'Aglit Account Pool', models } : null;
 }
 
 export const usesCustomerAccountPool = (draft: Pick<CustomerLocalDraft, 'modelSource'> | null | undefined) =>

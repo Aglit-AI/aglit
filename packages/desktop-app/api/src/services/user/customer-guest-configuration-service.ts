@@ -2,10 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { prepareCustomerNativeAutomation } from '../core/desktop/customer-native-automation-preparation';
 import { ensureConfiguredNativeBrowserExtension, NativeBrowserExtensionDisabledError, NativeBrowserExtensionFileAccessRequiredError } from '../core/browser/native-browser-extension-setup';
 import { PROVIDER_MODELS } from '@aglit-ai/types';
-import { guestTeamPoolServesModel, readCustomerModelCatalog } from '../provider/customer-model-catalog';
-import { teamPoolId } from '../provider/team-model-account-pool';
-import { currentEnrollmentTeam } from '../remote/team-enrollment-trust';
-import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
+import { guestManagedPoolServesModel, readCustomerModelCatalog } from '../provider/customer-model-catalog';
+import { AGLIT_ACCOUNT_POOL_CONNECTION_ID } from '../provider/aglit-account-pool-connection';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { OAuthStorageHelper, type UnifiedOAuthStorage } from '../core/oauth-storage-schema';
 import { readCustomerHostOwner } from './customer-host-owner';
@@ -106,16 +104,10 @@ export class CustomerGuestConfigurationService {
         await live();
       }
       phase = 'catalog';
-      let poolId: string | undefined;
-      if (pool) {
-        const team = await currentEnrollmentTeam(this.storage, getLocalSessionDeviceId(), true);
-        if (!team?.teamId) throw new LocalHostTargetError(409, 'guest_team_pool_unavailable');
-        poolId = teamPoolId(team.teamId);
-      }
       const catalog = pool ? null : await readCustomerModelCatalog();
-      if (poolId && !await guestTeamPoolServesModel(this.storage, poolId, input.provider, input.model))
+      if (pool && !await guestManagedPoolServesModel(this.storage, input.provider, input.model))
         throw new LocalHostTargetError(409, 'guest_team_pool_unavailable');
-      const allowed = poolId || (catalog ? catalog.models.some(model => model.provider === input.provider && model.id === input.model) :
+      const allowed = pool || (catalog ? catalog.models.some(model => model.provider === input.provider && model.id === input.model) :
         (input.provider === 'codex' || input.provider === 'grok' || input.provider === 'claude') &&
           PROVIDER_MODELS[input.provider].some(model => model.id === input.model));
       await live();
@@ -186,7 +178,7 @@ export class CustomerGuestConfigurationService {
         ? existing.providerSettings.chatModel : input.model;
       const configuration = { name: input.employeeName, systemPrompt: input.systemPrompt,
         providerSettings: pool
-          ? { chatProvider: 'codex' as const, chatModel: selectedModel, useModelProxy: true, chatEndpointId: poolId }
+          ? { chatProvider: 'codex' as const, chatModel: selectedModel, useModelProxy: true, chatEndpointId: AGLIT_ACCOUNT_POOL_CONNECTION_ID }
           : { chatProvider: input.provider === 'claude' && !catalog ? 'claude' as const : 'codex' as const, chatModel: selectedModel },
         remoteMcpEnabled: false, remotePublicChatEnabled: false, enableAutopilotByDefault: false };
       // Copy defaults at creation; the employee owns its saved configuration.
