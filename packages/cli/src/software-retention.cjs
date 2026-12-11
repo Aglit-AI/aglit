@@ -50,7 +50,7 @@ function controls(root){
  }
  const startup=held.find(v=>path.basename(v.file)==='cli-startup.json')?.record;
  if(startup){need(startup.kind==='aglit-computer-use-cli-startup-v1'&&typeof startup.nodeExecutable==='string','Original startup selection required');references.push(startup.nodeExecutable);}
- return {stamp:JSON.stringify(held.map(v=>({file:v.file,sha256:crypto.createHash('sha256').update(v.raw).digest('hex')}))),references};
+ return {installed,stamp:JSON.stringify(held.map(v=>({file:v.file,sha256:crypto.createHash('sha256').update(v.raw).digest('hex')}))),references};
 }
 function native(){
  const options={encoding:'utf8',timeout:45000,maxBuffer:64*1024*1024};
@@ -101,9 +101,6 @@ function prune(root,{maxCandidates=4,preview=false}={}){
  if(process.platform!=='darwin')return {disposition:'preserved',reason:'native-platform-not-qualified'};
  need(Number.isInteger(maxCandidates)&&maxCandidates>=1&&maxCandidates<=4,'Bounded software collection required');directory(root);
  need(typeof preview==='boolean','Explicit software preview required');
- const installed=JSON.parse(read(path.join(root,'installation.json')).raw);
- const environment=environments.current(installed.environment||'production');
- need(installed.kind==='aglit-computer-use-installation-v1'&&installed.root===root&&installed.profile===path.join(root,environment.profileName),'Original installed profile binding required');
  const lock=path.join(root,'updating.lock');let own=false,held,nonce;
  try{
   if(fs.existsSync(lock)){held=read(lock);const v=JSON.parse(held.raw);need(Object.keys(v).sort().join(',')==='nonce,pid'&&Number.isSafeInteger(v.pid)&&typeof v.nonce==='string'&&v.nonce.length>0,'Original updater owner required');if(v.pid!==process.pid)return {disposition:'preserved',reason:'existing-updater-owner'};nonce=v.nonce;}
@@ -111,6 +108,17 @@ function prune(root,{maxCandidates=4,preview=false}={}){
   const assertLock=()=>{const now=read(lock);need(now.raw.equals(held.raw)&&JSON.stringify(now.stamp)===JSON.stringify(held.stamp),'Original updater lock changed');};
   if(handoffInProgress(root))return {disposition:'preserved',reason:'restart-handoff-in-progress'};
   const baseline=controls(root);
+  const installed=baseline.installed;
+  const environment=environments.current(installed.environment||'production');
+  const miniComputer=require('./mini-computer-installation.cjs');
+  if(root===miniComputer.paths().root){
+   need(environment.name==='production','Original enrolled Production guest required');
+   // Enrolled guests keep their private profile beside the installation directory.
+   // The launcher verifies the VM, owner record and selected runtime together.
+   miniComputer.runtimeContext(installed.executable);
+  }else{
+   need(installed.miniComputerOwnerSha256===undefined&&installed.profile===path.join(root,environment.profileName),'Original installed profile binding required');
+  }
   const previous=path.join(root,'software-retention.json');if(fs.existsSync(previous)){const v=JSON.parse(read(previous).raw);need(v.kind==='aglit-cli-software-retention-v1'&&v.version===1,'Original retention record required');}
   const rows=[];let inspected=0;
   // Do not spend a pass on an active generation or on unexplained contents.
