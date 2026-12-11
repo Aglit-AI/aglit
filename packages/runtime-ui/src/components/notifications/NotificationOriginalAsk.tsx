@@ -16,14 +16,18 @@ type HistoricalScope = ChatScope & { historyHandoffId: string };
 type OriginScope = AskScope & { creation?: { taskId: string; before: number }; historyHandoffId?: string };
 type ReadChat = typeof runtimeAPI.instance.getChat;
 type TaskOrigin = ChatScope & { taskId: string };
-type OriginalMessage = { text: string; sender: string };
-type RequestTurn = OriginalMessage & { timestamp: number; taskLaunch: boolean };
+type OriginalMessage = { text: string; sender: string; kind?: 'task-instructions' };
+type RequestTurn = OriginalMessage & { timestamp: number; taskLaunch: boolean; launchOrigin?: TaskOrigin };
 type ChatAsk = { message?: RequestTurn; taskId?: string; agentName?: string; forwarding?: ChatScope; predecessor?: HistoricalScope };
 type TaskLineage = {
   id: string;
   createdAt?: string;
   creationOrigin?: Pick<ChatScope, 'employeeId' | 'sessionId'>;
   chatTarget?: ChatScope;
+  chatSessionId?: string;
+  sequence?: { tool?: { config?: { toolId?: string; employeeId?: string; arguments?: {
+    action?: string; message?: string;
+  } } } };
   reassignmentOrigin?: TaskOrigin;
   delegatedExecution?: {
     role: 'manager' | 'employee';
@@ -61,11 +65,14 @@ function readRequestTurn(message: AssistantChainMessage) {
   const body = text || message.attachments?.map(attachment => attachment.name).filter(Boolean).join(', ');
   if (!body) return;
   const taskLaunch = source === 'p1_chat' && sourceDetail === 'background_task_execution';
+  const origin = message.metadata?.author?.origin;
+  const launchOrigin = taskLaunch && origin?.kind === 'task' && origin.taskId
+    ? { ...origin, taskId: origin.taskId } : undefined;
   return {
     text: body.replace(/\s+/g, ' '),
     sender: taskLaunch ? 'Task automation' : resolveMessageSenderLabel({ message, isAssistantMessage: false }),
     timestamp: Date.parse(String(message.timestamp)),
-    taskLaunch,
+    taskLaunch, launchOrigin,
   };
 }
 
@@ -172,6 +179,16 @@ function readOriginScope(scope: ChatScope, task: TaskLineage): OriginScope | und
   }
 }
 
+function readScopedTaskInstructions(task: TaskLineage, scope: ChatScope): OriginalMessage | undefined {
+  const tool = task.sequence?.tool?.config;
+  if (!task.chatTarget || !sameChatScope(task.chatTarget, scope) || task.chatSessionId !== scope.sessionId ||
+      task.creationOrigin || task.reassignmentOrigin || task.delegatedExecution ||
+      tool?.toolId !== 'p1_chat' || tool.employeeId !== scope.employeeId ||
+      tool.arguments?.action !== 'send_message' || typeof tool.arguments.message !== 'string') return;
+  const text = stripPastedTags(readMessageText(tool.arguments.message)).trim().replace(/\s+/g, ' ');
+  if (text) return { kind: 'task-instructions', sender: 'Task instructions', text };
+}
+
 export async function readOriginalAsk(scope: AskScope, signal: AbortSignal,
   getChat: ReadChat = (...args) => runtimeAPI.instance.getChat(...args)) {
   let unavailable = false;
@@ -228,7 +245,21 @@ export async function readOriginalAsk(scope: AskScope, signal: AbortSignal,
       current = chat.forwarding;
       continue;
     }
-    if (message?.taskLaunch) unavailable = true;
+    // Older independently created tasks may have no parent chat. Their first
+    // scoped scheduler delivery is the request, attributed to task automation.
+    if (message?.taskLaunch) {
+      const origin = message.launchOrigin;
+      if (task && origin?.taskId === task.id && sameChatScope(origin, current) &&
+          chat?.taskId === task.id && !task.creationOrigin && !task.delegatedExecution && !task.reassignmentOrigin)
+        return { agentName, message, unavailable: false };
+      unavailable = true;
+    }
+    if (!reachedReassignmentOrigin && task && !chat) {
+      // The authenticated task record can describe the assignment even while
+      // the transcript is unavailable. Its instructions are editable.
+      const instructions = readScopedTaskInstructions(task, current);
+      if (instructions) return { agentName, message: instructions, unavailable: true };
+    }
     break;
   }
   return { agentName, message: undefined, unavailable: unavailable || reachedReassignmentOrigin };
@@ -244,7 +275,8 @@ export function useNotificationOriginalAsk(scope: AskScope) {
     // unavailable result as data (agentName is still useful), but treat it as
     // stale and read again shortly instead of caching the failure for a minute.
     staleTime: query => query.state.data?.unavailable ? 0 : 60_000,
-    refetchInterval: query => query.state.data?.unavailable && !query.state.data.message &&
+    refetchInterval: query => query.state.data?.unavailable &&
+      (!query.state.data.message || query.state.data.message.kind === 'task-instructions') &&
       query.state.dataUpdateCount < 3 ? 2_000 * query.state.dataUpdateCount : false,
     retry: false, refetchOnWindowFocus: false,
     queryFn: ({ signal }) => readOriginalAsk(scope, signal),
@@ -264,7 +296,7 @@ export function NotificationOriginalMessage({ message, unavailable, pending }: {
     const status = unavailable ? 'Could not load the original message.' : pending ? 'Loading original message…' : null;
     return status && <p role="status" className="text-xs text-[var(--aglit-color-secondary)]">{status}</p>;
   }
-  return <UserCard data-notification-original-ask data-swipe-ignore aria-label="Original message"
+  return <UserCard data-notification-original-ask data-swipe-ignore aria-label={message.kind === 'task-instructions' ? 'Task instructions' : 'Original message'}
     className={getChatCardBubbleClass('user')}>
     <ChatMessageSender role="user" name={message.sender} />
     <p className="chat-message-user-text line-clamp-2 text-sm leading-relaxed">{message.text}</p>

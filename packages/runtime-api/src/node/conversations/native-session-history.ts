@@ -6,6 +6,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { normalizeNativeRolloutPath } from '../../../provider/codex-scoped-history.cjs';
 import { CodexHistory, validateCodexHistoryBinding, type CodexHistoryBinding, type CodexHistoryOwner } from '../../../provider/codex-history.cjs';
 import { containsReservedAttribution, visibleNativeUserPreview } from '../../../provider/prompt.cjs';
 import { createNativeImportReader, installOwnerPlan, type NativeImportReader } from '../../../provider/history-import/import-provider-codex.cjs';
@@ -63,12 +64,7 @@ export interface NativeHistoryRuntimeBindings {
   acquireLiveHistoryLease(options: { sessionId: string; authorize(): Promise<Pick<CodexHistoryOwner, 'originalDeviceId' | 'employeeId' | 'agentName' | 'accountNamespace' | 'originalCodexHome'>> }): Promise<CodexHistoryOwner>;
 }
 
-// Codex on Windows may report the same absolute DOS path with its native prefix.
-// Keep all other spellings (including traversal and other namespaces) unchanged.
-export const normalizeNativeRolloutPath = (value: string): string =>
-  process.platform === 'win32' && value.startsWith('\\\\?\\') && /^[A-Za-z]:\\/.test(value.slice(4)) &&
-  !value.slice(4).split(/[\\/]/).some(part => part === '.' || part === '..')
-    ? value.slice(4) : value;
+export { normalizeNativeRolloutPath };
 
 /** Shared original-thread history coordinator; host capabilities admit ownership and native transport. */
 export function createNativeSessionHistoryRuntime(bindings: NativeHistoryRuntimeBindings) {
@@ -142,9 +138,10 @@ const deviceNativeResumeSupported = process.platform === 'darwin' && process.arc
 const canResumeNativeHistory = (scope: NativeSessionHistoryScope, ownsDelivery: boolean) =>
   !scope.foreignProfile && (scope.deviceNative ? deviceNativeResumeSupported : ownsDelivery);
 const isRolloutInHome = (home: string, rollout: unknown): rollout is string =>
-  typeof rollout === 'string' && path.normalize(rollout) === rollout && rollout.startsWith(home + path.sep);
-async function hasOriginalDeviceRollout(home: string, rollout: unknown): Promise<boolean> {
-  if (!isRolloutInHome(home, rollout)) return false;
+  typeof rollout === 'string' && path.normalize(rollout) === rollout && normalizeNativeRolloutPath(rollout).startsWith(home + path.sep);
+async function hasOriginalDeviceRollout(home: string, raw: unknown): Promise<boolean> {
+  if (!isRolloutInHome(home, raw)) return false;
+  const rollout = normalizeNativeRolloutPath(raw);
   try {
     // Check each parent before descending so a symlink cannot redirect the scan
     // to another home. The index is a selector and does not prove file custody.
@@ -693,8 +690,9 @@ function isNativeHistoryDeliveryTarget(scope: NativeSessionHistoryScope, binding
 
 /** Reuse the original OS-native read grant; an index path alone grants nothing. */
 async function foreignDeviceHistory(parent: NativeSessionHistoryScope, profiles: readonly NativeHistoryProfileRoot[],
-  threadId: string, rollout: unknown): Promise<{ scope: NativeSessionHistoryScope; binding: CodexHistoryBinding } | null> {
-  if (!parent.deviceNative || !safeId(threadId) || typeof rollout !== 'string') return null;
+  threadId: string, raw: unknown): Promise<{ scope: NativeSessionHistoryScope; binding: CodexHistoryBinding } | null> {
+  if (!parent.deviceNative || !safeId(threadId) || typeof raw !== 'string') return null;
+  const rollout = normalizeNativeRolloutPath(raw);
   for (const profile of profiles) {
     if (profile.profileRoot === parent.profileRoot || !rollout.startsWith(profile.profileRoot + path.sep)) continue;
     await parent.assertCurrent(); await profile.assertCurrent();
@@ -719,7 +717,7 @@ async function foreignDeviceHistory(parent: NativeSessionHistoryScope, profiles:
     const config = await readConfigAsync(configFile);
     const binding = config?.nativeCodexHistory as CodexHistoryBinding | undefined;
     if (!binding || binding.threadId !== threadId || binding.originalCodexHome !== home ||
-        binding.rolloutPath !== rollout || binding.employeeId !== parts[1] ||
+        typeof binding.rolloutPath !== 'string' || normalizeNativeRolloutPath(binding.rolloutPath) !== rollout || binding.employeeId !== parts[1] ||
         config?.employeeId !== parts[1] || config?.deviceId !== binding.originalDeviceId ||
         config?.nativeHistoryAccountNamespace !== binding.accountNamespace) return null;
     const original = validateCodexHistoryBinding(binding, binding);
