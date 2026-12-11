@@ -3487,7 +3487,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         const [windowsServer, windowsShare] = process.platform === 'win32' && directoryRoot
           ? directoryRoot.toLowerCase().split('\\').filter(Boolean) : [];
         const legacyWindowsProjectDirectory = windowsShare === groupId.toLowerCase() &&
-          (windowsServer === '127.0.0.1' || /^aglit-project-[a-f0-9]+\.localhost$/.test(windowsServer ?? ''));
+          (windowsServer === '127.0.0.1' || /^(?:aglit-project-[a-f0-9]+\.localhost|(?:0{1,4}-){7}0{0,3}1\.ipv6-literal\.net)$/.test(windowsServer ?? ''));
         // Check both project ownership and a live directory read before reusing a drive.
         const currentWindowsDrive = directory && process.platform === 'win32' && directory === directoryRoot &&
           await (await import('../devices/folder-sync-service')).hasCurrentWindowsProjectDrive(storageManager, employeeId, groupId,
