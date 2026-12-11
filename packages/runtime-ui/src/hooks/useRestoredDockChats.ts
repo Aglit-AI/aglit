@@ -10,6 +10,7 @@ import { captureWarmChatRead, nativeChatReadScope, revokeWarmChatRead } from '..
 import { deleteRecentChatSnapshot, readRecentChatSnapshot } from '../utils/recentChatSnapshotCache';
 import { readLegacyNativeChatDevice } from '../utils/legacyNativeDockChat';
 import { followOpenTaskReassignment } from '../utils/taskReassignmentNavigation';
+import { initialDockChatIndexes } from '../components/chat/multi-chat/webChatDockLayout';
 import { IdentitySingleFlight } from '../components/chat/multi-chat/identitySingleFlight';
 import { INITIAL_CHAT_HISTORY_READ } from '../constants/sessionHistoryPagination';
 import { useSessionConversationStore } from '../stores/sessionConversationStore';
@@ -205,15 +206,17 @@ export function useRestoredDockChatState(
       verifiedRef.current = next;
       setVerified(next);
     };
-    // The dock normally opens at its recent end. Seed a small first page
-    // in the same authenticated read for those initially visible cards.
+    // Restore the saved viewport before spending reads on off-screen cards.
+    const savedLayout = chatsRef.current;
     const initialPages = new Set(
-      chatsRef.current.filter(chat => !chat.minimized).slice(-4).map(miniChatIdentityKey)
+      initialDockChatIndexes(savedLayout, accountScopeKey)
+        .map(index => miniChatIdentityKey(savedLayout[index]))
     );
-    const prioritized = [
-      ...missing.filter(chat => initialPages.has(miniChatIdentityKey(chat))),
-      ...missing.filter(chat => !initialPages.has(miniChatIdentityKey(chat))),
-    ];
+    const initialOrder = new Map([...initialPages].map((key, index) => [key, index]));
+    const prioritized = [...missing].sort((a, b) =>
+      (initialOrder.get(miniChatIdentityKey(a)) ?? Number.MAX_SAFE_INTEGER) -
+      (initialOrder.get(miniChatIdentityKey(b)) ?? Number.MAX_SAFE_INTEGER)
+    );
     void (async () => {
       const restoreChat = (chat: MiniChatDescriptor) => {
         // One read per chat identity, with a bounded number of restores in flight.

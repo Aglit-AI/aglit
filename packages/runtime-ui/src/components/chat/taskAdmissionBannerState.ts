@@ -106,7 +106,6 @@ export const resolveTaskAdmissionBannerState = ({
   hasStartedRun,
   providerOwnerPresent,
   pauseReason,
-  pausedBy,
   now = Date.now(),
 }: {
   executionStatus?: string | null;
@@ -128,21 +127,11 @@ export const resolveTaskAdmissionBannerState = ({
   hasStartedRun?: boolean;
   providerOwnerPresent?: boolean;
   pauseReason?: string | null;
-  pausedBy?: string | null;
   now?: number;
 }): TaskAdmissionBannerState => {
   const normalizedStatus = executionStatus?.trim().toLowerCase();
   const normalizedTaskStatus = taskStatus?.trim().toLowerCase();
   const normalizedPauseReason = pauseReason?.trim();
-  const normalizedPausedBy = pausedBy?.trim();
-  const basePausedDescription = normalizedPauseReason
-    ? /[.!?]$/.test(normalizedPauseReason)
-      ? normalizedPauseReason
-      : `${normalizedPauseReason}.`
-    : normalizedStatus === 'unfinished'
-      ? 'The last turn ended with todos still open.'
-      : 'This task was interrupted.';
-  const pausedDescription = `${normalizedPausedBy ? `Paused by ${normalizedPausedBy}. ` : ''}${basePausedDescription} Send a message here to continue.`;
   // A user stop is already acknowledged by the chat controls. Polled task state
   // and the generic interrupted execution status can lag behind that action.
   if (userStopped || awaitingClarification) {
@@ -170,14 +159,6 @@ export const resolveTaskAdmissionBannerState = ({
     (admissionState === 'failed' || (latestRunStatus === 'failed' && !queued))
   ) {
     return { visible: false, title: '' };
-  }
-  if (normalizedStatus === 'interrupted' || normalizedStatus === 'unfinished') {
-    return {
-      visible: true,
-      title: 'Task paused',
-      description: pausedDescription,
-      kind: 'paused',
-    };
   }
   // The chat execution stream is authoritative once work has moved beyond
   // admission. Polled task-run state can briefly remain `waiting`/`starting`.

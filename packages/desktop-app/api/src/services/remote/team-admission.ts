@@ -32,6 +32,12 @@ export type PendingTeamAdmission = { admission: TeamAdmission; receivedAt: numbe
 type Outbox = { admission: TeamAdmission; delivered: string[] };
 
 const database = 'security/team-admission';
+const outboxOperations = new WeakMap<FileStorageManager, Promise<unknown>>();
+function withAdmissionOutbox<T>(storage: FileStorageManager, operation: () => Promise<T>): Promise<T> {
+  const result = (outboxOperations.get(storage) ?? Promise.resolve()).catch(() => undefined).then(operation);
+  outboxOperations.set(storage, result);
+  return result;
+}
 const ID = /^[A-Za-z0-9._:-]{1,128}$/;
 /** A joiner must approve within this window; a later approval needs a fresh admission. */
 const APPROVAL_WINDOW_MS = 30 * 60 * 1000;
@@ -92,6 +98,11 @@ export async function issueTeamAdmission(storage: FileStorageManager, deviceId: 
   if (!ID.test(input.teamId) || !ID.test(input.joinerDeviceId) || !/^[a-f0-9]{64}$/.test(input.joinerFingerprint))
     throw Error('Invalid team admission request');
   if (input.joinerDeviceId === deviceId) throw Error('Ask another approved team computer to admit this one');
+  return withAdmissionOutbox(storage, () => issueAndDeliver(storage, deviceId, input));
+}
+
+async function issueAndDeliver(storage: FileStorageManager, deviceId: string,
+  input: { teamId: string; joinerDeviceId: string; joinerFingerprint: string }) {
   const approved = await approvedEnrollmentTeam(storage);
   const team = await currentEnrollmentTeam(storage, deviceId, 'required');
   if (!approved || !team || approved.teamId !== input.teamId || team.teamId !== input.teamId)
@@ -122,10 +133,9 @@ export async function issueTeamAdmission(storage: FileStorageManager, deviceId: 
     .filter(entry => entry.admission.teamId !== input.teamId || entry.admission.joinerDeviceId !== input.joinerDeviceId);
   await storage.put(database, 'outbox', [...outbox, { admission, delivered: [] }]);
   publishDeviceChange('team-security');
-  await deliverTeamAdmissions(storage, deviceId).catch(() => undefined);
+  const receipts = await deliverOutbox(storage, deviceId).catch(() => undefined);
   const others = computers.map(peer => peer.deviceId).filter(id => id !== deviceId);
-  const entry = ((await storage.get<Outbox[]>(database, 'outbox')) ?? []).find(item => item.admission.signature === admission.signature);
-  const delivered = entry ? entry.delivered : others;
+  const delivered = receipts?.get(admission.signature) ?? [];
   return { action: 'team_admission', teamId: input.teamId, deviceId: input.joinerDeviceId,
     issuerDeviceId: deviceId, issuerFingerprint: displayFingerprint(identity.fingerprint),
     joinerNotified: delivered.includes(input.joinerDeviceId),
@@ -134,8 +144,13 @@ export async function issueTeamAdmission(storage: FileStorageManager, deviceId: 
 
 /** Sends each admission to the joiner and every other team computer; retried until delivered. */
 export async function deliverTeamAdmissions(storage: FileStorageManager, deviceId: string) {
+  await withAdmissionOutbox(storage, () => deliverOutbox(storage, deviceId));
+}
+
+async function deliverOutbox(storage: FileStorageManager, deviceId: string) {
+  const receipts = new Map<string, string[]>();
   const outbox = (await storage.get<Outbox[]>(database, 'outbox')) ?? [];
-  if (!outbox.length) return;
+  if (!outbox.length) return receipts;
   const identity = await readRemoteDeviceIdentity(storage.userDataPath);
   const privateKey = identity.key.export({ type: 'pkcs8', format: 'pem' }).toString();
   const next: Outbox[] = [];
@@ -160,12 +175,11 @@ export async function deliverTeamAdmissions(storage: FileStorageManager, deviceI
     }
     const remaining = admission.computers.filter(peer => peer.deviceId !== deviceId && !delivered.has(peer.deviceId) &&
       (peer.deviceId !== admission.joinerDeviceId || joinerOpen));
+    receipts.set(admission.signature, [...delivered]);
     if (remaining.length) next.push({ admission, delivered: [...delivered] });
   }
-  // Keep admissions queued while this pass ran.
-  const latest = (await storage.get<Outbox[]>(database, 'outbox')) ?? [];
-  const added = latest.filter(entry => !outbox.some(old => old.admission.signature === entry.admission.signature));
-  await storage.put(database, 'outbox', [...next, ...added]);
+  await storage.put(database, 'outbox', next);
+  return receipts;
 }
 
 /** A current team computer forwards an admission it issued. The sender was verified against this roster. */

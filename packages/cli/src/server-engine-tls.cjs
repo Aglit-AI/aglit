@@ -88,8 +88,6 @@ async function startEngineTls({ engine, certificateFile, privateKeyFile }) {
     for (const socket of sockets) socket.destroy();
     return stopPromise;
   }
-  // If the retained engine closes, stop admitting TLS connections immediately.
-  void engine.closed.then(stop).catch(() => {});
   return { localPort, stop };
 }
 
@@ -154,7 +152,6 @@ async function startTailnetRoute({ engine, gateway, tailscaleBinary, signal }) {
   }
   function aborted() { void stop().catch(() => {}); }
   signal?.addEventListener('abort', aborted, { once: true });
-  void engine.closed.then(stop).catch(() => {});
   // A lost route cannot leave a misleading ready TLS listener behind.
   void closed.then(() => gateway.stop()).catch(() => {});
   try {

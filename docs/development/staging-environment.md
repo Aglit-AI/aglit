@@ -99,6 +99,17 @@ that device interrupts all clients; this is shared storage, not storage failover
 Provision the Rivet Engine and its private HTTPS route before enabling this
 recipe. An `orange dev` engine is not a provisioned multi-device deployment.
 
+Milly's private-route supervisor retries certificate acquisition and route admission with backoff.
+It keeps the local storage engine running across a route disconnect. Each new route must pass
+the anonymous rejection and authenticated read checks before it reports ready.
+
+On December 10, 2026, the original Rivet 3.1.1 engine answered its own health check while every
+worker registration timed out in `pegboard.index.upsert-active-envoy`. Milly recovered with Rivet
+3.1.3 on its existing store. The host used a 30-second storage command timeout and alarm callback
+and operation limits of one. For this failure, verify that the staging API is healthy and open
+a saved remote chat. Before changing the engine binary, retain a consistent stopped copy of
+the log and objects together and verify the installed worker against an isolated copy.
+
 Each original API device needs owner-only `~/.aglit-ai/staging/open-orange.json`:
 
 ```json
