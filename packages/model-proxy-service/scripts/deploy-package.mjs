@@ -25,8 +25,10 @@ if (git(['status', '--porcelain', '--untracked-files=normal']) ||
     process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT !== source) {
   throw new Error('Model release requires its exact clean package source checkout.');
 }
-if (!verifyOnly && !checkAgle) git(['fetch', '--quiet', 'origin', 'master']);
-git(['merge-base', '--is-ancestor', source, 'origin/master']);
+// Pipeline checkouts can contain only the candidate ref. Read the actual master tip.
+git(['fetch', '--quiet', '--no-tags', 'origin', 'refs/heads/master']);
+const master = git(['rev-parse', 'FETCH_HEAD^{commit}']);
+git(['merge-base', '--is-ancestor', source, master]);
 const built = verifyBuildManifest(root, source);
 const serverHash = createHash('sha256')
   .update(readFileSync(join(root, 'packages/model-proxy-service/dist/src/server.js'))).digest('hex');
