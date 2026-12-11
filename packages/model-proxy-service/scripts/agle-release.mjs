@@ -1,0 +1,16 @@
+// Agle's Production tunnel terminates at a loopback listener on this physical host.
+import { execFileSync } from 'node:child_process';
+import { homedir } from 'node:os';
+import { fileURLToPath } from 'node:url';
+
+const [operation, ...extra] = process.argv.slice(2);
+if (extra.length || !['check', 'promote'].includes(operation)) throw Error('Expected check or promote');
+if (homedir() !== '/Users/allen' || execFileSync('/usr/sbin/scutil', ['--get', 'ComputerName'], {encoding:'utf8'}).trim() !== 'Agle') {
+  throw Error('Agle model release requires the registered physical host');
+}
+const env = { ...process.env, MODEL_PROXY_DEPLOY_HOST: '127.0.0.1', MODEL_PROXY_DEPLOY_USER: 'allen',
+  MODEL_PROXY_DEPLOY_SERVICE_DIR: '/Users/allen/aglit-model-proxy-service' };
+const deploy = fileURLToPath(new URL('./deploy-package.mjs', import.meta.url));
+for (const args of operation === 'check' ? [['--check-agle']] : [[], ['--verify-production']]) {
+  execFileSync(process.execPath, [deploy, ...args], {env, stdio:'inherit'});
+}

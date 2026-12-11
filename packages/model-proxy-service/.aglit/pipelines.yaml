@@ -1,0 +1,16 @@
+version: 1
+name: Agle model proxy
+stages:
+  - id: build
+    name: Build source-bound model service
+    command: pnpm run build
+    employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
+  - id: staging
+    name: Verify Agle release admission
+    command: pnpm run deploy:check-agle
+    employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
+  - id: production
+    name: Promote and verify the Agle model service
+    manualApproval: true
+    command: pnpm run deploy:agle
+    employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182

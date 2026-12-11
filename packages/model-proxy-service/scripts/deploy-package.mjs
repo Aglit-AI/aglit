@@ -12,7 +12,12 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 const operatorRoots=operator.operatorConfigurationRoots({sourceRoot:root,packagePath:'packages/model-proxy-service'});
 const args = process.argv.slice(2);
 const verifyOnly = args.length === 1 && args[0] === '--verify-production';
-if (args.length && !verifyOnly) throw new Error('Usage: deploy-package.mjs [--verify-production]');
+const checkAgle = args.length === 1 && args[0] === '--check-agle';
+const agle = process.env.MODEL_PROXY_DEPLOY_HOST === '127.0.0.1' &&
+  process.env.MODEL_PROXY_DEPLOY_USER === 'allen' &&
+  process.env.MODEL_PROXY_DEPLOY_SERVICE_DIR === '/Users/allen/aglit-model-proxy-service';
+if (checkAgle && !agle) throw Error('Agle admission requires the registered local release target');
+if (args.length && !verifyOnly && !checkAgle) throw new Error('Usage: deploy-package.mjs [--verify-production]');
 const git = args => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
 const source = git(['rev-parse', 'HEAD']);
 if (git(['status', '--porcelain', '--untracked-files=normal']) ||
@@ -20,7 +25,7 @@ if (git(['status', '--porcelain', '--untracked-files=normal']) ||
     process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT !== source) {
   throw new Error('Model release requires its exact clean package source checkout.');
 }
-if (!verifyOnly) git(['fetch', '--quiet', 'origin', 'master']);
+if (!verifyOnly && !checkAgle) git(['fetch', '--quiet', 'origin', 'master']);
 git(['merge-base', '--is-ancestor', source, 'origin/master']);
 const built = verifyBuildManifest(root, source);
 const serverHash = createHash('sha256')
@@ -59,11 +64,12 @@ const providerIdentity = result => {
 };
 const beforeProvider = verifyOnly ? providerIdentity(value.result) : null;
 const remote = `${env.MODEL_PROXY_DEPLOY_USER}@${env.MODEL_PROXY_DEPLOY_HOST}`;
-const bypassMemoryLimits = process.env.AGLIT_PACKAGE_CD_BYPASS_MEMORY_LIMITS === '1';
+const bypassMemoryLimits = !agle && process.env.AGLIT_PACKAGE_CD_BYPASS_MEMORY_LIMITS === '1';
 if (bypassMemoryLimits) console.warn('[model-proxy deploy] Temporary physical-memory-pressure admission bypass enabled; disk and release proofs remain required.');
 const inspectCurrent = () => execFileSync('ssh', ['-o', 'BatchMode=yes', ...(verifyOnly ? ['-o', 'ConnectTimeout=10'] : []), remote, 'python3 - ' + servingPort], {
   encoding: 'utf8', timeout: 30000,
   input: `import glob,hashlib,json,os,plistlib,socket,stat,subprocess,sys
+${agle ? readFileSync(new URL('./agle-legacy-reference.py', import.meta.url), 'utf8') : ''}
 verify_only=${verifyOnly ? 'True' : 'False'}
 def admit_package_release(home,reference):
  # Free disk space cannot establish RAM headroom on the original physical host.
@@ -90,24 +96,25 @@ def current_service_reference(port):
  for path in glob.glob(os.path.expanduser('~/Library/LaunchAgents/ai.aglit.model-proxy*.plist')):
   if os.path.islink(path) or os.stat(path).st_uid!=os.getuid(): continue
   with open(path,'rb') as f: candidate=plistlib.load(f)
-  if candidate.get('EnvironmentVariables',{}).get('MODEL_PROXY_PORT')!=port: continue
   label=candidate.get('Label'); pid=active.get(label)
   # Retained rollback/recovery plists can name a port now reused by a new
   # instance. Only its actual loaded native listener can supply live policy.
   if pid is None: continue
+  ${agle ? "candidate=agle_legacy_reference(candidate,path,pid)" : ""}
+  if candidate.get('EnvironmentVariables',{}).get('MODEL_PROXY_PORT')!=port: continue
   listener=subprocess.run(['/usr/sbin/lsof','-nP','-a','-p',str(pid),'-iTCP:'+port,'-sTCP:LISTEN'],capture_output=True,text=True,timeout=5)
   if listener.returncode==1 and not listener.stdout.strip() and not listener.stderr: continue
   args=candidate.get('ProgramArguments',[])
   if len(args)!=2 or os.path.basename(path)!=label+'.plist': raise RuntimeError('Unknown loaded model reference')
   birth=subprocess.check_output(['/bin/ps','-p',str(pid),'-o','lstart='],text=True,timeout=5).strip()
-  executable=subprocess.check_output(['/bin/ps','-p',str(pid),'-o','comm='],text=True,timeout=5).strip()
+  executable=subprocess.check_output(['/bin/ps','-ww','-p',str(pid),'-o','comm='],text=True,timeout=5).strip()
   if not birth or executable!=args[0] or listener.returncode or listener.stderr or not listener.stdout.strip(): raise RuntimeError('Loaded model reference is not the native tunnel listener')
   if loaded().get(label)!=pid or subprocess.check_output(['/bin/ps','-p',str(pid),'-o','lstart='],text=True,timeout=5).strip()!=birth: raise RuntimeError('Native model reference occurrence changed')
   matches.append((candidate,pid,birth))
- if len(matches)!=1: raise RuntimeError('Current Mike native service configuration is ambiguous')
+ if len(matches)!=1: raise RuntimeError('Serving model listener is missing or ambiguous')
  return matches[0]
 p,reference_pid,reference_birth=current_service_reference(sys.argv[1])
-allowed=['MODEL_PROXY_CODEX_HOME','MODEL_PROXY_CODEX_HOMES','MODEL_PROXY_CODEX_ACCOUNT_HOMES_JSON','MODEL_PROXY_CODEX_ACCOUNT_POOLS_JSON','MODEL_PROXY_CODEX_RETRY_AFTER_QUOTA_ROTATION','MODEL_PROXY_CODEX_DISABLE_FAST_PRIORITY_SERVICE_TIER','MODEL_PROXY_CODEX_FORCE_REASONING_EFFORT','MODEL_PROXY_RESPONSES_STATEFUL_REWRITE','MODEL_PROXY_CODEX_RESPONSES_COMPACT_THRESHOLD_TOKENS','MODEL_PROXY_GROK_HOME','MODEL_PROXY_GROK_HOMES']
+allowed=['MODEL_PROXY_TEAM_POOL_IDS','MODEL_PROXY_TEAM_USAGE_PATH','MODEL_PROXY_CODEX_HOME','MODEL_PROXY_CODEX_HOMES','MODEL_PROXY_CODEX_ACCOUNT_HOMES_JSON','MODEL_PROXY_CODEX_ACCOUNT_POOLS_JSON','MODEL_PROXY_CODEX_RETRY_AFTER_QUOTA_ROTATION','MODEL_PROXY_CODEX_DISABLE_FAST_PRIORITY_SERVICE_TIER','MODEL_PROXY_CODEX_FORCE_REASONING_EFFORT','MODEL_PROXY_RESPONSES_STATEFUL_REWRITE','MODEL_PROXY_CODEX_RESPONSES_COMPACT_THRESHOLD_TOKENS','MODEL_PROXY_GROK_HOME','MODEL_PROXY_GROK_HOMES']
 expected=${JSON.stringify(built)}
 directory=p['WorkingDirectory']
 same=False
@@ -129,9 +136,10 @@ if verify_only:
   s=os.lstat(file)
   if s.st_uid!=os.getuid() or (not stat.S_ISLNK(s.st_mode) and s.st_mode&0o022) or not kind(s.st_mode): raise RuntimeError('Original model release custody unavailable')
   return s
- if os.path.expanduser('~')!='/Users/aglit': raise RuntimeError('Original Mike operator home unavailable')
+ host_home=${JSON.stringify(agle ? '/Users/allen' : '/Users/aglit')}
+ if os.path.expanduser('~')!=host_home: raise RuntimeError('Registered model operator home unavailable')
  service=os.path.dirname(directory); release=os.path.realpath(directory)
- if directory!=service+'/current' or not service.startswith('/Users/aglit/aglit-model-proxy-'): raise RuntimeError('Original saved model service unavailable')
+ if directory!=service+'/current' or not service.startswith(host_home+'/aglit-model-proxy-'): raise RuntimeError('Original saved model service unavailable')
  owned(service,stat.S_ISDIR);owned(directory,stat.S_ISLNK);owned(os.path.dirname(release),stat.S_ISDIR);owned(release,stat.S_ISDIR)
  release_id=manifest.get('releaseId')
  if not isinstance(release_id,str) or not 1<=len(release_id)<=160 or release_id in ['.','..'] or '/' in release_id or release!=service+'/releases/'+release_id: raise RuntimeError('Saved model release identity changed')
@@ -190,14 +198,20 @@ const health = await healthResponse.json();
 if (!healthResponse.ok || !health.ok || !health.codexHomePoolSize || health.codexForceReasoningEffort !== null) {
   throw new Error('Current model service policy cannot be preserved by normal promotion.');
 }
+if (checkAgle) {
+  console.log(JSON.stringify({admitted:true, source, listener:current.label, servingPort, candidatePort:current.port}));
+  process.exit(0);
+}
 const release = verifyOnly ? current.identity?.releaseId : `package-${source.slice(0, 12)}-${Date.now()}`;
 if (verifyOnly && !release) throw new Error('Exact saved model release identity unavailable.');
 Object.assign(env, current.environment, {
   MODEL_PROXY_SOURCE_COMMIT: source,
-  MODEL_PROXY_DEPLOY_SERVICE_DIR: current.matchesBuild ? current.directory : `/Users/aglit/aglit-model-proxy-${release}`,
+  MODEL_PROXY_DEPLOY_SERVICE_DIR: current.matchesBuild ? current.directory : `${agle ? '/Users/allen' : '/Users/aglit'}/aglit-model-proxy-${release}`,
   MODEL_PROXY_DEPLOY_LAUNCHD_LABEL: current.matchesBuild ? current.label : `ai.aglit.model-proxy.${release}`,
   MODEL_PROXY_DEPLOY_REFERENCE_LAUNCHD_LABEL: current.label,
   MODEL_PROXY_SHARED_NODE_RUNTIME: current.nodeRuntime,
+  ...(agle ? { MODEL_PROXY_BIND_LOOPBACK: '1',
+    MODEL_PROXY_GROK_HOMES: current.environment.MODEL_PROXY_GROK_HOMES || current.environment.MODEL_PROXY_GROK_HOME } : {}),
   MODEL_PROXY_PORT: String(current.port), MODEL_PROXY_HTTP2_PORT: String(current.http2),
   MODEL_PROXY_RELEASE_ID: release,
   MODEL_PROXY_EXPECTED_CODEX_HOME_POOL_SIZE: String(health.codexHomePoolSize),
