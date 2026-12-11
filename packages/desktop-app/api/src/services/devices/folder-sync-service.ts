@@ -6,7 +6,7 @@ import { AccountFolderSync } from './account-folder-sync';
 import { container } from 'tsyringe';
 import type { RuntimeApi } from '@aglit-ai/types';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
-import { ProjectSmbMounts } from './project-smb-mounts';
+import { canReadProjectDirectory, ProjectSmbMounts } from './project-smb-mounts';
 import { ProjectShareRegistry, type FolderSyncScope } from './project-share-registry.cjs';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { currentModelOwner } from '../provider/user-model-connections';
@@ -128,9 +128,10 @@ export function folderSync(storage: FileStorageManager): FolderSyncService {
   return service;
 }
 
-export function hasCurrentWindowsProjectDrive(storage: FileStorageManager, employeeId: string, groupId: string,
-  teamId: string | undefined, directory: string): boolean {
-  return registry[registryKey]?.get(storage.userDataPath)?.mounts.hasWindowsDrive?.(employeeId, groupId, teamId, directory) ?? false;
+export async function hasCurrentWindowsProjectDrive(storage: FileStorageManager, employeeId: string, groupId: string,
+  teamId: string | undefined, directory: string): Promise<boolean> {
+  const ownsDrive = () => registry[registryKey]?.get(storage.userDataPath)?.mounts.hasWindowsDrive?.(employeeId, groupId, teamId, directory) === true;
+  return ownsDrive() && await canReadProjectDirectory(directory) && ownsDrive();
 }
 
 /** Native source replacement must not interrupt the engine carrying its update. */

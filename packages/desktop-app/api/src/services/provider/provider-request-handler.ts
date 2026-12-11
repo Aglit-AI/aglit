@@ -3488,10 +3488,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           ? directoryRoot.toLowerCase().split('\\').filter(Boolean) : [];
         const legacyWindowsProjectDirectory = windowsShare === groupId.toLowerCase() &&
           (windowsServer === '127.0.0.1' || /^aglit-project-[a-f0-9]+\.localhost$/.test(windowsServer ?? ''));
-        // The active Windows mount already owns this project and drive. A
-        // disconnected drive failed the working-directory check above.
+        // Check both project ownership and a live directory read before reusing a drive.
         const currentWindowsDrive = directory && process.platform === 'win32' && directory === directoryRoot &&
-          (await import('../devices/folder-sync-service')).hasCurrentWindowsProjectDrive(storageManager, employeeId, groupId,
+          await (await import('../devices/folder-sync-service')).hasCurrentWindowsProjectDrive(storageManager, employeeId, groupId,
             typeof syncedBinding.teamId === 'string' ? syncedBinding.teamId : undefined, directory);
         const missingProjectDirectory = !directory || (!currentWindowsDrive && directory === directoryRoot);
         const needsReopen = legacyWindowsProjectDirectory || missingProjectDirectory || (mountRoot !== undefined &&

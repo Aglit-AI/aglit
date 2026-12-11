@@ -56,6 +56,20 @@ function managedBy(root: string, entry: string, env: NodeJS.ProcessEnv): string 
       path.dirname(entry).includes('.bun/install/global') || path.dirname(entry).includes('.bun\\install\\global')) return 'CODEX_MANAGED_BY_BUN';
   return 'CODEX_MANAGED_BY_NPM';
 }
+export function describeCodexSpawnError(error: Error, command: string, cwd: string): Error {
+  if (process.platform !== 'win32' || (error as NodeJS.ErrnoException).code !== 'ENOENT') return error;
+  try {
+    if (fs.statSync(command).isFile()) {
+      return Object.assign(new Error(
+        `Windows could not start Codex in the working directory "${cwd}". Check that the folder or mapped drive is available.`
+      ), { code: 'ENOENT', cause: error });
+    }
+  } catch {
+    // Preserve the original executable error when the binary itself is unavailable.
+  }
+  return error;
+}
+
 export function resolveCodexNativeCommand(command: string, args: string[], env: NodeJS.ProcessEnv):
   { command: string; args: string[]; env: NodeJS.ProcessEnv } {
   const unchanged = { command, args, env };
