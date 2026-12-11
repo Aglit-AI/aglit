@@ -247,40 +247,45 @@ for name,digest in expected['files'].items():
       `Candidate Codex home pool has ${health.codexHomePoolSize} homes; promotion expected ${expectedPoolSize}.`
     );
   }
+  // Agle serves enrolled teams only. Qualify its named pool with a distinct release
+  // identity so accounting can distinguish operator probes from device traffic.
+  const teamProbe = host === '127.0.0.1' && user === 'allen' && process.env.MODEL_PROXY_BIND_LOOPBACK === '1';
+  let grant;
+  if (teamProbe) {
+    const teamId = '7bb635b1-3c9f-4a45-b082-02e3a63fbda8';
+    const reader = new URL('../../public-api/scripts/grant-team-model-pool.mjs', import.meta.url);
+    const result = spawnSync(process.execPath, [reader.pathname, '--team-id', teamId, '--show'], { encoding: 'utf8', timeout: 20000 });
+    if (result.status !== 0) throw Error('Cannot read the Production Demo grant for release verification.');
+    grant = JSON.parse(result.stdout).record;
+    if (!grant?.enabled || grant.teamId !== teamId || grant.poolId !== 'demo-team' || grant.poolDeviceId ||
+        !Array.isArray(grant.models) || !grant.models.includes(smokeBody.model) ||
+        !Number.isSafeInteger(grant.dailyTokenLimit) || grant.dailyTokenLimit < 1)
+      throw Error('The Production Demo grant does not authorize this release probe.');
+  }
+  const { buildCanonicalDispatch } = await import('../dist/src/local-model-dispatch-contract.js');
+  const probeHeaders = (method, path, body) => {
+    const timestamp = new Date().toISOString(), nonce = randomUUID();
+    const bodySha256 = createHash('sha256').update(body).digest('hex');
+    const workerId = teamProbe ? 'agle-release' : 'mike';
+    const scope = grant ? { teamId: grant.teamId, teamPoolId: grant.poolId, teamDeviceId: 'agle-release-verifier',
+      teamDailyTokenLimit: grant.dailyTokenLimit } : {};
+    const canonical = buildCanonicalDispatch({ method, path, timestamp, nonce, workerId, bodySha256, ...scope });
+    return {
+      'x-aglit-worker-id': workerId, 'x-aglit-dispatch-id': randomUUID(),
+      'x-aglit-request-timestamp': timestamp, 'x-aglit-request-nonce': nonce,
+      'x-aglit-body-sha256': bodySha256, 'x-aglit-signature-version': grant ? 'team-v1' : 'v1',
+      'x-aglit-signature-algorithm': 'RSA-SHA256',
+      'x-aglit-request-signature': sign('RSA-SHA256', Buffer.from(canonical), { key: privateKey, padding: constants.RSA_PKCS1_PADDING }).toString('base64url'),
+      ...(grant ? { 'x-aglit-team-id': grant.teamId, 'x-aglit-model-account-pool-id': grant.poolId,
+        'x-aglit-team-device-id': scope.teamDeviceId, 'x-aglit-team-daily-token-limit': String(grant.dailyTokenLimit) } : {}),
+    };
+  };
   const verifyResponse = async baseUrl => {
     const requestPath = '/v1/responses';
     const body = JSON.stringify(smokeBody);
-    const timestamp = new Date().toISOString();
-    const nonce = randomUUID();
-    const hash = createHash('sha256').update(body).digest('hex');
-    const canonical = [
-      `method=POST`,
-      `path=${requestPath}`,
-      `timestamp=${timestamp}`,
-      `nonce=${nonce}`,
-      'workerId=mike',
-      `bodySha256=${hash}`,
-    ].join('\n');
     const response = await fetch(`${baseUrl}${requestPath}`, {
-      method: 'POST',
-      body,
-      signal: AbortSignal.timeout(90_000),
-      redirect: 'error',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'text/event-stream',
-        'x-aglit-worker-id': 'mike',
-        'x-aglit-dispatch-id': randomUUID(),
-        'x-aglit-request-timestamp': timestamp,
-        'x-aglit-request-nonce': nonce,
-        'x-aglit-body-sha256': hash,
-        'x-aglit-signature-version': 'v1',
-        'x-aglit-signature-algorithm': 'RSA-SHA256',
-        'x-aglit-request-signature': sign('RSA-SHA256', Buffer.from(canonical), {
-          key: privateKey,
-          padding: constants.RSA_PKCS1_PADDING,
-        }).toString('base64url'),
-      },
+      method: 'POST', body, signal: AbortSignal.timeout(90_000), redirect: 'error',
+      headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream', ...probeHeaders('POST', requestPath, body) },
     });
     if (!response.ok) throw new Error(`Signed model response failed (${response.status}).`);
     let pending = '',
@@ -304,19 +309,9 @@ for name,digest in expected['files'].items():
       throw new Error('Model response did not complete correctly.');
   };
   const signedModelsGet = async (baseUrl, requestPath) => {
-    const timestamp = new Date().toISOString(), nonce = randomUUID();
-    const hash = createHash('sha256').update('').digest('hex');
-    const canonical = [`method=GET`, `path=${requestPath}`, `timestamp=${timestamp}`, `nonce=${nonce}`, 'workerId=mike', `bodySha256=${hash}`].join('\n');
     const response = await fetch(baseUrl + requestPath, {
-      signal: AbortSignal.timeout(15000),
-      redirect: 'error',
-      headers: {
-        Accept: 'application/json', 'x-aglit-worker-id': 'mike',
-        'x-aglit-dispatch-id': randomUUID(), 'x-aglit-request-timestamp': timestamp,
-        'x-aglit-request-nonce': nonce, 'x-aglit-body-sha256': hash,
-        'x-aglit-signature-version': 'v1', 'x-aglit-signature-algorithm': 'RSA-SHA256',
-        'x-aglit-request-signature': sign('RSA-SHA256', Buffer.from(canonical), {key: privateKey, padding: constants.RSA_PKCS1_PADDING}).toString('base64url'),
-      },
+      signal: AbortSignal.timeout(15000), redirect: 'error',
+      headers: { Accept: 'application/json', ...probeHeaders('GET', requestPath, '') },
     });
     if (!response.ok) throw new Error(`Signed model discovery failed (${response.status}).`);
     let bytes = 0; const chunks = [];
