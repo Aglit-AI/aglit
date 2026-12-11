@@ -1,6 +1,7 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
+const { normalizeNativeRolloutPath, ownsRollout } = require('./codex-scoped-history.cjs');
 const { parentPort } = require('node:worker_threads');
 
 // Read the original native index, never a copied catalogue. Ownership is admitted
@@ -28,7 +29,7 @@ function readIndex(home, method, input, rolloutRoots = [], indexHome = home) {
     const projection = `id, rollout_path, created_at, updated_at,
       ${columns.has('name') ? 'name' : 'NULL AS name'},
       ${columns.has('preview') ? 'preview' : columns.has('first_user_message') ? 'first_user_message AS preview' : 'title AS preview'}`;
-    const thread = row => ({ id: row.id, path: row.rollout_path, createdAt: row.created_at,
+    const thread = row => ({ id: row.id, path: normalizeNativeRolloutPath(row.rollout_path), createdAt: row.created_at,
       updatedAt: row.updated_at, name: row.name, preview: row.preview });
     // The OS user's index can also contain rollouts owned by other Aglit profiles.
     // Scope both selectors before returning rows or counting them against a page.
@@ -39,8 +40,15 @@ function readIndex(home, method, input, rolloutRoots = [], indexHome = home) {
           !fs.lstatSync(root).isDirectory() || process.getuid && fs.lstatSync(root).uid !== process.getuid())
         throw Error('Original native profile owner required');
     }
-    const inHome = '(' + roots.map(() => '(substr(rollout_path, 1, length(?)) = ? AND instr(rollout_path, ?) = 0)').join(' OR ') + ')';
-    const homeValues = roots.flatMap(root => [root + path.sep, root + path.sep, path.sep + '..' + path.sep]);
+    // Both spellings occur in original Windows Codex databases. Bind exact
+    // prefixes so case-sensitive directories and neighboring homes stay distinct.
+    const prefixes = process.platform === 'win32'
+      ? roots.flatMap(root => /^[a-z]:\\/i.test(root) ? [root, path.toNamespacedPath(root)] : [root])
+      : roots;
+    if (process.platform === 'win32') db.function('aglit_owns_rollout', file => Number(roots.some(root => ownsRollout(root, file))));
+    const pathCondition = '(' + prefixes.map(() => '(substr(rollout_path, 1, length(?)) = ? AND instr(rollout_path, ?) = 0)').join(' OR ') + ')';
+    const inHome = process.platform === 'win32' ? pathCondition + ' AND aglit_owns_rollout(rollout_path)' : pathCondition;
+    const homeValues = prefixes.flatMap(root => [root + path.sep, root + path.sep, path.sep + '..' + path.sep]);
     if (method === 'thread/read') {
       const row = db.prepare(`SELECT ${projection} FROM threads WHERE id = ? AND ${inHome}`).get(input.threadId, ...homeValues);
       if (!row) throw Error('Original native thread unavailable');

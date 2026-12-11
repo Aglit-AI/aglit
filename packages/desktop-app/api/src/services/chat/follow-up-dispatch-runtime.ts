@@ -2,6 +2,7 @@ import { FOLLOW_UP_CONTINUATION_PROMPT } from './native-mailbox-continuation';
 import { container } from 'tsyringe';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { PendingUserMessageService } from './pending-user-message-service';
+import { isPublishedFailedTurnRetryCurrent, publishFailedTurnRetry } from './failed-turn-recovery';
 import { FollowUpDispatcher } from './follow-up-dispatcher';
 import { ChatHistoryService, readSessionConfig } from './chat-history-service';
 import { queueProviderFollowUp } from '../provider/queue-provider-follow-up';
@@ -13,6 +14,7 @@ import { assertSessionNotReassigning } from '../devices/task-reassignment-state'
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  canRecoverFailedTurn,
   hasProviderInvocationOwnerForSession,
   emitEventToSession,
   wasSessionUserCancelled,
@@ -27,6 +29,15 @@ export function getFollowUpDispatcher(): FollowUpDispatcher {
     storage: container.resolve<FileStorageManager>('StorageManager'),
     hasOwner: hasProviderInvocationOwnerForSession,
     hasPending: (sessionId, messageId) => mailbox.hasPending(sessionId, messageId),
+    publishFailedTurnRetry: async intent => {
+      if (!await isCurrentManagedGenerationProcess()) throw Error('Retry belongs to the current app generation');
+      return publishFailedTurnRetry(intent, mailbox,
+        () => canRecoverFailedTurn(intent.employeeId, intent.sessionId, intent.sessionPath),
+        event => emitEventToSession(intent.sessionId, event, intent.employeeId));
+    },
+    canLaunchFailedTurnRetry: async intent =>
+      await canRecoverFailedTurn(intent.employeeId, intent.sessionId, intent.sessionPath) &&
+      isPublishedFailedTurnRetryCurrent(intent),
     stopped: (intent, acceptedAt) => {
       const config = readSessionConfig(intent.sessionPath);
       // Stop survives runtime replacement. A later human continuation gets a new intent;
@@ -125,7 +136,10 @@ export function getFollowUpDispatcher(): FollowUpDispatcher {
 }
 
 export async function reconcilePendingFollowUps(sessionId?: string): Promise<void> {
-  if (await isCurrentManagedGenerationProcess()) await getFollowUpDispatcher().reconcile(sessionId);
+  if (!await isCurrentManagedGenerationProcess()) return;
+  const dispatcher = getFollowUpDispatcher();
+  if (!sessionId) await dispatcher.restoreFailedTurnRetries();
+  await dispatcher.reconcile(sessionId);
 }
 
 /** Destination side of a hand-off forward: the same durable path as a typed follow-up. */

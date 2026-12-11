@@ -1,7 +1,7 @@
 import { buildEmployeeChatPath } from '@aglit-ai/types';
 import { getTaskDefinitionEmployeeId } from '../services/task/task-definition-contract';
 import { listNativeEmployeeConversations, hydrateNativeConversation, isNativeHistoryDeliveryTarget, NativeHistoryAccessError } from '../services/provider/codex-session-history';
-import { readModelUsage } from '../services/task/task-session-lifecycle';
+import { readModelUsage, withLatestTurnFailures } from '../services/task/task-session-lifecycle';
 import { assertNativeHistoryRequestAccess, isNativeHistoryIpcRequest, nativeHistoryRequestBinding, normalizeNativeHistorySelectors, projectNativeActivity, projectNativeHistoryResponse, readNativeActivityThreadId } from '../middleware/native-history-routing';
 import { subscribeSessionEvents, sessionEventReplayState } from '../services/chat/chat-orchestrator-service';
 import { customerPhoneScope } from '../services/devices/customer-phone-scope';
@@ -131,6 +131,7 @@ import {
   buildActiveSessionStateMap,
   type RecentConversationSummaryPayload,
   serializeRecentConversationSummaries,
+  serializeRecentConversationSummary,
 } from '@aglit-ai/runtime-api/node/conversations/recent-conversation-summary';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { createTypedHandler } from '../utils/typed-handler';
@@ -1479,7 +1480,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
           activeSessionMap.set(conversation.id, activeSessionMap.get(sourceId)!);
       }
       const summaries: RecentConversationSummaryPayload[] = serializeRecentConversationSummaries(
-        result.conversations,
+        await withLatestTurnFailures(result.conversations),
         activeSessionMap
       );
 
@@ -1715,7 +1716,17 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         conversation.sessionContext = { ...conversation.sessionContext, compactHistory: true };
       }
       if (ownsDelivery) {
-        const usage = await readModelUsage({ sessionId: deliverySessionId, employeeId: conversation.employeeId });
+        const [usage, [enriched]] = await Promise.all([
+          readModelUsage({ sessionId: deliverySessionId, employeeId: conversation.employeeId }),
+          withLatestTurnFailures([conversation]),
+        ]);
+        conversation = enriched;
+        if ((conversation.sessionContext as Record<string, unknown> | undefined)?.latestTurnFailed === true) {
+          const run = await container.resolve(DurableTaskRuntimeStore).getActiveBySessionId(deliverySessionId);
+          const active = buildActiveSessionStateMap(getActiveProviderInvocations(), run ? [run] : []);
+          const state = serializeRecentConversationSummary(conversation, active.get(deliverySessionId));
+          conversation.sessionContext = { ...conversation.sessionContext, ...state.sessionContext };
+        }
         if (usage) conversation.sessionContext = { ...conversation.sessionContext, usage };
       }
       return sendTimedChatDetailResponse(

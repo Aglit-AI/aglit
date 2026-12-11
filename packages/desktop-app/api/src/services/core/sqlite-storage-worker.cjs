@@ -955,6 +955,10 @@ function executeTaskRuntime(action, payload) {
     return database.prepare('UPDATE chat_follow_up_dispatch SET ready = 1, available_at = ? WHERE id = ?')
       .run(now, payload.id).changes === 1;
   }
+  if (action === 'follow-up.list-failed-turn-retries') {
+    return database.prepare(`SELECT id, session_id FROM chat_follow_up_dispatch
+      WHERE json_type(payload, '$.failedTurnRetry') = 'object'`).all();
+  }
   if (action === 'follow-up.list') {
     if (payload.sessionId) {
       return database.prepare(`SELECT * FROM chat_follow_up_dispatch

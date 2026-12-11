@@ -1,10 +1,42 @@
 'use strict';
+const fs = require('node:fs');
 const path = require('node:path');
+
+// Codex uses the extended DOS spelling for existing local Windows rollout files.
+// Extended paths can also name devices, streams and names with different Win32
+// semantics. Only translate an ordinary drive-absolute path component by component.
+function ordinaryDrivePath(value) {
+  return /^[a-z]:\\/i.test(value) && value.slice(3).split('\\').every(part =>
+    part && !/[. ]$|[\/:*?"<>|\x00-\x1f]/.test(part) && !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part));
+}
+
+function normalizeNativeRolloutPath(value) {
+  if (process.platform !== 'win32' || typeof value !== 'string') return value;
+  const extended = value.startsWith('\\\\?\\');
+  const dos = extended ? value.slice(4) : value;
+  if (!ordinaryDrivePath(dos)) return value;
+  return dos[0].toUpperCase() + dos.slice(1);
+}
+
+function ownsRollout(home, rollout) {
+  if (typeof rollout !== 'string' || !path.isAbsolute(rollout)) return false;
+  if (process.platform !== 'win32') return path.resolve(rollout).startsWith(path.resolve(home) + path.sep);
+  const file = normalizeNativeRolloutPath(rollout);
+  const root = normalizeNativeRolloutPath(home);
+  if (!ordinaryDrivePath(file) || path.normalize(file) !== file || !file.startsWith(root + path.sep)) return false;
+  try {
+    const stat = fs.lstatSync(file);
+    return stat.isFile() && stat.nlink === 1 && !stat.isSymbolicLink() &&
+      fs.realpathSync.native(root) === root && fs.realpathSync.native(file) === file;
+  } catch (error) {
+    if (['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM', 'ELOOP'].includes(error.code)) return false;
+    throw error;
+  }
+}
 
 /** A shared native index is discovery, never authority to read another chat. */
 function scopedCodexHistoryRequest(request, home) {
-  const owns = thread => typeof thread?.path === 'string' && path.isAbsolute(thread.path) &&
-    path.resolve(thread.path).startsWith(path.resolve(home) + path.sep);
+  const owns = thread => ownsRollout(home, thread?.path);
   function logRejectedRead(method, phase, threadId, thread) {
     const reason = !thread ? 'missing-thread' : thread.id !== threadId ? 'unexpected-thread-id' :
       typeof thread.path !== 'string' || !thread.path ? 'missing-path' :
@@ -47,4 +79,4 @@ function scopedCodexHistoryRequest(request, home) {
     return result;
   };
 }
-module.exports = { scopedCodexHistoryRequest };
+module.exports = { scopedCodexHistoryRequest, normalizeNativeRolloutPath, ownsRollout };

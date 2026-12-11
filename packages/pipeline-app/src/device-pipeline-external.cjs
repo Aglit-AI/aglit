@@ -48,12 +48,13 @@ function createExternalNodeService(deps,options){
     if(index.version!==1)throw Error('Unsupported native pipeline state');
     index.bindings||={};index.receiptReady||={};activeAtSave=new Set(index.active);
   }
-  function save(){
-    const active=new Set(index.active);
+  function save(next=index){
+    const active=new Set(next.active);
     if(options.executionAdapter?.publishReceiptReady){
-      for(const id of activeAtSave)if(!active.has(id))index.receiptReady[id]=true;
+      for(const id of activeAtSave)if(!active.has(id))next.receiptReady[id]=true;
     }
-    deps.atomic(indexFile,index);
+    deps.atomic(indexFile,next);
+    index=next;
     activeAtSave=active;
   }
   function deliverReceiptEvents(){
@@ -323,9 +324,12 @@ function createExternalNodeService(deps,options){
     }
     const row={...copy(input),id:crypto.randomUUID(),request:copy(input),verified:copy(verified),requestSha256,sourceDeviceId:grant.sourceDeviceId,targetDeviceId:grant.targetDeviceId,status:'preparing',executionStarted:false,createdAt:instant(),packagePath:path.posix.dirname(path.posix.dirname(grant.configPath))};
     if(cancelBeforeStart){row.status='failed';row.closureConfirmed=true;row.completedAt=instant();row.reason='Source attempt cancelled before native preparation';}
-    // Save the terminal row before its deduplication index. A successful reply
-    // follows both durable writes; late admission returns this same receipt.
-    index.requests[requestKey]=row.id;if(!cancelBeforeStart)index.active.push(row.id);saveRow(row);save();return row;
+    // A failed receipt or index write must not leave an in-memory admission.
+    // Otherwise the next successful enqueue persists an unreadable active ID.
+    saveRow(row);
+    save({...index,requests:{...index.requests,[requestKey]:row.id},
+      active:cancelBeforeStart?index.active:[...index.active,row.id]});
+    return row;
   }
   async function admitExternalNode(input,verified){return publicReceipt(bindRequest(input,verified));}
   // Ask the step's supervisor to stop (device-pipeline-command.cjs decides

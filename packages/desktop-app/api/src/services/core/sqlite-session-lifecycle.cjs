@@ -143,6 +143,11 @@ module.exports = function createSessionLifecycle(database, runTransaction = fn =
     SELECT reporter_employee_id AS employeeId, model, effort, severity
     FROM team_incidents WHERE source = 'chat' AND reporter_owner_id = @ownerId AND recorded_at >= @since
   ) GROUP BY employeeId, model, effort, severity`);
+  const failedTurnScopes = database.prepare(`SELECT state.employee_id AS employeeId, state.session_id AS sessionId
+    FROM json_each(?) AS scope JOIN chat_session_lifecycle AS state
+      ON state.employee_id = json_extract(scope.value, '$.employeeId')
+      AND state.session_id = json_extract(scope.value, '$.sessionId')
+    WHERE state.state = 'failed'`);
   const get = database.prepare('SELECT * FROM chat_session_lifecycle WHERE employee_id = ? AND session_id = ?');
   const workStates = new Set(['unfinished', 'user_paused', 'cancelled', 'completed', 'waiting', 'review']);
   const upsertWork = database.prepare(`INSERT INTO chat_work_state VALUES (?, ?, ?, ?, ?)
@@ -355,6 +360,10 @@ module.exports = function createSessionLifecycle(database, runTransaction = fn =
     return { done: done() };
   };
   return function sessionLifecycle(action, input) {
+    if (action === 'session.lifecycle.failedTurnScopes') {
+      if (!Array.isArray(input.scopes)) throw Error('Chat scopes are required');
+      return failedTurnScopes.all(JSON.stringify(input.scopes));
+    }
     const eventScope = usageEventScopes.get(action);
     if (eventScope) {
       let statement = usageEventQueries.get(action);

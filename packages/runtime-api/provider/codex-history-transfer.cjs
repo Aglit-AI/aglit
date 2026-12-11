@@ -2,6 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
+const { normalizeNativeRolloutPath } = require('./codex-scoped-history.cjs');
 const { validateCodexHistoryBinding } = require('./codex-history.cjs');
 
 const MAX_HISTORY_BYTES = 64 * 1024 * 1024;
@@ -21,7 +22,7 @@ async function checkCodexHistoryTransfer(scope, binding) {
   await scope.assertCurrent();
   validateCodexHistoryBinding(binding, scope);
   if (!binding.rolloutPath) throw Error('Persisted native rollout required');
-  return regular(binding.rolloutPath, scope.originalCodexHome);
+  return regular(normalizeNativeRolloutPath(binding.rolloutPath), scope.originalCodexHome);
 }
 function parseHeader(bytes) {
   const end = bytes.indexOf(10);
@@ -38,7 +39,7 @@ function parseHeader(bytes) {
  * advertise text history support get it; byte identity is still proven by sha256. */
 async function exportCodexHistory(scope, binding, options = {}) {
   const before = await checkCodexHistoryTransfer(scope, binding);
-  const fd = fs.openSync(binding.rolloutPath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+  const fd = fs.openSync(normalizeNativeRolloutPath(binding.rolloutPath), fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
   let bytes;
   try {
     const opened = fs.fstatSync(fd);

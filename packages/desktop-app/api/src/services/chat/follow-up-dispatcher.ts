@@ -7,6 +7,7 @@ export interface FollowUpIntent {
   messageId: string;
   userInitiated: boolean;
   verifiedInput?: true;
+  failedTurnRetry?: { failedAt: number; inputSequence: number; attempt: number; dueAt: number };
 }
 
 export interface FollowUpDispatchRecord {
@@ -23,6 +24,8 @@ interface FollowUpDispatchDependencies {
   };
   hasOwner(sessionId: string): boolean;
   hasPending(sessionId: string, messageId: string): boolean;
+  publishFailedTurnRetry?(intent: FollowUpIntent): Promise<boolean>;
+  canLaunchFailedTurnRetry?(intent: FollowUpIntent): Promise<boolean>;
   reconcileVerified?(intent: FollowUpIntent, canPublish: () => boolean): Promise<'missing' | 'delivered' | 'pending' | 'ready'>;
   stopped(intent: FollowUpIntent, acceptedAt: number): boolean;
   launch(intent: FollowUpIntent, isStillAdmitted: () => boolean): Promise<boolean>;
@@ -48,17 +51,17 @@ const launchPacing = pacingState.__aglitFollowUpLaunchPacing ??= new Map();
 export class FollowUpDispatcher {
   constructor(private readonly deps: FollowUpDispatchDependencies) {}
 
-  private retry(sessionId: string, delayMs = 5000): void {
-    if (retryTimers.has(sessionId)) return;
+  private retry(sessionId: string, delayMs = 5000, timerKey = sessionId): void {
+    if (retryTimers.has(timerKey)) return;
     const timer = setTimeout(() => {
-      retryTimers.delete(sessionId);
+      retryTimers.delete(timerKey);
       void this.reconcile(sessionId).catch(error => {
         console.warn('[FollowUpDispatcher] Pending input retry failed', error);
         this.retry(sessionId);
       });
     }, Math.max(1000, delayMs));
     timer.unref?.();
-    retryTimers.set(sessionId, timer);
+    retryTimers.set(timerKey, timer);
   }
 
   prepare(intent: FollowUpIntent): Promise<FollowUpDispatchRecord> {
@@ -81,6 +84,10 @@ export class FollowUpDispatcher {
   async dispatch(record: FollowUpDispatchRecord): Promise<boolean> {
     const { storage } = this.deps;
     const intent: FollowUpIntent = JSON.parse(record.payload);
+    if (intent.failedTurnRetry && !record.ready && intent.failedTurnRetry.dueAt > Date.now()) {
+      this.retry(intent.sessionId, intent.failedTurnRetry.dueAt - Date.now(), record.id);
+      return false;
+    }
     const resourceKey = `chat-follow-up:${intent.sessionId}`;
     const ownerId = randomUUID();
     if (
@@ -89,8 +96,10 @@ export class FollowUpDispatcher {
         ownerId,
         expiresAt: Date.now() + 300_000,
       }))
-    )
+    ) {
+      if (intent.failedTurnRetry) this.retry(intent.sessionId);
       return false;
+    }
     try {
       // Rotate blocked work so a full batch of active sessions cannot starve later input.
       await storage.taskRuntime('follow-up.defer', { id: record.id });
@@ -116,12 +125,23 @@ export class FollowUpDispatcher {
         await storage.taskRuntime('follow-up.delete', { id: record.id });
         return false;
       }
+      if (intent.failedTurnRetry && !record.ready) {
+        if (!this.deps.publishFailedTurnRetry || !await this.deps.publishFailedTurnRetry(intent)) {
+          await this.forget(record);
+          return false;
+        }
+        await this.ready(record);
+      }
       if (this.deps.hasOwner(intent.sessionId)) return false;
       if (!intent.verifiedInput && !this.deps.hasPending(intent.sessionId, intent.messageId)) {
         // A prepare without a mailbox entry can still be an in-flight acceptance. Never
         // delete it here: a crash after publication but before ready must also recover.
         if (record.ready) await storage.taskRuntime('follow-up.delete', { id: record.id });
         launchPacing.delete(record.id);
+        return false;
+      }
+      if (intent.failedTurnRetry && !await this.deps.canLaunchFailedTurnRetry?.(intent)) {
+        await this.forget(record);
         return false;
       }
       const now = Date.now();
@@ -147,9 +167,19 @@ export class FollowUpDispatcher {
         this.retry(intent.sessionId);
         throw error;
       }
+    } catch (error) {
+      if (intent.failedTurnRetry) this.retry(intent.sessionId);
+      throw error;
     } finally {
       await storage.taskRuntime('lease.release', { resourceKey, ownerId });
     }
+  }
+
+  async restoreFailedTurnRetries(): Promise<void> {
+    const records = await this.deps.storage.taskRuntime<Array<Pick<FollowUpDispatchRecord, 'id' | 'session_id'>>>(
+      'follow-up.list-failed-turn-retries'
+    );
+    for (const record of records) this.retry(record.session_id, 1000, record.id);
   }
 
   async reconcile(sessionId?: string): Promise<void> {
