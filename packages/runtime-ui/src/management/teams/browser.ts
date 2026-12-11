@@ -369,8 +369,9 @@ export async function teamManagementBrowser(management: typeof managementCompone
       toggle.disabled = !team.canManage || Boolean(next.pending) || !navigation?.changeSecurity;
       feedback.textContent = next.pending
         ? `${next.pending.acknowledged} of ${next.pending.total} devices acknowledged. Change pending.`
-        : team.canManage ? 'New devices need a code from a trusted team computer.'
-        : 'Team administrators can change this setting.';
+        : next.requireTwoFactor
+          ? 'A new browser needs a code from a trusted team computer.'
+          : 'A new browser can connect to a trusted team computer without a code.';
     };
     const load = async () => {
       if (loading || !navigation?.securityStatus) return;
@@ -1011,7 +1012,6 @@ export async function teamManagementBrowser(management: typeof managementCompone
           'Use 2–10 letters or numbers, starting with a letter.', true);
       } else append(settings, el('p', 'Task prefix settings are unavailable.'));
       append(securityPanel, el('h3', 'Device two-factor authentication'),
-        el('p', 'We recommend keeping 2FA on to protect access to your team’s computers. After accepting an invitation, a new member needs a one-time code shown on an enrolled team computer before their first connection.'),
         security.field);
       let passwords = passwordsPanel && !navigation?.loadPasswordCount ? mountPasswords(team, passwordsPanel) : undefined;
       if (passwordsPanel && navigation?.loadPasswordCount) lazyTabs.set('passwords', () => { passwords = mountPasswords(team, passwordsPanel); });
@@ -1029,16 +1029,13 @@ export async function teamManagementBrowser(management: typeof managementCompone
       if (snapshot.humanSession && !snapshot.partial && team.members.some(member => member.isOwner && member.isSelf))
         showPendingTransfers(team, agentRoster, detailRender.signal);
       if (navigation?.connect) {
-        const pairing = action(TEAM_PAIRING_REQUIRED_WARNING, async () => {
+        const pairing = action('Pair this browser using a team security code', async () => {
           if (!pairing.hidden) navigation.connect!(team.teamId, team.teamName);
         });
         pairing.classList.add('team-pairing-action');
         pairing.hidden = true;
-        const icon = el('span', '!', 'team-connection-warning');
-        icon.setAttribute('aria-hidden', 'true');
-        pairing.prepend(icon, ' ');
         pairingActions.set(pairing, team.agents);
-        card.prepend(pairing);
+        securityPanel.append(pairing);
       }
       if (team.canManageDevices) append(settingsPanel, action('Delete team', async () => {
         const details = el('p', 'This removes the team from the registry and ends team access for everyone. When an enrolled computer reconnects, its user can erase the local Drive, keys and sessions.');
