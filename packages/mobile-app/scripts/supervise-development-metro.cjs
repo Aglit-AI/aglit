@@ -32,6 +32,7 @@ function superviseDevelopmentMetro(child, metroOrigin) {
   const shutdown = new AbortController();
   const startedAt = Date.now();
   const origin = new URL(metroOrigin);
+  let verifiedProjectRoot;
   let checking = false, failures = 0, restarting = false;
   let warming = false, warmedSignedIOS = false, warmedLegacyIOS = false, nextWarmAt = 0;
   let forceStop, nextMemoryCheckAt = Date.now() + MEMORY_CHECK_MS;
@@ -96,8 +97,20 @@ function superviseDevelopmentMetro(child, metroOrigin) {
     if (checking || restarting || shutdown.signal.aborted) return;
     checking = true;
     try {
-      const response = await fetch('http://127.0.0.1:57882/status', {signal: signal(15000)});
-      if (!response.ok || (await response.text()).trim() !== 'packager-status:running') throw Error('Metro not ready');
+      // The native compatibility proof reads its source inputs twice on each GET.
+      // Establish the packager identity once, then check the same Metro status
+      // middleware by its project-root header without allocating those buffers.
+      const response = await fetch('http://127.0.0.1:57882/status', {
+        method: verifiedProjectRoot ? 'HEAD' : 'GET', signal: signal(15000),
+      });
+      if (!response.ok) throw Error('Metro not ready');
+      const projectRoot = response.headers.get('x-react-native-project-root');
+      if (verifiedProjectRoot) {
+        if (projectRoot !== verifiedProjectRoot) throw Error('Metro project changed');
+      } else {
+        if ((await response.text()).trim() !== 'packager-status:running') throw Error('Metro not ready');
+        verifiedProjectRoot = projectRoot;
+      }
       failures = 0;
       void warmBundle();
       if (process.platform === 'darwin' && child.pid && Date.now() >= nextMemoryCheckAt) {
