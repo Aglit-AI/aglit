@@ -167,7 +167,14 @@ function readReply(text: string, tools: ReturnType<typeof toolsFor>, toolRequire
   throw Error('Antigravity returned an unavailable function');
 }
 
-function response(body: Request, text: string, tool: ToolCall | undefined): Response {
+type TokenUsage = { input_tokens: number; output_tokens: number; total_tokens: number };
+function tokenUsage(value: Json | undefined): TokenUsage | undefined {
+  if (!value || ![value.inputTokens, value.outputTokens, value.totalTokens].every(
+    count => Number.isSafeInteger(count) && count >= 0) || value.totalTokens === 0) return;
+  return { input_tokens: value.inputTokens, output_tokens: value.outputTokens, total_tokens: value.totalTokens };
+}
+
+function response(body: Request, text: string, tool: ToolCall | undefined, usage?: TokenUsage): Response {
   const id = 'resp_' + randomUUID(), itemId = (tool ? 'fc_' : 'msg_') + randomUUID();
   const part = { type: 'output_text', text, annotations: [] };
   const output = tool
@@ -175,7 +182,7 @@ function response(body: Request, text: string, tool: ToolCall | undefined): Resp
     : { type: 'message', id: itemId, role: 'assistant', status: 'completed', content: [part] };
   const result = { id, object: 'response', created_at: Math.floor(Date.now() / 1000),
     status: 'completed', model: body.model, output: [output],
-    usage: { input_tokens: 0, output_tokens: 0, total_tokens: 0 } };
+    usage: usage ?? { input_tokens: 0, output_tokens: 0, total_tokens: 0 } };
   if (!body.stream) return Response.json(result);
   const events: Json[] = [
     { type: 'response.created', response: { ...result, status: 'in_progress', output: [] } },
@@ -199,6 +206,7 @@ function response(body: Request, text: string, tool: ToolCall | undefined): Resp
 
 export function antigravityConnection(options: {
   command: string;
+  requireUsage?: boolean;
   assertOwner(): Promise<unknown>;
   lifetime: AbortSignal;
 }) {
@@ -239,7 +247,7 @@ export function antigravityConnection(options: {
         const toolRequired = body.tool_choice === 'required' ||
           typeof body.tool_choice === 'object' && (body.tool_choice as Json | null)?.type === 'function';
         if (toolRequired && !tools.length) throw Error('Required Antigravity function unavailable');
-        await inAcpSession(options.command, signal, async (call, session) => {
+        const usage = await inAcpSession(options.command, signal, async (call, session) => {
           if (session.models?.currentModelId !== body.model)
             await call('session/set_model', { sessionId: session.sessionId, modelId: body.model });
           const prompt = [
@@ -250,6 +258,7 @@ export function antigravityConnection(options: {
           ].filter(Boolean).join('\n\n');
           const result = await call('session/prompt', { sessionId: session.sessionId, prompt: [{ type: 'text', text: prompt }] });
           if (result.stopReason !== 'end_turn') throw Error('Antigravity turn did not finish');
+          return tokenUsage(result.usage);
         }, { onText: value => { text += value; } });
         await options.assertOwner();
         signal.throwIfAborted();
@@ -258,9 +267,10 @@ export function antigravityConnection(options: {
             message: text.trim(), type: 'rate_limit_error', code: 'rate_limit_exceeded',
           } }, { status: 429 }), release: async () => {} };
         }
+        if (options.requireUsage && !usage) throw Error('Antigravity usage unavailable');
         const reply = readReply(text, tools, toolRequired);
         if (!reply.tool && !reply.text.trim()) throw Error('Antigravity returned no reply');
-        return { response: response(body, reply.text, reply.tool), release: async () => {} };
+        return { response: response(body, reply.text, reply.tool, usage), release: async () => {} };
       },
     };
   };

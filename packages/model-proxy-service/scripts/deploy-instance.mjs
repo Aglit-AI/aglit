@@ -720,6 +720,7 @@ cat > "$plist" <<PLIST
     <string>$node_dir/bin:$release_dir/node_modules/.bin:/Users/aglit/.local/bin</string>
     <key>MODEL_PROXY_CODEX_HOME</key>
     <string>${process.env.MODEL_PROXY_CODEX_HOME || '/Users/aglit/.codex'}</string>
+    ${process.env.MODEL_PROXY_BIND_LOOPBACK === '1' && user === 'allen' && host === '127.0.0.1' ? '<key>MODEL_PROXY_TEAM_PROVIDER_BINDINGS_FILE</key><string>/Users/allen/aglit-model-proxy-service/team-provider-bindings.json</string>' : ''}
     <key>MODEL_PROXY_GROK_HOME</key>
     <string>${process.env.MODEL_PROXY_GROK_HOME || '/Users/aglit/grok-shiki'}</string>
     <key>MODEL_PROXY_GROK_HOMES</key>
