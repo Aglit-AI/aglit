@@ -218,10 +218,19 @@ function OversightRequest({ row, busy, chrome, onClose, onDecision, onReplyBusyC
     <ChatScreenStage scope={scope} top={chrome.top} onOpenScreen={chrome.onOpenScreen} card={card} cardOnly />;
 
   if (row.kind === 'reply') return stage(<>{chrome.header}<OversightReply row={row} onBusyChange={onReplyBusyChange} onAnswered={onResolved} onSend={onSend} /></>);
-  if (error) return stage(<>{chrome.header}<div className="space-y-2">
-    <p role="alert" className="text-sm text-[var(--aglit-color-danger)]">{error}</p>
-    <button type="button" className={queueAction} onClick={() => setRetry(count => count + 1)}>Retry request</button>
-  </div></>);
+  if (error) {
+    // Older Windows hosts can return the question in the authorized inventory
+    // while failing to open its transcript. Answers still need a fresh action.
+    const reportedQuestion = row.kind === 'clarification' && error === 'Native history belongs to another home'
+      ? row.question.trim() : '';
+    return stage(<>{chrome.header}<div className="space-y-2">
+      {reportedQuestion && <p className="whitespace-pre-wrap break-words text-sm font-semibold leading-snug">{reportedQuestion}</p>}
+      <p role="alert" className="text-sm text-[var(--aglit-color-danger)]">
+        {reportedQuestion ? 'The computer could not verify the pending request. Retry to answer.' : error}
+      </p>
+      <button type="button" className={queueAction} onClick={() => setRetry(count => count + 1)}>Retry request</button>
+    </div></>);
+  }
   if (!read) return stage(<>{chrome.header}<p role="status" className="text-sm text-[var(--aglit-color-secondary)]">Loading request…</p>
     <NotificationActions><div aria-busy="true" className="flex flex-wrap items-center justify-end gap-2">
       <Loader2 size={16} className="mr-auto animate-spin" aria-label="Loading actions" />
