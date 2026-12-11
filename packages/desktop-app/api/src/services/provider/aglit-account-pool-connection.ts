@@ -69,13 +69,32 @@ async function readTeamPool(userDataPath: string, force = false): Promise<TeamPo
       headers: await deviceSignedHeaders(userDataPath, 'GET', url, Buffer.alloc(0)),
     });
     const data = response.ok ? await response.json().catch(() => null) : null;
-    value = validMetadata(data) ? data : null;
+    if (validMetadata(data)) {
+      const methods = response.headers.get('allow')?.split(',').map(method => method.trim());
+      if (methods?.includes('POST') || (!methods && await legacyPoolAcceptsResponses(userDataPath, url))) value = data;
+    }
     if (!response.ok) await response.body?.cancel().catch(() => undefined);
   } catch {
     value = null;
   }
   cached = { key, at: Date.now(), value };
   return value;
+}
+
+// Older gateways have identical catalogs whether or not they serve signed POST
+// on this route. Omitting the model reaches validation but cannot run inference.
+async function legacyPoolAcceptsResponses(userDataPath: string, url: URL): Promise<boolean> {
+  const body = Buffer.from('{}');
+  const response = await fetch(url, {
+    method: 'POST', body, redirect: 'error', signal: AbortSignal.timeout(40_000),
+    headers: { ...(await deviceSignedHeaders(userDataPath, 'POST', url, body)), 'content-type': 'application/json' },
+  });
+  if (response.status === 403) {
+    const rejection = await response.json().catch(() => null);
+    return rejection?.error?.code === 'team_pool_model_unavailable';
+  }
+  await response.body?.cancel();
+  return false;
 }
 
 // Setup needs a fresh, device-signed grant before recording a pool selection.
@@ -112,7 +131,11 @@ export async function aglitAccountPoolConnections(deps: {
     async dispatch(body, signal) {
       await deps.assertOwner();
       if (!models.includes(body.model) || signal.aborted) throw Error('Aglit Account Pool model unavailable');
-      const payload = Buffer.from(JSON.stringify(body));
+      const codexText = typeof body.input === 'string' &&
+        pool.models.some(entry => entry.id === body.model && entry.provider === 'codex');
+      const payload = Buffer.from(JSON.stringify(codexText
+        ? { ...body, input: [{ role: 'user', content: [{ type: 'input_text', text: body.input }] }] }
+        : body));
       const url = new URL(`${modelsBaseUrl()}/team-pool`);
       const response = await fetch(url, {
         method: 'POST', redirect: 'error', body: payload,
@@ -124,7 +147,7 @@ export async function aglitAccountPoolConnections(deps: {
         },
       });
       // A revoked team grant or removed device shows up here; refresh the offer next time.
-      if (response.status === 401 || response.status === 403) cached = undefined;
+      if ([401, 403, 404].includes(response.status)) cached = undefined;
       return { response, release: async () => { await response.body?.cancel().catch(() => undefined); } };
     },
   }];

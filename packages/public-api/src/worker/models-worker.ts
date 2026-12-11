@@ -583,7 +583,7 @@ const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
         return { id, provider: provider === 'claude' || provider === 'gemini' || provider === 'grok' ? provider : 'codex',
           ...(teamPool.claudeCodeModels?.has(id) ? { claudeCode: true } : {}) };
       }),
-    }, 200, { 'Cache-Control': 'no-store' });
+    }, 200, { 'Cache-Control': 'no-store', Allow: 'GET, POST' });
   }
   const allowlist: Awaited<ReturnType<typeof resolveAccountModelAccess>> = teamPool
     ? {
