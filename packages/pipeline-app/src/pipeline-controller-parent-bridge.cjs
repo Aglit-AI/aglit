@@ -124,6 +124,19 @@ function createControllerParentBridge(options){
      launch.receiptPath!==receiptPath||receipt.token!==row.token||receipt.executionStarted!==true)return null;
   return {launchPath,launch,receipt};
  }
+ // A disk stop during Windows publication can leave an interrupted receipt
+ // with a real exit code. A later host boot proves closure only. Keep the
+ // outcome interrupted so automatic failure retries cannot replay publication.
+ function interruptedWindowsPublication(row,receipt){
+  return process.platform==='win32'&&row.packagePath==='packages/desktop-app'&&
+   row.nodeKey==='windows/desktop-cli-production'&&row.command==='deploy'&&
+   row.request?.nodeKey===row.nodeKey&&row.request.command===row.command&&
+   row.status==='interrupted'&&receipt.status==='interrupted'&&
+   row.completedAt===receipt.completedAt&&row.exitCode===receipt.exitCode&&
+   Number.isInteger(receipt.exitCode)&&receipt.exitCode!==0&&
+   receipt.capacityReason==='guest-reserve'&&receipt.workspaceRelease==='retained'&&
+   Date.parse(receipt.completedAt)>=Date.parse(receipt.startedAt);
+ }
  // Reattached handles only release custody after original native closure.
  function closedExternalCommand(owner){
   const row=readExternalOwner(owner);
@@ -143,6 +156,10 @@ function createControllerParentBridge(options){
     // Positive original native closure is mandatory; process absence alone is
     // never authority. A reused PID is harmless only with a qualified DIFFERENT
     // kernel birth; this reconstructed close handle never signals a process.
+    if(interruptedWindowsPublication(row,receipt)){
+     const proof=supervisorLostToRestart(identity);
+     return !!proof&&Date.parse(proof.bootTime)>Date.parse(receipt.completedAt)+120000;
+    }
     const actual=require('./windows-process-native.cjs').processInfo(identity.pid);
     if(actual.alive!==false&&!(actual.alive===true&&qualifiedBirth(actual.birth)&&actual.birth!==identity.birth))return false;
    }
@@ -166,7 +183,8 @@ function createControllerParentBridge(options){
    const receipt=originalExternalCommandReceipt(owner,row)?.receipt,identity=receipt?.supervisorIdentity;
    if(!receipt||receipt.closureConfirmed===true||!identity||identity.pid!==receipt.supervisorPid)return false;
    const running=receipt.status==='running'&&receipt.completedAt===undefined;
-   const interruptedWindows=process.platform==='win32'&&BUILD_COMMANDS.has(row.command)&&row.status==='interrupted'&&receipt.status==='interrupted'&&
+   const publication=interruptedWindowsPublication(row,receipt);
+   const interruptedWindows=process.platform==='win32'&&(BUILD_COMMANDS.has(row.command)||publication)&&row.status==='interrupted'&&receipt.status==='interrupted'&&
     (receipt.exitCode===undefined||Number.isInteger(receipt.exitCode)&&receipt.exitCode!==0)&&
     receipt.closureConfirmed===false&&typeof receipt.completedAt==='string'&&Number.isFinite(Date.parse(receipt.completedAt));
    if(!running&&!interruptedWindows)return false;
@@ -175,7 +193,7 @@ function createControllerParentBridge(options){
    const file=path.join(owner.reference.attemptDirectory,'receipt.json'),temporary=file+'.'+crypto.randomUUID()+'.tmp';
    // The dead supervisor was the only writer; still refuse if the receipt moved.
    if(hash(readPrivate(file))!==hash(receipt))return false;
-   fs.writeFileSync(temporary,JSON.stringify({...receipt,status:'failed',closureConfirmed:true,
+   fs.writeFileSync(temporary,JSON.stringify({...receipt,status:publication?'interrupted':'failed',closureConfirmed:true,
     completedAt:interruptedWindows?receipt.completedAt:new Date().toISOString(),
     error:'This computer restarted at '+proof.bootTime+(interruptedWindows?' after the command reported unconfirmed closure':' while the command was running')+'; the original outcome is unknown.'}),{flag:'wx',mode:0o600});
    replaceFileSync(temporary,file);
