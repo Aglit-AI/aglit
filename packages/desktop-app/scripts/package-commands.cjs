@@ -179,6 +179,17 @@ async function runStaging(verifyOnly) {
   // the Verify workflow deletes it, after its readback.
   if (!isolated && (!verifyOnly || platform === 'mac')) deletePublishedPayload(built, {channel: 'staging', runtimeVersion});
 }
+async function sealWindowsBuild(source, scope) {
+  if (!process.env.AGLIT_PIPELINE_RESULT_FILE || process.env.AGLIT_PIPELINE_SOURCE_COMMIT !== source ||
+      receiptCustody.sourceHead(root) !== source)
+    throw Error('Original Desktop Pipeline build result context required for snapshot');
+  const snapshot = await require('../../../scripts/deploy/pipeline-release-snapshot.cjs').sealPipelineBuild({
+    cacheDirectory: process.env.AGLIT_PIPELINE_CACHE_DIRECTORY, runId: process.env.AGLIT_PIPELINE_RUN_ID,
+    sourceRoot: root, sourceCommit: source, platform, scope,
+  });
+  if (receiptCustody.sourceHead(root) !== source) throw Error('Desktop Pipeline build source changed while sealing');
+  writePipelineResult(snapshot);
+}
 async function main() {
   const [action, ...args] = process.argv.slice(2).filter(arg => arg !== '--');
   if (action === 'prepare-build') {
@@ -244,33 +255,20 @@ async function main() {
       throw Error('Desktop Pipeline build source changed');
     if (process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID !== undefined)
       throw Error('Paired Desktop packaging requires the device Pipeline build lane');
-    // Each environment uses its own receipt and native output allocation.
-    // Both children inherit the same compiler and dependency caches. On the Mac
-    // the Build step makes only the staging identity so Staging starts ~6 min
-    // sooner; the Staging step's "Build production" workflow (pnpm run
-    // build:production) makes the production identity, and Production needs it.
-    const identities = platform === 'mac' ? [['build-staging']] : [['build-staging'], ['build', '--channel', 'stable']];
-    for (const command of identities) {
-      if (receiptCustody.sourceHead(root) !== source) throw Error('Desktop Pipeline build source changed');
-      execFileSync(process.execPath, [__filename, ...command], {
-        cwd: path.dirname(__dirname), stdio: 'inherit', windowsHide: true,
-      });
-    }
-    // Mac Staging and verification use the source-bound build receipt in the
-    // reusable lane. Older supervisors can still send the snapshot flag.
-    if (platform === 'win' && process.env.AGLIT_PIPELINE_DESKTOP_RELEASE_SNAPSHOT === '1') {
-      if (!process.env.AGLIT_PIPELINE_RESULT_FILE || receiptCustody.sourceHead(root) !== source)
-        throw Error('Original Desktop Pipeline build result context required for snapshot');
-      const snapshot = await require('../../../scripts/deploy/pipeline-release-snapshot.cjs').sealPipelineBuild({
-        cacheDirectory: process.env.AGLIT_PIPELINE_CACHE_DIRECTORY, runId: process.env.AGLIT_PIPELINE_RUN_ID,
-        sourceRoot: root, sourceCommit: source, platform,
-      });
-      if (receiptCustody.sourceHead(root) !== source) throw Error('Desktop Pipeline build source changed while sealing');
-      writePipelineResult(snapshot);
-    }
+    // Both lanes publish Staging before building the separate Production identity.
+    if (receiptCustody.sourceHead(root) !== source) throw Error('Desktop Pipeline build source changed');
+    execFileSync(process.execPath, [__filename, 'build-staging'], {
+      cwd: path.dirname(__dirname), stdio: 'inherit', windowsHide: true,
+    });
+    if (platform === 'win' && process.env.AGLIT_PIPELINE_DESKTOP_RELEASE_SNAPSHOT === '1')
+      await sealWindowsBuild(source, 'staging');
     return;
   }
   if (action === 'build') {
+    const windowsProduction = platform === 'win' && !environment && args[1] === 'stable' &&
+      process.env.AGLIT_PIPELINE_SOURCE_COMMIT !== undefined;
+    if (windowsProduction && process.env.AGLIT_PIPELINE_SOURCE_COMMIT !== source)
+      throw Error('Desktop Pipeline build source changed');
     const pairedRelease = require('../../../scripts/deploy/pipeline-publication-source-admission.cjs').hasPipelineContext() ||
       process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT !== undefined ||
       process.env.AGLIT_STAGING_QUALIFICATION_COMMIT !== undefined ||
@@ -353,6 +351,7 @@ async function main() {
             await nativeAdmission?.verify();
             receiptFiles.unchanged(state, cachedReceipt);
             if (receiptCustody.sourceHead(root) !== source) throw Error('Native cache source changed');
+            if (windowsProduction) await sealWindowsBuild(source, 'default');
             console.log(published ? `Reused published desktop-app ${version}; its Staging payload was deleted after the npm upload: ${cached.directory}`
               : `Reused verified desktop-app ${version}: ${cached.directory}`);
             return;
@@ -381,6 +380,7 @@ async function main() {
       try { await operation.finish(false); } catch { /* Preserve the original capsule and failure. */ }
       throw error;
     }
+    if (windowsProduction) await sealWindowsBuild(source, 'default');
     return;
   }
   if (!fs.existsSync(state)) throw Error('Run pnpm run build first in this checkout.');
