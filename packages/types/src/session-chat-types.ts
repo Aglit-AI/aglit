@@ -414,6 +414,8 @@ export interface SessionContext {
   participantAgentNames?: string[];
   /** Emails invited to send messages in this chat. */
   participantEmails?: string[];
+  /** Live team memberships, separate from invitations and never persisted as grants. */
+  squadParticipantEmails?: string[];
   /** UI-only marker for placeholder session snapshots while explicit session hydration is pending. */
   __aglitPlaceholderSnapshot?: boolean;
 }

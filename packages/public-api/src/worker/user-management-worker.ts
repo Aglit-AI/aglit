@@ -226,6 +226,8 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv, DeploymentEnv, HostedRe
   APNS_USE_SANDBOX?: string;
   AGLIT_DEV_APNS_URL?: string;
   AGLIT_DEV_APNS_TOKEN?: string;
+  AGLIT_DEV_APNS_DISTRIBUTION_KEY?: string;
+  AGLIT_DEV_APNS_DISTRIBUTION_KEY_ID?: string;
   AGLIT_APNS_TRANSPORT?: Fetcher;
   AGLIT_EMAIL_LOGIN_SIGNING_KEY?: string;
   AGLIT_APP_REVIEW_LOGIN_EMAILS?: string;
@@ -984,7 +986,7 @@ async function importAPNsKey(pemKey: string): Promise<CryptoKey> {
  * Generate a JWT token for APNs authentication
  * Uses ES256 algorithm (ECDSA with P-256 and SHA-256)
  */
-async function generateAPNsJWT(env: Env): Promise<string> {
+async function generateAPNsJWT(env: Pick<Env, 'APNS_KEY' | 'APNS_KEY_ID' | 'APNS_TEAM_ID'>): Promise<string> {
   const header = {
     alg: 'ES256',
     kid: env.APNS_KEY_ID,
@@ -1116,7 +1118,17 @@ async function sendAPNsNotification(
   const url = `https://${host}/3/device/${deviceToken}`;
 
   try {
-    const jwt = await getCachedAPNsProviderToken(env, () => generateAPNsJWT(env));
+    const devDistribution = env.ENVIRONMENT === 'development' &&
+      getAppleMobileBundleId(env) === 'ai.aglit.mobile.dev' && apnsEnvironment === 'production';
+    // Older APNs keys can serve both gateways. With environment-scoped keys,
+    // keep distribution-signed Dev tokens separate from debug registrations.
+    const key = devDistribution && env.AGLIT_DEV_APNS_DISTRIBUTION_KEY;
+    const keyId = devDistribution && env.AGLIT_DEV_APNS_DISTRIBUTION_KEY_ID;
+    if (!!key !== !!keyId) throw new Error('Incomplete Dev distribution push credentials');
+    const credentials = key && keyId
+      ? { APNS_KEY: key, APNS_KEY_ID: keyId, APNS_TEAM_ID: env.APNS_TEAM_ID }
+      : env;
+    const jwt = await getCachedAPNsProviderToken(credentials, () => generateAPNsJWT(credentials));
 
     let transportUrl = url;
     const transportHeaders: Record<string, string> = {};
@@ -1127,6 +1139,9 @@ async function sendAPNsNotification(
           bridge.password || !env.AGLIT_DEV_APNS_TOKEN) throw new Error('Invalid local APNs transport');
       transportUrl = `${bridge.origin}/3/device/${deviceToken}`;
       transportHeaders['x-aglit-apns-transport'] = env.AGLIT_DEV_APNS_TOKEN;
+      if (devDistribution) {
+        transportHeaders['x-aglit-dev-apns-environment'] = 'production';
+      }
     }
     const send = env.AGLIT_APNS_TRANSPORT?.fetch.bind(env.AGLIT_APNS_TRANSPORT) ?? fetch;
     const response = await send(transportUrl, {

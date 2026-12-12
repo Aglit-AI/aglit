@@ -44,6 +44,7 @@ export function matchesRecentChatParticipants(
   const context = record(summary.sessionContext);
   return (
     normalizeParticipantEmails(context.participantEmails).includes(email) ||
+    normalizeParticipantEmails(context.squadParticipantEmails).includes(email) ||
     requesterEmailFromSession(context) === email
   );
 }

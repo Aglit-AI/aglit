@@ -9,7 +9,7 @@ import { type ToolExecutionContext } from '../tool/tool-provider-types';
 import { TaskService } from '../task/task-service';
 import { PausedToolService, PendingApprovalEntry } from '../../runtime/desktop-approvals';
 import { PushNotificationService } from '../remote/push-notification-service';
-import { resolveNotificationSessionScope, type NotificationSessionScope } from '../remote/notification-session-scope';
+import { resolveCurrentNotificationSessionScope, resolveNotificationSessionScope, type NotificationSessionScope } from '../remote/notification-session-scope';
 import { verboseLog, normalizeOptionalString } from './employee-tool-support';
 
 
@@ -233,7 +233,7 @@ export class EmployeeNotifications {
     participantEmails?: readonly string[];
   }): Promise<void> {
     if (!this.pushNotificationService) return;
-    const scope = this.resolveNotificationSessionScope(input.employeeId, input.sessionId);
+    const scope = await resolveCurrentNotificationSessionScope(this.ports.storageManager, input.employeeId, input.sessionId);
     // A membership change may announce the chat to its newly added members.
     // Intersect that selection with the current persisted audience.
     const added = input.participantEmails && new Set(input.participantEmails);

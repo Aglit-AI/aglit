@@ -22,6 +22,7 @@ import {
 import { FileStorageManager } from '../core/file-storage-manager';
 import { ComputerMetricsService } from '../core/computer-metrics-service';
 import { fetchTeamEnergySummary } from '../provider/team-energy-service';
+import { loadCurrentSquadRoster } from '../remote/squad-roster-client';
 import { getConfiguredTeamId } from '../remote/configured-team';
 import { teamTaskIds } from './team-task-ids';
 import { broadcastSessionEventGlobally, emitEventToSession } from '../chat/chat-orchestrator-service';
@@ -1788,13 +1789,15 @@ export class TaskService {
     task: Task,
     cache?: Map<string, { task: Task; config: Record<string, unknown> | null }>
   ): Promise<string[]> {
-    return (await this.resolveTaskAudience(task, cache)).participantEmails;
+    return (await this.resolveTaskAudience(task, cache, true)).participantEmails;
   }
 
   /** Resolve an exact, bounded ancestry; never use the viewing user as the requester. */
   async resolveTaskAudience(
     task: Task,
-    cache = new Map<string, { task: Task; config: Record<string, unknown> | null }>()
+    cache = new Map<string, { task: Task; config: Record<string, unknown> | null }>(),
+    // Only read projections include live subscriptions. Delegation persists the explicit audience.
+    includeSquads = false
   ): Promise<{ requesterEmail?: string; participantEmails: string[] }> {
     const participants = new Set<string>();
     const visited = new Set<string>();
@@ -1808,6 +1811,13 @@ export class TaskService {
         cache.set(current.id, cached);
       }
       const config = cached.config;
+      if (includeSquads && config?.squadCreationScope) {
+        const squad = await loadCurrentSquadRoster({
+          userDataPath: this.storageManager.userDataPath,
+          sessionId: getTaskChatSessionId(current) ?? '', sessionConfig: config,
+        });
+        for (const email of squad ?? []) participants.add(email);
+      }
       for (const email of normalizeNotificationRecipientEmails(config?.participantEmails)) participants.add(email);
       if (!current.parentTaskId) {
         const requester = toTrimmedString(current.requestedByEmail)?.toLowerCase() ??

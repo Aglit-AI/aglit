@@ -5,20 +5,34 @@ import { getAppBaseUrl } from '../../config/remote-config';
 
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+// Coalesce concurrent subscribers, without caching a grant for later events.
+const pending = new Map<string, Promise<string[] | undefined>>();
+
 export async function loadCurrentSquadRoster(input: {
-  endpoint: URL;
   sessionId: string;
   sessionConfig: Record<string, unknown> | null | undefined;
   userDataPath: string;
 }): Promise<string[] | undefined> {
   const scope = readStoredSquadCreationScope(input.sessionConfig, input.sessionId);
   if (!scope) return;
-  const { endpoint } = input;
   try {
-    if (endpoint.origin !== new URL(getAppBaseUrl()).origin || endpoint.username || endpoint.password ||
-        endpoint.search || endpoint.hash) return;
+    const endpoint = new URL('/remote-access/api/chats/' + encodeURIComponent(input.sessionId) + '/squad-participants', getAppBaseUrl());
     const body = JSON.stringify(scope);
-    const { privateKey } = readManagedDeviceIdentity(input.userDataPath, scope.deviceId);
+    const key = JSON.stringify([input.userDataPath, endpoint.origin, body]);
+    let lookup = pending.get(key);
+    if (!lookup) {
+      lookup = fetchRoster(endpoint, input.userDataPath, scope.deviceId, body).finally(() => pending.delete(key));
+      pending.set(key, lookup);
+    }
+    return await lookup;
+  } catch {
+    return;
+  }
+}
+
+async function fetchRoster(endpoint: URL, userDataPath: string, deviceId: string, body: string) {
+  try {
+    const { privateKey } = readManagedDeviceIdentity(userDataPath, deviceId);
     const result = await fetch(endpoint, {
       method: 'POST',
       redirect: 'error',
@@ -26,7 +40,7 @@ export async function loadCurrentSquadRoster(input: {
       headers: {
         'Content-Type': 'application/json',
         ...createManagedDeviceRequestHeaders({
-          method: 'POST', signedPath: endpoint.pathname, deviceId: scope.deviceId,
+          method: 'POST', signedPath: endpoint.pathname, deviceId,
           privateKey, bodySha256: createHash('sha256').update(body).digest('hex'),
         }),
       },

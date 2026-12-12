@@ -1,6 +1,7 @@
 import { buildNativeChatSessionLink, buildNativeEmployeeChatLink, readChatSessionTarget } from '@aglit-ai/types';
 import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
-import { resolveNotificationSessionScope, resolveLocalAttentionOwner } from './notification-session-scope';
+import type { StoredSquadCreationScope } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
+import { resolveCurrentNotificationSessionScope, resolveLocalAttentionOwner } from './notification-session-scope';
 import { preparePrivatePushPayload } from './private-push-payload';
 import { subscribeMobileSignInNotifications } from './mobile-sign-in-notification';
 import { createClarificationNotificationSpec, createRoutedNotificationSpec, createTaskNotificationSpec } from './notification-spec';
@@ -51,6 +52,27 @@ const NOTIFICATION_RECIPIENT_EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/i;
 const NOTIFICATION_AUDIT_LOG_MAX_BYTES = 1024 * 1024;
 const NOTIFICATION_AUDIT_TEXT_MAX_LENGTH = 500;
 const NOTIFICATION_RELAY_TIMEOUT_MS = 15_000;
+// The signed relay accepts 50 recipients per request. A squad may contain 100.
+const RELAY_RECIPIENT_LIMIT = 50;
+type RelayBatch = { emails: string[]; headers?: Record<string, string>; sessionId?: string };
+
+// Keep the worker proof out of URLs, provider payloads and presentation history.
+// Separate the starter's delivery from squad authorization and registration failures.
+function relayBatches(audience: string[], squad: Set<string>, scope?: StoredSquadCreationScope): RelayBatch[] {
+  const batches: RelayBatch[] = [];
+  const add = (emails: string[], proof?: StoredSquadCreationScope) => {
+    const headers = proof ? { 'x-aglit-squad-proof': Buffer.from(JSON.stringify(proof)).toString('base64url') } : undefined;
+    for (let start = 0; start < emails.length; start += RELAY_RECIPIENT_LIMIT) {
+      batches.push({ emails: emails.slice(start, start + RELAY_RECIPIENT_LIMIT), headers, sessionId: proof?.sessionId });
+    }
+  };
+  if (scope) {
+    add(audience.filter(email => email === scope.ownerEmail));
+    add(audience.filter(email => !squad.has(email) && email !== scope.ownerEmail));
+    add(audience.filter(email => squad.has(email) && email !== scope.ownerEmail), scope);
+  } else add(audience);
+  return batches.length ? batches : [{ emails: [] }];
+}
 // Upper bound only: each push is then fitted to the 4 KB provider limit below.
 const NOTIFICATION_PRESENTATION_TEXT_MAX_LENGTH = 1536;
 const NATIVE_NOTIFICATION_ACTION_CAPABILITY_KEYS = [
@@ -1284,10 +1306,25 @@ export class PushNotificationService {
   }
 
   /** Broadcast authenticated attention to connected clients. */
+  private async sessionRelayAudience(employeeId: string, sessionId: string) {
+    const squad = new Set<string>();
+    let proof: StoredSquadCreationScope | undefined;
+    const session = await resolveCurrentNotificationSessionScope(this.storageManager, employeeId, sessionId,
+      undefined, (scope, emails) => {
+        proof = scope;
+        for (const email of emails) squad.add(email);
+      });
+    return {
+      emails: session.allowedNotificationRecipientEmails,
+      batches: (emails: string[]) => relayBatches(emails, squad, proof),
+    };
+  }
+
   async publishInAppAttention(
     payload: PushNotificationPayload,
     recipientEmails: readonly string[],
-    sensitivePayload?: Record<string, unknown>
+    sensitivePayload?: Record<string, unknown>,
+    preparedBatches?: readonly RelayBatch[]
   ): Promise<ChatAttentionData | null> {
     const attention = await publishChatAttention(payload, sensitivePayload, recipientEmails);
     if (attention && recipientEmails.length) {
@@ -1303,18 +1340,21 @@ export class PushNotificationService {
         const client = createDesktopPublicApiClient();
         // Never relay conversation text, titles, asset URLs or action credentials.
         const { employeeId, sessionId, deviceId, eventId, createdAt, attentionKind } = attention;
-        const input = {
-          recipientEmails: [...recipientEmails],
-          attention: { employeeId, sessionId, deviceId, eventId, createdAt, attentionKind },
-        };
-        const url = client.resolveUrl('/users/me/push/attention', input);
-        const body = JSON.stringify(input);
-        const response = await fetch(url, {
-          method: 'POST', body, signal: AbortSignal.timeout(NOTIFICATION_RELAY_TIMEOUT_MS),
-          headers: { 'Content-Type': 'application/json',
-            ...this.createRelayAuthHeaders(url, 'POST', body, null, sourceDeviceId) },
-        });
-        if (!response.ok) throw new Error(`Account attention publish failed (${response.status})`);
+        const batches = preparedBatches ?? (await this.sessionRelayAudience(employeeId, sessionId)).batches([...recipientEmails]);
+        for (const batch of batches) {
+          const input = {
+            recipientEmails: batch.emails,
+            attention: { employeeId, sessionId, deviceId, eventId, createdAt, attentionKind },
+          };
+          const url = client.resolveUrl('/users/me/push/attention', input);
+          const body = JSON.stringify(input);
+          const response = await fetch(url, {
+            method: 'POST', body, signal: AbortSignal.timeout(NOTIFICATION_RELAY_TIMEOUT_MS),
+            headers: { 'Content-Type': 'application/json',
+              ...batch.headers, ...this.createRelayAuthHeaders(url, 'POST', body, null, sourceDeviceId) },
+          });
+          if (!response.ok) console.warn('[PushNotificationService] Account attention refused', response.status);
+        }
       } catch (error) {
         // Preserve selected-device delivery if the account-wide transport is unavailable.
         console.warn('[PushNotificationService] Account attention unavailable:', error);
@@ -1384,11 +1424,11 @@ export class PushNotificationService {
             .allowedNotificationRecipientEmails
         : undefined;
     const attentionIdentity = { ...payload.data, ...sensitivePayload } as Record<string, unknown>;
-    const sessionAudience = typeof attentionIdentity.employeeId === 'string' &&
+    const relay = typeof attentionIdentity.employeeId === 'string' &&
       typeof attentionIdentity.sessionId === 'string'
-      ? resolveNotificationSessionScope(this.storageManager, attentionIdentity.employeeId, attentionIdentity.sessionId)
-          .allowedNotificationRecipientEmails
+      ? await this.sessionRelayAudience(attentionIdentity.employeeId, attentionIdentity.sessionId)
       : undefined;
+    const sessionAudience = relay?.emails;
     const explicitAudience = sessionAudience ?? options?.recipientEmails ?? sensitiveRecipientEmails ?? payloadRecipientEmails;
     const localDeviceId = resolveNotificationRemoteDeviceId(
       typeof attentionIdentity.deviceId === 'string' ? attentionIdentity.deviceId : undefined
@@ -1413,7 +1453,8 @@ export class PushNotificationService {
     }
     // In-app attention is independent of OS push subscription/preferences. Keep
     // those policies in the unchanged relay path below, not on the chat stream.
-    const attention = await this.publishInAppAttention(payload, recipientEmails, sensitivePayload);
+    const batches = relay ? relay.batches(recipientEmails) : relayBatches(recipientEmails, new Set());
+    const attention = await this.publishInAppAttention(payload, recipientEmails, sensitivePayload, batches);
     if (attention) {
       payload = {
         ...payload,
@@ -1424,17 +1465,36 @@ export class PushNotificationService {
         },
       };
     }
+    // One event and one presentation journal audience, even for overlapping squads.
+    for (const batch of batches) {
+      const delivery = await this.deliverNativeBatch(accessToken, payload, sensitivePayload, batch, recipientEmails, options);
+      results.push(...delivery);
+    }
+    if (attention) this.persistedAttentionDeliveries.add(results);
+    return results;
+  }
+
+  private async deliverNativeBatch(
+    accessToken: string | null, payload: PushNotificationPayload, sensitivePayload: Record<string, unknown> | undefined,
+    batch: RelayBatch, audience: string[],
+    options?: { shouldDeliver?: () => boolean; excludeRequester?: SignInRequester }
+  ): Promise<PushNotificationDeliveryResult[]> {
+    const results: PushNotificationDeliveryResult[] = [];
+    const recipientEmails = batch.emails;
+    if (audience.length > recipientEmails.length) {
+      payload = { ...payload, data: { ...payload.data, allowedNotificationRecipientEmails: recipientEmails } };
+      if (sensitivePayload) sensitivePayload = { ...sensitivePayload, allowedNotificationRecipientEmails: recipientEmails };
+    }
     let auditTargets: NotificationAuditTarget[] = [];
     const auditAndReturn = (
       deliveryResults: PushNotificationDeliveryResult[],
       mode: 'simulator' | 'relay' | 'blocked',
       error?: string
     ): PushNotificationDeliveryResult[] => {
-      if (attention) this.persistedAttentionDeliveries.add(deliveryResults);
       this.enqueueNotificationAudit({
         payload,
         sensitivePayload,
-        recipientEmails,
+        recipientEmails: audience,
         targets:
           auditTargets.length > 0
             ? auditTargets
@@ -1490,6 +1550,7 @@ export class PushNotificationService {
       // an unavailable relay cannot hold an already persisted completion open.
       const relaySignal = AbortSignal.timeout(NOTIFICATION_RELAY_TIMEOUT_MS);
       const devicesUrl = new URL(pushRelayClient.resolveUrl('/users/me/push/devices', {}));
+      if (batch.sessionId) devicesUrl.searchParams.set('squadSessionId', batch.sessionId);
       for (const recipientEmail of recipientEmails) {
         devicesUrl.searchParams.append('recipientEmail', recipientEmail);
       }
@@ -1516,7 +1577,7 @@ export class PushNotificationService {
         const devicesResponse = await fetch(devicesUrl.toString(), {
           method: 'GET',
           signal: relaySignal,
-          headers: this.createRelayAuthHeaders(devicesUrl.toString(), 'GET', '', accessToken, sourceDeviceId),
+          headers: { ...batch.headers, ...this.createRelayAuthHeaders(devicesUrl.toString(), 'GET', '', accessToken, sourceDeviceId) },
         });
 
         if (!devicesResponse.ok) {
@@ -1763,6 +1824,7 @@ export class PushNotificationService {
         signal: relaySignal,
         headers: {
           'Content-Type': 'application/json',
+          ...batch.headers,
           ...this.createRelayAuthHeaders(sendUrl, 'POST', sendBody, accessToken, sourceDeviceId),
         },
         body: sendBody,

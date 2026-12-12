@@ -83,7 +83,10 @@ export const participantsFromSession = ({
     sessionContext && typeof sessionContext === 'object'
       ? (sessionContext as Record<string, unknown>)
       : null;
-  const emails = normalizeParticipantEmails(context?.participantEmails);
+  const emails = [...new Set([
+    ...normalizeParticipantEmails(context?.participantEmails),
+    ...normalizeParticipantEmails(context?.squadParticipantEmails),
+  ])];
   const assistant: MiniChatParticipant = {
     id: employeeId,
     name: agentName?.trim() || existing?.find(item => item.id === employeeId)?.name || 'Assistant',

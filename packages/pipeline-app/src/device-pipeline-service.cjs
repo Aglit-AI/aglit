@@ -1305,9 +1305,16 @@ function createDevicePipelineService(options = {}) {
         const runnerDeviceId=attempt.kind==='remote'?attempt.execution?.binding?.targetDeviceId:
           attempt.kind==='command'?(attempt.runnerDeviceId??attempt.notificationScope.deviceId):undefined;
         const log=command.status==='failed'&&runnerDeviceId?read(path.join(directory,'log.json'),null):null;
-        const diskExhausted=command.status==='failed'&&runnerDeviceId&&[attempt.error,resultMessage?.message,
-          ...(Array.isArray(log?.chunks)?log.chunks.slice(-256).map(chunk=>chunk?.text):[])].some(text=>
-            typeof text==='string'&&/\b(?:ENOSPC|ERROR_DISK_FULL|ERROR_HANDLE_DISK_FULL)\b|no space left on device|there is not enough space on the disk/i.test(text));
+        // One unresolved capacity issue per runner and step, even when newer
+        // commits arrive. Keep unrelated failures scoped to their own runs.
+        const diagnostics=command.status==='failed'&&runnerDeviceId
+          ? [attempt.error,resultMessage?.message,...(Array.isArray(log?.chunks)?log.chunks.slice(-256).map(chunk=>chunk?.text):[])]
+          : [];
+        const failureCause=diagnostics.some(text=>typeof text==='string'&&
+          /\b(?:ENOSPC|ERROR_DISK_FULL|ERROR_HANDLE_DISK_FULL)\b|no space left on device|there is not enough space on the disk|Pipeline guest disk reserve reached|Insufficient Pipeline disk headroom before starting work/i.test(text))
+          ? 'runner-disk-full'
+          : diagnostics.some(text=>typeof text==='string'&&text.includes('Model package staging deferred: physical-host memory pressure is not normal'))
+            ? 'runner-memory-pressure' : undefined;
         const result=await options.agentAdapter.notifyStepCompleted({
           scope:clone(attempt.notificationScope),pipelineId:run.pipelineId,runId:run.id,
           attemptId:attempt.id,nodeKey:command.key,
@@ -1316,7 +1323,7 @@ function createDevicePipelineService(options = {}) {
           ...(attempt.task ? {task:clone(attempt.task)} : {}),
           ...(attempt.error ? {error:attempt.error} : {}),
           ...(resultMessage ? {result:resultMessage} : {}),
-          ...(diskExhausted ? {failureCause:'runner-disk-full',runnerDeviceId} : {}),
+          ...(failureCause ? {failureCause,runnerDeviceId} : {}),
         });
         if(result?.delivered) { attempt.completionBroadcastedAt=now();saveRun(run); }
       } catch { /* Shared push failures must not block Pipeline progression. */ }

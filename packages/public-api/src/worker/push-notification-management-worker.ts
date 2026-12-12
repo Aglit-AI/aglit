@@ -15,7 +15,9 @@ import type { KVNamespace } from '@cloudflare/workers-types';
 import type { Context, MiddlewareHandler } from 'hono';
 import { Hono } from 'hono';
 import type { EnrolledTeamEnv } from './enrolled-team';
-import { enrolledComputerIdentity } from './computer-identity';
+import { enrolledComputerIdentity, type ComputerIdentity } from './computer-identity';
+import { parseScope, squadWorkerPublicKey } from './remote-access/squad-roster-request';
+import { readCurrentSquadParticipantEmails } from './team-access-state';
 
 import {
   type NotificationEventEnv,
@@ -217,6 +219,27 @@ const verifiedManagedPushSource = async (c: Context) => {
     return null;
   }
 };
+
+// A personal computer may have no assigned employee. Only the original signed
+// computer, for this exact worker-created chat, may address its current squad.
+// Check again on send, even if discovery succeeded a moment ago.
+async function permitsSquadDelivery(
+  c: Context, source: ComputerIdentity | null, sessionId: unknown, emails: readonly string[]
+): Promise<boolean> {
+  const header = c.req.header('x-aglit-squad-proof');
+  if (!source || typeof sessionId !== 'string' || !sessionId || !header ||
+      header.length > 5462 || !/^[A-Za-z0-9_-]+$/.test(header) || !emails.length) return false;
+  try {
+    const scope = parseScope(Buffer.from(header, 'base64url'), sessionId, source.deviceId);
+    if (!scope) return false;
+    const roster = await readCurrentSquadParticipantEmails(c.env, {
+      deviceId: source.deviceId, sessionId, verifiedSignerFingerprint: source.publicKeyFingerprint,
+    }, scope, squadWorkerPublicKey(c.env.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY));
+    return emails.every(email => roster.includes(email));
+  } catch {
+    return false;
+  }
+}
 
 const hasSignedPushCiphertext = (
   value: unknown,
@@ -900,8 +923,10 @@ export const createPushNotificationManagementWorker = (
       const assignedSource = source
         ? await resolveVerifiedNotificationSource(c.env, source.deviceId)
         : undefined;
-      if (crossRecipient && !assignedSource) {
-        return c.json({ success: false, error: 'Assigned managed device required for recipient discovery' }, 403);
+      const squadSessionId = c.req.query('squadSessionId');
+      if (crossRecipient && (squadSessionId !== undefined || !assignedSource) &&
+          !await permitsSquadDelivery(c, source, squadSessionId, recipientEmails)) {
+        return c.json({ success: false, error: 'Authorized notification source required for recipient discovery' }, 403);
       }
       const verifiedDevice = (c as Context).get('managedDeviceAuth') as
         | { ok?: boolean; deviceId?: string }
@@ -1126,13 +1151,14 @@ export const createPushNotificationManagementWorker = (
     }
     const emails = normalizeNotificationRecipientEmails(body.recipientEmails);
     const crossRecipient = emails.some(email => email !== user.email?.trim().toLowerCase());
-    if (crossRecipient) {
-      const assigned = await resolveVerifiedNotificationSource(c.env, source.deviceId);
-      if (!assigned || assigned.employeeId !== attention.employeeId)
-        return c.json({ error: 'Assigned source employee required' }, 403);
+    const assigned = crossRecipient ? await resolveVerifiedNotificationSource(c.env, source.deviceId) : undefined;
+    if (crossRecipient && ((assigned && assigned.employeeId !== attention.employeeId) ||
+        ((!assigned || c.req.header('x-aglit-squad-proof')) &&
+          !await permitsSquadDelivery(c, source, attention.sessionId, emails)))) {
+      return c.json({ error: 'Authorized notification source required' }, 403);
     }
     const recipients = await deps.resolveAuthorizedNotificationRecipients(
-      c.env, user, emails, { deviceId: source.deviceId, employeeId: attention.employeeId }
+      c.env, user, emails, { deviceId: source.deviceId, employeeId: assigned?.employeeId }
     );
     if (!recipients.length) return c.json({ error: 'No authorized participants' }, 403);
     // Only routing metadata enters account-wide SSE. The receiving card must still
@@ -1221,8 +1247,14 @@ export const createPushNotificationManagementWorker = (
       const assignedSource = crossRecipient
         ? await resolveVerifiedNotificationSource(c.env, source.deviceId)
         : undefined;
-      if (crossRecipient && !assignedSource) {
-        return c.json({ success: false, error: 'Assigned managed device required for cross-account delivery' }, 403);
+      const squadDelivery = crossRecipient && (!assignedSource || !!c.req.header('x-aglit-squad-proof'));
+      if (squadDelivery) {
+        const sessionId = body.perDevicePayloads[0]?.payload?.data?.sessionId;
+        if (!body.perDevicePayloads.every(entry => entry?.payload?.data?.sessionId === sessionId &&
+            entry.payload.type !== 'sign_in_requested' && !!entry.payload.data?.employeeId) ||
+            !await permitsSquadDelivery(c, source, sessionId, normalizeNotificationRecipientEmails(body.recipientEmails))) {
+          return c.json({ success: false, error: 'Authorized notification source required for cross-account delivery' }, 403);
+        }
       }
       const payloadDeviceIds = new Set<string>();
       const domain = c.env.DOMAIN_NAME?.trim().toLowerCase() || 'aglit.ai';
@@ -1253,7 +1285,7 @@ export const createPushNotificationManagementWorker = (
         verifiedDeviceId
           ? {
               deviceId: verifiedDeviceId,
-              employeeId: (body.payload ?? body.perDevicePayloads?.[0]?.payload)?.data?.employeeId,
+              employeeId: assignedSource?.employeeId,
             }
           : undefined
       );
@@ -1294,7 +1326,10 @@ export const createPushNotificationManagementWorker = (
       if (!body.perDevicePayloads.length) {
         return c.json({ success: true, sent: 0, results: retiredHandoffResults });
       }
-      const deviceEntries = authorizedDeviceEntries.filter(({ device }) => !retiredHandoffDevices.has(device.deviceId));
+      // Only installations with ciphertext are delivery candidates. A stale or
+      // unpaired registration must not win APNs selection over a paired phone.
+      const deviceEntries = authorizedDeviceEntries.filter(({ device }) =>
+        payloadDeviceIds.has(device.deviceId) && !retiredHandoffDevices.has(device.deviceId));
       if (deviceEntries.length === 0) {
         const auditPayload = body.payload ?? body.perDevicePayloads?.[0]?.payload;
         if (auditPayload) {

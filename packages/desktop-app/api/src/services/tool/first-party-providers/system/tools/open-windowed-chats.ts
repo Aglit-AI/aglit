@@ -6,7 +6,7 @@ import { FileStorageManager } from '../../../../core/file-storage-manager';
 import { PushNotificationService, resolveNotificationRemoteDeviceId } from '../../../../remote/push-notification-service';
 import {
   resolveLocalAttentionOwner,
-  resolveNotificationSessionScope,
+  resolveCurrentNotificationSessionScope,
 } from '../../../../remote/notification-session-scope';
 import { SystemSettingsService } from '../../../../system-settings-service';
 import { getConfiguredTaskEmployeeId } from '../../../../task/task-execution-service';
@@ -44,7 +44,7 @@ export async function openWindowedChats(
       ],
     };
   }
-  const callerScope = resolveNotificationSessionScope(storage, context.employeeId, context.sessionId);
+  const callerScope = await resolveCurrentNotificationSessionScope(storage, context.employeeId, context.sessionId);
   const owner = await resolveLocalAttentionOwner(storage, deviceId);
   const recipientEmails = callerScope.allowedNotificationRecipientEmails ?? (owner ? [owner] : []);
   if (!recipientEmails.length) {
@@ -72,7 +72,7 @@ export async function openWindowedChats(
     const sessionId = target?.sessionId;
     const employeeId = target?.employeeId;
     const targetAudience = sessionId && employeeId
-      ? resolveNotificationSessionScope(storage, employeeId, sessionId).allowedNotificationRecipientEmails ?? (owner ? [owner] : [])
+      ? (await resolveCurrentNotificationSessionScope(storage, employeeId, sessionId)).allowedNotificationRecipientEmails ?? (owner ? [owner] : [])
       : [];
     if (
       !sessionId ||

@@ -490,8 +490,11 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   // Notification authentication must not replace the selected employee's
   // WebView session, active token or AES state.
   const notificationBootstrapSessionsRef = useRef(new Map<string, {
-    accountId: string; authentication: Pick<Parameters<typeof updateMobileNotificationRecipient>[0], 'signing' | 'encryption'> & { clientInstanceId: string };
+    accountId: string;
+    authentication: Pick<Parameters<typeof bootstrapVerifiedMobileDeviceSession>[0],
+      'signing' | 'encryption' | 'clientInstanceId'>;
     session: RemoteSessionRecord;
+    viewerSessionId?: string;
   }>());
   const notificationCatalogRef = useRef<{ accountId: string | null; deviceIds: Set<string> }>({
     accountId: null, deviceIds: new Set(),
@@ -988,7 +991,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     const recipient = notificationRecipientRef.current;
     if (!recipient || recipient.userEmail !== userEmail?.trim().toLowerCase()) return;
     const targets = new Map<string, { session: RemoteSessionRecord;
-      authentication: Pick<Parameters<typeof updateMobileNotificationRecipient>[0], 'signing' | 'encryption'> }>();
+      authentication: Pick<Parameters<typeof bootstrapVerifiedMobileDeviceSession>[0], 'signing' | 'encryption'> }>();
     const signing = signingKeysRef.current;
     const encryption = encryptionKeysRef.current;
     if (signing?.privateKeyBase64 && signing.publicKeyBase64 &&
@@ -1350,7 +1353,9 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     [device.deviceId, device.enabled, device.isHealthy]).sort(([left], [right]) =>
       String(left).localeCompare(String(right))));
   const notificationIdentityPinsKey = JSON.stringify(Object.entries(remoteSessionByDevice)
-    .map(([deviceId, session]) => [deviceId, session.verifiedAccountId, session.verifiedIdentityFingerprint])
+    .map(([deviceId, session]) => [
+      deviceId, session.verifiedAccountId, session.verifiedIdentityFingerprint, session.sessionId,
+    ])
     .sort(([left], [right]) => String(left).localeCompare(String(right))));
   notificationCatalogRef.current = {
     accountId: rosterAccount,
@@ -2292,7 +2297,12 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         scheduleRetry();
         return;
       }
-      const authentication = { clientInstanceId, signing: { ...signing }, encryption: { ...encryption } };
+      const authentication = {
+        clientInstanceId,
+        signing: { privateKeyBase64: signing.privateKeyBase64, publicKeyBase64: signing.publicKeyBase64,
+          algorithm: signing.algorithm },
+        encryption: { privateKeyBase64: encryption.privateKeyBase64, publicKeyBase64: encryption.publicKeyBase64 },
+      };
       const { signing: clientSigning, encryption: clientEncryption } = authentication;
       const authenticationIsCurrent = () => accountIsCurrent() &&
         nativeSessionScopeRef.current.accountId === accountId &&
@@ -2317,10 +2327,12 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         const timeout = setTimeout(abort, 20_000);
         const isCurrent = () => authenticationIsCurrent() && !employeeController.signal.aborted &&
           notificationCatalogRef.current.deviceIds.has(deviceId);
-        const bootstrap = async () => {
+        // Pairing can replace a viewer session without changing the computer's identity pin.
+        const viewer = remoteSessionByDeviceRef.current[deviceId];
+        const bootstrap = async (preferEnrollment = false) => {
           const session = await bootstrapVerifiedMobileDeviceSession({
             accountId, deviceId, clientInstanceId, signing: clientSigning, encryption: clientEncryption,
-            previousSession: remoteSessionByDeviceRef.current[deviceId],
+            previousSession: viewer, preferEnrollment,
             headers: buildAuthHeaders(), signal: employeeController.signal, isCurrent,
             // Public auth travels in explicit native headers. A background
             // response must not replace the selected employee's remote cookie.
@@ -2329,7 +2341,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
           });
           if (!isCurrent()) throw Object.assign(new Error('Notification enrollment scope changed'), { status: 403 });
           notificationBootstrapSessionsRef.current.set(deviceId, {
-            accountId, authentication, session,
+            accountId, authentication, session, viewerSessionId: viewer?.sessionId,
           });
           setNotificationSourceRevision(value => value + 1);
           return session;
@@ -2338,6 +2350,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
           if (!isCurrent()) return;
           const cached = notificationBootstrapSessionsRef.current.get(deviceId);
           let session = cached?.accountId === accountId &&
+            cached.viewerSessionId === viewer?.sessionId &&
             cached.authentication.clientInstanceId === clientInstanceId &&
             cached.authentication.signing.publicKeyBase64 === clientSigning.publicKeyBase64 &&
             cached.authentication.encryption.publicKeyBase64 === clientEncryption.publicKeyBase64
@@ -2379,7 +2392,8 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
               if (!refreshed && isCurrent() && error instanceof NotificationRecipientUpdateError &&
                   (error.status === 401 || error.status === 403)) {
                 refreshed = true;
-                session = await bootstrap();
+                notificationEnrollmentOutcomesRef.current.delete(deviceId);
+                session = await bootstrap(true);
                 continue;
               }
               throw error;
@@ -2433,6 +2447,9 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   useEffect(() => {
     const subscription = AppState.addEventListener('change', state => {
       if (state === 'active') {
+        // A computer may have dropped the session while the app was suspended.
+        // Reconfirm through the signed endpoint even if the push token is unchanged.
+        notificationEnrollmentOutcomesRef.current.clear();
         notificationEnrollmentRetryRef.current.attempts = 0;
         setNotificationEnrollmentRevision(value => value + 1);
       }

@@ -46,7 +46,14 @@ async function authorizeXCTest(udid, credentialBytes) {
         !status.devices?.some(device => device.udid === udid && String(device.trustedHostAttached) === 'true'))
       throw Error('Exact trusted USB iPhone on this original host required');
     const python = status.deviceDiagnostics?.pymobiledevice3;
-    if (python !== '/opt/aglit-ios-tools/venv/bin/pymobiledevice3' && python !== env.AGLIT_PYMOBILEDEVICE3)
+    // Match the executable recorded by install-host-ios-device-bridge in the
+    // verified LaunchAgent, never an override from this process's environment.
+    const installed = env.PYMOBILEDEVICE3_BIN || env.AGLIT_PYMOBILEDEVICE3 ||
+      '/opt/aglit-ios-tools/venv/bin/pymobiledevice3';
+    if (python !== installed || !path.isAbsolute(installed) || path.basename(installed) !== 'pymobiledevice3')
+      throw Error('Original installed CoreDevice client required');
+    const executable = fs.statSync(installed);
+    if (!executable.isFile() || ![0, process.getuid()].includes(executable.uid) || (executable.mode & 0o022))
       throw Error('Original installed CoreDevice client required');
     const ffmpeg = require('@ffmpeg-installer/ffmpeg').path;
     const detector = path.join(__dirname, 'iphone-auth-screen.swift');

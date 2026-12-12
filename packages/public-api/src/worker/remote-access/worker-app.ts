@@ -3347,20 +3347,26 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   if (!context.restrictedTeamRole && method === 'POST' &&
       (creationPath === `${REMOTE_API_PREFIX}/sessions/init` || creationPath === `${REMOTE_API_PREFIX}/chats/init`)) {
     const teamSelectors = url.searchParams.getAll('squadTeamId');
-    if (teamSelectors.length > 0) {
-      if (teamSelectors.length !== 1 || !teamSelectors[0] || teamSelectors[0].length > 128) {
+    const automatic = url.searchParams.getAll('squadAuto');
+    if (teamSelectors.length || automatic.length) {
+      if (automatic.length
+          ? automatic.length !== 1 || automatic[0] !== '1' || teamSelectors.length !== 0
+          : teamSelectors.length !== 1 || !teamSelectors[0] || teamSelectors[0].length > 128) {
         return authControlResponse({ error: 'invalid_squad_team' }, 400);
       }
       try {
         const scope = await resolveSquadCreationScope(c, env, teamSelectors[0]);
-        if (!scope || scope.deviceId !== requestedDeviceId || scope.ownerEmail !== proxiedAuthenticatedUser?.email?.trim().toLowerCase()) {
+        if (scope) {
+          if (scope.deviceId !== requestedDeviceId || scope.ownerEmail !== proxiedAuthenticatedUser?.email?.trim().toLowerCase())
+            return authControlResponse({ error: 'squad_team_not_authorized' }, 403);
+          const boundScope = { ...scope, sessionId: crypto.randomUUID() };
+          const signature = await crypto.subtle.sign(
+            'RSASSA-PKCS1-v1_5', await importRemoteWorkerIdentityPrivateKey(env), squadCreationProofPayload(boundScope),
+          );
+          squadScope = encodeURIComponent(JSON.stringify({ ...boundScope, proof: base64urlEncode(new Uint8Array(signature)) }));
+        } else if (!automatic.length) {
           return authControlResponse({ error: 'squad_team_not_authorized' }, 403);
         }
-        const boundScope = { ...scope, sessionId: crypto.randomUUID() };
-        const signature = await crypto.subtle.sign(
-          'RSASSA-PKCS1-v1_5', await importRemoteWorkerIdentityPrivateKey(env), squadCreationProofPayload(boundScope),
-        );
-        squadScope = encodeURIComponent(JSON.stringify({ ...boundScope, proof: base64urlEncode(new Uint8Array(signature)) }));
       } catch {
         return authControlResponse({ error: 'squad_team_unavailable' }, 503);
       }

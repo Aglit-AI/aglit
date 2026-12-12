@@ -3635,7 +3635,10 @@ export class RuntimeAPI {
       throw new Error('A team chat must start as a new chat in the remote Console.');
     }
     const separator = initPath.includes('?') ? '&' : '?';
-    const basePath = squadTeamId ? `${initPath}${separator}squadTeamId=${encodeURIComponent(squadTeamId)}` : initPath;
+    const automaticSquad = userInitiated === true && this.context === 'remote' && isScopedRemoteAccessRoute &&
+      !this.isSharedRemoteContext() && !isPrivateNativeRuntimeView() && !forkSessionId && !projectOncallId;
+    const basePath = squadTeamId ? `${initPath}${separator}squadTeamId=${encodeURIComponent(squadTeamId)}`
+      : automaticSquad ? `${initPath}${separator}squadAuto=1` : initPath;
 
     const resolvedEmployeeId = normalizedEmployeeId;
     const body: Record<string, any> = { employeeId: resolvedEmployeeId };

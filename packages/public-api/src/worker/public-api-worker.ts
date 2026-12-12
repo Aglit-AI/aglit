@@ -76,6 +76,7 @@ import type {
   R2Bucket,
 } from '@cloudflare/workers-types';
 import { createHash } from 'node:crypto';
+import { handleSignedSquadRosterRequest, squadWorkerPublicKey } from './remote-access/squad-roster-request';
 import {
   applyRemoteAccessApiRoutes,
   type RemoteAccessApiVariables,
@@ -686,6 +687,17 @@ for (const path of RETIRED_SESSION_SYNC_PATHS) {
     return c.json({ error: 'session_sync_route_retired' }, 410);
   });
 }
+// This device-to-account lookup authenticates the exact signed body and the
+// original worker proof. It must never be forwarded back to the chat device.
+app.post('/remote-access/api/chats/:sessionId/squad-participants', c => {
+  try {
+    return handleSignedSquadRosterRequest(c.req.raw, c.env,
+      squadWorkerPublicKey(c.env.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY));
+  } catch {
+    return c.json({ error: 'squad_roster_unavailable' }, 503);
+  }
+});
+
 app.use('*', createRemoteRequestMiddleware());
 
 // Consolidated pre-dispatch boundary. Scoped/API requests initialize the same

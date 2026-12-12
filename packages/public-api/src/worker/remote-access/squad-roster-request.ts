@@ -1,4 +1,4 @@
-import { createHash, type KeyObject } from 'node:crypto';
+import { createHash, createPrivateKey, createPublicKey, type KeyObject } from 'node:crypto';
 import type { ComputerIdentityEnv } from '../computer-identity';
 import { readCurrentSquadParticipantEmails } from '../team-access-state';
 import { verifyThirdPartyDeviceRequest } from '../third-party-api/device-signature-auth';
@@ -31,7 +31,16 @@ async function readScopeBytes(request: Request): Promise<Uint8Array | undefined>
   }
 }
 
-function parseScope(bytes: Uint8Array, sessionId: string, deviceId: string): SignedSquadCreationScope | undefined {
+export function squadWorkerPublicKey(material?: string): KeyObject {
+  const key = material?.trim();
+  if (!key) throw new Error('Missing worker identity');
+  const privateKey = createPrivateKey(key.includes('BEGIN PRIVATE KEY') ? key : {
+    key: Buffer.from(key, 'base64'), format: 'der', type: 'pkcs8',
+  });
+  return createPublicKey(privateKey);
+}
+
+export function parseScope(bytes: Uint8Array, sessionId: string, deviceId: string): SignedSquadCreationScope | undefined {
   try {
     const value: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
     if (!value || typeof value !== 'object' || Array.isArray(value)) return;

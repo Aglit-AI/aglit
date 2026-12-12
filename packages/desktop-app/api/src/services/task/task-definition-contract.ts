@@ -361,6 +361,14 @@ export function migrateAndValidatePersistedTaskDefinition(value: unknown): TaskD
     const config = isRecord(tool?.config) ? tool.config : null;
     if (isRecord(config) && isRecord(config.arguments) && typeof config.toolId === 'string') {
       config.arguments = omitRetiredToolScopeInput(config.toolId, config.arguments);
+      // Older saved follow-ups used this queue_message hint on send_message.
+      // A direct send to the task's own chat already resumes that session.
+      const args = config.arguments;
+      if (config.toolId === 'p1_chat' && isRecord(args) && args.action === 'send_message' &&
+          args.resume_inactive_session === true && nonEmptyString(args.session_id) &&
+          args.session_id === cleaned.chatSessionId) {
+        delete args.resume_inactive_session;
+      }
       if (config.toolId === 'p1_task' && isRecord(config.arguments) && config.arguments.action === 'record_project_progress')
         config.arguments.action = 'record_task_progress';
     }

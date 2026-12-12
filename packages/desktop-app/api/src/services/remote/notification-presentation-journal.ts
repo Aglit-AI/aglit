@@ -141,12 +141,12 @@ export async function persistNotificationPresentation(
 
 export async function findNotificationPresentation(
   target: NotificationTarget,
-  authorize: (recipientEmails: readonly string[]) => boolean,
+  authorize: (recipientEmails: readonly string[]) => Promise<boolean>,
   storage: FileStorageManager
 ): Promise<Presentation | null> {
   await initializeNotificationPresentations(storage);
   // Composite namespace/key primary-key lookup in the shared SQLite worker.
   const row = await storage.get<JournalEntry>(presentationNamespace, keyOf(target));
-  if (!row || Date.now() - row.timestamp > retentionMs || !authorize(row.recipients)) return null;
+  if (!row || Date.now() - row.timestamp > retentionMs || !await authorize(row.recipients)) return null;
   return row.details;
 }
