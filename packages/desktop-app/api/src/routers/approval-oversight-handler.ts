@@ -6,6 +6,7 @@ import { projectApprovalOversight } from '../services/task/approval-oversight-pr
 
 type Scope = NonNullable<RemoteAccessRequest['authorizedApprovalOversight']>;
 const HELD_APPROVAL_MESSAGE = 'This task or chat is on hold. Open the original chat to review it.';
+const DISCONNECTED_APPROVAL_MESSAGE = 'This tool call ended. Open the original chat to reject the old request and ask for a new one.';
 export interface OversightSnapshot {
   context: RuntimeApi.ApprovalOversightContext;
   actions: SessionPausedAction[];
@@ -48,17 +49,22 @@ export function createApprovalOversightHandlers(deps: {
         const denialReason = snapshot.hold ? HELD_APPROVAL_MESSAGE : undefined;
         const canApprove = !snapshot.hold;
         const items = projectApprovalOversight(snapshot.context, snapshot.actions, {
-          eligibility: action => ({
-            canApprove,
-            canBatchApprove:
-              canApprove &&
-              typeof action.riskScore === 'number' &&
-              action.riskScore >= 0 &&
-              !isHighRiskScore(action.riskScore) &&
-              action.tool?.name === 'p1_file' &&
-              ['view', 'patch', 'update', 'session_write'].includes(action.tool.arguments.action),
-            ...(denialReason ? { denialReason } : {}),
-          }),
+          eligibility: action => {
+            if (action.executionDisconnected) {
+              return { canApprove: false, denialReason: denialReason ?? DISCONNECTED_APPROVAL_MESSAGE };
+            }
+            return {
+              canApprove,
+              canBatchApprove:
+                canApprove &&
+                typeof action.riskScore === 'number' &&
+                action.riskScore >= 0 &&
+                !isHighRiskScore(action.riskScore) &&
+                action.tool?.name === 'p1_file' &&
+                ['view', 'patch', 'update', 'session_write'].includes(action.tool.arguments.action),
+              ...(denialReason ? { denialReason } : {}),
+            };
+          },
           sanitizedReason: action =>
             typeof action.approvalRequest === 'string'
               ? action.approvalRequest
@@ -121,6 +127,8 @@ export function createApprovalOversightHandlers(deps: {
         if (!original || original.status !== 'pending') return alreadyResolved();
         if (original.type === 'manual')
           return outcome('denied', 'Answer the original question in its chat.');
+        if (action === 'approve' && original.executionDisconnected)
+          return outcome('denied', DISCONNECTED_APPROVAL_MESSAGE);
         await deps.audit(scope, id, action);
         // Do not prompt for a request whose authorization changed during audit.
         snapshot = await checkedRead(scope);

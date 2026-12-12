@@ -1928,6 +1928,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         },
         actions: entries.map(entry => ({
           id: entry.id, type: entry.pausedType === 'manual' ? 'manual' as const : 'tool' as const,
+          executionDisconnected: entry.pausedType !== 'manual' && !toolApprovalService.hasExecutionOwner(entry.id),
           status: entry.status, employeeId: entry.employeeId, sessionId: entry.sessionId,
           createdAt: new Date(entry.requestedAt), message: entry.message,
           riskScore: entry.riskScore,

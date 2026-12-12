@@ -23,6 +23,7 @@ import { resolveSessionAssetSrc } from '../shared/SecureMedia';
 import { appendSessionAssetDeviceScope } from '../shared/secureMediaRouting';
 import { ToolDetailDialog } from './ToolDetailDialog';
 import { rememberApprovalDialogDismissals } from './dialog/useToolApprovalUI';
+import { isDisconnectedApprovalError } from '../../utils/disconnectedApproval';
 
 export function PendingToolApprovalsDialog({
   items,
@@ -45,6 +46,7 @@ export function PendingToolApprovalsDialog({
 }) {
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [resolved, setResolved] = useState<string[]>([]);
+  const [disconnected, setDisconnected] = useState<string[]>([]);
   const [busy, setBusy] = useState<'approve' | 'reject' | null>(null);
   const [decisionError, setDecisionError] = useState('');
   const inFlight = useRef(false);
@@ -107,7 +109,11 @@ export function PendingToolApprovalsDialog({
       }
     } catch (failure) {
       if (mounted.current && currentIdentity.current === startedIdentity) {
-        setDecisionError(failure instanceof Error ? failure.message : 'Unable to resolve this request.');
+        if (action === 'approve' && isDisconnectedApprovalError(failure)) {
+          setDisconnected(previous => [...previous, approvalItemKey(item)]);
+        } else {
+          setDecisionError(failure instanceof Error ? failure.message : 'Unable to resolve this request.');
+        }
       }
     } finally {
       inFlight.current = false;
@@ -195,7 +201,8 @@ export function PendingToolApprovalsDialog({
     <ToolDetailDialog
       key={approvalItemKey(selected)}
       execution={execution}
-      pendingApproval={selected.approval}
+      pendingApproval={disconnected.includes(approvalItemKey(selected))
+        ? { ...selected.approval, executionDisconnected: true } : selected.approval}
       sessionId={selected.sessionId}
       employeeId={selected.employeeId}
       deviceId={selected.deviceId}

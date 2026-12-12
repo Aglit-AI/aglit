@@ -221,6 +221,8 @@ export interface ToolPreviewNavigation {
  * Represents a pending or recently resolved action that paused the session flow
  */
 export interface SessionPausedAction extends AttachmentIdentity {
+  /** The original tool call ended. The pending record can still be rejected. */
+  executionDisconnected?: boolean;
   id: string; // Unique identifier for the paused action (tool execution id or permission request id)
   type: 'tool' | 'permission' | 'manual'; // Kind of action that is paused
   status: 'pending' | 'approved' | 'rejected'; // Current status for the paused action lifecycle

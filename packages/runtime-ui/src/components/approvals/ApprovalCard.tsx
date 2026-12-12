@@ -114,6 +114,7 @@ export function ApprovalCard({
           <p role="status" data-testid="tool-approval-final-state" className={`text-sm font-medium ${muted}`}>{decision?.label || 'Decided'}</p>
         </div>
         : <ApprovalActions rejecting={rejecting} onRejectingChange={next => { if (!next || enabled) setRejecting(next); }}
+          executionDisconnected={approval.executionDisconnected}
           canDecide={canDecide} busy={sending} onApprove={onApprove} onReject={onReject} leading={details} />}
       <p role={failure ? 'alert' : undefined} data-action="approval-decision" data-result={failure ? 'failed' : undefined}
         title={failure || undefined}

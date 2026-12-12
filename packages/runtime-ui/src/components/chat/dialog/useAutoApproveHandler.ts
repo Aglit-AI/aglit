@@ -156,7 +156,7 @@ export const useAutoApproveHandler = ({
         autoApproveOverrideRef.current = { value: enabled, timestamp: Date.now() };
 
         // If autopilot was enabled while a tool was already paused, resolve it immediately.
-        if (enabled && pendingToolApproval?.status === 'pending') {
+        if (enabled && pendingToolApproval?.status === 'pending' && !pendingToolApproval.executionDisconnected) {
           await approveVisiblePendingTool(targetSessionId);
           const approveResult = await approveAllPendingToolsRequest({
             sessionId: targetSessionId,
@@ -197,6 +197,7 @@ export const useAutoApproveHandler = ({
   );
 
   const handleApproveAllTools = useCallback(async () => {
+    if (pendingToolApproval?.executionDisconnected) return;
     // Prefer pendingToolApproval.sessionId as that's where the approval was registered
     const targetSessionId =
       pendingToolApproval?.sessionId ?? sessionId ?? fallbackSessionId ?? null;
