@@ -47,11 +47,11 @@ function parseVm(arguments_, values) {
   };
 }
 
-async function waitForVmOwner(installation, configFile) {
+async function requestFromVmOwner(installation, configFile, action, fields) {
   // Only a missing or stopped socket permits a launch. A live owner can
   // reject the command without starting a second runtime or replaying it.
   const stopped = error => ['ENOENT', 'ECONNREFUSED'].includes(error?.code);
-  try { return await control(configFile, 'vm-list'); }
+  try { return await control(configFile, action, fields); }
   catch (error) {
     if (/Unknown Computer Use command or field/.test(error.message))
       throw Error('Update Aglit Desktop to a build with native VM commands, then retry.');
@@ -61,7 +61,7 @@ async function waitForVmOwner(installation, configFile) {
   const deadline = Date.now() + 60_000;
   while (Date.now() < deadline) {
     await delay(1000);
-    try { return await control(configFile, 'vm-list'); }
+    try { return await control(configFile, action, fields); }
     catch (error) {
       if (!stopped(error) && !/VM management requires the local Desktop runtime/.test(error.message)) throw error;
     }
@@ -208,8 +208,16 @@ async function runVm(arguments_, values, installation) {
     }
     return;
   }
-  const list = await waitForVmOwner(installation, configFile);
-  const result = action === 'list' ? list : await control(configFile, 'vm-' + action, fields);
+  // A targeted connection verifies native custody itself. Listing every VM first
+  // can time out on an unrelated engine before the connection is even requested.
+  const connectById = fields.id && (action === 'ssh' || action === 'view');
+  let result;
+  if (connectById || action === 'list') {
+    result = await requestFromVmOwner(installation, configFile, 'vm-' + action, fields);
+  } else {
+    await requestFromVmOwner(installation, configFile, 'vm-list');
+    result = await control(configFile, 'vm-' + action, fields);
+  }
   if (result?.ok === false) throw Error(result.reason + (result.id ? ' VM ID ' + result.id + '.' : ''));
   if (action === 'ssh') {
     await ssh(result?.value, values.command, values.tty);
