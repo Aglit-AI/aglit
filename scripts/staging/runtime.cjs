@@ -414,6 +414,7 @@ async function start(directory,state=path.join(os.homedir(),'.aglit-ai/staging')
    await stopChild(child);
    const deadline=Date.now()+10000;
    for(;;){try{await freePort(ports.server);break;}catch(error){if(Date.now()>deadline)throw error;await sleep(200);}}
+   if(stopping)return;
    child=spawnServer();watchChild(child);
    await readyPort(ports.server,child);
    log(`Staging server recycled in ${Date.now()-began}ms`);
@@ -547,10 +548,30 @@ async function start(directory,state=path.join(os.homedir(),'.aglit-ai/staging')
    released.close();released.closeIdleConnections?.();
    log('Staging slot '+slot+' released local port '+ALIAS_PORT);
   };
+  // A live CLI can lose its loopback listener without exiting. Only consecutive
+  // connection refusals on the admitted slot count, never slow HTTP or a 5xx.
+  let refused=0,probe=null,nextProbe=0;
+  function checkListener(){
+   if(recycling||stopping||draining!==null){refused=0;return;}
+   if(probe||Date.now()<nextProbe)return;
+   nextProbe=Date.now()+5000;
+   const owner=child,socket=probe=net.connect({host:'127.0.0.1',port:ports.server});
+   socket.once('close',()=>{probe=null;});
+   socket.once('connect',()=>{refused=0;socket.destroy();});
+   socket.setTimeout(1000,()=>{refused=0;socket.destroy();});
+   socket.once('error',error=>{
+    if(error.code!=='ECONNREFUSED'||owner!==child||recycling||stopping||draining!==null){refused=0;return;}
+    if(++refused<3)return;
+    refused=0;
+    try{if(admittedSlots(state).has(slot))void recycle('loopback listener refused three consecutive connections');}
+    catch(error){warn('Staging slot admission unreadable: '+error.message);}
+   });
+  }
   const supervise=()=>{
    if(stopping)return;
    let marked=false,admitted=false;
    try{marked=fs.existsSync(drainingMarker(state,slot));admitted=admittedSlots(state).has(slot);}catch(error){warn('Staging slot admission unreadable: '+error.message);return;}
+   if(!admitted)refused=0;
    if(marked&&!admitted){
     if(draining===null){
      draining=Date.now();
@@ -570,7 +591,7 @@ async function start(directory,state=path.join(os.homedir(),'.aglit-ai/staging')
     return;
    }
    if(draining!==null){draining=null;idleSince=null;log('Staging slot '+slot+' re-admitted');}
-   if(admitted)claimAlias();
+   if(admitted){claimAlias();checkListener();}
   };
   timers.push(setInterval(supervise,1000));
   supervise();
