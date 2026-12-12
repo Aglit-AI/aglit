@@ -273,6 +273,15 @@ function competingDiskWork(policy) {
   try {
     const stat = fs.statfsSync(os.homedir());
     const free = stat.bavail * stat.bsize;
+    // If Desktop started staging first, give it room to finish. The updater
+    // likewise defers new downloads while an Android preparation is live.
+    if (label === 'mobile-pipeline-android' && free < 18e9) {
+      try {
+        const lock = path.join(os.homedir(), 'Library/Application Support/Aglit Computer Use (Staging)/updating.lock');
+        const {pid} = JSON.parse(fs.readFileSync(lock, 'utf8'));
+        if (processExists(pid)) return `disk: ${free} bytes free, sharing space with Desktop update`;
+      } catch { /* The updater normally has no lock. */ }
+    }
     const self = readOwner();
     if (self?.pid !== process.pid || !self.startedAt) return '';
     let needed = diskAdmission.RESERVE_BYTES + policy.allowanceBytes;
