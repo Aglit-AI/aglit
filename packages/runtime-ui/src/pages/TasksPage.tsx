@@ -3527,8 +3527,11 @@ export const TasksPage = React.memo(function TasksPage({ active = true, showWork
     }
   }
   const boardActive = active && currentView === 'tasks' && tasksView === 'board';
-  const boardReady = boardActive && !tasksLoading && tasksQuery.allScopesLoaded &&
-    !offlineTaskDevices.size && !nextPageError && !(hasNextPage && rangeNeedsOlderTasks);
+  // A scope can publish rows before its last page. An old draft on one computer
+  // cannot tell us whether another computer has returned every matching task.
+  const boardLoading = tasksLoading || isFetching || isFetchingNextPage;
+  const boardReady = boardActive && !boardLoading && tasksQuery.allScopesLoaded &&
+    !offlineTaskDevices.size && !nextPageError && !hasNextPage;
   React.useLayoutEffect(() => {
     if (!boardActive) return;
     useTaskAttentionBadge.setState({ boardActive: true });
@@ -3735,7 +3738,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true, showWork
               <p role="status" className="px-4 py-8 text-center text-sm text-neutral-500">
                 Loading tasks…
               </p>
-            ) : tasksView !== 'timeline' && !tasksLoading && tasksQuery.hasNextPage && statusFilteredTaskSummaries.length === 0 ? (
+            ) : tasksView === 'list' && !tasksLoading && tasksQuery.hasNextPage && statusFilteredTaskSummaries.length === 0 ? (
               <p role="status" className="px-4 py-8 text-center text-sm text-neutral-500">
                 {shouldLookAheadForTasks ? 'Looking for matching tasks…' : 'No tasks on this page match the selected filters.'}
               </p>
@@ -3754,10 +3757,11 @@ export const TasksPage = React.memo(function TasksPage({ active = true, showWork
                   summaries={statusFilteredTaskSummaries}
                   dependencySummaries={combinedTaskSummaries}
                   onAttentionCount={boardReady ? publishAttentionCount : undefined}
-                  showColumnTotals={tasksQuery.allScopesLoaded && !hasNextPage && !isFetching && !isFetchingNextPage && !nextPageError}
+                  countsReady={boardReady}
+                  showColumnTotals={boardReady}
                   hydrateConversations={false}
                   visibleColumnIds={visibleTaskColumnIds}
-                  loading={tasksLoading}
+                  loading={boardLoading}
                   compactCards
                   assigneeNames={assigneeNames}
                   onOpenParentTask={handleOpenParentTask}
