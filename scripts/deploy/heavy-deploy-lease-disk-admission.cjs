@@ -15,6 +15,9 @@ const RESERVE_BYTES = 10_000_000_000;
 // inferred from the command/label or inherited environment. No post-spawn disk
 // watcher kills uploads, and the short global gate makes no future reservation.
 const DEFAULT_ALLOWANCE_BYTES = 2_000_000_000;
+// Native intermediates and swap together consumed nearly 5 GB on the Mac
+// Android runner. The launcher and competing builders use the same estimate.
+const ANDROID_ALLOWANCE_BYTES = 5_000_000_000;
 const MAX_ALLOWANCE_BYTES = 100_000_000_000;
 const MAX_OUTPUT_ROOTS = 16;
 const KIND = 'heavy-deploy-disk-capacity-v1';
@@ -203,4 +206,4 @@ function parseWaitingFrame(input) {
   if (roots.size > MAX_OUTPUT_ROOTS + 3 || !value.volumes.some(volume => volume.freeBytes < value.requiredBytes)) return null;
   return value;
 }
-module.exports = { policy, inspect, start, frame, parseWaitingFrame, RESERVE_BYTES, DEFAULT_ALLOWANCE_BYTES, MAX_ALLOWANCE_BYTES };
+module.exports = { policy, inspect, start, frame, parseWaitingFrame, RESERVE_BYTES, DEFAULT_ALLOWANCE_BYTES, ANDROID_ALLOWANCE_BYTES, MAX_ALLOWANCE_BYTES };
