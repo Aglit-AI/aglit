@@ -183,12 +183,12 @@ async function sealWindowsBuild(source, scope) {
   if (!process.env.AGLIT_PIPELINE_RESULT_FILE || process.env.AGLIT_PIPELINE_SOURCE_COMMIT !== source ||
       receiptCustody.sourceHead(root) !== source)
     throw Error('Original Desktop Pipeline build result context required for snapshot');
-  const snapshot = await require('../../../scripts/deploy/pipeline-release-snapshot.cjs').sealPipelineBuild({
+  const evidence = await require('../../../scripts/deploy/pipeline-release-snapshot.cjs').sealWindowsBuildEvidence({
     cacheDirectory: process.env.AGLIT_PIPELINE_CACHE_DIRECTORY, runId: process.env.AGLIT_PIPELINE_RUN_ID,
     sourceRoot: root, sourceCommit: source, platform, scope,
   });
   if (receiptCustody.sourceHead(root) !== source) throw Error('Desktop Pipeline build source changed while sealing');
-  writePipelineResult(snapshot);
+  writePipelineResult(evidence);
 }
 async function main() {
   const [action, ...args] = process.argv.slice(2).filter(arg => arg !== '--');
