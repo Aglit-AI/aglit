@@ -132,15 +132,35 @@ export function ReadyToRelease({ candidates, refreshing, onPromote, hrefFor, onO
   onOpen(candidate: ReleaseCandidate): void;
   onPromote(candidate: ReleaseCandidate, requestId: string): Promise<void>;
 }) {
-  const [confirmation, setConfirmation] = useState<ReleaseCandidate>();
+  const [confirmation, setConfirmation] = useState<ReleaseCandidate[]>();
   const promote = useMutation({
-    mutationFn: (candidate: ReleaseCandidate) => onPromote(candidate, crypto.randomUUID()),
+    retry: false,
+    mutationFn: async (selection: ReleaseCandidate[]) => {
+      const completedByPipeline = new Map<string, number>();
+      for (const [index, candidate] of selection.entries()) {
+        const pipeline = JSON.stringify([candidate.releaseComputer?.deviceId, candidate.pipelineId]);
+        const completed = completedByPipeline.get(pipeline) ?? 0;
+        try {
+          await onPromote({ ...candidate, revision: candidate.revision + completed }, crypto.randomUUID());
+        } catch (error) {
+          if (selection.length === 1) throw error;
+          throw new Error(`${index} of ${selection.length} promotions confirmed. Stopped at ${candidate.title}. ${error instanceof Error ? error.message : 'Check the Pipeline before retrying.'}`);
+        }
+        completedByPipeline.set(pipeline, completed + 1);
+      }
+    },
   });
-  const confirming = !refreshing && confirmation && candidates.find(candidate => sameReleaseCandidate(candidate, confirmation));
+  const confirming = !refreshing && confirmation?.every(prior => candidates.some(candidate => sameReleaseCandidate(candidate, prior))) ? confirmation : undefined;
+  const actionClass = `${primaryApprovalActionClass} min-h-11 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500`;
+  const review = (selection: ReleaseCandidate[]) => { promote.reset(); setConfirmation(selection); };
   if (!candidates.length && !promote.isPending && !promote.isError) return null;
 
   return <section aria-label="Ready to release" className="rounded-2xl border border-[var(--aglit-color-border)]">
-    <h3 className="px-3 pb-1 pt-3 text-sm font-semibold">Ready to release</h3>
+    <div className="flex items-center justify-between gap-3 px-3 pb-1 pt-3">
+      <h3 className="text-sm font-semibold">Ready to release</h3>
+      {candidates.length > 0 && <button type="button" className={actionClass} disabled={refreshing || promote.isPending}
+        onClick={() => review(candidates)}>Promote All</button>}
+    </div>
     <ul className="px-3">
       {candidates.map(candidate => (
         <li key={candidate.key} className="flex min-w-0 items-center gap-3 border-b border-[var(--aglit-color-border)] py-2.5 last:border-b-0">
@@ -159,17 +179,20 @@ export function ReadyToRelease({ candidates, refreshing, onPromote, hrefFor, onO
           </a>
           <button type="button" disabled={refreshing || promote.isPending}
             aria-label={`Promote ${candidate.title} at ${candidate.commit.slice(0, 8)}`}
-            className={`${primaryApprovalActionClass} min-h-11 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500`}
-            onClick={() => { promote.reset(); setConfirmation(candidate); }}>
-            {promote.isPending && promote.variables?.key === candidate.key ? 'Promoting…' : 'Promote'}
+            className={actionClass} onClick={() => review([candidate])}>
+            {promote.isPending && promote.variables?.length === 1 && promote.variables[0].key === candidate.key ? 'Promoting…' : 'Promote'}
           </button>
         </li>
       ))}
     </ul>
     {promote.isPending && !candidates.length && <p role="status" className="px-3 pb-3 text-xs">Confirming promotion…</p>}
     {promote.isError && <p role="alert" className="px-3 pb-3 text-sm text-[var(--aglit-color-danger)]">{promote.error.message}</p>}
-    {confirming && <ConfirmDialog isOpen title="Promote this release?" confirmText="Promote"
-      message={`${confirming.title} · ${confirming.commit.slice(0, 8)}${confirming.subject ? ' · ' + confirming.subject : ''}`}
+    {confirming && <ConfirmDialog isOpen title={confirming.length === 1 ? 'Promote this release?' : `Promote all ${confirming.length} releases?`}
+      confirmText={confirming.length === 1 ? 'Promote' : 'Promote All'}
+      message={confirming.map(candidate => <span key={candidate.key} className="mb-2 block break-words last:mb-0">
+        {candidate.title} · {candidate.commit.slice(0, 8)}{candidate.subject ? ' · ' + candidate.subject : ''}
+        {candidate.warning && <span className="block text-[var(--aglit-color-danger)]">{candidate.warning}</span>}
+      </span>)}
       onClose={() => setConfirmation(undefined)} onConfirm={() => promote.mutate(confirming)} />}
   </section>;
 }
