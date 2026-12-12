@@ -205,6 +205,15 @@ whose Host VM guests are operated by external demo users and App Review.
   missing-model rejection before offering the connection. A catalog-only gateway
   cannot pass this check. Deploy gateway support before updating clients. Catalog discovery
   allows for two bounded host reads and the gateway's retry delay.
+- **Pool failover.** For local inference the team Model Account Pool and a
+  device-granted Aglit Account Pool for that same team can serve as alternatives.
+  Keep the requested model and protocol. Remember the working pool in memory
+  for the signed-in owner, session, team, original selection, model and prompt
+  cache key. Every request rechecks availability. Try the other pool at most
+  once when no member can serve the model or the provider returns HTTP 429,
+  502, 503 or 504 before streaming and permits fallback. Never replay
+  a continuation, an ambiguous dispatch failure or a gateway denial that rules
+  out fallback. This does not change the saved default or re-share a grant.
 - **Revocation.** Removing the computer from the team, revoking or replacing its device
   key, or disabling or deleting the grant stops the next request. A removed user loses
   access to the team's computers and cannot start turns. In-flight responses end within

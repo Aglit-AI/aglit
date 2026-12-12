@@ -8,6 +8,7 @@ type ModelEndpointCatalog = RuntimeApi.ModelEndpointCatalog;
 type ModelResponseRequest = RuntimeApi.ModelResponseRequest;
 import type { ModelConnectionState, RegisteredModelEndpoint } from './model-connection-store';
 import { selectModelConnection, flattenModelConnections } from '../../../provider/model-connections.cjs';
+import { dispatchModelPool, managedId } from './model-pool-failover';
 import { sharedAccountHandling } from '../../../provider/provider-sharing.cjs';
 export const nativeVoiceAccountAvailable = (value: LocalModelConnection): boolean =>
   value.available && value.native_voice === true && Boolean(value.readCredential || value.readNativeVoice) &&
@@ -33,7 +34,10 @@ export type ModelAccountQuotaSnapshot = {
   windows: { usedPercent: number; windowSeconds: number; resetAt?: number }[];
   checkedAt: number;
 };
-export type LocalModelConnection = ModelConnection & { /** False while this computer cannot serve the account to other computers (a full-proxy account whose host has no sharing credential). */ shareable?: boolean; /** On an account pool: models served by Claude Code logins, which run through the Claude Code harness. */ claudeCodeModels?: readonly string[]; acquireNativeVoice?(): Promise<NativeVoiceAccount>; credentialInfo?: ModelCredentialInfo; quota?: ModelAccountQuotaSnapshot; readNativeVoice?(): Promise<NativeConsumerVoiceBinding>; readCredential?(model: string, requestId?: string): Promise<ModelAccessCredential>; accountRevision?: string; expiresAt?: number; dispatch(body: ModelResponseRequest, signal: AbortSignal): Promise<ModelDispatch> };
+export type LocalModelConnection = ModelConnection & {
+  /** Local team pool paired with this device grant. Never serialized in the catalog. */
+  teamPoolId?: string;
+  /** False while this computer cannot serve the account to other computers (a full-proxy account whose host has no sharing credential). */ shareable?: boolean; /** On an account pool: models served by Claude Code logins, which run through the Claude Code harness. */ claudeCodeModels?: readonly string[]; acquireNativeVoice?(): Promise<NativeVoiceAccount>; credentialInfo?: ModelCredentialInfo; quota?: ModelAccountQuotaSnapshot; readNativeVoice?(): Promise<NativeConsumerVoiceBinding>; readCredential?(model: string, requestId?: string): Promise<ModelAccessCredential>; accountRevision?: string; expiresAt?: number; dispatch(body: ModelResponseRequest, signal: AbortSignal): Promise<ModelDispatch> };
 export type ModelConnectionDependencies = {
   ownerId: string;
   nativeVoiceConnection?(): Promise<string | null>;
@@ -515,16 +519,27 @@ export class ModelConnectionService {
     const state = await this.state();
     const preferred = state.preferred_connection_id;
     const chosen = body.connection_id ?? (serving && (!preferred?.startsWith('local:') || preferred.startsWith('local:team-pool:')) ? null : preferred);
-    const managedPool = chosen === 'local:aglit-account-pool';
+    const managedPool = chosen === managedId;
     if (serving && (managedPool || chosen?.startsWith('local:team-pool:'))) throw unavailable();
     if (chosen?.startsWith('remote:') && chosen.endsWith(':' + createHash('sha256').update('local:aglit-account-pool').digest('hex').slice(0,16))) throw unavailable();
     if (chosen?.startsWith('account:')) return this.dispatch({...body,connection_id:chosen},signal,serving);
     const local = serving ? await this.readLocalAccounts(chosen ? [chosen] : undefined, undefined, { deviceOnly: true })
       : chosen?.startsWith('remote:') ? [] : await this.local(chosen?.startsWith('local:') ? chosen : undefined, undefined, body.model);
     const localCandidates = local.filter(value => (value.expiresAt ?? Infinity) > Date.now());
+    const managed = localCandidates.find(value => value.id === managedId && value.available);
+    const team = localCandidates.find(value => value.id === managed?.teamPoolId);
     const cooled = <T extends ModelConnection>(list: readonly T[]): T[] => serving ? [...list] :
       list.map(value => coolingDown(this.deps.ownerId, value.id, body.model) ? { ...value, available: false } : value);
     const localSelection = selectModelConnection(cooled(localCandidates), chosen, body.model);
+    // Pair only an independently authorized managed grant and its own team's pool.
+    // Discovery, publication and device-only requests retain their original rules.
+    if (!serving && managed?.teamPoolId && !body.team_id) {
+      const automaticTeam = !chosen && team &&
+        (localSelection.connection_id === team.id ||
+          (localSelection.status !== 'selected' && managed.models.some(model => model.id === body.model)));
+      if (managedPool || chosen === managed.teamPoolId || automaticTeam)
+        return dispatchModelPool(this.deps, chosen ?? managed.teamPoolId, body, signal, managed, team);
+    }
     // An unavailable local choice can rotate to an account another device shares.
     const candidates = serving || localSelection.status === 'selected'
       ? localCandidates : (await this.snapshot(body.model,{connectionId:chosen ?? undefined})).connections;
