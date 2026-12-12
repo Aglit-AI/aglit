@@ -1,7 +1,8 @@
 import { bindChatResourceCleanup, unbindChatResourceCleanup } from './chat-resource-cleanup';
 import { trackChatResource } from './chat-resource-registry';
 import type { NativeWindowId } from '@aglit-ai/types';
-import { spawn, type ChildProcessWithoutNullStreams } from 'child_process';
+import { promisify } from 'util';
+import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'child_process';
 import { randomUUID, createHash } from 'crypto';
 import fs from 'fs';
 import path from 'path';
@@ -26,9 +27,32 @@ type Session = {resourceId:string;agentSocket?:string;executable:string;worker:W
 const record=(value:unknown):Value=>value&&typeof value==='object'&&!Array.isArray(value)?value as Value:{};
 
 
+// Windows release signing changes the executable after the upstream hash check.
+// Match the same PE image as the builder and verify the packaged app's signer.
+async function signedWindowsHelper(file: string, bytes: Buffer, pin: string): Promise<boolean> {
+  const pe = require('../../../../scripts/utils/pe-authenticode.cjs') as {
+    signatureSize(bytes: Buffer): number;
+    unsignedImageSha256(bytes: Buffer): string;
+  };
+  if (!pe.signatureSize(bytes) || pe.unsignedImageSha256(bytes) !== pin) return false;
+  const powershell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const command = `$ErrorActionPreference='Stop'
+$app=Get-AuthenticodeSignature -LiteralPath $env:AGLIT_VERIFY_DESKTOP
+$helper=Get-AuthenticodeSignature -LiteralPath $env:AGLIT_VERIFY_HELPER
+if ($app.Status -ne 'Valid' -or $helper.Status -ne 'Valid' -or
+    !$app.SignerCertificate -or !$helper.SignerCertificate -or
+    $app.SignerCertificate.Thumbprint -cne $helper.SignerCertificate.Thumbprint) { exit 1 }
+(Get-FileHash -Algorithm SHA256 -LiteralPath $env:AGLIT_VERIFY_HELPER).Hash`;
+  const { stdout } = await promisify(execFile)(powershell, ['-NoProfile', '-NonInteractive', '-Command', command], {
+    windowsHide: true, timeout: 20_000, maxBuffer: 4096, encoding: 'utf8',
+    env: { SystemRoot: process.env.SystemRoot, WINDIR: process.env.WINDIR, AGLIT_VERIFY_DESKTOP: process.execPath, AGLIT_VERIFY_HELPER: file },
+  });
+  return stdout.trim().toLowerCase() === createHash('sha256').update(bytes).digest('hex');
+}
+
 /** Resolve the exact published dependency or explicit packaged resource. No
  * proprietary plugin cache, PATH search, helper installation or automatic repair. */
-export function resolveOpenComputerUseAssets():{root:string;repl:string;executable:string}{
+export async function resolveOpenComputerUseAssets():Promise<{root:string;repl:string;executable:string}>{
   const resources=(process as NodeJS.Process&{resourcesPath?:string}).resourcesPath;
   const packaged=resources&&path.join(resources,'open-computer-use');
   const root=packaged&&fs.existsSync(packaged)?packaged:path.dirname(require.resolve('open-computer-use/package.json'));
@@ -44,8 +68,16 @@ export function resolveOpenComputerUseAssets():{root:string;repl:string;executab
   for(const [file,sha256] of Object.entries(openComputerRelease.files)){
     if(!file.startsWith(nativePrefix)&&!file.startsWith('scripts/node-repl/'))continue;
     const target=path.join(root,file);
-    if(!fs.lstatSync(target).isFile()||fs.lstatSync(target).isSymbolicLink()||createHash('sha256').update(fs.readFileSync(target)).digest('hex')!==sha256)
-      throw Error('Open Computer Use runtime differs from pinned published file: '+file);
+    const stat = fs.lstatSync(target);
+    if (!stat.isFile() || stat.isSymbolicLink()) throw Error('Invalid Open Computer Use file: '+file);
+    const bytes = fs.readFileSync(target);
+    if (createHash('sha256').update(bytes).digest('hex') === sha256) continue;
+    if (process.platform === 'win32' && root === packaged && target === executable &&
+        await signedWindowsHelper(target, bytes, sha256)) {
+      const current = fs.lstatSync(target);
+      if (current.isFile() && !current.isSymbolicLink() && bytes.equals(fs.readFileSync(target))) continue;
+    }
+    throw Error('Open Computer Use runtime differs from pinned published file: '+file);
   }
   if(process.platform==='darwin'){
     executable=verifyScreenControlExecutable(PathManager.getScreenCaptureHelperPath());
@@ -68,7 +100,7 @@ export class OpenComputerUseService {
   }
   private async create(key:string):Promise<Session>{
     if(this.sessions.size+this.opening.size>=8)throw Error('Computer runtime capacity reached; close an idle session.');
-    const assets=resolveOpenComputerUseAssets();
+    const assets=await resolveOpenComputerUseAssets();
     const namespace=randomUUID();
     const child=spawn(assets.executable,process.platform==='darwin'?['--capture-connect','computer-use']:['mcp'],{cwd:assets.root,windowsHide:true,stdio:['pipe','pipe','pipe'],env:{...process.env,
       OPEN_COMPUTER_USE_IMAGE_FORMAT:'png',OPEN_COMPUTER_USE_ACTION_READ_BACK:'0',
