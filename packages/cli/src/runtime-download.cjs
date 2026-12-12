@@ -98,11 +98,10 @@ const archiveLimit = 2 * 1024 ** 2;
 const dependencyNames = /^(?:@[a-z0-9-]+\/)?[a-z0-9][a-z0-9._-]*$/;
 
 
-// The cache only serves update retries of recent releases (each Staging build is a
-// new ~67 MB archive), so keep a small window: 1 GiB, 32 archives, and nothing
-// unused for a day. A 4 GiB budget filled tight release hosts such as Mike daily.
-const registryCacheBytes = 1024 ** 3;
+// The CLI and descriptor are small. Desktop parts already land in the staged
+// package tree, so do not keep a second full runtime in the npm retry cache.
 const registryCacheEntries = 32;
+const registryCacheBytes = registryCacheEntries * archiveLimit;
 const registryCacheMaxAgeMs = 24 * 60 * 60 * 1000;
 
 function registryCacheDirectory() {
@@ -227,7 +226,7 @@ async function registryArchive(dist, maximum, signal = AbortSignal.timeout(12000
       signal.throwIfAborted();
     }
   }
-  if (cache && cachedFile) {
+  if (cache && cachedFile && maximum <= archiveLimit) {
     try { writeRegistryCache(cache, cachedFile, bytes); }
     catch { /* Cache storage never invalidates a verified registry download. */ }
   }

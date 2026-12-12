@@ -766,6 +766,28 @@ function collectSoftwareRetention() {
   }
 }
 
+// The background worker retries every minute. Avoid unpacking a new Desktop
+// alongside Android on a tight Staging Mac, even if both could start alone.
+function androidBuildNeedsSpace() {
+  if (process.platform !== 'darwin' || installation.environment.name !== 'staging') return false;
+  try {
+    const disk = fs.statfsSync(installation.root);
+    // 10 GB reserve plus about 4 GB each for update staging and Android.
+    if (disk.bavail * disk.bsize >= 18e9) return false;
+    const pool = path.join(os.homedir(), '.aglit-ai/pipelines/cache/mobile-preparations/staging-android');
+    for (const name of fs.readdirSync(pool)) {
+      if (!/^[a-f0-9]{64}[.]json$/.test(name)) continue;
+      try {
+        const row = privateJson(path.join(pool, name));
+        if (row.pool === 'staging-android' && ['preparing', 'prepared'].includes(row.status) &&
+            Date.now() - row.createdAt < 60 * 60 * 1000 && // A dead preparation can outlive its PID.
+            Number.isSafeInteger(row.ownerPid) && row.ownerPid > 1 && live(row.ownerPid)) return true;
+      } catch { /* The slot may have closed. */ }
+    }
+  } catch { /* Most devices have no build pool. */ }
+  return false;
+}
+
 async function update({check = false, channel, cliFirst = false} = {}) {
   need(channel === undefined || channels.includes(channel), 'Update channel must be latest, embedded or staging');
   if (check) {
@@ -806,6 +828,8 @@ async function update({check = false, channel, cliFirst = false} = {}) {
     let prepared = fs.existsSync(pendingFile) ? privateJson(pendingFile) : null;
     if (prepared && (prepared.kind !== 'aglit-cli-pending-update-v1' || prepared.cliVersion !== cli.version || prepared.runtimeVersion !== runtimeVersion(latestRuntime) || prepared.previousArchive !== installed.sha256)) prepared = null;
     if (!prepared) {
+      if (cliFirst && androidBuildNeedsSpace())
+        return {updated: false, deferred: true, reason: 'android-build-in-progress'};
       await stage(cli, path.join(installation.root, 'cli'), latestRuntime, false, async pending => {
         cancelled();
         const candidate = pointer(pending.directory, cli, cli.dist.integrity);
