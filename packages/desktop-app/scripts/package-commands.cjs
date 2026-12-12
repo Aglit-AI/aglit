@@ -265,6 +265,14 @@ async function main() {
     return;
   }
   if (action === 'build') {
+    // Keep both Pipeline builds as named scripts. Inline assignments turn the
+    // build into a generic shell command that cannot qualify for publication.
+    if (platform === 'mac' && process.env.AGLIT_PIPELINE_SOURCE_COMMIT === source) {
+      process.env.AGLIT_DESKTOP_MAC_VM_GUEST_MANIFEST = path.join(
+        require('node:os').homedir(), '.aglit-ai', 'pipelines', 'operator-builds', 'desktop-mac-vm',
+        'AglitVendorBootstrap.bundle', 'Contents', 'Resources', 'customer-vendor-bootstrap.json'
+      );
+    }
     const windowsProduction = platform === 'win' && !environment && args[1] === 'stable' &&
       process.env.AGLIT_PIPELINE_SOURCE_COMMIT !== undefined;
     if (windowsProduction && process.env.AGLIT_PIPELINE_SOURCE_COMMIT !== source)

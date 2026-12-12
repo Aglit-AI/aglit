@@ -260,7 +260,7 @@
   .home-hero-navigation {
     display: grid;
     width: min(100%, 29rem);
-    grid-template-columns: 1.25fr 0.85fr 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;
     justify-self: center;
   }

@@ -1,11 +1,10 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { BookOpen, Box, Check, ChevronDown, Copy, Download, Terminal } from 'lucide-react';
+import { BookOpen, Box, Check, ChevronDown, Copy, Terminal } from 'lucide-react';
 import { DesktopPlatformIcon } from '../../../runtime-ui/src/components/chat/shared/DesktopPlatformIcon';
 import androidPlatformIcon from '../assets/android-platform.svg?inline';
 import { CustomerDownloadButton } from './CustomerDownloadButton';
 import { CUSTOMER_STORE_LINKS, DESKTOP_SETUP_URL, useCustomerDownload } from '../hooks/useCustomerDownload';
 import { downloadMarketing } from '../content/marketingSeo';
-
 import { CLI_INSTALL_COMMAND } from '../publicWebEnvironment';
 
 export function HomeHeroInstallCommand({ command = CLI_INSTALL_COMMAND, analyticsLabel }: {
@@ -54,10 +53,6 @@ export function HomeHeroNavigation({ consoleHref, consolePending, onConsoleInten
 }) {
   return (
     <div className="home-hero-navigation">
-      <a href={downloadMarketing.path} className="home-hero-action-button">
-        <Download size={16} aria-hidden="true" />
-        Download
-      </a>
       <a href="/docs/" className="home-hero-action-button">
         <BookOpen size={16} aria-hidden="true" />
         Docs
