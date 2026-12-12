@@ -267,7 +267,14 @@ export async function serveTeamModelPoolDispatch(req: Request, res: Response): P
     const retryAt = Math.max(teamRetryAt ?? now, userRetryAt ?? now);
     res.setHeader('Retry-After', String(Math.ceil((retryAt - now) / 1000)));
     const reset = new Date(retryAt).toISOString();
-    if (teamRetryAt !== null && teamRetryAt === retryAt) {
+    const teamLimitReached = teamRetryAt !== null && teamRetryAt === retryAt;
+    console.info('[Model pool dispatch measurement]', {
+      measurementId: createHash('sha256').update(nonce, 'utf8').digest('hex'),
+      phase: 'pre_attempt_rejection',
+      outcome: teamLimitReached ? 'team_quota_exhausted' : 'team_user_quota_exhausted',
+      status: 429,
+    });
+    if (teamLimitReached) {
       return deny(res, 429, 'team_quota_exhausted', 'This team has used its daily Aglit Account Pool allowance. Retry after ' + reset + '.');
     }
     return deny(res, 429, 'team_user_quota_exhausted', 'You have used your daily Aglit Account Pool allowance. Retry after ' + reset + '.');

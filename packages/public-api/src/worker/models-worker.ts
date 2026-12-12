@@ -412,6 +412,11 @@ const dispatchToPoolDevice = async (
     } : {}),
   });
   const dispatchId = crypto.randomUUID();
+  const measurementId = operation === 'responses'
+    ? await sha256Hex(new TextEncoder().encode(nonce).buffer) : undefined;
+  if (measurementId) {
+    console.info('[Model pool dispatch measurement]', { measurementId, phase: 'start' });
+  }
   console.log('[ModelsWorker] Dispatching team pool request to pool device', {
     dispatchId, teamId: team.teamId, teamDeviceId: team.deviceId, poolDeviceId: team.poolDeviceId,
     userEmail: team.user?.email ?? null, requestBodyBytes: requestBody.byteLength,
@@ -421,7 +426,13 @@ const dispatchToPoolDevice = async (
     upstream = await fetchDeviceRequest(c.env as never, team.poolDeviceId,
       new Request(`https://pool-device.invalid${route}`, { method: 'POST', headers, body: requestBody }));
   } catch {
+    if (measurementId) {
+      console.info('[Model pool dispatch measurement]', { measurementId, phase: 'end', outcome: 'relay_error', status: 503 });
+    }
     return proxyError(503, 'team_pool_device_unreachable', 'The Aglit Account Pool computer is unreachable.', { fallbackAllowed: false });
+  }
+  if (measurementId) {
+    console.info('[Model pool dispatch measurement]', { measurementId, phase: 'end', outcome: 'relay_response', status: upstream.status });
   }
   const responseHeaders = new Headers();
   for (const name of ['content-type', 'retry-after', 'cache-control']) {
