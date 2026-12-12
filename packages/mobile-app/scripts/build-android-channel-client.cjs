@@ -12,8 +12,14 @@ async function build(output,options,{completePreparation=true}={}){const v=candi
  // pinned engine owner, and selects its private cargo-cache. Requiring a separate
  // cargo-home here leaves a fresh native directory unowned and blocks that guard.
  const prepare=cp.spawnSync(process.execPath,['-e',`
-  require('./scripts/deploy/package-build-dependencies.cjs').ensurePackageDependencies(process.argv[1]);
-  require('./scripts/mobile/prepare-build-source.cjs').prepareBuildSource(process.cwd());
+  try {
+   require('./scripts/deploy/package-build-dependencies.cjs').ensurePackageDependencies(process.argv[1]);
+   require('./scripts/mobile/prepare-build-source.cjs').prepareBuildSource(process.cwd());
+  } catch (error) {
+   // An uncaught exception would overwrite the lease's capacity exit with 1.
+   if (error.exitCode !== 75) throw error;
+   process.exitCode = 75;
+  }
  `,v.mobile],{cwd:v.source,env,stdio:'inherit'});
  if(prepare.status!==0)throw Object.assign(Error('Android channel dependencies or source preparation failed'),{exitCode:prepare.status===75?75:1});
  if(v.channel==='dev'){

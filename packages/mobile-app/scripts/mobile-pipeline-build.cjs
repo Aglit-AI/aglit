@@ -52,6 +52,7 @@ async function main(platform, channel = 'all') {
 }
 
 if (require.main === module) main(process.argv[2], process.argv[3]).catch(error => {
-  console.error(error.message);
+  // Keep the lease's waiting frame terminal for the native capacity check.
+  if (error.exitCode !== 75) console.error(error.message);
   process.exitCode = error.exitCode || 1;
 });

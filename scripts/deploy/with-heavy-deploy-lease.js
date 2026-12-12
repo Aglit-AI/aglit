@@ -263,12 +263,41 @@ function machineState() {
   const detail = `5-minute load ${load.toFixed(1)} (limit ${limit.toFixed(0)}), free memory ${Number.isFinite(level) ? level + '%' : 'unknown'} (floor ${minMemoryLevel}%)`;
   return { reason, detail };
 }
-function machineSaturation() {
+// The web, API and Android builds can all wake on the same load sample.
+// Yield to older live builds if their normal allowances would overlap ours.
+// This is only a scheduling hint. The mandatory disk check still runs at spawn.
+const competingBuilds = new Set(['mobile-pipeline-android', 'public-api-build', 'public-api-staging-build', 'web-app-build']);
+function competingDiskWork(policy) {
+  if (!competingBuilds.has(label) || policy.mode !== 'allocating' || policy.floorDisabled ||
+      path.basename(path.dirname(leaseRoot)) !== 'build-invocations') return '';
+  try {
+    const stat = fs.statfsSync(os.homedir());
+    const free = stat.bavail * stat.bsize;
+    const self = readOwner();
+    if (self?.pid !== process.pid || !self.startedAt) return '';
+    let needed = diskAdmission.RESERVE_BYTES + policy.allowanceBytes;
+    const root = path.dirname(leaseRoot);
+    for (const dir of fs.readdirSync(root, { withFileTypes: true })) {
+      if (!dir.isDirectory() || dir.name === path.basename(leaseRoot)) continue;
+      let peer;
+      try {
+        peer = JSON.parse(fs.readFileSync(path.join(root, dir.name, 'build.lease', 'owner.json'), 'utf8'));
+      } catch { continue; } // A sibling can finish during the scan.
+      if (!competingBuilds.has(peer?.label) || peer.hostname !== self.hostname ||
+          !(peer.startedAt < self.startedAt || (peer.startedAt === self.startedAt && peer.pid < self.pid)) ||
+          !processExists(peer.pid)) continue;
+      needed += diskAdmission.DEFAULT_ALLOWANCE_BYTES;
+      if (free < needed) return `disk: ${free} bytes free, sharing space with ${peer.label}`;
+    }
+  } catch { /* Leave unavailable inventory to the existing disk admission check. */ }
+  return '';
+}
+function machineSaturation(policy) {
   if (process.platform !== 'darwin') return '';
   const state = machineState();
-  return state.reason ? `${state.reason}: ${state.detail}` : '';
+  return state.reason ? `${state.reason}: ${state.detail}` : competingDiskWork(policy);
 }
-async function waitForMachineHeadroom() {
+async function waitForMachineHeadroom(policy) {
   if (!ownsLease || headroomWaitMs === 0) return;
   const startedAt = Date.now();
   const deadline = startedAt + headroomWaitMs;
@@ -277,7 +306,7 @@ async function waitForMachineHeadroom() {
   let settled = false;
   // Builds that waited out the same busy spell re-check after a random delay,
   // so they do not all start the moment the load average dips.
-  for (let reason = machineSaturation(); ; reason = machineSaturation()) {
+  for (let reason = machineSaturation(policy); ; reason = machineSaturation(policy)) {
     if (!reason && waited && !settled) {
       settled = true;
       await new Promise(resolve => setTimeout(resolve, Math.floor(Math.random() * 60000)));
@@ -537,7 +566,7 @@ async function main() {
     process.env.AGLIT_DEPLOY_STARTUP_CLEANUP_DONE = '1';
   }
   if (stopping) return;
-  await waitForMachineHeadroom();
+  await waitForMachineHeadroom(diskPolicy);
   // Cap Go (esbuild), Rayon (SWC), and Node's background thread pool only
   // for the build process tree. The serving runtime keeps its own CPU budget.
   if (stopping || dispatchDraining || dispatchStopRequested()) { release(); return; }
