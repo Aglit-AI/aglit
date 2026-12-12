@@ -17,7 +17,7 @@ import { revalidateNativePipelineAuthorization } from '../../middleware/native-p
 import { ensureLocalPipelineExecution, readLocalPipelineExecution } from '@aglit-ai/pipeline-app/local-execution';
 import type { createControllerSupervisor, ControllerCandidate } from '@aglit-ai/pipeline-app/controller-supervisor';
 import type { InstalledControllerUpdater } from '@aglit-ai/pipeline-app/controller-adoption';
-import { getDesktopDevControllerSource, getInstalledControllerCandidate, getDevelopmentControllerCandidate } from './pipeline-controller-installed';
+import { getDesktopDevControllerSource, getInstalledControllerCandidate, getDevelopmentControllerCandidate, readInstalledControllerDescriptor } from './pipeline-controller-installed';
 
 type Service = ReturnType<typeof createDevicePipelineService>;
 type PipelineOptions = NonNullable<Parameters<typeof createDevicePipelineService>[0]>;
@@ -39,6 +39,7 @@ const { createResidentControllerClient } = require('../../../../../pipeline-app/
     stateRoot: string;
     options: PipelineOptions & { revalidateExternalAdmission?: (authorizationId: string) => Promise<boolean> };
     getCandidate(): Promise<ControllerCandidate>;
+    readInstalledDescriptor?(): ControllerCandidate;
     launch(candidate: ControllerCandidate): Promise<void>;
     onError(error: unknown): void;
     qualifyAttachment?(): Promise<boolean>;
@@ -209,6 +210,7 @@ export function getDevicePipelineRuntime(): Service {
   const resident = createResidentControllerClient({
     stateRoot,
     getCandidate: getInstalledControllerCandidate,
+    readInstalledDescriptor: process.platform === 'win32' ? readInstalledControllerDescriptor : undefined,
     launch: candidate => launchResidentController(candidate, stateRoot, localSdkControlPath, 'installed'),
     qualifyAttachment: async () => (await qualifyNewAdmission()).allowed,
     onError,

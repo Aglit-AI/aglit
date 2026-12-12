@@ -76,14 +76,14 @@ async function holdPackagedController(candidate:ControllerCandidate,root:string)
 export async function holdInstalledControllerCandidate(candidate:ControllerCandidate) {
  return holdPackagedController(candidate,installedRoot());
 }
-export async function getInstalledControllerCandidate(
- hasActiveCustodyFor?:(candidate:ControllerCandidate)=>boolean
-):Promise<ControllerCandidate> {
+// Metadata for comparing with a live worker only. Launch and adoption always
+// take the full verification path below.
+export function readInstalledControllerDescriptor():ControllerCandidate {
  const root=installedRoot(),manifest=validateManifest(boundedJson(path.join(root,'pipeline-controller-manifest.json')));
- const candidate={root,manifest};
- // The active Windows worker already holds the exact installed files against
- // writes and replacement. Reuse that lease for an unchanged candidate.
- if(process.platform==='win32'&&hasActiveCustodyFor?.(candidate))return candidate;
+ return {root,manifest};
+}
+export async function getInstalledControllerCandidate():Promise<ControllerCandidate> {
+ const candidate=readInstalledControllerDescriptor();
  const custody=await holdInstalledControllerCandidate(candidate);
  await custody.close();
  return candidate;
@@ -178,7 +178,7 @@ async function holdReusedDevelopmentController(candidate:ControllerCandidate,act
    if(!Number.isSafeInteger(pid)||pid<2||typeof selected.occurrence?.birth!=='string'||!selected.occurrence.birth||
       !binding||binding.version!==1||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(binding.id||'')||
       binding.manifestSha256!==crypto.createHash('sha256').update(JSON.stringify(candidate.manifest)).digest('hex')||
-      !/^[a-f0-9]{64}$/.test(binding.previousStateSha256||'')||JSON.stringify(catalog.controllerActivation)!==JSON.stringify(binding)||Object.hasOwn(catalog,'controllerDrain'))
+      !/^[a-f0-9]{64}$/.test(binding.previousStateSha256||'')||JSON.stringify(catalog.controllerActivation)!==JSON.stringify(binding)||Object.prototype.hasOwnProperty.call(catalog,'controllerDrain'))
     throw Error('Exact original ready source controller activation required.');
   }else if(!['closed','installing'].includes(selected.phase)||selectedRoot!==root||handoff?.version!==1||
      !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(handoff.drainId||'')||
