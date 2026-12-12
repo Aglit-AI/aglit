@@ -1,5 +1,9 @@
 import {browserAccountServerOrigin} from './browserAccountServer';
 import { isBrowserHostedAppHostname } from '@aglit-ai/types';
+export function isHostedConsoleAlias(siteOrigin: string, consoleOrigin: string): boolean {
+  return (siteOrigin === 'https://dev.aglit.ai' && consoleOrigin === 'https://console.dev.aglit.ai') ||
+    (siteOrigin === 'https://staging.aglit.ai' && consoleOrigin === 'https://console.staging.aglit.ai');
+}
 
 /** The native account's API can differ from the document serving its renderer. */
 export function resolvePublicAccountOrigin(fallback: string): string {
@@ -9,8 +13,7 @@ export function resolvePublicAccountOrigin(fallback: string): string {
     const selected = browserAccountServerOrigin();
     if (selected) return selected;
     const page = window.location.origin;
-    if ((fallback === 'https://dev.aglit.ai' && page === 'https://console.dev.aglit.ai') ||
-        (fallback === 'https://staging.aglit.ai' && page === 'https://console.staging.aglit.ai')) return page;
+    if (isHostedConsoleAlias(fallback, page)) return page;
   }
   const selectedNative=(window as any).__AGLIT_NATIVE_ACCOUNT_ORIGIN__;
   const hasNativeMobileBridge = (window as any).aglitNativeRuntime?.kind === 'mobile' ||

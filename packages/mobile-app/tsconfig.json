@@ -4,6 +4,7 @@
     "jsx": "react-native",
     "paths": {
       "@aglit-ai/types": ["packages/types/src/index"],
+      "@aglit-ai/types/*": ["packages/types/src/*"],
       "react-native-webview": ["../../node_modules/react-native-webview/index.d.ts"]
     },
     "lib": ["ESNext", "DOM"],

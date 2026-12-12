@@ -210,10 +210,25 @@ export async function requestPrivateDevice(deps: {
         const requestNonce = randomBytes(32).toString('base64url');
         // The account relay maps this public route to the device's private bootstrap handler.
         const bootstrapUrl = url('/auth');
+        const payload = {clientInstanceId:held.clientId,signingPublicKey,signingKeyAlgorithm:'RSA-SHA256',
+          encryptionPublicKey,encryptionKeyAlgorithm:'ECDH-P256',...verification};
+        // At bootstrap there is no remote session yet. Bind the same v2 proof
+        // to the fresh bootstrap nonce and the exact destination instead.
+        const projectProof: Record<string, string> = {};
+        if (deps.nativeDeviceOnly) {
+          const timestamp = String(Date.now());
+          const data = await remoteRequestProofData(payload, requestNonce, {
+            version: '2', timestamp, method: 'POST', path: bootstrapUrl.pathname + bootstrapUrl.search, sessionToken: requestNonce,
+          });
+          projectProof['x-aglit-request-version'] = '2';
+          projectProof['x-aglit-request-timestamp'] = timestamp;
+          projectProof['x-aglit-request-nonce'] = requestNonce;
+          projectProof['x-aglit-request-signature'] = sign('RSA-SHA256', Buffer.from(data), signing.privateKey).toString('base64');
+        }
         const bootstrap = await fetch(bootstrapUrl, { method: 'POST', redirect: 'error', signal: AbortSignal.any([lifetime,AbortSignal.timeout(15000)]),
           headers: { ...Object.fromEntries(new Headers(createBearerAuthHeaders(owner.token)).entries()),'content-type':'application/json','x-aglit-user-email':owner.email,
-            'x-aglit-bootstrap-version':'2','x-aglit-bootstrap-nonce':requestNonce },
-          body: JSON.stringify({clientInstanceId:held.clientId,signingPublicKey,signingKeyAlgorithm:'RSA-SHA256',encryptionPublicKey,encryptionKeyAlgorithm:'ECDH-P256',...verification}) });
+            'x-aglit-bootstrap-version':'2','x-aglit-bootstrap-nonce':requestNonce, ...projectProof },
+          body: JSON.stringify(payload) });
         if (Number(bootstrap.headers.get('content-length') ?? 0)>65536) { await bootstrap.body?.cancel(); throw Error('Private device authentication response is too large'); }
         const reader=bootstrap.body?.getReader(); if(!reader)throw Error('Invalid model authentication response');
         const chunks:Uint8Array[]=[];let size=0;
@@ -332,6 +347,8 @@ export async function requestPrivateDevice(deps: {
   completePhase('reauthorize'); waitingPhase = 'send';
   await deps.assertDevice(deps.endpoint.device_id);
   const target = url(route);
+  if (deps.nativeDeviceOnly && (operation === 'openSshTunnel' || operation === 'closeSshTunnel'))
+    target.searchParams.set('projectOnly', '1');
   if (nativeOperation) for (const [key, value] of nativeOperation.query) {
     if (key !== 'deviceId') target.searchParams.append(key, value);
   }
@@ -416,6 +433,7 @@ export async function openPrivateSshWebSocket(deps: Parameters<typeof requestPri
   if (!client?.auth || currentScope !== JSON.stringify([owner.ownerId, owner.email, owner.sessionId ?? '', identity.fingerprint])) throw Error('Verify and prepare the SSH endpoint first');
   const url = new URL('/remote-access/api' + buildRuntimeApiPath('streamSshTunnel', {}), origin);
   url.searchParams.set('deviceId', deps.endpoint.device_id); url.searchParams.set('tunnel_id', tunnelId);
+  if (deps.nativeDeviceOnly) url.searchParams.set('projectOnly', '1');
   const nonce = randomUUID(), timestamp = String(Date.now());
   const data = await remoteRequestProofData({}, nonce, { version: '2', timestamp, method: 'GET', path: url.pathname + url.search, sessionToken: client.auth.sessionToken });
   url.searchParams.set('_v', '2'); url.searchParams.set('_ts', timestamp); url.searchParams.set('_nonce', nonce);

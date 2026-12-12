@@ -268,6 +268,7 @@ const hasBlockedTaskEvidence = (summary: P1ChatConversationSummary): boolean => 
   const context = getSummaryContext(summary);
   const task = getTaskRecord(summary);
   const statusCandidates = [
+    getTaskExecution(summary)?.state,
     summary.status,
     context?.status,
     context?.latestRunStatus,

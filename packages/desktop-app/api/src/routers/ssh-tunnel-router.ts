@@ -50,10 +50,11 @@ export function createSshTunnelRouter() {
       if (getAuthenticatedRemoteChannel(req)?.kind !== 'viewer' || !remote.encryptionKey || !remote.remoteSession || !remote.remoteUser?.email || !token)
         return res.status(403).json({ error: 'Encrypted owner viewer channel required' });
       const input = remote.decryptedBody ?? req.body;
-      if (Object.keys(req.query).some(key => key !== 'deviceId') || !validators[action](input))
+      const projectOnly = req.query.projectOnly === '1';
+      if (Object.keys(req.query).some(key => key !== 'deviceId' && !(projectOnly && key === 'projectOnly')) || !validators[action](input))
         return res.status(400).json({ error: 'Invalid or unknown SSH inputs' });
       const service = sshTunnels(container.resolve(FileStorageManager));
-      const result = await service.remote(action, remote.remoteUser.email, token, input, remote.remoteSession.signingPublicKey).catch((error: unknown) => {
+      const result = await service.remote(action, remote.remoteUser.email, token, input, remote.remoteSession.signingPublicKey, projectOnly).catch((error: unknown) => {
         if (action === 'open' && typeof (input as { project_id?: unknown } | undefined)?.project_id === 'string') {
           const reason = error instanceof Error
             ? projectOpenFailures.get(error.message) ?? (error.name === 'TimeoutError' ? 'timeout' : 'unexpected')

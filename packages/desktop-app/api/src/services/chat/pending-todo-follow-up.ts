@@ -119,6 +119,7 @@ function madeProgress(sessionPath: string, previous: TodoContinuation, todos: Pe
     if (entry.sequence <= previous.hintSequence ||
         (entry.isError ?? entry.is_error) !== false || metadata?.status !== 'completed') return false;
     const toolName = (entry.toolName ?? entry.tool_name ?? '').split('__').at(-1) ?? '';
+    if (toolName === 'apply_patch') return true;
     const action = entry.arguments?.action;
     return typeof action === 'string' && PROGRESS_ACTIONS[toolName]?.includes(action) === true;
   });

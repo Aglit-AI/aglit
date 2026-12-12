@@ -9,7 +9,7 @@ const turnFailurePath = (sessionPath: string): string => path.join(sessionPath, 
 // Model-side outages (team-pool 503s, provider route exhaustion, dropped streams) that
 // clear by themselves. Auth and quota failures are classified first and never match.
 // A failed context compaction (422) is not one: it repeats on every retry of a long thread.
-const TRANSIENT_FAILURE = /\b50[0234]\b|service unavailable|bad gateway|gateway time-?out|internal server error|server_error|overloaded|model connection unavailable|provider invocation failed|provider[_ ]unavailable|provider request unavailable|stream disconnected|stream (?:closed|ended) before|connection (?:reset|closed|refused|error)|econnreset|etimedout|econnrefused|eai_again|socket hang up|network error|fetch failed|temporarily unavailable|upstream (?:error|connect)/i;
+const TRANSIENT_FAILURE = /native import verification timed out \(initialize\)|\b50[0234]\b|service unavailable|bad gateway|gateway time-?out|internal server error|server_error|overloaded|model connection unavailable|provider invocation failed|provider[_ ]unavailable|provider request unavailable|stream disconnected|stream (?:closed|ended) before|connection (?:reset|closed|refused|error)|econnreset|etimedout|econnrefused|eai_again|socket hang up|network error|fetch failed|temporarily unavailable|upstream (?:error|connect)/i;
 
 // Codex strips the proxy error code from some native 404s. Match only our explicit
 // pre-inference pool rejection on the local Responses route, never a generic 404.

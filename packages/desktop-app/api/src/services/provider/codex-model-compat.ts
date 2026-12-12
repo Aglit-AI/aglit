@@ -1,12 +1,15 @@
-import { isProviderDefaultModelSelection } from '@aglit-ai/types';
+import { DEFAULT_CODEX_MODEL, isProviderDefaultModelSelection } from '@aglit-ai/types';
 import { hasCustomerModelCatalog, type CustomerModelCatalog } from './customer-model-catalog';
 
 // Preserve supported explicit model choices. Role defaults belong to the agent,
 // and model fallback belongs to the model proxy.
-export const DEFAULT_CODEX_COMPATIBLE_MODEL = 'gpt-6.1-sol';
+export const DEFAULT_CODEX_COMPATIBLE_MODEL = DEFAULT_CODEX_MODEL;
 
 const CODEX_COMPATIBLE_MODELS = new Set([
   DEFAULT_CODEX_COMPATIBLE_MODEL,
+  'gpt-6.2-astra',
+  'gpt-6.2-sol',
+  'gpt-6.3-astra',
   'gpt-6-astra',
   'gpt-6-sol',
   'gpt-6-luna',

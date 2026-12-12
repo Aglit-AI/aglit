@@ -191,10 +191,15 @@ export class SshTunnelService {
     if (!session || expectedSession && session.sessionId !== expectedSession) throw Error('SSH viewer session revoked');
     return session.sessionId;
   }
-  async remote(action: 'open' | 'close', email: string, token: string, body: any, peerKey?: string | null) {
+  async remote(action: 'open' | 'close', email: string, token: string, body: any, peerKey?: string | null, projectOnly = false) {
     const session = await this.assertIncoming(email, token);
-    const binding = JSON.stringify([email, session]);
+    const binding = JSON.stringify([email, session, projectOnly]);
     if (action === 'open') {
+      // The relay cannot inspect the encrypted body. Refuse a shell, bare port
+      // forward or phone delegation on the signed computer-to-computer route.
+      if (projectOnly && (!body.project_id || body.phone_proof ||
+          (body.purpose !== 'project-smb' && body.purpose !== 'smb3')))
+        throw Error('Authenticated project stream required');
       if (body.purpose === 'project-smb') {
         if (!peerKey || !body.project_id || body.public_key) throw Error('Authenticated project stream required');
         return this.incoming.openSmb(binding, async () => { await this.assertIncoming(email, token, session); },
@@ -206,9 +211,9 @@ export class SshTunnelService {
     }
     await this.incoming.close(body.tunnel_id, binding); return { closed: true };
   }
-  async claimStream(email: string, token: string, sessionId: string, tunnelId: string) {
+  async claimStream(email: string, token: string, sessionId: string, tunnelId: string, projectOnly = false) {
     await this.assertIncoming(email, token, sessionId);
-    return this.incoming.claim(JSON.stringify([email, sessionId]), tunnelId);
+    return this.incoming.claim(JSON.stringify([email, sessionId, projectOnly]), tunnelId);
   }
   async mountWindowsProject(record: import('../devices/project-share-registry.cjs').FolderSyncRecord,
       authentication?: {challenge_id:string; code:string}, foreground = false, preferredDrive?: string) {

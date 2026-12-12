@@ -28,6 +28,7 @@ import appearancePalette from '../../../types/src/appearance-palette.json';
 import { useThemeStore } from '../stores/themeStore';
 
 import { getPublicAppOrigin } from '../config/service-endpoints';
+import { isHostedConsoleAlias } from '../config/publicAccountOrigin';
 import { navigateWithinApp } from '../utils/appNavigation';
 import { isExternalLink, openExternalUrl } from '../utils/externalLinks';
 import { Dialog } from './Dialog';
@@ -844,8 +845,10 @@ const MarkdownRendererInner = ({
         if (href && typeof window !== 'undefined') {
           try {
             const url = new URL(href, window.location.href);
+            const appOrigin = getPublicAppOrigin();
             if (!url.username && !url.password &&
-              (url.origin === window.location.origin || url.origin === getPublicAppOrigin())) {
+              (url.origin === window.location.origin || url.origin === appOrigin ||
+                (url.pathname === '/chats' && isHostedConsoleAlias(url.origin, appOrigin)))) {
               appHref = `${url.pathname}${url.search}${url.hash}`;
               isAppLink = true;
             }

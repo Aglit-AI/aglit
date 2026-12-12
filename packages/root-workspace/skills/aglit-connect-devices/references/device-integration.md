@@ -117,7 +117,7 @@ Registration reuses the existing authenticated exact-window capture/input and pr
 
 ## Open the selected employee and device
 
-Prefer the control link returned by the runtime. Where the installed UI supports this convention, append the following path to the Console base injected/configured for that deployment:
+In a chat or task, link to the verified desktop using this root-relative path. Do not prepend a hostname: the reader’s Console supplies the origin.
 
 ```text
 /chats?employeeId=<employeeId>&deviceId=<deviceId>&desktopFullscreen=1
@@ -125,6 +125,6 @@ Prefer the control link returned by the runtime. Where the installed UI supports
 
 URL-encode IDs. The path identifies the employee from `employee_id`. Use the assigned device's ID in `deviceId`, or omit it to open the employee's default computer. Use the authenticated inventory or a backend-provided control link to identify the target.
 
-Use the deployment's actual Console base or returned `employeeUrl`, including for Dev/self-hosted instances. Never hard-code a production domain or put tokens, access codes, credentials, or private transport addresses in a viewer link. The link still requires normal sign-in, device trust, and assignment checks. It does not create a chat turn or boot a device.
+For a direct browser launch or a link outside the app, use the deployment's configured Console origin or the verified URL returned by the runtime, including on self-hosted instances. Never hard-code a production domain or put tokens, access codes, credentials, or private transport addresses in a viewer link. The link still requires normal sign-in, device trust, and assignment checks. It does not create a chat turn or boot a device.
 
 Collapsed views show selection and expansion; expand before input or custom actions. If registration, playback, input, or camera access fails, report the failing step and observed runtime/schema. Installing this documentation does not update a native runtime, supply missing drivers, or prove end-to-end control.

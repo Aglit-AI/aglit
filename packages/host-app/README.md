@@ -50,7 +50,8 @@ Desktop owns the native controller entry points and VM maintenance tooling. The 
 Model choices in native setup come from the connected account rather than the
 bundled provider list. Codex reads the authenticated ChatGPT model catalog;
 Grok, Claude and Muse use the protected OAuth helper's account-scoped catalog.
-Defaults must be members of that catalog. Free ChatGPT accounts prefer
+Paid ChatGPT accounts default to `gpt-6.3-astra` only when their authenticated
+catalog lists it. Existing choices remain selected. Free ChatGPT accounts prefer
 `gpt-6-luna` when offered, otherwise the catalog's priority selects the default.
 Other providers use their preferred available model or the first admitted model.
 Saving and guest inference recheck availability; catalog failures never authorize

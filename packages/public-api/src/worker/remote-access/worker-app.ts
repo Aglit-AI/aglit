@@ -1,6 +1,6 @@
 import { isSameHostedEnvironmentOrigin } from '../../auth/deployment';
 import { proxyAccountFolderExchange } from './account-folder-sync-proxy';
-import { isPrivateFolderSyncOperation, folderSyncExchangeTimeoutMs } from './private-folder-sync-policy';
+import { isPrivateFolderSyncOperation, folderSyncExchangeTimeoutMs, permitsPeerProjectRequest } from './private-folder-sync-policy';
 import { isPrivateSshStream, isPrivateSshOperation, mayOpenPrivateSsh } from './private-ssh-policy';
 import { permitsPrivateSshTransport } from './private-device-transport';
 import { enrolledComputerIdentity } from '../computer-identity';
@@ -1252,12 +1252,22 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
       const prepareCatalogPolicy = async (ids: string[]): Promise<void> => {
         catalogPolicy = await teamAccess.devices(ids);
       };
+      // A runner must be able to verify its controller's enrolled public key.
+      // Only the untargeted personal catalog is account-wide. Commands and
+      // explicit device claims still require the normal computer scope.
+      const ownerKeyLookup = inputs.pathname === REMOTE_PIPELINE_DEVICE_CATALOG_PATH &&
+        c.req.method === 'GET' && !new URL(c.req.url).search && !inputs.target.explicitDevice &&
+        !suppliedDevices.length && !workspaceIds.length && principal.mechanism === 'session' &&
+        principal.transport === 'session-header';
       const authorizeDevice = async (
         deviceId: string, registeredDevice?: ScopedRemoteDeviceRecord
       ): Promise<boolean> => {
-        if (sessionComputerId && !remoteDeviceIdsMatch(deviceId, sessionComputerId)) {
-          deniedScope = 'computer_scope';
-          return false;
+        if (sessionComputerId && !ownerKeyLookup && !remoteDeviceIdsMatch(deviceId, sessionComputerId)) {
+          if (principal.mechanism !== 'session' || principal.transport !== 'session-header' ||
+              !await permitsPeerProjectRequest(env, c.req.raw, userId, sessionComputerId, deviceId)) {
+            deniedScope = 'computer_scope';
+            return false;
+          }
         }
         if (decisions.has(deviceId)) return decisions.get(deviceId)!;
         const [owned, identity] = await Promise.all([
@@ -1293,7 +1303,7 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
           const now = Date.now();
           if (now - lastBootstrapScopeWarning[deniedScope] >= 60_000) {
             lastBootstrapScopeWarning[deniedScope] = now;
-            console.warn('[remote-auth] Device bootstrap denied', { reason: deniedScope });
+            console.log(`[remote-auth] Device bootstrap denied ${deniedScope}`);
           }
         }
         return c.json({ error: 'device_forbidden' }, 403);
@@ -1318,7 +1328,7 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
       if (needsDeviceCatalog) {
         const owned = await loadOwned();
         const ownedDevices = owned?.devices ?? [];
-        const selectableOwned = sessionComputerId
+        const selectableOwned = sessionComputerId && !ownerKeyLookup
           ? ownedDevices.filter(device => remoteDeviceIdsMatch(device.deviceId, sessionComputerId))
           : ownedDevices;
         const teams = sessionComputerId ? [] : await teamAccess.teams();
