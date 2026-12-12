@@ -109,7 +109,15 @@ async function startOrange({ packageDirectory, state, manifest, bindings, notifi
     const {marker, parseKvUsage} = require('./kv-usage.cjs');
     const allowedBindings = new Set(manifest.kv);
     const signalingMarker = '[WebRTC signaling] Authorization refused ';
+    const bootstrapDeniedMarker = '[remote-auth] Device bootstrap denied ';
     output.on('line', line => {
+      if (bindings.ENVIRONMENT === 'staging' && line.startsWith(bootstrapDeniedMarker)) {
+        const reason = line.slice(bootstrapDeniedMarker.length);
+        if (reason === 'computer_scope' || reason === 'device_access' || reason === 'device_record') {
+          console.warn(bootstrapDeniedMarker + reason);
+        }
+        return;
+      }
       if (bindings.ENVIRONMENT === 'staging' && line.startsWith(signalingMarker)) {
         if (line.length > 512) return;
         try {

@@ -1293,7 +1293,7 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
           const now = Date.now();
           if (now - lastBootstrapScopeWarning[deniedScope] >= 60_000) {
             lastBootstrapScopeWarning[deniedScope] = now;
-            console.warn('[remote-auth] Device bootstrap denied', { reason: deniedScope });
+            console.log(`[remote-auth] Device bootstrap denied ${deniedScope}`);
           }
         }
         return c.json({ error: 'device_forbidden' }, 403);
