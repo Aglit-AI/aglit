@@ -26,6 +26,20 @@ const stagingSnapshotSteps=new Map([
 ]);
 const stagingSnapshotStep=(packagePath,node)=>Boolean(node&&node.manualApproval!==true&&!node.agent&&!node.shellCommand&&
   typeof node.command==='string'&&stagingSnapshotSteps.get(packagePath+'/'+node.key)===node.command);
+// On the Windows runner a Desktop build wrote 4.90 GB under the home cache.
+// Free space on the temp volume fell 4.14 GB during installer inspection.
+// Check before taking custody. The supervisor still enforces the live reserve.
+async function windowsDesktopSpace(packagePath,node,stateRoot) {
+  if(process.platform!=='win32'||packagePath!=='packages/desktop-app'||node.branch!=='windows'||node.shellCommand)return;
+  const build=node.command==='build'||node.command==='build:production';
+  if(!build&&node.command!=='deploy'&&node.command!=='deploy:staging')return;
+  const {BUILD_HEADROOM_BYTES}=require('../../../scripts/deploy/pipeline-disk-budget.cjs');
+  const required=BUILD_HEADROOM_BYTES+5_000_000_000;
+  const disk=await fs.promises.statfs(build?require('node:os').homedir():stateRoot).catch(()=>null);
+  const free=disk&&disk.bavail*disk.bsize;
+  if(!Number.isSafeInteger(free)||free<0)return 'Waiting for Windows Desktop disk inventory';
+  if(free<required)return 'Waiting for Windows Desktop '+(build?'build':'inspection')+' space: '+free+' bytes free, '+required+' required including reserve';
+}
 function desktopBuildPlatform(grant,row){
   if(grant.configPath!=='packages/cli/.aglit/pipelines.yaml'||repositoryIdentity(grant.repositoryUrl)!=='github.com/aglit-ai/monorepo'||
     row.kind!=='command'||row.packagePath!=='packages/desktop-app')return;
@@ -517,6 +531,11 @@ function createExternalNodeService(deps,options){
       if(input.kind==='command'){
         const command=node.shellCommand??JSON.parse(await deps.source(repository,(packagePath==='.'?'':packagePath+'/')+'package.json',input.sourceCommit)).scripts?.[node.command];
         if(typeof command!=='string'||sha(command)!==input.scriptSha256)throw Error('Frozen native command differs');
+        const wait=await windowsDesktopSpace(packagePath,node,deps.stateRoot);
+        if(wait){
+          row.status='waiting';row.reason=wait;row.closureConfirmed=true;
+          row.notBefore=Date.now()+30000;saveRow(row);return publicReceipt(row);
+        }
       }
       if(input.kind==='agent'&&!options.agentAdapter){row.status='waiting';row.reason='Canonical target employee agent runtime unavailable';row.closureConfirmed=true;row.notBefore=Date.now()+30000;saveRow(row);return publicReceipt(row);}
       handle=options.externalAdmissionPolicy?await options.externalAdmissionPolicy({authorization:copy(grant),request:copy(input),verified:copy(verified),packagePath,node:copy(node)}):null;
