@@ -28,7 +28,7 @@ interface FollowUpDispatchDependencies {
   canLaunchFailedTurnRetry?(intent: FollowUpIntent): Promise<boolean>;
   reconcileVerified?(intent: FollowUpIntent, canPublish: () => boolean): Promise<'missing' | 'delivered' | 'pending' | 'ready'>;
   stopped(intent: FollowUpIntent, acceptedAt: number): boolean;
-  launch(intent: FollowUpIntent, isStillAdmitted: () => boolean): Promise<boolean>;
+  launch(intent: FollowUpIntent, isStillAdmitted: () => boolean): Promise<boolean | 'retired'>;
 }
 
 const retryState = globalThis as typeof globalThis & {
@@ -168,6 +168,12 @@ export class FollowUpDispatcher {
         const started = await this.deps.launch(intent, () =>
           !this.deps.stopped(intent, record.created_at) &&
           (Boolean(intent.verifiedInput) || this.deps.hasPending(intent.sessionId, intent.messageId)));
+        if (started === 'retired') {
+          // Only the automatic wake is obsolete. The conversation and mailbox are retained.
+          await this.forget(record);
+          launchPacing.delete(record.id);
+          return false;
+        }
         if (!started) this.retry(intent.sessionId);
         return started;
       } catch (error) {

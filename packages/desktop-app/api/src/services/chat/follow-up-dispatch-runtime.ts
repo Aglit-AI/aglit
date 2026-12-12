@@ -91,6 +91,13 @@ export function getFollowUpDispatcher(): FollowUpDispatcher {
       const { TaskService } = await import('../task/task-service');
       const tasks = container.resolve(TaskService);
       const task = await tasks.resolveTaskBySessionId(intent.sessionId);
+      // A queued reminder or coordination message can outlive its task by weeks.
+      // Never let recovery clear a closed task's terminal marker for that old wake.
+      // A new human follow-up after closure still owns a turn in the same chat.
+      if ((!intent.userInitiated || intent.failedTurnRetry) &&
+          (task?.status === 'completed' || task?.status === 'cancelled')) {
+        return 'retired';
+      }
       if (task?.status === 'paused') {
         // A task paused only on its own durable wake-up still reads follow-ups: they run as
         // ordinary chat turns and the paused run keeps its wake-up (EFTO-406).
