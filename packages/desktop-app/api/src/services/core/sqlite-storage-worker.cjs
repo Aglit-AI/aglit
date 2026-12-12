@@ -1827,7 +1827,7 @@ function executeTaskRuntime(action, payload) {
     return database.prepare(`
       SELECT * FROM task_runtime_runs
       WHERE state = 'paused' AND wait_condition IS NOT NULL
-      ORDER BY enqueued_at DESC, id
+      ORDER BY priority ASC, enqueued_at ASC, rowid ASC
     `).all();
   }
   if (action === 'run.list-capacity') {
