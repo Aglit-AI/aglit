@@ -213,13 +213,13 @@ export const approvalPreviewMethods = {
     }
 
     const rawFilePath = typeof args.file_path === 'string' ? args.file_path.trim() : '';
-    if (!rawFilePath || !path.isAbsolute(rawFilePath) || !fs.existsSync(rawFilePath)) {
+    if (!rawFilePath || !path.isAbsolute(rawFilePath)) {
       return previewArgs;
     }
 
     let stats: fs.Stats;
     try {
-      stats = fs.statSync(rawFilePath);
+      stats = await fs.promises.stat(rawFilePath);
     } catch {
       return previewArgs;
     }
