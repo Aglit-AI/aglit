@@ -674,11 +674,26 @@ function cleanBuild(signer = {}) {
   success('Build artifacts deleted.');
 }
 
+// Bundle builds run on the same controller after Staging. Keep the worker
+// budget through that handoff without changing bundle ABIs or signing.
+function pipelineCompilerEnvironment() {
+  if (process.platform !== 'darwin' || !process.env.AGLIT_PIPELINE_RUN_ID) return {};
+  return {
+    AGLIT_METRO_MAX_WORKERS: '1',
+    EXPO_MAX_WORKERS: '1',
+    GRADLE_OPTS: [
+      process.env.GRADLE_OPTS,
+      '-Dorg.gradle.workers.max=1 -Dorg.gradle.parallel=false',
+      '-Dorg.gradle.jvmargs="-Xmx3072m -XX:MaxMetaspaceSize=1024m -XX:+UseSerialGC -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=20"',
+    ].filter(Boolean).join(' '),
+  };
+}
+
 function buildAAB(signer = {}) {
   log('Building Android App Bundle (AAB)...');
   log('This may take several minutes...');
 
-  const env = {};
+  const env = pipelineCompilerEnvironment();
   const androidHome = resolveAndroidHome();
   const expoProjectRoot = path.join(__dirname, '..');
   if (androidHome) {
@@ -753,7 +768,7 @@ function buildAPK({ qaDebugSigning = false, signer = {} } = {}) {
   log(qaDebugSigning ? 'Building bundled QA APK with the existing debug signer (local install only)...' : 'Building Android APK...');
   log('This may take several minutes...');
 
-  const env = {};
+  const env = pipelineCompilerEnvironment();
   const androidHome = resolveAndroidHome();
   const expoProjectRoot = path.join(__dirname, '..');
   if (androidHome) {
