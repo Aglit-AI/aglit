@@ -23,6 +23,7 @@ type TodoCandidate = {
   sessionId: string; employeeId: string; taskId?: string; taskName?: string; ticketId?: string;
   raisedAt?: string; finishedAt?: string;
   stopReason?: 'reminder' | 'reassignment';
+  waitingForResource?: 'pipeline' | 'shared';
 };
 /** A to-do as a Notifications card shows it (text trimmed; proof kept as references only). */
 export type AttentionTodo = Pick<SessionTodoItem,
@@ -402,7 +403,7 @@ export class TodoAttentionProjection {
           continue;
         }
         const wait = task.waitingCondition as
-          { type?: unknown; label?: unknown; started_at?: unknown; deadline_at?: unknown } | null | undefined;
+          { type?: unknown; label?: unknown; started_at?: unknown; deadline_at?: unknown; resource_key?: unknown } | null | undefined;
         if (task.status === 'paused' && wait?.type === 'wait_until' &&
             sessionId === primarySessionId && !waitingChats.some(row => row.taskId === task.id)) {
           const iso = (value: unknown) => typeof value === 'number' && Number.isFinite(value) ? new Date(value).toISOString() : undefined;
@@ -422,9 +423,16 @@ export class TodoAttentionProjection {
           excludedSessions.add(sessionId);
           continue;
         }
+        // Resource admission leaves a task active. Keep its open work visible,
+        // but do not suggest the previous chat or a different run is queued.
+        const resource = task.waitingResourceKey;
+        const waitingForResource = task.status === 'active' && sessionId === primarySessionId &&
+          wait?.type === 'resource_available' && resource && wait.resource_key === resource
+          ? (resource.startsWith('pipeline-unblock:') ? 'pipeline' : 'shared')
+          : undefined;
         candidates.set(sessionId, {
           sessionId, employeeId, taskId: task.id, taskName: task.name, ticketId: task.ticketId,
-          stopReason,
+          stopReason, waitingForResource,
           raisedAt: (stalledAt === undefined ? undefined : new Date(stalledAt).toISOString()) ??
             (stopReason ? validTimestamp(task.updatedAt) : undefined) ??
             (sessionId === task.latestRunChatSessionId ? latestRunFinishedAt : undefined) ??

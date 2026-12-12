@@ -20,6 +20,7 @@ export type SendNotificationAction = (
 export type OpenTodoChat = Omit<ReviewChat, 'todos'> & {
     openTodoCount: number;
     stopReason?: 'reminder' | 'reassignment';
+    waitingForResource?: 'pipeline' | 'shared';
     /** The first unfinished to-dos, raw (normalize before use). */
     openTodos?: unknown[];
   };
