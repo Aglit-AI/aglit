@@ -584,13 +584,25 @@ async function waitPublishedPackages(packages, context, manifests, recoverLost, 
   for (let attempt = 0; ; attempt++) {
     if (!context.staging) context.assert();
     const waiting = [];
+    let unavailable = 0;
     for (let offset = 0; offset < pending.length; offset += 4) {
       const batch = pending.slice(offset, offset + 4);
       const results = await Promise.allSettled(batch.map(({item, manifest}) => checkPublishedPackage(item, manifest, context)));
-      for (const result of results) {
-        if (result.status === 'rejected') throw result.reason;
-        if (result.value) waiting.push(result.value);
+      for (const [index, result] of results.entries()) {
+        if (result.status === 'rejected') {
+          // A failed read proves neither availability nor a lost upload. Retry
+          // only that Staging read within the existing propagation window.
+          if (!context.staging || result.reason?.code !== 'NPM_RUNTIME_REGISTRY_UNAVAILABLE' ||
+              Date.now() >= deadline) throw result.reason;
+          waiting.push(batch[index]);
+          unavailable++;
+        } else if (result.value) waiting.push(result.value);
       }
+    }
+    if (context.staging && waiting.length && (attempt % 4 === 0 || unavailable)) {
+      const missingManifests = waiting.filter(entry => entry.unknown).length;
+      console.log(JSON.stringify({phase: 'npm-runtime-waiting', missingManifests,
+        missingArchives: waiting.length - unavailable - missingManifests, unavailable, elapsedMs: Date.now() - started}));
     }
     if (!waiting.length) {
       context.assert();
@@ -614,7 +626,10 @@ async function waitPublishedPackages(packages, context, manifests, recoverLost, 
     // Already verified immutable coordinates are checked again by final
     // qualification verification. Poll only versions still propagating here.
     pending = waiting.map(({item, manifest}) => ({item, manifest}));
-    if (Date.now() >= deadline) break;
+    if (Date.now() >= deadline) {
+      need(!unavailable, 'NPM_RUNTIME_REGISTRY_UNAVAILABLE');
+      break;
+    }
     await new Promise(resolve => setTimeout(resolve, Math.min(15000, deadline - Date.now())));
   }
   context.assert();
