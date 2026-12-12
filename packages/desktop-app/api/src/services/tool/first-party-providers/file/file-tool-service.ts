@@ -2,6 +2,7 @@ import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/install
 import { getCodexNativeIoService } from '../../../provider/codex-native-io-service';
 import { resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 import * as fs from 'fs';
+import { isDeepStrictEqual, promisify } from 'node:util';
 import * as os from 'os';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
@@ -417,6 +418,11 @@ export function canonicalizeFileAccessPath(targetPath: string): string {
   return path.join(fs.realpathSync(ancestor), ...suffix);
 }
 
+function containsFile(root: string, target: string): boolean {
+  const relative = path.relative(root, target);
+  return !relative.startsWith('..') && !path.isAbsolute(relative);
+}
+
 function isPathWithinAllowed(targetPath: string, allowedDirectories: string[]): boolean {
   if (!allowedDirectories || allowedDirectories.length === 0) {
     return false; // An empty grant never authorizes filesystem access.
@@ -429,20 +435,16 @@ function isPathWithinAllowed(targetPath: string, allowedDirectories: string[]): 
       return true; // Explicit allow-all
     }
     const normalizedDir = canonicalizeFileAccessPath(dir);
-    const relative = path.relative(normalizedDir, normalizedTarget);
-    if (!relative.startsWith('..') && !path.isAbsolute(relative)) {
-      return true;
-    }
+    if (containsFile(normalizedDir, normalizedTarget)) return true;
   }
   return false;
 }
 
-function assertPathAllowed(
+function fileAccessScope(
   kind: PermissionKind,
   terminalService: TerminalService,
-  windowId: string | undefined,
-  absolutePath: string
-): void {
+  windowId: string | undefined
+) {
   if (!windowId) throw new Error('File access requires a resolved permission scope.');
   const session = terminalService.getSession(windowId);
   if (!session) throw new Error('File permission scope no longer exists.');
@@ -452,7 +454,53 @@ function assertPathAllowed(
   const canonical = canonicalFilePermissions.get(session);
   if (!canonical) throw new Error('File permission scope has not been bound to current authoritative actor configuration.');
   const current = kind === 'write' ? canonical.write : canonical.read;
-  if (isPathWithinAllowed(absolutePath, allowed || []) && isPathWithinAllowed(absolutePath, current)) {
+  return { session, allowed: allowed ?? [], current };
+}
+
+// Keep fs.realpath's mapped-drive semantics while allowing Desktop to service SMB
+// traffic. A view can only read an existing file. Writes still need ancestor checks.
+const resolveExistingPath = promisify(fs.realpath);
+export async function statFileForView(
+  terminalService: TerminalService, windowId: string, absolutePath: string
+): Promise<fs.Stats> {
+  const scope = fileAccessScope('read', terminalService, windowId);
+  const grants = [...scope.allowed];
+  const current = [...scope.current];
+  const target = await resolveExistingPath(absolutePath);
+  const permitted = async (roots: string[]) => {
+    for (const root of roots) {
+      if (root === '*') return true;
+      try {
+        if (containsFile(await resolveExistingPath(path.resolve(root)), target)) return true;
+      } catch (error) {
+        // An absent grant cannot contain an existing file. All other errors fail closed.
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      }
+    }
+    return false;
+  };
+  if (!(await permitted(grants)) || !(await permitted(current))) {
+    throw new Error(`Insufficient read permissions for ${absolutePath}. Allowed read directories: ${grants.join(', ') || 'none'}`);
+  }
+  const stats = await fs.promises.stat(target);
+  // Recheck the requested path, terminal and both grants after the async lookups.
+  if (await resolveExistingPath(absolutePath) !== target) throw new Error('File changed during inspection');
+  const latest = fileAccessScope('read', terminalService, windowId);
+  if (latest.session !== scope.session || !isDeepStrictEqual(grants, latest.allowed) ||
+      !isDeepStrictEqual(current, latest.current)) {
+    throw new Error('File permission scope changed during inspection.');
+  }
+  return stats;
+}
+
+function assertPathAllowed(
+  kind: PermissionKind,
+  terminalService: TerminalService,
+  windowId: string | undefined,
+  absolutePath: string
+): void {
+  const { allowed, current } = fileAccessScope(kind, terminalService, windowId);
+  if (isPathWithinAllowed(absolutePath, allowed) && isPathWithinAllowed(absolutePath, current)) {
     return;
   }
 

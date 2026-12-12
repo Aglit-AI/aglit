@@ -19,7 +19,7 @@ import {
   persistFilePreviewAsset,
   resolveAbsoluteFilePath,
   resolveSessionRelativeFilePath,
-  assertPathAllowedForRead,
+  statFileForView,
   ensureSessionReadLink,
 } from '../file-tool-service';
 import { FileEditorUIService, SupportedIDE } from '../file-editor-ui-service';
@@ -168,27 +168,25 @@ export class ViewFileTool {
         windowId
       );
       const sessionRelativePath = resolveSessionRelativeFilePath(normalizedPath, sessionId);
-      const absolutePath =
-        !fs.existsSync(defaultAbsolutePath) &&
-        sessionRelativePath &&
-        fs.existsSync(sessionRelativePath)
-          ? sessionRelativePath
-          : defaultAbsolutePath;
-      assertPathAllowedForRead(terminalService, windowId, absolutePath);
-
-      if (!fs.existsSync(absolutePath)) {
-        throw new Error(`File not found: ${absolutePath}`);
+      let absolutePath = defaultAbsolutePath;
+      let stats: fs.Stats;
+      try {
+        stats = await statFileForView(terminalService, windowId, absolutePath);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+        if (!sessionRelativePath) throw new Error(`File not found: ${absolutePath}`);
+        absolutePath = sessionRelativePath;
+        stats = await statFileForView(terminalService, windowId, absolutePath);
       }
 
-      const stats = fs.statSync(absolutePath);
       if (stats.isDirectory()) {
         throw new Error(`Cannot view directory: ${absolutePath}. Use ls or similar tools.`);
       }
 
-      const inspectionReceipt = (originalBytes: Buffer, deliveredBytes: Buffer,
+      const inspectionReceipt = async (originalBytes: Buffer, deliveredBytes: Buffer,
         contentType: string, delivery: 'inline-image' | 'text') => {
         if (!context?.id || !sessionId) return undefined;
-        const after = fs.statSync(absolutePath);
+        const after = await fs.promises.stat(absolutePath);
         if (after.size !== stats.size || after.mtimeMs !== stats.mtimeMs ||
           after.ctimeMs !== stats.ctimeMs || after.ino !== stats.ino || after.dev !== stats.dev ||
           originalBytes.length !== stats.size) throw new Error('File changed during inspection');
@@ -201,22 +199,22 @@ export class ViewFileTool {
           originalBytes: originalBytes.length, deliveredBytes: deliveredBytes.length,
         };
       };
-      const readInspectionOriginal = () => {
+      const readInspectionOriginal = async () => {
         // Hashing must obey the same size bound if another process grows the
         // file after the original stat; never add an unbounded receipt reread.
         if (stats.size > MAX_VIEW_FILE_BYTES) throw new Error('Inspection file exceeds byte bound');
-        const fd = fs.openSync(absolutePath, 'r');
+        const fd = await fs.promises.open(absolutePath, 'r');
         try {
           const buffer = Buffer.allocUnsafe(stats.size + 1);
           let offset = 0;
           while (offset < buffer.length) {
-            const count = fs.readSync(fd, buffer, offset, buffer.length - offset, offset);
+            const { bytesRead: count } = await fd.read(buffer, offset, buffer.length - offset, offset);
             if (!count) break;
             offset += count;
           }
           if (offset !== stats.size) throw new Error('File changed during inspection');
           return buffer.subarray(0, offset);
-        } finally { fs.closeSync(fd); }
+        } finally { await fd.close(); }
       };
 
       let sessionReadPath: string | undefined;
@@ -357,17 +355,17 @@ export class ViewFileTool {
           _meta?: Record<string, unknown>;
         } | null = null;
 
-        let imageInspectionReceipt: ReturnType<typeof inspectionReceipt> = undefined;
+        let imageInspectionReceipt: Awaited<ReturnType<typeof inspectionReceipt>> = undefined;
         if (shouldInlineImageForAssistant) {
           try {
             if (stats.size > MAX_VIEW_FILE_BYTES) throw new Error('Image exceeds inspection byte bound');
-            const originalBytes = readInspectionOriginal();
+            const originalBytes = await readInspectionOriginal();
             const prepared = await prepareImageAttachment(originalBytes, { targetBytes: MAX_INSPECTION_IMAGE_BYTES });
             const deliveredBytes = Buffer.from(prepared.base64, 'base64');
             if (!prepared.mimeType.startsWith('image/') || !deliveredBytes.length ||
               deliveredBytes.length > MAX_INSPECTION_IMAGE_BYTES)
               throw new Error('Prepared image exceeds valid delivery bound');
-            imageInspectionReceipt = inspectionReceipt(originalBytes, deliveredBytes, prepared.mimeType, 'inline-image');
+            imageInspectionReceipt = await inspectionReceipt(originalBytes, deliveredBytes, prepared.mimeType, 'inline-image');
             inlineImageContent = {
               type: 'image',
               data: prepared.base64,
@@ -553,7 +551,7 @@ export class ViewFileTool {
       // Only full bounded text reads can attest the complete original artifact.
       // Partial pages still return normally, without a misleading full-file receipt.
       const textInspectionReceipt = viewedEntireFile && stats.size <= MAX_TEXT_VIEW_BYTES
-        ? inspectionReceipt(readInspectionOriginal(), Buffer.from(finalDisplayContent, 'utf8'), 'text/plain', 'text')
+        ? await inspectionReceipt(await readInspectionOriginal(), Buffer.from(finalDisplayContent, 'utf8'), 'text/plain', 'text')
         : undefined;
       const result: CallToolResult = {
         content: [
