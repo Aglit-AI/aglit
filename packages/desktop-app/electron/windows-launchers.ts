@@ -1,13 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFile } from 'node:child_process';
 import { app, shell } from 'electron';
 
 // Installed Windows Computer Use runs from <root>\runtimes\<version-id>\runtime\<exe>,
-// a new directory per update. Shortcuts that Windows or a person created keep the
-// old path (and the old icon), and processes an older generation left behind keep
-// running from it. Once the current generation is serving, point those shortcuts at
-// it and end the leftovers.
+// after updating from <root>\runtime. Repair launchers only after acceptance.
+// A path alone cannot prove that an older process is idle or safe to stop.
 
 type Generation = { root: string; runtimes: string; runtime: string };
 const generationName = /^(\d+)\.(\d+)\.(\d+)-[A-Za-z0-9]{6}$/;
@@ -49,10 +46,13 @@ function isOlderGeneration(candidate: string, generation: Generation): boolean {
   }
   return false;
 }
-function olderRuntimes(generation: Generation): string[] {
-  return fs.readdirSync(generation.runtimes, { withFileTypes: true }).flatMap(entry =>
-    entry.isDirectory() && isOlderGeneration(entry.name, generation)
-      ? [path.join(generation.runtimes, entry.name, 'runtime')] : []);
+function isPreviousDesktop(target: string, generation: Generation): boolean {
+  const executable = path.basename(process.execPath);
+  if (same(target, path.join(generation.root, 'runtime', executable))) return true;
+  if (!under(target, generation.runtimes)) return false;
+  const [candidate] = path.relative(generation.runtimes, target).split(path.sep);
+  return isOlderGeneration(candidate, generation) &&
+    same(target, path.join(generation.runtimes, candidate, 'runtime', executable));
 }
 
 function shortcuts(directory: string, depth: number): string[] {
@@ -80,9 +80,7 @@ function retargetShortcuts(generation: Generation, appUserModelId: string): stri
   for (const file of files) {
     let link: Electron.ShortcutDetails;
     try { link = shell.readShortcutLink(file); } catch { continue; }
-    if (!link.target || !under(link.target, generation.runtimes)) continue;
-    const [candidate, runtime] = path.relative(generation.runtimes, link.target).split(path.sep);
-    if (runtime?.toLowerCase() !== 'runtime' || !isOlderGeneration(candidate, generation)) continue;
+    if (!link.target || !isPreviousDesktop(link.target, generation)) continue;
     // The signed exe hands a click to the installation's CLI, which opens the
     // current Desktop window with its own profile.
     const args = '--aglit-cli-open';
@@ -96,44 +94,15 @@ function retargetShortcuts(generation: Generation, appUserModelId: string): stri
   return changed;
 }
 
-// Ends every process that runs from another generation of this installation,
-// except the resident Pipeline controller, which hands itself to the current
-// generation when Desktop attaches (pipeline-controller-host.ts).
-function retireOlderGenerations(generation: Generation, older: string[]): Promise<string> {
-  const script = [
-    "$ErrorActionPreference='Stop'",
-    '$older=ConvertFrom-Json $env:AGLIT_OLDER_RUNTIMES',
-    '$stale=@(Get-CimInstance Win32_Process|Where-Object{$p=$_;$p.ExecutablePath -and $null -ne $p.CommandLine -and $p.CommandLine -notmatch "pipeline-controller-(host|worker)\\.js" -and ($older|Where-Object{$p.ExecutablePath.StartsWith(($_+[char]92),[StringComparison]::OrdinalIgnoreCase)})})',
-    '$ended=@();foreach($p in $stale){$receipt=Get-Content -LiteralPath (Join-Path $env:AGLIT_INSTALL_ROOT "installation.json") -Raw|ConvertFrom-Json;if($receipt.executable -ine $env:AGLIT_CURRENT_EXE -or (Test-Path -LiteralPath (Join-Path $env:AGLIT_INSTALL_ROOT "update-activation.json"))){break};try{Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop;$ended+=($p.Name+":"+$p.ProcessId)}catch{}}',
-    '$ended -join ","',
-  ].join(';');
-  const powershell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-  return new Promise((resolve, reject) => {
-    execFile(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', script], {
-      windowsHide: true, timeout: 60_000, maxBuffer: 1024 * 1024,
-      env: { ...process.env, AGLIT_OLDER_RUNTIMES: JSON.stringify(older),
-        AGLIT_INSTALL_ROOT: generation.root, AGLIT_CURRENT_EXE: process.execPath },
-    }, (error, stdout) => (error ? reject(error) : resolve(stdout.trim())));
-  });
-}
-
 export function repairWindowsLaunchersAfterUpdate(): void {
   if (repaired || !launcherAppId) return;
   const generation = currentGeneration();
   if (!generation) return;
   repaired = true;
-  let older: string[];
   try {
     const changed = retargetShortcuts(generation, launcherAppId);
     if (changed.length) console.log('[WindowsLaunchers] Pointed shortcuts at the current runtime', { changed });
-    older = olderRuntimes(generation);
   } catch (error) {
     console.warn('[WindowsLaunchers] Shortcut repair failed', error);
-    return;
   }
-  if (!older.length || !currentGeneration()) return;
-  void retireOlderGenerations(generation, older).then(
-    ended => { if (ended) console.log('[WindowsLaunchers] Ended processes from older runtimes', { ended }); },
-    error => console.warn('[WindowsLaunchers] Could not end processes from older runtimes', error),
-  );
 }
