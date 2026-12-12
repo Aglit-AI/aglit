@@ -1,3 +1,4 @@
+import { startWindowsProject } from '../devices/windows-project-transport';
 import { openProjectShare } from '../devices/project-smb-session';
 import { personalDeviceEnrollmentTeam } from './personal-device-enrollment';
 import { privateAccountDeviceChannel } from './private-account-device-channel';
@@ -10,7 +11,7 @@ import path from 'node:path';
 import { container } from 'tsyringe';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { currentModelOwner } from '../provider/user-model-connections';
-import { requestPrivateDevice, openPrivateSshWebSocket, RemoteModelAuthenticationRequired } from '../provider/remote-model-connection-client';
+import { requestPrivateDevice, openPrivateSshWebSocket, preparePrivateSshWebSocket, RemoteModelAuthenticationRequired } from '../provider/remote-model-connection-client';
 import { SystemSettingsService } from '../system-settings-service';
 import { RemoteSessionService } from './remote-session-service';
 import { readRemoteDeviceIdentity } from './remote-device-identity';
@@ -53,7 +54,7 @@ function waitForReadable(stream: Duplex, ms: number) {
 export class SshTunnelService {
   private readonly incoming: SshTunnelStreams;
   private readonly outgoing = new Map<string, Outgoing>();
-  private readonly projectSockets = new Set<WebSocket>();
+  private readonly projectSockets = new Set<{ terminate(): void }>();
   private registrationCheck?: RegistrationCheck;
   private clientSweepAt = 0;
   private lastRegistration?: { scope: string; at: number; devices: ReadonlySet<string> };
@@ -247,23 +248,13 @@ export class SshTunnelService {
     try {
       if (project?.groupId !== group || project.user !== 'projectmember' || !/^[a-f0-9]{64}$/.test(project.password))
         throw Error('Invalid project credentials');
-      const {stream,socket} = await openPrivateSshWebSocket(deps,tunnel_id);
-      let checking = false;
-      const heartbeat = setInterval(() => {
-        // The source checks authorization independently. A slow inventory
-        // refresh here must not make a live transport look idle.
-        if (socket.readyState !== socket.OPEN) return;
-        socket.ping();
-        if (checking) return;
-        checking = true;
-        void identity().catch(() => socket.terminate()).finally(() => { checking=false; });
-      },5000);
-      this.projectSockets.add(socket);
-      socket.once('close', () => { this.projectSockets.delete(socket); clearInterval(heartbeat); void close(); });
-      try {
-        const { mapWindowsProject } = await import('../devices/windows-project-volume');
-        return await mapWindowsProject(stream,group,project.user,project.password,preferredDrive);
-      } catch (error) { socket.terminate(); throw error; }
+      const transport = startWindowsProject(
+        () => preparePrivateSshWebSocket(deps, tunnel_id), identity,
+        { share: group, user: project.user, password: project.password, preferred: preferredDrive },
+      );
+      this.projectSockets.add(transport);
+      void transport.closed.then(() => { this.projectSockets.delete(transport); void close(); });
+      return await transport.ready;
     } catch (error) { await close(); throw error; }
   }
   async connect(input: { device_id: string; identity_fingerprint?: string; challenge_id?: string; code?: string; purpose?: 'smb3'; project_id?: string; foreground?: 'true' }) {

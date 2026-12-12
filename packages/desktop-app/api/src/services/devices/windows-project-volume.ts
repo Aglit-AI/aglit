@@ -8,18 +8,6 @@ import { createInterface } from 'node:readline';
 import type { Duplex } from 'node:stream';
 import { privateStreamFrames } from '../remote/private-stream-frames';
 
-// Map one project at a time. The remount pass opens every project at once, and each
-// PowerShell picked the same "first free" letter, so all but one failed with Windows
-// error 85 (Eglit, 2026-12-10: EFTO-907's monorepo never mapped).
-let mappingTail: Promise<void> = Promise.resolve();
-function mappingTurn(): Promise<() => void> {
-  let release!: () => void;
-  const turn = new Promise<void>(resolve => { release = resolve; });
-  const previous = mappingTail;
-  mappingTail = previous.then(() => turn);
-  return previous.then(() => release);
-}
-
 // Windows accepts IPv6 literals in UNC server names with hyphens in place of
 // colons. The leading zeroes give each SMB credential session its own spelling
 // of ::1 without requiring the machine to resolve wildcard .localhost names.
@@ -54,7 +42,6 @@ export async function mapWindowsProject(stream: Duplex, share: string, user: str
     stream.pipe(socket);
   });
   const stop = () => { server.close(); connection?.destroy(); };
-  let release: (() => void) | undefined;
   try {
     const addresses = await lookup(serverName, { all: true }).catch(() => []);
     const useLocalhost = addresses.some(entry => entry.address === '127.0.0.1') &&
@@ -103,7 +90,6 @@ export async function mapWindowsProject(stream: Duplex, share: string, user: str
       "if (!$drive) { [Console]::WriteLine('NO_DRIVE'); exit 1 }",
       "try { $request=$null; [Console]::WriteLine($drive); [void][Console]::ReadLine() } finally { Get-SmbMapping -LocalPath $drive -ErrorAction SilentlyContinue | Where-Object { $_.RemotePath -eq $remote } | Remove-SmbMapping -Force -Confirm:$false }",
     ].join('\n');
-    release = await mappingTurn();
     const child = spawn(powershell, ['-NoProfile','-NonInteractive','-Command',command], { windowsHide:true, stdio:['pipe','pipe','pipe'] });
     child.stderr.resume();
     child.stdin.on('error', () => stream.destroy());
@@ -129,6 +115,6 @@ export async function mapWindowsProject(stream: Duplex, share: string, user: str
       if (typeof line !== 'string' || !/^[D-Z]:$/.test(line)) throw Error('Windows could not connect the encrypted project share');
       return {directory:line+'\\',closed,close:end};
     } catch (error) { end(); throw error; }
-    finally { clearTimeout(timer); reader.close(); release?.(); }
-  } catch (error) { release?.(); stop(); stream.destroy(); throw error; }
+    finally { clearTimeout(timer); reader.close(); }
+  } catch (error) { stop(); stream.destroy(); throw error; }
 }
