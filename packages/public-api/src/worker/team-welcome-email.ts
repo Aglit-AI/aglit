@@ -1,3 +1,4 @@
+import { teamRoleLabel, teamRoleDescription } from '@aglit-ai/types';
 import { getAppBaseUrl } from './remote-access/http-security';
 import type { TeamDefinition } from './team-access-catalog';
 import type { TeamMember } from './team-access-state';
@@ -28,8 +29,9 @@ export function buildTeamWelcomeEmail(
   const action = 'Review invitation';
   const markdown = [
     `**${inviter}** invited you to join **${teamName}**.`,
-    'Sign in with the email address that received this invitation. You can review the team before you join.',
-    'The first time you connect to a team computer, ask a team member for the one-time code shown on that computer.',
+    ...(member.role ? [`**${teamRoleLabel[member.role]}** · ${teamRoleDescription[member.role]}`] : []),
+    'Sign in with the email address that received this invitation. Review the current role before joining.',
+    'If device verification is on, ask a team member for the one-time code when you connect.',
   ].join('\n\n');
   const subject = headline;
   const footer = allowReplies ? `Reply to: ${team.managerEmail}` : 'This mailbox does not accept replies.';

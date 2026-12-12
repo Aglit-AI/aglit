@@ -219,9 +219,11 @@ export class ViewFileTool {
 
       let sessionReadPath: string | undefined;
       let sessionReadLinkType: string | undefined;
-      if (context?.employeeId && sessionId) {
+      const publishSessionRead = async (originalBytes?: Buffer) => {
+        if (!context?.employeeId || !sessionId) return;
         try {
           const sessionRead = await ensureSessionReadLink({
+            originalBytes,
             sourcePath: absolutePath,
             employeeId: context.employeeId,
             sessionId,
@@ -234,7 +236,7 @@ export class ViewFileTool {
             error
           );
         }
-      }
+      };
 
       // Check if binary file
       const mimeType = inferMimeTypeFromPath(absolutePath);
@@ -244,6 +246,7 @@ export class ViewFileTool {
       const isPdf = mimeType === 'application/pdf' || absolutePath.toLowerCase().endsWith('.pdf');
 
       if (isPdf) {
+        await publishSessionRead();
         if (stats.size > MAX_VIEW_FILE_BYTES) {
           throw new Error(
             `PDF is too large to extract safely (${formatFileSize(stats.size)}); maximum is ${formatFileSize(MAX_VIEW_FILE_BYTES)}.`
@@ -339,6 +342,7 @@ export class ViewFileTool {
       }
 
       if (isBinaryFilePath(absolutePath)) {
+        await publishSessionRead();
         const fileSize = formatFileSize(stats.size);
         const isUserInitiated = (args as any)?.__userInitiated === true;
         const provider = context?.provider ?? null;
@@ -551,8 +555,10 @@ export class ViewFileTool {
       // Only full bounded text reads can attest the complete original artifact.
       // Partial pages still return normally, without a misleading full-file receipt.
       const textInspectionReceipt = viewedEntireFile && stats.size <= MAX_TEXT_VIEW_BYTES
-        ? await inspectionReceipt(await readInspectionOriginal(), Buffer.from(finalDisplayContent, 'utf8'), 'text/plain', 'text')
+        ? await inspectionReceipt(page.originalBytes ?? (await readInspectionOriginal()), Buffer.from(finalDisplayContent, 'utf8'), 'text/plain', 'text')
         : undefined;
+      // Keep the session copy byte-for-byte identical to the bounded read, even on partial pages.
+      await publishSessionRead(page.originalBytes);
       const result: CallToolResult = {
         content: [
           {

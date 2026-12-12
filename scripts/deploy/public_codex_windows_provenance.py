@@ -23,7 +23,7 @@ def require(value):
 
 
 WRAPPER = '@openai/codex'
-VERSION = '0.166.0'
+VERSION = '0.177.3'
 ALIAS = '@openai/codex-win32-x64'
 TARGET = WRAPPER + '@' + VERSION + '-win32-x64'
 VENDOR = 'vendor/x86_64-pc-windows-msvc/'
@@ -80,12 +80,15 @@ def packet():
     with Path(__file__).with_name('public-codex-windows-provenance.json').open('rb') as body:
         raw = body.read(32769)
     require(0 < len(raw) <= 32768)
+    require(hashlib.sha256(raw).hexdigest() == 'ace3189670f0c17104eb16cda22de1fd8b029900aff2a59bd9453cdbf9b9014d')
     value = json.loads(raw, object_pairs_hook=unique)
     closed(value, ('kind', 'platform', 'sourceLock', 'wrapper', 'source', 'upstream', 'files'))
-    require(value['kind'] == 'aglit-public-codex-windows-provenance-v1' and value['platform'] == 'win')
-    closed(value['sourceLock'], ('sourceCommit', 'sha256'))
-    require(type(value['sourceLock']['sourceCommit']) is str and
-            re.fullmatch('[a-f0-9]{40}', value['sourceLock']['sourceCommit']))
+    require(value['kind'] == 'aglit-public-codex-windows-provenance-v2' and value['platform'] == 'win')
+    # The packet and the updated lock ship together. Record the source base
+    # and the digest of the resulting lock independently.
+    closed(value['sourceLock'], ('baseCommit', 'sha256'))
+    require(type(value['sourceLock']['baseCommit']) is str and
+            re.fullmatch('[a-f0-9]{40}', value['sourceLock']['baseCommit']))
     digest(value['sourceLock']['sha256'])
     wrapper = value['wrapper']
     closed(wrapper, ('package', 'version', 'integrity', 'importer', 'specifier', 'alias', 'target'))
@@ -103,7 +106,7 @@ def packet():
     upstream = value['upstream']
     closed(upstream, ('repository', 'commit', 'packagerPath', 'packagerSha256'))
     require(upstream['repository'] == 'https://github.com/openai/codex' and
-            upstream['commit'] == '6ff1e1ca3b30fc8b914720681fcf5fe62e95f856' and
+            upstream['commit'] == '58a34cdec07973026e933ce8ee6d436df11d22b9' and
             upstream['packagerPath'] == 'codex-cli/scripts/build_npm_package.py')
     digest(upstream['packagerSha256'])
     require(type(value['files']) is list and len(value['files']) == len(MEMBERS))

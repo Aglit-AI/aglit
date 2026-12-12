@@ -8,3 +8,7 @@
 
 # Dependency patches must reach native parsers as their committed LF bytes.
 *.patch text eol=lf
+
+# Codex release and memory harness verifiers pin the exact packet bytes.
+scripts/deploy/public-codex-*-provenance*.json text eol=lf
+scripts/codex/native-memory-*-provenance.json text eol=lf

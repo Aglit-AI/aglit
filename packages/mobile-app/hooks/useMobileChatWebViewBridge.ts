@@ -4,7 +4,7 @@ import { signVerifiedMobileDeviceRequest } from '../utils/signVerifiedMobileDevi
 import { assertMobileRequestProof } from '../utils/mobileRequestProof';
 import { verifyNativeClientEnrollment } from '../utils/mobileDeviceIdentity';
 import { useCallback, useEffect, useRef, type MutableRefObject } from 'react';
-import { NativeEventEmitter, Platform } from 'react-native';
+import { AppState, DeviceEventEmitter, NativeEventEmitter, Platform } from 'react-native';
 import type { WebViewMessageEvent } from 'react-native-webview';
 
 import * as Notifications from 'expo-notifications';
@@ -422,6 +422,10 @@ export function useMobileChatWebViewBridge(props: any) {
         return;
       }
 
+      if (parsed.type === 'mobileOpenAccountSettings') {
+        if (AppState.currentState === 'active' && responseWebViewRef.current) DeviceEventEmitter.emit('mobileOpenAccountSettings');
+        return;
+      }
       if (parsed.type === 'mobileAccountSignOut') {
         if (typeof clearAuthState === 'function') {
           await clearAuthState(parsed.enrollmentPending === true

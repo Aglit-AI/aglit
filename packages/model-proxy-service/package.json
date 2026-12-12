@@ -21,7 +21,7 @@
   },
   "dependencies": {
     "@aglit-ai/runtime-api": "workspace:*",
-    "@openai/codex": "0.166.0",
+    "@openai/codex": "0.177.3",
     "@aglit-ai/host-setup-shared": "workspace:*"
   },
   "devDependencies": {

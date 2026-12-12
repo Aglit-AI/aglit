@@ -83,7 +83,11 @@ function browserConsoleRoute(request, host) {
 
   const hostname = url.hostname;
   const pathname = url.pathname;
-  if (['dev.aglit.ai', 'console.dev.aglit.ai'].includes(hostname) && pathname === '/login') {
+  // An explicit sign-in belongs to the website. Rewriting it to /chats
+  // sends signed-out browsers back through the same authorization redirect.
+  const consoleLogin = hostname === 'console.dev.aglit.ai' &&
+    ['/', '/index.html'].includes(pathname) && url.searchParams.get('login') === '1';
+  if (consoleLogin || (['dev.aglit.ai', 'console.dev.aglit.ai'].includes(hostname) && pathname === '/login')) {
     url.searchParams.set('login', '1');
     return {redirect: 'https://dev.aglit.ai/' + url.search};
   }
@@ -320,7 +324,7 @@ function start(filename) {
     const destination = target(request, browserRoute?.upstreamPath);
     if (!destination) {response.writeHead(421).end(); return;}
     if (browserRoute?.redirect) {
-      response.writeHead(302, {location: browserRoute.redirect, 'cache-control': 'no-store'}).end();
+      response.writeHead(302, {location: browserRoute.redirect, 'cache-control': 'no-store', 'referrer-policy': 'no-referrer'}).end();
       return;
     }
     if (destination.mobileRenderer) {

@@ -6,7 +6,7 @@ type Update = operations['update_team_management_access']['requestBody']['conten
 export declare function createTeamAccessClient(request: (body?: Update) => Promise<unknown>): {
   list(): Promise<Snapshot>;
   update(body: Update): Promise<Team>;
-  invite(teamId: string, email: string): Promise<Team>;
+  invite(teamId: string, email: string, role?: components['schemas']['TeamRole']): Promise<Team>;
 };
 export declare function isPersonalTeam(team: Pick<Team, 'kind' | 'teamId'>): boolean;
 export declare function formatTeamDisplayName(name: string, ownerEmail?: string): string;

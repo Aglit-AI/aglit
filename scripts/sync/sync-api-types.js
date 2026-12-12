@@ -32,7 +32,7 @@ const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 const yaml = require('./types-tooling.cjs').load('yaml');
-const { runOpenApiTypescript } = require('./run-openapi-typescript');
+const { generateOpenApiTypescriptContent, writeFileIfChanged } = require('./run-openapi-typescript');
 
 const rootDir = path.resolve(__dirname, '..', '..');
 const apiDir = path.join(rootDir, 'packages/types/schema/api');
@@ -204,7 +204,7 @@ export interface components {
 export interface $defs {}
 export type operations = {};
 `;
-    fs.writeFileSync(outputPath, stubContent);
+    writeFileIfChanged(outputPath, stubContent);
     console.log('[sync-api-types] Created stub desktop-api-types.ts');
     return;
   }
@@ -214,14 +214,9 @@ export type operations = {};
   try {
     console.log('[sync-api-types] Generating types from OpenAPI spec...');
 
-    runOpenApiTypescript({ rootDir, schemaPath: mergedSpecPath, outputPath });
-
-    console.log('[sync-api-types] Generated API types at:', outputPath);
-
-    // Add helper exports to the generated file
-    const generatedContent = fs.readFileSync(outputPath, 'utf-8');
-
-    // Append utility type exports
+    // Compare the complete module once. Publishing the intermediate types wakes
+    // the Dev API watcher and briefly removes the helper exports.
+    const generatedContent = generateOpenApiTypescriptContent({ rootDir, schemaPath: mergedSpecPath });
     const helperTypes = `
 
 // ============================================================================
@@ -262,12 +257,11 @@ export type ResponseBody<P extends ApiPaths, M extends ApiMethods<P>> =
 export type Schemas = components['schemas'];
 `;
 
-    // Only append helper types if they don't already exist (prevents duplication on re-runs)
-    if (!generatedContent.includes('Helper Types for Path-Literal Type Inference')) {
-      fs.writeFileSync(outputPath, generatedContent + helperTypes);
-      console.log('[sync-api-types] Added helper type exports');
-    } else {
-      console.log('[sync-api-types] Helper type exports already present, skipping');
+    const output = generatedContent.includes('Helper Types for Path-Literal Type Inference')
+      ? generatedContent
+      : generatedContent + helperTypes;
+    if (writeFileIfChanged(outputPath, output)) {
+      console.log('[sync-api-types] Generated API types at:', outputPath);
     }
     generateDocsExamples();
 
@@ -559,8 +553,9 @@ export const DOCS_EXAMPLES: Record<string, Record<string, DocsExampleEntry[]>> =
     )};
 `;
     ensureDirectoryExists(docsExamplesOutputPath);
-    fs.writeFileSync(docsExamplesOutputPath, output);
-    console.log('[sync-api-types] Generated docs examples at:', docsExamplesOutputPath);
+    if (writeFileIfChanged(docsExamplesOutputPath, output)) {
+      console.log('[sync-api-types] Generated docs examples at:', docsExamplesOutputPath);
+    }
   } catch (err) {
     console.error('[sync-api-types] Failed to generate docs examples:', err.message);
   }

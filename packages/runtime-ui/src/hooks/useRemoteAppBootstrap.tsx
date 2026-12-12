@@ -108,6 +108,7 @@ import {
 import { shouldRetryRemoteAuthCheckWithoutSession, shouldEnrollMissingRemoteIdentityProof } from '../utils/remoteSurfaceAuthPayload';
 import {
   buildRemoteOAuthRecoveryLoginUrl,
+  buildRemoteWorkspaceHomepageLoginUrl,
   isRemoteWorkspaceLoginEntry,
   resolveRemoteWorkspaceLoginRedirect,
 } from '../utils/remoteWorkspaceAuthRedirect';
@@ -3148,11 +3149,20 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     setIsAuthenticated(false);
     setRemoteRuntimeAuthReady(false);
     setError(enrollmentPending ? 'Signed out here. Team device revocation is pending or could not be confirmed.' : null);
-    setShowLoginDialog(true);
+    // A login redirect can silently restore the home site's separate session.
+    // Never send a return route or account data on an explicit browser sign-out.
+    const returnHome = !isMobileEmbed && !isNativeRemoteSessionContext() &&
+      isBrowserHostedAppHostname(window.location.hostname) && !isStandaloneServer();
+    setShowLoginDialog(!returnHome);
     setShowTwoFactorPage(false);
     invalidateRemoteUserDeviceListCache();
     useRemoteScopeStore.getState().bumpCacheEpoch();
-  }, [authenticatedAccountUsesUserOauth, requestedSessionId]);
+    if (returnHome) {
+      const home = new URL('/', buildRemoteWorkspaceHomepageLoginUrl(window.location.href));
+      home.searchParams.set('finishSignOut', enrollmentPending ? 'pending' : '1');
+      window.location.replace(home.href);
+    }
+  }, [authenticatedAccountUsesUserOauth, isMobileEmbed, requestedSessionId]);
 
   const handleRemoteHeaderDeviceSelect = useCallback(
     (nextDeviceId: string) => {

@@ -297,7 +297,11 @@ const activeRecoveries = new WeakMap<FileStorageManager, Promise<void>>();
 export function recoverTeamSecurity(storage: FileStorageManager, deviceId: string, reconnected = false) {
   const active = activeRecoveries.get(storage);
   if (active) return active;
-  if (reconnected) recoveryCursor.delete(storage);
+  if (reconnected) {
+    recoveryCursor.delete(storage);
+    adoptionCheckAt.delete(storage);
+    adoptionRetry.delete(storage);
+  }
   const operation = recoverPreparedSecurity(storage, deviceId, reconnected).finally(() => {
     activeRecoveries.delete(storage);
   });
@@ -305,18 +309,30 @@ export function recoverTeamSecurity(storage: FileStorageManager, deviceId: strin
   return operation;
 }
 
-const adoptionRetryAt = new WeakMap<FileStorageManager, number>();
+const adoptionCheckAt = new WeakMap<FileStorageManager, number>();
+const adoptionRetry = new WeakMap<FileStorageManager, { roster: string; failures: number; after: number }>();
 
 /** A computer that joins a team adopts the team's committed policy. The proof is
  * self-verifying: the issuer and every approving computer must be current team
  * computers with the same keys this device trusts, so the relaying peer adds no trust. */
 async function adoptTeamSecurity(storage: FileStorageManager, deviceId: string) {
   const now = Date.now();
-  if ((adoptionRetryAt.get(storage) ?? 0) > now) return;
-  adoptionRetryAt.set(storage, now + 60_000);
+  if ((adoptionCheckAt.get(storage) ?? 0) > now) return;
+  adoptionCheckAt.set(storage, now + 60_000);
   const team = await currentEnrollmentTeam(storage, deviceId, true);
-  if (!team) return;
-  if ((await storage.get<State>(database, 'current'))?.teamId === team.teamId) return;
+  if (!team || (await storage.get<State>(database, 'current'))?.teamId === team.teamId) {
+    adoptionRetry.delete(storage);
+    return;
+  }
+  // Back off only repeated searches for a missing policy. A changed roster
+  // or a reconnect gets a fresh attempt. Commit and revocation run separately.
+  const signature = createHash('sha256').update(JSON.stringify([deviceId, team.teamId, roster(team.computers)])).digest('hex');
+  const previous = adoptionRetry.get(storage);
+  const sameRoster = previous?.roster === signature;
+  if (sameRoster && previous.after > now) return;
+  const failures = sameRoster ? Math.min(4, previous.failures + 1) : 1;
+  const delay = Math.min(300_000, 60_000 * 2 ** (failures - 1));
+  adoptionRetry.set(storage, { roster: signature, failures, after: now + delay });
   const peers = team.computers.filter(peer => peer.deviceId !== deviceId);
   if (!peers.length) return;
   const originForPeer = await teamPeerOrigins(storage, team.teamId);

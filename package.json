@@ -50,7 +50,7 @@
     "@headlessui/react": "^2.2.9",
     "@img/colour": "^1.0.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
-    "@openai/codex": "0.166.0",
+    "@openai/codex": "0.177.3",
     "@qwen-code/qwen-code": "^0.22.0",
     "@tanstack/react-query": "^5.85.6",
     "@tanstack/react-query-devtools": "^5.85.6",

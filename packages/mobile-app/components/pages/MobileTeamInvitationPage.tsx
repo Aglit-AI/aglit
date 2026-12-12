@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity } from 'react-native';
-import type { PublicApiSchema } from '@aglit-ai/types';
+import { ActivityIndicator, SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { type PublicApiSchema, isTeamRole, teamRoleLabel, teamRoleDescription } from '@aglit-ai/types';
 import { PublicApiClientError } from '@aglit-ai/public-api-client';
 import { useDevicePalette } from '../../styles/devicePalette';
 import type { createMobilePublicApiClient } from '../../lib/publicApiClient';
@@ -44,13 +44,22 @@ export function MobileTeamInvitationPage({ teamId, email, client, onSignIn, onDe
     return () => controller.abort();
   }, [client, email, onSignIn, teamId]);
   const accept = async () => {
+    if (busy || !invitation || !isTeamRole(invitation.role)) return;
     setBusy(true);
     setError(null);
     try {
-      setInvitation(await client.invoke('/companies/teams/:teamId/accept', { teamId }));
+      setInvitation(await client.invoke('/companies/teams/:teamId/accept', { teamId, expectedRevision: invitation.revision }));
     } catch (failure) {
       if (failure instanceof PublicApiClientError && failure.status === 401) onSignIn();
-      else setError('Unable to accept your invitation. Please try accepting again.');
+      else if (failure instanceof PublicApiClientError && failure.status === 409) {
+        try {
+          setInvitation(await client.invoke('/companies/teams/:teamId/invitation', { teamId }));
+          setError('The invitation changed. Review the role before accepting.');
+        } catch {
+          setInvitation(null);
+          setError('Unable to refresh this invitation. Open it again to check your role.');
+        }
+      } else setError('Unable to accept your invitation. Please try accepting again.');
     } finally { setBusy(false); }
   };
   const reject = async () => {
@@ -81,12 +90,15 @@ export function MobileTeamInvitationPage({ teamId, email, client, onSignIn, onDe
           <Text accessibilityRole="header" style={styles.title}>{invitation.status === 'accepted'
             ? 'You’re on the team' : 'Join ' + invitation.teamName}</Text>
           {invitation.administratorName && <Text style={styles.secondary}>Team admin · {invitation.administratorName}</Text>}
-          <Text style={styles.description}>To access this team, you’ll need a one-time access code displayed on one of the team’s devices. Ask a team member with access to that device for the code.</Text>
-          {invitation.status === 'accepted' ? <Text style={styles.description}>You’re part of the team.</Text> : null}
-          <TouchableOpacity accessibilityRole="button" disabled={busy} style={styles.button}
+          {isTeamRole(invitation.role) ? <View style={styles.role}>
+            <Text style={styles.roleTitle}>Your role · {teamRoleLabel[invitation.role]}</Text>
+            <Text style={styles.description}>{teamRoleDescription[invitation.role]}</Text>
+          </View> : <Text style={styles.description}>Role unavailable. Reopen the invitation to check your role.</Text>}
+          <Text style={styles.secondary}>If asked for an access code, get it from someone at a team computer.</Text>
+          <TouchableOpacity accessibilityRole="button" disabled={busy || (invitation.status !== 'accepted' && !isTeamRole(invitation.role))} style={styles.button}
             onPress={() => void (invitation.status === 'accepted' ? continueWithTeam() : accept())}>
             <Text style={styles.buttonText}>{busy ? 'Please wait…' : invitation.status === 'accepted'
-              ? `Continue with ${invitation.managerName}` : invitation.status === 'eligible' ? 'Join team' : 'Accept invitation'}</Text>
+              ? `Continue with ${invitation.managerName}` : isTeamRole(invitation.role) ? 'Join as ' + teamRoleLabel[invitation.role] : 'Role unavailable'}</Text>
           </TouchableOpacity>
           {invitation.canDecline ? <TouchableOpacity accessibilityRole="button" disabled={busy} onPress={() => void reject()}><Text style={styles.link}>Reject invitation</Text></TouchableOpacity> : null}
         </> : rejected ? <Text style={styles.description}>Invitation rejected.</Text> : busy ? <ActivityIndicator accessibilityLabel="Loading invitation" /> : null}
@@ -103,6 +115,8 @@ const createStyles = (palette: ReturnType<typeof useDevicePalette>) => StyleShee
   content: { flexGrow: 1, justifyContent: 'center', padding: 28, gap: 20 },
   brand: { fontSize: 20, fontWeight: '700', color: palette.text },
   title: { fontSize: 28, fontWeight: '600', color: palette.text },
+  role: { gap: 4 },
+  roleTitle: { fontSize: 17, fontWeight: '600', color: palette.text },
   description: { fontSize: 16, lineHeight: 24, color: palette.secondary },
   secondary: { fontSize: 14, color: palette.secondary },
   button: { backgroundColor: palette.action, padding: 16, borderRadius: 12 },

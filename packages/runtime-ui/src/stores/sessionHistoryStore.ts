@@ -68,15 +68,13 @@ const RECENT_TARGET_UNREACHABLE_TIMEOUT_MS = 3_000;
 const RECENT_TARGET_UNREACHABLE_MS = 60_000;
 const recentTargetUnreachableUntil = new Map<string, number>();
 const RECENT_TARGET_ACCESS_RETRY_MS = 60_000;
-const deniedRecentTargets = new Map<string, number>();
-const recentTargetAccessDenied = (error: unknown) => {
-  const status = (error as { status?: number } | null)?.status;
-  return status === 401 || status === 403;
+type RecentAccessStatus = 401 | 403;
+const deniedRecentTargets = new Map<string, { status: RecentAccessStatus; expiresAt: number }>();
+const recentHistoryWarning = (page: { partialHistory?: boolean; accessStatus?: RecentAccessStatus }) => {
+  if (page.accessStatus === 403) return "Access was denied for some employees' chats.";
+  if (page.accessStatus === 401) return "Some employees' chats require authentication.";
+  return page.partialHistory ? "Some employees' chats could not be loaded." : null;
 };
-const recentHistoryWarning = (page: { partialHistory?: boolean; accessDenied?: boolean }) =>
-  page.accessDenied
-    ? "Access was denied for some employees' chats."
-    : page.partialHistory ? "Some employees' chats could not be loaded." : null;
 function recentTargetTimeoutError(): Error {
   const error = new Error('Computer did not answer in time');
   error.name = 'TimeoutError';
@@ -114,9 +112,10 @@ type RecentConversationPage = {
   nextBoundary?: RecentHistoryBoundary;
   unavailableTargets?: RecentChatTarget[];
   partialHistory?: boolean;
-  accessDenied?: boolean;
+  accessStatus?: RecentAccessStatus;
   targetKey?: string;
 };
+type RecentReadFailure = { status?: number; unavailableTargets?: RecentChatTarget[]; accessStatus?: RecentAccessStatus };
 type RecentConversationCacheEntry = {
   scopeKey: string;
   requestedAt: number;
@@ -483,19 +482,7 @@ const loadRecentConversationSummaries = async (
   options?: LoadRecentConversationsOptions,
   before?: RecentHistoryBoundary,
   onProgress?: (page: RecentConversationPage) => void
-): Promise<{
-  summaries: P1ChatConversationSummary[];
-  defaultSummaries?: P1ChatConversationSummary[];
-  totalCount: number;
-  lastScanTime: Date | null;
-  hasMore: boolean;
-  nextOffset: number;
-  nextBoundary?: RecentHistoryBoundary;
-  unavailableTargets?: RecentChatTarget[];
-  partialHistory?: boolean;
-  accessDenied?: boolean;
-  targetKey?: string;
-}> => {
+): Promise<RecentConversationPage> => {
   if (shouldSuppressRemoteHistory()) {
     return {
       summaries: [],
@@ -665,9 +652,15 @@ const loadRecentConversationSummaries = async (
       const status = result.reason?.status;
       return !status || status >= 500 || status === 408 || status === 429;
     };
-    const hasDeniedTarget = () => results.some(result =>
-      result?.status === 'rejected' && recentTargetAccessDenied(result.reason)
-    );
+    const recentAccessStatus = (): RecentAccessStatus | undefined => {
+      let status: RecentAccessStatus | undefined;
+      for (const result of results) {
+        if (result?.status !== 'rejected') continue;
+        if (result.reason?.status === 403) return 403;
+        if (result.reason?.status === 401) status = 401;
+      }
+      return status;
+    };
     const publishProgress = () => {
       if (!onProgress) return;
       const pages = results.flatMap(result => result?.status === 'fulfilled' ? [result.value] : []);
@@ -689,7 +682,7 @@ const loadRecentConversationSummaries = async (
         // Keep cached rows from devices still pending or transiently unavailable.
         unavailableTargets: targets.filter(retainTarget),
         partialHistory: results.some(result => result?.status === 'rejected') || pages.some(page => page.partial),
-        accessDenied: hasDeniedTarget(),
+        accessStatus: recentAccessStatus(),
       });
     };
     let nextTarget = 0;
@@ -704,8 +697,9 @@ const loadRecentConversationSummaries = async (
           const denialKey = nativeContext && account && target.deviceId !== nativeDeviceId &&
             target.deviceId !== selectedDeviceId
             ? JSON.stringify([account, authGeneration, target.deviceId]) : null;
-          if (denialKey && !options?.retryDeniedTargets && (deniedRecentTargets.get(denialKey) ?? 0) > startedAt) {
-            results[index] = { status: 'rejected', reason: { status: 403 } };
+          const cached = denialKey ? deniedRecentTargets.get(denialKey) : undefined;
+          if (cached && !options?.retryDeniedTargets && cached.expiresAt > startedAt) {
+            results[index] = { status: 'rejected', reason: { status: cached.status } };
             publishProgress();
             continue;
           }
@@ -731,9 +725,9 @@ const loadRecentConversationSummaries = async (
             if (timedOut || (status !== undefined && (status >= 500 || status === 408))) {
               recentTargetUnreachableUntil.set(target.deviceId, Date.now() + RECENT_TARGET_UNREACHABLE_MS);
             }
-            if (denialKey && recentTargetAccessDenied(reason)) {
+            if (denialKey && (status === 401 || status === 403)) {
               deniedRecentTargets.delete(denialKey);
-              deniedRecentTargets.set(denialKey, Date.now() + RECENT_TARGET_ACCESS_RETRY_MS);
+              deniedRecentTargets.set(denialKey, { status, expiresAt: Date.now() + RECENT_TARGET_ACCESS_RETRY_MS });
               if (deniedRecentTargets.size > 128) deniedRecentTargets.delete(deniedRecentTargets.keys().next().value!);
             }
           }
@@ -750,7 +744,7 @@ const loadRecentConversationSummaries = async (
       // Preserve display rows only for still-admitted transient failures. A denied
       // target must not survive in the cache just because another read failed.
       throw Object.assign(new Error('Recent chats could not be loaded'), {
-        unavailableTargets, accessDenied: hasDeniedTarget(),
+        unavailableTargets, accessStatus: recentAccessStatus(),
       });
     }
     const summaries = sortRecentSummaries(pages.flatMap(page => page.summaries));
@@ -762,7 +756,7 @@ const loadRecentConversationSummaries = async (
       targetKey,
       unavailableTargets,
       partialHistory: results.some(result => result.status === 'rejected') || pages.some(page => page.partial),
-      accessDenied: hasDeniedTarget(),
+      accessStatus: recentAccessStatus(),
       nextOffset: normalizedOffset + consumedPage.length,
       nextBoundary: last && typeof last.lastActivity === 'string' ? { activity: last.lastActivity, id: last.id } : undefined,
       defaultSummaries: pages.flatMap(page => page.defaultSummaries),
@@ -1310,7 +1304,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
             summaries: snapshot.summaries,
             defaultSummaries: snapshot.defaultSummaries,
             partialHistory: data.partialHistory,
-            accessDenied: data.accessDenied,
+            accessStatus: data.accessStatus,
             unavailableTargets: data.unavailableTargets,
             totalCount: snapshot.totalCount,
             hasMore: snapshot.hasMore,
@@ -1345,7 +1339,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
       } catch (error) {
         const scopeWasCurrent = isScopeCurrent();
         if (isGlobal) {
-          const failure = (error ?? {}) as { status?: number; unavailableTargets?: RecentChatTarget[]; accessDenied?: boolean };
+          const failure = (error ?? {}) as RecentReadFailure;
           const page = cacheEntry.page;
           const retained = page?.summaries.filter(summary =>
             Array.isArray(failure.unavailableTargets)
@@ -1363,7 +1357,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
             ),
             totalCount: Math.max(retained.length, page.totalCount),
             partialHistory: true,
-            accessDenied: failure.accessDenied,
+            accessStatus: failure.accessStatus,
             unavailableTargets: failure.unavailableTargets,
           } : undefined;
         }
@@ -1389,7 +1383,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
         }
         if (isWorkspaceRemote) {
           recentConversationsLastRequestKey = null;
-          const failedRead = (error ?? {}) as { status?: number; unavailableTargets?: RecentChatTarget[]; accessDenied?: boolean };
+          const failedRead = (error ?? {}) as RecentReadFailure;
           set(state => {
             const retain = (summary: P1ChatConversationSummary) =>
               Array.isArray(failedRead.unavailableTargets)
@@ -1402,9 +1396,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
               totalCount: summaries.length ? state.totalCount : 0,
               hasMore: summaries.length > 0 && state.hasMore,
               loading: false,
-              recentHistoryError: failedRead.accessDenied
-                ? 'Access was denied for employees’ chats.'
-                : 'Recent chats could not be loaded.',
+              recentHistoryError: recentHistoryWarning(failedRead) ?? 'Recent chats could not be loaded.',
             };
           });
           return { success: false, retryAfterMs: transientHistoryRetryMs(error) };

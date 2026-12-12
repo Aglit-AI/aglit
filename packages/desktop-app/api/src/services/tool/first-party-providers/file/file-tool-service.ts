@@ -343,6 +343,7 @@ export function buildSessionPath(employeeId: string, sessionId: string): string 
 export type SessionReadLinkType = 'source' | 'existing' | 'symlink' | 'hardlink' | 'copy';
 
 export async function ensureSessionReadLink(params: {
+  originalBytes?: Buffer;
   sourcePath: string;
   employeeId: string;
   sessionId: string;
@@ -384,7 +385,11 @@ export async function ensureSessionReadLink(params: {
   // hardlinks to the source: copying over them would mutate the source itself.
   const stagingPath = path.join(mirrorDir, `.snapshot-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`);
   try {
-    await getCodexNativeIoService().copyFile(normalizedSource, stagingPath);
+    if (params.originalBytes !== undefined) {
+      await getCodexNativeIoService().writeFile(stagingPath, params.originalBytes);
+    } else {
+      await getCodexNativeIoService().copyFile(normalizedSource, stagingPath);
+    }
     assertReadableFile(stagingPath);
     // Publication is Aglit's managed-asset lifecycle, not an agent file action.
     // Rename replaces only this deterministic owned mirror; prior evidence stays

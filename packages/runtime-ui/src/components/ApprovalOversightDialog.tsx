@@ -12,6 +12,7 @@ import type { useTeamInvitations } from '../hooks/useTeamInvitations';
 import { tools } from '../generated/tool-client';
 import { runtimeAPI } from '../api/runtime-api';
 import { NotificationChatLink, NotificationChatTitleLink } from './NotificationChatLink';
+import { isTeamRole, teamRoleLabel, teamRoleDescription } from '@aglit-ai/types';
 import { useNotificationAttention, type AttentionEntry } from './useNotificationAttention';
 import { pendingApprovalItems } from '../utils/pendingApprovalGroups';
 import { CountBadge } from './CountBadge';
@@ -314,6 +315,11 @@ export function NotificationAttentionDialog({
         setInvitationError(<>Your invitation is still pending. Open <a className="underline" href={`${getPublicAppOrigin()}/chats?settings=teams`} target="_blank" rel="noopener noreferrer">Team settings</a>, choose “Confirm it’s you”, then return to Notifications in that browser to accept or reject.</>);
         return;
       }
+      if (failure instanceof PublicApiClientError && failure.status === 409) {
+        void teamInvitations.refresh();
+        setInvitationError('The invitation changed. Review the current role before accepting.');
+        return;
+      }
       // Show the account server's reason (for example, the team's computers are offline).
       const reason = failure instanceof Error && failure.message.trim() ? failure.message.trim() : '';
       setInvitationError(reason ? 'Could not ' + action + ' this invitation: ' + reason : 'Unable to resolve this invitation. Reopen Notifications and try again.');
@@ -484,8 +490,11 @@ export function NotificationAttentionDialog({
                 status="Invited you" identity={invitation.invitedBy || invitation.managerName} scope={invitation.conversation}
                 at={invitation.invitedAt} />
               <p className="text-sm leading-6">{invitation.invitedBy || invitation.managerName} invited you to join <span className="font-medium">{invitation.teamName}</span>.</p>
+              <p className="text-sm leading-6">{isTeamRole(invitation.role)
+                ? <><strong>Your role · {teamRoleLabel[invitation.role]}</strong> {teamRoleDescription[invitation.role]}</>
+                : 'Role unavailable. Refresh your invitations to check your role.'}</p>
               <NotificationActions><div className="flex flex-wrap gap-2">
-                <button type="button" className={primaryButton} disabled={Boolean(invitationBusy || busy || sendingReply)} onClick={() => void decideInvitation(invitation.teamId, 'accept')}>Accept invitation</button>
+                <button type="button" className={primaryButton} disabled={!isTeamRole(invitation.role) || Boolean(invitationBusy || busy || sendingReply)} onClick={() => void decideInvitation(invitation.teamId, 'accept')}>{isTeamRole(invitation.role) ? 'Join as ' + teamRoleLabel[invitation.role] : 'Role unavailable'}</button>
                 <button type="button" className={button} disabled={Boolean(invitationBusy || busy || sendingReply)} onClick={() => void decideInvitation(invitation.teamId, 'reject')}>Reject invitation</button>
               </div>
               {invitationBusy === invitation.teamId && <p role="status" className="text-xs text-[var(--aglit-color-secondary)]">Saving decision…</p>}

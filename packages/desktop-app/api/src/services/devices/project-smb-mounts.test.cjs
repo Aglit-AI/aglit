@@ -6,8 +6,9 @@ const { test } = require('node:test');
 
 const source = readFileSync(path.join(__dirname, 'project-smb-mounts.ts'), 'utf8');
 const start = source.indexOf('async open(');
-assert.ok(start >= 0);
-const method = source.slice(start, source.lastIndexOf('}'));
+const end = source.indexOf('\n  private fixedDirectory(', start);
+assert.ok(start >= 0 && end > start);
+const method = source.slice(start, end);
 const compileOpen = new Function('stat', 'path', 'process', 'setTimeout',
   `return ${stripTypeScriptTypes(`({${method}}).open`)};`);
 

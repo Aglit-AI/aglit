@@ -4,20 +4,9 @@ import { trackTopLoading } from '../../components/ui/top-loading-bar';
 import type { createTeamAccessClient } from '@aglit-ai/runtime-api/provider/teams';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 import { teamOwnershipChangedEvent } from './ownership-events';
-import { TEAM_ROLES, type TeamRole } from '@aglit-ai/types';
+import { DEFAULT_INVITE_ROLE, TEAM_ROLES, teamRoleLabel, teamRoleDescription, isTeamRole, isTeamRoleReduction, type TeamRole } from '@aglit-ai/types';
 
 import type { managementComponents } from '../../../../shared-ui/src/management/index';
-
-const teamRoleLabel: Record<TeamRole, string> = {
-  team_admin: 'Admin', operator: 'Operator', delegator: 'Delegator', viewer: 'Viewer',
-};
-
-const teamRoleDescription: Record<TeamRole, string> = {
-  team_admin: 'Control computers and manage the team',
-  operator: 'Control team computers',
-  delegator: 'View desktops and chats. Start new chats.',
-  viewer: 'Read chats and watch desktops',
-};
 
 /** A pending owner change shown inline after "Owner: X", with its Accept/Reject (or Cancel) buttons. */
 export type TeamOwnershipPrompt = { text: string; actions: { label: string; primary?: boolean; run: () => Promise<void> }[] };
@@ -781,7 +770,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
         append(host, section);
         const personRole = (email: string) => {
           const member = squadTeam.members.find(item => item.email === email);
-          return member ? (member.isOwner ? 'Owner' : teamRoleLabel[member.role] ?? 'Operator') : 'Former member';
+          return member ? (member.isOwner ? 'Owner' : teamRoleLabel[member.role] ?? 'Role unavailable') : 'Former member';
         };
         const avatarFor = (email: string) => {
           const avatar = el('span', email.slice(0, 1).toUpperCase(), 'team-human-avatar');
@@ -1063,26 +1052,54 @@ export async function teamManagementBrowser(management: typeof managementCompone
         else { location.hash = ''; await load(); }
       }));
       const write = async (body: Record<string, unknown>, revision = team.revision) => access.update({ ...body, teamId: team.teamId, expectedRevision: revision } as Parameters<typeof access.update>[0]) as Promise<Team>;
-      const finish = async (result: Team) => { await load(); if (current()) message.textContent = result.invitationWarning ?? ''; };
+      const updateMember = async (member: Team['members'][number], next: TeamRole | 'revoked', notice: string) => {
+        let failure: unknown;
+        try {
+          await write(next === 'revoked' ? { action: 'revoke', email: member.email }
+            : { action: 'set_role', email: member.email, role: next });
+        } catch (error) {
+          if (isConfirmIdentityRequired(error)) throw error;
+          failure = error;
+        }
+        const refreshed = await load().catch(() => undefined);
+        if (!current() || (refreshed && refreshed.teamId !== team.teamId)) return;
+        const saved = refreshed?.members.find(row => row.email === member.email);
+        if (!saved) throw Error('Could not confirm access for ' + member.email + '. Refresh Members before trying again.');
+        const confirmed = next === 'revoked' ? saved.status === 'revoked'
+          : saved.status === member.status && saved.role === next;
+        if (!confirmed) throw failure ?? Error('Access changed. Review the current role and status in Members.');
+        message.textContent = notice;
+      };
       let sending = false;
-      const sendInvitation = async (recipient: string, action: 'invite' | 'resend_invitation') => {
+      const sendInvitation = async (recipient: string, action: 'invite' | 'resend_invitation', role: TeamRole) => {
         if (sending) return;
         sending = true;
         message.textContent = 'Inviting ' + recipient + '…';
         try {
-          const result = await write({ action, email: recipient });
+          const result = await write({ action, email: recipient, ...(action === 'invite' ? { role } : {}) });
           await load();
           if (current()) {
             const updated = result.members.find(member => member.email === recipient);
             message.textContent = result.invitationWarning ?? (!result.emailDeliveryAvailable
               ? 'Invitation available in Notifications → For You when ' + recipient + ' signs in.'
               : updated?.delivery === 'sent'
-              ? 'Invitation sent to ' + recipient + '. They can accept it using that email address.'
+              ? 'Invitation sent to ' + recipient + ' as ' + teamRoleLabel[role] + '.'
               : 'The invitation email could not be confirmed. Refresh before using Resend.');
           }
         } catch (error) {
-          await load().catch(() => {});
-          message.textContent = error instanceof Error ? error.message : 'Invitation could not finish. Refresh before using Resend.';
+          // A delivery or readback failure can follow a committed invitation.
+          // Report the refreshed grant without assuming that email was sent.
+          const refreshed = await load().catch(() => undefined);
+          if (!current() || (refreshed && refreshed.teamId !== team.teamId)) return;
+          const saved = refreshed?.members.find(member => member.email === recipient);
+          if (saved?.status === 'pending' && !isConfirmIdentityRequired(error)) {
+            const delivery = action === 'invite' && saved.delivery === 'sent'
+              ? 'The email was sent.'
+              : 'Email delivery is unconfirmed. Check the inbox before resending.';
+            message.textContent = 'Pending invitation for ' + recipient + ' as ' + teamRoleLabel[saved.role] + '. ' + delivery;
+          } else {
+            message.textContent = error instanceof Error ? error.message : 'Invitation could not finish. Refresh before using Resend.';
+          }
         } finally { sending = false; }
       };
       if (team.canManage) {
@@ -1095,23 +1112,46 @@ export async function teamManagementBrowser(management: typeof managementCompone
         form.hidden = true;
         invite.setAttribute('aria-controls', form.id);
         const email = el('input'); email.type = 'email'; email.required = true; email.maxLength = 254; email.setAttribute('aria-label', team.teamName + ' email');
-        const invitationLabel = team.emailDeliveryAvailable ? 'Send invitation email' : 'Invite';
-        const save = el('button', invitationLabel); save.type = 'submit'; save.className = 'primary';
         const address = el('label', 'Email address');
         append(address, email);
-        const accessWarning = el('p');
-        accessWarning.id = 'team-access-warning-' + team.teamId;
-        append(accessWarning, el('strong', 'Adding this person gives them full control of the team’s virtual employees and devices.'));
-        const accessCodeNotice = el('p', 'After accepting, invitees need a one-time code from a team computer if 2FA is enabled.');
-        accessCodeNotice.className = 'muted'; accessCodeNotice.id = 'team-access-code-' + team.teamId;
-        email.setAttribute('aria-describedby', accessWarning.id + ' ' + accessCodeNotice.id);
-        append(form, accessWarning, address, save, accessCodeNotice);
+        const roleLabel = el('label', 'Team role');
+        const role = el('select');
+        for (const value of TEAM_ROLES) role.add(new Option(teamRoleLabel[value], value));
+        role.value = DEFAULT_INVITE_ROLE;
+        append(roleLabel, role);
+        const detail = el('p', undefined, 'team-invite-grant');
+        detail.id = 'team-access-warning-' + team.teamId;
+        detail.setAttribute('aria-live', 'polite');
+        role.setAttribute('aria-describedby', detail.id);
+        const save = el('button', undefined, 'primary');
+        save.type = 'submit';
+        const notice = el('p', 'If device verification is on, they’ll need a code from a team computer.', 'muted');
+        let chosen: TeamRole = DEFAULT_INVITE_ROLE;
+        const showGrant = () => {
+          const existing = team.members.find(member => member.email === email.value.trim().toLowerCase());
+          const pending = existing?.status === 'pending';
+          const saved = pending || existing?.status === 'accepted';
+          const value = saved ? existing.role : chosen;
+          role.value = value;
+          role.disabled = saved;
+          save.disabled = saved && !(pending && team.emailDeliveryAvailable);
+          save.textContent = saved && !pending ? 'Already a member' :
+            (pending ? 'Resend as ' : 'Invite as ') + teamRoleLabel[value];
+          detail.replaceChildren(el('strong', teamRoleLabel[value] + ' · '), teamRoleDescription[value]);
+          if (saved) detail.append(' Change this role in Members.');
+        };
+        role.onchange = () => { if (isTeamRole(role.value)) chosen = role.value; showGrant(); };
+        email.oninput = showGrant;
+        append(form, address, roleLabel, detail, notice, save);
         append(people, form);
         let suggestedEmail = '';
         invite.onclick = () => {
           form.hidden = !form.hidden;
           invite.setAttribute('aria-expanded', String(!form.hidden));
-          if (form.hidden) return;
+          if (form.hidden) {
+            chosen = DEFAULT_INVITE_ROLE;
+            return;
+          }
           if (email.value === suggestedEmail || !email.value) {
             const candidate = search.value.trim();
             const query = candidate.toLowerCase();
@@ -1120,6 +1160,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
             if (email.validity.typeMismatch) email.value = '';
             suggestedEmail = email.value;
           }
+          showGrant();
           email.focus();
         };
         form.onsubmit = async event => {
@@ -1129,11 +1170,15 @@ export async function teamManagementBrowser(management: typeof managementCompone
           if (existing?.status === 'accepted') { message.textContent = 'This person already has team access.'; return; }
           if (existing?.status === 'pending' && !team.emailDeliveryAvailable) { message.textContent = 'This invitation is already available in Notifications → For You after sign-in.'; return; }
           if (sending) return;
-          save.disabled = true; save.textContent = 'Sending…';
+          const pending = existing?.status === 'pending';
+          const selected = pending ? existing.role : chosen;
+          if (selected === 'team_admin' && !pending &&
+              !await confirm('Invite ' + recipient + ' as Admin?', el('p', teamRoleDescription.team_admin), 'Invite as Admin')) return;
+          email.disabled = role.disabled = save.disabled = true;
+          save.textContent = 'Sending…';
           try {
-            await sendInvitation(recipient, existing?.status === 'pending' ? 'resend_invitation' : 'invite');
-          }
-          finally { save.disabled = false; save.textContent = invitationLabel; }
+            await sendInvitation(recipient, pending ? 'resend_invitation' : 'invite', selected);
+          } finally { email.disabled = false; showGrant(); }
         };
       }
       const tableWrap = el('div'); tableWrap.className = 'access-table-wrap';
@@ -1147,7 +1192,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
         const avatar = el('span', member.email.slice(0, 1).toUpperCase(), 'team-human-avatar');
         avatar.setAttribute('aria-hidden', 'true');
         const personText = el('div');
-        append(personText, el('strong', member.email), el('small', member.isOwner ? 'Owner' : teamRoleLabel[member.role] ?? 'Operator'));
+        append(personText, el('strong', member.email), el('small', member.isOwner ? 'Owner' : teamRoleLabel[member.role] ?? 'Role unavailable'));
         append(identity, avatar, personText);
         append(person, identity);
         const acceptance = el('td');
@@ -1203,29 +1248,38 @@ export async function teamManagementBrowser(management: typeof managementCompone
                   : 'Asked ' + member.email + ' to accept ownership.';
                 return;
               }
-              if (selected === 'team_admin' && member.role !== 'team_admin' &&
-                  !await confirm('Make ' + member.email + ' an admin?', el('p', 'Admins can manage the team and control team computers.'), 'Make admin')) {
+              if (selected === member.role) return;
+              const reduced = member.status === 'accepted' && isTeamRoleReduction(member.role, selected);
+              const impact = reduced ? ' Computers will end previous sessions when they sync. The member may need to pair again.' : '';
+              if (!await confirm('Change ' + member.email + ' from ' + teamRoleLabel[member.role] + ' to ' + teamRoleLabel[selected] + '?',
+                  el('p', teamRoleDescription[selected] + impact), 'Change role')) {
                 role.value = member.role;
                 return;
               }
-              roleLabel.textContent = teamRoleLabel[selected];
-              await finish(await write({ action: 'set_role', email: member.email, role: selected }));
+              await updateMember(member, selected,
+                teamRoleLabel[selected] + ' saved.' + impact);
             }
             catch (error) {
               role.value = member.role;
               roleLabel.textContent = teamRoleLabel[member.role];
-              if (current()) message.textContent = error instanceof Error ? error.message : 'Unable to change role.';
+              if (current()) {
+                message.textContent = error instanceof Error ? error.message : 'Unable to change role.';
+                if (isConfirmIdentityRequired(error)) message.append(' ', confirmButton());
+              }
             } finally { role.disabled = false; }
           };
           const roleSelect = el('span', undefined, 'team-role-select');
           append(roleSelect, roleLabel, role);
           append(controls, roleSelect);
         }
-        if (team.canManage && team.emailDeliveryAvailable && member.status === 'pending') append(controls, action('Resend', async () => {
-          await sendInvitation(member.email, 'resend_invitation');
+        if (team.canManage && team.emailDeliveryAvailable && member.status === 'pending') append(controls, action('Resend as ' + teamRoleLabel[member.role], async () => {
+          await sendInvitation(member.email, 'resend_invitation', member.role);
         }));
         if (team.canManage && !member.isSelf && !member.isOwner && member.status !== 'revoked' && !(member.role === 'team_admin' && team.members.filter(person => person.role === 'team_admin' && person.status === 'accepted').length === 1)) append(controls, action('Revoke', async () => {
-          if (await confirm('Revoke team access?', el('p', 'Remove ' + member.email + ' from ' + team.teamName + ' and all its agents?'), 'Revoke access')) await finish(await write({ action: 'revoke', email: member.email }));
+          if (await confirm('Revoke team access?', el('p', 'Remove ' + member.email + ' from ' + team.teamName + ' and all its agents?'), 'Revoke access')) {
+            await updateMember(member, 'revoked', member.status === 'pending' ? 'Invitation revoked.'
+              : 'Team access revoked. Computers will end previous sessions when they sync.');
+          }
         }));
         controls.className = 'team-human-actions';
         append(row, controls); append(tbody, row); rows.push({ node: row, text: member.email.toLowerCase() });

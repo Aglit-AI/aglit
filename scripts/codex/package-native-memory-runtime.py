@@ -45,7 +45,7 @@ def package(root, output, binaries, original, archive, source_commit):
     if (platform, arch) not in [('darwin', 'arm64'), ('win32', 'x64')]:
         raise RuntimeError('Pinned runtime closure is available for macOS arm64 and Windows x64')
     suffix = '.exe' if platform == 'win32' else ''
-    provenance_path = root / ('scripts/deploy/public-codex-' + ('macos' if platform == 'darwin' else 'windows') + '-provenance.json')
+    provenance_path = root / ('scripts/codex/native-memory-' + ('macos' if platform == 'darwin' else 'windows') + '-provenance.json')
     provenance = json.loads(provenance_path.read_text(encoding='utf-8'))
     official = provenance['source']
     expected_sha = official.get('sha256', official.get('tarballSha256'))
@@ -134,7 +134,7 @@ def validate(root, directory, require_retrieval=True):
             or receipt.get('codexVersion') != release['version']
             or (require_retrieval and receipt.get('verifiedRetrieval') is not True)):
         raise RuntimeError('Complete genuine native runtime and retrieval proof required')
-    provenance_file = root / ('scripts/deploy/public-codex-' + ('macos' if platform == 'darwin' else 'windows') + '-provenance.json')
+    provenance_file = root / ('scripts/codex/native-memory-' + ('macos' if platform == 'darwin' else 'windows') + '-provenance.json')
     official = json.loads(provenance_file.read_text(encoding='utf-8'))['source']
     expected_provenance = {'version': 1, 'packageVersion': official['version'],
                            'archiveSha256': official.get('sha256', official.get('tarballSha256')),
@@ -227,8 +227,8 @@ def main():
         commit = subprocess.check_output(['git', '-C', str(root), 'rev-parse', 'HEAD'], text=True).strip()
         subprocess.run(['git', '-C', str(root), 'diff', '--quiet', 'HEAD', '--',
                         'scripts/codex/package-native-memory-runtime.py',
-                        'scripts/deploy/public-codex-macos-provenance.json',
-                        'scripts/deploy/public-codex-windows-provenance.json'], check=True)
+                        'scripts/codex/native-memory-macos-provenance.json',
+                        'scripts/codex/native-memory-windows-provenance.json'], check=True)
     if not re.fullmatch('[a-f0-9]{40}', commit):
         raise RuntimeError('Canonical package source required')
     receipt = package(root, options.output.resolve(), binaries, original, options.runtime_archive.resolve(strict=True), commit)

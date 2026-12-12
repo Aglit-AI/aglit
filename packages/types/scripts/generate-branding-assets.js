@@ -165,9 +165,6 @@ function hasFreshOutputs(minMtimeMs) {
     path.join(repoRoot, 'packages', 'web-app', 'public', 'logo.png'),
     path.join(repoRoot, 'packages', 'web-app', 'public', 'favicon.png'),
     path.join(repoRoot, 'packages', 'web-app', 'public', 'logo-icon.png'),
-    path.join(repoRoot, 'packages', 'web-app', 'public-store', 'logo.png'),
-    path.join(repoRoot, 'packages', 'web-app', 'public-store', 'favicon.png'),
-    path.join(repoRoot, 'packages', 'web-app', 'public-store', 'logo-icon.png'),
     path.join(repoRoot, 'packages', 'desktop-app', 'public', 'logo.png'),
     path.join(repoRoot, 'packages', 'desktop-app', 'public', 'favicon.png'),
     path.join(repoRoot, 'packages', 'desktop-app', 'public', 'logo-icon.png'),
@@ -667,11 +664,6 @@ function copyOutputs() {
 
   copyFile(logoSource, path.join(repoRoot, 'packages', 'web-app', 'public', 'logo.png'));
   copyFile(faviconSource, path.join(repoRoot, 'packages', 'web-app', 'public', 'favicon.png'));
-  copyFile(logoSource, path.join(repoRoot, 'packages', 'web-app', 'public-store', 'logo.png'));
-  copyFile(
-    faviconSource,
-    path.join(repoRoot, 'packages', 'web-app', 'public-store', 'favicon.png')
-  );
 
   copyFile(logoSource, path.join(repoRoot, 'packages', 'desktop-app', 'public', 'logo.png'));
   copyFile(faviconSource, path.join(repoRoot, 'packages', 'desktop-app', 'public', 'favicon.png'));
@@ -704,10 +696,6 @@ function copyOutputs() {
 
   // Also copy to web-app for LogoBadge component
   copyFile(logoIconTarget, path.join(repoRoot, 'packages', 'web-app', 'public', 'logo-icon.png'));
-  copyFile(
-    logoIconTarget,
-    path.join(repoRoot, 'packages', 'web-app', 'public-store', 'logo-icon.png')
-  );
   if (fs.existsSync(remoteAccessDistDir)) {
     copyFile(logoIconTarget, path.join(remoteAccessDistDir, 'logo-icon.png'));
   }

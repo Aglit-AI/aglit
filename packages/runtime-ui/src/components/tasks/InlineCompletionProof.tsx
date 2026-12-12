@@ -12,7 +12,7 @@ function ProofLoadError({ onFailure }: { onFailure: () => void }) {
 /** The same single row of thumbnails appear in notification, chat and task reviews. */
 export function CompletionProofGallery({ proofs, deviceId, employeeId }: { proofs: SessionTodoProof[]; deviceId?: string | null; employeeId?: string | null }) {
   return <div data-swipe-ignore aria-label="Completion proofs" className="my-1 flex min-w-0 max-w-full gap-1.5 overflow-x-auto overflow-y-hidden overscroll-x-contain [scrollbar-width:thin] [scrollbar-color:transparent_transparent] hover:[scrollbar-color:var(--aglit-color-secondary)_transparent] focus-within:[scrollbar-color:var(--aglit-color-secondary)_transparent]">
-    {proofs.map(proof => <InlineCompletionProof key={proof.id || proof.assetUri} proof={proof} deviceId={deviceId} employeeId={employeeId} />)}
+    {proofs.map(proof => <InlineCompletionProof key={proof.assetUri} proof={proof} deviceId={deviceId} employeeId={employeeId} />)}
   </div>;
 }
 

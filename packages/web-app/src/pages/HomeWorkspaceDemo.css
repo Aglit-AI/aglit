@@ -26,19 +26,15 @@
 
 .home-tour-screen > .home-tour-desktop-surface.home-tour-desktop-surface{margin:0}
 
-.tour-demo-shop,.tour-terminal{min-width:0;flex:1;padding:18px;font-size:13px}
-.tour-demo-shop{background:#faf8f2;color:#243a34}
+.tour-terminal{min-width:0;flex:1;padding:18px;font-size:13px}
 .tour-shop-brand{font-weight:750;letter-spacing:.08em;text-transform:uppercase}
-.tour-demo-shop h4{font-size:24px;margin:13px 0 8px;font-weight:740}
-.tour-demo-shop p{display:flex;justify-content:space-between;gap:5px;margin:0 0 15px}
-.tour-demo-shop select{margin-left:6px;background:white;border:1px solid #b7c6bd;border-radius:5px;padding:3px}
-.tour-demo-shop button,.tour-terminal button{display:block;margin-top:16px;padding:8px 10px;border-radius:7px;color:white;background:#20493c;font-weight:650}
+.tour-terminal button{display:block;margin-top:16px;padding:8px 10px;border-radius:7px;color:white;background:#20493c;font-weight:650}
 .tour-terminal{background:#172137;color:#edf3ff;font-family:ui-monospace,monospace;overflow-wrap:anywhere}
 .tour-terminal div{display:grid;gap:6px;margin-top:12px;color:#bdedcf}
 .tour-terminal button{background:#38527e;font-family:inherit}
 
-.tour-workspace{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:10px;min-width:0;color:#171717;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
-.tour-workspace-thread{min-width:0;overflow:hidden;background:#fff;border:1px solid #dce2eb;border-radius:8px;box-shadow:0 12px 27px -19px #17325870}
+.tour-workspace{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;min-width:0;color:#171717;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+.tour-workspace-thread{display:flex;flex-direction:column;min-width:0;background:#fff;border:1px solid #dce2eb;border-radius:8px;box-shadow:0 12px 27px -19px #17325870}
 .tour-workspace-thread>header{display:flex;align-items:center;gap:8px;min-height:43px;padding:8px 10px;border-bottom:1px solid #e8ebf1}
 .tour-workspace-thread>header strong{font-size:13px;line-height:1.2}
 .tour-workspace-thread>header small{display:block;margin-top:2px;color:#52525b;font-size:11px}
@@ -47,15 +43,13 @@
 .tour-stream-thumbnails button{display:block;min-width:0;padding:0;border-radius:8px;transition:box-shadow .18s ease}
 .tour-stream-thumbnails button:hover{box-shadow:0 0 0 2px #93c5fd}
 .tour-stream-thumbnails button:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
-.tour-stream-thumbnails .tour-stream-thumbnail{display:flex;width:100%;height:65px;pointer-events:none}
+.tour-stream-thumbnails .tour-stream-thumbnail{display:flex;width:100%;height:91px;pointer-events:none}
 .tour-stream-thumbnail .stream-preview-label{position:absolute;display:flex;align-items:center;gap:3px;bottom:3px;right:3px;height:17px;max-width:calc(100% - 6px);padding:0 4px;background:#151b28;color:white}
 .tour-stream-thumbnail .stream-preview-label svg{flex:none}
 .tour-stream-thumbnail .stream-preview-label-text{font-size:9px;line-height:1}
 .tour-stream-thumbnail .stream-preview-frame{width:100%;height:100%;box-sizing:border-box;overflow:hidden}
 .tour-stream-visual{position:absolute;inset:0;overflow:hidden;display:grid;place-items:center;background:#edf4ff}
-.tour-stream-visual img{display:block;width:100%;height:100%;object-fit:cover;object-position:top}
-.tour-stream-visual[data-kind=Desktop]{padding:6px 11px;background:radial-gradient(ellipse at 85% 100%,#387ec6,#102550)}
-.tour-stream-visual[data-kind=Desktop] img{border-radius:3px}
+.tour-stream-visual[data-kind=Desktop]{padding:8px 6px 15px;background:radial-gradient(ellipse at 85% 100%,#387ec6,#102550)}
 .tour-stream-visual[data-kind=Terminal]{justify-items:start;align-content:start;padding:7px;background:#172137;color:#a7f3d0;font-size:8px;line-height:1.5;text-align:left}
 .tour-workspace-stream{display:grid;min-width:0}
 .tour-workspace-stream[data-view=Desktop] .home-tour-desktop-surface{min-height:250px;margin:0}
@@ -64,12 +58,12 @@
 .tour-browser-address{display:block;padding:5px 9px;background:#eef4fc;border-bottom:1px solid #dce6f5;color:#394b65;font-size:10px;overflow-wrap:anywhere}
 .tour-workspace-stream[data-view=Desktop] .home-tour-desktop-presence{display:none}
 .tour-workspace-stream .tour-voice{box-shadow:none;border:0;border-radius:0}
-.tour-workspace-messages{display:grid;align-content:start;gap:6px;height:226px;overflow:auto;padding:8px;font-size:13px;color:#171717}
+.tour-workspace-messages{display:flex;flex-direction:column;flex:1 0 auto;gap:6px;min-height:139px;overflow-wrap:anywhere;padding:8px;font-size:13px;color:#171717}
 .tour-workspace-messages .chat-message-user-bubble{border-color:#e0e7f0;background:#edf3fc;border-radius:13px;padding:9px}
 .tour-workspace-messages .chat-message-assistant-plain{background:transparent;color:#171717;padding:7px 9px}
 .tour-workspace-messages p{margin:0;line-height:1.45}
 .tour-message-author{display:flex;align-items:center;gap:6px;margin-bottom:5px;font-size:12px;color:#404040}
-.tour-workspace-proof{display:flex;align-items:center;gap:7px;justify-self:start;margin:0 6px 4px;padding:5px 8px;background:#f7faff;border:1px solid #d9e1ed;border-radius:7px;font-size:11px;color:#334155}
+.tour-workspace-proof{display:flex;align-items:center;gap:7px;align-self:flex-start;margin:auto 6px 4px;padding:5px 8px;background:#f7faff;border:1px solid #d9e1ed;border-radius:7px;font-size:11px;color:#334155}
 .tour-workspace-composer{display:flex;align-items:center;gap:6px;padding:7px;border-top:1px solid #e5e7eb;background:#fff}
 .tour-workspace .tour-composer-surface{display:flex;flex:1;min-width:0;min-height:39px;align-items:center;gap:4px;padding:3px 5px;border:1px solid #e5e7eb;box-shadow:none;border-radius:13px}
 .tour-composer-surface input{width:100%;min-width:0;min-height:31px;padding-inline:5px;background:transparent;font-size:13px}
@@ -101,3 +95,114 @@
 .tour-dialog-phone{display:grid;justify-items:center;padding:14px;background:#e7edf6}
 .tour-dialog-phone .home-tour-phone{width:min(100%,240px)}
 .tour-dialog-proof{display:block;width:100%;max-height:70dvh;object-fit:contain;background:#eff4fc}
+
+/* One local checkout rendered in both device previews. */
+.tour-shop-mini, .tour-store-art {
+  display: grid;
+  place-items: center;
+  position: relative;
+  width: 100%;
+  height: 100%;
+  background: radial-gradient(ellipse at 20% 10%, #fff9ed, #e5d9bf);
+}
+.tour-shop-mini { padding: 4px 0 16px; border-radius: 3px; }
+.tour-shop-mini strong {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  border-radius: 4px;
+  padding: 1px 4px;
+  background: white;
+  color: #233830;
+  font-size: 10px;
+}
+.tour-notebook {
+  --cover: #15584a;
+  display: block;
+  position: relative;
+  height: 75%;
+  aspect-ratio: .72;
+  transform: rotate(-12deg);
+}
+.tour-notebook[data-cover=Ocean] { --cover: #1f57bb; }
+.tour-notebook[data-cover=Coral] { --cover: #da482d; }
+.tour-notebook > span {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(90deg, #0003 6%, transparent 8%, #fff2 11%, transparent 14%), var(--cover);
+  color: #fff2be;
+  border-radius: 3% 8% 8% 3%;
+  box-shadow: 0 2px #fff6de, 0 3px var(--cover), 2px 5px 9px #21180640;
+  transition: background-color .2s;
+}
+.tour-notebook > span:nth-child(2) { transform: translate(13%, -3%) rotate(9deg); }
+.tour-notebook > span:nth-child(3) { transform: translate(24%, -3%) rotate(17deg); }
+.tour-notebook b { font: italic 600 14px Georgia, serif; }
+.tour-preview-tabs {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 0 8px 6px;
+}
+.tour-preview-tabs button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 10px;
+  border: 1px solid var(--aglit-color-border, #d8e2ee);
+  border-radius: 20px;
+  font-size: 12px;
+  font-weight: 550;
+  line-height: 1.25;
+  text-align: left;
+  background: var(--aglit-color-surface, white);
+  color: var(--aglit-color-text, #192c41);
+}
+.tour-preview-tabs button[aria-pressed=true] { background: #214fc6; border-color: #214fc6; color: white; }
+.tour-preview-tabs { padding: 10px 12px; }
+.tour-stream-edits { display: grid; gap: 10px; padding: 14px 16px; font-size: 13px; }
+
+.tour-sample-store { display: grid; grid-template-columns: 39% 1fr; background: #fffdf7; color: #233830; font-size: 14px; }
+.tour-store-art { min-height: 220px; overflow: hidden; }
+.tour-store-art .tour-notebook { height: auto; width: 53%; max-width: 136px; }
+.tour-store-art b { font-size: clamp(20px, 4vw, 50px); }
+.tour-store-details { padding: clamp(14px, 3vw, 30px); }
+.tour-store-details h4 { font-size: clamp(18px, 3vw, 27px); margin: 8px 0; line-height: 1.1; font-weight: 700; letter-spacing: -.04em; }
+.tour-store-details p { margin: 8px 0; }
+.tour-store-details select { background: white; color: #233830; border: 1px solid #bac2ba; padding: 3px; border-radius: 5px; }
+.tour-store-details button { border-radius: 8px; color: white; background: #173f35; padding: 9px 14px; font-size: 13px; font-weight: 650; }
+.tour-workspace-thread .chat-message-user-bubble { padding-block: 5px; }
+.tour-workspace-thread .chat-message-user-bubble .tour-message-author { display: none; }
+@media (max-width: 480px) {
+  .tour-sample-store { grid-template-columns: 1fr; }
+  .tour-store-art { min-height: 106px; }
+  .tour-store-art .tour-notebook { width: 54px; }
+  .tour-preview-tabs button { padding-inline: 7px; }
+}
+.tour-stream-visual > svg { position: absolute; inset: 0; }
+.tour-stream-visual[data-kind=Desktop] > svg {
+  inset: 8% 7% 14%;
+  width: 86% !important;
+  height: 78% !important;
+  border-radius: 4px;
+}
+.tour-terminal pre { margin: 10px 0 0; color: #bdedcf; }
+
+.tour-suggestion-row { padding: 0 8px 4px; min-width: 0; }
+.tour-stream-edits { grid-template-columns: minmax(0,1fr); }
+.tour-stream-visual > div { min-width: 0; }
+.tour-festival { height: clamp(180px, 37dvh, 360px); }
+.tour-ticket-sheet { background: #f1faf6; padding: 6%; color: #123e33; text-align: left; font-size: 14px; }
+.tour-ticket-sheet strong { font-size: 21px; }
+.tour-ticket-sheet table { width: 100%; margin-block: 16px; background: white; }
+.tour-ticket-sheet th, .tour-ticket-sheet td { padding: 8px; border: 1px solid #cddfd6; }
+.tour-ticket-sheet th { background: #154c3d; color: white; }
+.tour-ticket-sheet progress { width: 100%; accent-color: #13855d; }
+@media (min-width: 1160px) {
+  .tour-workspace { grid-template-columns: repeat(4,minmax(0,1fr)); }
+  .tour-stream-thumbnails .tour-stream-thumbnail { height: 78px; }
+  .tour-stream-visual[data-kind=Terminal] { font-size: 8px; padding: 5px 4px; }
+  .tour-stream-thumbnail .stream-preview-label { font-size: 8px; }
+}

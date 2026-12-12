@@ -249,6 +249,9 @@ export function DeploysTab({ blockedPipelines, onNavigate }: {
       action: 'promote', pipeline_id: candidate.pipelineId, run_id: candidate.runId, environment: candidate.stage,
       source_commit: candidate.commit, expected_revision: candidate.revision, request_id: requestId,
     }, x_aglit_ai_tool_reason: 'Promote ' + candidate.title });
+    const inventoryKey = pipelineInventory(selected, identity.key, account).queryKey;
+    await queryClient.cancelQueries({ queryKey: inventoryKey, exact: true });
+    await queryClient.invalidateQueries({ queryKey: inventoryKey, exact: true, refetchType: 'none' });
     if (!result.success || result.isError || result.deferred) {
       void queryClient.invalidateQueries({ queryKey: historyKey, exact: true });
       throw new Error(result.error || 'Couldn’t confirm promotion. Check the Pipeline before retrying.');
@@ -287,7 +290,7 @@ export function DeploysTab({ blockedPipelines, onNavigate }: {
       <DeploysReadError label="Some release candidates couldn’t be loaded" failures={[{ query: history, computer: selected }]} />}
     <section aria-label="Pipeline steps">
       {selected && history.isError && <DeploysReadError label="Pipeline steps unavailable" failures={[{ query: history, computer: selected }]} />}
-      {selected && !steps.length && !history.isError && <p className="py-8 text-center text-sm text-[var(--aglit-color-secondary)]">
+      {selected && !steps.length && !history.isError && !history.data?.unavailable && <p className="py-8 text-center text-sm text-[var(--aglit-color-secondary)]">
         {history.isPending ? 'Loading steps…' : 'No Pipeline steps yet.'}</p>}
       {selected && steps.map(step => <a key={step.key} href={projectUrl(selected, 'pipelines', step)}
         onClick={event => {

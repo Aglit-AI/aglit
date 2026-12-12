@@ -21,7 +21,7 @@ import {
   requestTeamTaskIds,
   type TeamTaskIdOperation,
 } from './team-access-state';
-import { isTeamInvitationUuid, OPENAI_CODEX_REALTIME_VOICES } from '@aglit-ai/types';
+import { isTeamInvitationUuid, isTeamRole, isTeamInviteLinkRole, OPENAI_CODEX_REALTIME_VOICES } from '@aglit-ai/types';
 import { authorizeHumanTeamAction, getTeamManagementActor } from './team-management-access';
 import {
   type TeamNotificationMembershipEnv,
@@ -213,14 +213,15 @@ app.post('/teams/:teamId/invite-link-request', async c => {
   if (text.length > 160000) return c.json({ error: 'Invite-link policy too large' }, 400);
   let body: Record<string, unknown> | null;
   try { body = JSON.parse(text); } catch { return c.json({ error: 'Invalid invite-link policy' }, 400); }
-  if (!body || Object.keys(body).sort().join(',') !== 'enabled,expectedRevision,patterns' ||
+  if (!body || Object.keys(body).some(key => !['enabled', 'expectedRevision', 'patterns', 'role'].includes(key)) ||
+      (body.role !== undefined && !isTeamInviteLinkRole(body.role)) ||
       typeof body.enabled !== 'boolean' || !Array.isArray(body.patterns) ||
       typeof body.expectedRevision !== 'number')
     return c.json({ error: 'Invalid invite-link policy' }, 400);
   const team = /^[A-Za-z0-9._:-]{1,128}$/.test(teamId) && await teamDefinition(c.env, teamId);
   if (!team) return c.json({ error: 'Team scope unavailable' }, 403);
   return c.json(await requestTeamPolicy(c.env, team, { action: 'request_invite_link', email: actor.email,
-    inviteLink: { enabled: body.enabled, patterns: body.patterns, expectedRevision: body.expectedRevision },
+    inviteLink: { enabled: body.enabled, patterns: body.patterns, role: body.role, expectedRevision: body.expectedRevision },
   }));
 });
 app.post('/teams/:teamId/task-ids', async c => {
@@ -287,7 +288,8 @@ app.post('/teams/:teamId/access', async c => {
   ];
   if (
     !body ||
-    Object.keys(body).some(key => !['action', 'value', 'reason', 'requestId'].includes(key)) ||
+    Object.keys(body).some(key => !['action', 'value', 'reason', 'requestId', 'role'].includes(key)) ||
+    (body.role !== undefined && (!isTeamRole(body.role) || !['invite', 'approve_invite'].includes(String(body.action)))) ||
     typeof body.action !== 'string' ||
     !actions.includes(body.action) ||
     typeof body.value !== 'string' ||
@@ -324,6 +326,7 @@ app.post('/teams/:teamId/access', async c => {
     email: user.email,
     name,
     value,
+    ...(isTeamRole(body.role) ? { role: body.role } : {}),
     reason: body.reason as string | undefined,
     requestId: body.requestId as string | undefined,
   });
@@ -342,12 +345,24 @@ app.post('/teams/:teamId/accept', async c => {
   if (c.get('authContext')?.isImpersonating)
     return c.json({ error: 'Accept using your own invited email account' }, 403);
   // No body-selected recipient or role; scanner GETs and navigation never mutate membership.
-  if ((await c.req.text()).trim()) return c.json({ error: 'Acceptance takes no inputs' }, 400);
+  const text = (await c.req.text()).trim();
+  let expectedRevision: number | undefined;
+  // Older clients send no body. New clients bind acceptance to the policy they displayed.
+  if (text) {
+    try {
+      const body = JSON.parse(text);
+      if (!body || typeof body !== 'object' || Array.isArray(body) ||
+          Object.keys(body).some(key => key !== 'expectedRevision') ||
+          (body.expectedRevision !== undefined && (!Number.isSafeInteger(body.expectedRevision) || body.expectedRevision < 0)))
+        return c.json({ error: 'Invalid invitation revision' }, 400);
+      expectedRevision = body.expectedRevision;
+    } catch { return c.json({ error: 'Invalid invitation revision' }, 400); }
+  }
   const id = c.req.param('teamId');
   const team = await (isTeamInvitationUuid(id) ? teamDefinitionForInvitation(c.env, id) : teamDefinition(c.env, id));
   if (!team) return c.json({ error: 'Forbidden' }, 403);
   const result = await requestTeamPolicy<VerifiedInvitation>(c.env, team, {
-    action: 'accept',
+    action: 'accept', expectedRevision,
     email: c.get('authenticatedUser')!.email,
     allowInviteLink: Boolean(getTeamManagementActor(c)),
   });

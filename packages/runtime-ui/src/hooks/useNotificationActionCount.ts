@@ -139,6 +139,12 @@ type DeviceInventory = {
   incomplete: boolean; snapshotUnavailable: boolean; pending: PendingTarget[]; snapshotStarted?: number;
 };
 
+// A previous failed read can leave an empty cache entry. It is not a reason
+// to withhold the first verified cards while individual approvals are read.
+function hasCards(rows?: DeviceInventory) {
+  return Boolean(rows && (rows.items.length || rows.todoChats.length || rows.reviewChats.length));
+}
+
 /**
  * One computer's requests and to-do inventory, read on its own e2e connection.
  * When the computer does not answer, its last verified rows stay listed (marked
@@ -175,10 +181,10 @@ async function readDeviceInventory(
   const snapshotSignal = nativeSnapshot ? signal : AbortSignal.any([signal, AbortSignal.timeout(SNAPSHOT_WAIT_MS)]);
   const appendAttention = (event: unknown) => {
     const attention = parseAttention(event as AttentionFrame, deviceId);
-    waitingChats.push(...(attention.incomplete && previous ? previous.waitingChats : attention.waitingChats));
-    reviewChats.push(...(attention.incomplete && previous ? previous.reviewChats : attention.reviewChats));
+    waitingChats.push(...(attention.incomplete && previous?.waitingChats.length ? previous.waitingChats : attention.waitingChats));
+    reviewChats.push(...(attention.incomplete && previous?.reviewChats.length ? previous.reviewChats : attention.reviewChats));
     if (attention.incomplete) incomplete = true;
-    for (const row of attention.incomplete && previous ? previous.todoChats : attention.openTodoChats)
+    for (const row of attention.incomplete && previous?.todoChats.length ? previous.todoChats : attention.openTodoChats)
       openTodoChats.set(JSON.stringify([deviceId, row.employeeId, row.sessionId]), row);
     return event;
   };
@@ -227,7 +233,7 @@ async function readDeviceInventory(
   // A verified phone snapshot already contains review and stopped-work cards.
   // Let them render while the bridge checks individual approval sessions. Never
   // replace existing requests or expose a stopped card for a pending session.
-  if (nativeSnapshot && !previous && !incomplete && discovered.length && publishSnapshot) {
+  if (nativeSnapshot && !hasCards(previous) && !snapshotUnavailable && discovered.length && publishSnapshot) {
     const pending = new Set(discovered.map(targetKey));
     const rows = result();
     const todoChats = rows.todoChats.filter(row => !pending.has(targetKey(row)));
@@ -332,7 +338,7 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
           queryClient.getQueryData<DeviceInventory>(queryKey), row => settledRef.current(row),
           live ? connectedFrames.current.get(JSON.stringify([inventoryScope, deviceId])) : undefined,
           rows => {
-            if (!signal.aborted && !queryClient.getQueryData(queryKey)) {
+            if (!signal.aborted && !hasCards(queryClient.getQueryData<DeviceInventory>(queryKey))) {
               queryClient.setQueryData<DeviceInventory>(queryKey, rows);
             }
           }),
@@ -625,8 +631,7 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
   const waitingChats = [...(data?.waitingChats ?? []).filter(row => !isPushed(row)), ...pushed.flatMap(rows => rows.waitingChats)];
   // Until a computer's rows land, its early count stands in for them in the badge.
   const loadedDevices = new Set(queries.flatMap((result, index) =>
-    result.data && (!result.data.snapshotUnavailable || result.data.items.length > 0 ||
-      result.data.todoChats.length > 0 || result.data.reviewChats.length > 0) ? [deviceScopes[index]?.deviceId] : []));
+    result.data && (!result.data.snapshotUnavailable || hasCards(result.data)) ? [deviceScopes[index]?.deviceId] : []));
   const pendingCount = live && earlyCounts?.scope === scope
     ? deviceScopes.reduce((total, { deviceId, employeeId }) => {
       const entry = earlyCounts.devices[deviceId];

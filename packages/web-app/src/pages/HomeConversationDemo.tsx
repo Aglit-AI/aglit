@@ -4,8 +4,10 @@ import { VoiceWaveButton } from '@aglit-ai/runtime-ui/homepage-demo';
 import './HomeConversationDemo.css';
 
 export const homeConversationExamples = [
-  { agent: 'Maya', device: 'MacBook Pro', prompt: 'Check the release preview.', response: 'The total updates as expected. I saved a screenshot.' },
-  { agent: 'Jules', device: 'Windows PC', prompt: 'Run the release checks.', response: 'Both checks passed. The browser preview is ready to review.' },
+  { agent: 'Maya', device: 'MacBook Pro', prompt: 'How can I customize the robot?', response: 'Try a crown, sunglasses, or a new color. You’ll see the robot change in my browser.' },
+  { agent: 'Jules', device: 'Windows PC', prompt: 'How much are three notebooks?', response: 'Three notebooks cost seventy-two dollars with free shipping. Express delivery adds eight dollars.' },
+  { agent: 'Nora', device: 'Mac Studio', prompt: 'Can I rename the festival?', response: 'Yes. Tell me what to call it, then try the Ocean or Sunset colors.' },
+  { agent: 'Sam', device: 'Windows laptop', prompt: 'How much would 250 tickets bring in?', response: 'At forty dollars per ticket, that would bring in ten thousand dollars.' },
 ] as const;
 
 export function HomeVoiceDemo({ selected }: { selected: number }) {

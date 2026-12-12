@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, Check, Users } from 'lucide-react';
 import { PublicApiClientError } from '@aglit-ai/public-api-client';
-import { buildNativeTeamInvitationUrl, buildEmployeeChatPath } from '@aglit-ai/types';
+import { buildNativeTeamInvitationUrl, buildEmployeeChatPath, isTeamRole, teamRoleDescription, teamRoleLabel } from '@aglit-ai/types';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 
 import { CompanyEmailLoginDialog } from '../CompanyEmailLoginDialog';
@@ -52,7 +52,8 @@ export function TeamInvitationPage({ teamId }: { teamId: string }) {
     setError(null);
     try {
       if (accept) {
-        const invitation = await client.invoke('/companies/teams/:teamId/accept', { teamId });
+        if (screen.kind !== 'invitation') return;
+        const invitation = await client.invoke('/companies/teams/:teamId/accept', { teamId, expectedRevision: screen.invitation.revision });
         if (generation.current === current) setScreen({ kind: 'invitation', invitation });
       } else {
         await client.invoke('/companies/teams/:teamId/reject', { teamId });
@@ -61,6 +62,11 @@ export function TeamInvitationPage({ teamId }: { teamId: string }) {
     } catch (failure) {
       if (generation.current !== current) return;
       if (failure instanceof PublicApiClientError && failure.status === 401) setScreen({ kind: 'sign-in' });
+      else if (failure instanceof PublicApiClientError && failure.status === 409) {
+        setBusy(false);
+        await load();
+        if (generation.current === current + 1) setError('The invitation changed. Review the role before accepting.');
+      }
       else if (unavailable(failure)) setScreen({ kind: 'unavailable' });
       else setError(accept ? 'Couldn’t join the team. Try again.' : 'Couldn’t decline the invitation. Try again.');
     } finally {
@@ -111,7 +117,9 @@ export function TeamInvitationPage({ teamId }: { teamId: string }) {
             {joined && <span className="team-invitation-icon" aria-hidden="true"><Check size={20} /></span>}
             <span>{joined ? 'You’re on the team' : 'Join ' + invite.teamName}</span>
           </h1>
-          <p>{joined ? invite.teamName + ' is now part of your Aglit account.' : 'Accept the invitation to add this team to your Aglit account.'}</p>
+          {isTeamRole(invite.role)
+            ? <p><strong>Your role · {teamRoleLabel[invite.role]}</strong><br />{teamRoleDescription[invite.role]}</p>
+            : <p>Role unavailable. Refresh this page to check your role.</p>}
           {invite.administratorName && <div className="team-invitation-admin">
             <span className="team-invitation-avatar" aria-hidden="true">
               {invite.administratorName.split(/\s+/).slice(0, 2).map(part => Array.from(part)[0]).join('').toUpperCase()}
@@ -121,8 +129,8 @@ export function TeamInvitationPage({ teamId }: { teamId: string }) {
           <div className="team-invitation-actions">
             {joined
               ? <a className="team-invitation-primary" href={openAglit}>{invite.conversation ? 'Continue with ' + invite.managerName : 'Open Aglit'}</a>
-              : <button className="team-invitation-primary" type="button" disabled={busy} onClick={() => void respond(true)}>
-                  {busy ? 'Please wait…' : invite.status === 'eligible' ? 'Join team' : 'Accept invitation'}
+              : <button className="team-invitation-primary" type="button" disabled={busy || !isTeamRole(invite.role)} onClick={() => void respond(true)}>
+                  {busy ? 'Please wait…' : !isTeamRole(invite.role) ? 'Role unavailable' : 'Join as ' + teamRoleLabel[invite.role]}
                 </button>}
             {!joined && invite.canDecline &&
               <button className="team-invitation-text" type="button" disabled={busy} onClick={() => void respond(false)}>Decline invitation</button>}

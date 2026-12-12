@@ -616,8 +616,14 @@ export class RemoteSessionService {
 
   private async finishRevocation(): Promise<void> {
     const summary = this.buildSummarySnapshot(false);
-    for (const handler of this.revocationHandlers) await handler(summary);
+    // A failed stream close must not prevent the other transports from closing.
+    // Snapshot listeners because a successful close may unregister its handler.
+    const cleanup = await Promise.allSettled(
+      [...this.revocationHandlers].map(async handler => handler(summary))
+    );
     this.emitSummaryUpdate();
+    const failed = cleanup.find(result => result.status === 'rejected');
+    if (failed?.status === 'rejected') throw failed.reason;
   }
 
   publishSummaryUpdate(): void {
@@ -961,6 +967,16 @@ export class RemoteSessionService {
     }
 
     return { session: this.toClientSession(matched) };
+  }
+
+  // A member can already be waiting for approval without having an active session.
+  hasPendingClientApproval(otherThan?: string): boolean {
+    const now = Date.now();
+    for (const challenge of this.challenges.values()) {
+      if (challenge.status === 'pending' && challenge.userEmail !== otherThan &&
+          Date.parse(challenge.expiresAt) > now) return true;
+    }
+    return false;
   }
 
   async hasActiveClientSessions(otherThan?: string): Promise<boolean> {
@@ -1567,6 +1583,7 @@ export class RemoteSessionService {
     cutoffMs = Math.max(cutoffMs, await this.readAccountCutoff(email));
     await this.refreshSessionsFromStorage(true);
     let revokedSessions = 0;
+    let revokedChallenges = 0;
     let modified = false;
     const revokedFingerprints = new Set<string>();
     const remainingFingerprints = new Set<string>();
@@ -1587,6 +1604,7 @@ export class RemoteSessionService {
     for (const challenge of this.challenges.values()) {
       if (challenge.userEmail !== email || challenge.status !== 'pending' || Date.parse(challenge.createdAt) > cutoffMs) continue;
       challenge.status = 'revoked';
+      revokedChallenges += 1;
       challenge.revokedAt = this.now();
       challenge.code = null;
       for (const [id, exchange] of this.pairingExchanges) {
@@ -1595,17 +1613,26 @@ export class RemoteSessionService {
       modified = true;
     }
     if (modified) this.markDirty();
-    await this.persistState();
-    recordClientKeyAudit(this.storageManager.userDataPath, { event: 'account_revoked', email, by,
-      cutoff: new Date(cutoffMs).toISOString(), sessions: revokedSessions });
-    // Worker-verified responses carry no device session, so they are ended by account.
-    closeRemoteResponses(email, cutoffMs);
+    const audit = { email, by, cutoff: new Date(cutoffMs).toISOString(), sessions: revokedSessions };
+    // The cutoff is already durable. Close live transports even if saving the
+    // updated session snapshot fails. A failed attempt must still be retried.
+    const responses = closeRemoteResponses(email, cutoffMs);
     const cleanup = await Promise.allSettled([
+      this.persistState().then(() => {
+        recordClientKeyAudit(this.storageManager.userDataPath, { event: 'account_revoked', ...audit });
+      }),
       this.finishRevocation(),
       ...[...this.accountRevocationHandlers].map(async handler => handler(email, cutoffMs)),
     ]);
     const failed = cleanup.find(result => result.status === 'rejected');
+    // Handler completion is a local observation, independent of the last frame
+    // actually delivered to a peer.
+    recordClientKeyAudit(this.storageManager.userDataPath, {
+      event: 'account_cleanup', ...audit, challenges: revokedChallenges, responses: responses.closed,
+      outcome: failed || responses.failed ? 'failed' : 'completed',
+    });
     if (failed?.status === 'rejected') throw failed.reason;
+    if (responses.failed) throw new Error('Remote response cleanup incomplete');
     return revokedSessions;
   }
 

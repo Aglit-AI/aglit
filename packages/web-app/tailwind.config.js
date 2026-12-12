@@ -16,7 +16,7 @@ export default {
       "../runtime-ui/src/components/chat/live-stream/StreamParticipantCursor.tsx",
       "../runtime-ui/src/components/chat/live-stream/StreamPreviewThumbnailFrame.tsx",
       "../runtime-ui/src/components/chat/voice/VoiceWaveButton.tsx",
-      "../runtime-ui/src/components/chat/{text/ChatCard,new-chat/NewChatComposerFrame,shared/ChatParticipantAvatar}.tsx",
+      "../runtime-ui/src/components/chat/{text/ChatCard,new-chat/NewChatComposerFrame,shared/ChatParticipantAvatar,shared/InputOptions,shared/SuggestedReplyChip}.tsx",
       "../host-setup-shared/src/ui/**/*.{js,ts,jsx,tsx}"
     ],
   },

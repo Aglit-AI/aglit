@@ -10,13 +10,13 @@ function createTeamAccessClient(request) {
   return {
     list,
     update,
-    async invite(teamId, email) {
+    async invite(teamId, email, role = 'operator') {
       const snapshot = await list();
       if (!snapshot.humanSession) throw Error('Sign in to Aglit on your own device and invite people in Teams.');
       const team = snapshot.teams.find(team => team.teamId === teamId);
       if (!team || !team.canManage) throw Error('Current team administrator required');
       // Use the revision actually observed; conflicts require an explicit retry.
-      return update({ action: 'invite', teamId, expectedRevision: team.revision, email: email.trim().toLowerCase() });
+      return update({ action: 'invite', teamId, role, expectedRevision: team.revision, email: email.trim().toLowerCase() });
     },
   };
 }

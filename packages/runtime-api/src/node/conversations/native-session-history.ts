@@ -333,7 +333,8 @@ async function prepareNativeHistoryExecutionHome(scope: NativeSessionHistoryScop
   // device index. Keep private config, credentials and original rollout files.
   if (!scope.nativeExecution && !deviceNativeResumeSupported) return;
   await scope.assertCurrent();
-  if (execFileSync(nativeHistoryExecutable(), ['--version'], { encoding: 'utf8', timeout: 5000 }).trim() !== 'codex-cli 0.166.0') {
+  const version = execFileSync(nativeHistoryExecutable(), ['--version'], { encoding: 'utf8', timeout: 5000 }).trim();
+  if (version !== 'codex-cli 0.166.0' && version !== 'codex-cli 0.177.3') {
     if (!scope.nativeExecution) return;
     throw scopeDenied('Qualified native writer-lock protocol required');
   }

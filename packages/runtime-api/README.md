@@ -109,9 +109,10 @@ chat replay. Disconnecting a viewer releases its subscriptions without stopping
 the provider turn; explicit Stop still cancels execution and approval waiting.
 The shared SSE lifecycle owns observer cleanup for both platform bindings.
 
-The Desktop and model-proxy Codex dependency and mobile embedded-source revision
-are pinned to Codex 0.166.0. Source-level checks do not establish physical-device
-or signed-installer acceptance of the upgrade.
+Desktop and the model proxy use the Codex 0.177.3 npm package. Mobile and the
+Dev memory harness build from the independent 0.166.0 Rust revision in
+`provider/codex-release.json`. Their native patches and build receipts require
+separate qualification when changing that revision.
 
 Desktop's remaining EmployeeManagementService still contains authorization,
 timeline projection, previews, notifications and result delivery.

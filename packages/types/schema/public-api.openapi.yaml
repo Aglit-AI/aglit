@@ -1087,7 +1087,16 @@ paths:
                   additionalProperties: false
                   required: [action, teamId, expectedRevision, email]
                   properties:
-                    action: { type: string, enum: [invite, resend_invitation, retry_invitation] }
+                    action: { type: string, enum: [invite] }
+                    role: { $ref: '#/components/schemas/TeamRole' }
+                    teamId: { type: string, minLength: 1, maxLength: 128 }
+                    expectedRevision: { type: integer, minimum: 0 }
+                    email: { type: string, format: email, maxLength: 254 }
+                - type: object
+                  additionalProperties: false
+                  required: [action, teamId, expectedRevision, email]
+                  properties:
+                    action: { type: string, enum: [resend_invitation, retry_invitation] }
                     teamId: { type: string, minLength: 1, maxLength: 128 }
                     expectedRevision: { type: integer, minimum: 0 }
                     email: { type: string, format: email, maxLength: 254 }
@@ -1425,6 +1434,7 @@ paths:
                       ],
                   }
                 value: { type: string, minLength: 1, maxLength: 254 }
+                role: { $ref: '#/components/schemas/TeamRole' }
                 reason:
                   {
                     type: string,
@@ -1504,6 +1514,7 @@ paths:
               properties:
                 enabled: { type: boolean }
                 patterns: { $ref: '#/components/schemas/TeamInviteLinkPatterns' }
+                role: { $ref: '#/components/schemas/TeamInviteLinkRole' }
                 expectedRevision: { type: integer, minimum: 0 }
       responses:
         '200':
@@ -1555,6 +1566,15 @@ paths:
       - { name: teamId, in: path, required: true, schema: { type: string } }
     post:
       operationId: accept_team_invitation
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                expectedRevision: { type: integer, minimum: 0, description: Revision shown when reviewing the invitation. }
       summary: Join using an explicit invitation or current matching link policy for the authenticated email
       responses:
         '200':
@@ -1564,6 +1584,7 @@ paths:
               schema: { $ref: '#/components/schemas/PublicApiTeamInvitation' }
         '401': { description: Authentication required }
         '403': { description: Current email has no pending invitation or eligible pattern }
+        '409': { description: Review the updated invitation before accepting }
         '503': { description: Consistent storage unavailable }
   /api/companies/teams/{teamId}/reject:
     parameters:
@@ -7093,11 +7114,15 @@ components:
       maxItems: 250
       items: { type: string, minLength: 1, maxLength: 254 }
       description: Exact email addresses or exact domains prefixed with @.
+    TeamInviteLinkRole:
+      type: string
+      enum: [viewer, delegator, operator]
     TeamInviteLinkPolicy:
       type: object
       additionalProperties: false
-      required: [enabled, patterns, revision]
+      required: [enabled, patterns, revision, role]
       properties:
+        role: { $ref: '#/components/schemas/TeamInviteLinkRole' }
         enabled: { type: boolean }
         patterns: { $ref: '#/components/schemas/TeamInviteLinkPatterns' }
         revision: { type: integer, minimum: 0 }
@@ -7141,6 +7166,7 @@ components:
         invitationWarning: { type: string }
         inviteLink: { $ref: '#/components/schemas/TeamInviteLinkPolicy' }
         inviteLinkUrl: { type: string, format: uri }
+        inviteLinkRole: { $ref: '#/components/schemas/TeamInviteLinkRole' }
         ownershipRequest: { $ref: '#/components/schemas/TeamOwnershipRequest' }
         taskIds:
           type: object
@@ -7226,8 +7252,9 @@ components:
               deliveryError: { type: string }
     PublicApiTeamInvitation:
       type: object
-      required: [teamId, teamName, managerName, managerEmail, status]
+      required: [teamId, teamName, managerName, managerEmail, status, role, revision]
       properties:
+        role: { $ref: '#/components/schemas/TeamRole' }
         administratorName: { type: string, maxLength: 120 }
         teamId: { type: string }
         teamName: { type: string }

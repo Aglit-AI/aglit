@@ -17,7 +17,10 @@ const namespace = 'security/team-member-removals';
 const cutoffNamespace = 'security/team-member-removal-cutoffs';
 type Applied = Record<string, string>;
 type Cutoffs = Record<string, number>;
-const state = new WeakMap<FileStorageManager, { nextAt: number; running?: Promise<number> }>();
+// The owner hint only selects the refresh cadence. Always resolve the current
+// signed roster again before applying a cutoff.
+type Refresh = { nextAt: number; ownerHint?: string; retryAt?: number; running?: Promise<number> };
+const state = new WeakMap<FileStorageManager, Refresh>();
 type RemovalRead = { scope: string; pending: Promise<number> };
 const removalReads = new WeakMap<FileStorageManager, Map<string, RemovalRead>>();
 
@@ -82,6 +85,7 @@ async function readAndApplyRemovals(storage: FileStorageManager, sessions: Remot
   const applied = await storage.get<Applied>(namespace, teamId) ?? {};
   const cutoffs = await storage.get<Cutoffs>(cutoffNamespace, teamId) ?? {};
   let count = 0;
+  const failures: unknown[] = [];
   for (const { email, revokedAt } of removed) {
     // The computer's own account is never removed through its team roster.
     if (email === owner) continue;
@@ -94,36 +98,57 @@ async function readAndApplyRemovals(storage: FileStorageManager, sessions: Remot
     // Save the cutoff before ending sessions, so an older grant cannot reopen one.
     cutoffs[email] = Math.max(cutoffs[email] ?? 0, cutoff);
     await storage.put(cutoffNamespace, teamId, cutoffs);
-    await sessions.revokeAccount(email, cutoffs[email], `team_removal:${teamId}`);
+    try {
+      await sessions.revokeAccount(email, cutoffs[email], `team_access_cutoff:${teamId}`);
+    } catch (error) {
+      // Keep this cutoff pending without delaying cleanup for other members.
+      failures.push(error);
+      continue;
+    }
     applied[email] = stamp;
     await storage.put(namespace, teamId, applied);
     count += 1;
   }
+  if (failures.length) throw failures[0];
   return count;
 }
 
 /** Keep the existing revocation safeguard only while this device may be serving members. */
 export function reconcileRemovedTeamMembersWhenDue(storage: FileStorageManager, deviceId: () => Promise<string>,
   sessions: RemoteSessionService): Promise<number> {
-  const current = state.get(storage) ?? { nextAt: 0 };
+  const current: Refresh = state.get(storage) ?? { nextAt: 0 };
   state.set(storage, current);
   if (current.running) return current.running;
-  if (Date.now() < current.nextAt) return Promise.resolve(0);
+  if (Date.now() < (current.retryAt ?? 0)) return Promise.resolve(0);
   current.running = (async () => {
     try {
+      const { hasActiveRemoteDesktopViewers } = await import('../core/desktop/remote-desktop-webrtc-service');
+      // A stream or a pending pairing can start during the idle interval.
+      // Use the existing maintenance tick until the stream or challenge ends.
+      const needsPromptRefresh = (owner?: string) =>
+        hasLiveRemoteResponses(owner) || sessions.hasPendingClientApproval(owner) ||
+        hasActiveRemoteDesktopViewers(owner);
+      // A partially completed cleanup may have removed its last visible session.
+      // Retry it even when there is no longer a viewer to trigger the check.
+      const retry = current.retryAt !== undefined;
+      if (!retry && Date.now() < current.nextAt && !needsPromptRefresh(current.ownerHint)) return 0;
       const approved = await approvedEnrollmentTeam(storage);
       const owner = approved?.account?.trim().toLowerCase();
-      const { hasActiveRemoteDesktopViewers } = await import('../core/desktop/remote-desktop-webrtc-service');
-      if (!hasLiveRemoteResponses(owner) && !hasActiveRemoteDesktopViewers(owner) &&
+      current.ownerHint = owner;
+      if (!retry && !needsPromptRefresh(owner) &&
           !await sessions.hasActiveClientSessions(owner)) {
         current.nextAt = Date.now() + RECONCILE_INTERVAL_MS;
         return 0;
       }
-      const count = await reconcileRemovedTeamMembers(storage, await deviceId(), sessions, approved ?? undefined);
+      const id = await deviceId();
+      const team = approved ?? await personalDeviceEnrollmentTeam(storage, id);
+      current.ownerHint = team?.account?.trim().toLowerCase();
+      const count = team ? await reconcileRemovedTeamMembers(storage, id, sessions, team) : 0;
       current.nextAt = Date.now() + RECONCILE_INTERVAL_MS;
+      current.retryAt = undefined;
       return count;
     } catch (error) {
-      current.nextAt = Date.now() + RETRY_AFTER_FAILURE_MS;
+      current.retryAt = Date.now() + RETRY_AFTER_FAILURE_MS;
       throw error;
     } finally {
       current.running = undefined;

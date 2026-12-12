@@ -1,4 +1,5 @@
 import { signedManagedDeviceRequest } from '@aglit-ai/crypto/managed-device-request';
+import { DEFAULT_INVITE_ROLE, isTeamInviteLinkRole } from '@aglit-ai/types';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 import { getPublicApiBaseUrl } from '../../config/remote-config';
 import type { FileStorageManager } from '../core/file-storage-manager';
@@ -20,16 +21,18 @@ export async function syncTeamInviteLink(storage: FileStorageManager, deviceId: 
     ...(requestId ? { method: 'POST', body: { requestId } } : { method: 'GET' }),
     timeoutMs: 5000,
   });
-  const { enabled, patterns, revision } = result;
-  if (typeof enabled !== 'boolean' || typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0 ||
+  // A pre-role registry only supported Operator links.
+  const { enabled, patterns, revision, role = DEFAULT_INVITE_ROLE } = result;
+  if (!isTeamInviteLinkRole(role) || typeof enabled !== 'boolean' || typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0 ||
       !Array.isArray(patterns) || patterns.length > 250 ||
       patterns.some(pattern => typeof pattern !== 'string' || !pattern.length || pattern.length > 254) ||
       (enabled && !patterns.length)) throw Error('Invalid team invite-link response');
-  const value = { enabled, patterns, revision } satisfies Policy;
+  const value = { enabled, patterns, revision, role } satisfies Policy;
   const key = `invite-link:${teamId}`;
   const write = (writes.get(storage) ?? Promise.resolve()).catch(() => undefined).then(async () => {
     const previous = await storage.get<Policy>(ledger, key);
-    if (!previous || value.revision > previous.revision) await storage.put(ledger, key, value);
+    if (!previous || value.revision > previous.revision ||
+        (value.revision === previous.revision && previous.role === undefined)) await storage.put(ledger, key, value);
   });
   writes.set(storage, write);
   await write;

@@ -63,6 +63,13 @@ export async function captureInterruptedComputerUseChats() {
   if (!isComputerUse() && !miniComputerCliRuntime) return [];
   const capture = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
+  function reportRegistryScan(outcome: 'returned' | 'timeout' | 'failed', candidates?: number) {
+    const environment = process.env.AGLIT_DESKTOP_ENVIRONMENT;
+    if (environment !== 'staging' && environment !== 'dev') return;
+    console.info('[Update chat registry scan]', JSON.stringify({
+      observedAt: Date.now(), environment, outcome, candidates,
+    }));
+  }
   try {
     const deadline = new Promise<never>((_resolve, reject) => {
       timer = setTimeout(() => {
@@ -71,10 +78,13 @@ export async function captureInterruptedComputerUseChats() {
         reject(error);
       }, 5000);
     });
-    return await Promise.race([readInterruptedComputerUseInvocations(capture.signal), deadline]);
+    const candidates = await Promise.race([readInterruptedComputerUseInvocations(capture.signal), deadline]);
+    reportRegistryScan('returned', candidates.length);
+    return candidates;
   }
   catch (error) {
     console.warn('[Update chat recovery] Could not read the previous provider registry', error);
+    reportRegistryScan(capture.signal.aborted ? 'timeout' : 'failed');
     return [];
   } finally {
     clearTimeout(timer);

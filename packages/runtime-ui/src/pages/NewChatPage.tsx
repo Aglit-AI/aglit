@@ -1,3 +1,4 @@
+import { ChatDesktopFrame, NewChatWorkspace } from '../components/chat/new-chat/NewChatWorkspace';
 import { bindChatTiming, finishChatTiming, startChatTiming } from '../utils/operationsTiming';
 import { RemoteConnectionFailureDetails } from '../components/RemoteConnectionFailureDetails';
 import { SecureImage } from '../components/shared/SecureMedia';
@@ -2162,8 +2163,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
     []
   );
 
-  const themeSurfaceClassName =
-    "before:absolute before:inset-0 before:bg-[radial-gradient(circle_at_top_right,rgba(23,23,23,0.05),transparent_34%),radial-gradient(circle_at_bottom_left,rgba(115,115,115,0.08),transparent_28%)] before:content-['']";
+
 
   const resolvedDesktopEmployeeId = useDeviceDesktopEmployeeId({
     deviceId: effectiveRemoteDeviceId,
@@ -5363,13 +5363,13 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
 
 
   return (
-    <div
-      className={`aglit-new-chat-surface relative flex h-full min-h-full flex-col overflow-hidden text-neutral-950 ${themeSurfaceClassName} ${
-        isRemoteLaunchedDesktopView ? 'is-remote-launched-desktop' : ''
-      }`}
-      style={usesWindowsDragRegions ? undefined : { WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-    >
-      {streamAudit && streamAudit.deviceId === selectedLiveStreamDeviceId ? (
+    <NewChatWorkspace
+      remoteDesktop={isRemoteLaunchedDesktopView}
+      remoteDisplay={Boolean(vmDisplayVisible && isRemoteLaunchedDesktopView)}
+      fullscreen={Boolean(fullscreenLiveStreamId)}
+      projects={isProjectsPage}
+      usesWindowsDragRegions={usesWindowsDragRegions}
+      overlay={streamAudit && streamAudit.deviceId === selectedLiveStreamDeviceId ? (
         <StreamAuditDialog
           isOpen
           stream={streamAudit.stream}
@@ -5379,15 +5379,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
           onClose={() => setStreamAudit(null)}
         />
       ) : null}
-      <div className="aglit-new-chat-grain pointer-events-none fixed inset-0" />
-      <div
-        className={`aglit-new-chat-main-shell relative z-20 flex h-full min-h-0 w-full flex-col ${
-          fullscreenLiveStreamId && !isProjectsPage
-            ? 'p-0'
-            : 'aglit-new-chat-main-shell-padded px-1 pt-1 sm:px-3.5 sm:pt-2'
-        } ${vmDisplayVisible && isRemoteLaunchedDesktopView ? 'is-remote-launched-desktop' : ''}`}
-      >
-        {isProjectsPage || (!isRemoteLaunchedDesktopView && !fullscreenLiveStreamId) ? (
+      header={isProjectsPage || (!isRemoteLaunchedDesktopView && !fullscreenLiveStreamId) ? (
           <EmployeePageHeader
             selector={null}
             recentChatDeviceId={runtimeDeviceId}
@@ -5417,12 +5409,41 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
             newChatHref={newChatHref}
           />
         ) : null}
+      dialogs={<>
+      {inlineVoiceSession ? (
+        <div className="fixed inset-0 z-50 bg-slate-950">
+          <React.Suspense fallback={<div className="flex h-full items-center justify-center"><div className="aglit-remote-loading-mark" aria-label="Loading Aglit" /></div>}><ChatDialog
+            isOpen={true}
+            onClose={() => setInlineVoiceSession(null)}
+            employeeId={inlineVoiceSession.employeeId}
+            sessionId={inlineVoiceSession.sessionId}
+            mode="voice"
+            allowSessionActions={true}
+            useOverlayChrome={false}
+            useCardChrome={false}
+            containerClassName="flex h-full min-h-0 bg-slate-950"
+            layout="public"
+            allowAgentNavigation={false}
+            headerVariant="publicChat"
+            voiceInputModeOverride="voice"
+            allowAppCapture={true}
+          /></React.Suspense>
+        </div>
+      ) : null}
 
-        <main
-          className={`relative min-h-0 flex-1 ${
-            (vmDisplayVisible && isRemoteLaunchedDesktopView) || fullscreenLiveStreamId ? 'p-0' : 'pb-0 pt-1.5 sm:pt-2'
-          }`}
-        >
+      {todoDialogOpen || todoDialogMounted ? <React.Suspense fallback={null}><TodoListDialog
+        isOpen={todoDialogOpen}
+        onClose={() => setTodoDialogOpen(false)}
+        todos={queuedMessages}
+        sessionId={todoSessionId}
+        onAddTodo={content => {
+          void handleAddTodo(content);
+        }}
+        onCancelTodo={handleCancelTodo}
+        onMarkTodoDone={handleMarkTodoDone}
+      /></React.Suspense> : null}
+      </>}
+    >
           {isProjectsPage ? (
             <React.Suspense fallback={<EmployeeLoadingState />}>
               <ProjectSyncDialog
@@ -5447,26 +5468,16 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
               />
             </React.Suspense>
           ) : (
-            <section
-              data-aglit-mobile-stream-surface="true"
-              data-aglit-dim-desktop-stream={
-                !isElectronDesktopContext() &&
-                !isMobileEmbeddedNewChat &&
-                !isMobileNativeRuntimeView() &&
-                !isRemoteLaunchedDesktopView &&
-                !fullscreenLiveStreamId
-                  ? 'true'
-                  : undefined
-              }
-              className={`aglit-new-chat-desktop-frame ${isMobileNativeRuntimeView() ? 'is-native-mini-computer' : ''} relative flex h-full min-h-0 flex-col overflow-hidden rounded-[12px] border-0 bg-white sm:rounded-[20px] ${
-                rightChatPanelOpen
-                  ? `is-chat-open${showConversationTextOnly ? ' is-chat-only' : ''}`
-                  : ''
-              } ${
-                fullscreenLiveStreamId ? 'is-stream-fullscreen' : ''
-              } ${hasVisibleStreamSurface ? 'has-stream-surface has-mobile-stream' : ''} ${
-                embeddedLiveStreamExpanded ? 'is-mobile-stream-expanded' : ''
-              } ${vmDisplayVisible && isRemoteLaunchedDesktopView ? 'is-remote-launched-desktop' : ''}`}
+            <ChatDesktopFrame
+              dim={!isElectronDesktopContext() && !isMobileEmbeddedNewChat && !isMobileNativeRuntimeView() &&
+                !isRemoteLaunchedDesktopView && !fullscreenLiveStreamId}
+              native={isMobileNativeRuntimeView()}
+              rightChatPanelOpen={rightChatPanelOpen}
+              showConversationTextOnly={showConversationTextOnly}
+              fullscreen={Boolean(fullscreenLiveStreamId)}
+              hasVisibleStreamSurface={hasVisibleStreamSurface}
+              embeddedLiveStreamExpanded={embeddedLiveStreamExpanded}
+              remoteDisplay={Boolean(vmDisplayVisible && isRemoteLaunchedDesktopView)}
               style={
                 {
                   '--aglit-new-chat-panel-width': `${chatPanelWidth}px`,
@@ -5793,42 +5804,8 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                   <NewChatSubmissionPreview submission={pendingSubmission} additionalStreamPreview={compactDesktopPreview} />
                 ) : null}
               </aside>
-            </section>
+            </ChatDesktopFrame>
           )}
-        </main>
-      </div>
-      {inlineVoiceSession ? (
-        <div className="fixed inset-0 z-50 bg-slate-950">
-          <React.Suspense fallback={<div className="flex h-full items-center justify-center"><div className="aglit-remote-loading-mark" aria-label="Loading Aglit" /></div>}><ChatDialog
-            isOpen={true}
-            onClose={() => setInlineVoiceSession(null)}
-            employeeId={inlineVoiceSession.employeeId}
-            sessionId={inlineVoiceSession.sessionId}
-            mode="voice"
-            allowSessionActions={true}
-            useOverlayChrome={false}
-            useCardChrome={false}
-            containerClassName="flex h-full min-h-0 bg-slate-950"
-            layout="public"
-            allowAgentNavigation={false}
-            headerVariant="publicChat"
-            voiceInputModeOverride="voice"
-            allowAppCapture={true}
-          /></React.Suspense>
-        </div>
-      ) : null}
-
-      {todoDialogOpen || todoDialogMounted ? <React.Suspense fallback={null}><TodoListDialog
-        isOpen={todoDialogOpen}
-        onClose={() => setTodoDialogOpen(false)}
-        todos={queuedMessages}
-        sessionId={todoSessionId}
-        onAddTodo={content => {
-          void handleAddTodo(content);
-        }}
-        onCancelTodo={handleCancelTodo}
-        onMarkTodoDone={handleMarkTodoDone}
-      /></React.Suspense> : null}
-    </div>
+    </NewChatWorkspace>
   );
 });

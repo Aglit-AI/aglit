@@ -31,15 +31,24 @@ export function hasLiveRemoteResponses(otherThan?: string): boolean {
 }
 
 /** Ends every open response of that account that started at or before the cutoff. */
-export function closeRemoteResponses(email: string, cutoffMs = Date.now()): number {
+export function closeRemoteResponses(email: string, cutoffMs = Date.now()): { closed: number; failed: number } {
   const set = live.get(email.trim().toLowerCase());
-  if (!set) return 0;
+  if (!set) return { closed: 0, failed: 0 };
   let closed = 0;
+  let failed = 0;
   for (const entry of [...set]) {
     if (entry.startedAt > cutoffMs) continue;
+    try {
+      entry.res.destroy();
+    } catch {
+      if (!entry.res.destroyed && !entry.res.writableEnded) {
+        // Leave an open response tracked for the next reconciliation.
+        failed += 1;
+        continue;
+      }
+    }
     set.delete(entry);
     closed += 1;
-    try { entry.res.destroy(); } catch { /* Already closed. */ }
   }
-  return closed;
+  return { closed, failed };
 }
