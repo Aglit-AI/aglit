@@ -86,7 +86,11 @@ function buildWithReleaseSigner(use) {
 }
 const PLAY_CONSOLE_REVIEW_SCRIPT = path.join(__dirname, 'google-play-console-review.js');
 const REPO_ROOT = path.join(__dirname, '..', '..', '..');
-const LOCAL_GRADLE_HOME = path.join(REPO_ROOT, '.gradle-local');
+// Match the Staging APK builder on the same Pipeline account. Rebuilding
+// the Gradle cache under the source tree duplicated over 2 GB on Mike.
+const DEFAULT_GRADLE_HOME = process.platform === 'darwin' && process.env.AGLIT_PIPELINE_RUN_ID
+  ? path.join(os.homedir(), '.gradle')
+  : path.join(REPO_ROOT, '.gradle-local');
 
 function log(message) {
   console.log(`📱 [Android Deploy] ${message}`);
@@ -645,7 +649,7 @@ function ensureReleaseKeystore() {
 function cleanBuild(signer = {}) {
   log('Cleaning previous builds...');
   const gradlew = process.platform === 'win32' ? 'gradlew.bat' : './gradlew';
-  const env = { GRADLE_USER_HOME: process.env.GRADLE_USER_HOME || LOCAL_GRADLE_HOME };
+  const env = { GRADLE_USER_HOME: process.env.GRADLE_USER_HOME || DEFAULT_GRADLE_HOME };
   if (signer.ANDROID_RELEASE_KEYSTORE_PATH) {
     env.ANDROID_RELEASE_KEYSTORE_PATH = signer.ANDROID_RELEASE_KEYSTORE_PATH;
     env.AGLIT_PIPELINE_REQUIRE_RELEASE_SIGNER = '1';
@@ -700,7 +704,7 @@ function buildAAB(signer = {}) {
     env.ANDROID_HOME = androidHome;
     env.ANDROID_SDK_ROOT = androidHome;
   }
-  env.GRADLE_USER_HOME = process.env.GRADLE_USER_HOME || LOCAL_GRADLE_HOME;
+  env.GRADLE_USER_HOME = process.env.GRADLE_USER_HOME || DEFAULT_GRADLE_HOME;
   env.EXPO_PROJECT_ROOT = expoProjectRoot;
   env.EXPO_NO_METRO_WORKSPACE_ROOT = '1';
   env.NODE_ENV = process.env.NODE_ENV || 'production';
@@ -775,7 +779,7 @@ function buildAPK({ qaDebugSigning = false, signer = {} } = {}) {
     env.ANDROID_HOME = androidHome;
     env.ANDROID_SDK_ROOT = androidHome;
   }
-  env.GRADLE_USER_HOME = process.env.GRADLE_USER_HOME || LOCAL_GRADLE_HOME;
+  env.GRADLE_USER_HOME = process.env.GRADLE_USER_HOME || DEFAULT_GRADLE_HOME;
   env.EXPO_PROJECT_ROOT = expoProjectRoot;
   env.EXPO_NO_METRO_WORKSPACE_ROOT = '1';
   env.NODE_ENV = process.env.NODE_ENV || 'production';
