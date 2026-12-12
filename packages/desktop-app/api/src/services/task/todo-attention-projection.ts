@@ -495,13 +495,16 @@ export class TodoAttentionProjection {
 }
 
 /** Only rows inside the reader's authorized scope leave the device. */
-export function scopeTodoAttention(
+export async function scopeTodoAttention(
   attention: TodoAttention,
-  canDeliver: (sessionId: string, employeeId: string) => boolean
-): TodoAttention {
-  return {
-    openTodoChats: attention.openTodoChats.filter(row => canDeliver(row.sessionId, row.employeeId)),
-    reviewChats: attention.reviewChats.filter(row => canDeliver(row.sessionId, row.employeeId)),
-    waitingChats: attention.waitingChats.filter(row => canDeliver(row.sessionId, row.employeeId)),
+  canDeliver: (sessionId: string, employeeId: string) => Promise<boolean>
+): Promise<TodoAttention> {
+  const filter = async <T extends { sessionId: string; employeeId: string }>(rows: T[]) => {
+    const allowed = await Promise.all(rows.map(row => canDeliver(row.sessionId, row.employeeId)));
+    return rows.filter((_, index) => allowed[index]);
   };
+  const [openTodoChats, reviewChats, waitingChats] = await Promise.all([
+    filter(attention.openTodoChats), filter(attention.reviewChats), filter(attention.waitingChats),
+  ]);
+  return { openTodoChats, reviewChats, waitingChats };
 }

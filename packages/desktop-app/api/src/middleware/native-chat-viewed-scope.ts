@@ -20,7 +20,7 @@ export async function nativeChatViewedScope(storage: FileStorageManager, input: 
   const owner = await readComputerUseHistoryOwner(storage.userDataPath, input.deviceId, input.employeeId) ??
     await readInstalledDesktopOwner(storage, input.deviceId, input.employeeId);
   const allowed = owner?.email.trim().toLowerCase() === input.participantEmail ||
-    (delivery && canReceiveSessionAttention(storage, { employeeId: input.employeeId,
+    (delivery && await canReceiveSessionAttention(storage, { employeeId: input.employeeId,
       sessionId: native.scope.sourceSessionId, viewerEmail: input.participantEmail,
       localOwnerEmail: input.localOwnerEmail, recipientEmails: [] }));
   if (!allowed) return null;

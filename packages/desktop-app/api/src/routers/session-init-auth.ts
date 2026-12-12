@@ -23,6 +23,8 @@ export function readVerifiedSquadCreationScope(req: Request): VerifiedSquadCreat
   if (encoded === undefined && req.query.squadTeamId === undefined) return undefined;
   if (typeof encoded !== 'string' || encoded.length > 2048 || req.method !== 'POST') return null;
 
+  const automatic = req.query.squadAuto === '1' && req.query.squadTeamId === undefined;
+  if (req.body?.forkSessionId || req.body?.projectOncallId || (automatic && req.body?.userInitiated !== true)) return null;
   const email = readAuthenticatedInitRemoteAuth(req)?.userEmail;
   if (!email) return null;
   const verification = verifyRemoteWorkerIdentity(req, { email, userId: null, authMode: 'email' });
@@ -34,7 +36,7 @@ export function readVerifiedSquadCreationScope(req: Request): VerifiedSquadCreat
     const { companyId, teamId, deviceId, ownerUserId, ownerEmail, sessionId, proof } = scope as Record<string, unknown>;
     if (typeof companyId !== 'string' || !companyId || typeof teamId !== 'string' || !teamId ||
         typeof deviceId !== 'string' || !deviceId || deviceId !== getLocalSessionDeviceId() ||
-        typeof ownerUserId !== 'string' || !ownerUserId || ownerEmail !== email || teamId !== req.query.squadTeamId ||
+        typeof ownerUserId !== 'string' || !ownerUserId || ownerEmail !== email || (!automatic && teamId !== req.query.squadTeamId) ||
         typeof sessionId !== 'string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(sessionId) ||
         typeof proof !== 'string' || !/^[A-Za-z0-9_-]{342,1024}$/.test(proof)) return null;
     return { companyId, teamId, deviceId, ownerUserId, ownerEmail, sessionId, proof };

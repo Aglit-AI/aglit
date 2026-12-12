@@ -12,6 +12,7 @@ import { customerGuestConsoleReceipt } from '../services/sdk/customer-guest-cons
 import { resolveInitSessionEmployeeId } from '../services/chat/session-init-agent-resolver';
 import { createChatViewedUpdateHandler } from './chat-viewed-update-handler';
 import { createChatStarPreferencesHandler } from './chat-star-preferences-handler';
+import { loadCurrentSquadRoster } from '../services/remote/squad-roster-client';
 import { findNotificationPresentation } from '../services/remote/notification-presentation-journal';
 import { approvalOversightDecisionBlock, createApprovalOversightHandlers } from './approval-oversight-handler';
 import { createCodexNativeVoiceHandler, prepareInitializedNativeVoice } from './codex-native-voice-handler';
@@ -584,37 +585,38 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         return;
       }
 
-      const canDeliverSession = (
+      const canDeliverSession = async (
         sessionId: string | undefined,
         employeeId: string | undefined
-      ): boolean => {
+      ): Promise<boolean> => {
         if (!sessionId) return false;
         const localScope=customerGuestConsoleReceipt(req);
         if(localScope)return Boolean(employeeId&&localScope.canReadSession(sessionId,employeeId));
         const scope = remoteReq.authorizedSessionEventScope;
         if (!scope) return !remoteReq.remoteUser && !remoteReq.remoteSession;
         return (
-          !!employeeId && !!scope.canAccessAttention?.({ employeeId, sessionId, recipientEmails: [] })
+          !!employeeId && !!(await scope.canAccessAttention?.({ employeeId, sessionId, recipientEmails: [] }))
         );
       };
 
       // Send initial list of active sessions. Do not filter by agent ID here:
       // remote scoped chats can involve legacy, scoped, and primary assistant
       // agent IDs while still referring to the same live session surface.
-      const initialSessions = getActiveProviderInvocations().filter(session =>
-        canDeliverSession(session.sessionId, session.employeeId)
-      );
+      const filterSessions = async (sessions: ActiveSessionSnapshot[]) => {
+        const allowed = await Promise.all(sessions.map(session =>
+          canDeliverSession(session.sessionId, session.employeeId)));
+        return sessions.filter((_, index) => allowed[index]);
+      };
       if (String(req.query.todoAttention) === 'true') {
         const follow = String(req.query.follow) === 'true';
         let lastFrame = '';
         // Each frame is a full scoped inventory; identical frames are not re-sent.
         const writeAttention = async (rowsOnly = false): Promise<boolean> => {
-          const sessions = getActiveProviderInvocations().filter(session =>
-            canDeliverSession(session.sessionId, session.employeeId));
+          const sessions = await filterSessions(getActiveProviderInvocations());
           let frame: Record<string, unknown>;
           try {
             const inventory = await (rowsOnly ? todoAttentionProjection.readRows() : todoAttentionProjection.read());
-            const rows = scopeTodoAttention(inventory, canDeliverSession);
+            const rows = await scopeTodoAttention(inventory, canDeliverSession);
             frame = { type: 'sessions', sessions, ...rows, ...(follow ? { follow: true } : {}) };
           } catch {
             frame = { type: 'sessions', sessions, todoAttentionIncomplete: true, ...(follow ? { follow: true } : {}) };
@@ -679,6 +681,8 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
             ? [session, projectNativeActivity(session, sourceId, threadId)]
             : [session];
         });
+      const initialSessions = await filterSessions(getActiveProviderInvocations());
+      if (res.destroyed || res.writableEnded) return;
       writeRemoteSseData(remoteReq, res, { type: 'sessions', sessions: includeNativeActivity(initialSessions) });
 
       let cleanedUp = false;
@@ -712,18 +716,20 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       };
 
       // Create subscriber for updates.
-      subscriber = (sessions: any[], changeReason: ActiveSessionsChangeReason) => {
+      let snapshotRevision = 0;
+      subscriber = async (sessions: ActiveSessionSnapshot[], changeReason: ActiveSessionsChangeReason) => {
         if (res.writableEnded) {
           cleanup();
           return;
         }
         void synchronizeOwners();
+        const revision = ++snapshotRevision;
+        const visible = await filterSessions(sessions);
+        if (cleanedUp || revision !== snapshotRevision) return;
         if (
           !writeRemoteSseData(remoteReq, res, {
             type: 'sessions',
-            sessions: includeNativeActivity(sessions.filter(session =>
-              canDeliverSession(session.sessionId, session.employeeId)
-            )),
+            sessions: includeNativeActivity(visible),
           })
         ) {
           cleanup();
@@ -743,9 +749,9 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
 
       activeSessionsStreamSubscribers.add(subscriber);
       // Global session events (tool approvals, stops, etc.) - makes active stream the SSOT
-      globalSub = (sid, aid, evt) => {
+      globalSub = async (sid, aid, evt) => {
         if (cleanedUp) return;
-        if (!canDeliverSession(sid, aid)) return;
+        if (evt.type !== 'chat_attention' && !await canDeliverSession(sid, aid)) return;
         if (evt.type === 'task_chat_ready' || evt.type === 'chat_attention') {
           const data = evt.data as Record<string, unknown> | undefined;
           const scope = remoteReq.authorizedSessionEventScope;
@@ -765,7 +771,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
             if (
               !Array.isArray(audience?.recipientEmails) ||
               !audience.recipientEmails.every((email: unknown) => typeof email === 'string') ||
-              !scope.canAccessAttention?.({
+              !await scope.canAccessAttention?.({
                 employeeId: aid,
                 sessionId: sid,
                 recipientEmails: audience.recipientEmails,
@@ -774,6 +780,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
               return;
           }
         }
+        if (cleanedUp) return;
         // Dedupe only events with a producer timestamp. Identical unsequenced text
         // fragments can be legitimate consecutive deltas and must remain intact.
         const timing = evt.__serverTiming as { emittedAt?: unknown } | undefined;
@@ -1460,11 +1467,19 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
           ? context.nativeSourceSessionId
           : conversation.id;
         if (localScope && !localScope.canReadSession(sourceId, nativeEmployeeId)) return;
+        // Only the selected delivery thread inherits the signed chat's audience.
+        if (context.nativeSelected === true && typeof context.nativeSourceSessionId === 'string') {
+          const sessionConfig = readSessionConfig(getAgentSessionPath(storageManager, nativeEmployeeId, sourceId, { ensureParent: false }));
+          const squad = await loadCurrentSquadRoster({
+            userDataPath: storageManager.userDataPath, sessionId: sourceId, sessionConfig,
+          });
+          if (squad?.length) conversation.sessionContext = { ...context, squadParticipantEmails: squad };
+        }
         // Router HMR can precede the next shared history-service generation.
         const preview = await chatHistoryService.readNativeRecentSavedPreview?.(
           nativeEmployeeId, conversation.id, sourceId
         );
-        if (preview) context.recentPreviewFramePath = preview;
+        if (preview) conversation.sessionContext.recentPreviewFramePath = preview;
       }));
 
       const employee = await employeeManagementService.getAgent(nativeEmployeeId, { skipProviderHydration: true });
@@ -1697,6 +1712,9 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       if (ownsDelivery && sessionPath) {
         const config = readSessionConfig(sessionPath);
         if (config) {
+          const squad = await loadCurrentSquadRoster({
+            userDataPath: storageManager.userDataPath, sessionId: deliverySessionId, sessionConfig: config,
+          });
           const directory = config.workingDirectorySource === 'user' || config.syncedProject || config.reassignedProject
             ? toTrimmedString(config.workingDirectory) ?? toTrimmedString(config.project)
             : undefined;
@@ -1704,6 +1722,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
             ...conversation,
             sessionContext: {
               ...conversation.sessionContext,
+              ...(squad?.length ? { squadParticipantEmails: squad } : {}),
               projectFolderName: directory ? path.basename(directory) || null : null,
             },
           };
@@ -1950,7 +1969,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       const decisionGuard = async () => {
         const snapshot = await readOversight(scope);
         const original = toolApprovalService.getPendingApproval(id);
-        if (approvalOversightDecisionBlock(scope, snapshot) ||
+        if (await approvalOversightDecisionBlock(scope, snapshot) ||
             wasSessionUserCancelled(scope.sessionId) || !original ||
             original.employeeId !== scope.employeeId || original.sessionId !== scope.sessionId ||
             original.pausedType === 'manual') throw new Error('Original decision is held or denied');
@@ -2051,7 +2070,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
             await native.assertCurrent();
             if (!native.canReadSession(sessionId, employeeId)) throw new Error('Chat access denied');
           } else if (remote) {
-            if (remote.deviceId !== deviceId || !remote.canAccessAttention?.({ sessionId, employeeId, recipientEmails: [] })) {
+            if (remote.deviceId !== deviceId || !await remote.canAccessAttention?.({ sessionId, employeeId, recipientEmails: [] })) {
               throw new Error('Chat access denied');
             }
           } else {

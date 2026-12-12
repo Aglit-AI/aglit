@@ -24,7 +24,8 @@ export function SessionParticipantsTab({ sessionId, employeeId, deviceId, taskId
     ? selectScopedConversation(state.conversations, sessionId, { employeeId, deviceId }) : null);
   const emails = normalizeParticipantEmails(conversation?.sessionContext?.participantEmails);
   const creatorEmail = requesterEmailFromSession(conversation?.sessionContext);
-  const invitedEmails = emails.filter(value => value !== creatorEmail);
+  const squad = normalizeParticipantEmails(conversation?.sessionContext?.squadParticipantEmails);
+  const invitedEmails = [...new Set([...emails, ...squad])].filter(value => value !== creatorEmail);
   const [email, setEmail] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -64,12 +65,13 @@ export function SessionParticipantsTab({ sessionId, employeeId, deviceId, taskId
         (item.deviceId ?? null) === (deviceId ?? null));
       if (chat) dock.updateChat(chat, {
         participants: participantsFromSession({ employeeId, agentName: conversation.agentName,
-          sessionContext: { participantEmails: savedEmails },
+          sessionContext: { participantEmails: savedEmails, squadParticipantEmails: squad },
           existing: chat.participants.filter(item => !normalizeParticipantEmail(item.id)),
         }),
       });
       setEmail('');
-      setNotice(action === 'add_participant' ? 'Participant added.' : 'Participant removed.');
+      setNotice(action === 'add_participant' ? 'Participant added.'
+        : squad.includes(value) ? 'Invitation removed. This person still belongs to your squad.' : 'Participant removed.');
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Participant update failed.');
     } finally {
@@ -81,7 +83,7 @@ export function SessionParticipantsTab({ sessionId, employeeId, deviceId, taskId
   const addParticipant = () => {
     const value = normalizeParticipantEmail(email);
     if (!value) { setError('Enter a valid email address.'); return; }
-    if (emails.includes(value)) { setError('This person is already in the chat.'); return; }
+    if (emails.includes(value) || squad.includes(value)) { setError('This person is already in the chat.'); return; }
     void mutateParticipant('add_participant', value);
   };
 
@@ -125,10 +127,11 @@ export function SessionParticipantsTab({ sessionId, employeeId, deviceId, taskId
           <div key={value} className="flex items-center justify-between gap-2 rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2">
             <div className="min-w-0"><div className="truncate text-xs font-medium">{participantDisplayName(value)}</div>
               <div className="truncate text-[11px] text-neutral-500">{value}</div></div>
-            <button type="button" onClick={() => void mutateParticipant('remove_participant', value)} disabled={busy}
+            {squad.includes(value) && <span className="ml-auto text-xs text-neutral-500">Squad</span>}
+            {emails.includes(value) && <button type="button" onClick={() => void mutateParticipant('remove_participant', value)} disabled={busy}
               aria-label={`Remove ${value}`} className="rounded-full p-2 text-neutral-500 hover:bg-neutral-200 disabled:opacity-50">
               <Trash2 className="h-3.5 w-3.5" />
-            </button>
+            </button>}
           </div>
         )) : !creatorEmail ? <div className="rounded-xl border border-dashed border-neutral-200 p-8 text-center text-xs text-neutral-500">No invited emails yet.</div> : null}
       </div>

@@ -847,6 +847,11 @@ export async function teamManagementBrowser(management: typeof managementCompone
             } catch (failure) {
               busy(false);
               error.textContent = failure instanceof Error ? failure.message : 'The squad could not be saved. Refresh and try again.';
+              if (isConfirmIdentityRequired(failure)) {
+                const verify = confirmButton();
+                verify.type = 'button';
+                error.append(' ', verify);
+              }
             }
           };
           if (squad) {
@@ -889,6 +894,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
             append(contents, el('p', 'No squads yet. A squad is a group of people on this team who share chats and notifications.', 'team-squad-empty'));
             return;
           }
+          append(contents, el('p', 'New chats automatically include people who share a squad with the starter on this team. They receive updates according to their notification settings.', 'team-squad-empty'));
           const list = el('ul', undefined, 'team-squad-rows');
           list.setAttribute('aria-label', squadTeam.teamName + ' squads');
           for (const squad of result.squads) {

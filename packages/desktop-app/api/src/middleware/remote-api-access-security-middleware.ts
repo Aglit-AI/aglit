@@ -95,7 +95,7 @@ export interface RemoteAccessRequest extends SubdomainRequest {
     employeeId: string;
     sessionId: string;
     actorEmail: string;
-    canAccessSession(): boolean;
+    canAccessSession(): Promise<boolean>;
   }>;
   /** Set only after authentication, encrypted request validation and session authorization. */
   authorizedAssetRead?: ParsedSessionAssetReference;
@@ -116,7 +116,7 @@ export interface RemoteAccessRequest extends SubdomainRequest {
       employeeId: string;
       sessionId: string;
       recipientEmails: readonly string[];
-    }) => boolean;
+    }) => Promise<boolean>;
   };
   /** Private native binding produced only after consolidated authorization. */
   registeredDeviceTarget?: {
@@ -1624,7 +1624,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
                 employeeId, sessionId, participantEmail, localOwnerEmail })
             : null;
           if (
-            !nativeViewed && !canReceiveSessionAttention(attentionStorage, {
+            !nativeViewed && !await canReceiveSessionAttention(attentionStorage, {
               employeeId,
               sessionId,
               viewerEmail: participantEmail,
@@ -1653,9 +1653,9 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           ) {
             req.authorizedSessionEventScope = {
               deviceId: requestedDeviceId,
-              canAccessAttention: input => {
+              canAccessAttention: async input => {
                 try {
-                  return canReceiveSessionAttention(attentionStorage, {
+                  return await canReceiveSessionAttention(attentionStorage, {
                     ...input,
                     viewerEmail: req.remoteUser?.email ?? '',
                     localOwnerEmail,
@@ -1699,7 +1699,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
                 authorizedEmployeeId: employeeId,
                 requirePersistedScope: true,
               });
-              if (!canAccessAttention({
+              if (!await canAccessAttention({
                 employeeId, sessionId, recipientEmails: [],
               })) throw new Error('Denied');
             } catch {
@@ -1708,7 +1708,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
             }
             req.authorizedApprovalOversight = Object.freeze({
               deviceId: requestedDeviceId, employeeId, sessionId, actorEmail,
-              canAccessSession: () => requestedDeviceId === getLocalSessionDeviceId() &&
+              canAccessSession: async () => requestedDeviceId === getLocalSessionDeviceId() &&
                 req.remoteUser?.email?.trim().toLowerCase() === actorEmail &&
                 canAccessAttention({ employeeId, sessionId, recipientEmails: [] }),
             });

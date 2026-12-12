@@ -7,7 +7,7 @@ import { validateGeneratedToolInput } from '../../../tool-input-schema-validatio
 import { FileStorageManager } from '../../../../core/file-storage-manager';
 import { PausedToolService } from '../../../../../runtime/desktop-approvals';
 import { currentModelOwner } from '../../../../provider/user-model-connections';
-import { canReceiveSessionAttention, resolveNotificationSessionScope } from '../../../../remote/notification-session-scope';
+import { canReceiveSessionAttention, resolveCurrentNotificationSessionScope } from '../../../../remote/notification-session-scope';
 
 /** Read only. Decisions continue through the original native approval boundary. */
 export async function listPendingRequests(args: Extract<P1ChatInput, { action: 'list_pending_requests' }>, context?: ToolExecutionContext) {
@@ -33,10 +33,10 @@ export async function listPendingRequests(args: Extract<P1ChatInput, { action: '
     try {
       assertCanonicalChatScope({ userDataPath: storage.userDataPath, sessionId: target.sessionId,
         authorizedEmployeeId: target.employeeId, requirePersistedScope: true });
-      if (!canReceiveSessionAttention(storage, { ...target, viewerEmail: actor,
+      if (!await canReceiveSessionAttention(storage, { ...target, viewerEmail: actor,
         localOwnerEmail: owner.email, recipientEmails: [] })) continue;
     } catch { continue; }
-    const audience = resolveNotificationSessionScope(storage, target.employeeId, target.sessionId);
+    const audience = await resolveCurrentNotificationSessionScope(storage, target.employeeId, target.sessionId);
     if (audience.deviceId && audience.deviceId !== deviceId) continue;
     conversations.push({ id: target.sessionId, employeeId: target.employeeId,
       messages: [], toolExecutions: [], pendingApprovals: approvals,

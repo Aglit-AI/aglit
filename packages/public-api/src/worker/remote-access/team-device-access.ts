@@ -48,21 +48,28 @@ export async function authorizedDevicesInTeam(env: Env, team: TeamDefinition, de
   return new Set((await authorizedDeviceRolesInTeam(env, team, deviceIds, email)).keys());
 }
 
-export async function resolveSquadCreationScope(context: Context, env: Env, selectedTeamId: string) {
-  if (!selectedTeamId || context.req.method !== 'POST' || !hasAuthorizedRemoteContext(context)) return;
+export async function resolveSquadCreationScope(context: Context, env: Env, selectedTeamId?: string) {
+  if (context.req.method !== 'POST' || !hasAuthorizedRemoteContext(context)) return;
   const { principal, selectedDevice, allowedDeviceIds } = getAuthorizedRemoteContext(context);
   if (principal.kind !== 'human' || principal.sessionComputerId || principal.mechanism === 'impersonation' ||
       !principal.csrfValidated ||
       !selectedDevice || !allowedDeviceIds.includes(selectedDevice.deviceId)) return;
 
-  const team = await teamDefinition(env, selectedTeamId);
-  if (!team || team.teamId !== selectedTeamId || !team.companyId) return;
-
   const deviceId = selectedDevice.deviceId;
+  // Never infer a team from an account default or a device with ambiguous ownership.
+  const candidates = selectedTeamId ? [await teamDefinition(env, selectedTeamId)] : await teamsForDevice(env, deviceId);
+  const team = candidates.length === 1 ? candidates[0] : undefined;
+  if (!team?.companyId || (selectedTeamId && team.teamId !== selectedTeamId)) return;
   const ownerEmail = principal.actor.email.trim().toLowerCase();
   const ownerUserId = principal.actor.id;
   if (!ownerEmail || !ownerUserId || !(await authorizedDevicesInTeam(env, team, [deviceId], ownerEmail)).has(deviceId)) return;
 
+  if (!selectedTeamId) {
+    const { squads } = await requestTeamPolicy<{ squads: { memberEmails: string[] }[] }>(
+      env, team, { action: 'list_squads', email: ownerEmail }
+    );
+    if (!squads.some(squad => squad.memberEmails.includes(ownerEmail))) return;
+  }
   return { companyId: team.companyId, teamId: team.teamId, deviceId, ownerUserId, ownerEmail };
 }
 

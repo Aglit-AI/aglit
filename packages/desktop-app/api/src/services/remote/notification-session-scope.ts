@@ -2,6 +2,7 @@ import { employeeStoragePath, readInstalledEmployeeIdentity, assertInstalledEmpl
 import * as fs from 'fs';
 import * as path from 'path';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
+import { loadCurrentSquadRoster } from './squad-roster-client';
 import { readRemoteDeviceIdentity } from './remote-device-identity';
 import { currentModelOwner } from '../provider/user-model-connections';
 
@@ -138,7 +139,8 @@ const readLinkedTaskRecord = (
 
 const readInheritedTaskParticipants = (
   storageManager: FileStorageManager,
-  task: UnknownRecord
+  task: UnknownRecord,
+  collect?: (sessionId: string, config: UnknownRecord) => void
 ): string[] => {
   const participants = new Set<string>();
   const visited = new Set<string>();
@@ -152,6 +154,7 @@ const readInheritedTaskParticipants = (
     const config = sessionId && employeeId
       ? asRecord(readSessionConfig(employeeStoragePath(PathManager.getUserDataPath(), employeeId, 'sessions', sessionId)))
       : null;
+    if (sessionId && config?.squadCreationScope) collect?.(sessionId, config);
     for (const email of normalizeNotificationRecipientEmails(config?.participantEmails)) participants.add(email);
     const parentId = readNonEmptyString(current.parentTaskId);
     if (!parentId) {
@@ -169,7 +172,8 @@ const readInheritedTaskParticipants = (
 export function resolveNotificationSessionScope(
   storageManager: FileStorageManager,
   employeeId: string,
-  sessionId: string
+  sessionId: string,
+  collect?: (sessionId: string, config: UnknownRecord) => void
 ): NotificationSessionScope {
   if (!/^[A-Za-z0-9_-]+$/.test(employeeId) || !/^[A-Za-z0-9_-]+$/.test(sessionId)) {
     return { allowedNotificationRecipientEmails: [] };
@@ -183,6 +187,7 @@ export function resolveNotificationSessionScope(
   if (!configRecord || (configRecord.employeeId && configRecord.employeeId !== employeeId)) {
     return { allowedNotificationRecipientEmails: [] };
   }
+  if (configRecord.squadCreationScope) collect?.(sessionId, configRecord);
   const linkedTaskRecord = readLinkedTaskRecord(storageManager, readLinkedTaskId(configRecord));
   const requestedByEmail =
     readRequestedByEmail(linkedTaskRecord) ?? readRequestedByEmail(configRecord) ??
@@ -195,7 +200,7 @@ export function resolveNotificationSessionScope(
   ];
   const participants = normalizeNotificationRecipientEmails(configRecord.participantEmails);
   const allowedNotificationRecipientEmails = linkedTaskRecord?.parentTaskId
-    ? readInheritedTaskParticipants(storageManager, linkedTaskRecord)
+    ? readInheritedTaskParticipants(storageManager, linkedTaskRecord, collect)
     : Array.from(new Set([
         ...resolveAllowedNotificationRecipientEmails({
           requestedByEmail,
@@ -216,6 +221,23 @@ export function resolveNotificationSessionScope(
       ? { allowedNotificationRecipientEmails }
       : {}),
   };
+}
+
+/** Derive live subscriptions separately. Never copy the result into session
+ * config or a delegated task, where it would survive a membership change. */
+export async function resolveCurrentNotificationSessionScope(
+  storageManager: FileStorageManager, employeeId: string, sessionId: string, viewer?: string
+): Promise<NotificationSessionScope> {
+  const sources = new Map<string, UnknownRecord>();
+  const scope = resolveNotificationSessionScope(storageManager, employeeId, sessionId,
+    (id, config) => sources.set(id, config));
+  const recipients = scope.allowedNotificationRecipientEmails;
+  if (!sources.size || !recipients?.length || (viewer && recipients.includes(viewer))) return scope;
+  const rosters = await Promise.all([...sources].map(([id, sessionConfig]) =>
+    loadCurrentSquadRoster({ sessionConfig, sessionId: id, userDataPath: storageManager.userDataPath })));
+  return { ...scope, allowedNotificationRecipientEmails: [...new Set([
+    ...recipients, ...rosters.flatMap(emails => emails ?? []),
+  ])] };
 }
 
 /** Notifications belong to the current signed-in account on this original installation.
@@ -241,7 +263,7 @@ export async function resolveLocalAttentionOwner(
 
 
 /** Canonical per-session audience check used by consolidated remote middleware. */
-export function canReceiveSessionAttention(
+export async function canReceiveSessionAttention(
   storageManager: FileStorageManager,
   input: {
     employeeId: string;
@@ -250,7 +272,7 @@ export function canReceiveSessionAttention(
     localOwnerEmail?: string;
     recipientEmails: readonly string[];
   }
-): boolean {
+): Promise<boolean> {
   const viewer = input.viewerEmail.trim().toLowerCase();
   if (!NOTIFICATION_RECIPIENT_EMAIL_PATTERN.test(viewer) ||
       !/^[a-zA-Z0-9_-]+$/.test(input.employeeId) ||
@@ -259,10 +281,9 @@ export function canReceiveSessionAttention(
   const sessionPath = employeeStoragePath(PathManager.getUserDataPath(), input.employeeId, 'sessions', input.sessionId);
   const config = asRecord(readSessionConfig(sessionPath));
   if (!config || (config.employeeId && config.employeeId !== input.employeeId)) return false;
-  const scope = resolveNotificationSessionScope(storageManager, input.employeeId, input.sessionId);
-
   const publishedRecipients = normalizeNotificationRecipientEmails(input.recipientEmails);
   if (input.recipientEmails.length > 0 && !publishedRecipients.includes(viewer)) return false;
+  const scope = await resolveCurrentNotificationSessionScope(storageManager, input.employeeId, input.sessionId, viewer);
   const currentRecipients = scope.allowedNotificationRecipientEmails ?? [];
   const remoteAuth = asRecord(config.remoteAuth);
   const sessionUser = readNonEmptyString(remoteAuth?.userEmail)?.toLowerCase();

@@ -49,7 +49,7 @@ export function prepareInitializedNativeVoice(
       await native.assertCurrent();
       if (!native.canReadSession(sessionId, employeeId)) throw new Error('Original chat authority required');
     } else if (!remote || remote.deviceId !== getLocalSessionDeviceId() ||
-               !remote.canAccessAttention?.({ sessionId, employeeId, recipientEmails: [] })) {
+               !await remote.canAccessAttention?.({ sessionId, employeeId, recipientEmails: [] })) {
       throw new Error('Original chat authority required');
     }
     if (wasSessionUserCancelled(sessionId)) throw new Error('Stopped native chat');
@@ -92,7 +92,7 @@ export function createCodexNativeVoiceHandler(storage: FileStorageManager, stop:
         if (!native.canReadSession(sessionId, employeeId)) throw new Error('Original chat authority required');
       } else if (remote) {
         if ((req as RemoteAccessRequest).authorizedSessionEventScope !== remote ||
-            !remote.canAccessAttention?.({ sessionId, employeeId, recipientEmails: [] }))
+            !await remote.canAccessAttention?.({ sessionId, employeeId, recipientEmails: [] }))
           throw new Error('Original chat authority required');
       } else {
         if (!sourceOperator()) throw new Error('Original chat authority required');
