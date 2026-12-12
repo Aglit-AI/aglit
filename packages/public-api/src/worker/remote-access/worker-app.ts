@@ -3289,48 +3289,34 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         return upstreamResponse;
       }
 
-      // Non-101 response - upgrade failed
-      let errorBody = '';
-      try {
-        errorBody = await upstreamResponse.text();
-      } catch {
-        errorBody = '(could not read body)';
-      }
-
-      console.warn('[RemoteChatProxy] ❌ Upstream WebSocket upgrade failed', {
+      // A failed upgrade can contain an entire error page or private data.
+      // Release the stream without buffering or forwarding upstream text.
+      await upstreamResponse.body?.cancel().catch(() => undefined);
+      console.warn('[RemoteChatProxy] WebSocket upgrade failed', {
         status: upstreamResponse.status,
-        statusText: upstreamResponse.statusText,
-        targetUrl: urlForLog(targetUrl),
-        errorBody: errorBody.substring(0, 500),
       });
 
       return respondWithError(
         c,
         {
-          status: upstreamResponse.status || 502,
+          status: upstreamResponse.status >= 400 ? upstreamResponse.status : 502,
           code: 'websocket_upgrade_failed',
           title: 'WebSocket connection failed',
-          message: `Could not establish WebSocket connection to your desktop. Status: ${upstreamResponse.status}. ${errorBody.substring(0, 200)}`,
+          message: 'Could not establish a WebSocket connection to your desktop.',
         },
         nonce
       );
     } catch (error) {
       const updating = await announcedDesktopUpdateAfterFailure();
       if (updating) return updating;
-      console.error('[RemoteChatProxy] ❌ WebSocket proxy error:', error);
-      console.error('[RemoteChatProxy] Error details:', {
-        message: error instanceof Error ? error.message : String(error),
-        name: error instanceof Error ? error.name : 'unknown',
-        targetUrl: urlForLog(targetUrl),
-        agentBaseUrl: currentAgentBaseUrl,
-      });
+      console.error('[RemoteChatProxy] WebSocket proxy error', { code: remoteProxyFailureCode(error) });
       return respondWithError(
         c,
         {
           status: 502,
           code: 'websocket_proxy_error',
           title: 'WebSocket proxy error',
-          message: `Failed to connect WebSocket to your desktop. Error: ${error instanceof Error ? error.message : String(error)}`,
+          message: 'Failed to connect to your desktop.',
         },
         nonce
       );
@@ -4101,7 +4087,11 @@ export function registerRemoteAccessWorkerApp<E extends Env>(
       if (err instanceof HTTPException) {
         return c.json({ error: err.message, status: err.status }, err.status);
       }
-      console.error('[RemoteChatProxy] Unhandled error:', err);
+      console.error('[RemoteChatProxy] Unhandled error', {
+        operation: c.req.path === '/remote-access/api/auth' ? 'authentication' : 'remote_access',
+        code: remoteProxyFailureCode(err),
+        status: 500,
+      });
       return c.json({ error: 'Internal Server Error' }, 500);
     });
 
