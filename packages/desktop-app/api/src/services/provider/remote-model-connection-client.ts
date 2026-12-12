@@ -103,7 +103,8 @@ export async function requestPrivateDevice(deps: {
   rememberRecoveryCertificate?(ownerId: string, certificate: RemoteClientEnrollment): Promise<void>;
   routeParameters?: { employeeId: string };
   nativeRuntimeOperation?: unknown;
-  /** Project shares require the enrolled computer's signing key. */
+  isOwnedPeer?(): Promise<boolean>;
+  /** Bind this channel to the enrolled computer's signing key. */
   nativeDeviceOnly?: boolean;
 }, operation: 'syncProviderAccountFolder' | 'proxyModelResponses' | 'openSshTunnel' | 'closeSshTunnel' | 'exchangeFolderSync' | 'listAgents' | 'executeAgentTool' | 'codexMemoryBackend' | 'publishCodexMemorySnapshot' | 'exchangeTaskReassignment' | 'listFolderSyncCatalog' | 'nativeRuntimeRequest', body: unknown, signal?: AbortSignal, authentication?: { challenge_id?: string; code?: string }, options?: { foreground?: boolean }): Promise<Response> {
   const nativeOperation = operation === 'nativeRuntimeRequest'
@@ -139,6 +140,10 @@ export async function requestPrivateDevice(deps: {
   const consoleUrl = new URL(buildRemoteBrowserRoutePath('deviceHome', { deviceId: deps.endpoint.device_id }), deps.consoleOrigin ?? original.origin).href;
   const scope = JSON.stringify([owner.ownerId,owner.email,owner.sessionId ?? '',deviceIdentity.fingerprint]);
   if (currentScope !== scope) { clients.clear(); currentScope = scope; }
+  // A grant is sealed to this computer. For same-owner peers use its enrolled
+  // key for both bootstrap and sync, retaining normal pairing and refusal checks.
+  if (operation === 'syncProviderAccountFolder' && await deps.isOwnedPeer?.())
+    deps = { ...deps, nativeDeviceOnly: true };
   const { approved, recovery } = await privateDeviceClientGrant(deps, owner.ownerId);
   // Recovery takes precedence once the computer has refused a shared viewer key.
   const chosen = recovery ?? approved;

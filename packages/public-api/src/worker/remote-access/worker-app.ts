@@ -1,6 +1,6 @@
 import { isSameHostedEnvironmentOrigin } from '../../auth/deployment';
 import { proxyAccountFolderExchange } from './account-folder-sync-proxy';
-import { isPrivateFolderSyncOperation, folderSyncExchangeTimeoutMs, permitsPeerProjectRequest } from './private-folder-sync-policy';
+import { isPrivateFolderSyncOperation, folderSyncExchangeTimeoutMs, permitsSignedPeerRequest } from './private-folder-sync-policy';
 import { isPrivateSshStream, isPrivateSshOperation, mayOpenPrivateSsh } from './private-ssh-policy';
 import { permitsPrivateSshTransport } from './private-device-transport';
 import { enrolledComputerIdentity } from '../computer-identity';
@@ -1264,7 +1264,7 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
       ): Promise<boolean> => {
         if (sessionComputerId && !ownerKeyLookup && !remoteDeviceIdsMatch(deviceId, sessionComputerId)) {
           if (principal.mechanism !== 'session' || principal.transport !== 'session-header' ||
-              !await permitsPeerProjectRequest(env, c.req.raw, userId, sessionComputerId, deviceId)) {
+              !await permitsSignedPeerRequest(env, c.req.raw, userId, sessionComputerId, deviceId)) {
             deniedScope = 'computer_scope';
             return false;
           }
