@@ -144,9 +144,10 @@ Staging deployment, TestFlight and internal testing run automatically after merg
 As of 2026-11-19 Pipelines are plain build and deploy commands: Host and Mobile agent
 QA workflows are commented out, and post-deploy verify workflows (Public API
 `staging-readiness`, Mobile and SDK `verify-production`, Mac App Store publication
-wait) are removed. The Mac App Store branch is `build` → `production`
-(`pnpm run deploy`: upload, then submit for review). Checks will return as a
-separate test command rather than deploy gates. Existing operator pauses remain authoritative.
+wait) are removed. Desktop and CLI releases use the direct Mac and Windows
+branches. Mac App Store and Microsoft Store publication are retired. Keep
+historical receipts for reference and leave mobile releases unchanged.
+Existing operator pauses remain authoritative.
 
 Production boundaries declare `manualApproval: true`. In Account → Pipelines,
 inspect the candidate source and staging results, then select **Approve** on the
@@ -253,10 +254,9 @@ already been provisioned.
 
 | Surface | Assigned computer | Execution policy |
 | --- | --- | --- |
-| Windows Desktop/CLI and Store Host | Joe | Isolated native Windows build profile; preserve the employee runtime |
-| Mac App Store Host | Mike | Native macOS build profile and unattended Store signing |
+| Windows Desktop/CLI | Joe | Isolated native Windows build profile; preserve the employee runtime |
 | iOS / TestFlight / App Store | Brian | Existing device SDK; no simulators |
-| Android / Google Play | Mike | Separate bounded Android lane; preserve existing desktop/Mac Store ownership and use Mike's own compiler caches |
+| Android / Google Play | Mike | Use a separate Android lane and Mike's own compiler caches |
 | Android emulator QA | Brian | Explicitly authorized task-owned emulator; stop after verification |
 | Installer acceptance | Miki | Canary only; no source builds or development Host installs |
 
