@@ -35,6 +35,9 @@ export default function DocsPage() {
         <Link to="/" className="text-sm font-semibold text-[var(--aglit-muted-ink)] underline-offset-4 hover:underline">
           Back to Aglit
         </Link>
+        <Link to="/download/" className="ml-5 text-sm font-semibold underline underline-offset-4">
+          Download Aglit
+        </Link>
         <div className="mt-8 grid gap-9 lg:grid-cols-[12rem_minmax(0,48rem)] lg:gap-12">
           <nav
             aria-label="On this page"

@@ -3,8 +3,15 @@ import productIntro from '../../../host-setup-shared/src/ui/product-intro-copy.j
 export const webMarketingHeadline = 'The control plane for the SI era.';
 
 export const homeMarketing = {
-  title: `Aglit AI | ${webMarketingHeadline}`,
+  title: 'Aglit AI | Run AI agents on your Mac or Windows PC',
   description: productIntro.marketingDescription,
+};
+
+export const docsMarketing = {
+  path: '/docs/',
+  title: 'Install Aglit AI on Mac or Windows | CLI setup guide',
+  description:
+    'Install Aglit on an Apple silicon Mac or Windows x64 PC, connect your phone, and find CLI commands for managing devices and shared projects.',
 };
 
 export const downloadMarketing = {
@@ -23,7 +30,7 @@ export function buildHomeStructuredData(origin: string) {
         name: 'Aglit AI Inc.',
         url: origin,
         logo: `${origin}/logo.png`,
-        sameAs: ['https://github.com/Aglit-AI', 'https://x.com/aglitai'],
+        sameAs: ['https://github.com/Aglit-AI', 'https://x.com/aglitai', 'https://www.youtube.com/@aglit-ai'],
       },
       {
         '@type': 'WebSite',
@@ -38,6 +45,7 @@ export function buildHomeStructuredData(origin: string) {
         operatingSystem: 'macOS, Windows, iOS, Android',
         description: homeMarketing.description,
         url: `${origin}/`,
+        downloadUrl: `${origin}${downloadMarketing.path}`,
         publisher: {
           '@type': 'Organization',
           name: 'Aglit AI Inc.',

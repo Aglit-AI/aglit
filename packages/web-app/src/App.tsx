@@ -6,15 +6,16 @@ import { nativeAppRouteLink } from '../../runtime-ui/src/utils/nativeAppLinks';
 import { useState } from 'react';
 import {getCustomerLocalSetupBridge} from '../../host-setup-shared/src/ui/customerSetupBridge';
 import { type ComponentProps, Suspense, lazy, useEffect, useMemo } from 'react';
-import { Navigate, Route, BrowserRouter as Router, Routes, useLocation } from 'react-router-dom';
+import { Route, BrowserRouter as Router, Routes, useLocation } from 'react-router-dom';
 import { matchRemoteBrowserRoute, parseTeamInvitationUrl, REMOTE_ROUTE_PATTERNS } from '@aglit-ai/types';
 
 import { CookieConsentBanner } from './components/CookieConsentBanner';
 import { SeoHead } from './components/SeoHead';
 import { APP_ORIGIN, HOME_ORIGIN, isLocalWebAppHost, isLocalWebDevHost } from './config';
 import { BLOG_POSTS, BLOG_POSTS_BY_SLUG, BLOG_TOPICS_BY_SLUG } from './content/blogPosts';
-import { buildHomeStructuredData, homeMarketing, webMarketingHeadline } from './content/marketingSeo';
+import { buildHomeStructuredData, docsMarketing, downloadMarketing, homeMarketing, webMarketingHeadline } from './content/marketingSeo';
 import { useTypedTranslation } from './i18n';
+import { DownloadPage } from './pages/DownloadPage';
 import { HomePage } from './pages/HomePage';
 import AppWelcomePage from './pages/AppWelcomePage';
 import { initAnalytics, trackPageView } from './utils/analytics';
@@ -247,15 +248,16 @@ function SeoListener() {
     );
   }
 
-  if (path === '/docs' || path === '/docs/') {
+  const guide = [docsMarketing, downloadMarketing].find(page => page.path === path || page.path === path + '/');
+  if (guide) {
     return (
       <LocalizedSeoHead
-        title="Aglit Docs | Aglit AI"
-        description="Install Aglit, initialize a device, self-host an Aglit server, and explore CLI commands with examples."
-        canonicalUrl={`${HOME_ORIGIN}/docs`}
+        title={guide.title}
+        description={guide.description}
+        canonicalUrl={`${HOME_ORIGIN}${guide.path}`}
         robots={INDEX_ROBOTS}
         ogImage={HOME_OG_IMAGE}
-        ogImageAlt="Aglit Docs"
+        ogImageAlt="Aglit AI logo"
       />
     );
   }
@@ -495,7 +497,7 @@ function App() {
           <Routes>
             {/* Landing page routes (aglit.ai) */}
             <Route path="/" element={<HomePage />} />
-            <Route path="/download" element={<Navigate to="/" replace />} />
+            <Route path="/download" element={<DownloadPage />} />
             <Route path="/security" element={<HomePage />} />
             <Route path="/blog" element={<BlogIndexPage />} />
             <Route path="/blog/topic/:topicSlug" element={<BlogTopicPage />} />

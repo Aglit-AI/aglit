@@ -3,7 +3,7 @@ import path from 'node:path';
 import { outputDirectory } from './web-output-paths.cjs';
 
 import { BLOG_POSTS, BLOG_TOPICS } from '../src/content/blogPosts.ts';
-import { buildHomeStructuredData, downloadMarketing, homeMarketing } from '../src/content/marketingSeo.ts';
+import { buildHomeStructuredData, docsMarketing, downloadMarketing, homeMarketing } from '../src/content/marketingSeo.ts';
 
 type JsonLdValue = Record<string, unknown> | Array<Record<string, unknown>>;
 
@@ -430,9 +430,9 @@ const staticRoutes: SeoRoute[] = [
   },
   {
     routePath: '/docs',
-    title: 'Aglit Docs | Aglit AI',
-    description: 'Install Aglit, initialize a device, self-host an Aglit server, and explore CLI commands with examples.',
-    canonicalUrl: 'https://aglit.ai/docs',
+    title: docsMarketing.title,
+    description: docsMarketing.description,
+    canonicalUrl: `${HOME_ORIGIN}${docsMarketing.path}`,
     robots: DEFAULT_ROBOTS,
     ogImage: HOME_OG_IMAGE,
     ogImageAlt: 'Aglit Docs',
@@ -659,8 +659,7 @@ const buildSitemap = (): string => {
       priority: '0.5',
     },
     {
-      loc: 'https://aglit.ai/docs',
-      lastmod: blogLastModified,
+      loc: `${HOME_ORIGIN}${docsMarketing.path}`,
       changefreq: 'monthly',
       priority: '0.7',
     },

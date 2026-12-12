@@ -93,6 +93,12 @@ export function Footer({ fixed = false, homepage = false }: FooterProps) {
 
           <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs sm:text-sm md:justify-end md:justify-self-end">
             <a
+              href={`${WEBSITE_ORIGIN}/download/`}
+              className="text-sm font-medium text-black/70 hover:text-black hover:underline"
+            >
+              Download
+            </a>
+            <a
               href={`${WEBSITE_ORIGIN}/blog`}
               className="text-sm font-medium text-black/58 transition-colors duration-300 hover:text-black hover:underline"
             >
@@ -112,7 +118,7 @@ export function Footer({ fixed = false, homepage = false }: FooterProps) {
             </a>
             {!homepage && (
               <a
-                href={`${WEBSITE_ORIGIN}/docs`}
+                href={`${WEBSITE_ORIGIN}/docs/`}
                 className="text-sm font-medium text-black/58 transition-colors duration-300 hover:text-black hover:underline"
               >
                 Docs

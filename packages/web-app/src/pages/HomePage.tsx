@@ -1814,14 +1814,14 @@ function MarketingHomePage() {
               <div>
                 <h3 className="text-2xl font-semibold tracking-tight">Set up a virtual employee</h3>
                 <p className="mt-2 text-neutral-600">Install the Aglit CLI, then connect an employee to your devices, from laptops and desktops to connected 3D printers.</p>
-                <Link to="/docs" className="mt-3 inline-block text-sm font-semibold underline underline-offset-4">Read the setup docs</Link>
+                <Link to="/docs/#initialize-a-device" className="mt-3 inline-block text-sm font-semibold underline underline-offset-4">Read the setup docs</Link>
               </div>
               <HomeHeroInstallCommand />
             </div>
             <div id="request-a-demo" className="flex flex-col items-start gap-4 rounded-2xl border border-black/10 bg-white p-6 md:col-span-2 md:p-8">
               <h3 id="enterprise-solutions" className="text-2xl font-semibold tracking-tight">Request a custom demo</h3>
               <p className="text-neutral-600">Tell us what you want to run and what your team needs from an enterprise deployment.</p>
-              <Link to="/docs#self-hosting" className="text-sm font-semibold underline underline-offset-4">Self-hosting guide</Link>
+              <Link to="/docs/#self-hosting" className="text-sm font-semibold underline underline-offset-4">Self-hosting guide</Link>
               <button type="button" onClick={openRequestDemoFlow}
                 className="mt-auto rounded-lg border border-[var(--aglit-color-border)] px-4 py-2 text-sm font-semibold text-[var(--aglit-color-text)] hover:bg-[var(--aglit-color-raised)]">
                 Talk to us
