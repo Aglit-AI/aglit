@@ -460,6 +460,9 @@ async function start(directory,state=path.join(os.homedir(),'.aglit-ai/staging')
  // body), so Staging load can be attributed to its callers' routes. Long-lived
  // streams are counted when they close.
  const requestStats=new Map();
+ const modelRelayStatuses=new Map();
+ let modelRelayDisconnects=0;
+ let modelRelayWindowStartedAt=new Date();
  function countRequest(method,pathname,status,ms){
   const route=method+' '+String(pathname).replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi,':id')
    .replace(/rdw-[A-Za-z0-9-]+/g,':rdw').replace(/[0-9a-f]{16,}/gi,':hex').replace(/[0-9]{3,}/g,':n').slice(0,120);
@@ -472,6 +475,16 @@ async function start(directory,state=path.join(os.homedir(),'.aglit-ai/staging')
   }
  }
  function logRequestStats(){
+  const windowEndedAt=new Date();
+  log('Staging model relay/min '+JSON.stringify({
+   startedAt:modelRelayWindowStartedAt.toISOString(),endedAt:windowEndedAt.toISOString(),
+   sourceSha:artifact.sourceSha,slot,draining:draining!==null,
+   statuses:Object.fromEntries(modelRelayStatuses),
+   disconnects:modelRelayDisconnects,
+  }));
+  modelRelayWindowStartedAt=windowEndedAt;
+  modelRelayStatuses.clear();
+  modelRelayDisconnects=0;
   if(!requestStats.size)return;
   const rows=[...requestStats].sort((a,b)=>b[1].count-a[1].count),total=rows.reduce((sum,[,v])=>sum+v.count,0);
   log('Staging requests/min '+total+': '+rows.slice(0,20).map(([route,v])=>{
@@ -483,6 +496,13 @@ async function start(directory,state=path.join(os.homedir(),'.aglit-ai/staging')
  const handleRequest=async(req,res)=>{
   try{
    const pathname=requestPath(req);
+   if(req.method==='POST'&&pathname==='/remote-access/api/models/responses'){
+    res.once('close',()=>{
+     if(!res.writableFinished){modelRelayDisconnects++;return;}
+     const status=res.statusCode;
+     modelRelayStatuses.set(status,(modelRelayStatuses.get(status)||0)+1);
+    });
+   }
    if(pathname==='/__aglit_staging_revision'&&['GET','HEAD'].includes(req.method)){
     res.writeHead(200,{'content-type':'application/json','cache-control':'no-store'});res.end(req.method==='HEAD'?undefined:JSON.stringify({version:2,nodeVersion:process.versions.node,apiOnly:receipt.apiOnly,nativeEnvironmentDefault:process.env.AGLIT_DEVICE_TRANSPORT_PROVIDER===undefined&&process.env.AGLIT_TAILSCALE_DOMAIN===undefined,origin:ORIGIN,sourceSha:artifact.sourceSha,sourceMode:artifact.sourceMode||'integrated-master',sourceRef:artifact.sourceRef||'refs/heads/master',artifactSha256,engine:artifact.engine,serverRuntime,qualificationOnly:true,licenseMode:artifact.licenseMode,services:artifact.services,...(blueGreen?{slot,draining:draining!==null}:{})}));return;
    }

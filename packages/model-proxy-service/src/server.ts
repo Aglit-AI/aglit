@@ -5220,6 +5220,8 @@ const handleProxyRequest = async (
   const attemptMetrics = createUpstreamAttemptMetrics();
   let requestedReasoningEffort: string | null = null;
   let requestedServiceTier: string | null = null;
+  let poolMeasurementId: string | undefined;
+  let poolRejectionReason: 'team_quota_exhausted' | undefined;
   res.on('finish', () => {
     if (requestPathname === '/health' || requestPathname === '/status') {
       return;
@@ -5259,6 +5261,7 @@ const handleProxyRequest = async (
       url: req.url,
       statusCode: res.statusCode,
       dispatchId,
+      ...(poolMeasurementId ? { poolMeasurementId, poolRejectionReason } : {}),
       authenticatedUserEmail,
       authenticatedUserId,
       companyId,
@@ -5426,6 +5429,10 @@ const handleProxyRequest = async (
 
   const teamDispatch = singleHeader(req.headers, 'x-aglit-signature-version') === TEAM_POOL_SIGNATURE_VERSION;
   const teamScope = teamDispatch ? signedTeamScope(req.headers) : undefined;
+  if (teamDispatch && !config.allowUnsignedRequests && !localDispatch && req.method === 'POST') {
+    const nonce = singleHeader(req.headers, 'x-aglit-request-nonce');
+    if (nonce) poolMeasurementId = createHash('sha256').update(nonce, 'utf8').digest('hex');
+  }
   if (teamDispatch || config.teamPoolIds?.includes(normalizePoolId(requestedModelAccountPoolId))) {
     // A team pool is reachable only through a verified team-v1 dispatch, and never falls back.
     const pathname = requestPathname;
@@ -5449,6 +5456,7 @@ const handleProxyRequest = async (
     }
     if (req.method === 'POST' && config.teamUsagePath &&
         teamTokensUsed(config.teamUsagePath, teamScope.teamId) >= teamScope.dailyTokenLimit) {
+      poolRejectionReason = 'team_quota_exhausted';
       res.setHeader('Retry-After', String(teamQuotaRetryAfterSeconds(config.teamUsagePath, teamScope.teamId)));
       json(res, 429, { error: { type: 'aglit_model_proxy_error', code: 'team_quota_exhausted',
         message: 'This team has used its daily Aglit Account Pool allowance.', fallback_allowed: false } });
