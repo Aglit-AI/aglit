@@ -147,6 +147,12 @@ android {
     // other ABIs for Play. Avoid merging and stripping those on every build.
     if (defaultConfig.applicationId == 'ai.aglit.mobile.staging' &&
             findProperty('reactNativeArchitectures') == 'arm64-v8a') {
+        // Ninja starts its own parallel compiler jobs inside one Gradle worker.
+        defaultConfig.externalNativeBuild.cmake.arguments.addAll([
+            '-DCMAKE_JOB_POOLS=staging_native=1',
+            '-DCMAKE_JOB_POOL_COMPILE=staging_native',
+            '-DCMAKE_JOB_POOL_LINK=staging_native'
+        ])
         packagingOptions.jniLibs.excludes.addAll(['lib/armeabi-v7a/**', 'lib/x86/**', 'lib/x86_64/**'])
         // No symbol archive is exported by this APK-only channel.
         buildTypes.release.ndk.debugSymbolLevel = 'NONE'

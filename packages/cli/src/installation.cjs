@@ -304,11 +304,12 @@ async function copyArchive(bundle, archive) {
       throw Error('Desktop archive checksum differs; archive was not executed');
   } catch (error) { output.destroy(); await completion.catch(() => {}); throw error; }
 }
-async function stageRuntime(bundle, runtime, acceptUnsignedWindows = false) {
+async function stageRuntime(bundle, runtime, acceptUnsignedWindows = false, releaseDownload) {
   const unsigned = bundle.release.windowsSigningPolicy === 'unsigned-user-accepted';
   if (unsigned && (process.platform !== 'win32' || acceptUnsignedWindows !== true)) throw Error('This verified Windows release is unsigned. Run aglit install --accept-unsigned-windows to accept company-published unsigned Windows releases.');
   const archive = path.join(path.dirname(runtime), 'runtime.zip');
   await copyArchive(bundle, archive);
+  if (releaseDownload) await releaseDownload();
   fs.mkdirSync(runtime, { mode: 0o700 });
   await require('./extract.cjs').extract(archive, runtime);
   const executable = process.platform === 'darwin' ? path.join(runtime, environment.productName+'.app/Contents/MacOS/'+environment.productName) : path.join(runtime, environment.productName+'.exe');
