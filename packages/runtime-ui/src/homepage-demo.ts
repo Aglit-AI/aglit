@@ -12,3 +12,8 @@ export { ChatParticipantAvatar } from './components/chat/shared/ChatParticipantA
 export { ChatCard, getChatCardBubbleClass } from './components/chat/text/ChatCard';
 export { NewChatComposerFrame } from './components/chat/new-chat/NewChatComposerFrame';
 export { StreamPreviewThumbnailFrame } from './components/chat/live-stream/StreamPreviewThumbnailFrame';
+export { DemoCharacter, changeCharacter, characterPhrases, originalCharacter } from './browser-computer/Character';
+export { DemoSuggestions } from './browser-computer/DemoSuggestions';
+export { Festival, BudgetSummary } from './browser-computer/ProjectPreview';
+export { defaults as demoDefaults, projectEdit, projectSummary, phrasesFor, revenue, guidance } from './browser-computer/projects';
+export { requestText } from './browser-computer/requests';

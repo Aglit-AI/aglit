@@ -264,6 +264,12 @@ function TeamCollaborationDemo() {
 
 export function HomeProductTour() {
   const [active, setActive] = useState(chapters[0].id);
+  // This section mounts lazily, after the browser's first fragment navigation.
+  useEffect(() => {
+    if (window.location.hash === '#tour-workspace') {
+      document.getElementById('tour-workspace')?.scrollIntoView({block: 'start'});
+    }
+  }, []);
   useEffect(() => {
     if (!window.IntersectionObserver) return;
     const observer = new IntersectionObserver(entries => {
@@ -287,8 +293,8 @@ export function HomeProductTour() {
       </nav>
       <section className="home-tour-chapter home-tour-chapter--workspace" id="tour-workspace" aria-labelledby="tour-workspace-title">
         <div className="home-tour-copy">
-          <h3 id="tour-workspace-title">{tourChapters.workspace.label}</h3>
-          <p>Supervise multiple virtual employees at once. Open their terminals, browsers, desktop apps, and phones, or follow work on connected devices such as drones and 3D printers.</p>
+          <h3 id="tour-workspace-title">Try four agents at once</h3>
+          <p>Choose a suggestion or type a request in any chat. Open the desktop, browser or terminal to see what changed.</p>
         </div>
         <div className="home-tour-stage"><HomeWorkspaceDemo /></div>
         <HomeNextSection {...tourChapters.tasks} />

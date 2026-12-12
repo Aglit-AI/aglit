@@ -1,9 +1,9 @@
-import { type ContextType, type ReactNode, useContext, useId, useRef, useState } from 'react';
+import { type ContextType, useContext, useId, useRef, useState } from 'react';
 import type { NativeUserInputAnswers, NativeUserInputRequest } from '@aglit-ai/types';
 
 import { MessageCircle } from 'lucide-react';
 
-import { HorizontalScrollbar } from '../shared/HorizontalScrollbar';
+import { InputOptions } from './shared/InputOptions';
 import { canReplyToNativeInput } from './nativeUserInputReply';
 import { NativeUserInputQuestion, NativeUserInputResourceContext, NativeUserInputTakeover } from './NativeUserInputResource';
 
@@ -14,18 +14,7 @@ type Props = {
   takeover?: ContextType<typeof NativeUserInputResourceContext>;
 };
 
-/** One row of answer options that scrolls sideways: swipe, trackpad, or the hover-revealed bar. */
-export function InputOptions({ children }: { children: ReactNode }) {
-  const rowRef = useRef<HTMLDivElement>(null);
-  return (
-    <div className="min-w-0 [&:hover>.aglit-horizontal-scrollbar]:opacity-100 [&>.aglit-horizontal-scrollbar:disabled]:hidden">
-      <div ref={rowRef} className="flex gap-1.5 overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        {children}
-      </div>
-      <HorizontalScrollbar target={rowRef} label="Scroll answer options" />
-    </div>
-  );
-}
+export { InputOptions };
 
 /** One compact presentation for every native request. */
 export function NativeUserInputCard({ request, onAnswer, answerInPlace = false, takeover }: Props) {
