@@ -379,8 +379,27 @@ internal static class Native
         {
             throw new Win32Exception(Marshal.GetLastWin32Error(), "GetPhysicalCursorPos failed");
         }
+        var info = new CURSORINFO { cbSize = Marshal.SizeOf<CURSORINFO>() };
+        if (GetCursorInfo(ref info) && info.hCursor != IntPtr.Zero)
+        {
+            foreach (var (id, shape) in SystemCursors)
+            {
+                if (LoadCursorW(IntPtr.Zero, (IntPtr)id) == info.hCursor)
+                    return (point.X, point.Y, shape);
+            }
+        }
         return (point.X, point.Y, "default");
     }
+
+    // Shared system handles belong to Windows. Match the desktop fallback's
+    // cursor names and leave application-defined cursors at the default.
+    private static readonly (int Id, string Shape)[] SystemCursors =
+    {
+        (32512, "default"), (32513, "text"), (32514, "default"), (32515, "crosshair"),
+        (32642, "nwse-resize"), (32643, "nesw-resize"),
+        (32644, "ew-resize"), (32645, "ns-resize"), (32646, "move"),
+        (32648, "not-allowed"), (32649, "pointer"), (32651, "pointer"),
+    };
 
     private static uint ResolveButtonFlag(string? clickType, bool down)
     {
@@ -487,6 +506,21 @@ internal static class Native
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool GetPhysicalCursorPos(out POINT lpPoint);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct CURSORINFO
+    {
+        public int cbSize;
+        public uint flags;
+        public IntPtr hCursor;
+        public POINT ptScreenPos;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool GetCursorInfo(ref CURSORINFO info);
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern IntPtr LoadCursorW(IntPtr instance, IntPtr cursorId);
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
