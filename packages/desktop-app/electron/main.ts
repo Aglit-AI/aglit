@@ -12285,6 +12285,16 @@ if (shouldRunRuntimeSupervisor) {
       ensureSupervisedGenerationKeepAlive();
       startStaleRestartResourceReaper();
       scheduleActiveRuntimeStartup();
+      // Electron initializes services independently of the standalone API.
+      // A pending Desktop update must leave queued input available for rollback.
+      if (!isMCPOnly) {
+        const { startFollowUpRecovery } = await import('../api/src/services/chat/follow-up-dispatch-runtime');
+        const activationHold = path.join(PathManager.getUserDataPath(), '..', 'update-activation.json');
+        startFollowUpRecovery(() =>
+          !quitForUpdateInProgress && !gracefulQuitRequestedFromSignal && !beforeQuitCleanupPromise &&
+          !(app as any).isQuitting && !fs.existsSync(activationHold)
+        );
+      }
 
       const demoModeState = await syncMacDemoModeForStartup();
       if (!demoModeState.success) {

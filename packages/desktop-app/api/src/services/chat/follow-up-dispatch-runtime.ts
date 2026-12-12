@@ -148,20 +148,20 @@ export async function reconcilePendingFollowUps(sessionId?: string): Promise<voi
 
 // A process can start before it owns the generation or before a persisted input
 // is due. Revisit the bounded, indexed due queue even when no provider exits.
-export function startFollowUpRecovery(): void {
+export function startFollowUpRecovery(canSweep: () => boolean = () => true): void {
   const state = globalThis as typeof globalThis & { __aglitFollowUpRecoveryStarted?: boolean };
   if (state.__aglitFollowUpRecoveryStarted) return;
   state.__aglitFollowUpRecoveryStarted = true;
   let restored = false;
   const sweep = async (): Promise<void> => {
     try {
-      if (await isCurrentManagedGenerationProcess()) {
+      if (await isCurrentManagedGenerationProcess() && canSweep()) {
         const dispatcher = getFollowUpDispatcher();
         if (!restored) {
           await dispatcher.restoreFailedTurnRetries();
           restored = true;
         }
-        await dispatcher.reconcile();
+        if (canSweep()) await dispatcher.reconcile();
       }
     } catch (error) {
       console.warn('[FollowUpDispatcher] Failed to recover queued input', error);
