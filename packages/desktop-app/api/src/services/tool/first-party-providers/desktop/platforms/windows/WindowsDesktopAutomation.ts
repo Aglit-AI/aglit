@@ -20,7 +20,7 @@ import {
   extractJsonValue,
 } from '../../../../../core/window/window-utils';
 import { PersistentPowerShellInputBridge } from './PersistentPowerShellInputBridge';
-import { dispatchWinWebRtcInput } from '../../../../../core/desktop/windows-webrtc-input-worker';
+import { dispatchWinWebRtcInput, readWinWebRtcCursorShape, type WindowsCursorShape } from '../../../../../core/desktop/windows-webrtc-input-worker';
 
 const execFileAsync = promisify(execFile);
 const DEFAULT_POWERSHELL_TIMEOUT_MS = 20000;
@@ -33,20 +33,6 @@ const POWERSHELL_TIMEOUT_MS = (() => {
   return DEFAULT_POWERSHELL_TIMEOUT_MS;
 })();
 const POWERSHELL_EXECUTABLE = process.platform === 'win32' ? 'powershell.exe' : 'powershell';
-type WindowsCursorShape =
-  | 'default'
-  | 'pointer'
-  | 'text'
-  | 'crosshair'
-  | 'grab'
-  | 'grabbing'
-  | 'move'
-  | 'not-allowed'
-  | 'ew-resize'
-  | 'ns-resize'
-  | 'nesw-resize'
-  | 'nwse-resize';
-
 type WindowsCursorSnapshot = {
   x: number;
   y: number;
@@ -653,6 +639,8 @@ export class WindowsDesktopAutomation implements IDesktopAutomation {
   private robot: any = null;
   private robotAvailable: boolean | null = null;
   private nativeInputAvailable: boolean | null = null;
+  private cursorShapeRequest?: Promise<WindowsCursorShape>;
+  private cursorShapeRetryAt = 0;
   private cursorSnapshotCache: WindowsCursorSnapshot | null = null;
   private cursorSnapshotPromise: Promise<WindowsCursorSnapshot> | null = null;
   private readonly persistentInputBridge = new PersistentPowerShellInputBridge(
@@ -1998,8 +1986,17 @@ $explorerInSession = @(
   }
 
   async getCursorShape(): Promise<WindowsCursorShape> {
-    const snapshot = await this.getWindowsCursorSnapshot();
-    return snapshot.cursorShape;
+    // A connected viewer polls this independently of pointer input. Share a
+    // single read and never launch PowerShell on every frame if the helper fails.
+    if (this.cursorShapeRequest) return this.cursorShapeRequest;
+    if (Date.now() < this.cursorShapeRetryAt) return this.cursorSnapshotCache?.cursorShape ?? 'default';
+    this.cursorShapeRequest = readWinWebRtcCursorShape()
+      .catch(async () => {
+        this.cursorShapeRetryAt = Date.now() + 30_000;
+        return (await this.getWindowsCursorSnapshot()).cursorShape;
+      })
+      .finally(() => { this.cursorShapeRequest = undefined; });
+    return this.cursorShapeRequest;
   }
 
   async openApplication(
@@ -2444,7 +2441,9 @@ $result | ConvertTo-Json -Compress
       }
       return parsed as T;
     } catch (error) {
-      console.error('❌ [WindowsAutomation] PowerShell JSON automation failed:', error);
+      // execFile errors include the full command and script, sometimes thousands of lines per minute.
+      const { code, signal, killed } = (error ?? {}) as { code?: string | number; signal?: string; killed?: boolean };
+      console.error('❌ [WindowsAutomation] PowerShell JSON automation failed', { code, signal, killed });
       return null;
     }
   }
@@ -2489,12 +2488,12 @@ if ([NativeAutomation.User32]::GetCursorInfo([ref]$cursorInfo) -and $cursorInfo.
     32513 = 'text'
     32514 = 'default'
     32515 = 'crosshair'
-    32516 = 'ew-resize'
     32642 = 'nwse-resize'
     32643 = 'nesw-resize'
-    32644 = 'ns-resize'
-    32645 = 'move'
-    32646 = 'not-allowed'
+    32644 = 'ew-resize'
+    32645 = 'ns-resize'
+    32646 = 'move'
+    32648 = 'not-allowed'
     32649 = 'pointer'
     32650 = 'default'
     32651 = 'pointer'

@@ -38,6 +38,12 @@ export type WinWebRtcInputCommand = {
   };
 };
 
+const cursorShapes = [
+  'default', 'pointer', 'text', 'crosshair', 'grab', 'grabbing', 'move', 'not-allowed',
+  'ew-resize', 'ns-resize', 'nesw-resize', 'nwse-resize',
+] as const;
+export type WindowsCursorShape = (typeof cursorShapes)[number];
+
 type HelperResponse =
   | { type: 'ready' }
   | { type: 'ack'; requestId: string }
@@ -324,24 +330,35 @@ export const dispatchWinWebRtcInput = async (
     return;
   }
 
-  await new Promise<void>((resolve, reject) => {
+  await requestHelperResponse(worker, requestId, payload, timeoutMs);
+};
+
+function requestHelperResponse(
+  child: ChildProcessWithoutNullStreams, requestId: string, payload: string, timeoutMs: number
+): Promise<HelperResponse> {
+  return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       pendingRequests.delete(requestId);
       reject(new Error(`Windows input helper command timed out after ${timeoutMs}ms`));
     }, timeoutMs);
     timer.unref?.();
-    pendingRequests.set(requestId, {
-      resolve: () => resolve(),
-      reject,
-      timer,
-    });
-    worker!.stdin.write(`${payload}\n`, error => {
-      if (!error) {
-        return;
-      }
+    pendingRequests.set(requestId, { resolve, reject, timer });
+    child.stdin.write(`${payload}\n`, error => {
+      if (!error) return;
       pendingRequests.delete(requestId);
       clearTimeout(timer);
       reject(error);
     });
   });
-};
+}
+
+// The helper's read-only cursor request is separate from its input actions.
+// A late reply is discarded without interrupting any in-flight user input.
+export async function readWinWebRtcCursorShape(): Promise<WindowsCursorShape> {
+  await startWorker();
+  if (!worker || worker.killed || !worker.stdin.writable) throw new Error('Windows cursor helper unavailable');
+  const requestId = `cursor-${++nextRequestId}`;
+  const response = await requestHelperResponse(worker, requestId, JSON.stringify({ type: 'cursor', requestId }), 1000);
+  if (response.type !== 'cursor') throw new Error('Expected Windows cursor snapshot');
+  return cursorShapes.find(shape => shape === response.cursorShape) ?? 'default';
+}
