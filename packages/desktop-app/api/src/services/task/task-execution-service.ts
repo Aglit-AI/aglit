@@ -6131,6 +6131,9 @@ export class TaskExecutionService {
     const residentSessions = new Set(
       getResidentProviderInvocations().map(invocation => invocation.sessionId)
     );
+    // Launch below is asynchronous. Give the first eligible waiter in priority
+    // and enqueue order a chance to claim its lease before waking a competitor.
+    const resumedResources = new Set<string>();
     for (const run of pausedRuns) {
       if (!(await this.canContinueAutomaticScheduling())) return;
       try {
@@ -6152,6 +6155,7 @@ export class TaskExecutionService {
           satisfied = Boolean(
             resourceKey &&
             resourceKey === run.resourceKey &&
+            !resumedResources.has(resourceKey) &&
             (await this.durableRuntime.isLeaseAvailable(resourceKey))
           );
         } else if (type === 'task_completed' && typeof condition.task_id === 'string') {
@@ -6198,6 +6202,7 @@ export class TaskExecutionService {
           deferTick: true,
           automaticWait: { run, recordWake },
         }))) continue;
+        if (type === 'resource_available' && run.resourceKey) resumedResources.add(run.resourceKey);
         // Only after a successful resume, so a failed resume never repeats the hint.
         if (stalledPrerequisite && run.sessionId) {
           const content =
