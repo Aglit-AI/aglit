@@ -51,6 +51,31 @@ export class ProjectSmbMounts {
     const failure = this.failures.get(key);
     return { directory: this.mounts.get(key)?.directory, failure: failure && failure.until > Date.now() ? failure : undefined };
   }
+  // An unmounted share leaves an empty folder at the same path. Only wait
+  // for an already supervised share, never open one on behalf of a file read.
+  async waitForMacRemount(file: string): Promise<boolean> {
+    if (process.platform !== 'darwin') return false;
+    for (const [key, mount] of this.mounts) {
+      const directory = this.fixedDirectory(mount.record);
+      if (!file.startsWith(directory + path.sep)) continue;
+      const parent = await stat(path.dirname(directory));
+      const mounted = async () => {
+        const root = await stat(directory).catch((error: NodeJS.ErrnoException) => {
+          if (error.code !== 'ENOENT') throw error;
+          return undefined;
+        });
+        return root?.isDirectory() && root.dev !== parent.dev;
+      };
+      if (await mounted()) return false;
+      // During handoff a new worker may take over the same registered key.
+      for (let retry = 0; retry < 10; retry++) {
+        await new Promise(resolve => setTimeout(resolve, 1000));
+        if (await mounted() && this.mounts.has(key)) return true;
+      }
+      throw Error('Project share is reconnecting. Retry the file read shortly.');
+    }
+    return false;
+  }
   hasWindowsDrive(employeeId: string, groupId: string, teamId: string | undefined, directory: string): boolean {
     if (process.platform !== 'win32' || !/^[D-Z]:\\$/i.test(directory)) return false;
     const drive = directory.toLowerCase();
@@ -71,7 +96,7 @@ export class ProjectSmbMounts {
       for (let waited = 0; ; waited += 1000) {
         const [own, parent] = await Promise.all([stat(directory), stat(path.dirname(directory))])
           .then(([a, b]) => [a.dev, b.dev], () => [undefined, undefined]);
-        if (own !== undefined && (own === existing.volume || (process.platform === 'darwin' && own !== parent))) {
+        if (own !== undefined && (process.platform === 'darwin' ? own !== parent : own === existing.volume)) {
           if (existing.closeWindows && !await canReadProjectDirectory(directory)) break;
           if (this.mounts.get(key) !== existing) break;
           existing.volume = own;
@@ -150,7 +175,7 @@ export class ProjectSmbMounts {
       const mount: Mount = { ready, record };
       this.mounts.set(key, mount);
       const watch = setInterval(() => {
-        if (alive(pid)) return;
+        if (!mount.directory || alive(pid)) return;
         clearInterval(watch);
         if (this.mounts.get(key) !== mount) return;
         this.mounts.delete(key);
@@ -159,10 +184,17 @@ export class ProjectSmbMounts {
       }, 5000);
       watch.unref();
       try {
-        await ready;
-        mount.volume = (await stat(directory)).dev;
-        return directory;
-      } catch (error) { if (this.mounts.get(key) === mount) this.mounts.delete(key); throw error; }
+        return await ready;
+      } catch (error) {
+        clearInterval(watch);
+        if (this.mounts.get(key) === mount) {
+          this.mounts.delete(key);
+          // A retiring worker can exit before the first mount probe succeeds.
+          // Its watcher no longer owns the key, so finish that handoff here.
+          if (!alive(pid)) return this.open(record);
+        }
+        throw error;
+      }
     }
     const log = openSync(directory + '.worker.log', 'a', 0o600);
     // Detached, logging to its own file: the worker must outlive this app (see project-mount-worker.cjs).
@@ -195,19 +227,12 @@ export class ProjectSmbMounts {
           if (!volume.isDirectory() || volume.dev === (await stat(path.dirname(message.directory))).dev)
             throw Error('Project volume is unavailable');
           mount.directory = message.directory;
-          mount.volume = volume.dev;
           this.failureCounts.delete(key);
           resolve(message.directory);
         } catch (error) { if (child.pid) stopWorker(child.pid); reject(error); }
       });
     });
     const mount: Mount = { ready, record };
-    // Later directory messages are reconnects of the same folder on a new SMB volume.
-    child.on('message', message => {
-      const directory = (message as { directory?: unknown } | null)?.directory;
-      if (mount.volume === undefined || typeof directory !== 'string' || directory !== mount.directory) return;
-      void stat(directory).then(volume => { mount.volume = volume.dev; }, () => undefined);
-    });
     this.mounts.set(key, mount);
     child.send({ groupId: record.folder.account_group_id, directory, authentication, foreground, phase: failure?.phase });
     return ready;

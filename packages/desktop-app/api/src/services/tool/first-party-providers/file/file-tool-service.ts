@@ -466,7 +466,13 @@ export async function statFileForView(
   const scope = fileAccessScope('read', terminalService, windowId);
   const grants = [...scope.allowed];
   const current = [...scope.current];
-  const target = await resolveExistingPath(absolutePath);
+  const target = await resolveExistingPath(absolutePath).catch(async (error: NodeJS.ErrnoException) => {
+    if (process.platform !== 'darwin' || error.code !== 'ENOENT') throw error;
+    const { waitForMacProjectRemount } = await import('../../../devices/folder-sync-service');
+    if (!await waitForMacProjectRemount(storageManager, absolutePath)) throw error;
+    // Resolve the original path again, then check both grants and session as usual.
+    return resolveExistingPath(absolutePath);
+  });
   const permitted = async (roots: string[]) => {
     for (const root of roots) {
       if (root === '*') return true;
