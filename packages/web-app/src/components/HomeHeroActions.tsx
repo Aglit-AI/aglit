@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { BookOpen, Box, Check, ChevronDown, Copy, Terminal } from 'lucide-react';
+import { BookOpen, Box, Check, ChevronDown, Copy, Download, Terminal } from 'lucide-react';
 import { DesktopPlatformIcon } from '../../../runtime-ui/src/components/chat/shared/DesktopPlatformIcon';
 import androidPlatformIcon from '../assets/android-platform.svg?inline';
 import { CustomerDownloadButton } from './CustomerDownloadButton';
@@ -8,8 +8,10 @@ import { downloadMarketing } from '../content/marketingSeo';
 
 import { CLI_INSTALL_COMMAND } from '../publicWebEnvironment';
 
-export function HomeHeroInstallCommand() {
-  const command = CLI_INSTALL_COMMAND;
+export function HomeHeroInstallCommand({ command = CLI_INSTALL_COMMAND, analyticsLabel }: {
+  command?: string;
+  analyticsLabel?: string;
+}) {
   const [copyStatus, setCopyStatus] = useState('Copy install command');
   const copyCommand = async () => {
     try {
@@ -25,7 +27,7 @@ export function HomeHeroInstallCommand() {
       <div className="home-hero-command-scroll" tabIndex={0} role="region" aria-label="Install command, scroll horizontally to read">
         <code>{command}</code>
       </div>
-      <button type="button" onClick={() => { void copyCommand(); }} aria-label={copyStatus} title={copyStatus}>
+      <button type="button" data-analytics-label={analyticsLabel} onClick={() => { void copyCommand(); }} aria-label={copyStatus} title={copyStatus}>
         {copyStatus === 'Copied' ? <Check size={18} aria-hidden="true" /> : <Copy size={18} aria-hidden="true" />}
       </button>
       <span className="sr-only" role="status">{copyStatus === 'Copy install command' ? '' : copyStatus}</span>
@@ -52,7 +54,11 @@ export function HomeHeroNavigation({ consoleHref, consolePending, onConsoleInten
 }) {
   return (
     <div className="home-hero-navigation">
-      <a href="/docs" className="home-hero-action-button">
+      <a href={downloadMarketing.path} className="home-hero-action-button">
+        <Download size={16} aria-hidden="true" />
+        Download
+      </a>
+      <a href="/docs/" className="home-hero-action-button">
         <BookOpen size={16} aria-hidden="true" />
         Docs
       </a>

@@ -260,10 +260,12 @@
   .home-hero-navigation {
     display: grid;
     width: min(100%, 29rem);
+    grid-template-columns: 1.25fr 0.85fr 1fr;
     gap: 8px;
     justify-self: center;
   }
 
+  .home-hero-command code { width: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
   .home-page .home-hero-action-button { min-height: 44px; }
   .home-page .home-hero-platform-toggle { width: 44px; }
   .home-hero-terrain { height: clamp(116px, 20svh, 155px); }
@@ -276,7 +278,10 @@
 }
 
 .home-landing-brand img{max-width:100px;height:auto}
-@media(max-width:700px){.home-hero-navigation{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width: 440px) {
+  .home-page .home-hero-action-button { padding-inline: 4px; }
+  .home-hero-navigation svg { display: none; }
+}
 .home-next-section{display:grid;place-items:center;width:38px;height:38px;grid-column:1/-1;justify-self:center;border:1px solid #c9d5e5;border-radius:50%;background:#fff;color:#223b65;transition:background .2s, transform .2s}
 .home-next-section:hover{transform:translateY(3px);background:#e9f1ff}
 .home-next-section:focus-visible{outline:2px solid #2563eb;outline-offset:3px}

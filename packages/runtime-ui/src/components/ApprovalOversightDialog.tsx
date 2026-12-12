@@ -53,6 +53,7 @@ export interface ApprovalOversightDialogProps {
   loading?: boolean;
   teamInvitations?: ReturnType<typeof useTeamInvitations>;
   notice?: string;
+  onRetryChecks?: () => void;
   onDecision: (row: OversightApproval, action: 'approve' | 'reject', reason?: string) => Promise<OversightResult>;
   onResolved: (row: OversightItem) => void;
   onTodoChatChanged?: () => void;
@@ -278,7 +279,7 @@ export function ApprovalOversightDialog({ items, todoChats, reviewChats, ...prop
 }
 
 export function NotificationAttentionDialog({
-  isOpen, onClose, loading = false, teamInvitations, notice, onDecision, onResolved, onTodoChatChanged, attentionState,
+  isOpen, onClose, loading = false, teamInvitations, notice, onRetryChecks, onDecision, onResolved, onTodoChatChanged, attentionState,
 }: Omit<ApprovalOversightDialogProps, 'items' | 'todoChats' | 'reviewChats'> & { attentionState: ReturnType<typeof useNotificationAttention> }) {
   const { attention, onScreen, handled, pendingActions, retryRequests, setResolved, setHiddenTasks, dismissTaskNotice, invitations, actionCount } = attentionState;
   const [tab, setTab] = useState<'attention' | 'deploys' | 'updates' | 'settings'>('attention');
@@ -536,9 +537,15 @@ export function NotificationAttentionDialog({
             chrome={{ onOpenScreen: close, header: <StageHeader chat={chat} row={selected.row} error={error} at={selected.row.requestedAt} scope={selected.row} status={selected.row.kind === 'approval' ? selected.row.canApprove ? 'Needs approval' : 'Review in original chat' : selected.row.kind === 'clarification' ? 'Needs input' : 'Needs a reply'} /> }}
             onDecision={decide} onReplyBusyChange={markReplyBusy} onResolved={() => finish(selected)}
             onSend={onSend} />;
-        })() : !notice && !invitations.length && !teamInvitations?.loading && !teamInvitations?.error && (
-          loading ? <p role="status" className="py-6 text-sm text-[var(--aglit-color-secondary)]">Loading…</p>
-            : <div className="flex flex-col items-center gap-3 px-4 py-10 text-center">
+        })() : loading || teamInvitations?.loading ? (
+          <p role="status" className="py-6 text-center text-sm text-[var(--aglit-color-secondary)]">Loading notifications…</p>
+        ) : notice ? (
+          <div className="flex flex-col items-center gap-3 px-4 py-6 text-center">
+            <p role="status" className="text-sm">The notification check is incomplete.</p>
+            {onRetryChecks && <button type="button" className={button} onClick={onRetryChecks}>Check again</button>}
+          </div>
+        ) : !invitations.length && !teamInvitations?.error && (
+            <div className="flex flex-col items-center gap-3 px-4 py-10 text-center">
                 <PartyPopper aria-hidden="true" size={32} strokeWidth={1.6} className="text-[var(--aglit-color-secondary)]" />
                 <p className="text-sm font-medium">Good job! Nothing for you to do here.</p>
               </div>
