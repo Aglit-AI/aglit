@@ -31,10 +31,11 @@ async function main(platform, channel = 'all') {
   const pool = 'staging-' + platform;
   if (!process.env.AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID) {
     if (channel !== 'production') require('./mobile-preparation-lifecycle.cjs').createLifecycle().retire(pool);
+    const disk = require('../../../scripts/deploy/heavy-deploy-lease-disk-admission.cjs');
     run(path.join(root, 'scripts/deploy/with-heavy-deploy-lease.js'), [
       '--label', 'mobile-pipeline-' + platform,
       ...(platform === 'android' ? ['--disk-allowance-bytes', String(
-        require('../../../scripts/deploy/heavy-deploy-lease-disk-admission.cjs').ANDROID_ALLOWANCE_BYTES
+        channel === 'staging' ? disk.ANDROID_ALLOWANCE_BYTES : disk.ANDROID_BUNDLE_ALLOWANCE_BYTES
       )] : []),
       '--', process.execPath, __filename, platform, channel,
     ]);
