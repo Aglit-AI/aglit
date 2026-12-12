@@ -102,13 +102,22 @@ export function getRemoteInfraConfig(accountOrigin: string | null = selectedAcco
 
   const managementUrlEnv =
     process.env.AGLIT_REMOTE_MANAGEMENT_URL || process.env.AGLIT_DOMAIN_URL || '';
-  const managementApiUrl = accountOrigin?accountOrigin+'/api':
+  const managementBase = accountOrigin?accountOrigin+'/api':
     normalizeBaseUrl(
       managementUrlEnv.length > 0 ? managementUrlEnv : `https://${appHostname}/api`
     ) || `https://${appHostname}/api`;
 
   const publicApiUrlEnv = process.env.AGLIT_PUBLIC_API_URL || process.env.AGLIT_PUBLIC_API_BASE_URL || process.env.PUBLIC_API_URL;
-  const publicApiUrl = accountOrigin?accountOrigin+'/api':publicApiUrlEnv ? normalizeBaseUrl(publicApiUrlEnv) : undefined;
+  const publicBase = accountOrigin?accountOrigin+'/api':publicApiUrlEnv ? normalizeBaseUrl(publicApiUrlEnv) : undefined;
+
+  // Legacy hosted installs pointed API requests at the static web app.
+  // Only migrate that exact hosted endpoint. Keep UI and account-server origins separate.
+  const legacyHostedApi = (base: string) =>
+    providerId === 'cloudflare' && /^https:\/\/app\.aglit\.ai(?::443)?(?:\/api)?\/?$/i.test(base);
+  const managementApiUrl = legacyHostedApi(managementBase)
+    ? 'https://console.aglit.ai/api' : managementBase;
+  const publicApiUrl = publicBase && legacyHostedApi(publicBase)
+    ? 'https://console.aglit.ai' : publicBase;
 
   const managedRuntime = process.env.AGLIT_MANAGED_DEVICE === '1' ||
     process.env.AGLIT_MANAGED_RUNTIME === '1';

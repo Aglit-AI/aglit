@@ -156,7 +156,7 @@ export function createComputerAccountControl(deps: {
         const {accountServerController}=await import('../api/src/services/user/account-server-service');
         const operations:Record<string,'get_account_server'|'inspect_account_server'|'set_account_server'|'sign_in_account_server'>={get:'get_account_server',inspect:'inspect_account_server',set:'set_account_server','sign-in':'sign_in_account_server'};
         const action=operations[input.operation||'get'];
-        if(!Object.hasOwn(operations,input.operation||'get'))throw new Error('Unknown account server operation');
+        if(!Object.prototype.hasOwnProperty.call(operations,input.operation||'get'))throw new Error('Unknown account server operation');
         return accountServerController(storage).run({action,...(input.server_url!==undefined?{server_url:input.server_url}:{}),...(input.provider_id!==undefined?{provider_id:input.provider_id}:{})});
       }
       case 'login': {
@@ -190,7 +190,16 @@ export function createComputerAccountControl(deps: {
         return { opened, provider, url: url.href };
       }
       case 'register-local-device':
-        return require('./computer-use-local-device-registration.cjs').registerLocalDevice({ account, settings, storage, status });
+        return require('./computer-use-local-device-registration.cjs').registerLocalDevice({
+          account, settings, storage, status,
+          verifyIdentity(deviceId: string) {
+            // VM identity is managed by its own installation record.
+            if (process.argv.includes('--aglit-mini-computer-cli')) return;
+            if (!deviceId) throw Error('Original Computer Use registration required');
+            require('../shared/native-computer-identity.cjs').resolveNativeComputerIdentity(
+              storage.userDataPath, getPublicApiBaseUrl(), deviceId);
+          },
+        });
       case 'enable': {
         const original = await accessOwner();
         const permissions = await deps.permissions?.() as { supported?: boolean; screenRecording?: string; accessibility?: string } | undefined;

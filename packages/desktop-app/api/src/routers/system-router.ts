@@ -1583,7 +1583,14 @@ export function createSystemRouter(
           settingsUpdate.isDemoComputer = isDemoComputer;
         }
         if (typeof remoteAccessDeviceId === 'string') {
-          settingsUpdate.remoteAccessDeviceId = remoteAccessDeviceId.trim();
+          const requested = remoteAccessDeviceId.trim();
+          // The native enrollment owns this ID. Generic settings writes cannot
+          // replace it or clear it behind the running registration service.
+          if (process.argv.includes('--computer-use') || process.argv.includes('--aglit-mini-computer-cli') ||
+              require('../../../shared/desktop-environment.cjs').packagedDescriptor()) {
+            if (requested !== (await systemSettingsService.getSetting<string>('remoteAccessDeviceId') ?? ''))
+              return res.status(409).json({ success: false, error: 'device_enrollment_required' });
+          } else settingsUpdate.remoteAccessDeviceId = requested;
         }
 
         if (typeof demoModeEnabled === 'boolean') {

@@ -651,6 +651,7 @@ export class RemoteAccessService extends EventEmitter {
   private userRemoteAccessRegistrationSignature: string | null = null;
   private userRemoteAccessTelemetry: { digest: string; at: number } | null = null;
   private userRemoteAccessRegistrationRetryAt: number | null = null;
+  private unsupportedRegistration?: { endpoint: string; until: number };
   private userRemoteAccessRegistrationConflict: { scope: string; retryAt: number } | null = null;
   private userRemoteAccessRegistrationFailureCount = 0;
   // Successful registration receipts only: access decisions remain on each request.
@@ -1036,14 +1037,16 @@ export class RemoteAccessService extends EventEmitter {
         : rawManagedOverrides;
     let remoteAccessDeviceId = managedOverrides.deviceId ?? '';
     if (systemSettingsService) {
-      remoteAccessDeviceId =
-        remoteAccessDeviceId ||
-        (await systemSettingsService
-          .getSetting<string>('remoteAccessDeviceId')
-          .then(value => (typeof value === 'string' ? value.trim() : ''))
-          .catch(() => '')) ||
-        '';
       const boundIdentity = nativeComputer || miniComputer;
+      const savedId = await systemSettingsService.getSetting<string>('remoteAccessDeviceId')
+        .then(value => typeof value === 'string' ? value.trim() : '')
+        .catch(error => {
+          if (boundIdentity) throw error;
+          return '';
+        });
+      if (nativeComputer && remoteAccessDeviceId && savedId && remoteAccessDeviceId !== savedId)
+        throw Error('Managed device override conflicts with the native enrollment');
+      remoteAccessDeviceId ||= savedId;
       if (miniComputer) {
         remoteAccessDeviceId = await this.resolveMiniComputerDeviceId(systemSettingsService, remoteAccessDeviceId);
       } else if (nativeComputer) {
@@ -1060,6 +1063,7 @@ export class RemoteAccessService extends EventEmitter {
             remoteAccessDeviceId,
           });
         } catch (error) {
+          if (boundIdentity) throw error;
           this.log(
             `⚠️ [RemoteAccess] Failed to persist remoteAccessDeviceId: ${
               error instanceof Error ? error.message : error
@@ -7808,6 +7812,10 @@ export class RemoteAccessService extends EventEmitter {
       'subdomains/register-device',
       `${this.managementServiceUrl.replace(/\/+$/, '')}/`
     );
+    if (this.unsupportedRegistration?.endpoint === targetUrl.href &&
+        this.unsupportedRegistration.until > Date.now()) {
+      throw new RegistrationError('Registration endpoint does not accept POST', false, 405);
+    }
     const response = (await signedManagedDeviceRequest({
       baseUrl: targetUrl.origin,
       body: {
@@ -7842,7 +7850,14 @@ export class RemoteAccessService extends EventEmitter {
       path: targetUrl.pathname,
       privateKey: appRSAKeypair.privateKey,
       timeoutMs: 30_000,
+    }).catch((error: unknown) => {
+      if (error instanceof Error && 'status' in error && error.status === 405) {
+        this.unsupportedRegistration = { endpoint: targetUrl.href, until: Date.now() + 5 * 60_000 };
+        throw new RegistrationError('Registration endpoint does not accept POST', false, 405);
+      }
+      throw error;
     })) as DeviceTunnelTokenApiResponse;
+    this.unsupportedRegistration = undefined;
 
     if (!response.success) {
       throw new RegistrationError(response.message || response.error, true);
