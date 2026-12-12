@@ -4926,6 +4926,21 @@ export class TaskExecutionService {
       )
       .sort((a, b) => b.updatedAt - a.updatedAt)[0];
     if (!run) return null;
+    // Resource contention can park a run before its first claim. The normal
+    // launch writes its task-run record only after claiming the resource.
+    // Wake only the exact automatic wait and let runTaskNow claim it as usual.
+    const firstResourceWait =
+      expectedWait?.waitCondition?.type === 'resource_available' &&
+      run.attempt === 0 && run.startedAt === null && run.finishedAt === null &&
+      run.ownerId === null && run.providerPid === null && run.leaseExpiresAt === null;
+    if (firstResourceWait && (
+      task.status !== 'active' || isTaskSchedulingDisabled(task) ||
+      !run.sessionId || task.chatSessionId !== run.sessionId ||
+      !run.resourceKey || task.waitingResourceKey !== run.resourceKey ||
+      task.waitingCondition?.type !== 'resource_available' ||
+      task.waitingCondition.resource_key !== run.resourceKey ||
+      run.waitCondition?.resource_key !== run.resourceKey
+    )) return null;
     if (run.state === 'paused' && run.sessionId) {
       await pruneReusedInMemoryProviderPidsForSession(run.sessionId);
       // A Codex process stays resident after its turn completes, stopped and awaiting the next
@@ -4944,7 +4959,7 @@ export class TaskExecutionService {
       }
     }
     await options.automaticWait?.recordWake?.();
-    if (run.sessionId) {
+    if (!firstResourceWait && run.sessionId) {
       this.pendingUserMessageService.discardMatching(run.sessionId, {
         messagePrefix: LEGACY_TASK_PROVIDER_RECOVERY_MESSAGE_PREFIX,
       });
@@ -4972,7 +4987,7 @@ export class TaskExecutionService {
       persistedRunFound: Boolean(persistedRun),
       persistedRunStatus: persistedRun?.status ?? null,
     });
-    if (!persistedRun) {
+    if (!persistedRun && !firstResourceWait) {
       throw new Error(
         `Cannot resume durable run ${run.id}: its persisted task-run projection is missing.`
       );
@@ -4980,17 +4995,18 @@ export class TaskExecutionService {
     // Resuming is itself a continuation request. Reopen the existing projection
     // consistently, whether the previous turn paused, replied, failed, or was cancelled.
     // Automatic recovery calls this method only for paused durable runs.
-    const reopenProjection =
+    const projectionToReopen = persistedRun && (
       persistedRun.status === 'succeeded' ||
       persistedRun.status === 'failed' ||
-      persistedRun.status === 'cancelled';
+      persistedRun.status === 'cancelled'
+    ) ? persistedRun : null;
     const resumeSucceededRun = run.state === 'succeeded';
-    if (reopenProjection) {
+    if (projectionToReopen) {
       const {
         finishedAt: _finishedAt,
         errorDetails: _errorDetails,
         ...reopenedPersistedRun
-      } = persistedRun;
+      } = projectionToReopen;
       const reopenedRun = await this.taskService.recordTaskRun(task.id, {
         ...reopenedPersistedRun,
         status: 'running',
@@ -5025,8 +5041,8 @@ export class TaskExecutionService {
       ? await this.durableRuntime.reopenSucceededContinuation(run.id)
       : await this.durableRuntime.resume(run.id);
     if (!durableReopened) {
-      if (reopenProjection) {
-        await this.taskService.recordTaskRun(task.id, persistedRun);
+      if (projectionToReopen) {
+        await this.taskService.recordTaskRun(task.id, projectionToReopen);
       }
       await this.taskService.updateTask(task.id, {
         status: task.status,
