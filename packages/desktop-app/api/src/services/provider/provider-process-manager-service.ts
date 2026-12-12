@@ -27,6 +27,7 @@ interface SpawnInvocationOptions {
   cleanupFn: () => Promise<void>;
   terminateFn: (signal?: NodeJS.Signals) => Promise<void>;
   codexNative: {
+    processDirectory?: string;
     taskRunIdentity?: ProviderInvocationRequest['taskRunIdentity'];
     onProtocolTiming?: CodexNativeInvocationOptions['onProtocolTiming'];
     sessionId: string;
