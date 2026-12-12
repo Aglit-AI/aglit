@@ -40,7 +40,7 @@ function callbackShape(source) {
     .map(([key, value]) => [key, callbackShape(value)]);
 }
 
-async function startResidentController({ stateRoot, createSupervisor, adoptCandidate }) {
+async function startResidentController({ stateRoot, createSupervisor, adoptCandidate, heldInstalledRoot }) {
   let current, supervisor, shape;
   let transition = Promise.resolve(), retiring = false;
   const resolveCurrent = () => current?.connection.connected() ? current.options : undefined;
@@ -72,11 +72,18 @@ async function startResidentController({ stateRoot, createSupervisor, adoptCandi
         supervisor.service.start();
       }
       current = { connection, options };
-      return status();
+      return { ...status(), canInspectHeldInstallation: Boolean(heldInstalledRoot) };
     }
     if (!supervisor || current?.connection !== connection || !connection.connected())
       throw Error('Original Desktop Pipeline attachment required');
     if (method === 'inspect' && args.length === 0) return status();
+    if (method === 'inspect' && args.length === 1 && heldInstalledRoot) {
+      const [candidate] = args;
+      // This read can only report an existing worker. It cannot launch a host,
+      // change the selection, acquire custody or admit a candidate.
+      if (candidate?.root !== heldInstalledRoot || !supervisor.hasActiveCustodyFor(candidate)) return null;
+      return status();
+    }
     if (method === 'adopt' && args.length === 1) {
       const operation = transition.then(async () => {
         if (retiring || current?.connection !== connection || !connection.connected())
@@ -103,6 +110,8 @@ async function attachResidentController(stateRoot, options) {
     return {
       initial, disconnect, connected: () => peer.inspect().connected,
       inspect: () => peer.call('inspect'), adopt: candidate => peer.call('adopt', [candidate]),
+      inspectHeld: initial.canInspectHeldInstallation === true
+        ? candidate => peer.call('inspect', [candidate]) : undefined,
       service: Object.fromEntries(serviceMethods.map(method => [method, (...args) => peer.call(method, args)])),
     };
   } catch (error) {
@@ -111,7 +120,7 @@ async function attachResidentController(stateRoot, options) {
   }
 }
 
-function createResidentControllerClient({ stateRoot, options, getCandidate, launch, onError, qualifyAttachment }) {
+function createResidentControllerClient({ stateRoot, options, getCandidate, readInstalledDescriptor, launch, onError, qualifyAttachment }) {
   let connection, current, timer, stopped = false;
   let status = { ready: false, phase: 'idle' };
 
@@ -147,6 +156,19 @@ function createResidentControllerClient({ stateRoot, options, getCandidate, laun
     if (stopped) return Promise.reject(Error('Desktop Pipeline attachment closed'));
     return current ??= (async () => {
       if (!await mayAttach()) { disconnect(); return; }
+      // Re-proving an unchanged Windows installation every five seconds launches
+      // two PowerShell helpers and hashes the worker on the Desktop event loop.
+      // Ask the original resident about its live handles, never a cached status.
+      if (readInstalledDescriptor && connection?.connected() && connection.inspectHeld && status.ready) {
+        const attached = connection;
+        const held = await attached.inspectHeld(readInstalledDescriptor());
+        if (stopped) return;
+        if (held?.ready && attached === connection && attached.connected()) {
+          if (!await mayAttach()) { disconnect(); return; }
+          status = held;
+          return;
+        }
+      }
       const candidate = await getCandidate();
       if (stopped) return;
       if (!connection?.connected()) {

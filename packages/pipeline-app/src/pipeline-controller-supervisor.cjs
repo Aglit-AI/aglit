@@ -699,7 +699,7 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
   }
  });
  function hasActiveCustodyFor(candidate){
-  if(stopped||phase!=='active'||!active?.custody||active.hasExited()||
+  if(stopped||heldDrain||phase!=='active'||!active?.custody||active.hasExited()||
    active.verified.root!==candidate.root||JSON.stringify(active.verified.manifest)!==JSON.stringify(candidate.manifest))return false;
   try{active.custody.assertCurrent();return true;}catch{return false;}
  }

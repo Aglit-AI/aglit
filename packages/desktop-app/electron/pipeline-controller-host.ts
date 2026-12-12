@@ -28,6 +28,9 @@ async function main(): Promise<void> {
   let authorityRoot: string | undefined;
   await startResidentController({
     stateRoot,
+    // A moved installation must still hand off to its own host, even for
+    // byte-identical code. Only this host's already verified directory qualifies.
+    heldInstalledRoot: mode === 'installed' && process.platform === 'win32' ? path.dirname(entry) : undefined,
     createSupervisor: (options: NonNullable<Parameters<typeof createControllerSupervisor>[0]['options']>) => createControllerSupervisor({
       stateRoot, selectionFile, workerExecPath: process.execPath, nativeMetadata, retainActiveGeneration: true, onError,
       holdGenerationFiles: (candidate: ControllerCandidate) => {
