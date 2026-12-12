@@ -12,7 +12,7 @@ const root = path.resolve(__dirname, '..');
 const source = path.join(__dirname, 'icons/icon.png');
 const glyphSource = path.join(root, 'packages/types/assets/branding/icon-transparent.png');
 const surfaceMark = source;
-const surfaceDirectories = ['packages/desktop-app/public', 'packages/web-app/public', 'packages/web-app/public-store'];
+const surfaceDirectories = ['packages/desktop-app/public', 'packages/web-app/public'];
 const sizes = [16, 32, 48, 64, 128, 256, 512, 1024];
 async function png(file, size, input = source) {
   await sharp(input).resize(size, size).png().toFile(path.join(root, file));
@@ -62,7 +62,7 @@ async function generateSurfaceIcons() {
   await generateBrowserIcons();
   for (const directory of surfaceDirectories) {
     await png(directory + '/logo.png', 512);
-    if (!directory.endsWith('public-store')) await png(directory + '/logo-icon-white.png', 512);
+    await png(directory + '/logo-icon-white.png', 512);
   }
   await png('packages/mobile-app/assets/icon-trimmed.png', 1024);
   for (const density of ['mdpi', 'hdpi', 'xhdpi', 'xxhdpi', 'xxxhdpi']) {

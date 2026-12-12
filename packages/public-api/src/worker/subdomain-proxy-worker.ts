@@ -348,6 +348,11 @@ app.use('*', async (c, next) => {
 // Retired management hosts cannot fall through to wildcard device routing.
 app.use('*', async (c, next) => {
   const { hostname } = resolveRequestHost(c.req.raw, c.env);
+  // Keep the retired storefront out of the device namespace, including deep links.
+  if (hostname === 'store.aglit.ai') {
+    return c.text('Store retired', 410);
+  }
+
   if (['pipeline.aglit.ai', 'team.aglit.ai'].includes(hostname)) {
     return c.json({ error: 'Not Found' }, 404, { 'Cache-Control': 'no-store' });
   }

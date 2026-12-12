@@ -761,6 +761,22 @@ const main = async (): Promise<void> => {
 
   await fs.copyFile(new URL('../../cli/README.md', import.meta.url), path.join(distDir, 'docs', 'index.md'));
 
+  // A top-level 404 disables Pages' implicit SPA fallback for the marketing
+  // site. Static content has its own HTML. Only these browser routes need the SPA.
+  const browserRoutes = [
+    '/oauth/callback', '/auth/apple/callback', '/mobile/open',
+    '/subscription-success', '/subscription-cancelled', '/app-welcome', '/setup/local-employee',
+    '/agents', '/remote-access', '/tasks', '/projects', '/code', '/desktop', '/files', '/chats',
+    '/oauth/callback/*', '/invitations/:teamId', '/agents/*', '/remote-access/*',
+  ];
+  const redirects = await fs.readFile(new URL('../public/_redirects', import.meta.url), 'utf8');
+  await fs.writeFile(path.join(distDir, '_redirects'), [
+    redirects.trimEnd(), ...browserRoutes.map(route => route + ' / 200'), '',
+  ].join('\n'));
+  await fs.writeFile(path.join(distDir, '404.html'),
+    '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="robots" content="noindex">' +
+    '<title>Page not found | Aglit</title><h1>Page not found</h1><a href="/">Aglit home</a></html>');
+
   await fs.writeFile(path.join(distDir, 'sitemap.xml'), buildSitemap(), 'utf8');
   await fs.writeFile(path.join(distDir, 'rss.xml'), buildRss(), 'utf8');
   await fs.writeFile(path.join(distDir, 'robots.txt'), buildMarketingRobots(), 'utf8');
