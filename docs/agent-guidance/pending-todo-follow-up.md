@@ -2,9 +2,14 @@
 
 An ordinary successful Codex turn can yield while its chat still has unfinished todos.
 Before closing that native conversation, the current orchestrator owner checks the
-chat's lifecycle and queues the following visible, persisted input from **Task Automation**:
+chat's lifecycle. The visible **Task Automation** reminder lists the open todos,
+the recorded blocker when available and the next actions.
 
-> You have pending todos. Please complete them or mark them as cancelled if they cannot be completed.
+For an active task, the reminder explains how to schedule a wake-up with
+`p1_system wait` and `until`. A follow-up may run after the previous run finished
+or before the task has a run. Only the wait tool can attach a run and confirm the
+wake-up. A standalone chat gets short wait guidance. A saved wait or resource
+dependency takes priority over another reminder.
 
 ```mermaid
 sequenceDiagram
@@ -23,15 +28,15 @@ sequenceDiagram
 
 The callback does not launch another provider or reset the native thread. Explicit
 release, terminal state, user stop/pause, pending approval/input, active tools,
-sub-invocations, prewarm and mismatched/non-running durable task runs suppress automation.
+sub-invocations, prewarm and mismatched task bindings suppress automation.
 Inspection errors fail closed. Native completion replay is deduplicated, and asynchronous
 inspection blocks mailbox polling until the lifecycle decision is finished.
 
-Human or delegated input already in the mailbox takes priority. Timeline metadata stores
-the unresolved todo identities, so a new owner cannot reset the reminder budget: unchanged
-todos receive one reminder, subsequent reminders require a strict subset of those original
-identities, and at most three reminders follow one external input. Completed/cancelled todos
-and queued message entries are excluded. A new external input resets this bounded budget.
+Human or delegated input already in the mailbox takes priority. The saved
+continuation limits reminders to three per external input. After the first,
+another reminder requires todo progress or a successful work action such as a
+file edit. Checking the attention list and saving a blocker alone do not qualify.
+An unchanged task can pause for direction. A new external input resets the budget.
 
 For product acceptance, use an owned authenticated local chat with one unfinished todo,
 verify the author/text in its persisted timeline and the unchanged native thread identity,
