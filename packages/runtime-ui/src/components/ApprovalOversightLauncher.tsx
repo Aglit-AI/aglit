@@ -58,42 +58,46 @@ export function ApprovalOversightLauncher({
     useNotificationActionCount(devices, { live: open || visible });
   const unavailable = failedChecks.filter(check => check.unavailable).map(check => check.name);
   const partial = failedChecks.filter(check => !check.unavailable).map(check => check.name);
+  const live = open || visible;
+  const pipelines = usePipelineNotices(live);
+  const pipelineNotice = pipelines.checking ? 'Checking release notifications…'
+    : pipelines.incomplete ? 'Some release notifications couldn’t be checked. Retrying automatically.' : '';
   const checkNotice = [
+    pipelineNotice,
     unavailable.length ? `Couldn’t reach ${unavailable.join(', ')} to check notifications.` : '',
     partial.length ? `Couldn’t finish checking notifications on ${partial.join(', ')}.` : '',
   ].filter(Boolean).join(' ');
   const teamInvitations = useTeamInvitations();
-  const live = open || visible;
-  const pipelines = usePipelineNotices(live);
   const health = useQuery({
     queryKey: ['notification-fleet', scope], enabled: live && hasDevices,
     staleTime: 60_000, refetchInterval: live ? 120_000 : false, retry: false,
     queryFn: ({ signal }) => readFleet(undefined, AbortSignal.any([signal, AbortSignal.timeout(60_000)])),
   });
   const snapshot = health.isError ? undefined : health.data?.snapshot;
-  const operational = [...pipelines, ...deviceNotices(snapshot?.devices ?? [],
+  const operational = [...pipelines.notices, ...deviceNotices(snapshot?.devices ?? [],
     Date.parse(snapshot?.observed_at ?? ''), deviceId => buildRemoteBrowserRoutePath('deviceHome', { deviceId }))];
   const attentionState = useNotificationAttention({ items, todoChats, reviewChats, teamInvitations, isOpen: open, operational });
   // Computers still loading their cards contribute their early counts.
   const actionCount = (attentionState.actionCount ?? 0) + pendingCount;
   const boardCount = useTaskAttentionBadge(state => state.boardActive ? state.count : undefined);
-  const badgeCount = boardCount === undefined ? actionCount : boardCount;
-  const badgeLabel = boardCount === undefined
+  const badgeCount = boardCount === undefined ? (pipelineNotice && !actionCount ? null : actionCount) : boardCount;
+  const countLabel = boardCount === undefined
     ? (actionCount ? `Notifications for you, ${actionCount} pending actions` : 'Notifications for you')
     : (boardCount === null ? 'Notifications, task count incomplete' : `Notifications, ${boardCount} tasks need attention on this board, ${actionCount} pending actions overall`);
   useEffect(() => setOpen(false), [scope]);
+  const badgeLabel = pipelineNotice ? `${countLabel}. ${pipelineNotice}` : countLabel;
   useEffect(() => {
     if (!open) {
       countTiming.current?.cancel();
       countTiming.current = undefined;
-    } else if ((hasConfirmedCount || !hasDevices) && teamInvitations.resolved) {
-      countTiming.current?.finish(incomplete ? 'unhealthy' : 'healthy', countWasReady.current ? 'cached' : 'fresh');
+    } else if ((hasConfirmedCount || !hasDevices) && teamInvitations.resolved && !pipelines.checking) {
+      countTiming.current?.finish(incomplete || pipelines.incomplete ? 'unhealthy' : 'healthy', countWasReady.current ? 'cached' : 'fresh');
       countTiming.current = undefined;
     } else if (teamInvitations.error || (incomplete && !loading)) {
       countTiming.current?.finish('unhealthy', 'fresh');
       countTiming.current = undefined;
     }
-  }, [open, hasConfirmedCount, hasDevices, incomplete, loading, teamInvitations.resolved, teamInvitations.error]);
+  }, [open, hasConfirmedCount, hasDevices, incomplete, loading, teamInvitations.resolved, teamInvitations.error, pipelines.checking, pipelines.incomplete]);
   useEffect(() => () => countTiming.current?.cancel(), []);
   return (
     <>
@@ -110,7 +114,7 @@ export function ApprovalOversightLauncher({
             document.activeElement.blur();
           }
           countTiming.current?.cancel();
-          countWasReady.current = (hasConfirmedCount || !hasDevices) && teamInvitations.resolved;
+          countWasReady.current = (hasConfirmedCount || !hasDevices) && teamInvitations.resolved && !pipelineNotice;
           countTiming.current = startOperationsTiming('notification_count', 30_000);
           setDialogFailed(false);
           setOpen(true);
