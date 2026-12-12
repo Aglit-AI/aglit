@@ -295,8 +295,11 @@ function competingDiskWork(policy) {
       if (!competingBuilds.has(peer?.label) || peer.hostname !== self.hostname ||
           !(peer.startedAt < self.startedAt || (peer.startedAt === self.startedAt && peer.pid < self.pid)) ||
           !processExists(peer.pid)) continue;
-      needed += peer.label === 'mobile-pipeline-android'
-        ? diskAdmission.ANDROID_ALLOWANCE_BYTES : diskAdmission.DEFAULT_ALLOWANCE_BYTES;
+      // Older Android owners did not report their allowance. Keep the APK
+      // estimate for those runs and accept only the known bundle estimate.
+      const androidBytes = peer.diskAllowanceBytes === diskAdmission.ANDROID_BUNDLE_ALLOWANCE_BYTES
+        ? diskAdmission.ANDROID_BUNDLE_ALLOWANCE_BYTES : diskAdmission.ANDROID_ALLOWANCE_BYTES;
+      needed += peer.label === 'mobile-pipeline-android' ? androidBytes : diskAdmission.DEFAULT_ALLOWANCE_BYTES;
       if (free < needed) return `disk: ${free} bytes free, sharing space with ${peer.label}`;
     }
   } catch { /* Leave unavailable inventory to the existing disk admission check. */ }
@@ -336,7 +339,7 @@ async function waitForMachineHeadroom(policy) {
   if (waited) console.log(`[HeavyDeployLease] ${label} has headroom after waiting ${waitedFor()}; starting (${machineState().detail}).`);
 }
 
-async function acquire() {
+async function acquire(diskPolicy) {
   fs.mkdirSync(path.dirname(leaseDir), { recursive: true });
   const inheritedOwner = readOwner();
   if (
@@ -362,6 +365,7 @@ async function acquire() {
       writeOwner({
         pid: process.pid,
         label,
+        ...(label === 'mobile-pipeline-android' ? { diskAllowanceBytes: diskPolicy.allowanceBytes } : {}),
         family,
         hostname: os.hostname(),
         cwd: process.cwd(),
@@ -528,7 +532,7 @@ async function main() {
   }
   const diskPolicy = diskAdmission.policy(argv.slice(0, separator));
   verifyBoundReleaseSource();
-  await acquire();
+  await acquire(diskPolicy);
   if (stopping || dispatchDraining || dispatchStopRequested()) { release(); return; }
   if (finiteWorktreeMaintenance) {
     maintenanceDeadlineMs = Date.now() + maintenanceRuntimeMs;
