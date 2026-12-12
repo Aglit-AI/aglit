@@ -148,11 +148,7 @@ android {
     if (stagingArm64 || System.getenv('AGLIT_PIPELINE_RUN_ID')) {
         // Both APK and bundle builds share the controller. Each Gradle worker
         // can otherwise launch ten parallel compiler jobs inside Ninja.
-        defaultConfig.externalNativeBuild.cmake.arguments.addAll([
-            '-DCMAKE_JOB_POOLS=pipeline_native=1',
-            '-DCMAKE_JOB_POOL_COMPILE=pipeline_native',
-            '-DCMAKE_JOB_POOL_LINK=pipeline_native'
-        ])
+        defaultConfig.externalNativeBuild.cmake.arguments.addAll(rootProject.ext.pipelineNativeJobs)
     }
     // Only the arm64 Staging APK can omit other ABIs and symbol exports.
     if (stagingArm64) {
