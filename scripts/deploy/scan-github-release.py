@@ -2395,11 +2395,21 @@ def extract_7z(program, archive, target):
     need('\n----------\n' in listing.replace('\r\n', '\n'), 'native-archive-listing')
     listing = listing.replace('\r\n', '\n').split('\n----------\n', 1)[1]
     seen = set()
+    reserve = int(os.environ.get('AGLIT_INSPECTION_RESERVE_BYTES', '0'))
+    expanded = 0
     for block in listing.split('\n\n'):
         fields = dict(line.split(' = ', 1) for line in block.splitlines() if ' = ' in line)
         if 'Path' in fields:
             member_name(fields['Path'].replace('\\', '/'), seen)
             need(not any(key in fields for key in ('Symbolic Link', 'Hard Link')), 'native-archive-link')
+            size = fields.get('Size', '')
+            if reserve and size.isdecimal():
+                expanded += (int(size) + 4095) // 4096 * 4096
+    # Both layers share this temporary volume. Recheck after the outer extraction
+    # so that the inner archive is already charged. The live watcher stays on.
+    if reserve:
+        need(shutil.disk_usage(target.parent).free >= reserve + expanded,
+             'windows-inspection-insufficient-disk-space')
     run([program, 'x', '-y', '-o' + str(target), str(archive)], 600)
 
 def inspect_nsis_outer_entry(name, stream, length):

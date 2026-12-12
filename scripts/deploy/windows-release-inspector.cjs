@@ -216,7 +216,10 @@ function prepareOriginal(script,args,options){
  let closed=false;const close=()=>{if(closed)return;closed=true;let failure;try{recheck();}catch(error){error.inspectionClosePhase=closePhase;failure=error;}finally{for(const row of held)try{fs.closeSync(row.fd);}catch(error){if(!failure){error.inspectionClosePhase='close-fd';failure=error;}}}if(failure)throw failure;};
  const data={kind:'aglit-windows-release-inspector-bootstrap-v1',root:ROOT,script,args,input:Buffer.from(options.input||'').toString('base64'),files:Object.fromEntries(Object.entries(files).map(([name,body])=>[name,body.toString('base64')]))};
  const input=Buffer.from(JSON.stringify(data));need(input.length<=24*1024**2);
- return {input,env:environment(options.env||process.env),close};
+ const env=environment(options.env||process.env);
+ if(script==='scan-github-release.py'&&args[1]==='desktop-app'&&process.env.AGLIT_PIPELINE_RUN_ID)
+  env.AGLIT_INSPECTION_RESERVE_BYTES=String(require('./pipeline-disk-budget.cjs').RUNNING_RESERVE_BYTES);
+ return {input,env,close};
  }catch(error){for(const row of held)fs.closeSync(row.fd);throw error;}
 }
 function prepare(script,args,options){
@@ -288,6 +291,8 @@ async function runGuardian(value,state){
  const input=Buffer.from(value.input,'base64');need(input.length<=16*1024**2&&input.toString('base64')===value.input);
  try{
   state.phase='python-launch';
+  const reserve=process.env.AGLIT_INSPECTION_RESERVE_BYTES;
+  if(reserve!==undefined){need(/^[1-9][0-9]{0,15}$/.test(reserve));env.AGLIT_INSPECTION_RESERVE_BYTES=reserve;}
   python=spawn('python',['-I','-B',path.join(ROOT,'scripts/deploy',value.script),...value.args],{cwd:ROOT,env,stdio:['pipe','pipe','pipe','pipe','pipe'],windowsHide:true});
   let output=[],errors=[],outputBytes=0,errorBytes=0;
   python.stdout.on('data',chunk=>{outputBytes+=chunk.length;if(outputBytes>4*1024**2)stop('python-output-bound');else output.push(chunk);});
