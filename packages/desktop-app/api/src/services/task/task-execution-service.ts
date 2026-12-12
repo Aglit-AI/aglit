@@ -3712,7 +3712,10 @@ export class TaskExecutionService {
 
   /** Resolves true when the pass found nothing to supervise, so the scheduler may back off. */
   private async runBackgroundPass(source: ScheduledPassSource): Promise<boolean> {
-    if (!(await this.tryOwnSchedulerLease(source)) || this.disposed) return true;
+    // A missed lease during a Desktop handoff says nothing about queued work.
+    // Retry on the usual tick instead of doubling the idle delay.
+    if (!(await this.tryOwnSchedulerLease(source))) return false;
+    if (this.disposed) return true;
     const { recoverTaskReassignments } = await import('../devices/task-reassignment');
     void recoverTaskReassignments(container.resolve(FileStorageManager)).catch(error =>
       console.warn('[TaskScheduler] Task reassignment recovery unavailable:', error instanceof Error ? error.message : 'unknown'));
