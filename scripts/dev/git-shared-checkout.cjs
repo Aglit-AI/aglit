@@ -317,8 +317,15 @@ function recordAppliedPaths(gitDir, entries) {
 }
 function appliedChanges(git, gitDir, head, target) {
   const entries = new Map(changedEntries(git, head, target).map(entry => [entry.path, entry]));
+  // A single publication can cover hundreds of paths. Reuse only confirmed
+  // ancestry for this fixed HEAD, and still reconcile other paths individually.
+  const ancestors = new Set();
   for (const [file, applied] of Object.entries(readAppliedPaths(gitDir))) {
-    if (git.run(['merge-base', '--is-ancestor', applied.commit, head], { allowFail: true }).status === 0) continue;
+    if (ancestors.has(applied.commit)) continue;
+    if (git.run(['merge-base', '--is-ancestor', applied.commit, head], { allowFail: true }).status === 0) {
+      ancestors.add(applied.commit);
+      continue;
+    }
     const line = git.text(['ls-tree', target, '--', file]);
     const fields = line ? line.split(/\s+/) : null;
     const newMode = fields?.[0] ?? '000000', newBlob = fields?.[2] ?? ZERO;
