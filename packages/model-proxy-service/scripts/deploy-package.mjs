@@ -104,7 +104,14 @@ def current_service_reference(port):
   if pid is None: continue
   ${agle ? "candidate=agle_legacy_reference(candidate,path,pid)" : ""}
   if candidate.get('EnvironmentVariables',{}).get('MODEL_PROXY_PORT')!=port: continue
-  listener=subprocess.run(['/usr/sbin/lsof','-nP','-a','-p',str(pid),'-iTCP:'+port,'-sTCP:LISTEN'],capture_output=True,text=True,timeout=5)
+  # A slow socket inventory on Agle can time out while the service stays up.
+  # Retry only this read once, within the original 30-second SSH deadline.
+  probe=['/usr/sbin/lsof','-nP','-a','-p',str(pid),'-iTCP:'+port,'-sTCP:LISTEN']
+  try:
+   listener=subprocess.run(probe,capture_output=True,text=True,timeout=5)
+  except subprocess.TimeoutExpired:
+   if loaded().get(label)!=pid: raise RuntimeError('Native model reference occurrence changed')
+   listener=subprocess.run(probe,capture_output=True,text=True,timeout=5)
   if listener.returncode==1 and not listener.stdout.strip() and not listener.stderr: continue
   args=candidate.get('ProgramArguments',[])
   if len(args)!=2 or os.path.basename(path)!=label+'.plist': raise RuntimeError('Unknown loaded model reference')
