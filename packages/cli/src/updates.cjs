@@ -470,6 +470,20 @@ async function offers(selected) {
   const cli = await offeredCli(selected);
   return {cli, runtime: await offeredRuntime(cli)};
 }
+// Report the volume that holds the installation, including inside a guest.
+// The staging estimate is advisory. Archive sizes and available space vary.
+function updateDiskStatus() {
+  try {
+    const {bavail, bsize} = fs.statfsSync(installation.root);
+    const freeDiskBytes = bavail * bsize;
+    if (bsize > 0 && Number.isSafeInteger(freeDiskBytes) && freeDiskBytes >= 0) {
+      return freeDiskBytes < 4e9
+        ? {freeDiskBytes, diskWarning: 'Less than 4 GB is free on the installation drive. A Desktop update may run out of space.'}
+        : {freeDiskBytes};
+    }
+  } catch { /* Disk information is optional for version checks. */ }
+  return {};
+}
 async function status() {
   const value = state(), latest = await offers(value.channel);
   const version = value.current?.version || identity.version;
@@ -477,7 +491,7 @@ async function status() {
   return {channel: value.channel, automatic: value.automatic, version, availableVersion: latest.cli.version,
     runtimeVersion: installedRuntimeVersion, availableRuntimeVersion: runtimeVersion(latest.runtime),
     updateAvailable: compareVersions(latest.cli.version, version) > 0 || installedRuntimeVersion !== null && compareVersions(runtimeVersion(latest.runtime), installedRuntimeVersion) > 0,
-    worker: workerStatus(), ...stagedUpdateStatus()};
+    worker: workerStatus(), ...stagedUpdateStatus(), ...updateDiskStatus()};
 }
 // A restart refused by the running Desktop stays staged and is retried every
 // check. Past this bound a pipeline-owner wait is reported as blocked; the CLI
@@ -847,7 +861,8 @@ async function update({check = false, channel, cliFirst = false} = {}) {
     const installed = fs.existsSync(path.join(installation.root, 'installation.json')) ? installation.readInstallation() : null;
     return {channel: channel || current.channel, version: current.current?.version || identity.version, availableVersion: latest.cli.version,
       runtimeVersion: installed?.version || null, availableRuntimeVersion: runtimeVersion(latest.runtime),
-      updateAvailable: compareVersions(latest.cli.version, current.current?.version || identity.version) > 0 || Boolean(installed && compareVersions(runtimeVersion(latest.runtime), installed.version) > 0), automatic: current.automatic};
+      updateAvailable: compareVersions(latest.cli.version, current.current?.version || identity.version) > 0 || Boolean(installed && compareVersions(runtimeVersion(latest.runtime), installed.version) > 0),
+      automatic: current.automatic, ...(installed ? updateDiskStatus() : {})};
   }
   installation.readInstallation();
   const unlock = lock(path.join(installation.root, 'updating.lock')); if (!unlock) return {updated: false, updating: true};
