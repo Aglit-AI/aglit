@@ -904,6 +904,9 @@ async function publishPrepared(context, channel, prepared, token, earlyReadbacks
     qpackage = {role: 'qualification', directory: qdir, manifest, payloads: [{path: 'runtime/release-inspection.json', size: bytes.length, sha256: sha(bytes)}], inputs: Object.fromEntries(['package.json', 'runtime/release-inspection.json'].map(name => [name, stamp(fs.lstatSync(path.join(qdir, name), {bigint: true}))]))};
   } else {
     files.exclusiveDirectory(qdir);
+    // Match part and descriptor custody. A normal mkdir inherits the Windows
+    // ACL, so the private-directory check defers the entire published tree.
+    files.exclusiveDirectory(path.join(qdir, 'runtime'));
     const content = payload(qdir, 'runtime/release-inspection.json', Buffer.from(json(qualification)));
     const description = contract.isStagingBuildCustody(plan.inspection.kind) ?
       'Build-custody verified Aglit Desktop staging release' : 'Native-inspected Aglit Desktop npm release';
