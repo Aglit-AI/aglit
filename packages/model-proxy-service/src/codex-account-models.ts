@@ -41,7 +41,7 @@ export async function readCodexAccountModels(credential: Buffer, signal: AbortSi
   const defaultModel = accountModelDefault('codex', models, { plan, recommended: models[0]?.id });
   // Connection snapshots use the first model when no explicit selection was saved.
   const preferred = models.findIndex(model => model.id === defaultModel);
-  if (defaultModel === 'gpt-6.3-astra' && preferred > 0) models.unshift(...models.splice(preferred, 1));
+  if (preferred > 0) models.unshift(...models.splice(preferred, 1));
   return { provider: 'codex' as const, status: 'connected' as const,
     models: models.map(({ id, name }: { id: string; name: string }) => ({ id, name })),
     defaultModel };

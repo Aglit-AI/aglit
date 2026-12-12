@@ -7,6 +7,8 @@ export function accountModelDefault(provider: string, models: readonly { id: str
   const available = new Set(models.map(model => model.id));
   if (provider === 'codex') {
     if (typeof options.plan === 'string' && paidPlans.has(options.plan) && available.has('gpt-6.3-astra')) return 'gpt-6.3-astra';
+    // A catalog can list Astra first even before we know the account plan.
+    available.delete('gpt-6.3-astra');
     if (options.plan === 'free' && available.has('gpt-6-luna')) return 'gpt-6-luna';
   }
   if (options.recommended && available.has(options.recommended)) return options.recommended;
@@ -16,5 +18,5 @@ export function accountModelDefault(provider: string, models: readonly { id: str
     claude: ['claude-sonnet-4-6', 'claude-sonnet-4.6', 'claude-haiku-4-6', 'claude-haiku-4.6'],
     copilot: ['gpt-4.1', 'gpt-4o-mini'],
   };
-  return preferences[provider]?.find(id => available.has(id)) ?? models[0]?.id ?? null;
+  return preferences[provider]?.find(id => available.has(id)) ?? available.values().next().value ?? null;
 }

@@ -1252,10 +1252,17 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
       const prepareCatalogPolicy = async (ids: string[]): Promise<void> => {
         catalogPolicy = await teamAccess.devices(ids);
       };
+      // A runner must be able to verify its controller's enrolled public key.
+      // Only the untargeted personal catalog is account-wide. Commands and
+      // explicit device claims still require the normal computer scope.
+      const ownerKeyLookup = inputs.pathname === REMOTE_PIPELINE_DEVICE_CATALOG_PATH &&
+        c.req.method === 'GET' && !new URL(c.req.url).search && !inputs.target.explicitDevice &&
+        !suppliedDevices.length && !workspaceIds.length && principal.mechanism === 'session' &&
+        principal.transport === 'session-header';
       const authorizeDevice = async (
         deviceId: string, registeredDevice?: ScopedRemoteDeviceRecord
       ): Promise<boolean> => {
-        if (sessionComputerId && !remoteDeviceIdsMatch(deviceId, sessionComputerId)) {
+        if (sessionComputerId && !ownerKeyLookup && !remoteDeviceIdsMatch(deviceId, sessionComputerId)) {
           if (principal.mechanism !== 'session' || principal.transport !== 'session-header' ||
               !await permitsPeerProjectRequest(env, c.req.raw, userId, sessionComputerId, deviceId)) {
             deniedScope = 'computer_scope';
@@ -1321,7 +1328,7 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
       if (needsDeviceCatalog) {
         const owned = await loadOwned();
         const ownedDevices = owned?.devices ?? [];
-        const selectableOwned = sessionComputerId
+        const selectableOwned = sessionComputerId && !ownerKeyLookup
           ? ownedDevices.filter(device => remoteDeviceIdsMatch(device.deviceId, sessionComputerId))
           : ownedDevices;
         const teams = sessionComputerId ? [] : await teamAccess.teams();
