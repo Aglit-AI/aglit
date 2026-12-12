@@ -344,7 +344,7 @@ async function stage(cli, parent, offeredRuntime, cliOnly = false, accept = valu
       try {
         if (fs.existsSync(path.join(installation.root, 'updater-stop.json'))) cancellation.abort();
         const signal = AbortSignal.any([cancellation.signal, AbortSignal.timeout(30 * 60000)]);
-        // A CLI generation outlives the download. Keep update-only parts out of
+        // A CLI generation outlives the download. Keep temporary parts out of
         // its dependency tree and release them once the assembled ZIP verifies.
         let runtimeRoot = directory;
         if (temporaryRuntime && runtime) {
@@ -407,7 +407,10 @@ async function bootstrap(channel) {
   const selected = channel || state().channel;
   need(channels.includes(selected), 'Invalid update channel');
   const offered = await offers(selected);
-  return {...await stage(offered.cli, fs.realpathSync(os.tmpdir()), offered.runtime), channel: selected};
+  // Windows adopts this entire directory as its first installed CLI. Stage
+  // the vendor download separately so only the launcher moves into place.
+  const temporaryRuntime = process.platform === 'win32' && ['staging', 'production'].includes(installation.environment.name);
+  return {...await stage(offered.cli, fs.realpathSync(os.tmpdir()), offered.runtime, false, undefined, {temporaryRuntime}), channel: selected};
 }
 function adoptBootstrap(value) {
   const parent = path.join(installation.root, 'cli'); fs.mkdirSync(parent, {recursive: true, mode: 0o700});

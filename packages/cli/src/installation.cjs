@@ -502,7 +502,8 @@ async function install(channel, acceptUnsignedWindows = false, confirmUnsignedWi
   let bundled = buildReceipt !== undefined ? await require('./updates.cjs').localBuildBundle(buildReceipt) : miniComputer ? null : embeddedRelease(platform), bootstrap;
   if (!bundled) {
     bootstrap = await require('./updates.cjs').bootstrap(channel);
-    bundled = embeddedRelease(platform, bootstrap.packageDirectory);
+    bundled = embeddedRelease(platform, bootstrap.packageDirectory,
+      bootstrap.releaseDownload ? bootstrap.runtimeDirectory : undefined);
     if (!bundled) throw Error('Published npm CLI has no runtime for this platform');
   }
   if (bundled.release.windowsSigningPolicy && !acceptUnsignedWindows && confirmUnsignedWindows)
@@ -517,7 +518,7 @@ async function install(channel, acceptUnsignedWindows = false, confirmUnsignedWi
   privateRoot(true);
   fs.writeFileSync(path.join(root, 'installation-attempt.json'), JSON.stringify({ kind: 'aglit-computer-use-attempt-v1', root, environment: environment.name,
     ...(miniComputer ? {miniComputerOwnerSha256:miniComputer.ownerSha256} : {}) }) + '\n', { flag: 'wx', mode: 0o600 });
-  const staged = await stageRuntime(bundled, path.join(root, 'runtime'), acceptUnsignedWindows);
+  const staged = await stageRuntime(bundled, path.join(root, 'runtime'), acceptUnsignedWindows, bootstrap?.releaseDownload);
   if (migration) {
     fs.writeFileSync(path.join(root,'profile-migration.json'),JSON.stringify({kind:'aglit-cli-profile-migration-v1',environment:environment.name,source:migration.source,target:profile,settingsSha256:migration.settingsSha256})+'\n',{flag:'wx',mode:0o600});
     try { await migration.commit(); } catch (error) { migration.rollback(); throw error; }
