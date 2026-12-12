@@ -4510,6 +4510,7 @@ export class ChatTool extends ChatInvocationTool {
         const stopNow = isRequestFromOutsideSession(sessionId, context);
         const release = await releaseProviderInvocationsForSession(sessionId, {
           reason: 'Chat model changed',
+          disposition: 'continuing',
           stopNow,
         });
         if (!release.success) {

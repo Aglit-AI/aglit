@@ -1737,7 +1737,7 @@ export const releaseProviderInvocationsForSession = async (
   sessionId: string,
   options: {
     reason?: string;
-    disposition?: 'paused' | 'completed';
+    disposition?: 'paused' | 'completed' | 'continuing';
     pausedByUser?: boolean;
     /** Stop the process before returning. Defaults to pausedByUser; never marks a pause. */
     stopNow?: boolean;
@@ -1800,12 +1800,10 @@ export const releaseProviderInvocationsForSession = async (
       };
     }
   }
-  // Persist dormancy before the native turn exits, so the scheduler cannot
-  // interpret this intentional handoff as a crashed provider that needs recovery.
-  // Completing a turn is not a task pause. The releasing invocation lease below
-  // prevents crash recovery while respond_to_user persists its final result.
-  // Only actual handoffs persist a resumable paused task/run.
-  if (options.disposition !== 'completed') {
+  // Only a real pause parks the durable run. A model switch replaces the
+  // provider in the same chat, so the releasing lease below protects the
+  // handoff without putting the task on an explicit-resume wait.
+  if (options.pausedByUser === true || (options.disposition ?? 'paused') === 'paused') {
     const { TaskExecutionService } = await import('../task/task-execution-service');
     await container
       .resolve(TaskExecutionService)
