@@ -52,7 +52,7 @@ export function getFollowUpDispatcher(): FollowUpDispatcher {
         config?.terminalReason === 'cancelled'
       );
     },
-    launch: async (intent, isStillAdmitted) => {
+    launch: async (intent, isStillAdmitted, acceptedAt) => {
       if (!(await isCurrentManagedGenerationProcess())) return false;
       // Two answers are known without building a whole provider request: the chat is
       // already starting, or its task moved to another computer and cannot start here.
@@ -94,9 +94,16 @@ export function getFollowUpDispatcher(): FollowUpDispatcher {
       // A queued reminder or coordination message can outlive its task by weeks.
       // Never let recovery clear a closed task's terminal marker for that old wake.
       // A new human follow-up after closure still owns a turn in the same chat.
-      if ((!intent.userInitiated || intent.failedTurnRetry) &&
-          (task?.status === 'completed' || task?.status === 'cancelled')) {
-        return 'retired';
+      if (task?.status === 'completed' || task?.status === 'cancelled') {
+        if (!intent.userInitiated || intent.failedTurnRetry) return 'retired';
+        // Input can be queued before the user cancels the run. Only a cancellation
+        // in this chat supersedes it. Edits to task metadata do not establish that.
+        if (
+          task.latestRunChatSessionId === intent.sessionId &&
+          task.latestRunStatus === 'cancelled' &&
+          typeof task.latestRunFinishedAt === 'string' &&
+          Date.parse(task.latestRunFinishedAt) >= acceptedAt
+        ) return 'retired';
       }
       if (task?.status === 'paused') {
         // A task paused only on its own durable wake-up still reads follow-ups: they run as
