@@ -3,7 +3,7 @@ import path from 'node:path';
 import { outputDirectory } from './web-output-paths.cjs';
 
 import { BLOG_POSTS, BLOG_TOPICS } from '../src/content/blogPosts.ts';
-import { buildHomeStructuredData, docsMarketing, downloadMarketing, homeMarketing } from '../src/content/marketingSeo.ts';
+import { buildHomeStructuredData, cliSetup, docsMarketing, downloadMarketing, homeMarketing, webMarketingHeadline } from '../src/content/marketingSeo.ts';
 
 type JsonLdValue = Record<string, unknown> | Array<Record<string, unknown>>;
 
@@ -637,12 +637,29 @@ const blogMarkup = (route: SeoRoute): string => {
   return `<main><h1>${escapeHtml(topic?.title ?? 'Aglit Blog')}</h1>${setup}${posts}</main>`;
 };
 
+// Give the initial HTML a usable path to the same setup instructions as the app.
+function initialContent(route: SeoRoute): string {
+  const path = route.routePath;
+  if (path === '/blog' || path.startsWith('/blog/')) return blogMarkup(route);
+  const guide = `<a href="${cliSetup.href}">${escapeHtml(cliSetup.label)}</a>`;
+  if (path === '/') {
+    return `<main><h1>${escapeHtml(webMarketingHeadline)}</h1><p>${escapeHtml(route.description)}</p>${guide}</main>`;
+  }
+  if (path !== '/docs' && path !== downloadMarketing.path) return '';
+  const instructions = [cliSetup.mac, cliSetup.windows, cliSetup.check]
+    .map(text => `<p>${escapeHtml(text)}</p>`).join('');
+  return `<main><h1 id="initialize-a-device">${escapeHtml(cliSetup.label)}</h1>` +
+    `<a href="/docs/index.md">View the CLI commands and setup instructions</a>${instructions}` +
+    (path === '/docs' ? '' : guide) + '</main>';
+}
+
 const writeRouteHtml = async (templateHtml: string, route: SeoRoute): Promise<void> => {
   const outputPath = routeToOutputPath(route.routePath);
   const outputDir = path.dirname(outputPath);
   await fs.mkdir(outputDir, { recursive: true });
-  const template = route.routePath === '/blog' || route.routePath.startsWith('/blog/')
-    ? templateHtml.replace('<div id="root"></div>', () => `<div id="root">${blogMarkup(route)}</div>`)
+  const content = initialContent(route);
+  const template = content
+    ? templateHtml.replace('<div id="root"></div>', () => `<div id="root">${content}</div>`)
     : templateHtml;
   const seoHtml = renderSeoHtml(template, route);
   const docsLinks = '  <link rel="alternate" type="text/markdown" href="/docs/index.md" />\n'

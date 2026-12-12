@@ -3,22 +3,30 @@ import productIntro from '../../../host-setup-shared/src/ui/product-intro-copy.j
 export const webMarketingHeadline = 'The control plane for the SI era.';
 
 export const homeMarketing = {
-  title: 'Aglit AI | Run AI agents on your Mac or Windows PC',
+  title: 'Aglit AI | Run AI agents on Mac and Windows with the CLI',
   description: productIntro.marketingDescription,
 };
 
 export const docsMarketing = {
   path: '/docs/',
-  title: 'Install Aglit AI on Mac or Windows | CLI setup guide',
+  title: 'Aglit CLI setup guide for Mac and Windows | Aglit AI',
   description:
-    'Install Aglit on an Apple silicon Mac or Windows x64 PC, connect your phone, and find CLI commands for managing devices and shared projects.',
+    'Install the Aglit CLI with Terminal or PowerShell, check device status, connect your phone and manage shared projects on Mac and Windows.',
 };
 
 export const downloadMarketing = {
   path: '/download/',
-  title: 'Download Aglit AI for Mac, Windows, iOS & Android',
+  title: 'Install Aglit CLI on Mac or Windows | iOS and Android apps',
   description:
-    'Set up Aglit on a Mac or Windows PC, or get the iOS or Android app to watch and control agent work from your phone.',
+    'Copy the Aglit CLI command for an Apple silicon Mac or Windows x64 PC. Get the iPhone, iPad or Android app to control your computer from your phone.',
+};
+
+export const cliSetup = {
+  href: '/docs/#initialize-a-device',
+  label: 'CLI setup guide for Mac and Windows',
+  mac: 'On an Apple silicon Mac, press Command + Space, type Terminal and press Return. Paste the command and press Return.',
+  windows: 'On a Windows x64 PC, open Start and search for PowerShell. Open it as your regular user, paste the command and press Enter.',
+  check: 'Keep the window open during setup. Run aglit status to check the connection or aglit init to resume setup.',
 };
 
 export function buildHomeStructuredData(origin: string) {
@@ -30,7 +38,7 @@ export function buildHomeStructuredData(origin: string) {
         name: 'Aglit AI Inc.',
         url: origin,
         logo: `${origin}/logo.png`,
-        sameAs: ['https://github.com/Aglit-AI', 'https://x.com/aglitai', 'https://www.youtube.com/@aglit-ai'],
+        sameAs: ['https://github.com/Aglit-AI', 'https://www.youtube.com/@aglit-ai'],
       },
       {
         '@type': 'WebSite',

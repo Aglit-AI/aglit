@@ -38,8 +38,7 @@ import { HomeHeroTerrain } from './HomeHeroTerrain';
 import './HomeLandingHero.css';
 import './HomeAppearance.css';
 import aglitWordmark from '../../../runtime-ui/src/components/aglit/aglit-wordmark.svg?inline';
-import { webMarketingHeadline } from '../content/marketingSeo';
-import { homeMarketing } from '../content/marketingSeo';
+import { cliSetup, homeMarketing, webMarketingHeadline } from '../content/marketingSeo';
 import { HomeSectionDepth } from './HomeSectionDepth';
 import { HomeHeroInstallCommand, HomeHeroNavigation, HomeNextSection } from '../components/HomeHeroActions';
 import {
@@ -1813,8 +1812,8 @@ function MarketingHomePage() {
             <div className="grid min-w-0 gap-4 rounded-2xl border border-black/10 bg-white p-6 md:col-span-2 md:grid-cols-[1fr_1.2fr] md:items-center md:p-8">
               <div>
                 <h3 className="text-2xl font-semibold tracking-tight">Set up a virtual employee</h3>
-                <p className="mt-2 text-neutral-600">Install the Aglit CLI, then connect an employee to your devices, from laptops and desktops to connected 3D printers.</p>
-                <Link to="/docs/#initialize-a-device" className="mt-3 inline-block text-sm font-semibold underline underline-offset-4">Read the setup docs</Link>
+                <p className="mt-2 text-neutral-600">Run the Aglit CLI installer in Terminal on an Apple silicon Mac or PowerShell on a Windows x64 PC. Choose local use or sign in to connect your phone.</p>
+                <Link to={cliSetup.href} className="mt-3 inline-block text-sm font-semibold underline underline-offset-4">{cliSetup.label}</Link>
               </div>
               <HomeHeroInstallCommand />
             </div>

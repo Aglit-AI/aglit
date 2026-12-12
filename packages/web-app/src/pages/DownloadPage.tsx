@@ -4,6 +4,7 @@ import { DesktopPlatformIcon } from '../../../runtime-ui/src/components/chat/sha
 import androidIcon from '../assets/android-platform.svg?inline';
 import { HomeHeroInstallCommand } from '../components/HomeHeroActions';
 import { CUSTOMER_STORE_LINKS } from '../hooks/useCustomerDownload';
+import { cliSetup } from '../content/marketingSeo';
 import { installerCommand } from '../publicWebEnvironment';
 
 const stores = [
@@ -24,7 +25,7 @@ export function DownloadPage() {
           <img src="/logo-icon.png" alt="" width="32" height="32" className="rounded-lg" />
           Aglit AI
         </a>
-        <h1 className="mt-6 text-4xl font-semibold tracking-tight sm:text-5xl">Download Aglit AI</h1>
+        <h1 className="mt-6 text-4xl font-semibold tracking-tight sm:text-5xl">Set up Aglit AI</h1>
         <p className="mt-3 text-slate-700">
           Run AI agents on your computer and check their work from your phone.
         </p>
@@ -58,7 +59,7 @@ export function DownloadPage() {
           </a>
         </section>
         <section className="mt-7 w-full border-t border-slate-300 pt-6 sm:border-0 sm:pt-0" data-analytics-section="desktop_setup">
-          <h2 className="text-xl font-semibold">Set up your computer</h2>
+          <h2 className="text-xl font-semibold">Install the Aglit CLI on Mac or Windows</h2>
           <div role="group" aria-label="Operating system" className="mt-4 flex gap-1 rounded-xl bg-slate-200 p-1">
             {(['mac', 'windows'] as const).map(os => (
               <button
@@ -75,14 +76,13 @@ export function DownloadPage() {
           </div>
           <div className="mt-4 [&_.home-hero-command]:mt-3" aria-live="polite">
             <p className="text-slate-700">
-              {isMac
-                ? 'Open Terminal on your Apple silicon Mac. Paste the command and press Return.'
-                : 'Open PowerShell as a regular user on your Windows x64 PC. Paste the command and press Enter.'}
+              {isMac ? cliSetup.mac : cliSetup.windows}
             </p>
             <HomeHeroInstallCommand key={platform} command={installerCommand(platform)} analyticsLabel={`copy_${platform}_installer`} />
           </div>
-          <a href="/docs/#initialize-a-device" className="mt-3 inline-flex items-center gap-2 text-sm font-semibold hover:underline">
-            Follow the setup guide <ArrowRight size={16} aria-hidden="true" />
+          <p className="mt-3 text-sm text-slate-700">{cliSetup.check}</p>
+          <a href={cliSetup.href} className="mt-3 inline-flex items-center gap-2 text-sm font-semibold hover:underline">
+            {cliSetup.label} <ArrowRight size={16} aria-hidden="true" />
           </a>
         </section>
       </div>
