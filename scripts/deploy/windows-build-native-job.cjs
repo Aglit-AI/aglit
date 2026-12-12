@@ -30,7 +30,18 @@ function run(context,policy){
   for(const key of ['TEMP','TMP'])if(process.env[key])env[key]=process.env[key];
   const child=spawnSync('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(bootstrap,'utf16le').toString('base64')],{cwd:sourceRoot,env,input:JSON.stringify({code:program.toString('base64'),request:JSON.stringify(request)}),encoding:'utf8',windowsHide:true,stdio:['pipe','pipe','pipe'],timeout:6*60*60*1000+60000,maxBuffer:262144});
   context.unchanged();
-  need(!child.error&&!child.signal&&child.status===0&&!child.stderr,'Original Windows build job closure unconfirmed; preserve original custody');
+  // A native receipt may already exist even if its PowerShell parent failed.
+  // Keep the same refusal and never print raw output, paths or environment data.
+  if(child.error||child.signal||child.status!==0||child.stderr){
+    const code=child.error?.code;
+    const reason=child.error ? (['ETIMEDOUT','ENOBUFS','ENOENT','EACCES'].includes(code)?code:'spawn error')
+      : child.signal ? 'interrupted'
+      : child.stderr?.trim()==='windows-original-build-job-unavailable' ? 'native verification failed'
+      : child.status!==0 ? 'PowerShell failed' : 'unexpected PowerShell diagnostics';
+    const status=Number.isInteger(child.status)?child.status:'unknown';
+    const response=child.stdout?.length?'response received':'no response';
+    throw Error(`Original Windows build job closure unconfirmed; preserve original custody (${reason}, exit ${status}, ${response})`);
+  }
   const result=JSON.parse(child.stdout);need(result&&Object.keys(result).sort().join(',')==='completionSha256,kind,nativePid,stderr,stdout'&&result.kind==='aglit-original-windows-build-job-result-v1'&&result.nativePid===child.pid,'Windows build job result differs');
   const completion=files.read(path.join(capsule,'windows-build-job-complete.json'));need(completion?.sha256===result.completionSha256,'Original Windows build job receipt unavailable');
   const record=JSON.parse(completion.bytes);

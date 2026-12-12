@@ -35,7 +35,11 @@ import { nativeTurnEventMethods, type NativeTurnEventMethodsContext } from './co
 
 /** Codex's native conversation protocol owns user input, independently of tool execution. */
 export class CodexNativeConversation {
-  private readonly harness = new CodexAdapter((method, params) => this.request(method, params));
+  private readonly harness = new CodexAdapter((method, params) =>
+    method === 'thread/resume' && this.options.input.deviceNativeExecution
+      ? this.resumeDeviceThread(params)
+      : this.request(method, params)
+  );
   private developmentAccountId: string | null = null;
   private ambientContextSupported = false;
   private goalSnapshot: CodexGoalSnapshot | null | undefined;
@@ -157,6 +161,25 @@ export class CodexNativeConversation {
   private reportProtocolTiming(stage: string, elapsedMs: number): void {
     try { this.options.protocolTiming?.(stage, elapsedMs); }
     catch { /* Timing observation cannot change native delivery. */ }
+  }
+
+  private async resumeDeviceThread(params: Record<string, unknown>): Promise<any> {
+    const deadline = performance.now() + 120_000;
+    const backoff = [250, 500, 1000, 2000];
+    const conflict = `thread ${params.threadId} already has an active writer`;
+    for (let attempt = 0; ; attempt++) {
+      const remaining = deadline - performance.now();
+      if (remaining <= 0) throw new Error('Codex native request timed out: thread/resume');
+      try {
+        return await this.request('thread/resume', params, remaining);
+      } catch (error) {
+        const waitMs = backoff[attempt];
+        if (!(error instanceof Error) || !('code' in error) || typeof error.code !== 'number' ||
+            error.message !== conflict || waitMs === undefined || performance.now() + waitMs >= deadline)
+          throw error;
+        await delay(waitMs, undefined, { signal: this.historyAbort.signal });
+      }
+    }
   }
 
   private request(method: string, params: unknown, timeoutMs?: number): Promise<any> {
