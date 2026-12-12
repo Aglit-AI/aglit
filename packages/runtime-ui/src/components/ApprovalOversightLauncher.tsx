@@ -83,14 +83,17 @@ export function ApprovalOversightLauncher({
   // A partial board must never cover a known For You count. Once the panel
   // opens, its own cards are the count even if the board has finished loading.
   const showBoard = !open && boardCount != null;
-  const badgeCount = showBoard ? boardCount : actionCount ||
-    (loading || incomplete || pipelineNotice || boardCount === null ? null : 0);
+  // A background refresh or a slow release catalog must not replace a task count.
+  const badgeCount = showBoard ? boardCount : actionCount;
+  const countUnavailable = !showBoard && !actionCount && (incomplete || pipelines.incomplete);
+  const checkingCount = !showBoard && !actionCount && !countUnavailable && loading && !hasConfirmedCount;
   const countLabel = showBoard
     ? `Notifications, ${boardCount} tasks need attention on this board, ${actionCount} pending actions overall`
     : actionCount ? `Notifications for you, ${actionCount} pending actions`
-    : badgeCount === null ? 'Notifications for you, count incomplete' : 'Notifications for you';
+    : countUnavailable ? 'Notifications for you, count incomplete'
+    : checkingCount ? 'Checking notifications for you' : 'Notifications for you';
   useEffect(() => setOpen(false), [scope]);
-  const badgeLabel = pipelineNotice ? `${countLabel}. ${pipelineNotice}` : countLabel;
+  const badgeLabel = checkNotice ? `${countLabel}. ${checkNotice}` : countLabel;
   useEffect(() => {
     if (!open) {
       countTiming.current?.cancel();
@@ -110,6 +113,7 @@ export function ApprovalOversightLauncher({
         type="button"
         className="aglit-remote-header-icon-button relative shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20"
         aria-label={badgeLabel}
+        aria-busy={checkingCount}
         title={badgeLabel}
         aria-haspopup="dialog"
         aria-expanded={open}
@@ -129,7 +133,7 @@ export function ApprovalOversightLauncher({
       >
         <span className="relative inline-flex" aria-hidden="true">
           <Bell size={16} />
-          {badgeCount === null ? <span className="aglit-count-badge aglit-notification-count-badge">…</span> : (
+          {countUnavailable ? <span className="aglit-count-badge aglit-notification-count-badge">!</span> : (
             <CountBadge count={badgeCount} className="aglit-notification-count-badge" />
           )}
         </span>
