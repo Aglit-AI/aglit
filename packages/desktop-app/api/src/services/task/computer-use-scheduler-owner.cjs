@@ -90,7 +90,8 @@ async function mount(profile){
  let facts;
  try { facts=await inspect(profile,app.getPath('exe')); }
  catch (error) {
-  if (!(error instanceof WindowsProcessProbeUnavailable)) throw error;
+  const timedOut = process.platform==='win32' && error?.code==='AGLIT_WINDOWS_CUSTODY_TIMEOUT';
+  if (!timedOut && !(error instanceof WindowsProcessProbeUnavailable)) throw error;
   // No owner is mounted, so qualifies() denies all scheduler work.
   console.warn('[Computer Use] Scheduler unavailable:',error.message);
   return ()=>{};
