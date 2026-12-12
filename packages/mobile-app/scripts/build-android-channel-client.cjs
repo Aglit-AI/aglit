@@ -12,6 +12,10 @@ async function build(output,options,{completePreparation=true}={}){const v=candi
  // Match the existing single-worker budget of this device build.
  env.AGLIT_METRO_MAX_WORKERS='1';
  env.EXPO_MAX_WORKERS='1';
+ // Keep Gradle from holding a 4 GiB heap through the native compile on the controller.
+ if(v.channel==='staging'&&process.platform==='darwin'){
+  env.GRADLE_OPTS+=' -Dorg.gradle.jvmargs="-Xmx3072m -XX:MaxMetaspaceSize=1024m -XX:+UseSerialGC -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=20"';
+ }
  // android-native-inputs.py owns initialization under build.lock, verifies the
  // pinned engine owner, and selects its private cargo-cache. Requiring a separate
  // cargo-home here leaves a fresh native directory unowned and blocks that guard.
