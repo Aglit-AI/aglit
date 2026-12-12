@@ -617,7 +617,7 @@ const routeToOutputPath = (routePath: string): string => {
 const blogMarkup = (route: SeoRoute): string => {
   const link = (href: string, text: string) =>
     `<a href="${escapeHtml(href)}">${escapeHtml(text)}</a>`;
-  const setup = `<nav>${link('/download/', 'Download Aglit AI')} · ${link('/docs/', 'Setup guide')}</nav>`;
+  const setup = `<nav>${link(cliSetup.href, cliSetup.label)} · ${link(downloadMarketing.path, downloadMarketing.label)}</nav>`;
   const post = BLOG_POSTS.find(entry => route.routePath === `/blog/${entry.slug}`);
   if (post) {
     const sections = post.sections.map(section => [
@@ -643,14 +643,14 @@ function initialContent(route: SeoRoute): string {
   if (path === '/blog' || path.startsWith('/blog/')) return blogMarkup(route);
   const guide = `<a href="${cliSetup.href}">${escapeHtml(cliSetup.label)}</a>`;
   if (path === '/') {
-    return `<main><h1>${escapeHtml(webMarketingHeadline)}</h1><p>${escapeHtml(route.description)}</p>${guide}</main>`;
+    return `<main><h1>${escapeHtml(webMarketingHeadline)}</h1><p>${escapeHtml(route.description)}</p><nav>${guide} · <a href="/blog/">Aglit Blog</a></nav></main>`;
   }
   if (path !== '/docs' && path !== downloadMarketing.path) return '';
   const instructions = [cliSetup.mac, cliSetup.windows, cliSetup.check]
     .map(text => `<p>${escapeHtml(text)}</p>`).join('');
   return `<main><h1 id="initialize-a-device">${escapeHtml(cliSetup.label)}</h1>` +
     `<a href="/docs/index.md">View the CLI commands and setup instructions</a>${instructions}` +
-    (path === '/docs' ? '' : guide) + '</main>';
+    (path === '/docs' ? `<a href="${downloadMarketing.path}">${escapeHtml(downloadMarketing.label)}</a>` : guide) + '</main>';
 }
 
 const writeRouteHtml = async (templateHtml: string, route: SeoRoute): Promise<void> => {

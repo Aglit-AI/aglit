@@ -5,6 +5,7 @@ import selfHostingGuide from '../content/selfHosting.md?raw';
 
 import { Footer } from '../components/Footer';
 import { MarkdownRenderer } from '../components/MarkdownRenderer';
+import { downloadMarketing } from '../content/marketingSeo';
 import { WEBSITE_ORIGIN } from '../config';
 
 function sectionId(heading: string) {
@@ -35,8 +36,8 @@ export default function DocsPage() {
         <Link to="/" className="text-sm font-semibold text-[var(--aglit-muted-ink)] underline-offset-4 hover:underline">
           Back to Aglit
         </Link>
-        <Link to="/download/" className="ml-5 text-sm font-semibold underline underline-offset-4">
-          Download Aglit
+        <Link to={downloadMarketing.path} className="ml-5 inline-block text-sm font-semibold underline underline-offset-4">
+          {downloadMarketing.label}
         </Link>
         <div className="mt-8 grid gap-9 lg:grid-cols-[12rem_minmax(0,48rem)] lg:gap-12">
           <nav

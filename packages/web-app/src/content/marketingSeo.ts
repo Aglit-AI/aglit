@@ -16,6 +16,7 @@ export const docsMarketing = {
 
 export const downloadMarketing = {
   path: '/download/',
+  label: 'CLI commands and mobile apps',
   title: 'Install Aglit CLI on Mac or Windows | iOS and Android apps',
   description:
     'Copy the Aglit CLI command for an Apple silicon Mac or Windows x64 PC. Get the iPhone, iPad or Android app to control your computer from your phone.',
