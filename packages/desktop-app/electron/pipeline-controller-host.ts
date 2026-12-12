@@ -54,7 +54,17 @@ async function main(): Promise<void> {
       const movedRuntime = mode === 'installed' && !sameDirectory(candidate.root, path.dirname(entry));
       if (phase === 'closing' || movedRuntime || controllerCodeFingerprint(candidate.manifest) !== hostFingerprint) {
         if (phase === 'interrupted' && supervisor.hasSelection()) await supervisor.restore(candidate);
-        await supervisor.service.close();
+        try {
+          await supervisor.service.close();
+        } catch (error) {
+          // A worker fix may be required to reconcile an interrupted admission.
+          // Keep the parent and its leases. The normal worker handoff rechecks
+          // the owner set and waits for the old worker to exit before activation.
+          if (!movedRuntime || !ready || (error as NodeJS.ErrnoException)?.code !== 'PIPELINE_RETAINED_INTERRUPTED_COMMANDS')
+            throw error;
+          await supervisor.adopt(candidate);
+          return;
+        }
         await nativeMetadata?.close();
         return 'replace-host';
       }

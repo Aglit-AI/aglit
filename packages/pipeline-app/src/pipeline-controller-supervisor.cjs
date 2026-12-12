@@ -678,8 +678,13 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
   try{
    requested=await old.peer.call('beginControllerDrain');
    const proof=await old.peer.call('inspectControllerDrain');
-   if(!proof?.ready||proof.operationInFlight||!Array.isArray(proof.owners)||proof.owners.length)
-    throw Error('Pipeline controller still owns execution');
+   if(!proof?.ready||proof.operationInFlight||!Array.isArray(proof.owners)||proof.owners.length){
+    const busy=Error('Pipeline controller still owns execution');
+    if(proof?.ready&&proof.drainId===requested.drainId&&!proof.operationInFlight&&
+       Array.isArray(proof.owners)&&proof.ownerCount===proof.owners.length&&bridge.retainsInterruptedCommands(proof.owners))
+     busy.code='PIPELINE_RETAINED_INTERRUPTED_COMMANDS';
+    throw busy;
+   }
    const receipt=await old.peer.call('closeControllerForHandoff');closed=true;
    pendingClose={old,receipt};
    await persist({version:1,phase:'closed',candidate:{root:old.verified.root,manifest:old.verified.manifest},handoff:receipt});

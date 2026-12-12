@@ -353,7 +353,19 @@ function createControllerParentBridge(options){
   unrestored=missing.slice(0,3);
   return {...clone(proof),custodyHandles};
  };
- return {options:workerOptions,registerGeneration(verified){
+ // Only this live parent can keep the original handles across a worker change.
+ function retainsInterruptedCommands(owners){
+  if(operations||!owners.length||owners.length!==handles.size)return false;
+  const retained=new Set(references.values());
+  return owners.every(owner=>{
+   if(owner.kind!=='external'||owner.reference?.heldUnknown!==true)return false;
+   const row=readExternalOwner(owner);
+   return row?.kind==='command'&&row.status==='interrupted'&&!row.task&&!row.repair&&
+    row.reason==='Native receipt ownership differs'&&!row.repairNativeReceipt&&
+    !row.custodyReleasePending&&retained.delete(row.parentCustodyReference);
+  })&&retained.size===0;
+ }
+ return {options:workerOptions,retainsInterruptedCommands,registerGeneration(verified){
   for(const file of verified.manifest.files)if(/(?:^|\/)device-pipeline-command\.(?:cjs|js)$/.test(file.path))supervisors.set(path.join(verified.root,file.path),file.sha256);
  },inspect:()=>({operations,heldExternalHandles:handles.size,unrestored:[...unrestored]})};
 }
