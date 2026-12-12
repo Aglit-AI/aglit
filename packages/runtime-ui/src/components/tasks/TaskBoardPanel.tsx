@@ -144,6 +144,7 @@ type TaskBoardPanelProps = {
   assigneeNames?: Map<string, string>;
   onOpenParentTask?: (parentId: string) => void;
   loading?: boolean;
+  countsReady?: boolean;
   syncing?: boolean;
   searchQuery?: string;
   showHeader?: boolean;
@@ -918,6 +919,7 @@ export function TaskBoardPanel({
   onMoveTask,
   runningTaskId,
   loading = false,
+  countsReady = !loading,
   boardSort,
   onBoardSortChange,
 }: TaskBoardPanelProps & { boardSort?: TaskColumnSortMode; onBoardSortChange?: (mode: TaskColumnSortMode) => void }) {
@@ -967,6 +969,15 @@ export function TaskBoardPanel({
     };
   }) : derivedColumns;
   const showRefreshStatus = loading;
+  const renderColumnCount = (count: number) => {
+    if (countsReady) return count;
+    return (
+      <span title="Task count incomplete">
+        {count > 0 ? `${count}…` : '…'}
+        <span className="sr-only"> Task count incomplete</span>
+      </span>
+    );
+  };
   const refreshStatusLabel = 'Loading tasks';
   const visibleColumnIdSet = React.useMemo(
     () => (visibleColumnIds ? new Set(visibleColumnIds.map(getTaskBoardColumnId)) : null),
@@ -1207,7 +1218,7 @@ export function TaskBoardPanel({
               >
                 <span>{column.title}</span>
                 <span className={`rounded-full px-1.5 py-0.5 text-[10px] ${selected ? 'bg-white/16 text-white' : 'bg-neutral-100 text-neutral-500'}`}>
-                  {column.items.length}
+                  {renderColumnCount(column.items.length)}
                 </span>
               </button>
             );
@@ -1257,7 +1268,7 @@ export function TaskBoardPanel({
                 {showColumnTotals ? <TaskColumnTotals items={column.items} /> : null}
               </div>
               <span className="ml-auto rounded-full bg-white px-2 py-0.5 text-xs text-neutral-500 ring-1 ring-neutral-200">
-                {column.items.length}
+                {renderColumnCount(column.items.length)}
               </span>
               <button
                 type="button"
@@ -1289,7 +1300,7 @@ export function TaskBoardPanel({
                 {column.items.length === 0 ? (
                   <div className="flex h-24 items-center justify-center gap-2 rounded-md border border-dashed border-neutral-200 bg-white text-xs text-neutral-400">
                     {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-                    <span>{loading ? 'Loading' : 'Empty'}</span>
+                    <span>{countsReady ? 'Empty' : loading ? 'Loading' : 'Task count incomplete'}</span>
                   </div>
                 ) : (
                   <VirtualList items={column.items} estimatedHeight={compactCards ? 220 : 300} gap={12}
