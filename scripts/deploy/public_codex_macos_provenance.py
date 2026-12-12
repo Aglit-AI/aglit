@@ -17,10 +17,10 @@ import tempfile
 import time
 import urllib.request
 
-_PACKET_SHA256 = '807d1969ae22415d8b0be7f1b151b056dee080ee54cba45e31b4075083f5f396'
-_SCHEMA_SHA256 = '3b94263b39edb791f79ca960a16248d0a59de7c803ea3087b85b5b4daeffc8f5'
+_PACKET_SHA256 = '7adfd6c408fe7aaeaa81c91f80e8121bb3a8474848e12eb5b2a17c8b5f77de97'
+_SCHEMA_SHA256 = 'd1cc702a94e4ab6173eb8b8fb28df523c496e1d7879420d3fa5fd5a5d3db5b09'
 _WRAPPER = '@openai/codex'
-_VERSION = '0.166.0'
+_VERSION = '0.177.3'
 _ALIAS = '@openai/codex-darwin-arm64'
 _TARGET = _WRAPPER + '@' + _VERSION + '-darwin-arm64'
 _INSTALLED = 'Contents/Resources/app.asar.unpacked/node_modules/' + _ALIAS + '/'

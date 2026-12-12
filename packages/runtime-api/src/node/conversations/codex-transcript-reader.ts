@@ -92,7 +92,7 @@ function verifyThread(fd: number, size: number, threadId: string): void {
   const head = Buffer.concat(blocks);
   const record = JSON.parse(head.subarray(0, newline).toString('utf8'));
   if (record.type !== 'session_meta' || (record.payload?.id ?? record.payload?.session_id) !== threadId ||
-      !['0.166.0', '0.159.2', '0.155.1'].includes(record.payload?.cli_version)) {
+      !['0.177.3', '0.166.0', '0.159.2', '0.155.1'].includes(record.payload?.cli_version)) {
     throw new Error('Unsupported or mismatched native thread');
   }
 }

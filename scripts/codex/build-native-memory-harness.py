@@ -188,7 +188,7 @@ def main():
     else:
         source_commit=subprocess.check_output(["git","-C",str(root),"rev-parse","HEAD"],text=True).strip()
         run("git","-C",str(root),"diff","--quiet",source_commit,"--",*sources,"scripts/codex/build-native-memory-harness.py","scripts/codex/package-native-memory-runtime.py",
-            "scripts/deploy/public-codex-macos-provenance.json","scripts/deploy/public-codex-windows-provenance.json")
+            "scripts/codex/native-memory-macos-provenance.json","scripts/codex/native-memory-windows-provenance.json")
     if len(source_commit)!=40 or any(c not in "0123456789abcdef" for c in source_commit):
         raise RuntimeError("Canonical native memory source commit required")
     source_hashes={name:digest(root/name) for name in sources}

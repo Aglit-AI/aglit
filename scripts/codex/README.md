@@ -21,7 +21,7 @@ Author source in canonical Agle; use a frozen source projection on the runner.
 python3 scripts/codex/build-native-memory-harness.py --upstream <owned-cache> --output <new-artifacts> --runtime-archive <pinned-platform-npm.tgz> --jobs 1
 ```
 
-The runtime archive must exactly match the official platform npm archive SHA and size in scripts/deploy/public-codex-{macos,windows}-provenance.json. The package retains the upstream bin/, codex-resources/ and codex-path/ layout, including the native Code Mode host, ripgrep and Windows sandbox helpers. Every file is hashed in a closed runtime manifest. A missing sidecar cannot qualify as a complete harness.
+This fork follows the Rust revision in `packages/runtime-api/provider/codex-release.json`. Preserve its archive receipts across upgrades of the separate Desktop and proxy npm dependency. The runtime archive must match the official platform npm archive SHA and size in `scripts/codex/native-memory-{macos,windows}-provenance.json`. The package retains the upstream bin/, codex-resources/ and codex-path/ layout, including the native Code Mode host, ripgrep and Windows sandbox helpers. Every file is hashed in a closed runtime manifest. A missing sidecar cannot qualify as a complete harness.
 
 The receipt identifies the canonical source, pinned upstream revision, platform,
 immutable generation and executable hashes. It starts with

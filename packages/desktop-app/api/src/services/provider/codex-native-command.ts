@@ -3,10 +3,11 @@ import path from 'path';
 import { createHash } from 'crypto';
 import { createRequire } from 'module';
 
-// Exact reviewed contracts only; 0.159.2 and 0.166.0 native I/O are verified on darwin:arm64 and win32:x64.
+// Allow only reviewed launchers and the corresponding native layouts.
 const LAUNCHER_SHA256: Record<string, string> = {
   '0.153.4': '61b0194f3bb6534439c8d26a3ed57d0805f84b884588b761795323eeb92fcf70',
   '0.159.2': '61b0194f3bb6534439c8d26a3ed57d0805f84b884588b761795323eeb92fcf70',
+  '0.177.3': 'f9b71b1aa583ce0044f5b064997068db96696706e1922eff0dd071e25d9e6004',
   '0.166.0': 'e14fc83739c13c1074b12bd1acce4010c893c7f6fbfc1593b4a31d74cabb57af',
 };
 const targets: Record<string, [string, string]> = {
@@ -81,11 +82,7 @@ export function resolveCodexNativeCommand(command: string, args: string[], env: 
     const root = fs.realpathSync(path.join(path.dirname(entry),'..'));
     const metadata = JSON.parse(small(path.join(root,'package.json')).toString());
     const reviewedVersion = metadata.version === '0.153.4' ||
-      (metadata.version === '0.166.0' && (
-        (process.platform === 'darwin' && process.arch === 'arm64') ||
-        (process.platform === 'win32' && process.arch === 'x64')
-      )) ||
-      (metadata.version === '0.159.2' && (
+      (['0.159.2', '0.166.0', '0.177.3'].includes(metadata.version) && (
         (process.platform === 'darwin' && process.arch === 'arm64') ||
         (process.platform === 'win32' && process.arch === 'x64')
       ));
@@ -121,6 +118,11 @@ export function resolveCodexNativeCommand(command: string, args: string[], env: 
     const nativeEnv: NodeJS.ProcessEnv = { ...env, CODEX_MANAGED_PACKAGE_ROOT: root };
     for (const name of ['CODEX_MANAGED_BY_NPM','CODEX_MANAGED_BY_PNPM','CODEX_MANAGED_BY_BUN','CODEX_MANAGED_BY_VITE_PLUS']) delete nativeEnv[name];
     nativeEnv[managedBy(root,args[0],env)] = '1';
+    // Mirror 0.177.3's child-process handoff. Pane credentials are execve-only.
+    if (metadata.version === '0.177.3') {
+      delete nativeEnv.OSC7577_TOKEN;
+      delete nativeEnv.PROGRAM_RESUME_TOKEN;
+    }
     // Authenticated proxy env, original arguments, config and stdio are preserved.
     return { command: native, args: args.slice(1), env: nativeEnv };
   } catch { return unchanged; }

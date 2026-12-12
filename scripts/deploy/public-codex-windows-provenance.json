@@ -1,30 +1,30 @@
 {
-  "kind": "aglit-public-codex-windows-provenance-v1",
+  "kind": "aglit-public-codex-windows-provenance-v2",
   "platform": "win",
   "sourceLock": {
-    "sourceCommit": "8a252b6ff65e386f72fd2f11a9386df7320e69ec",
-    "sha256": "a0ce014004a87686f23bdec4b2088a82c19942bcbec16ebe4dc4a7f2b7032d2c"
+    "baseCommit": "5f458c7e5bb452853e45fb7d1e5636c4c8054cd6",
+    "sha256": "788e836e171440928df72d7c5a133c27eba1bdad193817f80b2f37f5cb36239d"
   },
   "wrapper": {
     "package": "@openai/codex",
-    "version": "0.166.0",
-    "integrity": "sha512-2Szlp1l1cz5TX1ccpX4Zok3DZrot9xeZe0km+6/1v8JmqxADwyJxKBJah4dBymkwtS25j/u6dipJusTOI97Z8Q==",
+    "version": "0.177.3",
+    "integrity": "sha512-BsV11FZ+jcJCSurNPJjNBellFaer9zdc9V4U5JWDnxWuwxIyk7BiC3oVY8GSk4qF0Byewn3qf55TEDUqb98LPw==",
     "importer": "packages/desktop-app",
-    "specifier": "0.166.0",
+    "specifier": "0.177.3",
     "alias": "@openai/codex-win32-x64",
-    "target": "@openai/codex@0.166.0-win32-x64"
+    "target": "@openai/codex@0.177.3-win32-x64"
   },
   "source": {
     "package": "@openai/codex",
-    "version": "0.166.0-win32-x64",
-    "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.166.0-win32-x64.tgz",
-    "tarballBytes": 180706795,
-    "tarballSha256": "47d74aed875a3c01315f042152329ae09b0bd9d26a3285802d1c85aeadce083e",
-    "integrity": "sha512-NS8Ps5oG5r19pCrMCUXwUqOui6odnUIoBlQkrjCJ+h1k6KiwCzC/+mI9d3nSZCqFoVONPBTmqyq8NYq3YaFGyA=="
+    "version": "0.177.3-win32-x64",
+    "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.177.3-win32-x64.tgz",
+    "tarballBytes": 165841936,
+    "tarballSha256": "f519573db75b9a5174d8e28339e7a5d523c663ab5d66b1fdaee822092324dcc3",
+    "integrity": "sha512-g/Z110M+NO7JN0xbQlGmR5WnTWIDSmzReURfSeJ6T7SW96DLQfvYF4GWL8Bh6asHrnAIlUYHugz44W9AFswIfg=="
   },
   "upstream": {
     "repository": "https://github.com/openai/codex",
-    "commit": "6ff1e1ca3b30fc8b914720681fcf5fe62e95f856",
+    "commit": "58a34cdec07973026e933ce8ee6d436df11d22b9",
     "packagerPath": "codex-cli/scripts/build_npm_package.py",
     "packagerSha256": "a319631c4a5fef7446f02194afb4f2130b275983e6641085289eae24eacdc32e"
   },
@@ -33,91 +33,91 @@
       "sourcePath": "package/vendor/x86_64-pc-windows-msvc/codex-resources/voice/bin/gio-2.0-0.dll",
       "path": "resources/app.asar.unpacked/node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/codex-resources/voice/bin/gio-2.0-0.dll",
       "bytes": 1695536,
-      "sha256": "48e22ffbb076a07719f315c9fdc994516e7769b008e445931e042ba3b96621cb"
+      "sha256": "e22ab69ee8e2951d1f743dd2c3774eceb70b651c334ef5dfaf611e6690fe1bde"
     },
     {
       "sourcePath": "package/vendor/x86_64-pc-windows-msvc/codex-resources/voice/bin/gstapp-1.0-0.dll",
       "path": "resources/app.asar.unpacked/node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/codex-resources/voice/bin/gstapp-1.0-0.dll",
       "bytes": 100144,
-      "sha256": "19b0a4ec4245b248325692a8fd4bdd65aa258b82ddd4b3c5de984d37f35cae9b"
+      "sha256": "183ebae50ee923b1a4a5de15d3f78652d7572962ab2394e251cc5fb4b8d702bb"
     },
     {
       "sourcePath": "package/vendor/x86_64-pc-windows-msvc/codex-resources/voice/bin/gstaudioconvert.dll",
       "path": "resources/app.asar.unpacked/node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/codex-resources/voice/bin/gstaudioconvert.dll",
       "bytes": 48432,
-      "sha256": "d9998e08c27d81431f64b1dd4f0d3406bbb4f49c6ca04574694f951feb6f65e7"
+      "sha256": "eb13438a87c5e8fe7f97c224a6c22a24b3b8cc09c83cd76c4754465001e30d37"
     },
     {
       "sourcePath": "package/vendor/x86_64-pc-windows-msvc/codex-resources/voice/bin/gstaudioresample.dll",
       "path": "resources/app.asar.unpacked/node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/codex-resources/voice/bin/gstaudioresample.dll",
       "bytes": 45360,
-      "sha256": "673ab7eff4836df8601a1f234a9af6aaa1de408eed3c384306e70ea18c2ab855"
+      "sha256": "575ed34061b9e531c41f7b0c14b32bf696e720c0417b635ea5a9f5af8764d59e"
     },
     {
       "sourcePath": "package/vendor/x86_64-pc-windows-msvc/codex-resources/voice/bin/gstcoreelements.dll",
       "path": "resources/app.asar.unpacked/node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/codex-resources/voice/bin/gstcoreelements.dll",
       "bytes": 409904,
-      "sha256": "c7948573d7ed5e29d99884682ab9169beb7e5c4e695b7302af8aeff9f45d2f90"
+      "sha256": "0ab1ed627d0db3e564feb9e89b92a90e578ca3f9550439bb00922b8911bbb8df"
     },
     {
       "sourcePath": "package/vendor/x86_64-pc-windows-msvc/codex-resources/voice/bin/gstopus.dll",
       "path": "resources/app.asar.unpacked/node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/codex-resources/voice/bin/gstopus.dll",
       "bytes": 69424,
-      "sha256": "dbde5b23defeeddc3b5118ac053ae2cb590d9e5c3c9b01dc05a73665588bda55"
+      "sha256": "e1db801060b0957c2f8f6a33e5c00d776f04d546674fec51adde28a733e777b3"
     },
     {
       "sourcePath": "package/vendor/x86_64-pc-windows-msvc/codex-resources/voice/bin/gstreamer-1.0-0.dll",
       "path": "resources/app.asar.unpacked/node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/codex-resources/voice/bin/gstreamer-1.0-0.dll",
       "bytes": 1257264,
-      "sha256": "c9b95737515307317d60807cbce4d2991fb57ef683953f6f90ebe9da056a76ed"
+      "sha256": "c4427cfdf538d85890a7c788cfb3b250c2e851480282348925831aea89d2490b"
     },
     {
       "sourcePath": "package/vendor/x86_64-pc-windows-msvc/codex-resources/voice/bin/gstrtp.dll",
       "path": "resources/app.asar.unpacked/node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/codex-resources/voice/bin/gstrtp.dll",
       "bytes": 607536,
-      "sha256": "c52acb6d4e963797d84c0f9f74a155abbb4c2aa07c04643626b67161185fedd9"
+      "sha256": "abd5dc439d136a0785f67ec4eec2ea7ed4725332930b63ebd0d5d91fc59c0888"
     },
     {
       "sourcePath": "package/vendor/x86_64-pc-windows-msvc/codex-resources/voice/bin/gstrtpmanager.dll",
       "path": "resources/app.asar.unpacked/node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/codex-resources/voice/bin/gstrtpmanager.dll",
       "bytes": 501040,
-      "sha256": "64b49ede3bf2df019cc508b88ce907fb5a81dc298d8a7fa0234e7bf14b8209c8"
+      "sha256": "c60727a49b8ca4cc39e69b55ec9658cc581e3765c5e36529a706ea421695dc0c"
     },
     {
       "sourcePath": "package/vendor/x86_64-pc-windows-msvc/bin/codex-code-mode-host.exe",
       "path": "resources/app.asar.unpacked/node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex-code-mode-host.exe",
-      "bytes": 79101744,
-      "sha256": "977c1f01c9efac0bfe1b9032717c95f92e1c965c8441a8dacbfe824c5c79a527"
+      "bytes": 67983664,
+      "sha256": "a3ce11dd2b2c6b3bbac393d0b048bbba63c346e425c291c7c0c16e92808ed247"
     },
     {
       "sourcePath": "package/vendor/x86_64-pc-windows-msvc/codex-resources/codex-command-runner.exe",
       "path": "resources/app.asar.unpacked/node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/codex-resources/codex-command-runner.exe",
-      "bytes": 8803632,
-      "sha256": "5e68e3f5b4640af55db2873a0d0dc038907145708f9e735870d9279a8074c2df"
+      "bytes": 2278192,
+      "sha256": "9aa6ab77e945255b7043502b7b93c4fb751f2122a58fcd9902daefa0a1cc61eb"
     },
     {
       "sourcePath": "package/vendor/x86_64-pc-windows-msvc/codex-resources/voice/bin/codex-voice-host.exe",
       "path": "resources/app.asar.unpacked/node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/codex-resources/voice/bin/codex-voice-host.exe",
-      "bytes": 9028912,
-      "sha256": "1d04e4f7fedf1cd028b14ad961d7cecbf138096d7397760d5eac98517016cd50"
+      "bytes": 9248048,
+      "sha256": "cba086b36320ec9b661bdf53bf0fd8f58f182faf1c5990a18bb0cd66a6bd2196"
     },
     {
       "sourcePath": "package/vendor/x86_64-pc-windows-msvc/codex-resources/codex-windows-sandbox-setup.exe",
       "path": "resources/app.asar.unpacked/node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/codex-resources/codex-windows-sandbox-setup.exe",
-      "bytes": 19432240,
-      "sha256": "3995c4f57199eb8023a0f3a585f6e9fdc4d5174c22a51837aaeb15beb52954f0"
+      "bytes": 8750896,
+      "sha256": "2c8ea61ade30c190a8ee1b1d44751581210736e94dce872ad6416640db99f2df"
     },
     {
       "sourcePath": "package/vendor/x86_64-pc-windows-msvc/bin/codex.exe",
       "path": "resources/app.asar.unpacked/node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe",
-      "bytes": 371735856,
-      "sha256": "9d563ee4e0441ff9d59d612013e0460ddf8e5709735c2d9f6b98b7ef8ca4eb42"
+      "bytes": 389073712,
+      "sha256": "93964f27dbf1e66e88abb933a8dc31e8e8985228ed3a12d001edff8753d082c2"
     },
     {
       "sourcePath": "package/vendor/x86_64-pc-windows-msvc/codex-path/rg.exe",
       "path": "resources/app.asar.unpacked/node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/codex-path/rg.exe",
-      "bytes": 4218880,
-      "sha256": "14231169855ec5205cf5a1b6f1db358ff4aed4247c86b69ce8aae647c77f6680"
+      "bytes": 4074496,
+      "sha256": "a140ac0ec5346e6aa59e13bdb09f001237632bafcede54c13b885e08efcecf64"
     },
     {
       "sourcePath": "package/vendor/x86_64-pc-windows-msvc/codex-resources/voice/licenses/sljit.txt",
