@@ -197,17 +197,38 @@ export function usePushNotifications(props: UsePushNotificationsProps) {
       return;
     }
 
-    const initializeNotifications = async () => {
+    let revision = 0;
+    const checkPermission = async (resumed: boolean) => {
+      const current = ++revision;
       try {
-        const { status: existingStatus } = await Notifications.getPermissionsAsync();
-        updateNotificationsEnabled(existingStatus === 'granted');
+        const { status } = await Notifications.getPermissionsAsync();
+        if (current !== revision) return;
+        updateNotificationsEnabled(status === 'granted');
+        if (!resumed) return;
+        if (status !== 'granted') {
+          pushRegistrationStateRef.current.completedKey = null;
+          setRegisteredRecipient(null);
+        } else if (!pushRegistrationStateRef.current.completedKey) {
+          // Returning from OS Settings does not change the account or push token.
+          // Retry incomplete registration only after permission has been granted.
+          setRegistrationRetryRevision(value => value + 1);
+        }
       } catch (error) {
+        if (current !== revision) return;
         console.warn('[notifications] Failed to initialize notification permissions', error);
         updateNotificationsEnabled(false);
       }
     };
 
-    void initializeNotifications();
+    void checkPermission(false);
+    const subscription = AppState.addEventListener('change', state => {
+      if (state === 'active') void checkPermission(true);
+      else revision++;
+    });
+    return () => {
+      revision++;
+      subscription.remove();
+    };
   }, [remoteAuthBootstrapReady, updateNotificationsEnabled]);
 
   useEffect(() => {

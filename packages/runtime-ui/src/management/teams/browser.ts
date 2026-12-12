@@ -769,8 +769,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
         lazyTabs.set(id, () => mountSection(panel, mount));
       };
       addManagedTab('squads', 'Squads', (host, squadTeam, squadSignal) => {
-        // A squad is a named subgroup of the team's people. Computers and chat
-        // starts do not belong here; starting a squad chat lives in New Chat.
+        // Only accepted people on this team are eligible for automatic chat sharing.
         const section = el('section', undefined, 'team-roster team-humans team-squads');
         const header = el('div', undefined, 'team-human-header');
         const tools = el('div', undefined, 'team-human-tools');
@@ -843,6 +842,11 @@ export async function teamManagementBrowser(management: typeof managementCompone
             try {
               const next = await request({ ...operation, teamId: squadTeam.teamId }, '/api/team/squads') as unknown as SquadSnapshot;
               if (squadSignal.aborted) return;
+              // A squad mutation also advances the Members tab's access revision.
+              // Never adopt a revision that can include someone else's edits.
+              if (team.revision === result.revision && next.revision === result.revision + 1) {
+                team.revision = next.revision;
+              }
               busy(false); dialog.close(); renderSquads(next);
             } catch (failure) {
               busy(false);

@@ -34,13 +34,20 @@ function createApnsFetch({sandbox,bundleId,Response=globalThis.Response}) {
 }
 async function startApnsBridge(options){
  const send=createApnsFetch(options),token=crypto.randomBytes(32).toString('base64url');
+ // Distribution-signed Dev builds receive tokens for Apple's distribution
+ // gateway. Both transports enforce the same fixed Dev bundle and request shape.
+ const distribution=options.allowDevDistribution && options.sandbox && options.bundleId==='ai.aglit.mobile.dev'
+   ? createApnsFetch({...options,sandbox:false}) : undefined;
  const server=http.createServer(async(req,res)=>{
   if(req.headers['x-aglit-apns-transport']!==token){res.writeHead(403).end();return;}
   let size=0,chunks=[];
   try{
    for await(const chunk of req){size+=chunk.length;if(size>4096){res.writeHead(413).end();return;}chunks.push(chunk);}
-   const origin=options.sandbox?'https://api.sandbox.push.apple.com':'https://api.push.apple.com';
-   const response=await send(new Request(origin+req.url,{method:req.method,headers:req.headers,body:Buffer.concat(chunks)}));
+   const useDistribution=req.headers['x-aglit-dev-apns-environment']==='production';
+   if(useDistribution&&!distribution){res.writeHead(403).end();return;}
+   const origin=options.sandbox&&!useDistribution?'https://api.sandbox.push.apple.com':'https://api.push.apple.com';
+   const transport=useDistribution?distribution:send;
+   const response=await transport(new Request(origin+req.url,{method:req.method,headers:req.headers,body:Buffer.concat(chunks)}));
    res.writeHead(response.status,Object.fromEntries(response.headers));res.end(Buffer.from(await response.arrayBuffer()));
   }catch{res.writeHead(502).end();}
  });

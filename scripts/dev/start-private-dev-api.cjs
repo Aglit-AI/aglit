@@ -190,7 +190,7 @@ async function start() {
   }
   if (settings.APNS_KEY && settings.APNS_USE_SANDBOX === 'true') {
     apns = await require('../../packages/public-api/src/server/apns-http2.cjs').startApnsBridge({
-      sandbox: true, bundleId: config.vars.APPLE_BUNDLE_ID,
+      sandbox: true, bundleId: config.vars.APPLE_BUNDLE_ID, allowDevDistribution: true,
     });
     const directory = path.join(state, 'runtime-push');
     fs.mkdirSync(directory, {recursive: true, mode: 0o700});

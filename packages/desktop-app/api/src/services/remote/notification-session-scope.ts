@@ -1,7 +1,7 @@
 import { employeeStoragePath, readInstalledEmployeeIdentity, assertInstalledEmployeeOwner } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import * as fs from 'fs';
 import * as path from 'path';
-import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
+import { getLocalSessionDeviceId, readStoredSquadCreationScope, type StoredSquadCreationScope } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { loadCurrentSquadRoster } from './squad-roster-client';
 import { readRemoteDeviceIdentity } from './remote-device-identity';
 import { currentModelOwner } from '../provider/user-model-connections';
@@ -226,15 +226,22 @@ export function resolveNotificationSessionScope(
 /** Derive live subscriptions separately. Never copy the result into session
  * config or a delegated task, where it would survive a membership change. */
 export async function resolveCurrentNotificationSessionScope(
-  storageManager: FileStorageManager, employeeId: string, sessionId: string, viewer?: string
+  storageManager: FileStorageManager, employeeId: string, sessionId: string, viewer?: string,
+  onSquad?: (scope: StoredSquadCreationScope, emails: string[]) => void
 ): Promise<NotificationSessionScope> {
   const sources = new Map<string, UnknownRecord>();
   const scope = resolveNotificationSessionScope(storageManager, employeeId, sessionId,
     (id, config) => sources.set(id, config));
   const recipients = scope.allowedNotificationRecipientEmails;
   if (!sources.size || !recipients?.length || (viewer && recipients.includes(viewer))) return scope;
-  const rosters = await Promise.all([...sources].map(([id, sessionConfig]) =>
-    loadCurrentSquadRoster({ sessionConfig, sessionId: id, userDataPath: storageManager.userDataPath })));
+  const rosters = await Promise.all([...sources].map(async ([id, sessionConfig]) => {
+    const roster = await loadCurrentSquadRoster({ sessionConfig, sessionId: id, userDataPath: storageManager.userDataPath });
+    if (onSquad && id === sessionId && roster?.length) {
+      const proof = readStoredSquadCreationScope(sessionConfig, id);
+      if (proof) onSquad(proof, roster);
+    }
+    return roster;
+  }));
   return { ...scope, allowedNotificationRecipientEmails: [...new Set([
     ...recipients, ...rosters.flatMap(emails => emails ?? []),
   ])] };
