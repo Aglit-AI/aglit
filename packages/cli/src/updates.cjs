@@ -1164,6 +1164,10 @@ async function prepareUninstall() {
 const workerFailureFile = () => path.join(installation.root, 'updater-worker-failure.json');
 function ensureWorker(runtimePid) {
   try {
+    // Elevated status calls can observe the user's live updater. They must
+    // neither start one nor write a startup failure for an already held lock.
+    if (process.platform === 'win32' && !fs.existsSync(path.join(installation.root, 'updater-stop.json')) &&
+        workerStatus().running) return;
     startWorker(runtimePid);
     try { fs.rmSync(workerFailureFile(), {force: true}); } catch { /* Cleared next start. */ }
   } catch (error) {
@@ -1178,9 +1182,13 @@ function ensureWorker(runtimePid) {
 }
 function workerStatus() {
   let pid = null, failure = null;
-  try { const value = privateJson(path.join(installation.root, 'updater-worker.json')); if (Number.isSafeInteger(value.pid) && live(value.pid)) pid = value.pid; } catch { /* Not running. */ }
+  try {
+    const value = privateJson(path.join(installation.root, 'updater-worker.json'));
+    if (Number.isSafeInteger(value.pid) && value.pid > 0 && live(value.pid)) pid = value.pid;
+  } catch { /* Not running. */ }
+  if (pid !== null) return {running: true, pid};
   try { const value = privateJson(workerFailureFile()); if (value?.kind === 'aglit-cli-updater-worker-failure-v1') failure = {at: value.at, message: value.message}; } catch { /* None recorded. */ }
-  return {running: pid !== null, pid, ...(failure && pid === null ? {lastFailure: failure} : {})};
+  return {running: false, pid: null, ...(failure ? {lastFailure: failure} : {})};
 }
 function startWorker(runtimePid) {
   if (!settings().automatic) return;
