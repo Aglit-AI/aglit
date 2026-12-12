@@ -94,6 +94,15 @@ export class PipelineTool extends BaseTool {
           const source = registry.devices.find(peer => peer.device_id === group.source.device_id &&
             peer.identity_fingerprint === group.source.identity_fingerprint);
           if (!source) throw Error('Pipeline project source is unavailable.');
+          // A runner without a repository cannot supply a project pipeline.
+          // Only disclose an empty list here. All nonempty catalogs still
+          // require the original source's verified repository identity.
+          if (!(await service.listRepositories()).repositories.length) {
+            await assertCurrent();
+            return this.createSuccessResult({
+              projectId, deviceId, pipelines: [], repositories: [], permissions, canRegisterProject: false,
+            });
+          }
           const response = await requestPrivateDevice(privateAccountDeviceChannel(storage, source),
             'listFolderSyncCatalog', { version: 2, project_id: projectId }, AbortSignal.timeout(8000));
           if (!response.ok) {

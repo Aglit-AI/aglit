@@ -66,10 +66,13 @@ function useDeployProjects(live = true) {
   const isSource = (computer: Computer) => groups.some(group =>
     group.source.device_id === computer.deviceId && group.source.employee_id === computer.employeeId);
 
-  const catalogs = useQueries({ queries: computers.map(computer => ({
+  // Only the registered source can supply a project path. Pipeline ownership
+  // is independent, so the inventory below still checks every computer.
+  const sources = computers.filter(isSource);
+  const catalogs = useQueries({ queries: sources.map(computer => ({
     queryKey: ['deploys-projects', identity.key, account, computer.deviceId, computer.employeeId],
     enabled, staleTime: 60_000, retry: false,
-    refetchInterval: isSource(computer) ? retryFailedCatalog : false as const,
+    refetchInterval: retryFailedCatalog,
     queryFn: async (): Promise<Project[]> => {
       const result = await p1_systemTools.system({ action: 'get_team_projects', employee_id: computer.employeeId },
         'Load projects for Releases', hidden(computer));
@@ -94,8 +97,8 @@ function useDeployProjects(live = true) {
     .map(project => ({ ...project, pipelineComputers: computers }));
   const loadingProjects = (registry.isPending && registry.fetchStatus !== 'idle')
     || catalogs.some(query => query.isPending && query.fetchStatus !== 'idle');
-  const failedCatalogs = catalogs.flatMap((query, index) => query.isError ? [{ query, computer: computers[index] }] : []);
-  const sourceUnavailable = failedCatalogs.some(({ computer }) => isSource(computer));
+  const failedCatalogs = catalogs.flatMap((query, index) => query.isError ? [{ query, computer: sources[index] }] : []);
+  const sourceUnavailable = failedCatalogs.length > 0;
   return { account, identity, canLoadRegistry, registry, computers, enabled, projects, loadingProjects, failedCatalogs, sourceUnavailable };
 }
 
@@ -104,13 +107,26 @@ function pipelineInventory(project: Project, identityKey: unknown, account: unkn
     queryKey: ['deploys-pipelines', identityKey, account, project.id, project.pipelineComputers],
     staleTime: 30_000, retry: false,
     queryFn: async ({ signal }: { signal: AbortSignal }) => {
+      const heldIds = new Set<string>();
       const results = await Promise.allSettled(project.pipelineComputers.map(async computer => {
         const result = await executeTool({ toolName: 'p1_pipeline', args: { action: 'list', project_id: project.id }, ...hidden(computer),
           signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]), x_aglit_ai_tool_reason: 'Read current pipeline runs' } as Parameters<typeof executeTool>[0]);
-        const data = result.data as { pipelines?: unknown; deviceId?: string; projectId?: string; notice?: string; permissions?: { manage?: boolean } } | undefined;
+        const data = result.data as { pipelines?: unknown; deviceId?: string; projectId?: string; notice?: string;
+          admissionHolds?: { repositoryId: string; reason: string }[]; permissions?: { manage?: boolean } } | undefined;
         if (!result.success || result.isError || result.deferred || data?.projectId !== project.id ||
-          data.deviceId !== computer.deviceId || data.notice || !Array.isArray(data.pipelines)) {
+          data.deviceId !== computer.deviceId || !Array.isArray(data.pipelines)) {
           throw new Error('Pipeline history unavailable');
+        }
+        if (data.notice) {
+          // A former controller retains its history. Never show it or give it
+          // actions. Only a live replacement for every held pipeline covers it.
+          const held = data.pipelines as (ReleasePipeline & { repositoryId: string })[];
+          if (!held.length || !held.every(pipeline => pipeline.id && pipeline.admissionHold &&
+            data.admissionHolds?.some(hold => hold.repositoryId === pipeline.repositoryId && hold.reason === pipeline.admissionHold))) {
+            throw new Error('Pipeline history unavailable');
+          }
+          for (const pipeline of held) heldIds.add(pipeline.id);
+          return [];
         }
         return (data.pipelines as ReleasePipeline[]).map(pipeline =>
           ({ ...pipeline, releaseComputer: computer, canPromote: !pipeline.admissionHold && data.permissions?.manage === true }));
@@ -131,8 +147,9 @@ function pipelineInventory(project: Project, identityKey: unknown, account: unkn
         } else if (!previous || (previous.admissionHold && !pipeline.admissionHold)) pipelines.set(pipeline.id, pipeline);
       }
       const resolved = [...pipelines.values()];
+      const missingController = [...heldIds].some(id => !pipelines.has(id) || pipelines.get(id)?.admissionHold);
       return { pipelines: resolved, permissions: { manage: resolved.some(pipeline => pipeline.canPromote) },
-        unavailable: ambiguous.size > 0 || results.some(result => result.status === 'rejected') };
+        unavailable: missingController || ambiguous.size > 0 || results.some(result => result.status === 'rejected') };
     },
   };
 }
