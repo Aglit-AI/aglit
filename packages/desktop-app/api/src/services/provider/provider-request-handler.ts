@@ -2642,7 +2642,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       let requestProducedAssistantOutput = false;
       let lastProviderErrorMessage: string | null = null;
       let followUpDelivery: ReturnType<typeof takeProviderFollowUps> | undefined;
-      let rateLimitDelay: number | undefined;
+      let refusalDelay: number | undefined;
       let providerFailureNotePersisted = false;
       let modelAccountUnavailable = false;
       let providerErrorWithSpecificMessageObserved = false;
@@ -2978,7 +2978,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           lastProviderErrorMessage = event.message.trim();
           const rateLimited = eventType === 'provider_quota_exceeded' ||
             extractProviderHttpStatus(event) === 429 || /request rejected \(429\)/i.test(lastProviderErrorMessage);
-          rateLimitDelay = rateLimited ? parseRetryAfterMs(event.details) ?? parseRetryAfterMs(event) ?? 0 : undefined;
+          const poolUnavailable = (event.details as { code?: string } | undefined)?.code === 'model_account_wait';
+          refusalDelay = rateLimited || poolUnavailable
+            ? parseRetryAfterMs(event.details) ?? parseRetryAfterMs(event) ?? 0 : undefined;
         }
         if (
           eventType === 'provider_error' ||
@@ -3218,7 +3220,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           const detail = failureAccountLabel && (terminalPolicyFailure || lastProviderErrorMessage)
             ? `${failureReason}\n\n${failureAccountLabel}` : failureReason;
           const deferred = internalDispatch && !terminalPolicyFailure && !handoffBlockedReply &&
-            rateLimitDelay !== undefined && followUpDelivery?.deferRateLimited(rateLimitDelay);
+            refusalDelay !== undefined && followUpDelivery?.deferRefused(refusalDelay);
           const nextStep = deferred ? 'Your message is still queued. Aglit will retry automatically.'
             : 'Nothing was changed. Send your message again to retry.';
           const content = handoffBlockedReply ?? `${detail}\n\n${nextStep}`;

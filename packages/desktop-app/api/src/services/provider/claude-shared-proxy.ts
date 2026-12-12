@@ -35,6 +35,7 @@ export const CLAUDE_SHARED_MAX_CONCURRENT = 8;
 const RETRY_DELAYS_MS = [1500, 4000];
 /** Every message this module shows in a chat starts with this, so the chat can drop Claude Code's own prefix. */
 export const CLAUDE_SHARED_MESSAGE_PREFIX = 'Shared Claude account: ';
+export const CLAUDE_POOL_UNAVAILABLE = 'The account pool is unavailable for this model right now.';
 const ANTHROPIC_ORIGIN = 'https://api.anthropic.com';
 const OAUTH_BETA = 'oauth-2025-04-20';
 const header = (value: unknown, limit = 1024): value is string =>
@@ -284,6 +285,13 @@ export async function forwardSharedClaudeRequest(req: IncomingMessage, res: Serv
       console.error('[ClaudeSharedProxy] Account host request failed', message.slice(0, 200));
       const signIn = (error as { status?: number } | null)?.status === 401 || /sign[- ]in (again|required)|session expired/i.test(message);
       const pairing = (error as { code?: string } | null)?.code === 'MODEL_AUTHENTICATION_REQUIRED' || /unauthorized|authentication denied/i.test(message);
+      // Routing found no available connection. A fast transport retry
+      // would just repeat discovery and misreport a missing route as an offline host.
+      if (options.pool && !signIn && !pairing &&
+          (error as { code?: string } | null)?.code === 'MODEL_CONNECTION_UNAVAILABLE') {
+        await send(errorResponse(403, 'permission_error', CLAUDE_POOL_UNAVAILABLE));
+        return;
+      }
       if (!signIn && !pairing && !last) { if (await again()) continue; return; }
       await send(errorResponse(403, 'permission_error',
         signIn ? 'your Aglit sign-in on this computer has expired. Sign in again to use shared model accounts.'

@@ -1,4 +1,4 @@
-import { deferRateLimitedFollowUp } from '../chat/follow-up-dispatcher';
+import { deferRefusedFollowUp } from '../chat/follow-up-dispatcher';
 import type { PendingUserMessageEntry } from '../chat/pending-user-message-service';
 
 interface FollowUpMailbox {
@@ -22,11 +22,11 @@ export const takeProviderFollowUps = (mailbox: FollowUpMailbox, sessionId: strin
         ...entries.map(entry => entry.message),
       ].join('\n\n');
     },
-    deferRateLimited(retryAfterMs: number): boolean {
+    deferRefused(retryAfterMs: number): boolean {
       if (accepted || restored) return false;
       let deferred = false;
       for (const entry of entries) {
-        if (entry.idempotencyKey && deferRateLimitedFollowUp(sessionId, entry.idempotencyKey, retryAfterMs)) {
+        if (entry.idempotencyKey && deferRefusedFollowUp(sessionId, entry.idempotencyKey, retryAfterMs)) {
           deferred = true;
         }
       }

@@ -1,4 +1,4 @@
-import { sharedClaudeFailureText } from '../claude-shared-proxy';
+import { CLAUDE_POOL_UNAVAILABLE, CLAUDE_SHARED_MESSAGE_PREFIX, sharedClaudeFailureText } from '../claude-shared-proxy';
 import type {
   AdapterInvocationContext,
   CommandSpec,
@@ -97,7 +97,9 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
       providerEvent: {
         type: limited ? 'provider_quota_exceeded' : 'provider_error',
         message: `⚠️ **Claude Code ${limited ? 'reached a limit' : 'could not finish the turn'}**\n\n${detail}`,
-        details: { error: detail, metadata: { provider: 'claude',
+        details: { error: detail,
+          ...(detail === CLAUDE_SHARED_MESSAGE_PREFIX + CLAUDE_POOL_UNAVAILABLE ? { code: 'model_account_wait' } : {}),
+          metadata: { provider: 'claude',
           providerEventType: limited ? 'provider_quota_exceeded' : 'provider_error' } },
       },
     };
