@@ -120,6 +120,10 @@ export class FolderSyncService {
   }
 }
 
+export function waitForMacProjectRemount(storage: FileStorageManager, file: string) {
+  return registry[registryKey]?.get(storage.userDataPath)?.mounts.waitForMacRemount?.(file);
+}
+
 export function folderSync(storage: FileStorageManager): FolderSyncService {
   const services = registry[registryKey] ??= new Map();
   let service = services.get(storage.userDataPath);
