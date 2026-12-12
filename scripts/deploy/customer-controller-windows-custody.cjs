@@ -361,6 +361,12 @@ function nativeAsync(...request){
  const {program,args,options,input}=nativeInvocation(...request);
  return new Promise((resolve,reject)=>{
   const child=execFile(program,args,options,(error,raw,stderr)=>{
+   // Only execFile owns this child. Its timeout kills a silent helper.
+   // Preserve explicit denials, partial results, buffer errors and normal exits.
+   if(error?.killed && !raw && !stderr && (error.code===null || Number.isInteger(error.code))){
+    reject(Object.assign(Error('Native Windows build custody unavailable (ETIMEDOUT)'),{code:'AGLIT_WINDOWS_CUSTODY_TIMEOUT'}));
+    return;
+   }
    try{if(error)error.stderr=stderr;resolve(nativeResult(error,raw));}
    catch(failure){reject(failure);}
   });
