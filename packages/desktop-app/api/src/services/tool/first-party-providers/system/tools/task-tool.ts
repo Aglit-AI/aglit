@@ -980,7 +980,7 @@ export class TaskTool extends BaseTool {
         case 'resume':
           return await this.resumeTask(scopedArgs);
         case 'cancel':
-          return await this.cancelTask(scopedArgs, operatorCancel ? context : undefined);
+          return await this.cancelTask(scopedArgs, context);
         case 'list_runs':
           return await this.listTaskRuns(scopedArgs);
         case 'get_run':
@@ -3150,7 +3150,7 @@ this.notifyTaskCreated(
         advisory: 'Only this computer\'s record was closed. The receiving computer did not confirm, so its copy may still be open.' } : {}) });
   }
 
-  private async cancelTask(args: TaskToolArgs, operatorContext?: ToolExecutionContext): Promise<CallToolResult> {
+  private async cancelTask(args: TaskToolArgs, context?: AuthorizedTaskActionContext): Promise<CallToolResult> {
     const { taskId } = args;
 
     if (!taskId) {
@@ -3163,17 +3163,28 @@ this.notifyTaskCreated(
     }
 
     const scheduler = container.resolve(TaskExecutionService);
-    if (operatorContext) {
+    const operatorCancel = context?.[explicitTaskCancel] === true;
+    // After a handoff the receiving scheduler may have no local cancellation waiter,
+    // even while its chat is waiting for input. Finalize the linked session as for a UI cancel.
+    const localCancel = !task.isSystemTask && !args.complete_session_id && !task.delegatedExecution?.role &&
+      task.status !== 'completed' && task.status !== 'cancelled';
+    if (operatorCancel || localCancel) {
       assertTaskNotReassigning(container.resolve(FileStorageManager).userDataPath, task.id);
       const resolution = args.resolution === 'duplicate' || args.resolution === 'wont_do' ? args.resolution : 'cancelled';
       const closed = await this.taskService.updateTask(task.id, {
         status: 'cancelled', nextRunAt: null, resolution,
-        resolutionNote: 'Cancelled from the task UI; remaining work was cancelled.',
+        resolutionNote: operatorCancel
+          ? 'Cancelled from the task UI; remaining work was cancelled.'
+          : 'Cancelled; remaining work was cancelled.',
       }, undefined, { preserveCompleted: true });
       if (closed.status !== 'cancelled' && closed.status !== 'completed')
         return this.createErrorResult('The task could not be verified as cancelled.');
       if (closed.status === 'cancelled') {
-        await scheduler.stopTaskForTerminalStatus(closed, { excludeToolExecutionId: operatorContext.id });
+        await scheduler.stopTaskForTerminalStatus(closed, {
+          excludeToolExecutionId: context?.id,
+          callerSessionId: operatorCancel ? undefined : args._contextSessionId,
+          fromProvider: !operatorCancel && (context?.source === 'mcp_stdio' || context?.source === 'mcp-stdio'),
+        });
       }
       this.notifyTaskUpdated(materializeTaskForOutput(closed), args._publicApiAccessToken);
       return this.createSuccessResult({ success: true, action: 'cancel', taskId: task.id,
