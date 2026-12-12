@@ -19,8 +19,11 @@ export type AttentionEntry =
 type TaskNotice = Extract<AttentionEntry, { kind: 'stuck' | 'review' }>;
 const dismissalLimit = 200;
 const dismissalStorageKey = (scope: string) => 'aglit.task-notification-dismissals.v1:' + scope;
+// Keep the existing per-account dismissal format even as the queue distinguishes
+// separate stops in the same chat.
 const taskNoticeKey = (entry: TaskNotice) =>
-  JSON.stringify([entry.key, entry.row.raisedAt ?? entry.row.lastReplyAt ?? entry.row.finishedAt ?? null]);
+  JSON.stringify([entry.kind === 'stuck' ? stoppedChatKey(entry.row) : entry.key,
+    entry.row.raisedAt ?? entry.row.lastReplyAt ?? entry.row.finishedAt ?? null]);
 
 function readDismissals(scope: string | null): readonly string[] {
   if (!scope) return [];
@@ -32,7 +35,10 @@ function readDismissals(scope: string | null): readonly string[] {
   }
 }
 
-const stuckKey = (row: OpenTodoChat) => JSON.stringify(['stuck', row.deviceId, row.employeeId, row.sessionId]);
+const stoppedChatKey = (row: OpenTodoChat) => JSON.stringify(['stuck', row.deviceId, row.employeeId, row.sessionId]);
+// A new escalation can arrive before the client sees the previous one clear.
+// Reply details may arrive later, so they must not reset a pending action.
+const stuckKey = (row: OpenTodoChat) => JSON.stringify([stoppedChatKey(row), row.raisedAt ?? null]);
 const reviewKey = (row: ReviewChat) => JSON.stringify(['review', row.deviceId, row.employeeId, row.sessionId, row.taskId]);
 
 /** How long the card on screen stays when it drops out of a refresh, in case it was only a blip. */
@@ -81,16 +87,16 @@ export function useNotificationAttention(
     .sort((a, b) => a.requestedAt.localeCompare(b.requestedAt));
   const pendingActions = useRef(new Set<string>());
   const retryRequests = useRef(new Map<string, string>());
-  const [hiddenStuck, setHiddenStuck] = useState<Set<string>>(() => new Set());
+  const [hiddenTasks, setHiddenTasks] = useState<Set<string>>(() => new Set());
   const request = (row: OversightItem) => ({ kind: 'request' as const, key: oversightKey(row), row });
-  const [hiddenReviews, setHiddenReviews] = useState<Set<string>>(() => new Set());
   useEffect(() => {
-    const present = new Set(reviewChats.map(reviewKey));
-    setHiddenReviews(previous => {
+    setHiddenTasks(previous => {
+      if (!previous.size) return previous;
+      const present = new Set([...todoChats.map(stuckKey), ...reviewChats.map(reviewKey)]);
       const next = new Set([...previous].filter(key => present.has(key) || pendingActions.current.has(key)));
       return next.size === previous.size ? previous : next;
     });
-  }, [reviewChats]);
+  }, [todoChats, reviewChats]);
   // Everything waiting on you, in one queue. The first load is ordered: what you
   // can decide, stopped employees, finished work to review, then requests another
   // person must decide; anything arriving later joins the end.
@@ -112,13 +118,13 @@ export function useNotificationAttention(
     ...(teamInvitations?.ownershipRequests ?? []).map(row => ({ kind: 'ownership' as const, key: `ownership:${row.requestId}`, row })),
     ...requests.filter(row => !undecidable(row)).map(request),
     ...operational.map(row => ({ kind: 'operational' as const, key: row.key, row })),
-    ...todoChats.filter(row => !hiddenStuck.has(stuckKey(row))).map(row => ({ kind: 'stuck' as const, key: stuckKey(row), row })),
-    ...reviewChats.filter(row => !hiddenReviews.has(reviewKey(row))).map(row => ({ kind: 'review' as const, key: reviewKey(row), row })),
+    ...todoChats.filter(row => !hiddenTasks.has(stuckKey(row))).map(row => ({ kind: 'stuck' as const, key: stuckKey(row), row })),
+    ...reviewChats.filter(row => !hiddenTasks.has(reviewKey(row))).map(row => ({ kind: 'review' as const, key: reviewKey(row), row })),
     ...requests.filter(undecidable).map(request),
   ];
   const visible = dismissedKeys.size === 0 ? arrived : arrived.filter(entry =>
     (entry.kind !== 'stuck' && entry.kind !== 'review') || !dismissedKeys.has(taskNoticeKey(entry)));
   const { queue: attention, shown: onScreen } = useSteadyQueue(visible, handled, isOpen);
-  return { attention, onScreen, handled, pendingActions, retryRequests, setResolved, setHiddenReviews, setHiddenStuck,
+  return { attention, onScreen, handled, pendingActions, retryRequests, setResolved, setHiddenTasks,
     dismissTaskNotice, invitations, actionCount: visible.length };
 }

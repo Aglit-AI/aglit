@@ -280,7 +280,7 @@ export function ApprovalOversightDialog({ items, todoChats, reviewChats, ...prop
 export function NotificationAttentionDialog({
   isOpen, onClose, loading = false, teamInvitations, notice, onDecision, onResolved, onTodoChatChanged, attentionState,
 }: Omit<ApprovalOversightDialogProps, 'items' | 'todoChats' | 'reviewChats'> & { attentionState: ReturnType<typeof useNotificationAttention> }) {
-  const { attention, onScreen, handled, pendingActions, retryRequests, setResolved, setHiddenReviews, setHiddenStuck, dismissTaskNotice, invitations, actionCount } = attentionState;
+  const { attention, onScreen, handled, pendingActions, retryRequests, setResolved, setHiddenTasks, dismissTaskNotice, invitations, actionCount } = attentionState;
   const [tab, setTab] = useState<'attention' | 'deploys' | 'updates' | 'settings'>('attention');
   const blockedPipelines = useBlockedPipelines(isOpen);
   const [settingsOpened, setSettingsOpened] = useState(false);
@@ -363,7 +363,7 @@ export function NotificationAttentionDialog({
   const attentionNotice = useTeammateNotice(attention.map(entry => entry.key), currentKey, handled);
   type TaskCard = Exclude<AttentionEntry, { kind: 'invitation' | 'ownership' | 'operational' }>;
   const hiddenSetter = (entry: TaskCard) => entry.kind === 'request' ? setResolved
-    : entry.kind === 'review' ? setHiddenReviews : setHiddenStuck;
+    : setHiddenTasks;
   const hideCard = (entry: TaskCard) => {
     handled.current.add(entry.key);
     hiddenSetter(entry)(previous => new Set(previous).add(entry.key));
@@ -526,8 +526,10 @@ export function NotificationAttentionDialog({
           }
           if (selected.kind === 'stuck') {
             const { row } = selected;
+            const status = row.stopReason === 'reminder' ? 'Paused after reminder'
+              : row.stopReason === 'reassignment' ? 'Reassignment pending' : 'Unfinished work';
             return <OversightStuckEmployee key={currentKey} row={row} onSend={onSend} onDismissNotification={dismissNotification}
-              chrome={{ onOpenScreen: close, header: <StageHeader chat={chat} row={row} at={row.raisedAt ?? row.lastReplyAt} status="Employee is stuck" scope={row} /> }}
+              chrome={{ onOpenScreen: close, header: <StageHeader chat={chat} row={row} at={row.raisedAt ?? row.lastReplyAt} status={status} scope={row} /> }}
               onResolved={() => finish(selected)} />;
           }
           return <OversightRequest key={currentKey} row={selected.row} onClose={close} busy={busy}

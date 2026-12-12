@@ -21,6 +21,7 @@ import type { TaskService } from './task-service';
 type TodoCandidate = {
   sessionId: string; employeeId: string; taskId?: string; taskName?: string; ticketId?: string;
   raisedAt?: string; finishedAt?: string;
+  stopReason?: 'reminder' | 'reassignment';
 };
 /** A to-do as a Notifications card shows it (text trimmed; proof kept as references only). */
 export type AttentionTodo = Pick<SessionTodoItem,
@@ -65,11 +66,19 @@ const validTimestamp = (value: unknown) => {
  * reassignment that has not reached its destination. A completed reassignment continues
  * on the destination, which shows it there.
  */
-function isSystemStop(task: { waitingReason?: string | null; reassignment?: unknown }): boolean {
+function systemStopReason(
+  task: { waitingReason?: string | null; reassignment?: unknown; todoReminderPauseSessionId?: string },
+  sessionId: string
+): TodoCandidate['stopReason'] {
   const reason = task.waitingReason ?? '';
-  if (reason.startsWith(STALLED_TODO_REASON_PREFIX)) return true;
-  if (!reason.startsWith('Reassigning task: ') && reason !== 'Task reassignment recovery') return false;
-  return (task.reassignment as { status?: unknown } | null | undefined)?.status !== 'completed';
+  if (reason.startsWith(STALLED_TODO_REASON_PREFIX)) {
+    // An earlier run may point at a different chat. Only the recorded
+    // reminder session can resume this pause. Older records lack that field.
+    if (task.todoReminderPauseSessionId && task.todoReminderPauseSessionId !== sessionId) return undefined;
+    return 'reminder';
+  }
+  if (!reason.startsWith('Reassigning task: ') && reason !== 'Task reassignment recovery') return undefined;
+  return (task.reassignment as { status?: unknown } | null | undefined)?.status === 'completed' ? undefined : 'reassignment';
 }
 // Clients reject frames over 2 MiB; details stop well before that.
 const DETAIL_BUDGET_CHARS = 900_000;
@@ -372,7 +381,7 @@ export class TodoAttentionProjection {
       const employeeId = getTaskDefinitionEmployeeId(task);
       const primarySessionId = task.chatSessionId || task.latestRunChatSessionId;
       const latestRunFinishedAt = validTimestamp(task.latestRunFinishedAt);
-      for (const sessionId of [task.chatSessionId, task.latestRunChatSessionId]) {
+      for (const sessionId of new Set([task.chatSessionId, task.latestRunChatSessionId])) {
         if (typeof sessionId !== 'string' || !sessionId || !employeeId) continue;
         // A handoff preserves the original chat and its unfinished checklist.
         // Only the destination owns further work once the transfer has completed.
@@ -402,20 +411,21 @@ export class TodoAttentionProjection {
         }
         // Only the runtime's own stops stay in Stopped work; a person's stop, pause, wait
         // or question does not. A later message must not hide work that is still stopped.
-        const systemStopped = task.status === 'paused' && !wait && !task.nextRunAt && isSystemStop(task);
-        if (systemStopped) systemStoppedSessions.add(sessionId);
-        const stalledAt = systemStopped
+        const stopReason = task.status === 'paused' && !wait && !task.nextRunAt ? systemStopReason(task, sessionId) : undefined;
+        if (stopReason) systemStoppedSessions.add(sessionId);
+        const stalledAt = stopReason
           ? readCurrentTodoEscalation(todos.getSessionPath(employeeId, sessionId))
           : undefined;
-        if (task.status === 'completed' || task.status === 'cancelled' || (task.status === 'paused' && !systemStopped)
+        if (task.status === 'completed' || task.status === 'cancelled' || (task.status === 'paused' && !stopReason)
           || (sessionId === task.latestRunChatSessionId && task.latestRunStatus === 'cancelled')) {
           excludedSessions.add(sessionId);
           continue;
         }
         candidates.set(sessionId, {
           sessionId, employeeId, taskId: task.id, taskName: task.name, ticketId: task.ticketId,
+          stopReason,
           raisedAt: (stalledAt === undefined ? undefined : new Date(stalledAt).toISOString()) ??
-            (systemStopped ? validTimestamp(task.updatedAt) : undefined) ??
+            (stopReason ? validTimestamp(task.updatedAt) : undefined) ??
             (sessionId === task.latestRunChatSessionId ? latestRunFinishedAt : undefined) ??
             candidates.get(sessionId)?.raisedAt ?? validTimestamp(task.updatedAt) ?? validTimestamp(task.createdAt),
         });
