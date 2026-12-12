@@ -305,6 +305,7 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
     }
     holdWatcher?.close();
     holdWatcher = undefined;
+    if (chats.length) recordDesktopStartupPhase('chat_activation_released');
     for (const chat of chats) {
       if (stopped) return;
       let retryDelay: number | undefined;
@@ -414,6 +415,7 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
         // whenever the resumed turn ended without a durable completion marker.
         retryDelay = deferRetry(chat);
         const provider = providerOf(chat);
+        recordDesktopStartupPhase('first_chat_launch_requested');
         const started = await invokeSession({
           employeeId: chat.employeeId, sessionId: chat.sessionId, provider,
           query: recoveryPrompt, suppressUserMessageLog: true, recordUserMessage: false,

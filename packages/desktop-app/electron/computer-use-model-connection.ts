@@ -348,12 +348,12 @@ export async function prepareComputerUseModelConnections(storage: FileStorageMan
   const registration = await storage.get<{ userId: string }>('computer-use', 'registration-owner');
   if (registration && registration.userId !== owner.ownerId) throw Error('Original Computer Use owner required');
   await prepareComputerUseGrokConnections(storage, owner);
-  // Claude Code on this computer, when its CLI is present and signed in; the same for every profile.
-  await prepareComputerUseClaudeHomeConnection(storage, owner)
-    .catch(error => console.warn('[ComputerUseModels] Claude Code unavailable:', error instanceof Error ? error.message : error));
-  // Accounts signed in without a provider CLI (Muse). Their failure never blocks other accounts.
-  await import('./computer-use-oauth-accounts').then(module => module.prepareComputerUseOAuthConnections(storage))
-    .catch(error => console.warn('[ComputerUseOAuth] Accounts unavailable:', error instanceof Error ? error.message : error));
+  await Promise.all([
+    prepareComputerUseClaudeHomeConnection(storage, owner)
+      .catch(error => console.warn('[ComputerUseModels] Claude Code unavailable:', error instanceof Error ? error.message : error)),
+    import('./computer-use-oauth-accounts').then(module => module.prepareComputerUseOAuthConnections(storage))
+      .catch(error => console.warn('[ComputerUseOAuth] Accounts unavailable:', error instanceof Error ? error.message : error)),
+  ]);
   const imported = await readImportedCodexAccounts(storage, owner.ownerId);
   const antigravityCommand = process.platform === 'win32'
     ? path.join(os.homedir(), '.local', 'bin', 'agy.exe')
