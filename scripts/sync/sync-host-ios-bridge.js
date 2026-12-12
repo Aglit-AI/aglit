@@ -3,6 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const yaml = require('./types-tooling.cjs').load('yaml');
+const { writeFileIfChanged } = require('./run-openapi-typescript');
 const root = path.resolve(__dirname, '../..');
 const spec = yaml.parse(fs.readFileSync(path.join(root, 'packages/types/schema/host-ios-bridge.openapi.yaml'), 'utf8'));
 const operations = [];
@@ -54,8 +55,7 @@ function buildHostIphoneVideoUrl(baseUrl, udid) {
   return url;
 }
 `;
-fs.mkdirSync(path.join(root, 'packages/desktop-app/scripts/iphone'), { recursive: true });
-fs.writeFileSync(path.join(root, 'packages/desktop-app/scripts/iphone/host-ios-bridge-contract.js'),
+writeFileIfChanged(path.join(root, 'packages/desktop-app/scripts/iphone/host-ios-bridge-contract.js'),
   banner + core + '\nmodule.exports = { operation, validateHostIphoneVideoQuery, buildHostIphoneVideoUrl };\n');
 const client = `${banner}export const hostIphoneVideoOperation = ${JSON.stringify(video, null, 2)} as const;
 export function buildHostIphoneVideoUrl(baseUrl: string, udid: string): URL {
@@ -68,6 +68,5 @@ export function buildHostIphoneVideoUrl(baseUrl: string, udid: string): URL {
   return url;
 }
 `;
-fs.mkdirSync(path.join(root, 'packages/types/src/generated'), { recursive: true });
-fs.writeFileSync(path.join(root, 'packages/types/src/generated/host-ios-bridge-client.ts'), client);
+writeFileIfChanged(path.join(root, 'packages/types/src/generated/host-ios-bridge-client.ts'), client);
 process.stdout.write('Generated internal host iOS bridge contract and client.\n');
