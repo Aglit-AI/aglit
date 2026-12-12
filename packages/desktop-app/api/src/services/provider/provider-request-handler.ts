@@ -2641,6 +2641,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       // Unlike the per-attempt flag, these survive route retries for the final failure note.
       let requestProducedAssistantOutput = false;
       let lastProviderErrorMessage: string | null = null;
+      let followUpDelivery: ReturnType<typeof takeProviderFollowUps> | undefined;
+      let rateLimitDelay: number | undefined;
       let providerFailureNotePersisted = false;
       let modelAccountUnavailable = false;
       let providerErrorWithSpecificMessageObserved = false;
@@ -2974,6 +2976,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         if ((eventType === 'provider_error' || eventType === 'provider_quota_exceeded') &&
             typeof event.message === 'string' && event.message.trim()) {
           lastProviderErrorMessage = event.message.trim();
+          const rateLimited = eventType === 'provider_quota_exceeded' ||
+            extractProviderHttpStatus(event) === 429 || /request rejected \(429\)/i.test(lastProviderErrorMessage);
+          rateLimitDelay = rateLimited ? parseRetryAfterMs(event.details) ?? parseRetryAfterMs(event) ?? 0 : undefined;
         }
         if (
           eventType === 'provider_error' ||
@@ -3212,9 +3217,13 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             buildProviderFallbackMessage(failureProvider, providerErrorDetailHint);
           const detail = failureAccountLabel && (terminalPolicyFailure || lastProviderErrorMessage)
             ? `${failureReason}\n\n${failureAccountLabel}` : failureReason;
-          const content = handoffBlockedReply ?? `${detail}\n\nNothing was changed. Send your message again to retry.`;
+          const deferred = internalDispatch && !terminalPolicyFailure && !handoffBlockedReply &&
+            rateLimitDelay !== undefined && followUpDelivery?.deferRateLimited(rateLimitDelay);
+          const nextStep = deferred ? 'Your message is still queued. Aglit will retry automatically.'
+            : 'Nothing was changed. Send your message again to retry.';
+          const content = handoffBlockedReply ?? `${detail}\n\n${nextStep}`;
           try {
-            const previousFailure = internalDispatch && modelAccountUnavailable
+            const previousFailure = internalDispatch && (modelAccountUnavailable || deferred)
               ? readRecentSessionTimelineEntries(sessionPath, { roles: ['user', 'assistant'], limit: 1 })[0]
               : undefined;
             const previousMetadata = previousFailure?.metadata;
@@ -4484,7 +4493,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       }
 
       let releaseInvocationLaunchClaim = (): void => {};
-      let followUpDelivery: ReturnType<typeof takeProviderFollowUps> | undefined;
       await new Promise<void>(resolve => {
         const invocationStartedAt = performance.now();
         let firstOutputReceived = false;

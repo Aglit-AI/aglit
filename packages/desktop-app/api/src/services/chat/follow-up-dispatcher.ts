@@ -39,13 +39,27 @@ const retryTimers = retryState.__aglitFollowUpRetryTimers ??= new Map();
  * One input that keeps asking for a launch means its chat cannot start here (its task
  * moved to another computer, or a launch is already in flight). Unpaced, one such chat
  * relaunched 4,086 times in an hour. Wait before attempt 2, 3 and every later one.
- * The spacing only breaks the loop: it never holds an input longer than 30 seconds.
+ * Ordinary launch contention waits at most 30 seconds. Provider refusals are separate.
  */
 const LAUNCH_SPACING_MS = [5_000, 10_000, 30_000];
 const pacingState = globalThis as typeof globalThis & {
-  __aglitFollowUpLaunchPacing?: Map<string, { attempts: number; nextAt: number }>;
+  __aglitFollowUpLaunchPacing?: Map<string, { attempts: number; nextAt: number; rateLimits?: number }>;
 };
 const launchPacing = pacingState.__aglitFollowUpLaunchPacing ??= new Map();
+
+// A slow 429 can arrive minutes after the launch timer expired. Start backoff
+// when that refusal arrives and only for the undelivered input that saw it.
+// A new human message has its own dispatch ID and can start immediately.
+const RATE_LIMIT_BACKOFF_MS = [30_000, 120_000, 300_000, 900_000];
+export function deferRateLimitedFollowUp(sessionId: string, messageId: string, retryAfterMs: number): boolean {
+  const pace = launchPacing.get(JSON.stringify([sessionId, messageId]));
+  if (!pace) return false;
+  const index = Math.min(pace.rateLimits ?? 0, RATE_LIMIT_BACKOFF_MS.length - 1);
+  pace.rateLimits = index + 1;
+  const delay = Math.max(RATE_LIMIT_BACKOFF_MS[index], Math.min(retryAfterMs, 3_600_000));
+  pace.nextAt = Math.max(pace.nextAt, Date.now() + delay);
+  return true;
+}
 
 /** Wake metadata only. The existing mailbox and provider acknowledgement still own the input. */
 export class FollowUpDispatcher {
@@ -147,12 +161,12 @@ export class FollowUpDispatcher {
       const now = Date.now();
       const pace = launchPacing.get(record.id);
       if (pace && now < pace.nextAt) {
-        this.retry(intent.sessionId, pace.nextAt - now);
+        this.retry(intent.sessionId, pace.nextAt - now, record.id);
         return false;
       }
       const attempts = (pace?.attempts ?? 0) + 1;
       launchPacing.delete(record.id);
-      launchPacing.set(record.id, { attempts,
+      launchPacing.set(record.id, { attempts, rateLimits: pace?.rateLimits,
         nextAt: now + LAUNCH_SPACING_MS[Math.min(attempts, LAUNCH_SPACING_MS.length) - 1] });
       if (launchPacing.size > 2000) launchPacing.delete(launchPacing.keys().next().value!);
       try {
