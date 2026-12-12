@@ -242,15 +242,16 @@ export class PendingUserMessageService {
   }
 
   /**
-   * Queue a user message to be included in the next tool response
+   * Queue input for the next tool response or deliver it directly to a waiter.
+   * Returns true only for a newly accepted message.
    */
-  queue(sessionId: string, message: string, options?: PendingUserMessageOptions): void {
+  queue(sessionId: string, message: string, options?: PendingUserMessageOptions): boolean {
     if (!sessionId || !message?.trim()) {
-      return;
+      return false;
     }
     const trimmed = message;
     if (this.hasDeliveredIdempotencyKey(sessionId, options?.idempotencyKey)) {
-      return;
+      return false;
     }
     const queuedAt = Date.now();
     const waiters = this.pendingWaiters.get(sessionId);
@@ -275,7 +276,7 @@ export class PendingUserMessageService {
           message: summarizeMessage(trimmed),
         });
       }
-      return;
+      return true;
     }
     const queued = this.pendingMessages.get(sessionId) ?? [];
     const normalizedQueuedMessage = normalizePendingMessage(trimmed);
@@ -300,7 +301,7 @@ export class PendingUserMessageService {
           message: summarizeMessage(trimmed),
         });
       }
-      return;
+      return false;
     }
     this.lastQueuedAt.set(sessionId, queuedAt);
     const entry = {
@@ -313,8 +314,9 @@ export class PendingUserMessageService {
       generatedIdempotencyKey: !options?.idempotencyKey,
       queuedAt,
     } satisfies PendingUserMessageEntry;
+    let accepted = true;
     if (this.durableStore.enabled) {
-      this.durableStore.queue(sessionId, entry);
+      accepted = this.durableStore.queue(sessionId, entry);
     } else {
       queued.push(entry);
       this.pendingMessages.set(sessionId, queued);
@@ -335,6 +337,7 @@ export class PendingUserMessageService {
         message: summarizeMessage(trimmed),
       });
     }
+    return accepted;
   }
 
   /**
