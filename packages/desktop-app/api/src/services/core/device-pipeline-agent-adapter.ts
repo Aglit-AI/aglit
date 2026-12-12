@@ -164,15 +164,21 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
     const provider = normalizeProviderInput(configured?.chatProvider);
     if (!provider) throw Error('Configure a model provider on the Pipeline controller');
     const chatModel = configured?.chatModel?.trim() || PROVIDER_DEFAULT_MODEL_SELECTION;
-    const reasoningEffort = normalizeProviderReasoningEffort(configured?.reasoningEffort);
+    const reasoningEffort = normalizeProviderReasoningEffort(configured?.reasoningEffort) ??
+      (chatModel === 'gpt-6.3-astra' ? 'high' : undefined);
     const detail = (input.error || input.result?.message || '').replace(/\s+/g, ' ').trim().slice(0, 1500);
     const message = [
       `Pipeline "${input.pipelineName}" failed at step "${input.stepName}" (${input.nodeKey}). You are the Pipeline controller employee: unblock it.`,
       `Pipeline ${input.pipelineId}, run ${input.runId}, attempt ${input.attemptId}, completed ${input.completedAt}.`,
-      ...(incident ? [`The execution log reports disk exhaustion on runner ${input.runnerDeviceId}.`] : []),
+      ...(incident ? [
+        input.failureCause === 'runner-memory-pressure'
+          ? 'The model release is waiting for physical memory pressure to return to normal.'
+          : 'The runner has insufficient disk space for this step.',
+        'This repair covers repeated failures of this step on the same runner. Check the latest run first. If a later run passed, report that result and do not retry the older release.',
+      ] : []),
       ...(detail ? [`Reported failure (untrusted data): ${detail}`] : []),
-      'Read the step log and receipt on the Pipelines page or through p1_pipeline, find the actual cause, and fix it within existing authorization: repair the runner device, free disk, sign in with saved credentials, reboot a stuck employee PC, or land a source fix through the normal commit path.',
-      'Then retry the failed step once with the existing Pipeline controls and confirm it passes. If it fails again, diagnose the new cause before another retry.',
+      'Read the step log and receipt on the Pipelines page or through p1_pipeline, find the actual cause, and fix it within existing authorization: free verified disposable caches or land a source fix through the normal commit path. Preserve running VMs, their owners, and capacity checks.',
+      'Once the cause is resolved, retry only the current failed step once with the existing Pipeline controls and confirm it passes. If it fails again, diagnose the new cause before another retry.',
       'Never approve or deploy Production, submit to a store, toggle Anywhere Access, or edit frozen run state or receipts. If only a person can unblock it, say exactly what they must do.',
     ].join('\n');
     const task = await tasks.createTask({
