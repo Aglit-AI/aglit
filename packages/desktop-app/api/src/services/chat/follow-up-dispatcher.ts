@@ -43,23 +43,9 @@ const retryTimers = retryState.__aglitFollowUpRetryTimers ??= new Map();
  */
 const LAUNCH_SPACING_MS = [5_000, 10_000, 30_000];
 const pacingState = globalThis as typeof globalThis & {
-  __aglitFollowUpLaunchPacing?: Map<string, { attempts: number; nextAt: number; refusals?: number }>;
+  __aglitFollowUpLaunchPacing?: Map<string, { attempts: number; nextAt: number }>;
 };
 const launchPacing = pacingState.__aglitFollowUpLaunchPacing ??= new Map();
-
-// Quota and pool refusals can arrive after the launch timer expired. Start backoff
-// when that refusal arrives and only for the undelivered input that saw it.
-// A new human message has its own dispatch ID and can start immediately.
-const REFUSAL_BACKOFF_MS = [30_000, 120_000, 300_000, 900_000];
-export function deferRefusedFollowUp(sessionId: string, messageId: string, retryAfterMs: number): boolean {
-  const pace = launchPacing.get(JSON.stringify([sessionId, messageId]));
-  if (!pace) return false;
-  const index = Math.min(pace.refusals ?? 0, REFUSAL_BACKOFF_MS.length - 1);
-  pace.refusals = index + 1;
-  const delay = Math.max(REFUSAL_BACKOFF_MS[index], Math.min(retryAfterMs, 3_600_000));
-  pace.nextAt = Math.max(pace.nextAt, Date.now() + delay);
-  return true;
-}
 
 /** Wake metadata only. The existing mailbox and provider acknowledgement still own the input. */
 export class FollowUpDispatcher {
@@ -116,7 +102,10 @@ export class FollowUpDispatcher {
     }
     try {
       // Rotate blocked work so a full batch of active sessions cannot starve later input.
-      await storage.taskRuntime('follow-up.defer', { id: record.id });
+      const rotation = await storage.taskRuntime<{ retry_at: number } | null>(
+        'follow-up.defer', { id: record.id }
+      );
+      if (!rotation) return false;
       const stopped = this.deps.stopped(intent, record.created_at);
       if (intent.verifiedInput) {
         if (!this.deps.reconcileVerified) return false;
@@ -146,6 +135,12 @@ export class FollowUpDispatcher {
         }
         await this.ready(record);
       }
+      // A targeted wake can carry a snapshot from before the provider refused.
+      // Read the durable deadline under the dispatch lease before starting a turn.
+      if (rotation.retry_at > Date.now()) {
+        this.retry(intent.sessionId, rotation.retry_at - Date.now(), record.id);
+        return false;
+      }
       if (this.deps.hasOwner(intent.sessionId)) return false;
       if (!intent.verifiedInput && !this.deps.hasPending(intent.sessionId, intent.messageId)) {
         // A prepare without a mailbox entry can still be an in-flight acceptance. Never
@@ -166,7 +161,7 @@ export class FollowUpDispatcher {
       }
       const attempts = (pace?.attempts ?? 0) + 1;
       launchPacing.delete(record.id);
-      launchPacing.set(record.id, { attempts, refusals: pace?.refusals,
+      launchPacing.set(record.id, { attempts,
         nextAt: now + LAUNCH_SPACING_MS[Math.min(attempts, LAUNCH_SPACING_MS.length) - 1] });
       if (launchPacing.size > 2000) launchPacing.delete(launchPacing.keys().next().value!);
       try {
