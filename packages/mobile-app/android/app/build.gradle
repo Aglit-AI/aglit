@@ -152,7 +152,13 @@ android {
     }
     // Only the arm64 Staging APK can omit other ABIs and symbol exports.
     if (stagingArm64) {
-        packagingOptions.jniLibs.excludes.addAll(['lib/armeabi-v7a/**', 'lib/x86/**', 'lib/x86_64/**'])
+        def unusedAbis = ['armeabi-v7a', 'x86', 'x86_64']
+        // The shared native cache also serves bundles. Filter its other ABI
+        // folders before Gradle copies them, then exclude transitive libraries.
+        project.tasks.matching { it.name == 'mergeReleaseJniLibFolders' }.configureEach { task ->
+            task.ignoreAssetsPatterns.addAll(unusedAbis.collect { '<dir>' + it })
+        }
+        packagingOptions.jniLibs.excludes.addAll(unusedAbis.collect { 'lib/' + it + '/**' })
         // No symbol archive is exported by this APK-only channel.
         buildTypes.release.ndk.debugSymbolLevel = 'NONE'
     }
