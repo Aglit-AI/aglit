@@ -10,7 +10,7 @@ import { readRemoteDeviceIdentity } from '../remote/remote-device-identity';
  * and forwards inference to the pool host. No OAuth token, API key or refresh token is ever
  * sent to this computer; it only receives the model response.
  *
- * This is an explicit Model proxying connection, never an automatic fallback.
+ * The signed team binding permits failover only with that team's own account pool.
  */
 export const AGLIT_ACCOUNT_POOL_CONNECTION_ID = 'local:aglit-account-pool';
 
@@ -51,7 +51,7 @@ async function deviceSignedHeaders(userDataPath: string, method: 'GET' | 'POST',
 
 const validMetadata = (value: unknown): value is TeamPoolMetadata => {
   const data = value as TeamPoolMetadata;
-  return Boolean(data) && data.object === 'aglit.team_model_pool' && typeof data.team?.id === 'string' &&
+  return Boolean(data) && data.object === 'aglit.team_model_pool' && typeof data.team?.id === 'string' && data.team.id.length > 0 &&
     typeof data.team?.name === 'string' && typeof data.pool === 'string' && Array.isArray(data.models) &&
     data.models.length > 0 && data.models.length <= 512 &&
     data.models.every(model => typeof model?.id === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(model.id));
@@ -90,7 +90,7 @@ async function legacyPoolAcceptsResponses(userDataPath: string, url: URL): Promi
     headers: { ...(await deviceSignedHeaders(userDataPath, 'POST', url, body)), 'content-type': 'application/json' },
   });
   if (response.status === 403) {
-    const rejection = await response.json().catch(() => null);
+    const rejection = await response.json().catch(() => null) as { error?: { code?: string } } | null;
     return rejection?.error?.code === 'team_pool_model_unavailable';
   }
   await response.body?.cancel();
@@ -114,9 +114,11 @@ export async function aglitAccountPoolConnections(deps: {
   await deps.assertOwner();
   const pool = await readTeamPool(deps.userDataPath);
   if (!pool) return [];
+  const { teamPoolId } = await import('./team-model-account-pool');
   const models = pool.models.map(model => model.id);
   return [{
     id: AGLIT_ACCOUNT_POOL_CONNECTION_ID,
+    teamPoolId: teamPoolId(pool.team.id),
     name: 'Aglit Account Pool',
     kind: 'local',
     shareable: false,
@@ -149,7 +151,7 @@ export async function aglitAccountPoolConnections(deps: {
       // A revoked team grant or removed device shows up here; refresh the offer next time.
       if ([401, 403, 404].includes(response.status)) cached = undefined;
       if (response.status === 404 && response.headers.get('content-type')?.includes('application/json')) {
-        const rejection = await response.clone().json().catch(() => null);
+        const rejection = await response.clone().json().catch(() => null) as { error?: { code?: string } } | null;
         if (rejection?.error?.code === 'team_pool_route_unavailable') {
           // A gateway rolled back between discovery and dispatch. It rejected
           // this route before inference, so the original turn can retry safely.

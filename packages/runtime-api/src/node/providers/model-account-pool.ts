@@ -12,6 +12,10 @@ export type ModelPoolAccount = Readonly<{
   models: readonly string[];
 }>;
 const unavailable = () => new Error('Model account pool unavailable');
+/** Selection exhausted the eligible members before submitting anything upstream. */
+export class NoEligiblePoolAccount extends Error {
+  constructor() { super('Model account pool unavailable'); }
+}
 export type ModelAccountPoolPolicyState = {
   failures: Map<string, { revision: string; retryAt: number }>;
   sticky: Map<string, string>;
@@ -94,6 +98,7 @@ export function createModelAccountPool(deps: {
           } });
         let index = pick(false);
         if (index < 0) index = pick(true);
+        if (index < 0 && !previousResponseId && !attempted.size) throw new NoEligiblePoolAccount();
         if (index < 0) throw unavailable();
         const account = accounts[index]; attempted.add(account.id);
         const transport = deps.transport(account);
