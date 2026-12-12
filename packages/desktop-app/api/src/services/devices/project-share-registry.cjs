@@ -192,11 +192,13 @@ class ProjectShareRegistry {
     return records.map(record => {
       const location = this.locations(scope.employeeId,record.folder.id);
       const supported = this.usesProjectShare(record);
-      const {directory, failure} = supported ? this.mounts.status(record) : {};
+      const {directory, mountPoint, failure} = supported ? this.mounts.status(record) : {};
       const layoutError = this.layoutErrors.get(record.employeeId+'/'+record.folder.id);
       const available = supported && (record.folder.role === 'share' || Boolean(directory));
       const blocked = layoutError || failure || !supported;
-      return {...record.folder, local_path:directory || record.folder.path || location.source,
+      // A follower's state directory contains registration data, not project files.
+      const projectPath = directory || (!blocked && mountPoint) || record.folder.path || location.source;
+      return {...record.folder, local_path:projectPath,
         status:!record.folder.enabled ? 'paused' : blocked ? 'blocked' : available ? 'current' : 'pending',
         message:layoutError?.message || failure?.message || (!supported ? this.unavailable(record) : available ? '' : 'Open the project to connect its SMB share.'),
         revision:'', last_synced_at:'', transferred_bytes:0,

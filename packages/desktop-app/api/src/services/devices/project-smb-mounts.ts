@@ -49,7 +49,12 @@ export class ProjectSmbMounts {
   status(record: FolderSyncRecord) {
     const key = this.key(record);
     const failure = this.failures.get(key);
-    return { directory: this.mounts.get(key)?.directory, failure: failure && failure.until > Date.now() ? failure : undefined };
+    // The Mac mount point is stable across workers. Its name is useful to
+    // callers during startup, but only a ready worker can confirm availability.
+    const mountPoint = process.platform === 'darwin' && record.folder.enabled && this.supports(record)
+      ? this.fixedDirectory(record) : undefined;
+    return { directory: this.mounts.get(key)?.directory, mountPoint,
+      failure: failure && failure.until > Date.now() ? failure : undefined };
   }
   // An unmounted share leaves an empty folder at the same path. Only wait
   // for an already supervised share, never open one on behalf of a file read.
