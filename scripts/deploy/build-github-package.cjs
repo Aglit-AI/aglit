@@ -19,6 +19,20 @@ function signingPolicy(packageName,platform,policy=platform==='win'?'unsigned-us
  need(['signed','unsigned-user-accepted','unsigned-build-only'].includes(policy)&&
   (policy==='signed'||platform==='win'),'Package build refused: signing policy '+policy+' is not allowed for '+platform);return policy;
 }
+// Only the device supervisor's attempt scratch is disposable. It releases
+// this directory on command closure and retains it for interrupted commands.
+// The packagers create their own protected children and copy the resources
+// into the app. Receipts, logs and publication outputs stay in the workspace.
+function windowsDesktopScratch(env,source){
+ const dir=env.TMPDIR;
+ if(!dir||env.TEMP!==dir||env.TMP!==dir||!path.isAbsolute(dir)||
+    env.AGLIT_PIPELINE_SOURCE_COMMIT!==source||!env.AGLIT_PIPELINE_RUN_ID||
+    env.AGLIT_PIPELINE_RESULT_FILE!==path.join(path.dirname(dir),'command-result.json')||
+    !/\\external\\commands(?:\\[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}){2}\\tmp-[a-z0-9]{6}$/i.test(dir))return null;
+ const stat=fs.lstatSync(dir);
+ need(stat.isDirectory()&&!stat.isSymbolicLink()&&fs.realpathSync(dir)===dir,'Original Windows command scratch required');
+ return dir;
+}
 function buildInside(packageName,platform,policy,reservation){
  // Store packaging is a separate admitted child after the original Host build.
  need(process.env.AGLIT_CUSTOMER_WINDOWS_STORE_MODE===undefined&&process.env.AGLIT_CUSTOMER_WINDOWS_STORE_RESOURCES===undefined,'Package build refused: Windows Store packaging variables are set; Store packaging runs as its own step');
@@ -85,15 +99,18 @@ function buildInside(packageName,platform,policy,reservation){
      env.AGLIT_DESKTOP_MAC_VM_RUNTIME_BUILD=path.join(output,'runtime-build.json');
     }
    }
+   const scratch=platform==='win'?windowsDesktopScratch(env,source):null;
+   // Short names keep the deepest OpenVMM resource paths below MAX_PATH.
+   const toolId=suffix.slice(0,8);
    if(['mac','win'].includes(platform)){
-    env.AGLIT_CUSTOMER_OAUTH_PROXY_DIRECTORY=path.join(workspace,'oauth-proxy');
+    env.AGLIT_CUSTOMER_OAUTH_PROXY_DIRECTORY=scratch?path.join(scratch,'oauth-'+toolId):path.join(workspace,'oauth-proxy');
     run(['scripts/dev/stage-oauth-proxy.mjs',env.AGLIT_CUSTOMER_OAUTH_PROXY_DIRECTORY],env);
    }
    if(platform==='win'&&process.env.AGLIT_DESKTOP_WINDOWS_VM_NATIVE_INPUT){
     need(unsigned||require('../../packages/desktop-app/scripts/utils/windows-artifact-signing.cjs').settings(env),
       'Signed Windows Desktop VM builds require the existing Windows Artifact Signing configuration');
     run(['-e',"require('./scripts/deploy/package-build-dependencies.cjs').ensurePackageDependencies('packages/desktop-app')"],env,'dependencies');
-    const nativeOutput=path.join(workspace,'desktop-openvmm');
+    const nativeOutput=scratch?path.join(scratch,'vm-'+toolId):path.join(workspace,'desktop-openvmm');
     const pin=env.AGLIT_DESKTOP_WINDOWS_VM_NATIVE_INPUT_SHA256;
     need(/^[a-f0-9]{64}$/.test(pin||''),'Windows Desktop VM native input must be pinned in the Desktop runner descriptor');
     run(['scripts/deploy/build-desktop-windows-vm.cjs',source,nativeOutput,env.AGLIT_DESKTOP_WINDOWS_VM_NATIVE_INPUT,pin],
