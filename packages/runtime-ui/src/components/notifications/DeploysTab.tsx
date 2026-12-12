@@ -287,7 +287,7 @@ export function DeploysTab({ blockedPipelines, onNavigate }: {
       <DeploysReadError label="Some release candidates couldn’t be loaded" failures={[{ query: history, computer: selected }]} />}
     <section aria-label="Pipeline steps">
       {selected && history.isError && <DeploysReadError label="Pipeline steps unavailable" failures={[{ query: history, computer: selected }]} />}
-      {selected && !steps.length && !history.isError && <p className="py-8 text-center text-sm text-[var(--aglit-color-secondary)]">
+      {selected && !steps.length && !history.isError && !history.data?.unavailable && <p className="py-8 text-center text-sm text-[var(--aglit-color-secondary)]">
         {history.isPending ? 'Loading steps…' : 'No Pipeline steps yet.'}</p>}
       {selected && steps.map(step => <a key={step.key} href={projectUrl(selected, 'pipelines', step)}
         onClick={event => {
