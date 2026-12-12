@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
-const {execFileSync}=require('node:child_process');
+const {execFileSync,spawnSync}=require('node:child_process');
 const https=require('node:https'),net=require('node:net');
-const {manifestAt,privateJson,ORIGIN,digest,
+const {manifestAt,privateJson,privateBytes,ORIGIN,digest,
  stagingServerRuntime,installedOpenOrange,OPEN_ORANGE_VERSION,requireOpenOrangeNode,descendants,
  SLOTS,SLOT_PORTS,ALIAS_PORT,slotLabel,upstreamsPath,slotStateDirectory,drainingMarker,writePrivateAtomic,archiveReleaseAssets}=require('./runtime.cjs');
 const {readSharedEngine}=require('./open-orange.cjs');
@@ -353,7 +353,7 @@ function poolText(enabled){
 const textSha=text=>require('node:crypto').createHash('sha256').update(text).digest('hex');
 function readPool(){
  let bytes;
- try{bytes=require('./runtime.cjs').privateBytes(upstreamsFile);}catch(error){if(error.code==='ENOENT')return null;throw error;}
+ try{bytes=privateBytes(upstreamsFile);}catch(error){if(error.code==='ENOENT')return null;throw error;}
  const pool=JSON.parse(bytes.toString('utf8'));
  const enabled=(pool?.clients??[]).filter(client=>client.enabled===true).map(client=>client.id);
  if(pool?.version!==1||!Array.isArray(pool.clients)||pool.clients.length!==SLOTS.length||
@@ -553,6 +553,23 @@ async function activateSlot({domain,gateway,pooled,pool,serving,slot,previous,ne
   console.warn('Staging local port '+ALIAS_PORT+' did not move to slot '+slot);
 }
 
+// The sender finishes extraction before launching this installer. Only move its
+// exclusive, private upload. Keep the copy path for other layouts or open files.
+function movableUpload(intake,slots,artifact){
+ if(__dirname!==path.join(intake,'artifact')||fs.realpathSync(__dirname)!==__dirname||fs.realpathSync(slots)!==slots)return false;
+ const device=fs.statSync(slots).dev;
+ for(const dir of [intake,__dirname,slots]){
+  const s=fs.lstatSync(dir);
+  if(!s.isDirectory()||s.dev!==device||s.uid!==process.getuid()||(s.mode&0o077))return false;
+ }
+ for(const name of ['manifest.json',...Object.keys(artifact.files)]){
+  const s=fs.lstatSync(path.join(__dirname,name));
+  if(!s.isFile()||s.dev!==device||s.uid!==process.getuid()||s.nlink!==1||(s.mode&0o022))return false;
+ }
+ const handles=spawnSync('/usr/sbin/lsof',['-nP','-t','+D',__dirname],{encoding:'utf8',timeout:5000});
+ return !handles.error&&handles.status===1&&!handles.stdout&&!handles.stderr;
+}
+
 async function install(){
  if(process.platform!=='darwin')throw Error('Original macOS staging host required');
  const host=privateJson(path.join(state,'host.json'));
@@ -597,13 +614,15 @@ async function install(){
   ({slot:nextSlot,retiring}=chooseSlot(domain,previous?[path.basename(previous)]:[]));
  }
  const custody=require('./transfer-custody.cjs').createCustody();
- custody.claim(state,args[0],args[1],artifact.sourceSha,digest(path.join(__dirname,'manifest.json')));
+ const intake=path.join(state,'incoming','transfers',args[0]);
+ const uploadDigest=digest(path.join(__dirname,'manifest.json'));
+ custody.claim(state,args[0],args[1],artifact.sourceSha,uploadDigest);
  const lock=path.join(state,'candidate.lock');
  const next=path.join(slots,nextSlot);
  // Exclusive creation keeps the deployed candidate reserved until acceptance
  // closes its lease. Never archive or replace another candidate implicitly.
  custody.candidate(state,args[0],args[1]);
- fs.writeFileSync(path.join(lock,'owner.json'),JSON.stringify({version:1,sourceSha:artifact.sourceSha,artifactSha256:digest(path.join(__dirname,'manifest.json')),transferOwner:args[0],createdAt:new Date().toISOString(),slot:nextSlot}),{mode:0o600});
+ fs.writeFileSync(path.join(lock,'owner.json'),JSON.stringify({version:1,sourceSha:artifact.sourceSha,artifactSha256:uploadDigest,transferOwner:args[0],createdAt:new Date().toISOString(),slot:nextSlot}),{mode:0o600});
  const installRoot=path.join(state,'server-install-'+nextSlot);
  if (agentIsLoaded(domain,ingressLabel) &&
      run(['print',domain+'/'+ingressLabel]).includes(installRoot+path.sep))
@@ -627,11 +646,25 @@ async function install(){
     console.log('Staging asset archive '+path.basename(directory)+': +'+result.added+' -'+result.pruned+(result.conflicts?' conflicts '+result.conflicts:'')+' ('+result.total+' kept)');
   }catch(error){console.warn('Could not archive Staging assets from '+path.basename(directory)+': '+error.message);}
  }
+ // Keep a failed candidate in the reusable slot and preserve its intake log and lease.
+ const moveUpload=pooled&&movableUpload(intake,slots,artifact);
+ if(moveUpload){
+  custody.assertInstaller(state,args[0],args[1],artifact.sourceSha,uploadDigest);
+  if(!SLOTS.includes(nextSlot)||nextSlot===serving||fs.realpathSync(current)!==previous||
+     privateJson(path.join(lock,'owner.json')).slot!==nextSlot||agentIsLoaded(domain,slotLabel(nextSlot))||
+     !privateBytes(upstreamsFile).equals(pool.bytes))throw Error('Staging inactive slot ownership changed before upload handoff');
+ }
  if(fs.existsSync(next)){
   if(fs.realpathSync(next)!==next||path.dirname(next)!==slots)throw Error('Original inactive staging slot required');
   fs.rmSync(next,{recursive:true});
  }
- fs.cpSync(__dirname,next,{recursive:true,errorOnExist:true});manifestAt(next);
+ if(moveUpload){
+  if(fs.lstatSync(next,{throwIfNoEntry:false}))throw Error('Staging destination slot is occupied');
+  fs.renameSync(__dirname,next);
+  console.log('Staging upload moved into inactive slot '+nextSlot);
+ }else fs.cpSync(__dirname,next,{recursive:true,errorOnExist:true,force:false});
+ manifestAt(next);
+ if(digest(path.join(next,'manifest.json'))!==uploadDigest)throw Error('Staging slot differs from the claimed upload');
  if(fs.existsSync(installRoot)){
   if(fs.realpathSync(installRoot)!==installRoot||path.dirname(installRoot)!==state)throw Error('Original inactive server installation required');
   fs.rmSync(installRoot,{recursive:true});
@@ -719,7 +752,6 @@ async function install(){
   throw Error(error.message+'; preserved the candidate lease for inspection'+(previous?' and restored the prior release':''));
  }
  }
- const intake=path.join(state,'incoming','transfers',args[0]);
  if(__dirname===path.join(intake,'artifact')){
   try{fs.rmSync(intake,{recursive:true});}
   catch(error){console.warn('Could not retire installed Staging intake: '+error.code);}
