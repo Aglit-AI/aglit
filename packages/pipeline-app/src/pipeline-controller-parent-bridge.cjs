@@ -1,6 +1,7 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),{execFileSync}=require('node:child_process');
 const {nativeProcessIdentity}=require('../scripts/package-cd-dispatcher.cjs');
+const {closedCapacityHistory}=require('./device-pipeline-capacity-history.cjs');
 const {isClosedSourcePreflight}=require('./device-pipeline-source-preflight.cjs');
 const {supervisorLostToRestart,bootedAfter}=require('./device-pipeline-closure-inspector.cjs');
 const {BUILD_COMMANDS}=require('./device-pipeline-command-recovery.cjs');
@@ -137,12 +138,26 @@ function createControllerParentBridge(options){
    receipt.capacityReason==='guest-reserve'&&receipt.workspaceRelease==='retained'&&
    Date.parse(receipt.completedAt)>=Date.parse(receipt.startedAt);
  }
+ // A replacement parent has no live lease for a pre-execution disk refusal.
+ // Restore a close-only handle, never execution authority. The worker saves
+ // its failed row before calling close, so verify the full history again then.
+ function closedIosCapacityOwner(owner,row){
+  if(process.platform!=='darwin'||row?.packagePath!=='packages/mobile-app'||
+     row.nodeKey!=='ios/build'||row.command!=='build:staging:ios'||owner.reference.task||
+     row.request?.nodeKey!==row.nodeKey||row.request.command!==row.command||
+     row.request.runId!==row.runId||row.request.sourceCommit!==row.sourceCommit||
+     row.request.configRevision!==row.configRevision||row.exitCode!==75)return false;
+  const releasing=row.custodyReleasePending===true;
+  if(!releasing&&(owner.reference.heldUnknown!==true||row.executionStarted!==true))return false;
+  return closedCapacityHistory(row,stateRoot,readPrivate,{restoring:true,releasing});
+ }
  // Reattached handles only release custody after original native closure.
  function closedExternalCommand(owner){
   const row=readExternalOwner(owner);
   if(row?.kind!=='command'||row.task||owner.reference.task)return false;
   const commands=path.join(stateRoot,'external','commands');
   try{
+   if(closedIosCapacityOwner(owner,row))return true;
    if(isClosedSourcePreflight(row))return !fs.existsSync(path.join(commands,owner.attemptId));
    if(row.executionStarted===false)return closedBeforeNativeLaunch(row,commands);
    if(row.closureConfirmed===true&&row.closureEvidence?.method==='attempt-missing-after-restart')return attemptFilesMissing(owner);
