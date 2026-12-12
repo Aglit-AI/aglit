@@ -1,0 +1,89 @@
+import { existsSync } from 'node:fs';
+import { isAbsolute, join, resolve } from 'node:path';
+import { Worker } from 'node:worker_threads';
+import type { PrivateStreamRequest } from '../remote/private-ssh-stream';
+
+export type WindowsProject = { share: string; user: string; password: string; preferred?: string };
+type Volume = { directory: string; close: () => void; closed: Promise<void> };
+
+// Map one project at a time. The remount pass opens every project at once, and each
+// PowerShell picked the same "first free" letter, so all but one failed with Windows
+// error 85 (Eglit, 2026-12-10: EFTO-907's monorepo never mapped).
+let mappingTail: Promise<void> = Promise.resolve();
+function mappingTurn(): Promise<() => void> {
+  let release!: () => void;
+  const turn = new Promise<void>(resolve => { release = resolve; });
+  const previous = mappingTail;
+  mappingTail = previous.then(() => turn);
+  return previous.then(() => release);
+}
+function projectWorkerPath(): string {
+  const name = 'windows-project-worker.js';
+  const dist = process.env.NODE_ENV !== 'production' && process.env.AGLIT_ELECTRON_DIST_DIR;
+  const worker = [
+    ...(dist && isAbsolute(dist) ? [join(dist, 'desktop-app', 'electron', name)] : []),
+    join(__dirname, name).replace(/([\\/])app\.asar(?=[\\/])/, '$1app.asar.unpacked'),
+    join(__dirname, name),
+    resolve(__dirname, '../../../../dist-electron/desktop-app/electron', name),
+  ].find(candidate => existsSync(candidate));
+  if (!worker) throw Error('Windows project worker unavailable');
+  return worker;
+}
+
+// A synchronous file operation on a mapped drive blocks the Desktop event loop.
+// Its SMB connection must keep moving even while that caller waits on Windows.
+export function startWindowsProject(
+  prepare: () => Promise<PrivateStreamRequest>, identity: () => Promise<unknown>, project: WindowsProject,
+) {
+  let worker: Worker | undefined;
+  let stopping = false;
+  let finish!: () => void;
+  const closed = new Promise<void>(resolve => { finish = resolve; });
+  const terminate = () => {
+    stopping = true;
+    worker?.postMessage('close');
+  };
+  const ready = (async (): Promise<Volume> => {
+    const release = await mappingTurn();
+    try {
+      if (stopping) throw Error('Project mount cancelled');
+      const request = await prepare();
+      if (stopping) throw Error('Project mount cancelled');
+      return await new Promise<Volume>((resolveVolume, reject) => {
+        const active = worker = new Worker(projectWorkerPath(), { workerData: { request, project } });
+        let checking = false;
+        const check = setInterval(() => {
+          if (checking || stopping) return;
+          checking = true;
+          void identity().then(() => {
+            if (!stopping) active.postMessage('verified');
+          }).catch(terminate).finally(() => { checking = false; });
+        }, 5000);
+        const timeout = setTimeout(() => {
+          terminate();
+          reject(Error('Windows project connection timed out'));
+        }, 55_000);
+        active.on('message', (message: { directory?: string; error?: string }) => {
+          clearTimeout(timeout);
+          if (!stopping && message.directory && /^[D-Z]:\\$/.test(message.directory)) {
+            resolveVolume({ directory: message.directory, close: terminate, closed });
+          } else {
+            terminate();
+            reject(Error(message.error || 'Project mount cancelled'));
+          }
+        });
+        active.once('error', () => reject(Error('Windows project worker failed')));
+        active.once('exit', () => {
+          clearTimeout(timeout);
+          clearInterval(check);
+          finish();
+          reject(Error('Project stream disconnected'));
+        });
+      });
+    } finally {
+      if (!worker) finish();
+      release();
+    }
+  })();
+  return { ready, closed, terminate };
+}

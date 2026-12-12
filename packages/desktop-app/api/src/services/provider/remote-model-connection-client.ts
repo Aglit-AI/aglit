@@ -16,7 +16,7 @@ import { buildRuntimeApiPath } from '@aglit-ai/types/generated/runtime-api-types
 import { buildRemoteBrowserRoutePath } from '@aglit-ai/types';
 import type { RegisteredModelEndpoint } from '@aglit-ai/runtime-api/node/providers/model-connection-store';
 import { remoteRequestProofData } from '@aglit-ai/crypto/request-proof';
-import WebSocket, { createWebSocketStream } from 'ws';
+import { connectPrivateSshStream } from '../remote/private-ssh-stream';
 import { prepareNativeRuntimeOperation } from '../devices/native-runtime-operation';
 
 export class RemoteModelAuthenticationRequired extends Error {
@@ -103,7 +103,8 @@ export async function requestPrivateDevice(deps: {
   rememberRecoveryCertificate?(ownerId: string, certificate: RemoteClientEnrollment): Promise<void>;
   routeParameters?: { employeeId: string };
   nativeRuntimeOperation?: unknown;
-  /** Project shares require the enrolled computer's signing key. */
+  isOwnedPeer?(): Promise<boolean>;
+  /** Bind this channel to the enrolled computer's signing key. */
   nativeDeviceOnly?: boolean;
 }, operation: 'syncProviderAccountFolder' | 'proxyModelResponses' | 'openSshTunnel' | 'closeSshTunnel' | 'exchangeFolderSync' | 'listAgents' | 'executeAgentTool' | 'codexMemoryBackend' | 'publishCodexMemorySnapshot' | 'exchangeTaskReassignment' | 'listFolderSyncCatalog' | 'nativeRuntimeRequest', body: unknown, signal?: AbortSignal, authentication?: { challenge_id?: string; code?: string }, options?: { foreground?: boolean }): Promise<Response> {
   const nativeOperation = operation === 'nativeRuntimeRequest'
@@ -139,6 +140,10 @@ export async function requestPrivateDevice(deps: {
   const consoleUrl = new URL(buildRemoteBrowserRoutePath('deviceHome', { deviceId: deps.endpoint.device_id }), deps.consoleOrigin ?? original.origin).href;
   const scope = JSON.stringify([owner.ownerId,owner.email,owner.sessionId ?? '',deviceIdentity.fingerprint]);
   if (currentScope !== scope) { clients.clear(); currentScope = scope; }
+  // A grant is sealed to this computer. For same-owner peers use its enrolled
+  // key for both bootstrap and sync, retaining normal pairing and refusal checks.
+  if (operation === 'syncProviderAccountFolder' && await deps.isOwnedPeer?.())
+    deps = { ...deps, nativeDeviceOnly: true };
   const { approved, recovery } = await privateDeviceClientGrant(deps, owner.ownerId);
   // Recovery takes precedence once the computer has refused a shared viewer key.
   const chosen = recovery ?? approved;
@@ -422,7 +427,7 @@ export function requestRemoteModel(deps: Parameters<typeof requestPrivateDevice>
 
 /** Bootstrap and host-key exchange remain on the authenticated encrypted HTTP
  * channel. Only standard SSH ciphertext travels on this one-use signed stream. */
-export async function openPrivateSshWebSocket(deps: Parameters<typeof requestPrivateDevice>[0], tunnelId: string) {
+export async function preparePrivateSshWebSocket(deps: Parameters<typeof requestPrivateDevice>[0], tunnelId: string) {
   if (!/^[a-f0-9-]{36}$/.test(tunnelId)) throw Error('Invalid SSH stream');
   const owner = await deps.identity(); await deps.assertDevice(deps.endpoint.device_id);
   const origin = new URL(deps.origin);
@@ -439,14 +444,9 @@ export async function openPrivateSshWebSocket(deps: Parameters<typeof requestPri
   url.searchParams.set('_v', '2'); url.searchParams.set('_ts', timestamp); url.searchParams.set('_nonce', nonce);
   url.searchParams.set('_sig', sign('RSA-SHA256', Buffer.from(data), client.signing.privateKey).toString('base64'));
   url.protocol = origin.protocol === 'https:' ? 'wss:' : 'ws:';
-  const socket = new WebSocket(url, { followRedirects: false, handshakeTimeout: 15000, maxPayload: 65536, perMessageDeflate: false,
-    headers: { ...Object.fromEntries(new Headers(createBearerAuthHeaders(owner.token)).entries()), 'X-Aglit-Remote-Session': client.auth.sessionToken, 'X-Aglit-User-Email': owner.email, 'X-Aglit-Client-Instance': client.clientId } });
-  // Attach before the open event: an upgrade and first SSH banner can arrive in
-  // one TCP read, before the awaiting caller's continuation runs.
-  const stream = createWebSocketStream(socket, { highWaterMark: 16384 });
-  stream.on('error', () => { /* The consumer observes closure; never emit an unhandled error. */ });
-  socket.on('error', () => { /* Handshake failure is handled below. */ });
-  try { await new Promise<void>((resolve, reject) => { socket.once('open', resolve); socket.once('error', reject); }); }
-  catch (error) { stream.destroy(); socket.terminate(); throw error; }
-  return { socket, stream };
+  return { url: url.href, headers: { ...Object.fromEntries(new Headers(createBearerAuthHeaders(owner.token)).entries()), 'X-Aglit-Remote-Session': client.auth.sessionToken, 'X-Aglit-User-Email': owner.email, 'X-Aglit-Client-Instance': client.clientId } };
+}
+
+export async function openPrivateSshWebSocket(deps: Parameters<typeof requestPrivateDevice>[0], tunnelId: string) {
+  return connectPrivateSshStream(await preparePrivateSshWebSocket(deps, tunnelId));
 }

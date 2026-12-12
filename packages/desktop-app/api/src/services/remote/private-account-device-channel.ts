@@ -35,6 +35,13 @@ export function privateAccountDeviceChannel(storage: FileStorageManager,
       if (deviceId !== endpoint.device_id || !target || target.publicKeyFingerprint !== endpoint.identity_fingerprint)
         throw Error('Private account device is unavailable or its identity changed');
     },
+    isOwnedPeer: async () => {
+      const devices = await roster();
+      const local = devices.find(device => device.deviceId === getLocalSessionDeviceId());
+      const peer = devices.find(device => device.deviceId === endpoint.device_id);
+      return local?.owned === true && peer?.owned === true && local.deviceId !== peer.deviceId &&
+        Boolean(local.employeeTeam?.id) && local.employeeTeam?.id === peer.employeeTeam?.id;
+    },
     approvedClient: async (ownerId: string) => {
       const team = await approvedTeam?.();
       if (approvedTeam && !team?.computers.some(peer => peer.deviceId === endpoint.device_id))

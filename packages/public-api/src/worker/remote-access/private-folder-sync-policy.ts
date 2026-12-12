@@ -1,23 +1,29 @@
 import { createHash, verify } from 'node:crypto';
 import { remoteRequestProofData, requestProofExpiry } from '@aglit-ai/crypto/request-proof';
+import { isRemoteSessionEncryptedPayload } from '@aglit-ai/crypto/remote-session-crypto';
 import { enrolledComputerIdentities } from '../computer-identity';
 import type { RemoteChatEnv } from './contracts';
 import { permitsPrivateSshTransport } from './private-device-transport';
 import { currentSharedDeviceTeam } from './team-device-access';
 
 /** A computer session alone never authorizes another device. Only relay a sealed
- * project request proved by the enrolled computer itself. The source still owns
- * pairing, nonce consumption, project membership and the one-use stream. */
-export async function permitsPeerProjectRequest(
+ * request proved by the enrolled computer itself. The destination still checks
+ * pairing, nonce consumption and the specific project or provider grant. */
+export async function permitsSignedPeerRequest(
   env: RemoteChatEnv, request: Request, ownerId: string, computerId: string, targetId: string
 ): Promise<boolean> {
   const url = new URL(request.url);
   const query = url.searchParams;
   const bootstrap = url.pathname === '/remote-access/api/auth';
   const catalog = url.pathname === '/remote-access/api/folder-sync/catalog';
+  // Catalog and lease renewal share this one endpoint. No inference or
+  // model settings routes are admitted by a computer-scoped session.
+  const providerSync = url.pathname === '/remote-access/api/models/provider-accounts/sync';
+  if (providerSync && (request.headers.get('x-aglit-encrypted') !== '1' ||
+      request.headers.get('content-type') !== 'application/json' || request.headers.has('upgrade'))) return false;
   const stream = url.pathname === '/remote-access/api/ssh/stream';
   const tunnel = stream || url.pathname === '/remote-access/api/ssh/open' || url.pathname === '/remote-access/api/ssh/close';
-  if ((!bootstrap && !catalog && !tunnel) || request.method !== (stream ? 'GET' : 'POST') ||
+  if ((!bootstrap && !catalog && !providerSync && !tunnel) || request.method !== (stream ? 'GET' : 'POST') ||
       stream !== (request.headers.get('upgrade')?.toLowerCase() === 'websocket') ||
       query.get('deviceId') !== targetId || (tunnel && query.get('projectOnly') !== '1') ||
       (bootstrap && request.headers.get('x-aglit-bootstrap-version') !== '2')) return false;
@@ -61,6 +67,9 @@ export async function permitsPeerProjectRequest(
             input.encryptionKeyAlgorithm !== 'ECDH-P256' || typeof input.signingPublicKey !== 'string' ||
             createHash('sha256').update(Buffer.from(input.signingPublicKey, 'base64')).digest('hex') !== source.publicKeyFingerprint)
           return false;
+      } else if (providerSync) {
+        if (!isRemoteSessionEncryptedPayload(input) || Object.keys(input).length !== 4 ||
+            !input.nonce || !input.ciphertext) return false;
       } else if (input._aglitEncrypted !== true) return false;
       body = input;
     }
