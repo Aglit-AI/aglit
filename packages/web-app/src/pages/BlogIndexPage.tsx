@@ -28,6 +28,11 @@ export function BlogIndexPage(): React.JSX.Element {
             {t('webApp.blog.index.title')}
           </h1>
           <p className="max-w-3xl text-lg text-[var(--aglit-color-secondary)]">{t('webApp.blog.index.subtitle')}</p>
+          <nav aria-label="Blog links" className="flex flex-wrap gap-x-6 gap-y-3 text-sm font-semibold underline underline-offset-4">
+            <a href="/download/">Download Aglit AI</a>
+            <a href="/docs/">Setup guide</a>
+            <a href="/rss.xml">RSS feed</a>
+          </nav>
         </header>
 
         <main className="space-y-8">
@@ -38,18 +43,18 @@ export function BlogIndexPage(): React.JSX.Element {
                 className="rounded-2xl border border-[var(--aglit-color-border)] bg-[var(--aglit-color-surface)] p-6"
               >
                 <div className="mb-2 flex flex-wrap items-center gap-3 text-xs text-[var(--aglit-color-secondary)]">
-                  <span>{new Date(post.publishedAt).toLocaleDateString()}</span>
+                  <span>{new Date(post.publishedAt).toLocaleDateString(undefined, { timeZone: 'UTC' })}</span>
                   <span>•</span>
                   <span>{post.readTime}</span>
                 </div>
                 <h2 className="text-2xl font-semibold text-[var(--aglit-color-text)]">
-                  <Link to={`/blog/${post.slug}`} className="hover:underline transition-colors">
+                  <Link to={`/blog/${post.slug}/`} className="hover:underline transition-colors">
                     {post.title}
                   </Link>
                 </h2>
                 <p className="mt-3 text-[var(--aglit-color-secondary)]">{post.summary}</p>
                 <Link
-                  to={`/blog/${post.slug}`}
+                  to={`/blog/${post.slug}/`}
                   className="mt-5 inline-flex items-center gap-2 text-sm font-semibold text-[var(--aglit-color-text)] hover:text-[var(--aglit-color-text)]"
                 >
                   {t('webApp.blog.topic.readArticle')} <span aria-hidden="true">→</span>

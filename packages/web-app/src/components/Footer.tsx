@@ -99,7 +99,7 @@ export function Footer({ fixed = false, homepage = false }: FooterProps) {
               Download
             </a>
             <a
-              href={`${WEBSITE_ORIGIN}/blog`}
+              href={`${WEBSITE_ORIGIN}/blog/`}
               className="text-sm font-medium text-black/58 transition-colors duration-300 hover:text-black hover:underline"
             >
               Blog

@@ -2,6 +2,7 @@ export type BlogPostSection = {
   heading: string;
   paragraphs: string[];
   bullets?: string[];
+  code?: string;
   links?: { label: string; url: string }[];
 };
 
@@ -35,13 +36,118 @@ export type BlogTopicEntry = {
 
 export const BLOG_POSTS: BlogPostEntry[] = [
   {
+    slug: 'control-mac-windows-from-phone',
+    title: 'How to control your Mac or Windows PC from your phone',
+    summary: 'Try a quick test before you leave your desk. Type a word on your computer, find it on your phone, then type a second word back.',
+    description: 'Connect an iPhone, iPad or Android device to a Mac or Windows PC with Aglit. Check live video, test keyboard input and troubleshoot a missing computer.',
+    topic: 'secure-computer-agent',
+    targetKeywords: ['control Mac from iPhone', 'control Windows PC from Android', 'Aglit Anywhere Access'],
+    relatedSlugs: ['two-ai-agents-shared-project-mac-windows', 'secure-computer-agent-guide'],
+    publishedAt: '2026-12-12',
+    updatedAt: '2026-12-12',
+    readTime: '2 min read',
+    sections: [
+      {
+        heading: 'Start on the computer you want to reach',
+        paragraphs: [
+          'Suppose an agent is running a build and you need to leave your desk. A chat update can tell you the build finished. If you want to see the preview or dismiss a dialog yourself, open the computer’s desktop from your phone.',
+          'Install Aglit on an Apple silicon Mac or a Windows x64 PC. On the Mac, use Terminal. On Windows, open PowerShell as your regular user. The download page has a copy button for each command. Leave the window open while setup starts.',
+        ],
+        links: [{ label: 'Get the Mac or Windows setup command', url: '/download/' }],
+      },
+      {
+        heading: 'Check which mode you picked',
+        paragraphs: [
+          'If you see “Ready for local use,” the computer is set up for local work. Run `aglit init` on that computer to reopen setup. Choose Sign in to Aglit, enable Anywhere Access and complete the device verification prompts.',
+          'Run `aglit status` and look for “Anywhere Access connected.” Make a note of the computer name. If you have two machines called MacBook, use setup to give this one a name you will recognize on the smaller screen.',
+        ],
+        links: [{ label: 'See the setup prompts and Mac permissions', url: '/docs/#initialize-a-device' }],
+      },
+      {
+        heading: 'Open the desktop from a chat',
+        paragraphs: [
+          'On the computer, open a blank text document and type “blue.” Close unrelated windows before you share the screen. Keep the computer awake and online.',
+          'On your phone, sign in to Aglit with the same account. Choose the same team, select the computer by name and open a chat on it. Tap Open desktop. You should see “blue” in the document.',
+          'Expand the viewer to full screen. Tap Take control if prompted, place the cursor after “blue” and use the viewer keyboard to type “ sky.” Look back at the computer. Seeing “blue sky” there confirms that input made the return trip. Close the document without saving.',
+        ],
+        links: [
+          { label: 'Aglit for iPhone and iPad', url: 'https://apps.apple.com/app/id6754395814' },
+          { label: 'Aglit for Android', url: 'https://play.google.com/store/apps/details?id=ai.aglit.mobile' },
+        ],
+      },
+      {
+        heading: 'If you can see the desktop but cannot type',
+        paragraphs: [
+          'Start with the viewer controls. A live picture establishes that video is working. Keyboard and mouse access require a separate check.',
+        ],
+        bullets: [
+          'Computer missing? Check the selected team and account, then confirm the computer is awake and Anywhere Access is connected.',
+          'No picture on a Mac? Review the Screen Recording request in setup.',
+          'Picture but no input? Select the document and take control. On a Mac, check the Accessibility permission for keyboard and mouse input. If macOS asks you to reopen the app, return to setup afterward.',
+        ],
+      },
+    ],
+  },
+  {
+    slug: 'two-ai-agents-shared-project-mac-windows',
+    title: 'How to run two AI agents on one project across Mac and Windows',
+    summary: 'Give one agent the page copy and another the layout. Use a tiny website to check that both computers see the same edits before you start on a real repository.',
+    description: 'A hands-on Aglit walkthrough for two teammates sharing a project folder across Mac and Windows, with example prompts and a two-way edit check.',
+    topic: 'enterprise-agent-governance',
+    targetKeywords: ['shared project Mac and Windows', 'multiple AI coding agents', 'Aglit shared folders'],
+    relatedSlugs: ['many-agents-one-checkout-git-reconcile', 'multi-agent-development-real-devices-hmr-tailscale'],
+    publishedAt: '2026-12-12',
+    updatedAt: '2026-12-12',
+    readTime: '2 min read',
+    sections: [
+      {
+        heading: 'Make a website small enough to inspect',
+        paragraphs: [
+          'Two agents can save time on a landing page when one writes the words and the other works on layout. The catch is that both can reach the same files. Give them a small project and a clear division of work first.',
+          'On the Mac, create a folder named website. Save the following as index.html in a plain text editor. Create an empty styles.css beside it. Open index.html in a browser and check that it shows “Open studio.”',
+        ],
+        code: '<!doctype html>\n<html lang="en">\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n<title>Open studio</title>\n<link rel="stylesheet" href="styles.css">\n<main><h1>Open studio</h1><p>Saturday at noon</p></main>\n</html>',
+      },
+      {
+        heading: 'Connect both computers to the original folder',
+        paragraphs: [
+          'Install Aglit on each computer. Choose a team that both teammates can access. Start with only the two demo files in the folder. Edits and deletions on either computer affect the originals.',
+          'On the Mac, open Terminal in the directory containing website. Replace TEAM_ID with the intended team ID and run `aglit repos register ./website --team TEAM_ID`. Keep that Mac online. On Windows, choose the registered project in the project picker.',
+          'Before using agents, change “noon” to “1 pm” on the Mac and save. Open index.html on Windows to check the time. Add a short comment to styles.css on Windows and check it on the Mac. If either edit is missing, check the selected project and the source Mac’s connection before continuing.',
+        ],
+        links: [
+          { label: 'Install Aglit on both computers', url: '/download/' },
+          { label: 'Read the shared folder and exclusion rules', url: '/docs/#shared-project-folders' },
+        ],
+      },
+      {
+        heading: 'Give each agent one file',
+        paragraphs: [
+          'Open a chat for each computer in the same project. Send these prompts to the two agents. Each can finish independently because the page already links to the stylesheet.',
+        ],
+        bullets: [
+          'Mac agent — “Edit only index.html. Change the heading to Saturday open studio. Add a sentence inviting visitors to bring a sketchbook. Keep the time and stylesheet link. Show me your changes and stop without committing.”',
+          'Windows agent — “Edit only styles.css. Center the main column, limit it to 36rem, add space around it and give the heading a dark green color. Show me your changes and stop without committing.”',
+        ],
+      },
+      {
+        heading: 'Review the combined result',
+        paragraphs: [
+          'Refresh the page on the Mac. You should see the new invitation, the 1 pm start time and a green heading. Narrow the browser window and check that the invitation still fits. If the text changed but the heading stayed black, check the stylesheet filename and link first.',
+          'For a real repository, agree on who will review the combined changes and commit them. If both agents need the same file, have one finish before the other starts. Review exclusions in .aglitignore before sharing any existing folder. A Git ignore rule alone does not exclude a file from Aglit sharing.',
+        ],
+        links: [{ label: 'Document file ownership in the project wiki', url: '/docs/#project-wikis' }],
+      },
+    ],
+  },
+  {
     slug: 'many-agents-one-checkout-git-reconcile',
     title: 'Many Agents, One Checkout: How We Keep Git From Silently Reverting Our Work',
     summary: 'A reconcile left 72 files on disk at their old content while the branch moved forward. Here is what happened, why Git did not complain, and the guard and helpers that now stop it.',
     description: 'How Aglit lets many concurrent agents edit one shared repository checkout: path-scoped commits pushed with compare-and-swap, a checkout advance that merges active edits, and a Git reference-transaction guard against stale files.',
     topic: 'enterprise-agent-governance',
     targetKeywords: ['multi-agent development', 'concurrent AI agents git', 'shared git checkout', 'git reference-transaction hook', 'agent merge conflicts'],
-    relatedSlugs: ['multi-agent-development-real-devices-hmr-tailscale', 'enterprise-ai-agent-governance'],
+    relatedSlugs: ['two-ai-agents-shared-project-mac-windows', 'multi-agent-development-real-devices-hmr-tailscale', 'enterprise-ai-agent-governance'],
     publishedAt: '2026-11-23',
     updatedAt: '2026-11-23',
     readTime: '6 min read',
@@ -337,7 +443,7 @@ export const BLOG_POSTS: BlogPostEntry[] = [
       'safe AI automation',
       'approval-first automation',
     ],
-    relatedSlugs: ['openclaw-alternative-secure-agent', 'terminal-agent-guardrails'],
+    relatedSlugs: ['control-mac-windows-from-phone', 'openclaw-alternative-secure-agent', 'terminal-agent-guardrails'],
     publishedAt: '2026-02-20',
     updatedAt: '2026-02-20',
     readTime: '6 min read',
@@ -605,7 +711,7 @@ export const BLOG_TOPICS: BlogTopicEntry[] = [
       'Explore real computer automation best practices, platform comparisons, and rollout guidance for controlled automation.',
     keywords:
       'secure computer agent, OpenClaw alternative, AI computer agent security, approval-first automation',
-    featuredSlugs: ['private-tunnels-2fa-end-to-end-encryption', 'secure-computer-agent-guide', 'openclaw-alternative-secure-agent'],
+    featuredSlugs: ['control-mac-windows-from-phone', 'private-tunnels-2fa-end-to-end-encryption', 'secure-computer-agent-guide', 'openclaw-alternative-secure-agent'],
   },
   {
     slug: 'browser-automation-security',
@@ -626,7 +732,7 @@ export const BLOG_TOPICS: BlogTopicEntry[] = [
     description:
       'Implement enterprise SI agent governance with policy tiers, ownership models, and auditability that scale.',
     keywords: 'enterprise AI agent governance, AI agent policy, automation governance framework',
-    featuredSlugs: ['enterprise-ai-agent-governance', 'secure-computer-agent-guide'],
+    featuredSlugs: ['two-ai-agents-shared-project-mac-windows', 'enterprise-ai-agent-governance', 'secure-computer-agent-guide'],
   },
 ];
 

@@ -56,7 +56,7 @@ const HOME_DESCRIPTION = homeMarketing.description;
 const HOME_CANONICAL_URL = `${HOME_ORIGIN}/`;
 const HOME_OG_IMAGE = `${HOME_ORIGIN}/logo.png`;
 const APP_CANONICAL_BASE_URL = APP_ORIGIN;
-const BLOG_CANONICAL_BASE_URL = `${HOME_ORIGIN}/blog`;
+const BLOG_CANONICAL_BASE_URL = `${HOME_ORIGIN}/blog/`;
 const INDEX_ROBOTS = 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1';
 const APP_NOINDEX_ROBOTS =
   'noindex, nofollow, noarchive, nosnippet, noimageindex, max-image-preview:none, max-snippet:0, max-video-preview:0';
@@ -80,7 +80,7 @@ const BLOG_INDEX_STRUCTURED_DATA = {
     headline: post.title,
     datePublished: post.publishedAt,
     dateModified: post.updatedAt,
-    url: `${BLOG_CANONICAL_BASE_URL}/${post.slug}`,
+    url: `${BLOG_CANONICAL_BASE_URL}${post.slug}/`,
   })),
 };
 
@@ -262,7 +262,7 @@ function SeoListener() {
     );
   }
 
-  if (path === '/blog') {
+  if (path === '/blog' || path === '/blog/') {
     return (
       <LocalizedSeoHead
         title={t('webApp.seo.blog.title')}
@@ -298,7 +298,7 @@ function SeoListener() {
       );
     }
 
-    const topicCanonicalUrl = `${BLOG_CANONICAL_BASE_URL}/topic/${topic.slug}`;
+    const topicCanonicalUrl = `${BLOG_CANONICAL_BASE_URL}topic/${topic.slug}/`;
     const topicPosts = BLOG_POSTS.filter(post => post.topic === topic.slug);
     return (
       <LocalizedSeoHead
@@ -322,7 +322,7 @@ function SeoListener() {
                 itemListElement: topicPosts.map((post, index) => ({
                   '@type': 'ListItem',
                   position: index + 1,
-                  url: `${BLOG_CANONICAL_BASE_URL}/${post.slug}`,
+                  url: `${BLOG_CANONICAL_BASE_URL}${post.slug}/`,
                   name: post.title,
                 })),
               },
@@ -355,7 +355,7 @@ function SeoListener() {
       );
     }
 
-    const canonicalUrl = `${BLOG_CANONICAL_BASE_URL}/${post.slug}`;
+    const canonicalUrl = `${BLOG_CANONICAL_BASE_URL}${post.slug}/`;
     return (
       <LocalizedSeoHead
         title={`${post.title} | Aglit AI Blog`}

@@ -27,7 +27,7 @@ export function BlogTopicPage(): React.JSX.Element {
       <div className="min-h-screen overflow-y-auto bg-[var(--aglit-color-canvas)] font-sans text-[var(--aglit-color-text)]">
         <div className="mx-auto flex w-full max-w-4xl flex-col gap-6 px-4 py-12 sm:px-6 lg:px-8">
           <Link
-            to="/blog"
+            to="/blog/"
             className="inline-flex items-center gap-2 text-sm font-semibold text-[var(--aglit-color-text)] transition-colors hover:text-[var(--aglit-color-text)]"
           >
             <span aria-hidden="true">←</span> {t('webApp.blog.topic.backToBlog')}
@@ -49,7 +49,7 @@ export function BlogTopicPage(): React.JSX.Element {
       <div className="mx-auto flex w-full max-w-5xl flex-col gap-10 px-4 py-10 sm:px-6 lg:px-8">
         <header className="space-y-4">
           <Link
-            to="/blog"
+            to="/blog/"
             className="inline-flex items-center gap-2 text-sm font-semibold text-[var(--aglit-color-text)] transition-colors hover:text-[var(--aglit-color-text)]"
           >
             <span aria-hidden="true">←</span> {t('webApp.blog.topic.backToBlog')}
@@ -68,18 +68,18 @@ export function BlogTopicPage(): React.JSX.Element {
                 className="rounded-2xl border border-[var(--aglit-color-border)] bg-[var(--aglit-color-surface)] p-6"
               >
                 <div className="mb-2 flex flex-wrap items-center gap-3 text-xs text-[var(--aglit-color-secondary)]">
-                  <span>{new Date(post.publishedAt).toLocaleDateString()}</span>
+                  <span>{new Date(post.publishedAt).toLocaleDateString(undefined, { timeZone: 'UTC' })}</span>
                   <span>•</span>
                   <span>{post.readTime}</span>
                 </div>
                 <h2 className="text-2xl font-semibold text-[var(--aglit-color-text)]">
-                  <Link to={`/blog/${post.slug}`} className="transition-colors hover:text-[var(--aglit-color-text)]">
+                  <Link to={`/blog/${post.slug}/`} className="transition-colors hover:text-[var(--aglit-color-text)]">
                     {post.title}
                   </Link>
                 </h2>
                 <p className="mt-3 text-[var(--aglit-color-secondary)]">{post.summary}</p>
                 <Link
-                  to={`/blog/${post.slug}`}
+                  to={`/blog/${post.slug}/`}
                   className="mt-5 inline-flex items-center gap-2 text-sm font-semibold text-[var(--aglit-color-text)] transition-colors hover:text-[var(--aglit-color-text)]"
                 >
                   {t('webApp.blog.topic.readArticle')} <span aria-hidden="true">→</span>
@@ -99,7 +99,7 @@ export function BlogTopicPage(): React.JSX.Element {
               {relatedTopics.map(relatedTopic => (
                 <Link
                   key={relatedTopic.slug}
-                  to={`/blog/topic/${relatedTopic.slug}`}
+                  to={`/blog/topic/${relatedTopic.slug}/`}
                   className="rounded-xl border border-[var(--aglit-color-border)] bg-[var(--aglit-color-surface)] p-4 transition-colors hover:border-[var(--aglit-color-focus)] hover:bg-[var(--aglit-color-raised)]"
                 >
                   <h3 className="text-sm font-semibold text-[var(--aglit-color-text)]">{relatedTopic.title}</h3>

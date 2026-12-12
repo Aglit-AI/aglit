@@ -26,7 +26,7 @@ export function BlogPostPage(): React.JSX.Element {
       <div className="min-h-screen overflow-y-auto bg-[var(--aglit-color-canvas)] font-sans text-[var(--aglit-color-text)]">
         <div className="mx-auto flex w-full max-w-4xl flex-col gap-6 px-4 py-12 sm:px-6 lg:px-8">
           <Link
-            to="/blog"
+            to="/blog/"
             className="inline-flex items-center gap-2 text-sm font-semibold text-[var(--aglit-color-text)] transition-colors hover:text-[var(--aglit-color-text)]"
           >
             <span aria-hidden="true">←</span> {t('webApp.blog.post.backToBlog')}
@@ -45,7 +45,7 @@ export function BlogPostPage(): React.JSX.Element {
       <article className="mx-auto w-full max-w-4xl px-4 py-10 sm:px-6 lg:px-8">
         <header className="mb-8 space-y-4">
           <Link
-            to="/blog"
+            to="/blog/"
             className="inline-flex items-center gap-2 text-sm font-semibold text-[var(--aglit-color-text)] transition-colors hover:text-[var(--aglit-color-text)]"
           >
             <span aria-hidden="true">←</span> {t('webApp.blog.post.backToBlog')}
@@ -70,9 +70,16 @@ export function BlogPostPage(): React.JSX.Element {
               <h2 className="text-2xl font-semibold text-[var(--aglit-color-text)]">{section.heading}</h2>
               {section.paragraphs.map(paragraph => (
                 <p key={paragraph} className="leading-relaxed text-[var(--aglit-color-secondary)]">
-                  {paragraph}
+                  {paragraph.split(/(`[^`]+`)/g).map((part, index) =>
+                    index % 2 ? <code key={index} className="break-words text-[0.94em] font-semibold">{part.slice(1, -1)}</code> : part
+                  )}
                 </p>
               ))}
+              {section.code && (
+                <pre className="whitespace-pre-wrap break-words rounded-xl bg-slate-950 p-4 text-sm leading-6 text-slate-50">
+                  <code>{section.code}</code>
+                </pre>
+              )}
               {section.links && section.links.length > 0 && (
                 <ul className="ml-4 list-disc space-y-2 text-[var(--aglit-color-text)]">
                   {section.links.map(link => (
@@ -94,6 +101,14 @@ export function BlogPostPage(): React.JSX.Element {
             </section>
           ))}
 
+          <nav aria-label="Get started" data-analytics-section="blog_setup"
+            className="flex flex-wrap items-center gap-5 border-t border-[var(--aglit-color-border)] pt-6 text-sm font-semibold">
+            <a href="/download/" data-analytics-label="blog_download"
+              className="rounded-lg bg-slate-950 px-5 py-3 text-white hover:bg-slate-700">
+              Download Aglit AI
+            </a>
+            <a href="/docs/" className="underline underline-offset-4">Read the setup guide</a>
+          </nav>
           {relatedPosts.length > 0 && (
             <section
               className="space-y-3 border-t border-[var(--aglit-color-border)] pt-8"
@@ -106,7 +121,7 @@ export function BlogPostPage(): React.JSX.Element {
                 {relatedPosts.map(related => (
                   <Link
                     key={related.slug}
-                    to={`/blog/${related.slug}`}
+                    to={`/blog/${related.slug}/`}
                     className="rounded-xl border border-[var(--aglit-color-border)] bg-[var(--aglit-color-surface)] p-4 transition-colors hover:border-[var(--aglit-color-focus)] hover:bg-[var(--aglit-color-raised)]"
                   >
                     <h3 className="text-sm font-semibold text-[var(--aglit-color-text)]">{related.title}</h3>
