@@ -369,6 +369,19 @@ export function migrateAndValidatePersistedTaskDefinition(value: unknown): TaskD
           args.session_id === cleaned.chatSessionId) {
         delete args.resume_inactive_session;
       }
+      // Some schedules saved their own task UUID as an existing-chat lookup
+      // before they had a chat. Let the scheduler reserve the first run's chat.
+      if (config.toolId === 'p1_chat' && isRecord(args) && args.action === 'send_message' &&
+          !cleaned.isSystemTask && nonEmptyString(cleaned.id) && args.task_id === cleaned.id &&
+          !cleaned.chatSessionId && !cleaned.chatTarget && !cleaned.latestRunChatSessionId &&
+          !cleaned.delegatedExecution && !cleaned.reassignment && !cleaned.reportHandoffPolicy &&
+          Array.isArray(cleaned.trigger) && cleaned.trigger.length === 1 &&
+          isRecord(cleaned.trigger[0]) && cleaned.trigger[0].type === 'time' &&
+          !('session_id' in args || 'create_session_id' in args || 'employee_id' in args ||
+            'sessionId' in args || 'createSessionId' in args || 'employeeId' in args || 'taskId' in args)) {
+        delete args.task_id;
+        args.create_session_id = '{{workflow.sessionId}}';
+      }
       if (config.toolId === 'p1_task' && isRecord(config.arguments) && config.arguments.action === 'record_project_progress')
         config.arguments.action = 'record_task_progress';
     }
