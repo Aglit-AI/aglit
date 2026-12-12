@@ -5446,6 +5446,7 @@ export const useWebRtcLiveStreamInteractions = ({
     }
 
     const handleWindowKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.target instanceof Element && event.target.closest('[data-stream-viewers]')) return;
       if (!hasExplicitRemoteKeyboardOwnership() && !hasStreamInputFocus()) {
         return;
       }

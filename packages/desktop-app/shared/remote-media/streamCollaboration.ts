@@ -4,6 +4,7 @@ export type StreamStroke = { id: string; viewerId: string; points: StreamPoint[]
 export type StreamCollaborationState = {
   type: 'streamCollaboration'; selfId: string; ownerId: string | null;
   distinctViewerCount?: number;
+  watcherEmails?: string[];
   viewers: StreamViewer[]; strokes: StreamStroke[];
 };
 /** Sent by older hosts to the viewer that lost control. Viewers keep watching when they get it. */
@@ -18,8 +19,7 @@ const point = (value: unknown): value is StreamPoint => Boolean(value && typeof 
 /** One host-owned room per capture target. Identity comes from admitted signaling. */
 export class StreamCollaborationRoom {
   private members = new Map<string, Member>();
-  // Receive-only peers have no data channel. Include them in the total without
-  // sharing their identities or making them eligible to inherit input control.
+  // Receive-only peers appear in the roster but can never inherit input control.
   private watchers = new Map<string, string | null>();
   private ownerId: string | null = null;
   private strokes: StreamStroke[] = [];
@@ -78,10 +78,14 @@ export class StreamCollaborationRoom {
     const viewers = [...this.members.values()].map(({ id, email, point, seenAt }) =>
       ({ id, email, point: Date.now() - seenAt < 5000 ? point : null }));
     const identities = new Set(viewers.map(viewer => viewer.email ?? viewer.id));
-    for (const [id, email] of this.watchers) identities.add(email ?? id);
+    const watcherEmails: string[] = [];
+    for (const [id, email] of this.watchers) {
+      if (email && !identities.has(email)) watcherEmails.push(email);
+      identities.add(email ?? id);
+    }
     for (const member of this.members.values()) {
       try { member.send({ type: 'streamCollaboration', selfId: member.id, ownerId: this.ownerId,
-        distinctViewerCount: identities.size, viewers, strokes: this.strokes }); }
+        distinctViewerCount: identities.size, watcherEmails, viewers, strokes: this.strokes }); }
       catch { /* A closing peer must not interrupt the other viewers. */ }
     }
   }

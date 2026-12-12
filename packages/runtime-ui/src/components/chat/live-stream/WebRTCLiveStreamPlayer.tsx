@@ -25,9 +25,10 @@ import {
 import { createPortal } from 'react-dom';
 import { AssignedDeviceSelectorHostContext } from './AssignedDeviceSelectorHostContext';
 import { StreamAmbientBackdrop } from './StreamAmbientBackdrop';
+import { StreamViewerList } from './StreamViewerList';
 
 import type { LiveStream, VisualFrame } from '@aglit-ai/types';
-import { Ellipsis, Eye, GripVertical, Loader2, Maximize, Minimize } from 'lucide-react';
+import { Ellipsis, GripVertical, Loader2, Maximize, Minimize } from 'lucide-react';
 
 import { detectMobileEmbed } from '../../../utils/mobileEmbed';
 import { LiveStreamWindowFooter } from './LiveStreamWindowFooter';
@@ -1410,7 +1411,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
           state: desktopInputControl,
           isDemoComputer,
         })
-      : { viewerCount: 0, showTakeControl: false, warning: null, compactWarning: null, demoWarning: null, showAskMillyCta: false };
+      : { viewerCount: 0, viewerEmails: [], showTakeControl: false, warning: null, compactWarning: null, demoWarning: null, showAskMillyCta: false };
   useEffect(() => {
     if (!isFullscreenLike || typeof document === 'undefined') {
       return;
@@ -2444,19 +2445,19 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
               ) : null}
               {showDesktopControlCard ? (
                 <div
-                  className={`aglit-stream-status-pill flex min-w-0 max-w-full items-center justify-center rounded-2xl border px-3 py-1.5 shadow-lg backdrop-blur-sm ${
+                  className={`aglit-stream-status-pill relative flex min-w-0 max-w-full items-center justify-center rounded-2xl border px-3 py-1.5 shadow-lg backdrop-blur-sm ${
                     compactDesktopControl ? 'gap-2' : 'flex-wrap gap-x-3 gap-y-1'
                   }`}
                 >
                   {showViewerCount ? (
-                    <span role="status" aria-atomic="true"
-                      className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap font-semibold tabular-nums">
-                      <Eye aria-hidden="true" size={14} />
-                      {desktopControlBanner.viewerCount}
-                      <span className={compactDesktopControl && showTakeDesktopControl ? 'sr-only' : undefined}>
-                        viewing
-                      </span>
-                    </span>
+                    <StreamViewerList
+                      count={desktopControlBanner.viewerCount}
+                      emails={desktopControlBanner.viewerEmails}
+                      self={desktopInputControl?.viewerEmail}
+                      owner={desktopInputControl?.ownerEmail}
+                      compact={compactDesktopControl && showTakeDesktopControl}
+                      surface={interactiveContainerRef}
+                    />
                   ) : null}
                   {desktopControlStatus ? (
                     <span

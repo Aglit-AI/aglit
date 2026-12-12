@@ -28,7 +28,11 @@ export function useStreamCollaboration(channel: RemoteDesktopInputTransport | nu
       if (next?.type !== 'streamCollaboration' || !Array.isArray(next.viewers) || !Array.isArray(next.strokes)) return;
       setState(next);
       onControl({
-        connectedEmails: [...new Set(next.viewers.map(viewer => viewer.email).filter((email): email is string => Boolean(email)))],
+        connectedEmails: [
+          ...next.viewers.map(viewer => viewer.email).filter((email): email is string => Boolean(email)),
+          ...(Array.isArray(next.watcherEmails) ? next.watcherEmails : []),
+        ],
+        viewerEmail: next.viewers.find(viewer => viewer.id === next.selfId)?.email ?? null,
         connectedViewerCount: next.viewers.length,
         distinctViewerCount: next.distinctViewerCount ??
           new Set(next.viewers.map(viewer => viewer.email?.trim().toLowerCase() || viewer.id)).size,
