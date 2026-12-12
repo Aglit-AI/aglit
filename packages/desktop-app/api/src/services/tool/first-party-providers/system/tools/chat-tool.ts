@@ -1156,20 +1156,57 @@ export class ChatTool extends ChatInvocationTool {
         const requestedModel = args.chat_model?.trim();
         const savedProvider = normalizeProviderInput(saved.providerSettings.chatProvider);
         const savedModel = saved.providerSettings.chatModel;
-        if (
+        // The scheduler reuses the task's chat. Only its own saved send action can
+        // change the model and effort here. Ordinary follow-ups keep the chat pin.
+        const run = explicitCreateSessionId && explicitCreateSessionId === context?.sessionId &&
+          requestedProvider === savedProvider && requestedModel && !isProviderDefaultModelSelection(requestedModel)
+          ? this.resolveTaskRuntimeIdentity(context) : null;
+        const task = run && saved.taskId === run.taskId
+          ? await this.resolveTaskService()?.getTaskForExecution(run.taskId) : null;
+        const config = task?.sequence?.tool?.config;
+        const action = config?.arguments;
+        const taskSelection = task?.status === 'active' && task.chatSessionId === sessionId &&
+          config?.employeeId === employeeId && config.toolId === 'p1_chat' &&
+          action?.action === 'send_message' && action.create_session_id === '{{workflow.sessionId}}' &&
+          action.provider === requestedProvider && action.chat_model === requestedModel &&
+          (task.complexity ?? action.reasoning_effort) === args.reasoning_effort;
+        if (!taskSelection && (
           (requestedProvider && normalizeProviderInput(requestedProvider) !== savedProvider) ||
           (requestedModel && requestedModel !== savedModel &&
             !(isProviderDefaultModelSelection(requestedModel) && !savedModel))
-        ) {
+        )) {
           const requested = [requestedProvider, requestedModel].filter(Boolean).join(' / ');
           const current = [savedProvider, savedModel].filter(Boolean).join(' / ');
           return this.createErrorResult(
             `The send requested ${requested}, but this chat uses ${current}. Update the chat's model settings or send with the saved selection. No message was sent.`
           );
         }
+        if (taskSelection && requestedModel && requestedModel !== savedModel && savedProvider) {
+          // Check the selected connection before writing a different model. Never
+          // replace an account, enable proxy access, or persist an unavailable choice.
+          const storage = container.resolve(FileStorageManager);
+          try {
+            await prepareSelectedUserModelConnection(storage);
+            if (!hasUserModelConnectionBroker() || saved.providerSettings.useModelProxy === undefined) {
+              return this.createErrorResult('Verify the task chat’s model connection before switching models. No message was sent.');
+            }
+            const route = await discoverExplicitModelRoute(storage, {
+              model: requestedModel, provider: savedProvider,
+              useModelProxy: saved.providerSettings.useModelProxy,
+              endpointId: saved.providerSettings.chatEndpointId,
+            });
+            if (!('provider' in route) || route.provider !== savedProvider) {
+              return this.createErrorResult(`The task requests ${requestedModel}, which is unavailable on the chat’s connection. No message was sent.`);
+            }
+          } catch {
+            return this.createErrorResult('Could not verify the task chat’s model connection. No message was sent.');
+          }
+        }
         args = { ...args };
-        for (const key of ['provider', 'chat_model', 'reasoning_effort', 'model_connection_source'])
-          delete (args as Record<string, unknown>)[key];
+        delete args.provider;
+        delete args.model_connection_source;
+        if (!taskSelection || requestedModel === savedModel) delete args.chat_model;
+        if (!taskSelection) delete args.reasoning_effort;
       }
     }
     if (args.provider && !normalizeProviderInput(args.provider)) {
