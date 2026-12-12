@@ -6,7 +6,7 @@ import { usesResidentCodexOwner } from './codex-resident-policy';
 import { captureSessionEvent } from '../chat/chat-orchestrator-service';
 import { resolveModelProxyPreference } from '@aglit-ai/runtime-api/provider/account-model';
 import type { CodexAmbientContext } from './codex-native-ambient-context';
-import { hasUserModelConnectionBroker, prepareSelectedUserModelConnection, resolveUserModelConnection } from './model-connection-broker';
+import { hasUserModelConnectionBroker, prepareSelectedUserModelConnection, resolveUserModelConnection, watchNativeModelRejection } from './model-connection-broker';
 import { waitForModelAccountRoute } from './wait-for-model-account-route';
 import { userModelConnections } from './user-model-connections';
 import { isNativeCodexConnection } from './native-codex-connection';
@@ -3857,6 +3857,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       // Shared model connections own credentials and account selection. The
       // Codex harness talks only to the native broker; the old public inference
       // gateway and browser bearer-token forwarding are not model transports.
+      let observeNativeRejection: ReturnType<typeof watchNativeModelRejection> | undefined;
       if (useModelProxy || directCodexConnectionId) {
         if (!catalogSelection)
           throw new Error('Selected model proxy connection is unavailable. Sign in and reconnect the selected provider.');
@@ -3892,6 +3893,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           ? { AGLIT_NATIVE_CODEX_OAUTH: '1', AGLIT_MODEL_CONNECTION_ID: nativeConnectionId,
               AGLIT_NATIVE_CODEX_MODEL: catalogSelection.model }
           : await buildNativeModelConnectionEnvironment();
+        if (useModelProxy && nativeConnectionId && modelConnectionEnv.AGLIT_NATIVE_CODEX_OAUTH === '1') {
+          observeNativeRejection = watchNativeModelRejection(nativeConnectionId, catalogSelection.model);
+        }
       }
 
       // PREWARM MODE: Use minimal context for fast greeting generation
@@ -5235,6 +5239,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                   const failure = event.type === 'turn.failed' || event.type === 'error';
                   if (failure) {
                     const detail = sanitizeProviderErrorDetail(event.error?.message ?? event.message);
+                    observeNativeRejection?.(detail);
                     appendSessionProviderDebugLog(sessionPath, 'provider_turn_failed', { message: detail });
                     if (!providerErrorWithSpecificMessageObserved) safeWrite({ type: 'provider_error',
                       provider: selectedAccountProvider, model: effectiveModelForAgent ?? undefined,

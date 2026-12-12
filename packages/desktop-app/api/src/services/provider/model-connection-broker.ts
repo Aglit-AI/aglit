@@ -12,7 +12,7 @@ import { forwardSharedClaudeRequest, sharedClaudeRoute } from './claude-shared-p
 import { hasSourceDevelopmentModelCatalog } from '../../../source-development-model-catalog';
 import { codexCompactionEvents, codexCompactionHandoff, codexCompactionSummaryRequest, isCodexRemoteCompaction, readCodexCompactionSummary, recoverCodexCompactionInput, restoreCodexCompactionInput } from './codex-compaction-compat';
 
-const state = globalThis as typeof globalThis & { __aglitPrepareUserModelConnections?: () => Promise<void>; __aglitUserModelBrokerPreparationV1?: Promise<void>; __aglitUserModelBrokerV1?: { ownerId: string; sessionId: string; close(): Promise<void> } };
+const state = globalThis as typeof globalThis & { __aglitPrepareUserModelConnections?: () => Promise<void>; __aglitUserModelBrokerPreparationV1?: Promise<void>; __aglitUserModelBrokerV1?: { ownerId: string; sessionId: string; rejectedModels: Map<string, number>; close(): Promise<void> } };
 const isTeamPoolConnectionId = (value: unknown): value is string => typeof value === 'string' && /^local:team-pool:[a-f0-9]{32}$/.test(value);
 const poolRouteUnavailable = (connectionId: string) => `Model Account Pool (${connectionId}) has no verified route for the requested model.`;
 const unavailableAccount = (message: string, connectionId?: string) => Object.assign(
@@ -78,6 +78,19 @@ export async function getModelProxyAvailabilityHint(
   }
 }
 
+// Native Codex can reject a model that the account catalog still advertises.
+// Scope the hint to this signed-in broker. Never replay the failed turn.
+export function watchNativeModelRejection(route: string, model: string) {
+  const rejected = state.__aglitUserModelBrokerV1?.rejectedModels;
+  return (detail: string | null) => {
+    if (!rejected || detail !== `The '${model}' model is not supported when using Codex with a ChatGPT account.`) return;
+    const key = JSON.stringify([route, model]);
+    rejected.delete(key);
+    if (rejected.size >= 256) rejected.delete(rejected.keys().next().value!);
+    rejected.set(key, Date.now() + 5 * 60_000);
+  };
+}
+
 export async function resolveUserModelConnection(storage: FileStorageManager, provider: string, useModelProxy: boolean,
   endpointId?: string, configuredModel?: string, preferRequestedModel = false) {
   const service = await userModelConnections(storage);
@@ -86,21 +99,26 @@ export async function resolveUserModelConnection(storage: FileStorageManager, pr
   const snapshot = await service.snapshot(configuredModel,
     { connectionId, provider, configuredCodexModel: provider === 'codex' && Boolean(configuredModel) },
     { preferRequestedModel });
-  const candidates = snapshot.connections.filter(value => value.available && value.models.some(model =>
-    model.provider === provider && (!configuredModel || model.id === configuredModel)));
+  type Route = typeof snapshot.connections[number];
+  const rejected = provider === 'codex' && configuredModel ? state.__aglitUserModelBrokerV1?.rejectedModels : undefined;
+  const blocked = (value: Route) => (rejected?.get(JSON.stringify([
+    value.routing_connection_id ?? value.id, configuredModel,
+  ])) ?? 0) > Date.now();
+  const eligible = (value: Route) => value.available && !blocked(value) && value.models.some(model =>
+    model.provider === provider && (!configuredModel || model.id === configuredModel));
+  const candidates = snapshot.connections.filter(eligible);
   const preferredId = connectionId ?? snapshot.preferred_connection_id;
   const serves = (value: typeof candidates[number], id?: string | null) =>
     Boolean(id) && (value.id === id || Boolean(value.connection_ids?.includes(id!)));
   let preferred = candidates.find(value => serves(value, preferredId));
-  if (connectionId && !preferred) {
-    // The chosen account ran out of usage or signed out: rotate to another account that
-    // runs the same model, the saved default (usually the team pool) first.
-    // The snapshot above is scoped to the chosen connection, so it can list nothing else.
-    // Look across every account this computer can reach before giving up.
-    const scoped = candidates.length ? candidates : await service.snapshot(configuredModel,
+  const refused = snapshot.connections.some(value => serves(value, preferredId) && blocked(value));
+  if (!preferred && (connectionId || refused)) {
+    // Native discovery includes other device accounts but omits the team pool.
+    // After a refusal, check the full authorized catalog before trying another
+    // account with the same optimistic model list.
+    const scoped = candidates.length && !refused ? candidates : await service.snapshot(configuredModel,
       { provider, configuredCodexModel: provider === 'codex' && Boolean(configuredModel) })
-      .then(broad => broad.connections.filter(value => value.available && !serves(value, connectionId) &&
-        value.models.some(model => model.provider === provider && (!configuredModel || model.id === configuredModel))))
+      .then(broad => broad.connections.filter(value => eligible(value) && !serves(value, connectionId)))
       .catch(() => [] as typeof candidates);
     preferred = scoped.find(value => serves(value, snapshot.preferred_connection_id)) ??
       scoped.find(value => value.id.startsWith('local:team-pool:') || value.id === 'local:aglit-account-pool') ??
@@ -304,7 +322,7 @@ async function prepareUserModelConnectionBrokerNow(storage: FileStorageManager) 
   const address=server.address();if(!address||typeof address==='string')throw Error('Model broker unavailable');
   const baseUrl=`http://127.0.0.1:${address.port}/v1`;
   let unmount: (()=>void)|undefined;
-  const broker={ownerId:owner.ownerId,sessionId:owner.sessionId,async close(){lifetime.abort();realtime.close();unmount?.();
+  const broker={ownerId:owner.ownerId,sessionId:owner.sessionId,rejectedModels:new Map<string, number>(),async close(){lifetime.abort();realtime.close();unmount?.();
     if(state.__aglitUserModelBrokerV1===broker)delete state.__aglitUserModelBrokerV1;
     if(process.env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL===baseUrl){delete process.env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL;delete process.env.AGLIT_PROXY_DUMMY_TOKEN;}
     server.closeAllConnections();if(server.listening)await new Promise<void>(resolve=>server.close(()=>resolve()));
