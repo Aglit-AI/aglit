@@ -42,6 +42,7 @@ function readOriginalMetadataBytes(file:string):Buffer{
  }finally{fs.closeSync(fd);}
 }
 const live=new Map<string,OwnedEngine>();
+export const hasLiveOpenVmmEngine = () => live.size > 0;
 const sourceConsoleOwnership=new WeakMap<OwnedEngine,{record:Buffer;settings:Buffer;diskDev:bigint;diskIno:bigint}>();
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 type Settings={kind:'aglit-openvmm-development-v1'|'aglit-windows-openvmm-v1';user:CustomerWindowsGuestUser;sshPort:number;vncPort:number;prepared:boolean;installed:boolean;resources:CustomerVmResources;revision:number};
@@ -312,7 +313,9 @@ if([AglitPrivateGuestFile]::Exists($file)){$existing=[AglitPrivateGuestFile]::Re
   const runningFile=path.join(paths.machine,'running.json'),runningJson=JSON.stringify({pid:c.pid,vmId:r.vmId,sshPort:s.sshPort,vncPort:s.vncPort});
   let launchFailure:Error|undefined;c.once('error',error=>{launchFailure=error;});c.stdin.on('error',()=>{});live.set(this.root,c);if(this.desktop||process.env.NODE_ENV==='development')sourceConsoleOwnership.set(c,{record:recordBytes,settings:settingsBytes,diskDev:original.dev,diskIno:original.ino});
   const log=firstBoot?undefined:fs.createWriteStream(logPath,{flags:'a',mode:0o600});if(log){c.stdout!.pipe(log,{end:false});c.stderr!.pipe(log,{end:false});}
-  c.once('close',code=>{if(live.get(this.root)===c)live.delete(this.root);log?.end();fs.writeFileSync(path.join(paths.machine,'engine-exit.json'),JSON.stringify({pid:c.pid,exitCode:code,at:Date.now()}),{mode:0o600});try{const st=fs.lstatSync(runningFile);if(st.isFile()&&!st.isSymbolicLink()&&st.nlink===1&&st.size<512&&fs.readFileSync(runningFile,'utf8')===runningJson)fs.unlinkSync(runningFile);}catch{};});
+  c.once('close',(code,signal)=>{
+   console.info('[OpenVMM] Engine closed', {pid:c.pid,code,signal});
+   if(live.get(this.root)===c)live.delete(this.root);log?.end();fs.writeFileSync(path.join(paths.machine,'engine-exit.json'),JSON.stringify({pid:c.pid,exitCode:code,at:Date.now()}),{mode:0o600});try{const st=fs.lstatSync(runningFile);if(st.isFile()&&!st.isSymbolicLink()&&st.nlink===1&&st.size<512&&fs.readFileSync(runningFile,'utf8')===runningJson)fs.unlinkSync(runningFile);}catch{};});
   if(c.pid)fs.writeFileSync(runningFile,runningJson,{mode:0o600});
   if(firstBoot){
    const assertBlank=()=>{
@@ -348,6 +351,7 @@ if([AglitPrivateGuestFile]::Exists($file)){$existing=[AglitPrivateGuestFile]::Re
   await this.deps.assertConsent('stop-mini-computer',r.vmId);await beforeStop?.();
   const settings=this.settings();await this.ownedPaths();await this.native();
   if((await this.ownerRecord()).vmId!==r.vmId||live.get(this.root)!==c)throw Error('Original live OpenVMM owner required');
+  console.info('[OpenVMM] Guest stop requested', {pid:c.pid,installed:settings.installed});
   // Before installation there is no authenticated guest shutdown service yet.
   // Use only this owner's existing engine pipe; keep disk, TPM and identity.
   const request=async()=>{
@@ -365,8 +369,10 @@ if([AglitPrivateGuestFile]::Exists($file)){$existing=[AglitPrivateGuestFile]::Re
    // end the engine process; disk, TPM and identity are kept either way.
    let forced:NodeJS.Timeout|undefined;
    const closed=()=>{if(forced)clearTimeout(forced);finish();},timer=setTimeout(()=>{
+    console.warn('[OpenVMM] Guest shutdown timed out, requesting engine exit', {pid:c.pid});
     try{if(c.exitCode===null&&c.stdin?.writable)c.stdin.write('quit\n');}catch{/* Fall through to the process stop. */}
     forced=setTimeout(()=>{
+     console.warn('[OpenVMM] Engine exit timed out, terminating process', {pid:c.pid});
      try{if(c.exitCode===null&&c.signalCode===null)c.kill();}catch{/* Reported below. */}
      forced=setTimeout(()=>finish(requestFailure??Error('Graceful OpenVMM shutdown remains unconfirmed')),15000);
     },30000);

@@ -8,7 +8,7 @@ import { createCustomerLocalOsOwner } from './customer-local-os-owner';
 import { CustomerMacStoreEnrollmentProbeError } from './customer-mac-store-enrollment';
 import { LocalMacGuestController } from './local-mac-guest';
 import { CustomerMacStoreCustody } from './customer-mac-store-custody';
-import { admitDesktopMacVmRuntime } from './customer-mac-store-runtime';
+import { admitDesktopMacVmRuntime, hasLiveMacVmEngine } from './customer-mac-store-runtime';
 import { describeVmErrorChain, userFacingVmMessage } from './vm-error-chain';
 import { customerGuestAppInstallStepMessage } from '../../host-setup-shared/src/contracts/customer-guest-app-install-failure';
 
@@ -143,6 +143,7 @@ export function createDesktopMacVmModule(input:{profile:string;version:string;as
   }
 
   return {
+    hasActiveEngine: hasLiveMacVmEngine,
     async checkAvailability() {
       try {
         input.assertRuntime();

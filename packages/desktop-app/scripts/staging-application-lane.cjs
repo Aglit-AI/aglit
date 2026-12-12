@@ -283,6 +283,20 @@ async function applyDetached(archive, source) {
       return log({phase: 'superseded', source, reason: 'native-install', installed, attempt});
     const latest = latestScheduled();
     if (latest && latest !== source) return log({phase: 'superseded', source, reason: 'newer-lane-build', newer: latest, attempt});
+    // This lane can be delivered before the receiver has the new CLI or
+    // Desktop. Check the installed VM owner before invoking a legacy updater.
+    let hold;
+    try {
+      const {control} = require('../../cli/src/control.cjs');
+      const status = await control(path.join(STAGING_ROOT, 'Aglit AI (Staging)', 'ipc', 'sdk-ipc.json'), 'status');
+      const receipt = JSON.parse(fs.readFileSync(path.join(STAGING_ROOT, 'installation.json'), 'utf8'));
+      hold = require('../../cli/src/updates.cjs').guestRestartHold(receipt, status.pid);
+    } catch { hold = 'VM activity to be confirmed'; }
+    if (hold) {
+      log({phase: 'apply-deferred', source, attempt, reason: hold});
+      await delay(120000);
+      continue;
+    }
     const attemptStarted = Date.now();
     const run = spawnSync(cli, [...prefix, 'update', '--application', archive, '--json'], {encoding: 'utf8', timeout: 5 * 60000});
     let result = null;

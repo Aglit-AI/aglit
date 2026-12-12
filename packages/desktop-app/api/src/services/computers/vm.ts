@@ -13,6 +13,8 @@ export type VmGuestAccountAction = 'status' | 'login' | 'enable-access' | 'brows
 export type VmSshConnection = { executable: string; args: string[] };
 
 export interface VmModule {
+  /** Native child lifetime, including boot and guest readiness failures. */
+  hasActiveEngine?(): boolean;
   initializeGuest?(computer: VmComputer): Promise<VmResult>;
   /** Account and Anywhere Access in the running guest, decided by the host's VM custody. */
   guestAccount?(computer: VmComputer, action: VmGuestAccountAction, fields: Record<string, string>): Promise<VmResult<Record<string, unknown>>>;
@@ -41,11 +43,38 @@ export function unavailableVm(platform: VmPlatform): Extract<VmResult, { ok: fal
 }
 
 // The embedded API and the Electron main process can be bundled independently.
-const native = globalThis as typeof globalThis & { __aglitDesktopVmEngine?: { profile:string; platform:VmPlatform; module:VmModule } };
+const native = globalThis as typeof globalThis & {
+  __aglitDesktopVmEngine?: { profile:string; platform:VmPlatform; module:VmModule };
+  __aglitDesktopVmAdmission?: { starting: number; retiring: boolean };
+};
+const admission = native.__aglitDesktopVmAdmission ??= { starting: 0, retiring: false };
+
+export function desktopVmUpdateBlocked(): boolean {
+  if (admission.starting) return true;
+  const engine = native.__aglitDesktopVmEngine;
+  if (!engine) return false;
+  try { return engine.module.hasActiveEngine?.() !== false; }
+  catch { return true; }
+}
+
+// Reserve the restart synchronously. A guest must never start between the
+// last check and the asynchronous provider shutdown or application relaunch.
+export function reserveDesktopUpdate(): (() => void) | null {
+  if (admission.retiring || desktopVmUpdateBlocked()) return null;
+  admission.retiring = true;
+  return () => { admission.retiring = false; };
+}
 
 export function registerDesktopVmModule(profile:string,platform:VmPlatform,module:VmModule):void {
   if(platform!==process.platform||native.__aglitDesktopVmEngine)throw Error('Original Desktop VM engine owner required');
-  native.__aglitDesktopVmEngine=Object.freeze({profile,platform,module:Object.freeze(module)});
+  const boot = (action: 'start' | 'provision') => async (computer: VmComputer): Promise<VmResult> => {
+    if (admission.retiring) return { ok: false, code: 'invalid-state', reason: 'Desktop is restarting for an update. Retry after it opens.' };
+    admission.starting++;
+    try { return await module[action](computer); }
+    finally { admission.starting--; }
+  };
+  const guarded = Object.freeze({ ...module, start: boot('start'), provision: boot('provision') });
+  native.__aglitDesktopVmEngine=Object.freeze({profile,platform,module:guarded});
 }
 
 export function desktopVmModule(profile:string,platform:VmPlatform):VmModule|undefined {

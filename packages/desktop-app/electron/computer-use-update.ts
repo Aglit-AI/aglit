@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { desktopVmUpdateBlocked, reserveDesktopUpdate } from '../api/src/services/computers/vm';
 import path from 'node:path';
 import { activeFolderSyncTransfers } from '../api/src/services/devices/folder-sync-service';
 
@@ -195,7 +196,7 @@ export function createComputerUseUpdateControl(deps: {
     const syncing = process.env.NODE_ENV === 'development' && Boolean(deps.installation.sourceRoot)
       ? activeFolderSyncTransfers(deps.profile) : 0;
     const restartOnUpdate = Boolean(deps.checkpointChats && deps.stopProviders);
-    const busy = false;
+    const busy = desktopVmUpdateBlocked();
     const source = (process as any)[Symbol.for('aglit.native-source-router-handoff.v1')];
     return { supported: true, restartOnUpdate, busy, pid: deps.pid, activeProviderInvocations: drain.activeProviderInvocations,
       activeWebRtcSessions: drain.activeWebRtcSessions, activeFolderSyncTransfers: syncing,
@@ -226,6 +227,8 @@ export function createComputerUseUpdateControl(deps: {
       const state = await readiness();
       logDevPhase('readiness', prepareStartedAt);
       checkDevPrepare();
+      const vmWait = 'the VM to stop or its state to be confirmed';
+      if (state.busy) return deferred(state, vmWait);
       const { checkpointChats, stopProviders } = deps;
       if (!checkpointChats || !stopProviders)
         return { ...state, quitting: false, activation: 'next-launch' };
@@ -274,12 +277,24 @@ export function createComputerUseUpdateControl(deps: {
           return deferred(state, held && !retry ? `pipeline owners to close (new steps held since ${held})`
             : retry ? `queued pipeline work before the next attempt at ${retry}` : 'pipeline retirement readiness', error);
         }
+        // A boot may have begun while Pipeline was handing off. Reserve
+        // before checkpointing chats, notifying peers or stopping providers.
+        const releaseRestart = reserveDesktopUpdate();
+        if (!releaseRestart) {
+          try { await pipelinePromotion?.resume(); }
+          catch (error) {
+            retirementHeld = true;
+            return deferred(state, 'pipeline restoration after a deferred restart', error);
+          } finally { pipelinePreparation = null; }
+          return deferred(state, vmWait);
+        }
         try {
           const checkpointStartedAt = performance.now();
           checkpointChats();
           logDevPhase('checkpoint', checkpointStartedAt);
           checkDevPrepare();
         } catch (error) {
+          releaseRestart();
           try { await pipelinePromotion?.resume(); } catch (restoreError) {
             retirementHeld = true;
             console.warn('[ComputerUseUpdate] Pipeline restoration outcome is unknown; retirement remains held', restoreError);
@@ -323,6 +338,7 @@ export function createComputerUseUpdateControl(deps: {
               console.warn('[ComputerUseUpdate] Parent quit outcome is unknown; pipeline remains retired', error);
               return;
             }
+            releaseRestart();
             (process as any)[PROVIDER_UPDATE_RETIREMENT] = false;
             retirementHeld = true;
             try { deps.retirementFailed?.(); } catch (cancelError) {

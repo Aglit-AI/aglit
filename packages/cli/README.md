@@ -25,7 +25,9 @@ irm -UseBasicParsing https://aglit.ai/install.ps1 | iex
 Use the installer once per computer. It puts the `aglit` command on your
 account and starts guided setup. If the terminal cannot find `aglit` after
 installation, open a new terminal. Aglit checks for updates automatically
-while Desktop is running.
+while Desktop is running. If Desktop hosts a running or starting VM,
+the update waits for the VM to shut down normally. If Desktop cannot confirm
+VM activity, it defers the restart. You can leave the VM running.
 
 On Windows, if an older npm install says PowerShell has disabled scripts,
 use the explicit launcher to update (`aglit.cmd update`, `aglit-dev.cmd update`,
