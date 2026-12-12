@@ -7,6 +7,7 @@ import { FollowUpDispatcher } from './follow-up-dispatcher';
 import { ChatHistoryService, readSessionConfig } from './chat-history-service';
 import { queueProviderFollowUp } from '../provider/queue-provider-follow-up';
 import { clearCompletedSessionTerminalState } from '../../runtime/desktop-conversation-lifecycle';
+import { PausedToolService } from '../../runtime/desktop-approvals';
 import { DurableTaskRuntimeStore } from '../../runtime/desktop-task-runtime';
 import { isDurableWaitPause, isDurableWaitTaskPause } from '../task/durable-wait-run-selection';
 import { hasProviderSessionLaunchClaim } from '../provider/provider-session-launch-claim';
@@ -110,7 +111,10 @@ export function getFollowUpDispatcher(): FollowUpDispatcher {
           return false;
         }
       }
-      if (!isStillAdmitted()) return false;
+      const canContinue = () => isStillAdmitted() &&
+        readSessionConfig(intent.sessionPath)?.pausedByUser !== true &&
+        !container.resolve(PausedToolService).listPendingApprovalSessionIds().includes(intent.sessionId);
+      if (!canContinue()) return false;
       // Canonical request handling resolves provider/model and enforces native writer ownership.
       // No mailbox consumption or copied provider-selection ladder at the sending boundary.
       // This continuation is deliberately unlogged, so the request handler does not classify
@@ -120,7 +124,7 @@ export function getFollowUpDispatcher(): FollowUpDispatcher {
         intent.employeeId,
         intent.sessionPath
       );
-      if (!isStillAdmitted()) return false;
+      if (!canContinue()) return false;
       return invokeSession({
         employeeId: intent.employeeId,
         sessionId: intent.sessionId,
@@ -140,6 +144,32 @@ export async function reconcilePendingFollowUps(sessionId?: string): Promise<voi
   const dispatcher = getFollowUpDispatcher();
   if (!sessionId) await dispatcher.restoreFailedTurnRetries();
   await dispatcher.reconcile(sessionId);
+}
+
+// A process can start before it owns the generation or before a persisted input
+// is due. Revisit the bounded, indexed due queue even when no provider exits.
+export function startFollowUpRecovery(): void {
+  const state = globalThis as typeof globalThis & { __aglitFollowUpRecoveryStarted?: boolean };
+  if (state.__aglitFollowUpRecoveryStarted) return;
+  state.__aglitFollowUpRecoveryStarted = true;
+  let restored = false;
+  const sweep = async (): Promise<void> => {
+    try {
+      if (await isCurrentManagedGenerationProcess()) {
+        const dispatcher = getFollowUpDispatcher();
+        if (!restored) {
+          await dispatcher.restoreFailedTurnRetries();
+          restored = true;
+        }
+        await dispatcher.reconcile();
+      }
+    } catch (error) {
+      console.warn('[FollowUpDispatcher] Failed to recover queued input', error);
+    } finally {
+      setTimeout(sweep, 30_000).unref();
+    }
+  };
+  void sweep();
 }
 
 /** Destination side of a hand-off forward: the same durable path as a typed follow-up. */

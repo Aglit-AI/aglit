@@ -204,7 +204,7 @@ export class CustomerMacStoreCustody implements NativeCustomerGuestCustody {
   async resolve(vmId:string):Promise<Readonly<NativeCustomerGuestEnrollment>>{
     if(!this.issued||this.issued.record.vmId!==vmId)throw denied();await this.assertLive(this.issued.enrollment);return this.issued.enrollment;
   }
-  private async activate():Promise<Readonly<NativeCustomerGuestEnrollment>>{
+  private async activate(renewDesktop=false):Promise<Readonly<NativeCustomerGuestEnrollment>>{
     const atStage=async <Value>(stage:string,operation:()=>Value|Promise<Value>):Promise<Value>=>{
       try{return await operation()}catch(error){
         if(this.admission.mode==='desktop'){
@@ -215,11 +215,20 @@ export class CustomerMacStoreCustody implements NativeCustomerGuestCustody {
       }
     };
     let record=await atStage('read saved enrollment',()=>this.record());
-    await atStage('start native guest',()=>this.consumer.start(record));
-    record=await atStage('reload saved enrollment',()=>this.record());
+    if(renewDesktop){
+      if(this.admission.mode!=='desktop'||await this.consumer.inspectDesktop()!=='running')throw denied();
+    }else{
+      await atStage('start native guest',()=>this.consumer.start(record));
+      record=await atStage('reload saved enrollment',()=>this.record());
+    }
     if(this.issuing)return this.issuing;
     if(this.issued&&Date.now()<this.issued.enrollment.expiresAt){const enrollment=this.issued.enrollment;await atStage('validate existing enrollment',()=>this.assertLive(enrollment));return enrollment}
     const pending=(async()=>{const owner=await atStage('resolve local owner',()=>this.deps.localPrincipal());await atStage('validate owner and enrollment',()=>this.consumer.assertLive(record,owner));
+      // A running guest may outlive its 24-hour capability. A CLI read must
+      // never start a VM, create an enrollment or provision a replacement.
+      const original=renewDesktop?this.issued:undefined;
+      if(renewDesktop&&(!original||!sameLocalOsSession(original.enrollment.owner,owner)||
+        JSON.stringify(original.record)!==JSON.stringify(record)))throw denied();
       // Expiry revokes the old capability, not the saved VM or its enrollment.
       // Join its original transport before issuing a fresh native capability.
       if(this.issued){
@@ -228,15 +237,25 @@ export class CustomerMacStoreCustody implements NativeCustomerGuestCustody {
         for(const item of this.subscriptions){if(JSON.stringify(item.enrollment)===JSON.stringify(previous.enrollment)){item.revoke();this.subscriptions.delete(item)}}
         await this.transports.get(previous.enrollment.revision)?.close();
         this.live();if(this.issued!==previous)throw denied();await this.consumer.assertLive(record,owner);
-        this.transports.delete(previous.enrollment.revision);this.issued=undefined;this.artifactStamp=undefined;this.developmentGuest=undefined;
+        this.transports.delete(previous.enrollment.revision);
+        // Retain the expired binding for a later retry if the probe fails.
+        if(!original){this.issued=undefined;this.artifactStamp=undefined;this.developmentGuest=undefined;}
       }
       const live=async()=>{this.live();await this.consumer.assertLive(record,owner);};
       const options=await atStage('read guest connection options',()=>this.consumer.options(record));
       const guestIp=await atStage('resolve private guest address',()=>this.consumer.privateAddress(record,this.cancellation.signal));
       const stable=await atStage('verify guest enrollment over SSH',()=>stableCustomerMacStoreEnrollment({record,storage:this.deps.storage,assertLive:live,
+        expectedRevision:original?.enrollment.revision,
         observe:async()=>readCustomerMacStoreEnrollment({options,
           guestIp,guestUuid:record.bootstrapReceipt!.actualGuestUuid as string,
           installationId:owner.installationId,hostBinding:owner.hostBinding,signal:this.cancellation.signal,assertLive:live})}));
+      if(original){
+        await this.assertBinding(original.enrollment,record);
+        if(this.issued!==original)throw denied();
+        const enrollment=Object.freeze({...original.enrollment,expiresAt:Date.now()+24*60*60*1000});
+        this.issued={record,enrollment};
+        return enrollment;
+      }
       // The first Desktop download can take minutes. Keep the verified original
       // guest awake before that wait, rather than only after the archive arrives.
       if(await this.deps.storage.get('customer-mac-store-guest-v1','guest-artifact')==null)
@@ -251,8 +270,13 @@ export class CustomerMacStoreCustody implements NativeCustomerGuestCustody {
   }
   async assertLive(enrollment:Readonly<NativeCustomerGuestEnrollment>):Promise<void>{
     this.live();const held=this.issued;if(!held||enrollment!==held.enrollment&&JSON.stringify(enrollment)!==JSON.stringify(held.enrollment)||
-      Date.now()>=held.enrollment.expiresAt||!sameLocalOsSession(enrollment.owner,await this.deps.localPrincipal()))throw denied();
-    const record=await this.record();if(JSON.stringify(record)!==JSON.stringify(held.record))throw denied();await this.consumer.assertLive(record,enrollment.owner);
+      Date.now()>=held.enrollment.expiresAt)throw denied();
+    await this.assertBinding(enrollment,held.record);
+    if(this.issued!==held||Date.now()>=held.enrollment.expiresAt)throw denied();
+  }
+  private async assertBinding(enrollment:Readonly<NativeCustomerGuestEnrollment>,expected:Readonly<MacStoreGuestRecord>){
+    if(!sameLocalOsSession(enrollment.owner,await this.deps.localPrincipal()))throw denied();
+    const record=await this.record();if(JSON.stringify(record)!==JSON.stringify(expected))throw denied();await this.consumer.assertLive(record,enrollment.owner);
     if(!this.artifactReference||JSON.stringify(await this.deps.storage.get('customer-mac-store-guest-v1','guest-artifact'))!==this.artifactReference)throw denied();
     await this.assertArtifactFile(enrollment.artifact);
   }
@@ -348,10 +372,16 @@ export class CustomerMacStoreCustody implements NativeCustomerGuestCustody {
   async stop(enrollment:Readonly<NativeCustomerGuestEnrollment>,_ssh:readonly string[],_destination:string){
     const held=this.issued;if(!held||JSON.stringify(held.enrollment)!==JSON.stringify(enrollment))throw denied();await this.mediaRelays.get(enrollment.revision)?.close();this.mediaRelays.delete(enrollment.revision);const transport=this.transports.get(enrollment.revision);await transport?.close();this.transports.delete(enrollment.revision);if(this.developmentGuest?.enrollment.revision===enrollment.revision)this.developmentGuest=undefined;
   }
-  async desktopSsh() {
+  private async desktopConnection(){
     if (this.admission.mode !== 'desktop' || !this.issued) throw denied();
-    const { record, enrollment } = this.issued;
-    await this.assertLive(enrollment);
+    if(Date.now()>=this.issued.enrollment.expiresAt)await this.activate(true);
+    const held=this.issued;
+    if(!held)throw denied();
+    await this.assertLive(held.enrollment);
+    return held;
+  }
+  async desktopSsh() {
+    const { record, enrollment } = await this.desktopConnection();
     const address = await this.consumer.privateAddress(record, AbortSignal.timeout(15000));
     await this.assertLive(enrollment);
     const options = enrollment.options;
@@ -368,8 +398,8 @@ export class CustomerMacStoreCustody implements NativeCustomerGuestCustody {
   }
 
   async initializeDesktopGuest() {
-    if (this.admission.mode !== 'desktop' || !this.issued?.enrollment.artifact.cliBootstrap) throw denied();
-    const { enrollment, record } = this.issued;
+    const { enrollment, record } = await this.desktopConnection();
+    if (!enrollment.artifact.cliBootstrap) throw denied();
     const assertLive = () => this.assertLive(enrollment);
     const signal = AbortSignal.any([this.cancellation.signal, AbortSignal.timeout(45 * 60000)]);
     const address = () => this.consumer.privateAddress(record, signal);
@@ -394,8 +424,8 @@ export class CustomerMacStoreCustody implements NativeCustomerGuestCustody {
    * host's custody: the grant is signed with the host identity this guest
    * enrolled, so the guest runtime needs no local approval click. */
   async desktopGuestAccount(action:CustomerMacGuestAccountAction|'enable-access',fields:Record<string,string>={}):Promise<Record<string,unknown>>{
-    if (this.admission.mode !== 'desktop' || !this.issued?.enrollment.artifact.cliBootstrap) throw denied();
-    const { enrollment, record } = this.issued;
+    const { enrollment, record } = await this.desktopConnection();
+    if (!enrollment.artifact.cliBootstrap) throw denied();
     const assertLive = () => this.assertLive(enrollment);
     const signal = AbortSignal.any([this.cancellation.signal, AbortSignal.timeout(5 * 60000)]);
     const { options } = enrollment;

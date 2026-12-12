@@ -965,12 +965,31 @@ function executeTaskRuntime(action, payload) {
         WHERE session_id = ? ORDER BY created_at, id LIMIT 50`).all(payload.sessionId);
     }
     return database.prepare(`SELECT * FROM chat_follow_up_dispatch
-      WHERE available_at <= ? ORDER BY available_at, created_at, id LIMIT ?`)
-      .all(now, Math.max(1, Math.min(50, Number(payload.limit || 50))));
+      WHERE available_at <= ? AND (ready = 1 OR COALESCE(json_extract(payload, '$.failedTurnRetry.dueAt'), 0) <= ?)
+      ORDER BY available_at, created_at, id LIMIT ?`)
+      .all(now, now, Math.max(1, Math.min(50, Number(payload.limit || 50))));
+  }
+  if (action === 'follow-up.refused') {
+    return runTransaction(() => {
+      // Update only an existing input. An acknowledged or cancelled delivery stays gone.
+      const row = database.prepare('SELECT payload FROM chat_follow_up_dispatch WHERE id = ?').get(payload.id);
+      if (!row) return false;
+      const intent = JSON.parse(row.payload);
+      const delays = [30000, 120000, 300000, 900000];
+      const index = Math.min(intent.refusalCount || 0, delays.length - 1);
+      const delay = Math.max(delays[index], Math.min(payload.retryAfterMs || 0, 3600000));
+      const retryAt = Math.max(intent.retryAt || 0, now + delay);
+      database.prepare(`UPDATE chat_follow_up_dispatch
+        SET payload = json_set(payload, '$.refusalCount', ?, '$.retryAt', ?),
+            available_at = MAX(available_at, ?) WHERE id = ?`).run(index + 1, retryAt, retryAt, payload.id);
+      return true;
+    })();
   }
   if (action === 'follow-up.defer') {
-    return database.prepare('UPDATE chat_follow_up_dispatch SET available_at = ? WHERE id = ?')
-      .run(now + 30000, payload.id).changes === 1;
+    return database.prepare(`UPDATE chat_follow_up_dispatch
+      SET available_at = MAX(?, COALESCE(json_extract(payload, '$.retryAt'), 0))
+      WHERE id = ? RETURNING COALESCE(json_extract(payload, '$.retryAt'), 0) AS retry_at`)
+      .get(now + 30000, payload.id) ?? null;
   }
   if (action === 'follow-up.delete') {
     return database.prepare('DELETE FROM chat_follow_up_dispatch WHERE id = ?').run(payload.id).changes === 1;

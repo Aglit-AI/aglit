@@ -442,10 +442,8 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
     taskSlackSocketModeService,
   };
 
-  const { reconcilePendingFollowUps } = await import('./services/chat/follow-up-dispatch-runtime');
-  void reconcilePendingFollowUps().catch(error => {
-    console.warn('[Bootstrap] Failed to reconcile accepted follow-ups:', error);
-  });
+  const { startFollowUpRecovery } = await import('./services/chat/follow-up-dispatch-runtime');
+  startFollowUpRecovery();
   options.onReady?.();
 
   return bootstrapResult;

@@ -3219,9 +3219,20 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             buildProviderFallbackMessage(failureProvider, providerErrorDetailHint);
           const detail = failureAccountLabel && (terminalPolicyFailure || lastProviderErrorMessage)
             ? `${failureReason}\n\n${failureAccountLabel}` : failureReason;
-          const deferred = internalDispatch && !terminalPolicyFailure && !handoffBlockedReply &&
-            refusalDelay !== undefined && followUpDelivery?.deferRefused(refusalDelay);
-          const nextStep = deferred ? 'Your message is still queued. Aglit will retry automatically.'
+          let deferred = false;
+          let delayWriteFailed = false;
+          if (internalDispatch && !terminalPolicyFailure && !handoffBlockedReply &&
+              refusalDelay !== undefined && followUpDelivery) {
+            try {
+              deferred = await followUpDelivery.deferRefused(storageManager, refusalDelay);
+            } catch (error) {
+              // A storage error must not interrupt finalization or mailbox restoration.
+              delayWriteFailed = true;
+              console.warn('[ProviderInvocationRouter] Could not save the retry deadline:', error);
+            }
+          }
+          const nextStep = delayWriteFailed ? 'Aglit could not confirm the retry time. Check the queued message before resending.'
+            : deferred ? 'Your message is still queued. Aglit will retry automatically.'
             : 'Nothing was changed. Send your message again to retry.';
           const content = handoffBlockedReply ?? `${detail}\n\n${nextStep}`;
           try {

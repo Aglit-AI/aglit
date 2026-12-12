@@ -1,4 +1,4 @@
-import { deferRefusedFollowUp } from '../chat/follow-up-dispatcher';
+import type { FileStorageManager } from '../core/file-storage-manager';
 import type { PendingUserMessageEntry } from '../chat/pending-user-message-service';
 
 interface FollowUpMailbox {
@@ -22,11 +22,13 @@ export const takeProviderFollowUps = (mailbox: FollowUpMailbox, sessionId: strin
         ...entries.map(entry => entry.message),
       ].join('\n\n');
     },
-    deferRefused(retryAfterMs: number): boolean {
+    async deferRefused(storage: FileStorageManager, retryAfterMs: number): Promise<boolean> {
       if (accepted || restored) return false;
       let deferred = false;
       for (const entry of entries) {
-        if (entry.idempotencyKey && deferRefusedFollowUp(sessionId, entry.idempotencyKey, retryAfterMs)) {
+        if (entry.idempotencyKey && await storage.taskRuntime<boolean>('follow-up.refused', {
+          id: JSON.stringify([sessionId, entry.idempotencyKey]), retryAfterMs,
+        })) {
           deferred = true;
         }
       }
