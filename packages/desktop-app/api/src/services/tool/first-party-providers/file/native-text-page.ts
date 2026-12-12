@@ -59,7 +59,7 @@ export async function readNativeTextPage(filePath: string, startLine: number, ma
   }
   // Small files use Codex's direct filesystem RPC; the native process reader is
   // reserved for files that cannot safely fit within one bounded page.
-  if (fs.statSync(filePath).size <= maxBytes) {
+  if ((await fs.promises.stat(filePath)).size <= maxBytes) {
     const buffer = await getCodexNativeIoService().readFile(filePath);
     if (buffer.length > maxBytes) throw new Error('File grew beyond the bounded read limit.');
     const text = buffer.toString('utf8');
