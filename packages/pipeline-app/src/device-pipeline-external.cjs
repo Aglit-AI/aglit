@@ -475,7 +475,7 @@ function createExternalNodeService(deps,options){
     const definitionIdentity=pipelineDefinitionIdentity(grant.repositoryUrl,grant.configPath);
     let handle,originReadKind;
     try{
-      const retainedTarget=()=>index.active.some(id=>{
+      const retainedTarget=()=>index.active.find(id=>{
         if(id===row.id)return false;
         const active=readRow(id),activeGrant=authorization(active.authorizationId,true);
         // Desktop and CLI commands in one definition share its mutable checkout.
@@ -487,9 +487,17 @@ function createExternalNodeService(deps,options){
         return (active.custodyReleasePending||!queued||index.active.indexOf(id)<index.active.indexOf(row.id))&&
           (sharedSource||active.packagePath===row.packagePath)&&deps.repositoryIdentity(activeGrant.repositoryUrl)===deps.repositoryIdentity(grant.repositoryUrl);
       });
-      if(retainedTarget()){
-        row.status='waiting';row.reason='Original target package work retains custody';row.closureConfirmed=true;row.notBefore=Date.now()+30000;saveRow(row);return publicReceipt(row);
-      }
+      const waitForTarget=()=>{
+       const blockingId=retainedTarget();
+       if(!blockingId)return false;
+       const blocker=readRow(blockingId);
+       row.status='waiting';row.reason='Original target package work retains custody';
+       if(blocker.authorizationId===row.authorizationId&&blocker.status==='interrupted'&&blocker.closureConfirmed!==true){
+         row.reason='Waiting for native closure of interrupted step '+blocker.nodeKey+' (receipt '+blockingId+'). Inspect the original runner before retrying.';
+       }
+       row.closureConfirmed=true;row.notBefore=Date.now()+30000;saveRow(row);return true;
+      };
+      if(waitForTarget())return publicReceipt(row);
       const repository=await deps.externalRepository(grant);
       const head=(await deps.git(repository,['rev-parse','refs/heads/'+grant.branch])).trim();
       // A Staging snapshot is not on the granted branch: admit it only from its
@@ -523,10 +531,7 @@ function createExternalNodeService(deps,options){
       if (row.packagePath !== packagePath) {
         row.packagePath = packagePath;
         saveRow(row);
-        if (retainedTarget()) {
-          row.status='waiting';row.reason='Original target package work retains custody';
-          row.closureConfirmed=true;row.notBefore=Date.now()+30000;saveRow(row);return publicReceipt(row);
-        }
+        if(waitForTarget())return publicReceipt(row);
       }
       if(input.kind==='command'){
         const command=node.shellCommand??JSON.parse(await deps.source(repository,(packagePath==='.'?'':packagePath+'/')+'package.json',input.sourceCommit)).scripts?.[node.command];
