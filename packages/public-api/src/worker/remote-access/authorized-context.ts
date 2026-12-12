@@ -137,15 +137,28 @@ export const createAuthorizedRemoteMiddleware =
     if (principal instanceof Response) {
       if (principal.status === 401 && inputs.isDocument) {
         const login = new URL("/", inputs.origin);
+        const page = new URL(c.req.url);
+        // A Console root rewritten to /chats can return here with the login
+        // intent still attached. Never wrap that intent in another return URL.
+        const repeatedLogin = page.searchParams.get("login") === "1" &&
+          page.searchParams.has("redirectTo");
+        if (repeatedLogin) {
+          // The private Dev proxy forwards Console under the website host.
+          // /login is its dedicated browser entry, even on older gateways.
+          if (inputs.rawPathname !== "/chats" ||
+              !["dev.aglit.ai", "console.dev.aglit.ai"].includes(login.hostname)) return principal;
+          login.pathname = "/login";
+        }
         login.searchParams.set("login", "1");
         login.searchParams.set(
           "redirectTo",
-          inputs.rawPathname + new URL(c.req.url).search,
+          repeatedLogin ? "https://console.dev.aglit.ai/" : inputs.rawPathname + page.search,
         );
         return new Response(null, {
           status: 302,
           headers: {
             location: login.pathname + login.search,
+            "referrer-policy": "no-referrer",
             "cache-control": "no-store",
           },
         });

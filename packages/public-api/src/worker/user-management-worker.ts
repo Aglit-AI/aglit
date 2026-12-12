@@ -3473,7 +3473,7 @@ app.post('/auth/email/request-code', async c => {
     return c.json(
       {
         error: 'Internal Server Error',
-        message: error instanceof Error ? error.message : 'Unknown error',
+        message: 'Email verification is temporarily unavailable. Please try again later.',
       },
       500
     );
@@ -3501,7 +3501,7 @@ app.post('/auth/email/demo-eligibility', async c => {
     return c.json(
       {
         error: 'Internal Server Error',
-        message: error instanceof Error ? error.message : 'Unknown error',
+        message: 'Email verification is temporarily unavailable. Please try again later.',
       },
       500
     );
@@ -3609,10 +3609,11 @@ app.post('/auth/email/verify-code', async c => {
   } catch (error) {
     if (error instanceof AuthProviderError) return c.json({error:error.code},error.status);
     console.error('Email login code verification error:', error);
+    // The one-time code may already have been consumed before session creation failed.
     return c.json(
       {
         error: 'Internal Server Error',
-        message: error instanceof Error ? error.message : 'Unknown error',
+        message: 'Sign-in could not finish. Request a new code and try again.',
       },
       500
     );

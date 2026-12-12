@@ -1,28 +1,41 @@
-import {useCallback,useEffect,useId,useRef,useState} from 'react';
+import {useCallback,useEffect,useRef,useState} from 'react';
 import {TailscaleIcon} from '../../../../shared-ui/src/components/TailscaleIcon';
-import {CheckCircle2,Globe2,Loader2,Server,ShieldCheck,ArrowRight,LockKeyhole,Building2} from 'lucide-react';
+import {Loader2} from 'lucide-react';
 import {useAuth} from '../../hooks/useAuth';
 import {browserAccountServerController} from '../../config/browserAccountServer';
 import {p1_systemTools} from '../../generated/tool-client';
 import type {AccountServerAction,AccountServerProvider} from '../../../../host-setup-shared/src/account-server/controller';
 type State={origin?:string;custom?:boolean;user?:{email:string}|null;pending?:boolean;error?:string|null;providers?:AccountServerProvider[];authorizationUrl?:string;restartRequired?:boolean;billingEnabled?:boolean};
-export function AccountServerSettings({onCustomChange,onBillingChange,signedIn,onSignOut,signInRequest=0,loginOnly=false,onSignedIn,serverOrigin,providerId}:{providerId?:string;onCustomChange?:(custom:boolean)=>void;onBillingChange?:(enabled:boolean)=>void;signedIn?:boolean;onSignOut?:()=>Promise<void>;signInRequest?:number;loginOnly?:boolean;onSignedIn?:(email:string)=>void;serverOrigin?:string}={}){
- const inputId=useId();const [editing,setEditing]=useState(loginOnly);
- useEffect(()=>{if(signInRequest>0)setEditing(true);},[signInRequest]);
- const {isAuthenticated,signOut,checkAuth}=useAuth();const authenticated=useRef(signedIn??isAuthenticated);authenticated.current=signedIn??isAuthenticated;
+type Props = { providerId?: string; onCustomChange?: (custom: boolean) => void; onBillingChange?: (enabled: boolean) => void; signedIn?: boolean; signInRequest?: number; loginOnly?: boolean; onSignedIn?: (email: string) => void; serverOrigin?: string };
+export function AccountServerSettings(props: Props = {}) {
+ const mobile = typeof window !== 'undefined' && ((window as any).__AGLIT_MOBILE_CLIENT__ === true || (window as any).aglitNativeRuntime?.kind === 'mobile');
+ const customMobileOrigin = mobile && (window as any).__AGLIT_NATIVE_ACCOUNT_ORIGIN__;
+ useEffect(() => {
+   if (!mobile || props.loginOnly) return;
+   props.onCustomChange?.(Boolean(customMobileOrigin));
+ }, [mobile, customMobileOrigin, props.loginOnly, props.onCustomChange]);
+ if (mobile && !props.loginOnly) return <section aria-label="Account server" className="rounded-xl border border-neutral-200 bg-white p-4 text-neutral-900">
+  <h3 className="text-sm font-semibold">Account server</h3>
+  {(window as any).__AGLIT_PHONE_ACCOUNT_SETTINGS__ === true ? <button type="button" className="mt-2 min-h-11 rounded-lg border px-3 text-sm" onClick={() => (window as any).ReactNativeWebView?.postMessage(JSON.stringify({type:'mobileOpenAccountSettings'}))}>Change server or sign out</button> : <p className="mt-1 text-xs text-neutral-600">To change the server, sign out and choose Account server on the app’s sign-in screen.</p>}
+ </section>;
+ return <AccountServerConnection {...props} />;
+}
+function AccountServerConnection({onCustomChange,onBillingChange,signedIn,signInRequest=0,loginOnly=false,onSignedIn,serverOrigin,providerId}: Props) {
+ const {isAuthenticated,checkAuth}=useAuth();const authenticated=useRef(signedIn??isAuthenticated);authenticated.current=signedIn??isAuthenticated;
  const native=typeof window!=='undefined'&&Boolean((window as any).electronAPI?.invoke||(window as any).__AGLIT_BROWSER_NATIVE_SCOPE__||(window as any).__AGLIT_MOBILE_CLIENT__);
- const [state,setState]=useState<State|null>(null),[draft,setDraft]=useState(''),[candidate,setCandidate]=useState<State|null>(null),[busy,setBusy]=useState<string|null>(null),[error,setError]=useState<string|null>(null),[notice,setNotice]=useState<string|null>(null);
+ const [state,setState]=useState<State|null>(null),[candidate,setCandidate]=useState<State|null>(null),[busy,setBusy]=useState<string|null>(null),[error,setError]=useState<string|null>(null),[notice,setNotice]=useState<string|null>(null);
  const browser=useRef<ReturnType<typeof browserAccountServerController>|null>(null);
  if(!native&&!browser.current)browser.current=browserAccountServerController(()=>authenticated.current);
  const run=useCallback(async(args:AccountServerAction):Promise<State>=>{
   if(!native)return await browser.current!.run(args) as State;
   const desktop=(window as any).electronAPI;if(desktop?.accountServer)return await desktop.accountServer(args) as State;
   const bridge=(window as any).aglitNativeRuntime;if(bridge?.accountServer)return await bridge.accountServer(args) as State;
+  if((window as any).__AGLIT_MOBILE_CLIENT__ === true)throw Error('Use the mobile app’s sign-in screen to connect to this server.');
   const result=await p1_systemTools.system(args,'Manage the account server selected by the user');
   if(!result.success)throw Error(result.error||'Account server settings are unavailable in this app version.');
   return result.data as State;
  },[native]);
- useEffect(()=>{let live=true;void run({action:'get_account_server'}).then(async value=>{if(!live)return;if(loginOnly&&(!value.custom||value.origin!==(serverOrigin??window.location.origin)))value=await run({action:'set_account_server',server_url:serverOrigin??window.location.origin});if(!live)return;setState(value);if(value.user)onSignedIn?.(value.user.email);setDraft(value.custom?value.origin??'':'');onCustomChange?.(Boolean(value.custom));onBillingChange?.(value.billingEnabled??!value.custom);if(value.custom&&value.origin)void run({action:'inspect_account_server',server_url:value.origin}).then(found=>{if(live){setCandidate(found);onBillingChange?.(found.billingEnabled??false);}}).catch(e=>{if(live)setError(e instanceof Error?e.message:'Could not load sign-in options.');});}).catch(e=>{if(live)setError(e.message);});return()=>{live=false;};},[run,onCustomChange,onBillingChange,loginOnly,onSignedIn,serverOrigin]);
+ useEffect(()=>{let live=true;void run({action:'get_account_server'}).then(async value=>{if(!live)return;if(loginOnly&&(!value.custom||value.origin!==(serverOrigin??window.location.origin)))value=await run({action:'set_account_server',server_url:serverOrigin??window.location.origin});if(!live)return;setState(value);if(value.user)onSignedIn?.(value.user.email);onCustomChange?.(Boolean(value.custom));onBillingChange?.(value.billingEnabled??!value.custom);if(value.custom&&value.origin)void run({action:'inspect_account_server',server_url:value.origin}).then(found=>{if(live){setCandidate(found);onBillingChange?.(found.billingEnabled??false);}}).catch(e=>{if(live)setError(e instanceof Error?e.message:'Could not load sign-in options.');});}).catch(e=>{if(live)setError(e.message);});return()=>{live=false;};},[run,onCustomChange,onBillingChange,loginOnly,onSignedIn,serverOrigin]);
  useEffect(()=>{if(!state?.pending)return;let live=true;const timer=setInterval(()=>{void run({action:'get_account_server'}).then(value=>{if(!live)return;setState(value);if(!value.pending&&value.user){setNotice('Signed in to your company server.');void checkAuth();onSignedIn?.(value.user.email);}if(value.error)setError(value.error);}).catch(e=>{if(live)setError(e.message);});},1500);return()=>{live=false;clearInterval(timer);};},[state?.pending,run,checkAuth,onSignedIn]);
  useEffect(()=>{
   if(!state?.custom||state.pending)return;
@@ -31,36 +44,17 @@ export function AccountServerSettings({onCustomChange,onBillingChange,signedIn,o
   window.addEventListener('focus',refresh);document.addEventListener('visibilitychange',refresh);
   return()=>{live=false;window.removeEventListener('focus',refresh);document.removeEventListener('visibilitychange',refresh);};
  },[run,state?.origin,Boolean(state?.user),state?.pending]);
- const check=async()=>{setBusy('check');setError(null);setNotice(null);try{setCandidate(await run({action:'inspect_account_server',server_url:draft}));}catch(e){setCandidate(null);setError(e instanceof Error?e.message:'Could not verify this server.');}finally{setBusy(null);}};
- const select=async(value:string)=>{setBusy('save');setError(null);try{if(authenticated.current){await (onSignOut??signOut)();authenticated.current=false;}const saved=await run({action:'set_account_server',server_url:value});setState(saved);setDraft(saved.custom?saved.origin??'':'');setCandidate(saved.custom?saved:null);onCustomChange?.(Boolean(saved.custom));onBillingChange?.(saved.billingEnabled??!saved.custom);setNotice(saved.restartRequired?'Server saved. Restart Aglit to apply it.':saved.custom?'Server saved. Choose your company sign-in below.':'Using Aglit’s hosted service.');await checkAuth();}catch(e){setError(e instanceof Error?e.message:'Could not save this server.');}finally{setBusy(null);}};
  const signIn=async(provider:AccountServerProvider)=>{setBusy(provider.id);setError(null);let popup:Window|null=null;try{if(!native){popup=window.open('about:blank','_blank');if(!popup)throw Error('Allow the sign-in window, then try again.');popup.opener=null;}const result=await run({action:'sign_in_account_server',provider_id:provider.id});if(popup&&result.authorizationUrl)popup.location.replace(result.authorizationUrl);setState(old=>({...old,pending:true}));setNotice('Complete sign-in in your browser, then return to Aglit.');}catch(e){popup?.close();setError(e instanceof Error?e.message:'Could not start company sign-in.');}finally{setBusy(null);}};
- const selected = Boolean(state?.custom && candidate?.origin === state.origin);
- const signedInToServer = Boolean(state?.user);
- if(loginOnly)return <div className="space-y-3">
+ if(loginOnly || (signInRequest > 0 && state?.custom && !state.user))return <div className="space-y-3">
   {!candidate&&!error?<p role="status" className="text-sm text-neutral-500">Loading sign-in options…</p>:null}
   {candidate?.providers?.filter(provider=>provider.protocol==='oidc'&&(!providerId||provider.id===providerId)).map(provider=><button key={provider.id} type="button" onClick={()=>void signIn(provider)} disabled={Boolean(busy)||state?.pending||state?.restartRequired} className="flex min-h-11 w-full items-center justify-center gap-2 rounded-lg border border-neutral-200 bg-white px-4 py-2.5 text-sm font-semibold text-neutral-950 transition hover:bg-neutral-50 disabled:opacity-60">{provider.id==='tailscale'?<TailscaleIcon/>:provider.iconUrl?<img src={provider.iconUrl} alt="" referrerPolicy="no-referrer" className="h-4 w-4"/>:null}{busy===provider.id||state?.pending?<Loader2 size={14} className="animate-spin"/>:null}Continue with {provider.displayName}</button>)}
   {notice?<p role="status" className="text-sm text-neutral-600">{notice}</p>:null}
   {error?<p role="alert" className="text-sm text-red-700">{error}</p>:null}
  </div>;
- return <section aria-label="Account server" className="overflow-hidden rounded-xl border border-neutral-200 bg-white text-neutral-900">
-  <div className="flex items-center justify-between gap-4 px-4 py-4">
-   <div className="flex items-center gap-3"><div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-neutral-100 bg-neutral-50 text-neutral-700"><Server size={19}/></div><div><h3 className="text-sm font-semibold tracking-tight text-neutral-950">{loginOnly?'Sign in':'Account server'}</h3><p className="mt-1 text-xs leading-5 text-neutral-500">{state?.origin?new URL(state.origin).host:state===null&&!error?'Loading server…':'Server unavailable'}</p></div></div>
-   {!loginOnly?<div className="flex shrink-0 items-center gap-2">
-    {state?.custom?<button type="button" onClick={()=>{setEditing(true);void select('');}} disabled={Boolean(busy)||state.pending} title={authenticated.current?'Sign out and reset to the default server':'Reset to the default server'} className="rounded-lg border border-neutral-200 px-3 py-2 text-xs font-medium text-neutral-700 transition hover:bg-neutral-50 disabled:opacity-50">Reset</button>:null}
-    {!editing?<button type="button" onClick={()=>setEditing(true)} aria-expanded={false} className="rounded-lg border border-neutral-200 px-3 py-2 text-xs font-medium text-neutral-700 transition hover:bg-neutral-50">Change</button>:null}
-   </div>:null}
-  </div>
-  {editing?<><div className="space-y-5 px-5 py-5 sm:px-6">
-   {!loginOnly?<><div><label htmlFor={inputId} className="mb-2 flex items-center gap-2 text-xs font-semibold text-neutral-800">Company server URL</label>
-    <div className="flex flex-col gap-2 sm:flex-row"><div className="relative min-w-0 flex-1"><Globe2 size={15} className="pointer-events-none absolute left-3.5 top-3.5 text-neutral-400"/><input id={inputId} type="url" autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder="https://aglit.company.com" value={draft} onChange={event=>{setDraft(event.target.value);setCandidate(null);setError(null);setNotice(null);}} className="w-full rounded-xl border border-neutral-200 bg-neutral-50/60 py-3 pl-10 pr-3 text-[13px] text-neutral-900 outline-none transition focus:border-neutral-400 focus:bg-white focus:ring-4 focus:ring-neutral-50 placeholder:text-neutral-400"/></div><button type="button" onClick={()=>void check()} disabled={Boolean(busy)||!draft.trim()||state?.pending} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-neutral-200 bg-white px-4 text-xs font-semibold text-neutral-800 transition hover:bg-neutral-50 disabled:opacity-50">{busy==='check'?<Loader2 size={14} className="animate-spin"/>:null}{busy==='check'?'Checking…':'Update'}</button></div>
-    <p className="mt-2 text-[11px] leading-5 text-neutral-500">Enter the address provided by your administrator.</p>
-   </div></>:null}
-   {candidate?.providers&&!loginOnly?<div className="rounded-xl border border-neutral-200 bg-neutral-50/50 p-4"><div className="flex items-center justify-between gap-2"><div className="flex min-w-0 items-center gap-2"><Building2 size={16} className="shrink-0 text-neutral-500"/><p className="truncate text-xs font-semibold text-neutral-800">{candidate.origin}</p></div><span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-neutral-50 px-2 py-1 text-[10px] font-medium text-neutral-700"><ShieldCheck size={12}/>Verified</span></div><p className="mt-2 text-xs leading-5 text-neutral-500">Company sign-in: {candidate.providers.map(p=>p.displayName).join(', ')}</p>{!selected?<><p className="mt-3 text-[11px] leading-5 text-neutral-500">Switching signs you out. Your accounts stay with their original server.</p><button type="button" onClick={()=>void select(candidate.origin!)} disabled={Boolean(busy)} className="mt-3 flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-neutral-950 px-4 text-xs font-semibold text-white transition hover:bg-neutral-800 disabled:opacity-50">{authenticated.current?'Sign out and use this server':'Use this server'}<ArrowRight size={14}/></button></>:null}</div>:null}
-   {selected&&!signedInToServer?<div><p className="mb-3 flex items-center gap-2 text-xs font-semibold text-neutral-800">Sign in to your company</p><div className="space-y-2">{candidate?.providers?.map(provider=><button key={provider.id} type="button" onClick={()=>void signIn(provider)} disabled={Boolean(busy)||state?.pending||state?.restartRequired} className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-neutral-950 px-4 py-3 text-xs font-semibold text-white transition hover:bg-neutral-800 disabled:opacity-50">{provider.id==='tailscale'?<TailscaleIcon/>:provider.iconUrl?<img src={provider.iconUrl} alt="" referrerPolicy="no-referrer" className="h-4 w-4"/>:<LockKeyhole size={14}/>}{state?.pending?<Loader2 size={14} className="animate-spin"/>:null}Continue with {provider.displayName}<ArrowRight size={14}/></button>)}</div></div>:null}
-   {state?.user?<div className="flex items-center gap-3 rounded-xl border border-neutral-100 bg-neutral-50/60 px-3.5 py-3"><div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white text-neutral-700"><CheckCircle2 size={17}/></div><div className="min-w-0"><p className="text-[11px] font-medium text-neutral-800">Connected to your company</p><p className="mt-0.5 break-all text-xs text-neutral-700">Signed in as {state.user.email}</p></div></div>:null}
-   {notice&&!signedInToServer?<p role="status" className="rounded-xl bg-neutral-50 px-3.5 py-3 text-xs leading-5 text-neutral-800">{notice}</p>:null}{error?<p role="alert" className="rounded-xl border border-neutral-100 bg-neutral-50 px-3.5 py-3 text-xs leading-5 text-neutral-700">{error}</p>:null}
-  </div>
-  {!loginOnly?<div className="flex flex-wrap items-center justify-between gap-3 border-t border-neutral-100 bg-neutral-50/50 px-5 py-3.5 sm:px-6"><p className="flex items-center gap-1.5 text-[10px] leading-4 text-neutral-500"><LockKeyhole size={12} className="shrink-0"/>Existing credentials are never sent when checking.</p></div>:null}
- </>:null}
+ return <section aria-label="Account server" className="rounded-xl border border-neutral-200 bg-white p-4 text-neutral-900">
+  <h3 className="text-sm font-semibold">Account server</h3>
+  <p className="mt-1 break-all text-xs text-neutral-600">{state?.origin ?? (error ? 'Server unavailable' : 'Loading server…')}</p>
+  {state?.user && <p className="mt-2 text-xs">Signed in as {state.user.email}</p>}
+  {error && <p role="alert" className="mt-2 text-xs">{error}</p>}
  </section>;
 }

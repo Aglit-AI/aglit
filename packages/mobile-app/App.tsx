@@ -4,6 +4,7 @@ import { readDevSignInIntent, saveDevSignInIntent } from './auth/devSignInIntent
 import { MOBILE_ACCOUNT_SERVER_RETURN_TO_LOGIN_KEY, readMobileAccountServer } from './config/accountServerSelection';
 import { MOBILE_TERMS_URL, MOBILE_PRIVACY_URL, NATIVE_RUNTIME_UI_HOST_URL, QA_NATIVE_RUNTIME_UI_ORIGIN } from './config/mobileRuntimeConfig';
 import { MobileRuntimeBootstrap } from './components/MobileRuntimeBootstrap';
+import { MobileAccountServerSetup } from './components/account/MobileAccountServerSetup';
 import { MobileStartupBoundary, MobileStartupStatus } from './components/MobileStartupStatus';
 import { getInitialMobileLaunchURL, mobileBrowserLinkURL } from './on-device-computer/browserLinks';
 import { createMobileEmployeeTool } from './on-device-computer/employeeTool';
@@ -19,6 +20,7 @@ import { MobileSubscriptionGate } from './components/MobileSubscriptionGate';
 import { type MutableRefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
+  DeviceEventEmitter,
   AppState,
   findNodeHandle,
   type LayoutChangeEvent,
@@ -587,6 +589,11 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     return () => { current = false; listener.remove(); };
   }, [shouldShowNativeLogin]);
   const [isSwitchingAccount, setIsSwitchingAccount] = useState(false);
+  const [accountServerSheetOpen, setAccountServerSheetOpen] = useState(false);
+  useEffect(() => {
+    const subscription = DeviceEventEmitter.addListener('mobileOpenAccountSettings', () => setAccountServerSheetOpen(true));
+    return () => subscription.remove();
+  }, []);
   const accountSwitchInFlightRef = useRef(false);
   const [isRestoringSession, setIsRestoringSession] = useState(false);
   const [initialLinkHydrationReady, setInitialLinkHydrationReady] = useState(false);
@@ -3597,11 +3604,10 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     `);
   }, [effectiveMobileWebChatTarget, isMobileWebViewRenderReady, mobileWebViewReadySessionId, mobileWebChatDeviceId, externalLaunchRevision]);
 
-  const handleReturnToSignIn = useCallback(() => {
-    if (accountSwitchInFlightRef.current) return;
+  const handleReturnToSignIn = useCallback(async () => {
+    if (accountSwitchInFlightRef.current || nativeSessionScopeRef.current.accountId !== (userEmail?.trim().toLowerCase() ?? null)) return false;
     accountSwitchInFlightRef.current = true;
     setIsSwitchingAccount(true);
-    void (async () => {
       const controller = new AbortController();
       try {
         const account = userEmail?.trim().toLowerCase() ?? null;
@@ -3628,19 +3634,21 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         catch (failure) {
           accountLogoutUnconfirmed = !(failure instanceof PublicApiClientError && failure.status === 401);
         } finally { clearTimeout(logoutTimeout); }
-        if (nativeSessionScopeRef.current.accountId !== account) return;
+        if (nativeSessionScopeRef.current.accountId !== account) return false;
         await clearAuthState(enrollmentPending
           ? 'Signed out here. Team device revocation is pending or could not be confirmed.'
           : accountLogoutUnconfirmed ? 'Signed out here. The account server could not confirm sign-out.' : undefined,
           { explicitSignOut: true });
         setIsPublicLoginRequired(true);
+        setNativeAccountRequested(true);
+        return true;
       } catch {
         Alert.alert('Unable to switch accounts', 'Please check your connection and try again.');
+        return false;
       } finally {
         accountSwitchInFlightRef.current = false;
         setIsSwitchingAccount(false);
       }
-    })();
   }, [invitationClient, clearAuthState, userEmail, buildAuthHeaders]);
 
   const continueFromInvitation = async (invitation: PublicApiSchema.components['schemas']['PublicApiTeamInvitation']) => {
@@ -3904,6 +3912,8 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   // Keep the remote document below native login/loading/computer overlays.
   // Native auth/crypto handlers still reject stale account scopes.
   return <View style={{ flex: 1 }}>
+    {accountServerSheetOpen && <MobileAccountServerSetup onDismiss={() => setAccountServerSheetOpen(false)}
+      onSaved={() => setNativeAccountRequested(true)} signOut={hasSession ? handleReturnToSignIn : undefined} />}
     {hasSession && !isSwitchingAccount && mobileSignInChallenge &&
       mobileSignInChallenge.userEmail === userEmail?.trim().toLowerCase() &&
       <MobileSignInCodeDialog key={mobileSignInChallenge.challengeId}

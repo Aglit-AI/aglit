@@ -411,6 +411,7 @@ function MarketingHomePage() {
     user,
     isAuthenticated,
     isLoading: authLoading,
+    authCheckUnavailable,
     signIn,
     signInWithFacebook,
     signInWithX,
@@ -430,6 +431,9 @@ function MarketingHomePage() {
   const navigate = useNavigate();
   const { pathname, search } = useLocation();
   const loginRequested = new URLSearchParams(search).get('login') === '1';
+  const signOutReturn = new URLSearchParams(search).get('finishSignOut');
+  const checkSignOut = pathname === '/' && !loginRequested && (signOutReturn === '1' || signOutReturn === 'pending');
+  const [endingSession, setEndingSession] = useState(false);
   const [isMobileApp, setIsMobileApp] = useState(false);
   const [isLoginDialogOpen, setIsLoginDialogOpen] = useState(false);
   const loginOrigin = new URL(API_BASE_URL, typeof window === 'undefined' ? HOME_ORIGIN : window.location.origin).origin;
@@ -556,6 +560,11 @@ function MarketingHomePage() {
       return;
     }
 
+    if (checkSignOut) {
+      writeStoredPostLoginRedirect(null);
+      setPendingPostLoginRedirect(null);
+      return;
+    }
     const { redirectTo, nextSearch } = extractPostLoginRedirectFromSearch(
       window.location.search,
       ALLOWED_LOCAL_POST_LOGIN_HOSTNAMES
@@ -574,7 +583,7 @@ function MarketingHomePage() {
         `${window.location.pathname}${nextSearch}${window.location.hash || ''}`
       );
     }
-  }, []);
+  }, [checkSignOut]);
 
   useEffect(() => {
     if (authLoading || !user || reauthRequestedRef.current) {
@@ -738,6 +747,7 @@ function MarketingHomePage() {
 
   useEffect(() => {
     if (
+      checkSignOut ||
       authLoading ||
       !user ||
       reauthRequestedRef.current ||
@@ -756,6 +766,7 @@ function MarketingHomePage() {
 
     void completePendingPostLoginRedirect();
   }, [
+    checkSignOut,
     authLoading,
     completePendingPostLoginRedirect,
     isCompletingPostLoginRedirect,
@@ -1778,6 +1789,36 @@ function MarketingHomePage() {
       )}
 
       {!isSignInPage && <main className="home-main relative z-10 flex flex-1 flex-col items-center px-4 pb-24 pt-24 sm:px-6 sm:pt-28">
+        {checkSignOut && !authLoading && (user || authCheckUnavailable || endingSession || signOutReturn === 'pending') ? (
+          <section aria-label="Sign out" className="mb-4 flex max-w-lg flex-col items-center gap-3 rounded-xl border border-black/15 bg-white p-4 text-center text-sm">
+            {signOutReturn === 'pending' ? <p role="status">Team device revocation is pending or could not be confirmed.</p> : null}
+            {user || authCheckUnavailable || endingSession ? (
+              <>
+                <p className="break-all" role="status">
+                  {endingSession ? 'Checking your session…' : user
+                    ? `You’re still signed in to Aglit as ${user.email}.`
+                    : 'We couldn’t confirm sign-out. Your account may still be open in this browser.'}
+                </p>
+                <button
+                  type="button"
+                  className="home-hero-action-button"
+                  disabled={endingSession}
+                  onClick={async () => {
+                    setEndingSession(true);
+                    try {
+                      if (user) await signOut();
+                      await checkAuth();
+                    } finally {
+                      setEndingSession(false);
+                    }
+                  }}
+                >
+                  {endingSession ? 'Checking…' : user ? 'Finish signing out' : 'Check again'}
+                </button>
+              </>
+            ) : null}
+          </section>
+        ) : null}
         <section className="home-landing-hero" aria-labelledby="home-hero-title">
           <div className="home-hero-layout">
             <div className="home-landing-brand">

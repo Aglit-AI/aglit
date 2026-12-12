@@ -5,24 +5,29 @@ import { Modal, Pressable, ScrollView, Text, TextInput, View } from 'react-nativ
 import { accountServerOrigin } from '../../../host-setup-shared/src/account-server/controller';
 import { MOBILE_ACCOUNT_SERVER_RETURN_TO_LOGIN_KEY, mobileAccountServerAllowsLoopback, readMobileAccountServer } from '../../config/accountServerSelection';
 import { DEFAULT_ACCOUNT_SERVER_ORIGIN } from '../../config/mobileRuntimeConfig';
+import { MOBILE_PINNED_APP_ORIGIN } from '../../config/mobileAppIdentity';
 import { mobileAccountServerController } from '../../on-device-computer/accountServer';
 import { useDevicePalette } from '../../styles/devicePalette';
 
-export function MobileAccountServerSetup({ onSaved }: { onSaved: () => void }) {
+export function MobileAccountServerSetup({ onSaved, onDismiss, signOut }: {
+  onSaved: () => void;
+  onDismiss?: () => void;
+  signOut?: () => Promise<boolean>;
+}) {
   const palette = useDevicePalette();
-  const [open, setOpen] = useState(false);
-  const [draft, setDraft] = useState('');
+  const [open, setOpen] = useState(Boolean(onDismiss));
+  const [draft, setDraft] = useState(() => readMobileAccountServer().origin ?? DEFAULT_ACCOUNT_SERVER_ORIGIN);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
   const show = () => {
-    setDraft(readMobileAccountServer().origin ?? '');
+    setDraft(readMobileAccountServer().origin ?? DEFAULT_ACCOUNT_SERVER_ORIGIN);
     setError('');
     setOpen(true);
   };
 
   const close = () => {
-    if (!busy) setOpen(false);
+    if (!busy) { setOpen(false); onDismiss?.(); }
   };
 
   const save = async () => {
@@ -31,6 +36,17 @@ export function MobileAccountServerSetup({ onSaved }: { onSaved: () => void }) {
     setError('');
     try {
       const origin = draft.trim() ? accountServerOrigin(draft, mobileAccountServerAllowsLoopback) : '';
+      if (MOBILE_PINNED_APP_ORIGIN && origin && origin !== MOBILE_PINNED_APP_ORIGIN) throw Error('This development app is pinned to its development server.');
+      if ((origin || DEFAULT_ACCOUNT_SERVER_ORIGIN) === (readMobileAccountServer().origin ?? DEFAULT_ACCOUNT_SERVER_ORIGIN)) {
+        close();
+        return;
+      }
+      if (signOut) {
+        if (origin && origin !== DEFAULT_ACCOUNT_SERVER_ORIGIN) {
+          await mobileAccountServerController.run({ action: 'inspect_account_server', server_url: origin });
+        }
+        if (!await signOut()) return;
+      }
       const result = await mobileAccountServerController.run({
         action: 'set_account_server',
         server_url: origin === DEFAULT_ACCOUNT_SERVER_ORIGIN ? '' : origin,
@@ -47,8 +63,11 @@ export function MobileAccountServerSetup({ onSaved }: { onSaved: () => void }) {
       }
       setOpen(false);
       onSaved();
+      onDismiss?.();
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : 'Could not save the account server.');
+      setError(failure instanceof SyntaxError
+        ? 'This address did not return Aglit sign-in options. Enter your company’s account server URL, not its website.'
+        : failure instanceof Error ? failure.message : 'Could not save the account server.');
     } finally {
       setBusy(false);
     }
@@ -56,9 +75,9 @@ export function MobileAccountServerSetup({ onSaved }: { onSaved: () => void }) {
 
   return (
     <>
-      <Pressable accessibilityRole="button" onPress={show} style={{ padding: 14, alignSelf: 'center' }}>
+      {!onDismiss && <Pressable accessibilityRole="button" onPress={show} style={{ padding: 14, alignSelf: 'center' }}>
         <Text style={{ fontSize: 13, fontWeight: '600', color: palette.link }}>Account server</Text>
-      </Pressable>
+      </Pressable>}
       <Modal visible={open} animationType="slide" presentationStyle="pageSheet" onRequestClose={close}>
         <ScrollView
           keyboardShouldPersistTaps="handled"
@@ -73,7 +92,7 @@ export function MobileAccountServerSetup({ onSaved }: { onSaved: () => void }) {
               Account server
             </Text>
             <Pressable accessibilityRole="button" disabled={busy} onPress={() => void save()} style={{ minHeight: 44, justifyContent: 'center' }}>
-              <Text style={{ color: palette.link, opacity: busy ? 0.5 : 1 }}>{busy ? 'Saving…' : 'Save'}</Text>
+              <Text style={{ color: palette.link, opacity: busy ? 0.5 : 1 }}>{busy ? 'Saving…' : signOut ? 'Sign out and switch' : 'Save'}</Text>
             </Pressable>
           </View>
           <TextInput
@@ -94,7 +113,13 @@ export function MobileAccountServerSetup({ onSaved }: { onSaved: () => void }) {
             }}
           />
           {error ? <Text accessibilityRole="alert" style={{ color: palette.danger }}>{error}</Text> : null}
-          <Text style={{ color: palette.secondary, fontSize: 12 }}>Leave blank to use Aglit hosted.</Text>
+          <Text style={{ color: palette.secondary, fontSize: 12 }}>Leave blank to use the app’s default server: {DEFAULT_ACCOUNT_SERVER_ORIGIN}.</Text>
+          {signOut && <Pressable accessibilityRole="button" disabled={busy} onPress={async () => {
+            setBusy(true);
+            try { if (await signOut()) onDismiss?.(); } finally { setBusy(false); }
+          }} style={{ paddingVertical: 12 }}>
+            <Text style={{ color: palette.link }}>Sign out without changing server</Text>
+          </Pressable>}
         </ScrollView>
       </Modal>
     </>

@@ -14,7 +14,7 @@ import { createComputerDocumentBridge } from './computerDocumentBridge';
 import { MOBILE_WEB_SURFACE_CSS } from '../utils/mobileWebSurface';
 import type { MobileComputersBridge } from '../../host-setup-shared/src/contracts/mobile-computers';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, AppState, BackHandler, Keyboard, Linking, NativeEventEmitter, NativeModules, Platform, StyleSheet, View } from 'react-native';
+import { Alert, AppState, BackHandler, DeviceEventEmitter, Keyboard, Linking, NativeEventEmitter, NativeModules, Platform, StyleSheet, View } from 'react-native';
 import * as WebRTC from 'react-native-webrtc';
 import { LocalCodexNativeVoice } from '../voice/localCodexNativeVoice';
 import type { NativeWebRTCModule } from '../voice/nativeRealtimeVoiceEnvironment';
@@ -85,6 +85,7 @@ function record(value: unknown): value is Record<string, unknown> { return value
 function bootstrap(origin: string, secret: string, openComputer: boolean, connect: boolean, diagnostics: boolean, setup: boolean, voice: boolean, signIn: boolean, memorySharing: boolean) {
   return `(function(){
     if(window!==window.top||location.origin!==${JSON.stringify(origin)})return;
+    window.__AGLIT_PHONE_ACCOUNT_SETTINGS__ = true;
     if(!Object.prototype.hasOwnProperty.call(window,'__AGLIT_NATIVE_ACCOUNT_ORIGIN__'))Object.defineProperty(window,'__AGLIT_NATIVE_ACCOUNT_ORIGIN__',{value:${JSON.stringify(readMobileAccountServer().origin)},writable:false,configurable:false});
     if(window.aglitNativeRuntime){dispatchEvent(new CustomEvent('aglitNativeRuntimeBootstrap',{detail:${JSON.stringify(secret)}}));return;}
     function mobileViewport(){if(!document.documentElement)return;document.documentElement.style.setProperty('--aglit-native-webview-height',Math.max(1,window.visualViewport?.height||innerHeight)+'px');}
@@ -448,6 +449,10 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
     catch { return; }
     let value: unknown;
     try { value = JSON.parse(event.nativeEvent.data); } catch { return; }
+    if (record(value) && value.type === 'mobileOpenAccountSettings') {
+      if (activeRef.current && AppState.currentState === 'active' && state.document) DeviceEventEmitter.emit('mobileOpenAccountSettings');
+      return;
+    }
     if (record(value) && value.type === 'aglit:appearance') {
       if (activeRef.current && AppState.currentState === 'active' && state.document) {
         receiveDeviceAppearanceMessage(event.nativeEvent.data);

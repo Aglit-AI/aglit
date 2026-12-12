@@ -1829,7 +1829,7 @@ export const SettingsDialog = memo(function SettingsDialog({
                 {t('settingsDialog.deleteAccountDescription')}
               </p>
             </div>
-            <AccountServerSettings signInRequest={accountSignInRequest} onCustomChange={setCompanyServerCustom} onBillingChange={setCompanyBillingEnabled} signedIn={hasEffectiveAccount} onSignOut={async()=>{if(normalizedRemoteAccountLabel&&onRemoteAccountLogout)await onRemoteAccountLogout();else await signOut();}}/>
+            <AccountServerSettings signInRequest={accountSignInRequest} onCustomChange={setCompanyServerCustom} onBillingChange={setCompanyBillingEnabled} signedIn={hasEffectiveAccount}/>
           </div>
         );
       case 'desktop-download':

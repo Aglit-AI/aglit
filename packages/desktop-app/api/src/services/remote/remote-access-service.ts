@@ -2016,19 +2016,34 @@ export class RemoteAccessService extends EventEmitter {
       policy.origin === new URL(this.managementServiceUrl).origin ? policy : null;
   }
 
-  private async discoverPrivateRoutePolicy(): Promise<RemoteAccessService['privateRoutePolicy']> {
-    const origin = new URL(this.managementServiceUrl).origin;
-    if (new URL(origin).protocol !== 'https:') return null;
-    const fetchImpl = await getFetch();
-    const response = await fetchImpl(origin + '/auth/providers', {
-      redirect: 'error', signal: AbortSignal.timeout(5000),
-    });
-    if (!response.ok) { await response.body?.cancel(); return null; }
-    const { deploymentMode, workerIdentityPublicKey, deviceTransport } = await response.json() as {
-      deploymentMode?: string;
-      workerIdentityPublicKey?: string;
-      deviceTransport?: {provider: string; tailnet: string; port: number};
-    };
+  private async readPrivateRouteMetadata() {
+    try {
+      const origin = new URL(this.managementServiceUrl).origin;
+      if (new URL(origin).protocol !== 'https:') return null;
+      const fetchImpl = await getFetch();
+      const response = await fetchImpl(origin + '/auth/providers', {
+        redirect: 'error', signal: AbortSignal.timeout(5000),
+      });
+      if (!response.ok) { await response.body?.cancel(); return null; }
+      const metadata = await response.json() as {
+        deploymentMode?: string;
+        workerIdentityPublicKey?: string;
+        deviceTransport?: {provider: string; tailnet: string; port: number};
+      };
+      return { origin, metadata };
+    } catch (error) {
+      // Discovery may finish before the relay probe. Surface the failure if this route is needed.
+      return { error };
+    }
+  }
+
+  private async discoverPrivateRoutePolicy(
+    pending = this.readPrivateRouteMetadata()
+  ): Promise<RemoteAccessService['privateRoutePolicy']> {
+    const result = await pending;
+    if (!result) return null;
+    if ('error' in result) throw result.error;
+    const { origin, metadata: { deploymentMode, workerIdentityPublicKey, deviceTransport } } = result;
     if (origin !== new URL(this.managementServiceUrl).origin) throw Error('Account server changed during transport discovery');
     if (!selectedAccountServerOrigin() && this.canDiscoverPrivateEnvironmentTransport() && deploymentMode === 'self-hosted') {
       setDefaultPrivateWorkerIdentityPublicKey(workerIdentityPublicKey);
@@ -7623,6 +7638,10 @@ export class RemoteAccessService extends EventEmitter {
     recordDesktopStartupPhase('remote_discovery_started');
     void getRegisteredComputerDisplayName().catch(() => undefined);
     const existingRelay = this.privateRoutePolicy?.provider === 'relay' ? this.privateRoutePolicy : null;
+    // Fetch public metadata while probing the signed relay on a cold private start.
+    // The relay still wins. Only the selected private route can install its worker key.
+    const privateMetadata = !this.privateRoutePolicy && !selectedAccountServerOrigin() &&
+      this.canDiscoverPrivateEnvironmentTransport() ? this.readPrivateRouteMetadata() : undefined;
     const sharedRelay = existingRelay?.shared ? existingRelay : await this.discoverSharedRelayPolicy(userId);
     if (sharedRelay || selectedAccountServerOrigin() || this.canDiscoverPrivateEnvironmentTransport()) {
       // Re-checks every minute re-read the server's transport policy. It is
@@ -7631,7 +7650,7 @@ export class RemoteAccessService extends EventEmitter {
       // instead of reporting a working route as unreachable.
       const knownPolicy = this.privateRoutePolicy?.origin === new URL(this.managementServiceUrl).origin
         ? this.privateRoutePolicy : null;
-      const policy = sharedRelay ?? await this.discoverPrivateRoutePolicy().catch(error => {
+      const policy = sharedRelay ?? await this.discoverPrivateRoutePolicy(privateMetadata).catch(error => {
         const reason = error instanceof Error ? `${error.name}: ${error.message}`.replace(/https?:\/\/\S+/g, '<url>').slice(0, 160)
           : String(error);
         if (knownPolicy) {

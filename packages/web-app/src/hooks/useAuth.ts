@@ -22,6 +22,7 @@ interface User {
 interface UseAuthResult {
   user: User | null;
   isLoading: boolean;
+  authCheckUnavailable: boolean;
   isAuthenticated: boolean;
   signIn: (loginHint?: string) => void;
   signInWithFacebook: () => void;
@@ -279,9 +280,20 @@ export const redirectToLogin = () => {
   }
 };
 
+const isSignOutReturn = () => {
+  if (typeof window === 'undefined' || window.location.pathname !== '/') return false;
+  const params = new URLSearchParams(window.location.search);
+  const intent = params.get('finishSignOut');
+  return params.get('login') !== '1' && (intent === '1' || intent === 'pending');
+};
+
+const signOutRequestOptions = () =>
+  isSignOutReturn() ? { signal: AbortSignal.timeout(15_000) } : undefined;
+
 export function useAuth(): UseAuthResult {
   const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [authCheckUnavailable, setAuthCheckUnavailable] = useState(false);
 
   const clearAuth = useCallback(() => {
     setWebRemoteAuthenticatedAccount(null);
@@ -291,7 +303,8 @@ export function useAuth(): UseAuthResult {
 
   const checkAuth = useCallback(async () => {
     try {
-      const data = (await webPublicApiClient.invoke('/users/me', {})) as PublicApiUserResponse;
+      const data = (await webPublicApiClient.invoke('/users/me', {}, signOutRequestOptions())) as PublicApiUserResponse;
+      setAuthCheckUnavailable(false);
       if (data.user) {
         setWebRemoteAuthenticatedAccount(data.user.email);
         setUser(data.user);
@@ -302,6 +315,7 @@ export function useAuth(): UseAuthResult {
       clearAuth();
     } catch (error) {
       console.error('Auth check failed:', error);
+      setAuthCheckUnavailable((error as { status?: number } | null)?.status !== 401);
       clearAuth();
     } finally {
       setIsLoading(false);
@@ -415,7 +429,7 @@ export function useAuth(): UseAuthResult {
 
   const signOut = useCallback(async () => {
     try {
-      await webPublicApiClient.invoke('/users/me/logout', {});
+      await webPublicApiClient.invoke('/users/me/logout', {}, signOutRequestOptions());
     } catch (error) {
       console.error('[signOut] Logout API failed:', error);
       // Continue with logout even if API fails
@@ -440,7 +454,7 @@ export function useAuth(): UseAuthResult {
 
     await new Promise(resolve => setTimeout(resolve, 200));
 
-    redirectToLogin();
+    if (!isSignOutReturn()) redirectToLogin();
   }, [clearAuth]);
 
   useEffect(() => {
@@ -465,6 +479,7 @@ export function useAuth(): UseAuthResult {
   return {
     user,
     isLoading,
+    authCheckUnavailable,
     isAuthenticated: user !== null,
     signIn,
     signInWithFacebook,
