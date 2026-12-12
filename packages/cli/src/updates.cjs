@@ -460,36 +460,6 @@ async function status() {
     updateAvailable: compareVersions(latest.cli.version, version) > 0 || installedRuntimeVersion !== null && compareVersions(runtimeVersion(latest.runtime), installedRuntimeVersion) > 0,
     worker: workerStatus(), ...stagedUpdateStatus()};
 }
-// How long this computer has had a newer Desktop staged that the running one
-// could not restart for. Keyed to the running build, so a new release offered
-// meanwhile does not restart the clock; activation changes the build and resets it.
-const OVERDUE_IDLE_RESTART_MS = 6 * 60 * 60000, OVERDUE_UNKNOWN_ACTIVITY_MS = 24 * 60 * 60000;
-function stagedSince(installed) {
-  const file = path.join(installation.root, 'update-staged-since.json');
-  try {
-    const value = privateJson(file);
-    if (value?.kind === 'aglit-cli-update-staged-since-v1' && value.previousArchive === installed.sha256 &&
-        Number.isFinite(Date.parse(value.since))) return Date.parse(value.since);
-  } catch { /* First staging for this build, or an unreadable record. */ }
-  const since = new Date().toISOString();
-  try {
-    if (fs.existsSync(file)) fs.unlinkSync(file);
-    writeJson(file, {kind: 'aglit-cli-update-staged-since-v1', previousArchive: installed.sha256, since});
-  } catch { /* The clock restarts next check. */ }
-  return Date.parse(since);
-}
-// Restart without the Desktop's cooperation only when the update is overdue and
-// nothing is running on it: no stream, no provider turn, no folder transfer. A
-// build too old to report its activity gets a longer bound instead.
-function overdueIdleRestart(installed, ready, original) {
-  if (installation.development || !Number.isSafeInteger(original.pid) || original.pid <= 0) return false;
-  if (ready && ready.pid !== original.pid) return false;
-  const age = Date.now() - stagedSince(installed);
-  const reported = ready && Number.isFinite(ready.activeWebRtcSessions) && Number.isFinite(ready.activeProviderInvocations);
-  if (!reported) return age >= OVERDUE_UNKNOWN_ACTIVITY_MS;
-  return age >= OVERDUE_IDLE_RESTART_MS && ready.activeWebRtcSessions === 0 &&
-    ready.activeProviderInvocations === 0 && !(ready.activeFolderSyncTransfers > 0);
-}
 // A restart refused by the running Desktop stays staged and is retried every
 // check. Past this bound a pipeline-owner wait is reported as blocked; the CLI
 // still never forces the restart.
@@ -568,6 +538,7 @@ function runtimeStopped(installed) {
 // Production VM (Eglit hosts one). An update must never restart a running guest,
 // idle or not: hold for every running engine of this Desktop.
 function guestRestartHold(installed, desktopPid) {
+  if (!Number.isSafeInteger(desktopPid) || desktopPid <= 0) return 'VM activity to be confirmed';
   if (process.platform === 'darwin') {
     // The VZ service itself is reparented to launchd. Its store-vm-engine
     // controller is a direct child of the exact Desktop asked to retire.
@@ -580,16 +551,18 @@ function guestRestartHold(installed, desktopPid) {
         const processRow = /^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(row);
         if (!processRow) return 'macOS VM activity to be confirmed';
         const [, pid, parent, executable] = processRow;
-        if (Number(parent) === desktopPid && path.basename(executable.trim()) === 'store-vm-engine')
+        if (Number(parent) === desktopPid && ['store-vm-engine', 'tart'].includes(path.basename(executable.trim())))
           return 'the running macOS VM to stop';
-        if (Number(pid) === desktopPid) foundDesktop = true;
+        if (Number(pid) === desktopPid) foundDesktop = executable.trim() === installed.executable;
       }
       return foundDesktop ? null : 'macOS VM activity to be confirmed';
     } catch { return 'macOS VM activity to be confirmed'; }
   }
-  if (process.platform !== 'win32') return null;
+  if (process.platform !== 'win32') return 'VM activity to be confirmed';
   const powershell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe');
   const script = `$ErrorActionPreference = 'Stop'
+    $owner = Get-CimInstance Win32_Process -Filter ('ProcessId=' + $env:AGLIT_DESKTOP_PID)
+    if (!$owner -or $owner.ExecutablePath -ne $env:AGLIT_DESKTOP_EXE) { 'unknown'; return }
     $engines = @(Get-CimInstance Win32_Process -Filter "Name='openvmm.exe'")
     if (@($engines | Where-Object { $_.ParentProcessId -eq [int]$env:AGLIT_DESKTOP_PID -or $_.ExecutablePath -eq $env:AGLIT_GUEST_ENGINE }).Count) { 'active' }
     elseif (@($engines | Where-Object { !$_.ExecutablePath }).Count) { 'unknown' }
@@ -598,7 +571,7 @@ function guestRestartHold(installed, desktopPid) {
     const state = execFileSync(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], {
       encoding: 'utf8', timeout: 15000, maxBuffer: 65536, windowsHide: true,
       env: {...process.env, PSModulePath: path.join(path.dirname(powershell), 'Modules'), AGLIT_DESKTOP_PID: String(desktopPid),
-        AGLIT_GUEST_ENGINE: path.join(path.dirname(installed.executable), 'resources', 'windows-openvmm', 'openvmm.exe')},
+        AGLIT_DESKTOP_EXE: installed.executable, AGLIT_GUEST_ENGINE: path.join(path.dirname(installed.executable), 'resources', 'windows-openvmm', 'openvmm.exe')},
     }).trim();
     if (state === 'clear') return null;
     if (state === 'active') return 'the running Windows VM to stop';
@@ -932,31 +905,22 @@ async function activatePreparedUpdate({prepared, installed, cli, cancelled, sele
         const guestHold = guestRestartHold(installed, original.pid);
         if (guestHold) return stageForNextLaunch({busyReason: guestHold});
         if (ready?.restartOnUpdate !== true || ready.pid !== original.pid) {
-          // A Desktop that cannot restart for updates would otherwise keep an
-          // old build for as long as it runs. Once the update is overdue and the
-          // Desktop is idle, stop it here and activate the staged generation.
-          if (!overdueIdleRestart(installed, ready, original)) return stageForNextLaunch();
-          writeJson(transaction, {...before, retirementRequested: true, forcedRetirement: true});
-          process.stderr.write('Aglit update overdue since ' + new Date(stagedSince(installed)).toISOString() +
-            '; Desktop ' + original.pid + ' is idle and cannot restart itself, stopping it to apply Desktop ' + runtime.version + '.\n');
-          require('./runtime-preparation.cjs').assertPrepared(preparedRuntime, runtime.executable, runtime);
-          timing.mark('prepareSent');
-          try { process.kill(original.pid, 'SIGTERM'); } catch { /* Already gone. */ }
-        } else {
-          writeJson(transaction, {...before, retirementRequested: true});
-          require('./runtime-preparation.cjs').assertPrepared(preparedRuntime, runtime.executable, runtime);
-          timing.mark('prepareSent');
-          const closing = await control(config, 'update-prepare');
-          // A genuine same-occurrence busy denial stages the existing candidate;
-          // it never acknowledges a quit or retires the running Desktop.
-          if (closing?.busy === true) {
-            need(closing.pid === original.pid && closing.quitting === false,
-              'The original Desktop did not confirm a deferred restart');
-            return stageForNextLaunch(closing);
-          }
-          need(closing?.quitting === true && closing.pid === original.pid, 'The original Desktop did not accept the restart');
-          timing.mark('quittingAcknowledged');
+          // Silence or an old protocol cannot authorize termination of a VM owner.
+          return stageForNextLaunch({busyReason: 'a normal Desktop exit or confirmed restart handoff'});
         }
+        writeJson(transaction, {...before, retirementRequested: true});
+        require('./runtime-preparation.cjs').assertPrepared(preparedRuntime, runtime.executable, runtime);
+        timing.mark('prepareSent');
+        const closing = await control(config, 'update-prepare');
+        // A genuine same-occurrence busy denial stages the existing candidate;
+        // it never acknowledges a quit or retires the running Desktop.
+        if (closing?.busy === true) {
+          need(closing.pid === original.pid && closing.quitting === false,
+            'The original Desktop did not confirm a deferred restart');
+          return stageForNextLaunch(closing);
+        }
+        need(closing?.quitting === true && closing.pid === original.pid, 'The original Desktop did not accept the restart');
+        timing.mark('quittingAcknowledged');
         // The API and its native controller can continue closing after the
         // app acknowledges the restart. Keep waiting for the original process.
         const deadline = Date.now() + 45_000;
@@ -1123,4 +1087,4 @@ function startWorker(runtimePid) {
   if (installation.miniComputer) env.AGLIT_CLI_MINI_COMPUTER = '1';
   const child = spawn(process.execPath, [script, String(runtimePid)], {detached: true, windowsHide: true, env, stdio: ['ignore', log, log]}); child.on('error', () => {}); child.unref(); fs.closeSync(log);
 }
-module.exports = {localBuildBundle, updateFromBuild, compareVersions, state, initialize, delegate, manifest, bootstrap, adoptBootstrap, status, update, ensureWorker, stopWorker, prepareUninstall, lock, writeJson, privateJson, live, stage, settings, runtimeStopped, rememberStatus, refreshWindowsLaunchers, recoverActivation, runtimeVersion, runtimeTag, releaseManifests, validateInstalledGraph};
+module.exports = {guestRestartHold, localBuildBundle, updateFromBuild, compareVersions, state, initialize, delegate, manifest, bootstrap, adoptBootstrap, status, update, ensureWorker, stopWorker, prepareUninstall, lock, writeJson, privateJson, live, stage, settings, runtimeStopped, rememberStatus, refreshWindowsLaunchers, recoverActivation, runtimeVersion, runtimeTag, releaseManifests, validateInstalledGraph};

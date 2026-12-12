@@ -32,6 +32,13 @@ function report(event, target, reason) {
   process.stderr.write(JSON.stringify({component: 'desktop-startup-watchdog', at: new Date().toISOString(), event, pid: target?.pid, reason}) + '\n');
 }
 
+function canRetire(target) {
+  const reason = require('./updates.cjs').guestRestartHold(
+    { executable: target.command.slice(0, -' --computer-use'.length) }, target.pid);
+  if (reason) report('retirement-deferred', target, reason);
+  return !reason && present(target);
+}
+
 function arm(target) {
   try {
     const log = fs.openSync(path.join(installation.root, 'runtime.log'), 'a', 0o600);
@@ -88,7 +95,7 @@ async function watch(target, executable, retry = false) {
           const final = await status();
           if (final?.pid || liveness() || superseded() || !present(target)) return;
           report('startup-timeout', target, retry ? 'retry-exhausted' : 'no-authenticated-sdk-status');
-          if (retry) return;
+          if (retry || !canRetire(target)) return;
           process.kill(target.pid, 'SIGKILL');
           const exitDeadline = Date.now() + 10000;
           while (present(target) && Date.now() < exitDeadline) await delay(250);
@@ -131,7 +138,7 @@ async function retireOlder(target, executable, lockFile, updates) {
           if (!recovered.accepted || recovered.runtimePid !== target.pid || !current() || activating()) return;
         }
         for (const candidate of older) {
-          if (!present(candidate)) continue;
+          if (!present(candidate) || !canRetire(candidate)) continue;
           try { process.kill(candidate.pid, 'SIGTERM'); }
           catch (error) { if (error.code !== 'ESRCH') throw error; }
         }
@@ -140,6 +147,7 @@ async function retireOlder(target, executable, lockFile, updates) {
         if (!present(target)) return;
         for (const candidate of older) {
           if (present(candidate)) {
+            if (!canRetire(candidate)) continue;
             try { process.kill(candidate.pid, 'SIGKILL'); }
             catch (error) { if (error.code !== 'ESRCH') throw error; }
           }

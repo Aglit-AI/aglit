@@ -20,6 +20,7 @@ export const isCustomerMacStoreRuntime = () => process.platform === 'darwin' && 
 const execute = promisify(execFile);
 const admittedPackages = new WeakSet<object>();
 const importingIds=new Set<string>(),activeVmIds=new Set<string>(),recoveringIds=new Set<string>();
+export const hasLiveMacVmEngine = () => activeVmIds.size > 0 || importingIds.size > 0 || recoveringIds.size > 0;
 export const isAdmittedMacVmRuntime=(value:unknown):value is Readonly<AdmittedMacStoreRuntime>=>process.platform==='darwin'&&!!value&&typeof value==='object'&&admittedPackages.has(value);
 export const isAdmittedCustomerMacStoreRuntime=(value:unknown):value is Readonly<AdmittedMacStoreRuntime>=>isAdmittedMacVmRuntime(value)&&value.mode==='store'&&isCustomerMacStoreRuntime();
 export interface AdmittedMacStoreRuntime {readonly mode:'store'|'desktop';readonly vmRoot:string;readonly helper:string;readonly readBootstrapArchive:()=>Buffer;readonly bootstrapResources:string;readonly bootstrapArchiveSha256:string;readonly bootstrapSha256:string;readonly bootstrapArchiveBytes:number;readonly bootstrapBytes:number}

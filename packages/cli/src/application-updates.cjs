@@ -60,6 +60,9 @@ async function activateApplication(archive) {
   if (expectedSource !== undefined && prepared.source !== expectedSource)
     throw Error('Prepared application source differs from the Windows Staging Pipeline source');
   if (prepared.source === before.source) return { updated: false, source: before.source, nativeUpdated: false };
+  // Older Desktop builds activate by relaunching without checking guest custody.
+  const hold = require('./updates.cjs').guestRestartHold(installation.readInstallation(), original.pid);
+  if (hold) return { updated: false, deferred: true, reason: hold, source: before.source };
   const activated = await control(config, 'application-activate', { archive_sha256: hash });
   if (activated.busy) return { updated: false, deferred: true, reason: 'active-runtime-work', source: before.source };
   if (!activated.activated) throw Error('Application activation was not acknowledged');
