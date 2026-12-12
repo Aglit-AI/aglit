@@ -11,7 +11,8 @@ function reportDeferred(error) {
   process.stderr.write('Aglit automatic update deferred (' + errorReason(error) + '); current runtime and profile preserved.\n');
 }
 const config = path.join(installation.profile, 'ipc/sdk-ipc.json');
-const checkInterval = (installation.environment.name === 'staging' ? 1 : 15) * 60000;
+const productionInterval = 15 * 60000;
+const checkInterval = installation.environment.name === 'staging' ? 60000 : productionInterval;
 // Written by the runtime (computer-use-update.ts) just before it quits for an update.
 const restartFile = path.join(installation.root, 'update-restart.json');
 const RELAUNCH_GRACE_MS = 15000, RELAUNCH_RETRY_MS = 60000;
@@ -101,7 +102,7 @@ async function main() {
   if (!unlock) return;
   let replacement = null;
   try {
-    let nextCheck = 0, unreachableSince = null, nextRelaunch = 0;
+    let nextCheck = 0, diskRetry = checkInterval, unreachableSince = null, nextRelaunch = 0;
     for (;;) {
       let originalLives;
       try {
@@ -167,10 +168,20 @@ async function main() {
         nextCheck = Date.now() + checkInterval;
         try {
           const result = await updates.update({cliFirst: true});
+          diskRetry = checkInterval;
           if (result.runtimePid && result.runtimePid !== expectedPid) { replacement = result.runtimePid; return; }
           if (result.updated) { replacement = expectedPid; return; }
           if (result.deferred) nextCheck = Date.now() + 60000;
         } catch (error) {
+          // A failed extraction can outlast the check interval. Count from
+          // rollback, and keep probing Desktop liveness between attempts.
+          if (error?.code === 'ENOSPC' || error?.cause?.code === 'ENOSPC') {
+            nextCheck = Date.now() + diskRetry;
+            process.stderr.write('Aglit updater ran out of disk space. Retrying in ' + diskRetry / 60000 + ' min.\n');
+            diskRetry = Math.min(2 * diskRetry, productionInterval);
+          } else {
+            diskRetry = checkInterval;
+          }
           reportDeferred(error);
         }
       }
