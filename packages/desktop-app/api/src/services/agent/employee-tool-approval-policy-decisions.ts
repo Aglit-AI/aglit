@@ -343,25 +343,20 @@ export const approvalDecisionMethods = {
       return false;
     }
 
+    // This synchronous exemption is only for this session's own files.
+    // Probing a project share here blocks Desktop from serving its SMB traffic.
+    // Other paths go through normal approval and the async viewer's grants.
+    const inSession = (candidate: string) => [...approvedSessionRoots].some(root => {
+      const relative = path.relative(root, candidate);
+      return !relative.startsWith('..') && !path.isAbsolute(relative);
+    });
+
     for (const candidatePath of candidatePaths) {
       const resolvedCandidatePath = path.isAbsolute(candidatePath)
         ? path.resolve(candidatePath)
         : path.resolve(absoluteSessionPath, candidatePath);
+      if (!inSession(resolvedCandidatePath)) continue;
 
-      const parsedSessionPath = extractAgentSessionFromPath(resolvedCandidatePath);
-      if (
-        parsedSessionPath?.employeeId === params.employeeId &&
-        parsedSessionPath.sessionId === requestSessionId
-      ) {
-        approvedSessionRoots.add(parsedSessionPath.sessionRoot);
-        try {
-          approvedSessionRoots.add(fs.realpathSync.native(parsedSessionPath.sessionRoot));
-        } catch {
-          // Best effort only.
-        }
-      }
-
-      const normalizedCandidatePaths = new Set<string>([resolvedCandidatePath]);
       try {
         const stats = fs.statSync(resolvedCandidatePath);
         if (requiresFileTarget && !stats.isFile()) {
@@ -370,23 +365,10 @@ export const approvalDecisionMethods = {
         if (!requiresFileTarget && !stats.isFile() && !stats.isDirectory()) {
           continue;
         }
-        normalizedCandidatePaths.add(fs.realpathSync.native(resolvedCandidatePath));
-      } catch {
-        if (requiresFileTarget) {
-          continue;
-        }
-        // Search operations may target session-relative paths that do not exist yet.
-        // We still allow these as long as lexical containment checks keep them inside
-        // the active session folder.
-      }
-
-      for (const sessionRoot of approvedSessionRoots) {
-        for (const normalizedCandidatePath of normalizedCandidatePaths) {
-          const relativePath = path.relative(sessionRoot, normalizedCandidatePath);
-          if (!relativePath.startsWith('..') && !path.isAbsolute(relativePath)) {
-            return true;
-          }
-        }
+        if (inSession(fs.realpathSync.native(resolvedCandidatePath))) return true;
+      } catch (error) {
+        // Search may target a missing path inside the session.
+        if (!requiresFileTarget && (error as NodeJS.ErrnoException).code === 'ENOENT') return true;
       }
     }
 

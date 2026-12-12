@@ -215,7 +215,7 @@ export class FileProvider implements FirstPartyToolProvider {
             });
             continue;
           }
-          const liveStreamReference = this.resolveLiveStreamReferenceForFileView({
+          const liveStreamReference = await this.resolveLiveStreamReferenceForFileView({
             baseMeta: meta,
             filePath: assetEntry.filePath,
             assetEvent: assetEntry.assetEvent,
@@ -371,11 +371,11 @@ export class FileProvider implements FirstPartyToolProvider {
     });
   }
 
-  private resolveLiveStreamReferenceForFileView(params: {
+  private async resolveLiveStreamReferenceForFileView(params: {
     baseMeta: Record<string, unknown>;
     filePath: string;
     assetEvent: Record<string, unknown>;
-  }): LiveStreamReference | null {
+  }): Promise<LiveStreamReference | null> {
     const { baseMeta, filePath, assetEvent } = params;
     const assetMetadata =
       assetEvent.metadata && typeof assetEvent.metadata === 'object'
@@ -396,16 +396,6 @@ export class FileProvider implements FirstPartyToolProvider {
         return;
       }
       candidatePaths.add(trimmed);
-      try {
-        if (fs.existsSync(trimmed)) {
-          const resolved = fs.realpathSync(trimmed);
-          if (resolved && typeof resolved === 'string') {
-            candidatePaths.add(resolved);
-          }
-        }
-      } catch {
-        // Best effort only; use original path when realpath fails.
-      }
     };
 
     addPath(filePath);
@@ -420,6 +410,16 @@ export class FileProvider implements FirstPartyToolProvider {
       const reference = this.parseLiveStreamReferenceFromPath(candidate);
       if (reference) {
         return reference;
+      }
+    }
+    // Resolve aliases only if no literal path identifies a browser stream.
+    for (const candidate of candidatePaths) {
+      try {
+        const resolved = await fs.promises.realpath(candidate);
+        const reference = this.parseLiveStreamReferenceFromPath(resolved);
+        if (reference) return reference;
+      } catch {
+        // Missing or disconnected paths have no stream to annotate.
       }
     }
     return null;
