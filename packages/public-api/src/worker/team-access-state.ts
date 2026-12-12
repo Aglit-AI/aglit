@@ -264,6 +264,7 @@ function normalizeInviteLinkPatterns(values: unknown): string[] {
 export function resolveSquadParticipantEmails(
   policy: TeamPolicy,
   resource: { teamId: string; companyId?: string; ownerEmail: string } | undefined,
+  includeStarter = false,
 ): string[] {
   if (!resource?.teamId || policy.retiredBy || resource.teamId !== policy.teamId ||
       resource.companyId !== policy.companyId) return [];
@@ -272,7 +273,10 @@ export function resolveSquadParticipantEmails(
   const accepted = new Set(policy.members.filter(hasAcceptedTeamAccess).map(member => member.email));
   if (!singleEmail(ownerEmail) || !accepted.has(ownerEmail)) return [];
 
+  // Only delivery authorization needs the verified starter. The participant
+  // endpoint continues to return squadmates only.
   const participants = new Set<string>();
+  if (includeStarter) participants.add(ownerEmail);
   for (const squad of policy.squads ?? []) {
     if (!squad.memberEmails.includes(ownerEmail)) continue;
     for (const email of squad.memberEmails) {
@@ -284,7 +288,7 @@ export function resolveSquadParticipantEmails(
 
 export async function readCurrentSquadParticipantEmails(
   env: ComputerIdentityEnv,
-  target: Readonly<{ deviceId: string; sessionId: string; verifiedSignerFingerprint: string }>,
+  target: Readonly<{ deviceId: string; sessionId: string; verifiedSignerFingerprint: string; includeStarter?: boolean }>,
   scope: SignedSquadCreationScope | undefined,
   trustedWorkerKey: KeyObject,
 ): Promise<string[]> {
@@ -301,7 +305,7 @@ export async function readCurrentSquadParticipantEmails(
   const stub = namespace.get(namespace.idFromName(`team-access:v1:${team.companyId}:${team.teamId}`)) as unknown as
     Pick<TeamAccessDurableObject, 'existingPolicy'>;
   const policy = await stub.existingPolicy() as TeamPolicy | undefined;
-  return policy ? resolveSquadParticipantEmails(policy, scope) : [];
+  return policy ? resolveSquadParticipantEmails(policy, scope, target.includeStarter) : [];
 }
 
 /** Remove all old per-agent grants. Historical records remain in the access audit. */
