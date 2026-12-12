@@ -54,7 +54,6 @@ import { TaskChecklistProgress } from './TaskChecklistProgress';
 import {
   type ParentTaskLabel,
   TaskCompactMetadata,
-  formatTaskDuration,
   getTaskAssigneeName,
 } from './TaskCompactMetadata';
 import { isTaskSummaryFocused } from './taskFocus';
@@ -139,6 +138,7 @@ type TaskBoardPanelProps = {
   issueKeyBySummaryId?: Map<string, string>;
   visibleColumnIds?: TaskStatusBucket[];
   showColumnTotals?: boolean;
+  onAttentionCount?: (count: number | null) => void;
   compactCards?: boolean;
   parentTaskLabels?: Map<string, ParentTaskLabel>;
   assigneeNames?: Map<string, string>;
@@ -751,9 +751,7 @@ const formatTaskReferences = (
 
 function TaskColumnTotals({ items }: { items: P1ChatConversationSummary[] }) {
   let estimatedCost = 0;
-  let recordedDuration = 0;
   let hasCost = false;
-  let hasDuration = false;
   let costComplete = true;
   for (const item of items) {
     const task = asRecord(getSummaryContext(item)?.task);
@@ -765,29 +763,13 @@ function TaskColumnTotals({ items }: { items: P1ChatConversationSummary[] }) {
     } else if (usage) {
       costComplete = false;
     }
-    const duration = task?.runDurationMs;
-    if (typeof duration === 'number' && Number.isFinite(duration) && duration >= 0) {
-      recordedDuration += duration;
-      hasDuration = true;
-    }
   }
-  const showCost = isModelCostVisible() && hasCost && costComplete;
-  if (!showCost && !hasDuration) return null;
+  if (!isModelCostVisible() || !hasCost || !costComplete) return null;
   return (
-    <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-xs font-normal tabular-nums text-neutral-500">
-      {showCost ? (
-        <span className="inline-flex items-center gap-1" title="Estimated model cost (USD)">
-          <Database className="size-3" aria-hidden="true" />
-          <span className="sr-only">Estimated model cost: </span>{formatUsageCost(estimatedCost)}
-        </span>
-      ) : null}
-      {hasDuration ? (
-        <span className="inline-flex items-center gap-1" title="Total recorded run time">
-          <Clock3 className="size-3" aria-hidden="true" />
-          <span className="sr-only">Recorded run time: </span>{formatTaskDuration(recordedDuration)}
-        </span>
-      ) : null}
-    </div>
+    <span className="flex items-center gap-1 text-xs font-normal tabular-nums text-neutral-500" title="Estimated model cost (USD)">
+      <Database className="size-3" aria-hidden="true" />
+      <span className="sr-only">Estimated model cost: </span>{formatUsageCost(estimatedCost)}
+    </span>
   );
 }
 
@@ -889,7 +871,7 @@ const buildColumns = (
     },
     {
       id: 'paused',
-      title: 'Needs attention · Whole team',
+      title: 'Needs attention',
       icon: <AlertCircle className="h-4 w-4" />,
       items: sortItems(blocked, 'paused'),
     },
@@ -920,6 +902,7 @@ export function TaskBoardPanel({
   issueKeyBySummaryId: providedIssueKeyBySummaryId,
   visibleColumnIds,
   showColumnTotals = false,
+  onAttentionCount,
   compactCards = false,
   parentTaskLabels,
   assigneeNames,
@@ -997,6 +980,13 @@ export function TaskBoardPanel({
       ),
     [columns, visibleColumnIdSet]
   );
+  // Use the column the user can see, including optimistic task moves.
+  const attentionCount = visibleColumns.find(column => column.id === 'paused')?.items.length ?? 0;
+  React.useLayoutEffect(() => {
+    if (!onAttentionCount) return;
+    onAttentionCount(attentionCount);
+    return () => onAttentionCount(null);
+  }, [attentionCount, onAttentionCount]);
   const boardScrollRef = React.useRef<HTMLDivElement>(null);
   const draggedTask = React.useRef<{ summary: P1ChatConversationSummary; source: TaskStatusBucket } | null>(null);
   const movingTask = React.useRef(false);
