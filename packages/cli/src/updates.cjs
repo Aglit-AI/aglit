@@ -860,7 +860,7 @@ async function update({check = false, channel, cliFirst = false} = {}) {
           writeJson(pendingFile, staged);
           prepared = staged;
         });
-      }, {temporaryRuntime: installation.environment.name === 'staging'});
+      }, {temporaryRuntime: ['staging', 'production'].includes(installation.environment.name)});
     }
     const result = await activatePreparedUpdate({prepared, installed, cli, cancelled, selected, policy});
     return cliAvailable && result.deferred ? {...result, updated: true, version: cli.version, runtimeUpdated: false} : result;
