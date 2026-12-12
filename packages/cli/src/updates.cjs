@@ -329,7 +329,7 @@ function npmEntry() {
   if (process.platform !== 'win32' && fs.existsSync(nearby)) return fs.realpathSync(nearby);
   throw Error('npm must be installed with Node.js to update Aglit');
 }
-async function stage(cli, parent, offeredRuntime, cliOnly = false, accept = value => value) {
+async function stage(cli, parent, offeredRuntime, cliOnly = false, accept = value => value, {temporaryRuntime = false} = {}) {
   need(cli.name === '@aglit-ai/cli' && (cli.bin?.aglit === 'bin/aglit.cjs' || cli.bin?.['aglit-staging'] === 'bin/aglit.cjs') && !/-runtime\.(?:darwin-arm64|win32-x64)/.test(cli.version), 'Selected npm version is not the Aglit CLI launcher');
   const manifests = cliOnly ? [{...cli, installName: '@aglit-ai/cli'}] : await releaseManifests(cli, offeredRuntime);
   const runtime = manifests[1];
@@ -344,7 +344,23 @@ async function stage(cli, parent, offeredRuntime, cliOnly = false, accept = valu
       try {
         if (fs.existsSync(path.join(installation.root, 'updater-stop.json'))) cancellation.abort();
         const signal = AbortSignal.any([cancellation.signal, AbortSignal.timeout(30 * 60000)]);
-        await require('./runtime-download.cjs').stageRegistryPackages(directory, manifests, signal);
+        // A CLI generation outlives the download. Keep update-only parts out of
+        // its dependency tree and release them once the assembled ZIP verifies.
+        let runtimeRoot = directory;
+        if (temporaryRuntime && runtime) {
+          const scratch = fs.mkdtempSync(path.join(directory, 'download-'));
+          const original = fs.lstatSync(scratch);
+          runtimeRoot = scratch;
+          result.runtimeDirectory = path.join(scratch, 'node_modules', runtime.installName);
+          result.releaseDownload = async () => {
+            installation.canonical(scratch);
+            const current = fs.lstatSync(scratch);
+            need(current.isDirectory() && current.dev === original.dev && current.ino === original.ino,
+              'Runtime download directory changed');
+            await fs.promises.rm(scratch, {recursive: true, maxRetries: 3, retryDelay: 100});
+          };
+        }
+        await require('./runtime-download.cjs').stageRegistryPackages(directory, manifests, signal, runtimeRoot);
         return accept(result);
       } finally { clearInterval(timer); }
     }
@@ -837,12 +853,14 @@ async function update({check = false, channel, cliFirst = false} = {}) {
         need(bundle && compareVersions(bundle.release.version, installed.version) > 0, 'Desktop update would not advance this computer');
         const generations = path.join(installation.root, 'runtimes'); fs.mkdirSync(generations, {recursive: true, mode: 0o700});
         await require('./staging-directory.cjs').withStagingDirectory(generations, bundle.release.version + '-', async generation => {
-          const runtime = await installation.stageRuntime(bundle, path.join(generation, 'runtime'), installed.windowsSigningPolicy === 'unsigned-user-accepted'); cancelled();
+          const runtime = await installation.stageRuntime(bundle, path.join(generation, 'runtime'),
+            installed.windowsSigningPolicy === 'unsigned-user-accepted', pending.releaseDownload);
+          cancelled();
           const staged = {kind: 'aglit-cli-pending-update-v1', cliVersion: cli.version, runtimeVersion: runtime.version, previousArchive: installed.sha256, candidate, runtime};
           writeJson(pendingFile, staged);
           prepared = staged;
         });
-      });
+      }, {temporaryRuntime: installation.environment.name === 'staging'});
     }
     const result = await activatePreparedUpdate({prepared, installed, cli, cancelled, selected, policy});
     return cliAvailable && result.deferred ? {...result, updated: true, version: cli.version, runtimeUpdated: false} : result;

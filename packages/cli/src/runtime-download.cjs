@@ -302,10 +302,10 @@ async function extractRegistryPackage(manifest, destination, files, limit = arch
   return readIdentity(destination, manifest);
 }
 
-async function stageRegistryPackages(directory, manifests, signal) {
+async function stageRegistryPackages(directory, manifests, signal, runtimeRoot = directory) {
   for (const [index, manifest] of manifests.entries()) {
     need(dependencyNames.test(manifest.installName), 'Invalid npm package destination');
-    const target = path.join(directory, 'node_modules', manifest.installName);
+    const target = path.join(index ? runtimeRoot : directory, 'node_modules', manifest.installName);
     if (!index) {
       const identity = await extractRegistryPackage(manifest, target, null, archiveLimit, signal);
       unpackVendors(target, identity);
