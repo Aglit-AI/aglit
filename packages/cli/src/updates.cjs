@@ -879,9 +879,9 @@ async function update({check = false, channel, cliFirst = false} = {}) {
     cancelled();
     const cliAvailable = compareVersions(latestCli.version, currentVersion) > 0;
     const pendingFile = path.join(installation.root, 'pending-update.json');
-    // A different Desktop would replace the pending record and strand its
-    // unpacked tree on every release. Keep the pair together until the VM
-    // releases the restart. Same-Desktop CLI advances still use normal rebind.
+    // Replacing a VM-held pending record strands the unpacked Desktop. Even
+    // the same Desktop needs a fresh unpack on a CLI change if the old worker
+    // recorded no tree digest. Allow verified pairs to rebind as usual.
     if (cliFirst && process.platform === 'win32' && fs.existsSync(pendingFile)) {
       const pending = privateJson(pendingFile);
       if (pending.kind === 'aglit-cli-pending-update-v1' && pending.activation === 'next-launch' &&
@@ -889,7 +889,9 @@ async function update({check = false, channel, cliFirst = false} = {}) {
           pending.waiting?.reason === 'the running Windows VM to stop') {
         const {runtimeCoordinate, runtimePin} = require('./environment.cjs');
         const offered = runtimeCoordinate(runtimePin(latestCli, 'win32-x64'), 'win32-x64');
-        if (offered !== pending.runtimeVersion && compareVersions(offered, installed.version) > 0) {
+        const nextCliVersion = cliAvailable ? latestCli.version : currentVersion;
+        const cannotRebind = pending.cliVersion !== nextCliVersion && !pending.windowsPendingSha256;
+        if ((offered !== pending.runtimeVersion || cannotRebind) && compareVersions(offered, installed.version) > 0) {
           const running = await control(path.join(installation.profile, 'ipc/sdk-ipc.json'), 'status');
           if (running?.version !== installed.version || guestRestartHold(installed, running.pid))
             return {updated: false, deferred: true, reason: 'windows-vm-holds-pending-update'};
