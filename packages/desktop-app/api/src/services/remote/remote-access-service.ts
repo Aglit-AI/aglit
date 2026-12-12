@@ -94,6 +94,7 @@ export class RegistrationError extends Error {
 import {
   getDetailedDeviceInfo,
   getManagedRemoteAccessDeviceOverrides,
+  getRegisteredComputerDisplayName,
   type RegisteredDevicePlatform,
   type RegisteredDeviceSpecs,
 } from './registered-device-info';
@@ -597,7 +598,9 @@ export class RemoteAccessService extends EventEmitter {
     const generation=this.companyRelayGeneration;
     if(!this.companyRelay){
       await this.assertAnywhereAccessSubscription(userId);
+      recordDesktopStartupPhase('remote_registration_started');
       await this.refreshUserRemoteAccessDevice(userId);
+      recordDesktopStartupPhase('remote_registration_returned');
       const identity=await this.getOrGenerateAppRSAKeypair();
       const deviceId=await this.getRegisteredDeviceId();
       if(this.currentRelayOrigin()!==origin||generation!==this.companyRelayGeneration)throw new Error('Account server changed during enrollment');
@@ -610,6 +613,7 @@ export class RemoteAccessService extends EventEmitter {
     const owned=this.companyRelay;
     try { if(!owned.transport.connected) await owned.transport.ready; }
     catch(error){ if(this.companyRelay===owned)this.stopCompanyRelay(); throw error; }
+    recordDesktopStartupPhase('remote_transport_ready');
     if (this.privateRoutePolicy?.provider === 'relay' && this.privateRoutePolicy.shared &&
         !await this.checkRegisteredDeviceHealth()) {
       if (this.companyRelay === owned) this.stopCompanyRelay();
@@ -1088,7 +1092,7 @@ export class RemoteAccessService extends EventEmitter {
     return deviceId;
   }
 
-  private async getRegisteredDeviceInfo(): Promise<RegisteredRemoteAccessDeviceInfo> {
+  private async getRegisteredDeviceIdentity() {
     const deviceId = await this.getRegisteredDeviceId();
     const employee = await container.resolve<{ getInstalledEmployee(): Promise<{ name: string }> }>('EmployeeManagementService')
       .getInstalledEmployee().catch(async error => {
@@ -1100,7 +1104,11 @@ export class RemoteAccessService extends EventEmitter {
             !await this.storageManager.get('customer-local-guest-configuration-v1', 'agent')) return null;
         throw error;
       });
-    const info = await getDetailedDeviceInfo(this.getDevelopmentEmployeeName() ?? employee?.name ?? os.hostname().replace(/\.local$/, ''));
+    return { deviceId, employeeName: employee?.name };
+  }
+  private async getRegisteredDeviceInfo(): Promise<RegisteredRemoteAccessDeviceInfo> {
+    const { deviceId, employeeName } = await this.getRegisteredDeviceIdentity();
+    const info = await getDetailedDeviceInfo(this.getDevelopmentEmployeeName() ?? employeeName ?? os.hostname().replace(/\.local$/, ''));
     return {
       ...info,
       deviceId,
@@ -1326,13 +1334,13 @@ export class RemoteAccessService extends EventEmitter {
       }
 
       const removed = await this.storageManager.get<{deviceId:string}>('remote-access/removed-employees',userId);
-      if (removed?.deviceId === (await this.getRegisteredDeviceInfo()).deviceId) { await this.stopUserRemoteAccessRuntime(); return; }
+      if (removed?.deviceId === (await this.getRegisteredDeviceIdentity()).deviceId) { await this.stopUserRemoteAccessRuntime(); return; }
       const managedRuntime = this.isManagedRemoteAccessRuntime();
       const isEnabled = managedRuntime || (await this.getUserRemoteAccessSetting(userId));
-      const hasAnywhereAccess = managedRuntime || (await this.anyUserHasAnywhereAccessEnabled());
-      shouldKeepRetrying = isEnabled || hasAnywhereAccess;
-      this.agentTunnelProvisioningAllowed = isEnabled || hasAnywhereAccess;
-      if (!isEnabled && !hasAnywhereAccess) {
+      const hasAnywhereAccess = isEnabled || (await this.anyUserHasAnywhereAccessEnabled());
+      shouldKeepRetrying = hasAnywhereAccess;
+      this.agentTunnelProvisioningAllowed = hasAnywhereAccess;
+      if (!hasAnywhereAccess) {
         verboseLog(
           `ℹ️ [RemoteAccess] User remote access is disabled for ${userId} and user does not have anywhere access enabled; skipping tunnel ensure`
         );
@@ -1960,7 +1968,7 @@ export class RemoteAccessService extends EventEmitter {
     const path = (route.target === 'api' ? '/api' : '') + route.pathTemplate;
     const { sharedRelayProtocol } = require('../../../../../host-setup-shared/src/remote-relay/connector.cjs');
     try {
-      const device = await this.getRegisteredDeviceInfo();
+      const device = await this.getRegisteredDeviceIdentity();
       const key = await this.getOrGenerateAppRSAKeypair();
       const fetchImpl = (await getFetch()) as typeof fetch;
       const probe = () => signedManagedDeviceRequest({
@@ -2040,7 +2048,9 @@ export class RemoteAccessService extends EventEmitter {
       phase = 'local-server';
       await this.ensureRemoteChatServer();
       phase = 'device-registration';
+      recordDesktopStartupPhase('remote_registration_started');
       await this.refreshUserRemoteAccessDevice(userId);
+      recordDesktopStartupPhase('remote_registration_returned');
       this.userRemoteAccessUserId = userId;
       this.privateDevelopmentReachable = false;
       phase = 'device-identity';
@@ -2159,7 +2169,8 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   private async checkRegisteredDeviceHealth(): Promise<boolean> {
-    const registeredDevice = await this.getRegisteredDeviceInfo();
+    recordDesktopStartupPhase('remote_health_started');
+    const registeredDevice = await this.getRegisteredDeviceIdentity();
     const key = await this.getOrGenerateAppRSAKeypair();
     return (await this.probeRegisteredDeviceHealth(registeredDevice.deviceId, key.privateKey)).success === true;
   }
@@ -7605,6 +7616,8 @@ export class RemoteAccessService extends EventEmitter {
   private async enableUserRemoteAccess(userId: string): Promise<string> {
     if (!this.ensureWorkerModeEnabled('user remote access enable')) throw Error('Worker mode disabled');
     void this.ensureRemoteDesktopTurn(userId);
+    recordDesktopStartupPhase('remote_discovery_started');
+    void getRegisteredComputerDisplayName().catch(() => undefined);
     const existingRelay = this.privateRoutePolicy?.provider === 'relay' ? this.privateRoutePolicy : null;
     const sharedRelay = existingRelay?.shared ? existingRelay : await this.discoverSharedRelayPolicy(userId);
     if (sharedRelay || selectedAccountServerOrigin() || this.canDiscoverPrivateEnvironmentTransport()) {
@@ -7630,6 +7643,7 @@ export class RemoteAccessService extends EventEmitter {
         (this.privateRoutePolicy?.provider === 'relay' ? this.privateRoutePolicy : null);
       if (policy?.provider !== 'relay' && this.privateRoutePolicy?.provider === 'relay') this.stopCompanyRelay();
       this.privateRoutePolicy = policy;
+      recordDesktopStartupPhase('remote_policy_resolved');
       if (policy && policy.provider !== 'relay') {
         if (this.privateRouteStartup) return this.privateRouteStartup;
         const startup = this.enablePrivateRouteAccess(userId, policy);
