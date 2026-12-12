@@ -330,7 +330,9 @@ export function createNativePipelineExecutionAdapter(options: {
         throw Error('Native pipeline return message could not be confirmed.');
       const waiting = receipt.status === 'waiting' && receipt.executionStarted === true &&
         receipt.exitCode === 0 && closed && Boolean(receipt.result);
-      const status = receipt.status === 'interrupted' ? 'interrupted' :
+      // Keep admission distinct from an executed step waiting on its result.
+      const awaitingRunner = receipt.kind === 'command' && receipt.status === 'waiting' && receipt.executionStarted === false;
+      const status = awaitingRunner ? 'waiting' : receipt.status === 'interrupted' ? 'interrupted' :
         (terminal && closed) || waiting ? receipt.status : 'running';
       let logSnapshot;
       try {
@@ -349,6 +351,8 @@ export function createNativePipelineExecutionAdapter(options: {
       return { status, closureConfirmed: closed,
         ...((terminal || waiting || receipt.status === 'interrupted') && closed && receipt.result ? {result:receipt.result} : {}),
         ...(waiting ? { executionStarted: true } : {}),
+        ...(awaitingRunner ? { executionStarted: false, reason: typeof receipt.reason === 'string' && receipt.reason.trim()
+          ? admissionRefusalReason(receipt.reason) : 'waiting for admission' } : {}),
         ...(closed && unstartedFailure && receipt.kind === 'command' &&
           receipt.reason === 'Source attempt cancelled before native preparation' ? {unstartedAdmissionFenced: true} : {}),
         ...(closed && unstartedFailure && receipt.kind === 'command' && receipt.exitCode === undefined &&

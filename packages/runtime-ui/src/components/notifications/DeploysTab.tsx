@@ -187,7 +187,9 @@ export function DeploysTab({ blockedPipelines, onNavigate }: {
         const name = String(pipeline.name || pipeline.packagePath || pipeline.id);
         const nodes: Array<{ key?: string; name?: string }> = Array.isArray(run.nodes) ? run.nodes : [];
         return (run.commands as Array<Record<string, any>>).flatMap(command => {
-          const outcome = typeof command.status === 'string' ? outcomeOf(command.status) : null;
+          const awaitingRunner = command.status === 'running' && typeof command.waitReason === 'string' &&
+            command.waitReason.startsWith('Runner has not started: ');
+          const outcome = awaitingRunner ? 'waiting' : typeof command.status === 'string' ? outcomeOf(command.status) : null;
           const attempt = Array.isArray(command.attempts) ? command.attempts.at(-1) : undefined;
           if (!outcome || (outcome !== 'waiting' && !attempt)) return [];
           const step = nodes.find(node => node.key === command.key)?.name || String(command.key);
