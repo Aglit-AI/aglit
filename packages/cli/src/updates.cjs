@@ -804,6 +804,39 @@ function androidBuildNeedsSpace() {
   return false;
 }
 
+// A Windows CLI release can advance while still pinning the same Desktop.
+// Bind only an updater-owned pending tree to the exact verified registry input.
+// This checks for changes across CLI handoffs. It never replaces publisher verification.
+function windowsPendingDigest(installed, selected, offer, runtime) {
+  return sha(JSON.stringify([installed.executable, installed.sha256, installed.sourceCommit, selected,
+    offer.version, offer.dist.integrity, runtime, installation.runtimeTreeHash(path.dirname(runtime.executable))]));
+}
+function rebindWindowsPending(prepared, installed, selected, cli, offer) {
+  const {runtime, candidate, windowsPendingSha256} = prepared;
+  if (process.platform !== 'win32' || !windowsPendingSha256 || cli.aglitCliVendorBundle !== 1 ||
+      runtime?.windowsSigningPolicy !== 'signed' || runtime.version !== prepared.runtimeVersion ||
+      !candidate?.integrity || candidate.version !== prepared.cliVersion ||
+      compareVersions(cli.version, prepared.cliVersion) <= 0 ||
+      (prepared.policy && prepared.policy.channel !== selected)) return null;
+  const current = state().current;
+  if (current?.version !== cli.version || current.integrity !== cli.dist.integrity) return null;
+  const generation = path.dirname(path.dirname(runtime.executable));
+  if (path.dirname(generation) !== path.join(installation.root, 'runtimes') ||
+      runtime.executable !== path.join(generation, 'runtime', installation.environment.productName + '.exe') ||
+      runtime.executable === installed.executable) return null;
+  validatePointer(candidate);
+  const {runtimePin} = require('./environment.cjs');
+  if (runtimePin(cli, 'win32-x64') !== offer.version) return null;
+  for (const pointer of [candidate, current]) {
+    const manifest = privateJson(path.join(packageDirectory(pointer.directory), 'package.json'));
+    if (manifest.name !== '@aglit-ai/cli' || manifest.aglitCliVendorBundle !== 1 || manifest.version !== pointer.version ||
+        runtimePin(manifest, 'win32-x64') !== offer.version) return null;
+  }
+  if (windowsPendingDigest(installed, selected, offer, runtime) !== windowsPendingSha256) return null;
+  installation.verifyRuntime(runtime.executable, runtime);
+  return {...prepared, cliVersion: cli.version, candidate: current};
+}
+
 async function update({check = false, channel, cliFirst = false} = {}) {
   need(channel === undefined || channels.includes(channel), 'Update channel must be latest, embedded or staging');
   if (check) {
@@ -842,7 +875,21 @@ async function update({check = false, channel, cliFirst = false} = {}) {
       return {updated: cliAvailable, version: cli.version, runtimeVersion: installed.version, ...(cliAvailable ? {runtimeUpdated: false} : {}), softwareRetention: collectSoftwareRetention()};
     const pendingFile = path.join(installation.root, 'pending-update.json');
     let prepared = fs.existsSync(pendingFile) ? privateJson(pendingFile) : null;
-    if (prepared && (prepared.kind !== 'aglit-cli-pending-update-v1' || prepared.cliVersion !== cli.version || prepared.runtimeVersion !== runtimeVersion(latestRuntime) || prepared.previousArchive !== installed.sha256)) prepared = null;
+    if (prepared && (prepared.kind !== 'aglit-cli-pending-update-v1' || prepared.runtimeVersion !== runtimeVersion(latestRuntime) || prepared.previousArchive !== installed.sha256)) prepared = null;
+    if (prepared && prepared.cliVersion !== cli.version) {
+      const rebound = rebindWindowsPending(prepared, installed, selected, cli, latestRuntime);
+      if (rebound) {
+        cancelled();
+        const active = installation.readInstallation();
+        need(!fs.existsSync(path.join(installation.root, 'update-transaction.json')) &&
+          !fs.existsSync(path.join(installation.root, 'update-activation.json')) &&
+          JSON.stringify(privateJson(pendingFile)) === JSON.stringify(prepared) &&
+          active.sha256 === installed.sha256 && active.executable === installed.executable && active.sourceCommit === installed.sourceCommit &&
+          JSON.stringify(state().current) === JSON.stringify(rebound.candidate), 'Pending update selection changed');
+        writeJson(pendingFile, rebound);
+      }
+      prepared = rebound;
+    }
     if (!prepared) {
       if (cliFirst && androidBuildNeedsSpace())
         return {updated: false, deferred: true, reason: 'android-build-in-progress'};
@@ -857,6 +904,11 @@ async function update({check = false, channel, cliFirst = false} = {}) {
             installed.windowsSigningPolicy === 'unsigned-user-accepted', pending.releaseDownload);
           cancelled();
           const staged = {kind: 'aglit-cli-pending-update-v1', cliVersion: cli.version, runtimeVersion: runtime.version, previousArchive: installed.sha256, candidate, runtime};
+          if (process.platform === 'win32' && cli.aglitCliVendorBundle === 1 && runtime.windowsSigningPolicy === 'signed') {
+            try { staged.windowsPendingSha256 = windowsPendingDigest(installed, selected, latestRuntime, runtime); }
+            catch { /* Trees outside the hashing limits remain ineligible for reuse. */ }
+            cancelled();
+          }
           writeJson(pendingFile, staged);
           prepared = staged;
         });
