@@ -3,6 +3,15 @@ const fs = require('node:fs'), path = require('node:path'), crypto = require('no
 const {StringDecoder} = require('node:string_decoder');
 const files = require('./package-receipt-files.cjs');
 
+// Only this fixed diagnostic can leave the Git process. A generic 128 can
+// also mean a transport error, a missing ref, or a corrupt checkout.
+const GITHUB_KEY_REFUSED = 'GitHub denied SSH access to the registered repository on this runner.';
+function githubKeyRefused(error, stderr) {
+  return error.packageCommandExitCode === 128 && error.packageCommandClosed === true &&
+    !error.nativeClosureUnconfirmed && !error.capacityReason &&
+    /^git@github\.com: Permission denied \(publickey\)\.\r?$/m.test(stderr);
+}
+
 /** Fetch updates only Git objects/refs. It is retryable synchronization, not a
  * package execution whose unknown outcome may prohibit another build/publish. */
 async function refreshGitRepository({args, cwd, stateRoot, environment}) {
@@ -39,6 +48,10 @@ async function refreshGitRepository({args, cwd, stateRoot, environment}) {
           if (stream === 'stdout') { bytes += data.length; if (bytes <= 8*1024*1024) output += decoder.write(data); }
         },false);
     } catch (error) {
+      if (githubKeyRefused(error, stderr)) {
+        error.message = GITHUB_KEY_REFUSED;
+        throw error;
+      }
       const transient = /cannot lock ref .*is at [a-f0-9]+ but expected [a-f0-9]+|could not resolve (?:host|hostname)|connection (?:reset|timed out)|remote end hung up unexpectedly|early EOF|requested URL returned error: (?:429|50[0234])/i.test(stderr);
       if (![1, 128].includes(error.packageCommandExitCode) || !error.packageCommandClosed ||
           error.nativeClosureUnconfirmed || error.capacityReason || !transient) throw error;
@@ -64,4 +77,4 @@ async function refreshGitRepository({args, cwd, stateRoot, environment}) {
   }
   return stdout;
 }
-module.exports = {refreshGitRepository};
+module.exports = {refreshGitRepository, githubKeyRefused, GITHUB_KEY_REFUSED};
