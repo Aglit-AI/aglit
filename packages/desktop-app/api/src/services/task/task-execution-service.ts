@@ -10280,7 +10280,13 @@ export class TaskExecutionService {
           result.content
         )}`
       );
-      return { status: 'failed', error: new Error('Tool execution reported error') };
+      // Show known routing failures without copying private tool output into task summaries.
+      const targetFailure = isChatSendMessage && collectToolErrorText(result).some(text =>
+        /^\s*(?:No existing task chat is available on this device|Task chat unavailable in the current workspace|Session '[^'\r\n]+' for agent '[^'\r\n]+' does not exist)\./.test(text)
+      );
+      return { status: 'failed', error: new Error(targetFailure
+        ? 'The task chat was not found on the assigned computer. Check the chat and employee.'
+        : 'Tool execution reported error') };
     }
 
     this.appendLog(
