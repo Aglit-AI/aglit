@@ -138,13 +138,13 @@ export function getDevicePipelineRuntime(): Service {
   if (closing || stopped) throw new Error('Pipeline runtime is shutting down');
   if (runtime) return runtime;
   let agent: ReturnType<typeof createDevicePipelineAgentAdapter> | undefined;
-  const agentRuntime = () => agent ??= createDevicePipelineAgentAdapter();
   const developmentProfile = sourceDevelopmentProfile();
   const storage = container.resolve<FileStorageManager>('StorageManager');
   const scoped = require('../../../../shared/desktop-environment.cjs').packagedDescriptor();
   const stateRoot = developmentProfile ? path.join(developmentProfile, 'pipelines') : process.argv.includes('--computer-use') && !scoped
     ? path.join(os.homedir(), '.aglit-ai', 'pipelines', 'device')
     : path.join(storage.userDataPath, 'pipelines');
+  const agentRuntime = () => agent ??= createDevicePipelineAgentAdapter(container, stateRoot);
   const desktopDev = developmentProfile ? undefined : getDesktopDevControllerSource(stateRoot);
   if (developmentProfile || desktopDev) {
     const profile = developmentProfile ?? storage.userDataPath;

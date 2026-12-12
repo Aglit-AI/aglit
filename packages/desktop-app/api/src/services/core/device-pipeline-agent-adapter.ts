@@ -1,3 +1,5 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { container, type DependencyContainer } from 'tsyringe';
 import { TaskService } from '../task/task-service';
@@ -20,7 +22,7 @@ import { normalizeProviderInput, normalizeProviderReasoningEffort, PROVIDER_DEFA
 import { verifyPipelineQaEvidence } from './device-pipeline-qa-evidence';
 import { currentModelOwner } from '../provider/user-model-connections';
 import type { TaskSessionLifecycle } from '../task/task-session-lifecycle';
-import type { PipelineStepCompletion } from '@aglit-ai/pipeline-app/device-service';
+import type { DevicePipelineRun, PipelineStepCompletion } from '@aglit-ai/pipeline-app/device-service';
 import { sendAndroidPipelineFailureEmail } from './android-pipeline-failure-email';
 
 type PipelineAgentTask = { taskId: string; runId: string; sessionId?: string; status?: string; nativeStatus?: string; employeeId?: string; deviceId?: string; ownerEmail?: string };
@@ -42,10 +44,47 @@ type WorkflowResult = PipelineWorkflowReport & {
 };
 const workflowResultKey = (runId: string) => `pipeline-workflow-result:${runId}`;
 
+// A resident controller can predate the disk classification in step notifications.
+// Read only this local, closed attempt. Never call back into the controller while
+// it is waiting for its notification, or infer a common cause from a generic exit.
+async function stoppedAtDiskReserve(root: string, step: PipelineStepCompletion): Promise<boolean> {
+  const { pipelineId, runId, attemptId, completedAt } = step;
+  const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+  if (!/^pipeline-[0-9a-f]{32}$/.test(pipelineId) || !uuid.test(runId) || !uuid.test(attemptId) ||
+      !Number.isFinite(Date.parse(completedAt))) return false;
+  async function record(file: string) {
+    if (await fs.realpath(file) !== file) throw Error('Noncanonical pipeline record');
+    const handle = await fs.open(file, 'r');
+    try {
+      const stat = await handle.stat();
+      if (!stat.isFile() || stat.size > 1024 * 1024 || stat.nlink !== 1) throw Error('Invalid pipeline record');
+      return JSON.parse(await handle.readFile('utf8'));
+    } finally { await handle.close(); }
+  }
+  try {
+    const run: DevicePipelineRun = await record(path.join(root, 'runs', pipelineId, runId + '.json'));
+    if (run.pipelineId !== pipelineId || run.id !== runId || run.historicalOnly || run.imported) return false;
+    const command = run.commands.find(item => item.key === step.nodeKey);
+    const attempt = command?.attempts.at(-1);
+    if (command?.status !== 'failed' || attempt?.kind !== 'command' || attempt.id !== attemptId ||
+        attempt.status !== 'failed' || attempt.completedAt !== completedAt || attempt.historicalOnly ||
+        attempt.closureConfirmed !== true) return false;
+    const { token, notificationScope: scope, runnerDeviceId } = attempt as typeof attempt & {
+      token?: string; notificationScope?: PipelineStepCompletion['scope']; runnerDeviceId?: string;
+    };
+    if (!token || !uuid.test(token) || !scope || scope.deviceId !== step.scope.deviceId ||
+        scope.employeeId !== step.scope.employeeId || scope.ownerId !== step.scope.ownerId ||
+        scope.ownerEmail !== step.scope.ownerEmail || (runnerDeviceId && runnerDeviceId !== scope.deviceId)) return false;
+    const receipt = await record(path.join(root, 'commands', pipelineId, runId, attemptId, 'receipt.json'));
+    return receipt.token === token && receipt.completedAt === completedAt &&
+      receipt.status === 'failed' && receipt.closureConfirmed === true && receipt.capacityReason === 'guest-reserve';
+  } catch { return false; }
+}
+
 /** Agent workflows use the same durable admission and outcomes as local tasks.
  * Creating a task is not a successful pipeline step: only a terminal task run
  * can complete it. Missing evidence is surfaced, never converted to exit 0. */
-export function createDevicePipelineAgentAdapter(dependencies: DependencyContainer = container) {
+export function createDevicePipelineAgentAdapter(dependencies: DependencyContainer = container, stateRoot?: string) {
   const tasks = dependencies.resolve(TaskService);
   const storage = dependencies.resolve<FileStorageManager>('StorageManager');
   const runtime = new DurableTaskRuntimeStore(storage);
@@ -145,6 +184,10 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
     // person acts; an unblock agent there can only wait or overstep.
     if (/production|approv|submit|publish|store\/upload/i.test(`${input.nodeKey} ${input.stepName}`))
       return { taskId: null, created: false };
+    if (stateRoot && !input.failureCause && !input.runnerDeviceId && !input.task &&
+        await stoppedAtDiskReserve(stateRoot, input)) {
+      input = { ...input, failureCause: 'runner-disk-full', runnerDeviceId: owner.deviceId };
+    }
     const prefix = ['pipeline-unblock', owner.deviceId, input.pipelineId];
     const incident = input.failureCause && input.runnerDeviceId
       ? [...prefix, input.nodeKey, input.failureCause, input.runnerDeviceId] : null;
