@@ -94,10 +94,19 @@ def main():
         with native_lock(build):
             for abi in abis:
                 sync_archive(build, abi, restore=True)
-    subprocess.run([
-        sys.executable, str(Path(__file__).with_name("android-native-inputs.py")),
-        "--build-dir", str(build), "--ndk", args.ndk, "--abis", args.abis,
-    ], check=True)
+    # The native key includes Python and Cargo transport. Match the APK
+    # launcher for the shared ARM64 input without changing other ABI keys.
+    prepare = [str(Path(__file__).with_name("android-native-inputs.py")),
+               "--build-dir", str(build), "--ndk", args.ndk, "--abis"]
+    remaining = abis
+    pipeline = sys.platform == "darwin" and os.environ.get("AGLIT_PIPELINE_RUN_ID")
+    if pipeline and len(abis) > 1 and "arm64-v8a" in abis:
+        python = shutil.which("python3", path=str(Path.home() / ".local/bin")) or sys.executable
+        subprocess.run([python, *prepare, "arm64-v8a"], check=True, env={
+            **os.environ, "CARGO_NET_GIT_FETCH_WITH_CLI": "true", "CARGO_BUILD_JOBS": "1",
+        })
+        remaining = [abi for abi in abis if abi != "arm64-v8a"]
+    subprocess.run([sys.executable, *prepare, ",".join(remaining)], check=True)
     with native_lock(build):
         for abi in abis:
             sync_archive(build, abi, restore=False)
