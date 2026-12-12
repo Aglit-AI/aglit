@@ -73,7 +73,7 @@ async function createUi(interactive, prompts) {
   }
   return {
     interactive: true,
-    name: initialValue => answer(p.text({ message: 'Employee name', placeholder: initialValue, defaultValue: initialValue,
+    name: initialValue => answer(p.text({ message: 'Name this computer (press Enter to keep the suggested name)', placeholder: initialValue, defaultValue: initialValue,
       validate: value => value && (!value.trim() || value.length > 100 || /[\x00-\x1f\x7f-\x9f]/.test(value)) ? 'Use 1–100 printable characters.' : undefined })),
     provider: (providers, preferred) => answer(p.select({ message: 'Choose your AI provider', initialValue: preferred,
       options: providers.map(value => ({ value, label: value === 'codex' ? 'Codex' : 'Claude' })) })),
@@ -93,6 +93,15 @@ async function createUi(interactive, prompts) {
     pipelines(value) {
       p.note((value.devices.length ? value.devices.map(device => `${clean(device.name)}${device.platform ? ' · ' + clean(device.platform) : ''}`).join('\n') + '\n\n' : 'No authorized pipeline devices.\n\n'), 'Pipeline devices');
     },
+    setupMode: ({origin}) => answer(p.select({
+      message: 'How do you want to use Aglit?',
+      initialValue: 'login',
+      options: [
+        {value:'login', label:'Sign in to Aglit', hint:'Use your phone or team with ' + clean(origin)},
+        {value:'local', label:'Continue locally', hint:'Only this computer. No Aglit account needed.'},
+        {value:'custom', label:'Use a company server', hint:'Choose this if your team gave you a server address.'},
+      ],
+    })),
     accountServer: ({origin, custom}) => answer(p.select({
       message: 'Account server',
       initialValue: 'keep',
@@ -155,7 +164,7 @@ async function createUi(interactive, prompts) {
         return { deviceId: computer.deviceId, code: code.trim() };
       } finally { activeSpinner?.start('Verify Anywhere Access connection'); }
     },
-    anywhereAccess: () => answer(p.confirm({message:'Enable Anywhere Access',initialValue:true,active:'Yes',inactive:'Not now'})),
+    anywhereAccess: () => answer(p.confirm({message:'Enable Anywhere Access so you can control this computer from another device?',initialValue:true,active:'Yes',inactive:'Not now'})),
     async unsignedWindows({version}) {
       activeSpinner?.stop('Desktop release selected');
       try {
