@@ -4710,12 +4710,17 @@ async function escalateStalledTaskTodos(employeeId: string, sessionId: string, i
     .sendTaskClarificationRequiredPushNotification(employeeId, '', sessionId, input.reason, undefined, undefined, 'stalled');
 }
 
-/** The owning task's saved blocker, named in pending-todo hints. */
-async function readSessionTaskAttentionReason(sessionId: string): Promise<string | null> {
+// A follow-up often runs after its original run finished, or before the chat
+// has a run. The wait tool can attach either case via attachDurableWaitRun.
+// Resolve the binding without creating, claiming or resuming a run here.
+async function readReminderTaskContext(sessionId: string) {
   const { TaskService } = await import('../task/task-service');
   const task = await container.resolve(TaskService).resolveTaskBySessionId(sessionId);
-  const reason = (task as { attentionReason?: unknown } | null)?.attentionReason;
-  return typeof reason === 'string' && reason.trim() ? reason : null;
+  if (!task) return { canScheduleWait: false };
+  if (task.status !== 'active' || task.waitingCondition || task.waitingResourceKey ||
+      task.delegatedExecution?.role === 'manager' || task.reassignment?.status === 'completed' ||
+      (task.chatSessionId && task.chatSessionId !== sessionId)) return null;
+  return { canScheduleWait: true, blocker: task.attentionReason };
 }
 
 export function hasExplicitSessionFinishToolCall(sessionPath: string): boolean {
@@ -5693,7 +5698,7 @@ configEnv.OPENAI_MODEL = requestedModel;
                 await queuePendingTodoFollowUp({ employeeId, sessionId, sessionPath,
                   mailbox: container.resolve(PendingUserMessageService),
                   dispatcher: getFollowUpDispatcher(),
-                  readBlocker: () => readSessionTaskAttentionReason(sessionId),
+                  readTaskContext: () => readReminderTaskContext(sessionId),
                   escalate: input => escalateStalledTaskTodos(employeeId, sessionId, input),
                   canContinue: async () => {
                     const { PausedToolService } = await import('../../runtime/desktop-approvals');
@@ -5745,7 +5750,7 @@ configEnv.OPENAI_MODEL = requestedModel;
         recoverFailedTurn({ employeeId, sessionId, sessionPath,
           mailbox: container.resolve(PendingUserMessageService),
           dispatcher: async () => (await import('./follow-up-dispatch-runtime')).getFollowUpDispatcher(),
-          readBlocker: () => readSessionTaskAttentionReason(sessionId),
+          readTaskContext: () => readReminderTaskContext(sessionId),
           escalate: input => escalateStalledTaskTodos(employeeId, sessionId, input),
           emit: event => emitEventToSession(sessionId, event),
           canContinue: () => canRecoverFailedTurn(employeeId, sessionId, sessionPath),

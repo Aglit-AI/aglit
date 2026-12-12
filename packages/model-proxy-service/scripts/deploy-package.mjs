@@ -104,18 +104,24 @@ def current_service_reference(port):
   if pid is None: continue
   ${agle ? "candidate=agle_legacy_reference(candidate,path,pid)" : ""}
   if candidate.get('EnvironmentVariables',{}).get('MODEL_PROXY_PORT')!=port: continue
-  # A slow socket inventory on Agle can time out while the service stays up.
-  # Retry only this read once, within the original 30-second SSH deadline.
+  # Bind the process occurrence before either socket read. A mounted volume
+  # can stall lsof even when only a TCP listener was requested.
+  birth=subprocess.check_output(['/bin/ps','-p',str(pid),'-o','lstart='],text=True,timeout=5).strip()
   probe=['/usr/sbin/lsof','-nP','-a','-p',str(pid),'-iTCP:'+port,'-sTCP:LISTEN']
   try:
    listener=subprocess.run(probe,capture_output=True,text=True,timeout=5)
   except subprocess.TimeoutExpired:
    if loaded().get(label)!=pid: raise RuntimeError('Native model reference occurrence changed')
-   listener=subprocess.run(probe,capture_output=True,text=True,timeout=5)
+   # Skip filesystem metadata on the retry. This inventory can be incomplete,
+   # so require positive evidence of the exact PID and listening port.
+   listener=subprocess.run(probe+['-b','-w','-Fpn'],capture_output=True,text=True,timeout=5)
+   fields=listener.stdout.splitlines()
+   if listener.returncode or listener.stderr or [line for line in fields if line.startswith('p')]!=['p'+str(pid)] or not any(
+     line.startswith('n') and line.endswith(':'+port) for line in fields):
+    raise RuntimeError('Native model listener could not be verified after socket inventory timeout')
   if listener.returncode==1 and not listener.stdout.strip() and not listener.stderr: continue
   args=candidate.get('ProgramArguments',[])
   if len(args)!=2 or os.path.basename(path)!=label+'.plist': raise RuntimeError('Unknown loaded model reference')
-  birth=subprocess.check_output(['/bin/ps','-p',str(pid),'-o','lstart='],text=True,timeout=5).strip()
   executable=subprocess.check_output(['/bin/ps','-ww','-p',str(pid),'-o','comm='],text=True,timeout=5).strip()
   if not birth or executable!=args[0] or listener.returncode or listener.stderr or not listener.stdout.strip(): raise RuntimeError('Loaded model reference is not the native tunnel listener')
   if loaded().get(label)!=pid or subprocess.check_output(['/bin/ps','-p',str(pid),'-o','lstart='],text=True,timeout=5).strip()!=birth: raise RuntimeError('Native model reference occurrence changed')

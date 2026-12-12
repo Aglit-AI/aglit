@@ -26,7 +26,7 @@ export function buildPendingTodoFollowUp(input: {
   todos: PendingTodo[];
   blocker?: string | null;
   failure?: string | null;
-  hasRunningTask?: boolean;
+  canScheduleWait?: boolean;
 }): string {
   const listed = input.todos.slice(0, MAX_LISTED_TODOS)
     .map(todo => `- [${todo.status}] ${clip(todo.content || todo.id, 200)}`);
@@ -44,10 +44,13 @@ export function buildPendingTodoFollowUp(input: {
     '1. Do the next concrete step on one of these todos now, then mark it done or update it with what changed. ' +
       'Unblock yourself first: resolve credentials and sign-ins through the managed-device credential lookup in the standing policies, ' +
       'and restore Dev or other runtimes through their supported launcher or reload, keeping the original profile and active work.',
-    input.hasRunningTask
-      ? '2. If the blocker will clear on its own (Dev or a URL becoming healthy, a release or Pipeline commit landing, a time), ' +
-        'call p1_system action="wait" with until and end the turn after it confirms the wait. ' +
-        'For another task, action or device finishing, p1_task action="pause_until" also works.'
+    input.canScheduleWait
+      ? '2. If only a temporary dependency remains, schedule a wake-up in this task, even if the previous run ended. ' +
+        'Call p1_system action="wait" with until for a known release (release_landed with package and commit), ' +
+        'a health check (url_ok), or a specific recheck time (time with an ISO timestamp). ' +
+        'For a running task with a supported task or device dependency, p1_task action="pause_until" also works. ' +
+        'After the tool confirms the wake-up, end the turn. Saving a blocker note alone does not schedule a wake-up. ' +
+        'Respect existing holds, approvals and waits. If scheduling fails, record the reason and keep the work open.'
       : '2. If the blocker will clear shortly, call p1_system action="wait" with seconds (up to 300) and omit until. ' +
         'For a longer blocker, take the next available recovery step or continue independent work. If neither is possible, record the exact dependency and the condition that would let work resume.',
     '3. Only as a last resort, for a step that truly needs a human (a physical approval, a device only they hold), ' +
@@ -79,7 +82,7 @@ const RECENT_PROGRESS_ENTRIES = 128;
 const PROGRESS_ACTIONS: Readonly<Record<string, readonly string[]>> = {
   p1_file: ['patch', 'update', 'write', 'session_write'],
   p1_todo: ['mark_done'],
-  p1_task: ['attention', 'record_task_progress'],
+  p1_task: ['record_task_progress'],
 };
 
 type TodoContinuation = {
@@ -232,8 +235,9 @@ async function escalateStalledTodos(options: Parameters<typeof queuePendingTodoF
   const previous = readContinuation(sessionPath), todos = readStalledAfterHint(sessionPath);
   if (!previous || !todos || mailbox.hasPending(sessionId) || !(await options.canContinue())) return;
   const continuation = JSON.stringify(previous), openTodos = JSON.stringify(todos);
-  const blocker = await options.readBlocker?.().catch(() => null);
-  await options.escalate!({ todos, reason: buildStalledTodoReason(todos, blocker),
+  const context = await options.readTaskContext().catch(() => null);
+  if (!context?.canScheduleWait) return;
+  await options.escalate!({ todos, reason: buildStalledTodoReason(todos, context.blocker),
     // The caller resolves the owning task before claiming, so its async reads
     // cannot let an obsolete hint pause a task after new input or todo progress.
     claimEscalation: async () => {
@@ -262,8 +266,8 @@ export async function queuePendingTodoFollowUp(options: {
   dispatcher: Pick<FollowUpDispatcher, 'prepare' | 'ready' | 'dispatch' | 'forget'>;
   canContinue: () => Promise<boolean>;
   emit: (event: Record<string, unknown>) => void;
-  /** The task's saved attention reason, if any. Failures to read it never block the hint. */
-  readBlocker?: () => Promise<string | null | undefined>;
+  /** Null suppresses automation. A standalone chat may receive a hint but cannot park a task. */
+  readTaskContext: () => Promise<{ canScheduleWait: boolean; blocker?: string | null } | null>;
   failure?: string;
   /**
    * Called at most once per hint when the turn it started ended with no todo progress.
@@ -280,9 +284,6 @@ export async function queuePendingTodoFollowUp(options: {
     if (options.escalate) await escalateStalledTodos(options);
     return false;
   }
-  const blocker = await options.readBlocker?.().catch(() => null);
-  const hasRunningTask = await hasRunningTaskForHint(sessionId).catch(() => false);
-  const content = buildPendingTodoFollowUp({ todos: state.todos, blocker, failure: options.failure, hasRunningTask });
   const { unresolvedIds, latestInputSequence } = state;
   const messageId =
     'pending-todo:' +
@@ -294,11 +295,15 @@ export async function queuePendingTodoFollowUp(options: {
   const dispatchRecord = await options.dispatcher.prepare({
     employeeId, sessionId, sessionPath, messageId, userInitiated: false,
   });
-  if (!(await options.canContinue()) || mailbox.hasPending(sessionId) ||
+  // A tool can register a wake-up during the turn. Check the task after preparing
+  // dispatch so a parked task does not get an immediate automation turn instead.
+  const context = await options.readTaskContext().catch(() => null);
+  if (!context || !(await options.canContinue()) || mailbox.hasPending(sessionId) ||
       !sameState(readPendingTodoFollowUpState(sessionPath, stateOptions), state)) {
     await options.dispatcher.forget(dispatchRecord);
     return false;
   }
+  const content = buildPendingTodoFollowUp({ todos: state.todos, failure: options.failure, ...context });
   const metadata = {
     source: TODO_AUTOMATION_SOURCE,
     clientMessageId: messageId,
@@ -353,10 +358,4 @@ export async function queuePendingTodoFollowUp(options: {
     return false;
   });
   return true;
-}
-
-async function hasRunningTaskForHint(sessionId: string): Promise<boolean> {
-  const { container } = await import('tsyringe');
-  const { TaskExecutionService } = await import('../task/task-execution-service');
-  return Boolean(await container.resolve(TaskExecutionService).getActiveTaskForSession(sessionId));
 }
