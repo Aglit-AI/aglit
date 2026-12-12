@@ -4,6 +4,8 @@
  * Tracks page views and user interactions for desktop/mobile renderer surfaces.
  */
 
+import { analyticsPage } from '../../shared-ui/src/utils/analyticsPage';
+
 const DEFAULT_GA_MEASUREMENT_ID = 'G-9BD7CF7579';
 const GA_SCRIPT_ID = 'aglit-ga-script';
 const MOBILE_ANALYTICS_PLATFORMS = new Set(['ios', 'android']);
@@ -63,7 +65,8 @@ class AnalyticsService {
   private isGoogleAnalyticsEnabled = true;
   private isCloudflareAnalyticsEnabled = true;
   private gtagJsInitialized = false;
-  private configuredMeasurementIds = new Set<string>();
+  private configuredPages = new Map<string, string>();
+  private page = analyticsPage(typeof window === 'undefined' ? '/' : window.location.pathname);
   private readonly isDev = Boolean(import.meta.env?.DEV);
   private readonly gaSessionId = Math.floor(Date.now() / 1000);
   private readonly desktopOs = this.resolveDesktopOs();
@@ -325,9 +328,14 @@ class AnalyticsService {
       document.head?.appendChild(script);
     }
 
+    const previousPath = this.configuredPages.get(measurementId);
+    if (previousPath === this.page.page_path) return;
+
     const baseConfig = {
+      update: previousPath !== undefined,
       send_page_view: false,
-      page_location: window.aglit_location?.href || `${this.baseUrl}/home`,
+      ...this.page,
+      page_location: `${this.baseUrl}${this.page.page_path}`,
       page_referrer: this.baseUrl,
       // Force GA collection host root so downstream path composition stays valid
       // even if external tag settings previously pointed at a /g/collect path.
@@ -339,11 +347,9 @@ class AnalyticsService {
       this.gtagJsInitialized = true;
     }
 
-    if (!this.configuredMeasurementIds.has(measurementId)) {
-      // Initialize GA4 stream selected for the current rendering context.
-      window.gtag('config', measurementId, baseConfig);
-      this.configuredMeasurementIds.add(measurementId);
-    }
+    // Automatic events also need a safe title between explicit page views.
+    window.gtag('config', measurementId, baseConfig);
+    this.configuredPages.set(measurementId, this.page.page_path);
   }
 
   private setupCustomLocation() {
@@ -355,10 +361,10 @@ class AnalyticsService {
     }
 
     const customLocation = {
-      href: `${this.baseUrl}/home`,
+      href: `${this.baseUrl}${this.page.page_path}`,
       origin: this.baseUrl,
       hostname,
-      pathname: '/home',
+      pathname: this.page.page_path,
       search: '',
       hash: '',
     };
@@ -373,28 +379,27 @@ class AnalyticsService {
   /**
    * Track a page view with custom URL
    */
-  trackPageView(route: string, title?: string, additionalData?: Record<string, any>) {
+  trackPageView(route: string) {
     if (!this.isEnabled) return;
 
-    const fullUrl = `${this.baseUrl}${route}`;
+    this.page = analyticsPage(route);
     const event: AnalyticsEvent = {
-      page: route,
-      title: title || `Aglit AI - ${this.getPageTitle(route)}`,
-      referrer: document.referrer || this.baseUrl,
+      page: this.page.page_path,
+      title: this.page.page_title,
+      referrer: this.baseUrl,
       timestamp: Date.now(),
       userAgent: navigator.userAgent,
     };
 
-    this.updateCustomLocation(route);
-    this.sendToCloudflare(event, additionalData);
-    this.sendToGtag('page_view', { page_path: route });
+    this.updateCustomLocation(event.page);
+    this.sendToCloudflare(event);
+    this.sendToGtag('page_view');
 
     if (isAnalyticsDebugLoggingEnabled()) {
       console.log('Analytics:', {
         type: 'pageview',
-        url: fullUrl,
+        url: `${this.baseUrl}${event.page}`,
         title: event.title,
-        ...additionalData,
       });
     }
   }
@@ -407,7 +412,7 @@ class AnalyticsService {
     }
   }
 
-  private sendToCloudflare(event: AnalyticsEvent, _additionalData?: Record<string, any>) {
+  private sendToCloudflare(event: AnalyticsEvent) {
     if (!this.isEnabled || !this.isCloudflareAnalyticsEnabled) {
       return;
     }
@@ -419,7 +424,7 @@ class AnalyticsService {
           new PopStateEvent('popstate', {
             state: {
               url: `${this.baseUrl}${event.page}`,
-              title: document.title,
+              title: event.title,
               synthetic: true,
             },
           })
@@ -448,9 +453,12 @@ class AnalyticsService {
       // Force valid GA4 session controls to avoid silent drops from invalid sid values.
       session_id: this.gaSessionId,
       session_number: 1,
-      page_location: window.aglit_location?.href || `${this.baseUrl}/home`,
-      page_referrer: document.referrer || this.baseUrl,
       ...(params ?? {}),
+      // Apply after caller data, including for events forwarded to native clients.
+      ...this.page,
+      page_location: `${this.baseUrl}${this.page.page_path}`,
+      page_referrer: this.baseUrl,
+      ...(params?.route !== undefined ? { route: this.page.page_path } : {}),
     });
     if (sendToId) {
       payload.send_to = sendToId;
@@ -645,21 +653,6 @@ class AnalyticsService {
     }
 
     this.sendToGtag(eventName, data);
-  }
-
-  private getPageTitle(route: string): string {
-    const routeTitles: Record<string, string> = {
-      '/home': 'Home',
-      '/agents': 'Agents',
-      '/tasks': 'Tasks',
-      '/tools': 'Tools',
-      '/browser': 'Browser',
-      '/terminal': 'Terminal',
-      '/settings': 'Settings',
-    };
-
-    const baseRoute = route.split('/').slice(0, 2).join('/');
-    return routeTitles[baseRoute] || routeTitles[route] || 'Page';
   }
 
   /**
