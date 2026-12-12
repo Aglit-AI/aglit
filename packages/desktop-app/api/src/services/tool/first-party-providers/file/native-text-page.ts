@@ -9,6 +9,8 @@ export interface NativeTextPage {
   hasMore: boolean;
   returnedBytes: number;
   bytesRead: number;
+  /** Internal only. The bounded native read includes the original line endings and trailing newline. */
+  originalBytes?: Buffer;
 }
 
 // A fixed, argument-only reader runs inside native Codex's read-only sandbox.
@@ -68,7 +70,7 @@ export async function readNativeTextPage(filePath: string, startLine: number, ma
     const lines = allLines.slice(startLine - 1, startLine - 1 + maxLines).map(line => line.endsWith('\r') ? line.slice(0, -1) : line);
     const hasMore = allLines.length > startLine - 1 + maxLines;
     return { lines, hasMore, observedLine: hasMore ? startLine - 1 + maxLines : allLines.length,
-      returnedBytes: Buffer.byteLength(lines.join('\n'), 'utf8'), bytesRead: buffer.length };
+      returnedBytes: Buffer.byteLength(lines.join('\n'), 'utf8'), bytesRead: buffer.length, originalBytes: buffer };
   }
   const result = await getCodexNativeIoService().exec([
     PathManager.getNodeExecutablePath(), '-e', PAGE_READER,

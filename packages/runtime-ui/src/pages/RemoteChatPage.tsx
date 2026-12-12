@@ -1,5 +1,6 @@
 import { deviceFetch } from '../api/device-channel';
 import { isHistoryTransportFailure, readHistoryWithRecovery } from '../components/chat/dialog/historyRecovery';
+import { chatReadReconnectDelay, shouldRevokeChatRead } from '../utils/restoredChatRead';
 import { desktopUpdateDelay, readDesktopUpdate, subscribeDesktopUpdates } from '../utils/desktopUpdate';
 import { getPublicAppOrigin } from '../config/service-endpoints';
 import { withLocalUserMessageIdentity } from '../components/chat/dialog/localUserMessage';
@@ -5886,9 +5887,12 @@ function ResolvedRemoteChatPage({
         if (cancelled) {
           return;
         }
-        if (remoteRouteDeviceId) revokeWarmChatRead(
-          useWebChatDockStore.getState().accountScopeKey, remoteRouteDeviceId, sessionIdParam
-        );
+        const interruptedRefresh = hasMatchingRouteHistory &&
+          !shouldRevokeChatRead(error) &&
+          (chatReadReconnectDelay(error, 0) !== null || isHistoryTransportFailure(error));
+        if (remoteRouteDeviceId && !interruptedRefresh) {
+          revokeWarmChatRead(launchAccountScopeKey, remoteRouteDeviceId, sessionIdParam);
+        }
         console.warn('[RemoteChatDebug] preload:failed', error);
         const retainedSnapshot = preloadSnapshot(initialSessionSnapshot);
         if (
@@ -5932,6 +5936,7 @@ function ResolvedRemoteChatPage({
     };
   }, [
     routeHistory,
+    launchAccountScopeKey,
     historyRetry,
     historyRouteKey,
     sessionIdParam,

@@ -579,7 +579,7 @@ function buildSystemPromptWithAssetsInternal(
     openStreams, teamDeviceContext,
   } = options ?? {};
 
-  let basePrompt = buildEmployeeSystemPrompt({systemPrompt:agent.systemPrompt ?? '', platformInstructions: `Aglit service endpoints for this runtime: console ${getAppBaseUrl()}; public API origin ${new URL(getPublicApiBaseUrl()).origin}. Use these configured endpoints for Aglit links and requests; do not substitute another environment.`});
+  let basePrompt = buildEmployeeSystemPrompt({includeRootAndIC: true, systemPrompt:agent.systemPrompt ?? '', platformInstructions: `Aglit service endpoints for this runtime: console ${getAppBaseUrl()}; public API origin ${new URL(getPublicApiBaseUrl()).origin}. Use these configured endpoints for Aglit links and requests; do not substitute another environment.`});
   basePrompt = [basePrompt, buildDeviceViewerGuidance(agent.id)].filter(Boolean).join('\n\n');
   if (teamDeviceContext) basePrompt += '\n\n' + teamDeviceContext;
   const delegationAgentsContent = formatDelegationAgentsForSystemPrompt(delegationAgents) || null;

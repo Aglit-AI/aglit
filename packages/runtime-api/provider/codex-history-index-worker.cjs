@@ -60,7 +60,8 @@ function readIndex(home, method, input, rolloutRoots = [], indexHome = home) {
         input.sortKey !== 'updated_at' || input.sortDirection !== 'desc' || typeof input.archived !== 'boolean')
       throw Error('Invalid native index page');
     const predicates = [inHome, 'archived = ?', `(source IN ('cli', 'vscode', 'exec', 'appServer', 'unknown') OR
-      CASE WHEN json_valid(source) THEN json_type(source, '$.subagent') IS NOT NULL ELSE 0 END)`];
+      CASE WHEN json_valid(source) THEN json_type(source, '$.subagent') IS NOT NULL
+        AND json_extract(source, '$.subagent.other') IS NOT 'guardian' ELSE 0 END)`];
     const values = [...homeValues, Number(input.archived)];
     if (input.searchTerm !== undefined) {
       if (typeof input.searchTerm !== 'string' || !input.searchTerm.trim() || input.searchTerm.length > 1024)

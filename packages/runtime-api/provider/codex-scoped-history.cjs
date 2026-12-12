@@ -83,7 +83,8 @@ function scopedCodexHistoryRequest(request, home) {
         if (!Array.isArray(result?.data)) throw Error('Invalid native history page');
         scanned += result.data.length;
         if (scanned > 2000) throw Error('Native history scope exceeds its read budget');
-        data.push(...result.data.filter(owns));
+        data.push(...result.data.filter(thread => owns(thread) &&
+          thread.source?.subAgent?.other !== 'guardian' && thread.source?.subagent?.other !== 'guardian'));
         cursor = result.nextCursor;
         if (cursor && cursors.has(cursor)) throw Error('Invalid native history cursor');
         if (cursor) cursors.add(cursor);
