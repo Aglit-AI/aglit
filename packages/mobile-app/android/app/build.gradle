@@ -143,16 +143,19 @@ android {
         // Other APK ABIs retain their existing just-bash fallback until native inputs are admitted.
     }
 
-    // Staging ships only the arm64 APK. The shared proxy cache also holds
-    // other ABIs for Play. Avoid merging and stripping those on every build.
-    if (defaultConfig.applicationId == 'ai.aglit.mobile.staging' &&
-            findProperty('reactNativeArchitectures') == 'arm64-v8a') {
-        // Ninja starts its own parallel compiler jobs inside one Gradle worker.
+    def stagingArm64 = defaultConfig.applicationId == 'ai.aglit.mobile.staging' &&
+            findProperty('reactNativeArchitectures') == 'arm64-v8a'
+    if (stagingArm64 || System.getenv('AGLIT_PIPELINE_RUN_ID')) {
+        // Both APK and bundle builds share the controller. Each Gradle worker
+        // can otherwise launch ten parallel compiler jobs inside Ninja.
         defaultConfig.externalNativeBuild.cmake.arguments.addAll([
-            '-DCMAKE_JOB_POOLS=staging_native=1',
-            '-DCMAKE_JOB_POOL_COMPILE=staging_native',
-            '-DCMAKE_JOB_POOL_LINK=staging_native'
+            '-DCMAKE_JOB_POOLS=pipeline_native=1',
+            '-DCMAKE_JOB_POOL_COMPILE=pipeline_native',
+            '-DCMAKE_JOB_POOL_LINK=pipeline_native'
         ])
+    }
+    // Only the arm64 Staging APK can omit other ABIs and symbol exports.
+    if (stagingArm64) {
         packagingOptions.jniLibs.excludes.addAll(['lib/armeabi-v7a/**', 'lib/x86/**', 'lib/x86_64/**'])
         // No symbol archive is exported by this APK-only channel.
         buildTypes.release.ndk.debugSymbolLevel = 'NONE'
