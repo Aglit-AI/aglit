@@ -108,17 +108,24 @@ export async function createCustomerMacGuestModelWorker(deps: {
   const codexAccountId=selection.provider==='codex'?selection.accountId:selection.browserAccountId;
   let codexSession:CustomerCodexSession|undefined;
   let grokSession:CustomerGrokSession|undefined;
-  const authorize = async (sessionId: string) => {
+  const authorize = async (sessionId: string, poolModel?: string) => {
     await live(); if (closed || !/^[A-Za-z0-9._-]{1,128}$/.test(sessionId)) throw new Error('Guest session denied');
     const sdk = json(path.join(expected, 'ipc/sdk-ipc.json'), 16384);
     if (typeof sdk.token !== 'string' || !sdk.token || sdk.token.length > 1024 || /[\r\n]/.test(sdk.token)) throw new Error('Native private SDK required');
     const response = await fetch('http://127.0.0.1:49117/customer-guest/session-authority', { method: 'POST', redirect: 'error',
-      headers: { 'content-type': 'application/json', 'x-aglit-sdk-authorization': sdk.token }, body: JSON.stringify({ sessionId }),
+      headers: { 'content-type': 'application/json', 'x-aglit-sdk-authorization': sdk.token,
+        ...(poolModel ? { 'x-aglit-guest-pool-model': poolModel } : {}) }, body: JSON.stringify({ sessionId }),
       signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(8000)]) });
     if (!response.ok) throw new Error('Actual configured guest session required');
     const value = await response.json(); await live();
-    if (!value || typeof value !== 'object' || Object.keys(value).sort().join(',') !== 'local_installation_id,sessionId' || !('local_installation_id' in value) || value.local_installation_id !== owner.installationId || !('sessionId' in value) || value.sessionId !== sessionId)
+    const keys = poolModel ? 'deviceId,local_installation_id,sessionId' : 'local_installation_id,sessionId';
+    if (!value || typeof value !== 'object' || Object.keys(value).sort().join(',') !== keys || !('local_installation_id' in value) || value.local_installation_id !== owner.installationId || !('sessionId' in value) || value.sessionId !== sessionId)
       throw new Error('Native guest session scope differs');
+    if (poolModel) {
+      if (!('deviceId' in value) || typeof value.deviceId !== 'string' || !value.deviceId.trim()) throw new Error('Enrolled device required');
+      const { setLocalSessionDeviceId } = await import('@aglit-ai/runtime-api/node/conversations/session-config-utils');
+      setLocalSessionDeviceId(value.deviceId);
+    }
     return { ownerId: owner.installationId, sessionId };
   };
   let inference: Awaited<ReturnType<typeof createCustomerLocalInference>> | undefined;
@@ -180,8 +187,12 @@ export async function createCustomerMacGuestModelWorker(deps: {
         res.end(JSON.stringify(result)); return;
       } finally { bytes.fill(0); }
     }
-    if (!inference) { res.writeHead(403); res.end(); return; }
-    if (req.method === 'GET' && ['/v1/models', '/backend-api/codex/models'].includes(req.url ?? '')) {
+    const connectionHeader = 'x-aglit-model-connection-id';
+    if (count(connectionHeader) > 1) { res.writeHead(403); res.end(); return; }
+    const poolRequest = req.headers[connectionHeader] === 'local:aglit-account-pool';
+    if (poolRequest && (req.method !== 'POST' || req.url !== '/v1/responses')) { res.writeHead(403); res.end(); return; }
+    if (!inference && !poolRequest) { res.writeHead(403); res.end(); return; }
+    if (inference && req.method === 'GET' && ['/v1/models', '/backend-api/codex/models'].includes(req.url ?? '')) {
       const catalog = 'catalog' in inference ? await inference.catalog() : { models: [{ id: selection.model, name: selection.model }], defaultModel: selection.model };
       const { models } = catalog;
       await live();
@@ -195,7 +206,21 @@ export async function createCustomerMacGuestModelWorker(deps: {
     if (req.method !== 'POST' || !requestPath || count('x-aglit-session-id') !== 1 || typeof req.headers['x-aglit-session-id'] !== 'string') { res.writeHead(403); res.end(); return; }
     const chunks: Buffer[] = []; let size = 0; for await (const chunk of req) { size += chunk.length; if (size > 1048576) throw new Error('Guest request budget exceeded'); chunks.push(chunk); }
     const bytes = Buffer.concat(chunks);
-    try { const result = await inference.dispatch(req.headers['x-aglit-session-id'], requestPath, bytes, caller.signal); try {
+    const sessionId = req.headers['x-aglit-session-id'];
+    const dispatchPool = async () => {
+      const body = JSON.parse(bytes.toString('utf8'));
+      if (typeof body?.model !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(body.model)) throw new Error('Pool model required');
+      const check = async () => {
+        await authorize(sessionId, body.model);
+        await deps.admitBrokerRequest(req);
+        await live();
+      };
+      const { aglitAccountPoolConnections } = await import('../api/src/services/provider/aglit-account-pool-connection');
+      const [pool] = await aglitAccountPoolConnections({ userDataPath: expected, assertOwner: check });
+      if (!pool) throw new Error('Guest pool unavailable');
+      return pool.dispatch(body, AbortSignal.any([caller.signal, lifetime.signal]));
+    };
+    try { const result = poolRequest ? await dispatchPool() : await inference!.dispatch(sessionId, requestPath, bytes, caller.signal); try {
       const headers: Record<string, string> = {}; for (const name of ['content-type', 'cache-control']) { const value = result.response.headers.get(name); if (value) headers[name] = value; }
       res.writeHead(result.response.status, headers); if (result.response.body) await pipeline(Readable.fromWeb(result.response.body as any), res); else res.end();
     } finally { await result.release(); } } finally { bytes.fill(0); }
