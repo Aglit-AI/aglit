@@ -6,6 +6,7 @@ import type { FileStorageManager } from '../core/file-storage-manager';
 type Model = Readonly<{ id: string; name: string; provider: string }>;
 export type CustomerModelCatalog = Readonly<{ models: readonly Model[]; defaultModel: string | null }>;
 type Binding = {
+  transport(): Record<string, string>;
   assertOwner(): Promise<void>;
   read(connectionId?: string, model?: string): Promise<CustomerModelCatalog>;
 };
@@ -34,12 +35,16 @@ export function mountCustomerModelCatalog(deps: {
         base.search || base.hash || !['', '/', '/v1', '/backend-api/codex'].includes(base.pathname) ||
         typeof token !== 'string' || !token || token.length > 4096 || /[\x00-\x1f\x7f]/.test(token)) throw unavailable();
     const url = new URL(base.pathname === '/' || !base.pathname ? '/v1/models' : base.pathname + '/models', base.origin);
-    return { url, token };
+    return { url, token, baseUrl: base.href };
   };
   connection();
   const lifetime = new AbortController();
   const pending = new Map<string,Promise<CustomerModelCatalog>>();
-  const current: Binding = { assertOwner: deps.assertOwner, read: (connectionId, model) => { const key = JSON.stringify([connectionId, model]); const existing = pending.get(key); if (existing) return existing; const request = (async () => {
+  const current: Binding = { assertOwner: deps.assertOwner, transport: () => {
+    if (deps.signal.aborted || lifetime.signal.aborted) throw unavailable();
+    const { baseUrl, token } = connection();
+    return { AGLIT_LOCAL_MODEL_PROXY_BASE_URL: baseUrl, AGLIT_PROXY_DUMMY_TOKEN: token };
+  }, read: (connectionId, model) => { const key = JSON.stringify([connectionId, model]); const existing = pending.get(key); if (existing) return existing; const request = (async () => {
     const startedAt = Date.now();
     let phase = 'owner-before', timedOut = false, httpStatus: number | undefined;
     const requestLifetime = new AbortController(), stop = () => requestLifetime.abort();
@@ -131,6 +136,18 @@ export async function guestManagedPoolServesModel(storage: FileStorageManager, p
   return available && shared.binding === binding;
 }
 
+export async function guestPoolEnvironment(storage: FileStorageManager, model: string) {
+  const binding = shared.binding;
+  if (!binding || process.env.AGLIT_LOCAL_GUEST !== '1' || !isCustomerCatalogModelId(model)) throw unavailable();
+  const { aglitAccountPoolConnections } = await import('./aglit-account-pool-connection');
+  const [pool] = await aglitAccountPoolConnections({
+    userDataPath: storage.userDataPath, assertOwner: binding.assertOwner,
+  });
+  const provider = pool?.models.find(entry => entry.id === model)?.provider;
+  if (!provider || !await guestManagedPoolServesModel(storage, provider, model) ||
+      shared.binding !== binding) throw unavailable();
+  return { ...binding.transport(), AGLIT_MODEL_CONNECTION_ID: AGLIT_ACCOUNT_POOL_CONNECTION_ID };
+}
 export async function assertCustomerModelSelection(provider: unknown, model: unknown, useModelProxy?: boolean, connectionId?: string): Promise<void> {
   if (!shared.binding) return;
   if (process.env.AGLIT_LOCAL_GUEST === '1' && useModelProxy && connectionId === AGLIT_ACCOUNT_POOL_CONNECTION_ID) {

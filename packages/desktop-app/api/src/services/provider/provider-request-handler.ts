@@ -148,7 +148,7 @@ import type { LiveStreamEventStore } from '../../runtime/desktop-streams';
 import type { StreamStateRepository } from '../../runtime/desktop-streams';
 import type { AdapterInvocationContext, ProviderEventPayload } from '@aglit-ai/runtime-api/provider/contracts';
 import { normalizeCodexCompatibleModel } from './codex-model-compat';
-import { resolveCustomerHarnessSelection } from './customer-model-catalog';
+import { guestPoolEnvironment, resolveCustomerHarnessSelection } from './customer-model-catalog';
 import { isGlmFallbackActive, isGlmFallbackModel } from './glm-fallback';
 import { handleReconnection } from './handlers/reconnect-handler';
 import { stripAnsi } from './support/ansi-service';
@@ -3885,7 +3885,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           requestedEndpoint?.startsWith('local:team-pool:')) &&
           selectedConnection?.id !== requestedEndpoint &&
           !selectedConnection?.connection_ids?.includes(requestedEndpoint);
-        modelConnectionEnv = !rotatedFromPool && nativeConnectionId && isNativeCodexConnection(connection, catalogSelection.model)
+        const guestPool = !selectedConnection && useModelProxy && requestedEndpoint === 'local:aglit-account-pool' &&
+          process.env.AGLIT_LOCAL_GUEST === '1' && !hasUserModelConnectionBroker();
+        modelConnectionEnv = guestPool ? await guestPoolEnvironment(storageManager, catalogSelection.model)
+          : !rotatedFromPool && nativeConnectionId && isNativeCodexConnection(connection, catalogSelection.model)
           ? { AGLIT_NATIVE_CODEX_OAUTH: '1', AGLIT_MODEL_CONNECTION_ID: nativeConnectionId,
               AGLIT_NATIVE_CODEX_MODEL: catalogSelection.model }
           : await buildNativeModelConnectionEnvironment();
