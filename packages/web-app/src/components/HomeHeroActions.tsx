@@ -4,7 +4,7 @@ import { DesktopPlatformIcon } from '../../../runtime-ui/src/components/chat/sha
 import androidPlatformIcon from '../assets/android-platform.svg?inline';
 import { CustomerDownloadButton } from './CustomerDownloadButton';
 import { CUSTOMER_STORE_LINKS, DESKTOP_SETUP_URL, useCustomerDownload } from '../hooks/useCustomerDownload';
-
+import { downloadMarketing } from '../content/marketingSeo';
 import { CLI_INSTALL_COMMAND } from '../publicWebEnvironment';
 
 export function HomeHeroInstallCommand({ command = CLI_INSTALL_COMMAND, analyticsLabel }: {
