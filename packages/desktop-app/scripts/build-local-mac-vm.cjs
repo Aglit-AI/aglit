@@ -19,7 +19,7 @@ function buildLocalMacVm() {
     fingerprint.update(createHash('sha256').update(fs.readFileSync(file)).digest());
   }
   fingerprint.update(execFileSync('/usr/bin/xcrun', ['swiftc', '--version']));
-  const cache = path.join(desktop, '.dev', 'mac-vm');
+  const cache = path.join(require('node:os').homedir(), 'Library', 'Caches', 'Aglit Dev', 'mac-vm');
   const output = path.join(cache, fingerprint.digest('hex'));
   const verify = helper => execFileSync('/usr/bin/codesign', ['--verify', '--strict', '-R', requirement, helper]);
   if (fs.existsSync(output)) {
