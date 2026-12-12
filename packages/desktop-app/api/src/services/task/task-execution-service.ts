@@ -57,7 +57,7 @@ import {
   coldStopResidentProviderProcessesForSession,
   readProviderProcessRows,
 } from '../chat/provider-process-tree-service';
-import { updateSessionAgentMode } from '../chat/chat-history-service';
+import { readSessionConfig, updateSessionAgentMode } from '../chat/chat-history-service';
 import { ensureSessionConfigFile, writeSessionConfigFile } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import {
   clearSessionTerminalState,
@@ -5151,6 +5151,32 @@ export class TaskExecutionService {
         : null;
     } catch {
       employeeManagementService = null;
+    }
+    // Finalizing hides live questions from the approval service. Retire them first,
+    // after persisting cancellation and only for the task that owns this chat.
+    if (wasCancelled && configuredEmployeeId && linkedSessionIds.size) {
+      try {
+        const { PausedToolService } = await import('../../runtime/desktop-approvals');
+        const approvals = container.resolve(PausedToolService);
+        await approvals.ensureStorageLoaded();
+        for (const sessionId of linkedSessionIds) {
+          const questions = approvals.listPendingApprovalsForSession(sessionId).filter(
+            entry => entry.employeeId === configuredEmployeeId && entry.userInputRequest
+          );
+          if (!questions.length) continue;
+          const config = readSessionConfig(employeeStoragePath(
+            PathManager.getUserDataPath(), configuredEmployeeId, 'sessions', sessionId
+          ));
+          if (config?.taskId !== task.id || config.terminalReason !== 'cancelled') continue;
+          for (const question of questions) {
+            approvals.consumePendingApproval(question.id, {
+              status: 'rejected', resolvedAt: new Date().toISOString(), message: 'Task was cancelled',
+            });
+          }
+        }
+      } catch (error) {
+        console.warn('[TaskExecutionService] Could not retire cancelled task questions', task.id, error);
+      }
     }
     for (const sessionId of linkedSessionIds) {
       markSessionAsFinalized(sessionId);
