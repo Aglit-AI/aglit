@@ -168,7 +168,7 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
       if (typeof record.folder.path !== 'string' || !isAbsolute(record.folder.path)) {
         throw Error('The registered dashboard source directory is unavailable.');
       }
-      return record.folder;
+      return { id: record.folder.id, team_id: record.folder.team_id, path: record.folder.path };
     };
     const folder = await readSource();
     const assertProjectSource = async () => {
