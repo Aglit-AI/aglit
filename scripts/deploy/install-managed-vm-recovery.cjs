@@ -3,7 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
 const { execFileSync } = require("node:child_process");
-const { readConfig } = require("./managed-vm-recovery.cjs");
+const { readConfig, retiredRecoveryOrigin } = require("./managed-vm-recovery.cjs");
 
 // Provisioning input comes only from the existing host deployment adapter.
 // Existing original-host recovery enrollment is retained; deployment never transports private keys.
@@ -21,6 +21,8 @@ function install(input, options = {}) {
     !input.guestTargets.length
   )
     throw new Error("Managed guest targets required");
+  if (retiredRecoveryOrigin(input.apiOrigin))
+    return { installed: false, reason: "hosted-recovery-retired" };
   const root = options.root ?? path.join(os.homedir(), ".aglit-vm-recovery");
   const run = options.run ?? execFileSync;
   const protectWindowsFile = (filename) => {
@@ -168,8 +170,8 @@ if (require.main === module) {
   });
   process.stdin.on("end", () => {
     try {
-      install(JSON.parse(data));
-      console.log("Restart-only host recovery installed.");
+      const result = install(JSON.parse(data));
+      console.log(result.installed ? "Restart-only host recovery installed." : "Hosted recovery retired. Skipped installation.");
     } catch {
       console.error("Unable to provision host VM recovery.");
       process.exitCode = 1;

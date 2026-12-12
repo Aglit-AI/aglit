@@ -7,6 +7,11 @@ const { execFileSync } = require("node:child_process");
 const os = require("node:os");
 
 const ID = /^[A-Za-z0-9._:-]{1,128}$/;
+// The hosted static-VM recovery endpoint has been retired. Existing host
+// bindings and keys remain on disk for the operator to reconcile.
+function retiredRecoveryOrigin(origin) {
+  return new URL(origin).origin === "https://console.aglit.ai";
+}
 function readConfig(filename) {
   const config = JSON.parse(fs.readFileSync(filename, "utf8"));
   if (
@@ -252,6 +257,7 @@ async function pollDevice(config, device, dependencies = {}) {
 }
 async function main(filename) {
   const config = readConfig(filename);
+  if (retiredRecoveryOrigin(config.api_origin)) return;
   const release = acquireHostLock(path.dirname(config.state_directory));
   if (!release) return; // Another poll or managed deployment owns the hypervisor.
   let failed = false;
@@ -284,6 +290,7 @@ function acquireHostLock(root) {
 }
 module.exports = {
   readConfig,
+  retiredRecoveryOrigin,
   signedPost,
   saveLedger,
   restartVm,
