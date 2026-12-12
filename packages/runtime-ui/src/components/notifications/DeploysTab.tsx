@@ -36,6 +36,9 @@ const outcomeOf = (status: string): StepRow['outcome'] | null =>
 const verb: Record<StepRow['outcome'], string> = { succeeded: 'succeeded', failed: 'failed', running: 'running', waiting: 'waiting' };
 const action = 'flex min-h-14 w-full items-center gap-3 rounded-2xl border border-[var(--aglit-color-border)] px-3 py-2 text-left hover:enabled:bg-[var(--aglit-color-raised)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 disabled:opacity-50';
 
+const retryFailedCatalog = (query: { state: { status: string } }) =>
+  query.state.status === 'error' ? 60_000 : false;
+
 function useDeployProjects(live = true) {
   const account = useWebChatDockStore(state => state.accountScopeKey);
   const devices = useRemoteBootstrapStore(state => state.remoteHeaderDevices);
@@ -44,6 +47,7 @@ function useDeployProjects(live = true) {
   const registry = useQuery({
     queryKey: ['deploys-registered-projects', identity.key, account],
     enabled: live && canLoadRegistry, staleTime: 60_000, retry: false,
+    refetchInterval: retryFailedCatalog,
     queryFn: async ({ signal }) => {
       const catalog = await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.GET_ACCOUNT_FOLDER_CATALOG, {
         input: {}, cache: 'no-store', signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
@@ -59,10 +63,13 @@ function useDeployProjects(live = true) {
       ? [{ deviceId: device.deviceId, employeeId: device.employeeId, name: device.deviceName }] : [])]
     .map(computer => [JSON.stringify([computer.deviceId, computer.employeeId]), computer])).values()];
   const enabled = live && registry.isSuccess;
+  const isSource = (computer: Computer) => groups.some(group =>
+    group.source.device_id === computer.deviceId && group.source.employee_id === computer.employeeId);
 
   const catalogs = useQueries({ queries: computers.map(computer => ({
     queryKey: ['deploys-projects', identity.key, account, computer.deviceId, computer.employeeId],
     enabled, staleTime: 60_000, retry: false,
+    refetchInterval: isSource(computer) ? retryFailedCatalog : false as const,
     queryFn: async (): Promise<Project[]> => {
       const result = await p1_systemTools.system({ action: 'get_team_projects', employee_id: computer.employeeId },
         'Load projects for Releases', hidden(computer));
@@ -88,7 +95,8 @@ function useDeployProjects(live = true) {
   const loadingProjects = (registry.isPending && registry.fetchStatus !== 'idle')
     || catalogs.some(query => query.isPending && query.fetchStatus !== 'idle');
   const failedCatalogs = catalogs.flatMap((query, index) => query.isError ? [{ query, computer: computers[index] }] : []);
-  return { account, identity, canLoadRegistry, registry, computers, enabled, projects, loadingProjects, failedCatalogs };
+  const sourceUnavailable = failedCatalogs.some(({ computer }) => isSource(computer));
+  return { account, identity, canLoadRegistry, registry, computers, enabled, projects, loadingProjects, failedCatalogs, sourceUnavailable };
 }
 
 function pipelineInventory(project: Project, identityKey: unknown, account: unknown) {
@@ -129,10 +137,15 @@ function pipelineInventory(project: Project, identityKey: unknown, account: unkn
   };
 }
 function useObservedPipelineInventory(live: boolean) {
-  const { projects, identity, account, enabled } = useDeployProjects(live);
+  const { projects, identity, account, enabled, registry, loadingProjects, sourceUnavailable } = useDeployProjects(live);
   const queries = useQueries({ queries: projects.map(project => ({ ...pipelineInventory(project, identity.key, account),
     enabled, refetchInterval: live ? 60_000 : false as const })) });
-  return { projects, queries };
+  // An unavailable project source can hide every release on its controller.
+  const checking = live && (loadingProjects || (enabled && queries.some(query => query.isPending)));
+  const incomplete = registry.isError || sourceUnavailable
+    || queries.some(query => query.isError || query.data?.unavailable ||
+      query.data?.pipelines.some(pipeline => (pipeline as OperationalPipeline).currentRunUnavailable));
+  return { projects, queries, checking, incomplete };
 }
 
 export function useBlockedPipelines(live: boolean) {
@@ -141,14 +154,14 @@ export function useBlockedPipelines(live: boolean) {
 }
 
 export function usePipelineNotices(live: boolean) {
-  const { projects, queries } = useObservedPipelineInventory(live);
+  const { projects, queries, checking, incomplete } = useObservedPipelineInventory(live);
   const notices = projects.flatMap((project, index) => pipelineNotices(
     (queries[index]?.isError ? [] : queries[index]?.data?.pipelines ?? []) as OperationalPipeline[], project.deviceId, (pipelineId, runId, stage) => {
       const releaseComputer = queries[index]?.data?.pipelines.find(pipeline => pipeline.id === pipelineId)?.releaseComputer;
       const target = runId && stage ? { pipelineId, runId, stage, releaseComputer } : undefined;
       return { href: projectUrl(project, 'pipelines', target), open: () => openProject(project, 'pipelines', target) };
     }));
-  return [...new Map(notices.map(notice => [notice.key, notice])).values()];
+  return { notices: [...new Map(notices.map(notice => [notice.key, notice])).values()], checking, incomplete };
 }
 
 export function DeploysTab({ blockedPipelines, onNavigate }: {
