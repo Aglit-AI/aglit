@@ -1174,6 +1174,7 @@ const ensureRemoteAuthServices = (c: HonoRequestContext, sessionTiming?: Session
 // confirmed entitlement now holds for 30 s, never past its own expiry; denials
 // and verification failures are never remembered.
 const sessionAuthTiming = new WeakMap<Request, SessionValidationTiming & { startedAt: number; accountAuthMs: number }>();
+const lastBootstrapScopeWarning = { computer_scope: 0, device_access: 0, device_record: 0 };
 const REMOTE_ENTITLEMENT_HOLD_MS = 30_000;
 const remoteEntitlements = new Map<string, number>();
 const rememberRemoteEntitlement = (userId: string, expiresAt: number | null | undefined) => {
@@ -1243,6 +1244,7 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
       const records = new Map<string, ScopedRemoteDeviceRecord>();
       const devices = new Map<string, DeviceRegistration>();
       const decisions = new Map<string, boolean>();
+      let deniedScope: keyof typeof lastBootstrapScopeWarning = 'device_access';
       const ownerDevices = new Set<string>();
       let workspaceId = inputs.target.workspaceId || workspaceIds[0] || null;
       const teamAccess = createRequestTeamAccess(env, viewer.email ?? '');
@@ -1253,7 +1255,10 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
       const authorizeDevice = async (
         deviceId: string, registeredDevice?: ScopedRemoteDeviceRecord
       ): Promise<boolean> => {
-        if (sessionComputerId && !remoteDeviceIdsMatch(deviceId, sessionComputerId)) return false;
+        if (sessionComputerId && !remoteDeviceIdsMatch(deviceId, sessionComputerId)) {
+          deniedScope = 'computer_scope';
+          return false;
+        }
         if (decisions.has(deviceId)) return decisions.get(deviceId)!;
         const [owned, identity] = await Promise.all([
           loadOwned(), enrolledComputerIdentity(env, deviceId),
@@ -1267,6 +1272,7 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
           await loadGlobalDeviceRegistrationByDeviceId(env, deviceId) ?? ownedDevice ?? null;
         const device = record ? scopedRemoteDeviceToDeviceRegistration(record) : null;
         const allowed = Boolean(device && device.enabled !== false && !isHiddenHostRuntimeTarget(device));
+        if (!allowed) deniedScope = 'device_record';
         decisions.set(deviceId, allowed);
         if (allowed) {
           if (ownedDevice) ownerDevices.add(deviceId);
@@ -1281,7 +1287,17 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
       let deviceId = cookieDevice ? null : inputs.target.deviceId;
       const sealedAuthPost = inputs.isAuth && c.req.method === 'POST' &&
         c.req.header('x-aglit-bootstrap-version') === '2';
-      for (const id of requestedDevices) if (!await authorizeDevice(id)) return c.json({ error: 'device_forbidden' }, 403);
+      for (const id of requestedDevices) {
+        if (await authorizeDevice(id)) continue;
+        if (sealedAuthPost) {
+          const now = Date.now();
+          if (now - lastBootstrapScopeWarning[deniedScope] >= 60_000) {
+            lastBootstrapScopeWarning[deniedScope] = now;
+            console.warn('[remote-auth] Device bootstrap denied', { reason: deniedScope });
+          }
+        }
+        return c.json({ error: 'device_forbidden' }, 403);
+      }
       // All explicit aliases and headers are scope claims. Contradictions never choose a target.
       if (requestedDevices.some(id => deviceId && !remoteDeviceIdsMatch(id, deviceId))) return c.json({ error: 'invalid_device_scope' }, 400);
       if (principal.transport === 'cookie' && inputs.credentials.isWebSocket && inputs.credentials.origin !== inputs.origin) return c.json({ error: 'origin_not_allowed' }, 403);

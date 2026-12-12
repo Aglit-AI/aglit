@@ -205,6 +205,7 @@ export interface ProviderInvocationRequest {
   providerArgs?: string[];
   additionalEnv?: Record<string, string>;
   workingDirectory?: string;
+  windowsSyncedProject?: boolean;
   imageAttachment?: {
     path: string;
     mimeType: string;
@@ -5609,6 +5610,7 @@ configEnv.OPENAI_MODEL = requestedModel;
       cwd,
       displayCommand,
       codexNative: {
+        processDirectory: request.windowsSyncedProject ? sessionPath : undefined,
         onProtocolTiming: (stage, elapsedMs, detail) => {
           // What the model provider said, without account identifiers.
           const said = (detail ?? '').replace(/\b(?:org|acct|user|proj|key|sk)[-_][A-Za-z0-9_-]{6,}/g, '[id]')

@@ -25,6 +25,7 @@ export interface CodexNativeInvocationOptions {
   args: string[];
   env: NodeJS.ProcessEnv;
   cwd: string;
+  processDirectory?: string;
   sessionId: string;
   employeeId: string;
   input: CodexNativeInput;
@@ -223,12 +224,13 @@ export const spawnCodexNativeInvocation = (initialOptions: CodexNativeInvocation
       'AGLIT_PUBLIC_MODEL_PROXY_BASE_URL', 'AGLIT_PUBLIC_API_ACCESS_TOKEN', 'AGLIT_PROXY_DUMMY_TOKEN']) delete nativeCommand.env[key];
   }
   let child: ReturnType<typeof spawn>;
+  const processDirectory = options.processDirectory ?? options.cwd;
   try {
     child = spawn(
       nativeCommand.command,
       nativeCommand.args,
       withWindowsHideSpawn({
-        cwd: options.cwd,
+        cwd: processDirectory,
         env: nativeCommand.env,
         stdio: ['pipe', 'pipe', 'pipe'],
         detached: process.platform !== 'win32',
@@ -241,12 +243,12 @@ export const spawnCodexNativeInvocation = (initialOptions: CodexNativeInvocation
         code: typeof failure?.code === 'string' ? failure.code : null,
         syscall: typeof failure?.syscall === 'string' ? failure.syscall : null,
         executable: nativeSpawnPathMetadata(nativeCommand.command),
-        cwd: nativeSpawnPathMetadata(options.cwd),
+        cwd: nativeSpawnPathMetadata(processDirectory),
       }));
     } catch {
       // Diagnostics must never replace the original launch error.
     }
-    throw error instanceof Error ? describeCodexSpawnError(error, nativeCommand.command, options.cwd) : error;
+    throw error instanceof Error ? describeCodexSpawnError(error, nativeCommand.command, processDirectory) : error;
   }
   const nativeStdin = child.stdin;
   const nativeStdout = child.stdout;
@@ -361,7 +363,7 @@ export const spawnCodexNativeInvocation = (initialOptions: CodexNativeInvocation
   });
   child.on('error', error => {
     conversation.stop();
-    turn.error(child.pid === undefined ? describeCodexSpawnError(error, nativeCommand.command, options.cwd) : error);
+    turn.error(child.pid === undefined ? describeCodexSpawnError(error, nativeCommand.command, processDirectory) : error);
   });
   child.on('close', (code, signal) => {
     admission.reject(new Error('Original native process closed before turn admission'));

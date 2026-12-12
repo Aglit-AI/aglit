@@ -3452,7 +3452,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               console.warn(
                 `[ProviderInvocationRouter] Ignoring app bundle executable directory from session-config workingDirectory: ${resolvedWorkingDirectory}`
               );
-            } else if (fs.existsSync(resolvedWorkingDirectory)) {
+            } else if (await fs.promises.stat(resolvedWorkingDirectory).then(stat => stat.isDirectory(), () => false)) {
               sessionConfigWorkingDirectory = resolvedWorkingDirectory;
               sessionWorkingDirectoryIsExplicit = parsed.workingDirectorySource === 'user';
             }
@@ -4649,10 +4649,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             effectiveModelForAgent,
             requestElapsedMs: Math.round(performance.now() - requestReceivedAt),
           });
-          const defaultWorkingDirectory = resolveProviderWorkingDirectory();
-          const codingWorkingDirectory = resolveCodingWorkspace();
           const invocationWorkingDirectory = sessionConfigWorkingDirectory ||
-            (sessionAutoApproveTools === true ? codingWorkingDirectory : defaultWorkingDirectory);
+            (sessionAutoApproveTools === true ? resolveCodingWorkspace() : resolveProviderWorkingDirectory());
           if (internalDispatch && isRecoverySession === true && sessionConfigTaskId && sessionConfigTaskRunId &&
               !persistedRecoveryMessageId) {
             const id = `task-recovery:${userTurnId}`;
@@ -4700,6 +4698,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               model: effectiveModelForAgent ?? null,
               agentConfig,
               workingDirectory: invocationWorkingDirectory,
+              windowsSyncedProject: process.platform === 'win32' && boundSyncedProject,
               imageAttachment: requestImageAttachment,
               disableTools: disableToolsRequested,
               codexResumeSessionId: codexResumeSessionIdForAttempt,
