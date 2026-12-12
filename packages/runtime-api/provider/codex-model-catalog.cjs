@@ -1,4 +1,7 @@
-const { version: CODEX_CLIENT_VERSION } = require('./codex-release.json');
+// Catalog compatibility is independent of the signed native memory harness.
+// Keep explicit native callers on their own version. The account picker uses
+// the catalog schema that includes 6.3 Astra for eligible accounts.
+const CODEX_CLIENT_VERSION = '0.177.1';
 
 /** ChatGPT account catalogs, not API-key discovery. Provider visibility is authoritative. */
 function parseCodexAccountModels(data, source = 'app-server') {
