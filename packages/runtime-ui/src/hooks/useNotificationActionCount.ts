@@ -116,7 +116,24 @@ function bounded<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
 
 const SNAPSHOT_WAIT_MS = 6_000;
 const REQUEST_READ_WAIT_MS = 6_000;
-type PendingTarget = { sessionId: string; employeeId?: string };
+type PendingTarget = { sessionId: string; employeeId?: string; approvalRevision?: string };
+const targetKey = (row: PendingTarget) => JSON.stringify([row.employeeId, row.sessionId]);
+function pendingTargets(sessions: ActiveSession[], todos: unknown): PendingTarget[] {
+  const targets = new Map<string, PendingTarget>();
+  for (const { employeeId, sessionId, pausedAction } of sessions.filter(needsAttention)) {
+    if (employeeId && sessionId) targets.set(JSON.stringify([employeeId, sessionId]),
+      { employeeId, sessionId, approvalRevision: pausedAction?.id });
+  }
+  for (const { employeeId, sessionId, approvalRevision, openTodoCount } of rowsOf(todos)) {
+    if (typeof employeeId === 'string' && employeeId && typeof sessionId === 'string' && sessionId &&
+        Number.isSafeInteger(openTodoCount) && openTodoCount > 0 &&
+        typeof approvalRevision === 'string' && /^[a-f0-9]{64}$/.test(approvalRevision))
+      targets.set(JSON.stringify([employeeId, sessionId]), { employeeId, sessionId, approvalRevision });
+  }
+  return [...targets.values()];
+}
+const pendingKeyOf = (targets: PendingTarget[]) => JSON.stringify(targets.map(
+  row => [targetKey(row), row.approvalRevision]).sort());
 type DeviceInventory = {
   items: OversightItem[]; todoChats: OpenTodoChat[]; reviewChats: ReviewChat[]; waitingChats: WaitingChat[];
   incomplete: boolean; snapshotUnavailable: boolean; pending: PendingTarget[]; snapshotStarted?: number;
@@ -145,7 +162,7 @@ async function readDeviceInventory(
   const started = performance.now();
   let snapshotStarted = previous?.snapshotStarted;
   const result = () => {
-    const chatsWithInput = new Set([...items.values()].filter(row => row.kind !== 'approval')
+    const chatsWithInput = new Set([...items.values()]
       .map(row => JSON.stringify([row.deviceId, row.employeeId, row.sessionId])));
     const todoChats = [...openTodoChats.entries()].filter(([key]) => !chatsWithInput.has(key)).map(([, row]) => row);
     return { items: [...items.values()], todoChats, reviewChats, waitingChats, incomplete, snapshotUnavailable, snapshotStarted, pending: discovered };
@@ -186,8 +203,7 @@ async function readDeviceInventory(
     if (!liveFrame && !incomplete) snapshotStarted = started;
     // A fresh snapshot owns absence too. Old client-only/native-thread rows
     // must not keep querying chats that are no longer pending.
-    discovered = sessions.flatMap(({ sessionId, employeeId }) =>
-      sessionId && employeeId ? [{ sessionId, employeeId }] : []);
+    discovered = pendingTargets(sessions, [...openTodoChats.values()]);
   } catch {
     incomplete = true;
     snapshotUnavailable = true;
@@ -197,9 +213,12 @@ async function readDeviceInventory(
       waitingChats.splice(0, waitingChats.length, ...previous.waitingChats);
       openTodoChats.clear();
       for (const row of previous.todoChats) openTodoChats.set(JSON.stringify([deviceId, row.employeeId, row.sessionId]), row);
-      const known = new Set(discovered.map(target => target.sessionId));
-      discovered = [...discovered, ...previous.pending.filter(target => !known.has(target.sessionId))];
     }
+  }
+  if (incomplete && previous) {
+    // A partial projection cannot establish that a stopped chat's request is gone.
+    const known = new Set(discovered.map(targetKey));
+    discovered.push(...previous.pending.filter(target => !known.has(targetKey(target))));
   }
   if (signal.aborted) return result();
   await Promise.all(discovered.map(async target => {
@@ -469,27 +488,30 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
               setCleared(previous => [...previous].some(key => key.startsWith(prefix))
                 ? new Set([...previous].filter(key => !key.startsWith(prefix))) : previous);
             }
-            const pending = new Set(sessions.filter(needsAttention).map(session => session.sessionId));
+            const current = pendingTargets(sessions, frame.openTodoChats);
+            const pending = new Set(current.map(targetKey));
             const resumed = new Set(sessions.filter(session =>
               session.status !== 'stopped' && session.status !== 'ended').map(session => session.sessionId));
             const data = dataRef.current;
             const gone = [
-              ...(data?.items ?? []).filter(row => row.deviceId === deviceId && !pending.has(row.sessionId)).map(oversightKey),
+              ...(data?.items ?? []).filter(row =>
+                row.deviceId === deviceId && !frame.todoAttentionIncomplete && !pending.has(targetKey(row))).map(oversightKey),
               // The device lists a stuck chat only while it is stopped; a running one is being handled.
               ...(follows ? [] : data?.todoChats ?? []).filter(row => row.deviceId === deviceId && resumed.has(row.sessionId)).map(todoKey),
             ];
             if (gone.length) setCleared(previous => gone.every(key => previous.has(key))
               ? previous : new Set([...previous, ...gone]));
-            const pendingKey = JSON.stringify(sessions.filter(needsAttention)
-              .map(session => [session.sessionId, session.pausedAction?.id ?? null]).sort());
+            const pendingKey = pendingKeyOf(current);
             // On connect, re-read only if this computer's pending chats differ from the items held.
             const held = JSON.stringify([...new Set((data?.items ?? []).filter(row => row.deviceId === deviceId)
-              .map(row => row.sessionId))].sort());
+              .map(targetKey))].sort());
             const pendingNow = JSON.stringify([...pending].sort());
             const previousInventory = queriesRef.current.devices.get(deviceId)?.query.data;
             const recovered = follows && frame.todoAttentionIncomplete !== true && previousInventory?.incomplete &&
               (lastPending === undefined || previousInventory.snapshotUnavailable);
-            if (recovered || (lastPending === undefined ? held !== pendingNow : pendingKey !== lastPending))
+            const changedWhileAway = lastPending === undefined && previousInventory &&
+              pendingKeyOf(previousInventory.pending) !== pendingKey;
+            if (recovered || changedWhileAway || (lastPending === undefined ? held !== pendingNow : pendingKey !== lastPending))
               scheduleRefresh(deviceId, PENDING_REFRESH_MS, true);
             lastPending = pendingKey;
           }, count => {
@@ -550,7 +572,7 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
   });
   const pushed = [...pushedByDevice.values()];
   const isPushed = (row: { deviceId: string }) => pushedByDevice.has(row.deviceId);
-  const chatsWithInput = new Set(items.filter(row => row.kind !== 'approval')
+  const chatsWithInput = new Set(items
     .map(row => JSON.stringify([row.deviceId, row.employeeId, row.sessionId])));
   const todoChats = [
     ...(data?.todoChats ?? []).filter(row => !isPushed(row)),

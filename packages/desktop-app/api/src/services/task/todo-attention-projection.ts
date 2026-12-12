@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import * as path from 'node:path';
 
 import type { SessionTodoItem } from '@aglit-ai/types';
@@ -33,7 +34,7 @@ export type AttentionTodo = Pick<SessionTodoItem,
  */
 type CardDetail = { lastReply?: string; lastReplyTruncated?: boolean; lastReplyAt?: string; reviewReply?: true };
 export type TodoAttention = {
-  openTodoChats: Array<TodoCandidate & CardDetail & { openTodoCount: number; openTodos?: AttentionTodo[] }>;
+  openTodoChats: Array<TodoCandidate & CardDetail & { openTodoCount: number; approvalRevision?: string; openTodos?: AttentionTodo[] }>;
   reviewChats: Array<TodoCandidate & CardDetail & { todos?: AttentionTodo[] }>;
   waitingChats: Array<TodoCandidate & { waitingOn: string; since?: string; deadlineAt?: string }>;
 };
@@ -483,15 +484,22 @@ export class TodoAttentionProjection {
         const { sessionId, employeeId } = candidate;
         const todo = await this.todoRead('summary', employeeId, sessionId, () => todos.getSummary(employeeId, sessionId));
         const openTodoCount = todo.unresolvedItems.filter(item => item.type !== 'message').length;
-        if (!openTodoCount || approvals.listPendingApprovalsForSession(sessionId)
-          .some(entry => entry.employeeId === employeeId && entry.pausedType === 'manual')) return;
+        if (!openTodoCount) return;
+        const pending = approvals.listPendingApprovalsForSession(sessionId)
+          .filter(entry => entry.employeeId === employeeId);
+        if (pending.some(entry => entry.pausedType === 'manual')) return;
         if (!await this.ownsConversation(employeeId, sessionId)) return;
         const open = todo.unresolvedItems.filter(item => item.type !== 'message' && item.status !== 'cancelled');
         const detail = withinBudget({
           ...(details ? await this.replyDetail(employeeId, sessionId) : {}),
           openTodos: open.slice(0, OPEN_TODO_LIMIT).map(cardTodo),
         });
-        openTodoChats.push({ ...candidate, openTodoCount, ...detail });
+        // A tool request can outlive its provider. Send only a change marker on
+        // the scoped row. The oversight endpoint still owns all request details.
+        const approvalRevision = pending.length
+          ? createHash('sha256').update(JSON.stringify(pending.map(entry => entry.id).sort())).digest('hex')
+          : undefined;
+        openTodoChats.push({ ...candidate, openTodoCount, approvalRevision, ...detail });
       }));
     }
     const latestBlockers = (reviewable.length || openTodoChats.length) && sessionGeneration !== this.generation
