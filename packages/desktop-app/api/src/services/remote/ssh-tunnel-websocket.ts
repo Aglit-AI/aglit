@@ -15,7 +15,7 @@ type Claim = ReturnType<ReturnType<typeof sshTunnels>['claimStream']>;
  * one-use signed URL and a prepared owner/session-bound socket are all required. */
 export async function authorizeSshUpgrade(request: IncomingMessage, deps: {
   sessions: Sessions;
-  claim(email: string, token: string, sessionId: string, tunnelId: string): Claim;
+  claim(email: string, token: string, sessionId: string, tunnelId: string, projectOnly: boolean): Claim;
 }) {
   const url = new URL(request.url ?? '', 'http://127.0.0.1');
   const token = request.headers['x-aglit-remote-session'];
@@ -23,14 +23,15 @@ export async function authorizeSshUpgrade(request: IncomingMessage, deps: {
   if (request.method !== 'GET' || url.pathname !== SSH_STREAM_PATH || (request.url?.length ?? 0) > 4096 ||
       typeof token !== 'string' || !token || token.length > 4096 || !/^[a-f0-9-]{36}$/.test(id ?? '') ||
       !nonce || !timestamp || !signature || url.searchParams.get('_v') !== '2' ||
-      [...url.searchParams.keys()].some(key => !['deviceId', 'tunnel_id', '_v', '_nonce', '_ts', '_sig'].includes(key)) ||
+      url.searchParams.has('projectOnly') && url.searchParams.get('projectOnly') !== '1' ||
+      [...url.searchParams.keys()].some(key => !['deviceId', 'tunnel_id', '_v', '_nonce', '_ts', '_sig', 'projectOnly'].includes(key)) ||
       [...new Set(url.searchParams.keys())].some(key => url.searchParams.getAll(key).length !== 1)) throw Error('Signed SSH viewer request required');
   const { session } = await deps.sessions.validateSessionTokenByToken({ sessionToken: token });
   if (!session) throw Error('SSH viewer session required');
   const proof = await deps.sessions.verifyUrlSignature(session.sessionId, request.url!, nonce, timestamp, signature,
     { version: '2', method: 'GET', path: request.url!, timestamp, sessionToken: token });
   if (!proof.valid) throw Error('SSH stream signature rejected');
-  return deps.claim(session.userEmail, token, session.sessionId, id!);
+  return deps.claim(session.userEmail, token, session.sessionId, id!, url.searchParams.get('projectOnly') === '1');
 }
 
 export async function handlePrivateSshUpgrade(request: IncomingMessage, socket: Duplex, head: Buffer) {
