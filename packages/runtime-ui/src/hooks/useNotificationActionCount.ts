@@ -119,7 +119,7 @@ const REQUEST_READ_WAIT_MS = 6_000;
 type PendingTarget = { sessionId: string; employeeId?: string };
 type DeviceInventory = {
   items: OversightItem[]; todoChats: OpenTodoChat[]; reviewChats: ReviewChat[]; waitingChats: WaitingChat[];
-  incomplete: boolean; snapshotUnavailable: boolean; pending: PendingTarget[];
+  incomplete: boolean; snapshotUnavailable: boolean; pending: PendingTarget[]; snapshotStarted?: number;
 };
 
 /**
@@ -141,11 +141,14 @@ async function readDeviceInventory(
   const waitingChats: WaitingChat[] = [];
   let incomplete = false;
   let snapshotUnavailable = false;
+  // A read backed by a cached stream frame is not an independent snapshot.
+  const started = performance.now();
+  let snapshotStarted = previous?.snapshotStarted;
   const result = () => {
     const chatsWithInput = new Set([...items.values()].filter(row => row.kind !== 'approval')
       .map(row => JSON.stringify([row.deviceId, row.employeeId, row.sessionId])));
     const todoChats = [...openTodoChats.entries()].filter(([key]) => !chatsWithInput.has(key)).map(([, row]) => row);
-    return { items: [...items.values()], todoChats, reviewChats, waitingChats, incomplete, snapshotUnavailable, pending: discovered };
+    return { items: [...items.values()], todoChats, reviewChats, waitingChats, incomplete, snapshotUnavailable, snapshotStarted, pending: discovered };
   };
   let discovered: PendingTarget[] = [...targets];
   const nativeSnapshot = hasNativeNotificationAttention() && deviceId !== localDeviceId();
@@ -180,6 +183,7 @@ async function readDeviceInventory(
       }), snapshotSignal);
       sessions = await bounded(readActiveChatSnapshot(response, async event => appendAttention(event), needsAttention), snapshotSignal);
     }
+    if (!liveFrame && !incomplete) snapshotStarted = started;
     // A fresh snapshot owns absence too. Old client-only/native-thread rows
     // must not keep querying chats that are no longer pending.
     discovered = sessions.flatMap(({ sessionId, employeeId }) =>
@@ -387,7 +391,7 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
   settledRef.current = row => isApprovalDecided(row.id) || cleared.has(oversightKey(row));
   // Pushed per-computer inventories; each replaces that computer's snapshot rows.
   const [liveAttention, setLiveAttention] = useState<{
-    scope: string; devices: Record<string, { employeeId: string | null; attention: DeviceAttention }>;
+    scope: string; devices: Record<string, { employeeId: string | null; received: number; attention: DeviceAttention }>;
   }>();
   // Early per-computer counts; each yields to that computer's real rows as they land.
   const [earlyCounts, setEarlyCounts] = useState<{
@@ -450,10 +454,12 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
               connectedFrames.current.set(frameKey, frame);
               const attention = parseAttention(frame, deviceId);
               if (signal.aborted) return;
+              const received = performance.now();
               setLiveAttention(previous => {
                 const devices = previous?.scope === scope ? previous.devices : {};
                 const held = devices[deviceId];
                 return { scope, devices: { ...devices, [deviceId]: { employeeId,
+                  received: attention.incomplete && held?.employeeId === employeeId ? held.received : received,
                   attention: attention.incomplete && held && held.employeeId === employeeId
                     ? { ...held.attention, incomplete: true } : attention,
                 } } };
@@ -497,8 +503,8 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
           failures++;
         }
         if (signal.aborted) return;
-        connectedFrames.current.delete(frameKey);
-        if (awaitingFirstFrame.delete(deviceId)) scheduleRefresh(deviceId, 0);
+        const lostFeed = connectedFrames.current.delete(frameKey);
+        if (awaitingFirstFrame.delete(deviceId) || lostFeed) scheduleRefresh(deviceId, 0, true);
         // Reconnect promptly after a normal close; back off while a computer is unreachable.
         const delayMs = Math.max(deviceCooldownRemaining(deviceId),
           failures ? Math.min(30_000, 1_000 * 2 ** Math.min(failures, 5)) : 1_000);
@@ -525,6 +531,10 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
   const pushedByDevice = new Map(live && liveAttention?.scope === scope
     ? deviceScopes.flatMap(({ deviceId, employeeId }) => {
       const entry = liveAttention.devices[deviceId];
+      // A disconnected stream may leave a last-known inventory on screen. A
+      // successful later snapshot, even an empty one, replaces those rows.
+      const snapshot = currentQueries.get(deviceId)?.query.data?.snapshotStarted;
+      if (entry && snapshot !== undefined && snapshot > entry.received) return [];
       return entry?.employeeId === employeeId ? [[deviceId, entry.attention] as const] : [];
     }) : []);
   const deviceNames = new Map(inventory.map(device => [device.deviceId, device.deviceName?.trim()]));

@@ -374,6 +374,13 @@ export class TodoAttentionProjection {
       const latestRunFinishedAt = validTimestamp(task.latestRunFinishedAt);
       for (const sessionId of [task.chatSessionId, task.latestRunChatSessionId]) {
         if (typeof sessionId !== 'string' || !sessionId || !employeeId) continue;
+        // A handoff preserves the original chat and its unfinished checklist.
+        // Only the destination owns further work once the transfer has completed.
+        // Also exclude the old session added from the invocation history above.
+        if (task.reassignment?.status === 'completed') {
+          excludedSessions.add(sessionId);
+          continue;
+        }
         if (task.status === 'ready_for_review') {
           excludedSessions.add(sessionId);
           if (sessionId === primarySessionId && !reviewTasks.has(task.id) && !reviewBlocked(task, blockers)) {
