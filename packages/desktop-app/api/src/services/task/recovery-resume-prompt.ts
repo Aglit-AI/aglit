@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { readRecentSessionTimelineEntries } from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 
 /**
  * The durable-recovery resume prompt. A generic "reconcile, then continue" prompt
@@ -30,6 +31,33 @@ export function readRecoveryTodos(sessionPath: string): RecoveryTodo[] {
     });
   } catch {
     return [];
+  }
+}
+
+/** A reply-only task can deliver the same answer on every automatic wake.
+ * Require three adjacent machine prompts and identical final answers in this
+ * run. A user turn, tool, new instruction or different reply breaks the loop.
+ */
+export function repeatedBackgroundReply(sessionPath: string, enqueuedAt: number): boolean {
+  try {
+    // Even an unreadable checklist may contain outstanding work.
+    if (fs.statSync(path.join(sessionPath, 'todo-list.json'), { throwIfNoEntry: false })) return false;
+    const tail = readRecentSessionTimelineEntries(sessionPath, { limit: 6 });
+    if (tail.length !== 6 || !(Date.parse(tail[0].timestamp) >= enqueuedAt)) return false;
+    const [prompt, answer] = tail;
+    if (typeof prompt.content !== 'string' || !prompt.content.trim() ||
+        typeof answer.content !== 'string' || !answer.content.trim()) return false;
+    return tail.every((entry, index) => {
+      if (entry.sequence !== prompt.sequence + index) return false;
+      if (index % 2 === 1) return entry.role === 'assistant' &&
+        entry.metadata?.fromProviderFinalAnswer === true && entry.content === answer.content;
+      return entry.role === 'user' && !!entry.metadata && 'sourceDetail' in entry.metadata &&
+        entry.metadata.sourceDetail === 'background_task_execution' &&
+        entry.content === prompt.content && !entry.metadata?.attachments?.length;
+    });
+  } catch {
+    // Unavailable history cannot establish a repeated reply.
+    return false;
   }
 }
 

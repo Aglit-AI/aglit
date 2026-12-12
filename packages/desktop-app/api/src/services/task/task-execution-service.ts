@@ -1,6 +1,6 @@
 import { TaskSchedulerService, type ScheduledPassSource } from './task-scheduler-service';
 import { DurableUserReplyWatches, evaluateDurableWait, isDurableWaitCondition, recordDurableWaitWake } from './durable-wait';
-import { buildRecoveryResumePrompt, readRecoveryTodos } from './recovery-resume-prompt';
+import { buildRecoveryResumePrompt, readRecoveryTodos, repeatedBackgroundReply } from './recovery-resume-prompt';
 import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { deliverEmployeeCompletions } from '../devices/employee-completion-delivery';
 const computerUseSchedulerOwner = require('./computer-use-scheduler-owner.cjs');
@@ -6336,8 +6336,21 @@ export class TaskExecutionService {
           AUTO_CONTINUE_MAX_DELAY_MS,
           AUTO_CONTINUE_BASE_DELAY_MS * 2 ** Math.min(repeats, 10)
         );
+        if (now - Math.max(run.updatedAt, parkedAt) < delay) {
+          pending = true;
+          continue;
+        }
+        // Leave the existing reply available for review. Never close a task
+        // or consume a scheduled occurrence based on matching messages.
+        if (repeats >= 2 && !todos.length && task.trigger?.length === 1 &&
+            getTimeTrigger(task.trigger)?.frequency === 'once' &&
+            repeatedBackgroundReply(sessionPath, run.enqueuedAt)) {
+          appendRepeatedTaskSchedulerDebugLog('task.auto_continue.repeated_reply', {
+            taskId: task.id, runId: run.id, sessionId,
+          });
+          continue;
+        }
         pending = true;
-        if (now - Math.max(run.updatedAt, parkedAt) < delay) continue;
         if ((await readTaskProviderLimitCooldown()).active) continue;
         // Same measured-capacity gate as durable maintenance: a saturated computer keeps the run
         // parked for the next pass instead of launching past its provider capacity.
