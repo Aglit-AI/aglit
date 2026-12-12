@@ -80,10 +80,15 @@ export function ApprovalOversightLauncher({
   // Computers still loading their cards contribute their early counts.
   const actionCount = (attentionState.actionCount ?? 0) + pendingCount;
   const boardCount = useTaskAttentionBadge(state => state.boardActive ? state.count : undefined);
-  const badgeCount = boardCount === undefined ? (pipelineNotice && !actionCount ? null : actionCount) : boardCount;
-  const countLabel = boardCount === undefined
-    ? (actionCount ? `Notifications for you, ${actionCount} pending actions` : 'Notifications for you')
-    : (boardCount === null ? 'Notifications, task count incomplete' : `Notifications, ${boardCount} tasks need attention on this board, ${actionCount} pending actions overall`);
+  // A partial board must never cover a known For You count. Once the panel
+  // opens, its own cards are the count even if the board has finished loading.
+  const showBoard = !open && boardCount != null;
+  const badgeCount = showBoard ? boardCount : actionCount ||
+    (loading || incomplete || pipelineNotice || boardCount === null ? null : 0);
+  const countLabel = showBoard
+    ? `Notifications, ${boardCount} tasks need attention on this board, ${actionCount} pending actions overall`
+    : actionCount ? `Notifications for you, ${actionCount} pending actions`
+    : badgeCount === null ? 'Notifications for you, count incomplete' : 'Notifications for you';
   useEffect(() => setOpen(false), [scope]);
   const badgeLabel = pipelineNotice ? `${countLabel}. ${pipelineNotice}` : countLabel;
   useEffect(() => {
@@ -148,6 +153,7 @@ export function ApprovalOversightLauncher({
             ? 'No connected computers are available to review requests.'
             : checkNotice
         }
+        onRetryChecks={hasDevices && incomplete ? () => { void refresh({ cancelRefetch: false }); } : undefined}
         onDecision={(row, action, reason) => sendApprovalDecision(row, action,
           () => runtimeAPI.decideApprovalOversight(row, action, reason))}
         onResolved={() => void refresh()}

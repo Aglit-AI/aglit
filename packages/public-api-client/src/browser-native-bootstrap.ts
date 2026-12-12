@@ -111,6 +111,10 @@ async function requestNativeDeviceRead(
   const scopedAsset = fields.type === 'nativeDeviceAssetRead' && hasNativeNotificationAttention();
   const assertCurrent = captureNativeScope(!action && !scopedAsset);
   const scopeId = target.__AGLIT_NATIVE_SESSION_SCOPE__;
+  // Inventory reads can wait behind other computers and the task board. Give the
+  // native handler its own bounded response window once a queue slot is available.
+  const inventoryRead = fields.type === 'nativeNotificationDeviceAction' &&
+    (fields.operation === 'attentionSnapshot' || fields.operation === 'listApprovals');
   const deadline = Date.now() + 20000;
   if (nativeDeviceReadQueue.length >= 64) throw Object.assign(new Error('Native device reads busy'), { status: 429 });
   await new Promise<void>((resolve, reject) => {
@@ -145,7 +149,7 @@ async function requestNativeDeviceRead(
         nativeDeviceReads.delete(id);
       };
       const abort = () => { cleanup(); reject(Object.assign(new Error('Device read cancelled'), { name: 'AbortError' })); };
-      const timer = setTimeout(() => { cleanup(); reject(Object.assign(new Error('Native device read timed out'), { status: 408 })); }, Math.max(0, deadline - Date.now()));
+      const timer = setTimeout(() => { cleanup(); reject(Object.assign(new Error('Native device read timed out'), { status: 408 })); }, inventoryRead ? 20_000 : Math.max(0, deadline - Date.now()));
       nativeDeviceReads.set(id, {
         accept(value) { cleanup(); resolve(value); },
         reject(error) { cleanup(); reject(error); },

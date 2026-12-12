@@ -151,6 +151,7 @@ async function readDeviceInventory(
   deviceId: string, targets: readonly PendingTarget[], signal: AbortSignal, previous: DeviceInventory | undefined,
   settled: (row: OversightItem) => boolean,
   liveFrame?: AttentionFrame,
+  publishSnapshot?: (rows: DeviceInventory) => void,
 ): Promise<DeviceInventory> {
   const items = new Map<string, OversightItem>();
   const openTodoChats = new Map<string, OpenTodoChat>();
@@ -169,7 +170,9 @@ async function readDeviceInventory(
   };
   let discovered: PendingTarget[] = [...targets];
   const nativeSnapshot = hasNativeNotificationAttention() && deviceId !== localDeviceId();
-  const snapshotSignal = AbortSignal.any([signal, AbortSignal.timeout(nativeSnapshot ? 10_000 : SNAPSHOT_WAIT_MS)]);
+  // The native bridge bounds both queue admission and the signed read. A web
+  // timeout started before admission can cancel an entire second batch of devices.
+  const snapshotSignal = nativeSnapshot ? signal : AbortSignal.any([signal, AbortSignal.timeout(SNAPSHOT_WAIT_MS)]);
   const appendAttention = (event: unknown) => {
     const attention = parseAttention(event as AttentionFrame, deviceId);
     waitingChats.push(...(attention.incomplete && previous ? previous.waitingChats : attention.waitingChats));
@@ -221,13 +224,22 @@ async function readDeviceInventory(
     discovered.push(...previous.pending.filter(target => !known.has(targetKey(target))));
   }
   if (signal.aborted) return result();
+  // A verified phone snapshot already contains review and stopped-work cards.
+  // Let them render while the bridge checks individual approval sessions. Never
+  // replace existing requests or expose a stopped card for a pending session.
+  if (nativeSnapshot && !previous && !incomplete && discovered.length && publishSnapshot) {
+    const pending = new Set(discovered.map(targetKey));
+    const rows = result();
+    const todoChats = rows.todoChats.filter(row => !pending.has(targetKey(row)));
+    if (todoChats.length || rows.reviewChats.length) publishSnapshot({ ...rows, todoChats });
+  }
   await Promise.all(discovered.map(async target => {
     if (!target.employeeId) {
       incomplete = true;
       return;
     }
     try {
-      const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(REQUEST_READ_WAIT_MS)]);
+      const requestSignal = nativeSnapshot ? signal : AbortSignal.any([signal, AbortSignal.timeout(REQUEST_READ_WAIT_MS)]);
       const response = await bounded(runtimeAPI.listApprovalOversight(target.sessionId, target.employeeId, {
         deviceId, signal: requestSignal,
       }), requestSignal);
@@ -255,6 +267,15 @@ function subscribeToPhoneDevice(listener: () => void) {
   return () => window.removeEventListener('aglit-local-device-changed', listener);
 }
 
+function subscribeToBridge(listener: () => void) {
+  window.addEventListener('aglitMobileBridgeReady', listener);
+  window.addEventListener('aglitMobileBridgeRuntimeUpdated', listener);
+  return () => {
+    window.removeEventListener('aglitMobileBridgeReady', listener);
+    window.removeEventListener('aglitMobileBridgeRuntimeUpdated', listener);
+  };
+}
+
 export function useNotificationActionCount(devices: readonly NotificationDevice[] | string, { live = false }: { live?: boolean } = {}) {
   const account = useWebChatDockStore(state => state.accountScopeKey);
   const inventory: readonly NotificationDevice[] = typeof devices === 'string' ? [{ deviceId: devices }] : devices;
@@ -266,7 +287,7 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
     if (deviceId) deviceOwners.set(deviceId, employeeId || deviceOwners.get(deviceId) || null);
   }
   const deviceIds = [...deviceOwners.keys()].sort();
-  const nativeAttention = hasNativeNotificationAttention();
+  const nativeAttention = useSyncExternalStore(subscribeToBridge, hasNativeNotificationAttention, () => false);
   const deviceScopes = deviceIds.map(deviceId => ({ deviceId, employeeId: deviceOwners.get(deviceId) ?? null }));
   const enabled = Boolean(account && deviceIds.length);
   const scope = JSON.stringify(account);
@@ -309,7 +330,12 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
       queryFn: ({ signal, queryKey }: { signal: AbortSignal; queryKey: readonly unknown[] }) =>
         readDeviceInventory(deviceId, targets.filter(target => target.deviceId === deviceId), signal,
           queryClient.getQueryData<DeviceInventory>(queryKey), row => settledRef.current(row),
-          live ? connectedFrames.current.get(JSON.stringify([inventoryScope, deviceId])) : undefined),
+          live ? connectedFrames.current.get(JSON.stringify([inventoryScope, deviceId])) : undefined,
+          rows => {
+            if (!signal.aborted && !queryClient.getQueryData(queryKey)) {
+              queryClient.setQueryData<DeviceInventory>(queryKey, rows);
+            }
+          }),
     })),
   });
   const currentQueries = new Map(deviceScopes.map(({ deviceId, employeeId }, index) =>
@@ -327,6 +353,22 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
   const refresh = useCallback(async (options?: { cancelRefetch?: boolean }) => {
     await Promise.all([...queriesRef.current.devices.values()].map(({ query }) => query.refetch(options)));
   }, []);
+  // The bridge may inject its account scope after the first render. Recover
+  // failed reads on readiness without interrupting a verified in-flight request.
+  useEffect(() => {
+    if (!live || !enabled || !nativeAttention) return;
+    let lastRetry = -Infinity;
+    return subscribeToBridge(() => {
+      const now = performance.now();
+      if (now - lastRetry < LIFECYCLE_REFRESH_MS) return;
+      for (const { query } of queriesRef.current.devices.values()) {
+        if (!query.isFetching && (query.data?.snapshotUnavailable || query.isError)) {
+          lastRetry = now;
+          void query.refetch({ cancelRefetch: false });
+        }
+      }
+    });
+  }, [live, enabled, nativeAttention]);
   const refreshTimers = useRef(new Map<string, {
     due: number;
     timer: ReturnType<typeof setTimeout>;
