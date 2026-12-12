@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import { recordDesktopStartupPhase } from '../api/src/utils/desktop-startup-phase';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { container } from 'tsyringe';
 import { isHiddenEmployeeId, isHiddenSessionId } from '@aglit-ai/types';
 import { patchSessionConfigFile } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
@@ -45,29 +45,58 @@ const recoveryPrompt = 'A Desktop restart interrupted this turn. Continue the un
 
 // Capture the old registry before services start pruning providers whose app has exited.
 export async function readInterruptedComputerUseInvocations(signal: AbortSignal) {
+  const scan = { entries: 0, unresolved: 0, missingDirectory: false, enumerated: false, candidates: 0 };
+  try {
+    return await scanInterruptedInvocations(signal, scan);
+  } finally {
+    const environment = process.env.AGLIT_DESKTOP_ENVIRONMENT;
+    if (environment === "staging" || environment === "dev") {
+      console.info("[Update chat recovery scan]", JSON.stringify({
+        environment, observedAt: Date.now(), ...scan, aborted: signal.aborted,
+      }));
+    }
+  }
+}
+
+async function scanInterruptedInvocations(signal: AbortSignal, scan: {
+  entries: number; unresolved: number; missingDirectory: boolean; enumerated: boolean; candidates: number;
+}) {
   const directory = PathManager.getActiveProviderInvocationsDir();
   const candidates = new Map<string, Omit<InterruptedChat, 'threadId'>>();
   let entries: fs.Dir;
   try { entries = await fs.promises.opendir(directory); }
   catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      scan.missingDirectory = true;
+      return [];
+    }
     throw error;
   }
   for await (const item of entries) {
     if (signal.aborted) break;
     if (!item.isFile() || !item.name.endsWith('.json')) continue;
+    scan.entries++;
     try {
       const entry = path.join(directory, item.name);
       const stat = await fs.promises.lstat(entry);
       if (signal.aborted) break;
-      if (!stat.isFile() || stat.size > 1024 * 1024) continue;
+      if (!stat.isFile() || stat.size > 1024 * 1024) {
+        scan.unresolved++;
+        continue;
+      }
       const contents = await fs.promises.readFile(entry, { encoding: 'utf8', signal });
       if (signal.aborted) break;
       const row = JSON.parse(contents);
-      if (!Number.isSafeInteger(row.ownerProcessPid) || row.ownerProcessPid <= 0) continue;
+      if (!Number.isSafeInteger(row.ownerProcessPid) || row.ownerProcessPid <= 0) {
+        scan.unresolved++;
+        continue;
+      }
       try { process.kill(row.ownerProcessPid, 0); continue; }
       catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ESRCH') continue;
+        if ((error as NodeJS.ErrnoException).code !== 'ESRCH') {
+          scan.unresolved++;
+          continue;
+        }
       }
       if (!recoverable(row.provider) || (row.status !== 'active' && row.status !== 'starting') ||
           !validId(row.employeeId) || !validId(row.sessionId) ||
@@ -84,11 +113,14 @@ export async function readInterruptedComputerUseInvocations(signal: AbortSignal)
       }
     } catch (error) {
       if (signal.aborted) break;
+      scan.unresolved++;
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
         console.warn('[Update chat recovery] Could not read a provider invocation', error);
       }
     }
   }
+  scan.enumerated = !signal.aborted;
+  scan.candidates = candidates.size;
   return [...candidates.values()];
 }
 
@@ -188,6 +220,23 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
       (resumable?.state === 'paused' && resumable.id !== runId) ? resumable : null);
   }
   const loggedRecovery = new Set<string>();
+  function logRecoveryMeasurement(
+    chat: Omit<InterruptedChat, 'threadId'>,
+    phase: 'registry_candidate' | 'ineligible' | 'missing_thread' | 'eligible' | 'launch_accepted',
+  ) {
+    const environment = process.env.AGLIT_DESKTOP_ENVIRONMENT;
+    if (environment !== 'staging' && environment !== 'dev') return;
+    const interruptionId = createHash('sha256')
+      .update(JSON.stringify([chat.employeeId, chat.sessionId, chat.startedAt]))
+      .digest('hex');
+    console.info('[Update chat recovery measurement]', JSON.stringify({
+      environment,
+      phase,
+      observedAt: Date.now(),
+      interruptionId,
+      provider: providerOf(chat),
+    }));
+  }
   function logRecovery(chat: InterruptedChat, owner: string, outcome: 'resumed' | 'skipped', reason: string) {
     const key = `${chat.employeeId}:${chat.sessionId}:${chat.startedAt}`;
     if (loggedRecovery.has(key)) return;
@@ -374,6 +423,7 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
           ...(provider === 'gemini' ? { geminiResumeTurnId: chat.threadId } : {}),
         });
         if (started) {
+          logRecoveryMeasurement(chat, 'launch_accepted');
           logRecovery(chat, 'update', 'resumed', 'provider accepted the restart turn');
           remove(chat);
           recordDesktopStartupPhase('first_chat_resumed');
@@ -441,16 +491,25 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
       catch (error) { console.warn('[Update chat recovery] Could not checkpoint chats before quit', error); }
     },
     start(interrupted: Omit<InterruptedChat, 'threadId'>[]) {
+      for (const chat of interrupted) logRecoveryMeasurement(chat, 'registry_candidate');
       try {
         const chats = new Map(read().map(chat => [chat.sessionId, chat]));
         for (const chat of interrupted) {
           if ((chats.get(chat.sessionId)?.startedAt ?? 0) >= chat.startedAt) continue;
           const current = inspect(chat, true);
-          if (current?.threadId) chats.set(chat.sessionId, {
+          if (!current?.threadId) {
+            logRecoveryMeasurement(chat, current ? 'missing_thread' : 'ineligible');
+            continue;
+          }
+          chats.set(chat.sessionId, {
             ...chat, threadId: current.threadId, ...retryState(chats.get(chat.sessionId), current.threadId),
           });
         }
-        if (chats.size) write([...chats.values()]);
+        if (chats.size) {
+          const candidates = [...chats.values()];
+          for (const chat of candidates) logRecoveryMeasurement(chat, 'eligible');
+          write(candidates);
+        }
       } catch (error) {
         console.warn('[Update chat recovery] Could not save interrupted invocations', error);
       }
