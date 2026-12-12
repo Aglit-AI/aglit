@@ -206,6 +206,69 @@ async function open(options, sha256) {
 }
 
 
+// Windows publishes from the original build directory. Preserve the run's
+// evidence after publication without creating another installer and ZIP.
+// This record cannot be opened as a payload snapshot or authorize publication.
+async function sealWindowsBuildEvidence(context) {
+  const options = buildSnapshotOptions(context);
+  const { identity, directory } = binding(options);
+  need(process.platform === 'win32' && identity.platform === 'win' && identity.scopes.length === 1,
+    'Single Windows Desktop build identity required');
+  files.directory(identity.sourceRoot);
+  const [entry] = selections(identity);
+  const { scope, built, held, input } = entry;
+  const evidenceKind = 'aglit-pipeline-windows-build-evidence-v1';
+  const root = path.join(context.cacheDirectory, 'desktop-build-evidence');
+  await files.privateDirectory(root);
+  const file = path.join(root, identity.runId + '-' + scope + '.json');
+  const bytes = Buffer.from(JSON.stringify({
+    ...manifest(identity, [entry]), kind: evidenceKind,
+    selector: held.bytes.toString('base64'), nativeInput: input.held.bytes.toString('base64'),
+  }) + '\n');
+  need(bytes.length <= 65536, 'Windows Desktop build evidence exceeds the private receipt limit');
+  // Keep a pre-existing full seal on its original contract.
+  if (fs.existsSync(directory)) {
+    need(!files.read(file), 'Conflicting Windows Desktop build evidence');
+    return sealPipelineBuild(context);
+  }
+  const markerPath = path.join(built.directory, 'uploaded-artifacts-deleted.json');
+  const marker = scope === 'staging' ? files.read(markerPath) : null;
+  let heldAssets;
+  try {
+    if (marker) {
+      const record = JSON.parse(marker.bytes);
+      need(receipts.consumingUpload(built, record, held.sha256) && record.upload.channel === 'staging',
+        'Original consuming Windows Staging upload required');
+    } else {
+      heldAssets = await files.holdAssets(built.directory, built.assets.map(asset => asset.name), maxAssetBytes);
+      need(heldAssets.assets.every((asset, i) => asset.name === built.assets[i].name &&
+        asset.size === built.assets[i].size && asset.sha256 === built.assets[i].sha256),
+        'Windows Desktop artifacts differ from the original build');
+    }
+    const assertOriginal = () => {
+      files.unchanged(entry.selector, held);
+      files.unchanged(input.file, input.held);
+      if (marker) {
+        files.unchanged(markerPath, marker);
+        const names = fs.readdirSync(built.directory);
+        need(names.length === 1 && names[0] === path.basename(markerPath), 'Unexpected files after Windows Staging upload');
+      } else heldAssets.assertUnchanged();
+    };
+    assertOriginal();
+    if (!files.read(file)) {
+      files.exclusive(file, bytes);
+      fs.chmodSync(file, 0o400);
+    }
+    const sealed = files.read(file);
+    need(sealed?.bytes.equals(bytes), 'Windows Desktop evidence differs from this run');
+    readOnly(file);
+    assertOriginal();
+    files.unchanged(file, sealed);
+    return { kind: evidenceKind, runId: identity.runId, sourceCommit: identity.sourceCommit,
+      platform: identity.platform, scope, sha256: sealed.sha256 };
+  } finally { heldAssets?.close(); }
+}
+
 async function sealPipelineBuild(context) {
   const options = buildSnapshotOptions(context);
   const sha256 = await seal(options);
@@ -268,5 +331,5 @@ async function preparePipelinePublication(context, evidence, sourceRoot) {
 
 const openPipelinePublication = (context, evidence, sourceRoot) => publicationSnapshot(context, evidence, sourceRoot, false);
 
-module.exports = { seal, open, sealPipelineBuild, openPipelineBuild, publicationSourceDirectory, preparePipelinePublication,
+module.exports = { seal, open, sealWindowsBuildEvidence, sealPipelineBuild, openPipelineBuild, publicationSourceDirectory, preparePipelinePublication,
   openPipelinePublication, publicationBindingVariable, publicationBinding, publicationBindingFromEnvironment };
