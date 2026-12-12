@@ -110,7 +110,7 @@ export async function readCustomerMacStoreEnrollment(deps:{options:Readonly<Loca
 
 /** Preserve one revision across Host processes. The probe is an admitted native
  * capability supplied by custody, never a renderer observation or health claim. */
-export async function stableCustomerMacStoreEnrollment(deps:{record:Readonly<MacStoreGuestRecord>;storage:CustomerControllerStorage;
+export async function stableCustomerMacStoreEnrollment(deps:{record:Readonly<MacStoreGuestRecord>;storage:CustomerControllerStorage;expectedRevision?:string;
  assertLive():Promise<void>;observe():Promise<Observation>}):Promise<Readonly<Enrollment>>{
  const record=deps.record,binding={kind:'customer-mac-store-enrollment-v1' as const,uid:record.owner.uid,
   installationId:record.owner.installationId,hostBinding:record.owner.hostBinding,nativeVmId:record.nativeVmId,vmId:record.vmId,
@@ -118,6 +118,7 @@ export async function stableCustomerMacStoreEnrollment(deps:{record:Readonly<Mac
  validateCustomerMacFactorySourceValue({...binding,enrollmentRevision:'00000000-0000-4000-8000-000000000000'},schema);
  if(record.state!=='enrolled'||record.vmId!=='aglit-'+record.nativeVmId)throw unavailable();
  await deps.assertLive();const previous=await deps.storage.get<unknown>(namespace,key);
+ if(deps.expectedRevision!==undefined && (previous==null || (previous as Enrollment).enrollmentRevision!==deps.expectedRevision))throw unavailable();
  if(previous!=null){validateCustomerMacFactorySourceValue(previous,schema);if(Object.entries(binding).some(([k,v])=>(previous as unknown as Record<string,unknown>)[k]!==v))throw unavailable();}
  const observed=await deps.observe();validateCustomerMacFactorySourceValue(observed,schema.$defs.observation);await deps.assertLive();
  if(observed.guestUuid!==binding.guestUuid||previous!=null&&observed.enrollmentRevision!==null&&observed.enrollmentRevision!==(previous as Enrollment).enrollmentRevision)throw unavailable();

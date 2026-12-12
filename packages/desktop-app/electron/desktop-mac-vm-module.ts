@@ -203,7 +203,9 @@ export function createDesktopMacVmModule(input:{profile:string;version:string;as
         const context = await open(computer);
         if (!context) throw Error('Original VM unavailable');
         return success(await context.custody.desktopSsh());
-      } catch { return failed('The original macOS SSH connection is unavailable. Start this VM before connecting.'); }
+      } catch {
+        return failed('Could not verify the original macOS SSH connection. Check the VM with aglit vm status and retry when it is running and reachable.');
+      }
     },
     async stop(computer){
       try{
