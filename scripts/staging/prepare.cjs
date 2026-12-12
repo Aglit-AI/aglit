@@ -23,6 +23,22 @@ async function prepare({reuseOnly=false}={}){
   node:process.versions.node,platform:process.platform,arch:process.arch
  })).digest('hex');
  const lock=path.join(output,'prepare.lock');fs.mkdirSync(lock,{mode:0o700});
+ // The disk monitor stops the build group with SIGTERM. Node's default
+ // signal exit skips finally, leaving the next registered build locked out.
+ // Only the standalone builder owns process signals. Never clear a prior
+ // lock on startup or unlink a replacement directory.
+ const owner=fs.lstatSync(lock,{bigint:true});
+ function release(){
+  const current=fs.lstatSync(lock,{bigint:true,throwIfNoEntry:false});
+  if(current?.dev===owner.dev&&current.ino===owner.ino)fs.rmdirSync(lock);
+ }
+ function stop(signal){
+  try{release();}finally{process.exit(128+os.constants.signals[signal]);}
+ }
+ if(require.main===module){
+  process.once('SIGTERM',stop);
+  process.once('SIGINT',stop);
+ }
  try{
   const artifact=path.join(output,'artifact');
   if(fs.existsSync(artifact)){
@@ -94,6 +110,10 @@ async function prepare({reuseOnly=false}={}){
   fs.writeFileSync(path.join(artifact,'manifest.json'),JSON.stringify({version:2,engine:'@aglit-ai/server',qualificationOnly:true,licenseMode:'unlicensed-local-login-ledger',services:['public-api','notification-capabilities'],origin:ORIGIN,...source,cacheKey,createdAt:new Date().toISOString(),files},null,2));
   if(JSON.stringify(await require('./source.cjs').verifyStagingSource(root))!==JSON.stringify(source))throw Error('Source changed while preparing staging');
   console.log('Prepared staging candidate '+sourceSha+' at '+artifact);return artifact;
- }finally{fs.rmdirSync(lock);}
+ }finally{
+  process.off('SIGTERM',stop);
+  process.off('SIGINT',stop);
+  release();
+ }
 }
 module.exports={prepare};if(require.main===module)prepare().catch(e=>{console.error(e.message);process.exitCode=1;});
