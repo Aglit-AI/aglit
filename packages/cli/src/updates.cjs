@@ -860,6 +860,24 @@ async function update({check = false, channel, cliFirst = false} = {}) {
     };
     cancelled();
     const cliAvailable = compareVersions(latestCli.version, currentVersion) > 0;
+    const pendingFile = path.join(installation.root, 'pending-update.json');
+    // A different Desktop would replace the pending record and strand its
+    // unpacked tree on every release. Keep the pair together until the VM
+    // releases the restart. Same-Desktop CLI advances still use normal rebind.
+    if (cliFirst && process.platform === 'win32' && fs.existsSync(pendingFile)) {
+      const pending = privateJson(pendingFile);
+      if (pending.kind === 'aglit-cli-pending-update-v1' && pending.activation === 'next-launch' &&
+          pending.previousArchive === installed.sha256 && pending.policy?.channel === selected &&
+          pending.waiting?.reason === 'the running Windows VM to stop') {
+        const {runtimeCoordinate, runtimePin} = require('./environment.cjs');
+        const offered = runtimeCoordinate(runtimePin(latestCli, 'win32-x64'), 'win32-x64');
+        if (offered !== pending.runtimeVersion && compareVersions(offered, installed.version) > 0) {
+          const running = await control(path.join(installation.profile, 'ipc/sdk-ipc.json'), 'status');
+          if (running?.version !== installed.version || guestRestartHold(installed, running.pid))
+            return {updated: false, deferred: true, reason: 'windows-vm-holds-pending-update'};
+        }
+      }
+    }
     if (cliAvailable) {
       await stage(latestCli, path.join(installation.root, 'cli'), null, true, pending => {
         cancelled();
@@ -873,7 +891,6 @@ async function update({check = false, channel, cliFirst = false} = {}) {
     const cli = cliAvailable || latestCli.version === currentVersion ? latestCli : await manifest('@aglit-ai/cli', currentVersion);
     if (compareVersions(runtimeVersion(latestRuntime), installed.version) <= 0)
       return {updated: cliAvailable, version: cli.version, runtimeVersion: installed.version, ...(cliAvailable ? {runtimeUpdated: false} : {}), softwareRetention: collectSoftwareRetention()};
-    const pendingFile = path.join(installation.root, 'pending-update.json');
     let prepared = fs.existsSync(pendingFile) ? privateJson(pendingFile) : null;
     if (prepared && (prepared.kind !== 'aglit-cli-pending-update-v1' || prepared.runtimeVersion !== runtimeVersion(latestRuntime) || prepared.previousArchive !== installed.sha256)) prepared = null;
     if (prepared && prepared.cliVersion !== cli.version) {
