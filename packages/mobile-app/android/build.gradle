@@ -13,6 +13,23 @@ buildscript {
   }
 }
 
+// Expo has its own CMake project. A single Gradle worker can otherwise
+// launch ten clang processes there before the app's native build starts.
+ext.pipelineNativeJobs = [
+  '-DCMAKE_JOB_POOLS=pipeline_native=1',
+  '-DCMAKE_JOB_POOL_COMPILE=pipeline_native',
+  '-DCMAKE_JOB_POOL_LINK=pipeline_native'
+]
+if (System.getenv('AGLIT_PIPELINE_RUN_ID')) {
+  subprojects { module ->
+    if (module.name == 'expo-modules-core') {
+      module.pluginManager.withPlugin('com.android.library') {
+        module.android.defaultConfig.externalNativeBuild.cmake.arguments.addAll(rootProject.ext.pipelineNativeJobs)
+      }
+    }
+  }
+}
+
 allprojects {
   repositories {
     google()
