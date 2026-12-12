@@ -83,7 +83,7 @@ This installs a pinned official scrcpy server with a verified size and SHA-256 u
 
 ## Open an employee’s device full screen
 
-Use the configured Console origin and the authenticated route for the employee. Build the URL with URL-encoded identifiers.
+In a chat or task, use the root-relative path below with verified, URL-encoded identifiers. Use the configured Console origin only for a direct browser launch or a link outside the app.
 
 ```text
 /chats?employeeId=<employeeId>&deviceId=<deviceId>&desktopFullscreen=1
