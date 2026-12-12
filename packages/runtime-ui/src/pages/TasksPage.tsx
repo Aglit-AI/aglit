@@ -41,6 +41,7 @@ import { EmployeePageHeader } from '../components/aglit/EmployeePageHeader';
 import { ChatInputPanel } from '../components/chat/shared/ChatInputPanel';
 import { SessionSubtasksTab } from '../components/chat/SessionSubtasksTab';
 import { TaskBoardPanel, buildTaskIssueKeyMap, type TaskColumnSortMode } from '../components/tasks/TaskBoardPanel';
+import { useTaskAttentionBadge } from '../hooks/useTaskAttentionBadge';
 import { TaskListPanel } from '../components/tasks/TaskListPanel';
 import { getTaskAssigneeName } from '../components/tasks/TaskCompactMetadata';
 import { TaskFilterPanel } from '../components/tasks/TaskFilterPanel';
@@ -3357,7 +3358,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true, showWork
         (selectedTeamId === 'all' || taskTeamId(summary) === selectedTeamId) &&
         (!selectedTaskEmployeeId || summary.employeeId === selectedTaskEmployeeId) &&
         (!taskQueryModel || getSummaryModels(summary).some(model => model.toLowerCase() === taskQueryModel.toLowerCase())) &&
-        (isMobileNativeRuntimeView() || creatorScope === 'all' ||
+        (creatorScope === 'all' ||
           taskMatchesCreator(getTaskSettingsRecord(summary), currentUserEmail)) &&
         (!selectedTaskTag ||
           normalizeTaskCategoryList(getTaskSettingsRecord(summary).categories).includes(
@@ -3405,6 +3406,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true, showWork
     );
   }, [filteredTaskSummaries, tasksView]);
   const { fetchNextPage, hasNextPage, isFetching, isFetchingNextPage, nextPageError } = tasksQuery;
+
   const taskListScrollRef = React.useRef<HTMLDivElement>(null);
   const taskListEndRef = React.useRef<HTMLDivElement>(null);
   const taskBoardScrollRef = React.useRef<HTMLDivElement>(null);
@@ -3524,6 +3526,17 @@ export const TasksPage = React.memo(function TasksPage({ active = true, showWork
       offlineTaskDevices.set(device.deviceId, device.deviceName);
     }
   }
+  const boardActive = active && currentView === 'tasks' && tasksView === 'board';
+  const boardReady = boardActive && !tasksLoading && tasksQuery.allScopesLoaded &&
+    !offlineTaskDevices.size && !nextPageError && !(hasNextPage && rangeNeedsOlderTasks);
+  React.useLayoutEffect(() => {
+    if (!boardActive) return;
+    useTaskAttentionBadge.setState({ boardActive: true });
+    return () => { useTaskAttentionBadge.setState({ boardActive: false }); };
+  }, [boardActive]);
+  const publishAttentionCount = React.useCallback((count: number | null) => {
+    useTaskAttentionBadge.setState({ count });
+  }, []);
   const taskLoadErrors = tasksQuery.errors.filter(({ scope, error }) =>
     !scope?.deviceId || (!connectionWarnings.has(scope.deviceId) && !isEmployeeConnectionError(error))
   );
@@ -3740,6 +3753,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true, showWork
                   runningTaskId={runningTaskId}
                   summaries={statusFilteredTaskSummaries}
                   dependencySummaries={combinedTaskSummaries}
+                  onAttentionCount={boardReady ? publishAttentionCount : undefined}
                   showColumnTotals={tasksQuery.allScopesLoaded && !hasNextPage && !isFetching && !isFetchingNextPage && !nextPageError}
                   hydrateConversations={false}
                   visibleColumnIds={visibleTaskColumnIds}

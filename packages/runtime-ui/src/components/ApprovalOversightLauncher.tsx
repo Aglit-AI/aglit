@@ -12,6 +12,7 @@ import { useDocumentVisibility } from '../hooks/useDocumentVisibility';
 import { useNotificationActionCount, type NotificationDevice } from '../hooks/useNotificationActionCount';
 import { useTeamInvitations } from '../hooks/useTeamInvitations';
 import { CountBadge } from './CountBadge';
+import { useTaskAttentionBadge } from '../hooks/useTaskAttentionBadge';
 import { Dialog } from './Dialog';
 import { useNotificationAttention } from './useNotificationAttention';
 import { startOperationsTiming } from '../utils/operationsTiming';
@@ -75,6 +76,11 @@ export function ApprovalOversightLauncher({
   const attentionState = useNotificationAttention({ items, todoChats, reviewChats, teamInvitations, isOpen: open, operational });
   // Computers still loading their cards contribute their early counts.
   const actionCount = (attentionState.actionCount ?? 0) + pendingCount;
+  const boardCount = useTaskAttentionBadge(state => state.boardActive ? state.count : undefined);
+  const badgeCount = boardCount === undefined ? actionCount : boardCount;
+  const badgeLabel = boardCount === undefined
+    ? (actionCount ? `Notifications for you, ${actionCount} pending actions` : 'Notifications for you')
+    : (boardCount === null ? 'Notifications, task count incomplete' : `Notifications, ${boardCount} tasks need attention on this board, ${actionCount} pending actions overall`);
   useEffect(() => setOpen(false), [scope]);
   useEffect(() => {
     if (!open) {
@@ -94,8 +100,8 @@ export function ApprovalOversightLauncher({
       <button
         type="button"
         className="aglit-remote-header-icon-button relative shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20"
-        aria-label={actionCount ? `Notifications for you, ${actionCount} pending actions` : 'Notifications for you'}
-        title={actionCount ? `For you: ${actionCount} pending actions` : 'Notifications for you'}
+        aria-label={badgeLabel}
+        title={badgeLabel}
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={() => {
@@ -114,7 +120,9 @@ export function ApprovalOversightLauncher({
       >
         <span className="relative inline-flex" aria-hidden="true">
           <Bell size={16} />
-          <CountBadge count={actionCount ?? 0} className="aglit-notification-count-badge" />
+          {badgeCount === null ? <span className="aglit-count-badge aglit-notification-count-badge">…</span> : (
+            <CountBadge count={badgeCount} className="aglit-notification-count-badge" />
+          )}
         </span>
       </button>
       {open && !NotificationAttentionDialog && <Dialog
