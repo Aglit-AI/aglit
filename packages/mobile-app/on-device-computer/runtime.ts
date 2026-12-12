@@ -335,6 +335,7 @@ export class OnDeviceComputer {
     };
   }
   providerModels() { return this.adapter.models(); }
+  localCodexPlan() { return this.adapter.localCodexPlan(); }
   private availablePools() {
     return mobilePoolAvailable && this.storage.providerNamespace && this.sharedModels ? this.sharedModels.poolConnections() : Promise.resolve([]);
   }

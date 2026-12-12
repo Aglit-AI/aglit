@@ -63,7 +63,7 @@ function nativeReader(executable, home, options = {}) {
   // The admitted owner supplies its existing executable/home. No credentials are copied.
   if (!path.isAbsolute(executable) || !fs.statSync(executable).isFile()) throw Error('Explicit native Codex executable required');
   const child = spawn(executable, ['app-server'], {
-    env: { ...process.env, CODEX_HOME: home }, stdio: ['pipe', 'pipe', 'pipe'],
+    cwd: home, env: { ...process.env, CODEX_HOME: home }, stdio: ['pipe', 'pipe', 'pipe'],
   });
   let sequence = 0, bytes = 0, closed = false;
   const pending = new Map();
@@ -126,7 +126,9 @@ function nativeReader(executable, home, options = {}) {
       if (closed || !['initialize', 'thread/list', 'thread/read', 'thread/resume', 'thread/items/list', 'thread/turns/list', 'thread/timeline/list'].includes(method)) throw Error('Unsupported native import operation');
       const id = ++sequence;
       return new Promise((resolve, reject) => {
-        const timeoutMs = method === 'thread/resume' && options.handoff === true ? 90_000 : 15_000;
+        // Cold startup can include the native history migration before the first reply.
+        const coldStart = method === 'initialize' || (method === 'thread/resume' && options.handoff === true);
+        const timeoutMs = coldStart ? 90_000 : 15_000;
         const timer = setTimeout(() => { pending.delete(id); reject(Error(`Native import verification timed out (${method})`)); }, timeoutMs);
         pending.set(id, { resolve, reject, timer });
         child.stdin.write(JSON.stringify({ id, method, params }) + '\n');

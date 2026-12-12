@@ -28,13 +28,21 @@ export async function readCodexAccountModels(credential: Buffer, signal: AbortSi
     throw new CodexAccountCatalogError(status ? 'http' : 'transport', status);
   }
   const models = parseCodexAccountModels(data, 'backend');
-  let unpaid = false;
-  try {
-    const claims = JSON.parse(Buffer.from(tokens.id_token.split('.')[1], 'base64url').toString('utf8'));
-    unpaid = claims?.['https://api.openai.com/auth']?.chatgpt_plan_type === 'free';
-  } catch { /* Unknown plans use the catalog recommendation. Claims never grant access. */ }
+  // Plan metadata only ranks models the authenticated catalog already admitted.
+  const readPlan = (token?: string): unknown => {
+    if (!token) return undefined;
+    try {
+      return JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8'))
+        ?.['https://api.openai.com/auth']?.chatgpt_plan_type;
+    } catch { return undefined; }
+  };
+  const plan = readPlan(tokens.access_token) ?? readPlan(tokens.id_token);
   await assertOwner(); signal.throwIfAborted();
+  const defaultModel = accountModelDefault('codex', models, { plan, recommended: models[0]?.id });
+  // Connection snapshots use the first model when no explicit selection was saved.
+  const preferred = models.findIndex(model => model.id === defaultModel);
+  if (defaultModel === 'gpt-6.3-astra' && preferred > 0) models.unshift(...models.splice(preferred, 1));
   return { provider: 'codex' as const, status: 'connected' as const,
     models: models.map(({ id, name }: { id: string; name: string }) => ({ id, name })),
-    defaultModel: accountModelDefault('codex', models, { unpaid, recommended: models[0]?.id }) };
+    defaultModel };
 }

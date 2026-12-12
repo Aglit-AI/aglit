@@ -382,6 +382,11 @@ export class MobileCodexAdapter {
     }
     this.clear();
   }
+  async localCodexPlan() {
+    const selection = this.selection?.();
+    if (selection?.provider !== 'codex' || selection.poolId || selection.proxyDeviceId) return undefined;
+    return mobileCodexVoicePlan(selection.namespace).catch(() => undefined);
+  }
   async models(useModelProxy = Boolean(this.selection?.().proxyDeviceId || this.selection?.().poolId)): Promise<Array<{ id: string; name: string }>> {
     const selected = this.selection?.();
     if (useModelProxy) {

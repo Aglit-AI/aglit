@@ -46,9 +46,13 @@ export function createMobileAgentSetup(computer: OnDeviceComputer, options: {
       }
       current();
       if (provider !== selected) throw new Error('Provider selection changed');
+      const plan = selected === 'codex' && models.some(item => item.id === 'gpt-6.3-astra')
+        ? await computer.localCodexPlan() : undefined;
+      current();
+      if (provider !== selected) throw new Error('Provider selection changed');
       const state = computer.state();
       const model = models.some(item => item.id === state.model) ? state.model
-        : selected === 'codex' && models.some(item => item.id === 'gpt-6-luna') ? 'gpt-6-luna' : accountModelDefault(selected, models);
+        : accountModelDefault(selected, models, { plan, recommended: selected === 'codex' ? 'gpt-6-luna' : null });
       return { phase: connected ? state.configured && selected === computer.configuredProvider && models.some(item => item.id === state.model) && !options.editing() ? 'ready' : 'name' : 'provider',
         capabilities: mobileOAuthProviders.map(provider => ({ provider, supported: computer.providerSupported(provider) })),
         accounts,

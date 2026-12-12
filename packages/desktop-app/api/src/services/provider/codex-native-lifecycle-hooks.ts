@@ -30,7 +30,7 @@ process.stdin.on('end',async()=>{try{
  if(!['PreToolUse','PostToolUse'].includes(input.hook_event_name)||typeof input.tool_name!=='string'||typeof input.turn_id!=='string'||typeof input.tool_use_id!=='string'||typeof input.session_id!=='string')throw Error('Invalid native lifecycle event');
  // Aglit MCP calls already have their own canonical audit. Observe vendor tools only.
  if(runtimeToolNames.has(input.tool_name)||input.tool_name.startsWith('mcp__aglit'))return;
- if(fs.readdirSync(directory).length>=32)throw Error('Native lifecycle queue is full');
+ if(fs.readdirSync(directory).filter(name=>name.endsWith('.json')).length>=32)throw Error('Native lifecycle queue is full');
  const id=crypto.randomUUID(),tmp=path.join(directory,id+'.tmp'),target=path.join(directory,id+'.json');
  fs.writeFileSync(tmp,JSON.stringify({hook_event_name:input.hook_event_name,session_id:input.session_id,turn_id:input.turn_id,tool_use_id:input.tool_use_id,tool_name:input.tool_name,tool_input:input.tool_input,tool_response:input.tool_response}),{flag:'wx',mode:0o600});
  fs.renameSync(tmp,target);
@@ -64,12 +64,9 @@ export function writeCodexConnectorDecision(receiptPath: string,
   fs.renameSync(temporary, receiptPath + '.decision');
 }
 
-const MAX_FOREIGN_HOOKS = 64;
-const MAX_FOREIGN_HOOK_BYTES = 32 * 1024 * 1024;
-/** Preserve unrelated-thread telemetry without attributing it to the user's turn.
- * Native consolidation workers inherit hooks, but their receipts grant no access
- * and must never become this conversation's tool results. */
-function quarantineForeignHook(directory:string,file:string,name:string,input:Record<string,unknown>,stat:fs.Stats):void {
+// Consolidation workers inherit the hook. Their events have no owner in this
+// invocation. Validate and discard them without storing another thread's payload.
+function discardForeignHook(directory: string, file: string, input: Record<string, unknown>, stat: fs.Stats): void {
   const owned=(value:fs.Stats)=>process.platform==='win32'||
     (value.mode&0o077)===0&&(typeof process.getuid!=='function'||value.uid===process.getuid());
   const directoryStat=fs.lstatSync(directory);
@@ -82,27 +79,9 @@ function quarantineForeignHook(directory:string,file:string,name:string,input:Re
     typeof input.tool_use_id!=='string'||input.tool_use_id.length>256||!input.tool_use_id||
     typeof input.tool_name!=='string'||!/^[A-Za-z0-9_.:-]{1,256}$/.test(input.tool_name))
     throw Error('Invalid foreign native lifecycle evidence');
-  const quarantine=path.join(directory,'unattributed');
-  try{fs.mkdirSync(quarantine,{mode:0o700});}catch(error){if((error as NodeJS.ErrnoException).code!=='EEXIST')throw error;}
-  const quarantineStat=fs.lstatSync(quarantine);
-  if(!quarantineStat.isDirectory()||quarantineStat.isSymbolicLink()||!owned(quarantineStat))
-    throw Error('Private native lifecycle quarantine required');
-  const entries=fs.readdirSync(quarantine);let total=stat.size;
-  if(entries.length>=MAX_FOREIGN_HOOKS)throw Error('Native lifecycle quarantine is full');
-  for(const entry of entries){
-    if(!/^[a-f0-9-]{36}\.json$/.test(entry))throw Error('Invalid native lifecycle quarantine entry');
-    const saved=fs.lstatSync(path.join(quarantine,entry));
-    if(!saved.isFile()||saved.isSymbolicLink()||saved.nlink!==1||!owned(saved))
-      throw Error('Original native lifecycle quarantine evidence required');
-    total+=saved.size;
-  }
-  if(total>MAX_FOREIGN_HOOK_BYTES)throw Error('Native lifecycle quarantine exceeds its budget');
   const after=fs.lstatSync(file);
   if(after.dev!==stat.dev||after.ino!==stat.ino||after.size!==stat.size||after.mtimeMs!==stat.mtimeMs||after.ctimeMs!==stat.ctimeMs)
     throw Error('Native lifecycle receipt changed during isolation');
-  const target=path.join(quarantine,name);
-  if(fs.existsSync(target))throw Error('Preserve existing native lifecycle quarantine evidence');
-  fs.renameSync(file,target);
   if (input.hook_event_name === 'PreToolUse' && input.tool_name.startsWith('mcp__codex_apps__')) {
     // The foreign connector is waiting on its own receipt. Unblock it with a deny.
     writeCodexConnectorDecision(file, {
@@ -112,19 +91,20 @@ function quarantineForeignHook(directory:string,file:string,name:string,input:Re
       turnId: input.turn_id,
     });
   }
+  fs.unlinkSync(file);
 }
 
 /** Drain only this owned invocation's atomic receipts. Never scan session assets. */
 export function drainCodexLifecycleHooks(directory: string, threadId: string, turnId: string,
   emit: (hook: Record<string, unknown>, receiptPath: string) => void): void {
-  for (const name of fs.readdirSync(directory).slice(0, 32)) {
+  for (const name of fs.readdirSync(directory).filter(name => name.endsWith('.json')).slice(0, 32)) {
     if (!/^[a-f0-9-]{36}\.json$/.test(name)) continue;
     const file = path.join(directory, name);
     const stat = fs.lstatSync(file);
     if (!stat.isFile() || stat.size > MAX_HOOK_BYTES) throw new Error('Invalid native hook receipt');
     const input = JSON.parse(fs.readFileSync(file, 'utf8'));
     if (input.session_id !== threadId) {
-      quarantineForeignHook(directory,file,name,input,stat);
+      discardForeignHook(directory, file, input, stat);
       continue;
     }
     if (input.turn_id !== turnId) {
