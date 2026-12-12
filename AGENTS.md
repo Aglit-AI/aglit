@@ -30,7 +30,8 @@ durable facts go in [docs/agent-guidance/memories.md](docs/agent-guidance/memori
 - **Staging is the internal team's primary environment** across all apps; Production is for
   selected external demo teams.
 - **No automated tests, test runners or formatters.** Use targeted compile checks and real product checks.
-- **Support touch, trackpad and mouse in shared WebView UI.** Verify mobile swipes, horizontal trackpad gestures, and a draggable, hover-revealed scrollbar for mouse users on horizontally scrolling surfaces. Keep vertical scrolling inside content working.
+- **Treat the Console as one shared WebView UI.** The phone app and browser render the same interface. Start UI diagnosis and fixes in the shared code; investigate a host-specific cause only when evidence points there.
+- **Support touch, trackpad and mouse in the shared UI.** Verify touch swipes, horizontal trackpad gestures, and a draggable, hover-revealed scrollbar for mouse users on horizontally scrolling surfaces. Keep vertical scrolling inside content working.
 - **Every employee works in the synced project, on every device (Mac and Windows). Allen has
   repeated this many times; do not deviate.** Staging's project sync (SMB mount and folder sync)
   delivers the registered monorepo project to every device **automatically**. Edit, build and run
@@ -54,6 +55,7 @@ durable facts go in [docs/agent-guidance/memories.md](docs/agent-guidance/memori
   project, bind it to that project's identity and access, and hide it from normal project and folder
   views. Surface it under **Projects → Setup → Credentials** for the selected project. Keep credential
   contents outside source and Git, and use the approved private or encrypted credential store.
+- **Check logs before asking the user.** Trace the failure in the relevant device and service logs. Don’t ask someone to identify a screen, repeat an action or send an error you can find there.
 - Ask the user only for a real decision, approval or human-only action; otherwise do the
   authorized, reversible work yourself.
 

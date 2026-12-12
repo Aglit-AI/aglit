@@ -1,0 +1,12 @@
+version: 1
+tasks:
+  staging-signup-readiness:
+    status: draft
+    requiresOwnerOptIn: true
+    environment: staging
+    trigger:
+      - type: time
+        frequency: hourly
+        startDate: '2026-12-12'
+        timeOfDay: '00:05'
+        timezone: UTC
