@@ -45,7 +45,15 @@ main header{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:st
 .team-human-tools input{flex:1 1 130px;min-width:0;max-width:240px;margin:0}
 .team-human-invite{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:8px 10px;margin:0 0 14px;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--aglit-color-raised)}
 .team-human-invite[hidden]{display:none}
-.team-human-invite label{display:grid;gap:4px;font-weight:550}
+.team-human-invite label{display:grid;min-width:0;gap:4px;font-weight:550}
+.team-human-invite select,.team-invite-link-form select{min-height:40px;max-width:100%;margin:0;border:1px solid var(--line);border-radius:8px;padding:8px 12px;background:var(--surface);color:var(--ink);font:inherit}
+.team-human-invite button{grid-column:1/-1;justify-self:end}
+.team-invite-grant{line-height:1.5;color:var(--ink);overflow-wrap:anywhere}
+.team-invite-link-share .team-invite-grant{flex-basis:100%;margin:0}
+@container team-humans (max-width:28rem){
+  .team-human-invite{grid-template-columns:minmax(0,1fr)}
+  .team-human-invite button{width:100%}
+}
 .team-human-invite input{width:100%;min-width:0;box-sizing:border-box;margin:0}
 .team-human-invite p{grid-column:1/-1;margin:0}
 .team-humans .access-table-wrap{margin:0}
@@ -82,7 +90,7 @@ main header{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:st
 .team-settings-heading button{margin:0}
 .team-invite-link-form{display:grid;gap:8px;justify-items:start;margin-bottom:12px}
 .team-invite-link-form label{margin:0}
-.team-invite-link-form label:has(textarea){display:grid;gap:4px;width:100%;font-weight:550}
+.team-invite-link-form label:has(select),.team-invite-link-form label:has(textarea){display:grid;gap:4px;width:100%;font-weight:550}
 .team-invite-link-form textarea{width:100%;resize:vertical;padding:8px 11px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);font:inherit}
 .team-invite-link-form input[type=checkbox]{width:auto;min-height:0;accent-color:var(--aglit-color-primary)}
 .team-invite-link-form p{margin:0}

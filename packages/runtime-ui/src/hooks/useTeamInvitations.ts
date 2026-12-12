@@ -72,7 +72,11 @@ export function useTeamInvitations(onAccepted?: () => void) {
       window.dispatchEvent(new CustomEvent(teamOwnershipChangedEvent));
     },
     decide: async (teamId: string, action: 'accept' | 'reject') => {
-      if (action === 'accept') await client.invoke('/companies/teams/:teamId/accept', { teamId });
+      if (action === 'accept') {
+        const invitation = query.data?.find(row => row.teamId === teamId);
+        if (!invitation) throw new Error('Refresh your invitations before accepting.');
+        await client.invoke('/companies/teams/:teamId/accept', { teamId, expectedRevision: invitation.revision });
+      }
       else await client.invoke('/companies/teams/:teamId/reject', { teamId });
       const queryKey = ['team-invitations', account];
       await cache.cancelQueries({ queryKey, exact: true });

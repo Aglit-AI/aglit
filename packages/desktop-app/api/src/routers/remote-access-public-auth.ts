@@ -5,6 +5,7 @@ import { approvedEnrollmentTeam, rememberTeamApproval, verifyTeamActivation, act
 import { rememberNativeMemoryClientEnrollment, recordNativeMemoryEnrollmentRefresh } from '../services/remote/native-memory-client-enrollment';
 import { issueClientEnrollment, refreshClientEnrollmentRoster, verifyEnrollmentRequest, type EnrollmentTeam } from '../services/remote/remote-client-enrollment';
 import { currentEnrollmentTeam } from '../services/remote/team-enrollment-trust';
+import { personalDeviceEnrollmentTeam } from '../services/remote/personal-device-enrollment';
 import { EnrollmentRosterCoolingDown, EnrollmentRosterRestoreGate } from '../services/remote/enrollment-roster-restore-gate';
 import { enrollmentPredatesRemoval, reconcileRemovedTeamMembers } from '../services/remote/team-member-removal';
 import { broadcastClientKeyRevocation } from '../services/remote/device-trust-revocation';
@@ -985,12 +986,14 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
         allowedEmailPatterns: [],
       })))) throw new Error('Session resume account denied');
       const storage = getStorageManager();
-      const approvedTeam = await approvedEnrollmentTeam(storage);
+      const approvedTeam = await approvedEnrollmentTeam(storage) ?? await personalDeviceEnrollmentTeam(storage, deviceId);
       if (approvedTeam?.account && approvedTeam.account.trim().toLowerCase() !== trustedOAuthEmail) {
         stage = 'team_removal';
         await reconcileRemovedTeamMembers(storage, deviceId, service, approvedTeam);
-        if (await enrollmentPredatesRemoval(storage, approvedTeam.teamId, trustedOAuthEmail, Date.parse(session.createdAt)))
-          throw new Error('Session predates team removal');
+        // The original approval can predate a restored session. Recheck the stored
+        // grant after applying cutoffs, before issuing any renewed certificate.
+        if (!await service.getSessionById(session.sessionId))
+          throw new Error('Session no longer approved');
       }
       stage = 'context';
       // Refresh the client-carried certificate only after the original grant,
@@ -1095,9 +1098,14 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
       unavailableOnError = true;
       const accountAllowed = team?.account === trustedOAuthEmail || await isCurrentEmailAllowed(req, trustedOAuthEmail,
         normalizeAllowedEmailPatterns({ allowedEmailPatterns: [] }));
-      if (accountAllowed && !body.teamEnrollment && team?.account && team.account !== trustedOAuthEmail) {
+      if (accountAllowed && !body.teamEnrollment && team && team.account !== trustedOAuthEmail) {
         stage = 'team_removal';
-        await reconcileRemovedTeamMembers(getStorageManager(), deviceId, getRemoteSessionService(), team);
+        // Reconciled peer keys omit the approving account. Resolve it locally
+        // only for cutoff checks, never as a substitute for account admission.
+        const roster = team.account ? team : await approvedEnrollmentTeam(rosterStorage);
+        if (!roster?.account || roster.teamId !== team.teamId) throw new Error('Enrollment team changed');
+        if (roster.account.trim().toLowerCase() !== trustedOAuthEmail)
+          await reconcileRemovedTeamMembers(rosterStorage, deviceId, getRemoteSessionService(), roster);
       }
       const removedSinceApproval = team !== null && team.account !== trustedOAuthEmail &&
         await enrollmentPredatesRemoval(getStorageManager(), team.teamId, trustedOAuthEmail, certificate.issuedAt);

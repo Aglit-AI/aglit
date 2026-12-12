@@ -1,3 +1,4 @@
+import { TEAM_LINK_ROLES, isTeamInviteLinkRole, teamRoleLabel, teamRoleDescription } from '@aglit-ai/types';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 import { managementComponents } from '../../../../shared-ui/src/management';
 import { executeTool } from '../../hooks/useToolsAPI';
@@ -30,7 +31,13 @@ export function mountTeamInviteLink(host: HTMLElement, team: Team, signal: Abort
     }
   };
   const share = el('div', undefined, 'team-invite-link-share');
-  append(share, link, copy);
+  const savedGrant = el('p', undefined, 'team-invite-grant');
+  const showSavedRole = (value: Team['inviteLinkRole']) => {
+    share.hidden = !link.value || !isTeamInviteLinkRole(value);
+    if (value) savedGrant.replaceChildren(el('strong', 'Link role · ' + teamRoleLabel[value] + ' '), teamRoleDescription[value]);
+  };
+  showSavedRole(team.inviteLinkRole);
+  append(share, savedGrant, link, copy);
   append(host, el('h3', 'Invite link'));
   if (team.canManage && team.inviteLink) {
     let policy = team.inviteLink;
@@ -39,17 +46,44 @@ export function mountTeamInviteLink(host: HTMLElement, team: Team, signal: Abort
     toggle.type = 'checkbox';
     const enabled = el('label');
     append(enabled, toggle, document.createTextNode(' Enable invite link'));
+    const roleLabel = el('label', 'Role for new link members');
+    const role = el('select');
+    for (const value of TEAM_LINK_ROLES) role.add(new Option(teamRoleLabel[value], value));
+    append(roleLabel, role);
+    const grant = el('p', undefined, 'team-invite-grant');
+    grant.setAttribute('aria-live', 'polite');
+    grant.id = 'team-link-grant-' + team.teamId;
+    role.setAttribute('aria-describedby', grant.id);
     const patterns = el('textarea');
     patterns.rows = 4;
     const patternLabel = el('label');
     append(patternLabel, document.createTextNode('Allowed emails and domains'), patterns);
     const save = el('button', 'Save');
     save.type = 'submit';
+    const describe = () => {
+      if (!isTeamInviteLinkRole(role.value)) return;
+      grant.textContent = teamRoleDescription[role.value];
+      save.textContent = toggle.checked ? 'Save link as ' + teamRoleLabel[role.value] : 'Save';
+    };
+    form.oninput = () => {
+      describe();
+      if (role.value === policy.role && toggle.checked === policy.enabled && patterns.value === policy.patterns.join('\n')) {
+        showSavedRole(policy.role);
+        message.textContent = '';
+        return;
+      }
+      share.hidden = true;
+      message.textContent = toggle.checked
+        ? 'Save before copying. All copies of this link will use the saved role for new joins. Existing members keep their roles.'
+        : 'Save to apply changes. Existing members keep their roles.';
+    };
     const render = () => {
+      role.value = policy.role;
       toggle.checked = policy.enabled;
+      describe();
       patterns.value = policy.patterns.join('\n');
       link.value = policy.enabled ? savedUrl ?? '' : '';
-      share.hidden = !link.value;
+      showSavedRole(policy.role);
     };
     render();
     form.onsubmit = async event => {
@@ -70,12 +104,17 @@ export function mountTeamInviteLink(host: HTMLElement, team: Team, signal: Abort
         patterns.focus();
         return;
       }
-      toggle.disabled = patterns.disabled = save.disabled = true;
+      const selected = role.value;
+      if (!isTeamInviteLinkRole(selected)) {
+        message.textContent = 'Choose a role before saving the link.';
+        return;
+      }
+      toggle.disabled = patterns.disabled = role.disabled = save.disabled = true;
       message.textContent = 'Saving invite link…';
       try {
         const client = createDesktopPublicApiClient();
         const { requestId } = await client.invoke('/companies/teams/:teamId/invite-link-request', {
-          teamId: team.teamId, enabled: toggle.checked, patterns: entries, expectedRevision: policy.revision,
+          teamId: team.teamId, enabled: toggle.checked, role: selected, patterns: entries, expectedRevision: policy.revision,
         }, { signal });
         if (signal.aborted) return;
         const result = await executeTool({ toolName: 'p1_employee', deviceId, signal, persistExecution: false,
@@ -87,7 +126,7 @@ export function mountTeamInviteLink(host: HTMLElement, team: Team, signal: Abort
         const saved = await client.invoke('/team/access', {}, { signal });
         if (signal.aborted) return;
         const verified = 'teams' in saved ? saved.teams.find(row => row.teamId === team.teamId) : undefined;
-        if (!verified?.inviteLink || verified.inviteLink.revision !== result.data.revision ||
+        if (!verified?.inviteLink || verified.inviteLink.role !== selected || verified.inviteLink.revision !== result.data.revision ||
             verified.inviteLink.enabled !== Boolean(verified.inviteLinkUrl))
           throw Error('Invite link settings changed. Reopen Teams to check the saved settings.');
         policy = verified.inviteLink;
@@ -97,11 +136,11 @@ export function mountTeamInviteLink(host: HTMLElement, team: Team, signal: Abort
       } catch (error) {
         if (!signal.aborted) message.textContent = error instanceof Error ? error.message : 'Unable to save invite link settings.';
       } finally {
-        if (!signal.aborted) toggle.disabled = patterns.disabled = save.disabled = false;
+        if (!signal.aborted) toggle.disabled = patterns.disabled = role.disabled = save.disabled = false;
       }
     };
-    append(form, enabled, patternLabel,
-      el('p', 'Enter one address or @domain per line. People with a matching verified email can join as members. While the link is on, invitations go only to these addresses.', 'muted'), save);
+    append(form, enabled, roleLabel, grant, patternLabel,
+      el('p', 'Enter one address or @domain per line. Anyone with a matching verified email can join with this role. Individual invitations keep their own roles. While the link is on, new invitations must also match this list.', 'muted'), save);
     append(host, form);
   }
   append(host, share, message);

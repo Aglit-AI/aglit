@@ -72,7 +72,7 @@ async function inspect(env: TeamViewEnv, team: TeamDefinition, email: string, us
     teamId: team.teamId, teamName: team.teamName, revision: policy.accessRevision ?? 0,
     taskIds: { prefix: taskIds.prefix, nextNumber: taskIds.nextNumber, revision: taskIds.revision },
     ...(policy.canManage ? { inviteLink: policy.inviteLink ?? defaultTeamInviteLinkPolicy } : {}),
-    ...(inviteLinkUrl ? { inviteLinkUrl } : {}),
+    ...(inviteLinkUrl ? { inviteLinkUrl, inviteLinkRole: policy.inviteLinkRole } : {}),
     ...(ownershipRequest ? { ownershipRequest } : {}),
     agents: deviceIds.map(deviceId => ({ deviceId,
       name: currentDeviceNames.get(deviceId) ?? team.deviceNames?.[deviceId] ?? deviceId })),
@@ -497,7 +497,7 @@ teamManagementApp.post('/api/team/access', async c => {
     if (!moved) return c.json({ error: 'This computer manages its current team, is already here, or its team changed. Refresh and try again.' }, 409);
     return c.json(await inspect(c.env, moved, actor.email, actor.userId));
   }
-  const allowed = body?.action === 'set_role' && isTeamRole(body.role)
+  const allowed = (body?.action === 'set_role' || body?.action === 'invite') && isTeamRole(body.role)
     ? ['action', 'teamId', 'expectedRevision', 'email', 'role']
     : ['invite', 'resend_invitation', 'retry_invitation', 'revoke'].includes(String(body?.action))
       ? ['action', 'teamId', 'expectedRevision', 'email'] : [];

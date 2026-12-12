@@ -22,7 +22,11 @@ In Staging, verify that a denied remote scope cannot select a device tunnel and 
 
 ## Team roles
 
-Admin manages the team and controls computers. Operator controls computers. Delegator reads team activity and can start a chat with one opening text message. Viewer reads team activity. The team policy migrates accepted legacy members to Admin. Pending legacy invitations and new invitations default to Operator, and an Admin can choose a role before acceptance or update it afterwards. The owning account remains an Admin.
+Admin manages the team and controls computers. Operator controls computers. Delegator reads team activity and can start a chat with one opening text message. Viewer reads team activity. Only accepted legacy members listed as initial administrators migrate to Admin. Other legacy members and pending legacy invitations default to Operator. Already assigned roles stay in place. Named invitations and invite links default to Operator. Only named invitations can grant Admin. The owning account remains an Admin.
+
+Reducing an accepted member's role records a cutoff for earlier device grants. Membership stays active at the new role. Each computer applies the cutoff when it syncs, so saving the role alone does not confirm a disconnect.
+
+The desktop checks for cutoffs on the maintenance tick while a member has a pending pairing, an open HTTP response or a live desktop. A failed cleanup leaves the cutoff pending for retry while other members' cleanups continue. In the local client-key journal, `account_revoked` records the session update. Check `account_cleanup` for the outcome after the local handlers settle. Neither event establishes the last input accepted or frame delivered to the client.
 
 The Worker returns the role from the existing request-scoped device membership lookup. Delegator and Viewer requests reach the device only on admitted routes. The existing Worker signature covers the restricted role as well as the request identity and body. The desktop reads that claim only after signature verification and allows the restricted account's exact tool action before dispatch. Tool inputs remain end-to-end encrypted.
 

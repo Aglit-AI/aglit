@@ -19,7 +19,9 @@ export type ClientKeyAuditEvent =
       ipAddress?: string | null; count: number; since: string }
   | { event: 'revoked'; email: string; signingPublicKey?: string | null; sessionId: string; by: string;
       createdAt?: string; lastAccessedAt?: string | null; deviceLabel?: string | null; ipAddress?: string | null }
-  | { event: 'account_revoked'; email: string; by: string; cutoff: string; sessions: number };
+  | { event: 'account_revoked'; email: string; by: string; cutoff: string; sessions: number }
+  | { event: 'account_cleanup'; email: string; by: string; cutoff: string; sessions: number;
+      challenges: number; responses: number; outcome: 'completed' | 'failed' };
 
 export const clientKeyFingerprint = (signingPublicKey?: string | null): string | null =>
   signingPublicKey ? createHash('sha256').update(signingPublicKey).digest('hex') : null;

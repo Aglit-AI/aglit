@@ -66,6 +66,8 @@ export interface GeneratedPublicApiRoutes {
   '/companies/teams/:teamId/accept': {
     input: {
   "teamId": string;
+} & {
+  "expectedRevision"?: number;
 };
     output: components['schemas']['PublicApiTeamInvitation'];
   };
@@ -77,6 +79,7 @@ export interface GeneratedPublicApiRoutes {
 } & ({
   "action": "invite" | "approve_invite" | "reject_invite" | "revoke" | "retry_invitation";
   "value": string;
+  "role"?: components['schemas']['TeamRole'];
   "reason"?: string;
   "requestId"?: string;
 });
@@ -94,6 +97,7 @@ export interface GeneratedPublicApiRoutes {
 } & {
   "enabled": boolean;
   "patterns": components['schemas']['TeamInviteLinkPatterns'];
+  "role"?: components['schemas']['TeamInviteLinkRole'];
   "expectedRevision": number;
 };
     output: components['schemas']['TeamInviteLinkRequest'];
@@ -430,7 +434,13 @@ export interface GeneratedPublicApiRoutes {
   };
   '/team/access': {
     input: {} | {
-  "action": "invite" | "resend_invitation" | "retry_invitation";
+  "action": "invite";
+  "role"?: components['schemas']['TeamRole'];
+  "teamId": string;
+  "expectedRevision": number;
+  "email": string;
+} | {
+  "action": "resend_invitation" | "retry_invitation";
   "teamId": string;
   "expectedRevision": number;
   "email": string;
@@ -1416,7 +1426,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["POST"],
     target: 'api',
     responseKind: 'json',
-    requestBodyKeys: null,
+    requestBodyKeys: ["expectedRevision"],
   },
   '/companies/teams/:teamId/access': {
     pathTemplate: '/companies/teams/:teamId/access',
@@ -1440,7 +1450,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["POST"],
     target: 'api',
     responseKind: 'json',
-    requestBodyKeys: ["enabled","patterns","expectedRevision"],
+    requestBodyKeys: ["enabled","patterns","role","expectedRevision"],
   },
   '/companies/teams/:teamId/reject': {
     pathTemplate: '/companies/teams/:teamId/reject',

@@ -767,8 +767,19 @@ JSON file.
 #### Team roles and permissions
 
 In **Teams → Members**, an Admin can change another member's role from the
-dropdown on their row. New invitations start as **Operator**. An Admin can
-change the role on a pending invitation before the recipient accepts.
+dropdown on their row. Email invitations and invite links both default to
+**Operator**, which grants control of every computer on the team. Review
+the role before sending an invitation or copying a link. Invite links can
+grant Operator, Delegator, or Viewer. Use an individual invitation for Admin.
+
+A named invitation takes precedence over the link role. Resending keeps the
+saved role. An Admin can change it in Members before acceptance. Changing
+the link role affects future joins through any copy of that link. Existing
+members keep their roles.
+
+When you lower a member's role, they remain on the team. Each computer ends
+their previous sessions when it syncs the change. They may need to pair
+again. Check active sessions on the computer to confirm disconnection.
 
 - **Admin** can control team computers, use chats, and manage the team,
   including invitations and member roles.

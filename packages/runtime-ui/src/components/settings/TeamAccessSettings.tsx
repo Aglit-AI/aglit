@@ -1,6 +1,7 @@
 import { getPublicAppOrigin } from '../../config/service-endpoints';
 import { useCallback, useEffect, useState } from 'react';
 
+import { DEFAULT_INVITE_ROLE, TEAM_ROLES, isTeamRole, teamRoleDescription, teamRoleLabel, type TeamRole } from '@aglit-ai/types';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 
 import { createDesktopPublicApiClient } from '../../lib/publicApiClient';
@@ -13,9 +14,28 @@ const inputStyle =
   'block w-full min-w-0 rounded-xl border border-[var(--aglit-color-border)] bg-[var(--aglit-color-surface)] px-3 py-2.5 text-xs text-[var(--aglit-color-text)] placeholder:text-[var(--aglit-color-secondary)] focus:border-[var(--aglit-color-focus)] focus:outline-none focus:ring-2 focus:ring-[var(--aglit-color-border)] disabled:opacity-50';
 const buttonStyle =
   'inline-flex items-center justify-center rounded-xl bg-[var(--aglit-color-primary)] px-4 py-2.5 text-xs font-medium text-[var(--aglit-color-on-primary)] transition-colors hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40';
+function InvitationRoleField({ role, disabled, onChange }: {
+  role: TeamRole;
+  disabled: boolean;
+  onChange: (role: TeamRole) => void;
+}) {
+  return (
+    <label className="flex w-full flex-col gap-1.5">
+      <span className="font-medium">Invitation role</span>
+      <select className={inputStyle} value={role} disabled={disabled}
+        onChange={event => { if (isTeamRole(event.target.value)) onChange(event.target.value); }}>
+        {TEAM_ROLES.map(value => <option key={value} value={value}>{teamRoleLabel[value]}</option>)}
+      </select>
+      <span aria-live="polite">{teamRoleDescription[role]}</span>
+    </label>
+  );
+}
+
 export function TeamAccessSettings({ teamId }: { teamId?: string }) {
   const [policy, setPolicy] = useState<Policy | null>(null);
   const [email, setEmail] = useState('');
+  const [role, setRole] = useState<TeamRole>(DEFAULT_INVITE_ROLE);
+  const [requestRoles, setRequestRoles] = useState<Record<string, TeamRole>>({});
   const [reason, setReason] = useState('');
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -41,6 +61,8 @@ export function TeamAccessSettings({ teamId }: { teamId?: string }) {
   );
   useEffect(() => {
     const controller = new AbortController();
+    setRole(DEFAULT_INVITE_ROLE);
+    setRequestRoles({});
     void load(controller.signal);
     return () => controller.abort();
   }, [load]);
@@ -55,6 +77,9 @@ export function TeamAccessSettings({ teamId }: { teamId?: string }) {
     requestId?: string
   ) => {
     if (!teamId || busy) return;
+    const grant = action === 'invite' && policy?.canManage ? role :
+      action === 'approve_invite' && requestId && policy?.canApprove ? requestRoles[requestId] ?? DEFAULT_INVITE_ROLE : undefined;
+    if (grant === 'team_admin' && !window.confirm('Invite ' + value + ' as Admin? ' + teamRoleDescription.team_admin)) return;
     setBusy(true);
     setError(null);
     try {
@@ -64,10 +89,12 @@ export function TeamAccessSettings({ teamId }: { teamId?: string }) {
           action,
           value,
           ...(action === 'invite' && !policy?.canManage ? { reason: reason.trim() } : {}),
+          ...(grant ? { role: grant } : {}),
           ...(requestId ? { requestId } : {}),
         })
       );
       if (action === 'invite') {
+        setRole(DEFAULT_INVITE_ROLE);
         setEmail('');
         setReason('');
       }
@@ -127,6 +154,7 @@ export function TeamAccessSettings({ teamId }: { teamId?: string }) {
               placeholder="Email address"
               disabled={busy}
             />
+            {policy.canManage && <InvitationRoleField role={role} onChange={setRole} disabled={busy} />}
             {!policy.canManage && (
               <label className="flex flex-col gap-1.5">
                 <span className="font-medium text-[var(--aglit-color-text)]">
@@ -149,7 +177,7 @@ export function TeamAccessSettings({ teamId }: { teamId?: string }) {
               className={buttonStyle}
               disabled={busy || !email.trim() || (!policy.canManage && !reason.trim())}
             >
-              {policy.canManage ? (policy.emailDeliveryAvailable ? 'Send invitation email' : 'Invite') : 'Request invitation'}
+              {policy.canManage ? 'Invite as ' + teamRoleLabel[role] : 'Request invitation'}
             </button>
           </form>
           <p className="text-[var(--aglit-color-secondary)]">
@@ -175,13 +203,15 @@ export function TeamAccessSettings({ teamId }: { teamId?: string }) {
                 <p className="mt-2 whitespace-pre-wrap break-words">{request.reason}</p>
                 {policy.canApprove && request.status === 'pending' && (
                   <div className="mt-3 flex flex-wrap items-center gap-3">
+                    <InvitationRoleField role={requestRoles[request.id] ?? DEFAULT_INVITE_ROLE} disabled={busy}
+                      onChange={value => setRequestRoles(previous => ({ ...previous, [request.id]: value }))} />
                     <button
                       type="button"
                       className={buttonStyle}
                       disabled={busy}
                       onClick={() => void mutate('approve_invite', request.email, request.id)}
                     >
-                      Approve invitation
+                      Approve as {teamRoleLabel[requestRoles[request.id] ?? DEFAULT_INVITE_ROLE]}
                     </button>
                     <button
                       type="button"
@@ -209,7 +239,7 @@ export function TeamAccessSettings({ teamId }: { teamId?: string }) {
                       <div className="min-w-0 break-all">
                         {member.email}
                         <span className="ml-2 text-[var(--aglit-color-secondary)]">
-                          {({ team_admin: 'Admin', operator: 'Operator', delegator: 'Delegator', viewer: 'Viewer' } as const)[member.role] ?? 'Operator'} · {member.status}
+                          {teamRoleLabel[member.role] ?? 'Role unavailable'} · {member.status}
                         </span>
                       </div>
                       {policy.canManage && member.status !== 'revoked' && (
