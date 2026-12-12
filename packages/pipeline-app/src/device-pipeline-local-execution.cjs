@@ -39,12 +39,9 @@ function configuration(){
 }
 function environment(config,context){
  const findInput=(packagePath,branch)=>config.nativeInputs.find(value=>value.packagePath===packagePath&&value.branch===branch&&value.platform===process.platform);
- let input=findInput(context.packagePath,context.branch);
- if(!input&&context.packagePath==='packages/desktop-app'&&repositoryIdentity(context.repositoryUrl)==='github.com/aglit-ai/monorepo'){
-  const legacyBranch=process.platform==='darwin'&&context.branch==='mac-store'?'mac-store':
-    process.platform==='win32'&&context.branch==='windows-store'?'windows':undefined;
-  if(legacyBranch)input=findInput('packages/host-app',legacyBranch);
- }
+ if(context.packagePath==='packages/desktop-app'&&['mac-store','windows-store'].includes(context.branch))
+  throw Error('Desktop store builds are retired');
+ const input=findInput(context.packagePath,context.branch);
  return {AGLIT_DEPLOY_CONFIG_ROOT:config.operatorConfigRoot,AGLIT_PIPELINE_RUNNER_CONFIG:configPath(),
   AGLIT_PACKAGE_CD_SOURCE_COMMIT:context.sourceCommit,AGLIT_PACKAGE_CD_STATE_DIRECTORY:config.stateDirectory,
   ...(input?{AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT:input.file}:{})};

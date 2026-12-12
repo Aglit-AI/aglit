@@ -24,7 +24,6 @@
     "packagePath": {
       "enum": [
         "packages/desktop-app",
-        "packages/host-app",
         "packages/mobile-app"
       ]
     },
@@ -56,9 +55,7 @@
       "enum": [
         "canary",
         "testflight",
-        "internal",
-        "mac-app-store",
-        "windows-store"
+        "internal"
       ]
     }
   }

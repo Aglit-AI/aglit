@@ -334,8 +334,6 @@ const WINDOWS_DESKTOP_PIPELINE_INPUTS=Object.freeze([
  'packages/pipeline-app/scripts/package-cd-dispatcher.cjs',
  'packages/pipeline-app/scripts/package-cd-executions.cjs',
  'packages/pipeline-app/scripts/package-cd-failed-build.cjs',
- 'packages/pipeline-app/scripts/package-cd-host-native-input-cycle.cjs',
- 'packages/pipeline-app/scripts/package-cd-host-native-input-cycle.schema.json',
  'packages/pipeline-app/scripts/package-cd-host-prepackage-failure.cjs',
  'packages/pipeline-app/scripts/package-cd-inspected-command-closure.cjs',
  'packages/pipeline-app/scripts/package-cd-mobile-candidate.cjs',
@@ -423,10 +421,6 @@ function releaseInputs(packageName,platform,readManifest){
    'scripts/deploy/customer-mac-store-development-desktop.cjs',
    'scripts/deploy/customer-mac-store-development-guest.cjs',
    'scripts/deploy/customer-macos-app-icon.cjs',
-   'scripts/deploy/mac-app-store-artifact.cjs',
-   'scripts/deploy/mac-app-store-upload.cjs',
-   'scripts/deploy/mac-store-signing-keychain.cjs',
-   'scripts/deploy/mac-store-unlock-existing.cjs',
    'scripts/deploy/macos-app-display-name.cjs',
    'scripts/deploy/package-customer-mac-native-guest.cjs',
    'scripts/deploy/pipeline-mobile-stores.cjs',
@@ -460,8 +454,7 @@ function releaseInputs(packageName,platform,readManifest){
   paths.add('packages/pipeline-app/src/windows-process-native.cjs');
   for(const relative of ['packages/host-setup-shared','packages/types','scripts/vm/'+(platform==='mac'?'mac':'windows'),'scripts/sync','scripts/dev','scripts/install','packages/desktop-app/scripts/utils/build-info-fingerprint.js','packages/desktop-app/scripts/utils/customer-oauth-proxy-resources.cjs','packages/desktop-app/scripts/utils/pe-authenticode.cjs','packages/desktop-app/scripts/utils/windows-artifact-signing.cjs','packages/desktop-app/scripts/utils/windows-artifact-signing.ps1'])paths.add(relative);
   for(const relative of platform==='win'?[...WINDOWS_DEPLOY_INPUTS,...WINDOWS_INSPECTION_INPUTS]:['scripts/deploy'])paths.add(relative);
-  if(platform==='mac')paths.add('packages/desktop-app/electron-builder.mac-store.config.cjs');
-  paths.add('packages/desktop-app/scripts/store-package-commands.cjs');
+  if(platform==='mac')paths.add('packages/desktop-app/electron-builder.mac-development.config.cjs');
   paths.add('packages/desktop-app/scripts/compile-store-controller.cjs');
   paths.add('packages/desktop-app/scripts/build-store-controller.cjs');
   paths.add('packages/desktop-app/scripts/generate-managed-viewer-policy.mjs');
@@ -488,15 +481,8 @@ function releaseInputs(packageName,platform,readManifest){
    'packages/desktop-app/scripts/cd-native-inputs.schema.json',
    'packages/desktop-app/scripts/cd-native-inputs-v2.schema.json',
    'packages/desktop-app/scripts/cd-native-yaml.cjs',
-   'packages/desktop-app/scripts/mac-store-release-allocation.cjs',
-   'packages/desktop-app/scripts/mac-store-release-inputs.cjs',
-   'packages/desktop-app/schema/mac-app-store-release.schema.json',
    'scripts/deploy/app-store-connect-credential.cjs',
-   'packages/desktop-app/scripts/store-mac-build-dependencies.cjs',
    'scripts/deploy/apple-subscription-review.cjs',
-   'scripts/deploy/mac-app-store-artifact.cjs',
-   'scripts/deploy/mac-app-store-upload.cjs',
-   'scripts/deploy/mac-store-signing-keychain.cjs',
    'scripts/deploy/pipeline-mobile-stores.cjs',
    'scripts/vm/mac/customer-factory-qualification/build-supervision.cjs',
    ]:[
@@ -513,8 +499,6 @@ function releaseInputs(packageName,platform,readManifest){
   for(const name of ['customer-windows-guest-credential-policy.schema.json','host-generation.schema.json'])
    paths.add('packages/desktop-app/schema/'+name);
   paths.add('scripts/deploy/store-controller-toolchain.cjs');
-  for(const name of ['store-mac-review.cjs','store-package-mac.cjs'])
-   paths.add('packages/desktop-app/scripts/'+name);
   paths.add('packages/desktop-app/windows-store-identity.json');
   if(platform==='win'){
    for(const input of [
@@ -546,13 +530,12 @@ function releaseInputs(packageName,platform,readManifest){
    for(const name of ['entitlements.mac-store.plist','entitlements.mac-store-inherit.plist','entitlements.mac-store-engine.plist','PrivacyInfo.mac-store.xcprivacy'])
     paths.add('packages/desktop-app/resources/'+name);
    for(const name of [
-    'cd-native-source.cjs','mac-store-release-inputs.cjs','mac-store-release-allocation.cjs',
-    'mac-store-public-payload.cjs','store-mac-build-dependencies.cjs','cd-native-yaml.cjs',
+    'cd-native-source.cjs',
+    'mac-store-public-payload.cjs','cd-native-yaml.cjs',
     'host-yaml-package.json','host-yaml-pnpm-lock.yaml','cd-native-inputs.cjs',
     'cd-native-inputs.schema.json','cd-native-inputs-v2.schema.json','cd-native-inputs-mac-store.schema.json',
    ])
     paths.add('packages/desktop-app/scripts/'+name);
-   paths.add('packages/desktop-app/schema/mac-app-store-release.schema.json');
   }
   if(platform==='win'){
    // Host bundles the same fixed clone source even when the Windows branch never executes it.

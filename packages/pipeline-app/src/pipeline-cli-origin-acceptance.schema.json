@@ -966,8 +966,7 @@
         "packagePath": {
           "enum": [
             "packages/desktop-app",
-            "packages/cli",
-            "packages/host-app"
+            "packages/cli"
           ]
         },
         "branch": {
@@ -996,8 +995,7 @@
             "deploy:staging",
             "deploy:staging-check",
             "deploy:staging-verify",
-            "deploy",
-            "store:mac:release"
+            "deploy"
           ]
         },
         "scriptSha256": {

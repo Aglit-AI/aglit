@@ -67,9 +67,9 @@ async function prepareWindowsStoreDevelopment(electron,host){
  console.log('Host source Store: checking development layout');
  const root=path.resolve(host,'../..'),desktop=path.join(root,'packages/desktop-app'),work=path.join(host,'.dev/windows-store-development');directory(work,false);
  const identity=JSON.parse(fs.readFileSync(path.join(desktop,'windows-store-identity.json'),'utf8'));
- const selected=options(identity,'store'),identityHelper=require('./windows-source-identity.cjs');
- const selection=identityHelper.selectIdentity({host,base:selected.identityName,custody,powershell});
- selected.identityName=selection.identity?selection.identity.name:selected.identityName+'.Dev.'+sha(Buffer.from(fs.realpathSync(host))).slice(0,8);selected.publisher='CN=Aglit Source Development';
+ const selected=options(identity,'local-test'),identityHelper=require('./windows-source-identity.cjs');
+ const selection=identityHelper.selectIdentity({host,base:identity.identityName,custody,powershell});
+ selected.identityName=selection.identity?selection.identity.name:identity.identityName+'.Dev.'+sha(Buffer.from(fs.realpathSync(host))).slice(0,8);selected.publisher='CN=Aglit Source Development';
  const electronRoot=fs.realpathSync(path.dirname(electron));
  // A synced project intentionally has no .git; use its checked-out icon and say so.
  const iconRelative='assets/icons/windows-icon-256x256.png';

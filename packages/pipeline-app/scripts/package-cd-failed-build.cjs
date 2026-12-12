@@ -178,8 +178,8 @@ async function preserveClosedCommandFailure({config,target,stateFile,nextSource,
   if (!original) throw Error('Original failed command state unavailable');
   const state=JSON.parse(original.bytes);
   if(typeof state.signature!=='string')return false;
-  const inputCycle=nativeInputCycle?require('./package-cd-host-native-input-cycle.cjs').admission(nativeInputCycle,{config,target,stateFile,nextSource}):null;
-  const previousTarget=inputCycle?inputCycle.previousTarget:targetForSignature(config,target,state.signature);
+  if(nativeInputCycle)throw Error('Desktop store builds are retired');
+  const previousTarget=targetForSignature(config,target,state.signature);
   const stageIndex=previousTarget.stages.indexOf(state.stage);
   const completed=state.stage==='build'?[]:stageIndex>=0?previousTarget.stages.slice(0,stageIndex):undefined;
   const historicalHost=process.platform==='darwin'&&target.package==='packages/host-app'&&state.failureCommandClosed===false;
@@ -188,7 +188,7 @@ async function preserveClosedCommandFailure({config,target,stateFile,nextSource,
   if (!(['build-failed','attention','waiting'].includes(state.phase)||pausedClosedCommandFailure(config,previousTarget,state)) || !completed ||
       JSON.stringify(state.completedStages)!==JSON.stringify(completed) || typeof state.error!=='string' || !state.error ||
       state.failureCommandClosed!==true&&!historicalHost&&!historicalSpawn&&!reconciledNativeClosure || state.nativeClosureUnconfirmed===true || state.id!==target.id || state.package!==target.package ||
-      !commit.test(state.sha||'') || state.sha===nextSource&&!inputCycle || !instant(state.startedAt) || !instant(state.failedAt) ||
+      !commit.test(state.sha||'') || state.sha===nextSource || !instant(state.startedAt) || !instant(state.failedAt) ||
       Date.parse(state.startedAt)>Date.parse(state.failedAt) || state.capacityBeforeFetch===true ||
       state.legacyPublicationSettlement!==undefined || state.legacyStageMigrationRequired===true || !recoveryClosed(state,assertRecoveryClosed)) return false;
   const signature=releaseSignature(config,target);
@@ -218,7 +218,6 @@ async function preserveClosedCommandFailure({config,target,stateFile,nextSource,
       worker:{pid:previous.worker_pid,birth:previous.worker_birth,exitCode:previous.exit_code},closedPredecessors:previous.closed_predecessors};
   }
   function sourceUnchanged(inspectSource=true) {
-    inputCycle?.assertUnchanged();
     if (inspectSource && (!samePath(git(target.directory,['rev-parse','--show-toplevel']),target.directory) || git(target.directory,['rev-parse','HEAD'])!==preparedSourceCommit ||
         git(target.directory,['status','--porcelain','--untracked-files=normal']))) throw Error('Closed failed command source changed');
     if(currentSourcePreparation){
@@ -234,8 +233,8 @@ async function preserveClosedCommandFailure({config,target,stateFile,nextSource,
   if(historicalHost&&!prePackageFailure)return false;
   let preparedSourceCommit=state.sha,sourceCustody,currentSourcePreparation;
   const sourceCustodyFiles=[];
-  const receiptValue=(stateSha256,candidate,custody,prepared)=>({kind:inputCycle?'aglit-closed-host-native-input-successor-v1':currentSourcePreparation?'aglit-closed-host-current-source-successor-v1':custody?'aglit-closed-windows-integrated-command-successor-v1':historicalSpawn?'aglit-closed-spawn-failure-successor-v1':prePackageFailure?'aglit-closed-host-prepackage-successor-v1':'aglit-closed-command-successor-v1',targetId:target.id,package:target.package,sourceCommit:state.sha,
-    stage:state.stage,failedAt:state.failedAt,previousSignature:state.signature,signature,stateFile,stateSha256,nextSource:candidate,integration:inputCycle?'same-source-new-native-input-build-cycle':currentSourcePreparation?'new-cycle-normal-exact-fetch-and-fast-forward':'requires-normal-exact-fetch-and-fast-forward',predecessor,...(inputCycle?{nativeInputCycle:inputCycle.proof}:{}),...(prePackageFailure?{prePackageFailure}:{}),...(custody?{preparedSourceCommit:prepared,sourceCustody:custody}:{}),...(currentSourcePreparation?{preparedSourceCommit,currentSourcePreparation}:{})});
+  const receiptValue=(stateSha256,candidate,custody,prepared)=>({kind:currentSourcePreparation?'aglit-closed-host-current-source-successor-v1':custody?'aglit-closed-windows-integrated-command-successor-v1':historicalSpawn?'aglit-closed-spawn-failure-successor-v1':prePackageFailure?'aglit-closed-host-prepackage-successor-v1':'aglit-closed-command-successor-v1',targetId:target.id,package:target.package,sourceCommit:state.sha,
+    stage:state.stage,failedAt:state.failedAt,previousSignature:state.signature,signature,stateFile,stateSha256,nextSource:candidate,integration:currentSourcePreparation?'new-cycle-normal-exact-fetch-and-fast-forward':'requires-normal-exact-fetch-and-fast-forward',predecessor,...(prePackageFailure?{prePackageFailure}:{}),...(custody?{preparedSourceCommit:prepared,sourceCustody:custody}:{}),...(currentSourcePreparation?{preparedSourceCommit,currentSourcePreparation}:{})});
   // A closed serial tick can FF and then fail before saving the new occurrence.
   // Only its existing private pre-FF admission can witness that later HEAD.
   if(process.platform==='win32'&&samePath(stateFile,path.join(config.stateDirectory,target.id+'.json'))&&git(target.directory,['rev-parse','HEAD'])!==state.sha){

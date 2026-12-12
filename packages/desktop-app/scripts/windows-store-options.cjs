@@ -7,14 +7,14 @@ function parseIdentity(value){
  if(!fields(value,schema)||value.packageFamilyName.split('_')[0]!==value.identityName)throw Error('Exact Microsoft Store package identity required');
  return Object.freeze({...value});
 }
-function options(identity,mode='store'){
+function options(identity,mode){
  const value=parseIdentity(identity);
- if(!['store','local-test'].includes(mode))throw Error('Use store or local-test Windows packaging');
- return {applicationId:'Aglit',identityName:value.identityName+(mode==='local-test'?'.Development':''),
-  publisher:value.publisher+(mode==='local-test'?', '+UNSIGNED_TEST_OID:''),
-  publisherDisplayName:value.publisherDisplayName,displayName:'Aglit Mini Computer'+(mode==='local-test'?' Development':''),
+ if(mode!=='local-test')throw Error('Only local development packaging is supported');
+ return {applicationId:'Aglit',identityName:value.identityName+'.Development',
+  publisher:value.publisher+', '+UNSIGNED_TEST_OID,
+  publisherDisplayName:value.publisherDisplayName,displayName:'Aglit Mini Computer Development',
   customManifestPath:'AppxManifest.xml',backgroundColor:'transparent',languages:['en-US'],minVersion:'10.0.22000.0',maxVersionTested:'10.0.26100.0',
   capabilities:['runFullTrust'],addAutoLaunchExtension:false,setBuildNumber:false,
-  artifactName:'Aglit.'+'$'+'{version}-windows-x64'+(mode==='local-test'?'-development':'')+'.appx'};
+  artifactName:'Aglit.${version}-windows-x64-development.appx'};
 }
 module.exports={parseIdentity,options};

@@ -13,7 +13,7 @@ const {parseWindowsPublisher,admitWindowsSignature}=require('../../scripts/deplo
 const {releaseInputs,assertReleaseInputCoverage}=require('../../scripts/deploy/package-release-inputs.cjs');
 if(process.platform!=='win32'||process.arch!=='x64'||process.env.NODE_ENV!=='production')throw Error('Native Windows controller build required');
 const storeMode=process.env.AGLIT_CUSTOMER_WINDOWS_STORE_MODE;
-if(storeMode!==undefined&&!['store','local-test'].includes(storeMode))throw Error('Explicit Store package mode required');
+if(storeMode!==undefined&&storeMode!=='local-test')throw Error('Only local development packaging is supported');
 if(['AGLIT_CUSTOMER_SETUP_SOURCE','AGLIT_CUSTOMER_VENDOR_BOOTSTRAP_MANIFEST'].some(key=>Object.hasOwn(process.env,key)))throw Error('Mac vendor-image resources cannot enter a Windows artifact');
 const signed=process.env.AGLIT_CUSTOMER_WINDOWS_SIGNED==='1';
 if(process.env.AGLIT_CUSTOMER_WINDOWS_SIGNED&&!['0','1'].includes(process.env.AGLIT_CUSTOMER_WINDOWS_SIGNED))throw Error('Explicit Windows signing mode required');

@@ -11,7 +11,7 @@ const stamp=s=>[s.dev,s.ino,s.uid,s.gid,s.mode,s.nlink,s.size,s.mtimeNs,s.ctimeN
 function applicable(target){return target.package==='packages/host-app'&&(target.platform==='darwin'||target.platform===undefined&&process.platform==='darwin');}
 function setting(target){
  if(target.nativeBuildInput===undefined){if(applicable(target))throw Error('Mac Host requires its private nativeBuildInput selector');return;}
- if(!applicable(target)||target.platform!=='darwin'||!['build','build:mac-app-store'].includes(target.buildScript??'build')||typeof target.nativeBuildInput!=='string'||
+ if(!applicable(target)||target.platform!=='darwin'||(target.buildScript??'build')!=='build'||typeof target.nativeBuildInput!=='string'||
   !path.isAbsolute(target.nativeBuildInput)||path.resolve(target.nativeBuildInput)!==target.nativeBuildInput||/[\x00-\x1f\x7f]/.test(target.nativeBuildInput))throw Error('nativeBuildInput is only supported for the native Mac Host or Mac App Store build');
 }
 function bytes(file,maximum=262144,minimum=1,privateFile=false){
@@ -39,7 +39,7 @@ function parse(raw){
  for(const pin of [...Object.values(value.inputs),...(Object.hasOwn(value,'macAppStore')?[value.macAppStore]:[])]){closed(pin,['path','sha256']);if(Object.keys(pin).length!==2||typeof pin.path!=='string'||pin.path.length>4096||!path.isAbsolute(pin.path)||path.resolve(pin.path)!==pin.path||/[\x00-\x1f\x7f]/.test(pin.path)||typeof pin.sha256!=='string'||!/^[a-f0-9]{64}$/.test(pin.sha256))fail();}
  return value;
 }
-async function admit(target,borrowedScope,{archivedStoreRelease=false}={}){
+async function admit(target,borrowedScope){
  setting(target);if(!applicable(target))return null;
  if(process.platform!=='darwin'||process.arch!=='arm64')fail();
  const scope=borrowedScope??await require('../../../scripts/deploy/package-output-use.cjs').beginOwnedPaths([target.nativeBuildInput,path.dirname(target.nativeBuildInput)],'host-cd-native-input');
@@ -47,7 +47,8 @@ async function admit(target,borrowedScope,{archivedStoreRelease=false}={}){
  try{
  if((fs.lstatSync(target.nativeBuildInput).mode&0o777)!==0o600)fail();
  const raw=bytes(target.nativeBuildInput,65536,1,true),value=parse(raw),identity=digest(raw);
- if(archivedStoreRelease&&value.macAppStore){await scope.add([value.macAppStore.path,path.dirname(value.macAppStore.path)]);if(digest(bytes(value.macAppStore.path,65536,1,true))!==value.macAppStore.sha256)fail();}
+ // Historical receipts still need the pure parser, never a new Store build.
+ if(value.kind===macStoreSchema.properties.kind.const||value.macAppStore)fail();
  await scope.add(Object.values(value.inputs).flatMap(pin=>[pin.path,path.dirname(pin.path)]));
  // Reuse the producer's actual descriptor AND sibling resource hashes. No
  // producer job, device ID or metadata claim is used as release authority.
@@ -63,7 +64,7 @@ async function admit(target,borrowedScope,{archivedStoreRelease=false}={}){
  if(value.setupSource)environment.AGLIT_CUSTOMER_SETUP_SOURCE=value.setupSource;
  if(value.notaryProfile)environment.APPLE_NOTARY_PROFILE=value.notaryProfile;
  environment.CSC_NAME='Aglit AI, Inc. (8DVJD3J343)';
- return{identity,environment,async verify(){const current=await admit(target,scope,{archivedStoreRelease});if(current.identity!==identity)fail();},close(){return scope.close();}};
+ return{identity,environment,async verify(){const current=await admit(target,scope);if(current.identity!==identity)fail();},close(){return scope.close();}};
  }finally{if(!complete&&!borrowedScope)await scope.close();}
 }
 function buildEnvironment(base,admission){

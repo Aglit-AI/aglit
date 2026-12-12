@@ -20,10 +20,9 @@ const entrySchemaPath='scripts/deploy/customer-controller-mac-store-entry.schema
 const {validate}=require('./package-customer-mac.cjs');
 const sourcePaths=[
   'scripts/deploy/build-mac-store-runtime.cjs','scripts/deploy/macos-app-display-name.cjs',entrySchemaPath,
-  'scripts/deploy/mac-app-store-artifact.cjs',
   'scripts/deploy/package-customer-mac.cjs','scripts/deploy/customer-host-entry.schema.json',
   'scripts/deploy/customer-installer-manifest.schema.json','scripts/deploy/customer-controller-entry.schema.json',
-  'packages/desktop-app/electron-builder.mac-store.config.cjs',
+  'packages/desktop-app/electron-builder.mac-development.config.cjs',
   ...['','-inherit','-engine'].map(s=>'packages/desktop-app/resources/entitlements.mac-store'+s+'.plist'),
   engineSourcePath,contractPath,
   'packages/host-setup-shared/src/contracts/customer-mac-store-engine.schema.json',baselineContractPath,catalogPath,
