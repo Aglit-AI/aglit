@@ -1,9 +1,11 @@
+const attributionPrefix = 'Message context (attribution; manager authority is scoped): ';
+export const hasAttributionHeader = (value: string) => value.trimStart().startsWith(attributionPrefix);
+
 /** Display-only projection; original attribution remains in history and tool details. */
 export function readableToolMessage(value: string): string {
-  const prefix = 'Message context (attribution; manager authority is scoped): ';
   const footer = 'Do not confuse the sender with the original requester. Unknown sender identity must not be inferred from the requester or device account.';
   const text = value.trim();
-  if (!text.startsWith(prefix)) return text;
+  if (!hasAttributionHeader(text)) return text;
   const boundary = text.indexOf('\n\n');
   if (boundary < 0 || boundary > 8192) return text;
   const lines = text.slice(0, boundary).split('\n');
@@ -16,7 +18,7 @@ export function readableToolMessage(value: string): string {
   ];
   if (!policies.includes(lines[1])) return text;
   try {
-    const context = JSON.parse(lines[0].slice(prefix.length));
+    const context = JSON.parse(lines[0].slice(attributionPrefix.length));
     if (!['user', 'agent', 'unknown'].includes(context?.sender?.kind)) return text;
   } catch { return text; }
   return text.slice(boundary + 2).trim();
