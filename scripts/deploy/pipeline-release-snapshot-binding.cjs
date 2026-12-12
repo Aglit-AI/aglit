@@ -17,14 +17,19 @@ function binding({ snapshotRoot, runId, sourceRoot, sourceCommit, platform, scop
   return { directory: path.join(snapshotRoot, runId), identity: { kind, runId, sourceRoot, sourceCommit, platform, scopes: [...scopes].sort(),
     ...(requireWindowsInput ? { requireWindowsInput } : {}) } };
 }
-function buildSnapshotOptions({cacheDirectory, runId, sourceRoot, sourceCommit, platform}) {
+function buildSnapshotOptions({cacheDirectory, runId, sourceRoot, sourceCommit, platform, scope}) {
   need(typeof cacheDirectory === 'string' && path.isAbsolute(cacheDirectory) &&
     path.normalize(cacheDirectory) === cacheDirectory, 'Original Desktop Pipeline cache required');
   const relativeSource = path.relative(cacheDirectory, sourceRoot).split(path.sep).join('/');
   need(/^builds\/[a-z0-9]+-[a-z0-9_]+-node[1-9][0-9]*\/reusable-v1\/source$/.test(relativeSource),
     'Original Desktop Pipeline checkout required');
-  return {snapshotRoot:path.join(cacheDirectory, 'desktop-release-snapshots'), runId, sourceRoot, sourceCommit, platform,
-    scopes:platform === 'mac' ? ['staging'] : ['default', 'staging'], requireWindowsInput:platform === 'win'};
+  // An older paired run has one immutable directory. Separate Windows builds
+  // must never replace each other's evidence or need the other payload.
+  need(scope === undefined || (platform === 'win' && ['staging', 'default'].includes(scope)),
+    'Invalid Windows Desktop snapshot scope');
+  const directory = scope ? 'desktop-release-snapshots-' + scope : 'desktop-release-snapshots';
+  return {snapshotRoot:path.join(cacheDirectory, directory), runId, sourceRoot, sourceCommit, platform,
+    scopes:scope ? [scope] : platform === 'mac' ? ['staging'] : ['default', 'staging'], requireWindowsInput:platform === 'win'};
 }
 function publicationSourceDirectory(context) {
   const options = buildSnapshotOptions(context);

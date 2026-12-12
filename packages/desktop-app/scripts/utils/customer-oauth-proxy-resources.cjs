@@ -11,7 +11,11 @@ const platformArch=process.platform+'-'+process.arch,executableName=windows?'cli
 const fail=()=>{throw Error('Pinned native OAuth resources required');};
 const artifactSigned=()=>require('./windows-artifact-signing.cjs').settings()!==null&&!process.env.AGLIT_GITHUB_WINDOWS_SIGNING_POLICY;
 const stamp=s=>[s.dev,s.ino,s.uid,s.mode,s.nlink,s.size,s.mtimeMs,s.ctimeMs].join(':');
-const directory=file=>{if(windows){windowsCustody.admitWindowsDirectory(file,false);return;}const s=fs.lstatSync(file);if(!s.isDirectory()||s.isSymbolicLink()||s.uid!==process.getuid()||(s.mode&0o022)||fs.realpathSync(file)!==file)fail();};
+const directory=file=>{const s=fs.lstatSync(file);if(!s.isDirectory()||s.isSymbolicLink()||s.uid!==process.getuid()||(s.mode&0o022)||fs.realpathSync(file)!==file)fail();};
+const directories=(...paths)=>{
+ if(windows)windowsCustody.admitWindowsDirectoryBatch(paths,false);
+ else paths.forEach(directory);
+};
 const held=(file,maximum)=>{
  const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
  try{
@@ -23,15 +27,16 @@ const held=(file,maximum)=>{
 /** Public software inputs only. Account material never enters packaging. */
 function admitOAuthProxyResources(source){
  if(!oauthProxyLibraryRelease.executableSha256[platformArch]||typeof source!=='string'||!path.isAbsolute(source)||path.resolve(source)!==source)fail();
- directory(source);
+ directories(source);
  const executable=held(path.join(source,executableName),executableMaximum);let license;
  try{
   license=held(path.join(source,'LICENSE'),65536);
   if(checkOAuthProxyExecutable(executable.bytes,platformArch)!=='vendor'||createHash('sha256').update(license.bytes).digest('hex')!==(windows?oauthProxyLibraryRelease.windowsLicenseSha256:oauthProxyLibraryRelease.licenseSha256))fail();
  }catch(error){executable.close();license?.close();throw error;}
- const verifyInputs=()=>{directory(source);executable.assertCurrent();license.assertCurrent();};
+ const verifyDirectories=(...extra)=>{directories(source,...extra);executable.assertCurrent();license.assertCurrent();};
+ const verifyInputs=()=>verifyDirectories();
  const verifyCopied=(resources,signed=false)=>{
-  verifyInputs();directory(resources);const root=path.join(resources,'cli-proxy-api');directory(root);
+  const root=path.join(resources,'cli-proxy-api');verifyDirectories(resources,root);
   const copied=held(path.join(root,executableName),executableMaximum);let copiedLicense;
   try{
    copiedLicense=held(path.join(root,'LICENSE'),65536);

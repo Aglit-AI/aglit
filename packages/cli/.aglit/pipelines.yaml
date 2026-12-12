@@ -136,6 +136,12 @@ stages:
               name: Publish CLI
               command: pnpm run deploy:staging
               employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
+        # Keep the second signed package off the Staging publication path.
+        - id: desktop-cli-build-production
+          name: Build production
+          command: pnpm run build:production
+          workingDirectory: packages/desktop-app
+          employeeId: d942cdcb-a4d8-4ecd-bfa7-c55106a6bc18
         - id: desktop-cli-production
           name: Production
           command: pnpm run deploy
