@@ -24,6 +24,7 @@ function parseCommandLine() {
     device: { type: 'string' }, fingerprint: { type: 'string' }, challenge: { type: 'string' }, code: { type: 'string' }, connection: { type: 'string' }, model: { type: 'string' }, name: { type: 'string' }, provider: { type: 'string' }, account: { type: 'string' },
     website: { type: 'string' }, tab: { type: 'string' }, selector: { type: 'string' }, origin: { type: 'string' }, app: { type: 'string' }, window: { type: 'string' }, key: { type: 'string' }, kind: { type: 'string' }, query: { type: 'string' }, prompt: { type: 'boolean' },
     home: { type: 'string' }, repo: { type: 'string' }, branch: { type: 'string' }, team: { type: 'string' }, check: { type: 'boolean' }, channel: { type: 'string' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
+    version: { type: 'boolean', short: 'v' },
   }, allowPositionals: true, strict: true });
   if (result.values.employee && !result.values.any) {
     if (result.values.employee.length !== 1) throw Error('Repeat --employee only with chats wait --any.');
@@ -63,8 +64,28 @@ async function main() {
   }
   const { values, positionals } = parsedArguments;
   const interactive = Boolean(process.stdin.isTTY && process.stderr.isTTY && !values.json && !process.env.CI);
-  if (values.help || !positionals.length && !interactive) {
-    process.stdout.write(documentationHelp(values.help ? positionals[0] : undefined, { optional: true }));
+  if (values.version) {
+    process.stdout.write(require('../package.json').version + '\n');
+    return;
+  }
+  if (values.help || positionals[0] === 'help' || !positionals.length && !interactive) {
+    const topic = positionals[0] === 'help' ? positionals[1] : positionals[0];
+    const command = installation.environment.name === 'production' ? 'aglit' : 'aglit-' + installation.environment.name;
+    if (!topic && !installation.miniComputer) {
+      process.stdout.write([
+        'Aglit Computer Use', '',
+        '  ' + command + '              Start or resume guided setup',
+        '  ' + command + ' status       Check this computer',
+        '  ' + command + ' console      Open the web Console',
+        '  ' + command + ' init --help  See the setup steps',
+        '  ' + command + ' help all     Read the full command guide', '',
+        'https://aglit.ai/docs/', '',
+      ].join('\n'));
+      return;
+    }
+    const sections = new Map([['init', 'Set up or edit this computer'], ['setup', 'Set up or edit this computer'],
+      ['install', 'Install Aglit'], ['status', 'Local app'], ['all', undefined]]);
+    process.stdout.write(documentationHelp(sections.has(topic) ? sections.get(topic) : topic, { optional: true }));
     return;
   }
   const delegated = installation.development ? null : updates.delegate(__filename);
@@ -75,7 +96,7 @@ async function main() {
     return;
   }
   const [requestedCommand = 'init', email, connectionId] = require('../src/command-groups.cjs').commandGroups(positionals);
-  const command = requestedCommand === 'ui' ? 'console' : requestedCommand;
+  const command = requestedCommand === 'ui' ? 'console' : requestedCommand === 'setup' ? 'init' : requestedCommand;
   const { deviceCommand, isDeviceCommand } = require('../src/devices.cjs');
   const deviceManagement = isDeviceCommand(command);
   if (installation.miniComputer && !deviceManagement && !['install','status','update','updates','init','access-status',
@@ -214,7 +235,7 @@ async function main() {
   if (command === 'init') {
     if (!installed()) {
       if (installation.miniComputer) throw Error('Initialize this VM on its physical computer before running guest setup.');
-      if (!interactive && !name) throw Error('Provide --name for unattended setup');
+      if (!interactive && !name) throw Error('Open a terminal and run aglit init for guided setup. For unattended setup, provide --name.');
       await ui.step('Download and verify Desktop', () => installation.install(values.channel, values['accept-unsigned-windows'] === true, interactive ? ui.unsignedWindows : undefined));
     }
   }
@@ -430,9 +451,12 @@ async function main() {
     const { selectSetupAccountServer, setupAccount } = require('../src/setup-account.cjs');
     const server = await selectSetupAccountServer(control, ui, state, {
       interactive, origin: values.server, providerId: values['auth-provider'],
+      offerSetupMode: installation.environment.name === 'production' && !installation.miniComputer &&
+        !values.account && !values['anywhere-access'],
     });
     state = await setupAccount(control, ui, server.state, {
       interactive, expectedEmail: values.account, accountServer: server.accountServer, providerId: values['auth-provider'],
+      accountChoice: server.accountChoice,
     });
     if (values['anywhere-access'] && !state.email) throw Error('Sign in to Aglit before enabling Anywhere Access. Rerun aglit init --account EMAIL --anywhere-access.');
     const requestedAnywhereAccess = Boolean(state.email) &&
@@ -450,7 +474,9 @@ async function main() {
         endToEndAcceptance: 'not-checked',
       } });
       if (accessPending && values['anywhere-access']) process.exitCode = 1;
-      if (!accessPending) await require('../src/browser-setup.cjs').showSetupNextSteps(control, ui, {interactive, connected: false});
+      if (!accessPending) await require('../src/browser-setup.cjs').showSetupNextSteps(control, ui, {
+        interactive, connected, environment: installation.environment.name, openBrowser: false,
+      });
       ui.finish(accessPending ? 'Anywhere Access setup pending' : connected ? 'Anywhere Access connected' : state.email ? 'Signed in to Aglit' : 'VM is signed out');
       return;
     }
@@ -461,7 +487,7 @@ async function main() {
       setup: state.setup } : undefined;
     if (!values.name && interactive) name = await ui.name(state.name || os.hostname());
     name ||= state.name;
-    if (!name) throw Error('Provide --name for unattended setup');
+    if (!name) throw Error('Open a terminal and run aglit init for guided setup. For unattended setup, provide --name.');
     // The remote catalog alone allows 10 seconds. Leave room for the native
     // handshake and local accounts before deferring model setup.
     const setupControl = (action, fields) => action === 'models-list'

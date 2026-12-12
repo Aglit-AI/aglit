@@ -59,10 +59,14 @@ async function openConsole(control, environment, {employee, device} = {}) {
   });
 }
 
-async function showSetupNextSteps(control, ui, {interactive, connected, environment}) {
+async function showSetupNextSteps(control, ui, {interactive, connected, environment, openBrowser = true}) {
   if (!interactive) return;
-  if (connected) {
-    const command = environment === 'production' ? 'aglit' : `aglit-${environment}`;
+  const command = environment === 'production' ? 'aglit' : `aglit-${environment}`;
+  if (!connected) {
+    ui.info(`To connect a phone later, run ${command} init, sign in and enable Anywhere Access.`);
+    return;
+  }
+  if (openBrowser) {
     try {
       const result = await openConsole(control, environment);
       ui.info(result.signed_in === true ? 'Aglit Console is open and signed in with this computer.' :
@@ -71,7 +75,7 @@ async function showSetupNextSteps(control, ui, {interactive, connected, environm
       ui.info(`Setup is saved. To open the Console, run ${command} console.`);
     }
   }
-  ui.info('On your phone, search for "Aglit AI" in the App Store or Google Play.');
+  ui.info('On your phone, sign in to Aglit AI with the same account. Choose this computer, open a chat and tap Open desktop.');
   ui.info('iPhone and iPad: https://apps.apple.com/app/id6754395814');
   ui.info('Android: https://play.google.com/store/apps/details?id=ai.aglit.mobile');
 }

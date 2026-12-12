@@ -14,7 +14,7 @@ async function signOut(control) {
 // Aglit's own sign-in providers, completed by this computer's runtime.
 const AGLIT_PROVIDERS = ['google', 'apple', 'microsoft', 'email'];
 
-async function selectSetupAccountServer(control, ui, state, { interactive, origin, providerId }) {
+async function selectSetupAccountServer(control, ui, state, { interactive, origin, providerId, offerSetupMode }) {
   if (!interactive && origin === undefined && providerId === undefined)
     return { state };
   const current = await control('account-server', { operation: 'get' }).catch(error => {
@@ -24,7 +24,10 @@ async function selectSetupAccountServer(control, ui, state, { interactive, origi
   if (!current) return { state };
   let next = origin;
   if (interactive && next === undefined) {
-    const choice = await ui.accountServer(current);
+    const firstSetup = offerSetupMode && !providerId && !state.email && !current.user?.email && !current.custom;
+    const choice = firstSetup ? await ui.setupMode(current) : await ui.accountServer(current);
+    if (choice === 'local' || choice === 'login')
+      return { state, accountServer: current, accountChoice: choice };
     if (choice === 'custom') next = await ui.accountServerOrigin();
     if (choice === 'default') next = 'default';
   }
@@ -55,7 +58,7 @@ async function selectSetupAccountServer(control, ui, state, { interactive, origi
 }
 
 async function setupAccount(control, ui, state, {
-  interactive, expectedEmail, accountServer, providerId,
+  interactive, expectedEmail, accountServer, providerId, accountChoice,
   delay = ms => new Promise(resolve => setTimeout(resolve, ms)),
 } = {}) {
   let loginRequested = Boolean(expectedEmail || providerId);
@@ -77,7 +80,7 @@ async function setupAccount(control, ui, state, {
     }
   }
   const signedIn = current => current.email && (!refresh || current.accountSession && current.accountSession !== refresh.session);
-  if (!state.email && !loginRequested && (!interactive || await ui.account() !== 'login')) return state;
+  if (!state.email && !loginRequested && (!interactive || (accountChoice ?? await ui.account()) !== 'login')) return state;
   if (!state.email) {
     if (!providerId && interactive && accountServer?.custom) {
       const { providers } = await ui.step('Find company sign-in options', () =>

@@ -1,6 +1,7 @@
 'use strict';
 const {resolveCommandContext}=require('./device-pipeline-execution-context.cjs');
 const {pipelineDefinitionIdentity,repositoryIdentity}=require('./device-pipeline-repository.cjs');
+const {maxAdmissions,closedCapacityHistory}=require('./device-pipeline-capacity-history.cjs');
 const {sourceCustodyChanged,isClosedSourcePreflight}=require('./device-pipeline-source-preflight.cjs');
 // A target-owned authorization admits one frozen source attempt. This module
 // never registers an autonomous repository or interprets a remote shell string.
@@ -199,39 +200,6 @@ function createExternalNodeService(deps,options){
     let created;try{created=fs.statSync(row.attemptDirectory).mtimeMs;}catch{created=Date.parse(row.startedAt);}
     return Number.isFinite(created)&&Date.now()-created>neverLaunchedGraceMs;
   }
-  const maxAdmissions=32;
-  // Older runners rotated the row token on admission 33, then threw before
-  // making its directory. Only reconcile a complete set of pre-execution
-  // disk refusals. A missing attempt, live owner or ordinary mismatch stays held.
-  function closedCapacityHistory(row){
-    if(row.status!=='interrupted'||row.reason!=='Native receipt ownership differs'||
-       row.kind!=='command'||row.admissions!==maxAdmissions+1||row.closureConfirmed!==false||
-       !uuid.test(row.id)||!uuid.test(row.token)||row.repair||row.task||row.hostExecution||
-       row.custodyReleasePending||!row.parentCustodyReference||!held.has(row.id))return false;
-    const base=path.join(root,'commands',row.id);
-    try{
-      const attempts=fs.readdirSync(base,{withFileTypes:true});
-      if(attempts.length!==maxAdmissions||fs.realpathSync(base)!==base)return false;
-      const tokens=new Set([row.token]);
-      let found=false;
-      for(const entry of attempts){
-        if(!entry.isDirectory()||!uuid.test(entry.name))return false;
-        const dir=path.join(base,entry.name);
-        const file=path.join(dir,'receipt.json'),launchFile=path.join(dir,'launch.json');
-        if(!fs.lstatSync(file).isFile()||!fs.lstatSync(launchFile).isFile())return false;
-        const launch=deps.read(launchFile,null),receipt=deps.read(file,null);
-        if(!launch||!receipt||!uuid.test(launch.token)||tokens.has(launch.token)||
-           launch.token!==receipt.token||launch.receiptPath!==file||launch.script!==row.command||
-           launch.sourceCommit!==row.sourceCommit||launch.configRevision!==row.configRevision||
-           launch.runId!==row.runId||receipt.status!=='waiting'||receipt.exitCode!==75||
-           receipt.capacityReason!=='low-space'||receipt.executionStarted!==false||
-           receipt.closureConfirmed!==true||receipt.workspaceRelease!=='released')return false;
-        tokens.add(launch.token);
-        if(dir===row.attemptDirectory)found=true;
-      }
-      return found;
-    }catch{return false;}
-  }
   async function closeCapacityLimit(row){
     row.status='failed';row.reason='Native capacity admissions require operator reconciliation';
     row.executionStarted=false;row.closureConfirmed=true;row.completedAt=instant();
@@ -240,7 +208,7 @@ function createExternalNodeService(deps,options){
     if(await releaseParentCustody(row)){recordClosedCommand(row);save();}
   }
   async function observe(row){
-    if(closedCapacityHistory(row))return closeCapacityLimit(row);
+    if(held.has(row.id)&&closedCapacityHistory(row,deps.stateRoot,deps.read))return closeCapacityLimit(row);
     // Older runners recorded this joined source-preparation check as uncertain.
     // It precedes creation of the command attempt and any native execution.
     if(row.status==='interrupted'&&isClosedSourcePreflight(row)&&

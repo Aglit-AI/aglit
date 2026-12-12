@@ -1,8 +1,8 @@
 # Aglit Computer Use
 
-Connect your devices to Aglit so SI can work across them.
-Start with a laptop or desktop, then connect phones and use compatible
-integrations to control equipment such as 3D printers and robots.
+Set up Aglit on your computer to use it locally or control it from your phone.
+You need an Apple silicon Mac or a Windows x64 PC and Google Chrome for browser
+control. The installer includes the command-line tools you need.
 
 The CLI is distributed under the [Aglit License](./LICENSE). Use of Aglit customer applications and services is also subject to the [Aglit Terms of Service](https://aglit.ai/terms/).
 
@@ -10,21 +10,23 @@ The CLI is distributed under the [Aglit License](./LICENSE). Use of Aglit custom
 
 ### Install Aglit
 
-**Apple silicon Mac**
+**Apple silicon Mac** — Press Command + Space, type **Terminal** and press
+Return. Paste this line and press Return.
 
 ```sh
 curl -fsSL https://aglit.ai/install.sh | sh
 ```
 
-**Windows x64, in PowerShell**
+**Windows x64** — Open Start, type **PowerShell** and open it as your regular
+user. Paste this line and press Enter.
 
 ```powershell
 irm -UseBasicParsing https://aglit.ai/install.ps1 | iex
 ```
 
-Use the installer once per computer. It puts the `aglit` command on your
-account and starts guided setup. If the terminal cannot find `aglit` after
-installation, open a new terminal. Aglit checks for updates automatically
+Keep the window open while Aglit downloads Desktop and starts guided setup.
+You only need to run the installer once. If the terminal cannot find `aglit`
+after installation, open a new terminal. Aglit checks for updates automatically
 while Desktop is running. If Desktop hosts a running or starting VM,
 the update waits for the VM to shut down normally. If Desktop cannot confirm
 VM activity, it defers the restart. You can leave the VM running.
@@ -40,18 +42,23 @@ or `aglit-staging.cmd update`). Once updated, run the same `.cmd` launcher with
 aglit init
 ```
 
-Run `aglit init` to start or resume setup and edit settings such as the
-computer name and SI provider. Running `aglit` opens the same flow. Before
-sign-in, keep the account server for this CLI environment or enter your company’s
-self-hosted HTTPS origin. Follow the prompts to grant local permissions. Aglit
-installs Desktop if needed and opens it when setup finishes. An Aglit account
-is optional for local use. Sign in and approve Anywhere Access on this device
-to control it from another computer.
+Run `aglit`, `aglit init` or `aglit setup` to start or resume. Use the arrow
+keys to choose and Enter to confirm.
 
-When guided desktop setup finishes with Anywhere Access connected, it opens the
-Console in your browser. This computer verifies the sign-in using its enrolled
-identity. Local-only and unattended setup do not open the Console. To open it
-later, run `aglit console`.
+1. Choose **Continue locally** to try Aglit without an account. For phone access,
+   choose **Sign in to Aglit** and enable **Anywhere Access** when prompted.
+   Only choose a company server if your team gave you its HTTPS address.
+2. When asked, keep the suggested computer name or enter your own. Choose an AI provider
+   or select **Choose a model later**. You can run `aglit models setup` later.
+3. On Mac, permissions can appear before or after the name prompt. Screen
+   Recording lets Aglit see the screen. Accessibility lets it use the keyboard
+   and mouse. Return to Terminal after each approval. If macOS asks you to quit
+   and reopen, run `aglit init` again.
+4. Follow the Chrome extension instructions and keep Chrome open until it connects.
+
+Look for **Ready for local use** or **Anywhere Access connected**. Run
+`aglit status` to check. With Anywhere Access connected, guided setup opens
+the Console in your browser. Run `aglit console` to reopen it.
 
 ### Set up with an SI agent
 
@@ -452,7 +459,8 @@ code blocks, Mermaid diagrams, and callouts such as `> [!NOTE]`.
 ## Command reference
 
 Run the examples individually. Replace uppercase IDs and paths with your own
-values. `aglit --help` shows this guide in your terminal.
+values. `aglit --help` shows common commands. `aglit help all` shows this guide.
+`aglit --version` prints your CLI version.
 `aglit server --help` shows the self-hosting section.
 
 ### Local app
