@@ -234,6 +234,7 @@ async function permitsSquadDelivery(
     if (!scope) return false;
     const roster = await readCurrentSquadParticipantEmails(c.env, {
       deviceId: source.deviceId, sessionId, verifiedSignerFingerprint: source.publicKeyFingerprint,
+      includeStarter: true,
     }, scope, squadWorkerPublicKey(c.env.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY));
     return emails.every(email => roster.includes(email));
   } catch {

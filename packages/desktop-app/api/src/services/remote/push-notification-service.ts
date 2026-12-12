@@ -67,7 +67,7 @@ function relayBatches(audience: string[], squad: Set<string>, scope?: StoredSqua
     }
   };
   if (scope) {
-    add(audience.filter(email => email === scope.ownerEmail));
+    add(audience.filter(email => email === scope.ownerEmail), scope);
     add(audience.filter(email => !squad.has(email) && email !== scope.ownerEmail));
     add(audience.filter(email => squad.has(email) && email !== scope.ownerEmail), scope);
   } else add(audience);

@@ -236,9 +236,11 @@ export async function resolveCurrentNotificationSessionScope(
   if (!sources.size || !recipients?.length || (viewer && recipients.includes(viewer))) return scope;
   const rosters = await Promise.all([...sources].map(async ([id, sessionConfig]) => {
     const roster = await loadCurrentSquadRoster({ sessionConfig, sessionId: id, userDataPath: storageManager.userDataPath });
-    if (onSquad && id === sessionId && roster?.length) {
+    if (onSquad && id === sessionId) {
       const proof = readStoredSquadCreationScope(sessionConfig, id);
-      if (proof) onSquad(proof, roster);
+      // A signed starter still needs proof when the squad is empty. The relay
+      // independently verifies the signature and current membership for each batch.
+      if (proof) onSquad(proof, roster ?? []);
     }
     return roster;
   }));

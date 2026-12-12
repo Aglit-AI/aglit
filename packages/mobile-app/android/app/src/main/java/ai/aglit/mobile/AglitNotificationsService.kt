@@ -1,6 +1,8 @@
 package ai.aglit.mobile
 
+import android.app.NotificationManager
 import android.content.Context
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.RemoteInput
 import expo.modules.notifications.notifications.model.Notification
@@ -31,13 +33,38 @@ class AglitNotificationsService : NotificationsService() {
         val choices = content?.clarificationChoices.orEmpty()
         val original = if (choices.isEmpty()) super.createNotification(notification, notificationBehavior)
           else buildClarificationNotification(context, notification, notificationBehavior, choices)
-        if (content == null || !content.containsImage()) return original
-        val image = content.getImage(context) ?: return original
-        val builder = NotificationCompat.Builder(context, original)
-        AglitNotificationAvatar.apply(context, builder, content.avatarData, image, notification.originDate.time)
-        return builder.build()
+        val image = content?.takeIf { it.containsImage() }?.getImage(context)
+        val result = if (content != null && image != null) {
+          val builder = NotificationCompat.Builder(context, original)
+          AglitNotificationAvatar.apply(context, builder, content.avatarData, image, notification.originDate.time)
+          builder.build()
+        } else original
+        // Expo posts immediately after this returns, for foreground and background alerts.
+        makeRoomForAlert(context, notification.notificationRequest.identifier)
+        return result
       }
     }
+
+  private fun makeRoomForAlert(context: Context, incomingTag: String) {
+    // Android 10 drops the next post at 25 entries, including group summaries.
+    // Leave room for concurrent deliveries without touching ongoing work or the inbox.
+    val manager = context.getSystemService(NotificationManager::class.java) ?: return
+    try {
+      val active = manager.activeNotifications
+      val keepBeforePost = 19
+      if (active.size <= keepBeforePost || active.any { it.id == 0 && it.tag == incomingTag }) return
+      active.asSequence()
+        .filter { it.isClearable && !it.isOngoing && it.id == 0 && it.tag != null &&
+          it.notification.flags and android.app.Notification.FLAG_GROUP_SUMMARY == 0 &&
+          it.notification.extras.containsKey(ExpoNotificationBuilder.EXTRAS_MARSHALLED_NOTIFICATION_REQUEST_KEY) }
+        .sortedBy { it.postTime }
+        .take(active.size - keepBeforePost)
+        .forEach { manager.cancel(it.tag, it.id) }
+    } catch (error: RuntimeException) {
+      // A system service failure must not prevent Expo from attempting delivery.
+      Log.w("AglitNotifications", "Could not trim old alerts", error)
+    }
+  }
 
   private suspend fun buildClarificationNotification(
     context: Context,
