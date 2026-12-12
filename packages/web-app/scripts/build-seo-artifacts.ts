@@ -38,7 +38,7 @@ const HOME_ORIGIN = 'https://aglit.ai';
 const HOME_CANONICAL_URL = `${HOME_ORIGIN}/`;
 const DOWNLOAD_CANONICAL_URL = `${HOME_ORIGIN}${downloadMarketing.path}`;
 const HOME_OG_IMAGE = 'https://aglit.ai/logo.png';
-const BLOG_CANONICAL_BASE_URL = 'https://aglit.ai/blog';
+const BLOG_CANONICAL_BASE_URL = 'https://aglit.ai/blog/';
 const DEFAULT_ROBOTS =
   'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1';
 const SITE_HANDLE = '@aglitai';
@@ -355,7 +355,7 @@ const blogIndexStructuredData: JsonLdValue = {
         headline: post.title,
         datePublished: post.publishedAt,
         dateModified: post.updatedAt,
-        url: `${BLOG_CANONICAL_BASE_URL}/${post.slug}`,
+        url: `${BLOG_CANONICAL_BASE_URL}${post.slug}/`,
       })),
     },
     {
@@ -468,7 +468,7 @@ const staticRoutes: SeoRoute[] = [
 ];
 
 const blogRoutes: SeoRoute[] = BLOG_POSTS.map(post => {
-  const canonicalUrl = `${BLOG_CANONICAL_BASE_URL}/${post.slug}`;
+  const canonicalUrl = `${BLOG_CANONICAL_BASE_URL}${post.slug}/`;
   return {
     routePath: `/blog/${post.slug}`,
     title: `${post.title} | Aglit AI Blog`,
@@ -537,7 +537,7 @@ const blogRoutes: SeoRoute[] = BLOG_POSTS.map(post => {
 });
 
 const topicRoutes: SeoRoute[] = BLOG_TOPICS.map(topic => {
-  const canonicalUrl = `${BLOG_CANONICAL_BASE_URL}/topic/${topic.slug}`;
+  const canonicalUrl = `${BLOG_CANONICAL_BASE_URL}topic/${topic.slug}/`;
   const topicPosts = BLOG_POSTS.filter(post => post.topic === topic.slug);
 
   return {
@@ -562,7 +562,7 @@ const topicRoutes: SeoRoute[] = BLOG_TOPICS.map(topic => {
             itemListElement: topicPosts.map((post, index) => ({
               '@type': 'ListItem',
               position: index + 1,
-              url: `${BLOG_CANONICAL_BASE_URL}/${post.slug}`,
+              url: `${BLOG_CANONICAL_BASE_URL}${post.slug}/`,
               name: post.title,
             })),
           },
@@ -613,11 +613,38 @@ const routeToOutputPath = (routePath: string): string => {
   return path.join(distDir, normalized, 'index.html');
 };
 
+// React replaces this content on mount. Keep the articles readable without JavaScript.
+const blogMarkup = (route: SeoRoute): string => {
+  const link = (href: string, text: string) =>
+    `<a href="${escapeHtml(href)}">${escapeHtml(text)}</a>`;
+  const setup = `<nav>${link('/download/', 'Download Aglit AI')} · ${link('/docs/', 'Setup guide')}</nav>`;
+  const post = BLOG_POSTS.find(entry => route.routePath === `/blog/${entry.slug}`);
+  if (post) {
+    const sections = post.sections.map(section => [
+      `<h2>${escapeHtml(section.heading)}</h2>`,
+      ...section.paragraphs.map(text => `<p>${escapeHtml(text)}</p>`),
+      section.code ? `<pre><code>${escapeHtml(section.code)}</code></pre>` : '',
+      ...(section.links ?? []).map(item => `<p>${link(item.url, item.label)}</p>`),
+      section.bullets ? `<ul>${section.bullets.map(text => `<li>${escapeHtml(text)}</li>`).join('')}</ul>` : '',
+    ].join('')).join('');
+    return `<article>${link('/blog/', 'Aglit Blog')}<h1>${escapeHtml(post.title)}</h1><p>${escapeHtml(post.summary)}</p>${sections}${setup}</article>`;
+  }
+  const topic = BLOG_TOPICS.find(entry => route.routePath === `/blog/topic/${entry.slug}`);
+  const entries = BLOG_POSTS.filter(entry => !topic || entry.topic === topic.slug);
+  const posts = entries.map(entry =>
+    `<h2>${link(`/blog/${entry.slug}/`, entry.title)}</h2><p>${escapeHtml(entry.summary)}</p>`
+  ).join('');
+  return `<main><h1>${escapeHtml(topic?.title ?? 'Aglit Blog')}</h1>${setup}${posts}</main>`;
+};
+
 const writeRouteHtml = async (templateHtml: string, route: SeoRoute): Promise<void> => {
   const outputPath = routeToOutputPath(route.routePath);
   const outputDir = path.dirname(outputPath);
   await fs.mkdir(outputDir, { recursive: true });
-  const seoHtml = renderSeoHtml(templateHtml, route);
+  const template = route.routePath === '/blog' || route.routePath.startsWith('/blog/')
+    ? templateHtml.replace('<div id="root"></div>', () => `<div id="root">${blogMarkup(route)}</div>`)
+    : templateHtml;
+  const seoHtml = renderSeoHtml(template, route);
   const docsLinks = '  <link rel="alternate" type="text/markdown" href="/docs/index.md" />\n'
     + '  <link rel="describedby" href="/llms.txt" />\n';
   const html = route.routePath === '/docs' ? seoHtml.replace('</head>', docsLinks + '</head>') : seoHtml;
@@ -630,31 +657,29 @@ const buildSitemap = (): string => {
     { loc: DOWNLOAD_CANONICAL_URL, changefreq: 'monthly', priority: '0.8' },
     {
       loc: 'https://aglit.ai/security',
-      lastmod: blogLastModified,
       changefreq: 'weekly',
       priority: '0.8',
     },
     {
-      loc: 'https://aglit.ai/blog',
+      loc: BLOG_CANONICAL_BASE_URL,
       lastmod: blogLastModified,
       changefreq: 'weekly',
       priority: '0.8',
     },
     ...BLOG_TOPICS.map(topic => ({
-      loc: `${BLOG_CANONICAL_BASE_URL}/topic/${topic.slug}`,
+      loc: `${BLOG_CANONICAL_BASE_URL}topic/${topic.slug}/`,
       lastmod: blogLastModified,
       changefreq: 'weekly' as const,
       priority: '0.75',
     })),
     ...BLOG_POSTS.map(post => ({
-      loc: `https://aglit.ai/blog/${post.slug}`,
+      loc: `${BLOG_CANONICAL_BASE_URL}${post.slug}/`,
       lastmod: post.updatedAt,
       changefreq: 'monthly' as const,
       priority: '0.7',
     })),
     {
       loc: 'https://aglit.ai/privacy',
-      lastmod: blogLastModified,
       changefreq: 'monthly',
       priority: '0.5',
     },
@@ -665,7 +690,6 @@ const buildSitemap = (): string => {
     },
     {
       loc: 'https://aglit.ai/terms',
-      lastmod: blogLastModified,
       changefreq: 'monthly',
       priority: '0.5',
     },
@@ -692,14 +716,14 @@ const buildRss = (): string => {
   const sortedPosts = [...BLOG_POSTS].sort((a, b) => b.publishedAt.localeCompare(a.publishedAt));
   const items = sortedPosts
     .map(post => {
-      const link = `${BLOG_CANONICAL_BASE_URL}/${post.slug}`;
+      // Keep the original slashless GUID so feed readers do not resend old articles.
+      const link = `${BLOG_CANONICAL_BASE_URL}${post.slug}/`;
       return `    <item>
       <title>${escapeXml(post.title)}</title>
       <link>${escapeXml(link)}</link>
-      <guid isPermaLink="true">${escapeXml(link)}</guid>
+      <guid isPermaLink="true">${escapeXml(link.slice(0, -1))}</guid>
       <description>${escapeXml(post.description)}</description>
       <pubDate>${new Date(post.publishedAt).toUTCString()}</pubDate>
-      <lastBuildDate>${new Date(post.updatedAt).toUTCString()}</lastBuildDate>
     </item>`;
     })
     .join('\n');
@@ -708,7 +732,7 @@ const buildRss = (): string => {
 <rss version="2.0">
   <channel>
     <title>Aglit AI Blog</title>
-    <link>https://aglit.ai/blog</link>
+    <link>${BLOG_CANONICAL_BASE_URL}</link>
     <description>Practical guides on secure computer agents and automation safety.</description>
     <language>en-us</language>
     <lastBuildDate>${new Date(blogLastModified).toUTCString()}</lastBuildDate>
