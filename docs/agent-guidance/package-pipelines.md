@@ -74,7 +74,11 @@ steps all sit in platform lanes (one root `parallel` group, such as Desktop and
 CLI's mac and windows), a lane closes when its steps are all finished or parked
 at a gate. A working run whose lane has closed lets the newest commit start;
 that run's steps in a lane the older run still works in wait ("Waiting for run
-… to close its <lane> lane"). Approvals stay bound to their own run. Steps share a lane (one source directory: the controller checkout or
+… to close its <lane> lane"). A deployment of an existing candidate holds only its platform when
+every included step belongs to that platform in the same registered configuration.
+A bypass, a changed configuration or a deployment spanning platforms still
+blocks admission of another run until it closes or parks. Approvals stay bound to their own run.
+Steps share a lane (one source directory, either the controller checkout or
 a target's package directory) one attempt at a time; a run's later local step
 restores its own commit first.
 

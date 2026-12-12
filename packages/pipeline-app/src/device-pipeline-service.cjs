@@ -671,7 +671,9 @@ function createDevicePipelineService(options = {}) {
     if(position<0)return null;
     for(const id of ids.slice(position+1)){
       let other;try{other=getRunRecord(value.id,id);}catch{continue;}
-      if(other.deployment)continue;
+      // A single-platform candidate no longer stops admission of the other
+      // platforms. Its own branch must still wait for the original work.
+      if(other.deployment&&openRuns.isParkedRun(value,other,{isRunPromoted,isRepairActive}))continue;
       if(openRuns.laneBlocksStep(value,other,run,node,{isRunPromoted,isRepairActive}))return other;
     }
     return null;
