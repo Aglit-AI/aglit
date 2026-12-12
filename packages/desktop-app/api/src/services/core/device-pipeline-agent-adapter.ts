@@ -22,7 +22,7 @@ import { normalizeProviderInput, normalizeProviderReasoningEffort, PROVIDER_DEFA
 import { verifyPipelineQaEvidence } from './device-pipeline-qa-evidence';
 import { currentModelOwner } from '../provider/user-model-connections';
 import type { TaskSessionLifecycle } from '../task/task-session-lifecycle';
-import type { DevicePipelineRun, PipelineStepCompletion } from '@aglit-ai/pipeline-app/device-service';
+import type { DevicePipelineRun, NativePipelineBinding, NativePipelineRequest, PipelineLogSnapshot, PipelineStepCompletion } from '@aglit-ai/pipeline-app/device-service';
 import { sendAndroidPipelineFailureEmail } from './android-pipeline-failure-email';
 
 type PipelineAgentTask = { taskId: string; runId: string; sessionId?: string; status?: string; nativeStatus?: string; employeeId?: string; deviceId?: string; ownerEmail?: string };
@@ -44,14 +44,15 @@ type WorkflowResult = PipelineWorkflowReport & {
 };
 const workflowResultKey = (runId: string) => `pipeline-workflow-result:${runId}`;
 
-// A resident controller can predate the disk classification in step notifications.
-// Read only this local, closed attempt. Never call back into the controller while
+// A resident controller can predate capacity classification in step notifications.
+// Read the local records of this closed attempt only. Never call back into the controller while
 // it is waiting for its notification, or infer a common cause from a generic exit.
-async function stoppedAtDiskReserve(root: string, step: PipelineStepCompletion): Promise<boolean> {
+async function readCapacityFailure(root: string, step: PipelineStepCompletion):
+    Promise<Required<Pick<PipelineStepCompletion, 'failureCause' | 'runnerDeviceId'>> | null> {
   const { pipelineId, runId, attemptId, completedAt } = step;
   const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
   if (!/^pipeline-[0-9a-f]{32}$/.test(pipelineId) || !uuid.test(runId) || !uuid.test(attemptId) ||
-      !Number.isFinite(Date.parse(completedAt))) return false;
+      !Number.isFinite(Date.parse(completedAt))) return null;
   async function record(file: string) {
     if (await fs.realpath(file) !== file) throw Error('Noncanonical pipeline record');
     const handle = await fs.open(file, 'r');
@@ -63,22 +64,41 @@ async function stoppedAtDiskReserve(root: string, step: PipelineStepCompletion):
   }
   try {
     const run: DevicePipelineRun = await record(path.join(root, 'runs', pipelineId, runId + '.json'));
-    if (run.pipelineId !== pipelineId || run.id !== runId || run.historicalOnly || run.imported) return false;
+    if (run.pipelineId !== pipelineId || run.id !== runId || run.historicalOnly || run.imported) return null;
     const command = run.commands.find(item => item.key === step.nodeKey);
     const attempt = command?.attempts.at(-1);
-    if (command?.status !== 'failed' || attempt?.kind !== 'command' || attempt.id !== attemptId ||
+    if (command?.status !== 'failed' || !attempt || attempt.id !== attemptId ||
         attempt.status !== 'failed' || attempt.completedAt !== completedAt || attempt.historicalOnly ||
-        attempt.closureConfirmed !== true) return false;
-    const { token, notificationScope: scope, runnerDeviceId } = attempt as typeof attempt & {
+        attempt.closureConfirmed !== true) return null;
+    const { token, notificationScope: scope, runnerDeviceId, execution } = attempt as typeof attempt & {
       token?: string; notificationScope?: PipelineStepCompletion['scope']; runnerDeviceId?: string;
+      execution?: NativePipelineRequest & { binding: NativePipelineBinding };
     };
-    if (!token || !uuid.test(token) || !scope || scope.deviceId !== step.scope.deviceId ||
+    if (!scope || scope.deviceId !== step.scope.deviceId ||
         scope.employeeId !== step.scope.employeeId || scope.ownerId !== step.scope.ownerId ||
-        scope.ownerEmail !== step.scope.ownerEmail || (runnerDeviceId && runnerDeviceId !== scope.deviceId)) return false;
-    const receipt = await record(path.join(root, 'commands', pipelineId, runId, attemptId, 'receipt.json'));
+        scope.ownerEmail !== step.scope.ownerEmail) return null;
+    const directory = path.join(root, 'commands', pipelineId, runId, attemptId);
+    if (attempt.kind === 'remote') {
+      const binding = execution?.binding;
+      if (run.packagePath !== 'packages/model-proxy-service' || step.nodeKey !== 'staging' ||
+          execution?.kind !== 'command' || execution.runId !== runId || execution.sourceAttemptId !== attemptId ||
+          execution.pipelineId !== pipelineId || execution.nodeKey !== step.nodeKey ||
+          execution.sourceCommit !== run.sourceCommit || execution.configRevision !== run.configRevision ||
+          binding?.sourceDeviceId !== scope.deviceId || binding.sourcePipelineId !== pipelineId ||
+          binding.ownerId !== scope.ownerId || binding.nodeKey !== step.nodeKey || !uuid.test(binding.targetDeviceId)) return null;
+      const log: PipelineLogSnapshot = await record(path.join(directory, 'log.json'));
+      if (log.available !== true || log.complete !== true || log.truncated !== false ||
+          !log.chunks.some(chunk => typeof chunk.text === 'string' &&
+            chunk.text.includes('Model package staging deferred: physical-host memory pressure is not normal'))) return null;
+      return { failureCause: 'runner-memory-pressure', runnerDeviceId: binding.targetDeviceId };
+    }
+    if (attempt.kind !== 'command' || !token || !uuid.test(token) ||
+        (runnerDeviceId && runnerDeviceId !== scope.deviceId)) return null;
+    const receipt = await record(path.join(directory, 'receipt.json'));
     return receipt.token === token && receipt.completedAt === completedAt &&
-      receipt.status === 'failed' && receipt.closureConfirmed === true && receipt.capacityReason === 'guest-reserve';
-  } catch { return false; }
+      receipt.status === 'failed' && receipt.closureConfirmed === true && receipt.capacityReason === 'guest-reserve'
+      ? { failureCause: 'runner-disk-full', runnerDeviceId: scope.deviceId } : null;
+  } catch { return null; }
 }
 
 /** Agent workflows use the same durable admission and outcomes as local tasks.
@@ -184,9 +204,9 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
     // person acts; an unblock agent there can only wait or overstep.
     if (/production|approv|submit|publish|store\/upload/i.test(`${input.nodeKey} ${input.stepName}`))
       return { taskId: null, created: false };
-    if (stateRoot && !input.failureCause && !input.runnerDeviceId && !input.task &&
-        await stoppedAtDiskReserve(stateRoot, input)) {
-      input = { ...input, failureCause: 'runner-disk-full', runnerDeviceId: owner.deviceId };
+    if (stateRoot && !input.failureCause && !input.runnerDeviceId && !input.task) {
+      const capacity = await readCapacityFailure(stateRoot, input);
+      if (capacity) input = { ...input, ...capacity };
     }
     const prefix = ['pipeline-unblock', owner.deviceId, input.pipelineId];
     const incident = input.failureCause && input.runnerDeviceId
