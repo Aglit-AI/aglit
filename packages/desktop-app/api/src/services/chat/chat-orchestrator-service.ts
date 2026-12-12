@@ -5391,6 +5391,9 @@ invocationEnv.OPENAI_MODEL = requestedModel;
     let codexHomeOverride: { homeDir: string; codexDir: string; codexConfigDir: string } | null =
       null;
     let shareCodexHistoryIndex = false;
+    const guestPool = provider === 'codex' && process.env.AGLIT_LOCAL_GUEST === '1' &&
+      baseEnv.AGLIT_MODEL_CONNECTION_ID === 'local:aglit-account-pool';
+    const historyProvider = guestPool ? 'model_connection' : params.nativeHistoryScope.nativeModelProvider;
     if (provider === 'codex') {
       codexHomeOverride = this.prepareCodexSessionHome(sessionPath, hostHomeDir, employeeId, sessionId);
       const historyIndexHome = await prepareNativeHistoryExecutionHome(params.nativeHistoryScope, codexHomeOverride.codexDir);
@@ -5405,8 +5408,15 @@ invocationEnv.OPENAI_MODEL = requestedModel;
         && path.win32.join(sqliteHome, 'thread_history_1.sqlite-journal').length >= 260
         ? PathManager.getShortPath(sqliteHome)
         : sqliteHome;
-      shareCodexHistoryIndex = Boolean(historyIndexHome) && !params.nativeHistoryScope.nativeExecution;
-      if ((shareCodexHistoryIndex || params.nativeHistoryScope.nativeModelProvider === 'openai') && !usesCustomerDevelopmentCodexAccount() && baseEnv.AGLIT_NATIVE_CODEX_OAUTH !== '1') {
+      shareCodexHistoryIndex = Boolean(historyIndexHome) && !params.nativeHistoryScope.nativeExecution && !guestPool;
+      if (guestPool) {
+        if (usesCustomerDevelopmentCodexAccount() || baseEnv.AGLIT_NATIVE_CODEX_OAUTH === '1')
+          throw new Error('Guest pool requires the authenticated model connection');
+        const broker = new URL(resolveNativeModelConnection(baseEnv).baseUrl);
+        broker.pathname = '/v1';
+        baseEnv.AGLIT_LOCAL_MODEL_PROXY_BASE_URL = broker.href;
+      }
+      if ((shareCodexHistoryIndex || historyProvider === 'openai') && !usesCustomerDevelopmentCodexAccount() && baseEnv.AGLIT_NATIVE_CODEX_OAUTH !== '1') {
         const brokerUrl = new URL(baseEnv.AGLIT_LOCAL_MODEL_PROXY_BASE_URL || '');
         if (brokerUrl.protocol !== 'http:' || brokerUrl.hostname !== '127.0.0.1' || !baseEnv.AGLIT_PROXY_DUMMY_TOKEN)
           throw new Error('Original local model broker required for native history');
@@ -5533,8 +5543,8 @@ configEnv.OPENAI_MODEL = requestedModel;
       }
       adapter.writeConfigToHost({
         shareCodexHistoryIndex,
-        nativeHistoryModelProvider: params.nativeHistoryScope.nativeModelProvider,
-        nativeHistoryModelBaseUrl: shareCodexHistoryIndex || params.nativeHistoryScope.nativeModelProvider === 'openai' ? hostEnv.OPENAI_BASE_URL : undefined,
+        nativeHistoryModelProvider: historyProvider,
+        nativeHistoryModelBaseUrl: shareCodexHistoryIndex || historyProvider === 'openai' ? hostEnv.OPENAI_BASE_URL : undefined,
         developerInstructions: request.developerInstructions ?? rawSystemPrompt,
         employeeId,
         sessionId,
@@ -5585,7 +5595,7 @@ configEnv.OPENAI_MODEL = requestedModel;
       commandSpec.codexNativeInput.developerInstructions = request.developerInstructions ?? '';
       commandSpec.codexNativeInput.clientUserMessageId = request.clientUserMessageId;
       commandSpec.codexNativeInput.resumeRolloutPath = params.nativeHistoryRolloutPath;
-      commandSpec.codexNativeInput.nativeModelProvider = params.nativeHistoryScope.nativeModelProvider ?? (shareCodexHistoryIndex ? 'openai' : undefined);
+      commandSpec.codexNativeInput.nativeModelProvider = historyProvider ?? (shareCodexHistoryIndex ? 'openai' : undefined);
       commandSpec.codexNativeInput.deviceNativeExecution = params.nativeHistoryScope.nativeExecution === true;
       appendProviderStartupStage(sessionPath, 'native_resume_prepared', {
         hasOriginalRollout: Boolean(nativeInput.resumeRolloutPath),

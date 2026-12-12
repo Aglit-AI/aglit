@@ -1,3 +1,7 @@
+import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
+import { resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
+import { readSessionConfig } from '../services/chat/chat-history-service';
+import { AGLIT_ACCOUNT_POOL_CONNECTION_ID } from '../services/provider/aglit-account-pool-connection';
 import { Router } from 'express';
 import { RuntimeApiEndpoint, RUNTIME_API_ROUTE_DEFS } from '@aglit-ai/types';
 import { requireLocalSdkHttpAuthorization } from '../middleware/local-sdk-http-authorization';
@@ -44,7 +48,19 @@ export function createCustomerGuestSessionRouter(deps: Parameters<typeof authori
         if (keys === 'action' && input.action === 'status') return res.json(await readiness.status());
         if (keys !== 'sessionId' || typeof input.sessionId !== 'string' || !/^[A-Za-z0-9._-]{1,128}$/.test(input.sessionId))
           throw new LocalHostTargetError(400, 'invalid_customer_guest_session_input');
-        return res.json(await authorizeCustomerGuestSession(deps, input.sessionId));
+        const scope = await authorizeCustomerGuestSession(deps, input.sessionId);
+        const model = req.headers['x-aglit-guest-pool-model'];
+        if (model === undefined) return res.json(scope);
+        if (!('local_installation_id' in scope) || typeof model !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(model))
+          throw new LocalHostTargetError(403, 'guest_pool_selection_required');
+        const receipt = await deps.storage.get<Record<string, unknown>>('customer-local-guest-configuration-v1', 'agent');
+        if (typeof receipt?.employeeId !== 'string' || !receipt.employeeId.trim())
+          throw new LocalHostTargetError(403, 'guest_pool_selection_required');
+        const sessionPath = resolveSessionPath(deps.storage, { sessionId: input.sessionId, employeeId: receipt.employeeId });
+        const settings = readSessionConfig(sessionPath)?.providerSettings;
+        if (settings?.useModelProxy !== true || settings.chatEndpointId !== AGLIT_ACCOUNT_POOL_CONNECTION_ID || settings.chatModel !== model)
+          throw new LocalHostTargetError(403, 'guest_pool_selection_required');
+        return res.json({ ...scope, deviceId: getLocalSessionDeviceId() });
       } catch (error) {
         if (error instanceof LocalHostTargetError)
           return res.status(error.status).json({ error: error.message });
