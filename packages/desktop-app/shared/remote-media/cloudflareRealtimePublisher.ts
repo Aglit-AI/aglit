@@ -783,6 +783,8 @@ export class CloudflareRealtimePublisher {
       protocolVersion: 2,
       connectedEmails,
       connectedViewerCount: this.attachedViewers.size,
+      // Keep session counts for control leases, but count each signed-in account once in the UI.
+      distinctViewerCount: new Set([...this.attachedViewers].map(id => this.viewerEmails.get(id) ?? id)).size,
       hasControl: Boolean(this.inputOwnerViewerSessionId || this.inputOwnerEmail),
       ownerViewerSessionId: this.inputOwnerViewerSessionId,
       ...(this.inputOwnerEmail ? { ownerEmail: this.inputOwnerEmail } : {}),

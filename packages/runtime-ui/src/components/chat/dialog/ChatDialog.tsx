@@ -1384,14 +1384,23 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       return;
     }
 
-    const authoritativeApproval = conversationFromStore.pausedAction;
+    // A restored request has no live paused action. Keep its explicit rejection
+    // available in the owning chat, without reviving historical tool executions.
+    const authoritativeApproval = conversationFromStore.pausedAction ??
+      conversationFromStore.pendingApprovals?.find(action =>
+        action.executionDisconnected && action.status === 'pending' &&
+        action.sessionId === authoritativeSessionId && action.employeeId === conversationFromStore.employeeId &&
+        !wasResolvedApproval(action.id)
+      );
     if (
       isNativeApprovalPausedAction(authoritativeApproval) &&
-      authoritativeApproval.status === 'pending'
+      authoritativeApproval.status === 'pending' &&
+      !wasResolvedApproval(authoritativeApproval.id)
     ) {
       setPendingToolApproval(previous =>
         previous?.id === authoritativeApproval.id &&
-        previous.status === authoritativeApproval.status
+        previous.status === authoritativeApproval.status &&
+        (!authoritativeApproval.executionDisconnected || previous.executionDisconnected)
           ? previous
           : authoritativeApproval
       );
@@ -1437,6 +1446,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     conversationFromStore,
     conversationHydratedAt,
     conversationSessionKey,
+    wasResolvedApproval,
+    resolvedApprovalVersion,
     setCurrentSession,
     setPendingToolApproval,
   ]);

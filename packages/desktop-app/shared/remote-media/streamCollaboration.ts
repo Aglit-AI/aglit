@@ -3,6 +3,7 @@ export type StreamViewer = { id: string; email: string | null; point: StreamPoin
 export type StreamStroke = { id: string; viewerId: string; points: StreamPoint[] };
 export type StreamCollaborationState = {
   type: 'streamCollaboration'; selfId: string; ownerId: string | null;
+  distinctViewerCount?: number;
   viewers: StreamViewer[]; strokes: StreamStroke[];
 };
 /** Sent by older hosts to the viewer that lost control. Viewers keep watching when they get it. */
@@ -17,21 +18,28 @@ const point = (value: unknown): value is StreamPoint => Boolean(value && typeof 
 /** One host-owned room per capture target. Identity comes from admitted signaling. */
 export class StreamCollaborationRoom {
   private members = new Map<string, Member>();
+  // Receive-only peers have no data channel. Include them in the total without
+  // sharing their identities or making them eligible to inherit input control.
+  private watchers = new Map<string, string | null>();
   private ownerId: string | null = null;
   private strokes: StreamStroke[] = [];
+  watch(id: string, email: string | undefined) {
+    this.watchers.set(id, email?.trim().toLowerCase() || null);
+    this.broadcast();
+  }
   join(id: string, email: string | undefined, send: Member['send']) {
     this.members.set(id, { id, email: email?.trim().toLowerCase() || null, point: null, send, seenAt: Date.now() });
     this.ownerId ??= id;
     this.broadcast();
   }
   leave(id: string) {
-    this.members.delete(id);
+    if (!this.watchers.delete(id) && !this.members.delete(id)) return;
     this.strokes = this.strokes.filter(stroke => stroke.viewerId !== id);
     if (this.ownerId === id) this.ownerId = this.members.keys().next().value ?? null;
     this.broadcast();
   }
   hasControl(id: string) { return this.members.has(id) && this.ownerId === id; }
-  get empty() { return this.members.size === 0; }
+  get empty() { return this.members.size === 0 && this.watchers.size === 0; }
   expireCursors(now = Date.now()) {
     let changed = false;
     for (const member of this.members.values()) {
@@ -69,8 +77,11 @@ export class StreamCollaborationRoom {
   private broadcast() {
     const viewers = [...this.members.values()].map(({ id, email, point, seenAt }) =>
       ({ id, email, point: Date.now() - seenAt < 5000 ? point : null }));
+    const identities = new Set(viewers.map(viewer => viewer.email ?? viewer.id));
+    for (const [id, email] of this.watchers) identities.add(email ?? id);
     for (const member of this.members.values()) {
-      try { member.send({ type: 'streamCollaboration', selfId: member.id, ownerId: this.ownerId, viewers, strokes: this.strokes }); }
+      try { member.send({ type: 'streamCollaboration', selfId: member.id, ownerId: this.ownerId,
+        distinctViewerCount: identities.size, viewers, strokes: this.strokes }); }
       catch { /* A closing peer must not interrupt the other viewers. */ }
     }
   }

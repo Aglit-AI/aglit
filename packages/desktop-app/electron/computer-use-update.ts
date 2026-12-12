@@ -1,4 +1,6 @@
 import fs from 'node:fs';
+import { container } from 'tsyringe';
+import { PausedToolService } from '../api/src/runtime/desktop-approvals';
 import { desktopVmUpdateBlocked, reserveDesktopUpdate } from '../api/src/services/computers/vm';
 import path from 'node:path';
 import { activeFolderSyncTransfers } from '../api/src/services/devices/folder-sync-service';
@@ -191,14 +193,20 @@ export function createComputerUseUpdateControl(deps: {
       clearTimeout(timer);
     }
   }
+  // The approval record survives a restart, but its waiting tool call cannot.
+  // Persisted records alone must never hold a future update.
+  const approvalWait = 'a live tool approval to be resolved';
+  const approvalPending = () => container.resolve(PausedToolService).hasLiveToolApproval();
   const readiness = async () => {
     const drain = await deps.drain();
     const syncing = process.env.NODE_ENV === 'development' && Boolean(deps.installation.sourceRoot)
       ? activeFolderSyncTransfers(deps.profile) : 0;
     const restartOnUpdate = Boolean(deps.checkpointChats && deps.stopProviders);
-    const busy = desktopVmUpdateBlocked();
+    const waitingForApproval = restartOnUpdate && approvalPending();
+    const busy = waitingForApproval || desktopVmUpdateBlocked();
     const source = (process as any)[Symbol.for('aglit.native-source-router-handoff.v1')];
     return { supported: true, restartOnUpdate, busy, pid: deps.pid, activeProviderInvocations: drain.activeProviderInvocations,
+      ...(waitingForApproval ? { busyReason: approvalWait } : {}),
       activeWebRtcSessions: drain.activeWebRtcSessions, activeFolderSyncTransfers: syncing,
       ...(process.env.NODE_ENV === 'development' && source?.version === 1 && Object.isFrozen(source)
         ? { sourceApi: source.read() } : {}),
@@ -228,7 +236,7 @@ export function createComputerUseUpdateControl(deps: {
       logDevPhase('readiness', prepareStartedAt);
       checkDevPrepare();
       const vmWait = 'the VM to stop or its state to be confirmed';
-      if (state.busy) return deferred(state, vmWait);
+      if (state.busy) return deferred(state, state.busyReason ?? vmWait);
       const { checkpointChats, stopProviders } = deps;
       if (!checkpointChats || !stopProviders)
         return { ...state, quitting: false, activation: 'next-launch' };
@@ -279,14 +287,15 @@ export function createComputerUseUpdateControl(deps: {
         }
         // A boot may have begun while Pipeline was handing off. Reserve
         // before checkpointing chats, notifying peers or stopping providers.
-        const releaseRestart = reserveDesktopUpdate();
+        const waitingForApproval = approvalPending();
+        const releaseRestart = waitingForApproval ? null : reserveDesktopUpdate();
         if (!releaseRestart) {
           try { await pipelinePromotion?.resume(); }
           catch (error) {
             retirementHeld = true;
             return deferred(state, 'pipeline restoration after a deferred restart', error);
           } finally { pipelinePreparation = null; }
-          return deferred(state, vmWait);
+          return deferred(state, waitingForApproval ? approvalWait : vmWait);
         }
         try {
           const checkpointStartedAt = performance.now();
@@ -326,7 +335,12 @@ export function createComputerUseUpdateControl(deps: {
               ]);
             }
             const providerStopStartedAt = performance.now();
-            await stopProviders(checkpointChats);
+            await stopProviders(() => {
+              // Admission is now closed. Abort retirement before signalling any
+              // provider if a tool paused during the remote announcement.
+              if (approvalPending()) throw new Error('Restart waiting for ' + approvalWait);
+              checkpointChats();
+            });
             logDevPhase('provider stop', providerStopStartedAt);
             // Name this exit as an update restart. The CLI that asked usually
             // relaunches it; the detached updater relaunches it if that CLI is gone.

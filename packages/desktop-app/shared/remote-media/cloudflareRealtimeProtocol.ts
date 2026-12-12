@@ -162,6 +162,7 @@ export type RemoteDesktopInputControlState = {
   protocolVersion: 2;
   connectedEmails: string[];
   connectedViewerCount?: number;
+  distinctViewerCount?: number;
   hasControl: boolean;
   ownerEmail?: string;
   ownerViewerSessionId: string | null;

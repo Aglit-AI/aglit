@@ -473,6 +473,8 @@ export class PausedToolService {
     return {
       id: entry.id,
       type: entry.pausedType === 'manual' ? 'manual' : 'tool',
+      ...(entry.pausedType !== 'manual' && entry.status === 'pending' && !this.hasExecutionOwner(entry.id)
+        ? { executionDisconnected: true } : {}),
       status: entry.status,
       createdAt: Number.isNaN(createdAt.getTime()) ? new Date() : createdAt,
       ...(updatedAt && !Number.isNaN(updatedAt.getTime()) ? { updatedAt } : {}),
@@ -533,6 +535,15 @@ export class PausedToolService {
   /** A persisted PID alone cannot authorize replay of a disconnected tool call. */
   hasExecutionOwner(toolExecutionId: string): boolean {
     return this.executionOwners.has(toolExecutionId);
+  }
+
+  /** Only an active tool waiter would be lost by replacing this process. */
+  hasLiveToolApproval(): boolean {
+    for (const id of this.executionOwners) {
+      const entry = this.pendingApprovals.get(id);
+      if (entry?.status === 'pending' && entry.pausedType !== 'manual' && !entry.userInputRequest) return true;
+    }
+    return false;
   }
 
   public resolvePendingApproval(
@@ -1346,7 +1357,9 @@ export class PausedToolService {
       totalInMemory: this.pendingApprovals.size,
     });
 
-    if (entry.sessionId) {
+    // waitForApprovalResolution publishes tool requests as soon as it installs the
+    // live waiter. Publishing before then would briefly mark every new tool disconnected.
+    if (entry.sessionId && approvalEntry.pausedType === 'manual') {
       this.syncSessionPendingApproval(entry.sessionId);
     }
     if (approvalEntry.pausedType !== 'manual') {

@@ -9,6 +9,7 @@ import {
   rejectPendingToolRequest,
 } from '../../../utils/chatApprovalRequests';
 import { requireTouchId, shouldRequireTouchId } from '../../../utils/touchId';
+import { disconnectedApprovalMessage, isDisconnectedApprovalError } from '../../../utils/disconnectedApproval';
 import { resolveSessionActionEmployeeId } from './resolveInvocationEmployeeId';
 
 type ExecuteToolResult = {
@@ -198,6 +199,10 @@ export const useToolApprovals = ({
       }
       const approvalSessionId = resolveApprovalSessionId(approval);
       const silent = options?.silent ?? false;
+      if (approval.executionDisconnected) {
+        if (!silent) showError(disconnectedApprovalMessage);
+        return;
+      }
       const clearResolvedApprovalState = () => {
         rememberResolvedApproval(toolExecutionId);
         setApprovingToolId(null);
@@ -302,13 +307,16 @@ export const useToolApprovals = ({
           clearResolvedApprovalState();
           return;
         }
+        const disconnected = isDisconnectedApprovalError(error);
         console.error('❌ Failed to approve tool', error);
         if (!silent) {
-          showError('Unable to approve tool. Please try again.');
+          showError(disconnected ? disconnectedApprovalMessage : 'Unable to approve tool. Please try again.');
         }
         updateLocalApprovalExecution(approval, toolExecutionId, 'pending');
         setPendingToolApproval(prev =>
-          prev && prev.id === toolExecutionId ? { ...prev, status: 'pending' as const } : prev
+          prev && prev.id === toolExecutionId
+            ? { ...prev, status: 'pending' as const, ...(disconnected ? { executionDisconnected: true } : {}) }
+            : prev
         );
         setApprovingToolId(null);
         setRejectingToolId(null);

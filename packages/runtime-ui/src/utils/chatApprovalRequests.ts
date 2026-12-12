@@ -3,6 +3,7 @@ import type { ApprovalOwnerScope } from '../api/sessionRequestScope';
 import { getRemoteRuntime } from '../config/remote-runtime';
 import { executeTool, type ToolExecutionResult } from '../hooks/useToolsAPI';
 import { isPrivateNativeRuntimeView } from '../api/private-native-runtime';
+import { isDisconnectedApprovalError } from './disconnectedApproval';
 
 type ApprovePendingToolOptions = {
   ownerScope?: ApprovalOwnerScope;
@@ -70,6 +71,7 @@ const executeIdempotentRemoteApproval = async <T>(request: () => Promise<T>): Pr
       if (!failed || !isTransientApprovalFailure(result) || attempt >= APPROVAL_RETRY_DELAYS_MS.length)
         return result;
     } catch (error) {
+      if (isDisconnectedApprovalError(error)) throw error;
       firstError ??= error;
       // A lost success response is safe to replay once: the device answers alreadyResolved.
       if (attempt >= APPROVAL_RETRY_DELAYS_MS.length || (attempt > 0 && !isTransientApprovalFailure(error)))

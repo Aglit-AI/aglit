@@ -822,6 +822,7 @@ function ToolDetailDialogComponent({
 
   const footer = isApprovalMode && onApprove && onReject ? (
     <ApprovalActions rejecting={askingForRejection} onRejectingChange={setAskingForRejection}
+      executionDisconnected={pendingApproval?.executionDisconnected}
       canDecide={canDecide} busy={isApproving ? 'approve' : isRejecting ? 'reject' : null}
       onApprove={handleApproveClick} onReject={onReject} requireReason={requireRejectionReason}
       approveLabel={primaryActionLabel} rejectLabel={secondaryActionLabel} extra={approvalSecondaryAction} />

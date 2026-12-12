@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { glassButtonClass, glassFieldClass, glassPrimaryClass } from '../glass/LiquidGlass';
+import { disconnectedApprovalMessage } from '../../utils/disconnectedApproval';
 
 // Keep the shared touch target while giving approval actions a lighter footprint.
 // The same pair every notification card uses: plain glass, and primary glass for the main action.
@@ -13,8 +14,9 @@ const approvalButtonClass = `${glassButtonClass} shrink-0`;
  */
 export function ApprovalActions({
   rejecting, onRejectingChange, canDecide, busy, onApprove, onReject, requireReason = true,
-  approveLabel = 'Approve', rejectLabel = 'Reject', leading, extra,
+  approveLabel = 'Approve', rejectLabel = 'Reject', leading, extra, executionDisconnected,
 }: {
+  executionDisconnected?: boolean;
   rejecting: boolean;
   onRejectingChange: (rejecting: boolean) => void;
   canDecide: boolean;
@@ -57,12 +59,17 @@ export function ApprovalActions({
     </div>
   </form>;
 
-  return <div className="flex items-center justify-end gap-2">
-    {leading}
-    {extra}
-    <button type="button" data-testid="tool-approval-reject-button" className={approvalButtonClass}
-      disabled={!enabled} onClick={() => onRejectingChange(true)}>{rejectLabel}</button>
-    <button type="button" data-testid="tool-approval-approve-button" className={`${approvalButtonClass} ${glassPrimaryClass}`}
-      disabled={!enabled} onClick={onApprove}>{busy === 'approve' ? 'Approving…' : approveLabel}</button>
-  </div>;
+  return <>
+    {executionDisconnected && <p role="status" className="mb-2 text-xs text-[var(--aglit-color-secondary)]">
+      {disconnectedApprovalMessage}
+    </p>}
+    <div className="flex items-center justify-end gap-2">
+      {leading}
+      {extra}
+      <button type="button" data-testid="tool-approval-reject-button" className={approvalButtonClass}
+        disabled={!enabled} onClick={() => onRejectingChange(true)}>{rejectLabel}</button>
+      {!executionDisconnected && <button type="button" data-testid="tool-approval-approve-button" className={`${approvalButtonClass} ${glassPrimaryClass}`}
+        disabled={!enabled} onClick={onApprove}>{busy === 'approve' ? 'Approving…' : approveLabel}</button>}
+    </div>
+  </>;
 }

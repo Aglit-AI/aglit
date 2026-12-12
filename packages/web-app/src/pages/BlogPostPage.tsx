@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { Link, useParams } from 'react-router-dom';
 
 import { BLOG_POSTS_BY_SLUG } from '../content/blogPosts';
+import { cliSetup, downloadMarketing } from '../content/marketingSeo';
 import { useTypedTranslation } from '../i18n';
 
 export function BlogPostPage(): React.JSX.Element {
@@ -103,11 +104,10 @@ export function BlogPostPage(): React.JSX.Element {
 
           <nav aria-label="Get started" data-analytics-section="blog_setup"
             className="flex flex-wrap items-center gap-5 border-t border-[var(--aglit-color-border)] pt-6 text-sm font-semibold">
-            <a href="/download/" data-analytics-label="blog_download"
-              className="rounded-lg bg-slate-950 px-5 py-3 text-white hover:bg-slate-700">
-              Download Aglit AI
+            <a href={cliSetup.href} className="underline underline-offset-4">{cliSetup.label}</a>
+            <a href={downloadMarketing.path} data-analytics-label="blog_download" className="underline underline-offset-4">
+              {downloadMarketing.label}
             </a>
-            <a href="/docs/" className="underline underline-offset-4">Read the setup guide</a>
           </nav>
           {relatedPosts.length > 0 && (
             <section

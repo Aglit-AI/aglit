@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { Link } from 'react-router-dom';
 
 import { BLOG_POSTS } from '../content/blogPosts';
+import { cliSetup, downloadMarketing } from '../content/marketingSeo';
 import { useTypedTranslation } from '../i18n';
 
 export function BlogIndexPage(): React.JSX.Element {
@@ -29,8 +30,8 @@ export function BlogIndexPage(): React.JSX.Element {
           </h1>
           <p className="max-w-3xl text-lg text-[var(--aglit-color-secondary)]">{t('webApp.blog.index.subtitle')}</p>
           <nav aria-label="Blog links" className="flex flex-wrap gap-x-6 gap-y-3 text-sm font-semibold underline underline-offset-4">
-            <a href="/download/">Download Aglit AI</a>
-            <a href="/docs/">Setup guide</a>
+            <a href={cliSetup.href}>{cliSetup.label}</a>
+            <a href={downloadMarketing.path}>{downloadMarketing.label}</a>
             <a href="/rss.xml">RSS feed</a>
           </nav>
         </header>

@@ -423,10 +423,8 @@ function AppShell({
   const trafficLightRef = useRef<HTMLDivElement>(null);
   const initialRemoteViewAppliedRef = useRef(false);
   const isMobileEmbeddedRemote = remoteScoped && detectMobileEmbeddedRemote();
-  const [remoteLocationHref, setRemoteLocationHref] = useState(() => {
-    if (!remoteScoped || typeof window === 'undefined') {
-      return '';
-    }
+  const [routeHref, setRouteHref] = useState(() => {
+    if (typeof window === 'undefined') return '';
     return `${window.location.pathname}${window.location.search}${window.location.hash}`;
   });
   const remoteRouteFromLocation = useMemo(() => {
@@ -434,7 +432,7 @@ function AppShell({
       return null;
     }
     return matchRemoteRoute(window.location.pathname ?? '');
-  }, [remoteLocationHref, remoteScoped]);
+  }, [routeHref, remoteScoped]);
   const liveRemoteRouteFromLocation =
     remoteScoped && typeof window !== 'undefined'
       ? matchRemoteRoute(window.location.pathname ?? '')
@@ -514,15 +512,26 @@ function AppShell({
         return '/chat';
       case 'settings':
         return '/settings';
+      case 'file-editor':
+        return REMOTE_ROUTE_PATTERNS.deviceFileEditor;
+      case 'computer':
+        return REMOTE_ROUTE_PATTERNS.deviceHome;
+      case 'terminal':
+        return '/terminal';
       default:
         return '/home';
     }
   }, []);
 
+  // Projects and Console share the same view. Track their distinct routes
+  // without counting changes to the selected project or task as navigation.
+  const routePath = routeHref.split(/[?#]/, 1)[0];
+  const analyticsPath = remoteScoped || (currentView === 'new-chat' && routePath === REMOTE_ROUTE_PATTERNS.projects)
+    ? routePath
+    : resolveViewPath(currentView);
   useEffect(() => {
-    const path = resolveViewPath(currentView);
-    analyticsService.trackPageView(path);
-  }, [currentView, resolveViewPath]);
+    analyticsService.trackPageView(analyticsPath);
+  }, [analyticsPath]);
 
   useEffect(() => {
     let lastSignature = '';
@@ -726,7 +735,7 @@ function AppShell({
     }
 
     const syncRemoteRoute = () => {
-      setRemoteLocationHref(
+      setRouteHref(
         `${window.location.pathname}${window.location.search}${window.location.hash}`
       );
       hydrateRemoteRouteFromLocation();
@@ -737,7 +746,7 @@ function AppShell({
           ? (event.detail as RemoteRouteChangedEventDetail | undefined)
           : undefined;
       if (detail?.route) {
-        setRemoteLocationHref(
+        setRouteHref(
           `${window.location.pathname}${window.location.search}${window.location.hash}`
         );
         return;
@@ -764,6 +773,7 @@ function AppShell({
     const syncLocalView = () => {
       // Notification/back links use the same history path as remote navigation.
       hydrateRemoteRouteFromLocation();
+      setRouteHref(window.location.pathname);
       const nextView = resolveInitialLocalView(window.location.pathname);
       if (nextView) {
         setCurrentView(resolveActiveView(nextView));
@@ -1722,7 +1732,7 @@ function AppShell({
   }, [
     currentView,
     effectiveRemoteView,
-    remoteLocationHref,
+    routeHref,
     remoteRouteView,
     remoteScoped,
     setCurrentView,

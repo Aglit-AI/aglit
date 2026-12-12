@@ -3384,9 +3384,22 @@ export function RemoteDesktopWebRtcHostProvider({
         connection.perfStatsTimer = window.setInterval(() => {
           if (!connection.inputQueueClosed) void collectWebRtcHostPerfStatsWhenIdle(connection);
         }, WEBRTC_HOST_PERF_LOG_INTERVAL_MS);
+        const getCollaborationRoom = () => {
+          const key = collaborationTargetKey(request);
+          let room = collaborationRoomsRef.current.get(key);
+          if (!room) {
+            room = new StreamCollaborationRoom();
+            collaborationRoomsRef.current.set(key, room);
+          }
+          return room;
+        };
+
         const reportPeerState = (
           connectionState: 'connected' | 'disconnected' | 'failed' | 'closed'
         ): void => {
+          if (watchOnly && connectionState === 'connected') {
+            getCollaborationRoom().watch(request.webrtcSessionId, request.viewerEmail);
+          }
           const invokePeerState = getElectronInvoke();
           if (!invokePeerState) {
             return;
@@ -3782,13 +3795,7 @@ export function RemoteDesktopWebRtcHostProvider({
         };
 
         const joinInputCollaboration = (channel: RTCDataChannel) => {
-          const key = collaborationTargetKey(request);
-          let room = collaborationRoomsRef.current.get(key);
-          if (!room) {
-            room = new StreamCollaborationRoom();
-            collaborationRoomsRef.current.set(key, room);
-          }
-          room.join(request.webrtcSessionId, request.viewerEmail, state => {
+          getCollaborationRoom().join(request.webrtcSessionId, request.viewerEmail, state => {
             if (isCurrentHost() && channel.readyState === 'open' && channel.bufferedAmount < 128 * 1024)
               channel.send(JSON.stringify(state));
           });

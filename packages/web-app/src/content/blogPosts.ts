@@ -51,7 +51,7 @@ export const BLOG_POSTS: BlogPostEntry[] = [
         heading: 'Start on the computer you want to reach',
         paragraphs: [
           'Suppose an agent is running a build and you need to leave your desk. A chat update can tell you the build finished. If you want to see the preview or dismiss a dialog yourself, open the computer’s desktop from your phone.',
-          'Install Aglit on an Apple silicon Mac or a Windows x64 PC. On the Mac, use Terminal. On Windows, open PowerShell as your regular user. The download page has a copy button for each command. Leave the window open while setup starts.',
+          'Install Aglit on an Apple silicon Mac or a Windows x64 PC. On the Mac, use Terminal. On Windows, open PowerShell as your regular user. Copy the command for your operating system and paste it into that window. Leave the window open while setup starts.',
         ],
         links: [{ label: 'Get the Mac or Windows setup command', url: '/download/' }],
       },
@@ -116,7 +116,7 @@ export const BLOG_POSTS: BlogPostEntry[] = [
           'Before using agents, change “noon” to “1 pm” on the Mac and save. Open index.html on Windows to check the time. Add a short comment to styles.css on Windows and check it on the Mac. If either edit is missing, check the selected project and the source Mac’s connection before continuing.',
         ],
         links: [
-          { label: 'Install Aglit on both computers', url: '/download/' },
+          { label: 'Find the Terminal and PowerShell commands', url: '/download/' },
           { label: 'Read the shared folder and exclusion rules', url: '/docs/#shared-project-folders' },
         ],
       },

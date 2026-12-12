@@ -1,3 +1,6 @@
+import { analyticsPage } from '../../../shared-ui/src/utils/analyticsPage';
+import { isLocalWebAppHost } from '../config';
+
 const GA_MEASUREMENT_ID = 'GT-KV6X9CD6';
 const GA_SCRIPT_ID = 'aglit-ga-script';
 const CONSENT_STORAGE_KEY = 'aglit_analytics_consent';
@@ -201,6 +204,42 @@ const getCurrentPath = (): string => {
   return `${window.location.pathname || '/'}${window.location.search || ''}`;
 };
 
+// Only pass known public campaigns to GA. Never forward arbitrary URL values,
+// private task names or full page URLs when configuring the initial visit.
+const publicCampaigns = [
+  ['producthunt', 'referral', 'multiplayer'],
+  ['github', 'organic', 'plugin_setup'],
+  ['github', 'referral', 'plugin_shared_project'],
+  ['npm', 'referral', 'cli_homepage'],
+  ['youtube', 'organic_social', 'channel_setup'],
+  ['youtube', 'organic_social', 'channel_mobile'],
+  ...['community_desktop', 'community_mobile', 'community_shared_project', 'local_or_remote']
+    .map(name => ['reddit', 'organic_social', name]),
+  ...['youtube', 'reddit'].flatMap(source =>
+    ['first_install', 'phone_setup', 'share_folder', 'team_wiki', 'first_pipeline', 'device_status', 'setup_roundup']
+      .map(name => [source, 'organic_social', name])),
+];
+
+const landingCampaign = () => {
+  if (window.location.hostname !== 'aglit.ai') return {};
+  const params = new URLSearchParams(window.location.search);
+  const match = publicCampaigns.find(([source, medium, name]) =>
+    source === params.get('utm_source') && medium === params.get('utm_medium') && name === params.get('utm_campaign')
+  );
+  return match ? { campaign_source: match[0], campaign_medium: match[1], campaign_name: match[2] } : {};
+};
+
+const pageContext = (path = getCurrentPath()) => {
+  const { hostname, origin } = window.location;
+  const page = analyticsPage(path, isLocalWebAppHost(hostname) ? 'Console' : 'Home');
+  return {
+    ...page,
+    page_location: origin + page.page_path,
+    page_referrer: document.referrer ? (parseUrl(document.referrer)?.origin ?? '') : '',
+    current_path: page.page_path,
+  };
+};
+
 const hydrateIdentityState = () => {
   if (identityHydrated || typeof window === 'undefined') {
     return;
@@ -231,7 +270,7 @@ const getAnonymousAnalyticsIdInternal = (): string => {
   return nextValue;
 };
 
-const applyIdentityToAnalytics = () => {
+const applyIdentityToAnalytics = (initial = false) => {
   if (!analyticsLoaded || typeof window === 'undefined') {
     return;
   }
@@ -239,6 +278,9 @@ const applyIdentityToAnalytics = () => {
   const anonymousId = getAnonymousAnalyticsIdInternal();
   window.gtag?.('config', GA_MEASUREMENT_ID, {
     send_page_view: false,
+    update: !initial,
+    ...(initial ? landingCampaign() : {}),
+    ...pageContext(),
     user_id: currentUserId ?? null,
   });
   window.gtag?.('set', 'user_properties', {
@@ -426,7 +468,6 @@ const withDomainContext = (params: AnalyticsParams = {}): Record<string, Analyti
 
   if (typeof window !== 'undefined') {
     base.current_domain = window.location.hostname || 'unknown';
-    base.current_path = window.location.pathname || '/';
   }
   base.anonymous_id = anonymousId;
   base.auth_state = currentUserId ? 'authenticated' : 'anonymous';
@@ -439,7 +480,9 @@ const withDomainContext = (params: AnalyticsParams = {}): Record<string, Analyti
     base[key] = value;
   }
 
-  return base;
+  // Override caller-supplied titles and URLs, including on click and scroll events.
+  const path = typeof params.page_path === 'string' ? params.page_path : undefined;
+  return { ...base, ...pageContext(path) };
 };
 
 /**
@@ -497,9 +540,8 @@ const loadGoogleAnalytics = (): void => {
   }
 
   window.gtag('js', new Date());
-  window.gtag('config', GA_MEASUREMENT_ID, { send_page_view: false });
   analyticsLoaded = true;
-  applyIdentityToAnalytics();
+  applyIdentityToAnalytics(true);
   startAutoTracking();
   registerPageContext();
 };
@@ -603,10 +645,13 @@ export const trackPageView = (path?: string) => {
   if (!canTrack()) {
     return;
   }
-  const pagePath =
-    path ||
-    (typeof window !== 'undefined' ? `${window.location.pathname}${window.location.search}` : '/');
+  const pagePath = path || getCurrentPath();
   registerPageContext(pagePath);
+  window.gtag?.('config', GA_MEASUREMENT_ID, {
+    update: true,
+    send_page_view: false,
+    ...pageContext(pagePath),
+  });
   window.gtag?.('event', 'page_view', withDomainContext({ page_path: pagePath }));
 };
 

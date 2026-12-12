@@ -27,7 +27,7 @@ import { AssignedDeviceSelectorHostContext } from './AssignedDeviceSelectorHostC
 import { StreamAmbientBackdrop } from './StreamAmbientBackdrop';
 
 import type { LiveStream, VisualFrame } from '@aglit-ai/types';
-import { Ellipsis, GripVertical, Loader2, Maximize, Minimize } from 'lucide-react';
+import { Ellipsis, Eye, GripVertical, Loader2, Maximize, Minimize } from 'lucide-react';
 
 import { detectMobileEmbed } from '../../../utils/mobileEmbed';
 import { LiveStreamWindowFooter } from './LiveStreamWindowFooter';
@@ -1410,7 +1410,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
           state: desktopInputControl,
           isDemoComputer,
         })
-      : { showTakeControl: false, warning: null, compactWarning: null, demoWarning: null, showAskMillyCta: false };
+      : { viewerCount: 0, showTakeControl: false, warning: null, compactWarning: null, demoWarning: null, showAskMillyCta: false };
   useEffect(() => {
     if (!isFullscreenLike || typeof document === 'undefined') {
       return;
@@ -2065,8 +2065,9 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   const showDesktopControl = isFullscreenLike || showEmbeddedDesktopControl;
   const showDesktopControlStatus = showDesktopControl || (streamType === 'desktop' && !isPreview);
   const compactDesktopControl = mobileClient || (viewportSize?.width ?? 640) < 640;
+  const showViewerCount = showDesktopControlStatus && desktopControlBanner.viewerCount > 1;
   const desktopControlStatusText = compactDesktopControl
-    ? desktopControlBanner.compactWarning ?? desktopControlBanner.warning
+    ? desktopControlBanner.compactWarning ?? (showViewerCount ? null : desktopControlBanner.warning)
     : desktopControlBanner.warning;
   const desktopControlStatus = showDesktopControlStatus ? desktopControlStatusText : null;
   // A web window too narrow for embedded input still offers the button; there it
@@ -2080,7 +2081,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     onTakeDesktopControl?.();
     if (takeControlOpensFullscreen) void toggleFullScreen();
   };
-  const showDesktopControlCard = Boolean(desktopControlStatus || showTakeDesktopControl);
+  const showDesktopControlCard = Boolean(showViewerCount || desktopControlStatus || showTakeDesktopControl);
   const showDemoDeviceBanner = !mobileClient && (viewportSize?.width ?? 640) >= 640;
   const showDesktopControlBanner =
     (showDemoDeviceBanner && Boolean(desktopControlBanner.demoWarning)) ||
@@ -2409,18 +2410,6 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
               ),
               hasActionCta: Boolean(desktopControlBanner.showAskMillyCta && onAskMillyAboutHiring),
             })} flex max-w-full min-w-0 justify-center`}
-            onTouchStartCapture={event => {
-              if (
-                desktopControlBanner.showTakeControl &&
-                onTakeDesktopControl &&
-                (!mobileClient || isFullscreenLike) &&
-                shouldRequestDesktopControlForActivation({ phase: 'touch-start' })
-              ) {
-                event.preventDefault();
-                event.stopPropagation();
-                takeDesktopControl();
-              }
-            }}
           >
             <div className="flex max-w-full min-w-0 flex-col items-center gap-1 text-center text-[12px] font-medium text-white">
               {showDemoDeviceBanner &&
@@ -2459,10 +2448,20 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                     compactDesktopControl ? 'gap-2' : 'flex-wrap gap-x-3 gap-y-1'
                   }`}
                 >
+                  {showViewerCount ? (
+                    <span role="status" aria-atomic="true"
+                      className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap font-semibold tabular-nums">
+                      <Eye aria-hidden="true" size={14} />
+                      {desktopControlBanner.viewerCount}
+                      <span className={compactDesktopControl && showTakeDesktopControl ? 'sr-only' : undefined}>
+                        viewing
+                      </span>
+                    </span>
+                  ) : null}
                   {desktopControlStatus ? (
                     <span
                       role="status"
-                      className={compactDesktopControl ? 'min-w-0 truncate' : 'min-w-0 max-w-full break-words'}
+                      className={compactDesktopControl ? 'min-w-0 truncate' : 'min-w-0 max-w-[min(26rem,55vw)] truncate'}
                       title={compactDesktopControl ? desktopControlBanner.warning ?? undefined : undefined}
                     >
                       {desktopControlStatus}
@@ -2472,6 +2471,14 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                     <button
                       type="button"
                       className="pointer-events-auto shrink-0 aglit-stream-action-pill rounded-full border px-2.5 py-0.5 text-[12px] font-semibold transition"
+                      onTouchStartCapture={event => {
+                        if ((!mobileClient || isFullscreenLike) &&
+                            shouldRequestDesktopControlForActivation({ phase: 'touch-start' })) {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          takeDesktopControl();
+                        }
+                      }}
                       onClick={event => {
                         event.preventDefault();
                         event.stopPropagation();
