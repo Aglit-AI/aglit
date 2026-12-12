@@ -37,7 +37,7 @@ const RECOVERY_RETRY_MIN_MS = 10_000;
 const RECOVERY_RETRY_MAX_MS = 5 * 60_000;
 // Launches that never start a provider turn give up after this many tries.
 const RECOVERY_MAX_ATTEMPTS = 6;
-const PENDING_APPROVAL_RECHECK_MS = 30_000;
+const RECOVERY_RECHECK_MS = 30_000;
 const identifier = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,255}$/;
 const validId = (value: unknown): value is string => typeof value === 'string' && identifier.test(value);
 const providerCooldownMs = 30 * 60 * 1000;
@@ -189,14 +189,14 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
     }
   }
 
-  function inspect(chat: Omit<InterruptedChat, 'threadId'>, includePending = false) {
+  function inspect(chat: Omit<InterruptedChat, 'threadId'>, includePendingApproval = false) {
     const sessionPath = resolveSessionPath(storage, chat);
     const config = readSessionConfig(sessionPath);
     const terminal = readSessionTerminalReason(chat.sessionId, chat.employeeId, sessionPath, chat.startedAt);
     if (!config || config.pausedByUser || config.awaitingUserMessage ||
         config.hiddenUntilUserMessage || terminal || wasSessionUserCancelled(chat.sessionId) ||
-        (!includePending && wasSessionClarificationRequested(chat.sessionId)) || isSessionProviderExplicitlyReleased(chat.sessionId) ||
-        (!includePending && container.resolve(PausedToolService).listPendingApprovalSessionIds().includes(chat.sessionId))) return null;
+        wasSessionClarificationRequested(chat.sessionId) || isSessionProviderExplicitlyReleased(chat.sessionId) ||
+        (!includePendingApproval && container.resolve(PausedToolService).listPendingApprovalSessionIds().includes(chat.sessionId))) return null;
     const provider = providerOf(chat);
     const threadId = provider === 'gemini' ? readGeminiPendingTurn(sessionPath)?.turnId
       : provider === 'claude' ? readClaudeSessionId(sessionPath) : readCodexNativeSessionId(sessionPath);
@@ -219,7 +219,7 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
     return active ?? (resumable?.state === 'waiting' ||
       (resumable?.state === 'paused' && resumable.id !== runId) ? resumable : null);
   }
-  const loggedRecovery = new Set<string>();
+  const loggedRecovery = new Map<string, string>();
   function logRecoveryMeasurement(
     chat: Omit<InterruptedChat, 'threadId'>,
     phase: 'registry_candidate' | 'ineligible' | 'missing_thread' | 'eligible' | 'launch_accepted',
@@ -239,8 +239,9 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
   }
   function logRecovery(chat: InterruptedChat, owner: string, outcome: 'resumed' | 'skipped', reason: string) {
     const key = `${chat.employeeId}:${chat.sessionId}:${chat.startedAt}`;
-    if (loggedRecovery.has(key)) return;
-    loggedRecovery.add(key);
+    const decision = JSON.stringify([owner, outcome, reason]);
+    if (loggedRecovery.get(key) === decision) return;
+    loggedRecovery.set(key, decision);
     console.info(`[Update chat recovery] chat=${chat.sessionId} owner=${owner} outcome=${outcome} reason=${reason}`);
   }
 
@@ -277,6 +278,15 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
       value.sessionId !== chat.sessionId || value.startedAt !== chat.startedAt));
   }
 
+  function deferToProvider(chat: InterruptedChat): boolean {
+    if (!hasProviderInvocationOwnerForSession(chat.sessionId)) return false;
+    // A provider in a different process can exit without a local session-end
+    // event or a config write. Recheck ownership without consuming a launch.
+    logRecovery(chat, 'provider', 'skipped', 'provider already owns the chat');
+    schedule(RECOVERY_RECHECK_MS);
+    return true;
+  }
+
   async function recover() {
     let chats: InterruptedChat[];
     try { chats = read(); }
@@ -300,7 +310,7 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
         } catch { schedule(2000); }
       }
       // The CLI may release the hold between the first read and subscription.
-      if (!fs.existsSync(activationHold)) schedule(0);
+      schedule(fs.existsSync(activationHold) ? RECOVERY_RECHECK_MS : 0);
       return;
     }
     holdWatcher?.close();
@@ -317,10 +327,7 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
           continue;
         }
         watchSession(chat);
-        if (hasProviderInvocationOwnerForSession(chat.sessionId)) {
-          logRecovery(chat, 'provider', 'skipped', 'provider already owns the chat');
-          continue;
-        }
+        if (deferToProvider(chat)) continue;
         const wait = Math.max(providerOf(chat) === 'codex'
           ? codexFailureCooldownRemaining(current.sessionPath, providerCooldownMs) : 0,
           Math.max(retryAfter.get(chat.sessionId) ?? 0,
@@ -368,13 +375,10 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
           // backstop. A 2 s loop re-read every saved chat while an approval waited
           // on a person, which was most of idle Dev's file I/O.
           logRecovery(chat, 'update', 'skipped', 'pending approval');
-          schedule(PENDING_APPROVAL_RECHECK_MS);
+          schedule(RECOVERY_RECHECK_MS);
           continue;
         }
-        if (hasProviderInvocationOwnerForSession(chat.sessionId)) {
-          logRecovery(chat, 'provider', 'skipped', 'provider already owns the chat');
-          continue;
-        }
+        if (deferToProvider(chat)) continue;
         // A saved run ID is a hint. Only a current run can own this recovery.
         if (fresh.taskRunId) {
           const taskOwner = await taskRecoveryOwner(chat.sessionId, fresh.taskRunId);
@@ -405,10 +409,7 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
             continue;
           }
         }
-        if (hasProviderInvocationOwnerForSession(chat.sessionId)) {
-          logRecovery(chat, 'provider', 'skipped', 'provider already owns the chat');
-          continue;
-        }
+        if (deferToProvider(chat)) continue;
         // Deliver the restart notice once per interrupted turn. A started turn is
         // owned by the normal provider lifecycle, which retries its own failures.
         // Keeping the receipt after a start re-sent the notice every few minutes
@@ -429,11 +430,9 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
           logRecovery(chat, 'update', 'resumed', 'provider accepted the restart turn');
           remove(chat);
           recordDesktopStartupPhase('first_chat_resumed');
-        } else {
-          const providerOwnsChat = hasProviderInvocationOwnerForSession(chat.sessionId);
-          logRecovery(chat, providerOwnsChat ? 'provider' : 'update', 'skipped',
-            providerOwnsChat ? 'provider already owns the chat' : 'provider did not start; retry scheduled');
-          if (!providerOwnsChat) schedule(retryDelay);
+        } else if (!deferToProvider(chat)) {
+          logRecovery(chat, 'update', 'skipped', 'provider did not start; retry scheduled');
+          schedule(retryDelay);
         }
       } catch (error) {
         // Inspection/storage can fail before launch too. Keep a memory delay even

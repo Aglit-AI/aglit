@@ -3392,7 +3392,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       // The configured directory before the existence filter: a followed project's SMB mount
       // point can be deleted outright, and the remount below must still see where it was.
       let sessionConfiguredWorkingDirectory: string | undefined;
-      let syncedProjectBinding: unknown;
+      type SyncedBinding = { groupId?: unknown; teamId?: unknown; directory?: unknown };
+      let syncedBinding: SyncedBinding | undefined;
       let projectGitBinding: unknown;
       let sessionAglitReferenceId: string | undefined;
       let sessionConfigTaskId: string | undefined;
@@ -3418,8 +3419,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             project?: string;
             workingDirectory?: string;
             workingDirectorySource?: string;
-            reassignedProject?: unknown;
-            syncedProject?: unknown;
+            reassignedProject?: SyncedBinding;
+            syncedProject?: SyncedBinding;
             workspaceId?: string;
             taskId?: string;
             parentTaskId?: string;
@@ -3460,9 +3461,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               `â„¹ï¸ [ProviderInvocationRouter] Found session-config provider override: ${sessionConfigProvider}`
             );
           }
-          syncedProjectBinding = parsed.syncedProject ?? parsed.reassignedProject;
-          boundSyncedProject = Boolean(syncedProjectBinding);
-          projectGitBinding = syncedProjectBinding;
+          syncedBinding = parsed.syncedProject ?? parsed.reassignedProject;
+          boundSyncedProject = Boolean(syncedBinding);
+          projectGitBinding = syncedBinding;
           const configuredWorkingDirectory =
             (typeof parsed.workingDirectory === 'string' && parsed.workingDirectory.trim()) ||
             (typeof parsed.project === 'string' && parsed.project.trim()) ||
@@ -3470,11 +3471,16 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           if (configuredWorkingDirectory) {
             const resolvedWorkingDirectory = path.resolve(configuredWorkingDirectory);
             sessionConfiguredWorkingDirectory = resolvedWorkingDirectory;
+            // A stale drive letter can block stat for longer than provider startup.
+            // The mount check below verifies ownership before reading a bound drive.
+            const boundDriveRoot = process.platform === 'win32' &&
+              typeof syncedBinding?.groupId === 'string' && /^[D-Z]:\\$/i.test(resolvedWorkingDirectory);
             if (isAppBundleExecutableDirectory(resolvedWorkingDirectory)) {
               console.warn(
                 `[ProviderInvocationRouter] Ignoring app bundle executable directory from session-config workingDirectory: ${resolvedWorkingDirectory}`
               );
-            } else if (await fs.promises.stat(resolvedWorkingDirectory).then(stat => stat.isDirectory(), () => false)) {
+            } else if (boundDriveRoot ||
+              await fs.promises.stat(resolvedWorkingDirectory).then(stat => stat.isDirectory(), () => false)) {
               sessionConfigWorkingDirectory = resolvedWorkingDirectory;
               sessionWorkingDirectoryIsExplicit = parsed.workingDirectorySource === 'user';
             }
@@ -3496,7 +3502,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       // A followed project lives on a temporary SMB mount. When its tunnel drops,
       // the empty mount point stays behind, so later turns would start Codex in a
       // dead folder (it timed out at initialize on Mike). Open the project again.
-      const syncedBinding = syncedProjectBinding as { groupId?: unknown; teamId?: unknown; directory?: unknown } | undefined;
       const savedDirectory = sessionConfigWorkingDirectory ?? sessionConfiguredWorkingDirectory;
       const mountRoot = process.platform === 'darwin' ? savedDirectory?.match(/^.*?\/aglit-smb-[^/]+/)?.[0] : undefined;
       // The agent's history still names the old mount, and it reuses those paths after a
