@@ -204,6 +204,31 @@ const getCurrentPath = (): string => {
   return `${window.location.pathname || '/'}${window.location.search || ''}`;
 };
 
+// Only pass known public campaigns to GA. Never forward arbitrary URL values,
+// private task names or full page URLs when configuring the initial visit.
+const publicCampaigns = [
+  ['producthunt', 'referral', 'multiplayer'],
+  ['github', 'organic', 'plugin_setup'],
+  ['github', 'referral', 'plugin_shared_project'],
+  ['npm', 'referral', 'cli_homepage'],
+  ['youtube', 'organic_social', 'channel_setup'],
+  ['youtube', 'organic_social', 'channel_mobile'],
+  ...['community_desktop', 'community_mobile', 'community_shared_project', 'local_or_remote']
+    .map(name => ['reddit', 'organic_social', name]),
+  ...['youtube', 'reddit'].flatMap(source =>
+    ['first_install', 'phone_setup', 'share_folder', 'team_wiki', 'first_pipeline', 'device_status', 'setup_roundup']
+      .map(name => [source, 'organic_social', name])),
+];
+
+const landingCampaign = () => {
+  if (window.location.hostname !== 'aglit.ai') return {};
+  const params = new URLSearchParams(window.location.search);
+  const match = publicCampaigns.find(([source, medium, name]) =>
+    source === params.get('utm_source') && medium === params.get('utm_medium') && name === params.get('utm_campaign')
+  );
+  return match ? { campaign_source: match[0], campaign_medium: match[1], campaign_name: match[2] } : {};
+};
+
 const pageContext = (path = getCurrentPath()) => {
   const { hostname, origin } = window.location;
   const page = analyticsPage(path, isLocalWebAppHost(hostname) ? 'Console' : 'Home');
@@ -254,6 +279,7 @@ const applyIdentityToAnalytics = (initial = false) => {
   window.gtag?.('config', GA_MEASUREMENT_ID, {
     send_page_view: false,
     update: !initial,
+    ...(initial ? landingCampaign() : {}),
     ...pageContext(),
     user_id: currentUserId ?? null,
   });
