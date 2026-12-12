@@ -123,6 +123,18 @@ function laneBlocksStep(value, older, newer, node, policies) {
   return !oldBuild || busySteps(value, older, policies).some(command => command.id === oldBuild.key);
 }
 
+// A candidate can contain only one platform from its frozen definition.
+// Trust that boundary only while the registered definition still agrees.
+function deploymentBranch(value, run) {
+  if (run.deployment?.origin !== 'candidate' || run.imported || run.historicalOnly ||
+      run.pipelineId !== value.id || run.repositoryId !== value.repositoryId ||
+      run.packagePath !== value.packagePath || !run.configRevision || run.configRevision !== value.configRevision) return null;
+  const branch = run.nodes.find(node => node.key === run.deployment.stage)?.branch;
+  if (!branch) return null;
+  const current = new Set(value.nodes.filter(node => node.branch === branch).map(node => node.key));
+  return run.nodes.every(node => node.branch === branch && current.has(node.key)) ? branch : null;
+}
+
 /** Platform branches (root parallel lanes) a run still works in: a step that is
  * running, retrying, unclosed or under repair, or pending outside a closed gate.
  * A lane whose steps are all finished or parked at a gate is closed. A
@@ -130,9 +142,9 @@ function laneBlocksStep(value, older, newer, node, policies) {
  * work is still running, unclosed or under repair; a newer commit can start its
  * other lanes while that work closes. Returns null when the run holds as a
  * whole: a common (branchless) step is active, or the run is imported,
- * historical or a deployment. */
+ * historical or a deployment without a verified single platform. */
 function busyBranches(value, run, {isRunPromoted, isRepairActive}) {
-  if (run.imported || run.historicalOnly || run.deployment) return null;
+  if (run.imported || run.historicalOnly || (run.deployment && !deploymentBranch(value, run))) return null;
   const nodes = new Map(run.nodes.map(node => [node.key, node])), busy = new Set();
   for (const command of busySteps(value, run, {isRunPromoted, isRepairActive})) {
     const branch = nodes.get(command.id)?.branch;
