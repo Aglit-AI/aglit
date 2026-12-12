@@ -1492,6 +1492,7 @@ export const useWebRtcLiveStreamViewer = ({
             const next = nextRemoteDesktopInputControlUiState({
               incoming: {
                 connectedEmails: Array.isArray(state.connectedEmails) ? state.connectedEmails : [],
+                distinctViewerCount: state.distinctViewerCount,
                 connectedViewerCount:
                   typeof state.connectedViewerCount === 'number'
                     ? state.connectedViewerCount

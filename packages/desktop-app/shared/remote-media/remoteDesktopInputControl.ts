@@ -6,6 +6,7 @@ import {
 export type RemoteDesktopInputControlUiState = {
   connectedEmails: string[];
   connectedViewerCount?: number;
+  distinctViewerCount?: number;
   hasControl: boolean;
   ownerEmail: string | null;
   ownerViewerSessionId?: string | null;
@@ -256,6 +257,7 @@ export const nextRemoteDesktopInputControlUiState = (input: {
 
 // compactWarning is the short line phones show under the Take control button.
 export type RemoteDesktopControlBanner = {
+  viewerCount: number;
   showTakeControl: boolean;
   warning: string | null;
   compactWarning: string | null;
@@ -274,6 +276,8 @@ export const formatRemoteDesktopControlBanner = (
   state: RemoteDesktopInputControlUiState
 ): RemoteDesktopControlBanner => {
   const connectedEmails = uniqueRemoteDesktopViewerEmails(state.connectedEmails);
+  // Older publishers send a session total and a deduplicated list of accounts.
+  const viewerCount = state.distinctViewerCount ?? (connectedEmails.length || state.connectedViewerCount || 0);
   const owner = normalizeRemoteDesktopViewerEmail(state.ownerEmail);
   const connectedViewerCount = Math.max(
     state.connectedViewerCount ?? 0,
@@ -289,6 +293,7 @@ export const formatRemoteDesktopControlBanner = (
   if (!viewerOwnsControl) {
     if (owner) {
       return {
+        viewerCount,
         showTakeControl: true,
         warning: `${shortenControlBannerOwner(owner)} is in control`,
         compactWarning: `${shortenControlBannerOwner(owner)} is in control`,
@@ -296,25 +301,25 @@ export const formatRemoteDesktopControlBanner = (
     }
     if (connectedViewerCount > 1) {
       return {
+        viewerCount,
         showTakeControl: true,
         warning: 'This desktop is being controlled from another session',
         compactWarning: 'Another session is in control',
       };
     }
     return {
+      viewerCount,
       showTakeControl: true,
       warning: 'Take control to use this desktop',
       compactWarning: null,
     };
   }
-  if (viewerOwnsControl && connectedEmails.length >= 2) {
-    return {
-      showTakeControl: false,
-      warning: `Multiple accounts are connected: ${connectedEmails.join(', ')}`,
-      compactWarning: `${connectedEmails.length} accounts connected`,
-    };
-  }
-  return { showTakeControl: false, warning: null, compactWarning: null };
+  return {
+    viewerCount,
+    showTakeControl: false,
+    warning: connectedEmails.length > 1 ? connectedEmails.join(', ') : null,
+    compactWarning: null,
+  };
 };
 
 export const resolveRemoteDesktopControlBanner = (input: {
@@ -322,17 +327,18 @@ export const resolveRemoteDesktopControlBanner = (input: {
   connected: boolean;
   state?: RemoteDesktopInputControlUiState;
 }): RemoteDesktopControlBanner => {
-  if (input.state) {
+  if (input.connected && input.state) {
     return formatRemoteDesktopControlBanner(input.state);
   }
   if (input.canTakeControl && input.connected) {
     return {
+      viewerCount: 0,
       showTakeControl: true,
       warning: 'Take control to use this desktop',
       compactWarning: null,
     };
   }
-  return { showTakeControl: false, warning: null, compactWarning: null };
+  return { viewerCount: 0, showTakeControl: false, warning: null, compactWarning: null };
 };
 
 export const isDemoDesktopStreamDevice = (input: {
@@ -351,10 +357,7 @@ export const isDemoDesktopStreamDevice = (input: {
 export const DEMO_DEVICE_SENSITIVE_INFO_WARNING =
   "Don't enter sensitive information on this demo device.";
 export const DEMO_DEVICE_HIRE_TEAM_CTA_LABEL = 'Ask Milly about hiring a team';
-export type PrimaryDesktopStreamBanner = {
-  showTakeControl: boolean;
-  warning: string | null;
-  compactWarning: string | null;
+export type PrimaryDesktopStreamBanner = RemoteDesktopControlBanner & {
   demoWarning: string | null;
   showAskMillyCta: boolean;
 };
