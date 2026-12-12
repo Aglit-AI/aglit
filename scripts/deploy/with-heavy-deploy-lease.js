@@ -295,7 +295,8 @@ function competingDiskWork(policy) {
       if (!competingBuilds.has(peer?.label) || peer.hostname !== self.hostname ||
           !(peer.startedAt < self.startedAt || (peer.startedAt === self.startedAt && peer.pid < self.pid)) ||
           !processExists(peer.pid)) continue;
-      needed += diskAdmission.DEFAULT_ALLOWANCE_BYTES;
+      needed += peer.label === 'mobile-pipeline-android'
+        ? diskAdmission.ANDROID_ALLOWANCE_BYTES : diskAdmission.DEFAULT_ALLOWANCE_BYTES;
       if (free < needed) return `disk: ${free} bytes free, sharing space with ${peer.label}`;
     }
   } catch { /* Leave unavailable inventory to the existing disk admission check. */ }
