@@ -7,6 +7,7 @@ import { RuntimeApiEndpoint } from '@aglit-ai/types';
 
 import { getRuntimeAPI } from '../../../api/runtime-api';
 import { isCustomerHostGuestView } from '../../../api/customer-host-transport';
+import { createViewerIceQueue } from './viewerIceQueue';
 import { getRemoteDeviceId, isRemoteUserChat } from '../../../config/api';
 import { isRemoteBrowserContext } from '../../../config/app-execution-context';
 import { readDocumentVisibility, subscribeToDocumentVisibility } from '../../../hooks/useDocumentVisibility';
@@ -1107,7 +1108,8 @@ export const useWebRtcLiveStreamViewer = ({
         nextSessionId &&
         cleanupEmployeeId
       ) {
-        viewerReleaseRef.current.add(() =>
+        const cleanupAccount = getRemoteUserEmail();
+        const release = () =>
           withWebRtcTimeout(
             signal => getRuntimeAPI().requestEndpoint(
               RuntimeApiEndpoint.DELETE_REMOTE_DESKTOP_WEB_RTC_SESSION,
@@ -1126,8 +1128,24 @@ export const useWebRtcLiveStreamViewer = ({
               }
             ),
             WEBRTC_AUTH_TIMEOUT_MS
-          )
-        );
+          );
+        const releaseKey = JSON.stringify([
+          cleanupAccount, deviceId, cleanupEmployeeId, cleanupChatSessionId, nextSessionId,
+        ]);
+        viewerReleaseRef.current.add(async () => {
+          if (cleanupAccount !== getRemoteUserEmail()) throw Error('Viewer account changed before cleanup');
+          try {
+            await release();
+          } catch (error) {
+            // DELETE is idempotent for the original session. Give a transient
+            // relay failure one chance to recover even on the final unmount.
+            if (stopReason === 'page-unload' || !isTransientWebRtcFailure(error)) throw error;
+            await new Promise(resolve => window.setTimeout(resolve, WEBRTC_SOFT_RETRY_DELAY_MS));
+            if (cleanupAccount !== getRemoteUserEmail() ||
+                (deviceId && getRemoteDeviceId() !== deviceId)) throw error;
+            await release();
+          }
+        }, releaseKey);
       }
       if (!shouldHandoffCloudflareRealtimeViewer && !shouldParkHealthyViewer && !shouldParkDirectPeer) {
         try {
@@ -1976,47 +1994,30 @@ export const useWebRtcLiveStreamViewer = ({
       };
       if (standby?.cursor) bindCursorChannel(standby.cursor);
       let hasRemoteVideoTrack = Boolean(standby?.media.getVideoTracks().length);
-      let offerSubmitted = Boolean(standby);
-      const pendingViewerIceCandidates: RTCIceCandidateInit[] = [];
-      let offeredIceByMedia: { mid?: string; candidates: Set<string> }[] = [];
-
-      const submitViewerIceCandidate = async (candidate: RTCIceCandidateInit): Promise<void> => {
-        const offeredMedia = candidate.sdpMid != null
-          ? offeredIceByMedia.find(media => media.mid === candidate.sdpMid)
-          : offeredIceByMedia[candidate.sdpMLineIndex ?? -1];
-        if (candidate.candidate && offeredMedia?.candidates.has(candidate.candidate)) return;
-
-        for (let attempt = 0; attempt < WEBRTC_SOFT_RETRY_LIMIT; attempt += 1) {
-          if (!isCurrentWebRtcInstance(instanceToken, peer)) return;
-          try {
-            await withWebRtcTimeout(
-              signal => getRuntimeAPI().requestEndpoint(
-                RuntimeApiEndpoint.ADD_REMOTE_DESKTOP_WEB_RTC_ICE_CANDIDATE, {
-                  input: {
-                    sessionId: resolvedWebRtcChatSessionId,
-                    webrtcSessionId,
-                    employeeId: resolvedWebRtcEmployeeId,
-                    from: 'viewer',
-                    candidate,
-                  },
-                  query: signalingQuery,
-                  signal,
-                }
-              ),
-              5_000
-            );
-            return;
-          } catch (error) {
-            if (!isCurrentWebRtcInstance(instanceToken, peer) || peer.connectionState === 'connected') return;
-            if (attempt + 1 === WEBRTC_SOFT_RETRY_LIMIT ||
-                !(isTransientWebRtcFailure(error) || isWebRtcRequestTimeoutError(error))) {
-              console.warn('[WebRTCLiveStreamWindow] Failed to submit viewer ICE candidate:', error);
-              return;
+      const viewerIce = createViewerIceQueue({
+        current: () => isCurrentWebRtcInstance(instanceToken, peer),
+        connected: () => peer.connectionState === 'connected',
+        retryLimit: WEBRTC_SOFT_RETRY_LIMIT,
+        retryDelayMs: WEBRTC_SOFT_RETRY_DELAY_MS,
+        transient: error => isTransientWebRtcFailure(error) || isWebRtcRequestTimeoutError(error),
+        send: candidate => withWebRtcTimeout(
+          signal => getRuntimeAPI().requestEndpoint(
+            RuntimeApiEndpoint.ADD_REMOTE_DESKTOP_WEB_RTC_ICE_CANDIDATE, {
+              input: {
+                sessionId: resolvedWebRtcChatSessionId,
+                webrtcSessionId,
+                employeeId: resolvedWebRtcEmployeeId,
+                from: 'viewer',
+                candidate,
+              },
+              query: signalingQuery,
+              signal,
             }
-            await new Promise(resolve => window.setTimeout(resolve, WEBRTC_SOFT_RETRY_DELAY_MS * (attempt + 1)));
-          }
-        }
-      };
+          ),
+          5_000
+        ),
+      });
+      if (standby) viewerIce.start(peer.localDescription?.sdp ?? '');
 
       const hasOpenInputChannel = (): boolean =>
         webRtcInputReliableChannelRef.current?.readyState === 'open';
@@ -2713,11 +2714,7 @@ export const useWebRtcLiveStreamViewer = ({
         const rawCandidate = event.candidate.toJSON();
         const candidate = applyIceCandidatePolicy(rawCandidate, 'viewer');
         if (!candidate) return;
-        if (!offerSubmitted) {
-          pendingViewerIceCandidates.push(candidate);
-          return;
-        }
-        void submitViewerIceCandidate(candidate);
+        viewerIce.add(candidate);
       };
 
       let offerSdp: string | null = null;
@@ -2770,6 +2767,7 @@ export const useWebRtcLiveStreamViewer = ({
           timeoutMs: isMobileWebRtcClient() && iceAttempt !== 'direct-udp' && iceAttempt !== 'direct-or-relay'
             ? MOBILE_WEBRTC_INITIAL_ICE_GATHERING_TIMEOUT_MS : 350,
           resolveOnFirstCandidate: true,
+          candidateGatheringWindowMs: 120,
           sessionId,
           streamId,
           webrtcSessionId,
@@ -2800,22 +2798,9 @@ export const useWebRtcLiveStreamViewer = ({
         if (!offerSdp) {
           throw new Error('Failed to create WebRTC offer SDP');
         }
-        // Compare only candidates already sent for the same media section in
-        // the submitted offer. Candidates gathered later still trickle.
-        offeredIceByMedia = offerSdp.split(/\r?\nm=/).slice(1).map(section => {
-          const lines = section.split(/\r?\n/);
-          return {
-            mid: lines.find(line => line.startsWith('a=mid:'))?.slice('a=mid:'.length),
-            candidates: new Set(lines.filter(line => line.startsWith('a=candidate:')).map(line => line.slice(2))),
-          };
-        });
       }
 
-      const flushPendingViewerIceCandidates = () => {
-        if (offerSubmitted || !isCurrentWebRtcInstance(instanceToken, peer)) return;
-        offerSubmitted = true;
-        pendingViewerIceCandidates.splice(0).forEach(candidate => void submitViewerIceCandidate(candidate));
-      };
+      const flushPendingViewerIceCandidates = () => viewerIce.start(offerSdp ?? '');
 
       const submitOffer = async () => {
         if (!offerSdp) throw new Error('Failed to create WebRTC offer SDP');

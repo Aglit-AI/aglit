@@ -430,13 +430,16 @@ export const waitForIceGatheringComplete = async (
     streamId?: string | null;
     webrtcSessionId?: string | null;
     resolveOnFirstCandidate?: boolean;
+    candidateGatheringWindowMs?: number;
   }
 ): Promise<void> => {
   const resolveOnFirstCandidate = options?.resolveOnFirstCandidate === true;
   if (peer.iceGatheringState === 'complete') {
     return;
   }
-  if (resolveOnFirstCandidate && sdpHasIceCandidate(peer.localDescription?.sdp)) {
+  const gatheringWindow = options?.candidateGatheringWindowMs ?? 0;
+  const hasCandidate = () => sdpHasIceCandidate(peer.localDescription?.sdp);
+  if (resolveOnFirstCandidate && !gatheringWindow && hasCandidate()) {
     return;
   }
 
@@ -446,11 +449,13 @@ export const waitForIceGatheringComplete = async (
     let settled = false;
     let timeoutId: ReturnType<typeof setTimeout> | null = null;
 
+    let gatheringTimer: ReturnType<typeof setTimeout> | undefined;
     const finish = () => {
       if (settled) {
         return;
       }
       settled = true;
+      globalThis.clearTimeout(gatheringTimer);
       peer.removeEventListener('icegatheringstatechange', handleStateChange);
       peer.removeEventListener('icecandidate', handleCandidate);
       if (timeoutId != null) {
@@ -465,19 +470,23 @@ export const waitForIceGatheringComplete = async (
       }
     };
 
+    // Give candidates from the same burst a short window to join the
+    // offer, still bounded by the original deadline and gathering completion.
+    const firstCandidate = () => {
+      if (!gatheringWindow) finish();
+      else gatheringTimer ??= globalThis.setTimeout(finish, gatheringWindow);
+    };
     const handleCandidate = (event: Event) => {
-      const candidateEvent = event as RTCPeerConnectionIceEvent;
-      if (resolveOnFirstCandidate && candidateEvent.candidate) {
-        finish();
-      }
+      if ((event as RTCPeerConnectionIceEvent).candidate) firstCandidate();
     };
 
     peer.addEventListener('icegatheringstatechange', handleStateChange);
     if (resolveOnFirstCandidate) {
       peer.addEventListener('icecandidate', handleCandidate);
+      if (gatheringWindow && hasCandidate()) firstCandidate();
     }
     timeoutId = globalThis.setTimeout(() => {
-      console.warn('[WebRTCLiveStreamWindow] Timed out waiting for ICE gathering to complete', {
+      if (gatheringTimer == null) console.warn('[WebRTCLiveStreamWindow] Timed out waiting for ICE gathering to complete', {
         sessionId: options?.sessionId,
         streamId: options?.streamId,
         webrtcSessionId: options?.webrtcSessionId,
