@@ -33,7 +33,10 @@ import {
 } from '@aglit-ai/types';
 import {
   hasSessionTimelineEntries,
-  readRecentSessionTimelineEntries, subscribeToSessionTimelineChanges } from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
+  readRecentSessionTimelineEntries,
+  readRecentSessionTimelineEntriesAsync,
+  subscribeToSessionTimelineChanges,
+} from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 import { resolveAgentProviderSettings } from '../../../../agent/agent-provider-settings';
 import { isStagedHandoffSession } from '../../../../devices/staged-handoff-session';
 import { TaskEmailRelayService } from '../../../../task/task-email-relay-service';
@@ -908,13 +911,22 @@ export class ChatTool extends ChatInvocationTool {
           return this.createErrorResult('This project task is no longer eligible for a synchronization notice. No message was queued.');
         }
       }
-      pendingMessageService.queue(sessionId, deliveryMessage, {
+      const newlyAccepted = pendingMessageService.queue(sessionId, deliveryMessage, {
         displayMessage: message,
         source: queuedMessageSource,
         idempotencyKey: messageId,
       });
-      if (!alreadyLogged) {
-        try {
+      try {
+        // Older retries can fall outside the recent window. Check known repeats so a
+        // missing history entry after a crash is repaired without duplicating an existing one.
+        const loggedEarlier = !newlyAccepted && !alreadyLogged && clientMessageId &&
+          (await readRecentSessionTimelineEntriesAsync(sessionPath, {
+            roles: ['user'],
+            limit: 1,
+            predicate: entry =>
+              (entry.metadata as Record<string, unknown> | undefined)?.clientMessageId === clientMessageId,
+          })).length > 0;
+        if (!alreadyLogged && !loggedEarlier) {
           await container.resolve(ChatHistoryService).logUserMessage(sessionId, employeeId, {
             content: message,
             timestamp: messageTimestamp,
@@ -932,9 +944,9 @@ export class ChatTool extends ChatInvocationTool {
             authorMetadata,
             context
           );
-        } catch (error) {
-          console.warn('[ChatTool] Failed to project accepted follow-up to chat history', error);
         }
+      } catch (error) {
+        console.warn('[ChatTool] Failed to project accepted follow-up to chat history', error);
       }
       let resumedInactiveSession = false;
       let wakeInBackground = false;
