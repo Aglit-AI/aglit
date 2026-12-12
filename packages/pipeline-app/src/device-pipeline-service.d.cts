@@ -1,7 +1,7 @@
 /** Who asked for a cancel: a chat (its session id), or the account owner acting directly. */
 export type PipelineCancelActor={kind:'agent'|'person';email?:string;sessionId?:string;employeeId?:string;via?:string};
 export type PipelineNotificationScope = {deviceId:string;employeeId:string;ownerEmail:string;ownerId:string;emailOnFailure?:true;incidentProject?:{teamId:string;projectId:string}};
-export type PipelineStepCompletion = {scope:PipelineNotificationScope;pipelineId:string;runId:string;attemptId:string;nodeKey:string;stepName:string;pipelineName:string;status:'succeeded'|'failed';completedAt:string;result?:PipelineResult;error?:string;task?:PipelineTaskReference;failureCause?:'runner-disk-full'|'runner-memory-pressure';runnerDeviceId?:string};
+export type PipelineStepCompletion = {scope:PipelineNotificationScope;pipelineId:string;runId:string;attemptId:string;nodeKey:string;stepName:string;pipelineName:string;status:'succeeded'|'failed';completedAt:string;result?:PipelineResult;error?:string;task?:PipelineTaskReference;failureCause?:'runner-disk-full'|'runner-memory-pressure'|'runner-github-ssh';runnerDeviceId?:string};
 export type PipelineCommandContext = import('./device-pipeline-local-execution.cjs').LocalPipelineCommandContext;
 export type PipelineExecutionStatus = 'pending' | 'running' | 'succeeded' | 'failed' | 'interrupted' | 'skipped';
 export type PipelineTaskReference = {taskId:string;runId:string;sessionId?:string;status?:string;nativeStatus?:string;ownerEmail?:string;employeeId?:string;deviceId?:string};

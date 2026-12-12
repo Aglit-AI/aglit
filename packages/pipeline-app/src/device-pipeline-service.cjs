@@ -2,7 +2,7 @@
 const {validateRepositoryUrl:repositoryUrl,repositoryIdentity,pipelineDefinitionIdentity}=require('./device-pipeline-repository.cjs');
 const {sessionCommandEnvironment}=require('../../../scripts/deploy/pipeline-session-environment.cjs');
 const {pipelineGitEnvironment}=require('../../../scripts/deploy/pipeline-git-environment.cjs');
-const {refreshGitRepository}=require('../../../scripts/deploy/pipeline-git-refresh.cjs');
+const {refreshGitRepository,githubKeyRefused,GITHUB_KEY_REFUSED}=require('../../../scripts/deploy/pipeline-git-refresh.cjs');
 const {resolveCommandContext}=require('./device-pipeline-execution-context.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -250,6 +250,8 @@ function createDevicePipelineService(options = {}) {
     const id=digest(JSON.stringify({command,args,cwd})),file=preparationFile(command,args,cwd);
     assertPreparationClosed(command,args,cwd);
     const receipt={id,status:'running',startedAt:now()};atomic(file,receipt);
+    const gitClone=command==='git'&&args[2]==='clone';
+    let cloneError='';
     let stdout='',bytes=0,overflow=false,supervisionStarted=false;const decoder=new StringDecoder('utf8');
     try{
       // Keep the same guest/original-host floor, pressure watcher, process-group
@@ -258,12 +260,16 @@ function createDevicePipelineService(options = {}) {
       const config=nativeStorage.configuration(cwd,stateRoot);
       supervisionStarted=true;
       await nativeStorage.run(command,args,{cwd,env:environment,stdio:'inherit',shell:false,windowsHide:true},config,undefined,
-        (stream,data)=>{if(stream==='stdout'){bytes+=data.length;if(bytes>maxBuffer)overflow=true;else stdout+=decoder.write(data);}},false);
+        (stream,data)=>{
+          if(gitClone&&stream==='stderr')cloneError=(cloneError+data.toString('utf8')).slice(-8192);
+          if(stream==='stdout'){bytes+=data.length;if(bytes>maxBuffer)overflow=true;else stdout+=decoder.write(data);}
+        },false);
       if(!overflow)stdout+=decoder.end();
       atomic(file,{...receipt,status:'succeeded',completedAt:now()});
       if(overflow)throw Error('Source preparation output exceeds its bounded receipt limit');
       return {stdout};
     }catch(error){
+      if(gitClone&&githubKeyRefused(error,cloneError))error.message=GITHUB_KEY_REFUSED;
       const closed=!supervisionStarted||error.packageCommandClosed===true||error.packageCommandStarted===false;
       const status=error.nativeClosureUnconfirmed?'interrupted':closed?'failed':'interrupted';
       // A completed output-limit failure is still a closed source operation.
@@ -1307,12 +1313,14 @@ function createDevicePipelineService(options = {}) {
         const runnerDeviceId=attempt.kind==='remote'?attempt.execution?.binding?.targetDeviceId:
           attempt.kind==='command'?(attempt.runnerDeviceId??attempt.notificationScope.deviceId):undefined;
         const log=command.status==='failed'&&runnerDeviceId?read(path.join(directory,'log.json'),null):null;
-        // One unresolved capacity issue per runner and step, even when newer
+        // One unresolved runner issue per step and cause, even when newer
         // commits arrive. Keep unrelated failures scoped to their own runs.
         const diagnostics=command.status==='failed'&&runnerDeviceId
           ? [attempt.error,resultMessage?.message,...(Array.isArray(log?.chunks)?log.chunks.slice(-256).map(chunk=>chunk?.text):[])]
           : [];
-        const failureCause=diagnostics.some(text=>typeof text==='string'&&
+        const gitRefused=command.status==='failed'&&attempt.kind==='remote'&&runnerDeviceId&&
+          typeof attempt.admissionRefusal==='string'&&attempt.admissionRefusal===GITHUB_KEY_REFUSED;
+        const failureCause=gitRefused?'runner-github-ssh':diagnostics.some(text=>typeof text==='string'&&
           /\b(?:ENOSPC|ERROR_DISK_FULL|ERROR_HANDLE_DISK_FULL)\b|no space left on device|there is not enough space on the disk|Pipeline guest disk reserve reached|Insufficient Pipeline disk headroom before starting work/i.test(text))
           ? 'runner-disk-full'
           : diagnostics.some(text=>typeof text==='string'&&text.includes('Model package staging deferred: physical-host memory pressure is not normal'))
@@ -1323,7 +1331,7 @@ function createDevicePipelineService(options = {}) {
           stepName:run.nodes.find(node=>node.key===command.key)?.name || command.key,
           pipelineName:run.config.pipelines?.[0]?.name ?? run.config.name,status:command.status,completedAt:attempt.completedAt,
           ...(attempt.task ? {task:clone(attempt.task)} : {}),
-          ...(attempt.error ? {error:attempt.error} : {}),
+          ...(gitRefused ? {error:GITHUB_KEY_REFUSED} : attempt.error ? {error:attempt.error} : {}),
           ...(resultMessage ? {result:resultMessage} : {}),
           ...(failureCause ? {failureCause,runnerDeviceId} : {}),
         });

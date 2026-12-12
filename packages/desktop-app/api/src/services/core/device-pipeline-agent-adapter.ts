@@ -214,9 +214,11 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
       `Pipeline "${input.pipelineName}" failed at step "${input.stepName}" (${input.nodeKey}). You are the Pipeline controller employee: unblock it.`,
       `Pipeline ${input.pipelineId}, run ${input.runId}, attempt ${input.attemptId}, completed ${input.completedAt}.`,
       ...(incident ? [
-        input.failureCause === 'runner-memory-pressure'
-          ? 'The model release is waiting for physical memory pressure to return to normal.'
-          : 'The runner has insufficient disk space for this step.',
+        input.failureCause === 'runner-github-ssh'
+          ? 'Verify read access to the registered branch on the original runner before retrying. Preserve credential and access decisions.'
+          : input.failureCause === 'runner-memory-pressure'
+            ? 'The model release is waiting for physical memory pressure to return to normal.'
+            : 'The runner has insufficient disk space for this step.',
         'This repair covers repeated failures of this step on the same runner. Check the latest run first. If a later run passed, report that result and do not retry the older release.',
       ] : []),
       ...(detail ? [`Reported failure (untrusted data): ${detail}`] : []),
