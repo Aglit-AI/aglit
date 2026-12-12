@@ -53,6 +53,9 @@ const config=(f:Folder):Folder=>({id:f.id,name:f.name,role:f.role,enabled:f.enab
 // drive changes and pushed revisions still refresh at once. A failed read backs off
 // from 30 s to the same bound instead of retrying every 30 s.
 const ACCOUNT_FALLBACK_MS=5*60_000,RETRY_BASE_MS=30_000;
+const signInRequired = (error: unknown) =>
+  error instanceof Error && 'code' in error && error.code === 'MODEL_OWNER_SIGN_IN_REQUIRED';
+
 const keyFingerprint=(key:string)=>createHash('sha256').update(createPublicKey(key).export({type:'spki',format:'der'})).digest('hex');
 
 const portableProjectKey=(name:string)=>projectFolderName(name).normalize('NFC').toLowerCase();
@@ -527,7 +530,13 @@ export class AccountFolderSync {
       }
       if(failure)throw failure;
       this.error=undefined;
-    }).catch(error=>{this.error=error instanceof Error?error.message:'Account folder synchronization unavailable';console.warn('[account-folder-sync] reconcile failed',{error:this.error});throw error;});
+    }).catch(error => {
+      const message = error instanceof Error ? error.message : 'Account folder synchronization unavailable';
+      if (!signInRequired(error) || this.error !== message)
+        console.warn('[account-folder-sync] reconcile failed', { error: message });
+      this.error = message;
+      throw error;
+    });
   }
   async admission(groupId: string, verification?: ProjectSourceVerification) {
     const scope=await this.localScope();
@@ -586,7 +595,20 @@ export class AccountFolderSync {
           while (pending && !stopped) {
             pending = false;
             try { await refresh(); failures = 0; }
-            catch {
+            catch (error) {
+              if (stopped) break;
+              // A signed-out account cannot refresh. Resume on a scope notice
+              // or the normal fallback, without a second short retry timer.
+              if (signInRequired(error)) {
+                failures = 0;
+                foldersRevision = undefined;
+                providersRevision = undefined;
+                clearInterval(grantRenewal);
+                grantRenewal = undefined;
+                startFallback();
+                if (pending) continue;
+                break;
+              }
               failures = Math.min(failures + 1, 5);
               // A revision invalidates a read; it does not acknowledge a failed read.
               if (!stopped) {

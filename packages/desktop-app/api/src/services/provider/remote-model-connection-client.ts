@@ -28,10 +28,25 @@ type ClientSession = {
   signing: { privateKey: KeyObject; publicKey: KeyObject }; signingPublicKey: string;
   auth?: { sessionToken: string; serverEncryptionPublicKey: string };
   pending?: Promise<void>; usedAt: number;
+  bootstrapRetry?: RetryWindow;
+  syncRetries?: Map<string, RetryWindow>;
   grantSignature?: string;
   challenge?: RemoteModelAuthenticationRequired;
   challengeExpiresAt?: number;
 };
+// Scoped to the existing account session, endpoint key and client grant.
+type RetryWindow = { status: number | 'timeout'; failures: number; until: number };
+function nextRetry(response: Response | undefined, previous?: RetryWindow): RetryWindow | undefined {
+  const status = response?.status ?? 'timeout';
+  if (status !== 'timeout' && status !== 403 && status !== 429 && status < 500) return;
+  const failures = Math.min(5, (previous?.failures ?? 0) + 1);
+  const delay = status === 403 ? 300_000 : Math.min(120_000, 10_000 * 2 ** (failures - 1));
+  const now = Date.now();
+  const header = response?.headers.get('retry-after') ?? '';
+  const requested = /^\d+$/.test(header) ? Number(header) * 1000 : Date.parse(header) - now;
+  const wait = Math.max(delay, Math.min(600_000, requested || 0));
+  return { status, failures, until: now + wait + Math.random() * delay * 0.2 };
+}
 // A remote challenge has a bounded lifetime; an expired code must not pin this client forever.
 function remoteChallengeExpiry(expiresAt: unknown, now = Date.now()): number {
   const fallback = now + 5 * 60 * 1000;
@@ -185,6 +200,22 @@ export async function requestPrivateDevice(deps: {
   client.usedAt=Date.now();
   const held = client;
   const { ecdh, encryptionPublicKey, signing, signingPublicKey } = held;
+  const passive = !authentication && !options?.foreground && [
+    'listAgents', 'syncProviderAccountFolder', 'codexMemoryBackend', 'publishCodexMemorySnapshot',
+    'exchangeTaskReassignment', 'listFolderSyncCatalog', 'nativeRuntimeRequest',
+  ].includes(operation);
+  // A refused team renewal must not suppress another team's catalog or a
+  // personal grant. Both operations use the same encrypted endpoint.
+  const sync = operation === 'syncProviderAccountFolder'
+    ? body as { team_id?: string; part?: string } | undefined : undefined;
+  const syncKey = sync ? JSON.stringify([sync.team_id, sync.part]) : undefined;
+  const checkRetry = (retry?: RetryWindow) => {
+    if (passive && retry && retry.until > Date.now())
+      throw Error('Private device retry deferred after ' +
+        (retry.status === 'timeout' ? 'timeout' : 'HTTP ' + retry.status));
+  };
+  if (syncKey) checkRetry(held.syncRetries?.get(syncKey));
+  if (!held.auth && !held.pending) checkRetry(held.bootstrapRetry);
   // The viewer owns the signaling subscription and cancels it on a switch
   // or close. A finite request timer would interrupt a healthy desktop.
   const isSignalingStream = nativeOperation?.stream &&
@@ -197,7 +228,7 @@ export async function requestPrivateDevice(deps: {
       (!authentication && deps.enrollment ? await deps.enrollment({clientInstanceId: held.clientId, signingPublicKey, encryptionPublicKey}) : null);
     completePhase('enrollment'); waitingPhase = 'bootstrap';
     // Passive discovery must not create pairing approvals for untrusted/unregistered peers.
-    if (['listAgents','syncProviderAccountFolder','codexMemoryBackend','publishCodexMemorySnapshot','exchangeTaskReassignment','listFolderSyncCatalog','nativeRuntimeRequest'].includes(operation) && !authentication && !enrollment && !options?.foreground)
+    if (passive && !enrollment)
       throw new RemoteModelAuthenticationRequired(held.challenge?.challengeId, consoleUrl);
     if (held.challenge && !authentication && (!enrollment || deps.nativeDeviceOnly)) {
       if (!held.challengeExpiresAt || Date.now() < held.challengeExpiresAt) throw held.challenge;
@@ -210,7 +241,10 @@ export async function requestPrivateDevice(deps: {
     if (enrollment && !authentication && !options?.foreground && isEnrollmentRefused(refusalKey))
       throw Error('Private device authentication denied (HTTP 401: enrollment_pairing_required) key ' +
         refusalKey.slice(refusalKey.lastIndexOf(':') + 1) + '; not retried for 10 minutes');
-    held.pending ??= (async () => {
+    // Enrollment can yield while a sibling catalog or grant request
+    // finishes bootstrapping. Reuse its result instead of revoking it.
+    if (!held.auth && !held.pending) checkRetry(held.bootstrapRetry);
+    if (!held.auth) held.pending ??= (async () => {
       const postBootstrap = async (verification?: Record<string, unknown>): Promise<any> => {
         const requestNonce = randomBytes(32).toString('base64url');
         // The account relay maps this public route to the device's private bootstrap handler.
@@ -230,10 +264,16 @@ export async function requestPrivateDevice(deps: {
           projectProof['x-aglit-request-nonce'] = requestNonce;
           projectProof['x-aglit-request-signature'] = sign('RSA-SHA256', Buffer.from(data), signing.privateKey).toString('base64');
         }
-        const bootstrap = await fetch(bootstrapUrl, { method: 'POST', redirect: 'error', signal: AbortSignal.any([lifetime,AbortSignal.timeout(15000)]),
+        const bootstrapSignal = AbortSignal.any([lifetime, AbortSignal.timeout(15000)]);
+        const bootstrap = await fetch(bootstrapUrl, { method: 'POST', redirect: 'error', signal: bootstrapSignal,
           headers: { ...Object.fromEntries(new Headers(createBearerAuthHeaders(owner.token)).entries()),'content-type':'application/json','x-aglit-user-email':owner.email,
             'x-aglit-bootstrap-version':'2','x-aglit-bootstrap-nonce':requestNonce, ...projectProof },
-          body: JSON.stringify(payload) });
+          body: JSON.stringify(payload) }).catch(error => {
+            if (passive && bootstrapSignal.aborted && bootstrapSignal.reason?.name === 'TimeoutError')
+              held.bootstrapRetry = nextRetry(undefined, held.bootstrapRetry);
+            throw error;
+          });
+        held.bootstrapRetry = nextRetry(bootstrap, held.bootstrapRetry);
         if (Number(bootstrap.headers.get('content-length') ?? 0)>65536) { await bootstrap.body?.cancel(); throw Error('Private device authentication response is too large'); }
         const reader=bootstrap.body?.getReader(); if(!reader)throw Error('Invalid model authentication response');
         const chunks:Uint8Array[]=[];let size=0;
@@ -369,9 +409,26 @@ export async function requestPrivateDevice(deps: {
     headers: { ...Object.fromEntries(new Headers(createBearerAuthHeaders(owner.token)).entries()), 'x-aglit-user-email': owner.email, 'x-aglit-client-instance': held.clientId }, randomBytes: n => new Uint8Array(randomBytes(n)), generateNonce: randomUUID,
     signRequest: ({ dataToSign }) => sign('RSA-SHA256', Buffer.from(dataToSign), signing.privateKey).toString('base64'),
   });
+  const recordSyncResult = (result?: Response) => {
+    if (!syncKey) return;
+    const retries = held.syncRetries ??= new Map<string, RetryWindow>();
+    const window = nextRetry(result, retries.get(syncKey));
+    if (window) {
+      if (!retries.has(syncKey) && retries.size >= 32) retries.delete(retries.keys().next().value!);
+      retries.set(syncKey, window);
+    } else retries.delete(syncKey);
+  };
+  if (syncKey) checkRetry(held.syncRetries?.get(syncKey));
+  lifetime.throwIfAborted();
   let response = await fetch(target, { method, redirect: 'error', signal: lifetime,
     headers: { ...prepared.headers, 'content-type': 'application/json',
-      accept: nativeOperation?.stream || operation === 'proxyModelResponses' && (body as { stream?: boolean })?.stream === true ? 'text/event-stream' : 'application/json' }, ...(method === 'GET' ? {} : { body: JSON.stringify(prepared.jsonBody) }) });
+      accept: nativeOperation?.stream || operation === 'proxyModelResponses' && (body as { stream?: boolean })?.stream === true ? 'text/event-stream' : 'application/json' }, ...(method === 'GET' ? {} : { body: JSON.stringify(prepared.jsonBody) }) }).catch(error => {
+      // A caller navigating away is not a failed peer. Only back off a real
+      // deadline, which otherwise appears at the edge as a client disconnect.
+      if (passive && lifetime.aborted && lifetime.reason?.name === 'TimeoutError') recordSyncResult();
+      throw error;
+    });
+  recordSyncResult(response);
   completePhase('send'); waitingPhase = 'download';
   const folderTransfer = operation === 'exchangeFolderSync';
   if (operation === 'openSshTunnel' || operation === 'closeSshTunnel' || folderTransfer) {
@@ -395,7 +452,7 @@ export async function requestPrivateDevice(deps: {
     decrypt: envelope => decryptRemoteSessionPayload(key, envelope) });
   completePhase('decode');
   if (response.status===401) {
-    held.auth=undefined;
+    if (held.auth === auth) held.auth=undefined;
     // Only machine-readable denial identifiers, never response bodies or secrets.
     let reason=rejectionCode?' ('+rejectionCode+')':'';
     try { const denial=await response.json() as {code?:unknown;reason?:unknown;error?:unknown};

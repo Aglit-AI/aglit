@@ -446,6 +446,8 @@ export class DesktopService {
   private deviceThumbnailCaptureHandle: NodeJS.Timeout | null = null;
   private deviceThumbnailInitialCaptureHandle: NodeJS.Timeout | null = null;
   private deviceThumbnailCaptureInFlight = false;
+  private thumbnailFailures = 0;
+  private thumbnailRetryAt = 0;
   private disposedForHmr = false;
 
   private getCaptureIntervalMs(
@@ -681,6 +683,7 @@ export class DesktopService {
     if (
       this.disposedForHmr ||
       this.deviceThumbnailCaptureInFlight ||
+      Date.now() < this.thumbnailRetryAt ||
       !this.desktopCapturerService
     ) {
       return;
@@ -747,6 +750,9 @@ export class DesktopService {
           quality: 100,
           width: 960,
           sessionId: DEVICE_LATEST_FRAME_SESSION_ID,
+          // Ambient Mac capture belongs to the same native owner as WebRTC.
+          // Electron getSources failures also throttle interactive screenshots.
+          nativeOwnerOnly: process.platform === 'darwin',
           allowRetry: false,
         }
       );
@@ -769,8 +775,15 @@ export class DesktopService {
           2
         )
       );
+      this.thumbnailFailures = 0;
+      this.thumbnailRetryAt = 0;
     } catch (error) {
-      console.warn('⚠️ [DesktopService] Failed to capture latest device desktop thumbnail:', error);
+      // Limit only background refresh. Never delay an explicit capture request.
+      this.thumbnailFailures = Math.min(this.thumbnailFailures + 1, 6);
+      const retryMs = Math.min(30 * 60_000,
+        DesktopService.DEVICE_THUMBNAIL_CAPTURE_INTERVAL_MS * 2 ** this.thumbnailFailures);
+      this.thumbnailRetryAt = Date.now() + retryMs;
+      console.warn('[DesktopService] Desktop thumbnail unavailable', { retryMs, error });
     } finally {
       this.deviceThumbnailCaptureInFlight = false;
     }

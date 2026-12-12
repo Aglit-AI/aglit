@@ -29,7 +29,11 @@ export type TeamAdmission = {
   issuedAt: number; signature: string;
 };
 export type PendingTeamAdmission = { admission: TeamAdmission; receivedAt: number };
-type Outbox = { admission: TeamAdmission; delivered: string[] };
+type Outbox = {
+  admission: TeamAdmission;
+  delivered: string[];
+  retries?: Array<{ deviceId: string; failures: number; after: number }>;
+};
 
 const database = 'security/team-admission';
 const outboxOperations = new WeakMap<FileStorageManager, Promise<unknown>>();
@@ -159,26 +163,38 @@ async function deliverOutbox(storage: FileStorageManager, deviceId: string) {
     if (admission.issuerDeviceId !== deviceId || Date.now() - admission.issuedAt > DELIVERY_WINDOW_MS) continue;
     const joinerOpen = Date.now() - admission.issuedAt <= APPROVAL_WINDOW_MS;
     const delivered = new Set(entry.delivered);
+    const retries = new Map(entry.retries?.map(item => [item.deviceId, item] as const));
     let origin: Awaited<ReturnType<typeof teamPeerOrigins>> | undefined;
     try { origin = await teamPeerOrigins(storage, admission.teamId); } catch { /* retry later */ }
     for (const peer of admission.computers) {
       if (!origin || peer.deviceId === deviceId || delivered.has(peer.deviceId)) continue;
       // The joiner only needs it while its local approval window is open.
       if (peer.deviceId === admission.joinerDeviceId && !joinerOpen) continue;
+      const previous = retries.get(peer.deviceId);
+      if (previous && previous.after > Date.now()) continue;
       try {
         const targetPublicKey = pem(peer.publicKey);
         const result = await signedManagedDeviceRequest({ baseUrl: origin({ deviceId: peer.deviceId, publicKey: targetPublicKey }),
           path: teamEnrollmentBroadcastPath(admission.teamId), method: 'POST', deviceId, privateKey,
           targetDeviceId: peer.deviceId, targetPublicKey, body: { type: 'team_admission', admission }, timeoutMs: 10000 }) as { accepted?: unknown };
-        if (result?.accepted === true) delivered.add(peer.deviceId);
-      } catch { /* offline or not updated yet; retry later */ }
+        if (result?.accepted === true) {
+          delivered.add(peer.deviceId);
+          retries.delete(peer.deviceId);
+          continue;
+        }
+      } catch { /* Retry this peer without holding up any of the others. */ }
+      const failures = Math.min(6, (previous?.failures ?? 0) + 1);
+      const limit = peer.deviceId === admission.joinerDeviceId ? 15_000 : 120_000;
+      const delay = Math.min(limit, 5000 * 2 ** (failures - 1));
+      retries.set(peer.deviceId, { deviceId: peer.deviceId, failures,
+        after: Date.now() + Math.round(delay * (0.8 + Math.random() * 0.2)) });
     }
     const remaining = admission.computers.filter(peer => peer.deviceId !== deviceId && !delivered.has(peer.deviceId) &&
       (peer.deviceId !== admission.joinerDeviceId || joinerOpen));
     receipts.set(admission.signature, [...delivered]);
-    if (remaining.length) next.push({ admission, delivered: [...delivered] });
+    if (remaining.length) next.push({ admission, delivered: [...delivered], retries: [...retries.values()] });
   }
-  await storage.put(database, 'outbox', next);
+  if (JSON.stringify(next) !== JSON.stringify(outbox)) await storage.put(database, 'outbox', next);
   return receipts;
 }
 
