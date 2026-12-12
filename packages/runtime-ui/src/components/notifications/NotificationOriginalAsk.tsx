@@ -9,6 +9,7 @@ import { resolveRuntimeChatConversation } from '../chat/dialog/runtimeChatRespon
 import { getChatCardBubbleClass, UserCard } from '../chat/text/ChatCard';
 import { resolveMessageSenderLabel } from '../chat/text/messageAuthor';
 import { ChatMessageSender, isDesktopRestartNotice, resolveMessageContentText, type AssistantChainMessage } from '../chat/text/TextMessageItem';
+import { hasAttributionHeader, readableToolMessage } from '../chat/tool-previews/readable-tool-summary';
 import type { ChatScope } from './ChatScreenStage';
 
 type AskScope = ChatScope & { taskId?: string };
@@ -44,13 +45,14 @@ const createPromptIntro = 'You are being invoked via `p1_chat`. Answer the reque
 const createPromptOutro = '\n\nRespond with the best possible answer referencing the attachments when helpful.';
 const createPromptRequest = '\n\nUser Request:\n';
 
-function readMessageText(value: string) {
+function readMessageText(raw: string) {
+  const value = readableToolMessage(raw);
   if (!value.startsWith(createPromptIntro)) return value;
   const requestStart = value.indexOf(createPromptRequest, createPromptIntro.length);
   if (requestStart === -1 || !value.endsWith(createPromptOutro)) return '';
   const request = value.slice(requestStart + createPromptRequest.length, -createPromptOutro.length);
   const attachmentStart = request.search(/\n\nAttachments:\n\nAttachment 1: /);
-  return attachmentStart < 0 ? request : request.slice(0, attachmentStart);
+  return readableToolMessage(attachmentStart < 0 ? request : request.slice(0, attachmentStart));
 }
 
 function readRequestTurn(message: AssistantChainMessage) {
@@ -60,7 +62,7 @@ function readRequestTurn(message: AssistantChainMessage) {
       source === 'hidden_queued_user_message' || source === 'task_provider_recovery' ||
       source === 'native_user_input_pending' || source === 'pending_todo_automation' || source === 'task_lifecycle' ||
       source === 'tool_rejection_reason' || source === 'agent_tool_withdrawal' || source === 'user_tool_execution') return;
-  const text = stripPastedTags(readMessageText(resolveMessageContentText(message.content).trim())).trim();
+  const text = stripPastedTags(readMessageText(resolveMessageContentText(message.content))).trim();
   if (/^Hint:\s/.test(text) || isDesktopRestartNotice({ role: message.role, content: text })) return;
   const body = text || message.attachments?.map(attachment => attachment.name).filter(Boolean).join(', ');
   if (!body) return;
@@ -186,7 +188,7 @@ function readScopedTaskInstructions(task: TaskLineage, scope: ChatScope): Origin
       tool?.toolId !== 'p1_chat' || tool.employeeId !== scope.employeeId ||
       tool.arguments?.action !== 'send_message' || typeof tool.arguments.message !== 'string') return;
   const text = stripPastedTags(readMessageText(tool.arguments.message)).trim().replace(/\s+/g, ' ');
-  if (text) return { kind: 'task-instructions', sender: 'Task instructions', text };
+  if (text && !hasAttributionHeader(text)) return { kind: 'task-instructions', sender: 'Task instructions', text };
 }
 
 export async function readOriginalAsk(scope: AskScope, signal: AbortSignal,
@@ -207,7 +209,12 @@ export async function readOriginalAsk(scope: AskScope, signal: AbortSignal,
       return undefined;
     });
     if (hop === 0) agentName = chat?.agentName;
-    const message = chat?.message;
+    // Older peers can return a flattened or truncated attribution header.
+    // Keep the original turn selected. Never use its prose to name a sender
+    // or substitute a later follow-up for the original request.
+    const unreadable = Boolean(chat?.message && hasAttributionHeader(chat.message.text));
+    if (unreadable) unavailable = true;
+    const message = unreadable ? undefined : chat?.message;
     if (current.creation) return { agentName, message, unavailable };
     taskId = current.taskId ?? chat?.taskId ?? taskId;
     if (chat?.predecessor) {
@@ -254,7 +261,7 @@ export async function readOriginalAsk(scope: AskScope, signal: AbortSignal,
         return { agentName, message, unavailable: false };
       unavailable = true;
     }
-    if (!reachedReassignmentOrigin && task && !chat) {
+    if (!reachedReassignmentOrigin && task && (!chat || unreadable)) {
       // The authenticated task record can describe the assignment even while
       // the transcript is unavailable. Its instructions are editable.
       const instructions = readScopedTaskInstructions(task, current);
