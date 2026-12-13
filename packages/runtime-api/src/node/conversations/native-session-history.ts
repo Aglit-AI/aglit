@@ -1369,6 +1369,11 @@ async function listNativeEmployeeConversations(storage: FileStorageManager, empl
               nativeSourceSessionId: scope.sourceSessionId,
               ...(metadata.externalProviderImport ? { importedFromProvider: metadata.externalProviderImport.provider } : {}),
               nativeSelected: selected,
+              // Only the bound thread inherited the task. A return trip creates a
+              // new session even on the same device. Do not expose the other owners.
+              ...(selected && metadata.taskId && Array.isArray(metadata.taskReassignmentHistory) &&
+                metadata.taskReassignmentHistory.at(-1)?.destination?.sessionId === scope.sourceSessionId
+                ? { taskHandoffDepth: metadata.taskReassignmentHistory.length } : {}),
               nativeHistoryReadOnly: !canResumeNativeHistory(scope, selected),
               ...(foreign ? foreignHistoryContext(foreign.scope) : {}),
               ...(metadata.participantEmails ? { participantEmails: metadata.participantEmails } : {}),

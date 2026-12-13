@@ -90,6 +90,7 @@ import {
   matchesRecentChatParticipants,
   matchesRecentChatScope,
   matchesRecentChatSearch,
+  oneChatPerTask,
   recentChatTaskMetadata,
 } from './recentChatFilters';
 import { resolveSessionAssetSrc, SecureImage } from './shared/SecureMedia';
@@ -1814,7 +1815,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   ]);
   const visibleDisplaySummaries = React.useMemo(
     () =>
-      displaySummaries.filter(entry => {
+      oneChatPerTask(displaySummaries.filter(entry => {
         if (
           !matchesRecentChatScope(entry.summary, employeeScope) ||
           !matchesParticipants(entry.summary) ||
@@ -1852,9 +1853,10 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           previewParts.latestMessage ?? previewParts.fallbackText ?? previewParts.firstMessage ?? ''
         );
         return Boolean(previewText);
-      }),
+      }), taskPresentationBySessionId),
     [
       conversations,
+      taskPresentationBySessionId,
       displaySummaries,
       matchesParticipants,
       includeTaskConversations,
@@ -2289,7 +2291,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     Number(ticketId?.toLowerCase() === normalizedSearchQuery);
   const filteredSearchResults =
     normalizedSearchQuery
-      ? [
+      ? oneChatPerTask([
           ...new Map(
             [
               ...displaySummaries
@@ -2343,9 +2345,9 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
               getLastMessageActivityMs(summary, undefined, conversations[summary.id])
             )
           )
-            ? [{ result, ticketId: searchTicketIdFor(result, summary) }]
+            ? [{ result, summary, ticketId: searchTicketIdFor(result, summary) }]
             : [];
-        })
+        }), taskPresentationBySessionId)
           .sort((left, right) => exactSearchTicketMatch(right.ticketId) - exactSearchTicketMatch(left.ticketId))
       : [];
 
