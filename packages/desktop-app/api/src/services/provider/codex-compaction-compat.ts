@@ -126,7 +126,7 @@ export function codexCompactionSummaryRequest(model: string, input: unknown, con
     if (typeof entry?.type !== 'string' || !/_call(?:_output)?$/.test(entry.type)) return item;
     return textMessage('user', 'Earlier tool transcript (context only):\n' + JSON.stringify(entry));
   });
-  return { model, input: transcript, ...(connection_id ? { connection_id } : {}), instructions: summaryInstructions, stream: false, store: false };
+  return { model, input: transcript, ...(connection_id ? { connection_id } : {}), instructions: summaryInstructions, stream: true, store: false };
 }
 
 export type CodexCompactionSummary = { id: string; summary: string; usage?: unknown };
@@ -152,8 +152,28 @@ export async function readCodexCompactionSummary(upstream: Response): Promise<Co
     await reader.cancel().catch(() => undefined);
     reader.releaseLock();
   }
-  let completed;
-  try { completed = record(JSON.parse(text)); } catch { return { reason: 'response is not JSON' }; }
+  let completed: Record<string, unknown> | undefined;
+  try {
+    // Some connections only accept streaming requests. Only trust the terminal
+    // response, never a partial delta or a tool event from an interrupted stream.
+    if (/^(?:event:|data:|:)/.test(text.trimStart())) {
+      for (const frame of text.split(/\r?\n\r?\n/)) {
+        const data = frame.split(/\r?\n/).filter(line => line.startsWith('data:'))
+          .map(line => line.slice(5).trimStart()).join('\n');
+        if (!data || data === '[DONE]') continue;
+        const event = record(JSON.parse(data));
+        if (event?.type === 'response.completed') {
+          completed = record(event.response);
+          break;
+        }
+        if (event?.type === 'response.failed' || event?.type === 'response.incomplete' ||
+            event?.type === 'error') return { reason: event.type };
+      }
+      if (!completed) return { reason: 'summary stream ended before completion' };
+    } else {
+      completed = record(JSON.parse(text));
+    }
+  } catch { return { reason: 'invalid summary response' }; }
   if (completed?.status !== 'completed' || typeof completed.id !== 'string' || !completed.id || !Array.isArray(completed.output)) {
     const details = record(completed?.incomplete_details)?.reason ?? record(completed?.error)?.message ?? record(completed?.error)?.code;
     return { reason: `status ${String(completed?.status ?? 'missing')}${typeof details === 'string' ? ` (${details.slice(0, 200)})` : ''}` };
