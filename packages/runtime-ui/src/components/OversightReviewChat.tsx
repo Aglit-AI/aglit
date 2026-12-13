@@ -76,7 +76,8 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
   // Bound both reads together. Desktop IPC can outlive cancellation, so also
   // stop waiting locally. Never race or replay the completion write.
   const checkReview = async (parent?: AbortSignal) => {
-    const deadline = AbortSignal.timeout(25_000);
+    // Cold cross-device reads can take over 30 seconds for the pair.
+    const deadline = AbortSignal.timeout(60_000);
     const signal = parent ? AbortSignal.any([parent, deadline]) : deadline;
     signal.throwIfAborted();
     let abort!: () => void;
