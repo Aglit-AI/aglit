@@ -45,7 +45,7 @@ export function desktop(root:ShadowRoot, identity:string) {
   const css=document.createElement('style');
   css.textContent=`
 section{position:relative;isolation:isolate;background:${colors.sky};container-type:size}
-#home{flex:1;min-height:0;position:relative;isolation:isolate;overflow:hidden;background:radial-gradient(circle at 79% 31%,${colors.sun} 0 min(12cqw,18cqh),transparent calc(min(12cqw,18cqh) + 1px))}
+#home{flex:1;min-height:0;position:relative;isolation:isolate;overflow:clip;background:radial-gradient(circle at 79% 31%,${colors.sun} 0 min(12cqw,18cqh),transparent calc(min(12cqw,18cqh) + 1px))}
 #home:before,#home:after,#home .hills:before{content:'';position:absolute;z-index:-1;width:100%;height:110%;border-radius:14%;background:${colors.far};transform:rotate(-28deg);top:55%;left:-35%}
 #home:after{background:${colors.near};transform:rotate(27deg);top:61%;left:36%}
 #home .hills:before{background:${colors.foreground};transform:rotate(-13deg);top:83%;left:-14%}
@@ -73,7 +73,7 @@ main header button:hover{color:#202833}
 main header button:nth-child(1){--c:#ff6058}
 main header button:nth-child(2){--c:#febc2e}
 main header button:nth-child(3){--c:#29c840}
-#browser iframe{flex:1;min-height:0}
+#browser iframe{flex:1;min-height:0;min-width:0;width:100%}
 #browser input{font:13px system-ui}
 #browser [role=alert]{padding:8px 12px;color:#ffd39a}
 #editor{display:grid;grid-template-columns:minmax(130px,21%) 1fr;grid-template-rows:auto 1fr}

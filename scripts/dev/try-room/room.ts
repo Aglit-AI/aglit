@@ -184,6 +184,25 @@ const choices = {type:'object',properties:{
   action:{type:'string',enum:actions},argument:{type:'string'},
 },required:['action','argument'],additionalProperties:false};
 
+function approveCommand(command:string,signal:AbortSignal) {
+  signal.throwIfAborted();
+  const dialog=document.createElement('dialog');
+  dialog.style.cssText='max-width:min(440px,90vw);padding:22px;color:#f4f7fb;background:#182633;border:1px solid #587388;border-radius:16px;font:14px system-ui';
+  dialog.innerHTML='<strong>Run in Alpine Linux?</strong><p>Gemini Nano proposed this command. Changes in /project are shared with the room.</p><pre style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:35vh;overflow:auto;background:#0c131c;padding:14px"></pre><form method="dialog" style="display:flex;justify-content:end;gap:16px"><button value="no" autofocus>Cancel</button><button value="yes" style="background:#87e6ce;color:#122431;padding:8px 16px;border-radius:8px">Run command</button></form>';
+  dialog.querySelector('pre')!.textContent=command;
+  const cancel=()=>dialog.close('no');
+  return new Promise<boolean>(resolve=>{
+    signal.addEventListener('abort',cancel,{once:true});
+    dialog.onclose=()=>{
+      signal.removeEventListener('abort',cancel);
+      dialog.remove();
+      resolve(dialog.returnValue==='yes');
+    };
+    document.body.append(dialog);
+    dialog.showModal();
+  });
+}
+
 async function computerTurn(request:string, signal:AbortSignal, tool:Tool, prompt:Prompt) {
   const snapshot=files(), base=revision();
   const names=Object.keys(snapshot);
@@ -216,7 +235,7 @@ async function computerTurn(request:string, signal:AbortSignal, tool:Tool, promp
     const command=String(plan.argument||'').trim();
     if(!command || command.length>1600 || /[\u0000-\u0008\u202a-\u202e\u2066-\u2069]/.test(command)) throw Error('Invalid command from Nano.');
     if(!/^(?:uname(?: -[asrm]+)?|pwd|whoami|id|date|uptime|ls(?: -[lah]+)?|df -h|free -m|cat \/etc\/(?:os-release|alpine-release))$/.test(command) &&
-        !confirm('Run this Gemini Nano command inside Linux? Changes in /project are shared.\n\n'+command)) return 'Command declined.';
+        !await approveCommand(command,signal)) return 'Command declined.';
     result=await tool({action,command},()=>terminal(command,signal));
   } else if(action==='files_list') {
     result=await tool({action,path:'/project'},async()=>names.join('\n'));
@@ -257,6 +276,11 @@ async function askComputer(request:string, signal:AbortSignal, tool:Tool) {
 export async function answer(_id:string, input:string, signal:AbortSignal, tool:Tool) {
   const text = input.trim();
   const lower = text.toLowerCase().replace(/[.!]$/, '');
+  if(guest && /\b(?:summarize|browse|visit|open|fetch|read)\b/i.test(text) &&
+      /\b(?:https?:\/\/(?!localhost[:/]|127\.0\.0\.1[:/])|(?:[\w-]+\.)+(?:com|org|net|ai|edu|gov)\b)/i.test(text) &&
+      !Object.keys(files()).some(name=>text.includes(name))) {
+    return 'This Linux guest is offline. Save the page text in Files as article.txt and ask “Summarize article.txt”.';
+  }
   const windowRequest=/^(?:please |can you )?(open|show|close|minimize|maximize|restore|launch) (?:the )?(terminal|files|browser)(?: window| app)?\??$/.exec(lower);
   if(guest && windowRequest) {
     const app=windowRequest[2] as Control['app'];
