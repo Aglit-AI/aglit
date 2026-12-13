@@ -65,9 +65,13 @@ export const recordTeamTokens = (path: string, teamId: string, tokens: number, n
   }
 };
 
-/** Earliest time the oldest counted usage leaves the window (Retry-After hint). */
-export const teamQuotaRetryAfterSeconds = (path: string, teamId: string, now = Date.now()): number => {
+export const teamQuotaRetryAfterSeconds = (path: string, teamId: string, dailyTokenLimit: number, now = Date.now()): number => {
   load(path);
-  const oldest = prune(teamId, now)[0]?.[0];
-  return oldest === undefined ? 60 : Math.max(60, Math.ceil((oldest + WINDOW_MS - now) / 1000));
+  const events = prune(teamId, now);
+  let remaining = events.reduce((total, [, tokens]) => total + tokens, 0);
+  for (const [timestamp, tokens] of events) {
+    remaining -= tokens;
+    if (remaining < dailyTokenLimit) return Math.max(1, Math.ceil((timestamp + WINDOW_MS - now) / 1000));
+  }
+  return 60;
 };

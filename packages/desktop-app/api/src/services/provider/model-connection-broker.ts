@@ -268,9 +268,19 @@ async function prepareUserModelConnectionBrokerNow(storage: FileStorageManager) 
         }
         response = result.response;
       }
-      // The provider's own retry-after reaches the chat's model client with its answer.
-      const retryAfter = response.headers.get('retry-after');
-      res.writeHead(response.status,{'content-type':response.headers.get('content-type')??'application/json',
+      let clientStatus = response.status;
+      if (clientStatus === 429 && response.headers.get('content-type')?.includes('application/json')) {
+        const denial = await response.clone().json().catch(() => null) as {
+          error?: { type?: string; code?: string; fallback_allowed?: boolean };
+        } | null;
+        const error = denial?.error;
+        if (error?.type === 'aglit_model_proxy_error' && error.fallback_allowed === false &&
+            (error.code === 'team_quota_exhausted' || error.code === 'team_user_quota_exhausted')) {
+          clientStatus = 422;
+        }
+      }
+      const retryAfter = clientStatus === response.status ? response.headers.get('retry-after') : null;
+      res.writeHead(clientStatus,{'content-type':response.headers.get('content-type')??'application/json',
         ...(retryAfter && /^[\x20-\x7e]{1,64}$/.test(retryAfter) ? {'retry-after':retryAfter} : {})});
       if(!response.body)throw Error('Model response missing');
       for await(const bytes of response.body as any){if(!res.write(bytes))await new Promise<void>((resolve,reject)=>{

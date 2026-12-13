@@ -6,7 +6,7 @@ import {
   readLatestSessionUserSequence,
   readRecentSessionTimelineEntries,
 } from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
-import { readCodexTurnFailure } from '@aglit-ai/runtime-api/node/conversations/codex-failure-state';
+import { readCodexTurnFailure, recordCodexFailureEvent } from '@aglit-ai/runtime-api/node/conversations/codex-failure-state';
 import type { PendingUserMessageService } from './pending-user-message-service';
 import type { FollowUpDispatcher, FollowUpIntent } from './follow-up-dispatcher';
 import { TODO_AUTOMATION_SOURCE, queuePendingTodoFollowUp } from './pending-todo-follow-up';
@@ -58,6 +58,7 @@ type RecoveryOptions = {
   employeeId: string;
   sessionId: string;
   sessionPath: string;
+  unexpectedExit?: { since: number; reason: string };
   mailbox: Pick<PendingUserMessageService, 'queue' | 'hasPending'>;
   dispatcher: () => Promise<Pick<FollowUpDispatcher, 'prepare' | 'ready' | 'dispatch' | 'forget'>>;
   /** Stop, pause, approval, input and ownership checks; re-read immediately before queueing. */
@@ -73,8 +74,14 @@ type RecoveryOptions = {
  * or one that outlasts the retries, gets the rate-limited pending-todo hint instead.
  */
 export function recoverFailedTurn(options: RecoveryOptions): 'retry' | 'hint' | null {
-  const { sessionId, sessionPath } = options;
-  const failure = readCodexTurnFailure(sessionPath, FAILURE_MAX_AGE_MS);
+  const { sessionId, sessionPath, unexpectedExit } = options;
+  let failure = readCodexTurnFailure(sessionPath, unexpectedExit ? Number.MAX_SAFE_INTEGER : FAILURE_MAX_AGE_MS);
+  if (unexpectedExit && (!failure || failure.at < unexpectedExit.since)) {
+    recordCodexFailureEvent(sessionPath, {
+      type: 'turn.failed', message: `Provider invocation failed: ${unexpectedExit.reason}`,
+    });
+    failure = readCodexTurnFailure(sessionPath, FAILURE_MAX_AGE_MS);
+  }
   if (!failure || handledFailures.get(sessionId) === failure.at) return null;
   handledFailures.set(sessionId, failure.at);
   if (handledFailures.size > 512) handledFailures.delete(handledFailures.keys().next().value!);

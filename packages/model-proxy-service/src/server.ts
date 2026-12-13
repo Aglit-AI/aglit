@@ -5458,9 +5458,12 @@ const handleProxyRequest = async (
     if (req.method === 'POST' && config.teamUsagePath && teamScope.dailyTokenLimit !== UNLIMITED_TEAM_TOKENS &&
         teamTokensUsed(config.teamUsagePath, teamScope.teamId) >= teamScope.dailyTokenLimit) {
       poolRejectionReason = 'team_quota_exhausted';
-      res.setHeader('Retry-After', String(teamQuotaRetryAfterSeconds(config.teamUsagePath, teamScope.teamId)));
+      const now = Date.now();
+      const retrySeconds = teamQuotaRetryAfterSeconds(config.teamUsagePath, teamScope.teamId, teamScope.dailyTokenLimit, now);
+      const retryAt = new Date(now + retrySeconds * 1000).toUTCString();
+      res.setHeader('Retry-After', String(retrySeconds));
       json(res, 429, { error: { type: 'aglit_model_proxy_error', code: 'team_quota_exhausted',
-        message: 'This team has used its daily Aglit Account Pool allowance.', fallback_allowed: false } });
+        message: `This team has used its rolling 24-hour Aglit Account Pool allowance. Try again after ${retryAt}.`, fallback_allowed: false } });
       return;
     }
     if (!config.teamUsagePath) {
