@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { BookOpen, Box, Check, ChevronDown, Copy, Download, Terminal } from 'lucide-react';
+import { BookOpen, Box, Check, ChevronDown, Copy, Terminal } from 'lucide-react';
 import { DesktopPlatformIcon } from '../../../runtime-ui/src/components/chat/shared/DesktopPlatformIcon';
 import androidPlatformIcon from '../assets/android-platform.svg?inline';
 import { CustomerDownloadButton } from './CustomerDownloadButton';
@@ -53,9 +53,9 @@ export function HomeHeroNavigation({ consoleHref, consolePending, onConsoleInten
 }) {
   return (
     <div className="home-hero-navigation">
-      <a href="#try-aglit" className="home-hero-action-button">
-        <Download size={16} aria-hidden="true" />
-        Setup
+      <a href="/docs/" className="home-hero-action-button">
+        <BookOpen size={16} aria-hidden="true" />
+        Docs
       </a>
       <a
         href={consolePending ? undefined : consoleHref}
@@ -76,10 +76,6 @@ export function HomeHeroNavigation({ consoleHref, consolePending, onConsoleInten
       >
         <Terminal size={16} aria-hidden="true" />
         {consolePending ? 'Opening Console…' : 'Console'}
-      </a>
-      <a href="/docs/" className="home-hero-action-button">
-        <BookOpen size={16} aria-hidden="true" />
-        Docs
       </a>
     </div>
   );
