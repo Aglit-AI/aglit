@@ -4,7 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const yaml = require('./types-tooling.cjs').load('yaml');
 const {
-  generateOpenApiTypescriptContent,
+  generatePublicApiTypescriptContent,
   writeFileIfChanged,
 } = require('./run-openapi-typescript');
 
@@ -302,13 +302,13 @@ function isPublicApiClientRoute(route, exposureConfig) {
   return exposureConfig.includePrefixes.some(prefix => openApiPath.startsWith(prefix));
 }
 
-function generateTypes() {
+async function generateTypes() {
   if (!fs.existsSync(schemaPath)) {
     throw new Error(`Public API schema not found at ${schemaPath}`);
   }
 
   ensureDirectoryExists(outputPath);
-  const generatedContent = generateOpenApiTypescriptContent({ rootDir, schemaPath });
+  const generatedContent = await generatePublicApiTypescriptContent({ rootDir, schemaPath });
   const spec = yaml.parse(fs.readFileSync(schemaPath, 'utf8'));
   const routeDefinitions = buildRouteDefinitions(spec);
   const exposureConfig = readPublicApiClientExposureConfig(spec);
@@ -495,4 +495,7 @@ ${clientRouteTypeMetadata
 }
 
 require('./sync-pipeline-config-schema.cjs').syncPipelineConfigSchema();
-generateTypes();
+generateTypes().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});

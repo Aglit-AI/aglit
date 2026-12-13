@@ -1,6 +1,8 @@
 'use strict';
-const {execFileSync} = require('node:child_process');
+const {execFile} = require('node:child_process');
+const run = require('node:util').promisify(execFile);
 const {PRIVATE_DEV_API_HEALTH_TIMEOUT_MS} = require('./private-dev-api-health.cjs');
+const options = {encoding: 'utf8', timeout: PRIVATE_DEV_API_HEALTH_TIMEOUT_MS};
 
 // Agle also hosts the Staging Pipeline controller and Staging Computer Use. On
 // 2026-11-19 the local Worker stranded loopback connections between workerd and
@@ -12,34 +14,42 @@ const {PRIVATE_DEV_API_HEALTH_TIMEOUT_MS} = require('./private-dev-api-health.cj
 // How many of the largest socket groups the restart log line names.
 const REPORTED_SOCKET_GROUPS = 8;
 
-function ephemeralPortCount() {
-  const read = name => Number(execFileSync('sysctl', ['-n', name], {encoding: 'utf8', timeout: PRIVATE_DEV_API_HEALTH_TIMEOUT_MS}).trim());
-  return read('net.inet.ip.portrange.last') - read('net.inet.ip.portrange.first') + 1;
+async function ephemeralPortCount() {
+  const {stdout} = await run('sysctl', ['-n', 'net.inet.ip.portrange.first', 'net.inet.ip.portrange.last'], options);
+  const [first, last] = stdout.trim().split(/\s+/).map(Number);
+  if (!(first > 0 && first <= last && last <= 65535)) throw Error('Invalid ephemeral port range');
+  return last - first + 1;
 }
 
-function processTree(rootPid) {
+// The supervisor also accepts API connections. Never block its event loop
+// on diagnostics, especially when macOS is paging under memory pressure.
+async function processTree(rootPid) {
+  const {stdout} = await run('ps', ['-axo', 'pid=,ppid='], options);
+  const children = new Map();
+  for (const line of stdout.trim().split('\n')) {
+    const [pid, parent] = line.trim().split(/\s+/).map(Number);
+    if (!Number.isSafeInteger(pid) || pid <= 0) continue;
+    if (!children.has(parent)) children.set(parent, []);
+    children.get(parent).push(pid);
+  }
   const tree = [rootPid];
   for (let index = 0; index < tree.length; index++) {
-    let children = '';
-    try {
-      children = execFileSync('pgrep', ['-P', String(tree[index])], {encoding: 'utf8', timeout: PRIVATE_DEV_API_HEALTH_TIMEOUT_MS});
-    } catch (error) {
-      if (error.status !== 1) throw error; // pgrep exits 1 when there are no children.
-    }
-    for (const pid of children.split('\n').filter(Boolean).map(Number)) if (!tree.includes(pid)) tree.push(pid);
+    for (const pid of children.get(tree[index]) ?? []) if (!tree.includes(pid)) tree.push(pid);
   }
   return tree;
 }
 
 /** Count TCP sockets held by the Worker process tree; summarize the largest groups. */
-function inspectPrivateDevApiSockets(rootPid, limit = Math.floor(ephemeralPortCount() / 2)) {
+async function inspectPrivateDevApiSockets(rootPid, limit) {
+  limit ??= Math.floor(await ephemeralPortCount() / 2);
+  const pids = await processTree(rootPid);
   let output = '';
   try {
-    output = execFileSync('lsof', ['-nP', '-a', '-p', processTree(rootPid).join(','), '-iTCP', '-F', 'cnT'],
-      {encoding: 'utf8', timeout: PRIVATE_DEV_API_HEALTH_TIMEOUT_MS, maxBuffer: 64 << 20});
+    output = (await run('lsof', ['-nP', '-a', '-p', pids.join(','), '-iTCP', '-F', 'cnT'],
+      {...options, maxBuffer: 64 << 20})).stdout;
   } catch (error) {
     // lsof exits 1 when the tree holds no TCP sockets.
-    if (error.status !== 1 || error.stdout === undefined) throw error;
+    if (error.code !== 1 || error.stdout === undefined) throw error;
     output = error.stdout;
   }
   let command = '?', name = null, count = 0;
