@@ -7,7 +7,8 @@ import { join, extname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { WebSocketServer } from 'ws';
-import local from './local-model.cjs';
+const linux = process.env.AGLIT_UNKERNEL === '1';
+const local = linux ? {name:'',ask:async()=>{throw Error('This instance only uses on-device inference.')}} : (await import('./local-model.cjs')).default;
 import { context, fields, initial, valid } from './project.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
@@ -15,7 +16,7 @@ const root = resolve(here, '../../..');
 const output = join(homedir(), '.aglit-ai/development/try-room');
 const dist = join(output, 'console');
 const revision = readFileSync(join(output, 'revision'), 'utf8').trim();
-const port = 43768;
+const port = linux ? 43770 : 43768;
 const origins = new Map([['127.0.0.1:' + port, 'http://127.0.0.1:' + port]]);
 if (process.env.TRY_ORIGIN) {
   const url = new URL(process.env.TRY_ORIGIN);
@@ -30,7 +31,7 @@ const stub = join(here, 'no-native.ts');
 const bundle = await build({
   absWorkingDir: here, entryPoints: ['bridge.ts', 'shell.ts'], outdir: 'bundle',
   platform: 'browser', target: 'es2022', write: false, bundle: true, minify: true, jsx: 'automatic',
-  define: {'process.env.NODE_ENV': '"production"', TRY_MODEL: JSON.stringify(local.name || ''), TRY_ORIGIN: JSON.stringify(process.env.TRY_ORIGIN || '')},
+  define: {TRY_LINUX: JSON.stringify(linux), 'process.env.NODE_ENV': '"production"', TRY_MODEL: JSON.stringify(local.name || ''), TRY_ORIGIN: JSON.stringify(process.env.TRY_ORIGIN || '')},
   alias: {'node:zlib': join(mobile, 'unsupportedCompression.ts')},
   plugins: [{name: 'browser-room', setup(builder) {
     builder.onResolve({filter: /^@aglit-ai\/types\/generated\/runtime-api-types$/},
@@ -60,6 +61,26 @@ for (const dir of ['', 'assets', 'icons']) {
   }
 }
 
+if (linux) {
+  const runtime = join(homedir(),'.aglit-ai/development/unkernel');
+  for(const [url,file,hash] of [
+    ['/kernel/alpine.erofs','v0.3.0-261211-8c60aa6/alpine.erofs','562fe5903b78ff621cb06ba89c16a07a62eb951fbbad3a2873975a09541c28bc'],
+    ['/kernel/extras.apk','extras.apk','6639907b8f56df44fa49efae5f28bdccd51af63db3b8e829d14ae480901a23bb'],
+  ]) {
+    const bytes=readFileSync(join(runtime,file));
+    if(createHash('sha256').update(bytes).digest('hex')!==hash) throw Error(file);
+    assets.set(url,{bytes,type:'application/octet-stream'});
+  }
+  const sdk = join(homedir(),'.aglit-ai/development/unkernel/package/dist');
+  assets.set('/unkernel.mjs',{type:'text/javascript',file:join(here,'unkernel.mjs')});
+  for (const dir of ['', '_chunks']) {
+    for (const name of readdirSync(join(sdk,dir))) {
+      if (!/\.(mjs|wasm)$/.test(name) || /^(node|cli)/.test(name)) continue;
+      assets.set(join('/kernel',dir,name),{type:name.endsWith('.wasm')?'application/wasm':'text/javascript',file:join(sdk,dir,name)});
+    }
+  }
+}
+
 const server = createServer((req, res) => {
   const origin = origins.get(req.headers.host);
   const path = req.url.split('?')[0];
@@ -68,10 +89,28 @@ const server = createServer((req, res) => {
     res.writeHead(404);
     return res.end();
   }
-  const policy = "default-src 'none'; script-src 'self' " + hashes + "; style-src 'self' 'unsafe-inline'; " +
+  let policy = "default-src 'none'; script-src 'self' " + hashes + "; style-src 'self' 'unsafe-inline'; " +
     "img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' blob:; connect-src 'self' blob: " +
     origin.replace(/^http/, 'ws') + "; worker-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
-  res.writeHead(200, {
+  if(linux) {
+    policy = policy.replace("worker-src 'self'", "worker-src 'self' blob:").replace("script-src 'self'", "script-src 'self' 'wasm-unsafe-eval'");
+    res.setHeader('Cross-Origin-Opener-Policy','same-origin');
+    res.setHeader('Cross-Origin-Embedder-Policy','require-corp');
+  }
+  let range;
+  if (linux && path==='/kernel/alpine.erofs') {
+    res.setHeader('Accept-Ranges','bytes');
+    if (req.headers.range) {
+      const match=/^bytes=(\d+)-(\d*)$/.exec(req.headers.range);
+      const size=asset.bytes.length;
+      const start=Number(match?.[1]), end=Math.min(Number(match?.[2] || size-1),size-1);
+      if (!match || start>end) return res.writeHead(416).end();
+      range=asset.bytes.subarray(start,end+1);
+      res.setHeader('Content-Range','bytes '+start+'-'+end+'/'+size);
+    }
+    res.setHeader('Content-Length',range?.length ?? asset.bytes.length);
+  }
+  res.writeHead(range?206:200, {
     'Content-Type': asset.type, 'Cache-Control': path.startsWith('/assets/') ? 'private, max-age=3600' : 'no-store',
     'Content-Security-Policy': path === '/shell.js' ? "default-src 'none'; connect-src 'none'" : policy,
     'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Console-Revision': revision,
@@ -79,7 +118,7 @@ const server = createServer((req, res) => {
   });
   if (req.method === 'HEAD') res.end();
   else if (asset.file) createReadStream(asset.file).on('error', () => res.destroy()).pipe(res);
-  else res.end(asset.bytes);
+  else res.end(range ?? asset.bytes);
 });
 
 const rooms = new Map();
