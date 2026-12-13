@@ -161,8 +161,8 @@ function pipelineInventory(project: Project, identityKey: unknown, account: unkn
       // previous notice. Unrelated offline devices cannot resurrect it.
       const prior = client.getQueryData<{ snapshots: ReleaseNoticeSnapshot[] }>(queryKey)?.snapshots ?? [];
       const controllerKey = (computer: Computer) => JSON.stringify([computer.deviceId, computer.employeeId]);
-      const failed = new Set(results.flatMap((result, index) => result.status === 'rejected'
-        ? [controllerKey(project.pipelineComputers[index])] : []));
+      const failedComputers = project.pipelineComputers.filter((_, index) => results[index].status === 'rejected');
+      const failed = new Set(failedComputers.map(controllerKey));
       const retained = prior.filter(({ pipelineId, controller }) => {
         if (ambiguous.has(pipelineId)) return false;
         const current = pipelines.get(pipelineId);
@@ -182,7 +182,7 @@ function pipelineInventory(project: Project, identityKey: unknown, account: unkn
           notice: { kind, key, title, deviceId, requestedAt } });
       }
       return { snapshots, retained, pipelines: resolved, permissions: { manage: resolved.some(pipeline => pipeline.canPromote) },
-        unavailable: missingController || ambiguous.size > 0 || results.some(result => result.status === 'rejected') };
+        failedComputers, unavailable: missingController || ambiguous.size > 0 || failedComputers.length > 0 };
     },
   };
 }
@@ -250,7 +250,7 @@ export function DeploysTab({ blockedPipelines, onNavigate }: {
     enabled: enabled && Boolean(selected), staleTime: 30_000, refetchInterval: 60_000, retry: false,
     queryFn: async ({ signal }) => {
       const project = selected;
-      if (!project) return { steps: [], candidates: [], unavailable: false };
+      if (!project) return { steps: [], candidates: [], failedComputers: [], unavailable: false };
       const data = await queryClient.fetchQuery(pipelineInventory(project, identity.key, account));
       const pipelines = data.pipelines as Array<Record<string, any>>;
       const steps: StepRow[] = pipelines.flatMap(pipeline => {
@@ -278,9 +278,16 @@ export function DeploysTab({ blockedPipelines, onNavigate }: {
       const readiness = data.permissions?.manage === true
         ? await readReleaseCandidates(data.pipelines as ReleasePipeline[], hidden(project), signal)
         : { candidates: [], unavailable: false };
-      return { steps, ...readiness, unavailable: data.unavailable || readiness.unavailable };
+      return { steps, ...readiness, failedComputers: data.failedComputers, unavailable: data.unavailable || readiness.unavailable };
     },
   });
+  const retryHistory = async () => {
+    if (!selected) return;
+    // A partial inventory is cached as a successful read. Retry must reach the devices.
+    const inventory = pipelineInventory(selected, identity.key, account);
+    await queryClient.invalidateQueries({ queryKey: inventory.queryKey, exact: true, refetchType: 'none' });
+    await history.refetch();
+  };
   const promote = async (candidate: ReleaseCandidate, requestId: string) => {
     if (!selected) throw new Error('Choose a project before promoting.');
     const latest = queryClient.getQueryState<NonNullable<typeof history.data>>(historyKey);
@@ -330,9 +337,12 @@ export function DeploysTab({ blockedPipelines, onNavigate }: {
       refreshing={history.isFetching} onPromote={promote} hrefFor={candidate => projectUrl(selected, 'pipelines', candidate)}
       onOpen={candidate => { onNavigate?.(); openProject(selected, 'pipelines', candidate); }} />}
     {selected && history.data?.unavailable && !history.isError &&
-      <DeploysReadError label="Some release candidates couldn’t be loaded" failures={[{ query: history, computer: selected }]} />}
+      <DeploysReadError label={history.data.failedComputers.length
+        ? 'Couldn’t check releases on these computers' : 'Some release candidates couldn’t be verified'}
+        failures={[{ query: { isFetching: history.isFetching, refetch: retryHistory } }]}
+        computers={history.data.failedComputers} />}
     <section aria-label="Pipeline steps">
-      {selected && history.isError && <DeploysReadError label="Pipeline steps unavailable" failures={[{ query: history, computer: selected }]} />}
+      {selected && history.isError && <DeploysReadError label="Pipeline steps unavailable" failures={[{ query: history }]} />}
       {selected && !steps.length && !history.isError && !history.data?.unavailable && <p className="py-8 text-center text-sm text-[var(--aglit-color-secondary)]">
         {history.isPending ? 'Loading steps…' : 'No Pipeline steps yet.'}</p>}
       {selected && steps.map(step => <a key={step.key} href={projectUrl(selected, 'pipelines', step)}
@@ -356,15 +366,17 @@ export function DeploysTab({ blockedPipelines, onNavigate }: {
   </div>;
 }
 
-function DeploysReadError({ label, failures }: {
+function DeploysReadError({ label, failures, computers }: {
+  computers?: Computer[];
   label: string;
-  failures: Array<{ computer: Computer; query: { isFetching: boolean; refetch(): Promise<unknown> } }>;
+  failures: Array<{ computer?: Computer; query: { isFetching: boolean; refetch(): Promise<unknown> } }>;
 }) {
   if (!failures.length) return null;
+  const names = (computers ?? failures.flatMap(({ computer }) => computer ? [computer] : [])).map(computer => computer.name);
   const retrying = failures.some(({ query }) => query.isFetching);
   return <div className="flex flex-wrap items-center justify-between gap-x-3 text-sm">
     <p role="status" className="min-w-0 break-words text-[var(--aglit-color-secondary)]">
-      {label}: {failures.map(({ computer }) => computer.name).join(', ')}.
+      {label}{names.length ? ` — ${names.join(', ')}` : ''}.
     </p>
     <button type="button" disabled={retrying} className="min-h-11 rounded-lg px-3 underline disabled:opacity-50"
       onClick={() => { for (const { query } of failures) void query.refetch(); }}>
