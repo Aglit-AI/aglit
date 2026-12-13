@@ -4,6 +4,9 @@ import type { RuntimeApi } from '@aglit-ai/types';
 import type { MobileSharedCodexModels } from './mobileSharedCodexModels';
 import { validateNativeInput } from './schemaValidation';
 
+export type MobilePoolSelection = {
+  connectionId: string; sessionId: string; model: string; provider?: string;
+};
 export type MobilePoolNativeModule = {
   poolAvailable?: boolean;
   startPool(namespace: string): Promise<void>;
@@ -15,7 +18,7 @@ export async function pumpMobilePoolResponses(
   native: MobilePoolNativeModule,
   namespace: string,
   models: MobileSharedCodexModels,
-  selection: { connectionId: string; sessionId: string },
+  selection: MobilePoolSelection,
   signal: AbortSignal
 ) {
   const inFlight = new Set<Promise<void>>();
@@ -56,7 +59,7 @@ export async function pumpMobilePoolResponses(
 
 export async function dispatchMobilePoolResponse(
   models: MobileSharedCodexModels,
-  selection: { connectionId: string; sessionId: string },
+  selection: MobilePoolSelection,
   json: string,
   signal: AbortSignal,
   write: (frame: string) => Promise<void>
@@ -65,7 +68,7 @@ export async function dispatchMobilePoolResponse(
   const body: unknown = JSON.parse(json);
   validateNativeInput(RUNTIME_API_ROUTE_DEFS.proxyModelResponses.requestBodySchema!, body);
   if (!body || typeof body !== 'object' || !('stream' in body) || body.stream !== true ||
-      'team_id' in body || 'connection_id' in body) throw new Error('Invalid local account pool request');
+      'team_id' in body || 'connection_id' in body || !('model' in body) || body.model !== selection.model) throw new Error('Invalid local account pool request');
 
   await models.streamPool(selection.connectionId, body as RuntimeApi.ModelResponseRequest, signal, async payload => {
     if (signal.aborted) throw new Error('Model Account Pool request stopped');
@@ -73,5 +76,5 @@ export async function dispatchMobilePoolResponse(
       throw new Error('Invalid Model Account Pool stream event');
     const frame = formatRemoteSseEvent(payload);
     if (frame) await write(frame + '\n\n');
-  }, selection.sessionId);
+  }, selection.sessionId, selection.provider);
 }

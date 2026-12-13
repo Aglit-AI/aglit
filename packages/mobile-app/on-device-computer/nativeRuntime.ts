@@ -11,7 +11,7 @@ import { RUNTIME_API_ROUTE_DEFS } from '@aglit-ai/types/generated/runtime-api-ty
 import type { PrivateNativeRuntimeBridge, PrivateNativeRuntimeRequest, PrivateNativeRuntimeResponse } from '../../host-setup-shared/src/contracts/private-native-runtime';
 import type { NativeTaskStore } from './taskStore';
 import { NativeSessionStore } from './sessionStore';
-import { readMobileLocalAccountId, readMobileModelSelection } from './mobileModelSelection';
+import { readMobileLocalAccountId, readMobileChatModelSelection } from './mobileModelSelection';
 
 type Schema = Record<string, unknown>;
 type RuntimeOptions = {
@@ -460,14 +460,14 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
               if (settings.reasoningEffort !== undefined && !effort) throw Error('Invalid reasoning effort');
               const next: ProviderModelSettings = effort ? { reasoningEffort: effort } : {};
               if (settings.chatModel) {
-                const selection = readMobileModelSelection({ provider: settings.chatProvider, model: settings.chatModel,
+                const { engine: selection, poolProvider } = readMobileChatModelSelection({ provider: settings.chatProvider, model: settings.chatModel,
                   useModelProxy: settings.useModelProxy, connectionId: settings.useModelProxy === true ? settings.chatEndpointId || null : null });
                 if (!options.modelCatalog || (!selection.useModelProxy && !readMobileLocalAccountId(selection.provider, settings.chatEndpointId))) throw Error('Choose an available account for this chat');
                 const catalog = await options.modelCatalog(selection.useModelProxy, settings.chatEndpointId);
                 if (!catalog.accounts.some(account => account.available && account.id === settings.chatEndpointId &&
-                    account.models.some(model => model.provider === selection.provider && model.id === selection.model)))
+                    account.models.some(model => model.provider === (poolProvider ?? selection.provider) && model.id === selection.model)))
                   throw Error('Selected account model unavailable');
-                Object.assign(next, { chatProvider: selection.provider, chatModel: selection.model,
+                Object.assign(next, { chatProvider: poolProvider ?? selection.provider, chatModel: selection.model,
                   useModelProxy: selection.useModelProxy, chatEndpointId: settings.chatEndpointId });
               } else if (settings.chatProvider !== undefined || settings.chatEndpointId || settings.useModelProxy !== undefined) {
                 throw Error('An account override requires a model');

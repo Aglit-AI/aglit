@@ -6,6 +6,12 @@ import { performVerifiedMobileDeviceRequest, type NativeDeviceAssetContext } fro
 
 export type SharedCodexTokens = { accessToken: string; chatgptAccountId: string };
 export type MobileSharedCodexModels = ReturnType<typeof createMobileSharedCodexModels>;
+// Older embedded API bundles included delegated Codex endpoints. New bundles
+// publish account folders instead. Skip the legacy fleet scan before pairing.
+const delegatedCatalog = 'GET_MODEL_ENDPOINT_CATALOG' in RuntimeApiEndpoint
+  ? RuntimeApiEndpoint.GET_MODEL_ENDPOINT_CATALOG : undefined;
+const delegatedCredential = 'GET_MODEL_ENDPOINT_CREDENTIAL' in RuntimeApiEndpoint
+  ? RuntimeApiEndpoint.GET_MODEL_ENDPOINT_CREDENTIAL : undefined;
 type Employee = MobileEmployee;
 type TeamPoolAccount = {
   id: string;
@@ -36,8 +42,9 @@ export function createMobileSharedCodexModels(
     const client = createRuntimeApiClient({ baseUrl: current.runtimeBaseUrl, context: 'remote' });
     const endpoint = operation === 'team-pool' ? RuntimeApiEndpoint.SYNC_PROVIDER_ACCOUNT_FOLDER
       : operation === 'responses' ? RuntimeApiEndpoint.PROXY_MODEL_RESPONSES
-        : operation === 'catalog' ? RuntimeApiEndpoint.GET_MODEL_ENDPOINT_CATALOG : RuntimeApiEndpoint.GET_MODEL_ENDPOINT_CREDENTIAL;
-    const path = new URL(client.url(endpoint, {}));
+        : operation === 'catalog' ? delegatedCatalog : delegatedCredential;
+    if (typeof endpoint !== 'string') throw Error('Choose a model from the Model Account Pool');
+    const path = new URL(client.url(endpoint as Parameters<typeof client.url>[0], {}));
     path.searchParams.set('deviceId', deviceId);
     const result = await performVerifiedMobileDeviceRequest(current.scopeId, deviceId, {
       method: 'POST', path: path.href, body, ...(receive ? { timeoutMs: 120000 } : {}),
@@ -84,7 +91,7 @@ export function createMobileSharedCodexModels(
       return accounts;
   };
   const modelsForPool = (pool: TeamPool) => [...new Map(pool.members.flatMap(member =>
-    member.accounts.flatMap(account => account.models.map(model => [model.id, model] as const)))).values()];
+    member.accounts.flatMap(account => account.models.map(model => [JSON.stringify([model.provider, model.id]), model] as const)))).values()];
   const digest = (value: string) => Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, value);
   const poolId = async (teamId: string) => 'local:team-pool:' + (await digest(teamId)).slice(0, 32);
   const routes = new Map<string, AccountRef>();
@@ -155,7 +162,7 @@ export function createMobileSharedCodexModels(
       return connections;
     },
     async streamPool(connectionId: string, body: RuntimeApi.ModelResponseRequest, signal: AbortSignal,
-      receive: (payload: unknown) => void | Promise<void>, sessionId: string) {
+      receive: (payload: unknown) => void | Promise<void>, sessionId: string, provider?: string) {
       if (!/^local:team-pool:[a-f0-9]{32}$/.test(connectionId) || !validId(body.model, 128) ||
           !validId(sessionId, 256)) throw new Error('Invalid team pool selection');
       const scoped = getContext();
@@ -163,12 +170,16 @@ export function createMobileSharedCodexModels(
       const ids = await Promise.all(pools.map(pool => poolId(pool.teamId)));
       const pool = pools[ids.indexOf(connectionId)];
       if (!pool || signal.aborted) throw new Error('Model Account Pool unavailable');
+      // Older saved phone defaults store only a model ID. Never guess across providers.
+      const matching = modelsForPool(pool).filter(model => model.id === body.model && (!provider || model.provider === provider));
+      if (matching.length !== 1) throw new Error('Choose an available model and provider in the Model Account Pool');
+      const selectedProvider = matching[0].provider;
       const candidates = pool.members.flatMap(member => member.accounts
-        .filter(account => account.models.some(model => model.id === body.model))
+        .filter(account => account.models.some(model => model.id === body.model && model.provider === selectedProvider))
         .map(account => ({ deviceId: member.deviceId, connectionId: account.id })));
       if (!candidates.length) throw new Error('Selected model is not available in the Model Account Pool');
       candidates.sort((first, second) => first.deviceId.localeCompare(second.deviceId) || first.connectionId.localeCompare(second.connectionId));
-      const routeKey = (responseId: string | null) => JSON.stringify([scoped.scopeId, scoped.accountId, connectionId, sessionId, body.model, responseId]);
+      const routeKey = (responseId: string | null) => JSON.stringify([scoped.scopeId, scoped.accountId, connectionId, sessionId, selectedProvider, body.model, responseId]);
       const find = (ref: AccountRef | undefined) => candidates.find(candidate =>
         ref?.deviceId === candidate.deviceId && ref.connectionId === candidate.connectionId);
       const previousId = 'previous_response_id' in body ? body.previous_response_id : null;
@@ -193,6 +204,7 @@ export function createMobileSharedCodexModels(
       }
     },
     async connections() {
+      if (!delegatedCatalog || !delegatedCredential) return [];
       // Reuse native pins/enrollment even when login restored no live device session.
       // Discovery never opens a verification UI or changes the selected computer.
       const captured = getContext();
