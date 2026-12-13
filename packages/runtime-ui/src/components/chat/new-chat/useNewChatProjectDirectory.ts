@@ -1,3 +1,5 @@
+import { isMobileNativeRuntimeView } from '../../../api/private-native-runtime';
+import { readDocumentVisibility } from '../../../hooks/useDocumentVisibility';
 import { subscribePhoneSync } from '../../../services/mobile-folder-sync';
 import { isVisibleProjectDirectory, isVisibleRegisteredProject, projectName } from './projectDirectory';
 import { useProjectEmployeeIdentity } from './useProjectEmployeeIdentity';
@@ -196,7 +198,11 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
       };
       // An unreachable computer can leave the request pending for minutes: say so meanwhile.
       // A late answer still applies normally.
-      const slow = setTimeout(() => { void unavailable('it is not answering. Check that Aglit is running on it.'); }, CATALOG_PATIENCE_MS);
+      // The phone's own discovery deadline is 12 s. A UI timer started before
+      // that request would declare an outage just as the phone returns its list.
+      const slow = isMobileNativeRuntimeView() ? undefined : setTimeout(() => {
+        void unavailable('it is not answering. Check that Aglit is running on it.');
+      }, CATALOG_PATIENCE_MS);
       try {
         const result = await p1_systemTools.system({action: 'get_team_projects', employee_id: employeeId, ...(teamId ? {team_id: teamId} : {})}, 'Load synced projects from Console',
           {employeeId, deviceId, userInitiated: true, source: 'user', userHidden: true, persistExecution: false})
@@ -251,7 +257,8 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
         const selected = project?.path ?? null;
         if (!project) {
           persist(null, recentProjects(null, shared, readProjects(scope), true));
-          setFailure({scope, error: reviewOnly ? '' : 'No projects are registered for this employee on this computer. Add one from the project picker.'});
+          // An authoritative empty list is a valid first-run state.
+          setFailure({scope, error: ''});
           return;
         }
         if (!reviewOnly && project.requires_mount) {
@@ -299,24 +306,37 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
       }
     };
     let loading = false, requested = false;
-    const reload = async () => {
-      requested = true;
-      if (loading) return;
+    // Focus, visibility and native foregrounding can describe the same wake.
+    // Only a real catalog or choice change needs a follow-up during a read.
+    const reload = async (changed: boolean) => {
+      if (changed) requested = true;
+      if (loading || !current || !readDocumentVisibility()) return;
       loading = true;
       try {
-        while (current && requested) { requested = false; await load(); }
+        do {
+          requested = false;
+          await load();
+        } while (current && requested && readDocumentVisibility());
       } finally { loading = false; }
     };
-    const unsubscribe = subscribePhoneSync(() => { void reload(); });
-    void reload();
-    const focus = () => { void reload(); };
-    const visibility = () => { if (document.visibilityState !== 'hidden') void reload(); };
-    window.addEventListener('focus', focus);
-    window.addEventListener(newChatProjectSavedEvent, focus);
-    window.addEventListener('aglit-projects-changed',focus);
-    document.addEventListener('visibilitychange', visibility);
-    window.addEventListener('aglitMobileAppStateChange', visibility);
-    return () => { current = false; unsubscribe(); window.removeEventListener('focus', focus); window.removeEventListener(newChatProjectSavedEvent, focus); window.removeEventListener('aglit-projects-changed',focus); document.removeEventListener('visibilitychange', visibility); window.removeEventListener('aglitMobileAppStateChange', visibility); };
+    const changed = () => { void reload(true); };
+    const wake = () => { void reload(false); };
+    const unsubscribe = subscribePhoneSync(changed);
+    wake();
+    window.addEventListener('focus', wake);
+    window.addEventListener(newChatProjectSavedEvent, changed);
+    window.addEventListener('aglit-projects-changed', changed);
+    document.addEventListener('visibilitychange', wake);
+    window.addEventListener('aglitMobileAppStateChange', wake);
+    return () => {
+      current = false;
+      unsubscribe();
+      window.removeEventListener('focus', wake);
+      window.removeEventListener(newChatProjectSavedEvent, changed);
+      window.removeEventListener('aglit-projects-changed', changed);
+      document.removeEventListener('visibilitychange', wake);
+      window.removeEventListener('aglitMobileAppStateChange', wake);
+    };
   }, [scope, employeeId, deviceId, teamId, identity, persist, refresh, openShared, offerConfirmation, reviewOnly, account]);
 
   const register = useCallback((next: string, version: number) => {
