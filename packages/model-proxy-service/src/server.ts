@@ -2486,6 +2486,7 @@ const normalizeDispatchSignature = (signature: string): string => {
   return `${restored}${pad}`;
 };
 
+const UNLIMITED_TEAM_TOKENS = 999_999_999_999_999;
 type SignedTeamScope = { teamId: string; poolId: string; deviceId: string; dailyTokenLimit: number };
 /** Headers of a team-v1 dispatch; their values are bound by the Worker signature. */
 const signedTeamScope = (headers: IncomingHttpHeaders): SignedTeamScope | undefined => {
@@ -5454,7 +5455,7 @@ const handleProxyRequest = async (
       json(res, 403, { error: 'team_pool_unavailable', message: 'The Aglit Account Pool is unavailable for this request.' });
       return;
     }
-    if (req.method === 'POST' && config.teamUsagePath &&
+    if (req.method === 'POST' && config.teamUsagePath && teamScope.dailyTokenLimit !== UNLIMITED_TEAM_TOKENS &&
         teamTokensUsed(config.teamUsagePath, teamScope.teamId) >= teamScope.dailyTokenLimit) {
       poolRejectionReason = 'team_quota_exhausted';
       res.setHeader('Retry-After', String(teamQuotaRetryAfterSeconds(config.teamUsagePath, teamScope.teamId)));
