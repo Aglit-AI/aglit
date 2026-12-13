@@ -289,8 +289,12 @@ export async function startCustomerGuestService(signal: AbortSignal, capabilitie
       try { await handle.worker.handle(request, response); }
       catch { throw new Error('Original guest dispatch unavailable'); }
       finally { settledResponse(); }
-    })().catch(() => {
-      console.warn('[CustomerGuestModelService] Request unavailable at '+phase);
+    })().catch((error: unknown) => {
+      // The guest only sees the phase. Keep the cause here, or a 503 cannot be traced.
+      console.warn('[CustomerGuestModelService] Request unavailable at '+phase, {
+        reason: String(error instanceof Error ? error.message : error).slice(0, 300),
+        method: request.method, path: (request.url ?? '').split('?')[0].slice(0, 120), status: 503,
+      });
       if (!response.headersSent) {
         response.writeHead(503, { 'content-type': 'application/json', 'cache-control': 'no-store' });
         response.end(JSON.stringify({ error: { code: 'guest_model_unavailable', message: 'Guest model service unavailable at '+phase } }));
