@@ -1,3 +1,4 @@
+import { teamPoolId } from './team-pool-id';
 import { providerCatalogFolder } from './provider-catalog-folder';
 import { unavailableModelAccount } from './model-account-unavailable';
 import { createHash, createPublicKey } from 'node:crypto';
@@ -51,9 +52,7 @@ export async function readTeamAccountPool(token: string, teamId: string, update?
   return view;
 }
 
-export function teamPoolId(teamId: string) {
-  return 'local:team-pool:' + createHash('sha256').update(teamId).digest('hex').slice(0, 32);
-}
+export { teamPoolId };
 
 /** Confirm the original enrollment before any hosted pool catalog or dispatch. */
 export async function teamPoolHost(storage: FileStorageManager, token: string, teamId: string) {

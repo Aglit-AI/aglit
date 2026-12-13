@@ -1,14 +1,11 @@
+import { accountServerOrigin } from './origin';
 import { createPublicApiClient } from '@aglit-ai/public-api-client';
 import {discoverAccountLoginProviders} from './discovery';
 export type AccountServerProvider={id:string;displayName:string;protocol:'oidc'|'native';iconUrl?:string};
 export type AccountServerSelection={origin:string|null;revision:string;workerIdentityPublicKey?:string};
 export type NativeAccountSession={sessionId:string;csrfToken:string;user:Record<string,unknown>;expiresAt:string};
 export type AccountServerAction={action:'get_account_server'|'inspect_account_server'|'set_account_server'|'sign_in_account_server';server_url?:string;provider_id?:string};
-export function accountServerOrigin(input:string,allowLoopback=false){
- const value=input.trim();const url=new URL(value.includes('://')?value:'https://'+value);
- if(url.username||url.password||url.search||url.hash||url.pathname!=='/'||url.protocol!=='https:'&&!(allowLoopback&&url.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(url.hostname)))throw Error('Enter an HTTPS server address without a path, query, or credentials.');
- return url.origin;
-}
+export { accountServerOrigin };
 async function withAccountRequestTimeout<T>(request:(signal:AbortSignal)=>Promise<T>):Promise<T>{
  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),10000);
  try{return await request(controller.signal);}finally{clearTimeout(timer);}

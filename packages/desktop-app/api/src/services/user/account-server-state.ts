@@ -3,7 +3,8 @@ import path from 'node:path';
 import { randomUUID,createPublicKey } from 'node:crypto';
 import { PathManager } from '../../utils/path-manager';
 import { getDefaultPublicApiBaseUrl } from '../../config/remote-config';
-import { accountServerOrigin,type AccountServerSelection } from '../../../../../host-setup-shared/src/account-server/controller';
+import { accountServerOrigin } from '../../../../../host-setup-shared/src/account-server/origin';
+import type { AccountServerSelection } from '../../../../../host-setup-shared/src/account-server/controller';
 // Resolving the user-data folder checks (and may create) it; do that once per configured location.
 let resolvedFile:{key:string;file:string}|null=null;
 const file=()=>{const key=`${process.env.AGLIT_USER_DATA_PATH??''}|${process.env.AGLIT_DESKTOP_ENVIRONMENT??''}|${process.env.NODE_ENV??''}`;if(resolvedFile?.key!==key)resolvedFile={key,file:path.join(PathManager.getUserDataPath(),'account-server.json')};return resolvedFile.file;};
