@@ -12,7 +12,7 @@ const name = process.platform === 'darwin' &&
 let busy = false;
 
 // One short-lived, tool-free session per turn. Never pass room data on the command line.
-async function ask({ request, context }, signal) {
+async function ask({ request, context, edit }, signal) {
   if (!name) throw Error('The room model is unavailable.');
   if (busy) throw Error('The room model is busy. Try again shortly.');
   signal?.throwIfAborted();
@@ -21,17 +21,20 @@ async function ask({ request, context }, signal) {
     throw Error('Invalid room model input.');
   }
 
-  const question = /^(?:hi|hey|hello|what|why|how|when|where|who|which|tell me|explain|describe|summarize|do you know|(?:can|could|would) you tell)\b/i.test(request.trim());
+  const { intent, instructions } = await import('./project.mjs');
+  const mode = edit ? 'HTML' : intent(request);
+  const expected = mode === 'New' ? 'HTML' : mode;
+  if (mode === 'New' || mode === 'Motif') context = '';
   busy = true;
   try {
     const output = await new Promise((resolve, reject) => {
       const child = execFile(swift, [helper], { signal, timeout: 25000, maxBuffer: 16384 },
         (error, stdout) => error ? reject(error) : resolve(stdout));
       child.stdin.on('error', reject);
-      child.stdin.end(JSON.stringify({ request, context, question }));
+      child.stdin.end(JSON.stringify({ request, context, instructions:instructions(mode), field:expected }));
     });
     const { field, value } = JSON.parse(output);
-    if (typeof value !== 'string' || !value.trim() || field !== (question ? 'Reply' : 'HTML')) throw Error();
+    if (typeof value !== 'string' || !value.trim() || field !== expected) throw Error();
     return { field, value: value.trim() };
   } catch {
     signal?.throwIfAborted();

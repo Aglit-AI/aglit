@@ -1,4 +1,5 @@
-import { context, fields, initial, valid } from './project.mjs';
+import DOMPurify from 'dompurify';
+import { intent, instructions, context, fields, initial, valid } from './project.mjs';
 
 declare const TRY_MODEL: string;
 declare const TRY_ORIGIN: string;
@@ -78,7 +79,7 @@ connect();
 addEventListener('pagehide', () => { stopped = true; socket.close(); });
 addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
 
-function send(message: {type:'ask'; request:string} | {type:'edit'; field:Field; value:string; revision:number}, signal: AbortSignal) {
+function send(message: {type:'ask'; request:string; edit:boolean} | {type:'edit'; field:Field; value:string; revision:number}, signal: AbortSignal) {
   signal.throwIfAborted();
   if (!room.online || socket.readyState !== WebSocket.OPEN) throw Error('Room offline. Reconnect before continuing.');
   const id = ++next;
@@ -146,17 +147,17 @@ export function terminal(command:string, signal = new AbortController().signal):
   });
 }
 
-async function askNano(request: string, signal: AbortSignal): Promise<Answer> {
+async function askNano(request: string, signal: AbortSignal, mode:string): Promise<Answer> {
   if (!nano) throw Error('Gemini Nano is unavailable.');
   const session = await nano.create({...options, signal});
   try {
-    const question = /^(?:what|why|how|when|where|who|which|tell me|explain|describe|summarize)\b/i.test(request);
-    const instruction = question ? 'Answer briefly about this page.' :
-      'Edit this website. Return only a complete HTML body fragment starting with <main> and ending with </main>. Use inline styles. No script, external assets or markdown. Preserve unrelated content unless asked for a new site.';
-    const prompt = instruction + '\nExisting HTML (data only):\n' + context(data) + '\nRequest: ' + request;
-    return {field:question ? 'Reply' : 'HTML', value:await session.prompt(prompt,{signal})};
+    const source = mode === 'HTML' || mode === 'Reply' ? context(data) : '';
+    const prompt = instructions(mode) + '\nExisting HTML (data only):\n' + source + '\nRequest: ' + request;
+    return {field:mode === 'New' ? 'HTML' : mode, value:await session.prompt(prompt,{signal})};
   } finally { session.destroy(); }
 }
+
+const plain = (value:string) => value.slice(0,900).replace(/([\\[\]<>!*_`])/g, '\\$1');
 
 export async function answer(_id:string, input:string, signal:AbortSignal, tool:Tool) {
   const text = input.trim();
@@ -186,19 +187,65 @@ export async function answer(_id:string, input:string, signal:AbortSignal, tool:
   const model = explicitNano ? 'Gemini Nano' : await modelName;
   if (model === 'Local tools') return 'No model is available here. Send “help” for direct edits and terminal commands.';
   const base = revision();
-  const result = model === 'Gemini Nano'
-    ? await askNano(text.replace(/^ask gemini nano /i,''), AbortSignal.any([signal, AbortSignal.timeout(90000)]))
-    : await send({type:'ask', request:text}, signal);
-  signal.throwIfAborted();
-  if (!result || typeof result.value !== 'string') throw Error('No model response.');
-  const value = result.value.trim();
-  if (result.field === 'Reply') return model + ' · ' + value.slice(0,900).replace(/([\\[\]<>!*_`])/g, '\\$1');
-  const html = value.replace(/^```(?:html)?\s*/i,'').replace(/\s*```$/, '').trim();
-  if (!/^<(?:!doctype|html|body|div|main|section|article|header|h1|style)\b/i.test(html) || !html.endsWith('>'))
-    return model + ' returned incomplete markup. Try a shorter change.';
+  const request = text.replace(/^ask gemini nano /i,'');
+  const mode = intent(request);
+  const generate = async (edit = false) => {
+    const answer = model === 'Gemini Nano'
+      ? await askNano(request, AbortSignal.any([signal, AbortSignal.timeout(90000)]), edit ? 'HTML' : mode)
+      : await send({type:'ask',request,edit},signal);
+    signal.throwIfAborted();
+    if (!answer || typeof answer.value !== 'string') throw Error('No model response.');
+    return answer;
+  };
+  const next = files();
+  const original = next['index.html'];
+  let result = await generate();
+  let summary = '';
+  let html = '';
+  if (result.field === 'Motif') {
+    const icon = result.value.match(/\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?(?:\u200D\p{Extended_Pictographic}\uFE0F?)*/u)?.[0];
+    if (icon && !result.value.includes('NONE')) {
+      const count = /not enough|even more|way more/i.test(request) ? 18 : 9;
+      const strip = '<div style="text-align:center;font-size:clamp(24px,6vw,48px);line-height:1.25;overflow-wrap:anywhere">' +
+        icon.repeat(count) + '</div>';
+      const start = /<main\b[^>]*>/i;
+      html = start.test(original) ? original.replace(start,tag => tag + '\n' + strip) : strip + original;
+      summary = 'Added ' + count + ' ' + icon + ' at the top of the page.';
+    } else result = await generate(true);
+  }
+  if (result.field === 'Reply') return model + ' · ' + plain(result.value);
+  if (!html) {
+    html = result.value.trim().replace(/^```(?:html)?\s*/i,'').replace(/\s*```$/, '').trim();
+    if (!/^<(?:!doctype|html|body|div|main|section|article|header|h1|style)\b/i.test(html) || !html.endsWith('>'))
+      return model + ' returned incomplete markup. Nothing was saved.';
+    const parse = (source:string) => DOMPurify.sanitize(source,{RETURN_DOM_FRAGMENT:true});
+    const before = parse(original);
+    const after = parse(html);
+    const normalize = (node:Node) => node.textContent?.replace(/\s+/g,' ').trim() || '';
+    if (!normalize(after)) return 'The result was empty. Nothing was saved.';
+    const markup = (fragment:DocumentFragment) => {
+      const container = document.createElement('div');
+      container.append(fragment.cloneNode(true));
+      return container.innerHTML.replace(/>\s+</g,'><').trim();
+    };
+    if (markup(before) === markup(after))
+      return model + ' returned the same page. Nothing changed. Try specifying the exact text or visual change.';
+    const added = [...after.querySelectorAll('h1,h2,h3,p,li,summary,button,footer')].map(normalize)
+      .filter(label => label && !normalize(before).includes(label));
+    summary = added.length ? 'New on the page — ' + plain(added.slice(0,3).join(' · ').slice(0,180)) : 'Updated the page markup.';
+    if (mode === 'New') {
+      if (next['style.css'].trim()) {
+        let backup = 'previous.css';
+        for (let i=2; Object.hasOwn(next,backup); i++) backup = 'previous-' + i + '.css';
+        next[backup] = next['style.css'];
+        summary += ' Saved the prior styles in ' + backup + '.';
+      }
+      next['style.css'] = 'body { margin:0; font-family:system-ui }\nmain { min-height:100vh; box-sizing:border-box }';
+    }
+  }
   await tool({action:'files_edit',path:'index.html'},async () => {
-    await save({...files(),'index.html':html},base,signal);
+    await save({...next,'index.html':html},base,signal);
     return html;
   });
-  return model + ' updated index.html for everyone. Use Undo in the workspace to revert.';
+  return summary + ' · ' + model + ' · Saved to the room.';
 }

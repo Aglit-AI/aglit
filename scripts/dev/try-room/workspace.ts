@@ -7,7 +7,8 @@ function preview(html:string, css:string) {
     ALLOWED_ATTR:'style class id title type placeholder value checked open disabled alt width height'.split(' '),
     ALLOW_DATA_ATTR:false,
   });
-  return `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><style>${css.replaceAll('<','\\3c ')}</style>${body}`;
+  return `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><style>${css.replaceAll('<','\\3c ')}main.full{display:block}main.full iframe{height:100%}main.full aside{display:none}
+</style>${body}`;
 }
 
 let detach: (() => void) | undefined;
@@ -37,9 +38,10 @@ input{cursor:text;flex:1;min-width:0}
 footer{padding:6px 12px;font-size:12px;color:#bdc7de}
 [hidden]{display:none}
 @container(max-width:690px){main{display:flex;flex-direction:column}iframe{height:44%}aside{flex:1}header,nav{padding:5px;gap:4px}button,select{padding:6px}b{display:none}span{font-size:10px}}
+main.full{display:block}main.full iframe{height:100%}main.full aside{display:none}
 </style>
 <section>
-<header><b>Web studio</b><span></span><button id="undo">Undo</button><button id="code">Code</button><button id="term">Terminal</button></header>
+<header><b>Web studio</b><span></span><button id="undo">Undo</button><button id="view">Preview</button><button id="code">Code</button><button id="term">Terminal</button></header>
 <main>
 <iframe sandbox="" referrerpolicy="no-referrer" title="Website preview"></iframe>
 <aside>
@@ -126,16 +128,19 @@ editor.onkeydown = event => {
     get('#save').click();
   }
 };
-function tab(shell:boolean) {
+function tab(shell:boolean, full = false) {
+  get('main').classList.toggle('full',full);
+  get('#view').setAttribute('aria-pressed',String(full));
   get('#shell').hidden = !shell;
   get('#editor').hidden = shell;
-  get('#code').setAttribute('aria-pressed',String(!shell));
+  get('#code').setAttribute('aria-pressed',String(!shell && !full));
   get('#term').setAttribute('aria-pressed',String(shell));
   if (shell) input.focus();
 }
+get('#view').onclick = () => tab(false,true);
 get('#code').onclick = () => tab(false);
 get('#term').onclick = () => { if (dirty) status.textContent = 'Save or discard your draft first'; else tab(true); };
-tab(false);
+tab(false,window.innerWidth < 1000);
 get('form').onsubmit = async event => {
   event.preventDefault();
   const command = input.value.trim();
