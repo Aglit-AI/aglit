@@ -3,7 +3,8 @@ import type { ToolExecutionRecord } from '@aglit-ai/types';
 import { resolveToolTimelineTimestamp } from '../timelineModel';
 import { resolveToolExecutionKey } from '../toolIdentifiers';
 import { selectTaskAssignments } from '../tools/response/system/TaskAssignmentPreview';
-import { isTaskMessage } from '../tools/response/system/TaskMessagePreview';
+import { hasTaskMessageReceipt, isTaskMessage } from '../tools/response/system/TaskMessagePreview';
+import { resolveToolPreviewMetadata } from '../utils/toolPreview';
 import { resolveToolReason } from '../utils/toolReason';
 import type { TextChatTimelineItem } from './TextChatTimeline';
 import { isWaitPreviewExecution } from './WaitPreviewBadge';
@@ -15,6 +16,7 @@ export function addTaskAssignmentEntries(
 ): TextChatTimelineItem[] {
   const assignments = selectTaskAssignments(tools, tools);
   const seenMessages = new Set<string>();
+  const receipts = new Map<string, ToolExecutionRecord>();
   const persistedMessageIds = new Set(
     items.flatMap(item =>
       item.type === 'message' &&
@@ -26,7 +28,10 @@ export function addTaskAssignmentEntries(
   );
   const messages = tools.filter(tool => {
     if (!isTaskMessage(tool)) return false;
-    if (persistedMessageIds.has(tool.id)) return false;
+    if (persistedMessageIds.has(tool.id)) {
+      if (!tool.isError) receipts.set(tool.id, tool);
+      return false;
+    }
     const key = resolveToolExecutionKey(tool, 'task-message');
     if (seenMessages.has(key)) return false;
     seenMessages.add(key);
@@ -44,7 +49,16 @@ export function addTaskAssignmentEntries(
       assignmentTimes.some(timestamp => timestamp < resolveToolTimelineTimestamp(tool))
   );
   const waitKeys = new Set(waits.map(tool => resolveToolExecutionKey(tool, 'wait')));
-  const result = items.map(item =>
+  const result = items.map(item => {
+    if (item.type === 'message' && item.data.metadata?.source === 'task_message' &&
+        item.data.toolUseId && !hasTaskMessageReceipt(item.data.metadata.taskMessage)) {
+      const tool = receipts.get(item.data.toolUseId);
+      if (tool && tool.sessionId === item.data.sessionId) {
+        const taskMessage = resolveToolPreviewMetadata(tool)?.taskMessage;
+        item = { ...item, data: { ...item.data, metadata: { ...item.data.metadata, taskMessage } } };
+      }
+    }
+    return (
     item.type !== 'message' || !item.data.tools?.length
       ? item
       : {
@@ -56,7 +70,8 @@ export function addTaskAssignmentEntries(
             ),
           },
         }
-  );
+    );
+  });
   const insert = (entry: TextChatTimelineItem) => {
     const next = result.findIndex(item => item.timestamp.getTime() > entry.timestamp.getTime());
     result.splice(next < 0 ? result.length : next, 0, entry);

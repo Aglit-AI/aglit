@@ -884,7 +884,12 @@ export const MessageItem = memo(function MessageItem(props: MessageItemProps) {
   if (props.item.data.metadata?.source === 'task_message') {
     return (
       <div className="px-1 sm:px-3" data-task-message-entry>
-        <TaskMessagePreview args={{}} result={null} _meta={props.item.data.metadata} />
+        <TaskMessagePreview
+          args={{}}
+          result={null}
+          _meta={props.item.data.metadata}
+          fallbackText={resolveMessageContentText(message.content)}
+        />
       </div>
     );
   }
