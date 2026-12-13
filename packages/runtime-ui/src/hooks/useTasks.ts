@@ -12,6 +12,7 @@ import {
 } from '@tanstack/react-query';
 import type { components } from '@aglit-ai/types/generated/desktop-api-types';
 import type { P1TaskInput } from '@aglit-ai/types';
+import { mobileNativeRuntimeDeviceId } from '../api/private-native-runtime';
 import { runtimeAPI } from '../api/runtime-api';
 import { requestScopedRemoteJson } from '../api/scoped-remote-request';
 import { getRemoteDeviceId } from '../config/api';
@@ -598,6 +599,10 @@ export function useTasks(options?: {
   });
   const readFilterSupport = async (scope: TaskEmployeeScope) => {
     if (!category && !model && !assignee && !sort) return undefined;
+    // The phone handles task lists locally but only exposes the file browser
+    // schema. The board already filters and sorts the returned rows.
+    const phone = mobileNativeRuntimeDeviceId();
+    if (phone && scope.deviceId === phone) return undefined;
     const key = ['task-list-filters', identity.key, scope.deviceId, scope.employeeId, 'board-v2'];
     const lastAttempt = queryClient.getQueryState(key);
     if (lastAttempt?.error instanceof Error && /\bagent unavailable\b/i.test(lastAttempt.error.message) &&
