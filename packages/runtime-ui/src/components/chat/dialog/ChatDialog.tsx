@@ -7003,8 +7003,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const canUseSessionActions = Boolean(effectiveSessionId && allowSessionActions);
   const chatModelSettings = currentSession?.sessionContext?.providerSettings;
   const chatModelDefaults = resolvedApiAgent?.providerSettings ?? agent?.providerSettings;
+  // Mini Computer stores the employee's model at chat creation. Its runner
+  // inherits the current employee default until a chat names its own account.
   const hasChatModelSelection = Boolean(chatModelSettings?.chatEndpointId || (
-    chatModelSettings?.chatModel &&
+    !isMobileNativeRuntimeView() && chatModelSettings?.chatModel &&
     (chatModelSettings.chatModel !== chatModelDefaults?.chatModel || chatModelSettings.chatProvider !== chatModelDefaults?.chatProvider)
   ));
   const chatModelPicker: ChatModelPickerProps | undefined = settingsSessionId && employeeId && !nativeHistoryReadOnly ? {
@@ -7028,6 +7030,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             chatEndpointId: selection.chatEndpointId, useModelProxy: selection.useModelProxy, reasoningEffort: selection.reasoningEffort },
           reasoningEffortOverride: selection.reasoningEffort ?? null,
         });
+        // A private chat has a scoped native history. Reconcile the saved
+        // selection just as reopening the chat does, without switching chats.
+        if (isMobileNativeRuntimeView() && sessionIdRef.current === settingsSessionId)
+          hydrateSessionRequestRef.current(settingsSessionId);
       } finally {
         modelSavePendingRef.current = false;
         setModelSavePending(false);

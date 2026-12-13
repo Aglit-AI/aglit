@@ -54,7 +54,7 @@ export function ApprovalOversightLauncher({
   // open: what another window or a teammate clears leaves the bell and the list at once.
   // A hidden tab lets go and catches up from the first frame when it is shown again.
   const visible = useDocumentVisibility();
-  const { items, todoChats, reviewChats, pendingCount, loading, incomplete, privatePhone, rosterNotice, failedChecks, hasDevices, hasConfirmedCount, lastContact, refresh, retryFailedChecks, scope } =
+  const { items, todoChats, reviewChats, pendingCount, loading, incomplete, privatePhone, phoneOnly, rosterNotice, failedChecks, hasDevices, hasConfirmedCount, lastContact, refresh, retryFailedChecks, scope } =
     useNotificationActionCount(devices, { live: true, paused: !visible, panelOpen: open });
   const needsAccess = (status?: number) => status === 401 || status === 403 || status === 428;
   const access = failedChecks.filter(check => needsAccess(check.status)).map(check => check.name);
@@ -65,7 +65,8 @@ export function ApprovalOversightLauncher({
   // Release and fleet catalogs require the Console's remote account transport.
   // They must not turn a verified phone chat inventory into a failed check.
   const live = visible && !privatePhone;
-  const pipelines = usePipelineNotices(live);
+  const releases = usePipelineNotices(live);
+  const pipelines = privatePhone ? { notices: [], checking: false, incomplete: false } : releases;
   const pipelineNotice = pipelines.checking ? 'Checking release notifications…'
     : pipelines.incomplete ? 'Some release notifications couldn’t be checked. Retrying automatically.' : '';
   const checkNotice = [
@@ -161,6 +162,7 @@ export function ApprovalOversightLauncher({
         onClose={() => setOpen(false)}
         attentionState={attentionState}
         loading={loading}
+        phoneOnly={phoneOnly}
         teamInvitations={teamInvitations}
         notice={!privatePhone && !teamInvitations.hasAccount
           ? 'Sign in to check team invitations and requests from your computers.'
