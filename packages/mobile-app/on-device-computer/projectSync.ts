@@ -208,13 +208,15 @@ export function createMobileProjectSync(getContext: () => NativeDeviceAssetConte
       if(discoveryAccount!==accountKey){discoveryAccount=accountKey;discoveryCursor=0;}
       const start=devices.length?discoveryCursor%devices.length:0;
       const rotated=[...devices.slice(start),...devices.slice(0,start)];
-      const preferred=rotated.find(device=>account.sessions[device.id]?.verifiedIdentityFingerprint);
-      const queue=[...(preferred?[{device:preferred,advance:false}]:[]),...rotated.filter(device=>device!==preferred).map(device=>({device,advance:true}))];
+      // Two workers start with verified sessions. Keep the third rotating
+      // across the roster so slow verified peers cannot starve new sources.
+      const preferred = rotated.filter(device => account.sessions[device.id]?.verifiedIdentityFingerprint).slice(0, 2);
+      const queue = [...preferred, ...rotated.filter(device => !preferred.includes(device))];
       let next=0;
       const discover=async()=>{
         while (!controller.signal.aborted && next<queue.length) {
-          const {device,advance}=queue[next++];
-          if(advance)discoveryCursor=(devices.findIndex(item=>item.id===device.id)+1)%devices.length;
+          const device=queue[next++];
+          if (!preferred.includes(device)) discoveryCursor=(devices.findIndex(item=>item.id===device.id)+1)%devices.length;
           try { const settings=(await inventory(device.id,teamId,controller.signal)).settings; if(settings.account_error)unavailable=true; folders.push(...settings.folders.filter(folder=>folder.account_group_id)); }
           catch { unavailable=true; recordNativeComputerSync('source-failed'); }
         }
