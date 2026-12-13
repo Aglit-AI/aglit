@@ -84,7 +84,7 @@ import {
 import type { DatadogLogsEnv } from '../core/datadog-logs';
 import type { DatadogMetricsEnv } from '../core/datadog-metrics';
 import { createRequestObservabilityMiddleware } from './middleware/request-observability';
-import { getGmailSendFromEmail, sendGmailRawMessage } from './gmail-send-service';
+import { getGmailSendFromEmail, hasGmailSendCredentials, sendGmailRawMessage } from './gmail-send-service';
 import {
   buildRouteMatcher,
   createDefaultDenyAuthMiddleware,
@@ -1175,7 +1175,7 @@ type DemoRequestRecord = {
   lastRequestedAt: string;
   requestCount: number;
   source: string;
-  requestType: 'whitelist';
+  requestType: 'whitelist' | 'demo';
 };
 
 const escapeHtml = (value: string): string =>
@@ -1224,25 +1224,18 @@ const buildMimeMessage = (payload: {
   return [...headers, ...parts].join('\r\n');
 };
 
-const isDemoRequestNotificationEmailConfigured = (env: Env): boolean =>
-  Boolean(
-    env.GOOGLE_GMAIL_SEND_DELEGATED_USER_EMAIL?.trim() &&
-    ((env.GOOGLE_GMAIL_SEND_SERVICE_ACCOUNT_JSON?.trim() ?? '').length > 0 ||
-      ((env.GOOGLE_GMAIL_SEND_SERVICE_ACCOUNT_CLIENT_EMAIL?.trim() ?? '').length > 0 &&
-        (env.GOOGLE_GMAIL_SEND_SERVICE_ACCOUNT_PRIVATE_KEY?.trim() ?? '').length > 0))
-  );
-
 const sendDemoRequestNotificationEmail = async (env: Env, record: DemoRequestRecord) => {
-  if (!isDemoRequestNotificationEmailConfigured(env)) {
+  if (!hasGmailSendCredentials(env)) {
     if (env.ENVIRONMENT !== 'test') {
       console.warn(
         '[PublicApi] Skipping demo request notification email: Gmail sending is not configured.'
       );
     }
+    if (record.requestType === 'demo') throw new Error('Demo notifications are unavailable');
     return;
   }
 
-  const requestLabel = 'Whitelist request';
+  const requestLabel = record.requestType === 'demo' ? 'Demo request' : 'Whitelist request';
   const fields: Array<[string, string]> = [
     ['Type', requestLabel],
     ['Email', record.email],
@@ -1277,8 +1270,8 @@ async function handleDemoRequest(c: any) {
     const input = await c.req.json();
     if (!input || typeof input !== 'object' || Array.isArray(input) ||
         Object.keys(input).some(key => !['email', 'requestType'].includes(key)) ||
-        (input.requestType !== undefined && input.requestType !== 'whitelist')) {
-      return c.json({ error: 'Bad Request', message: 'A Console access request is required.' }, 400);
+        (input.requestType !== undefined && input.requestType !== 'whitelist' && input.requestType !== 'demo')) {
+      return c.json({ error: 'Bad Request', message: 'Expected a demo or Console access request.' }, 400);
     }
     payload = input;
   } catch {
@@ -1301,7 +1294,7 @@ async function handleDemoRequest(c: any) {
       400
     );
   }
-  const requestType = 'whitelist' as const;
+  const requestType = payload?.requestType === 'demo' ? 'demo' : 'whitelist';
 
   const requestTimestamp = new Date().toISOString();
   const key = `demo-request:${requestType}:${normalizedEmail}`;
@@ -1330,8 +1323,11 @@ async function handleDemoRequest(c: any) {
   await c.env.DEMO_REQUESTS.put(key, JSON.stringify(record));
   try {
     await sendDemoRequestNotificationEmail(c.env, record);
-  } catch (error) {
-    console.error('[PublicApi] Failed to send demo request notification email:', error);
+  } catch {
+    console.error('[PublicApi] Failed to send request notification email.');
+    if (requestType === 'demo') {
+      return c.json({ error: 'Service Unavailable', message: 'Unable to notify the demo team.' }, 503);
+    }
   }
 
   return c.json(

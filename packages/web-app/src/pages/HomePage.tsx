@@ -101,7 +101,7 @@ const isAuthenticatedWebAppHost = (hostname: string): boolean =>
   new URL(APP_ORIGIN).pathname === '/' &&
   (hostname === new URL(APP_ORIGIN).hostname || isLocalWebAppHost(hostname));
 
-type DemoModalMode = 'login' | 'ineligible' | 'request';
+type DemoModalMode = 'login' | 'ineligible' | 'request' | 'demo';
 type SessionTransferPayload = {
   sessionId: string;
   csrfToken?: string | null;
@@ -1559,12 +1559,12 @@ function MarketingHomePage() {
     window.location.assign(getAppEntryUrl());
   }, [finishConsolePress, getConsoleEligibility, isAuthenticated, openMarketingLoginDialog, signOut, user]);
 
-  const openRequestDemoFlow = useCallback(() => {
+  const openRequestDemoFlow = useCallback((mode: 'demo' | 'request') => {
     trackEvent('request_demo_click', {
-      surface: 'marketing_try_demo_ineligible',
+      surface: mode === 'demo' ? 'enterprise_demo' : 'marketing_try_demo_ineligible',
     });
     setIsDemoModalOpen(true);
-    setDemoModalMode('request');
+    setDemoModalMode(mode);
     setDemoRequestError(null);
     setDemoRequestSuccess(null);
   }, []);
@@ -1572,6 +1572,8 @@ function MarketingHomePage() {
   const handleDemoRequestSubmit = useCallback(
     async (event: FormEvent<HTMLFormElement>) => {
       event.preventDefault();
+      const isDemo = demoModalMode === 'demo';
+      const surface = isDemo ? 'enterprise_demo' : 'marketing_nav';
       const normalizedEmail = demoEmail.trim().toLowerCase();
       const isValidEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail);
       if (!isValidEmail) {
@@ -1587,26 +1589,30 @@ function MarketingHomePage() {
       try {
         await webPublicApiClient.invoke('/demo-requests', {
           email: normalizedEmail,
-          requestType: 'whitelist',
+          requestType: isDemo ? 'demo' : 'whitelist',
         });
 
         trackEvent('request_demo_submit', {
-          surface: 'marketing_nav',
+          surface,
           status: 'success',
         });
-        setDemoRequestSuccess('Thanks - we received your whitelist request and will reach out soon.');
+        setDemoRequestSuccess(isDemo
+          ? 'Demo request received. We’ll email you to arrange the walkthrough.'
+          : 'Console access request received. We’ll follow up by email.');
       } catch (error) {
         console.error('Demo request failed:', error);
         trackEvent('request_demo_submit', {
-          surface: 'marketing_nav',
+          surface,
           status: 'error',
         });
-        setDemoRequestError('Failed to submit your request. Please try again.');
+        setDemoRequestError(isDemo
+          ? 'We couldn’t confirm delivery. Please try again or message the Aglit AI page on LinkedIn.'
+          : 'Failed to submit your request. Please try again.');
       } finally {
         setIsDemoRequestSubmitting(false);
       }
     },
-    [demoEmail]
+    [demoEmail, demoModalMode]
   );
 
   const syncPublicApiSession = useCallback(async (payload: SessionTransferPayload) => {
@@ -1860,9 +1866,9 @@ function MarketingHomePage() {
             </div>
             <div id="request-a-demo" className="flex flex-col items-start gap-4 rounded-2xl border border-black/10 bg-white p-6 md:col-span-2 md:p-8">
               <h3 id="enterprise-solutions" className="text-2xl font-semibold tracking-tight">Request a custom demo</h3>
-              <p className="text-neutral-600">Tell us what you want to run and what your team needs from an enterprise deployment.</p>
+              <p className="text-neutral-600">See how an operator can take control of a team computer while a teammate watches the live desktop. We’ll use sample data for the walkthrough.</p>
               <Link to="/docs/#self-hosting" className="text-sm font-semibold underline underline-offset-4">Self-hosting guide</Link>
-              <button type="button" onClick={openRequestDemoFlow}
+              <button type="button" onClick={() => openRequestDemoFlow('demo')}
                 className="mt-auto rounded-lg border border-[var(--aglit-color-border)] px-4 py-2 text-sm font-semibold text-[var(--aglit-color-text)] hover:bg-[var(--aglit-color-raised)]">
                 Talk to us
               </button>
@@ -2003,6 +2009,14 @@ function MarketingHomePage() {
                       </p>
                     </>
                   )}
+                  {demoModalMode === 'demo' && (
+                    <>
+                      <h2 className="text-lg font-semibold text-black">Request a private demo</h2>
+                      <p className="mt-1 text-sm text-black/62">
+                        We’ll use your work email to arrange a walkthrough. You won’t need to share files or give us access to your systems.
+                      </p>
+                    </>
+                  )}
                   {demoModalMode === 'request' && (
                     <>
                       <h2 className="text-lg font-semibold text-black">Request Console Access</h2>
@@ -2057,7 +2071,7 @@ function MarketingHomePage() {
               <div className="space-y-3">
                 <button
                   type="button"
-                  onClick={openRequestDemoFlow}
+                  onClick={() => openRequestDemoFlow('request')}
                   className="inline-flex h-10 w-full items-center justify-center rounded-full border border-black bg-black px-4 text-sm font-semibold text-white transition hover:bg-neutral-800"
                 >
                   Register email
@@ -2065,7 +2079,7 @@ function MarketingHomePage() {
               </div>
             )}
 
-            {demoModalMode === 'request' && (
+            {(demoModalMode === 'request' || demoModalMode === 'demo') && (
               <form onSubmit={handleDemoRequestSubmit} className="space-y-3">
                 <label
                   htmlFor="demo-request-email"
@@ -2078,27 +2092,27 @@ function MarketingHomePage() {
                   type="email"
                   autoComplete="email"
                   value={demoEmail}
-                  onChange={event => setDemoEmail(event.target.value)}
+                  onChange={event => {
+                    setDemoEmail(event.target.value);
+                    setDemoRequestSuccess(null);
+                    setDemoRequestError(null);
+                  }}
                   disabled={isDemoRequestSubmitting}
                   className="w-full rounded-lg border border-black/15 bg-white px-3 py-2 text-base text-black outline-none transition-colors focus:border-black sm:text-sm"
                   placeholder="allen@aglit.ai"
                   required
                 />
-
-
-
-
-                {demoRequestError && <p className="text-sm text-rose-300">{demoRequestError}</p>}
+                {demoRequestError && <p role="alert" className="text-sm text-rose-700">{demoRequestError}</p>}
                 {demoRequestSuccess && (
-                  <p className="text-sm text-emerald-300">{demoRequestSuccess}</p>
+                  <p role="status" className="text-sm text-emerald-800">{demoRequestSuccess}</p>
                 )}
 
                 <button
                   type="submit"
-                  disabled={isDemoRequestSubmitting}
+                  disabled={isDemoRequestSubmitting || Boolean(demoRequestSuccess)}
                   className="inline-flex h-10 w-full items-center justify-center rounded-full border border-black bg-black px-4 text-sm font-semibold text-white transition hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-70"
                 >
-                  {isDemoRequestSubmitting ? 'Submitting...' : 'Submit request'}
+                  {isDemoRequestSubmitting ? 'Submitting...' : demoRequestSuccess ? 'Request sent' : 'Submit request'}
                 </button>
               </form>
             )}
