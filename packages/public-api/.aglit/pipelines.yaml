@@ -2,7 +2,8 @@ version: 1
 name: Public API
 stages:
   # Mike builds the candidate and stages those same bytes over its configured SSH route to Milly
-  # (moved off Agle 2026-11-24: Agle is memory-constrained). Production still deploys from Agle.
+  # (moved off Agle 2026-11-24: Agle is memory-constrained). Production also deploys from Mike
+  # (moved 2026-12-13); its routing file, production profile and publication receipts live on Mike.
   - id: build
     name: Build
     command: pnpm run build:pipeline
@@ -28,4 +29,4 @@ stages:
         url: https://console.aglit.ai
       - label: Pipelines
         url: https://console.aglit.ai
-    employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
+    employeeId: 904b8eea-ec3b-4dc8-aa45-73bbb6be4610
