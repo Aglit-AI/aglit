@@ -69,7 +69,7 @@ export function ApprovalOversightLauncher({
   ].filter(Boolean).join(' ');
   const teamInvitations = useTeamInvitations();
   const health = useQuery({
-    queryKey: ['notification-fleet', scope], enabled: live && hasDevices,
+    queryKey: ['notification-fleet', scope], enabled: live && hasDevices && teamInvitations.hasAccount,
     staleTime: 60_000, refetchInterval: live ? 120_000 : false, retry: false,
     queryFn: ({ signal }) => readFleet(undefined, AbortSignal.any([signal, AbortSignal.timeout(60_000)])),
   });
@@ -152,12 +152,10 @@ export function ApprovalOversightLauncher({
         attentionState={attentionState}
         loading={loading}
         teamInvitations={teamInvitations}
-        notice={
-          !hasDevices
-            ? 'No connected computers are available to review requests.'
-            : checkNotice
-        }
-        onRetryChecks={hasDevices && incomplete ? () => { void refresh({ cancelRefetch: false }); } : undefined}
+        notice={!teamInvitations.hasAccount
+          ? 'Sign in to check team invitations and requests from your computers.'
+          : !hasDevices ? 'No connected computers are available to review requests.' : checkNotice}
+        onRetryChecks={teamInvitations.hasAccount && incomplete ? () => { void refresh({ cancelRefetch: false }); } : undefined}
         onDecision={(row, action, reason) => sendApprovalDecision(row, action,
           () => runtimeAPI.decideApprovalOversight(row, action, reason))}
         onResolved={() => void refresh()}
