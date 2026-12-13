@@ -252,15 +252,18 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
     diagnostic('mounted');
     return () => diagnostic('unmounted');
   }, []);
+  const activeRef = useRef(active); activeRef.current = active;
   const syncAppState = (state = AppState.currentState) => {
-    ref.current?.injectJavaScript(buildMobileWebViewAppStateScript(state, 'native-runtime'));
-    if (state === 'active') appearanceSyncRef.current();
+    const visibleState = activeRef.current ? state : 'background';
+    ref.current?.injectJavaScript(buildMobileWebViewAppStateScript(visibleState, 'native-runtime'));
+    if (visibleState === 'active') appearanceSyncRef.current();
   };
   useEffect(() => {
     const subscription = AppState.addEventListener('change', syncAppState);
     return () => subscription.remove();
   }, []);
-  const activeRef = useRef(active); activeRef.current = active;
+  // The desktop and approval sheet cover the retained chat without an OS transition.
+  useEffect(() => { syncAppState(); }, [active]);
   useEffect(() => onProjectSyncRequested?.(() => {
     if (authority.current.runtime !== nativeRuntime || !authority.current.authorized || AppState.currentState !== 'active') return;
     ref.current?.injectJavaScript("window.dispatchEvent(new Event('aglit-native-projects-changed'));true;");

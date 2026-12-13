@@ -21,7 +21,7 @@ import { MobileStartupStatus } from '../MobileStartupStatus';
 import { useDevicePalette, receiveDeviceAppearanceMessage } from '../../styles/devicePalette';
 import { buildMobileAppearanceBootstrap, buildMobileAppearanceSync } from '../../styles/mobileAppearanceBootstrap';
 
-import { buildMobileWebViewDocumentBridge } from '../../utils/mobileWebViewDocumentBridge';
+import { buildMobileSurfaceVisibilityScript, buildMobileWebViewDocumentBridge } from '../../utils/mobileWebViewDocumentBridge';
 import { MOBILE_WEB_SURFACE_CSS } from '../../utils/mobileWebSurface';
 import { markMobileStartup, mobileStartupTraceEnabled, mobileStartupTraceScript, receiveMobileStartupMark } from '../../utils/mobileStartupTrace';
 import { createMobileWebViewLivenessRecovery, foregroundDeadline } from '../../utils/mobileWebViewLivenessRecovery';
@@ -222,7 +222,11 @@ export function MobileAuthenticatedWebViewPage({
     bridgeRevisionRef.current.script = bridgeScript;
     bridgeRevisionRef.current.revision += 1;
   }
-  const documentBridgeScript = buildMobileWebViewDocumentBridge(
+  // Surface changes must reach an already installed document without replaying
+  // its auth, route or startup bridge. Keep OS wake events masked while covered.
+  const documentBridgeScript = guardMobileWebViewScript(
+    buildMobileSurfaceVisibilityScript(active, AppState.currentState), TRUSTED_MOBILE_WEB_ORIGIN
+  ) + buildMobileWebViewDocumentBridge(
     guardMobileWebViewScript(bridgeScript, TRUSTED_MOBILE_WEB_ORIGIN),
     `${bridgeRevisionRef.current.instance}-${bridgeRevisionRef.current.revision}`
   ) + (__DEV__ ? guardMobileWebViewScript(`
