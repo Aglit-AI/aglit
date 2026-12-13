@@ -26,7 +26,7 @@ async function selectSetupAccountServer(control, ui, state, { interactive, origi
   if (interactive && next === undefined) {
     const firstSetup = offerSetupMode && !providerId && !state.email && !current.user?.email && !current.custom;
     const choice = firstSetup ? await ui.setupMode(current) : await ui.accountServer(current);
-    if (choice === 'local' || choice === 'login')
+    if (choice === 'login')
       return { state, accountServer: current, accountChoice: choice };
     if (choice === 'custom') next = await ui.accountServerOrigin();
     if (choice === 'default') next = 'default';
@@ -80,7 +80,9 @@ async function setupAccount(control, ui, state, {
     }
   }
   const signedIn = current => current.email && (!refresh || current.accountSession && current.accountSession !== refresh.session);
-  if (!state.email && !loginRequested && (!interactive || (accountChoice ?? await ui.account()) !== 'login')) return state;
+  // Guided setup always signs in; there is no local-only choice. Unattended
+  // setup without an account still returns as it is for the caller to report.
+  if (!state.email && !loginRequested && !interactive) return state;
   if (!state.email) {
     if (!providerId && interactive && accountServer?.custom) {
       const { providers } = await ui.step('Find company sign-in options', () =>

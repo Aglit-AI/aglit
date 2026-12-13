@@ -1859,7 +1859,7 @@ function MarketingHomePage() {
             <div className="grid min-w-0 gap-4 rounded-2xl border border-black/10 bg-white p-6 md:col-span-2 md:grid-cols-[1fr_1.2fr] md:items-center md:p-8">
               <div>
                 <h3 className="text-2xl font-semibold tracking-tight">Set up a virtual employee</h3>
-                <p className="mt-2 text-neutral-600">Run the Aglit CLI installer in Terminal on an Apple silicon Mac or PowerShell on a Windows x64 PC. Choose local use or sign in to connect your phone.</p>
+                <p className="mt-2 text-neutral-600">Run the Aglit CLI installer in Terminal on an Apple silicon Mac or PowerShell on a Windows x64 PC. Sign in to connect your phone.</p>
                 <Link to={cliSetup.href} className="mt-3 inline-block text-sm font-semibold underline underline-offset-4">{cliSetup.label}</Link>
               </div>
               <HomeHeroInstallCommand />

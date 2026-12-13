@@ -55,6 +55,21 @@ for (const [mode, dir] of [['light', 'values'], ['dark', 'values-night']]) {
   }
   outputs.push([target, content]);
 }
+// The website allows inline scripts by hash only. Keep the generated startup
+// script's hash in its policy, or browsers block it and the theme is applied late.
+{
+  const target = path.join(root, 'packages/web-app/public/_headers');
+  const hash = `sha256-${require('node:crypto').createHash('sha256').update(earlyScript).digest('base64')}`;
+  const marker = '# aglit-appearance-script: ';
+  let headers = fs.readFileSync(target, 'utf8');
+  const previous = headers.match(/^# aglit-appearance-script: (sha256-[A-Za-z0-9+/=]+)$/m)?.[1];
+  if (previous) headers = headers.split(previous).join(hash);
+  else {
+    if (!headers.includes(`'${hash}'`)) headers = headers.replace(/^(\s*Content-Security-Policy:.*?script-src 'self')/gm, `$1 '${hash}'`);
+    headers = `${marker}${hash}\n${headers}`;
+  }
+  outputs.push([target, headers]);
+}
 for (const [target, content] of outputs) {
   if (process.argv.includes('--check')) {
     if (fs.readFileSync(target, 'utf8') !== content) throw new Error(`Regenerate appearance assets: ${path.relative(root, target)}`);

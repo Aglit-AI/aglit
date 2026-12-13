@@ -496,6 +496,10 @@ async function install(channel, acceptUnsignedWindows = false, confirmUnsignedWi
     // separate sibling and is never moved, purged or registered again.
     fs.renameSync(root,root+'.incomplete-'+crypto.randomUUID());
   }
+  // A first installation that stopped before its receipt (lost connection,
+  // closed terminal, failed step) holds only downloaded software. Clear it and
+  // install again instead of stopping every retry at the leftover folder.
+  if (fs.existsSync(root) && recoverableOwnAttempt()) purgeIncomplete();
   const sharedIdentityRoot = fs.existsSync(root) && adoptableSharedIdentityRoot();
   if (fs.existsSync(root) && !sharedIdentityRoot) throw Error(`Existing unowned installation directory preserved: ${root}`);
   const platform = process.platform === 'darwin' ? 'mac' : 'win';
@@ -523,7 +527,8 @@ async function install(channel, acceptUnsignedWindows = false, confirmUnsignedWi
     fs.writeFileSync(path.join(root,'profile-migration.json'),JSON.stringify({kind:'aglit-cli-profile-migration-v1',environment:environment.name,source:migration.source,target:profile,settingsSha256:migration.settingsSha256})+'\n',{flag:'wx',mode:0o600});
     try { await migration.commit(); } catch (error) { migration.rollback(); throw error; }
   } else if (!miniComputer) {
-    fs.mkdirSync(profile, { mode: 0o700 });
+    // An adopted shared root may already hold the profile folder an SDK extension opened for its log.
+    if (!(sharedIdentityRoot && fs.existsSync(profile))) fs.mkdirSync(profile, { mode: 0o700 });
     if (process.platform === 'win32') privateDirectory(profile, {create: true});
     const origin = environment.identity?.appOrigin || 'https://console.aglit.ai';
     const enrollmentFile = path.join(base, 'Aglit Computer Use', 'native-devices', crypto.createHash('sha256').update(origin).digest('hex') + '.json');
@@ -745,6 +750,19 @@ function purge() {
   if (fs.existsSync(path.join(root, 'uninstalling.json'))) fs.unlinkSync(path.join(root, 'uninstalling.json'));
   fs.unlinkSync(receiptPath);
   finishInstallationCleanup();
+}
+// Only this environment's own attempt marker, with no migrated or used profile
+// beside it, may be cleared without asking. Anything else waits for uninstall.
+function recoverableOwnAttempt() {
+  if (miniComputer || fs.existsSync(receiptPath) || fs.existsSync(path.join(root, 'profile-migration.json'))) return false;
+  const attempt = path.join(root, 'installation-attempt.json'), stat = fs.lstatSync(attempt, { throwIfNoEntry: false });
+  if (!stat?.isFile() || stat.size > 4096) return false;
+  let value;
+  try { value = JSON.parse(fs.readFileSync(attempt, 'utf8')); } catch { return false; }
+  if (value?.kind !== 'aglit-computer-use-attempt-v1' || value.root !== root || (value.environment || 'production') !== environment.name) return false;
+  const profileStat = fs.lstatSync(profile, { throwIfNoEntry: false });
+  if (!profileStat) return true;
+  return profileStat.isDirectory() && fs.readdirSync(profile, { withFileTypes: true }).every(child => child.isDirectory() && child.name === 'logs');
 }
 function purgeIncomplete() {
   if (fs.existsSync(receiptPath)) throw Error('Installed Computer Use must revoke access before uninstall');
