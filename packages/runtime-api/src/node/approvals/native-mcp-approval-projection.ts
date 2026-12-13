@@ -205,6 +205,11 @@ function processAlive(pid: number): boolean {
 // it only when the owner is provably gone: the fence predates this boot, or it
 // names a different process from this boot that no longer exists. Age alone,
 // same-process fences (HMR) and unreadable owners stay unknown.
+// An owner record written before owners named their process can never be shown
+// dead that way, so on a computer that is not restarted it stayed forever: one
+// from 2026-11-17 failed every chat listing on Iris until 2026-12-13. Builds
+// that wrote that format no longer run, so such a fence is reclaimed once it
+// predates this process.
 function reclaimDeadFence(lock: string): boolean {
   let before: fs.Stats;
   try { before = fs.lstatSync(lock); } catch { return false; }
@@ -217,7 +222,9 @@ function reclaimDeadFence(lock: string): boolean {
   const ownerPid = typeof owner?.pid === 'number' && Number.isInteger(owner.pid) ? owner.pid : null;
   const deadOwner = ownerPid !== null && ownerPid > 0 && ownerPid !== process.pid && ownerBoot !== null &&
     Math.abs(ownerBoot - boot) < BOOT_SLACK_MS && !processAlive(ownerPid);
-  if (!previousBoot && !deadOwner) return false;
+  const legacyOwner = owner !== null && typeof owner === 'object' && owner.pid === undefined && owner.bootTime === undefined &&
+    before.mtimeMs < Date.now() - process.uptime() * 1000 - BOOT_SLACK_MS;
+  if (!previousBoot && !deadOwner && !legacyOwner) return false;
   const tomb = `${lock}.reclaimed-${randomUUID()}`;
   try { fs.renameSync(lock, tomb); } catch { return false; }
   // Another reclaimer may have replaced the fence between the check and rename.
@@ -226,7 +233,7 @@ function reclaimDeadFence(lock: string): boolean {
     return false;
   }
   fs.rmSync(tomb, { recursive: true, force: true });
-  console.warn(`[ApprovalFence] Reclaimed fence left by a ${previousBoot ? 'previous boot' : `dead process ${ownerPid}`}: ${lock}`);
+  console.warn(`[ApprovalFence] Reclaimed fence left by a ${previousBoot ? 'previous boot' : legacyOwner ? 'build that no longer runs' : `dead process ${ownerPid}`}: ${lock}`);
   return true;
 }
 function acquire(sessionPath: string): () => void {
