@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { buildEmployeeChatPath } from '@aglit-ai/types';
+import { buildEmployeeChatPath, buildRuntimeApiPath, RuntimeApiEndpoint } from '@aglit-ai/types';
 import { detectMobileEmbed } from '../utils/mobileEmbed';
 import { getMobileComputersBridge } from '../../../host-setup-shared/src/contracts/mobile-computers';
 import { mobileNativeRuntimeDeviceId, mobileNativeRuntimeEmployeeId, privateNativeRuntimeResponse } from '../api/private-native-runtime';
@@ -119,9 +119,9 @@ function bounded<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
 }
 
 function notificationStream(deviceId: string, signal: AbortSignal, mode: 'snapshot' | 'follow' | 'changes') {
-  const url = new URL(runtimeAPI.getActiveSessionsStreamUrl(null, { deviceId }), window.location.origin);
   const local = deviceId === mobileNativeRuntimeDeviceId();
-  if (local) url.search = ''; // the private document is already bound to its phone
+  const url = new URL(local ? buildRuntimeApiPath(RuntimeApiEndpoint.ACTIVE_CHATS_STREAM, {})
+    : runtimeAPI.getActiveSessionsStreamUrl(null, { deviceId }), window.location.origin);
   if (mode !== 'changes') url.searchParams.set('todoAttention', 'true');
   if (mode === 'follow') url.searchParams.set('follow', 'true');
   const path = url.pathname + url.search;
@@ -775,12 +775,12 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
   // each missed computer one more turn while the panel is visible. Stagger
   // them and leave the bridge free for the card the user is reading.
   const missed = JSON.stringify(failedChecks.filter(check => check.unavailable &&
-    check.deviceId !== phoneDeviceId && (check.status == null ||
+    (check.deviceId !== phoneDeviceId || privatePhone) && (check.status == null ||
       [408, 429, 500, 502, 503, 504].includes(check.status))).map(check => check.deviceId));
   const retried = useRef(new Set<string>());
   useEffect(() => { retried.current.clear(); }, [panelOpen, inventoryScope]);
   useEffect(() => {
-    if (!panelOpen || !enabled || !nativeAttention) return;
+    if (!panelOpen || !enabled || (!nativeAttention && !privatePhone)) return;
     const timers = (JSON.parse(missed) as string[]).filter(id => !retried.current.has(id))
       .map((id, index) => setTimeout(() => {
         const current = queriesRef.current;
@@ -791,7 +791,7 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
         if (!query.isFetching) void query.refetch({ cancelRefetch: false });
       }, 2500 + index * 1000));
     return () => { for (const timer of timers) clearTimeout(timer); };
-  }, [panelOpen, enabled, nativeAttention, inventoryScope, scope, missed]);
+  }, [panelOpen, enabled, nativeAttention, privatePhone, inventoryScope, scope, missed]);
   const pushed = [...pushedByDevice.values()];
   const isPushed = (row: { deviceId: string }) => pushedByDevice.has(row.deviceId);
   const chatsWithInput = new Set(items
@@ -825,8 +825,8 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
     pendingCount,
     lastContact,
     privatePhone: Boolean(privatePhone),
-    rosterNotice: hasRoster && roster.isError ? 'Couldn’t refresh your team computers.'
-      : privatePhone && computers?.listRemote && !hasRoster ? 'Update Aglit to include notifications from your other computers.' : '',
+    phoneOnly: Boolean(privatePhone && computers?.listRemote && !hasRoster),
+    rosterNotice: hasRoster && roster.isError ? 'Couldn’t refresh your team computers.' : '',
     hasConfirmedCount: (!hasRoster || roster.isSuccess) && deviceScopes.length > 0 && deviceScopes.every(hasCount),
     incomplete: failedChecks.length > 0 || (hasRoster && roster.isError),
     failedChecks,

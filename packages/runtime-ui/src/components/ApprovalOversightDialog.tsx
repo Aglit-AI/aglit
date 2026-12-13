@@ -20,6 +20,7 @@ import { CountBadge } from './CountBadge';
 import { Dialog } from './Dialog';
 import { NotificationUpdates } from './NotificationUpdates';
 import { notificationDataAttributes, notificationReasonLabel } from './notifications/notificationReasons';
+import { isMobileNativeRuntimeView } from '../api/private-native-runtime';
 import { DeploysTab, useBlockedPipelines } from './notifications/DeploysTab';
 import { NotificationPreferencesSettings } from './settings/NotificationPreferencesSettings';
 import { OversightClarification } from './OversightClarification';
@@ -55,6 +56,7 @@ export interface ApprovalOversightDialogProps {
   loading?: boolean;
   teamInvitations?: ReturnType<typeof useTeamInvitations>;
   notice?: string;
+  phoneOnly?: boolean;
   onRetryChecks?: () => void;
   onDecision: (row: OversightApproval, action: 'approve' | 'reject', reason?: string) => Promise<OversightResult>;
   onResolved: (row: OversightItem) => void;
@@ -281,11 +283,12 @@ export function ApprovalOversightDialog({ items, todoChats, reviewChats, ...prop
 }
 
 export function NotificationAttentionDialog({
-  isOpen, onClose, loading = false, teamInvitations, notice, onRetryChecks, onDecision, onResolved, onTodoChatChanged, attentionState,
+  isOpen, onClose, loading = false, phoneOnly, teamInvitations, notice, onRetryChecks, onDecision, onResolved, onTodoChatChanged, attentionState,
 }: Omit<ApprovalOversightDialogProps, 'items' | 'todoChats' | 'reviewChats'> & { attentionState: ReturnType<typeof useNotificationAttention> }) {
   const { attention, onScreen, handled, pendingActions, retryRequests, setResolved, setHiddenTasks, dismissTaskNotice, invitations, actionCount } = attentionState;
   const [tab, setTab] = useState<'attention' | 'deploys' | 'updates' | 'settings'>('attention');
-  const blockedPipelines = useBlockedPipelines(isOpen);
+  const privatePhone = isMobileNativeRuntimeView();
+  const blockedPipelines = useBlockedPipelines(isOpen && !privatePhone);
   const [settingsOpened, setSettingsOpened] = useState(false);
   // Decisions run behind the next card, so no card waits on a send.
   const busy: 'approve' | 'reject' | null = null;
@@ -439,6 +442,9 @@ export function NotificationAttentionDialog({
       footer={tab === 'attention' ? <>
         <div ref={setActionFooter} className="empty:hidden px-4 pb-2 sm:px-6" />
         {attentionNotice.notice && <p role="status" className="min-h-7 max-w-full break-words px-4 text-xs font-medium text-[var(--aglit-color-secondary)]">{attentionNotice.notice}</p>}
+        {phoneOnly && <p className="px-4 text-xs text-[var(--aglit-color-secondary)]">
+          Showing this phone only. Switch to a team computer to see team notifications, or update Aglit.
+        </p>}
         {notice && <p role="status" className="max-w-full break-words px-4 text-xs text-[var(--aglit-color-secondary)]">
           {notice}
           {selected && onRetryChecks && <button type="button" onClick={onRetryChecks}
@@ -466,7 +472,9 @@ export function NotificationAttentionDialog({
         {settingsOpened && <NotificationPreferencesSettings />}
       </div>
       <div hidden={tab !== 'deploys'}>
-        {tab === 'deploys' && <DeploysTab blockedPipelines={blockedPipelines} onNavigate={close} />}
+        {tab === 'deploys' && (privatePhone
+          ? <p role="status" className="p-6 text-center text-sm">Switch to a team computer to check releases.</p>
+          : <DeploysTab blockedPipelines={blockedPipelines} onNavigate={close} />)}
       </div>
       <div hidden={tab !== 'updates'}>
         {tab === 'updates' && <NotificationUpdates />}
@@ -566,6 +574,8 @@ export function NotificationAttentionDialog({
             <p role="status" className="text-sm">The notification check is incomplete.</p>
             {onRetryChecks && <button type="button" className={button} onClick={onRetryChecks}>Check again</button>}
           </div>
+        ) : phoneOnly ? (
+          <p role="status" className="p-6 text-center text-sm">No pending requests on this phone.</p>
         ) : !invitations.length && !teamInvitations?.error && (
             <div className="flex flex-col items-center gap-3 px-4 py-10 text-center">
                 <PartyPopper aria-hidden="true" size={32} strokeWidth={1.6} className="text-[var(--aglit-color-secondary)]" />
