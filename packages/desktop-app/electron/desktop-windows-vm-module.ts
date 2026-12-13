@@ -228,10 +228,10 @@ export function createDesktopWindowsVmModule(input: {
         // when the enrolled runtime still answers; otherwise use the original
         // guest startup script to resume the same installation.
         const checkpoint = await context.runtime.activationCheckpoint();
-        if (checkpoint?.state !== 'installed') {
+        if (checkpoint?.state !== 'installed' || await context.runtime.cliDesktopNeedsResume(signal)) {
           const result = await context.runtime.installCliApplication(signal);
           if (result.state !== 'installed') throw Error('Original Windows guest setup incomplete');
-          await context.runtime.recordActivation('installed');
+          if (checkpoint?.state !== 'installed') await context.runtime.recordActivation('installed');
         }
         if ((await context.runtime.readNativeReadiness('status', signal)).state === 'revoked')
           throw Error('Original Windows guest setup incomplete');
