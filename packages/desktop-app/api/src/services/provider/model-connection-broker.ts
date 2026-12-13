@@ -50,9 +50,12 @@ export async function discoverExplicitModelRoute(storage: FileStorageManager, op
   const poolModel = isTeamPoolConnectionId(connectionId) ? options.model : undefined;
   const snapshot = await service.snapshot(poolModel, connectionId ? { connectionId } : undefined,
     { localOnly: !options.useModelProxy, preferRequestedModel: true });
+  // A saved pool selection is explicit even when setup left the system endpoint
+  // unset. Only that connection may use the preference during model discovery.
+  const preferred = options.useModelProxy ? snapshot.preferred_connection_id : null;
   const eligible = snapshot.connections.filter(connection => connection.available &&
     (connectionId ? connection.id === connectionId || connection.connection_ids?.includes(connectionId)
-      : selectModelConnection([connection], null).status === 'selected'));
+      : selectModelConnection([connection], connection.id === preferred ? preferred : null).status === 'selected'));
   const availableModels = [...new Set(eligible.flatMap(connection => connection.models.map(model => model.id)))].sort();
   const providers = [...new Set(eligible.flatMap(connection => connection.models
     .filter(model => model.id === options.model && (!options.provider || model.provider === options.provider))
