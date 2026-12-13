@@ -1,7 +1,7 @@
 import {ProjectSmbWorkspace} from './projectSmbWorkspace';
 import { recordNativeFilesListing, recordNativeProjectCatalog } from './nativeComputerDiagnostics';
 import { isSyncedFilePath, MOBILE_PROJECT_DRIVE } from './folderSyncStorage';
-import { readMobileModelSelection, mobileModelProxyDevice, mobileModelPoolId, isMobileTeamPoolId, mobileLocalAccountId, readMobileLocalAccountId, type MobileModelSelection } from './mobileModelSelection';
+import { readMobileChatModelSelection, readMobileModelSelection, mobileModelProxyDevice, mobileModelPoolId, isMobileTeamPoolId, mobileLocalAccountId, readMobileLocalAccountId, type MobileModelSelection } from './mobileModelSelection';
 import { mobilePoolAvailable } from './mobileProviderProxy';
 import type { MobileSharedCodexModels } from './mobileSharedCodexModels';
 import { resolveCustomerDefaultEmployeeName } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
@@ -680,10 +680,11 @@ export class OnDeviceComputer {
     // names an account (or a shared connection) overrides the employee's saved selection; the
     // rest run on that saved selection instead of failing as "account unavailable".
     const explicitChatAccount = Boolean(override?.chatEndpointId) || override?.useModelProxy === true;
-    const chatSelection = explicitChatAccount && override?.chatProvider && override.chatModel ? readMobileModelSelection({
+    const chatAccount = explicitChatAccount && override?.chatProvider && override.chatModel ? readMobileChatModelSelection({
       provider: override.chatProvider, model: override.chatModel,
       useModelProxy: override.useModelProxy === true, connectionId: override.useModelProxy ? override.chatEndpointId || null : null,
     }) : null;
+    const chatSelection = chatAccount?.engine;
     const localAccountId = chatSelection && !chatSelection.useModelProxy ? readMobileLocalAccountId(chatSelection.provider, override?.chatEndpointId) : undefined;
     if (chatSelection && !chatSelection.useModelProxy && !localAccountId) throw Error('The selected phone account is unavailable');
     const selection = () => chatSelection ?? this.modelSelection;
@@ -692,7 +693,7 @@ export class OnDeviceComputer {
       const scoped = session.workingDirectory && input.action.startsWith('files_') && 'path' in input && typeof input.path === 'string'
         ? { ...input, path: resolveWorkspacePath(input.path, this.terminal.cwd) } : input;
       return this.executeTool(scoped, signal, execution, id && session.approveTool ? (approved, approvalSignal) => session.approveTool!(id, approved, approvalSignal) : undefined, riskScore);
-    }, () => {}, session, () => ({ namespace: this.storage.providerNamespace, provider: selection()?.provider ?? this.configuredProvider, model: selection()?.model ?? this.configuration?.model, proxyDeviceId: mobileModelProxyDevice(selection()), poolId: mobileModelPoolId(selection()), sharedModels: this.sharedModels, reasoningEffort: override?.reasoningEffort, exactAccount: Boolean(chatSelection), localAccountId }));
+    }, () => {}, session, () => ({ namespace: this.storage.providerNamespace, provider: selection()?.provider ?? this.configuredProvider, model: selection()?.model ?? this.configuration?.model, proxyDeviceId: mobileModelProxyDevice(selection()), poolId: mobileModelPoolId(selection()), poolProvider: chatAccount?.poolProvider, sharedModels: this.sharedModels, reasoningEffort: override?.reasoningEffort, exactAccount: Boolean(chatSelection), localAccountId }));
     const invoke = async (signal: AbortSignal, action: (signal: AbortSignal) => Promise<string>) => {
       if (!this.configuration) throw new Error('Finish computer setup first');
       if (this.selectedProvider !== this.configuredProvider) throw new Error('Finish or cancel provider setup first');

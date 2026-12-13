@@ -1,7 +1,7 @@
 import { NativeModules, Platform } from 'react-native';
 import type { MobileOAuthProvider } from '../../host-setup-shared/src/contracts/mobile-agent-setup';
 import { parseMobileProviderAccounts } from '../../host-setup-shared/src/contracts/mobile-agent-setup';
-import { pumpMobilePoolResponses, type MobilePoolNativeModule } from './mobilePoolResponseBridge';
+import { pumpMobilePoolResponses, type MobilePoolSelection, type MobilePoolNativeModule } from './mobilePoolResponseBridge';
 import type { MobileSharedCodexModels } from './mobileSharedCodexModels';
 
 type ProxyModule = {
@@ -48,7 +48,7 @@ export function prepareMobileProviderProxy(namespace: string, provider: MobileOA
   return opening;
 }
 export async function withMobilePoolResponses<Result>(namespace: string, models: MobileSharedCodexModels,
-  selection: { connectionId: string; sessionId: string }, signal: AbortSignal, run: (signal: AbortSignal) => Promise<Result>) {
+  selection: MobilePoolSelection, signal: AbortSignal, run: (signal: AbortSignal) => Promise<Result>) {
   if (!mobilePoolAvailable || signal.aborted || activePump) throw new Error('Model Account Pool is unavailable or busy');
   const request = new AbortController();
   const stop = () => request.abort();

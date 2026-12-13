@@ -316,7 +316,7 @@ export class MobileCodexAdapter {
     private readonly execute: (input: ExecuteOnDeviceComputerToolInput, signal: AbortSignal, execution?: MobileComputerExecution, toolExecutionId?: string, riskScore?: number) => Promise<{ text: string }>,
     private readonly event: (event: AgentEvent) => void,
     private readonly session?: MobileCodexSession,
-    private readonly selection?: () => { namespace?: string; provider: MobileOAuthProvider; model?: string; proxyDeviceId?: string; poolId?: string; sharedModels?: MobileSharedCodexModels; reasoningEffort?: import('@aglit-ai/types').ProviderModelSettings['reasoningEffort']; exactAccount?: boolean; localAccountId?: string },
+    private readonly selection?: () => { namespace?: string; provider: MobileOAuthProvider; model?: string; proxyDeviceId?: string; poolId?: string; poolProvider?: string; sharedModels?: MobileSharedCodexModels; reasoningEffort?: import('@aglit-ai/types').ProviderModelSettings['reasoningEffort']; exactAccount?: boolean; localAccountId?: string },
   ) {}
   private bindSelection() {
     if (!this.selection) return;
@@ -395,7 +395,8 @@ export class MobileCodexAdapter {
         const current = this.selection?.();
         if (current?.poolId !== selected.poolId || current.namespace !== selected.namespace || current.sharedModels !== selected.sharedModels)
           throw new Error('Model Account Pool selection changed');
-        return (connections.find(row => row.id === selected.poolId)?.models ?? []).map(({ id, name }) => ({ id, name }));
+        return (connections.find(row => row.id === selected.poolId)?.models ?? [])
+          .filter(entry => !selected.poolProvider || entry.provider === selected.poolProvider).map(({ id, name }) => ({ id, name }));
       }
       if (!selected?.proxyDeviceId || !selected.sharedModels) throw new Error('Shared model connection unavailable');
       return (await selected.sharedModels.catalog(selected.proxyDeviceId)).map(({ id, name }) => ({ id, name }));
@@ -896,7 +897,7 @@ export class MobileCodexAdapter {
     const selected = this.selection?.();
     if (!selected?.poolId) return this.runNativeTurn(threadId, signal, visible, mode, timing, execution);
     if (!selected.namespace || !selected.sharedModels) throw new Error('Model Account Pool unavailable');
-    return withMobilePoolResponses(selected.namespace, selected.sharedModels, { connectionId: selected.poolId, sessionId: threadId }, signal,
+    return withMobilePoolResponses(selected.namespace, selected.sharedModels, { connectionId: selected.poolId, sessionId: threadId, model, provider: selected.poolProvider }, signal,
       requestSignal => this.runNativeTurn(threadId, requestSignal, visible, mode, timing, execution));
   }
 
