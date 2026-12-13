@@ -85,7 +85,10 @@ export class LinuxDesktopAutomation implements IDesktopAutomation {
       return this.robot;
     } catch (error) {
       this.robotAvailable = false;
-      console.error('❌ [LinuxAutomation] Failed to load RobotJS:', error);
+      // A minimal X11 guest uses xdotool without the optional native addon.
+      if ((error as NodeJS.ErrnoException).code !== 'MODULE_NOT_FOUND') {
+        console.error('❌ [LinuxAutomation] Failed to load RobotJS:', error);
+      }
       throw new Error(
         'RobotJS is not installed or failed to load. ' +
           'Install with: npm install --save-optional @hurdlegroup/robotjs\n' +
@@ -628,14 +631,18 @@ export class LinuxDesktopAutomation implements IDesktopAutomation {
     }
 
     try {
-      const { stdout } = await execFileAsync('wmctrl', ['-lpG'], { timeout: 3000 });
+      const { stdout } = await execFileAsync('wmctrl', ['-lpGx'], { timeout: 3000 });
+      // wmctrl lists windows in creation order, independent of focus.
+      const activeId = await execFileAsync('xdotool', ['getactivewindow'], { timeout: 1500 })
+        .then(result => Number.parseInt(result.stdout, 10))
+        .catch(() => undefined);
       const normalizedFilter = (appIdentifier || processName || '').toLowerCase().trim();
       const lines = stdout.split('\n').filter(line => line.trim().length > 0);
       const entries: LinuxWindowEntry[] = [];
 
       lines.forEach((line, index) => {
         const match = line.match(
-          /^(\S+)\s+\S+\s+(\d+)\s+\S+\s+(-?\d+)\s+(-?\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/
+          /^(\S+)\s+\S+\s+(\d+)\s+(-?\d+)\s+(-?\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+\S+\s*(.*)$/
         );
         if (!match) {
           return;
@@ -675,7 +682,7 @@ export class LinuxDesktopAutomation implements IDesktopAutomation {
             width: Number.isFinite(width) ? width : 0,
             height: Number.isFinite(height) ? height : 0,
           },
-          isFrontmost: index === 0,
+          isFrontmost: activeId === numericId,
           memoryUsage: undefined,
           platform: 'linux',
         };

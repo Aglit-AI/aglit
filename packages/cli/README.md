@@ -43,7 +43,10 @@ aglit init
 ```
 
 Run `aglit`, `aglit init` or `aglit setup` to start or resume. Use the arrow
-keys to choose and Enter to confirm.
+keys to choose and Enter to confirm. Choose **This computer** to continue
+with the steps below. For a virtual machine, select a guest OS instead, or
+run `aglit setup --os linux`, `aglit setup --os macos` or `aglit setup --os windows`
+on a supported host. See `aglit vm --help` for requirements.
 
 1. Choose **Continue locally** to try Aglit without an account. For phone access,
    choose **Sign in to Aglit** and enable **Anywhere Access** when prompted.
@@ -582,6 +585,38 @@ Check or grant screen-control permissions with `status` and `setup`.
 `capture` writes a JPEG from the running Desktop to standard output.
 
 ### VM
+
+Run `aglit vm init` or `aglit vm create --name NAME` on the physical computer.
+On Apple silicon, choose **macOS VM** or **Linux VM**. Windows 11 x64
+hosts offer **Windows VM**. Use `--os macos`, `--os windows` or `--os linux`
+to skip the prompt. Without an OS selection, noninteractive setup and
+`--json` keep the host's native VM default. An existing VM ID selects its OS.
+
+**Linux preview on Apple silicon**
+
+Install Python 3.9+ and QEMU (`brew install qemu`). The first launch downloads
+a verified Debian 13 cloud image and installs XFCE and Chromium. Allow several
+minutes with internet access. Later VMs reuse this local image. Each VM
+gets 2 CPUs, 2 GiB RAM, a private SSH key and a sparse 12 GiB disk.
+
+```sh
+aglit vm create --os linux --name "Workspace"
+aglit vm list --os linux
+aglit vm ssh VM_ID --command "cat /etc/os-release"
+aglit vm view VM_ID
+aglit vm stop VM_ID
+aglit vm start VM_ID
+```
+
+Setup opens a local window and waits for SSH and the desktop. Use `vm stop`
+before closing the window. Retry the same name to resume its disk. Linux
+guests are local to the CLI profile and appear in `aglit vm list`. Use an ID
+or `--os` when managing multiple guest types. Keep the files under
+`~/.aglit-ai/linux-preview` while you use these guests. The preview doesn't
+install Aglit Desktop inside Linux or support account enrollment, Anywhere
+Access, the browser extension or custom disk sizes.
+
+**Native macOS and Windows guests**
 
 Use the Aglit CLI on the physical computer with Aglit Desktop installed.
 VM commands use the local Desktop profile selected by your CLI environment.

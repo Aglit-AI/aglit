@@ -93,6 +93,13 @@ async function createUi(interactive, prompts) {
     pipelines(value) {
       p.note((value.devices.length ? value.devices.map(device => `${clean(device.name)}${device.platform ? ' · ' + clean(device.platform) : ''}`).join('\n') + '\n\n' : 'No authorized pipeline devices.\n\n'), 'Pipeline devices');
     },
+    setupTarget: (options, includeHost) => answer(p.select({
+      message: includeHost ? 'What do you want to set up?' : 'Choose a guest operating system',
+      options: [
+        ...(includeHost ? [{ value: 'host', label: 'This computer' }] : []),
+        ...options,
+      ],
+    })),
     setupMode: ({origin}) => answer(p.select({
       message: 'How do you want to use Aglit?',
       initialValue: 'login',

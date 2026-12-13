@@ -2,6 +2,8 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { homedir } = require('node:os');
+const { createHash } = require('node:crypto');
 const { spawn } = require('node:child_process');
 const { setTimeout: delay } = require('node:timers/promises');
 const { control } = require('./control.cjs');
@@ -27,7 +29,7 @@ function parseVm(arguments_, values) {
   if (!Object.hasOwn(options, action) || extra.length || (id !== undefined && !vmId.test(id)) ||
       (action === 'list' && id !== undefined) || (action === 'init' && id !== undefined && !initById) ||
       (id && (values.new || values.name !== undefined || values['disk-gb'] !== undefined)) || (values.new && !values.name) ||
-      Object.keys(values).some(key => key !== 'environment' && !options[action].includes(key)))
+      Object.keys(values).some(key => key !== 'environment' && key !== 'os' && !options[action].includes(key)))
     throw Error('See aglit vm --help for create, init, list, status, start, stop, view and ssh.');
   const diskGB = values['disk-gb'];
   if (diskGB !== undefined && (!/^[1-9][0-9]{1,3}$/.test(diskGB) || Number(diskGB) < 64 || Number(diskGB) > 1024))
@@ -192,10 +194,76 @@ async function setupGuestAccount(configFile, id, values, log) {
     teamId: state.teamId ?? null, permissions: granted ? 'granted' : 'missing', browserExtension: browser.connected === true ? 'connected' : 'not-connected' };
 }
 
-async function runVm(arguments_, values, installation) {
+const appleSilicon = process.platform === 'darwin' && process.arch === 'arm64';
+const guestOptions = appleSilicon ? [
+  { value: 'macos', label: 'macOS VM', hint: 'Managed by Aglit Desktop' },
+  { value: 'linux', label: 'Linux VM', hint: 'Debian 13 · local preview · requires QEMU' },
+] : process.platform === 'win32' && process.arch === 'x64' ? [
+  { value: 'windows', label: 'Windows VM', hint: 'Managed by Aglit Desktop' },
+] : [];
+
+async function linuxVm(profile, action, fields, values) {
+  if (values.account || values['anywhere-access'] || fields.disk_gb)
+    throw Error('The Linux preview uses a 12 GiB disk and local SSH. Remove --account, --anywhere-access and --disk-gb.');
+  if (values.tty && !process.stdin.isTTY) throw Error('Run aglit vm ssh --tty from an interactive terminal.');
+  const args = [path.join(__dirname, 'linux-vm.py'), '--profile', profile];
+  if (fields.id) args.push('--id', fields.id);
+  if (fields.name !== undefined) args.push('--label=' + fields.name.trim());
+  if (values.tty) args.push('--tty');
+  args.push(action);
+  if (values.command !== undefined) args.push(values.command);
+  const child = spawn('python3', args, { stdio: ['inherit', action === 'ssh' ? 'inherit' : 'pipe', 'inherit'] });
+  let output = '';
+  child.stdout?.setEncoding('utf8').on('data', chunk => { output += chunk; });
+  const code = await new Promise((resolve, reject) => {
+    child.once('error', error => reject(error.code === 'ENOENT' ? Error('Install Python 3 to run Linux VMs.') : error));
+    child.once('close', (exit, signal) => resolve(exit ?? (signal === 'SIGINT' ? 130 : 1)));
+  });
+  if (action === 'ssh' || code !== 0) {
+    process.exitCode = code;
+    return;
+  }
+  return JSON.parse(output);
+}
+
+function printList(result, json) {
+  if (!Array.isArray(result?.computers)) throw Error('Invalid VM list.');
+  if (json) return process.stdout.write(JSON.stringify(result, null, 2) + '\n');
+  for (const { id, name, state, os } of result.computers)
+    process.stdout.write(id + '\t' + name + '\t' + state.status + (os === 'linux' ? '\tLinux' : '') + '\n');
+  if (!result.computers.length) process.stdout.write('No VMs found. Run aglit vm init to create one.\n');
+}
+
+async function runVm(arguments_, values, installation, interactive) {
   const { action, fields } = parseVm(arguments_, values);
-  if (!fs.existsSync(path.join(installation.root, 'installation.json')))
-    throw Error('Install Aglit Desktop on this computer before using aglit vm.');
+  let os = values.os?.toLowerCase();
+  if (os === 'mac') os = 'macos';
+  if (os !== undefined && !guestOptions.some(option => option.value === os))
+    throw Error('Unsupported guest OS on this host. Linux and macOS require Apple silicon. Windows requires Windows 11 x64.');
+  if (interactive && action === 'init' && !fields.id && os === undefined && guestOptions.length > 1 &&
+      !values.account && !values['anywhere-access'] && !fields.disk_gb) {
+    const ui = await require('./ui.cjs').createUi(true);
+    os = await ui.setupTarget(guestOptions, false);
+    ui.finish('Setting up the virtual machine');
+  }
+  const profile = createHash('sha256').update(installation.profile).digest('hex').slice(0, 32);
+  const directory = path.join(homedir(), '.aglit-ai', 'linux-preview', 'profile-' + profile);
+  const installed = fs.existsSync(path.join(installation.root, 'installation.json'));
+  const hasLinux = appleSilicon && fs.existsSync(directory) && fs.readdirSync(directory).some(name => vmId.test(name));
+  const linuxId = fields.id && hasLinux && fs.existsSync(path.join(directory, fields.id));
+  if (linuxId && os && os !== 'linux') throw Error('This ID belongs to a Linux VM.');
+  if (os === 'linux' || linuxId || (!installed && hasLinux && !os && !fields.id && action !== 'init')) {
+    const result = await linuxVm(profile, action, fields, values);
+    if (!result) return;
+    if (action === 'list') return printList(result, values.json);
+    if (values.json) process.stdout.write(JSON.stringify(result, null, 2) + '\n');
+    else if (action === 'view') process.stdout.write('Opened the console for ' + result.name + '.\n');
+    else process.stdout.write(result.name + ' (' + result.id + ') is ' + (result.state ?? result.status) + '.\n');
+    return;
+  }
+  if (!installed) throw Error('Install Aglit Desktop on this computer before using native VMs.');
+  if (hasLinux && !os && !fields.id && !['init', 'list'].includes(action))
+    throw Error('Choose a VM by ID from aglit vm list, or specify --os.');
   installation.readInstallation();
   const configFile = path.join(installation.profile, 'ipc', 'sdk-ipc.json');
   if (action === 'status') {
@@ -218,7 +286,17 @@ async function runVm(arguments_, values, installation) {
   // can time out on an unrelated engine before the connection is even requested.
   const connectById = fields.id && (action === 'ssh' || action === 'view');
   let result;
-  if (connectById || action === 'list') {
+  if (action === 'list') {
+    try {
+      result = await requestFromVmOwner(installation, configFile, 'vm-list', fields);
+    } catch (error) {
+      // A source Desktop can have a live IPC socket without a native VM owner.
+      if (!hasLinux || os || !/VM management requires the local Desktop runtime with native VM support/.test(error.message))
+        throw error;
+      process.stderr.write('Native VM management is unavailable. Showing Linux VMs only.\n');
+      result = { computers: [], nativeUnavailable: true };
+    }
+  } else if (connectById) {
     result = await requestFromVmOwner(installation, configFile, 'vm-' + action, fields);
   } else {
     await requestFromVmOwner(installation, configFile, 'vm-list');
@@ -242,13 +320,17 @@ async function runVm(arguments_, values, installation) {
         nextAction: `aglit vm ${result.id} init --account EMAIL --anywhere-access` };
     }
   }
+  if (action === 'list') {
+    if (hasLinux && !os) {
+      const linux = await linuxVm(profile, 'list', {}, {});
+      if (!linux) return;
+      if (!Array.isArray(result?.computers)) throw Error('Desktop returned an invalid VM list.');
+      result.computers.push(...linux.computers);
+    }
+    return printList(result, values.json);
+  }
   if (values.json) process.stdout.write(JSON.stringify(result, null, 2) + '\n');
-  else if (action === 'list') {
-    if (!Array.isArray(result?.computers)) throw Error('Desktop returned an invalid VM list.');
-    for (const { id, name, state } of result.computers)
-      process.stdout.write(id + '\t' + name + '\t' + state.status + '\n');
-    if (result.computers.length === 0) process.stdout.write('No VMs are registered to this Desktop profile. Run aglit vm init --name NAME to create one.\n');
-  } else if (action === 'view') process.stdout.write('Opened the console for ' + result.name + '.\n');
+  else if (action === 'view') process.stdout.write('Opened the console for ' + result.name + '.\n');
   else {
     process.stdout.write(result.name + ' (' + result.id + ') is ' + result.status + '.\n');
     if (result.guest) process.stdout.write(result.guest.email
@@ -257,4 +339,4 @@ async function runVm(arguments_, values, installation) {
   }
 }
 
-module.exports = { runVm };
+module.exports = { runVm, guestOptions };

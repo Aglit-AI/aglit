@@ -51,6 +51,8 @@ MEMBER_COHORTS += (MEMBER_COHORTS[-1] | {'package/src/passwords.cjs'},)
 MEMBER_COHORTS += (MEMBER_COHORTS[-1] | {'package/src/vm.cjs'},)
 MEMBER_COHORTS += (MEMBER_COHORTS[-1] | {'package/src/forwarded-chat-message.cjs'},)
 MEMBER_COHORTS += (MEMBER_COHORTS[-1] | {'package/src/windows-command-shims.cjs'},)
+MEMBER_COHORTS += (MEMBER_COHORTS[-1] | {'package/src/linux-vm.py', 'package/src/linux-build.sh',
+                                       'package/src/linux-prepare.sh'},)
 # installation.cjs requires src/startup-watchdog.cjs from this release on.
 MEMBER_COHORTS += tuple(members | {'package/src/startup-watchdog.cjs'} for members in MEMBER_COHORTS)
 # updates.cjs requires runtime preparation and update timing from this release on.

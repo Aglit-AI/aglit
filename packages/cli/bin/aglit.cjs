@@ -18,7 +18,7 @@ function parseCommandLine() {
     environment: {type:'string'}, file: {type:'string'}, to:{type:'string'}, run:{type:'string'}, source:{type:'string'}, bypass:{type:'boolean'}, reason:{type:'string'}, rebuild:{type:'boolean'}, 'request-id':{type:'string'}, 'source-team':{type:'string'}, 'leave-source-without-manager':{type:'boolean'},
     employee:{type:'string',multiple:true}, any:{type:'boolean'}, 'all-employees':{type:'boolean'}, task:{type:'string'}, chat:{type:'string'}, choice:{type:'string'}, message:{type:'string'}, 'source-session':{type:'string'},
     capacity:{type:'boolean'}, search:{type:'string'}, status:{type:'string'}, limit:{type:'string'}, cursor:{type:'string'}, last:{type:'string'}, timeout:{type:'string'},
-    new:{type:'boolean'}, 'disk-gb':{type:'string'}, tty:{type:'boolean'}, 'keep-team':{type:'boolean'}, repair:{type:'boolean'}, 'anywhere-access':{type:'boolean'}, server:{type:'string'}, 'auth-provider':{type:'string'},
+    new:{type:'boolean'}, os:{type:'string'}, 'disk-gb':{type:'string'}, tty:{type:'boolean'}, 'keep-team':{type:'boolean'}, repair:{type:'boolean'}, 'anywhere-access':{type:'boolean'}, server:{type:'string'}, 'auth-provider':{type:'string'},
     transport: { type: 'boolean' }, 'codes-file': { type: 'string' }, 'allow-ssh': { type: 'string' }, command: { type: 'string' }, 'smb-port': { type: 'string' }, 'smb-share': { type: 'string' }, 'smb-project': { type: 'string' }, 'smb-user': { type: 'string' }, connections: { type: 'string' }, attempt: { type: 'string' }, reauth: {type:'boolean'},
     harness: { type: 'boolean' }, 'accept-unsigned-windows': {type: 'boolean'}, 'migrate-existing-profile': {type:'boolean'}, application: {type: 'string'}, build: {type: 'string'},
     device: { type: 'string' }, fingerprint: { type: 'string' }, challenge: { type: 'string' }, code: { type: 'string' }, connection: { type: 'string' }, model: { type: 'string' }, name: { type: 'string' }, provider: { type: 'string' }, account: { type: 'string' },
@@ -78,6 +78,7 @@ async function main() {
         '  ' + command + ' status       Check this computer',
         '  ' + command + ' console      Open the web Console',
         '  ' + command + ' init --help  See the setup steps',
+        '  ' + command + ' vm --help    Choose and manage a virtual machine',
         '  ' + command + ' help all     Read the full command guide', '',
         'https://aglit.ai/docs/', '',
       ].join('\n'));
@@ -92,11 +93,24 @@ async function main() {
   if (delegated !== null) { process.exitCode = delegated; return; }
   if (positionals[0] === 'vm') {
     if (installation.miniComputer) throw Error('Run VM management on the physical computer.');
-    await require('../src/vm.cjs').runVm(positionals.slice(1), values, installation);
+    await require('../src/vm.cjs').runVm(positionals.slice(1), values, installation, interactive);
     return;
   }
   const [requestedCommand = 'init', email, connectionId] = require('../src/command-groups.cjs').commandGroups(positionals);
   const command = requestedCommand === 'ui' ? 'console' : requestedCommand === 'setup' ? 'init' : requestedCommand;
+  let setupUi;
+  if (command === 'init' && !installation.miniComputer && positionals.length <= 1) {
+    const vm = require('../src/vm.cjs');
+    if (values.os !== undefined) return vm.runVm(['init'], values, installation, interactive);
+    if (interactive && Object.keys(values).every(key => key === 'environment') && vm.guestOptions.length) {
+      setupUi = await createUi(true);
+      const target = await setupUi.setupTarget(vm.guestOptions, true);
+      if (target !== 'host') {
+        setupUi.finish('Setting up the virtual machine');
+        return vm.runVm(['init'], { ...values, os: target }, installation, interactive);
+      }
+    }
+  }
   const { deviceCommand, isDeviceCommand } = require('../src/devices.cjs');
   const deviceManagement = isDeviceCommand(command);
   if (installation.miniComputer && !deviceManagement && !['install','status','update','updates','init','access-status',
@@ -147,7 +161,7 @@ async function main() {
     throw Error('Provide an exact --auth-provider ID.');
   if (values.name !== undefined && (!values.name.trim() || values.name.length > 100 || /[\x00-\x1f\x7f-\x9f]/.test(values.name))) throw Error((command.startsWith('projects-') ? 'Repository' : command === 'tasks-create' ? 'Task' : 'Computer') + ' name must contain 1–100 printable characters');
   if (command === 'codex') { await require('../src/native-codex.cjs').runCodex(installation, parsedArguments.nativeCodexArguments ?? []); return; }
-  const ui = await createUi(interactive && (!management || command === 'access-enable') && !(command === 'ssh' && !['on','off','status','list'].includes(email)));
+  const ui = setupUi ?? await createUi(interactive && (!management || command === 'access-enable') && !(command === 'ssh' && !['on','off','status','list'].includes(email)));
   const installed = () => fs.existsSync(path.join(installation.root, 'installation.json'));
   if (command === 'init' && values.repair) {
     if (Object.keys(values).some(key => !['repair','json','environment'].includes(key)))
