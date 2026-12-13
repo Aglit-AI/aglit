@@ -93,6 +93,10 @@ export function parseMobileNotificationDeviceAction(input: unknown): Notificatio
   const scope = { ...base, employeeId };
   if (operation === 'completeTask' && isId(taskId) && sessionId === undefined) return { ...scope, operation, taskId };
   if (!isId(sessionId)) throw invalidAction();
+  if (operation === 'readReviewTask' && isId(taskId) && hasOnly('employeeId', 'sessionId', 'taskId'))
+    return { ...scope, operation, sessionId, taskId };
+  if (operation === 'readReviewTodos' && hasOnly('employeeId', 'sessionId'))
+    return { ...scope, operation, sessionId };
   if (operation === 'listApprovals' && hasOnly('employeeId', 'sessionId')) return { ...scope, operation, sessionId };
   if (operation === 'readChat' && hasOnly('employeeId', 'sessionId', 'options')) {
     return { ...scope, operation, sessionId, options: readChatOptions(fields.options) };
@@ -146,6 +150,25 @@ export async function executeMobileNotificationDeviceAction(
   }
   const { employeeId } = action;
   const query = { deviceId, employeeId };
+  if (operation === 'readReviewTask' || operation === 'readReviewTodos') {
+    // Construct both requests here. Never forward arbitrary tool names, input,
+    // persistence or authorization flags from the phone's WebView.
+    const { sessionId } = action;
+    const task = operation === 'readReviewTask';
+    return performVerifiedMobileDeviceRequest(scopeId, deviceId, {
+      method: 'POST', sessionId, timeoutMs: 8_000,
+      path: client.url(RuntimeApiEndpoint.EXECUTE_TOOL_PUBLIC, {}, { query }),
+      body: {
+        jsonrpc: '2.0', id: action.requestId, method: 'tools/call',
+        params: { name: task ? 'p1_task' : 'p1_todo', arguments: {
+          ...(task ? { action: 'get', taskId: action.taskId } : { action: 'view' }),
+          __userInitiated: true, x_aglit_ai_tool_reason: 'Verify the notification task and checklist',
+        } },
+        context: { employeeId, sessionId, userHidden: true },
+        _meta: { sessionId, conversationSessionId: sessionId, source: 'user', stream: false, persistExecution: false },
+      },
+    }, getContext);
+  }
   if (operation === 'listApprovals' || operation === 'decideApproval') {
     const { sessionId } = action;
     return operation === 'listApprovals'
@@ -198,7 +221,7 @@ export async function executeMobileNotificationDeviceAction(
         query: { ...query, includeMessages: false, includeToolExecutions: false },
       }),
     }, getContext);
-    const conversation = asRecord(payload.conversation);
+    const conversation = asRecord(payload.conversation ?? payload.chat);
     if (payload.success === false || conversation.id !== sessionId) {
       throw Object.assign(new Error('Notification chat unavailable'), { status: 404 });
     }

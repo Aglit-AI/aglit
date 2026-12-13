@@ -3369,6 +3369,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     if (messageType === 'nativeNotificationDeviceAction') {
       const action = parseMobileNotificationDeviceAction(message);
       const readOnly = action.operation === 'chatMetadata' || action.operation === 'presentation' ||
+        action.operation === 'readReviewTask' || action.operation === 'readReviewTodos' ||
         action.operation === 'attentionSnapshot' || action.operation === 'listApprovals' || action.operation === 'readChat';
       if (readOnly) {
         // WebView suspension does not cancel requests already posted to native.

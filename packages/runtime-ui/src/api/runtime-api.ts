@@ -23,7 +23,7 @@ import {
 } from './chatReadCache';
 import { extractRemoteDeviceRouteParams, isLocalDesktopRoute } from '../config/remote-route-paths';
 import {
-  commitNativeRemoteBootstrap, hasNativeNotificationAttention, isNativeRemoteSessionContext,
+  commitNativeRemoteBootstrap, hasNativeNotificationAttention, hasNativeNotificationReview, isNativeRemoteSessionContext,
   requestNativeNotificationDeviceAction,
 } from '@aglit-ai/public-api-client/browser-native-bootstrap';
 import { decodeVerifiedEstablishedBootstrapResponse } from '@aglit-ai/public-api-client/browser-remote-session-manager';
@@ -4936,7 +4936,30 @@ export class RuntimeAPI {
         : bindSessionRequestDevice(toolPath, options?.sessionId || request.context?.sessionId);
       const args = request.params.arguments as {
         action?: string; complete_session_id?: string; status?: string; resolution?: string;
+        taskId?: string; __userInitiated?: boolean;
       } | undefined;
+      const sessionId = requestContext.sessionId;
+      // The generated transport schema only declares stream and session keys.
+      // Require the UI executor's explicit read policy at runtime.
+      const policy = request._meta as { source?: unknown; persistExecution?: unknown } | undefined;
+      if (targetDeviceId && targetDeviceId !== localDeviceId() && hasNativeNotificationReview() &&
+          requestedEmployeeId && sessionId && policy?.source === 'user' &&
+          policy.persistExecution === false && args?.__userInitiated === true) {
+        const allowed = ['action', '__userInitiated', 'x_aglit_ai_tool_reason'];
+        const scope = { deviceId: targetDeviceId, signal: options?.signal };
+        if (request.params.name === 'p1_task' && args.action === 'get' && args.taskId &&
+            Object.keys(args).every(key => key === 'taskId' || allowed.includes(key))) {
+          return requestNativeNotificationDeviceAction<T>(scope, {
+            operation: 'readReviewTask', employeeId: requestedEmployeeId, sessionId, taskId: args.taskId,
+          });
+        }
+        if (request.params.name === 'p1_todo' && args.action === 'view' &&
+            Object.keys(args).every(key => allowed.includes(key))) {
+          return requestNativeNotificationDeviceAction<T>(scope, {
+            operation: 'readReviewTodos', employeeId: requestedEmployeeId, sessionId,
+          });
+        }
+      }
       if (targetDeviceId && request.params.name === 'p1_task') {
         const cancelling = args?.action === 'cancel' && Boolean(args.complete_session_id);
         const completing = args?.action === 'update' && args.status === 'completed' && args.resolution === 'completed';

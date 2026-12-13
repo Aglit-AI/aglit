@@ -33,6 +33,8 @@ export type NativeNotificationChatOptions = {
 
 type NativeNotificationEmployeeOperation =
   | { operation: 'listApprovals'; sessionId: string }
+  | { operation: 'readReviewTask'; sessionId: string; taskId: string }
+  | { operation: 'readReviewTodos'; sessionId: string }
   | { operation: 'readChat'; sessionId: string; options: NativeNotificationChatOptions }
   | { operation: 'answerQuestion'; sessionId: string; approvalId: string; answers: NativeUserInputAnswers }
   | { operation: 'decideApproval'; sessionId: string; approvalId: string; action: 'approve' | 'reject'; reason?: string }
@@ -49,6 +51,10 @@ export function hasNativeNotificationAttention(): boolean {
   return typeof window !== 'undefined' && (window as any).__AGLIT_NATIVE_NOTIFICATION_ATTENTION_VERSION__ === 1;
 }
 
+export function hasNativeNotificationReview(): boolean {
+  return hasNativeNotificationAttention() && (window as any).__AGLIT_NATIVE_NOTIFICATION_REVIEW_VERSION__ === 1;
+}
+
 export function hasNativeNotificationDeviceActions(): boolean {
   return typeof window !== 'undefined' && (window as any).__AGLIT_NATIVE_NOTIFICATION_ACTIONS_VERSION__ === 1;
 }
@@ -59,7 +65,8 @@ export async function requestNativeNotificationDeviceAction<T>(
   const attention = operation.operation === 'attentionSnapshot' ||
     operation.operation === 'listApprovals' || operation.operation === 'decideApproval' ||
     operation.operation === 'readChat' || operation.operation === 'answerQuestion';
-  if (attention ? !hasNativeNotificationAttention() : !hasNativeNotificationDeviceActions()) {
+  const review = operation.operation === 'readReviewTask' || operation.operation === 'readReviewTodos';
+  if (review ? !hasNativeNotificationReview() : attention ? !hasNativeNotificationAttention() : !hasNativeNotificationDeviceActions()) {
     throw Object.assign(new Error('Update Aglit to use notifications from other devices.'), { status: 426 });
   }
   try {
@@ -114,12 +121,13 @@ async function requestNativeDeviceRead(
   // Inventory reads can wait behind other computers and the task board. Give the
   // native handler its own bounded response window once a queue slot is available.
   const notification = fields.type === 'nativeNotificationDeviceAction';
-  const inventoryRead = notification && (fields.operation === 'attentionSnapshot' ||
-    fields.operation === 'listApprovals' || fields.operation === 'readChat');
+  const visibleRead = notification && ['readChat', 'chatMetadata', 'readReviewTask', 'readReviewTodos'].includes(String(fields.operation));
+  const inventoryRead = visibleRead || notification && (fields.operation === 'attentionSnapshot' ||
+    fields.operation === 'listApprovals');
   // Keep explicit actions and visible cards ahead of bulk reads, preserving FIFO
   // within each tier. Never replay a decision or send on a busy bridge.
-  const priority = fields.type === 'nativeDeviceTaskCancel' || (notification &&
-    ['readChat', 'answerQuestion', 'decideApproval', 'sendMessage', 'completeTask'].includes(String(fields.operation)))
+  const priority = visibleRead || fields.type === 'nativeDeviceTaskCancel' || (notification &&
+    ['answerQuestion', 'decideApproval', 'sendMessage', 'completeTask'].includes(String(fields.operation)))
     ? 0 : inventoryRead ? 1 : 2;
   const deadline = Date.now() + 20000;
   if (nativeDeviceReadQueue.length >= 64) throw Object.assign(new Error('Native device reads busy'), { status: 429 });
