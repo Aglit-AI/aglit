@@ -3811,9 +3811,9 @@ export class RuntimeAPI {
 
     if (readPolicy?.notificationRead && hasNativeNotificationAttention() && normalizedEmployeeId &&
         deviceId && deviceId !== localDeviceId()) {
-      const timeout = AbortSignal.timeout(readPolicy.timeoutMs ?? 10_000);
-      const signal = readPolicy.signal ? AbortSignal.any([readPolicy.signal, timeout]) : timeout;
-      return requestNativeNotificationDeviceAction({ deviceId, signal }, {
+      // The bridge bounds admission and response separately. A chat deadline
+      // started here can expire before native receives the selected card.
+      return requestNativeNotificationDeviceAction({ deviceId, signal: readPolicy.signal }, {
         operation: 'readChat', employeeId: normalizedEmployeeId, sessionId: targetSessionId,
         options: { includeMessages: options?.includeMessages, includeToolExecutions: options?.includeToolExecutions,
           messageLimit: options?.messageLimit, messageOffset: options?.messageOffset, messageCursor: options?.messageCursor },
