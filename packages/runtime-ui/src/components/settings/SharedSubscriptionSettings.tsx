@@ -217,14 +217,26 @@ function PaidSubscriptionSettings({ userId, client, nativeStatus, openExternal, 
       const url = new URL(result.url);
       if (url.protocol !== 'https:' || !['checkout.stripe.com', 'billing.stripe.com'].includes(url.hostname)) throw new Error('Invalid checkout destination');
       if (generation !== scope.current) return;
+      // Desktop shares a checkout endpoint for both actions. A stale subscription
+      // must never turn a request to manage billing into a purchase.
+      if (portal && url.hostname !== 'billing.stripe.com') {
+        await refresh(false);
+        throw new Error('Billing portal unavailable');
+      }
       if (openExternal) await openExternal(result.url);
       else window.location.assign(result.url);
     } catch {
-      if (generation === scope.current) setError('Checkout is currently unavailable. Please try again shortly.');
+      if (generation === scope.current) setError(portal
+        ? 'Unable to open the billing portal. Check your subscription status and try again.'
+        : 'Checkout is currently unavailable. Please try again shortly.');
     } finally { if (generation === scope.current) setBusy(false); }
   };
   const storeActions = <div className="space-y-2">
     <p className="font-medium">US$5 per person per month</p>
+    <p className="text-xs leading-5 text-[var(--aglit-color-secondary)]">
+      Pro renews monthly until canceled. {status?.trialActive ? 'If you subscribe in the final 48 hours of your account trial, your first payment may be due immediately. ' : null}
+      Check the first payment date in Stripe before subscribing.
+    </p>
     {!releasePolicy.paidAccessEnabled ? <p className="text-xs leading-5 text-[var(--aglit-color-secondary)]">Anywhere Access is currently available without a subscription.</p> : null}
     <button className={planAction + ' bg-[var(--aglit-color-primary)] text-[var(--aglit-color-on-primary)] hover:opacity-90 disabled:opacity-50'} disabled={busy} onClick={() => void openStripe()}><Sparkles className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />{busy ? 'Connecting…' : 'Upgrade'}</button>
   </div>;

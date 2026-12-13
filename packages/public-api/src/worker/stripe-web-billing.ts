@@ -96,7 +96,8 @@ export async function stripeWebStatus(env: StripeWebEnv, userId: string, force =
 export async function stripeWebCheckout(env: StripeWebEnv, userId: string) {
   const customer = await customerFor(env, userId);
   const billing = await stripeWebStatus(env, userId, true);
-  if (billing?.active) return stripeWebPortal(env, userId);
+  // Even a failed or pending payment takes precedence over an older open checkout.
+  if (billing?.subscriptionId) return stripeWebPortal(env, userId);
   const price = await stripe<{ active: boolean; currency: string; unit_amount: number; recurring?: { interval: string; interval_count: number } }>(env,
     `prices/${encodeURIComponent(env.STRIPE_WEB_PRO_PRICE_ID ?? '')}`);
   if (!price.active || price.currency !== 'usd' || price.unit_amount !== 500 || price.recurring?.interval !== 'month' || price.recurring.interval_count !== 1)
@@ -106,8 +107,6 @@ export async function stripeWebCheckout(env: StripeWebEnv, userId: string) {
     `checkout/sessions?customer=${encodeURIComponent(customer)}&limit=10`);
   const existing = sessions.data.find(session => session.status === 'open' && session.mode === 'subscription' && session.client_reference_id === userId);
   if (existing) return { url: existing.url };
-  // Resolve failed or pending payments in the portal instead of starting a second subscription.
-  if (billing?.subscriptionId) return stripeWebPortal(env, userId);
   const { user } = await users(env).getUser(userId);
   const trial = await accountSubscriptionTrial(env.USER_REGISTRY, user);
   const session = await stripe<{ url: string }>(env, 'checkout/sessions', new URLSearchParams({
