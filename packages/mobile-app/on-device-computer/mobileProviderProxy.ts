@@ -53,10 +53,15 @@ export async function withMobilePoolResponses<Result>(namespace: string, models:
   const request = new AbortController();
   const stop = () => request.abort();
   signal.addEventListener('abort', stop, { once: true });
-  const pump = activePump = pumpMobilePoolResponses(native as MobilePoolNativeModule, namespace, models, selection, request.signal)
+  let failure: string | undefined;
+  const pump = activePump = pumpMobilePoolResponses(native as MobilePoolNativeModule, namespace, models, selection, request.signal,
+    reason => { failure = reason; })
     .then(() => { if (!request.signal.aborted) throw new Error('Model Account Pool stopped'); });
   try {
     return await Promise.race([run(request.signal), pump.then(() => { throw new Error('Model Account Pool stopped'); })]);
+  } catch (error) {
+    if (failure && !signal.aborted) throw new Error(failure);
+    throw error;
   } finally {
     request.abort();
     signal.removeEventListener('abort', stop);

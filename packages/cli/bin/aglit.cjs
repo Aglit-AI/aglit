@@ -250,6 +250,10 @@ async function main() {
     if (!installed()) {
       if (installation.miniComputer) throw Error('Initialize this VM on its physical computer before running guest setup.');
       if (!interactive && !name) throw Error('Open a terminal and run aglit init for guided setup. For unattended setup, provide --name.');
+      // Desktop cannot start from an Administrator window. Say so before the
+      // download instead of after it; unattended installs keep their own path.
+      if (interactive && installation.isElevatedWindows())
+        throw Error('This is an Administrator window. Close it, open PowerShell without "Run as administrator", and run the install command again.');
       await ui.step('Download and verify Desktop', () => installation.install(values.channel, values['accept-unsigned-windows'] === true, interactive ? ui.unsignedWindows : undefined));
     }
   }

@@ -199,7 +199,8 @@ export function createMobileSharedCodexModels(
       if (requestProtocol(body) !== 'responses') throw Error('Invalid local model request protocol');
       let requestBody = body;
       if (protocol === 'anthropic-messages') {
-        if (selectedProvider !== 'claude' || previousId != null ||
+        if (previousId != null) throw Error('Claude needs the full conversation');
+        if (selectedProvider !== 'claude' ||
             !translatedMessages || typeof translatedMessages !== 'object' ||
             !('model' in translatedMessages) || translatedMessages.model !== body.model ||
             !('messages' in translatedMessages) || !Array.isArray(translatedMessages.messages) ||
