@@ -159,6 +159,9 @@ $defs:
       last_heartbeat: {type: string, description: Last authoritative registration heartbeat, when known.}
       profile: {type: string, enum: [production, staging, dev]}
       version: {type: string}
+      release_target:
+        type: string
+        description: Native OS and CPU architecture used to compare versions within a profile, such as win32-x64.
       anywhere_access: {type: string, enum: [enabled, disabled, unknown]}
       signed_in_accounts:
         type: array

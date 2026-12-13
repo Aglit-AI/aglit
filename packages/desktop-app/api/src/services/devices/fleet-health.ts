@@ -26,6 +26,7 @@ type FleetDevice = {
   last_heartbeat?: string;
   profile?: Profile;
   version?: string;
+  release_target?: string;
   anywhere_access?: 'enabled' | 'disabled' | 'unknown';
   signed_in_accounts?: string[];
   metrics?: { cpu_percent?: number; memory_used_bytes?: number; memory_total_bytes?: number;
@@ -187,7 +188,8 @@ async function readLocalFleetHealth(storage: FileStorageManager, context: ToolEx
     issues.push('stuck_step');
   const row: FleetDevice = {
     device_id: deviceId, name: assigned.find(device => device.deviceId === deviceId)?.displayName ?? name ?? 'This computer',
-    availability: 'online', profile, version: app.getVersion(), free_disk_bytes: freeDisk,
+    availability: 'online', profile, version: app.getVersion(),
+    release_target: `${process.platform}-${process.arch}`, free_disk_bytes: freeDisk,
     anywhere_access: config ? config.enableAnywhereAccess ? 'enabled' : 'disabled' : 'unknown', signed_in_accounts: accounts,
     metrics: localMetrics(), tasks: taskStats?.tasks, employees: taskStats?.employees, model_benchmarks: benchmarks?.rows, model_benchmark_days: benchmarks?.days, benchmark_history: benchmarks?.history,
     controller_lease: profile === 'staging' ? stagingLease : current.lease, staging_pipelines: stagingPipelines, issues,
@@ -278,14 +280,19 @@ export async function readFleetHealth(localOnly: boolean, context?: ToolExecutio
     unavailable(registration.deviceId, 'Enrolled computer', 'Signed runtime health read is unavailable');
   }
   const rows = Array.from(devices.values());
-  const newestByProfile = new Map<Profile, string>();
-  for (const { profile, version } of rows) {
-    if (!profile || !version) continue;
-    const newest = newestByProfile.get(profile);
-    if (!newest || compareVersions(version, newest) > 0) newestByProfile.set(profile, version);
+  // Desktop builds publish independently. Older peers without a target cannot establish lag.
+  const newestByTarget = new Map<string, string>();
+  const target = (row: FleetDevice) => row.profile && row.release_target
+    ? `${row.profile}/${row.release_target}` : undefined;
+  for (const row of rows) {
+    const key = target(row);
+    if (!key || !row.version) continue;
+    const newest = newestByTarget.get(key);
+    if (!newest || compareVersions(row.version, newest) > 0) newestByTarget.set(key, row.version);
   }
   for (const row of rows) {
-    const newest = row.profile && newestByProfile.get(row.profile);
+    const key = target(row);
+    const newest = key && newestByTarget.get(key);
     if (newest && row.version && compareVersions(row.version, newest) < 0) row.issues.push('version_behind');
   }
   return { ...envelope, partial, devices: rows.sort((left, right) =>
