@@ -383,7 +383,11 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
       const detail = (event as CustomEvent<{ ready?: boolean; deviceId?: string; source?: string }>).detail;
       // A failed session request also emits a bridge update. Retrying it here
       // would turn one offline computer into repeated reads across the team.
-      if (detail?.ready === false || detail?.source === 'webViewRuntimeFailureObserved') return;
+      if (
+        detail?.ready === false ||
+        detail?.source === 'webViewRuntimeFailureObserved' ||
+        detail?.source === 'remoteSessionRepairDeferred'
+      ) return;
       const now = performance.now();
       for (const [deviceId, { query }] of queriesRef.current.devices) {
         if (detail?.deviceId != null && detail.deviceId !== deviceId) continue;
