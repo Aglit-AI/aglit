@@ -11,7 +11,7 @@ const powershellQuote = (value: string) => "'" + value.replaceAll("'", "''") + "
 const cliEnvironment = ['NODE_ENV', 'NODE_OPTIONS', 'NODE_PATH', 'ELECTRON_RUN_AS_NODE',
   'AGLIT_DEV_SOURCE_ROOT', 'AGLIT_DEV_COMPUTER_USE_ROOT', 'AGLIT_CLI_ENVIRONMENT', 'AGLIT_CLI_MINI_COMPUTER'];
 
-export async function openComputerUseSetupTerminal(environment: 'production' | 'staging' | 'dev'): Promise<void> {
+export async function openComputerUseSetupTerminal(environment: 'production' | 'staging' | 'dev', repairControls = false): Promise<void> {
   const profile = app.getPath('userData');
   const root = path.dirname(profile);
   const development = require('../shared/computer-use-development.cjs').readComputerUseDevelopment();
@@ -34,7 +34,7 @@ export async function openComputerUseSetupTerminal(environment: 'production' | '
     [node, launcher] = args;
   }
 
-  const command = [node, launcher, 'init'];
+  const command = [node, launcher, 'init', ...(repairControls ? ['--repair'] : [])];
   if (process.platform === 'darwin') {
     const directory = await mkdtemp(path.join(os.tmpdir(), 'aglit-setup-'));
     const script = path.join(directory, 'Finish Aglit Setup.command');

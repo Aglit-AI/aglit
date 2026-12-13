@@ -131,12 +131,23 @@ function canReplaceRegistration(existing, extensionId, parent, transportRoot) {
   try{fs.lstatSync(existing.socketPath);return false;}
   catch(error){if(error.code==='ENOENT')return true;throw error;}
 }
+function reconnectHint() {
+  const environment = process.env.AGLIT_DESKTOP_ENVIRONMENT;
+  const cli = ['dev', 'staging'].includes(environment) ? 'aglit-' + environment : 'aglit';
+  return 'Check ' + cli + ' browser status on the affected computer, inside the guest for a VM. ' +
+    'If installation cannot be detected, inspect the original Chrome profile. ' +
+    'If the extension is missing, disabled, or its native connection is unavailable, run ' +
+    cli + ' browser setup there. If already enabled, open the Aglit extension in that profile. ' +
+    'If the managed guest CLI does not offer browser setup, run aglit vm VM_ID init on its original host. ' +
+    'Use available desktop control for setup. Preserve open work and follow approval prompts. ' +
+    'Once status shows connected, retry a read-only browser action.';
+}
 async function resolveConnection(userData) {
   const root=path.join(fs.realpathSync(userData),'open-browser-use');
   let value;
   try { privateDirectory(root); value=privateRead(path.join(root,'connection.json')); }
   catch(error) {
-    if(error.code==='ENOENT') throw Error('Aglit browser extension is not connected. Open the installed Aglit extension in its original Chrome profile and retry.');
+    if(error.code==='ENOENT') throw Error('Aglit browser extension is not connected. ' + reconnectHint());
     throw error;
   }
   if(value.version!==1 || value.nativeHost!==HOST || !Number.isSafeInteger(value.pid) || value.pid<=0 ||
@@ -148,7 +159,7 @@ async function resolveConnection(userData) {
   // Chrome itself only launches this host for registered extension origins, so
   // the host never reads Chrome's profile (macOS gates that behind a consent).
   if(!processExists(value.pid) || !processExists(value.browserPid))
-    throw Error('Aglit browser registration is stale. Retry after the original Chrome profile reconnects.');
+    throw Error('Aglit browser registration is stale. ' + reconnectHint());
   if(process.platform==='win32') {
     windowsCall('verify-pipe',value.socketPath);
     const browser=windowsCall('browser-parent',value.browserPid);
