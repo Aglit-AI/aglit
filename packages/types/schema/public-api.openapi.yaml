@@ -2656,7 +2656,7 @@ paths:
     post:
       operationId: post_api_demo_requests
       summary: POST /api/demo-requests
-      description: Submit a whitelist or hire-employee request from the public website.
+      description: Request a private demo or Console access. Neither request grants access.
       requestBody:
         required: true
         content:
@@ -2665,7 +2665,7 @@ paths:
               $ref: '#/components/schemas/PublicApiDemoRequest'
       responses:
         '503':
-          description: The cloud employee request email could not be sent. Retry the request.
+          description: The demo notification could not be delivered. Retry the request.
         '201':
           description: Success
           content:
@@ -8285,6 +8285,7 @@ components:
           type: string
           enum:
             - whitelist
+            - demo
     PublicApiDemoRequestResponse:
       type: object
       required:
@@ -8307,6 +8308,7 @@ components:
           type: string
           enum:
             - whitelist
+            - demo
     PublicApiRefreshTokenRequest:
       type: object
       required:
