@@ -7833,8 +7833,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     </div>
   );
 
+  const shouldMountLiveSurface = !isMobileNativeRuntimeView() || avatarMonitorActive ||
+    isPersistentLiveStreamExpanded || Boolean(collapsedLiveStreamTarget);
   const persistentLiveStreamSurface =
-    livePublicPaneStream && !suppressPublicStreamPaneResolved ? (
+    livePublicPaneStream && !suppressPublicStreamPaneResolved && shouldMountLiveSurface ? (
       <PersistentLiveStreamSurface
         target={
           avatarMonitorActive ? avatarMonitorTarget : isPersistentLiveStreamExpanded ? expandedLiveStreamTarget : collapsedLiveStreamTarget

@@ -203,6 +203,14 @@ export async function streamProviderInvocation(
       throw new ProviderInvocationHttpError(response.status, detail);
     }
 
+    if (response.status === 202 && response.headers.get('content-type')?.includes('application/json')) {
+      const receipt = await response.json().catch(() => null);
+      if (body.sessionId && receipt?.sessionId === body.sessionId &&
+          receipt.status === 'in_progress' && receipt.reused === true) return;
+      if (!controller.signal.aborted) onEvent({ type: 'error', error: emptyStreamError });
+      return;
+    }
+
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     let buffer = '';

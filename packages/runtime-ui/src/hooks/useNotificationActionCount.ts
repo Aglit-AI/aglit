@@ -118,6 +118,17 @@ const SNAPSHOT_WAIT_MS = 6_000;
 const REQUEST_READ_WAIT_MS = 6_000;
 type PendingTarget = { sessionId: string; employeeId?: string; approvalRevision?: string };
 const targetKey = (row: PendingTarget) => JSON.stringify([row.employeeId, row.sessionId]);
+function mergeAttention(current: DeviceAttention, previous?: DeviceAttention): DeviceAttention {
+  if (!current.incomplete || !previous) return current;
+  const updated = new Set([...current.openTodoChats, ...current.reviewChats, ...current.waitingChats].map(targetKey));
+  const unchanged = (row: PendingTarget) => !updated.has(targetKey(row));
+  return {
+    incomplete: true,
+    openTodoChats: [...current.openTodoChats, ...previous.openTodoChats.filter(unchanged)],
+    reviewChats: [...current.reviewChats, ...previous.reviewChats.filter(unchanged)],
+    waitingChats: [...current.waitingChats, ...previous.waitingChats.filter(unchanged)],
+  };
+}
 function pendingTargets(sessions: ActiveSession[], todos: unknown): PendingTarget[] {
   const targets = new Map<string, PendingTarget>();
   for (const { employeeId, sessionId, pausedAction } of sessions.filter(needsAttention)) {
@@ -180,11 +191,14 @@ async function readDeviceInventory(
   // timeout started before admission can cancel an entire second batch of devices.
   const snapshotSignal = nativeSnapshot ? signal : AbortSignal.any([signal, AbortSignal.timeout(SNAPSHOT_WAIT_MS)]);
   const appendAttention = (event: unknown) => {
-    const attention = parseAttention(event as AttentionFrame, deviceId);
-    waitingChats.push(...(attention.incomplete && previous?.waitingChats.length ? previous.waitingChats : attention.waitingChats));
-    reviewChats.push(...(attention.incomplete && previous?.reviewChats.length ? previous.reviewChats : attention.reviewChats));
+    const attention = mergeAttention(parseAttention(event as AttentionFrame, deviceId), previous && {
+      openTodoChats: previous.todoChats, reviewChats: previous.reviewChats,
+      waitingChats: previous.waitingChats, incomplete: previous.incomplete,
+    });
+    waitingChats.push(...attention.waitingChats);
+    reviewChats.push(...attention.reviewChats);
     if (attention.incomplete) incomplete = true;
-    for (const row of attention.incomplete && previous?.todoChats.length ? previous.todoChats : attention.openTodoChats)
+    for (const row of attention.openTodoChats)
       openTodoChats.set(JSON.stringify([deviceId, row.employeeId, row.sessionId]), row);
     return event;
   };
@@ -527,8 +541,7 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
                 const held = devices[deviceId];
                 return { scope, devices: { ...devices, [deviceId]: { employeeId,
                   received: attention.incomplete && held?.employeeId === employeeId ? held.received : received,
-                  attention: attention.incomplete && held && held.employeeId === employeeId
-                    ? { ...held.attention, incomplete: true } : attention,
+                  attention: mergeAttention(attention, held?.employeeId === employeeId ? held?.attention : undefined),
                 } } };
               });
               // A pushed inventory is current; no earlier local clearing applies to its to-dos.

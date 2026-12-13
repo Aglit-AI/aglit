@@ -105,6 +105,8 @@ export function TaskAdmissionBanner({
     queryKey,
     enabled: canRead,
     staleTime: 60_000,
+    refetchInterval: current => canRead && isHandoffPending(current.state.data?.task.reassignment?.status)
+      ? 15_000 : false,
     retry: 1,
     queryFn: async () => {
       if (!taskId) return null;
