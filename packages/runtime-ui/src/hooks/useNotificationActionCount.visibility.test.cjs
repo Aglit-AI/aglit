@@ -89,6 +89,7 @@ test('switching apps stops notification work and resumes each device once', asyn
   update({ ready: false, deviceId: 'other' });
   update({ source: 'webViewRuntimeFailureObserved' });
   update({ deviceId: 'unknown' });
+  update({ source: 'remoteSessionRepairDeferred' });
   assert.deepEqual(retried, [], 'failures and unrelated events must not fan out');
   update({ source: 'native-session-material', deviceId: 'other' });
   update({ source: 'native-session-material', deviceId: 'other' });
