@@ -148,6 +148,11 @@ export async function readCodexCompactionSummary(upstream: Response): Promise<Co
       text += decoder.decode(chunk.value, { stream: true });
     }
     text += decoder.decode();
+  } catch (error) {
+    // No summary has been exposed. Discard partial output and use the same
+    // bounded recovery as a stream that closed without response.completed.
+    if ((error as { code?: string } | null)?.code !== 'ACCOUNT_INFERENCE_STREAM_INTERRUPTED') throw error;
+    return { reason: 'summary worker stopped before completion' };
   } finally {
     await reader.cancel().catch(() => undefined);
     reader.releaseLock();

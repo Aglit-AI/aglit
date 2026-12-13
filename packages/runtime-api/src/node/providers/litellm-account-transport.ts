@@ -251,7 +251,9 @@ export function createLiteLLMAccountTransport(deps: {
   /** Fresh protected account catalog and actual provider credential. */
   readBinding(): Promise<LiteLLMAccountBinding>;
 }): LiteLLMAccountTransport {
-  if (![deps.ownerId, deps.accountId, deps.provider].every(validId) || deps.signal.aborted || !path.isAbsolute(deps.python)) throw denied();
+  if (![deps.ownerId, deps.accountId, deps.provider].every(validId)) throw denied('invalid-account-scope');
+  if (deps.signal.aborted) throw denied('account-closed');
+  if (!path.isAbsolute(deps.python)) throw denied('worker-path');
   const lifetime = new AbortController();
   const stop = () => lifetime.abort();
   deps.signal.addEventListener('abort', stop, { once: true });
@@ -327,7 +329,7 @@ export function createLiteLLMAccountTransport(deps: {
         // Streams emit many chunks per second; re-reading protected credentials for
         // each one burned CPU. The 1s watchdog still aborts on revocation.
         const recentlyCurrent = async () => {
-          if (controller.signal.aborted) throw denied();
+          if (controller.signal.aborted) throw denied('stream-aborted');
           if (Date.now() - verifiedAt >= 1000) await assertCurrent();
         };
         let checking = false;
@@ -370,7 +372,15 @@ export function createLiteLLMAccountTransport(deps: {
             for (;;) { const next = await output.next(); if (next.done) break;
               await recentlyCurrent(); yield next.value; }
             await exited;
-            if (controller.signal.aborted || head.status < 400 && exitCode !== 0) throw denied();
+            if (controller.signal.aborted) throw denied('stream-aborted');
+            if (head.status < 400 && exitCode !== 0) {
+              // Only a failed worker after a successful head can signal a
+              // truncated response. Revocation and cancellation remain fatal.
+              await assertCurrent();
+              throw Object.assign(new Error('Model worker stopped during response'), {
+                code: 'ACCOUNT_INFERENCE_STREAM_INTERRUPTED',
+              });
+            }
           } finally { await release?.(); }
         })());
         const response = new Response(Readable.toWeb(stream) as ReadableStream<Uint8Array>, { status: head.status, headers: head.headers });
