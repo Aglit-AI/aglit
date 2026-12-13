@@ -63,6 +63,7 @@ const reliabilitySource = path.join(__dirname, 'iphone-bridge-reliability.js');
 const appiumClientSource = path.join(__dirname, 'appium-mcp-client.js');
 const appiumSecureServerSource = path.join(__dirname, 'appium-secure-server.mjs');
 const appiumBackendSource = path.join(__dirname, 'appium-iphone-backend.js');
+const discoverySource = path.join(__dirname, 'iphone-usb-discovery.swift');
 const videoSource = path.join(__dirname, 'iphone-video-source.js');
 const videoCaptureSource = path.join(__dirname, 'iphone-video-capture.swift');
 const videoLauncherSource = path.join(__dirname, 'iphone-video-launcher.swift');
@@ -126,6 +127,7 @@ function requiredRuntimeSources() {
     appiumSecureServerSource,
     appiumBackendSource,
     videoSource,
+    discoverySource,
     videoCaptureSource,
     videoLauncherSource,
     videoCaptureInfo,
@@ -485,6 +487,7 @@ function installRuntimeFiles({ preserveVideoRuntime = false } = {}) {
     fs.copyFileSync(videoCaptureSource, path.join(supportDir, 'iphone-video-capture.swift'));
     fs.copyFileSync(videoCaptureInfo, path.join(supportDir, 'iphone-video-capture-info.plist'));
   }
+  if (!simulatorsOnly) fs.copyFileSync(discoverySource, path.join(supportDir, 'iphone-usb-discovery.swift'));
   fs.copyFileSync(videoContractSource, path.join(supportDir, 'host-ios-bridge-contract.js'));
   fs.copyFileSync(bridgeSource, bridgeTarget);
   fs.copyFileSync(simulatorSource, path.join(supportDir, 'host-ios-simulators.js'));
