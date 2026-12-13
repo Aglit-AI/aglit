@@ -1,6 +1,6 @@
 # Aglit Computer Use
 
-Set up Aglit on your computer to use it locally or control it from your phone.
+Set up Aglit on your computer and control it from your phone or browser.
 You need an Apple silicon Mac or a Windows x64 PC and Google Chrome for browser
 control. The installer includes the command-line tools you need.
 
@@ -8,9 +8,9 @@ The CLI is distributed under the [Aglit License](./LICENSE). Use of Aglit custom
 
 ## Your first week with Aglit
 
-**Start locally.** During setup, choose **Continue locally** and **Choose a
-model later**. Look for **Ready for local use**. You can reach this step
-without an account or an AI provider.
+**Start on your computer.** During setup, choose **Sign in to Aglit** and
+enable **Anywhere Access**. Look for **Anywhere Access connected**. You can
+select **Choose a model later** and add an AI provider afterwards.
 
 **Try it from your phone.** When you’re ready, follow [Mobile app control](#mobile-app-control).
 Open a blank document on your computer, then use your phone to type a few words
@@ -65,8 +65,7 @@ with the steps below. For a virtual machine, select a guest OS instead, or
 run `aglit setup --os linux`, `aglit setup --os macos` or `aglit setup --os windows`
 on a supported host. See `aglit vm --help` for requirements.
 
-1. Choose **Continue locally** to try Aglit without an account. For phone access,
-   choose **Sign in to Aglit** and enable **Anywhere Access** when prompted.
+1. Choose **Sign in to Aglit** and enable **Anywhere Access** when prompted.
    Only choose a company server if your team gave you its HTTPS address.
 2. When asked, keep the suggested computer name or enter your own. Choose an AI provider
    or select **Choose a model later**. You can run `aglit models setup` later.
@@ -76,7 +75,7 @@ on a supported host. See `aglit vm --help` for requirements.
    and reopen, run `aglit init` again.
 4. Follow the Chrome extension instructions and keep Chrome open until it connects.
 
-Look for **Ready for local use** or **Anywhere Access connected**. Run
+Look for **Anywhere Access connected**. Run
 `aglit status` to check. With Anywhere Access connected, guided setup opens
 the Console in your browser. Run `aglit console` to reopen it.
 
