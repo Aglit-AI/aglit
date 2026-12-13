@@ -332,7 +332,13 @@ async function waitForMachineHeadroom(policy) {
       console.log(`[HeavyDeployLease] ${label} starting after waiting ${waitedFor()}, the ${Math.round(headroomWaitMs / 60000)} min cap, despite ${reason}.`);
       return;
     }
-    if (!waited) console.log(`[HeavyDeployLease] ${label} holding its lease until this machine has headroom (${reason}).`);
+    if (!waited) {
+      // A queued build still holds its lease and runs the reserve watcher.
+      // Yield through normal capacity waiting if it cannot even fit alone.
+      // start() checks again under the shared gate immediately before spawn.
+      if (competingBuilds.has(label)) diskAdmission.inspect(policy);
+      console.log(`[HeavyDeployLease] ${label} holding its lease until this machine has headroom (${reason}).`);
+    }
     waited = true;
     await new Promise(resolve => setTimeout(resolve, Math.max(pollMs, 15000)));
   }
