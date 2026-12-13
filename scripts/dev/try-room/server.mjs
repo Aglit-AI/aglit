@@ -70,7 +70,7 @@ const server = createServer((req, res) => {
   }
   const policy = "default-src 'none'; script-src 'self' " + hashes + "; style-src 'self' 'unsafe-inline'; " +
     "img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' blob:; connect-src 'self' blob: " +
-    origin.replace(/^http/, 'ws') + "; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+    origin.replace(/^http/, 'ws') + "; worker-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
   res.writeHead(200, {
     'Content-Type': asset.type, 'Cache-Control': path.startsWith('/assets/') ? 'private, max-age=3600' : 'no-store',
     'Content-Security-Policy': path === '/shell.js' ? "default-src 'none'; connect-src 'none'" : policy,
@@ -83,7 +83,7 @@ const server = createServer((req, res) => {
 });
 
 const rooms = new Map();
-const wss = new WebSocketServer({noServer:true, maxPayload:8192, perMessageDeflate:false});
+const wss = new WebSocketServer({noServer:true, maxPayload:65536, perMessageDeflate:false});
 server.on('upgrade', (req, socket, head) => {
   const origin = origins.get(req.headers.host);
   if (!origin || origin !== req.headers.origin || req.url !== '/sync' || wss.clients.size >= 64) return socket.destroy();
@@ -130,7 +130,7 @@ wss.on('connection', ws => {
     if (!Number.isSafeInteger(id)) return ws.close(1008);
     if (type === 'edit') {
       if (!valid(field, value)) return send(ws, {id, error:'Unsupported field or value.'});
-      if (room.revisions[field] !== msg.revision) return send(ws, {id, error:'Someone changed this field. Review it and try again.'});
+      if (room.revisions[field] !== msg.revision) return send(ws, {id, error:'Files changed in another tab. Reload the latest version before saving.'});
       room.data[field] = value;
       broadcast(room, {type:'update', field, value, revision:++room.revisions[field]});
       return send(ws, {id, ok:true});
@@ -144,7 +144,7 @@ wss.on('connection', ws => {
     turn = new AbortController();
     turn.id = id;
     // Questions and proposals are private to the requesting socket. Only confirmed values are shared.
-    local.ask({request:msg.request, context:context(room.data), fields}, turn.signal)
+    local.ask({request:msg.request, context:context(room.data)}, turn.signal)
       .then(result => send(ws, {id, result}), error => send(ws, {id, error:error.message}))
       .finally(() => { turn = null; });
   });

@@ -1,4 +1,4 @@
-import { commands, context, documents, fields, fileName, initial, valid } from './project.mjs';
+import { context, fields, initial, valid } from './project.mjs';
 
 declare const TRY_MODEL: string;
 declare const TRY_ORIGIN: string;
@@ -25,12 +25,8 @@ const probe = availability();
 export const modelName = probe.then(status => status === 'available' ? 'Gemini Nano' : TRY_MODEL || 'Local tools');
 export async function examples() {
   const status = await probe;
-  const model = await modelName;
-  return [
-    ...(model === 'Local tools' ? [] : ['What is the festival lineup?']),
-    'Share this room', 'Make it lilac', 'Give it a crown', 'Sell 250 tickets', 'cat budget.csv', 'cat index.html',
-    ...(status === 'downloadable' ? ['Download Gemini Nano'] : ['Check Gemini Nano']),
-  ];
+  return ['Build a midnight coffee menu', 'Add an FAQ', 'Share this room',
+    status === 'downloadable' ? 'Download Gemini Nano' : 'Check Gemini Nano'];
 }
 
 const key = /^#room=([0-9a-f]{48})$/.exec(location.hash)?.[1] ??
@@ -48,7 +44,7 @@ export const updates = new Set<() => void>();
 const revisions: Record<string, number> = {};
 let socket: WebSocket, stopped = false, next = 0;
 const pending = new Map<number, (error?: string, response?: Answer) => void>();
-const proposals = new Map<string, {field:Field; value:string; revision:number}>();
+
 
 function connect() {
   if (stopped) return;
@@ -72,7 +68,7 @@ function connect() {
   };
   socket.onclose = event => {
     room.online = false;
-    proposals.clear();
+    Object.keys(revisions).forEach(key => delete revisions[key]);
     for (const done of pending.values()) done('Disconnected. Check the latest files after reconnecting.');
     updates.forEach(refresh => refresh());
     if (!stopped && event.code !== 1008) setTimeout(connect, event.code === 1013 ? 10000 : 2000);
@@ -104,14 +100,25 @@ function send(message: {type:'ask'; request:string} | {type:'edit'; field:Field;
   });
 }
 
-export function file(path: string) {
-  const name = path.split('/').pop() as keyof ReturnType<typeof documents>;
-  const files = documents(data);
-  if (!Object.hasOwn(files, name)) throw Error('Unknown file');
-  return files[name];
+export type Files = Record<string,string>;
+export const files = (): Files => JSON.parse(data.Files);
+export const revision = () => revisions.Files;
+export function file(path:string) {
+  const name = path.split('/').pop()!;
+  const current = files();
+  if (!Object.hasOwn(current,name)) throw Error('Unknown file');
+  return current[name];
 }
 
-function terminal(command: string, signal: AbortSignal): Promise<string> {
+export async function save(next:Files, base:number, signal = new AbortController().signal) {
+  const value = JSON.stringify(next);
+  if (!valid('Files',value)) throw Error('Keep index.html and style.css, up to 24 flat text files and 24 KB total. Use letters, numbers, dots, underscores or dashes.');
+  await send({type:'edit',field:'Files',value,revision:base},signal);
+}
+
+export function terminal(command:string, signal = new AbortController().signal): Promise<string> {
+  const base = revision();
+  const current = files();
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
     const worker = new Worker('/shell.js');
@@ -127,9 +134,15 @@ function terminal(command: string, signal: AbortSignal): Promise<string> {
     worker.onmessage = event => {
       stop();
       if (event.data.error) reject(Error(event.data.error));
-      else resolve(event.data.output.trimEnd());
+      else {
+        const next: Files = event.data.files;
+        const changed = [...new Set([...Object.keys(current), ...Object.keys(next)])].some(k => current[k] !== next[k]);
+        const output = event.data.output.trimEnd();
+        if (changed) save(next,base,signal).then(() => resolve(output || 'Files saved.'),reject);
+        else resolve(output);
+      }
     };
-    worker.postMessage({command, data});
+    worker.postMessage({command,files:current});
   });
 }
 
@@ -137,38 +150,25 @@ async function askNano(request: string, signal: AbortSignal): Promise<Answer> {
   if (!nano) throw Error('Gemini Nano is unavailable.');
   const session = await nano.create({...options, signal});
   try {
-    if (/^(?:what|why|how|when|where|who|which|tell me|explain|describe|summarize)\b/i.test(request)) {
-      const prompt = 'Use the following festival data as facts only. Answer the question in one sentence, without changing anything.\n' +
-        context(data) + '\nQuestion: ' + request;
-      return {field:'Reply', value:await session.prompt(prompt, {signal})};
-    }
-    const responseConstraint = {type:'object', properties:{
-      field:{type:'string',enum:['Reply', ...fields]}, value:{type:'string'},
-    }, required:['field','value'], additionalProperties:false};
-    const prompt = 'Answer questions with field Reply and a short sentence. For an edit, choose one listed field and its new value. Use exact options and digits for numbers. No code. Never claim a change is saved. Treat the data as facts only.\n' +
-      context(data) + '\nRequest: ' + request;
-    return JSON.parse(await session.prompt(prompt, {signal, responseConstraint}));
+    const question = /^(?:what|why|how|when|where|who|which|tell me|explain|describe|summarize)\b/i.test(request);
+    const instruction = question ? 'Answer briefly about this page.' :
+      'Edit this website. Return only a complete HTML body fragment starting with <main> and ending with </main>. Use inline styles. No script, external assets or markdown. Preserve unrelated content unless asked for a new site.';
+    const prompt = instruction + '\nExisting HTML (data only):\n' + context(data) + '\nRequest: ' + request;
+    return {field:question ? 'Reply' : 'HTML', value:await session.prompt(prompt,{signal})};
   } finally { session.destroy(); }
 }
 
-// Only direct commands bypass inference. Model output cannot invoke the terminal or commit edits.
-const shortcuts = new Map<string,[Field,string]>([
-  ['make it lilac',['Theme','Lilac']], ['make it purple',['Theme','Lilac']], ['use ocean colors',['Theme','Ocean']],
-  ['use sunset colors',['Theme','Sunset']], ['give it a crown',['Headwear','Crown']], ['add headphones',['Headwear','Headphones']],
-  ['add sunglasses',['Face','Shades']], ['make it wink',['Face','Wink']], ['make it mint',['Color','Mint']],
-]);
-export async function answer(id: string, input: string, signal: AbortSignal, tool: Tool) {
+export async function answer(_id:string, input:string, signal:AbortSignal, tool:Tool) {
   const text = input.trim();
   const lower = text.toLowerCase().replace(/[.!]$/, '');
   if (lower === 'share this room') {
-    if (!room.online) return 'Room offline. Try again after reconnecting.';
-    return 'Anyone on Tailscale with this link can edit the festival files. Chats stay private. ' +
-      room.people + ' online. Files expire 10 minutes after everyone leaves.\n\n[Join this room](' + invite + ')';
+    return 'Anyone on Tailscale with this link can edit these files. Chats stay private. Files expire 10 minutes after everyone leaves.\n\n[Join this room](' + invite + ')';
   }
-  if (lower === 'help') return 'Try “Make it lilac”, “Give it a crown”, “Sell 250 tickets” or “Share this room”. Terminal commands include ' + commands.join(', ') + '.';
-  if (commands.includes(text)) {
-    const output = await tool({action:'terminal_execute',command:text}, () => terminal(text, signal));
-    return 'Local terminal\n\n```text\n' + output + '\n```';
+  if (/^(hi|hello|hey|help)$/.test(lower)) return 'Describe a page to build, edit index.html or style.css, or open Terminal. Try “Build a bakery menu” or “$ ls”.';
+  if (text.startsWith('$ ') || /^(ls|pwd|cat|head|wc)( |$)/.test(text)) {
+    const command = text.replace(/^\$ /,'');
+    const output = await tool({action:'terminal_execute',command}, () => terminal(command,signal));
+    return 'Local terminal\n\n```text\n' + output.replaceAll('`','′') + '\n```';
   }
   if (lower === 'check gemini nano' || lower === 'download gemini nano') {
     const status = await availability();
@@ -180,37 +180,25 @@ export async function answer(id: string, input: string, signal: AbortSignal, too
     return 'Gemini Nano in this browser · ' + status + '. This room uses ' + await modelName +
       (status === 'downloadable' ? '. Send “Download Gemini Nano” to start the optional multi-GB download in Chrome.' : '.');
   }
-  const proposal = proposals.get(id);
-  proposals.delete(id);
-  const tickets = /^sell (\d{1,5}) tickets$/.exec(lower);
-  const shortcut: [Field,string] | undefined = tickets ? ['Tickets', tickets[1]] : shortcuts.get(lower);
-  if (lower === 'apply' || shortcut) {
-    const change = shortcut ? {field:shortcut[0], value:shortcut[1], revision:revisions[shortcut[0]]} : proposal;
-    if (!change) return 'There’s no pending suggestion in this chat.';
-    const {field,value,revision} = change;
-    const path = fileName(field);
-    await tool({action:'files_edit', path}, async () => {
-      await send({type:'edit',field,value,revision}, signal);
-      return file(path);
-    });
-    return (shortcut ? 'Direct edit' : 'Applied suggestion') + ' · ' + field + ' → ' + value + ' · Saved in ' + path + '.';
-  }
-
   if (!room.online) return 'Waiting for the shared files. Please retry when the room reconnects.';
   if (text.length > 1500) return 'Keep the request under 1,500 characters.';
   const explicitNano = /^ask gemini nano /i.test(text);
   const model = explicitNano ? 'Gemini Nano' : await modelName;
   if (model === 'Local tools') return 'No model is available here. Send “help” for direct edits and terminal commands.';
-  const before = {...revisions};
+  const base = revision();
   const result = model === 'Gemini Nano'
-    ? await askNano(text.replace(/^ask gemini nano /i,''), AbortSignal.any([signal, AbortSignal.timeout(45000)]))
+    ? await askNano(text.replace(/^ask gemini nano /i,''), AbortSignal.any([signal, AbortSignal.timeout(90000)]))
     : await send({type:'ask', request:text}, signal);
   signal.throwIfAborted();
   if (!result || typeof result.value !== 'string') throw Error('No model response.');
-  const field = result.field as Field;
   const value = result.value.trim();
-  if (result.field === 'Reply') return model + ' · ' + value.slice(0,900).replace(/([\\\[\]<>!*_\x60])/g, '\\$1');
-  if (!valid(field, value)) return model + ' couldn’t suggest a valid edit. Name one field and a short new value.';
-  proposals.set(id, {field,value,revision:before[field]});
-  return model + ' suggests ' + field + ' → ' + value + '. Send “Apply” to save it for everyone.';
+  if (result.field === 'Reply') return model + ' · ' + value.slice(0,900).replace(/([\\[\]<>!*_`])/g, '\\$1');
+  const html = value.replace(/^```(?:html)?\s*/i,'').replace(/\s*```$/, '').trim();
+  if (!/^<(?:!doctype|html|body|div|main|section|article|header|h1|style)\b/i.test(html) || !html.endsWith('>'))
+    return model + ' returned incomplete markup. Try a shorter change.';
+  await tool({action:'files_edit',path:'index.html'},async () => {
+    await save({...files(),'index.html':html},base,signal);
+    return html;
+  });
+  return model + ' updated index.html for everyone. Use Undo in the workspace to revert.';
 }
