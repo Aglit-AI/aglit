@@ -107,8 +107,13 @@ export function customerGuestServiceCustody(signal: AbortSignal) {
   /** Reads only the real original guest receipt and registered selected agent
    * from one read-only committed SQLite snapshot; no migration, JSON fallback,
    * schema creation, agent manufacture or backend-account inference. */
-  const resolveCanaryAgent = async () => {
-    await assertOwner(); const selected = selection(), file = path.join(profile, 'storage-v2.sqlite'), original = prove(file, false), fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+  const resolveCanaryAgent = async (purpose?: 'runtime-job') => {
+    // A pool-only Mac has no copied account. Only job observation can use the
+    // enrolled pool agent. Deploy canaries still require a local selection.
+    const readSelection = () => purpose === 'runtime-job' && owner.kind === 'customer-local-guest-owner-v1' &&
+      !fs.lstatSync(path.join(profile, 'mac-model-selection.json'), { throwIfNoEntry: false })
+      ? null : selection();
+    await assertOwner(); const selected = readSelection(), file = path.join(profile, 'storage-v2.sqlite'), original = prove(file, false), fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
     let db: any; const sidecars: Array<{ file: string; fd: number; st: fs.Stats }> = [];
     try {
       if (identity(fs.fstatSync(fd)) !== identity(original)) throw new Error('Original guest database required');
@@ -125,12 +130,16 @@ export function customerGuestServiceCustody(signal: AbortSignal) {
       const actual = agents.filter(agent => agent?.id === receipt.employeeId && !agent.deletedAt);
       // Mac model settings can select another model on the same copied account.
       // Each inference grant independently checks that account's live catalog.
-      if (actual.length !== 1 || !((selected.provider === 'claude' ? ['codex', 'claude'] : [['grok', 'muse', 'antigravity'].includes(selected.provider) ? 'codex' : selected.provider]).includes(actual[0].providerSettings?.chatProvider)) ||
+      const settings = actual[0]?.providerSettings;
+      const providerMatches = selected === null
+        ? settings?.chatProvider === 'codex' && settings.useModelProxy === true && settings.chatEndpointId === 'local:aglit-account-pool'
+        : (selected.provider === 'claude' ? ['codex', 'claude'] : [['grok', 'muse', 'antigravity'].includes(selected.provider) ? 'codex' : selected.provider]).includes(settings?.chatProvider);
+      if (actual.length !== 1 || !providerMatches ||
           (owner.kind === 'customer-local-guest-owner-v1'
           ? typeof actual[0].providerSettings?.chatModel !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(actual[0].providerSettings.chatModel)
           : actual[0].providerSettings?.chatModel !== selected.model) || actual[0].remoteMcpEnabled !== false || actual[0].remotePublicChatEnabled !== false)
         throw new Error('Actual registered selected guest agent required');
-      db.exec('COMMIT'); await assertOwner(); if (JSON.stringify(selection()) !== JSON.stringify(selected) || identity(prove(file, false)) !== identity(original)) throw new Error('Original canary scope changed');
+      db.exec('COMMIT'); await assertOwner(); if (JSON.stringify(readSelection()) !== JSON.stringify(selected) || identity(prove(file, false)) !== identity(original)) throw new Error('Original canary scope changed');
       for (const side of sidecars) if (identity(fs.fstatSync(side.fd)) !== identity(side.st) || identity(prove(side.file, false)) !== identity(side.st)) throw new Error('Original database sidecar changed');
       return receipt.employeeId;
     } catch { throw new Error('Actual original guest canary unavailable'); }

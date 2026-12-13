@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { controllerCodeFingerprint, validateManifest } from '@aglit-ai/pipeline-app/controller-manifest';
 import { createControllerSupervisor, type ControllerCandidate } from '@aglit-ai/pipeline-app/controller-supervisor';
@@ -26,12 +26,13 @@ async function main(): Promise<void> {
     : undefined;
   const onError = (error: unknown) => console.error('[Pipelines] Resident controller is waiting:', error);
   let authorityRoot: string | undefined;
-  await startResidentController({
+  let liveSupervisor: ReturnType<typeof createControllerSupervisor> | undefined;
+  const listener = await startResidentController({
     stateRoot,
     // A moved installation must still hand off to its own host, even for
     // byte-identical code. Only this host's already verified directory qualifies.
     heldInstalledRoot: mode === 'installed' && process.platform === 'win32' ? path.dirname(entry) : undefined,
-    createSupervisor: (options: NonNullable<Parameters<typeof createControllerSupervisor>[0]['options']>) => createControllerSupervisor({
+    createSupervisor: (options: NonNullable<Parameters<typeof createControllerSupervisor>[0]['options']>) => liveSupervisor = createControllerSupervisor({
       stateRoot, selectionFile, workerExecPath: process.execPath, nativeMetadata, retainActiveGeneration: true, onError,
       holdGenerationFiles: (candidate: ControllerCandidate) => {
         if (!authorityRoot) throw Error('Verified attached Pipeline generation required');
@@ -76,6 +77,25 @@ async function main(): Promise<void> {
     },
   });
   console.info(`[Pipelines] Resident controller listening (pid=${process.pid}, fingerprint=${hostFingerprint})`);
+  if (mode === 'installed') {
+    // This host outlives Desktop so updates can hand over. An uninstall must end
+    // it too: Desktop writes uninstalling.json beside the profile before it quits,
+    // and the CLI then removes the runtime this host runs from. Only those two
+    // positive signs count, never a missing receipt.
+    const uninstalling = path.join(path.dirname(path.dirname(path.dirname(localSdkControlPath))), 'uninstalling.json');
+    const watch = setInterval(() => {
+      if (!existsSync(uninstalling) && existsSync(entry)) return;
+      clearInterval(watch);
+      console.info(`[Pipelines] Resident controller stopping: installation removed (pid=${process.pid})`);
+      const hardStop = setTimeout(() => process.exit(0), 5000);
+      void (async () => {
+        try { await liveSupervisor?.service.close(); } catch (error) { console.warn('[Pipelines] Resident controller close failed during uninstall:', error); }
+        try { await listener.close(); } catch { /* exiting */ }
+        clearTimeout(hardStop);
+        process.exit(0);
+      })();
+    }, 400);
+  }
 }
 
 void main().catch(error => {

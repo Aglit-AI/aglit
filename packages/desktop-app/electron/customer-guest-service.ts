@@ -363,6 +363,6 @@ export async function startCustomerGuestService(signal: AbortSignal, capabilitie
     await custody.publishConnection({ version: 2, purpose: 'inference', baseUrl: 'http://127.0.0.1:49281', token, connectionId }); await assertOwner();
     const environment: Record<string, string> = { AGLIT_LOCAL_MODEL_PROXY_BASE_URL: 'http://127.0.0.1:49281', AGLIT_PROXY_DUMMY_TOKEN: token };
     return Object.freeze({ assertOwner, environment: Object.freeze(environment),
-      resolveCanaryAgent: async () => { await assertOwner(); const agent = await custody.resolveCanaryAgent(); await assertOwner(); return agent; }, close });
+      resolveCanaryAgent: async (purpose?: 'runtime-job') => { await assertOwner(); const agent = await custody.resolveCanaryAgent(purpose); await assertOwner(); return agent; }, close });
   } catch { await close(); throw new Error('Original guest service unavailable'); }
 }

@@ -509,7 +509,9 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
             ? openComputerUseWebInChrome(profile, url, consoleLabel) : shell.openExternal(url),
         }, { employeeId: input.employee_id, deviceId: input.device_id });
       }
-      case 'status': return status(input.repair_activity === 'true');
+      // The updater polls this right after an update launch. It needs only the
+      // continuity fields; the full status waits on remote access and SSH.
+      case 'status': return input.continuity === 'true' ? continuityStatus() : status(input.repair_activity === 'true');
       case 'transport-status': return setup.readTransportStatus();
       case 'window': {
         await setup.setWindowMode('headless');

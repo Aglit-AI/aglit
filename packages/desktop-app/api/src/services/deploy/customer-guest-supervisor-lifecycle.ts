@@ -6,7 +6,7 @@ import { mountCustomerModelCatalog } from '../provider/customer-model-catalog';
 export interface CustomerGuestSupervisorService {
   assertOwner(): Promise<void>;
   /** Resolve and verify the registered agent through the sealed installation receipt. */
-  resolveCanaryAgent(): Promise<string>;
+  resolveCanaryAgent(purpose?: 'runtime-job'): Promise<string>;
   environment: Readonly<Record<string, string>>;
   close(): Promise<void>;
 }
@@ -108,12 +108,12 @@ export class CustomerGuestSupervisorLifecycle {
     return this.admittedEnvironment;
   }
 
-  async resolveCanaryAgent(): Promise<string> {
+  async resolveCanaryAgent(purpose?: 'runtime-job'): Promise<string> {
     await this.start();
     const service = this.service;
     if (!this.ready || !service || this.disposed) throw new Error('Customer guest supervisor is closed');
     await service.assertOwner();
-    const employeeId = await service.resolveCanaryAgent();
+    const employeeId = await service.resolveCanaryAgent(purpose);
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(employeeId)) {
       throw new Error('Customer deploy canary requires its registered installation agent');
     }
