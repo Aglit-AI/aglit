@@ -5565,7 +5565,11 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                   </div>
                 )}
                 <div className={`h-full min-h-0 w-full ${employeeConnectionPending ? 'invisible pointer-events-none' : ''}`} inert={employeeConnectionPending}>
-                  <AssignedDeviceSelectorHostContext.Provider value={deviceSelectorHost}>
+                  {isBrowserRoom && mobileNativeRuntimeBridge()?.mountRoomWorkspace ? (
+                    <div className="h-full w-full" style={{paddingBottom: showNewChatComposer ? 166 : 0,
+                      paddingRight: windowedChatsOpen && !isCompactStreamViewport ? 'min(360px, 46vw)' : 0}}
+                      ref={mobileNativeRuntimeBridge()?.mountRoomWorkspace} />
+                  ) : <AssignedDeviceSelectorHostContext.Provider value={deviceSelectorHost}>
                     <NewChatFocusedStreamStage
                       avatarMonitorActive={Boolean(avatarMonitorTarget)}
                       connectionPending={employeeConnectionPending}
@@ -5641,7 +5645,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                         });
                       }}
                     />
-                  </AssignedDeviceSelectorHostContext.Provider>
+                  </AssignedDeviceSelectorHostContext.Provider>}
                 </div>
                 {showStreamChatWorkspaceActions && !employeeConnectionPending ? (
                   <StreamChatWorkspaceActions
@@ -5691,8 +5695,8 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
 
               {showNewChatComposer ? (
                 <div className="aglit-new-chat-composer-dock pointer-events-none z-20 flex w-full flex-col items-center gap-2 px-4"
-                  style={isBrowserRoom && windowedChatsOpen && !isCompactStreamViewport
-                    ? { top: 'calc(100% - 12px)', paddingRight: 'min(360px, 46vw)' } : undefined}>
+                  style={isBrowserRoom
+                    ? { top: 'calc(100% - 12px)', paddingRight: windowedChatsOpen && !isCompactStreamViewport ? 'min(360px, 46vw)' : undefined } : undefined}>
                   <MovableNewChatGroup>
                     {isBrowserRoom ? (
                       <div className="mb-2 rounded-2xl bg-[var(--aglit-new-chat-surface)] px-3 py-2">

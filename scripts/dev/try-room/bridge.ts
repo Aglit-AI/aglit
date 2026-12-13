@@ -1,3 +1,4 @@
+import { mountRoomWorkspace } from './workspace';
 import { NativeSessionStore } from '../../../packages/runtime-api/provider/session-store.cjs';
 import { createMobileNativeRuntime, nativeRuntimeBase64 as encode } from '../../../packages/mobile-app/on-device-computer/nativeRuntime';
 import { createNativeActivityStreams } from '../../../packages/mobile-app/on-device-computer/nativeActivityStreams';
@@ -90,7 +91,7 @@ async function openRoom() {
     assertSession(id) {
       if (id !== 'stream-only-device' && id !== 'stream-only-device-' + employeeId) store.conversation(id);
     },
-    state:() => ({...bounds,name:'Festival studio',platform:'android'}),
+    state:() => ({...bounds,name:'Web studio',platform:'android'}),
     publish:({sessionId,event}) => store.publishLiveStream(sessionId,event),
     async createPublisher({onIceCandidate}) {
       const peer = new RTCPeerConnection({iceServers:[]});
@@ -116,14 +117,14 @@ async function openRoom() {
   function preview(id:string) {
     streams.ensureDesktop(id);
     streams.publishDesktopFrame(id,image);
-    streams.publishBrowserFrame(id,image,bounds,{name:'Festival website'});
+    streams.publishBrowserFrame(id,image,bounds,{name:'Website source'});
   }
   let refresh = Promise.resolve();
   updates.add(() => {
     refresh = refresh.then(async () => {
       image = await draw();
       views.forEach(preview);
-    }).catch(() => console.warn('Unable to refresh the festival preview'));
+    }).catch(() => console.warn('Unable to refresh the source preview'));
   });
 
   async function request(input:PrivateNativeRuntimeRequest) {
@@ -150,7 +151,7 @@ async function openRoom() {
     const agent = body.agent ?? body.agents?.[0];
     if (agent) {
       agent.examplePhrases = phrases.map(phrase => ({phrase}));
-      agent.shortDescription = model + (model === 'Apple Foundation Models' ? ' on the Dev Mac' : '') + ' · Shared festival files';
+      agent.shortDescription = model + (model === 'Apple Foundation Models' ? ' on the Dev Mac' : '') + ' · Shared website files';
     }
     if (body.chatConfig) body.chatConfig.suggestedPrompts = phrases;
     if (op === 'initSession') body.provider = provider;
@@ -162,6 +163,7 @@ async function openRoom() {
 const ready = openRoom();
 const bridge:PrivateNativeRuntimeBridge = {
   version:1, kind:'mobile',
+  mountRoomWorkspace,
   copyRoomLink:() => navigator.clipboard.writeText(invite),
   async getConnectionState() { return (await ready).native.getConnectionState(); },
   onInvalidated(listener) {
