@@ -1,3 +1,4 @@
+import { teamPoolId } from './team-pool-id';
 import { createHash, randomUUID, sign } from 'node:crypto';
 import type { LocalModelConnection } from '@aglit-ai/runtime-api/node/providers/model-connection-service';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
@@ -114,7 +115,6 @@ export async function aglitAccountPoolConnections(deps: {
   await deps.assertOwner();
   const pool = await readTeamPool(deps.userDataPath);
   if (!pool) return [];
-  const { teamPoolId } = await import('./team-model-account-pool');
   const models = pool.models.map(model => model.id);
   return [{
     id: AGLIT_ACCOUNT_POOL_CONNECTION_ID,
