@@ -123,10 +123,14 @@ function laneBlocksStep(value, older, newer, node, policies) {
   return !oldBuild || busySteps(value, older, policies).some(command => command.id === oldBuild.key);
 }
 
-// A candidate can contain only one platform from its frozen definition.
-// Trust that boundary only while the registered definition still agrees.
+// A candidate can contain only one platform from its frozen definition, and a
+// bypass that deploys one platform's stage carries only that platform's steps.
+// Either holds just its platform, so a multi-hour Windows deployment no longer
+// stops Mac builds of newer commits (2026-12-13: Mac waited 11 hours behind
+// one). Trust that boundary only while the registered definition still agrees
+// and every step of the run sits in that one platform.
 function deploymentBranch(value, run) {
-  if (run.deployment?.origin !== 'candidate' || run.imported || run.historicalOnly ||
+  if (!['candidate', 'bypass'].includes(run.deployment?.origin) || run.imported || run.historicalOnly ||
       run.pipelineId !== value.id || run.repositoryId !== value.repositoryId ||
       run.packagePath !== value.packagePath || !run.configRevision || run.configRevision !== value.configRevision) return null;
   const branch = run.nodes.find(node => node.key === run.deployment.stage)?.branch;
