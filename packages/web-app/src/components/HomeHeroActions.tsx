@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { BookOpen, Box, Check, ChevronDown, Copy, Terminal } from 'lucide-react';
+import { BookOpen, Box, Check, ChevronDown, Copy, Download, Terminal } from 'lucide-react';
 import { DesktopPlatformIcon } from '../../../runtime-ui/src/components/chat/shared/DesktopPlatformIcon';
 import androidPlatformIcon from '../assets/android-platform.svg?inline';
 import { CustomerDownloadButton } from './CustomerDownloadButton';
@@ -47,15 +47,15 @@ export function DownloadPlatformLinks() {
 
 export function HomeHeroNavigation({ consoleHref, consolePending, onConsoleIntent, onConsoleClick }: {
   consoleHref: string;
-  consolePending: boolean;
-  onConsoleIntent: () => void;
-  onConsoleClick: () => void;
+  consolePending?: boolean;
+  onConsoleIntent?: () => void;
+  onConsoleClick?: () => void;
 }) {
   return (
     <div className="home-hero-navigation">
-      <a href="/docs/" className="home-hero-action-button">
-        <BookOpen size={16} aria-hidden="true" />
-        Docs
+      <a href="#try-aglit" className="home-hero-action-button">
+        <Download size={16} aria-hidden="true" />
+        Setup
       </a>
       <a
         href={consolePending ? undefined : consoleHref}
@@ -69,13 +69,17 @@ export function HomeHeroNavigation({ consoleHref, consolePending, onConsoleInten
         onPointerDown={onConsoleIntent}
         onFocus={onConsoleIntent}
         onClick={event => {
-          if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+          if (!onConsoleClick || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
           event.preventDefault();
           onConsoleClick();
         }}
       >
         <Terminal size={16} aria-hidden="true" />
         {consolePending ? 'Opening Console…' : 'Console'}
+      </a>
+      <a href="/docs/" className="home-hero-action-button">
+        <BookOpen size={16} aria-hidden="true" />
+        Docs
       </a>
     </div>
   );
