@@ -1,5 +1,6 @@
 import type { Request, Response } from 'express';
 import { randomUUID } from 'node:crypto';
+import { FollowUpNotDeliveredError } from '../services/chat/follow-up-delivery';
 import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
 import type { ToolExecutionContext } from '../services/tool/tool-provider-types';
 import type { CallToolResult } from '@aglit-ai/types';
@@ -231,6 +232,17 @@ export function createPendingChatMessageHandler(deps: {
         receipt,
       });
     } catch (error) {
+      // The mailbox already accepted this input. A generic failure invites
+      // a duplicate send, especially when a disconnected approval blocks launch.
+      if (error instanceof FollowUpNotDeliveredError && error.sessionId === sessionId) {
+        return res.status(409).json({
+          code: error.code,
+          saved: true,
+          delivered: false,
+          error: error.message,
+          message: error.message,
+        });
+      }
       console.error(
         '[ChatsRouter] Failed to queue pending user message:',
         error

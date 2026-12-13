@@ -2287,18 +2287,19 @@ export class TaskExecutionService {
       });
       return { providerPid: null, dispatched: false };
     }
-    // A task handed off to another computer keeps its run here only as history. Restarting
-    // it launches a provider the reassignment guard stops at once, and each attempt posts
-    // "Task resumed automatically" in the source chat. Park it like a released session.
-    const { taskReassignmentTarget } = await import('../devices/task-reassignment-state');
-    const movedTo = taskReassignmentTarget(PathManager.getUserDataPath(), run.taskId);
-    if (movedTo) {
+    // The source loses execution ownership at commit, before the destination
+    // acknowledges activation. A return archives this receipt by source chat.
+    const { readSessionReassignment, readTaskReassignment } = await import('../devices/task-reassignment-state');
+    const root = PathManager.getUserDataPath();
+    const transfer = readTaskReassignment(root, run.taskId) ??
+      readSessionReassignment(root, run.taskId, run.sessionId);
+    if (transfer && (transfer.status === 'committed' || transfer.status === 'completed')) {
       await this.durableRuntime.pause(run.id, this.leaseOwnerId);
       appendTaskSchedulerDebugLog('durable_runtime.recovery_skipped_reassigned', {
         taskId: run.taskId,
         runId: run.id,
         sessionId: run.sessionId,
-        destinationDeviceId: movedTo.deviceId,
+        destinationDeviceId: transfer.destination.deviceId,
       });
       return { providerPid: null, dispatched: false };
     }
@@ -4960,6 +4961,17 @@ export class TaskExecutionService {
         throw new Error(
           'The paused task provider is still exiting; retry resume after it releases capacity.'
         );
+      }
+    }
+    if (expectedWait && run.sessionId) {
+      // A condition may become true while its source chat is being handed off.
+      // Leave the wake intact until the transfer settles or returns to this chat.
+      const { assertTaskNotReassigning } = await import('../devices/task-reassignment-state');
+      try {
+        assertTaskNotReassigning(PathManager.getUserDataPath(), run.taskId, run.sessionId, run.id);
+      } catch (error) {
+        if ((error as { code?: string })?.code === 'task_reassigned') return null;
+        throw error;
       }
     }
     await options.automaticWait?.recordWake?.();
