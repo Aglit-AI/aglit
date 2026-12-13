@@ -138,10 +138,10 @@ function ReadyNativeComputerHostPage({ browserLink, onBrowserLinkHandled, author
     }
   }, [editRequest]);
   useEffect(() => {
-    if (!active || !desktop || Platform.OS !== 'android') return;
+    if (!active || !desktop || localApproval || Platform.OS !== 'android') return;
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => { setDesktop(false); return true; });
     return () => subscription.remove();
-  }, [active, desktop]);
+  }, [active, desktop, localApproval]);
   const surfaceSize = useRef({ width: 0, height: 0 });
   const hostLifetime = useRef<{
     epoch: number;
@@ -304,9 +304,13 @@ function ReadyNativeComputerHostPage({ browserLink, onBrowserLinkHandled, author
       {<View collapsable={false} style={[s.flex, { backgroundColor: palette.canvas }, showDesktop && { opacity: 0 }]} pointerEvents={showDesktop ? 'none' : 'auto'} accessibilityElementsHidden={showDesktop} importantForAccessibility={showDesktop ? 'no-hide-descendants' : 'auto'}>
         {opening && <NativeRuntimeWebView authorized={chatAuthorized} onSignIn={onSignIn} agentSettingsRequest={runtimeReady && configured ? editRequest : 0} onClose={back} active={active && runtimeReady && !showDesktop && !localApproval} onFullscreenChange={setFullscreen} onViewerDiagnostic={onDiagnostic ? stage => onDiagnostic({ operationId: 'viewer', status: 0, error: stage }) : undefined} onDocumentReset={() => { void host?.releaseViewers(); }} nativeRuntime={opening.deferred.bridge} computers={computers} readVerifiedAsset={readVerifiedAsset} onProjectSyncRequested={host?.subscribeProjectSync} onGetMemorySharing={chatAuthorized ? async () => (await opening.host).computer.nativeMemorySharingState() : undefined} onPrepareMemorySharing={chatAuthorized ? async enabled => (await opening.host).computer.prepareNativeMemorySharing(enabled) : undefined} sourceUrl={sourceUrl} routeUrl={taskRoute ?? restoredRoute} onOpenComputer={() => { if (!host || !runtimeReady) throw new Error('This computer is still opening'); if (!host.computer.state().configured) throw new Error('Finish setup first'); Keyboard.dismiss(); setDesktop(true); }} />}
       </View>}
-      {host && localApproval && <View style={StyleSheet.absoluteFill}>
+      {host && localApproval && <View style={[StyleSheet.absoluteFill, { backgroundColor: palette.canvas }]}>
+        <Pressable accessibilityRole="button" style={s.link}
+          onPress={() => host.dismissLocalToolApproval(localApproval.id)}>
+          <Text style={[s.linkText, { color: palette.link }]}>Cancel action and return to desktop</Text>
+        </Pressable>
         <NativeRuntimeWebView key={localApproval.id} authorized={runtimeReady} active={active && runtimeReady}
-          nativeRuntime={host.bridge} computers={computers} readVerifiedAsset={readVerifiedAsset} onClose={host.dismissLocalToolApproval}
+          nativeRuntime={host.bridge} computers={computers} readVerifiedAsset={readVerifiedAsset} onClose={() => host.dismissLocalToolApproval(localApproval.id)}
           sourceUrl={sourceUrl} routeUrl={new URL(buildMobileRemoteChatPath(localApproval.employeeId, {
             deviceId: host.computer.state().device_id, sessionId: localApproval.sessionId,
           }), sourceUrl).toString()} />

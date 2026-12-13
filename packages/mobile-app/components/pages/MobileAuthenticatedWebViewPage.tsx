@@ -513,10 +513,12 @@ export function MobileAuthenticatedWebViewPage({
           return;
         }
         if (message.type === 'mobileNewChatKeyboardDismiss') {
+          if (!activeRef.current || AppState.currentState !== 'active') return;
           Keyboard.dismiss();
           return;
         }
         if (message.type === 'mobileNewChatKeyboardRequest') {
+          if (!activeRef.current || AppState.currentState !== 'active') return;
           webViewRef.current?.requestFocus();
           if (Platform.OS === 'android') {
             (

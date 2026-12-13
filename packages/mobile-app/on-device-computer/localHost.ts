@@ -669,7 +669,11 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
       localApprovalListeners.add(listener); listener(localApproval);
       return () => { localApprovalListeners.delete(listener); };
     },
-    dismissLocalToolApproval() { if (localApproval) store.decideToolApproval(localApproval.sessionId, localApproval.id, false); },
+    dismissLocalToolApproval(id: string) {
+      if (localApproval?.id !== id) return;
+      store.decideToolApproval(localApproval.sessionId, id, false);
+      notifyLocalApproval(null);
+    },
     releaseViewers: () => streams.releaseViewers(),
     get storageRecoveryNotice() {
       const kinds = missingSnapshots.get(key);

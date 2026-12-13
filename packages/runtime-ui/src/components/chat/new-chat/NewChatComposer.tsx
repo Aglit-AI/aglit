@@ -1,3 +1,4 @@
+import { readDocumentVisibility, useDocumentVisibility } from '../../../hooks/useDocumentVisibility';
 import { isMobileLayoutViewport } from '../../../constants/responsiveLayout';
 import { reportStartupTiming } from '../../../utils/startupTiming';
 import { useToast } from '@/hooks/useToast';
@@ -106,12 +107,15 @@ export const NewChatComposer = React.memo(function NewChatComposer({
       ? launchingText || launchingVoice || initializingSession || activeSessionLaunch
       : launchingText || !canSendNow);
 
+  // Covered WebViews can still report a visible DOM. Stop keyboard retries
+  // and release input focus while the desktop or approval sheet owns it.
+  const surfaceVisible = useDocumentVisibility();
   React.useLayoutEffect(() => {
     const input = inputRef.current;
     if (!input) return;
     const isMobile = () => isMobileLayoutViewport(window);
-    if (!autoFocus || launchingVoice) {
-      if (isMobile() && document.activeElement === input) input.blur();
+    if (!surfaceVisible || !autoFocus || launchingVoice) {
+      if ((!surfaceVisible || isMobile()) && document.activeElement === input) input.blur();
       return;
     }
 
@@ -134,7 +138,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
       Array.from(document.querySelectorAll(overlaySelector)).some(overlay => overlay.getClientRects().length > 0);
 
     const focusComposer = (retry = false) => {
-      if (!input.isConnected || document.visibilityState === 'hidden' ||
+      if (!input.isConnected || !readDocumentVisibility() || document.visibilityState === 'hidden' ||
           input.closest('[aria-hidden="true"], [inert]') || !input.getClientRects().length) return;
       const mobile = isMobile();
       const active = document.activeElement;
@@ -227,7 +231,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
       window.removeEventListener('aglitMobileBridgeReady', scheduleFocus);
       document.removeEventListener('visibilitychange', scheduleFocus);
     };
-  }, [autoFocus, launchingVoice]);
+  }, [autoFocus, launchingVoice, surfaceVisible]);
 
   React.useEffect(() => {
     if (typeof window === 'undefined') return;

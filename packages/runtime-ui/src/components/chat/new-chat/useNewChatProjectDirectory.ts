@@ -181,6 +181,12 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
       const version = revision.current;
       const stale = () => !current || request !== latestLoad || version !== revision.current || activeIdentity.current !== identity;
       const preference = !reviewOnly && account ? readNewChatProjectPreference(account, employeeId).catch(() => null) : null;
+      // A phone without a catalog cannot infer a local project from the
+      // account's last remote chat. Only use that fallback after matching an
+      // actual catalog entry. Preserve explicit choices for this employee.
+      const phone = isMobileNativeRuntimeView();
+      const rememberedName = (choice: Awaited<typeof preference>) =>
+        choice?.employeeProjectName ?? (phone ? undefined : choice?.overallProjectName) ?? undefined;
       // The catalog could not be read: keep showing the current or remembered project by name
       // and say why, never a bare "Select project".
       const unavailable = async (reason: string) => {
@@ -189,7 +195,7 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
         const known = catalog.current.scope === scope ? catalog.current.projects : [];
         const rememberedId = reviewOnly ? rememberedChoice.current.id : lastUsed?.employeeProjectId ?? lastUsed?.overallProjectId;
         const name = known.find(project => project.id === rememberedId)?.name ??
-          (reviewOnly ? rememberedChoice.current.name : lastUsed?.employeeProjectName ?? lastUsed?.overallProjectName) ?? undefined;
+          (reviewOnly ? rememberedChoice.current.name : rememberedName(lastUsed)) ?? undefined;
         const shown = selectionRef.current.scope === scope ? selectionRef.current : undefined;
         if (shown?.path) return;
         setSelection(previous => previous.scope === scope && (previous.path || previous.label) ? previous
@@ -200,7 +206,7 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
       // A late answer still applies normally.
       // The phone's own discovery deadline is 12 s. A UI timer started before
       // that request would declare an outage just as the phone returns its list.
-      const slow = isMobileNativeRuntimeView() ? undefined : setTimeout(() => {
+      const slow = phone ? undefined : setTimeout(() => {
         void unavailable('it is not answering. Check that Aglit is running on it.');
       }, CATALOG_PATIENCE_MS);
       try {
@@ -230,7 +236,7 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
             ?? known.find(project => project.id === lastUsed?.overallProjectId);
           const keptPath = kept ? kept.mountedPath ?? (kept.requires_mount ? null : kept.path)
             : saved.path;
-          const keptName = kept?.name ?? (keptPath ? projectName(keptPath) : lastUsed?.employeeProjectName ?? lastUsed?.overallProjectName ?? undefined);
+          const keptName = kept?.name ?? (keptPath ? projectName(keptPath) : rememberedName(lastUsed));
           setSelection(previous => previous.scope === scope && (previous.path || previous.label) ? previous
             : {scope, path: keptPath, label: keptName, projects: readProjects(scope)});
           const shown = selectionRef.current.scope === scope ? selectionRef.current : undefined;

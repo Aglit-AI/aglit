@@ -18,7 +18,7 @@ import { linuxPreviewDiagnostic } from './linuxPreviewDiagnostics';
 import type { NativeMobileComputersBridge } from './computerDocumentBridge';
 
 /** Only the native composition supplies the account or device-local scope. */
-export function useMobileComputers(accountId: string | null, automatic: boolean, accountReady = false, verifiedAccount?: VerifiedComputerAccount) {
+export function useMobileComputers(accountId: string | null, automatic: boolean, accountReady = false, verifiedAccount?: VerifiedComputerAccount, reopenId?: string) {
   const [loaded, setLoaded] = useState<{ scope: object; registry: LocalComputerRegistry } | null>(null);
   const [seed, setSeed] = useState<{ registry: LocalComputerRegistry; verifiedAccountKey: string; ref: LocalComputerRef } | null>(null);
   const [active, setActive] = useState<LocalComputerRef | null>(null);
@@ -213,6 +213,20 @@ export function useMobileComputers(accountId: string | null, automatic: boolean,
     }).catch(failure => { if (alive && scope.current === accountScope) setFailure({ scope: accountScope, message: failure.message }); });
     return () => { alive = false; };
   }, [automatic, registry, accountId]);
+  useEffect(() => {
+    if (automatic || !registry || !reopenId || explicitSelection.current === accountScope) return;
+    let cancelled = false;
+    void (async () => {
+      // Verify the exact original computer without allocating a default or
+      // claiming a guest. A notification or manual selection always wins.
+      const ref = await registry.find(reopenId);
+      if (!ref || !await registry.isConfigured(ref) || cancelled || scope.current !== accountScope ||
+          explicitSelection.current === accountScope || computerAction.current) return;
+      explicitSelection.current = accountScope;
+      setActive(ref); setVisible(true);
+    })().catch(() => { /* Missing or inaccessible computer: retain the remote picker. */ });
+    return () => { cancelled = true; };
+  }, [automatic, registry, reopenId, accountScope]);
   const readPhoneEmployee = useCallback(async () => {
     if (!registry || !accountId) throw new Error('This phone employee is not available yet');
     const current = () => { if (scope.current !== accountScope) throw new Error('Mobile account changed'); };

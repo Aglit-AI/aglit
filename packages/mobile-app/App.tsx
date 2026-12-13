@@ -172,7 +172,7 @@ import { useDevicePalette } from './styles/devicePalette';
 import type { ActiveChatTarget } from './types/mobileApp';
 import { injectSafeMobileJavaScript } from './utils/mobileInjectedJavaScript';
 import { readMobilePairedDevices, verifyMobileDeviceIdentity } from './utils/mobileDeviceIdentity';
-import { resolveMobileLaunchTarget, serializeMobileReopenTarget } from './utils/mobileReopenTarget';
+import { resolveMobileLaunchTarget, serializeMobileReopenTarget, serializePhoneReopenTarget, type PhoneReopenTarget } from './utils/mobileReopenTarget';
 import {
   isSessionHandoffDocument,
   matchesNotificationChatDestination,
@@ -685,6 +685,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   }, [activeRemoteDeviceId]);
 
   // Read storage alongside auth. The launch resolver still checks the verified account.
+  const [phoneReopen, setPhoneReopen] = useState<PhoneReopenTarget | null>(null);
   const initialSavedChatTarget = useRef<Promise<string | null> | null>(null);
   useEffect(() => {
     initialSavedChatTarget.current = SecureStore.getItemAsync(ACTIVE_REMOTE_CHAT_TARGET_STORAGE_KEY).catch(() => null);
@@ -693,6 +694,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
 
   useEffect(() => {
     if (!hasSession) {
+      setPhoneReopen(null);
       initialScopedLaunchHydratedRef.current = false;
       setInitialLinkHydrationReady(false);
     }
@@ -829,6 +831,11 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         initialScopedLaunchHydratedRef.current = true;
         // Install the restored route before opening its WebView. Device pairing
         // continues independently so an offline employee cannot hold the shell.
+        if (target && 'phoneComputerId' in target) {
+          setPhoneReopen(target);
+          setInitialLinkHydrationReady(true);
+          return;
+        }
         const opening = target ? openScopedChatTarget(target) : null;
         setInitialLinkHydrationReady(true);
         await opening;
@@ -1405,7 +1412,29 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     },
   } : undefined, [computerAdmissionOwner, computerAdmissionIssuer, computerAdmissionSelectionKey]);
   const localComputers = useMobileComputers(mobileComputerAccount, openMobileComputerAutomatically,
-    Boolean(remoteAuthBootstrapReady && !isRestoringSession && (!hasSession || userEmail)), verifiedComputerAccount);
+    Boolean(remoteAuthBootstrapReady && !isRestoringSession && (!hasSession || userEmail)), verifiedComputerAccount,
+    !launchScopedChatTarget && !notificationChatTarget && !pendingInvitation.teamId &&
+      phoneReopen?.account === mobileComputerAccount ? phoneReopen.phoneComputerId : undefined);
+  // The remote WebView stays mounted under the phone. Its late route events
+  // must not replace the visible computer in the next cold launch.
+  const visiblePhone = localComputers.visible && !localComputers.editRequest ? localComputers.active?.id : undefined;
+  const phoneWasVisible = useRef<string | null>(null);
+  useEffect(() => {
+    if (!mobileComputerAccount || mobileComputerAccount === DEVICE_LOCAL_COMPUTER_SCOPE) {
+      phoneWasVisible.current = null;
+      return;
+    }
+    if (visiblePhone) {
+      phoneWasVisible.current = mobileComputerAccount;
+      void SecureStore.setItemAsync(ACTIVE_REMOTE_CHAT_TARGET_STORAGE_KEY,
+        serializePhoneReopenTarget(mobileComputerAccount, visiblePhone)).catch(() => {});
+    } else if (!localComputers.visible && phoneWasVisible.current === mobileComputerAccount) {
+      phoneWasVisible.current = null;
+      const remote = scopedChatTargetRef.current;
+      if (remote?.deviceId) persistScopedMobileChatTarget({ ...remote, deviceId: remote.deviceId }, mobileComputerAccount);
+      else void SecureStore.deleteItemAsync(ACTIVE_REMOTE_CHAT_TARGET_STORAGE_KEY).catch(() => {});
+    }
+  }, [mobileComputerAccount, visiblePhone, localComputers.visible]);
   const { leave: leaveLocalComputer, receiveTaskNotification } = localComputers;
   const nativeComputerGateSnapshot = JSON.stringify({
     issuerMatches:new URL(API_BASE_URL).origin === computerAdmissionIssuer,hasSession,needsNativeLogin:shouldShowNativeLogin,
@@ -3098,7 +3127,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       };
       scopedChatTargetRef.current = nextScopedChatTarget;
       setScopedChatTarget(nextScopedChatTarget);
-      persistScopedMobileChatTarget(nextScopedChatTarget, userEmail);
+      if (!phoneWasVisible.current) persistScopedMobileChatTarget(nextScopedChatTarget, userEmail);
       setNotificationChatTarget(previous => {
         if (previous?.openLoadingImmediately && previous.sessionId) return previous;
         if (previous?.deviceId.trim() === route.deviceId &&

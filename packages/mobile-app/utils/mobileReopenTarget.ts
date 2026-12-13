@@ -53,15 +53,33 @@ export function readMobileReopenTarget(
   }
 }
 
+// A local computer is a navigation hint, never a remote device/session.
+export type PhoneReopenTarget = { account: string; phoneComputerId: string };
+export function serializePhoneReopenTarget(account: string, phoneComputerId: string) {
+  return JSON.stringify({ account: normalize(account).toLowerCase(), phoneComputerId, savedAt: Date.now() });
+}
+
 export async function resolveMobileLaunchTarget(options: {
   initialUrl: string | null;
   parseUrl: (url: string) => (ActiveChatTarget & { deviceId: string }) | null;
   canRestore: boolean;
   email: string | null;
   readSaved: () => Promise<string | null>;
-}): Promise<(ActiveChatTarget & { deviceId: string }) | null> {
+}): Promise<(ActiveChatTarget & { deviceId: string }) | PhoneReopenTarget | null> {
   const explicit = options.initialUrl ? options.parseUrl(options.initialUrl) : null;
   if (explicit) return explicit;
   if (!options.canRestore) return null;
-  return readMobileReopenTarget(await options.readSaved(), options.email);
+  const value = await options.readSaved();
+  const remote = readMobileReopenTarget(value, options.email);
+  if (!value || remote) return remote;
+  try {
+    const saved = JSON.parse(value);
+    const account = normalize(options.email).toLowerCase();
+    const age = Date.now() - saved.savedAt;
+    if (account && saved.account === account && typeof saved.savedAt === 'number' &&
+        age >= 0 && age <= MAX_REOPEN_AGE_MS && typeof saved.phoneComputerId === 'string' &&
+        /^(legacy|[a-f0-9-]{36})$/.test(saved.phoneComputerId))
+      return { account, phoneComputerId: saved.phoneComputerId };
+  } catch { /* Ignore damaged navigation hints. */ }
+  return null;
 }
