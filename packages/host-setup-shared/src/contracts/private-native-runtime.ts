@@ -51,6 +51,8 @@ export interface PrivateNativeRuntimeBridge {
   setup?: MobileAgentSetupAdapter;
   voice?: PrivateNativeVoiceGateway;
   openComputer?(): Promise<void>;
+  /** A browser room shares only its sample project. Its local chat windows stay on this device. */
+  copyRoomLink?(): Promise<void>;
   /** Requests a native confirmation. Only its human Share gesture can adopt memories. */
   memorySharingState?(): Promise<{ shared: boolean }>;
   requestMemorySharing?(enabled?: boolean): Promise<{ shared: boolean }>;

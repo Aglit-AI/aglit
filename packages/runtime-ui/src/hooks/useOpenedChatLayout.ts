@@ -15,7 +15,7 @@ const client = createPublicApiClient({
 export function useOpenedChatLayout(accountScopeKey: string | null): boolean {
   const [importingAccount, setImportingAccount] = useState<string | null>(null);
   useEffect(() => {
-    if (!accountScopeKey || !/^https?:$/.test(window.location.protocol)) return;
+    if (!accountScopeKey || accountScopeKey.startsWith('browser-room:') || !/^https?:$/.test(window.location.protocol)) return;
     setImportingAccount(null);
     const markerKey = 'aglit:opened-chat-layout-local:v1:' + accountScopeKey;
     const legacyReceiptKey = 'aglit:opened-chat-layout-ack:v1:' + accountScopeKey;
