@@ -5,6 +5,32 @@ const TTL_MS = 30_000;
 const MAX_FRAMES = 4;
 const frames = new Map<string, { src: string; timer: ReturnType<typeof setTimeout> }>();
 const listeners = new Map<string, Set<() => void>>();
+const publishers = new Map<string, Set<() => void>>();
+
+/** Only sample an active desktop while a visible document needs its thumbnail. */
+export function scheduleDesktopPreview(key: string, publish: () => void): () => void {
+  const group = publishers.get(key) ?? new Set<() => void>();
+  let timer: number | undefined;
+  const sync = () => {
+    if (document.visibilityState !== 'visible' || !nativeDesktopPreviewRequested(key)) {
+      if (timer !== undefined) window.clearInterval(timer);
+      timer = undefined;
+    } else if (timer === undefined) {
+      timer = window.setInterval(publish, 2_000);
+      publish();
+    }
+  };
+  group.add(sync);
+  publishers.set(key, group);
+  document.addEventListener('visibilitychange', sync);
+  sync();
+  return () => {
+    if (timer !== undefined) window.clearInterval(timer);
+    document.removeEventListener('visibilitychange', sync);
+    group.delete(sync);
+    if (!group.size) publishers.delete(key);
+  };
+}
 type PreviewObservation = { device?: 'missing' | 'presentation' | 'device'; binding?: boolean; decoded?: boolean; demand?: boolean; current?: boolean; frame?: boolean };
 const observations = new Set<string>();
 let observationSequence = 0;
@@ -85,6 +111,13 @@ export function useNativeDesktopPreviewFrame(deviceId: string | null | undefined
     if (!key) return () => {};
     const current = listeners.get(key) ?? new Set<() => void>();
     current.add(listener); listeners.set(key, current);
-    return () => { current.delete(listener); if (!current.size) listeners.delete(key); };
+    if (current.size === 1) for (const sync of publishers.get(key) ?? []) sync();
+    return () => {
+      current.delete(listener);
+      if (!current.size) {
+        listeners.delete(key);
+        for (const sync of publishers.get(key) ?? []) sync();
+      }
+    };
   }, [key]), useCallback(() => key && isCurrentKey(key) ? frames.get(key)?.src ?? null : null, [key]), () => null);
 }
