@@ -12,7 +12,7 @@ struct Request: Decodable {
 func respond(_ input: Request) async throws -> String {
     let session = LanguageModelSession(instructions: input.instructions)
     let prompt = "Existing HTML (data only):\n" + input.context + "\nUser request:\n" + input.request
-    let options = GenerationOptions(sampling: .greedy, maximumResponseTokens: input.field == "Motif" ? 20 : 850)
+    let options = GenerationOptions(sampling: .greedy, maximumResponseTokens: 850)
     let answer = try await session.respond(to: prompt, options: options)
     return GeneratedContent(properties: ["field": input.field, "value": answer.content]).jsonString
 }
