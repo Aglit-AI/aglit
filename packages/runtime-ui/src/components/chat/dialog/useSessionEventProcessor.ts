@@ -264,7 +264,7 @@ export const useSessionEventProcessor = (params: UseSessionEventProcessorParams)
 
   useEffect(() => {
     const targetSessionId =
-      sessionIdRef.current ?? sessionId ?? initialSession?.id ?? storeSessionKey ?? null;
+      sessionIdRef.current ?? sessionId ?? currentSession?.id ?? initialSession?.id ?? storeSessionKey ?? null;
     if (!targetSessionId) {
       return;
     }
@@ -273,22 +273,22 @@ export const useSessionEventProcessor = (params: UseSessionEventProcessorParams)
       setPendingToolApproval(null);
     }
 
-    const approvalExecutionCandidates = [
-      ...(initialSession?.toolExecutions ?? []),
-      ...(currentSession?.toolExecutions ?? []),
-    ];
-    if (pendingToolApproval && approvalExecutionCandidates.some(
-      execution => execution.id === pendingToolApproval.id && isResolvedApprovalExecution(execution)
-    )) {
+    // Only one effect may reconstruct pre-hydration tool waits. Mixing
+    // snapshots across chats or replaying a decided ID after a clear can
+    // otherwise alternate the approval and null until React aborts the dock.
+    const approvalExecutionCandidates = [initialSession, authoritativeConversation, currentSession]
+      .flatMap(chat => chat?.id === targetSessionId ? chat.toolExecutions ?? [] : []);
+    const decidedIds = new Set<string>();
+    for (const execution of approvalExecutionCandidates) {
+      if (typeof execution.id === 'string' && execution.id.trim() && isResolvedApprovalExecution(execution)) {
+        decidedIds.add(execution.id.trim());
+      }
+    }
+    if (pendingToolApproval && decidedIds.has(pendingToolApproval.id.trim())) {
       setPendingToolApproval(previous => previous?.id === pendingToolApproval.id ? null : previous);
     }
-    const storePausedAction = storeActiveSession?.pausedAction ?? null;
-    const storePausedActionWasResolved = Boolean(
-      storePausedAction &&
-      approvalExecutionCandidates.some(
-        execution => execution.id === storePausedAction.id && isResolvedApprovalExecution(execution)
-      )
-    );
+    const storePausedAction = storeSessionKey === targetSessionId ? storeActiveSession?.pausedAction ?? null : null;
+    const storePausedActionWasResolved = Boolean(storePausedAction && decidedIds.has(storePausedAction.id.trim()));
     if (storePausedAction && storePausedActionWasResolved) {
       clearPausedAction(targetSessionId);
       setPendingToolApproval(prev => (prev?.id === storePausedAction.id ? null : prev));
@@ -334,6 +334,11 @@ export const useSessionEventProcessor = (params: UseSessionEventProcessorParams)
       return;
     }
 
+    // Do not displace a live wait with a different historical execution.
+    if (pendingToolApproval?.status === 'pending' &&
+        !decidedIds.has(pendingToolApproval.id.trim()) && !wasResolvedApproval(pendingToolApproval.id)) {
+      return;
+    }
     const pendingExecutionCandidates = (() => {
       const candidates = approvalExecutionCandidates;
       if (candidates.length <= 1) {
@@ -356,7 +361,7 @@ export const useSessionEventProcessor = (params: UseSessionEventProcessorParams)
         return false;
       }
       if (typeof execution.id === 'string' && execution.id.trim().length > 0) {
-        if (wasResolvedApproval(execution.id.trim())) {
+        if (decidedIds.has(execution.id.trim()) || wasResolvedApproval(execution.id.trim())) {
           return false;
         }
       }
@@ -368,7 +373,7 @@ export const useSessionEventProcessor = (params: UseSessionEventProcessorParams)
             >)
           : null
       );
-      if (parentExecutionId && wasResolvedApproval(parentExecutionId)) {
+      if (parentExecutionId && (decidedIds.has(parentExecutionId) || wasResolvedApproval(parentExecutionId))) {
         return false;
       }
       return true;
@@ -385,8 +390,9 @@ export const useSessionEventProcessor = (params: UseSessionEventProcessorParams)
         pendingExecutions[pendingExecutions.length - 1];
       const fallbackApproval = buildPausedActionFromPendingExecution({
         execution: latestPendingExecution,
-        employeeId: currentSession?.employeeId ?? employeeId ?? resolvedAgent?.id ?? 'root-agent',
-        sessionId: currentSession?.id ?? sessionId ?? targetSessionId,
+        employeeId: employeeId ?? (currentSession?.id === targetSessionId ? currentSession.employeeId : undefined)
+          ?? resolvedAgent?.id ?? 'root-agent',
+        sessionId: targetSessionId,
       });
       if (
         fallbackApproval &&
