@@ -24,7 +24,7 @@ import { buildMobileAppearanceBootstrap, buildMobileAppearanceSync } from '../..
 import { buildMobileWebViewDocumentBridge } from '../../utils/mobileWebViewDocumentBridge';
 import { MOBILE_WEB_SURFACE_CSS } from '../../utils/mobileWebSurface';
 import { markMobileStartup, mobileStartupTraceEnabled, mobileStartupTraceScript, receiveMobileStartupMark } from '../../utils/mobileStartupTrace';
-import { createMobileWebViewLivenessRecovery } from '../../utils/mobileWebViewLivenessRecovery';
+import { createMobileWebViewLivenessRecovery, foregroundDeadline } from '../../utils/mobileWebViewLivenessRecovery';
 import { isSessionHandoffDocument } from '../../utils/mobileNotificationChatTarget';
 import {
   isMobileWebViewDocumentHttpError,
@@ -343,12 +343,11 @@ export function MobileAuthenticatedWebViewPage({
   }, [reloadKey, source]);
   useEffect(() => {
     if (!reopening) return;
-    const timer = setTimeout(() => {
+    return foregroundDeadline(AppState, REPLACEMENT_NAVIGATION_TIMEOUT_MS, () => {
       if (!renderer.current.terminated && renderer.current.phase !== 'created') return;
       reportRenderer('replacement-navigation-timeout');
       setWebViewFailed(true);
-    }, REPLACEMENT_NAVIGATION_TIMEOUT_MS);
-    return () => clearTimeout(timer);
+    });
   }, [reopening, processGeneration]);
   useEffect(() => {
     setLoadTimedOut(false);
@@ -359,12 +358,11 @@ export function MobileAuthenticatedWebViewPage({
       }
       return;
     }
-    const timer = setTimeout(() => {
+    return foregroundDeadline(AppState, 60_000, () => {
       if (documentRetryBlocked.current) return;
       reportRenderer('document-timeout');
       setLoadTimedOut(true);
-    }, 60_000);
-    return () => clearTimeout(timer);
+    });
   }, [isAwaitingInitialSource, ready, reloadKey, source, shellVisible, processGeneration, reopening]);
   const failureMessage =
     loadingError ||

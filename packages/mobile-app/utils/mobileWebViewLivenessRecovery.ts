@@ -1,5 +1,40 @@
 export const MOBILE_WEBVIEW_LIVENESS_TIMEOUT_MS = 2_500;
 
+// A suspended WebView cannot navigate. Give each foreground attempt its full
+// deadline, ignoring callbacks already queued when the app became inactive.
+export function foregroundDeadline(
+  app: {
+    readonly currentState: string | null;
+    addEventListener(type: 'change', listener: (state: string) => void): { remove(): void };
+  },
+  delay: number,
+  expire: () => void,
+) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let finished = false;
+  const update = (state: string | null) => {
+    if (finished) return;
+    if (state !== 'active') {
+      clearTimeout(timer);
+      timer = undefined;
+    } else if (timer === undefined) {
+      const attempt = setTimeout(() => {
+        if (finished || timer !== attempt || app.currentState !== 'active') return;
+        finished = true;
+        expire();
+      }, delay);
+      timer = attempt;
+    }
+  };
+  const subscription = app.addEventListener('change', update);
+  update(app.currentState);
+  return () => {
+    finished = true;
+    clearTimeout(timer);
+    subscription.remove();
+  };
+}
+
 // Own only document liveness. The caller retains routing, authentication and remount ownership.
 export function createMobileWebViewLivenessRecovery({
   inject,
