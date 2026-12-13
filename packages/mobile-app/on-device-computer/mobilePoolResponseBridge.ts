@@ -14,12 +14,35 @@ export type MobilePoolNativeModule = {
   sendPool(namespace: string, id: number, chunk: string, status: 0 | 1 | 2): Promise<boolean>;
 };
 
+// The engine only sees loopback HTTP. Keep a local, bounded explanation for
+// the owning turn without displaying response bodies, credentials or URLs.
+function poolFailure(error: unknown) {
+  const code = error instanceof Error ? error.message : '';
+  const status = (error as { status?: unknown } | null)?.status;
+  if (code === 'Model Account Pool unavailable') return 'The phone could not reach the team model pool. Check the sharing computer.';
+  if (code === 'Choose an available model and provider in the Model Account Pool') return 'The selected model is missing from the current pool. Check Chat settings.';
+  if (code === 'Invalid local account pool request') return 'The phone engine sent a different model or an invalid streaming request.';
+  if (code === 'Original Model Account Pool response is unavailable') return 'The original model connection is no longer available. Check Chat settings.';
+  if (code === 'Claude needs a complete Messages request from this phone') return 'The phone could not convert this turn to Claude Messages.';
+  if (code === 'Claude needs the full conversation') return 'Claude needs the full conversation. The phone sent only a response reference.';
+  if (code === 'Claude returned an invalid or failed event') return 'The Claude stream returned an error before the reply completed.';
+  if (code === 'authenticated_device_stream_required') return 'The sharing computer did not return a verified stream.';
+  if (code === 'native_device_read_transport_failed') return 'The phone lost its connection to the sharing computer.';
+  if (typeof status === 'number' && Number.isInteger(status) && status >= 400 && status <= 599) {
+    if (status === 429) return 'The shared model is busy or at its usage limit. Try later or choose another model.';
+    if (status === 403 || status === 401 || status === 428) return 'The shared model denied access. Check pairing and the account on the sharing computer.';
+    return 'The shared model request failed (HTTP ' + status + '). Check the account on the sharing computer.';
+  }
+  return 'The phone could not complete the verified model stream. Check the selected account in Chat settings.';
+}
+
 export async function pumpMobilePoolResponses(
   native: MobilePoolNativeModule,
   namespace: string,
   models: MobileSharedCodexModels,
   selection: MobilePoolSelection,
-  signal: AbortSignal
+  signal: AbortSignal,
+  reportFailure: (failure: string | undefined) => void
 ) {
   const inFlight = new Set<Promise<void>>();
   try {
@@ -31,6 +54,7 @@ export async function pumpMobilePoolResponses(
       const job = JSON.parse(next) as { id?: unknown; body?: unknown; messages?: unknown };
       const id = job.id;
       if (typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0 || !job.body) continue;
+      reportFailure(undefined);
       const request = new AbortController();
       const stop = () => request.abort();
       signal.addEventListener('abort', stop, { once: true });
@@ -44,11 +68,11 @@ export async function pumpMobilePoolResponses(
           }, job.messages);
           if (!request.signal.aborted) await native.sendPool(namespace, id, '', 1);
         } catch (error) {
-          // A definite rejection cannot be fixed by replaying this request.
-          // Only the category crosses the native boundary, never a host error.
-          const status = (error as { status?: unknown } | null)?.status;
-          const refused = typeof status === 'number' && [400, 401, 403, 404, 409, 413, 422, 428].includes(status);
-          if (!request.signal.aborted) await native.sendPool(namespace, id, refused ? 'refused' : '', 2).catch(() => false);
+          if (request.signal.aborted) return;
+          // A failed dispatch may already have reached the account owner.
+          // End this request once instead of retrying it as a loopback 502.
+          reportFailure(poolFailure(error));
+          await native.sendPool(namespace, id, 'refused', 2).catch(() => false);
         } finally {
           signal.removeEventListener('abort', stop);
         }

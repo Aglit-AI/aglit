@@ -921,8 +921,15 @@ class NativeSessionStore {
                     timestamp: new Date(), sessionId, messageType: 'message', finalized: true,
                     metadata: { executionInterrupted: true },
                 } });
-            } else if (!stopped)
-                this.emit(sessionId, 'provider_error', { message: error instanceof Error ? error.message : 'Provider failed' });
+            } else if (!stopped) {
+                // Settings can change before the WebView rehydrates this turn.
+                const settings = this.sessions.get(sessionId)?.conversation.sessionContext?.providerSettings;
+                this.emit(sessionId, 'provider_error', {
+                    message: error instanceof Error ? error.message : 'Provider failed',
+                    ...(settings?.useModelProxy && settings.chatEndpointId && settings.chatProvider && settings.chatModel
+                        ? { provider: settings.chatProvider, model: settings.chatModel } : {}),
+                });
+            }
             this.emit(sessionId, 'session_stop', { reason: stopped ? 'user' : 'error' });
             throw error;
         }
