@@ -75,7 +75,7 @@ import {
   readPreservedWebRtcFrame,
   rememberPreservedWebRtcFrame,
 } from './webRtcPreservedFrameCache';
-import { nativeDesktopPreviewRequested, observeNativeDesktopPreview, rememberNativeDesktopPreview } from './nativeDesktopPreviewFrame';
+import { nativeDesktopPreviewRequested, observeNativeDesktopPreview, rememberNativeDesktopPreview, scheduleDesktopPreview } from './nativeDesktopPreviewFrame';
 
 const isDesktopPlaceholderFrame = (streamType: string, video: HTMLVideoElement): boolean =>
   streamType === 'desktop' && video.videoWidth === 2 && video.videoHeight === 2;
@@ -577,8 +577,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         rememberNativeDesktopPreview(key, canvas.toDataURL('image/jpeg', 0.75));
       } catch { /* An unavailable decoded frame never starts another capture. */ }
     };
-    publish(); const timer = window.setInterval(publish, 2_000);
-    return () => window.clearInterval(timer);
+    return scheduleDesktopPreview(key, publish);
   }, [nativeDesktopPreviewKey, webRtcConnected, webRtcRemoteStream, webRtcVideoRef, streamType]);
   const foregroundMediaRecoveryInFlightRef = useRef(false);
   const foregroundMediaRecoveryTimerRef = useRef<number | null>(null);
