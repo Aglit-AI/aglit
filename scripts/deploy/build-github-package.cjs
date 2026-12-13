@@ -100,7 +100,6 @@ function buildInside(packageName,platform,policy,reservation){
     }
    }
    const scratch=platform==='win'?windowsDesktopScratch(env,source):null;
-   // Short names keep the deepest OpenVMM resource paths below MAX_PATH.
    const toolId=suffix.slice(0,8);
    if(['mac','win'].includes(platform)){
     env.AGLIT_CUSTOMER_OAUTH_PROXY_DIRECTORY=scratch?path.join(scratch,'oauth-'+toolId):path.join(workspace,'oauth-proxy');
@@ -110,7 +109,9 @@ function buildInside(packageName,platform,policy,reservation){
     need(unsigned||require('../../packages/desktop-app/scripts/utils/windows-artifact-signing.cjs').settings(env),
       'Signed Windows Desktop VM builds require the existing Windows Artifact Signing configuration');
     run(['-e',"require('./scripts/deploy/package-build-dependencies.cjs').ensurePackageDependencies('packages/desktop-app')"],env,'dependencies');
-    const nativeOutput=scratch?path.join(scratch,'vm-'+toolId):path.join(workspace,'desktop-openvmm');
+    // The native compiler creates its protected compiler-job under this tree.
+    // Its custody check requires an output inside the frozen repository.
+    const nativeOutput=path.join(workspace,'desktop-openvmm');
     const pin=env.AGLIT_DESKTOP_WINDOWS_VM_NATIVE_INPUT_SHA256;
     need(/^[a-f0-9]{64}$/.test(pin||''),'Windows Desktop VM native input must be pinned in the Desktop runner descriptor');
     run(['scripts/deploy/build-desktop-windows-vm.cjs',source,nativeOutput,env.AGLIT_DESKTOP_WINDOWS_VM_NATIVE_INPUT,pin],
