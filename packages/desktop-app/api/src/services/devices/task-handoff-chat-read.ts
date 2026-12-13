@@ -113,7 +113,7 @@ export async function relayHandoffChatRead(storage: FileStorageManager, input: {
   if (!EMAIL.test(viewerEmail)) return failure(403, 'handoff_viewer_required', 'An authenticated viewer is required');
   if (target.deviceId === getLocalSessionDeviceId())
     return failure(400, 'handoff_read_invalid', 'Read this computer directly');
-  const endpoint = (await accountModelEndpoints(storage)).find(value => value.device_id === target.deviceId);
+  const endpoint = (await accountModelEndpoints(storage, 'team')).find(value => value.device_id === target.deviceId);
   if (!endpoint) return failure(409, 'handoff_holder_not_team_computer',
     'The computer holding this task is not an enrolled computer of this team');
   let response: Response;
