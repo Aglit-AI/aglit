@@ -68,6 +68,14 @@ const CONTINUATION_TITLE_PATTERN =
 const INTERNAL_BROWSER_ACTION_TITLE_PATTERN =
   /^(?:p1_browser(?:\s|$)|(?:🖱️\s*)?clicked(?:\s+selector\b|\s+at\b|\s+\d+(?:\s+\d+)*\b|\s*\()|(?:debug|debugger)\s*:)/i;
 
+// Automatic retry and todo follow-up notes the device sends itself ("Hint: Your
+// last turn failed…"). They are not something a person asked for, so they never
+// name a chat.
+const AGENT_HINT_TITLE_PATTERN = /^Hint:\s/;
+
+export const isAgentHintTitle = (title?: string | null): boolean =>
+  AGENT_HINT_TITLE_PATTERN.test(title?.trim() ?? '');
+
 export const isContinuationConversationTitle = (title?: string | null): boolean =>
   CONTINUATION_TITLE_PATTERN.test(title?.trim() ?? '');
 
@@ -85,6 +93,7 @@ export const isGenericConversationTitle = (title?: string | null): boolean => {
     lower.startsWith('chat with ') ||
     lower.startsWith('message context (attribution;') ||
     isContinuationConversationTitle(normalized) ||
+    isAgentHintTitle(normalized) ||
     isInternalBrowserActionTitle(normalized)
   ) {
     return true;
@@ -181,7 +190,7 @@ export const buildTitleFromMessage = (message?: string | null): string => {
     if (boundary > 0 && boundary < 8192 && visible.slice(0, boundary).endsWith(footer)) visible = visible.slice(boundary + 2);
   }
   const normalized = visible.replace(/\s+/g, ' ').trim();
-  if (!normalized) {
+  if (!normalized || isAgentHintTitle(normalized)) {
     return '';
   }
   const withoutPunctuation = normalized.replace(/[.!?]+$/g, '').trim();
