@@ -1353,7 +1353,16 @@ export class PushNotificationService {
             headers: { 'Content-Type': 'application/json',
               ...batch.headers, ...this.createRelayAuthHeaders(url, 'POST', body, null, sourceDeviceId) },
           });
-          if (!response.ok) console.warn('[PushNotificationService] Account attention refused', response.status);
+          if (!response.ok) {
+            // The gateway answers with a short fixed reason; without it a refusal cannot be told apart.
+            const refusal = await response.json().catch(() => null) as { error?: unknown } | null;
+            console.warn('[PushNotificationService] Account attention refused', {
+              status: response.status,
+              reason: typeof refusal?.error === 'string' ? refusal.error.slice(0, 120) : 'unknown',
+              deviceId, employeeId, sessionId, attentionKind,
+              recipients: batch.emails.length, squadProof: Boolean(batch.headers?.['x-aglit-squad-proof']),
+            });
+          }
         }
       } catch (error) {
         // Preserve selected-device delivery if the account-wide transport is unavailable.

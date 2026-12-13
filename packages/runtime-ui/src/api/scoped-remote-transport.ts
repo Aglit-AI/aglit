@@ -313,9 +313,34 @@ async function authenticate(
     if (policy?.viewerAuthorized !== true || policy?.requiresKeyEnrollment !== true ||
         policy?.requiresTwoFactor !== false) throw pairingRequiredError();
   }
+  // A 503 `enrollment_unavailable` refuses nothing: the computer could not finish its
+  // own check (its team roster read timed out, usually while the gateway restarts).
+  // Ask again with a fresh single-use proof before reporting a failure.
+  const requestEnrolled = async () => {
+    let unavailable: unknown;
+    for (let attempt = 0; ; attempt += 1) {
+      const retryEnrollment = attempt && enrollment
+        ? await prepareRemoteClientEnrollment(scope.deviceId, account, authBody, signing.privateKey) : null;
+      assertAccount();
+      // Never present the used proof again: the computer would read it as a replay.
+      if (attempt && enrollment && !retryEnrollment) throw unavailable;
+      try {
+        return await request(needsPairing ? undefined : retryEnrollment
+          ? { ...authBody, enrollment: retryEnrollment } : initialAuthBody, needsPairing);
+      } catch (error) {
+        const failure = error as { status?: number; body?: { reason?: unknown } } | null;
+        if (failure?.status !== 503 || failure.body?.reason !== 'enrollment_unavailable' || attempt >= 2) throw error;
+        unavailable = error;
+        console.warn('[ScopedRemote] enrollment check unavailable; retrying', {
+          deviceId: scope.deviceId, attempt: attempt + 1, status: 503, reason: 'enrollment_unavailable' });
+        await new Promise(resolve => setTimeout(resolve, 1_500 * (attempt + 1)));
+        assertAccount();
+      }
+    }
+  };
   let payload: Awaited<ReturnType<typeof request>>;
   try {
-    payload = await request(needsPairing ? undefined : initialAuthBody, needsPairing);
+    payload = await requestEnrolled();
   } catch (error) {
     // The device no longer accepts this browser's saved enrollment (never paired here,
     // or the enrollment was revoked). Background connections remember that instead of
