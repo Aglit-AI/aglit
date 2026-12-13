@@ -147,7 +147,8 @@ const pendingKeyOf = (targets: PendingTarget[]) => JSON.stringify(targets.map(
   row => [targetKey(row), row.approvalRevision]).sort());
 type DeviceInventory = {
   items: OversightItem[]; todoChats: OpenTodoChat[]; reviewChats: ReviewChat[]; waitingChats: WaitingChat[];
-  incomplete: boolean; snapshotUnavailable: boolean; pending: PendingTarget[]; snapshotStarted?: number;
+  incomplete: boolean; snapshotUnavailable: boolean; approvalReadFailed?: boolean;
+  pending: PendingTarget[]; snapshotStarted?: number;
 };
 
 // A previous failed read can leave an empty cache entry. It is not a reason
@@ -176,6 +177,7 @@ async function readDeviceInventory(
   const waitingChats: WaitingChat[] = [];
   let incomplete = false;
   let snapshotUnavailable = false;
+  let approvalReadFailed = false;
   // A read backed by a cached stream frame is not an independent snapshot.
   const started = performance.now();
   let snapshotStarted = previous?.snapshotStarted;
@@ -183,7 +185,10 @@ async function readDeviceInventory(
     const chatsWithInput = new Set([...items.values()]
       .map(row => JSON.stringify([row.deviceId, row.employeeId, row.sessionId])));
     const todoChats = [...openTodoChats.entries()].filter(([key]) => !chatsWithInput.has(key)).map(([, row]) => row);
-    return { items: [...items.values()], todoChats, reviewChats, waitingChats, incomplete, snapshotUnavailable, snapshotStarted, pending: discovered };
+    return {
+      items: [...items.values()], todoChats, reviewChats, waitingChats, incomplete,
+      snapshotUnavailable, approvalReadFailed, snapshotStarted, pending: discovered,
+    };
   };
   let discovered: PendingTarget[] = [...targets];
   const nativeSnapshot = hasNativeNotificationAttention() && deviceId !== localDeviceId();
@@ -271,6 +276,7 @@ async function readDeviceInventory(
       for (const row of response.items) items.set(oversightKey(row), row);
     } catch {
       incomplete = true;
+      approvalReadFailed = true;
       for (const row of previous?.items ?? [])
         if (row.sessionId === target.sessionId && row.employeeId === target.employeeId && !settled(row)) items.set(oversightKey(row), row);
     }
@@ -374,31 +380,63 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
     if (!queriesRef.current.enabled) return;
     await Promise.all([...queriesRef.current.devices.values()].map(({ query }) => query.refetch(options)));
   }, []);
-  // The bridge may inject its account scope after the first render. Recover
-  // failed reads on readiness without interrupting a verified in-flight request.
+  // Native session repair can invalidate a signed read before it settles. Keep
+  // one readiness signal per device until we know whether that read succeeded.
+  const flushBridgeReads = useRef<(() => void) | null>(null);
   useEffect(() => {
     if (!live || !enabled || !nativeAttention) return;
+    const pending = new Set<string>();
+    const retrying = new Set<string>();
     const lastRetry = new Map<string, number>();
-    return subscribeToBridge(event => {
-      const detail = (event as CustomEvent<{ ready?: boolean; deviceId?: string; source?: string }>).detail;
-      // A failed session request also emits a bridge update. Retrying it here
-      // would turn one offline computer into repeated reads across the team.
-      if (
-        detail?.ready === false ||
-        detail?.source === 'webViewRuntimeFailureObserved' ||
-        detail?.source === 'remoteSessionRepairDeferred'
-      ) return;
+    const flush = () => {
       const now = performance.now();
-      for (const [deviceId, { query }] of queriesRef.current.devices) {
-        if (detail?.deviceId != null && detail.deviceId !== deviceId) continue;
+      for (const deviceId of pending) {
+        const query = queriesRef.current.devices.get(deviceId)?.query;
+        if (query?.isFetching) continue;
+        pending.delete(deviceId);
+        if (!query || !(query.data?.snapshotUnavailable || query.data?.approvalReadFailed || query.isError)) continue;
         if (now - (lastRetry.get(deviceId) ?? -Infinity) < LIFECYCLE_REFRESH_MS) continue;
-        if (!query.isFetching && (query.data?.snapshotUnavailable || query.isError)) {
-          lastRetry.set(deviceId, now);
-          void query.refetch({ cancelRefetch: false });
-        }
+        lastRetry.set(deviceId, now);
+        // A retry may itself request session material. Never chain retries.
+        retrying.add(deviceId);
+        const done = () => retrying.delete(deviceId);
+        void Promise.resolve(query.refetch({ cancelRefetch: false })).then(done, done);
       }
+    };
+    flushBridgeReads.current = flush;
+    const unsubscribe = subscribeToBridge(event => {
+      const detail = (event as CustomEvent<{
+        ready?: boolean; deviceId?: string; source?: string; reason?: string;
+      }>).detail;
+      // Bare runtime updates also fire on every navigation retry. Only bridge
+      // readiness, restored auth material or successful repair can unblock reads.
+      if (detail?.ready === false ||
+          detail?.source === 'webViewRuntimeFailureObserved' ||
+          detail?.source === 'remoteSessionRepairDeferred') return;
+      const ready = event.type === 'aglitMobileBridgeReady' || detail?.ready === true ||
+        detail?.reason === 'initial-auth-material-injected' ||
+        detail?.reason === 'access-token-updated' ||
+        detail?.reason === 'user-email-updated' ||
+        detail?.reason?.startsWith('bootstrap-restore-') ||
+        detail?.reason === 'bootstrap-refresh-server-public-key' ||
+        detail?.source === 'native-session-material' ||
+        detail?.source === 'remoteSessionWebRepairSucceeded' ||
+        detail?.source === 'remoteSessionNativeRepairSucceeded';
+      if (!ready) return;
+      for (const deviceId of queriesRef.current.devices.keys()) {
+        if (detail?.deviceId != null && detail.deviceId !== deviceId) continue;
+        if (!retrying.has(deviceId)) pending.add(deviceId);
+      }
+      flush();
     });
+    return () => {
+      flushBridgeReads.current = null;
+      unsubscribe();
+    };
   }, [live, enabled, nativeAttention, inventoryScope]);
+  // Track every computer even when a different computer is still loading.
+  const fetchingKey = queries.map(query => query.isFetching ? '1' : '0').join('');
+  useEffect(() => { flushBridgeReads.current?.(); }, [fetchingKey]);
   const refreshTimers = useRef(new Map<string, {
     due: number;
     timer: ReturnType<typeof setTimeout>;
