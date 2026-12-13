@@ -103,9 +103,12 @@ export class PipelineTool extends BaseTool {
               projectId, deviceId, pipelines: [], repositories: [], permissions, canRegisterProject: false,
             });
           }
-          const response = await requestPrivateDevice(privateAccountDeviceChannel(storage, source),
+          // The source admits only this computer's own enrolled key, never a shared team client key.
+          const response = await requestPrivateDevice({ ...privateAccountDeviceChannel(storage, source), nativeDeviceOnly: true },
             'listFolderSyncCatalog', { version: 2, project_id: projectId }, AbortSignal.timeout(8000));
           if (!response.ok) {
+            console.warn('[Pipelines] project source refused the repository check',
+              { status: response.status, sourceDeviceId: source.device_id, projectId, deviceId });
             await response.body?.cancel();
             throw Error('Pipeline project source could not verify its repository.');
           }

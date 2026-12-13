@@ -52,6 +52,7 @@ export function createFolderSyncCatalogRouter(storage: FileStorageManager) {
   const router = Router({ caseSensitive: true, strict: true });
 
   router.post('/catalog', (req, res) => {
+    let keyFingerprint: string | undefined;
     void (async () => {
       const remote = req as RemoteAccessRequest & { decryptedBody?: unknown };
       const token = req.get('x-aglit-remote-session');
@@ -77,6 +78,7 @@ export function createFolderSyncCatalogRouter(storage: FileStorageManager) {
       }).export({ type: 'spki', format: 'der' })).digest('hex');
       const peers = (await readEnrolledAccountDevices(storage, undefined, { view: 'enrollment' }))
         .filter(device => device.owned === true && device.publicKeyFingerprint === fingerprint);
+      keyFingerprint = fingerprint.slice(0, 16);
       if (peers.length !== 1) throw Error('Original enrolled computer required');
       const projectId = body?.version === 2 ? body.project_id as string : undefined;
       const catalog = await folderSync(storage).account.catalogFor({ deviceId: peers[0].deviceId, fingerprint }, projectId);
@@ -85,7 +87,8 @@ export function createFolderSyncCatalogRouter(storage: FileStorageManager) {
       res.setHeader('Cache-Control', 'no-store');
       return res.json(catalog);
     })().catch(error => {
-      console.warn('[folder-sync-catalog] peer catalog request denied', { reason: error instanceof Error ? error.message : String(error) });
+      console.warn('[folder-sync-catalog] peer catalog request denied',
+        { reason: error instanceof Error ? error.message : String(error), status: 403, keyFingerprint });
       if (res.headersSent) res.destroy();
       else if (!res.destroyed) res.status(403).json({ error: 'Folder catalog access denied' });
     });
