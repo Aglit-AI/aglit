@@ -53,10 +53,12 @@ function createControllerPeer({endpoint,channel,dispatch,timeoutMs=180000}){
   }catch(error){
    // Only the generic sentence crosses IPC; the device keeps the real cause in its own log.
    console.error('[Pipelines] Controller operation '+frame.method+' failed: '+String(error?.stack||error?.message||error));
+   // A fixed terminal reply keeps the SDK from retrying a cancellation as a controller drain.
+   const cancelled=frame.method==='readNativeCliAcceptanceProjection'&&error?.pipelinePublicationCancelled===true;
    const notStarted=error?.pipelineAdmissionNotStarted===true;
    const originReadDeferred=error?.pipelineOriginReadDeferred===true ||
      frame.method==='readCliAcceptanceProjection'&&error?.pipelineControllerRequestNotSent===true;
-   const message=(error?.code==='PIPELINE_CONFLICT'?contract.promotionConflictMessage(error.message):undefined)??contract.runnerWaitReason(error)??(notStarted&&error.message===missingRunnerBinding ? missingRunnerBinding
+   const message=cancelled?'Publication cancelled':(error?.code==='PIPELINE_CONFLICT'?contract.promotionConflictMessage(error.message):undefined)??contract.runnerWaitReason(error)??(notStarted&&error.message===missingRunnerBinding ? missingRunnerBinding
      : 'Controller operation could not be confirmed; inspect saved execution evidence');
    try{send({version:1,channel,id:frame.id,type:'return',error:message,...(notStarted?{admissionNotStarted:true}:{}),...(originReadDeferred?{originReadDeferred:true}:{})});}catch{}
   }
