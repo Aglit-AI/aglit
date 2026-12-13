@@ -34,26 +34,35 @@ function ProofPreview() {
   );
 }
 
-function ControlDemo() {
+type HandoffProps = { onRequestDemo: () => void };
+
+function ControlDemo({ onRequestDemo }: HandoffProps) {
   const [employee, setEmployee] = useState(tourEmployees[0]);
   const [deviceId, setDeviceId] = useState(employee.devices[0].deviceId);
-  const [owner, setOwner] = useState<'employee' | 'you'>('employee');
-  const [showProof, setShowProof] = useState(false);
+  const [step, setStep] = useState<'watch' | 'inspect' | 'corrected' | 'returned'>('watch');
+  const controlling = step === 'inspect' || step === 'corrected';
+  const corrected = step === 'corrected' || step === 'returned';
   const device = employee.devices.find(option => option.deviceId === deviceId) ?? employee.devices[0];
 
   function resetControl() {
-    setOwner('employee');
-    setShowProof(false);
+    setStep('watch');
   }
 
   const showDesktop = device.kind !== 'phone';
   const agentName = showDesktop ? desktopAgent : employee.name;
-  const previewContent = showProof ? <ProofPreview /> : (
-    <div className="home-tour-work">
-      <span>Release QA</span>
-      <strong>{device.kind === 'phone' ? 'Mobile preview' : 'Release preview'}</strong>
-      <p>{owner === 'you' ? 'Open the proof to check the result.' : `${agentName} is reviewing this device.`}</p>
-      <button type="button" disabled={owner !== 'you'} onClick={() => setShowProof(true)}>Open proof</button>
+  const previewContent = (
+    <div className="home-tour-work" aria-live="polite">
+      <span>Sample checkout · Canvas bag</span>
+      <strong>{corrected ? '$92.00' : '$100.00'}</strong>
+      <p>{corrected ? 'Bag $84 + shipping $8. No order placed.' : 'Bag $84 + shipping $8. Expected total $92.'}</p>
+      {step === 'inspect' && <>
+        <p>Shipping was added in the cart and again at checkout.</p>
+        <button type="button" data-analytics-event="handoff_demo_correct" onClick={() => setStep('corrected')}>
+          Remove the extra $8
+        </button>
+      </>}
+      {step === 'corrected' && <p>Return control to let the agent check the total.</p>}
+      {step === 'returned' && <p>{agentName} confirmed one shipping charge.</p>}
     </div>
   );
 
@@ -66,9 +75,9 @@ function ControlDemo() {
   return (
     <div className="home-tour-controls">
       <div className="home-tour-screen" data-device={device.kind}>
-        <div className="home-tour-screen-bar"><span>{device.displayName}</span><span>Demo session</span></div>
+        <div className="home-tour-screen-bar"><span>{device.displayName}</span><span>Simulation</span></div>
         {showDesktop ? (
-          <HomeSharedDesktop platform={device.deviceId === 'jules-windows' ? 'windows' : 'mac'} humanControls={owner === 'you'} employeeName={employee.name} composerContext={selectors} windowAddress="northline.example/checkout">
+          <HomeSharedDesktop platform={device.deviceId === 'jules-windows' ? 'windows' : 'mac'} humanControls={controlling} employeeName={employee.name} composerContext={selectors} windowAddress="northline.example/checkout">
             {previewContent}
           </HomeSharedDesktop>
         ) : device.deviceId === 'maya-iphone' ? (
@@ -85,11 +94,20 @@ function ControlDemo() {
       </div>
       {!showDesktop && <HomeStreamComposer employeeName={employee.name}>{selectors}</HomeStreamComposer>}
       <div className="home-tour-control-bar">
-        <span role="status">{owner === 'you' ? 'You have control' : `${agentName} has control`}</span>
-        <button type="button" onClick={() => owner === 'you' ? resetControl() : setOwner('you')}>
-          {owner === 'you' ? 'Return control' : 'Take control'}
+        <span role="status">{controlling ? 'You have control' : step === 'returned' ? 'Review complete' : `${agentName} paused`}</span>
+        <button type="button" data-analytics-event={step === 'watch' ? 'handoff_demo_takeover'
+          : step === 'corrected' ? 'handoff_demo_complete' : 'handoff_demo_reset'}
+          onClick={() => setStep(step === 'watch' ? 'inspect' : step === 'corrected' ? 'returned' : 'watch')}>
+          {step === 'returned' ? 'Try again' : controlling ? 'Return control' : 'Take control'}
         </button>
       </div>
+      {step === 'returned' && (
+        <div className="home-handoff-actions">
+          <button className="home-hero-action-button" type="button"
+            data-analytics-skip="true" onClick={onRequestDemo}>Request a private demo</button>
+          <a className="home-hero-action-button" href="#try-aglit" data-analytics-event="handoff_demo_setup">Review setup</a>
+        </div>
+      )}
     </div>
   );
 }
@@ -253,22 +271,21 @@ function PhoneDemo() {
   );
 }
 
-function TeamCollaborationDemo() {
+function TeamCollaborationDemo({ onRequestDemo }: HandoffProps) {
   return (
     <div className="home-tour-team-demo">
-      <div className="home-tour-team-panel"><ControlDemo /></div>
+      <div className="home-tour-team-panel"><ControlDemo onRequestDemo={onRequestDemo} /></div>
       <HomeTourTeamMembers />
     </div>
   );
 }
 
-export function HomeProductTour() {
+export function HomeProductTour({ onRequestDemo }: HandoffProps) {
   const [active, setActive] = useState(chapters[0].id);
   // This section mounts lazily, after the browser's first fragment navigation.
   useEffect(() => {
-    if (window.location.hash === '#tour-workspace') {
-      document.getElementById('tour-workspace')?.scrollIntoView({block: 'start'});
-    }
+    const target = chapters.find(chapter => '#' + chapter.id === window.location.hash);
+    if (target) document.getElementById(target.id)?.scrollIntoView({block: 'start'});
   }, []);
   useEffect(() => {
     if (!window.IntersectionObserver) return;
@@ -307,12 +324,12 @@ export function HomeProductTour() {
         <div className="home-tour-stage home-tour-stage--task"><HomeDevTaskDemo animate /></div>
         <HomeNextSection {...tourChapters.team} />
       </section>
-      <section className="home-tour-chapter" id="tour-desktop" aria-labelledby="tour-desktop-title">
+      <section className="home-tour-chapter" id="tour-desktop" tabIndex={-1} aria-labelledby="tour-desktop-title">
         <div className="home-tour-copy">
           <h3 id="tour-desktop-title">{tourChapters.team.label}</h3>
-          <p>Work on the same device with teammates and agents, or review who has access to your team.</p>
+          <p>An agent paused at checkout. Take control, remove the extra $8 and hand the cart back. This browser simulation uses sample data.</p>
         </div>
-        <div className="home-tour-stage"><TeamCollaborationDemo /></div>
+        <div className="home-tour-stage"><TeamCollaborationDemo onRequestDemo={onRequestDemo} /></div>
         <HomeNextSection {...tourChapters.phone} />
       </section>
       <section className="home-tour-chapter home-tour-chapter--anywhere" id="tour-phone" aria-labelledby="tour-phone-title">
@@ -337,7 +354,7 @@ export function HomeProductTour() {
         <HomeNextSection {...tourChapters.pipelines} />
       </section>
       <HomeTourPipelines title={tourChapters.pipelines.label}>
-        <HomeNextSection id="try-aglit" label="Put your first virtual employee to work" />
+        <HomeNextSection id="try-aglit" label="Before you install" />
       </HomeTourPipelines>
     </section>
   );
