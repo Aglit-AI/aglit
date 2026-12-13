@@ -5,21 +5,20 @@ import { MessageCircle } from 'lucide-react';
 
 import { InputOptions } from './shared/InputOptions';
 import { canReplyToNativeInput } from './nativeUserInputReply';
-import { NativeUserInputQuestion, NativeUserInputResourceContext, NativeUserInputTakeover } from './NativeUserInputResource';
+import { NativeUserInputQuestion, NativeUserInputScopeContext } from './NativeUserInputResource';
 
 type Props = {
   request: NativeUserInputRequest;
   onAnswer: (answers: NativeUserInputAnswers) => Promise<void>;
   answerInPlace?: boolean;
-  takeover?: ContextType<typeof NativeUserInputResourceContext>;
+  scope?: ContextType<typeof NativeUserInputScopeContext>;
 };
 
 export { InputOptions };
 
 /** One compact presentation for every native request. */
-export function NativeUserInputCard({ request, onAnswer, answerInPlace = false, takeover }: Props) {
-  const contextTakeover = useContext(NativeUserInputResourceContext);
-  const resourceContext = takeover ?? contextTakeover;
+export function NativeUserInputCard({ request, onAnswer, answerInPlace = false, scope }: Props) {
+  const contextScope = useContext(NativeUserInputScopeContext);
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [sending, setSending] = useState(false);
   const [answered, setAnswered] = useState(false);
@@ -61,7 +60,7 @@ export function NativeUserInputCard({ request, onAnswer, answerInPlace = false, 
       </p>
       {request.questions.map((question, index) => (
         <div key={question.id} role="group" aria-labelledby={`${questionId}-${index}`} className="min-w-0 space-y-1.5">
-          <p id={`${questionId}-${index}`} className="whitespace-pre-wrap break-words text-sm font-semibold leading-snug"><NativeUserInputQuestion text={question.question} scope={resourceContext?.scope} /></p>
+          <p id={`${questionId}-${index}`} className="whitespace-pre-wrap break-words text-sm font-semibold leading-snug"><NativeUserInputQuestion text={question.question} scope={scope ?? contextScope} /></p>
           {question.options?.length ? (
             <InputOptions>
               {question.options.map(option => (
@@ -90,7 +89,6 @@ export function NativeUserInputCard({ request, onAnswer, answerInPlace = false, 
           ) : null}
         </div>
       ))}
-      {resourceContext && <NativeUserInputTakeover {...resourceContext} />}
       {!chatReply ? <button type="button" disabled={!complete || sending} onClick={() => submit(answers)}
         className="min-h-8 rounded-lg bg-neutral-950 px-3 py-1 text-xs font-medium text-white disabled:opacity-40">
         {sending ? 'Sending answer…' : hasPrivateAnswer ? 'Send private answer' : 'Send answer'}

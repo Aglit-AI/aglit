@@ -923,7 +923,10 @@ export function buildTimelineItems(
         const sanitized = displayMessage.role === 'user' ? text : stripTruncationNotice(text);
         const displayUserRequest =
           displayMessage.role === 'user' ? resolveDisplayUserRequestText(sanitized) : '';
-        const nextContent = displayUserRequest || sanitized;
+        // Older question records appended the last stream as a separate paragraph.
+        const nextContent = message.role === 'assistant' && message.metadata?.source === 'native_user_input'
+          ? sanitized.replace(/\n\n\[Open and take over\]\(\/session-resources\/[^\s)]+\)\s*$/, '')
+          : displayUserRequest || sanitized;
         if (stripped || nextContent !== message.content) {
           displayMessage = { ...displayMessage, content: nextContent };
         }
