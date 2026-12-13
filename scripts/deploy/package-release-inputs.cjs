@@ -405,6 +405,9 @@ function releaseInputs(packageName,platform,readManifest){
  }else include(packageName,'@aglit-ai/'+packageName);
  if(packageName==='desktop-app')include('runtime-ui','@aglit-ai/runtime-ui');
  for(const relative of ['assets/icons','patches'])paths.add(relative);
+ // All four source snapshots include scripts/dev/try-room, which imports these utilities.
+ paths.add('packages/mobile-app/on-device-computer/computerAppearance.ts');
+ paths.add('packages/mobile-app/on-device-computer/schemaValidation.ts');
  if(packageName==='desktop-app'){
   paths.add('packages/cli/src/runtime-download.cjs');
   paths.add('packages/cli/src/control.cjs');
