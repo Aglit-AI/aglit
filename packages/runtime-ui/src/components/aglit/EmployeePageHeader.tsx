@@ -201,7 +201,7 @@ export function EmployeePageHeader({
             aria-label="Recent chats"
           >
             {compactHeader && React.isValidElement<{ autoFocusSearch?: boolean; pickerLayout?: boolean }>(chatsPanel)
-              ? React.cloneElement(chatsPanel, { autoFocusSearch: true, pickerLayout: true })
+              ? React.cloneElement(chatsPanel, { autoFocusSearch: false, pickerLayout: true })
               : chatsPanel}
           </div>
         ) : null}
