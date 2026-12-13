@@ -615,6 +615,10 @@ export class DurablePendingUserMessageStore {
     return entries;
   }
 
+  peekHeldEntry(sessionId: string, key: string): PendingUserMessageEntry | undefined {
+    return this.readQueuedEntries(sessionId).find(({ entry }) => entry.idempotencyKey === key)?.entry;
+  }
+
   hasPending(sessionId: string, idempotencyKey?: string): boolean {
     return this.readQueuedEntries(sessionId).some(
       ({ entry }) => !idempotencyKey || entry.idempotencyKey === idempotencyKey
