@@ -81,6 +81,13 @@
 .home-tour-desktop-composer{position:absolute;z-index:5;inset:auto 8px 8px}
 .home-tour-stream-dock{display:grid;gap:5px;min-width:0}
 .home-tour-selector-row{display:flex;align-items:center;justify-content:flex-start;gap:6px;min-width:0}
+/* The embedded device picker normally inherits these colors from chat. */
+.home-tour-selector-row {
+  --aglit-new-chat-surface: var(--aglit-color-surface);
+  --aglit-new-chat-ink: var(--aglit-color-text);
+  --aglit-new-chat-hairline: var(--aglit-line-soft);
+  --aglit-new-chat-hairline-strong: var(--aglit-color-focus);
+}
 .home-tour-selector-row .home-tour-employee{flex:0 1 116px}
 .home-tour-selector-row .home-tour-employee > button{height:40px;min-height:40px;padding:3px 10px}
 .home-tour-selector-row .home-tour-employee [aria-live] .relative{margin-top:2px}
