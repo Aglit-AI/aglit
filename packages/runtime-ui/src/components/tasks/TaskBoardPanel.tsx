@@ -968,17 +968,9 @@ export function TaskBoardPanel({
       items: column.id === pendingMove.destination ? [pendingMove.summary, ...remaining] : remaining,
     };
   }) : derivedColumns;
-  const showRefreshStatus = loading;
-  const renderColumnCount = (count: number) => {
-    if (countsReady) return count;
-    return (
-      <span title="Task count incomplete">
-        {count > 0 ? `${count}…` : '…'}
-        <span className="sr-only"> Task count incomplete</span>
-      </span>
-    );
-  };
-  const refreshStatusLabel = 'Loading tasks';
+  // Badges count the cards in each filtered column, including optimistic
+  // moves. Report partial coverage once for the entire board.
+  const boardStatus = loading ? 'Loading tasks' : !countsReady ? 'Counts include only loaded tasks' : null;
   const visibleColumnIdSet = React.useMemo(
     () => (visibleColumnIds ? new Set(visibleColumnIds.map(getTaskBoardColumnId)) : null),
     [visibleColumnIds]
@@ -1195,10 +1187,10 @@ export function TaskBoardPanel({
           </div>
         </div>
       ) : null}
-      {showRefreshStatus ? (
-        <div className="mb-3 flex h-9 shrink-0 items-center gap-2 rounded-lg border border-neutral-200 bg-white/95 px-3 text-xs font-semibold text-neutral-500 shadow-sm backdrop-blur">
-          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-          <span>{refreshStatusLabel}</span>
+      {boardStatus ? (
+        <div role="status" className="mb-3 flex min-h-9 shrink-0 items-center gap-2 rounded-lg border border-neutral-200 bg-white/95 px-3 text-xs font-semibold text-neutral-500 shadow-sm backdrop-blur">
+          {loading ? <Loader2 aria-hidden="true" className="h-3.5 w-3.5 animate-spin" /> : null}
+          <span>{boardStatus}</span>
         </div>
       ) : null}
       {isPhone && visibleColumns.length > 0 ? (
@@ -1218,7 +1210,7 @@ export function TaskBoardPanel({
               >
                 <span>{column.title}</span>
                 <span className={`rounded-full px-1.5 py-0.5 text-[10px] ${selected ? 'bg-white/16 text-white' : 'bg-neutral-100 text-neutral-500'}`}>
-                  {renderColumnCount(column.items.length)}
+                  {column.items.length}
                 </span>
               </button>
             );
@@ -1268,7 +1260,7 @@ export function TaskBoardPanel({
                 {showColumnTotals ? <TaskColumnTotals items={column.items} /> : null}
               </div>
               <span className="ml-auto rounded-full bg-white px-2 py-0.5 text-xs text-neutral-500 ring-1 ring-neutral-200">
-                {renderColumnCount(column.items.length)}
+                {column.items.length}
               </span>
               <button
                 type="button"
@@ -1299,8 +1291,7 @@ export function TaskBoardPanel({
               >
                 {column.items.length === 0 ? (
                   <div className="flex h-24 items-center justify-center gap-2 rounded-md border border-dashed border-neutral-200 bg-white text-xs text-neutral-400">
-                    {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-                    <span>{countsReady ? 'Empty' : loading ? 'Loading' : 'Task count incomplete'}</span>
+                    <span>{countsReady ? 'Empty' : 'No tasks loaded yet'}</span>
                   </div>
                 ) : (
                   <VirtualList items={column.items} estimatedHeight={compactCards ? 220 : 300} gap={12}
