@@ -1,3 +1,4 @@
+import { isNativeViewerHidden } from '../../../utils/mobileAppLifecycle';
 import { CloudflareRealtimeViewer } from './cloudflareRealtimeViewer';
 import { getRemoteUserEmail } from '../../../config/api-auth-storage';
 
@@ -36,6 +37,9 @@ const installCleanupListeners = (): void => {
   cleanupListenersInstalled = true;
   window.addEventListener('remoteSessionAuthRequired', clearParkedViewers);
   window.addEventListener('pagehide', clearParkedViewers);
+  window.addEventListener('aglitMobileAppStateChange', () => {
+    if (isNativeViewerHidden()) clearParkedViewers();
+  });
   window.addEventListener('storage', event => {
     if (event.key === null || event.key === 'aglit.remoteUser.email' ||
         event.key?.startsWith('aglit.publicChat.')) clearParkedViewers();
@@ -73,6 +77,10 @@ export const parkCloudflareRealtimeViewer = (
   viewer: CloudflareRealtimeViewer,
   employeeSwitch = false
 ): void => {
+  if (isNativeViewerHidden()) {
+    void viewer.close();
+    return;
+  }
   installCleanupListeners();
   const existing = parkedViewers.get(key);
   if (existing) {

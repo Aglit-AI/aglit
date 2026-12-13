@@ -44,3 +44,11 @@ export function subscribeMobileAppBackground(listener: Listener): () => void {
   listeners.add(listener);
   return () => { listeners.delete(listener); };
 }
+
+// Android may hide the document before React Native delivers background. Keep
+// transient iOS sheets on the previous decision and leave browser tabs alone.
+export function isNativeViewerHidden(): boolean {
+  const state = readNativeState();
+  return isMobileAppBackgrounded() || state === 'background' ||
+    (state === 'active' && typeof document !== 'undefined' && document.visibilityState === 'hidden');
+}
