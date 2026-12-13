@@ -522,6 +522,16 @@ const loadRecentConversationSummaries = async (
     const nativeContext = isNativeRemoteSessionContext();
     const nativeDeviceId = getNativeRemoteDeviceId();
     const selectedDeviceId = getRemoteDeviceId();
+    // Start the open device on the first pass. Inventory order can otherwise put
+    // its verified channel behind four separate remote handshakes. This array
+    // belongs to this read only. The merged page is still ordered by activity.
+    const now = Date.now();
+    const priority = ({ deviceId }: RecentChatTarget) => {
+      if (deviceId === selectedDeviceId) return 0;
+      if (nativeContext && deviceId === nativeDeviceId) return 1;
+      return (recentTargetUnreachableUntil.get(deviceId) ?? 0) > now ? 3 : 2;
+    };
+    targets.sort((left, right) => priority(left) - priority(right));
     const account = getRemoteUserEmail()?.trim().toLowerCase();
     const authGeneration = getPublicChatAuthGeneration();
     const readTarget = async (target: RecentChatTarget) => {

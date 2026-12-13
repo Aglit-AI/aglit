@@ -258,6 +258,7 @@ export const nextRemoteDesktopInputControlUiState = (input: {
 // compactWarning is the short line phones show under the Take control button.
 export type RemoteDesktopControlBanner = {
   viewerCount: number;
+  viewerEmails: string[];
   showTakeControl: boolean;
   warning: string | null;
   compactWarning: string | null;
@@ -294,6 +295,7 @@ export const formatRemoteDesktopControlBanner = (
     if (owner) {
       return {
         viewerCount,
+        viewerEmails: connectedEmails,
         showTakeControl: true,
         warning: `${shortenControlBannerOwner(owner)} is in control`,
         compactWarning: `${shortenControlBannerOwner(owner)} is in control`,
@@ -302,6 +304,7 @@ export const formatRemoteDesktopControlBanner = (
     if (connectedViewerCount > 1) {
       return {
         viewerCount,
+        viewerEmails: connectedEmails,
         showTakeControl: true,
         warning: 'This desktop is being controlled from another session',
         compactWarning: 'Another session is in control',
@@ -309,6 +312,7 @@ export const formatRemoteDesktopControlBanner = (
     }
     return {
       viewerCount,
+      viewerEmails: connectedEmails,
       showTakeControl: true,
       warning: 'Take control to use this desktop',
       compactWarning: null,
@@ -316,8 +320,9 @@ export const formatRemoteDesktopControlBanner = (
   }
   return {
     viewerCount,
+    viewerEmails: connectedEmails,
     showTakeControl: false,
-    warning: connectedEmails.length > 1 ? connectedEmails.join(', ') : null,
+    warning: null,
     compactWarning: null,
   };
 };
@@ -333,12 +338,13 @@ export const resolveRemoteDesktopControlBanner = (input: {
   if (input.canTakeControl && input.connected) {
     return {
       viewerCount: 0,
+      viewerEmails: [],
       showTakeControl: true,
       warning: 'Take control to use this desktop',
       compactWarning: null,
     };
   }
-  return { viewerCount: 0, showTakeControl: false, warning: null, compactWarning: null };
+  return { viewerCount: 0, viewerEmails: [], showTakeControl: false, warning: null, compactWarning: null };
 };
 
 export const isDemoDesktopStreamDevice = (input: {

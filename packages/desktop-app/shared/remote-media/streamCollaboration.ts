@@ -18,8 +18,7 @@ const point = (value: unknown): value is StreamPoint => Boolean(value && typeof 
 /** One host-owned room per capture target. Identity comes from admitted signaling. */
 export class StreamCollaborationRoom {
   private members = new Map<string, Member>();
-  // Receive-only peers have no data channel. Include them in the total without
-  // sharing their identities or making them eligible to inherit input control.
+  // Count receive-only peers locally. Only participants share their identities with the room.
   private watchers = new Map<string, string | null>();
   private ownerId: string | null = null;
   private strokes: StreamStroke[] = [];

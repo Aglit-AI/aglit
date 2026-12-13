@@ -108,7 +108,10 @@ function createCodexHistoryListProjection() {
   const pending = new Map();
   const maxPageBytes = 32 * 1024;
   const maxCachedBytes = 16 * 1024 * 1024;
-  const maxCachedPages = 2048;
+  // One chat can have both a private index and a shared writer index. A
+  // separate page-count cutoff evicted the first homes on each full scan.
+  // Charge keys and at least 4 KiB per entry so small pages also stay bounded.
+  const minEntryBytes = 4 * 1024;
   let cachedBytes = 0;
   const remove = key => {
     const entry = entries.get(key);
@@ -157,9 +160,10 @@ function createCodexHistoryListProjection() {
           nextCursor: null,
         });
         remove(key);
-        entries.set(key, { revision, page: snapshot, bytes });
-        cachedBytes += bytes;
-        while (entries.size > maxCachedPages || cachedBytes > maxCachedBytes) {
+        const cost = Math.max(minEntryBytes, bytes + Buffer.byteLength(key) + Buffer.byteLength(revision));
+        entries.set(key, { revision, page: snapshot, bytes: cost });
+        cachedBytes += cost;
+        while (cachedBytes > maxCachedBytes) {
           remove(entries.keys().next().value);
         }
       }
