@@ -3530,7 +3530,9 @@ export const TasksPage = React.memo(function TasksPage({ active = true, showWork
   // A scope can publish rows before its last page. An old draft on one computer
   // cannot tell us whether another computer has returned every matching task.
   const boardLoading = tasksLoading || isFetching || isFetchingNextPage;
-  const boardReady = boardActive && !boardLoading && tasksQuery.allScopesLoaded &&
+  // A background refetch leaves the last complete board on screen. Keep
+  // its attention badge until the data becomes partial or the board closes.
+  const boardReady = boardActive && !tasksLoading && !isFetchingNextPage && tasksQuery.allScopesLoaded &&
     !offlineTaskDevices.size && !nextPageError && !hasNextPage;
   React.useLayoutEffect(() => {
     if (!boardActive) return;
