@@ -641,6 +641,10 @@ function createExternalNodeService(deps,options){
       if(!launch||!receipt||!uuid.test(row.token||'')||launch.token!==row.token||receipt.token!==row.token||launch.runId!==row.runId||launch.sourceCommit!==row.sourceCommit||launch.configRevision!==row.configRevision||launch.script!==row.command||launch.buildDirectory!==row.repairContext?.buildDirectory||launch.cwd!==row.repairContext?.cwd||receipt.status!=='running'||receipt.closureConfirmed===true||!identity?.birth||identity.pid!==receipt.supervisorPid)throw Error('Original native CLI process custody unavailable');
       if(require('../scripts/package-cd-dispatcher.cjs').nativeProcessIdentity(identity.pid).birth!==identity.birth)throw Error('Original native CLI supervisor changed');
       const handle=held.get(row.id);if(!handle?.revalidate||await handle.revalidate()!==true)throw Error('Original native CLI permission changed');
+      // A cancelled attempt may still own the package until its supervisor closes.
+      // Refuse the next publication read without interrupting an upload or releasing custody.
+      if(publication&&fs.existsSync(path.join(row.attemptDirectory,'cancel-request.json')))
+        throw Object.assign(Error('Publication cancelled'),{pipelinePublicationCancelled:true});
     }
     const publication=require('./pipeline-cli-origin-acceptance.cjs').isPublicationCommand(row.packagePath,row.command);
     await current();const projection=await readOriginForRow(row,grant,publication?'publication':false);await current();

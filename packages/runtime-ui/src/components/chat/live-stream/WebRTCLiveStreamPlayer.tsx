@@ -30,6 +30,7 @@ import { StreamViewerList } from './StreamViewerList';
 import type { LiveStream, VisualFrame } from '@aglit-ai/types';
 import { Ellipsis, GripVertical, Loader2, Maximize, Minimize } from 'lucide-react';
 
+import { isNativeViewerHidden } from '../../../utils/mobileAppLifecycle';
 import { detectMobileEmbed } from '../../../utils/mobileEmbed';
 import { LiveStreamWindowFooter } from './LiveStreamWindowFooter';
 import { MobileDraggableActionRail } from './MobileDraggableActionRail';
@@ -584,7 +585,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
 
   const attachWebRtcVideoSource = useCallback(
     (video: HTMLVideoElement, remoteStream: MediaStream): boolean => {
-      if (video.srcObject === remoteStream) {
+      if (isNativeViewerHidden() || video.srcObject === remoteStream) {
         return false;
       }
       if (video.srcObject) {
@@ -616,7 +617,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       warningMessage: string,
       context: Record<string, unknown> = {}
     ): void => {
-      if (typeof video.play !== 'function') {
+      if (isNativeViewerHidden() || typeof video.play !== 'function') {
         return;
       }
       const playSequence = mediaPlaySequenceRef.current;
@@ -989,29 +990,47 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     if (typeof document === 'undefined') {
       return;
     }
-    const preserveBeforeBackgrounding = () => {
-      if (document.visibilityState !== 'hidden') {
-        return;
-      }
-      const video = webRtcVideoElement ?? webRtcVideoRef.current;
-      if (video) {
-        preserveCurrentVideoFrame(video);
+    const onBackground = () => {
+      const releasePlayer = isNativeViewerHidden();
+      if (!releasePlayer && document.visibilityState !== 'hidden') return;
+      const video = webRtcVideoRef.current ?? webRtcVideoElement;
+      if (!video?.srcObject) return;
+      preserveCurrentVideoFrame(video);
+      // The WebView can suspend before React propagates the peer shutdown
+      // to the media element. Release its audio and video in the same event.
+      if (releasePlayer) {
+        video.pause();
+        clearWebRtcVideoSource(video);
       }
     };
-    document.addEventListener('visibilitychange', preserveBeforeBackgrounding);
-    window.addEventListener('pagehide', preserveBeforeBackgrounding);
+    document.addEventListener('visibilitychange', onBackground);
+    window.addEventListener('pagehide', onBackground);
+    window.addEventListener('aglitMobileAppStateChange', onBackground);
+    if (isNativeViewerHidden()) onBackground();
     return () => {
-      document.removeEventListener('visibilitychange', preserveBeforeBackgrounding);
-      window.removeEventListener('pagehide', preserveBeforeBackgrounding);
+      document.removeEventListener('visibilitychange', onBackground);
+      window.removeEventListener('pagehide', onBackground);
+      window.removeEventListener('aglitMobileAppStateChange', onBackground);
     };
-  }, [preserveCurrentVideoFrame, webRtcVideoElement, webRtcVideoRef]);
+  }, [clearWebRtcVideoSource, preserveCurrentVideoFrame, webRtcVideoElement, webRtcVideoRef]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof document === 'undefined') {
       return;
     }
 
+    const resetRecovery = () => {
+      if (foregroundMediaRecoveryTimerRef.current !== null) {
+        window.clearTimeout(foregroundMediaRecoveryTimerRef.current);
+        foregroundMediaRecoveryTimerRef.current = null;
+      }
+      foregroundMediaRecoveryInFlightRef.current = false;
+    };
     const recoverForegroundMedia = () => {
+      if (isNativeViewerHidden()) {
+        resetRecovery();
+        return;
+      }
       if (document.visibilityState === 'hidden' || foregroundMediaRecoveryInFlightRef.current) {
         return;
       }
@@ -1019,11 +1038,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       const recovery = recoverConnectedWebRtcVideoElement({
         connected: webRtcConnected,
         onDecodedFrame: () => {
-          foregroundMediaRecoveryInFlightRef.current = false;
-          if (foregroundMediaRecoveryTimerRef.current !== null) {
-            window.clearTimeout(foregroundMediaRecoveryTimerRef.current);
-            foregroundMediaRecoveryTimerRef.current = null;
-          }
+          resetRecovery();
           handleVideoMeasurement(true);
         },
         onPlayError: error => {
@@ -1050,15 +1065,21 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       }
     };
 
+    // Uncovering a retained WebView need not change document visibility or focus.
+    const onNativeStateChange = (event: Event) => {
+      if ((event as CustomEvent<{ state: string }>).detail?.state === 'active') {
+        recoverForegroundMedia();
+      } else if (isNativeViewerHidden()) {
+        resetRecovery();
+      }
+    };
+    window.addEventListener('aglitMobileAppStateChange', onNativeStateChange);
     document.addEventListener('visibilitychange', recoverForegroundMedia);
     window.addEventListener('pageshow', recoverForegroundMedia);
     window.addEventListener('focus', recoverForegroundMedia);
     return () => {
-      if (foregroundMediaRecoveryTimerRef.current !== null) {
-        window.clearTimeout(foregroundMediaRecoveryTimerRef.current);
-        foregroundMediaRecoveryTimerRef.current = null;
-      }
-      foregroundMediaRecoveryInFlightRef.current = false;
+      resetRecovery();
+      window.removeEventListener('aglitMobileAppStateChange', onNativeStateChange);
       document.removeEventListener('visibilitychange', recoverForegroundMedia);
       window.removeEventListener('pageshow', recoverForegroundMedia);
       window.removeEventListener('focus', recoverForegroundMedia);
