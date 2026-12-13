@@ -381,7 +381,7 @@ async function main() {
         status: 'unavailable', error: 'The running Desktop did not provide transport diagnostics.',
       }))
       : undefined;
-    const browser = await control('browser-status', {}, undefined, 12000).catch(() => undefined);
+    const browser = await control('browser-status').catch(() => undefined);
     ui.result({ ...state, ...(transport ? { transport } : {}), browser: withBrowserHint(browser ?? {
       connected: null, detectionAvailable: false, error: 'Chrome extension status unavailable.',
     }) });
