@@ -29,7 +29,7 @@ function readRemoteEmployee(row: MobileRemoteEmployee): MobileRemoteEmployee | n
   };
 }
 
-function useMobileEmployeeRuntime() {
+export function useMobileEmployeeRuntime() {
   const [bridge, setBridge] = useState(getMobileComputersBridge);
   useEffect(() => {
     const update = () => setBridge(getMobileComputersBridge());

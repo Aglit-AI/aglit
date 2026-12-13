@@ -9,7 +9,7 @@ import { resolveEmployeeSettingsTarget } from './employee-settings-target';
 import { getMobileComputersBridge } from '../../../../host-setup-shared/src/contracts/mobile-computers';
 import { useAgentConfigStore } from '../../stores/agentConfigStore';
 import { PERSONAL_TEAM_NAME } from '@aglit-ai/runtime-api/provider/employee-profiles';
-import { MobileComputerEmployees, MobileEmployeeLoginFooter } from './MobileComputerEmployees';
+import { MobileComputerEmployees, MobileEmployeeLoginFooter, useMobileEmployeeRuntime } from './MobileComputerEmployees';
 import { mobileNativeRuntimeBridge, mobileNativeRuntimeDeviceId } from '../../api/private-native-runtime';
 import { buildRemoteAccessViewPath } from '@/config/api';
 import { matchRemoteBrowserRoute } from '@aglit-ai/types';
@@ -318,7 +318,8 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
       : employeeOptions;
   const useNativeEmployeeCatalog = Boolean(mobileNativeRuntimeBridge());
   // The phone is already listed by the mobile picker, including when another computer is selected.
-  const phonePickerDeviceId = getMobileComputersBridge() ? phoneDeviceId : null;
+  const phoneBridge = useMobileEmployeeRuntime();
+  const phonePickerDeviceId = phoneBridge ? phoneDeviceId : null;
   const employeeSections = Array.from(
     visibleEmployeeOptions
       .filter(option =>
@@ -408,13 +409,18 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
     focusMenuOnOpen.current = false;
   }, [isOpen]);
 
-  if (!localSetup && !selectedDevice && visibleEmployeeOptions.length === 0) {
+  // The phone lists its own computers independently of the remote directory.
+  const emptyDirectory = !selectedDevice && visibleEmployeeOptions.length === 0;
+  if (!localSetup && !phoneBridge && emptyDirectory) {
     return null;
   }
 
   {
     const isLocalEmployee = Boolean(localEmployee && selectedDevice?.employeeId === localEmployee.employeeId);
-    const visibleSelectedLabel = openingSelectedLabel ?? (localSetup && !effectiveSelectedDeviceId && !selectedDevice ? 'Employees' : selectedLabel);
+    const visibleSelectedLabel = openingSelectedLabel ?? (
+      !effectiveSelectedDeviceId && phoneBridge && emptyDirectory ? 'This Phone' :
+      localSetup && !effectiveSelectedDeviceId && !selectedDevice ? 'Employees' : selectedLabel
+    );
     const selectedTooltip = flattenedSelectedOption?.device
       ? getDeviceTooltip(
           flattenedSelectedOption.device,
