@@ -19,6 +19,7 @@ import {
   hasProviderInvocationOwnerForSession,
   emitEventToSession,
   wasSessionUserCancelled,
+  wasSessionClarificationRequested,
   readCodexNativeSessionId,
   invokeSession,
   isCurrentManagedGenerationProcess,
@@ -117,8 +118,18 @@ export function getFollowUpDispatcher(): FollowUpDispatcher {
             const runId = readSessionConfig(intent.sessionPath)?.taskRunId;
             const run = typeof runId === 'string' ? await container.resolve(DurableTaskRuntimeStore).get(runId) : null;
             const current = readSessionConfig(intent.sessionPath);
-            return run?.state !== 'paused' && current?.pausedByUser !== true &&
-              current?.taskRunId === runId && isStillAdmitted();
+            if (current?.pausedByUser || current?.taskRunId !== runId || !isStillAdmitted() ||
+                container.resolve(PausedToolService).listPendingApprovalSessionIds().includes(intent.sessionId)) return false;
+            if (run?.state !== 'paused') return true;
+            // A reminder can pause the task after a reply has already parked its run.
+            // Admit the new user message in this chat. The parked run still belongs
+            // to the scheduler and must not be launched independently here.
+            return intent.userInitiated && !intent.failedTurnRetry && acceptedAt >= run.updatedAt &&
+              !wasSessionClarificationRequested(intent.sessionId) &&
+              run.taskId === task.id && run.sessionId === intent.sessionId &&
+              !run.waitCondition && !run.waitReason && !run.ownerId && !run.leaseExpiresAt &&
+              !task.waitingCondition && !task.waitingResourceKey && !task.reassignment &&
+              (!task.chatSessionId || task.chatSessionId === intent.sessionId);
           });
           if (!resumed) return false;
         } else if (readSessionConfig(intent.sessionPath)?.pausedByUser === true) {

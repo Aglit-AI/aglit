@@ -676,9 +676,17 @@ async function main() {
     let previousStagingVersion;
     let registryHasVersion = false;
     let stagingTagRequested = false;
-    async function finishStaging(value) {
+    async function archiveReady(value, polling = false) {
+      try {
+        return await registryArchiveAvailable(value.versions[manifest.version], artifact, receipt);
+      } catch (error) {
+        if (polling && error.name === 'TimeoutError') return false;
+        throw error;
+      }
+    }
+    async function finishStaging(value, polling = false) {
       verifyMetadata(value, null);
-      if (!await registryArchiveAvailable(value.versions[manifest.version], artifact, receipt)) return false;
+      if (!await archiveReady(value, polling)) return false;
       if (value['dist-tags']?.[tag] !== manifest.version) {
         need(!verify && value['dist-tags']?.[tag] === previousStagingVersion &&
           value['dist-tags']?.[uploadTag] === manifest.version, 'RELEASE_STAGING_TAG_CHANGED');
@@ -749,20 +757,24 @@ async function main() {
       let response;
       try { response = await fetch(packumentUrl(), {signal: AbortSignal.timeout(15000)}); }
       catch { await new Promise(resolve => setTimeout(resolve, 15000)); continue; }
+      // The fetch deadline also covers the body. Keep publication and tag changes
+      // outside the retry handler so a timeout cannot repeat a write.
+      let value;
       if (response.ok) {
-        const value = await response.json();
-        if (value.versions?.[manifest.version]) {
-          registryHasVersion = true;
-          if (fresh) {
-            if (await finishStaging(value)) return;
-          } else if (await registryArchiveAvailable(value.versions[manifest.version], artifact, receipt)) {
-            verifyMetadata(value);
-            if (candidate) { await exposeCanaryCandidate(); candidateResult(manifest, receipt, revision); }
-            console.log(JSON.stringify({...receipt, sourceCommit: revision, candidate, tag, runtimePins: manifest.aglitDesktopRuntimeVersions, accepted: true, published: true}));
-            return;
-          }
-        }
+        try { value = await response.json(); }
+        catch (error) { if (error.name !== 'TimeoutError') throw error; }
       } else need(response.status === 404, 'RELEASE_REGISTRY_READBACK');
+      if (value?.versions?.[manifest.version]) {
+        registryHasVersion = true;
+        if (fresh) {
+          if (await finishStaging(value, true)) return;
+        } else if (await archiveReady(value, true)) {
+          verifyMetadata(value);
+          if (candidate) { await exposeCanaryCandidate(); candidateResult(manifest, receipt, revision); }
+          console.log(JSON.stringify({...receipt, sourceCommit: revision, candidate, tag, runtimePins: manifest.aglitDesktopRuntimeVersions, accepted: true, published: true}));
+          return;
+        }
+      }
       await new Promise(resolve => setTimeout(resolve, 15000));
     }
     const pending = registryHasVersion ? 'RELEASE_REGISTRY_ARCHIVE_PENDING' : 'RELEASE_REGISTRY_SCAN_PENDING';

@@ -18,33 +18,34 @@ const cardSelector = (sessionId: string): string =>
  */
 export function useChatCardOnScreen(sessionId: string | null | undefined): boolean {
   const documentVisible = useDocumentVisibility();
-  // Unknown until the card has been measured, so an off-screen card never reads first.
-  const [cardInView, setCardInView] = useState<boolean | null>(null);
+  // A task banner can remount as an approval card leaves the timeline. Do
+  // not synchronously publish visibility back into that same React commit.
+  const [visibleSession, setVisibleSession] = useState<string | null>(null);
+  const canObserve = typeof document !== 'undefined' && typeof IntersectionObserver !== 'undefined';
   useEffect(() => {
-    if (!sessionId || typeof document === 'undefined' || typeof IntersectionObserver === 'undefined') {
-      setCardInView(true);
-      return;
-    }
+    if (!sessionId || !canObserve) return;
     const card = document.querySelector(cardSelector(sessionId));
     if (!card) {
-      setCardInView(true);
-      return;
+      // Full-page chats have no dock card. Cancel this measurement if the
+      // banner is replaced before the browser paints it.
+      const frame = window.requestAnimationFrame(() => setVisibleSession(sessionId));
+      return () => window.cancelAnimationFrame(frame);
     }
-    const rect = card.getBoundingClientRect();
-    setCardInView(
-      rect.width > 0 && rect.height > 0 &&
-      rect.right > 0 && rect.left < window.innerWidth &&
-      rect.bottom > 0 && rect.top < window.innerHeight
-    );
+    // IntersectionObserver supplies an initial measurement as well as changes.
+    // Ignore queued callbacks for a previous session after a handoff.
+    let active = true;
     const observer = new IntersectionObserver(
       entries => {
         const entry = entries[entries.length - 1];
-        if (entry) setCardInView(entry.isIntersecting);
+        if (active && entry) setVisibleSession(entry.isIntersecting ? sessionId : null);
       },
       { threshold: 0.01 }
     );
     observer.observe(card);
-    return () => observer.disconnect();
-  }, [sessionId]);
-  return documentVisible && cardInView === true;
+    return () => {
+      active = false;
+      observer.disconnect();
+    };
+  }, [sessionId, canObserve]);
+  return documentVisible && (!sessionId || !canObserve || visibleSession === sessionId);
 }

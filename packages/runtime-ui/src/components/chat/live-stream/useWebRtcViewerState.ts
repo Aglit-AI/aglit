@@ -173,12 +173,12 @@ export const useWebRtcViewerState = ({
     const updateActiveState = () => {
       const mobileState = (window as any).__AGLIT_MOBILE_APP_STATE__;
       const visible = readViewerVisibility();
-      if (
-        surfaceVisible && (typeof mobileState === 'string' || visible)
-      ) {
+      // Native WebViews can suspend timers. Release a concealed surface immediately,
+      // even when it was already offscreen before the app went into the background.
+      if (typeof mobileState === 'string' || (surfaceVisible && visible)) {
         clearTimeout(hiddenTimer);
         hiddenTimer = undefined;
-        setWebRtcClientActive(visible);
+        setWebRtcClientActive(surfaceVisible && visible);
       } else if (hiddenTimer === undefined) {
         hiddenTimer = setTimeout(() => {
           hiddenTimer = undefined;
@@ -222,28 +222,16 @@ export const useWebRtcViewerState = ({
     };
 
     updateActiveState();
-    document.addEventListener('visibilitychange', updateActiveState);
     window.addEventListener('pagehide', handlePageHide);
-    window.addEventListener('pageshow', updateActiveState);
     window.addEventListener('focus', updateActiveState);
     window.addEventListener(BROWSER_AUTOMATION_CAPTURE_EVENT, handleBrowserCapture);
-    window.addEventListener(
-      'aglitMobileAppStateChange',
-      updateActiveState as unknown as EventListener
-    );
 
     return () => {
       clearTimeout(hiddenTimer);
       unsubscribeVisibility();
-      document.removeEventListener('visibilitychange', updateActiveState);
       window.removeEventListener('pagehide', handlePageHide);
-      window.removeEventListener('pageshow', updateActiveState);
       window.removeEventListener('focus', updateActiveState);
       window.removeEventListener(BROWSER_AUTOMATION_CAPTURE_EVENT, handleBrowserCapture);
-      window.removeEventListener(
-        'aglitMobileAppStateChange',
-        updateActiveState as unknown as EventListener
-      );
     };
   }, [streamId, surfaceVisible]);
 

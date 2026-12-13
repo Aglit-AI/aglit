@@ -53,31 +53,36 @@ export const subscribeToDocumentVisibility = (subscriber: () => void): (() => vo
     document.addEventListener('visibilitychange', notifyVisibilitySubscribers);
     window.addEventListener('pageshow', notifyVisibilitySubscribers);
     window.addEventListener('aglitMobileAppStateChange', notifyVisibilitySubscribers);
-    window.addEventListener(BROWSER_AUTOMATION_ACTIVITY_EVENT, renewAutomationActivityLease);
-    let indicatorWasActive = false;
-    const observeIndicatorActivity = () => {
-      const indicatorIsActive = hasActiveBrowserAutomationIndicator();
-      // A stale indicator and unrelated rendering must not renew a hidden tab's
-      // lease forever. New explicit activity or a new indicator appearance does.
-      if (indicatorIsActive && !indicatorWasActive) {
-        renewAutomationActivityLease();
-      }
-      indicatorWasActive = indicatorIsActive;
-    };
-    const automationIndicatorObserver = new MutationObserver(observeIndicatorActivity);
-    automationIndicatorObserver.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ['class'],
-      childList: true,
-      subtree: true,
-    });
-    observeIndicatorActivity();
+    // Native visibility is determined by the app lifecycle. Browser automation
+    // leases cannot affect it, so avoid observing the entire WebView on every render.
+    let automationIndicatorObserver: MutationObserver | undefined;
+    if (typeof (window as Window & { __AGLIT_MOBILE_APP_STATE__?: string }).__AGLIT_MOBILE_APP_STATE__ !== 'string') {
+      window.addEventListener(BROWSER_AUTOMATION_ACTIVITY_EVENT, renewAutomationActivityLease);
+      let indicatorWasActive = false;
+      const observeIndicatorActivity = () => {
+        const indicatorIsActive = hasActiveBrowserAutomationIndicator();
+        // A stale indicator and unrelated rendering must not renew a hidden tab's
+        // lease forever. New explicit activity or a new indicator appearance does.
+        if (indicatorIsActive && !indicatorWasActive) {
+          renewAutomationActivityLease();
+        }
+        indicatorWasActive = indicatorIsActive;
+      };
+      automationIndicatorObserver = new MutationObserver(observeIndicatorActivity);
+      automationIndicatorObserver.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ['class'],
+        childList: true,
+        subtree: true,
+      });
+      observeIndicatorActivity();
+    }
     removeVisibilityListeners = () => {
       document.removeEventListener('visibilitychange', notifyVisibilitySubscribers);
       window.removeEventListener('pageshow', notifyVisibilitySubscribers);
       window.removeEventListener('aglitMobileAppStateChange', notifyVisibilitySubscribers);
       window.removeEventListener(BROWSER_AUTOMATION_ACTIVITY_EVENT, renewAutomationActivityLease);
-      automationIndicatorObserver.disconnect();
+      automationIndicatorObserver?.disconnect();
       if (automationActivityLeaseTimer !== null) {
         window.clearTimeout(automationActivityLeaseTimer);
         automationActivityLeaseTimer = null;
