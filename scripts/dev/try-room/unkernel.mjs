@@ -10,7 +10,8 @@ const run = job => {
   return task;
 };
 const ready = (async () => {
-  const vm = await createKernel({memoryMiB:256,worker:true,distro:location.origin+"/kernel/alpine.erofs",mounts:{[cwd]:disk}});
+  const net={kind:'net',backend:{kind:'wisp',servers:location.origin.replace(/^http/,'ws')+'/wisp/'}};
+  const vm = await createKernel({net,memoryMiB:256,worker:true,distro:location.origin+"/kernel/alpine.erofs",mounts:{[cwd]:disk}});
   const apk=new Uint8Array(await (await fetch('/kernel/extras.apk')).arrayBuffer());
   const probe = await vm.exec('sh',['-ec',`
     cat >/tmp/extras.apk
@@ -73,5 +74,33 @@ export function page(files,name='index.html') {
       if(attempt===2) throw Error(res.ok?'Guest still has an older copy. Reload the page.':'Guest HTTP '+res.status);
       await new Promise(resolve=>setTimeout(resolve,650));
     }
+  });
+}
+
+// Only read public pages from the guest. Do not render third-party HTML or run its scripts.
+export function readWeb(url){
+  return run(async()=>{
+    const {vm}=await ready;
+    const source=new URL(url);
+    if(source.protocol!=='https:' || !['www.yahoo.com','www.wikipedia.org','en.wikipedia.org'].includes(source.host))
+      throw Error('Unsupported reader address');
+    const output=await vm.exec('wget',['-T','12','-qO-',source.href],{maxBuffer:4800000,signal:AbortSignal.timeout(18000)});
+    if(output.exitCode) throw Error(output.stderr || 'Unable to load page');
+    const doc=new DOMParser().parseFromString(output.stdout,'text/html');
+    doc.querySelectorAll('script,style,iframe,template,noscript').forEach(node=>node.remove());
+    const stories=[];
+    const wiki=source.hostname!=='www.yahoo.com';
+    const article=source.hostname==='en.wikipedia.org';
+    const selector=article?'p':wiki?'a.link-box':'h3 a[href]';
+    for(const item of doc.querySelectorAll(selector)){
+      const title=item.textContent.replace(/\s+/g,' ').trim().slice(0,article?1400:240);
+      if(!title || (article && title.length<55) || stories.some(s=>s.title===title)) continue;
+      const link=new URL(item.getAttribute('href') || source.href,source);
+      if(link.protocol!=='https:' || !link.hostname.endsWith(wiki?'.wikipedia.org':'.yahoo.com')) continue;
+      stories.push({title,url:link.origin+link.pathname});
+      if(stories.length===(article?6:10)) break;
+    }
+    if(!stories.length) throw Error('No readable content returned.');
+    return {stories,at:Date.now()};
   });
 }

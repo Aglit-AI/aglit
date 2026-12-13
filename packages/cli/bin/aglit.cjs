@@ -117,7 +117,7 @@ async function main() {
     'access-enable','access-disable','access-codes','teams','team-enroll','browser'].includes(command))
     throw Error('This command is not available on a VM computer');
   if (installation.miniComputer && command === 'init' &&
-      Object.keys(values).some(key => !['account','server','auth-provider','anywhere-access','keep-team','json','environment','repair'].includes(key)))
+      Object.keys(values).some(key => !['account','server','auth-provider','anywhere-access','keep-team','json','environment'].includes(key)))
     throw Error('VM setup accepts account and Anywhere Access options. Use aglit vm VM_ID init on the host for guest installation and permissions.');
   const options = {
     ...require('../src/management.cjs').options,

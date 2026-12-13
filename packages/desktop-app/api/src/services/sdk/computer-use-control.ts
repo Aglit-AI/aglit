@@ -240,8 +240,9 @@ async function dispatch(request: ControlRequest, permissionSignal?: AbortSignal)
     const input = validateComputerUseInput(request.body);
     // A VM computer signs in, registers and joins teams from its own runtime, like this machine.
     // The host-access grant is verified in the mini computer runtime against its enrolled host key.
-    const macBrowser = process.platform === 'darwin' && ['browser-setup','browser-status','host-access-grant'].includes(input.action);
-    if (!macBrowser && !['status','transport-status','update-status','update-prepare','update-accept',...COMPUTER_ACCOUNT_ACTIONS].includes(input.action))
+    const browser = ['darwin','win32'].includes(process.platform) && ['browser-setup','browser-status'].includes(input.action);
+    const hostGrant = process.platform === 'darwin' && input.action === 'host-access-grant';
+    if (!browser && !hostGrant && !['status','transport-status','update-status','update-prepare','update-accept',...COMPUTER_ACCOUNT_ACTIONS].includes(input.action))
       throw Error('This command is not available on a VM computer');
     return state.miniComputerControl(input, permissionSignal);
   }

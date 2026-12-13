@@ -30,7 +30,7 @@ export function desktop(root:ShadowRoot, identity:string) {
   section.append(dock);
   const browser=document.createElement('article');
   browser.id='browser';
-  browser.innerHTML='<form id="address"><button type="button" aria-label="Back" disabled>←</button><button type="button" aria-label="Forward" disabled>→</button><button aria-label="Reload page">↻</button><input aria-label="Browser address" spellcheck="false" value="http://localhost:8080/"><button>Go</button></form><div role="alert" hidden></div>';
+  browser.innerHTML='<form id="address"><button type="button" aria-label="Back" disabled>←</button><button type="button" aria-label="Forward" disabled>→</button><button aria-label="Reload page">↻</button><input aria-label="Browser address" placeholder="Enter a website or project file" spellcheck="false" value="http://localhost:8080/"><button>Go</button></form><div role="alert" hidden></div>';
   const title=document.createElement('header');
   title.innerHTML='<button aria-label="Close window">×</button><button aria-label="Minimize window">−</button><button aria-label="Toggle full screen">+</button><strong></strong>';
   const add=document.createElement('button');
@@ -39,7 +39,13 @@ export function desktop(root:ShadowRoot, identity:string) {
   const listing=document.createElement('div');
   listing.id='listing';
   editor.insertBefore(listing,el('textarea'));
-  browser.append(screen);
+  const reader=document.createElement('div');
+  reader.id='reader';
+  reader.hidden=true;
+  const linux=document.createElement('div');
+  linux.id='wayland';
+  linux.hidden=true;
+  browser.append(screen,reader,linux);
   shell.querySelector('button')!.type='submit';
   stage.replaceChildren(title,shell,editor,browser,el('footer'));
   const css=document.createElement('style');
@@ -73,6 +79,11 @@ main header button:hover{color:#202833}
 main header button:nth-child(1){--c:#ff6058}
 main header button:nth-child(2){--c:#febc2e}
 main header button:nth-child(3){--c:#29c840}
+#wayland{position:relative;flex:1;overflow:hidden;min-height:0;isolation:isolate;background:#151c26}
+#reader{background:#faf9fe;color:#241a3a;overflow:auto;padding:18px clamp(16px,4cqw,48px);flex:1}
+#reader b{font:bold 26px system-ui;color:#6200ce;letter-spacing:-1.3px}
+#reader a{display:block;color:inherit;text-decoration:none;font:650 clamp(16px,2.5cqw,22px)/1.24 system-ui;border-bottom:1px solid #ddd6ec;padding:16px 0}
+#reader a:hover{color:#6200ce}
 #browser iframe{flex:1;min-height:0;min-width:0;width:100%}
 #browser input{font:13px system-ui}
 #browser [role=alert]{padding:8px 12px;color:#ffd39a}

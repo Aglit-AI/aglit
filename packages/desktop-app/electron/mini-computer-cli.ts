@@ -102,9 +102,9 @@ export function initializeMiniComputerCli(
   registerMiniComputerNativeControl(async (input, approvalSignal) => {
     if (input.action === 'status') return status();
     if (input.action === 'transport-status') return readTransportStatus();
-    if (process.platform === 'darwin' && input.action === 'browser-setup')
-      return setupComputerUseBrowser({managedStore:true,soleOwner:true});
-    if (process.platform === 'darwin' && input.action === 'browser-status') return getComputerUseBrowserStatus();
+    if (input.action === 'browser-setup')
+      return setupComputerUseBrowser({managedStore:process.platform === 'darwin',soleOwner:true});
+    if (input.action === 'browser-status') return getComputerUseBrowserStatus();
     if (process.platform === 'darwin' && input.action === 'host-access-grant')
       return account.enableHostGranted(current => verifyHostGrant(input.grant, input.signature, current));
     if (COMPUTER_ACCOUNT_ACTIONS.includes(input.action)) return account.run(input, approvalSignal);
