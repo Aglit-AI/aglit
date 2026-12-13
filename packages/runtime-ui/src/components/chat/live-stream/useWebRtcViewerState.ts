@@ -14,7 +14,7 @@ import {
   subscribeToDocumentVisibility,
 } from '../../../hooks/useDocumentVisibility';
 import { isRemoteBrowserContext } from '../../../config/app-execution-context';
-import { isMobileAppBackgrounded } from '../../../utils/mobileAppLifecycle';
+import { isNativeViewerHidden } from '../../../utils/mobileAppLifecycle';
 
 import { LiveStreamSurfaceActivity } from './liveStreamSurfaceActivity';
 
@@ -56,7 +56,7 @@ export const useWebRtcViewerState = ({
     // A viewer first mounted in a background tab or concealed layout slot has
     // no established peer to keep warm. Avoid creating one just to tear it
     // down after the hidden-viewer grace period.
-    return surfaceVisible && readDocumentVisibility();
+    return surfaceVisible && !isNativeViewerHidden() && readDocumentVisibility();
   });
   const [restartNonce, setRestartNonce] = useState(0);
   // Set when another viewer pressed Take control and the host booted this one. The viewer
@@ -168,7 +168,7 @@ export const useWebRtcViewerState = ({
     // still on screen; treating that as hidden dropped and restarted the phone's stream.
     const readViewerVisibility = () =>
       typeof (window as any).__AGLIT_MOBILE_APP_STATE__ === 'string'
-        ? !isMobileAppBackgrounded()
+        ? !isNativeViewerHidden()
         : readDocumentVisibility();
     const updateActiveState = () => {
       const mobileState = (window as any).__AGLIT_MOBILE_APP_STATE__;

@@ -10,6 +10,7 @@ import { isCustomerHostGuestView } from '../../../api/customer-host-transport';
 import { createViewerIceQueue } from './viewerIceQueue';
 import { getRemoteDeviceId, isRemoteUserChat } from '../../../config/api';
 import { isRemoteBrowserContext } from '../../../config/app-execution-context';
+import { isNativeViewerHidden } from '../../../utils/mobileAppLifecycle';
 import { readDocumentVisibility, subscribeToDocumentVisibility } from '../../../hooks/useDocumentVisibility';
 import {
   REGISTERED_DEVICE_HANDSHAKE_TIMEOUT_MS,
@@ -887,7 +888,7 @@ export const useWebRtcLiveStreamViewer = ({
       const visibilityState =
         typeof document === 'undefined' ? undefined : document.visibilityState;
       if (
-        !shouldRunWebRtcViewerReconnect({
+        isNativeViewerHidden() || !shouldRunWebRtcViewerReconnect({
           visibilityState,
           clientActive: webRtcClientActive,
         })
@@ -1227,7 +1228,7 @@ export const useWebRtcLiveStreamViewer = ({
   const startWebRtcViewer = useCallback(async () => {
     const visibilityState = typeof document === 'undefined' ? undefined : document.visibilityState;
     if (
-      !shouldRunWebRtcViewerReconnect({
+      isNativeViewerHidden() || !shouldRunWebRtcViewerReconnect({
         visibilityState,
         clientActive: webRtcClientActive,
       })
@@ -3401,6 +3402,26 @@ export const useWebRtcLiveStreamViewer = ({
   }, [stopWebRtcViewer]);
 
   useEffect(() => {
+    // React effects can be deferred until the WebView wakes. Close the peer
+    // during the lifecycle event, even when the host still reports visible.
+    let released = false;
+    const syncNativeViewer = () => {
+      if (isNativeViewerHidden()) {
+        if (released) return;
+        released = true;
+        stopWebRtcViewerRef.current?.({ reason: 'viewer-inactive', terminateRemoteSession: true });
+      } else if (released) {
+        released = false;
+        // A quick hide/show can batch the active state back to its old value.
+        setRestartNonce(version => version + 1);
+      }
+    };
+    const unsubscribe = subscribeToDocumentVisibility(syncNativeViewer);
+    syncNativeViewer();
+    return unsubscribe;
+  }, [setRestartNonce]);
+
+  useEffect(() => {
     if (typeof window === 'undefined') {
       return;
     }
@@ -4273,7 +4294,7 @@ export const useWebRtcLiveStreamViewer = ({
     const timer = window.setInterval(() => {
       const visibilityState = document.visibilityState;
       if (
-        !shouldRunWebRtcViewerReconnect({
+        isNativeViewerHidden() || !shouldRunWebRtcViewerReconnect({
           visibilityState,
         })
       ) {
