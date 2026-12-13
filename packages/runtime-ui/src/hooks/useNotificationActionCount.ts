@@ -296,7 +296,7 @@ function subscribeToBridge(listener: () => void) {
   };
 }
 
-export function useNotificationActionCount(devices: readonly NotificationDevice[] | string, { live = false }: { live?: boolean } = {}) {
+export function useNotificationActionCount(devices: readonly NotificationDevice[] | string, { live = false, paused = false }: { live?: boolean; paused?: boolean } = {}) {
   const account = useWebChatDockStore(state => state.accountScopeKey);
   const inventory: readonly NotificationDevice[] = typeof devices === 'string' ? [{ deviceId: devices }] : devices;
   const phoneDeviceId = useSyncExternalStore(subscribeToPhoneDevice, localDeviceId, () => null);
@@ -309,7 +309,7 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
   const deviceIds = [...deviceOwners.keys()].sort();
   const nativeAttention = useSyncExternalStore(subscribeToBridge, hasNativeNotificationAttention, () => false);
   const deviceScopes = deviceIds.map(deviceId => ({ deviceId, employeeId: deviceOwners.get(deviceId) ?? null }));
-  const enabled = Boolean(account && deviceIds.length);
+  const enabled = !paused && Boolean(account && deviceIds.length);
   const scope = JSON.stringify(account);
   const inventoryScope = JSON.stringify([account, deviceScopes]);
   const connectedFrames = useRef(new Map<string, AttentionFrame>());
@@ -346,7 +346,7 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
       retry: false,
       // A second request in a pending session changes its pausedAction id, which is
       // part of targetsKey, so the stream drives that reconciliation too.
-      refetchInterval: live && nativeAttention && deviceId !== phoneDeviceId ? LEGACY_ATTENTION_RECONCILE_MS : false as const,
+      refetchInterval: enabled && live && nativeAttention && deviceId !== phoneDeviceId ? LEGACY_ATTENTION_RECONCILE_MS : false as const,
       queryFn: ({ signal, queryKey }: { signal: AbortSignal; queryKey: readonly unknown[] }) =>
         readDeviceInventory(deviceId, targets.filter(target => target.deviceId === deviceId), signal,
           queryClient.getQueryData<DeviceInventory>(queryKey), row => settledRef.current(row),
@@ -360,8 +360,8 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
   });
   const currentQueries = new Map(deviceScopes.map(({ deviceId, employeeId }, index) =>
     [deviceId, { employeeId, query: queries[index] }] as const));
-  const queriesRef = useRef({ scope, devices: currentQueries });
-  queriesRef.current = { scope, devices: currentQueries };
+  const queriesRef = useRef({ scope, enabled, devices: currentQueries });
+  queriesRef.current = { scope, enabled, devices: currentQueries };
   const loaded = queries.flatMap(result => result.data ? [result.data] : []);
   const data = loaded.length ? {
     items: loaded.flatMap(rows => rows.items),
@@ -371,6 +371,7 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
   } : undefined;
   const dataUpdatedKey = JSON.stringify(queries.map((result, index) => [deviceScopes[index]?.deviceId, result.dataUpdatedAt]));
   const refresh = useCallback(async (options?: { cancelRefetch?: boolean }) => {
+    if (!queriesRef.current.enabled) return;
     await Promise.all([...queriesRef.current.devices.values()].map(({ query }) => query.refetch(options)));
   }, []);
   // The bridge may inject its account scope after the first render. Recover
@@ -413,7 +414,7 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
       refreshTimers.current.delete(deviceId);
       const current = queriesRef.current;
       const device = current.devices.get(deviceId);
-      if (scheduled && current.scope === scheduledScope && device && device.employeeId === scheduledEmployeeId) {
+      if (scheduled && current.enabled && current.scope === scheduledScope && device && device.employeeId === scheduledEmployeeId) {
         void device.query.refetch({ cancelRefetch: scheduled.restart });
       }
     }, delayMs);
@@ -445,7 +446,7 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
       for (const { timer } of timers.values()) clearTimeout(timer);
       timers.clear();
     };
-  }, [inventoryScope]);
+  }, [inventoryScope, enabled]);
 
   // Rows a live frame shows are no longer pending. A newer inventory replaces them.
   const [cleared, setCleared] = useState<ReadonlySet<string>>(() => new Set());
@@ -481,6 +482,7 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
   const dataRef = useRef(data);
   dataRef.current = data;
   useEffect(() => {
+    if (paused) return;
     if (!live || !enabled) {
       setLiveAttention(undefined);
       return;
@@ -511,6 +513,7 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
       let follows = true;
       for (let failures = 0; !signal.aborted;) {
         let lastPending: string | undefined;
+        let lastFrameIncomplete = false;
         let sawFrame = false;
         try {
           const url = new URL(runtimeAPI.getActiveSessionsStreamUrl(null, { deviceId }), window.location.origin);
@@ -569,7 +572,8 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
             const pendingNow = JSON.stringify([...pending].sort());
             const previousInventory = queriesRef.current.devices.get(deviceId)?.query.data;
             const recovered = follows && frame.todoAttentionIncomplete !== true && previousInventory?.incomplete &&
-              (lastPending === undefined || previousInventory.snapshotUnavailable);
+              (lastPending === undefined || lastFrameIncomplete);
+            lastFrameIncomplete = frame.todoAttentionIncomplete === true;
             const changedWhileAway = lastPending === undefined && previousInventory &&
               pendingKeyOf(previousInventory.pending) !== pendingKey;
             if (recovered || changedWhileAway || (lastPending === undefined ? held !== pendingNow : pendingKey !== lastPending))
@@ -608,7 +612,7 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
       clearTimeout(fallback);
       clearInterval(reconcile);
     };
-  }, [live, enabled, inventoryScope, nativeAttention, phoneDeviceId, scope, scheduleRefresh]);
+  }, [live, paused, enabled, inventoryScope, nativeAttention, phoneDeviceId, scope, scheduleRefresh]);
 
   const items = (data?.items ?? []).filter(row => !cleared.has(oversightKey(row)) && !isApprovalDecided(row.id));
   const pushedByDevice = new Map(live && liveAttention?.scope === scope

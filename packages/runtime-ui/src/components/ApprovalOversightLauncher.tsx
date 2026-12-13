@@ -55,10 +55,10 @@ export function ApprovalOversightLauncher({
   // A hidden tab lets go and catches up from the first frame when it is shown again.
   const visible = useDocumentVisibility();
   const { items, todoChats, reviewChats, pendingCount, loading, incomplete, failedChecks, hasDevices, hasConfirmedCount, refresh, scope } =
-    useNotificationActionCount(devices, { live: open || visible });
+    useNotificationActionCount(devices, { live: true, paused: !visible });
   const unavailable = failedChecks.filter(check => check.unavailable).map(check => check.name);
   const partial = failedChecks.filter(check => !check.unavailable).map(check => check.name);
-  const live = open || visible;
+  const live = visible;
   const pipelines = usePipelineNotices(live);
   const pipelineNotice = pipelines.checking ? 'Checking release notifications…'
     : pipelines.incomplete ? 'Some release notifications couldn’t be checked. Retrying automatically.' : '';
