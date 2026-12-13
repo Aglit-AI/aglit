@@ -1,3 +1,4 @@
+import { DemoSuggestions } from '../browser-computer/DemoSuggestions';
 import { ChatDesktopFrame, NewChatWorkspace } from '../components/chat/new-chat/NewChatWorkspace';
 import { bindChatTiming, finishChatTiming, startChatTiming } from '../utils/operationsTiming';
 import { RemoteConnectionFailureDetails } from '../components/RemoteConnectionFailureDetails';
@@ -1251,6 +1252,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
     []
   );
   const nativeAgent = React.useContext(NativeRuntimeAgentContext);
+  const isBrowserRoom = Boolean(nativeAgent && mobileNativeRuntimeBridge()?.copyRoomLink);
   const nativePeer = useNativeWorkspaceStore(state => state.selected);
   const agents = useAgentStore(state => state.agents);
   const setCurrentView = usePageStore(state => state.setCurrentView);
@@ -2249,7 +2251,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
   const projectDeviceId = isProjectsSurface ? effectiveRemoteDeviceId : selectedLiveStreamDeviceId;
   const newChatProjectScope = JSON.stringify([submissionAccount, effectiveRemoteDeviceId ?? 'local', projectEmployeeId, isProjectsSurface ? projectEmployeeId : selectedEmployee.id]);
   const projectScopeKey = isProjectsSurface ? `code:${newChatProjectScope}` : newChatProjectScope;
-  const [selectedProjectDirectory, selectProjectDirectory, registeredProjects, projectPreferenceError, projectDirectoryLabel, clearDraftProject, registeredProjectId, registeredProjectSource, projectIdToRemember] = useNewChatProjectDirectory(projectScopeKey, {employeeId: projectEmployeeId, deviceId: projectDeviceId, teamId: selectedEmployee.teamId || undefined, reviewOnly: isProjectsSurface});
+  const [selectedProjectDirectory, selectProjectDirectory, registeredProjects, projectPreferenceError, projectDirectoryLabel, clearDraftProject, registeredProjectId, registeredProjectSource, projectIdToRemember] = useNewChatProjectDirectory(projectScopeKey, {employeeId: isBrowserRoom ? null : projectEmployeeId, deviceId: projectDeviceId, teamId: selectedEmployee.teamId || undefined, reviewOnly: isProjectsSurface});
   const projectOncallKey = `aglit.project-oncall.v2:${JSON.stringify([submissionAccount ?? getRemoteUserEmail(), registeredProjectId ?? selectedProjectDirectory])}`;
   const projectTargetKey = JSON.stringify([projectOncallKey, projectEmployeeId, projectDeviceId, selectedEmployee.teamId, selectedProjectDirectory,
     registeredProjectSource?.device_id, registeredProjectSource?.employee_id]);
@@ -5688,9 +5690,16 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
               </div>}
 
               {showNewChatComposer ? (
-                <div className="aglit-new-chat-composer-dock pointer-events-none z-20 flex w-full flex-col items-center gap-2 px-4">
+                <div className="aglit-new-chat-composer-dock pointer-events-none z-20 flex w-full flex-col items-center gap-2 px-4"
+                  style={isBrowserRoom && windowedChatsOpen && !isCompactStreamViewport
+                    ? { top: 'calc(100% - 12px)', paddingRight: 'min(360px, 46vw)' } : undefined}>
                   <MovableNewChatGroup>
-                    <NewChatProjectCard
+                    {isBrowserRoom ? (
+                      <div className="mb-2 rounded-2xl bg-[var(--aglit-new-chat-surface)] px-3 py-2">
+                        <DemoSuggestions label="Room suggestions" examples={agentExamplePhrases}
+                          submit={text => { if (!launchingText && !initializingSession) void handleSubmit(text); }} />
+                      </div>
+                    ) : <NewChatProjectCard
                       employeeSelector={projectEmployeeSelector}
                       deviceSelectorHostRef={setDeviceSelectorHost}
                       deviceSelector={(nativePeer && !participantPrimaryStream) || (useLocalDesktopTransport && (!showVmStreamStage || !participantPrimaryStream)) ? (
@@ -5709,7 +5718,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                       disabled={launchingText || launchingVoice || initializingSession}
                       onSelect={selectProjectDirectory}
                       onOpenChange={setProjectPickerOpen}
-                    />
+                    />}
                     <NewChatComposer
                       modelPicker={draftModelEmployeeId ? <ChatModelPicker key={draftModelScope}
                         employeeId={draftModelEmployeeId} deviceId={effectiveRemoteDeviceId}

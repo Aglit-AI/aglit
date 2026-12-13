@@ -1,4 +1,4 @@
-import { mobileNativeAccountSignIn } from '@/api/private-native-runtime';
+import { mobileNativeAccountSignIn, mobileNativeRuntimeBridge } from '@/api/private-native-runtime';
 import { isElectronDesktopContext } from '@/config/app-execution-context';
 import { isMobileLayoutViewport } from '@/constants/responsiveLayout';
 import { useAuth } from '@/hooks/useAuth';
@@ -12,7 +12,7 @@ import { getRememberedProjectsHost, runRouteTransition } from '@/utils/appNaviga
 import React, { useCallback, useRef, useState } from 'react';
 
 import { isBrowserHostedAppHostname } from '@aglit-ai/types';
-import { FolderOpen, ListTodo, Menu, Plus, Search, SquarePen, User, Users } from 'lucide-react';
+import { Check, Link2, FolderOpen, ListTodo, Menu, Plus, Search, SquarePen, User, Users } from 'lucide-react';
 import { requestConversationSearch } from '@/utils/conversationSearchHandoff';
 import { ChatSearchInput } from '../chat/search/ChatSearchInput';
 
@@ -280,7 +280,21 @@ export function EmployeePageHeader({
     </a>
   ) : null;
 
-  const notifications = (
+  const copyRoomLink = mobileNativeRuntimeBridge()?.copyRoomLink;
+  const [copyStatus, setCopyStatus] = useState('');
+  React.useEffect(() => {
+    if (!copyStatus) return;
+    const timeout = setTimeout(() => setCopyStatus(''), 3000);
+    return () => clearTimeout(timeout);
+  }, [copyStatus]);
+  const notifications = copyRoomLink ? (
+    <button type="button" className="inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-xs font-medium hover:bg-neutral-500/10"
+      title="Anyone with the link on the private network can edit the sample files"
+      onClick={() => void copyRoomLink().then(() => setCopyStatus('Copied'), () => setCopyStatus('Copy failed'))}>
+      {copyStatus === 'Copied' ? <Check size={16} /> : <Link2 size={16} />}
+      <span aria-live="polite">{copyStatus || 'Copy room link'}</span>
+    </button>
+  ) : (
     <ApprovalOversightLauncher devices={recentChatDeviceId && !previewDevices.some(device => device.deviceId === recentChatDeviceId)
       ? [...previewDevices, { deviceId: recentChatDeviceId }]
       : previewDevices} />
@@ -358,7 +372,7 @@ export function EmployeePageHeader({
           {selector ? <div className={`aglit-remote-workspace-selector min-w-0 flex-1 ${chatSearch ? '' : 'lg:w-[220px] lg:flex-none'} ${compactHeader ? 'hidden' : 'block'}`}>
             {selector}
           </div> : null}
-          {!isConsoleWeb && !compactHeader ? <UpgradeToProButton /> : null}
+          {!copyRoomLink && !isConsoleWeb && !compactHeader ? <UpgradeToProButton /> : null}
         </div>
         {chatSearch}
         <div className={chatSearch ? 'flex min-w-0 items-center justify-end gap-2' : 'contents'}>
@@ -371,7 +385,7 @@ export function EmployeePageHeader({
             {newChat}
             {recentChats}
             {notifications}
-            {more}
+            {copyRoomLink ? null : more}
           </div>
         </div>
       </header>
