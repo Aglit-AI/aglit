@@ -73,7 +73,7 @@ export function privateAccountDeviceChannel(storage: FileStorageManager,
     },
   };
 }
-export async function accountModelEndpoints(storage: FileStorageManager): Promise<RegisteredModelEndpoint[]> {
+export async function accountModelEndpoints(storage: FileStorageManager, scope: 'owner' | 'team'): Promise<RegisteredModelEndpoint[]> {
   const own = getLocalSessionDeviceId();
   const devices = await readEnrolledAccountDevices(storage);
   const local = devices.find(device => device.deviceId === own);
@@ -81,7 +81,11 @@ export async function accountModelEndpoints(storage: FileStorageManager): Promis
   const enrolled = await currentEnrollmentTeam(storage, own);
   if (enrolled?.teamId !== local.employeeTeam.id) return [];
   const teamDevices = new Set(enrolled.computers.map(computer => computer.deviceId));
-  return devices.filter(value => value.deviceId !== own && teamDevices.has(value.deviceId) &&
+  // Personal grants require the signed-in owner at both ends. Shared team
+  // accounts use the team pool, while handoff reads can target any approved teammate.
+  if (scope === 'owner' && local.owned !== true) return [];
+  return devices.filter(value => (scope === 'team' || value.owned === true) &&
+    value.deviceId !== own && teamDevices.has(value.deviceId) &&
     typeof value.publicKeyFingerprint === 'string' && /^[a-f0-9]{64}$/.test(value.publicKeyFingerprint))
     .map(value => ({id:'remote:'+value.deviceId,name:value.deviceName || value.deviceId,
       device_id:value.deviceId,identity_fingerprint:value.publicKeyFingerprint}));

@@ -108,7 +108,7 @@ export async function userModelConnections(storage: FileStorageManager, expected
       await migrateLegacyPool().catch(async () => { await assertOwner(); });
       await createTeamPoolConnection({ storage, owner, assertOwner, local: poolLocal, syncCatalogs: true, acquireNativeVoice: id => service.acquireNativeVoiceAccount(id), readOwnerToken: async () => (await identity()).token });
     },
-    endpoints: async () => { await assertOwner();const endpoints=await accountModelEndpoints(storage);await assertOwner();return endpoints; },
+    endpoints: async () => { await assertOwner();const endpoints=await accountModelEndpoints(storage, 'owner');await assertOwner();return endpoints; },
     local,
     teamPool: async (connectionId, requestedModel) => {
       try { return await createTeamPoolConnection({ storage, owner, assertOwner, local: poolLocal, connectionId, readOwnerToken: async () => (await identity()).token,
