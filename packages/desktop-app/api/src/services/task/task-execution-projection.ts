@@ -1,6 +1,15 @@
 import type { Task } from '@aglit-ai/types';
 import type { DurableTaskExecutionEvidence } from '../../runtime/desktop-task-runtime';
 
+/** A run can remain historically running while its scheduler has parked it. */
+export function pausedRunSummary(
+  status: string | undefined, state: string | undefined, reason?: string | null
+): string | undefined {
+  if (state !== 'paused' || (status !== 'pending' && status !== 'running')) return undefined;
+  if (reason === 'reply') return 'Execution paused for a reply.';
+  return reason?.trim() ? `Execution paused. ${reason.trim()}`.slice(0, 1200) : 'Execution paused.';
+}
+
 /** Keep lifecycle/history intact. Only exact current durable evidence describes execution. */
 export function projectTaskExecution(
   task: Task,
