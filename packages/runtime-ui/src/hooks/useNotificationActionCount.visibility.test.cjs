@@ -18,6 +18,8 @@ test('switching apps stops notification work and resumes each device once', asyn
   let writer;
   const snapshot = { incomplete: true, snapshotUnavailable: false, items: [], todoChats: [], reviewChats: [], waitingChats: [], pending: [] };
   let queries, output, refreshes = 0;
+  const failed = new Set();
+  const retried = [];
   const deps = {
     react: React,
     '../components/approvalOversightModel': { oversightKey: row => row.id },
@@ -27,7 +29,8 @@ test('switching apps stops notification work and resumes each device once', asyn
       useQueryClient: () => ({}),
       useQueries: options => {
         queries = options.queries;
-        return queries.map(q => ({ data: q.queryKey[2] === 'phone' ? snapshot : undefined, refetch: async () => { refreshes++; } }));
+        return queries.map(q => ({ data: q.queryKey[2] === 'phone' ? snapshot : undefined, isError: failed.has(q.queryKey[2]),
+          refetch: async () => { refreshes++; retried.push(q.queryKey[2]); } }));
       },
     },
     '@aglit-ai/public-api-client/browser-native-bootstrap': { hasNativeNotificationAttention: () => true },
@@ -78,4 +81,21 @@ test('switching apps stops notification work and resumes each device once', asyn
   await frame(false);
   await new Promise(resolve => setTimeout(resolve, 600));
   assert.equal(refreshes, 3, 'identical frames must not restart a slow read');
+
+  failed.add('other');
+  await render(true);
+  retried.length = 0;
+  const update = detail => window.dispatchEvent(new window.CustomEvent('aglitMobileBridgeRuntimeUpdated', { detail }));
+  update({ ready: false, deviceId: 'other' });
+  update({ source: 'webViewRuntimeFailureObserved' });
+  update({ deviceId: 'unknown' });
+  assert.deepEqual(retried, [], 'failures and unrelated events must not fan out');
+  update({ source: 'native-session-material', deviceId: 'other' });
+  update({ source: 'native-session-material', deviceId: 'other' });
+  assert.deepEqual(retried, ['other']);
+  window.dispatchEvent(new window.Event('aglitMobileBridgeReady'));
+  assert.deepEqual(retried, ['other', 'phone'], 'one computer must not block another');
+  await render(false);
+  window.dispatchEvent(new window.Event('aglitMobileBridgeReady'));
+  assert.equal(retried.length, 2);
 });
