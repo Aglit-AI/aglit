@@ -36,11 +36,16 @@ function teamsFromRoles(value) {
   return (value?.teams || []).map(team => ({ id: team.teamId, name: team.teamName, roles: [team.canManage ? 'Administrator' : 'Member'] }));
 }
 function browserStatus(value) {
+  if (value.connected === true) return 'connected';
+  const warning = value.connected === false ? 'Warning: Chrome extension disconnected' : 'Warning: Chrome extension status unknown';
+  return warning + ' (' + browserDetail(value) + '). ' + (value.hint || 'Open the Aglit AI extension in the original Chrome profile.');
+}
+
+function browserDetail(value) {
   if (value.permissionRequired === 'chrome-profile-access' || value.detectionAvailable === false || typeof value.installed !== 'boolean')
-    return 'connection not confirmed; open the Aglit AI extension in its original Chrome profile';
+    return 'installation not confirmed';
   if (!value.installed) return 'not installed';
   if (!value.enabled) return 'installed, disabled';
-  if (value.connected === true) return 'connected';
   return value.connected === false ? 'enabled, native connection unavailable' : 'enabled, connection not checked';
 }
 
@@ -234,6 +239,7 @@ async function createUi(interactive, prompts) {
           media?.status === 'observed' && ('Desktop  ' + media.direct + ' direct, ' + media.turn + ' TURN, ' +
             media.negotiating + ' negotiating, ' + media.unknown + ' unknown'),
           media?.status === 'unavailable' && 'Desktop  No active host observation',
+          value.browser && `Browser   ${browserStatus(value.browser)}`,
           error && clean(error),
         ];
         p.note(lines.filter(Boolean).join('\n'), 'Remote transport');

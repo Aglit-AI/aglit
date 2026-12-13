@@ -49,6 +49,21 @@ export function setDesktopTrayIdentity(tray: Tray, environment: TrayEnvironment,
   if (process.platform === 'darwin') tray.setTitle(label);
 }
 
+// Use a distinct silhouette even when Windows or macOS renders the tray at 16px.
+export function browserWarningIcon() {
+  const size = 32;
+  const pixels = Buffer.alloc(size * size * 4);
+  for (let y = 2; y < 30; y++) {
+    for (let x = 0; x < size; x++) {
+      const distance = Math.abs(x - 15.5);
+      if (distance > y / 2) continue;
+      const mark = distance < 2 && ((y >= 11 && y <= 20) || (y >= 23 && y <= 26));
+      pixels.writeUInt32LE(mark ? 0xff181818 : 0xffffbd24, (y * size + x) * 4);
+    }
+  }
+  return nativeImage.createFromBitmap(pixels, { width: size, height: size, scaleFactor: process.platform === 'darwin' ? 2 : 1 });
+}
+
 export function configureComputerUseTray(
   tray: Tray,
   environment: TrayEnvironment,
@@ -56,12 +71,15 @@ export function configureComputerUseTray(
   state?: ComputerUseTrayState,
   changingAccess = false,
 ): void {
-  setDesktopTrayIdentity(tray, environment);
+  const warning = !state ? 'Chrome extension status unavailable'
+    : state.browserDisconnected ? 'Chrome extension disconnected' : '';
+  setDesktopTrayIdentity(tray, environment, warning ? ' — ' + warning : '');
   const accessEnabled = state?.anywhereAccessEnabled === true;
   const items: MenuItemConstructorOptions[] = [];
   if (process.platform === 'win32' && environment === 'staging') {
     items.push({ label: 'STAGING', enabled: false }, { type: 'separator' });
   }
+  if (warning) items.push({ label: warning, enabled: false });
   items.push(
     { label: 'Console', enabled: state?.consoleAvailable === true && !changingAccess, click: actions.openConsole },
     { label: 'Anywhere Access', type: 'checkbox', checked: accessEnabled, icon: accessIndicator(accessEnabled),

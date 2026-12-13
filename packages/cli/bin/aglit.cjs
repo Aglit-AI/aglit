@@ -114,10 +114,10 @@ async function main() {
   const { deviceCommand, isDeviceCommand } = require('../src/devices.cjs');
   const deviceManagement = isDeviceCommand(command);
   if (installation.miniComputer && !deviceManagement && !['install','status','update','updates','init','access-status',
-    'access-enable','access-disable','access-codes','teams','team-enroll'].includes(command))
+    'access-enable','access-disable','access-codes','teams','team-enroll','browser'].includes(command))
     throw Error('This command is not available on a VM computer');
   if (installation.miniComputer && command === 'init' &&
-      Object.keys(values).some(key => !['account','server','auth-provider','anywhere-access','keep-team','json','environment'].includes(key)))
+      Object.keys(values).some(key => !['account','server','auth-provider','anywhere-access','keep-team','json','environment','repair'].includes(key)))
     throw Error('VM setup accepts account and Anywhere Access options. Use aglit vm VM_ID init on the host for guest installation and permissions.');
   const options = {
     ...require('../src/management.cjs').options,
@@ -367,13 +367,24 @@ async function main() {
     ui.finish('Model connections'); return;
   }
   if (command === 'models-accounts') { const view=await require('../src/model-connections.cjs').listModelConnections(control,true);ui.result({accounts:view.connections.filter(value=>value.kind==='local'&&!value.id.startsWith('local:team-pool:')),warnings:view.warnings||[]});ui.finish('Model accounts');return; }
+  function withBrowserHint(browser) {
+    if (browser?.connected === true) return browser;
+    const cli = installation.development ? 'aglit-dev' : installation.environment.name === 'staging' ? 'aglit-staging' : 'aglit';
+    const hint = 'Open Google Chrome in the original profile. Run ' + cli +
+      ' browser setup to install or enable the Aglit AI extension. If enabled, open the extension, then verify with ' +
+      cli + ' browser status.';
+    return { ...browser, hint };
+  }
   if (command === 'status') {
     const transport = values.transport
       ? await control('transport-status').catch(() => ({
         status: 'unavailable', error: 'The running Desktop did not provide transport diagnostics.',
       }))
       : undefined;
-    ui.result(transport ? { ...state, transport } : state);
+    const browser = await control('browser-status', {}, undefined, 12000).catch(() => undefined);
+    ui.result({ ...state, ...(transport ? { transport } : {}), browser: withBrowserHint(browser ?? {
+      connected: null, detectionAvailable: false, error: 'Chrome extension status unavailable.',
+    }) });
     ui.finish('Computer status'); return;
   }
   if (command === 'access-enable') {
@@ -389,7 +400,7 @@ async function main() {
     await codes.watchAccessCodes(control, ui); return;
   }
   if (command === 'browser') {
-    ui.result(email === 'status' ? await control('browser-status') : await require('../src/browser-setup.cjs').setupBrowser(control, ui, interactive, {environment: installation.development ? 'dev' : installation.environment.name}));
+    ui.result(email === 'status' ? withBrowserHint(await control('browser-status')) : await require('../src/browser-setup.cjs').setupBrowser(control, ui, interactive, {environment: installation.development ? 'dev' : installation.environment.name}));
     ui.finish('Browser extension'); return;
   }
   if (command === 'devices-verify') {

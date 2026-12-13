@@ -17,7 +17,7 @@ import { registerNativeChatReads } from './native-chat-read';
 import { captureInterruptedComputerUseChats, initializeComputerUse, isComputerUse, readComputerUseTrayState } from './computer-use';
 import { setComputerUseWindowMode } from './computer-use-window';
 import { getComputerUsePermissionStatus, requestComputerUsePermissions } from './computer-use-permissions';
-import { configureComputerUseTray, setDesktopTrayIdentity } from './computer-use-tray';
+import { browserWarningIcon, configureComputerUseTray, setDesktopTrayIdentity } from './computer-use-tray';
 import { openComputerUseSetupTerminal } from './computer-use-setup-terminal';
 import { executeComputerUseControl, COMPUTER_USE_CONTROL_PATH } from '../api/src/services/sdk/computer-use-control';
 import { configureSourceDevelopmentSdkOperator, isSourceDevelopmentSdkRuntime } from '../api/source-development-sdk-operator';
@@ -5432,6 +5432,7 @@ const scheduleTrayMenuRefresh = () => {
 const getTrayEnvironment = () => desktopEnvironment?.environment ?? (isDevModeEarly() ? 'dev' : null);
 
 let computerUseTrayRefresh: Promise<void> | undefined;
+let browserWarningTray: typeof statusTray;
 let changingTrayAccess = false;
 
 const refreshComputerUseTrayMenu = () => {
@@ -5480,6 +5481,15 @@ const refreshComputerUseTrayMenu = () => {
       }, 'Could not restart for the update.'),
       quit: () => app.quit(),
     };
+    const warn = !state || state.browserDisconnected;
+    if (warn !== (browserWarningTray === tray)) {
+      const image = warn ? browserWarningIcon() : getTrayIconImage();
+      if (image) {
+        tray.setImage(image);
+        browserWarningTray = warn ? tray : null;
+        console.warn('[Tray] Chrome extension warning:', !state ? 'status unavailable' : warn ? 'disconnected' : 'cleared');
+      }
+    }
     configureComputerUseTray(tray, environment, actions, state, changingTrayAccess);
   })().catch(error => {
     console.warn('[Tray] Could not build the Computer Use tray menu:', error);

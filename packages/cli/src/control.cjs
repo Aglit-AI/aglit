@@ -6,8 +6,8 @@ function control(configPath, action, fields = {}, sdkRequest, readTimeoutMs) {
   // Host serializes this fixed client for its verified guest Node transport.
   // Keep builtins inside the function so bundling cannot leave free aliases.
   const fs = require('node:fs'),net = require('node:net'),crypto = require('node:crypto');
-  // Only status gains a bounded setup budget; existing model-discovery behavior is unchanged.
-  const boundedStatusTimeoutMs = action === 'status' ? readTimeoutMs : undefined;
+  // Bound status reads, including the extension probe; existing model-discovery behavior is unchanged.
+  const boundedStatusTimeoutMs = ['status', 'browser-status'].includes(action) ? readTimeoutMs : undefined;
   if (boundedStatusTimeoutMs !== undefined && (!Number.isInteger(boundedStatusTimeoutMs) ||
       boundedStatusTimeoutMs < 1 || boundedStatusTimeoutMs > 30000))
     throw Error('Invalid native read timeout budget');

@@ -51,15 +51,13 @@ function inspectBrowserOffMainThread(resources: string, userData: string): Promi
 /** One inspector for setup, native readiness and the actual bundled identity. */
 export async function getComputerUseBrowserStatus(): Promise<ComputerUseBrowserStatus> {
   try {
-    const { host, resources } = browserExtensionRuntime();
+    const { resources } = browserExtensionRuntime();
     const userData = PathManager.getUserDataPath();
     const storeUrl = process.env.AGLIT_DESKTOP_ENVIRONMENT ? undefined : aglitBrowserExtensionStoreUrl;
-    // A live native connection proves Chrome launched our host for a registered
-    // extension; it needs no Chrome profile read (and so no macOS consent).
-    try {
-      const connection = await host.resolveConnection(userData);
-      return { installed: true, enabled: true, connected: true, extensionId: connection.extensionId, storeUrl, managedExtension: managedRefresh };
-    } catch { /* Not connected: fall through to install guidance. */ }
+    // A surviving host process or socket cannot prove Chrome still responds.
+    const live = await liveExtension().catch(() => undefined);
+    if (live) return { installed: true, enabled: true, connected: true,
+      extensionId: live.extensionId, version: live.version, storeUrl, managedExtension: managedRefresh };
     if (process.platform === 'darwin') {
       return { installed: false, enabled: false, connected: false, detectionAvailable: false,
         extensionId: process.env.AGLIT_DESKTOP_ENVIRONMENT ? '' : storeExtensionId, storeUrl,
@@ -194,8 +192,11 @@ export async function setupComputerUseBrowser({ managedStore = false, soleOwner 
   if (soleOwner && process.platform === 'darwin' && host.replaceRetiredAglitRegistration(userData))
     console.warn('[ComputerUseBrowser] Replaced a Chrome native host registration left by another Aglit install');
   if (process.platform !== 'darwin' || !host.refreshExistingRegistration(userData, node)) {
-    host.register(userData, undefined, node,
-      process.platform === 'darwin' ? (scoped ? 'managed' : 'store') : undefined);
+    // First-run Windows setup opens the Web Store. Register that extension ID
+    // before Chrome launches it, preserving any existing unpacked installation.
+    const channel = process.platform === 'darwin' ? (scoped ? 'managed' : 'store')
+      : process.platform === 'win32' && !scoped && !host.inspect(userData).installed ? 'store' : undefined;
+    host.register(userData, undefined, node, channel);
   }
   if (chromeBundle) {
     await execute('/usr/bin/open', ['-a', chromeBundle, 'chrome://extensions'], { timeout: 10000 });

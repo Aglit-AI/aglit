@@ -281,6 +281,7 @@ const WINDOWS_INSPECTION_INPUTS=Object.freeze([
  'packages/desktop-app/api/src/services/core/telemetry-proxy-service.ts',
  'packages/desktop-app/api/src/utils/desktop-startup-phase.ts',
  'packages/desktop-app/electron/main.ts',
+ 'packages/desktop-app/electron/computer-use-tray.ts',
  'packages/desktop-app/electron/aglit-environment-processes.ts',
  'packages/desktop-app/electron/team-admission-prompt.ts',
  'packages/desktop-app/api/src/services/remote/team-admission.ts',
@@ -404,6 +405,9 @@ function releaseInputs(packageName,platform,readManifest){
  }else include(packageName,'@aglit-ai/'+packageName);
  if(packageName==='desktop-app')include('runtime-ui','@aglit-ai/runtime-ui');
  for(const relative of ['assets/icons','patches'])paths.add(relative);
+ // All four source snapshots include scripts/dev/try-room, which imports these utilities.
+ paths.add('packages/mobile-app/on-device-computer/computerAppearance.ts');
+ paths.add('packages/mobile-app/on-device-computer/schemaValidation.ts');
  if(packageName==='desktop-app'){
   paths.add('packages/cli/src/runtime-download.cjs');
   paths.add('packages/cli/src/control.cjs');

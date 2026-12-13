@@ -1,11 +1,12 @@
-import { mountRoomWorkspace } from './workspace';
+import { RUNTIME_API_ROUTE_DEFS } from '@aglit-ai/types/generated/runtime-api-types';
+import { mountRoomWorkspace, showTool } from './workspace';
 import { NativeSessionStore } from '../../../packages/runtime-api/provider/session-store.cjs';
 import { createMobileNativeRuntime, nativeRuntimeBase64 as encode } from '../../../packages/mobile-app/on-device-computer/nativeRuntime';
 import { createNativeActivityStreams } from '../../../packages/mobile-app/on-device-computer/nativeActivityStreams';
 import { createMobileNativeStreamRuntime } from '../../../packages/mobile-app/on-device-computer/nativeStreamRuntime';
 import { validateNativeInput as validate } from '../../../packages/mobile-app/on-device-computer/schemaValidation';
 import type { PrivateNativeRuntimeBridge, PrivateNativeRuntimeRequest } from '../../../packages/host-setup-shared/src/contracts/private-native-runtime';
-import { answer, examples, file, modelName, updates, invite } from './room';
+import { guest, answer, examples, file, modelName, updates, invite } from './room';
 import { bounds, canvas, draw } from './preview';
 
 const uuid = () => crypto.randomUUID();
@@ -51,20 +52,24 @@ async function openRoom() {
       async run(message,signal) {
         try {
           return await answer(sessionId, message, signal, async (args, execute) => {
+            if(guest) validate(RUNTIME_API_ROUTE_DEFS.executeOnDeviceComputerTool.requestBodySchema!,args);
+            showTool(args);
             const tool = {
               id:uuid(), toolName:'mini_computer.local_tool', arguments:args, result:null,
               isError:false, timestamp:new Date(), filePath:'',
-              presentation:{resolvedToolId:'mini_computer.local_tool', displayName:args.command ? 'Terminal' : 'Files'},
+              presentation:{resolvedToolId:'mini_computer.local_tool', displayName:args.app?'Desktop':args.command ? 'Terminal' : args.action.startsWith('browser_')?'Browser':'Files'},
               metadata:{status:'executing',isExecuting:true},
             };
             await publish({type:'tool_start',tool});
             try {
-              const before = args.path ? file(args.path) : undefined;
+              const before = args.path && args.action==='files_edit' ? file(args.path) : undefined;
               const text = await execute();
+              showTool(args,text);
               if (before !== undefined) Object.assign(tool.arguments, {old_text:before,new_text:text});
               await publish({type:'tool_complete',tool:{...tool, result:{text}, metadata:{status:'completed',isExecuting:false}}});
               return text;
             } catch (error) {
+              showTool(args,String(error));
               await publish({type:'tool_error',tool:{...tool, isError:true, result:{error:String(error)},metadata:{status:'error',isExecuting:false}}});
               throw error;
             }
@@ -91,7 +96,7 @@ async function openRoom() {
     assertSession(id) {
       if (id !== 'stream-only-device' && id !== 'stream-only-device-' + employeeId) store.conversation(id);
     },
-    state:() => ({...bounds,name:'Web studio',platform:'android'}),
+    state:() => ({...bounds,name:guest?'Mini computer':'Web studio',platform:'android'}),
     publish:({sessionId,event}) => store.publishLiveStream(sessionId,event),
     async createPublisher({onIceCandidate}) {
       const peer = new RTCPeerConnection({iceServers:[]});
