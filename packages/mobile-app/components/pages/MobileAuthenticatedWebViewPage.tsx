@@ -152,7 +152,6 @@ export function MobileAuthenticatedWebViewPage({
   }, [documentSource]);
   const [prewarmFailed, setPrewarmFailed] = useState(false);
   const isPrewarming = prewarm && !documentSource && !prewarmFailed;
-  const isAwaitingInitialSource = prewarm && !active && !documentSource;
   const prewarmStarted = useRef(false);
   if (isPrewarming) prewarmStarted.current = true;
   const isWarmupEvent = (url: string) => isPrewarming || (prewarmStarted.current && url === PREWARM_URL);
@@ -302,7 +301,7 @@ export function MobileAuthenticatedWebViewPage({
     recoveryRef.current = recovery;
     let previousState = AppState.currentState;
     const subscription = AppState.addEventListener('change', nextState => {
-      if (nextState === 'active' && previousState !== 'active') {
+      if (nextState === 'active' && previousState !== 'active' && activeRef.current) {
         const current = recoveryInputs.current;
         recovery.foreground(current.ready && Boolean(current.source));
         appearanceSyncRef.current();
@@ -345,17 +344,23 @@ export function MobileAuthenticatedWebViewPage({
     setLoadTimedOut(false);
     setProcessGeneration(generation);
   }, [reloadKey, source]);
+  // Native overlays hide the Console without changing AppState. Drain any
+  // deferred termination on reveal without probing a healthy document.
   useEffect(() => {
-    if (!reopening) return;
+    if (!active) recoveryRef.current?.cancelProbe();
+    else if (AppState.currentState === 'active') recoveryRef.current?.foreground(false);
+  }, [active]);
+  useEffect(() => {
+    if (!active || !reopening) return;
     return foregroundDeadline(AppState, REPLACEMENT_NAVIGATION_TIMEOUT_MS, () => {
       if (!renderer.current.terminated && renderer.current.phase !== 'created') return;
       reportRenderer('replacement-navigation-timeout');
       setWebViewFailed(true);
     });
-  }, [reopening, processGeneration]);
+  }, [active, reopening, processGeneration]);
   useEffect(() => {
     setLoadTimedOut(false);
-    if (isAwaitingInitialSource) return;
+    if (!active) return;
     if ((!reopening && __DEV__ && processGeneration === 0) || ready || shellVisible) {
       if (ready) {
         setWebViewFailed(false);
@@ -367,7 +372,7 @@ export function MobileAuthenticatedWebViewPage({
       reportRenderer('document-timeout');
       setLoadTimedOut(true);
     });
-  }, [isAwaitingInitialSource, ready, reloadKey, source, shellVisible, processGeneration, reopening]);
+  }, [active, ready, reloadKey, source, shellVisible, processGeneration, reopening]);
   const failureMessage =
     loadingError ||
     (webViewFailed || loadTimedOut
@@ -433,7 +438,7 @@ export function MobileAuthenticatedWebViewPage({
   ) : null;
   const handleRendererTerminated = (platformEvent: 'ios-content-process' | 'android-renderer') => {
     if (!isCurrentRenderer()) return;
-    const active = AppState.currentState === 'active';
+    const active = activeRef.current && AppState.currentState === 'active';
     reportRenderer('renderer-terminated', { platformEvent, active, shellVisible });
     renderer.current.terminated = true;
     retainedDocumentReady.current = false;
