@@ -40,6 +40,8 @@ export interface FollowUpDeliveryInput {
   nativeQuestionReleased: boolean;
   /** Why the native question could not be closed, when a release was attempted. */
   nativeQuestionDecline?: string;
+  /** A scoped approval may outlive its provider process. */
+  pendingNativeApproval?: boolean;
   wakeInBackground: boolean;
   ownerState: FollowUpOwnerState;
 }
@@ -54,10 +56,11 @@ export function classifyFollowUpDelivery(input: FollowUpDeliveryInput): FollowUp
   if (input.deliveredToWaitingClarification) return { delivery: 'question_answered' };
   if (input.resumedInactiveSession) return { delivery: 'provider_started' };
   if (input.nativeQuestionReleased) return { delivery: 'question_released' };
-  if (input.wakeInBackground) return { delivery: 'background_wake' };
   const owner = input.ownerState;
-  if (owner.consumingInput) return { delivery: 'live_turn' };
-  const blocker = owner.pendingApproval
+  const pendingApproval = owner.pendingApproval || input.pendingNativeApproval;
+  if (!pendingApproval && input.wakeInBackground) return { delivery: 'background_wake' };
+  if (!pendingApproval && owner.consumingInput) return { delivery: 'live_turn' };
+  const blocker = pendingApproval
     ? 'The chat is waiting for a tool approval, so it cannot read the message until that approval is resolved.'
     : owner.awaitingInput
       ? `The chat is waiting for an answer to its own question, and that question could not be closed${

@@ -17,7 +17,7 @@ const liveNativeQuestionSignals = new Map<string, AbortSignal>();
 
 export type NativeQuestionRelease =
   | { released: true }
-  | { released: false; reason: string };
+  | { released: false; reason: string; pendingApproval?: boolean };
 
 const sameSessionPath = (left: string | undefined, right: string): boolean => {
   if (!left) return false;
@@ -37,13 +37,13 @@ export async function releaseNativeQuestionForTaskContinuation(options: {
   sessionPath: string;
   canDeliver: () => boolean;
 }): Promise<NativeQuestionRelease> {
-  const declined = (reason: string): NativeQuestionRelease => {
+  const declined = (reason: string, pendingApproval = false): NativeQuestionRelease => {
     try {
       fs.appendFileSync(path.join(options.sessionPath, 'provider-routing-debug.jsonl'), `${JSON.stringify({
         timestamp: new Date().toISOString(), event: 'native_question_release_declined', reason,
       })}\n`, 'utf8');
     } catch { /* diagnostics only */ }
-    return { released: false, reason };
+    return { released: false, reason, ...(pendingApproval ? { pendingApproval } : {}) };
   };
   const { PausedToolService } = await import('../../runtime/desktop-approvals');
   const approvals = container.resolve(PausedToolService);
@@ -53,9 +53,11 @@ export async function releaseNativeQuestionForTaskContinuation(options: {
   if (pending.length === 0) return declined('no pending question was found');
   if (pending.length > 1) return declined(`${pending.length} requests are pending`);
   const entry = pending[0];
-  if (entry.toolName !== 'request_user_input') return declined('the pending request is a tool approval, not a question');
   if (entry.employeeId !== options.employeeId || !sameSessionPath(entry.sessionPath, options.sessionPath))
     return declined('the pending question belongs to a different chat');
+  if (entry.toolName !== 'request_user_input') {
+    return declined('the pending request is a tool approval, not a question', true);
+  }
   if (!approvals.hasExecutionOwner(entry.id)) return declined('the question has no live owner in this app');
   const signal = liveNativeQuestionSignals.get(entry.id);
   if (!signal) return declined('the question was not asked by this app process');
