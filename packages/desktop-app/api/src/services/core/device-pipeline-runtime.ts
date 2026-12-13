@@ -89,12 +89,14 @@ let startRetry: ReturnType<typeof setTimeout> | undefined;
 /** Source development has its own real scheduler and durable store. It never
  * adopts the installed controller, release ownership or cross-device grants. */
 let sourceDevelopmentRuntime = false;
-let lastStartupFailure: string | undefined;
+const startupFailures = new Map<string, string>();
 function reportStartupFailure(message: string, error: unknown): void {
   const detail = (error instanceof Error ? error.message : String(error)).slice(0, 500);
   const failure = `${message}: ${detail}`;
-  if (failure === lastStartupFailure) return;
-  lastStartupFailure = failure;
+  // Two callers report the same wait in turn (for example a signed-out computer,
+  // every five seconds). Remember each caller's last line so neither repeats.
+  if (startupFailures.get(message) === failure) return;
+  startupFailures.set(message, failure);
   console.warn(failure);
 }
 function sourceDevelopmentProfile(): string | null {
@@ -285,7 +287,7 @@ export function startDevicePipelineRuntime(): void {
     service.start();
     if (sourceDevelopmentRuntime) return;
     void residentController!.tick().then(() => retireLegacyAdmissionHolds(service)).then(() => {
-      lastStartupFailure = undefined;
+      startupFailures.clear();
     }).catch(error => {
       reportStartupFailure('[Pipelines] Unable to retire automatic migration hold', error);
       if (!stopped && !closing && !startRetry) {
