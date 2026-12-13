@@ -1073,6 +1073,9 @@ function createDevicePipelineService(options = {}) {
           retainResult(run,attempt,receipt);
           if(receipt?.task)attempt.task=receipt.task;
           if(attempt.execution.kind==='command'){
+            // Whether the runner has begun this command, or still holds it in its
+            // first-in-first-out queue. Latest-wins reads it below.
+            if(receipt?.status)attempt.runnerExecutionStarted=receipt.executionStarted===true;
             if(receipt?.status==='waiting'&&receipt.executionStarted===false){
               command.waitReason='Runner has not started: '+(receipt.reason||receipt.error||'waiting for admission');
             }else if(command.waitReason?.startsWith('Runner has not started: '))delete command.waitReason;
@@ -1438,7 +1441,14 @@ function createDevicePipelineService(options = {}) {
       // build set aside for a newer commit must still run once Production is
       // approved, even if it got no attempt before the newer run reached the
       // same step (a controller update hold, an admission hold, a runner away).
-      if(command?.status!=='pending'||command.attempts.length||command.cancelRequestedAt||isRunPromoted(run,node.key)||
+      // A step the runner admitted but has not begun is not started work. The
+      // runner works first in, first out, so after it was away for 30 hours it
+      // rebuilt commits from days before while the current one waited behind
+      // them (Eglit, 2026-12-13). Such a step is cancelled like an unstarted one.
+      const last=command?.attempts.at(-1);
+      const queuedOnRunner=command?.status==='running'&&last?.status==='running'&&last.execution?.kind==='command'&&
+        last.runnerExecutionStarted===false&&last.closureConfirmed!==true&&!run.cancelRequestedAt;
+      if((command?.status!=='pending'||command.attempts.length)&&!queuedOnRunner||command.cancelRequestedAt||isRunPromoted(run,node.key)||
         run.nodes.some(item=>item.needs.includes(node.key)&&isRunPromoted(run,item.key))||
         command.retainedRetryAttemptId||isRepairActive(command.repair))continue;
       const reached=newer.find(other=>{
@@ -1448,6 +1458,15 @@ function createDevicePipelineService(options = {}) {
         return theirs.status==='pending'&&plan.needs.every(key=>other.commands.find(item=>item.id===key)?.status==='succeeded');
       });
       if(!reached)continue;
+      if(queuedOnRunner){
+        command.cancelRequestedAt=now();
+        command.cancelRequestedBy={kind:'unknown',via:'latest-wins',at:command.cancelRequestedAt};
+        command.reason='Superseded by newer candidate '+reached.sourceCommit.slice(0,12)+' before the runner started it';
+        delete command.capacityRetryAt;delete command.waitReason;delete command.retryAt;
+        console.warn('[Pipelines] cancelling a queued step superseded by a newer commit',{pipelineId:value.id,runId:run.id,step:node.key,
+          sourceCommit:run.sourceCommit.slice(0,12),newerCommit:reached.sourceCommit.slice(0,12),attemptId:last.id});
+        continue;
+      }
       const gated=(value.gates[node.key]??node.enabledByDefault)===false;
       command.status='skipped';
       command.reason=(gated?'Newer candidate available: ':'Superseded by newer candidate ')+reached.sourceCommit.slice(0,12);
