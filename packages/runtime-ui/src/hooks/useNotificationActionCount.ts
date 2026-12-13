@@ -287,7 +287,7 @@ function subscribeToPhoneDevice(listener: () => void) {
   return () => window.removeEventListener('aglit-local-device-changed', listener);
 }
 
-function subscribeToBridge(listener: () => void) {
+function subscribeToBridge(listener: (event: Event) => void) {
   window.addEventListener('aglitMobileBridgeReady', listener);
   window.addEventListener('aglitMobileBridgeRuntimeUpdated', listener);
   return () => {
@@ -378,18 +378,23 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
   // failed reads on readiness without interrupting a verified in-flight request.
   useEffect(() => {
     if (!live || !enabled || !nativeAttention) return;
-    let lastRetry = -Infinity;
-    return subscribeToBridge(() => {
+    const lastRetry = new Map<string, number>();
+    return subscribeToBridge(event => {
+      const detail = (event as CustomEvent<{ ready?: boolean; deviceId?: string; source?: string }>).detail;
+      // A failed session request also emits a bridge update. Retrying it here
+      // would turn one offline computer into repeated reads across the team.
+      if (detail?.ready === false || detail?.source === 'webViewRuntimeFailureObserved') return;
       const now = performance.now();
-      if (now - lastRetry < LIFECYCLE_REFRESH_MS) return;
-      for (const { query } of queriesRef.current.devices.values()) {
+      for (const [deviceId, { query }] of queriesRef.current.devices) {
+        if (detail?.deviceId != null && detail.deviceId !== deviceId) continue;
+        if (now - (lastRetry.get(deviceId) ?? -Infinity) < LIFECYCLE_REFRESH_MS) continue;
         if (!query.isFetching && (query.data?.snapshotUnavailable || query.isError)) {
-          lastRetry = now;
+          lastRetry.set(deviceId, now);
           void query.refetch({ cancelRefetch: false });
         }
       }
     });
-  }, [live, enabled, nativeAttention]);
+  }, [live, enabled, nativeAttention, inventoryScope]);
   const refreshTimers = useRef(new Map<string, {
     due: number;
     timer: ReturnType<typeof setTimeout>;
