@@ -606,7 +606,7 @@ export function buildMobileWebViewBridgeScript(params: any): string {
       window.__REMOTE_CHAT_API_BASE_PATH__ = ${JSON.stringify(remoteApiBasePath)};
       window.__AGLIT_MOBILE_CLIENT__ = true; // Flag for mobile-specific UI adaptations
       window.__AGLIT_PHONE_ACCOUNT_SETTINGS__ = true;
-      window.__AGLIT_MOBILE_APP_STATE__ = ${JSON.stringify(mobileAppState)};
+      window.__AGLIT_MOBILE_APP_STATE__ = window.__aglitSurfaceHidden ? 'background' : ${JSON.stringify(mobileAppState)};
       window.__AGLIT_MOBILE_PLATFORM__ = ${JSON.stringify(analyticsPlatform)};
       window.__AGLIT_ANALYTICS_PLATFORM__ = ${JSON.stringify(analyticsPlatform)};
       window.__AGLIT_ANALYTICS_MEASUREMENT_IDS__ = ${JSON.stringify(analyticsMeasurementIds)};

@@ -11,6 +11,14 @@ export function buildMobileWebViewDocumentBridge(script: string, revision: strin
 
 /** The same native lifecycle signal for local and remote product documents. */
 export function buildMobileWebViewAppStateScript(state: string, reason: string): string {
-  return `window.__AGLIT_MOBILE_APP_STATE__=${JSON.stringify(state)};
+  return `window.__AGLIT_MOBILE_APP_STATE__=window.__aglitSurfaceHidden ? 'background' : ${JSON.stringify(state)};
 window.dispatchEvent(new CustomEvent('aglitMobileAppStateChange',{detail:{state:window.__AGLIT_MOBILE_APP_STATE__,reason:${JSON.stringify(reason)}}}));true;`;
+}
+
+/** A retained WebView can be covered while the OS still reports the app as active. */
+export function buildMobileSurfaceVisibilityScript(active: boolean, state: string): string {
+  return `if (window.__aglitSurfaceHidden !== ${!active}) {
+    window.__aglitSurfaceHidden = ${!active};
+    ${buildMobileWebViewAppStateScript(state, 'surface-visibility')}
+  } true;`;
 }
