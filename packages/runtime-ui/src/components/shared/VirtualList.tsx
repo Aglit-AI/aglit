@@ -5,6 +5,7 @@ type Props<T> = {
   itemKey: (item: T) => string;
   children: (item: T, index: number) => ReactNode;
   estimatedHeight: number;
+  renderFirstWindow?: boolean;
   gap?: number;
   className?: string;
   minColumnWidth?: number;
@@ -15,11 +16,11 @@ const overscan = 600;
 const clips = /^(auto|scroll|hidden|clip|overlay)$/;
 
 /** Window variable-height rows within the page and every nested clipping container. */
-export function VirtualList<T>({ items, itemKey, children, estimatedHeight, gap = 0, className, minColumnWidth, maxColumns = 3 }: Props<T>) {
+export function VirtualList<T>({ items, itemKey, children, estimatedHeight, renderFirstWindow = false, gap = 0, className, minColumnWidth, maxColumns = 3 }: Props<T>) {
   const root = useRef<HTMLDivElement>(null);
   const sizes = useRef(new Map<string, number>());
   const rowObserver = useRef<ResizeObserver>(null);
-  const [viewport, setViewport] = useState({ top: 0, bottom: 0, width: 0 });
+  const [viewport, setViewport] = useState({ top: 0, bottom: 0, width: 0, measured: false });
   const [measurement, measure] = useState(0);
   const [focusedRow, setFocusedRow] = useState<string | null>(null);
   const [draggedRow, setDraggedRow] = useState<string | null>(null);
@@ -33,7 +34,10 @@ export function VirtualList<T>({ items, itemKey, children, estimatedHeight, gap 
   }, [keys, estimatedHeight, gap, measurement]);
 
   const visibleRows = new Set<number>();
-  if (viewport.bottom > viewport.top) {
+  // A sliding picker can mount outside its clip before its first intersection.
+  // Render one overscan band until we can measure it, then use normal windowing.
+  const bottom = renderFirstWindow && !viewport.measured ? overscan : viewport.bottom;
+  if (bottom > viewport.top) {
     let lower = 0;
     let upper = rows.length;
     while (lower < upper) {
@@ -41,7 +45,7 @@ export function VirtualList<T>({ items, itemKey, children, estimatedHeight, gap 
       if (offsets[middle + 1] <= viewport.top) lower = middle + 1;
       else upper = middle;
     }
-    for (let index = lower; index < rows.length && offsets[index] < viewport.bottom; index++) visibleRows.add(index);
+    for (let index = lower; index < rows.length && offsets[index] < bottom; index++) visibleRows.add(index);
   }
   // Keep the active control and native drag source mounted as the user scrolls.
   for (const key of [focusedRow, draggedRow]) {
@@ -89,7 +93,7 @@ export function VirtualList<T>({ items, itemKey, children, estimatedHeight, gap 
       const start = visible ? Math.floor(top - bounds.top - overscan) : 0;
       const end = visible ? Math.ceil(bottom - bounds.top + overscan) : 0;
       setViewport(previous => previous.top === start && previous.bottom === end && previous.width === width
-        ? previous : { top: start, bottom: end, width });
+        ? previous : { top: start, bottom: end, width, measured: previous.measured || visible });
     };
     const schedule = () => { if (!frame) frame = requestAnimationFrame(update); };
     const onScroll = (event: Event) => {

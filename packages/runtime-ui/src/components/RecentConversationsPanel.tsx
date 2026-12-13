@@ -3151,7 +3151,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
             </div>
           ) : (
             <div className="flex flex-col">
-              <VirtualList items={visibleDisplaySummaries} estimatedHeight={pickerLayout ? 64 : 112}
+              <VirtualList items={visibleDisplaySummaries} estimatedHeight={pickerLayout ? 64 : 112} renderFirstWindow={pickerLayout}
                 itemKey={entry => JSON.stringify([entry.summary.sessionContext?.deviceId, entry.summary.employeeId, entry.summary.id])}>
               {entry => {
                 const {
