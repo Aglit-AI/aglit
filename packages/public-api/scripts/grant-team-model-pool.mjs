@@ -50,7 +50,14 @@ if (flag('--show')) {
 }
 
 let record;
-if (flag('--disable')) {
+if (flag('--unlimited')) {
+  if (args.some(arg => !['--unlimited', '--team-id', teamId, '--apply'].includes(arg)))
+    throw Error('--unlimited only updates the allowance of an existing team pool');
+  const current = await read();
+  if (current?.teamId !== teamId || current.enabled !== true || !current.poolId || current.poolDeviceId)
+    throw Error('An enabled model-proxy-service team pool is required');
+  record = { ...current, dailyTokenLimit: 999_999_999_999_999, updatedAt: new Date().toISOString() };
+} else if (flag('--disable')) {
   const current = await read();
   if (!current) throw Error(`${key} does not exist`);
   record = { ...current, enabled: false };
