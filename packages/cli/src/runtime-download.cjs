@@ -303,7 +303,8 @@ async function extractRegistryPackage(manifest, destination, files, limit = arch
 }
 
 async function stageRegistryPackages(directory, manifests, signal, runtimeRoot = directory) {
-  for (const [index, manifest] of manifests.entries()) {
+  const stageOne = async (index, signal) => {
+    const manifest = manifests[index];
     need(dependencyNames.test(manifest.installName), 'Invalid npm package destination');
     const target = path.join(index ? runtimeRoot : directory, 'node_modules', manifest.installName);
     if (!index) {
@@ -314,6 +315,25 @@ async function stageRegistryPackages(directory, manifests, signal, runtimeRoot =
         ['package.json', index === 1 ? 'runtime/desktop-runtime.json' : 'runtime/part.bin'],
         index === 1 ? archiveLimit : 66 * 1024 ** 2, signal);
     }
+  };
+  // Keep CLI and descriptor first. Only independent part directories can
+  // overlap. Drain both requests before the staging directory is removed.
+  for (let index = 0; index < manifests.length;) {
+    signal.throwIfAborted();
+    if (index < 2 || index + 1 === manifests.length || !(process.availableMemory?.() >= 1024 ** 3)) {
+      await stageOne(index++, signal);
+      continue;
+    }
+    const cancel = new AbortController();
+    const pair = AbortSignal.any([signal, cancel.signal]);
+    const requests = [stageOne(index, pair), stageOne(index + 1, pair)];
+    try { await Promise.all(requests); }
+    catch (error) {
+      cancel.abort();
+      await Promise.allSettled(requests);
+      throw error;
+    }
+    index += 2;
   }
 }
 
