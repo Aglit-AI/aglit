@@ -10,7 +10,7 @@ import { Suspense, lazy, useSyncExternalStore } from 'react';
 import ReactDOM from 'react-dom/client';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
 
-import { isBrowserHostedAppHostname } from '@aglit-ai/types';
+import { isBrowserHostedAppHostname, isChatRoutePath } from '@aglit-ai/types';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 import { StartupErrorBoundary } from './components/StartupErrorBoundary';
@@ -117,10 +117,13 @@ const isLocalEmployeeSetupPath = startupPathname === '/setup/local-employee';
 // The phone can install its private runtime at WebView load end. Keep the
 // setup document mounted until then so remote startup cannot navigate it away.
 const webView = (window as Window & { ReactNativeWebView?: { postMessage?: unknown } }).ReactNativeWebView;
-const isPhoneSetupDocument = isLocalEmployeeSetupPath &&
-  !startupSearchParams.has('cloud') && startupSearchParams.get('login') !== '1' &&
-  (Boolean(mobileNativeRuntimeBridge()) ||
-    (startupSearchParams.get('client') === 'mobile' && typeof webView?.postMessage === 'function'));
+// The local approval WebView pushes /chats as soon as its native bridge
+// connects. On a cold load that can happen before this module evaluates.
+// A regular remote chat also has client=mobile, but has no private runtime.
+const isPhoneSetupDocument = !startupSearchParams.has('cloud') && startupSearchParams.get('login') !== '1' && (
+  (isLocalEmployeeSetupPath && startupSearchParams.get('client') === 'mobile' && typeof webView?.postMessage === 'function') ||
+  ((isLocalEmployeeSetupPath || isChatRoutePath(startupPathname)) && Boolean(mobileNativeRuntimeBridge()))
+);
 
 function subscribeToPhoneBridge(listener: () => void) {
   window.addEventListener('aglitMobileBridgeReady', listener);
@@ -132,12 +135,12 @@ function PhoneSetupDocument() {
   return bridge ? <CustomerHostConsolePage /> : <div role="status">Connecting to this phone…</div>;
 }
 
-const isNativeSetupMode = isLocalEmployeeSetupPath
-  ? isPhoneSetupDocument || Boolean(getCustomerLocalSetupBridge())
+const isNativeSetupMode = isPhoneSetupDocument || (isLocalEmployeeSetupPath
+  ? Boolean(getCustomerLocalSetupBridge())
   :
   (Boolean(mobileNativeRuntimeBridge() || privateNativeRuntimeBridge()) &&
     !startupSearchParams.has('cloud') && startupSearchParams.get('login') !== '1' &&
-    !startupPathname.startsWith('/remote-access/') && !isRemoteBrowserRoutePath(startupPathname));
+    !startupPathname.startsWith('/remote-access/') && !isRemoteBrowserRoutePath(startupPathname)));
 const shouldTreatAsRemoteChat = isTwoFactorMode || isRemotePageMode;
 
 if (
