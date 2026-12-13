@@ -6989,12 +6989,16 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     <TaskTriggerSettingsCard taskId={linkedTaskId} sessionId={timelineSessionId}
       employeeId={employeeId} deviceId={effectiveRemoteDeviceId} />
   ) : null, [linkedTaskId, timelineSessionId, employeeId, effectiveRemoteDeviceId]);
+  const dialogHandlesHandoff = Boolean(isOpen && !nativeHistoryReadOnly && handoffSessionId &&
+    handoffEmployeeId && handoffDeviceId && handoffTaskId === linkedTaskId &&
+    conversationSessionKey === timelineSessionId && effectiveRemoteDeviceId && employeeId);
   const taskActionCard = useMemo(() => linkedTaskId ? (
     <TaskAdmissionBanner taskId={linkedTaskId} sessionId={timelineSessionId} employeeId={employeeId}
+      dialogHandlesHandoff={dialogHandlesHandoff}
       executionStatus={timelineExecutionStatus} userStopped={timelineUserStopped}
       awaitingClarification={awaitingUserMessage} deviceId={effectiveRemoteDeviceId} />
   ) : null, [linkedTaskId, timelineSessionId, employeeId, timelineExecutionStatus, timelineUserStopped,
-    awaitingUserMessage, effectiveRemoteDeviceId]);
+    awaitingUserMessage, effectiveRemoteDeviceId, dialogHandlesHandoff]);
   const canShowTaskReview = isOpen && !nativeHistoryReadOnly && !stopAvailable && !isChatActive &&
     !localSendPending && !shouldShowHydrationAsInputLoading;
   const reviewSessionId = sessionTitleSource?.id ?? sessionId;
