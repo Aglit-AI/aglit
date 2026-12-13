@@ -251,7 +251,7 @@ async function start() {
   const {setTimeout: delay} = require('node:timers/promises');
   const {createPrivateDevApiHealthPolicy, PRIVATE_DEV_API_HEALTH_TIMEOUT_MS} = require('./private-dev-api-health.cjs');
   const {inspectPrivateDevApiSockets} = require('./private-dev-api-socket-budget.cjs');
-  const {createPrivateDevApiMemoryBudget, readWorkerdFootprints, MEMORY_SAMPLE_INTERVAL_MS} = require('./private-dev-api-memory-budget.cjs');
+  const {createPrivateDevApiMemoryBudget, readWorkerFootprints, MEMORY_SAMPLE_INTERVAL_MS} = require('./private-dev-api-memory-budget.cjs');
   const backends = new Set();
   let current, replacing, pending, cleaning, front;
   let shuttingDown = false, stopReason = 'unexpected_exit', exitCode = 1, checkingHealth = false;
@@ -348,18 +348,37 @@ async function start() {
       await delay(1000);
     }
   };
-  // The worker checks its routes against generated (gitignored) types at startup.
-  // Regenerate them from the current schema first, so a stale generated file left
-  // by an earlier edit never makes every replacement exit before listening. The
-  // generator writes only when its output changes.
+  // A schema sync loads the entire OpenAPI toolchain. Reuse a successful sync
+  // only within this supervisor and while both inputs and outputs are unchanged.
+  const syncFiles = [
+    'packages/types/schema/public-api.openapi.yaml', 'packages/types/schema/pipeline-config.schema.json',
+    'scripts/sync/sync-public-api-types.js', 'scripts/sync/sync-pipeline-config-schema.cjs',
+    'scripts/sync/run-openapi-typescript.js', 'scripts/sync/types-tooling.cjs', 'pnpm-lock.yaml',
+    'packages/types/src/generated/public-api-types.ts', 'packages/public-api-client/src/generated-routes.ts',
+    'packages/public-api-client/src/index.ts',
+  ];
+  const syncStamp = async () => {
+    const stamps = await Promise.all(syncFiles.map(async file => {
+      const stat = await fs.promises.stat(path.join(root, file), {bigint: true}).catch(() => null);
+      return stat && `${stat.ino}:${stat.ctimeNs}:${stat.size}`;
+    }));
+    return stamps.every(Boolean) ? stamps.join('|') : undefined;
+  };
+  let lastSync;
   const syncGeneratedTypes = async () => {
     const typesDirectory = path.join(root, 'packages/types');
-    try {
-      await runFile(process.execPath, [path.join(root, 'scripts/sync/sync-public-api-types.js')],
-        {cwd: typesDirectory, encoding: 'utf8', timeout: 60_000});
-    } catch (error) {
-      logHealth('error', 'generated_types_sync_failed',
-        {errorMessage: String(error.stderr || error.message || '').slice(-200)}, current);
+    const before = await syncStamp();
+    if (!before || before !== lastSync) {
+      lastSync = undefined;
+      try {
+        await runFile(process.execPath, [path.join(root, 'scripts/sync/sync-public-api-types.js')],
+          {cwd: typesDirectory, encoding: 'utf8', timeout: 60_000});
+        // Never cache a moving checkout, including the generator's own writes.
+        if (before && before === await syncStamp()) lastSync = before;
+      } catch (error) {
+        logHealth('error', 'generated_types_sync_failed',
+          {errorCode: error.code, errorMessage: String(error.stderr || error.message || '').slice(-200)}, current);
+      }
     }
     // The Worker bundle imports the package's dist output, so rebuild it when stale.
     const mtime = file => fs.promises.stat(path.join(typesDirectory, file)).then(stat => stat.mtimeMs, () => 0);
@@ -387,7 +406,7 @@ async function start() {
   };
   // Many agents edit this shared checkout, and each replacement builds a fresh
   // ~600 MB worker that runs beside the old one for about a minute. Rebuild for
-  // source edits only once edits go quiet, at most every two minutes, and only
+  // source edits only once edits go quiet, at most every five minutes, and only
   // while the API is in use; an idle API rebuilds when its next request arrives.
   // The old backend keeps serving meanwhile. An edit stream that never pauses
   // still rebuilds after five minutes of staleness.
@@ -397,6 +416,10 @@ async function start() {
   // engine socket, so cap automatic swaps at one per five minutes.
   const SOURCE_MIN_INTERVAL_MS = envMs('AGLIT_DEV_API_SOURCE_MIN_INTERVAL_MS', 300_000);
   const SOURCE_MAX_STALE_MS = 5 * 60_000, SOURCE_IDLE_MS = 10 * 60_000;
+  // On a saturated Agle a single build can take longer than the normal
+  // interval. Give storage and sign-in a recovery window after it finishes.
+  // Startup, explicit refresh and health-triggered recovery never wait here.
+  const overloaded = () => os.loadavg()[0] > 10 * os.availableParallelism();
   let sourceStaleSince, lastSourceChangeAt = 0, lastReplaceAt = 0, lastRequestAt = performance.now(), sourceTimer;
   const scheduleSourceReplace = () => {
     clearTimeout(sourceTimer);
@@ -421,6 +444,12 @@ async function start() {
       const reason = pending;
       pending = undefined;
       const previous = current;
+      if (previous && reason === 'source_changed' && overloaded() &&
+          performance.now() - lastReplaceAt < SOURCE_MIN_INTERVAL_MS) {
+        sourceStaleSince ??= performance.now();
+        scheduleSourceReplace();
+        continue;
+      }
       const startedAt = performance.now();
       lastReplaceAt = performance.now();
       logHealth('log', 'replacement_started', {reason}, previous);
@@ -430,6 +459,7 @@ async function start() {
         next = await spawnBackend();
         await waitHealthy(next);
       } catch (error) {
+        if (previous && overloaded()) lastReplaceAt = performance.now();
         if (next && !next.exited) stopBackend(next, 'replacement_failed');
         lastFailure = String(error?.message ?? error).slice(0, 600);
         logHealth('error', 'replacement_failed', {reason, errorMessage: lastFailure}, previous);
@@ -452,6 +482,7 @@ async function start() {
       }
       if (shuttingDown) { stopBackend(next, stopReason); return; }
       current = next;
+      if (overloaded()) lastReplaceAt = performance.now();
       next.ready = true;
       failures = 0;
       staleRetries = 0;
@@ -535,13 +566,11 @@ async function start() {
     if (!backends.size) { void cleanup().finally(() => process.exit(exitCode)); return; }
     for (const backend of backends) stopBackend(backend, reason, signal);
   };
-  const inspectHealth = async () => {
-    const backend = current;
-    if (shuttingDown || checkingHealth || replacing || !backend) return;
-    checkingHealth = true;
+  const inspectBackend = async backend => {
     let socketCount, socketLimit;
     try {
-      const sockets = inspectPrivateDevApiSockets(backend.child.pid);
+      const sockets = await inspectPrivateDevApiSockets(backend.child.pid);
+      if (shuttingDown || backend !== current || replacing) return;
       socketCount = sockets.count;
       socketLimit = sockets.limit;
       if (sockets.exceeded) {
@@ -554,11 +583,12 @@ async function start() {
     } catch (error) {
       logHealth('warn', 'socket_budget_unavailable', {errorName: error?.name, errorCode: error?.code}, backend);
     }
+    if (shuttingDown || backend !== current || replacing) return;
     if (process.platform === 'darwin' && performance.now() >= backend.nextMemorySampleAt) {
       backend.nextMemorySampleAt = performance.now() + MEMORY_SAMPLE_INTERVAL_MS;
       try {
-        const exceeded = backend.memory.observe(await readWorkerdFootprints(backend.child.pid));
-        if (shuttingDown || backend !== current) return;
+        const exceeded = backend.memory.observe(await readWorkerFootprints(backend.child.pid));
+        if (shuttingDown || backend !== current || replacing) return;
         if (exceeded) {
           logHealth('warn', 'worker_replace_requested', {reason: 'memory_budget', ...exceeded}, backend);
           requestReplace('memory_budget');
@@ -569,7 +599,7 @@ async function start() {
         logHealth('warn', 'memory_budget_unavailable', {errorName: error?.name, errorCode: error?.code}, backend);
       }
     }
-    if (shuttingDown || backend !== current) return;
+    if (shuttingDown || backend !== current || replacing) return;
     const probeStartedAt = performance.now();
     let httpStatus;
     const probeFields = () => ({httpStatus, socketCount, socketLimit,
@@ -577,7 +607,7 @@ async function start() {
     try {
       const result = await probe(backend, { liveness: true });
       httpStatus = result.httpStatus;
-      if (shuttingDown || backend !== current) return;
+      if (shuttingDown || backend !== current || replacing) return;
       if (!result.healthy) throw Error('Development API health unavailable');
       const observed = backend.health.observe(true);
       const fields = probeFields();
@@ -587,14 +617,22 @@ async function start() {
         logHealth('warn', 'readiness_degraded', fields, backend);
       }
     } catch (error) {
-      if (shuttingDown || backend !== current) return;
+      if (shuttingDown || backend !== current || replacing) return;
       const observed = backend.health.observe(false);
       logHealth('warn', 'readiness_failed', {...probeFields(), ...observed,
         errorName: error?.name, errorCode: error?.cause?.code ?? error?.code}, backend);
       // Persistent signing keys, accounts and Worker storage stay in their
       // original paths; a warm replacement takes over before this one stops.
       if (observed.restart) requestReplace('readiness_timeout');
-    } finally { checkingHealth = false; }
+    }
+  };
+  const inspectHealth = async () => {
+    if (shuttingDown || checkingHealth || replacing || !current) return;
+    checkingHealth = true;
+    // A budget-triggered replacement can return before the liveness probe.
+    // Always release the guard so the next backend is monitored too.
+    try { await inspectBackend(current); }
+    finally { checkingHealth = false; }
   };
   healthTimer = setInterval(inspectHealth, 30000);
   healthTimer.unref();

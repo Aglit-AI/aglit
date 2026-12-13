@@ -21,6 +21,8 @@ files.push('src/chat-attention-wait.cjs');
 files.push('src/forwarded-chat-message.cjs');
 // management.cjs runs `aglit passwords` through this module.
 files.push('src/passwords.cjs', 'src/vm.cjs');
+const linuxVmFiles = ['src/linux-vm.py', 'src/linux-build.sh', 'src/linux-prepare.sh'];
+files.push(...linuxVmFiles);
 // ssh.cjs mounts projects through this module, which runs the expect login helper.
 const smbProjectFiles = ['src/smb-project-mount.cjs', 'src/smb-project-login.exp'];
 files.push(...smbProjectFiles);
@@ -34,7 +36,7 @@ const vendorFile = 'src/npm-vendors.json';
 files.push(...installers, 'LICENSE');
 // Only these historical closed inventories are supported: the original CLI,
  // the scoped startup owner, and that owner plus the native Codex helper pair.
-const featureFiles=new Set(['src/startup.cjs','src/native-codex.cjs','src/native-codex-harness.cjs','src/software-retention.cjs','src/staging-host-recovery.cjs','src/devices.cjs','src/screen-control.cjs','src/screen-control-identity.cjs','src/management.cjs','src/passwords.cjs','src/vm.cjs','src/setup-team.cjs','src/setup-repair.cjs','src/access-codes.cjs','src/chat-attention-wait.cjs',...serverFiles,...optionalServerFiles,consoleRoutes,...smbProjectFiles,...installers,'LICENSE']);
+const featureFiles=new Set(['src/startup.cjs','src/native-codex.cjs','src/native-codex-harness.cjs','src/software-retention.cjs','src/staging-host-recovery.cjs','src/devices.cjs','src/screen-control.cjs','src/screen-control-identity.cjs','src/management.cjs','src/passwords.cjs','src/vm.cjs','src/setup-team.cjs','src/setup-repair.cjs','src/access-codes.cjs','src/chat-attention-wait.cjs',...serverFiles,...optionalServerFiles,consoleRoutes,...smbProjectFiles,...linuxVmFiles,...installers,'LICENSE']);
 function sourceFiles(revision, bootstrap = false){
  const source=path.join(root,'packages/cli');
  let present,modes;
@@ -58,6 +60,7 @@ function sourceFiles(revision, bootstrap = false){
  need(serverFiles.every(name=>present.has(name))||serverFiles.every(name=>!present.has(name)),'RELEASE_SERVER_COHORT');
  need(installers.every(name=>present.has(name))||installers.every(name=>!present.has(name)),'RELEASE_INSTALLER_COHORT');
  need(smbProjectFiles.every(name=>present.has(name))||smbProjectFiles.every(name=>!present.has(name)),'RELEASE_SOURCE_COHORT');
+ need(linuxVmFiles.every(name=>present.has(name))||linuxVmFiles.every(name=>!present.has(name)),'RELEASE_SOURCE_COHORT');
  const selected=files.filter(name=>(!bootstrap||!installers.includes(name))&&(!featureFiles.has(name)||present.has(name)));
  if(modes)need(selected.every(name=>['100644','100755'].includes(modes.get(name))),'RELEASE_SOURCE_TREE');
  return selected;

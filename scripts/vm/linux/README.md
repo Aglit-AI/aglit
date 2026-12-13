@@ -1,3 +1,38 @@
+# Fast Linux preview on Apple silicon
+
+From the monorepo root, use `scripts/vm/linux/preview.py` with QEMU, Python 3.9+
+and the repository's installed esbuild. This is a local development preview.
+It is independent of the Desktop catalog, account enrollment and Anywhere Access.
+
+For an interactive desktop, double-click [Open Aglit Linux.command](Open%20Aglit%20Linux.command)
+in Finder. The first run builds the image if absent. Shut down from XFCE or use
+`./preview.py stop` in a second terminal before closing the launcher.
+
+```sh
+cd scripts/vm/linux
+./preview.py build              # one-time Debian download and XFCE installation
+./preview.py start              # creates or resumes the default headless guest
+./preview.py ssh 'uname -a'
+./preview.py desktop displays
+./preview.py desktop windows
+./preview.py screenshot > /tmp/aglit-linux.png
+./preview.py stop
+./preview.py window             # start the stopped guest in a native window
+```
+
+Use `--name NAME` before the action for an independent persistent guest. A second
+`start` on a running VM checks for a responsive X11 desktop over authenticated SSH.
+Use `desktop click X Y`, `desktop type TEXT` and `desktop key Return` for input.
+The preview compiles Aglit's Linux desktop driver locally, then runs it over SSH
+inside the guest. No VNC listener or shared host folder is required.
+
+Each VM has two virtual CPUs, 2 GiB RAM, a sparse 12 GiB disk, and a private
+SSH key. The builder checks the Debian cloud image against its pinned SHA-512
+digest and installs packages from Debian mirrors. New guests only write changed
+blocks. Preserve both backing files under `~/.aglit-ai/linux-preview/` while
+any VM exists. The builder needs network access. See `build.log` in that directory
+for image progress and `vm-NAME/console.log` for guest boot logs.
+
 # Linux VM Smoke Test Harness
 
 These helper scripts provision a lightweight Ubuntu desktop VM via QEMU so we can

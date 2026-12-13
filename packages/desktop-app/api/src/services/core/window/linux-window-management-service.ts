@@ -5,7 +5,6 @@
  */
 
 import { execFile } from 'child_process';
-import * as path from 'path';
 import { singleton } from 'tsyringe';
 import { promisify } from 'util';
 
@@ -23,7 +22,10 @@ const execFileAsync = promisify(execFile);
 
 async function enumerateLinuxWindows(filter: WindowFilter): Promise<EnumeratedWindow[]> {
   try {
-    const { stdout } = await execFileAsync('wmctrl', ['-lpG'], { timeout: 5000 });
+    const { stdout } = await execFileAsync('wmctrl', ['-lpGx'], { timeout: 5000 });
+    const activeId = await execFileAsync('xdotool', ['getactivewindow'], { timeout: 1500 })
+      .then(result => Number.parseInt(result.stdout, 10))
+      .catch(() => undefined);
     const lines = stdout.split('\n').filter(line => line.trim().length > 0);
     const windows: EnumeratedWindow[] = [];
     for (const line of lines) {
@@ -35,16 +37,18 @@ async function enumerateLinuxWindows(filter: WindowFilter): Promise<EnumeratedWi
       const y = Number(parts[4]);
       const width = Number(parts[5]);
       const height = Number(parts[6]);
-      const title = parts.slice(8).join(' ');
-      const appName = path.basename(parts[7]);
+      // wmctrl -lpGx puts WM_CLASS before the hostname and title.
+      const title = parts.slice(9).join(' ');
+      const appName = parts[7].split('.').pop() || parts[7];
       windows.push({
         id: windowId,
         title,
         appName,
         ownerName: appName,
-        appId: appName,
+        appId: parts[7],
         pid: Number.isFinite(pid) ? pid : undefined,
         isOnScreen: true,
+        isFrontmost: Number.parseInt(windowId, 16) === activeId,
         bounds: {
           x: Number.isFinite(x) ? x : 0,
           y: Number.isFinite(y) ? y : 0,

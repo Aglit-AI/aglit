@@ -335,8 +335,13 @@ async function retire(expected, beforePrepare){
 let retryDelay=1000,failedCommittedSource=null;
 const sourceDebounceMs=5000;
 let manualRebuildPending=false;
+// A busy shared checkout can invalidate a long build on every pass. Keep
+// coalescing edits during the cooldown, but never delay manual or cold starts.
+let retryAfter=0,retryOwner;
 function scheduleRebuild(delay=sourceDebounceMs){
  clearTimeout(timer);
+ const remaining=retryAfter-performance.now();
+ if(remaining>0&&retryOwner&&alive(retryOwner))delay=Math.max(delay,remaining);
  timer=setTimeout(rebuild,manualRebuildPending?0:delay);
 }
 const candidateReadinessMs=90000;
@@ -375,9 +380,7 @@ async function launchOwned(args,launchEnv){
  });
  launcher.on('error',e=>log('Launch failed: '+e.message));
  if(values.once)launcher.unref();
- return ownedLauncher;
 }
-const launchExited=child=>Boolean(child&&(!child.pid||child.exitCode!==null||child.signalCode!==null));
 async function remoteSessionsReady({httpBaseUrl,token}){
  try{
   const base=new URL(httpBaseUrl);
@@ -389,9 +392,9 @@ async function remoteSessionsReady({httpBaseUrl,token}){
  }catch{return false;}
 }
 // Returns the serving PID once the exact native owner of entry answers, or null.
-async function awaitServing(entry,directory,requestedWindowMode,child){
+async function awaitServing(entry,directory,requestedWindowMode){
  const deadline=Date.now()+candidateReadinessMs;let windowRestoredDuringStartup=false;
- while(Date.now()<deadline&&!closing&&!launchExited(child)){const {state,metadata}=await inspectCurrent(true);if(state){const owners=listenerPids(undefined,metadata);if(state.sourceEntry!==entry||owners.length!==1||owners[0]!==state.pid){await wait(1000);continue;}
+ while(Date.now()<deadline&&!closing){const {state,metadata}=await inspectCurrent(true);if(state){const owners=listenerPids(undefined,metadata);if(state.sourceEntry!==entry||owners.length!==1||owners[0]!==state.pid){await wait(1000);continue;}
   // Show the already-requested window as soon as its exact native owner can
   // answer. Waiting for renderer readiness first throttles its hidden load.
   if(requestedWindowMode==='headed'&&!windowRestoredDuringStartup){
@@ -425,18 +428,18 @@ function processStartedAt(pid){
  const [,days,hours,minutes,seconds]=match.map(value=>Number(value||0));
  return Date.now()-(((days*24+hours)*60+minutes)*60+seconds)*1000;
 }
-async function recoverNeverReadyCandidate(child){
+async function recoverNeverReadyCandidate(){
  if(windows)return false;
  const record=readCandidateLaunch();if(!record)return false;
  if(selectedSourceEntry()!==record.entry){clearCandidateLaunch();return false;}
- if(!launchExited(child)&&Date.now()<record.launchedAt+candidateReadinessMs)return false;
+ if(Date.now()<record.launchedAt+candidateReadinessMs)return false;
  // A candidate whose own control answers is serving, however slowly.
  try{const state=await control(config,'update-status');if(state?.supported===true&&state.sourceEntry===record.entry&&originalPids().includes(state.pid)){clearCandidateLaunch();return false;}}catch{}
  const pids=originalPids();
  for(const pid of pids){const started=processStartedAt(pid);if(started!==null&&started<record.launchedAt-5000)throw Error('Source process predates the recorded candidate launch; existing process preserved');}
  for(const port of receipt.ports)if(listenerPids(port).some(pid=>!pids.includes(pid)))throw Error('Unknown source listener owner; existing processes preserved');
  const restore=typeof record.previousEntry==='string'&&record.previousEntry!==record.entry&&fs.existsSync(record.previousEntry)?record.previousEntry:null;
- log('Candidate '+path.relative(root,record.entry)+(launchExited(child)?' launcher exited before readiness ('+(child.signalCode??child.exitCode??'spawn failed')+')':' never became ready')+'; stopping it'+(restore?' and restoring '+path.relative(root,restore):''));
+ log('Candidate '+path.relative(root,record.entry)+' never became ready; stopping it'+(restore?' and restoring '+path.relative(root,restore):''));
  const stop=async(signal,ms)=>{for(const pid of pids.filter(alive))try{process.kill(pid,signal);}catch(error){if(error.code!=='ESRCH')throw error;}
   const until=Date.now()+ms;while(pids.some(alive)&&Date.now()<until)await wait(250);};
  await stop('SIGTERM',20000);
@@ -461,7 +464,8 @@ async function recoverNeverReadyCandidate(child){
 async function rebuild(){
  if(running||closing)return;
  running=true;pending=false;manualRebuildPending=false;
- let directory,prepared=false;
+ retryAfter=0;retryOwner=undefined;
+ let directory,prepared=false,servingGeneration;
  try{
   if(closing)return;
   const queued=new Set(pendingFiles);pendingFiles.clear();
@@ -480,7 +484,7 @@ async function rebuild(){
   }
   if(await recoverNeverReadyCandidate())
    throw Object.assign(Error('Never-ready candidate stopped; waiting for a source change'),{code:'AGLIT_CANDIDATE_NEVER_READY'});
-  const servingGeneration=await replacementAdmission();
+  servingGeneration=await replacementAdmission();
   // A failed preparation can leave an unused candidate selected while the
   // original app still serves. Restore selection through this watcher's normal
   // launcher before reclaiming that candidate; never retire a native reference.
@@ -598,14 +602,13 @@ async function rebuild(){
   });
   if(!relaunched)await replacementAdmission();
   if(closing)return;
-  let candidateLauncher;
   if(!relaunched){
    writeCandidateLaunch({entry:candidateEntry,previousEntry,launchedAt:Date.now(),commit:fallbackCommit});
-   candidateLauncher=await launchOwned(args,launchEnv);
+   await launchOwned(args,launchEnv);
   }
-  servingPid=await awaitServing(candidateEntry,directory,requestedWindowMode,candidateLauncher);
+  servingPid=await awaitServing(candidateEntry,directory,requestedWindowMode);
   if(!servingPid){
-   if(!closing&&await recoverNeverReadyCandidate(candidateLauncher))
+   if(!closing&&await recoverNeverReadyCandidate())
     throw Object.assign(Error((fallbackCommit?'Committed source '+fallbackCommit.slice(0,10):'Working-tree candidate')+' never became ready; previous generation restored until a source change'),{code:'AGLIT_CANDIDATE_NEVER_READY',detail:workingTreeDetail});
    throw Error('Replacement readiness pending; inspect source startup logs');
   }
@@ -627,7 +630,15 @@ async function rebuild(){
   if(!['AGLIT_NATIVE_UPDATE_DEFERRED','AGLIT_CANDIDATE_NEVER_READY','AGLIT_WORKING_TREE_BUILD_REJECTED','AGLIT_SOURCE_CANDIDATE_STALE'].includes(e.code))writeStatus({state:'failed',commit:e.commit,message:e.message,detail:e.detail});
   // Nothing new to serve: stay armed for the next source change, no retry loop.
   if(['AGLIT_NATIVE_UPDATE_DEFERRED','AGLIT_COMMITTED_SOURCE_CURRENT','AGLIT_CANDIDATE_NEVER_READY','AGLIT_WORKING_TREE_BUILD_REJECTED'].includes(e.code)){nativeReloadRequested=followNativeChanges;pending=false;}
-  else if(e.code==='AGLIT_SOURCE_CANDIDATE_STALE'){pending=true;retryDelay=sourceDebounceMs;}
+  else if(e.code==='AGLIT_SOURCE_CANDIDATE_STALE'){
+   pending=true;retryDelay=sourceDebounceMs;
+   const os=require('node:os');
+   if(!values.once&&servingGeneration?.pid&&os.loadavg()[0]>10*os.availableParallelism()){
+    retryOwner=servingGeneration.pid;
+    retryAfter=performance.now()+120000;
+    log('Host overloaded; coalescing source edits for two minutes while the previous app serves');
+   }
+  }
   else if(!values.once&&!closing){pending=true;retryDelay=Math.min(60000,Math.max(5000,retryDelay*2));log('Retrying source update in '+retryDelay+'ms');}
   // A compiler failure before preparation cannot have selected this payload.
   try{const selected=JSON.parse(fs.readFileSync(path.join(root,'source-app/package.json'),'utf8')).main;
