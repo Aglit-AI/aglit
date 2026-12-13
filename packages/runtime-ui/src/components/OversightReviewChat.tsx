@@ -61,21 +61,39 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
   const reviewMutation = useUpdateTask(deviceId ? { deviceId } : undefined);
 
   const agentName = useNotificationOriginalAsk(row).data?.agentName;
-  const readReviewTodos = async () => {
-    if (!taskId) return null;
+  const readReviewTodos = async (signal: AbortSignal) => {
+    if (!taskId) throw new Error('Task identity is unavailable.');
     const taskResult = await executeTool({ toolName: 'p1_task', args: { action: 'get', taskId }, deviceId, employeeId, sessionId,
-      persistExecution: false, x_aglit_ai_tool_reason: 'Check the task is still waiting for review' });
-    if (!taskResult.success) throw new Error('Task status could not be checked.');
+      signal, persistExecution: false, x_aglit_ai_tool_reason: 'Check the task is still waiting for review' });
+    if (!taskResult.success || taskResult.isError || taskResult.deferred) throw new Error('Task status could not be checked.');
     const task = taskResult.data?.task as Task | undefined;
-    if (task?.status !== 'ready_for_review') return null;
+    if (!task || task.id !== taskId) throw new Error('Task identity could not be checked.');
+    if (task.status !== 'ready_for_review') return null;
     const taskSessionId = task.chatTarget?.sessionId ?? task.chatSessionId;
     if (taskSessionId && taskSessionId !== sessionId) return null;
-    return readFreshReviewTodos({ deviceId, employeeId, sessionId });
+    return readFreshReviewTodos({ deviceId, employeeId, sessionId, signal });
+  };
+  // Bound both reads together. Desktop IPC can outlive cancellation, so also
+  // stop waiting locally. Never race or replay the completion write.
+  const checkReview = async (parent?: AbortSignal) => {
+    const deadline = AbortSignal.timeout(25_000);
+    const signal = parent ? AbortSignal.any([parent, deadline]) : deadline;
+    signal.throwIfAborted();
+    let abort!: () => void;
+    const cancelled = new Promise<never>((_, reject) => {
+      abort = () => reject(new Error('The review check was interrupted. Try again.'));
+      signal.addEventListener('abort', abort, { once: true });
+    });
+    try {
+      return await Promise.race([readReviewTodos(signal), cancelled]);
+    } finally {
+      signal.removeEventListener('abort', abort);
+    }
   };
   const todos = useQuery({
     queryKey: ['notification-review-todos', identity.key, deviceId, employeeId, taskId, sessionId, row.raisedAt],
     enabled: identity.ready && Boolean(taskId), refetchOnMount: 'always', retry: false,
-    queryFn: readReviewTodos,
+    queryFn: ({ signal }) => checkReview(signal),
   });
   const todoItems = identity.ready && todos.isFetchedAfterMount && !todos.isFetching && !todos.isError ? todos.data : undefined;
   const checklist = (todoItems ?? []).filter(item => !item.type || item.type === 'todo');
@@ -95,7 +113,7 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
     row, disabled: busy, taskActionsDisabled: !showDecisions, onSend, onResolved: onCompleted, onDismissNotification,
   });
   const reviewOpen = async () => {
-    const items = await readReviewTodos();
+    const items = await checkReview();
     return items !== null && hasReviewableTodos(items);
   };
   const stillInReview = async () => {
@@ -186,7 +204,11 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
       </> : !todos.isError && <p role="status">Loading to-do status…</p>}
       {proofs.length > 0 && <CompletionProofGallery proofs={proofs} deviceId={deviceId} employeeId={employeeId} />}
     </div>
-    {todos.isError && !todoItems && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">To-dos could not be loaded.</p>}
+    {todos.isError && !todoItems && <div className="flex items-center gap-2">
+      <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">Couldn’t verify the task and its to-dos.</p>
+      <button type="button" className={glassButtonClass} disabled={todos.isFetching || busy}
+        onClick={() => void todos.refetch()}>Retry</button>
+    </div>}
     <NotificationActions>
     {(showDecisions || onDismissNotification) && <div className="space-y-2">
       <div className="flex items-center justify-end gap-2">

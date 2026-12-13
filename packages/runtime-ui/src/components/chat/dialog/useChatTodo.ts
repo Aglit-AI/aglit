@@ -107,6 +107,7 @@ export const normalizeTodos = (items: unknown[]): SessionTodoItem[] => {
 };
 
 export async function readFreshReviewTodos(scope: {
+  signal?: AbortSignal;
   deviceId?: string;
   employeeId: string;
   sessionId: string;
