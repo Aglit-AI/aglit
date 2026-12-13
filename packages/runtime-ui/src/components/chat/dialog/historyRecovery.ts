@@ -5,7 +5,11 @@ const BACKOFF_MS = [3_000, 6_000, 12_000, 15_000];
 export function isHistoryTransportFailure(error: unknown) {
   const message = error instanceof Error ? error.message : String(error);
   const status = Number((error as { status?: unknown } | null)?.status);
-  if (status === 401 || status === 403 || status === 404 || status === 410) return false;
+  // A page deadline can expire while the caller and the chat are still current.
+  if (status >= 400 && status < 500) return status === 408;
+  if (error instanceof Error && error.name === 'AbortError') return false;
+  if (error instanceof Error && error.name === 'TimeoutError') return true;
+  if (/^(?:failed to fetch|load failed|networkerror when attempting to fetch resource[.]?|request timed out|the operation timed out[.]?)$/i.test(message)) return true;
   return status === 502 || status === 503 || status === 504 ||
     /computer updating|(?:computer|device|tunnel).{0,40}(?:unreachable|offline|disconnected)|bad gateway|service unavailable|gateway timeout|\b(?:502|503|504)\b/i.test(message);
 }

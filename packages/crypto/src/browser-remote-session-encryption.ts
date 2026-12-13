@@ -1,3 +1,4 @@
+import { base64ToArrayBuffer } from './remote-base64';
 import { commitKeyStorageTransaction, KeyStorageCommitError } from './key-storage-transaction';
 import { isNativeCryptoContext, requireBrowserKeyGeneration } from './browser-native-context';
 import {
@@ -322,20 +323,6 @@ function arrayBufferToBase64(buffer: ArrayBuffer): string {
     binary += String.fromCharCode(bytes[i]);
   }
   return btoa(binary);
-}
-
-function base64ToArrayBuffer(value: string): ArrayBuffer {
-  const { fromBase64 } = Uint8Array as typeof Uint8Array & {
-    fromBase64?: (input: string) => Uint8Array<ArrayBuffer>;
-  };
-  if (fromBase64) return fromBase64(value).buffer;
-  const binary = atob(value);
-  const length = binary.length;
-  const bytes = new Uint8Array(length);
-  for (let i = 0; i < length; i += 1) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  return bytes.buffer;
 }
 
 function ensureArrayBuffer(view: Uint8Array<ArrayBufferLike>): ArrayBuffer {

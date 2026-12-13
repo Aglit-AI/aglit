@@ -5588,6 +5588,7 @@ configEnv.OPENAI_MODEL = requestedModel;
     }
 
     const endSpawnInvocation = timeStart(`providerProcessManager.spawnInvocation (${provider})`);
+    const providerStartedAt = Date.now();
     appendProviderStartupStage(sessionPath, 'spawn_invocation_started', { provider });
     const visibleSpawn = request.isSubInvocation !== true;
     // Past a few seconds the launch is waiting for this chat's history to be released.
@@ -5740,14 +5741,19 @@ configEnv.OPENAI_MODEL = requestedModel;
     });
     endSpawnInvocation();
 
-    let nativeTurnCompleted = false;
+    let nativeTurnCompletedAt: number | null = null;
+    const describeExit = (code: number | null, signal: NodeJS.Signals | null) =>
+      signal ? `Terminated by signal: ${signal}` : code === null ? 'Exited without a status' : `Exited with code: ${code}`;
     // After the failed owner is released: retry transient model failures with backoff,
     // otherwise send the rate-limited pending-todo hint. Never for sub-invocations.
-    const recoverAfterFailedTurn = () => {
+    const recoverAfterFailedTurn = (unexpectedExit?: { since: number; reason: string }) => {
       if (request.isSubInvocation === true ||
           !container.resolve(PendingUserMessageService).usesNativeUserInput(sessionId)) return;
+      if (Array.from(activeProviderInvocations.values()).some(entry =>
+        entry.sessionId === sessionId && entry.pid !== handle.pid && entry.status === 'active')) return;
       try {
         recoverFailedTurn({ employeeId, sessionId, sessionPath,
+          unexpectedExit,
           mailbox: container.resolve(PendingUserMessageService),
           dispatcher: async () => (await import('./follow-up-dispatch-runtime')).getFollowUpDispatcher(),
           readTaskContext: () => readReminderTaskContext(sessionId),
@@ -5941,16 +5947,18 @@ configEnv.OPENAI_MODEL = requestedModel;
         exitCode: code,
         signal,
         reason: hasSafeHandoff ? undefined : userCancelled ? 'Cancelled by user' :
-          success ? 'Provider turn ended' : signal ? `Terminated by signal: ${signal}` : `Exited with code: ${code}`,
+          success ? 'Provider turn ended' : describeExit(code, signal),
       });
       if (!hasSafeHandoff) clearFinalizationState(sessionId);
       doUnregister();
-      if (!success && !userCancelled) recoverAfterFailedTurn();
+      if (!success && !userCancelled) {
+        recoverAfterFailedTurn(turnCompletion ? undefined : { since: providerStartedAt, reason: describeExit(code, signal) });
+      }
     };
 
     handle.onTurnCompleted?.(() => {
       if (!handle.isResidentIdle?.()) return;
-      nativeTurnCompleted = true;
+      nativeTurnCompletedAt = Date.now();
       const entry = Array.from(activeProviderInvocations.entries()).find(([, value]) =>
         value.sessionId === sessionId && value.employeeId === employeeId && value.pid === handle.pid);
       if (entry) {
@@ -5960,14 +5968,22 @@ configEnv.OPENAI_MODEL = requestedModel;
       return handleProviderCompletion(null, null, true);
     });
     handle.onExit((code, signal) => {
-      if (nativeTurnCompleted) {
+      if (nativeTurnCompletedAt !== null) {
         // A real later exit retires only the original dead native owner, without
         // reporting a second task completion or a fabricated process exit.
+        let interruptedTurn = false;
         for (const [streamId, entry] of activeProviderInvocations.entries()) {
-          if (entry.pid === handle.pid && entry.sessionId === sessionId) unregisterProviderInvocation(streamId);
+          if (entry.pid !== handle.pid || entry.sessionId !== sessionId) continue;
+          interruptedTurn ||= entry.status === 'active' && !entry.awaitingUserMessage &&
+            !entry.pausedByUser && !entry.suppressStopEvent;
+          unregisterProviderInvocation(streamId);
         }
         // A resident owner's later turn can fail after an earlier one completed.
-        if (!wasSessionUserCancelled(sessionId)) recoverAfterFailedTurn();
+        if (!wasSessionUserCancelled(sessionId)) {
+          recoverAfterFailedTurn(interruptedTurn ? {
+            since: nativeTurnCompletedAt, reason: describeExit(code, signal),
+          } : undefined);
+        }
       } else void handleProviderCompletion(code, signal);
     });
 

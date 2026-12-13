@@ -1,3 +1,4 @@
+import { base64ToArrayBuffer } from './remote-base64';
 import { createRemoteFrameDecoder, unwrapRemoteResponse } from './remote-channel-binding';
 
 export type RemoteHttpResponseCrypto = {
@@ -137,7 +138,8 @@ export async function decodeRemoteHttpResponse(
   }
   let value: unknown;
   try {
-    value = await response.clone().json();
+    // Consume the envelope once. Cloning queues a second copy of the entire encrypted file.
+    value = await response.json();
   } catch {
     if (!response.ok) return rejected(status);
     return refused();
@@ -158,7 +160,7 @@ export async function decodeRemoteHttpResponse(
     payload.encoding === 'base64' &&
     typeof payload.data === 'string'
   ) {
-    const bytes = Uint8Array.from(atob(payload.data), (char) => char.charCodeAt(0));
+    const bytes = base64ToArrayBuffer(payload.data);
     headers.set(
       'Content-Type',
       typeof payload.contentType === 'string' ? payload.contentType : 'application/octet-stream'
