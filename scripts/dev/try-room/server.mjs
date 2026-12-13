@@ -144,7 +144,7 @@ wss.on('connection', ws => {
     turn = new AbortController();
     turn.id = id;
     // Questions and proposals are private to the requesting socket. Only confirmed values are shared.
-    local.ask({request:msg.request, context:context(room.data)}, turn.signal)
+    local.ask({request:msg.request, edit:msg.edit === true, context:context(room.data)}, turn.signal)
       .then(result => send(ws, {id, result}), error => send(ws, {id, error:error.message}))
       .finally(() => { turn = null; });
   });
