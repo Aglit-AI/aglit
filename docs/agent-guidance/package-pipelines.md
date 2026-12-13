@@ -87,7 +87,11 @@ restores its own commit first.
 Latest wins per stage: once a newer commit reaches a stage (it is running or done
 there, or waits there with its predecessors done), an older run's unstarted copy
 of that stage closes as `Superseded by newer candidate` or `Newer candidate
-available`. Started work always finishes and an approved stage is kept.
+available`. Started work always finishes and an approved stage is kept. A step a
+runner has admitted but not begun (it sits in the runner's first-in-first-out
+queue) counts as unstarted: it is cancelled with `Superseded by newer candidate …
+before the runner started it`, so a runner that returns after an outage builds
+the current commit, not a backlog of old ones.
 
 **Stage candidates.** A commit becomes a candidate for a stage when every stage
 before it succeeded (`progressed`) or when a person bypasses the workflow
