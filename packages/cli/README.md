@@ -527,6 +527,11 @@ aglit browser setup
 aglit browser status --json
 ```
 
+In `aglit status --json`, `connected` describes Anywhere Access. Check
+`browser.connected` separately. Only `true` confirms the extension connection.
+When disconnected or unconfirmed, follow `browser.hint`. The tray shows a warning
+until the next successful check. Open its menu for the Chrome repair action.
+
 Browser setup first verifies Computer Use screen capture and input permissions,
 then guides you through installing or connecting the Chrome extension. On macOS,
 setup and status do not inspect Chrome's profile preferences or ask for Chrome

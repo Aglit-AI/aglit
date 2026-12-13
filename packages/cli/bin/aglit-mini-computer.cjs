@@ -8,7 +8,7 @@ try { require('../src/runtime-download.cjs').refreshBootstrapShims(); }
 catch (error) { process.stderr.write('Aglit command shim was not refreshed: ' + error.message + '\n'); }
 // Enrolled guest entry. Account and team commands use the same parser and
 // original VM profile as the installed CLI, while lifecycle commands keep their own contract.
-if (['init', 'access', 'teams', 'devices', '--help', '-h'].includes(process.argv[2])) {
+if (['init', 'access', 'teams', 'browser', 'devices', '--help', '-h'].includes(process.argv[2])) {
   process.env.AGLIT_CLI_MINI_COMPUTER = '1';
   require('./aglit.cjs').run();
   return;
