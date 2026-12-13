@@ -953,6 +953,7 @@ export class ChatTool extends ChatInvocationTool {
       let deliveredToWaitingClarification = false;
       let nativeQuestionReleased = false;
       let nativeQuestionDecline: string | undefined;
+      let pendingNativeApproval = false;
       try {
         // Human composer follow-ups supersede a pending approval. Treat any message other than an
         // explicit approval as rejection so the unresolved tool result releases immediately and
@@ -1002,7 +1003,10 @@ export class ChatTool extends ChatInvocationTool {
                   },
                 });
                 if (release.released) nativeQuestionReleased = true;
-                else nativeQuestionDecline = release.reason;
+                else {
+                  nativeQuestionDecline = release.reason;
+                  pendingNativeApproval = release.pendingApproval === true;
+                }
               } catch (questionError) {
                 nativeQuestionDecline = 'closing the question failed';
                 console.warn('[ChatTool] Could not release the native question for a queued continuation', questionError);
@@ -1035,6 +1039,7 @@ export class ChatTool extends ChatInvocationTool {
         resumedInactiveSession,
         nativeQuestionReleased,
         nativeQuestionDecline,
+        pendingNativeApproval,
         wakeInBackground,
         ownerState: describeProviderOwnerForSession(sessionId),
       });
@@ -1069,7 +1074,7 @@ export class ChatTool extends ChatInvocationTool {
                 ? `Session ${sessionId} was idle, so your message was sent as a follow-up and execution restarted.`
                 : nativeQuestionReleased
                   ? `Session ${sessionId} was waiting on its own question; that question was closed so the running turn reads your message next.`
-                : wakeInBackground
+                : deliveryOutcome.delivery === 'background_wake'
                   ? `Message saved for session ${sessionId}. A running chat reads it at its next step; an idle one is being woken in the background. Do not send it again; read the chat later with p1_chat action="get".`
                   : deliveryOutcome.delivery === 'live_turn'
                     ? `Message saved for session ${sessionId}; its running turn reads it at the next step.`
