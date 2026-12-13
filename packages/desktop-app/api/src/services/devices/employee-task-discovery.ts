@@ -33,8 +33,14 @@ export async function listEmployeeTasks(args: Record<string, unknown>, context?:
     throw Error('Set read_task to true or false when listing employee tasks.');
   if (current && args.cursor !== undefined)
     throw Error('The current-work view has no next page. Remove the cursor or start a new lookup with view "all".');
-  if (args.read_task && (!args.employee_id || current || args.cursor !== undefined))
-    throw Error('To read task details, select one employee, use view "all", and remove the cursor. Otherwise leave read_task off.');
+  // Preserve the requested list scope. A detail read needs a separate exact
+  // selection when the caller is still discovering owners or paging results.
+  const summaryOnly = args.read_task === true &&
+    (!args.employee_id || current || args.cursor !== undefined);
+  if (summaryOnly && !args.employee_id && !current && args.cursor === undefined &&
+      !(typeof args.search === 'string' && args.search.trim()))
+    throw Error('Select an employee or search for a task before requesting details.');
+  const readDetails = args.read_task === true && !summaryOnly;
   const limit = args.limit === undefined ? 50 : args.limit;
   if (!Number.isInteger(limit) || Number(limit) < 1 || Number(limit) > 100) throw Error('Invalid task limit');
   const storage = container.resolve(FileStorageManager);
@@ -73,7 +79,7 @@ export async function listEmployeeTasks(args: Record<string, unknown>, context?:
     const query: any = Object.fromEntries(['search','status','project_id'].filter(k => args[k] !== undefined).map(k => [k,args[k]]));
     query.limit = ownerLimit;
     if (ownerCursor) query.cursor = ownerCursor;
-    if (args.read_task) query.details = true;
+    if (readDetails) query.details = true;
     if (current) query.current_only = true;
     let page: any;
     if (owner.local) page = await storage.queryTaskDiscovery({ employeeId: owner.employeeId, authorizedEmployeeIds: [owner.employeeId], query });
@@ -100,7 +106,7 @@ export async function listEmployeeTasks(args: Record<string, unknown>, context?:
             : 'Use get_run to verify current execution',
         };
       }), has_more: !current && data.hasMore === true, next_cursor:data.nextCursor };
-      if (args.read_task && page.tasks.length === 1) {
+      if (readDetails && page.tasks.length === 1) {
         const detail = privateToolData(await executePrivateEmployeeTool(storage, owner, 'p1_task', { action:'get',taskId:page.tasks[0].task_id }, ownerContext));
         page.tasks[0].task_details = detail.task;
       }
@@ -132,7 +138,7 @@ export async function listEmployeeTasks(args: Record<string, unknown>, context?:
     if (page) {
       for (const task of page.tasks) tasks.push({ ...task, ...info, ticket_id:task.ticket_id || null,
         chat_session_id:task.chat_session_id || null,
-        next_read:{tool:'p1_employee',action:'list_tasks',employee_id:owner.employeeId,search:task.task_id,read_task:true},
+        next_read:{tool:'p1_employee',action:'list_tasks',employee_id:owner.employeeId,search:task.task_id,view:'all',read_task:true},
         next_follow_up:{tool:owner.local?'p1_task':'p1_employee',arguments:{action:'continue',task_id:task.task_id,
           ...(!owner.local?{employee_id:owner.employeeId}:{}),...(task.chat_session_id?{session_id:task.chat_session_id}:{})}} });
       employees.push({ ...info, availability:'available',task_ids:page.tasks.map((t:any)=>t.task_id) });
@@ -146,7 +152,8 @@ export async function listEmployeeTasks(args: Record<string, unknown>, context?:
     index++; cursor=undefined;
   }
   const more = index < owners.length;
-  return { success:true,action:'list_tasks',tasks,...(current?{employees}:{}),has_more:more,partial:unavailable.length>0,
+  return { success:true,action:'list_tasks',tasks,...(current?{employees}:{}),has_more:more,partial:summaryOnly || unavailable.length>0,
+    ...(summaryOnly ? { advisory:'Only task summaries were requested from the selected devices. Use next_read on the matching task for details.' } : {}),
     unavailable_owners:unavailable,observed_at:new Date().toISOString(),ordering:'employee_id ascending',
     ...(more?{next_cursor:Buffer.from(JSON.stringify({signature,index,...(cursor?{cursor}:{})})).toString('base64url')}:{}) };
 }
