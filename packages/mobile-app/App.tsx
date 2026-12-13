@@ -621,7 +621,8 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   const [webViewDebugLabel, setWebViewDebugLabel] = useState<string | null>(null);
   const [mobileDesktopStreamFullscreen, setMobileDesktopStreamFullscreen] = useState(false);
   const [remoteSessionCookieResetKey, setRemoteSessionCookieResetKey] = useState(0);
-  const [, setAppLifecycleState] = useState(AppState.currentState);
+  const [appLifecycleState, setAppLifecycleState] = useState(AppState.currentState);
+  const appBackgrounded = appLifecycleState === 'background';
   const [notificationsEnabled, setNotificationsEnabled] = useState(false);
   const [notificationChatTarget, setNotificationChatTarget] = useState<ActiveChatTarget | null>(
     null
@@ -2274,7 +2275,10 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       void logPushDiagnostic({ apiBaseUrl: API_BASE_URL, appVersion: APP_VERSION },
         `enrollment_${data.stage}`, data);
     };
-    if (!hasSession || isPublicLoginRequired || notificationEnrollmentPausedRef.current || !registeredRecipient ||
+    // The foreground event below rechecks the roster. Don't keep opening
+    // signed computer sessions and scheduling enrollment retries after Home.
+    // Receiving pushes, native replies and revocation have separate handlers.
+    if (appBackgrounded || !hasSession || isPublicLoginRequired || notificationEnrollmentPausedRef.current || !registeredRecipient ||
         notificationCatalogRef.current.accountId !== registeredRecipient.userEmail ||
         registeredRecipient.userEmail !== userEmail?.trim().toLowerCase()) return;
     const accountId = registeredRecipient.userEmail;
@@ -2446,7 +2450,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       controller.abort();
       if (retryTimer) clearTimeout(retryTimer);
     };
-  }, [registeredRecipient, notificationIdentityPinsKey, userEmail, hasSession,
+  }, [appBackgrounded, registeredRecipient, notificationIdentityPinsKey, userEmail, hasSession,
     remoteAuthBootstrapReady, isRestoringSession, isPublicLoginRequired,
     remoteDevicesAccountId, notificationDeviceIdsKey, notificationAvailabilityKey,
     accessTokenVersion, buildAuthHeaders, notificationEnrollmentRevision]);
@@ -3359,10 +3363,22 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 15000);
     const getRequestContext = () => ({ ...getNativeDeviceReadContext(), signal: controller.signal });
+    let visibility: ReturnType<typeof AppState.addEventListener> | undefined;
     try {
     const messageType = (message as { type?: unknown })?.type;
     if (messageType === 'nativeNotificationDeviceAction') {
       const action = parseMobileNotificationDeviceAction(message);
+      const readOnly = action.operation === 'chatMetadata' || action.operation === 'presentation' ||
+        action.operation === 'attentionSnapshot' || action.operation === 'listApprovals' || action.operation === 'readChat';
+      if (readOnly) {
+        // WebView suspension does not cancel requests already posted to native.
+        // Never interrupt a user decision, reply or task completion here.
+        if (AppState.currentState === 'background')
+          throw Object.assign(new Error('Notification view is hidden'), { status: 408 });
+        visibility = AppState.addEventListener('change', state => {
+          if (state === 'background') controller.abort();
+        });
+      }
       const original = getRequestContext();
       if (original.scopeId !== action.scopeId || !original.deviceIds.includes(action.deviceId)) {
         throw Object.assign(new Error('Verified notification computer unavailable'), { status: 403 });
@@ -3375,14 +3391,12 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       if (stored?.sessionToken && stored.serverPublicKey && stored.verifiedAccountId === original.accountId) {
         try { return await execute(); }
         catch (error) {
-          const readOnly = action.operation === 'chatMetadata' || action.operation === 'presentation' ||
-            action.operation === 'attentionSnapshot' || action.operation === 'listApprovals' || action.operation === 'readChat';
-          if (!readOnly || (error as { status?: unknown })?.status !== 401) throw error;
+          if (!readOnly || controller.signal.aborted || (error as { status?: unknown })?.status !== 401) throw error;
           refreshSession = true;
         }
       }
       if (!nativeEmployeeTool) throw Object.assign(new Error('Verified notification computer unavailable'), { status: 403 });
-      const key = JSON.stringify([original.accountId, action.deviceId, action.scopeId, refreshSession]);
+      const key = JSON.stringify([original.accountId, action.deviceId, action.scopeId, refreshSession, readOnly]);
       let pending = nativeDeviceRefreshRef.current.get(key);
       if (!pending) {
         pending = nativeEmployeeTool.ensureSession(action.deviceId, controller.signal, false, refreshSession);
@@ -3397,7 +3411,9 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
           current.signing !== original.signing || current.encryption !== original.encryption) {
         throw Object.assign(new Error('Verified notification account changed'), { status: 403 });
       }
-      return execute();
+      if (!readOnly) return execute();
+      // Keep the timeout and lifecycle subscription through the signed read.
+      return await execute();
     }
     if (messageType === 'nativeDeviceTaskCancel' || messageType === 'nativeDeviceTaskList') {
       const list = messageType === 'nativeDeviceTaskList';
@@ -3468,7 +3484,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     }
     assertCurrent();
     return await readMobileNativeDeviceRequest(message, getRequestContext);
-    } finally { clearTimeout(timer); }
+    } finally { visibility?.remove(); clearTimeout(timer); }
   }, [getNativeDeviceReadContext, buildAuthHeaders, persistRemoteSessionMap, nativeEmployeeTool]);
   const { handleWebViewMessage } = useMobileChatWebViewBridge({
     onNativeDeviceRead,
