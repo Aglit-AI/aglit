@@ -6,7 +6,7 @@ import { installMobileDevRefresh } from './config/mobile-dev-refresh';
 import { mobileNativeRuntimeBridge, privateNativeRuntimeBridge } from './api/private-native-runtime';
 import { startStartupTiming, reportStartupTiming } from './utils/startupTiming';
 import { installRendererErrorLogging, reportRendererError } from './utils/rendererErrors';
-import { Suspense, lazy } from 'react';
+import { Suspense, lazy, useSyncExternalStore } from 'react';
 import ReactDOM from 'react-dom/client';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
 
@@ -114,8 +114,26 @@ const isRemotePageMode =
   (isRemoteAccessPath && !isLocalDesktopRoute(startupPathname)) ||
   isRemoteBrowserRoutePath(startupPathname);
 const isLocalEmployeeSetupPath = startupPathname === '/setup/local-employee';
+// The phone can install its private runtime at WebView load end. Keep the
+// setup document mounted until then so remote startup cannot navigate it away.
+const webView = (window as Window & { ReactNativeWebView?: { postMessage?: unknown } }).ReactNativeWebView;
+const isPhoneSetupDocument = isLocalEmployeeSetupPath &&
+  !startupSearchParams.has('cloud') && startupSearchParams.get('login') !== '1' &&
+  (Boolean(mobileNativeRuntimeBridge()) ||
+    (startupSearchParams.get('client') === 'mobile' && typeof webView?.postMessage === 'function'));
+
+function subscribeToPhoneBridge(listener: () => void) {
+  window.addEventListener('aglitMobileBridgeReady', listener);
+  return () => window.removeEventListener('aglitMobileBridgeReady', listener);
+}
+
+function PhoneSetupDocument() {
+  const bridge = useSyncExternalStore(subscribeToPhoneBridge, mobileNativeRuntimeBridge);
+  return bridge ? <CustomerHostConsolePage /> : <div role="status">Connecting to this phone…</div>;
+}
+
 const isNativeSetupMode = isLocalEmployeeSetupPath
-  ? Boolean(getCustomerLocalSetupBridge())
+  ? isPhoneSetupDocument || Boolean(getCustomerLocalSetupBridge())
   :
   (Boolean(mobileNativeRuntimeBridge() || privateNativeRuntimeBridge()) &&
     !startupSearchParams.has('cloud') && startupSearchParams.get('login') !== '1' &&
@@ -329,7 +347,7 @@ root.render(
         </Suspense>
       ) : isNativeSetupMode ? (
         <Suspense fallback={<div role="status" className="flex min-h-screen items-center justify-center">Loading setup…</div>}>
-          <CustomerHostConsolePage />
+          {isPhoneSetupDocument ? <PhoneSetupDocument /> : <CustomerHostConsolePage />}
         </Suspense>
       ) : isTwoFactorMode ? (
         <BrowserRouter>
