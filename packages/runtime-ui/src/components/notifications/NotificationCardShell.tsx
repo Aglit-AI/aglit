@@ -84,7 +84,7 @@ export function NotificationCardHeader({ title, status, at, scope, identity, err
       const { deviceId, employeeId, sessionId } = scope!;
       const response = remoteNativeChat
         ? await requestNativeNotificationDeviceAction<Awaited<ReturnType<typeof runtimeAPI.instance.getChat>>>(
-          { deviceId, signal: AbortSignal.any([signal, AbortSignal.timeout(8_000)]) },
+          { deviceId, signal },
           { operation: 'chatMetadata', employeeId, sessionId })
         : await runtimeAPI.instance.getChat(sessionId, employeeId,
           { includeMessages: false, includeToolExecutions: false }, deviceId,

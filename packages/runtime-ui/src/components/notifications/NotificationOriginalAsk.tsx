@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
+import { hasNativeNotificationReview } from '@aglit-ai/public-api-client/browser-native-bootstrap';
 import { customerHostChatDeviceMatches } from '../../api/customer-host-transport';
 import { runtimeAPI } from '../../api/runtime-api';
 import { useTaskQueryIdentity } from '../../hooks/useTaskQueryIdentity';
@@ -147,7 +148,7 @@ async function readChatAsk(scope: OriginScope, signal: AbortSignal, getChat: Rea
 async function readTaskLineage(scope: ChatScope, taskId: string, signal: AbortSignal): Promise<TaskLineage> {
   const result = await executeTool({
     toolName: 'p1_task', args: { action: 'get', taskId }, ...scope, persistExecution: false,
-    signal: AbortSignal.any([signal, AbortSignal.timeout(8_000)]),
+    signal: hasNativeNotificationReview() ? signal : AbortSignal.any([signal, AbortSignal.timeout(8_000)]),
     x_aglit_ai_tool_reason: 'Read the task’s original request link',
   });
   const task = result.data?.task as TaskLineage | undefined;
