@@ -17,6 +17,7 @@ import { registerNativeChatReads } from './native-chat-read';
 import { captureInterruptedComputerUseChats, initializeComputerUse, isComputerUse, readComputerUseTrayState } from './computer-use';
 import { setComputerUseWindowMode } from './computer-use-window';
 import { getComputerUsePermissionStatus, requestComputerUsePermissions } from './computer-use-permissions';
+import { getComputerUseBrowserStatus, refreshComputerUseBrowserRegistration } from './computer-use-browser-setup';
 import { browserWarningIcon, configureComputerUseTray, setDesktopTrayIdentity } from './computer-use-tray';
 import { openComputerUseSetupTerminal } from './computer-use-setup-terminal';
 import { executeComputerUseControl, COMPUTER_USE_CONTROL_PATH } from '../api/src/services/sdk/computer-use-control';
@@ -5435,6 +5436,16 @@ let computerUseTrayRefresh: Promise<void> | undefined;
 let browserWarningTray: typeof statusTray;
 let changingTrayAccess = false;
 
+function updateBrowserWarning(tray: typeof statusTray, disconnected?: boolean) {
+  const warn = disconnected !== false;
+  if (warn === (browserWarningTray === tray)) return;
+  const image = warn ? browserWarningIcon() : getTrayIconImage();
+  if (!image) return;
+  tray.setImage(image);
+  browserWarningTray = warn ? tray : null;
+  console.warn('[Tray] Chrome extension warning:', disconnected === undefined ? 'status unavailable' : warn ? 'disconnected' : 'cleared');
+}
+
 const refreshComputerUseTrayMenu = () => {
   if (computerUseTrayRefresh) return computerUseTrayRefresh;
   const tray = statusTray;
@@ -5447,6 +5458,18 @@ const refreshComputerUseTrayMenu = () => {
   };
 
   computerUseTrayRefresh = (async () => {
+    if (miniComputerCliRuntime) {
+      // Guests have their own account, update and shutdown controls on the host.
+      const { connected } = await getComputerUseBrowserStatus();
+      if (statusTray !== tray) return;
+      const label = connected ? 'Chrome extension connected' : 'Chrome extension disconnected';
+      updateBrowserWarning(tray, !connected);
+      tray.setToolTip('Aglit Mini Computer — ' + label);
+      const items: Electron.MenuItemConstructorOptions[] = [{ label, enabled: false }];
+      if (!connected) items.push({ label: 'Run aglit browser setup in this VM', enabled: false });
+      tray.setContextMenu(Menu.buildFromTemplate(items));
+      return;
+    }
     const state = await readComputerUseTrayState?.().catch(error => {
       console.warn('[Tray] Could not read Computer Use tray state:', error);
       return undefined;
@@ -5481,15 +5504,7 @@ const refreshComputerUseTrayMenu = () => {
       }, 'Could not restart for the update.'),
       quit: () => app.quit(),
     };
-    const warn = !state || state.browserDisconnected;
-    if (warn !== (browserWarningTray === tray)) {
-      const image = warn ? browserWarningIcon() : getTrayIconImage();
-      if (image) {
-        tray.setImage(image);
-        browserWarningTray = warn ? tray : null;
-        console.warn('[Tray] Chrome extension warning:', !state ? 'status unavailable' : warn ? 'disconnected' : 'cleared');
-      }
-    }
+    updateBrowserWarning(tray, state?.browserDisconnected);
     configureComputerUseTray(tray, environment, actions, state, changingTrayAccess);
   })().catch(error => {
     console.warn('[Tray] Could not build the Computer Use tray menu:', error);
@@ -5505,7 +5520,7 @@ const refreshStatusTrayMenu = async (): Promise<void> => {
     return;
   }
 
-  if (isComputerUse()) {
+  if (isComputerUse() || miniComputerCliRuntime) {
     await refreshComputerUseTrayMenu();
     return;
   }
@@ -7712,6 +7727,14 @@ const scheduleActiveRuntimeStartup = (): void => {
 // browser integration. Chrome installation/reload remains the managed deploy's
 // separate browser readiness gate.
 function installManagedChromeExtensionResources(): void {
+  if (miniComputerCliRuntime) {
+    // Only the active generation may replace a retired native host or show a tray.
+    if (process.platform === 'darwin') {
+      try { refreshComputerUseBrowserRegistration(); }
+      catch { console.warn('[Mini Computer] Run aglit browser setup to restore Chrome registration.'); }
+    }
+    void initializeStatusTray().catch(() => console.warn('[Mini Computer] Chrome tray unavailable.'));
+  }
   // Run after active-generation admission in both Dev and packaged runtimes.
   void ensureConfiguredNativeBrowserExtension().catch(() => {
     console.warn('[NativeBrowserSetup] Automatic browser setup is pending; native browser acceptance remains open.');

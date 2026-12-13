@@ -245,7 +245,7 @@ async function createUi(interactive, prompts) {
         p.note(lines.filter(Boolean).join('\n'), 'Remote transport');
         return;
       }
-      if (value.product === 'Aglit Computer Use') {
+      if (value.product === 'Aglit Computer Use' || value.product === 'Aglit Mini Computer') {
         p.note([
           value.name && `Computer  ${clean(value.name)}`,
           value.email && `Account   ${clean(value.email)}`,
