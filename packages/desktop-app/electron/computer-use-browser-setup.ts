@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { Worker } from 'node:worker_threads';
 import { promisify } from 'node:util';
 import { browserExtensionRuntime } from '../api/src/utils/browser-extension-runtime';
 import { PathManager } from '../api/src/utils/path-manager';
@@ -81,11 +82,37 @@ function versionNewer(left: string, right: string): boolean {
   return false;
 }
 
-/** Ask the live extension, through its native bridge, which build Chrome is running. */
-async function liveExtension(): Promise<{ extensionId: string; version: string; browserPid?: number } | undefined> {
-  const { host } = browserExtensionRuntime();
-  let connection: Awaited<ReturnType<typeof host.resolveConnection>>;
-  try { connection = await host.resolveConnection(PathManager.getUserDataPath()); } catch { return undefined; }
+type Connection = Awaited<ReturnType<ReturnType<typeof browserExtensionRuntime>['host']['resolveConnection']>>;
+
+function resolveBrowserConnection(): Promise<Connection> {
+  const { host, resources } = browserExtensionRuntime();
+  const profile = PathManager.getUserDataPath();
+  if (process.platform !== 'win32') return host.resolveConnection(profile);
+
+  // The Windows host verifies directory, file, pipe and Chrome signature with
+  // synchronous PowerShell calls. Keep those checks off the Electron UI thread.
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(`
+      const { parentPort, workerData } = require('node:worker_threads');
+      require(workerData.host).resolveConnection(workerData.profile)
+        .then(connection => parentPort.postMessage(connection))
+        .catch(() => parentPort.postMessage(null));
+    `, { eval: true, workerData: { host: path.join(resources, 'browser-host.cjs'), profile } });
+    const fail = () => reject(new Error('Browser connection unavailable'));
+    worker.once('message', (value: Connection | null) => value ? resolve(value) : fail());
+    worker.once('error', fail);
+    worker.once('exit', fail);
+  });
+}
+
+// Share only an in-flight probe. A subsequent status request must check again.
+let pendingProbe: ReturnType<typeof probeExtension> | undefined;
+function liveExtension() {
+  return pendingProbe ??= probeExtension().finally(() => { pendingProbe = undefined; });
+}
+
+async function probeExtension(): Promise<{ extensionId: string; version: string; browserPid?: number } | undefined> {
+  const connection = await resolveBrowserConnection();
   const { OpenBrowserUseClient } = await import('open-browser-use-sdk');
   const session = 'managed-extension-refresh-' + randomUUID();
   const client = new OpenBrowserUseClient({ socketPath: connection.socketPath, sessionId: session, turnId: session, timeoutMs: 5000 });

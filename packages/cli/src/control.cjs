@@ -6,8 +6,7 @@ function control(configPath, action, fields = {}, sdkRequest, readTimeoutMs) {
   // Host serializes this fixed client for its verified guest Node transport.
   // Keep builtins inside the function so bundling cannot leave free aliases.
   const fs = require('node:fs'),net = require('node:net'),crypto = require('node:crypto');
-  // Bound status reads, including the extension probe; existing model-discovery behavior is unchanged.
-  const boundedStatusTimeoutMs = ['status', 'browser-status'].includes(action) ? readTimeoutMs : undefined;
+  const boundedStatusTimeoutMs = action === 'status' ? readTimeoutMs : undefined;
   if (boundedStatusTimeoutMs !== undefined && (!Number.isInteger(boundedStatusTimeoutMs) ||
       boundedStatusTimeoutMs < 1 || boundedStatusTimeoutMs > 30000))
     throw Error('Invalid native read timeout budget');
@@ -128,6 +127,8 @@ function control(configPath, action, fields = {}, sdkRequest, readTimeoutMs) {
     let buffer = '', authenticated = false, settled = false;
     // Model discovery and saves can wait for multiple provider catalogs.
     const timeoutMs = boundedStatusTimeoutMs !== undefined ? boundedStatusTimeoutMs
+      // Four Windows custody checks (10s each), native handshake and fallback inspection.
+      : action === 'browser-status' ? (process.platform === 'win32' ? 55000 : 12000)
       : action === 'models-list' && readTimeoutMs !== undefined ? readTimeoutMs
       // The authenticated publication read can spend 60 seconds on the device relay.
       : action === 'pipelines-cli-acceptance' ? 75_000
