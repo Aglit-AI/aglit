@@ -21,12 +21,13 @@
 // Exit code: 0 all pass, 1 a check failed.
 const { execFileSync, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
+const { workingTreeSnapshot } = require('./dev-source-snapshot.cjs');
 const os = require('node:os');
 const path = require('node:path');
 const { parseArgs } = require('node:util');
 const { values: flags } = parseArgs({ options: {
   json: { type: 'boolean' }, 'no-chat': { type: 'boolean' }, heal: { type: 'boolean' }, notify: { type: 'boolean' },
-  scheduled: { type: 'boolean' }, model: { type: 'string', default: 'gpt-6.2-sol' },
+  scheduled: { type: 'boolean' }, model: { type: 'string' },
 } });
 const loadLimit = cores => Math.min(20, Math.max(1, cores) * 1.5);
 const localLoadLimit = loadLimit(os.cpus().length);
@@ -157,10 +158,28 @@ PY`);
   }
   if (device.source) {
     const follow = json(part('follow'));
-    const behind = follow?.commit && target && follow.commit !== target;
-    // A commit that landed in the last 3 minutes is still travelling.
-    const ok = Boolean(follow?.commit) && (!behind || targetAge < 180);
-    add(device, 'follows dev-swarm', ok, follow?.commit ? 'at ' + follow.commit.slice(0, 10) + (behind ? ', origin/dev-swarm is ' + target.slice(0, 10) + ' (' + span(targetAge) + ' old)' : ' = origin/dev-swarm') + ', synced ' + span(age(follow.at)) + ' ago' : 'never synced');
+    // The working-tree follower records Agle's local merge commit. Its ID
+    // can differ even when it contains the published tip with the same tree.
+    const revision = follow?.commit;
+    const valid = value => typeof value === 'string' && /^[0-9a-f]{40}$/.test(value);
+    const git = (...args) => run('git', args, { cwd: root });
+    const merged = valid(target) && valid(revision) && revision !== target &&
+      follow.ref === 'working-tree' && git('rev-parse', 'HEAD').out === revision &&
+      git('merge-base', '--is-ancestor', target, revision).ok &&
+      git('diff', '--quiet', target, revision, '--').ok;
+    let synced = follow?.ref !== 'working-tree';
+    if (!synced && valid(follow.tree)) {
+      try { synced = workingTreeSnapshot('HEAD') === follow.tree; }
+      catch { /* An unreadable source snapshot cannot prove synchronization. */ }
+    }
+    const current = valid(revision) && valid(target) && (revision === target || merged);
+    // Allow a newly published commit up to three minutes to travel.
+    const ok = valid(revision) && valid(target) && synced && (current || targetAge < 180);
+    const detail = !valid(revision) ? 'no valid sync receipt' : !valid(target) ? 'origin/dev-swarm unavailable' :
+      'at ' + revision.slice(0, 10) + (merged ? ', includes origin/dev-swarm with identical committed files' :
+        current ? ' = origin/dev-swarm' : ', origin/dev-swarm is ' + target.slice(0, 10) + ' (' + span(targetAge) + ' old)') +
+      (synced ? '' : ', working files differ from the sync receipt') + ', synced ' + span(age(follow.at)) + ' ago';
+    add(device, 'follows dev-swarm', ok, detail);
     if (!ok) heal('Agle: restarted the source pusher for ' + device.name, () => { if (!kickstart(devices[0], 'ai.aglit.development.follow-' + device.name.toLowerCase()).ok) throw Error('kickstart refused'); });
   }
 
@@ -187,13 +206,14 @@ if (chatDue) {
     const running = results.find(row => row.device === device.name && row.check === 'app running')?.ok;
     if (!running) { add(device, 'probe chat', false, 'skipped: Dev app is not running'); continue; }
     const started = Date.now();
-    const sent = run('aglit-dev', ['chats', 'send', '--employee', device.employee, '--model', flags.model, '--message', 'Dev health probe. Reply with exactly DEV_HEALTH_OK and nothing else. Use no tools.'], { timeout: 150000 });
+    const sent = run('aglit-dev', ['chats', 'send', '--employee', device.employee, ...(flags.model ? ['--model', flags.model] : []), '--message', 'Dev health probe. Reply with exactly DEV_HEALTH_OK and nothing else. Use no tools.'], { timeout: 150000 });
     const chat = /Queued chat message: ([0-9a-f-]{36})/.exec(sent.out)?.[1];
     if (!chat) { add(device, 'probe chat', false, 'could not send: ' + (sent.err || sent.out).split('\n').slice(-2).join(' ').slice(0, 300)); continue; }
     run('aglit-dev', ['chats', 'wait', chat, '--employee', device.employee, '--timeout', '120'], { timeout: 140000 });
-    const reply = run('aglit-dev', ['chats', 'get', chat, '--employee', device.employee], { timeout: 60000 });
-    const ok = /DEV_HEALTH_OK/.test(reply.out);
-    add(device, 'probe chat', ok, ok ? flags.model + ' replied in ' + Math.round((Date.now() - started) / 1000) + ' s (chat ' + chat.slice(0, 8) + ')' : 'no reply in 120 s (chat ' + chat + '): ' + reply.out.split('\n').slice(-2).join(' ').slice(0, 200));
+    const reply = run('aglit-dev', ['chats', 'get', chat, '--employee', device.employee, '--json'], { timeout: 60000 });
+    const result = json(reply.out);
+    const ok = reply.ok && !result?.lastError && result?.messages?.[0]?.content?.trim() === 'DEV_HEALTH_OK';
+    add(device, 'probe chat', ok, ok ? (flags.model || 'Employee default') + ' replied in ' + Math.round((Date.now() - started) / 1000) + ' s (chat ' + chat.slice(0, 8) + ')' : 'no reply in 120 s (chat ' + chat + '): ' + (result?.lastError || 'no matching assistant reply'));
   }
 }
 
