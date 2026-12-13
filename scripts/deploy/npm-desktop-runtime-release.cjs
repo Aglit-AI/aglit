@@ -1081,12 +1081,30 @@ async function promote(context, channel, version) {
 function validateCleanup(packages, directory) {
   // Only redundant, fully published data copies are removed. The original signed
   // native output and private plan/inspection/qualification receipts are retained.
+  // Each validation pass is synchronous. Check all private Windows directories
+  // together, then confirm each identity again at use. Never reuse a proof
+  // across registry I/O or between the initial scan and the deletion pass.
+  const checked = new Map();
+  if (process.platform === 'win32') {
+    const paths = packages.flatMap(item => [item.directory, path.join(item.directory, 'runtime')]);
+    for (const file of paths) {
+      need(file.startsWith(directory + path.sep), 'NPM_RUNTIME_CLEANUP_SCOPE');
+      files.directory(file);
+      checked.set(file, stamp(fs.lstatSync(file, {bigint:true})));
+    }
+    require('./customer-controller-windows-custody.cjs').admitWindowsDirectoryBatch(paths, true);
+  }
+  const checkDirectory = file => {
+    if (process.platform !== 'win32') return files.directory(file, true);
+    files.directory(file);
+    need(checked.get(file) === stamp(fs.lstatSync(file, {bigint:true})), 'NPM_RUNTIME_CLEANUP_CHANGED');
+  };
   for (const item of packages) {
-    unchangedPackage(item); files.directory(item.directory, true);
+    unchangedPackage(item); checkDirectory(item.directory);
     need(item.directory.startsWith(directory + path.sep) && fs.realpathSync(item.directory) === item.directory, 'NPM_RUNTIME_CLEANUP_SCOPE');
     const allowed = new Set(['package.json', 'runtime', 'npmrc', 'registry-source.tgz', 'publication.json', 'aglit-ai-cli-' + item.manifest.version + '.tgz']);
     const entries = fs.readdirSync(item.directory); need(entries.every(name => allowed.has(name)), 'NPM_RUNTIME_CLEANUP_UNKNOWN_OUTPUT');
-    const runtime = path.join(item.directory, 'runtime'); files.directory(runtime, true);
+    const runtime = path.join(item.directory, 'runtime'); checkDirectory(runtime);
     need(same(fs.readdirSync(runtime), [path.basename(item.payloads[0].path)]), 'NPM_RUNTIME_CLEANUP_PAYLOAD');
     for (const file of [path.join(runtime, path.basename(item.payloads[0].path)), ...entries.filter(name => name !== 'runtime').map(name => path.join(item.directory, name))]) {
       const stat = fs.lstatSync(file); need(stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1 && (typeof process.getuid !== 'function' || stat.uid === process.getuid()) && fs.realpathSync(file) === file, 'NPM_RUNTIME_CLEANUP_FILE');
