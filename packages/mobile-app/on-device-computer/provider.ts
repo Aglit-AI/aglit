@@ -772,11 +772,27 @@ export class MobileCodexAdapter {
       throw new Error('Connect this computer’s ChatGPT account before starting voice.');
     await this.prepareThread(model, assistant, signal, true, systemPrompt);
     const thread = this.thread!;
+    // Voice needs a thread reference before its first transcript arrives.
+    if (this.session.threadId !== thread.id) {
+      await this.persistNativeThread(thread.id, assistant);
+      if (signal.aborted || this.thread !== thread || thread.generation !== connection.generation)
+        throw new Error('Voice start was cancelled.');
+      await this.bindSessionThread(thread.id);
+    }
     if (signal.aborted || this.thread !== thread || thread.generation !== connection.generation)
       throw new Error('Voice start was cancelled.');
     this.releaseVoice();
     this.releaseVoiceEvents = connection.watchVoiceThread(thread.id);
     return thread.id;
+  }
+
+  private async bindSessionThread(threadId: string) {
+    const session = this.session;
+    if (!session || session.threadId === threadId) return;
+    if (this.thread?.id !== threadId || this.thread.generation !== connection.generation)
+      throw new Error('Provider account changed');
+    await session.publish({ type: 'thread', threadId });
+    session.threadId = threadId;
   }
 
   private voiceChatTitle(assistant: string) {
@@ -792,10 +808,11 @@ export class MobileCodexAdapter {
     } catch (error) {
       // Older bridges reject this method before reaching the native engine.
       // Remember the capability for this generation only.
-      if (!(error instanceof Error) || (error as Error & { code?: number }).code !== -32601) throw error;
+      if (!(error instanceof Error) || ((error as Error & { code?: number }).code !== -32601 &&
+          !/failed to index thread name: try_lock\(\) not supported/i.test(error.message))) throw error;
       if (generation !== connection.generation) throw new Error('Provider account changed');
       threadNamingUnavailableGeneration = generation;
-      reportMobileDevVoice('thread-title-unsupported', { method: 'thread/name/set', code: -32601 });
+      reportMobileDevVoice('thread-title-unsupported', { method: 'thread/name/set', code: (error as Error & { code?: number }).code ?? null });
       return false;
     }
   }
@@ -882,17 +899,9 @@ export class MobileCodexAdapter {
           );
         }
       }
-      if (!opening.threadId && this.session) {
-        // The native engine defers creating a rollout until a durable write.
-        // Do not save an empty thread pointer before a first turn can fail.
-        if (generation !== connection.generation || provider !== connection.provider) throw new Error('Provider account changed');
-        throwIfMobileAborted(signal);
-        if (!await this.persistNativeThread(result.thread.id, assistant))
-          throw new MobileComputerInterruptedError('Update Aglit to save model history on this phone. Your message was saved and was not sent.');
-      }
+      throwIfMobileAborted(signal);
       if (generation !== connection.generation || provider !== connection.provider) throw new Error('Provider account changed');
       this.thread = { id: result.thread.id, model, assistant, tools: visible, generation: connection.generation, catalogue: startParams.dynamicTools };
-      if (this.session) { this.session.threadId = result.thread.id; await this.session.publish({ type: 'thread', threadId: result.thread.id }); }
     }
     return { generation, provider };
   }
@@ -937,8 +946,14 @@ export class MobileCodexAdapter {
       reply: (id, result) => connection.reply(id, result),
       // Speech cards come from the realtime transcript. The backing turn's
       // delegation envelope is internal input, not another spoken user message.
-      publish: event => mode.observeTurnId && event.type === 'user_message' ? Promise.resolve()
-        : this.session?.publish(event.type === 'user_message' ? { ...event, text: visibleUserMessage(event.text) } : event) ?? Promise.resolve(),
+      publish: async event => {
+        if (!this.session || (mode.observeTurnId && event.type === 'user_message')) return;
+        // The first native output proves the turn got past submission. Persist
+        // its ID in the ordered event queue, before messages or tool effects.
+        // An empty thread has no rollout and Android cannot lock the title index.
+        await this.bindSessionThread(threadId);
+        await this.session.publish(event.type === 'user_message' ? { ...event, text: visibleUserMessage(event.text) } : event);
+      },
       progress: () => execution?.progress(),
       firstResponse: () => timing?.mark('first_response'),
       started: () => timing?.mark('turn_started'),
