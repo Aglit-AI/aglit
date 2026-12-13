@@ -311,13 +311,18 @@ async function releaseManifests(cli, offeredRuntime) {
   result.push({...runtime, installName: name});
   const entries = Object.entries(runtime.dependencies || {});
   need(entries.length > 0 && entries.length <= 64, 'Runtime part dependencies are unavailable');
-  for (let index = 0; index < entries.length; index++) {
+  // Fetch small, independently pinned manifests in order-preserving batches.
+  const readPart = async index => {
     const installName = name + '-part-' + String(index).padStart(2, '0');
     const version = aliased ? runtime.version + '.part-' + String(index).padStart(2, '0') : nativeVersion;
     need(runtime.dependencies[installName] === (aliased ? 'npm:@aglit-ai/cli@' : '') + version, 'Runtime part alias or pin differs');
     const part = await manifest(aliased ? '@aglit-ai/cli' : installName, version);
     need(part.version === version && !Object.keys(part.dependencies || {}).length, 'Runtime part package differs');
-    result.push({...part, installName});
+    return {...part, installName};
+  };
+  for (let start = 0; start < entries.length; start += 4) {
+    const batch = entries.slice(start, start + 4).map((_, offset) => readPart(start + offset));
+    result.push(...await Promise.all(batch));
   }
   return result;
 }

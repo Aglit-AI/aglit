@@ -1077,6 +1077,8 @@ private func postKeyboardEvent(_ event: CGEvent, pid: Int32?, forceHid: Bool = f
 // A 2 ms phase interval preserves distinct down/up events while keeping fast typing responsive.
 private let hidTypingKeyPhaseDelayMicroseconds: useconds_t = 2_000
 
+private let literalTypingCharacterDelayMicroseconds: useconds_t = 2_000
+
 private func typeText(_ text: String, pid: Int32? = nil, forceHid: Bool = false,
                       phaseDelayMicroseconds: useconds_t = hidTypingKeyPhaseDelayMicroseconds) {
     let source = forceHid ? try? inputEventSource() : nil
@@ -1111,6 +1113,10 @@ private func typeText(_ text: String, pid: Int32? = nil, forceHid: Bool = false,
                 postKeyboardEvent(up, pid: pid, forceHid: forceHid)
             }
         }
+        // Events posted back to back overflow the receiving app's queue and a
+        // character is lost about every 52 ("~/.local/bin" arrived as "~/.local/bn"
+        // in a Production demo guest on 2026-12-13). Give each one time to land.
+        usleep(literalTypingCharacterDelayMicroseconds)
     }
 }
 
