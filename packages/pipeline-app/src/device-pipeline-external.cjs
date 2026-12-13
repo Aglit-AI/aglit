@@ -207,7 +207,18 @@ function createExternalNodeService(deps,options){
     saveRow(row);
     if(await releaseParentCustody(row)){recordClosedCommand(row);save();}
   }
-  async function observe(row){
+  // The controller tick and a receipt or log read can see the same terminal
+  // command. Only one may close its parent lease and persist the outcome.
+  const commandObservations=new Map();
+  function observe(row){
+    if(row.kind!=='command')return observeOnce(row);
+    const current=commandObservations.get(row.id);
+    if(current)return current;
+    const work=observeOnce(row).finally(()=>commandObservations.delete(row.id));
+    commandObservations.set(row.id,work);
+    return work;
+  }
+  async function observeOnce(row){
     if(held.has(row.id)&&closedCapacityHistory(row,deps.stateRoot,deps.read))return closeCapacityLimit(row);
     // Older runners recorded this joined source-preparation check as uncertain.
     // It precedes creation of the command attempt and any native execution.
@@ -664,7 +675,7 @@ function createExternalNodeService(deps,options){
     }
     const row=readRow(id),grant=authorization(row.authorizationId,true);verify(grant,verified,verified.authorizationId);
     if(typeof selector==='object'&&['authorizationId','runId','nodeKey','sourceAttemptId'].some(key=>row[key]!==selector[key]))throw Error('Original native admission receipt binding changed');
-    await observe(row);return publicReceipt(row);
+    await observe(row);return publicReceipt(readRow(id));
   }
   async function getExternalNodeLog(id,verified){const receipt=await getExternalNodeReceipt(id,verified),row=readRow(receipt.id),snapshot=row.hostLog||(row.attemptDirectory?deps.read(path.join(row.attemptDirectory,'log.json'),null):null);
     return snapshot?{...snapshot,available:true}:{available:false,chunks:[],complete:false,truncated:false};}
