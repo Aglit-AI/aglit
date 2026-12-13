@@ -92,7 +92,7 @@ export function useHandoffHistory(session: SessionConversation, pageSize: number
         messageOffset: boundary?.messageOffset,
         toolExecutionOffset: boundary?.toolOffset,
         messageCursor: boundary?.cursor,
-      }, source.deviceId, { signal: controller.signal, timeoutMs: 12000, revalidateAuthorization: protectedRead }), {
+      }, source.deviceId, { signal: controller.signal, timeoutMs: 30_000, revalidateAuthorization: protectedRead }), {
         deviceId: source.deviceId, signal: controller.signal, isCurrent: scopeIsCurrent,
         onReconnect: () => write({ ...current, loading: true, failed: false, reconnecting: true }),
       });
