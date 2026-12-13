@@ -335,6 +335,7 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
   }, [localVoice]);
 
   const computerDocument = useMemo(() => computers ? createComputerDocumentBridge({ origin, token: secret, computers,
+    notificationsVisible: () => activeRef.current && AppState.currentState === 'active' && Boolean(host.current.document),
     current: () => host.current.live && authority.current.authorized && authority.current.runtime === nativeRuntime,
     send: script => ref.current?.injectJavaScript(script),
   }) : null, [computers, origin, secret, nativeRuntime]);

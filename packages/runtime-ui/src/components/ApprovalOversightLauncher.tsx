@@ -54,7 +54,7 @@ export function ApprovalOversightLauncher({
   // open: what another window or a teammate clears leaves the bell and the list at once.
   // A hidden tab lets go and catches up from the first frame when it is shown again.
   const visible = useDocumentVisibility();
-  const { items, todoChats, reviewChats, pendingCount, loading, incomplete, failedChecks, hasDevices, hasConfirmedCount, lastContact, refresh, retryFailedChecks, scope } =
+  const { items, todoChats, reviewChats, pendingCount, loading, incomplete, privatePhone, rosterNotice, failedChecks, hasDevices, hasConfirmedCount, lastContact, refresh, retryFailedChecks, scope } =
     useNotificationActionCount(devices, { live: true, paused: !visible, panelOpen: open });
   const needsAccess = (status?: number) => status === 401 || status === 403 || status === 428;
   const access = failedChecks.filter(check => needsAccess(check.status)).map(check => check.name);
@@ -62,11 +62,14 @@ export function ApprovalOversightLauncher({
   const unavailable = failedChecks.filter(check => check.unavailable && !needsAccess(check.status) &&
     check.status !== 400 && check.status !== 426).map(check => check.name);
   const partial = failedChecks.filter(check => !check.unavailable).map(check => check.name);
-  const live = visible;
+  // Release and fleet catalogs require the Console's remote account transport.
+  // They must not turn a verified phone chat inventory into a failed check.
+  const live = visible && !privatePhone;
   const pipelines = usePipelineNotices(live);
   const pipelineNotice = pipelines.checking ? 'Checking release notifications…'
     : pipelines.incomplete ? 'Some release notifications couldn’t be checked. Retrying automatically.' : '';
   const checkNotice = [
+    rosterNotice,
     pipelineNotice,
     access.length ? `Check your access and device verification for ${access.join(', ')}.` : '',
     incompatible.length ? `Update the mobile app to retry notifications from ${incompatible.join(', ')}.` : '',
@@ -159,10 +162,10 @@ export function ApprovalOversightLauncher({
         attentionState={attentionState}
         loading={loading}
         teamInvitations={teamInvitations}
-        notice={!teamInvitations.hasAccount
+        notice={!privatePhone && !teamInvitations.hasAccount
           ? 'Sign in to check team invitations and requests from your computers.'
           : !hasDevices ? 'No connected computers are available to review requests.' : checkNotice}
-        onRetryChecks={teamInvitations.hasAccount && incomplete ? retryFailedChecks : undefined}
+        onRetryChecks={(privatePhone || teamInvitations.hasAccount) && incomplete ? retryFailedChecks : undefined}
         onDecision={(row, action, reason) => sendApprovalDecision(row, action,
           () => runtimeAPI.decideApprovalOversight(row, action, reason))}
         onResolved={() => void refresh()}
