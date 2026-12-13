@@ -38,10 +38,9 @@ import { HomeHeroTerrain } from './HomeHeroTerrain';
 import './HomeLandingHero.css';
 import './HomeAppearance.css';
 import aglitWordmark from '../../../runtime-ui/src/components/aglit/aglit-wordmark.svg?inline';
-import { SetupInstructions } from './DownloadPage';
-import { webMarketingHeadline } from '../content/marketingSeo';
+import { cliSetup, homeMarketing, webMarketingHeadline } from '../content/marketingSeo';
 import { HomeSectionDepth } from './HomeSectionDepth';
-import { HomeHeroNavigation, HomeNextSection } from '../components/HomeHeroActions';
+import { HomeHeroInstallCommand, HomeHeroNavigation, HomeNextSection } from '../components/HomeHeroActions';
 import {
   APP_CHAT_BASE_URL,
   API_BASE_URL,
@@ -1836,8 +1835,9 @@ function MarketingHomePage() {
             <div className="home-hero-copy">
               <h1 className="home-hero-title" id="home-hero-title">{webMarketingHeadline}</h1>
               <p className="home-hero-description">
-                Watch an agent work on a shared desktop. Take over when it gets stuck, then hand the same session back.
+                {homeMarketing.description}
               </p>
+              <HomeHeroInstallCommand />
             </div>
             <HomeHeroNavigation
               consoleHref={getAppEntryUrl()}
@@ -1847,18 +1847,26 @@ function MarketingHomePage() {
             />
             <HomeHeroTerrain />
           </div>
-          <HomeNextSection id="try-aglit" label="Setup" className="home-hero-next" />
+          <HomeNextSection id="example-workflow" label="Process Supervision" className="home-hero-next" />
         </section>
-
-        <SetupInstructions />
 
         <Suspense fallback={null}><HomeProductTour onRequestDemo={() => openRequestDemoFlow('demo')} /></Suspense>
 
-        <section className="w-full max-w-6xl px-4 pb-20 pt-10 sm:px-6">
+        <section id="try-aglit" aria-labelledby="try-aglit-title" className="w-full max-w-6xl px-4 pb-20 pt-10 sm:px-6">
+          <h2 id="try-aglit-title" className="home-try-title">Put your first virtual employee to work.</h2>
+          <p className="mb-7 mt-3 max-w-xl text-neutral-600">Choose where your employee works and what it can access.</p>
           <div className="grid gap-4 md:grid-cols-2">
-            <div id="request-a-demo" className="flex flex-col items-start gap-4 rounded-2xl border border-[var(--aglit-color-border)] bg-[var(--aglit-color-surface)] text-[var(--aglit-color-text)] p-6 md:col-span-2 md:p-8">
+            <div className="grid min-w-0 gap-4 rounded-2xl border border-black/10 bg-white p-6 md:col-span-2 md:grid-cols-[1fr_1.2fr] md:items-center md:p-8">
+              <div>
+                <h3 className="text-2xl font-semibold tracking-tight">Set up a virtual employee</h3>
+                <p className="mt-2 text-neutral-600">Run the Aglit CLI installer in Terminal on an Apple silicon Mac or PowerShell on a Windows x64 PC. Choose local use or sign in to connect your phone.</p>
+                <Link to={cliSetup.href} className="mt-3 inline-block text-sm font-semibold underline underline-offset-4">{cliSetup.label}</Link>
+              </div>
+              <HomeHeroInstallCommand />
+            </div>
+            <div id="request-a-demo" className="flex flex-col items-start gap-4 rounded-2xl border border-black/10 bg-white p-6 md:col-span-2 md:p-8">
               <h3 id="enterprise-solutions" className="text-2xl font-semibold tracking-tight">Request a custom demo</h3>
-              <p className="text-[var(--aglit-color-secondary)]">See how an operator can take control of a team computer while a teammate watches the live desktop. We’ll use sample data for the walkthrough.</p>
+              <p className="text-neutral-600">See how an operator can take control of a team computer while a teammate watches the live desktop. We’ll use sample data for the walkthrough.</p>
               <Link to="/docs/#self-hosting" className="text-sm font-semibold underline underline-offset-4">Self-hosting guide</Link>
               <button type="button" onClick={() => openRequestDemoFlow('demo')}
                 className="mt-auto rounded-lg border border-[var(--aglit-color-border)] px-4 py-2 text-sm font-semibold text-[var(--aglit-color-text)] hover:bg-[var(--aglit-color-raised)]">
