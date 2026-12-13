@@ -1,4 +1,5 @@
 import { createRuntimeApiClient, RuntimeApiEndpoint, type RuntimeApi } from '@aglit-ai/types';
+import { poolMemberProtocol, requestProtocol, type SharingProtocol } from '@aglit-ai/runtime-api/provider/provider-sharing';
 import * as Crypto from 'expo-crypto';
 import { createMobileCodexMemories } from './mobileCodexMemories';
 import type { MobileEmployee } from './personalTeamTasks';
@@ -162,7 +163,8 @@ export function createMobileSharedCodexModels(
       return connections;
     },
     async streamPool(connectionId: string, body: RuntimeApi.ModelResponseRequest, signal: AbortSignal,
-      receive: (payload: unknown) => void | Promise<void>, sessionId: string, provider?: string) {
+      receive: (payload: unknown, protocol: SharingProtocol) => void | Promise<void>, sessionId: string, provider?: string,
+      translatedMessages?: unknown) {
       if (!/^local:team-pool:[a-f0-9]{32}$/.test(connectionId) || !validId(body.model, 128) ||
           !validId(sessionId, 256)) throw new Error('Invalid team pool selection');
       const scoped = getContext();
@@ -191,13 +193,29 @@ export function createMobileSharedCodexModels(
       if (current.accountId !== scoped.accountId || current.scopeId !== scoped.scopeId || signal.aborted)
         throw new Error('Shared model account changed');
       let completedResponse: string | undefined;
-      await api.streamTeamPoolAccount(upstream.deviceId, pool.teamId, upstream.connectionId, body, signal, async payload => {
+      // Resolve the wire format only after matching the signed manifest and
+      // original route. Never trust a protocol hint from the Responses body.
+      const protocol = poolMemberProtocol(upstream.connectionId);
+      if (requestProtocol(body) !== 'responses') throw Error('Invalid local model request protocol');
+      let requestBody = body;
+      if (protocol === 'anthropic-messages') {
+        if (selectedProvider !== 'claude' || previousId != null ||
+            !translatedMessages || typeof translatedMessages !== 'object' ||
+            !('model' in translatedMessages) || translatedMessages.model !== body.model ||
+            !('messages' in translatedMessages) || !Array.isArray(translatedMessages.messages) ||
+            !('stream' in translatedMessages) || translatedMessages.stream !== true)
+          throw Error('Claude needs a complete Messages request from this phone');
+        requestBody = { model: body.model, input: translatedMessages, stream: true,
+          metadata: { aglit_protocol: protocol, path: 'messages', anthropic_version: '2023-06-01' } } as unknown as RuntimeApi.ModelResponseRequest;
+      }
+      await api.streamTeamPoolAccount(upstream.deviceId, pool.teamId, upstream.connectionId, requestBody, signal, async payload => {
         if (payload && typeof payload === 'object' && '_aglitSse' in payload && payload._aglitSse === 2 && 'data' in payload) {
           const event = payload.data as { type?: unknown; response?: { id?: unknown } } | undefined;
           if (event?.type === 'response.completed' && validId(event.response?.id)) completedResponse = event.response.id;
         }
-        await receive(payload);
+        await receive(payload, protocol);
       });
+      if (protocol === 'anthropic-messages') rememberRoute(routeKey(null), upstream);
       if (completedResponse) {
         rememberRoute(routeKey(null), upstream);
         rememberRoute(routeKey(completedResponse), upstream);

@@ -772,9 +772,6 @@ export class MobileCodexAdapter {
       throw new Error('Connect this computer’s ChatGPT account before starting voice.');
     await this.prepareThread(model, assistant, signal, true, systemPrompt);
     const thread = this.thread!;
-    // Native Codex delays an empty thread's rollout until a durable operation.
-    // Saving its existing chat title flushes it without inventing a model turn.
-    await this.persistVoiceThread(thread.id, assistant);
     if (signal.aborted || this.thread !== thread || thread.generation !== connection.generation)
       throw new Error('Voice start was cancelled.');
     this.releaseVoice();
@@ -786,15 +783,15 @@ export class MobileCodexAdapter {
     return (this.session?.getChatTitle?.().trim() || 'Chat with ' + assistant).slice(0, 100);
   }
 
-  private async persistVoiceThread(threadId: string, assistant: string): Promise<boolean> {
+  private async persistNativeThread(threadId: string, assistant: string): Promise<boolean> {
     const generation = connection.generation;
     if (threadNamingUnavailableGeneration === generation) return false;
     try {
       await this.harness.renameThread(threadId, this.voiceChatTitle(assistant));
       return true;
     } catch (error) {
-      // Older signed bridges reject this method before reaching Codex. Keep
-      // their original live runner usable; no other persistence error is optional.
+      // Older bridges reject this method before reaching the native engine.
+      // Remember the capability for this generation only.
       if (!(error instanceof Error) || (error as Error & { code?: number }).code !== -32601) throw error;
       if (generation !== connection.generation) throw new Error('Provider account changed');
       threadNamingUnavailableGeneration = generation;
@@ -872,10 +869,26 @@ export class MobileCodexAdapter {
       try { result = await this.harness.openThread(opening); }
       catch (error) {
         if (!opening.threadId || !(error instanceof Error) || !/no rollout found for thread/i.test(error.message)) throw error;
-        // Repair an earlier live, unsaved voice thread using that exact ID.
+        // Repair a live but unsaved thread using that exact ID.
         // If it is no longer loaded, native rename fails; never fork or replace it.
-        if (!await this.persistVoiceThread(opening.threadId, assistant)) throw error;
-        result = await this.harness.openThread(opening);
+        try {
+          if (!await this.persistNativeThread(opening.threadId, assistant)) throw error;
+          result = await this.harness.openThread(opening);
+        } catch (repairError) {
+          if (!(repairError instanceof Error) ||
+              !/no rollout found|thread not found|thread .*not (?:loaded|found)|unknown thread/i.test(repairError.message)) throw repairError;
+          throw new MobileComputerInterruptedError(
+            'This phone could not reopen the saved model history. Your messages and files are still here. Choose another model account in Chat settings to continue with fresh model context. Earlier messages will not be resent.'
+          );
+        }
+      }
+      if (!opening.threadId && this.session) {
+        // The native engine defers creating a rollout until a durable write.
+        // Do not save an empty thread pointer before a first turn can fail.
+        if (generation !== connection.generation || provider !== connection.provider) throw new Error('Provider account changed');
+        throwIfMobileAborted(signal);
+        if (!await this.persistNativeThread(result.thread.id, assistant))
+          throw new MobileComputerInterruptedError('Update Aglit to save model history on this phone. Your message was saved and was not sent.');
       }
       if (generation !== connection.generation || provider !== connection.provider) throw new Error('Provider account changed');
       this.thread = { id: result.thread.id, model, assistant, tools: visible, generation: connection.generation, catalogue: startParams.dynamicTools };

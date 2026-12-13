@@ -14,9 +14,13 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	claude "github.com/router-for-me/CLIProxyAPI/v8/internal/translator/claude/openai/responses"
 )
 
 const poolRequestLimit = 8 << 20
+
+var errPoolRefused = errors.New("model account refused request")
 
 type poolResponseTransport func(context.Context, json.RawMessage, func(string) error) error
 
@@ -72,6 +76,11 @@ func poolResponses(authority, bearer string, dispatch poolResponseTransport) htt
 		})
 		if !started {
 			writer.Header().Set("Content-Type", "application/json")
+			if errors.Is(err, errPoolRefused) {
+				writer.WriteHeader(http.StatusUnprocessableEntity)
+				_, _ = io.WriteString(writer, `{"error":{"message":"The selected model account declined the request. Check the account on the sharing computer."}}`)
+				return
+			}
 			writer.WriteHeader(http.StatusBadGateway)
 			_, _ = io.WriteString(writer, `{"error":{"message":"Model Account Pool unavailable"}}`)
 		} else if err != nil && request.Context().Err() == nil {
@@ -92,6 +101,7 @@ type poolLoopback struct {
 type poolJob struct {
 	ID   uint64          `json:"id"`
 	Body json.RawMessage `json:"body"`
+	Messages json.RawMessage `json:"messages,omitempty"`
 	ctx  context.Context
 	feed chan poolFrame
 }
@@ -120,6 +130,16 @@ func poolRefused(code string) *C.char {
 
 func (loop *poolLoopback) dispatch(ctx context.Context, body json.RawMessage, emit func(string) error) error {
 	job := &poolJob{ID: poolSequence.Add(1), Body: body, ctx: ctx, feed: make(chan poolFrame)}
+	// Prepare an alternative representation for the signed account selector.
+	// A model name alone never selects a connection or its wire protocol.
+	var request struct { Model string `json:"model"` }
+	if json.Unmarshal(body, &request) == nil && strings.HasPrefix(request.Model, "claude-") {
+		translated, err := claude.ConvertOpenAIResponsesRequestToClaude(request.Model, body, true)
+		if err == nil && len(translated)+len(body) <= poolRequestLimit {
+			job.Messages = translated
+		}
+	}
+	var translation any // namespaced tool mapping belongs to this request only
 	loop.jobs.Store(job.ID, job)
 	defer loop.jobs.Delete(job.ID)
 	select {
@@ -132,12 +152,25 @@ func (loop *poolLoopback) dispatch(ctx context.Context, body json.RawMessage, em
 		case frame := <-job.feed:
 			switch frame.status {
 			case 0:
+				// Only the native dispatcher adds this prefix, after verifying
+				// the owner's encrypted Messages event. No raw SSE metadata.
+				if data, ok := strings.CutPrefix(frame.chunk, "anthropic-messages:"); ok {
+					if job.Messages == nil || !json.Valid([]byte(data)) {
+						return errors.New("invalid Messages stream")
+					}
+					for _, event := range claude.ConvertClaudeResponseToOpenAIResponses(ctx, request.Model, body, job.Messages, []byte("data: "+data), &translation) {
+						if len(event) == 0 { continue }
+						if err := emit(string(event)); err != nil { return err }
+					}
+					continue
+				}
 				if err := emit(frame.chunk); err != nil {
 					return err
 				}
 			case 1:
 				return nil
 			default:
+				if frame.status == 2 && frame.chunk == "refused" { return errPoolRefused }
 				return errors.New("pool dispatcher failed")
 			}
 		case <-ctx.Done():
