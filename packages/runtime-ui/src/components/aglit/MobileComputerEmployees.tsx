@@ -4,8 +4,6 @@ import { useEffect, useMemo, useState } from 'react';
 import { resolveEmployeeDesktopPreview } from './EmployeeStreamThumbnail';
 import { getMobileComputersBridge, parseMobileRemoteEmployeeSelection, type MobileComputerPage, type MobileComputersBridge, type MobileRemoteEmployee } from '../../../../host-setup-shared/src/contracts/mobile-computers';
 import { ComputerEmployeeOptions, type ComputerEmployeeOption, type ComputerEmployeeSource } from './ComputerEmployeeOptions';
-import { localDeviceId } from '../../api/local-device-transport';
-import { useRemoteRouteStore } from '../../stores/remoteRouteStore';
 
 const remoteOptions = new WeakMap<MobileComputersBridge, ComputerEmployeeOption[]>();
 const localOptions = new WeakMap<MobileComputersBridge, ComputerEmployeeOption[]>();
@@ -62,13 +60,10 @@ export function MobileComputerEmployees({ onClose, includeRemote = true, showLoc
         return { computers };
       },
       ...(showLocalManagement && bridge.create && !bridge.listOther ? { create: () => bridge.create!() } : {}),
-      // When the phone's on-device runtime is published into this Console, open it in place
-      // like any other device instead of swapping to the separate native page.
-      select: async id => {
-        const phoneDeviceId = localDeviceId();
-        if (!phoneDeviceId) return bridge.select({ id });
-        useRemoteRouteStore.getState().pushRoute({ deviceId: phoneDeviceId, view: 'new-chat', sessionId: null, mode: 'text', employeeId: null, sessionInitEmployeeId: null });
-      },
+      // The in-Console device transport can answer API reads, but it cannot
+      // present the phone desktop. Select the saved computer by its own ID so
+      // native can restore its workspace and terminal, including after restart.
+      select: id => bridge.select({ id }),
       ...(showLocalManagement && bridge.edit ? { edit: (id: string) => bridge.edit!({ id }) } : {}),
     };
     const other: ComputerEmployeeSource[] = showLocalManagement && bridge.listOther ? [{
