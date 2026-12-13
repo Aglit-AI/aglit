@@ -83,12 +83,17 @@ const OFFLINE_AFTER_MS = 5 * 60_000;
 
 export function deviceNotices(
   devices: readonly HealthDevice[], now: number, destination: (deviceId: string) => string,
+  lastContact: ReadonlyMap<string, number>, monotonicNow: number,
 ): OperationalNotice[] {
   return devices.flatMap((device): OperationalNotice[] => {
     const deviceId = device.device_id;
     const heartbeat = Date.parse(device.last_heartbeat ?? '');
     const href = destination(deviceId);
     if (device.availability === 'offline' && now - heartbeat >= OFFLINE_AFTER_MS) {
+      // A delayed fleet registration cannot establish five minutes offline
+      // while the same computer is answering private notification reads.
+      const contact = lastContact.get(deviceId);
+      if (contact !== undefined && contact <= monotonicNow && monotonicNow - contact < OFFLINE_AFTER_MS) return [];
       const kind = 'employee_unreachable';
       return [{ kind, key: JSON.stringify([kind, deviceId, device.last_heartbeat]), title: device.name,
         detail: 'This computer has been offline for at least five minutes. Check its power and network connection.',

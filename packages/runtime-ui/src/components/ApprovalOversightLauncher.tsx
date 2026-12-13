@@ -54,7 +54,7 @@ export function ApprovalOversightLauncher({
   // open: what another window or a teammate clears leaves the bell and the list at once.
   // A hidden tab lets go and catches up from the first frame when it is shown again.
   const visible = useDocumentVisibility();
-  const { items, todoChats, reviewChats, pendingCount, loading, incomplete, failedChecks, hasDevices, hasConfirmedCount, refresh, scope } =
+  const { items, todoChats, reviewChats, pendingCount, loading, incomplete, failedChecks, hasDevices, hasConfirmedCount, lastContact, refresh, scope } =
     useNotificationActionCount(devices, { live: true, paused: !visible });
   const unavailable = failedChecks.filter(check => check.unavailable).map(check => check.name);
   const partial = failedChecks.filter(check => !check.unavailable).map(check => check.name);
@@ -75,7 +75,8 @@ export function ApprovalOversightLauncher({
   });
   const snapshot = health.isError ? undefined : health.data?.snapshot;
   const operational = [...pipelines.notices, ...deviceNotices(snapshot?.devices ?? [],
-    Date.parse(snapshot?.observed_at ?? ''), deviceId => buildRemoteBrowserRoutePath('deviceHome', { deviceId }))];
+    Date.parse(snapshot?.observed_at ?? ''), deviceId => buildRemoteBrowserRoutePath('deviceHome', { deviceId }),
+    lastContact, performance.now())];
   const attentionState = useNotificationAttention({ items, todoChats, reviewChats, teamInvitations, isOpen: open, operational });
   // Computers still loading their cards contribute their early counts.
   const actionCount = (attentionState.actionCount ?? 0) + pendingCount;
