@@ -200,6 +200,11 @@ export class PendingUserMessageService {
     return true;
   }
 
+  peekHeldEntry(sessionId: string, key: string): PendingUserMessageEntry | undefined {
+    if (this.durableStore.enabled) return this.durableStore.peekHeldEntry(sessionId, key);
+    return this.pendingMessages.get(sessionId)?.find(entry => entry.idempotencyKey === key);
+  }
+
   acknowledgeNativeUserEntry(sessionId: string, key: string, message: string): void {
     if (this.durableStore.enabled) {
       this.durableStore.acknowledgeNativeUserEntry(sessionId, key, message);

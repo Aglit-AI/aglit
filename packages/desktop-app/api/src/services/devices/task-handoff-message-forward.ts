@@ -51,18 +51,10 @@ export async function forwardHeldHandoffMessage(storage: FileStorageManager, int
   const endpoint = { device_id: destination.deviceId, identity_fingerprint: handoff.fingerprint };
   const mailbox = container.resolve(PendingUserMessageService);
   if (!mailbox.hasPending(intent.sessionId, intent.messageId)) return 'not_pending';
-  // Native-input chats keep typed messages in their native queue, which a plain consume
-  // skips. Read it in place and acknowledge only after the receiving computer accepts.
-  const native = mailbox.usesNativeUserInput(intent.sessionId);
-  let entry = native
+  // A crash during the exchange must leave this entry queued and its neighbors untouched.
+  const entry = mailbox.usesNativeUserInput(intent.sessionId)
     ? mailbox.peekNativeUserEntries(intent.sessionId).find(value => value.idempotencyKey === intent.messageId)
-    : undefined;
-  if (!native) {
-    const entries = mailbox.consumeAllEntries(intent.sessionId);
-    entry = entries.find(value => value.idempotencyKey === intent.messageId);
-    const others = entries.filter(value => value !== entry);
-    if (others.length) mailbox.restoreEntries(intent.sessionId, others);
-  }
+    : mailbox.peekHeldEntry(intent.sessionId, intent.messageId);
   if (!entry) return 'entry_missing';
   const logged = readFirstSessionTimelineMatches(intent.sessionPath, {
     limit: 1,
@@ -91,11 +83,8 @@ export async function forwardHeldHandoffMessage(storage: FileStorageManager, int
       destinationDeviceId: destination.deviceId, error: error instanceof Error ? error.message : String(error),
     });
   }
-  if (!delivered) {
-    if (!native) mailbox.restoreEntries(intent.sessionId, [entry]);
-    return failure;
-  }
-  if (native) mailbox.acknowledgeNativeUserEntry(intent.sessionId, intent.messageId, entry.message);
+  if (!delivered) return failure;
+  mailbox.acknowledgeNativeUserEntry(intent.sessionId, intent.messageId, entry.message);
   console.info('[HandoffMessage] Forwarded held message', {
     sessionId: intent.sessionId, messageId: intent.messageId, destinationDeviceId: destination.deviceId,
     destinationSessionId: destination.sessionId,
