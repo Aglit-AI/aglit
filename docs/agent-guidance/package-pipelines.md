@@ -75,10 +75,11 @@ CLI's mac and windows), a lane closes when its steps are all finished or parked
 at a gate. A working run whose lane has closed lets the newest commit start;
 that run's steps in a lane the older run still works in wait ("Waiting for run
 … to close its <lane> lane"). A deployment of an existing candidate, or a bypass, holds only its platform when
-every included step belongs to that platform in the same registered configuration
-(since 2026-12-13 for a bypass: a Windows bypass no longer stops Mac builds).
-A changed configuration or a deployment spanning platforms still
-blocks admission of another run until it closes or parks. Approvals stay bound to their own run.
+every included step belongs to that platform and is still one of that platform's
+steps in the registered configuration, even if the run was admitted under an
+older one (since 2026-12-13: a Windows deployment no longer stops Mac builds).
+A deployment spanning platforms, or one with a step the platform no longer has,
+still blocks admission of another run until it closes or parks. Approvals stay bound to their own run.
 Steps share a lane (one source directory, either the controller checkout or
 a target's package directory) one attempt at a time; a run's later local step
 restores its own commit first.
