@@ -130,7 +130,13 @@ export async function executeMobileNotificationDeviceAction(
       method: 'GET', timeoutMs: 8_000,
       path: client.url(RuntimeApiEndpoint.ACTIVE_CHATS_STREAM, {}, { query: { deviceId, todoAttention: true } }),
     }, getContext, undefined, value => {
-      const frame = asRecord(value);
+      // The authenticated SSE encoder puts the sessions frame in event.data.
+      // Older peers delivered the frame directly. Unwrap only the known version,
+      // after channel verification, and still require one complete snapshot.
+      const event = asRecord(value);
+      const frame = '_aglitSse' in event
+        ? asRecord(event._aglitSse === 2 ? event.data : undefined)
+        : event;
       if (snapshot || frame.type !== 'sessions' || !Array.isArray(frame.sessions) ||
           JSON.stringify(frame).length > 2 * 1024 * 1024) throw invalidAction();
       snapshot = frame;
