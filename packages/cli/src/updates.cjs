@@ -629,6 +629,25 @@ function offlineStatus(installed) {
     'Start the existing Desktop and run aglit status, then quit it normally before the first npm update');
   return {deviceId: value.remoteAccessDeviceId, email: null, enabled: false, provider: null, mode: 'headless'};
 }
+// The full status also reads remote access, SSH tunnels and permissions. Right
+// after an update launch those wait on the network: about one launch in ten
+// answered 10-12 s late (Brian, Miki and Mike, 2026-12-12/13) while chats waited
+// for the acceptance. Continuity needs only local fields. A runtime that
+// predates the field answers with a rejection; then read the full status.
+let continuityStatusRejections = 0;
+async function candidateStatus(config) {
+  if (continuityStatusRejections < 3) {
+    try { return await control(config, 'status', {continuity: 'true'}); }
+    catch (error) {
+      // A starting runtime has no socket yet (error.code) or drops the
+      // connection ('Native ...'); only an answered rejection counts.
+      const message = String(error?.message || '');
+      if (!error?.code && !/^(Native |Private native )/.test(message)) continuityStatusRejections++;
+      if (continuityStatusRejections < 3) throw error;
+    }
+  }
+  return control(config, 'status');
+}
 function continuity(value, original, runtime) {
   return value?.running && value.version === runtime.version && value.deviceId === original.deviceId && value.email === original.email &&
     value.enabled === original.enabled && value.provider === original.provider;
@@ -1097,7 +1116,7 @@ async function activatePreparedUpdate({prepared, installed, cli, cancelled, sele
       const deadline = Date.now() + 120000;
       do {
         await delay(250);
-        try { const current = await control(config, 'status');
+        try { const current = await candidateStatus(config);
           if (current?.version === runtime.version && launchedOccurrence(current.pid, launched)) {
             timing.mark('firstStatusAnswer');
             timing.pending(['running', 'deviceId', 'email', 'enabled', 'provider'].filter(key =>
