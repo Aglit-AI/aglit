@@ -226,7 +226,17 @@ function composerModel(
 
 export function ChatModelFields(props: ChatModelPickerProps) {
   const catalog = useChatModelCatalog(props);
-  return <ChatModelFieldsContent {...props} catalog={catalog} />;
+  // The phone persists private settings before its history snapshot updates.
+  // Keep the acknowledged choice for this open, session-keyed settings panel.
+  const [saved, setSaved] = useState<ProviderModelSettings>();
+  const phone = isMobileNativeRuntimeView() && props.employeeId === mobileNativeRuntimeEmployeeId() &&
+    (!props.deviceId || props.deviceId === mobileNativeRuntimeDeviceId());
+  return <ChatModelFieldsContent {...props} catalog={catalog}
+    value={phone && saved ? saved : props.value}
+    onChange={async next => {
+      await props.onChange(next);
+      if (phone) setSaved(next);
+    }} />;
 }
 
 function ChatModelFieldsContent({ value, defaults, disabled, forReassignment, onChange, catalog, catalogNotice, onAddModels, onSelectionComplete }: ChatModelPickerProps & { catalog: ReturnType<typeof useChatModelCatalog>; catalogNotice?: string; onAddModels?: () => void; onSelectionComplete?: () => void }) {

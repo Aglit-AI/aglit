@@ -156,7 +156,6 @@ import {
   type SessionContextSnapshot,
   type SessionEvent,
   type StreamEvent,
-  buildPausedActionFromPendingExecution,
   ensureClientMessageId,
   ensureDate,
 
@@ -165,8 +164,6 @@ import {
   hasPersistedPendingApproval,
   isAuthErrorMessage,
   isConversationHistoryFullyHydrated,
-  isExecuteToolsPendingExecution,
-  isPendingApprovalExecution,
   logRecentChatDebug,
   normalizeConversationToolExecutions,
   queuedTodoRefreshCache,
@@ -1450,98 +1447,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     resolvedApprovalVersion,
     setCurrentSession,
     setPendingToolApproval,
-  ]);
-
-  useEffect(() => {
-    const targetSessionId =
-      sessionIdRef.current ??
-      sessionId ??
-      currentSession?.id ??
-      conversationFromStore?.id ??
-      initialSession?.id ??
-      storeSessionKey ??
-      null;
-    if (!targetSessionId) {
-      return;
-    }
-    if (conversationFromStore?.id === targetSessionId && conversationHydratedAt > 0) {
-      // An authoritative pausedAction snapshot has already reconciled this exact session. Do not
-      // recreate an approval from older timeline records retained for display/history.
-      return;
-    }
-    if (
-      pendingToolApproval?.status === 'pending' &&
-      pendingToolApproval.id &&
-      !wasResolvedApproval(pendingToolApproval.id)
-    ) {
-      return;
-    }
-
-    const candidates = [
-      ...(currentSession?.toolExecutions ?? []),
-      ...(conversationFromStore?.toolExecutions ?? []),
-      ...(initialSession?.toolExecutions ?? []),
-    ];
-    if (candidates.length === 0) {
-      return;
-    }
-    const dedupedById = new Map<string, (typeof candidates)[number]>();
-    const withoutId: typeof candidates = [];
-    candidates.forEach(execution => {
-      if (typeof execution.id === 'string' && execution.id.trim().length > 0) {
-        dedupedById.set(execution.id.trim(), execution);
-      } else {
-        withoutId.push(execution);
-      }
-    });
-    const pendingExecutions = [...dedupedById.values(), ...withoutId].filter(execution => {
-      if (!isPendingApprovalExecution(execution)) {
-        return false;
-      }
-      if (typeof execution.id === 'string' && execution.id.trim().length > 0) {
-        return !wasResolvedApproval(execution.id.trim());
-      }
-      return true;
-    });
-    if (pendingExecutions.length === 0) {
-      return;
-    }
-    const latestPendingExecution =
-      [...pendingExecutions].reverse().find(isExecuteToolsPendingExecution) ??
-      pendingExecutions[pendingExecutions.length - 1];
-    const fallbackApproval = buildPausedActionFromPendingExecution({
-      execution: latestPendingExecution,
-      employeeId:
-        currentSession?.employeeId ??
-        conversationFromStore?.employeeId ??
-        initialSession?.employeeId ??
-        employeeId ??
-        'root-agent',
-      sessionId:
-        currentSession?.id ?? conversationFromStore?.id ?? initialSession?.id ?? targetSessionId,
-    });
-    if (
-      fallbackApproval &&
-      !wasResolvedApproval(fallbackApproval.id) &&
-      (pendingToolApproval?.id !== fallbackApproval.id ||
-        pendingToolApproval?.status !== fallbackApproval.status)
-    ) {
-      setPendingToolApproval(fallbackApproval);
-    }
-  }, [
-    employeeId,
-    conversationFromStore,
-    conversationHydratedAt,
-    currentSession,
-    initialSession,
-    pendingToolApproval?.id,
-    pendingToolApproval?.status,
-    resolvedApprovalVersion,
-    sessionId,
-    sessionIdRef,
-    setPendingToolApproval,
-    storeSessionKey,
-    wasResolvedApproval,
   ]);
 
   const hasPendingApprovalSignal = useMemo(() => {
