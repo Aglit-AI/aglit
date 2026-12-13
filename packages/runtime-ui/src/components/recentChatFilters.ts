@@ -4,7 +4,7 @@ import {
   normalizeParticipantEmails,
   ticketLabelFromSession,
 } from '../utils/sessionParticipants';
-import { resolveSessionTaskId } from '../utils/persistedTaskTitle';
+import { type PersistedTaskPresentationMetadata, resolveSessionTaskId } from '../utils/persistedTaskTitle';
 
 export type RecentChatScope = {
   deviceId?: string | null;
@@ -65,6 +65,53 @@ export function matchesRecentChatSearch(
       resolveSessionTaskId(summary),
     ].some(value => string(value).toLocaleLowerCase().includes(needle))
   );
+}
+
+/** Keep one open target per task after scope and participant checks. Leave the
+ * history cache, pagination cursors and individual transcripts untouched. */
+export function oneChatPerTask<T extends { summary: P1ChatConversationSummary; ticketId?: string | null }>(
+  rows: T[],
+  presentations: Record<string, PersistedTaskPresentationMetadata>
+): T[] {
+  // Search hits can carry just a public ticket. Never join distinct task IDs
+  // by a reused ticket, a title, or a ticket mentioned in a message.
+  const taskByTicket = new Map<string, string | null>();
+  const candidates = rows.map(row => {
+    const { summary } = row;
+    const context = record(summary.sessionContext);
+    const task = presentations[summary.id];
+    const taskId = resolveSessionTaskId(summary);
+    const label = (row.ticketId || task?.ticketLabel || ticketLabelFromSession(context))?.trim().toUpperCase();
+    const ticket = label && /^[A-Z][A-Z0-9]*-[1-9]\d*$/.test(label) ? label : '';
+    if (taskId && ticket) {
+      const previous = taskByTicket.get(ticket);
+      taskByTicket.set(ticket, previous === undefined || previous === taskId ? taskId : null);
+    }
+    const source = context.nativeSelected === true ? string(context.nativeSourceSessionId) : '';
+    const bound = task?.chatSessionId === summary.id || (!!source && task?.chatSessionId === source);
+    const depth = typeof context.taskHandoffDepth === 'number' ? context.taskHandoffDepth : 0;
+    const rank = bound ? 3 : source ? 2 : context.nativeSelected === false ? 0 : 1;
+    return { row, taskId, ticket, depth, rank, time: Date.parse(summary.lastActivity) || 0 };
+  });
+
+  const winners = new Map<string, typeof candidates[number]>();
+  const keyFor = ({ taskId, ticket }: typeof candidates[number]) => {
+    const id = taskId || taskByTicket.get(ticket);
+    if (id) return 'task:' + id;
+    return ticket && !taskByTicket.has(ticket) ? 'ticket:' + ticket : '';
+  };
+  for (const candidate of candidates) {
+    const key = keyFor(candidate);
+    if (!key) continue;
+    const prior = winners.get(key);
+    // A source can report activity after the handoff, even on a round trip.
+    if (!prior || (candidate.depth - prior.depth || candidate.rank - prior.rank ||
+        candidate.time - prior.time) > 0) winners.set(key, candidate);
+  }
+  return candidates.filter(candidate => {
+    const key = keyFor(candidate);
+    return !key || winners.get(key) === candidate;
+  }).map(candidate => candidate.row);
 }
 
 /** Display filtering never grants access; callers supply already authorized summaries. */
