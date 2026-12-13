@@ -2034,6 +2034,24 @@ export async function canRecoverFailedTurn(employeeId: string, sessionId: string
   const taskPause = await import('../task/task-service').then(async ({ TaskService }) => {
     const tasks = container.resolve(TaskService);
     const task = await tasks.resolveTaskBySessionId(sessionId);
+    const taskId = task?.id ?? config?.taskId;
+    if (typeof taskId === 'string' && taskId) {
+      const { assertTaskNotReassigning } = await import('../devices/task-reassignment-state');
+      assertTaskNotReassigning(PathManager.getUserDataPath(), taskId, sessionId, run?.id);
+    }
+    // The scheduler backs off failed one-shot runs itself. A second stream of
+    // chat retries would reset its budget at each scheduled dispatch. A newer
+    // user message in the same chat still owns its own recovery.
+    if (task?.status === 'active' && !task.trigger?.length && task.nextRunAt &&
+        Number.isFinite(Date.parse(task.nextRunAt)) && task.latestRunStatus === 'failed' &&
+        run?.state === 'failed' && run.id === task.latestRunId && run.taskId === task.id &&
+        run.sessionId === sessionId) {
+      const [latest] = readRecentSessionTimelineEntries(sessionPath, { roles: ['user'], limit: 1 });
+      const metadata = latest?.metadata;
+      if (metadata && 'sourceDetail' in metadata && metadata.sourceDetail === 'background_task_execution') {
+        return { terminal: false, paused: true };
+      }
+    }
     return { terminal: task?.status === 'completed' || task?.status === 'cancelled' || task?.status === 'ready_for_review',
       paused: task?.status === 'paused' && !tasks.isTodoReminderPaused(task, sessionId) };
   }).catch(() => ({ terminal: false, paused: true }));
