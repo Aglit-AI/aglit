@@ -660,7 +660,7 @@ if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false
   const activation=v.activation;
   const resumableDevelopment=originalDevelopment&&activation&&(
    activation.state==='error'&&!activation.employeeId||
-   (activation.state==='installed'||activation.state==='ready')&&Boolean(activation.employeeId)
+   activation.state==='installed'&&Boolean(activation.employeeId)
   );
   if(activation&&!resumableDevelopment)return;
   await this.assertEnrolledVm(v.vmId);
@@ -839,6 +839,21 @@ if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false
    await fs.promises.writeFile(temporary,JSON.stringify({kind:'customer-windows-development-bootstrap-v1',vmId,sourceCommit,result:receipt}),{flag:'wx',mode:0o600});await fs.promises.rename(temporary,file);
   }
   return receipt;
+ }
+ // An installed checkpoint survives a guest reboot. Only explicit VM repair
+ // may resume the original launcher, and only when no Desktop is running.
+ async cliDesktopNeedsResume(signal:AbortSignal):Promise<boolean>{
+  const owner=await this.readHostControlOwner();
+  await this.assertEnrolledVm(owner.guestHardwareId);
+  const result=await this.run(String.raw`
+$ErrorActionPreference='Stop'
+$r=[Console]::In.ReadToEnd()|ConvertFrom-Json
+if(@(Get-CimInstance Win32_Process -Filter "Name='Aglit AI.exe'").Count){[Console]::Write('present');return}
+$task=Get-ScheduledTask -TaskName ('Aglit Mini Computer CLI '+$r.installationId) -TaskPath '\' -ErrorAction Stop
+if($task.State -eq 'Ready' -and $task.Settings.Enabled){[Console]::Write('idle')}else{[Console]::Write('unavailable')}
+`,{installationId:owner.installationId},signal);
+  await this.assertEnrolledVm(owner.guestHardwareId);
+  return result==='idle';
  }
  async installCliApplication(signal:AbortSignal):Promise<CustomerWindowsApplicationBootstrap>{
   const v=await this.load();if(!v?.enrollment||v.state!=='enrolled')throw Error('Original enrolled Windows VM required');
