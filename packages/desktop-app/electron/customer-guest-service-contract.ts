@@ -85,7 +85,7 @@ export interface CustomerGuestWorkerComposition {
 export type CustomerGuestModelWorkerFactory = (composition: CustomerGuestWorkerComposition) => Promise<CustomerGuestModelWorker | null>;
 export interface CustomerGuestService {
   assertOwner(): Promise<void>;
-  resolveCanaryAgent(): Promise<string>;
+  resolveCanaryAgent(purpose?: 'runtime-job'): Promise<string>;
   readonly environment: Readonly<Record<string, string>>;
   close(): Promise<void>;
 }

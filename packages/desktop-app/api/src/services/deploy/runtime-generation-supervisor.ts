@@ -2462,7 +2462,7 @@ export class RuntimeGenerationSupervisor {
     const service = this.getCustomerGuestService();
     if (!service) return { state: 'unknown' };
     try {
-      const employeeId = await service.resolveCanaryAgent();
+      const employeeId = await service.resolveCanaryAgent('runtime-job');
       markCustomerWindowsRuntimeObservation('initialCanary');
       const sdkPort = this.options.stableMainPort;
       if (!sdkPort) return { state: 'unknown' };
@@ -2487,7 +2487,7 @@ export class RuntimeGenerationSupervisor {
           scope.kind !== 'customer-local-session-job-state-v1' || scope.sessionId !== sessionId ||
           !['active', 'held', 'completed', 'cancelled'].includes(scope.state) ||
           typeof scope.local_installation_id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(scope.local_installation_id)) return { state: 'unknown' };
-      if (this.isClosing || await service.resolveCanaryAgent() !== employeeId) return { state: 'unknown' };
+      if (this.isClosing || await service.resolveCanaryAgent('runtime-job') !== employeeId) return { state: 'unknown' };
       markCustomerWindowsRuntimeObservation('middleCanary');
       if (scope.state === 'completed') return { state: 'inactive' };
       if (scope.state === 'cancelled') return { state: 'revoked' };
@@ -2497,7 +2497,7 @@ export class RuntimeGenerationSupervisor {
         .filter(generation => generation.pid && isPidAlive(generation.pid))
         .map(async generation => ({ generationId: generation.id, ownerPids: new Set(await listProcessTreePids(generation.pid!)) })));
       markCustomerWindowsRuntimeObservation('processInventory');
-      if (this.isClosing || await service.resolveCanaryAgent() !== employeeId) return { state: 'unknown' };
+      if (this.isClosing || await service.resolveCanaryAgent('runtime-job') !== employeeId) return { state: 'unknown' };
       markCustomerWindowsRuntimeObservation('finalCanary');
       const observed = observeCustomerRuntimeJob(records, employeeId, sessionId, generations, isPidAlive);
       markCustomerWindowsRuntimeObservation('jobJoin');
