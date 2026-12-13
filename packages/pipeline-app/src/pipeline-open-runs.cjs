@@ -127,12 +127,13 @@ function laneBlocksStep(value, older, newer, node, policies) {
 // bypass that deploys one platform's stage carries only that platform's steps.
 // Either holds just its platform, so a multi-hour Windows deployment no longer
 // stops Mac builds of newer commits (2026-12-13: Mac waited 11 hours behind
-// one). Trust that boundary only while the registered definition still agrees
-// and every step of the run sits in that one platform.
+// one). The run may have been admitted under an older definition: lanes are
+// named by platform, so it still holds only that platform as long as every one
+// of its steps sits there and is still a step of that platform today.
 function deploymentBranch(value, run) {
   if (!['candidate', 'bypass'].includes(run.deployment?.origin) || run.imported || run.historicalOnly ||
       run.pipelineId !== value.id || run.repositoryId !== value.repositoryId ||
-      run.packagePath !== value.packagePath || !run.configRevision || run.configRevision !== value.configRevision) return null;
+      run.packagePath !== value.packagePath || !run.configRevision) return null;
   const branch = run.nodes.find(node => node.key === run.deployment.stage)?.branch;
   if (!branch) return null;
   const current = new Set(value.nodes.filter(node => node.branch === branch).map(node => node.key));
