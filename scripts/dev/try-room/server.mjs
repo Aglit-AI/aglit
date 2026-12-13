@@ -1,6 +1,7 @@
+import { upgradeReader } from './wisp.mjs';
 // Private Dev only. Serve the real Console with a separate, minimal mobile data source.
 import { createHash } from 'node:crypto';
-import { createReadStream, readFileSync, readdirSync } from 'node:fs';
+import { createReadStream, statSync, readFileSync, readdirSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { homedir } from 'node:os';
 import { join, extname, resolve } from 'node:path';
@@ -71,6 +72,14 @@ if (linux) {
     if(createHash('sha256').update(bytes).digest('hex')!==hash) throw Error(file);
     assets.set(url,{bytes,type:'application/octet-stream'});
   }
+  const desktop=join(runtime,'desktop.erofs');
+  assets.set('/kernel/desktop.erofs',{type:'application/octet-stream',file:desktop,size:statSync(desktop).size});
+  assets.set('/chromium.mjs',{type:'text/javascript',file:join(here,'chromium.mjs')});
+  const compositor=join(runtime,'wland/package/dist');
+  for(const name of readdirSync(compositor)){
+    if(!/\.(mjs|wasm)$/.test(name) || ['cli.mjs','index.mjs'].includes(name)) continue;
+    assets.set('/wland/'+name,{type:name.endsWith('.wasm')?'application/wasm':'text/javascript',file:join(compositor,name)});
+  }
   const sdk = join(homedir(),'.aglit-ai/development/unkernel/package/dist');
   assets.set('/unkernel.mjs',{type:'text/javascript',file:join(here,'unkernel.mjs')});
   for (const dir of ['', '_chunks']) {
@@ -98,17 +107,17 @@ const server = createServer((req, res) => {
     res.setHeader('Cross-Origin-Embedder-Policy','require-corp');
   }
   let range;
-  if (linux && path==='/kernel/alpine.erofs') {
+  if (linux && path.endsWith('.erofs')) {
     res.setHeader('Accept-Ranges','bytes');
     if (req.headers.range) {
       const match=/^bytes=(\d+)-(\d*)$/.exec(req.headers.range);
-      const size=asset.bytes.length;
+      const size=asset.size ?? asset.bytes.length;
       const start=Number(match?.[1]), end=Math.min(Number(match?.[2] || size-1),size-1);
       if (!match || start>end) return res.writeHead(416).end();
-      range=asset.bytes.subarray(start,end+1);
+      range={start,end};
       res.setHeader('Content-Range','bytes '+start+'-'+end+'/'+size);
     }
-    res.setHeader('Content-Length',range?.length ?? asset.bytes.length);
+    res.setHeader('Content-Length',range ? range.end-range.start+1 : asset.size ?? asset.bytes.length);
   }
   res.writeHead(range?206:200, {
     'Content-Type': asset.type, 'Cache-Control': path.startsWith('/assets/') ? 'private, max-age=3600' : 'no-store',
@@ -117,14 +126,16 @@ const server = createServer((req, res) => {
     'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), display-capture=(), usb=(), payment=()',
   });
   if (req.method === 'HEAD') res.end();
-  else if (asset.file) createReadStream(asset.file).on('error', () => res.destroy()).pipe(res);
-  else res.end(range ?? asset.bytes);
+  else if (asset.file) createReadStream(asset.file,range).on('error', () => res.destroy()).pipe(res);
+  else res.end(range ? asset.bytes.subarray(range.start,range.end+1) : asset.bytes);
 });
 
 const rooms = new Map();
 const wss = new WebSocketServer({noServer:true, maxPayload:65536, perMessageDeflate:false});
 server.on('upgrade', (req, socket, head) => {
   const origin = origins.get(req.headers.host);
+  if(linux && req.url==='/wisp/' && req.headers.host==='127.0.0.1:43770' && origin===req.headers.origin)
+    return upgradeReader(req,socket,head);
   if (!origin || origin !== req.headers.origin || req.url !== '/sync' || wss.clients.size >= 64) return socket.destroy();
   wss.handleUpgrade(req, socket, head, ws => wss.emit('connection', ws));
 });

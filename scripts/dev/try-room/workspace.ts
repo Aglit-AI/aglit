@@ -1,7 +1,7 @@
 import { desktop } from './desktop';
 import type { ControlOnDeviceComputerWindowInput as Control } from '@aglit-ai/types/generated/runtime-api-types';
 import DOMPurify from 'dompurify';
-import { guest, files, revision, room, save, terminal, updates, modelName, type Files } from './room';
+import { guest, readWeb, readerURL, files, revision, room, save, terminal, updates, modelName, type Files } from './room';
 
 function preview(html:string, css:string) {
   const body = DOMPurify.sanitize(html, {
@@ -84,7 +84,64 @@ let previous:Files | undefined, current = files(), rendered = '';
 
 let loading=0;
 let served='';
+const desktopURL='/chromium.mjs';
+let webTask:Promise<void>|undefined;
 function render() {
+  if(desk) {
+    const linux=get('#wayland');
+    linux.hidden=!/^https?:\/\//.test(page);
+    if(!linux.hidden){
+      frame.hidden=true;
+      get('#reader').hidden=true;
+      if(served===page) return;
+      served=page;
+      const ticket=++loading;
+      const address=page;
+      const report=(message:string)=>{if(ticket===loading) status.textContent=message;};
+      report('Loading Chromium…');
+      webTask=import(desktopURL).then(lab=>lab.openWeb(linux,address,report));
+      webTask!.catch(error=>{
+        if(ticket!==loading) return;
+        served='';
+        report('Browser launch failed · '+String(error));
+      });
+      return;
+    }
+  }
+  const reader=desk && get('#reader');
+  if(reader) {
+    reader.hidden=!page.startsWith('reader:');
+    frame.hidden=!reader.hidden;
+    if(!reader.hidden){
+      if(served===page) return;
+      served=page;
+      const ticket=++loading;
+      reader.textContent='Loading through Linux…';
+      status.textContent='Linux reader · Wisp';
+      readWeb(page.slice(7)).then(news=>{
+        if(ticket!==loading) return;
+        const wiki=page.includes('wikipedia.org');
+        reader.innerHTML=wiki?'<div><b>Wikipedia</b> &nbsp; READER</div>':'<div><b>yahoo!</b> &nbsp; HEADLINES</div>';
+        for(const story of news.stories){
+          const a=document.createElement('a');
+          const url=new URL(story.url);
+          if(url.protocol!=='https:' || !url.hostname.endsWith(wiki?'.wikipedia.org':'.yahoo.com')) continue;
+          a.href=url.href;
+          a.target='_blank';
+          a.rel='noopener noreferrer';
+          a.textContent=story.title;
+          reader.append(a);
+        }
+        status.textContent='Linux reader · Wisp · '+new Date(news.at).toLocaleTimeString()+' · Stories open in a new tab';
+      }).catch(error=>{
+        if(ticket!==loading) return;
+        served='';
+        reader.textContent='Unable to load page. '+String(error);
+      });
+      return;
+    }
+  }
+
   const draft = dirty ? {...current,[path]:editor.value} : current;
   const show=(html:string)=>{
     const source=/\.html?$/i.test(page) ? preview(html,draft['style.css']) :
@@ -147,7 +204,7 @@ function refresh() {
   get<HTMLButtonElement>('#undo').disabled = !previous || busy || dirty || !room.online;
   get<HTMLButtonElement>('#discard').disabled = !dirty || busy;
   status.textContent = dirty ? (base !== revision() ? 'Room changed. Copy your draft before discarding to load the latest files.' : 'Local preview · Save to share changes') :
-    guest ? (served ? 'Linux localhost:8080 · Scripts off · Files expire 10 min after everyone leaves' : status.textContent) : 'HTML + CSS · Scripts disabled · Files expire 10 min after everyone leaves';
+    guest ? (/^(https?:|reader:)/.test(page) ? status.textContent : served ? 'Linux localhost:8080 · Scripts off · Files expire 10 min after everyone leaves' : status.textContent) : 'HTML + CSS · Scripts disabled · Files expire 10 min after everyone leaves';
   render();
 }
 void modelName.then(name => { model = name; refresh(); });
@@ -198,7 +255,7 @@ function navigate(name:string, push=true) {
     index++;
   }
   page=name;
-  get<HTMLInputElement>('#address input').value='http://localhost:8080/'+(name==='index.html'?'':name);
+  get<HTMLInputElement>('#address input').value=/^(https?:|reader:)/.test(name)?name:'http://localhost:8080/'+(name==='index.html'?'':name);
   get<HTMLButtonElement>('#address button:first-child').disabled=index===0;
   get<HTMLButtonElement>('#address button:nth-child(2)').disabled=index===pages.length-1;
   served='';
@@ -210,11 +267,18 @@ if(desk) {
   get<HTMLFormElement>('#address').onsubmit=event=>{
     event.preventDefault();
     const raw=get<HTMLInputElement>('#address input').value.trim();
+    if(raw.startsWith('reader:') && readerURL(raw.slice(7))) return navigate('reader:'+readerURL(raw.slice(7)));
+    if(!Object.hasOwn(current,raw) && !/^(?:http:\/\/)?(?:localhost|127\.0\.0\.1):8080(?:\/|$)/i.test(raw)){
+      try {
+        const url=new URL(/^https?:\/\//i.test(raw)?raw:'https://'+raw);
+        if(url.hostname.includes('.') && !url.username && !url.password) return navigate(url.href);
+      } catch { /* Display the address hint below. */ }
+    }
     const name=raw.replace(/^(?:http:\/\/)?(?:localhost|127\.0\.0\.1):8080\/?/i,'').replace(/^\//,'') || 'index.html';
     if(!Object.hasOwn(current,name)){
       const alert=get('#browser [role=alert]');
       alert.hidden=false;
-      alert.textContent='Offline guest. Enter a project filename or http://localhost:8080/.';
+      alert.textContent='Try yahoo.com, en.wikipedia.org/wiki/Potato or index.html.';
     } else navigate(name);
   };
   desk.add.onclick=async()=>{
@@ -240,7 +304,7 @@ export function showTool(args:{action:string;url?:string;command?:string;path?:s
     log.textContent=(log.textContent+(output===undefined?'\n$ '+args.command+'\n':output+'\n')).slice(-64000);
     log.scrollTop=log.scrollHeight;
   } else if(args.action.startsWith('browser_')) {
-    if(output===undefined) {desk.control('browser','open');navigate(args.url ? new URL(args.url).pathname.slice(1) || 'index.html' : 'index.html');}
+    if(output===undefined) {desk.control('browser','open');navigate(args.url && !args.url.startsWith('http://localhost:8080/') ? args.url : args.url ? new URL(args.url).pathname.slice(1) || 'index.html' : 'index.html');}
   } else {
     if(output===undefined) desk.control('files','open');
     if(!dirty && args.path && Object.hasOwn(current,args.path)){path=args.path;refresh();}
