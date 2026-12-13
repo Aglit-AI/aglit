@@ -15,7 +15,7 @@ extern "C" int syncfs(int fd) { return static_cast<int>(syscall(__NR_syncfs, fd)
 #endif
 
 extern "C" {
-int32_t aglit_codex_start(const char*, void (*)(const char*, uint64_t), uint64_t);
+int32_t aglit_codex_start_scoped(const char*, void (*)(const char*, uint64_t), uint64_t, uint16_t);
 int32_t aglit_codex_send(const char*);
 int32_t aglit_codex_memory_request(const char*, const char*, void (*)(const char*, uint64_t), uint64_t);
 void aglit_codex_stop();
@@ -61,7 +61,8 @@ static void receive(const char* text, uint64_t generation) {
   if (attached) vm->DetachCurrentThread();
 }
 extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* value, void*) { vm = value; return JNI_VERSION_1_6; }
-extern "C" JNIEXPORT jint JNICALL Java_ai_aglit_mobile_MobileCodexModule_nativeStart(JNIEnv* env, jobject self, jstring root, jlong generation) {
+extern "C" JNIEXPORT jint JNICALL Java_ai_aglit_mobile_MobileCodexModule_nativeStart(JNIEnv* env, jobject self, jstring root, jlong generation, jint proxyPort) {
+  if (proxyPort < 0 || proxyPort > 65535) return -1;
   std::lock_guard<std::mutex> operation(operationMutex);
   jclass type = env->GetObjectClass(self);
   jmethodID current = env->GetMethodID(type, "isCurrent", "(J)Z");
@@ -73,7 +74,7 @@ extern "C" JNIEXPORT jint JNICALL Java_ai_aglit_mobile_MobileCodexModule_nativeS
     if (owner) env->DeleteGlobalRef(owner);
     owner = env->NewGlobalRef(self);
   }
-  try { auto path = utf8(env, root); return aglit_codex_start(path.c_str(), receive, generation); }
+  try { auto path = utf8(env, root); return aglit_codex_start_scoped(path.c_str(), receive, generation, static_cast<uint16_t>(proxyPort)); }
   catch (...) { return -1; }
 }
 extern "C" JNIEXPORT jint JNICALL Java_ai_aglit_mobile_MobileCodexModule_nativeSend(JNIEnv* env, jobject self, jstring message) {

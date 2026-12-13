@@ -21,7 +21,7 @@ import { MOBILE_PROVIDER_SIGN_IN_TIMEOUT_MS, parseMobileProviderAccounts, type M
 import { accountModelDefault } from '../../host-setup-shared/src/contracts/account-model-default';
 import { authorizeMobileProxy, mobilePoolAvailable, mobileProxyAvailable, mobileProxyAccounts, mobileProxyModels, prepareMobileProviderProxy, selectMobileProxyAccount, stopMobileProviderProxy, withMobilePoolResponses } from './mobileProviderProxy';
 import { NativeEventEmitter, NativeModules, Platform } from 'react-native';
-import { withMobileComputerExecution, type MobileComputerExecution } from './backgroundExecution';
+import { MobileComputerInterruptedError, withMobileComputerExecution, type MobileComputerExecution } from './backgroundExecution';
 import { RUNTIME_API_ROUTE_DEFS, type ExecuteOnDeviceComputerToolInput } from '@aglit-ai/types/generated/runtime-api-types';
 
 export type AgentEvent = { role: 'user' | 'assistant' | 'tool'; text: string };
@@ -753,7 +753,17 @@ export class MobileCodexAdapter {
       timing.mark('provider_complete');
       this.observeNativeMemoryStatus(true);
       return output;
-    } catch (error) { timing.mark('provider_error'); throw error; }
+    } catch (error) {
+      timing.mark('provider_error');
+      // The native session store saves interruption cards across reloads.
+      // Never retry a send or silently change the provider for saved history.
+      if (error instanceof Error && /This chat uses [^,]+, but your current provider is /.test(error.message)) {
+        throw new MobileComputerInterruptedError(
+          'The saved chat and the active model connection use different providers. Check the model connection on this phone and retry in this chat. Your message is saved.'
+        );
+      }
+      throw error;
+    }
   }
 
   async prepareVoiceThread(model: string, assistant: string, signal: AbortSignal, systemPrompt = ''): Promise<string> {

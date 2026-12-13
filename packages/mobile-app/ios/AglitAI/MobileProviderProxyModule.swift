@@ -548,6 +548,14 @@ final class MobileProviderProxyModule: NSObject, SFSafariViewControllerDelegate,
 #endif
         }
     }
+    static func codexPort(namespace: String) throws -> UInt16 {
+        try worker.sync {
+            guard let current = lease else { return 0 }
+            guard current.namespace == namespace, let port = UInt16(exactly: current.port), port > 0
+            else { throw failure("Provider account changed") }
+            return port
+        }
+    }
     /** The app-server sees only an environment header name; the ephemeral nonce is never persisted in its config. */
     static func prepareCodexMessage(_ message: String, namespace: String) throws -> String {
         try worker.sync {

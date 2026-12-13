@@ -37,7 +37,7 @@ import java.util.concurrent.atomic.AtomicLong
   } else {
     mapOf("available" to false)
   }
-  private external fun nativeStart(root: String, generation: Long): Int
+  private external fun nativeStart(root: String, generation: Long, proxyPort: Int): Int
   private external fun nativeSend(message: String): Int
   private external fun nativeMemoryRequest(root: String, request: String): String
   private external fun nativeStop()
@@ -69,7 +69,7 @@ import java.util.concurrent.atomic.AtomicLong
         val root = File(context.noBackupFilesDir, "OnDeviceCodex/$namespace")
         check(root.mkdirs() || root.isDirectory)
         android.system.Os.chmod(root.absolutePath, 448)
-        check(nativeStart(root.absolutePath, epoch) == 0)
+        check(nativeStart(root.absolutePath, epoch, MobileProviderProxyModule.codexPort(namespace)) == 0)
         promise.resolve(null)
       } catch (error: Exception) {
         if (BuildConfig.DEBUG) android.util.Log.w("MobileCodex", "Native startup failed", error)
