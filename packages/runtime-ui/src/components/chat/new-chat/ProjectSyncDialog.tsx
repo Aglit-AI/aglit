@@ -132,7 +132,7 @@ export function ProjectSyncDialog({ employeeId, deviceId, teamId, path, projectL
       {!standalone && <DevSwarmReview key={`${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path} onClose={onClose} embedded />}
     </div>;
   const picker = view !== 'changes' && employeeId && <div className="px-4 py-4 sm:px-6">
-      <ProjectDirectoryPicker employeeId={employeeId} teamId={teamId} value={path} projects={projects}
+      <ProjectDirectoryPicker key={JSON.stringify([employeeId, deviceId, teamId])} employeeId={employeeId} deviceId={deviceId} teamId={teamId} value={path} projects={projects}
         supported={supported} onSelect={select} onClose={back} embedded initiallyCreating={view === 'new'} />
     </div>;
   if (standalone) return <div className="h-full bg-[var(--aglit-color-surface)] text-[var(--aglit-color-text)]">
@@ -171,11 +171,11 @@ export function ProjectSyncDialog({ employeeId, deviceId, teamId, path, projectL
         employeeId={employeeId} deviceId={deviceId} projectId={projectId} />}
         </DialogTabs>
       </div>
-      {projectPicker === 'select' && employeeId && <ProjectDirectoryPicker employeeId={employeeId} teamId={teamId} value={path} projects={projects}
+      {projectPicker === 'select' && employeeId && <ProjectDirectoryPicker key={JSON.stringify([employeeId, deviceId, teamId])} employeeId={employeeId} deviceId={deviceId} teamId={teamId} value={path} projects={projects}
         supported={supported} onSelect={select} onAddProject={() => setProjectPicker('add')} onClose={() => setProjectPicker(null)} />}
       {projectPicker === 'add' && <Dialog isOpen onClose={() => setProjectPicker(null)} title="Add project" description="Choose a computer and the folder to sync as a project." maxWidth="lg">
         {employeeSelector && <div className="aglit-new-chat-employee-selector mb-4 w-44 max-w-full">{employeeSelector}</div>}
-        {employeeId ? <ProjectDirectoryPicker key={`${employeeId}:${deviceId ?? ''}`} employeeId={employeeId} teamId={teamId} value={null} projects={[]}
+        {employeeId ? <ProjectDirectoryPicker key={JSON.stringify([employeeId, deviceId, teamId])} employeeId={employeeId} deviceId={deviceId} teamId={teamId} value={null} projects={[]}
           supported={supported} onSelect={select} onClose={() => setProjectPicker(null)} embedded initiallyCreating />
           : <p role="status" className="text-sm text-[var(--aglit-color-secondary)]">Select a computer to browse its folders.</p>}
       </Dialog>}

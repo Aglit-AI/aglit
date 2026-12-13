@@ -11,16 +11,16 @@ import { browseProject, directoryCompletionQuery, isVisibleProjectDirectory, isV
 
 const primaryButtonStyle = { backgroundColor: 'var(--aglit-color-raised)', color: 'var(--aglit-color-text)' };
 const button = 'min-h-11 rounded-lg border border-[var(--aglit-color-border)] bg-[var(--aglit-color-surface)] text-[var(--aglit-color-text)] px-3 py-2 text-xs disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-neutral-500';
-type Props = { employeeId: string; teamId?: string; value: string | null; projects: string[]; preferenceError?: string; supported: boolean | null; onSelect(path: string): void; onClose(): void; onAddProject?(): void; embedded?: boolean; initiallyCreating?: boolean };
+type Props = { employeeId: string; deviceId?: string; teamId?: string; value: string | null; projects: string[]; preferenceError?: string; supported: boolean | null; onSelect(path: string): void; onClose(): void; onAddProject?(): void; embedded?: boolean; initiallyCreating?: boolean };
 
-export function ProjectDirectoryPicker({ employeeId, teamId, value, projects, preferenceError, supported, onSelect, onClose, onAddProject, embedded = false, initiallyCreating = false }: Props) {
+export function ProjectDirectoryPicker({ employeeId, deviceId, teamId, value, projects, preferenceError, supported, onSelect, onClose, onAddProject, embedded = false, initiallyCreating = false }: Props) {
   const [teamProjects, setTeamProjects] = useState<SharedProject[]>([]);
   const [teamError, setTeamError] = useState('');
   const [loadingTeamProjects, setLoadingTeamProjects] = useState(true);
   useEffect(() => {
     const controller = new AbortController(); setTeamProjects([]); setTeamError(''); setLoadingTeamProjects(true);
     const load = () => p1_systemTools.system({action:'get_team_projects',employee_id:employeeId,...(teamId?{team_id:teamId}:{})},
-      'Load team projects from Console', {employeeId,userInitiated:true,source:'user',userHidden:true,persistExecution:false})
+      'Load team projects from Console', {employeeId,deviceId,userInitiated:true,source:'user',userHidden:true,persistExecution:false})
       .then(result => {
         if (controller.signal.aborted) return;
         const data = result.data;
@@ -42,7 +42,7 @@ export function ProjectDirectoryPicker({ employeeId, teamId, value, projects, pr
     const unsubscribe = subscribePhoneSync(() => { void refresh(); });
     void refresh();
     return () => { controller.abort(); unsubscribe(); };
-  }, [employeeId, teamId]);
+  }, [employeeId, deviceId, teamId]);
   const [creating, setCreating] = useState(initiallyCreating);
   useEffect(() => { if (embedded) setCreating(initiallyCreating); }, [embedded, initiallyCreating]);
   // Back from the Add view returns keyboard focus to the button that opened it.
@@ -68,14 +68,14 @@ export function ProjectDirectoryPicker({ employeeId, teamId, value, projects, pr
     if (!supported || !creating) return;
     let current = true;
     setLoading(true);
-    void browseProject(employeeId, initial.current ?? undefined).then(result => {
+    void browseProject(employeeId, initial.current ?? undefined, deviceId).then(result => {
       if (!current) return;
       cache.current.set(result.path, result); setDirectory(result);
       setInput(result.path.endsWith(projectSeparator(result.path)) ? result.path : result.path + projectSeparator(result.path));
     }).catch(failure => { if (current) setError(failure instanceof Error ? failure.message : 'Couldn’t read folders.'); })
       .finally(() => { if (current) setLoading(false); });
     return () => { current = false; };
-  }, [employeeId, supported, creating]);
+  }, [employeeId, deviceId, supported, creating]);
   useEffect(() => {
     if (!creating || !supported || !query.parent) return;
     let current = true;
@@ -83,7 +83,7 @@ export function ProjectDirectoryPicker({ employeeId, teamId, value, projects, pr
     if (known) { setDirectory(known); setLoading(false); return; }
     setLoading(true);
     const timer = setTimeout(() => {
-      void browseProject(employeeId, query.parent).then(result => {
+      void browseProject(employeeId, query.parent, deviceId).then(result => {
         if (!current) return;
         cache.current.set(query.parent!, result); cache.current.set(result.path, result);
         setDirectory(result); setError('');
@@ -91,7 +91,7 @@ export function ProjectDirectoryPicker({ employeeId, teamId, value, projects, pr
         .finally(() => { if (current) setLoading(false); });
     }, 250);
     return () => { current = false; clearTimeout(timer); };
-  }, [employeeId, query.parent, supported, creating]);
+  }, [employeeId, deviceId, query.parent, supported, creating]);
   const suggestionDirectory = !query.parent || cache.current.get(query.parent) === directory ? directory : undefined;
   const suggestions = suggestionDirectory?.directories.filter(folder => folder.name.toLocaleLowerCase().startsWith(query.prefix.toLocaleLowerCase())) ?? [];
   const complete = (path: string) => {
@@ -105,7 +105,7 @@ export function ProjectDirectoryPicker({ employeeId, teamId, value, projects, pr
     if (!registered && !isVisibleProjectDirectory(path)) { setError('Choose a project folder outside system folders.'); return; }
     setSaving(true); setError('');
     try {
-      const resolved = registered ?? await browseProject(employeeId, path);
+      const resolved = registered ?? await browseProject(employeeId, path, deviceId);
       if (!alive.current) return;
       onSelect(resolved.path);
       if (!embedded) onClose();
