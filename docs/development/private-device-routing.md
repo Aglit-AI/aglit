@@ -125,6 +125,9 @@ local API port), `bindings` (existing `DEVICE_VPC_...` names and tunnel IDs),
 `sites` and `routes`. Empty entries are explicit empty setup. Unknown devices
 have no fallback.
 
+The file lives on the computer that runs the Public API Production stage: Mike since
+2026-12-13 (previously Agle, whose copy is retired). Edit it there.
+
 `node scripts/deploy/prepare-private-device-routing.cjs --output <private-dir>
 <enrolled-device-id> ...` reads existing tunnels and writes a new `routing.json`;
 it never enrolls a device, changes tunnels, deploys, or creates resources.

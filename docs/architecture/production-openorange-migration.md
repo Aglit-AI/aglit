@@ -72,7 +72,8 @@ move its device transport to the relay. Its tailnet-only DNS can stay.
    input, reconnect, chats and tools on the Console and the QA phone. Rollback: set
    the transport back to Tailscale.
 3. Production devices onto the relay, in small batches, on the existing Worker, via
-   `relayDeviceIds` in Agle's `~/.aglit-ai/deployment/public-api/routing.json`.
+   `relayDeviceIds` in Mike's `~/.aglit-ai/deployment/public-api/routing.json`
+   (Mike runs the Production deploy since 2026-12-13; Agle's copy is retired).
    Rollback: remove the batch from the list and redeploy. Retire each device's tunnel
    only after a week without fallback.
 4. Build and rehearse data export/import (gap 2) against a copy. Prove a full
