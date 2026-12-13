@@ -71,6 +71,44 @@
   text-wrap: pretty;
 }
 
+.home-handoff-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+}
+
+.home-hero-copy .home-handoff-actions { margin-top: clamp(22px, 4svh, 36px); }
+.home-page .home-handoff-actions .home-hero-action-button { min-height: 46px; padding-inline: 18px; }
+.home-page .home-handoff-actions .home-hero-action-button:first-child {
+  border-radius: 10px;
+  background: var(--aglit-color-primary);
+  border-color: var(--aglit-color-primary);
+  color: var(--aglit-color-on-primary);
+}
+.home-page .home-handoff-actions .home-hero-action-button:first-child:hover {
+  background: color-mix(in srgb, var(--aglit-color-primary) 88%, var(--aglit-color-surface));
+}
+.home-handoff-note { margin: 12px auto 0; font-size: 14px; color: var(--aglit-color-secondary); text-wrap: balance; }
+#tour-desktop .home-handoff-actions { justify-content: flex-start; }
+#tour-desktop .home-tour-work button, #tour-desktop .home-tour-control-bar button { min-height: 44px; }
+
+/* Keep simulated teammates in the space above the composer, off the order and its buttons. */
+#tour-desktop .home-tour-desktop-dock { visibility: hidden; }
+#tour-desktop .home-tour-desktop-cursor--agent,
+#tour-desktop .home-tour-desktop-cursor--viewer {
+  animation: none;
+  top: auto;
+  bottom: 155px;
+  left: 7%;
+}
+#tour-desktop .home-tour-desktop-cursor--viewer { left: auto; right: 100px; }
+#tour-desktop .home-tour-desktop-surface { grid-template-rows: 23px minmax(0, 1fr) 44px; }
+#tour-desktop .home-tour-work p { text-align: left; }
+@media (max-width: 480px) {
+  #tour-desktop .home-handoff-actions .home-hero-action-button { width: 100%; }
+}
+
 .home-hero-command {
   display: flex;
   width: fit-content;
