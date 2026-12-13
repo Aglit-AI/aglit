@@ -41,9 +41,9 @@ export function directoryCompletionQuery(input: string) {
   const rootLength = /^[A-Za-z]:[\\/]/.test(value) ? 3 : 1;
   return { parent: value.slice(0, Math.max(index, rootLength)), prefix: value.slice(index + 1) };
 }
-export async function browseProject(employeeId: string, path?: string): Promise<ProjectDirectory> {
+export async function browseProject(employeeId: string, path?: string, deviceId?: string): Promise<ProjectDirectory> {
   const result = await p1_fileTools.file({ action: 'browse', ...(path ? { path } : {}) }, 'Browse project folders from Console', {
-    employeeId, sessionId: 'hidden', source: 'user', userInitiated: true, userHidden: true,
+    employeeId, deviceId, sessionId: 'hidden', source: 'user', userInitiated: true, userHidden: true,
   });
   if (!result.success) throw Error(result.error || 'Couldn’t open this folder.');
   const data = result.data;

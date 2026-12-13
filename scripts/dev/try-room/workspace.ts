@@ -3,7 +3,7 @@ import { files, revision, room, save, terminal, updates, modelName, type Files }
 
 function preview(html:string, css:string) {
   const body = DOMPurify.sanitize(html, {
-    ALLOWED_TAGS:'main div section article aside header footer nav h1 h2 h3 h4 h5 h6 p span b strong i em small br hr ul ol li blockquote pre code details summary button label input table thead tbody tr th td img figure figcaption style'.split(' '),
+    ALLOWED_TAGS:'main div section article aside header footer nav h1 h2 h3 h4 h5 h6 p span b strong i em small br hr ul ol li blockquote pre code details summary button label input table thead tbody tr th td figure figcaption style'.split(' '),
     ALLOWED_ATTR:'style class id title type placeholder value checked open disabled alt width height'.split(' '),
     ALLOW_DATA_ATTR:false,
   });

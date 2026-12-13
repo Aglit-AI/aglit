@@ -1,3 +1,4 @@
+import icons from 'emojilib/simplemap.json';
 import DOMPurify from 'dompurify';
 import { intent, instructions, context, fields, initial, valid } from './project.mjs';
 
@@ -79,7 +80,7 @@ connect();
 addEventListener('pagehide', () => { stopped = true; socket.close(); });
 addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
 
-function send(message: {type:'ask'; request:string; edit:boolean} | {type:'edit'; field:Field; value:string; revision:number}, signal: AbortSignal) {
+function send(message: {type:'ask'; request:string} | {type:'edit'; field:Field; value:string; revision:number}, signal: AbortSignal) {
   signal.throwIfAborted();
   if (!room.online || socket.readyState !== WebSocket.OPEN) throw Error('Room offline. Reconnect before continuing.');
   const id = ++next;
@@ -189,32 +190,32 @@ export async function answer(_id:string, input:string, signal:AbortSignal, tool:
   const base = revision();
   const request = text.replace(/^ask gemini nano /i,'');
   const mode = intent(request);
-  const generate = async (edit = false) => {
+  const generate = async () => {
     const answer = model === 'Gemini Nano'
-      ? await askNano(request, AbortSignal.any([signal, AbortSignal.timeout(90000)]), edit ? 'HTML' : mode)
-      : await send({type:'ask',request,edit},signal);
+      ? await askNano(request, AbortSignal.any([signal, AbortSignal.timeout(90000)]), mode)
+      : await send({type:'ask',request},signal);
     signal.throwIfAborted();
     if (!answer || typeof answer.value !== 'string') throw Error('No model response.');
     return answer;
   };
   const next = files();
   const original = next['index.html'];
-  let result = await generate();
+  const noun = /^(?:please )?(?:add |put |give me |even |way )*(?:more|not enough) ([a-z]+)(?: (?:in it|on (?:it|the page)|please))?$/.exec(lower)?.[1];
+  const match = noun && [noun,noun.replace(/s$/,''),noun.replace(/es$/,''),noun.replace(/ies$/,'y')]
+    .find(name => Object.hasOwn(icons,name));
+  const icon = match && icons[match as keyof typeof icons];
   let summary = '';
   let html = '';
-  if (result.field === 'Motif') {
-    const icon = result.value.match(/\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?(?:\u200D\p{Extended_Pictographic}\uFE0F?)*/u)?.[0];
-    if (icon && !result.value.includes('NONE')) {
-      const count = /not enough|even more|way more/i.test(request) ? 18 : 9;
-      const strip = '<div style="text-align:center;font-size:clamp(24px,6vw,48px);line-height:1.25;overflow-wrap:anywhere">' +
-        icon.repeat(count) + '</div>';
-      const start = /<main\b[^>]*>/i;
-      html = start.test(original) ? original.replace(start,tag => tag + '\n' + strip) : strip + original;
-      summary = 'Added ' + count + ' ' + icon + ' at the top of the page.';
-    } else result = await generate(true);
-  }
-  if (result.field === 'Reply') return model + ' · ' + plain(result.value);
-  if (!html) {
+  if (icon) {
+    const count = /not enough|even more|way more/i.test(request) ? 18 : 9;
+    const strip = '<section style="text-align:center;font-size:clamp(24px,6vw,48px);line-height:1.25;overflow-wrap:anywhere">' +
+      icon.repeat(count) + '</section>';
+    const start = /<main\b[^>]*>/i;
+    html = start.test(original) ? original.replace(start,tag => tag + '\n' + strip) : strip + original;
+    summary = 'Added ' + count + ' ' + icon + ' at the top of the page.';
+  } else {
+    const result = await generate();
+    if (result.field === 'Reply') return model + ' · ' + plain(result.value);
     html = result.value.trim().replace(/^```(?:html)?\s*/i,'').replace(/\s*```$/, '').trim();
     if (!/^<(?:!doctype|html|body|div|main|section|article|header|h1|style)\b/i.test(html) || !html.endsWith('>'))
       return model + ' returned incomplete markup. Nothing was saved.';
@@ -247,5 +248,5 @@ export async function answer(_id:string, input:string, signal:AbortSignal, tool:
     await save({...next,'index.html':html},base,signal);
     return html;
   });
-  return summary + ' · ' + model + ' · Saved to the room.';
+  return summary + ' · ' + (icon ? 'Browser edit' : model) + ' · Saved to the room.';
 }

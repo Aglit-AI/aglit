@@ -49,31 +49,31 @@ export function NewChatProjectCard({ employeeSelector, deviceSelector, deviceSel
   const drag = useRef<{ pointerId: number; x: number; scrollLeft: number; moved: boolean } | null>(null);
   const employeeId = useProjectEmployeeIdentity(requestedEmployeeId);
   // null while the computer is being asked: "no folder browsing" is only said once it answered.
-  const [available, setAvailable] = useState<boolean | null>(null);
+  const target = JSON.stringify([employeeId, deviceId]);
+  const [support, setSupport] = useState<{target: string; available: boolean} | null>(null);
+  const available = support?.target === target ? support.available : null;
   const [isOpen, setIsOpen] = useState(false);
   // A busy or reconnecting computer can miss the first check; opening the picker asks again.
   const [check, setCheck] = useState(0);
-  const checkedEmployee = useRef<string | null>(null);
   useEffect(() => {
     let current = true;
     const publish = (supported: boolean) => {
       if (!current) return;
-      setAvailable(supported);
+      setSupport({target, available: supported});
     };
-    // Keep a confirmed answer for the same employee while asking again.
-    setAvailable(previous => previous === true && checkedEmployee.current === employeeId ? true : null);
-    checkedEmployee.current = employeeId;
+    // Only retain a confirmed answer from this employee on this computer.
+    setSupport(previous => previous?.target === target && previous.available ? previous : null);
     if (!employeeId) return () => { current = false; };
     {
       void p1_systemTools.system({ action: 'view_action_input_schema', tool_name: 'p1_file' },
-        'Check project folder support from Console', { employeeId, userInitiated: true, source: 'user', userHidden: true, persistExecution: false }
+        'Check project folder support from Console', { employeeId, deviceId, userInitiated: true, source: 'user', userHidden: true, persistExecution: false }
       ).then(result => {
         const data = result.data;
         publish(result.success && !!data && 'availableActions' in data && Array.isArray(data.availableActions) && data.availableActions.includes('browse'));
       }).catch(() => publish(false));
     }
     return () => { current = false; };
-  }, [employeeId, check]);
+  }, [employeeId, deviceId, target, check]);
   useEffect(() => () => onOpenChange(false), [onOpenChange]);
   const open = () => { if (available !== true) setCheck(value => value + 1); setIsOpen(true); onOpenChange(true); };
   const close = () => { setIsOpen(false); onOpenChange(false); };
@@ -111,6 +111,6 @@ export function NewChatProjectCard({ employeeSelector, deviceSelector, deviceSel
       <ProjectPickerButton path={value} label={projectLabel} problem={preferenceError} disabled={disabled || !employeeId} open={isOpen} onClick={open} />
       </div>
     </div>
-    {isOpen && employeeId && <ProjectDirectoryPicker key={`${employeeId}:${deviceId ?? ''}:${teamId ?? ''}`} employeeId={employeeId} teamId={teamId} value={value} projects={projects} preferenceError={preferenceError} supported={available} onSelect={onSelect} onClose={close} />}
+    {isOpen && employeeId && <ProjectDirectoryPicker key={`${employeeId}:${deviceId ?? ''}:${teamId ?? ''}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} value={value} projects={projects} preferenceError={preferenceError} supported={available} onSelect={onSelect} onClose={close} />}
   </div>;
 }

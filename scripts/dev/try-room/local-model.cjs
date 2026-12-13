@@ -12,7 +12,7 @@ const name = process.platform === 'darwin' &&
 let busy = false;
 
 // One short-lived, tool-free session per turn. Never pass room data on the command line.
-async function ask({ request, context, edit }, signal) {
+async function ask({ request, context }, signal) {
   if (!name) throw Error('The room model is unavailable.');
   if (busy) throw Error('The room model is busy. Try again shortly.');
   signal?.throwIfAborted();
@@ -22,9 +22,9 @@ async function ask({ request, context, edit }, signal) {
   }
 
   const { intent, instructions } = await import('./project.mjs');
-  const mode = edit ? 'HTML' : intent(request);
+  const mode = intent(request);
   const expected = mode === 'New' ? 'HTML' : mode;
-  if (mode === 'New' || mode === 'Motif') context = '';
+  if (mode === 'New') context = '';
   busy = true;
   try {
     const output = await new Promise((resolve, reject) => {
