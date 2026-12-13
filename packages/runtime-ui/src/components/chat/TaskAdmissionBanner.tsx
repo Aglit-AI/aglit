@@ -335,7 +335,12 @@ export function TaskAdmissionBanner({
     now
   ).some(trigger => trigger.type === 'time');
   if (isHandoffPending(reassignmentStatus)) {
-    return <TaskActivityCard icon={ArrowRightLeft} navigation={null}>Handing off this task</TaskActivityCard>;
+    const message = query.isError
+      ? 'Unable to confirm the handoff. Checking again shortly.'
+      : reassignmentStatus === 'committed'
+        ? 'Waiting for the receiving computer to confirm the handoff.'
+        : 'Handing off this task';
+    return <TaskActivityCard icon={ArrowRightLeft} navigation={null}>{message}</TaskActivityCard>;
   }
   if (taskPaused && !reassignedAway && !userStopped && !awaitingClarification && !query.isLoading) {
     const condition = record(task.waitingCondition);
