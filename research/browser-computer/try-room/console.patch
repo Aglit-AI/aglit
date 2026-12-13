@@ -1,0 +1,172 @@
+diff --git a/packages/runtime-ui/src/App.tsx b/packages/runtime-ui/src/App.tsx
+index 6fec07015f..2e58a0c157 100644
+--- a/packages/runtime-ui/src/App.tsx
++++ b/packages/runtime-ui/src/App.tsx
+@@ -5,7 +5,7 @@ import { nativeAppRouteLink } from './utils/nativeAppLinks';
+ import { detectMobileEmbed } from './utils/mobileEmbed';
+ import { installAppNavigationInterceptor } from './utils/appNavigation';
+ import { RemoteAccountSettings } from './components/settings/RemoteAccountSettings';
+-import { isPrivateNativeRuntimeView, privateNativeRuntimeBridge, privateNativeRuntimeConfiguredAgent, mobileNativeRuntimeBridge } from './api/private-native-runtime';
++import { isPrivateNativeRuntimeView, privateNativeRuntimeBridge, privateNativeRuntimeConfiguredAgent, mobileNativeRuntimeBridge, mobileNativeRuntimeDeviceId } from './api/private-native-runtime';
+ import { parseTeamInvitationUrl } from '@aglit-ai/types';
+ import { type TypedTFunction, useTypedTranslation } from '@/i18n';
+
+@@ -603,7 +603,8 @@ function AppShell({
+   } = useAuth();
+   const isAuthenticated = remoteScoped ? Boolean(storeRemoteAccountLabel) : storeIsAuthenticated;
+   const isAuthResolved = remoteScoped || storeIsAuthResolved;
+-  const dockAccountScopeKey =
++  const roomDevice = !remoteScoped && mobileNativeRuntimeBridge()?.copyRoomLink && mobileNativeRuntimeDeviceId();
++  const dockAccountScopeKey = roomDevice ? 'browser-room:' + roomDevice :
+     !remoteScoped && storeIsAuthenticated && storeIsAuthResolved
+       ? buildWebChatDockAccountScopeKey(user?.email, user?.userId || user?.id)
+       : null;
+diff --git a/packages/runtime-ui/src/components/aglit/EmployeePageHeader.tsx b/packages/runtime-ui/src/components/aglit/EmployeePageHeader.tsx
+index bc22765ddd..ec16d2d258 100644
+--- a/packages/runtime-ui/src/components/aglit/EmployeePageHeader.tsx
++++ b/packages/runtime-ui/src/components/aglit/EmployeePageHeader.tsx
+@@ -1,4 +1,4 @@
+-import { mobileNativeAccountSignIn } from '@/api/private-native-runtime';
++import { mobileNativeAccountSignIn, mobileNativeRuntimeBridge } from '@/api/private-native-runtime';
+ import { isElectronDesktopContext } from '@/config/app-execution-context';
+ import { isMobileLayoutViewport } from '@/constants/responsiveLayout';
+ import { useAuth } from '@/hooks/useAuth';
+@@ -12,7 +12,7 @@ import { getRememberedProjectsHost, runRouteTransition } from '@/utils/appNaviga
+ import React, { useCallback, useRef, useState } from 'react';
+
+ import { isBrowserHostedAppHostname } from '@aglit-ai/types';
+-import { FolderOpen, ListTodo, Menu, Plus, Search, SquarePen, User, Users } from 'lucide-react';
++import { Check, Link2, FolderOpen, ListTodo, Menu, Plus, Search, SquarePen, User, Users } from 'lucide-react';
+ import { requestConversationSearch } from '@/utils/conversationSearchHandoff';
+ import { ChatSearchInput } from '../chat/search/ChatSearchInput';
+
+@@ -280,7 +280,21 @@ export function EmployeePageHeader({
+     </a>
+   ) : null;
+
+-  const notifications = (
++  const copyRoomLink = mobileNativeRuntimeBridge()?.copyRoomLink;
++  const [copyStatus, setCopyStatus] = useState('');
++  React.useEffect(() => {
++    if (!copyStatus) return;
++    const timeout = setTimeout(() => setCopyStatus(''), 3000);
++    return () => clearTimeout(timeout);
++  }, [copyStatus]);
++  const notifications = copyRoomLink ? (
++    <button type="button" className="inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-xs font-medium hover:bg-neutral-500/10"
++      title="Anyone with the link on the private network can edit the sample files"
++      onClick={() => void copyRoomLink().then(() => setCopyStatus('Copied'), () => setCopyStatus('Copy failed'))}>
++      {copyStatus === 'Copied' ? <Check size={16} /> : <Link2 size={16} />}
++      <span aria-live="polite">{copyStatus || 'Copy room link'}</span>
++    </button>
++  ) : (
+     <ApprovalOversightLauncher devices={recentChatDeviceId && !previewDevices.some(device => device.deviceId === recentChatDeviceId)
+       ? [...previewDevices, { deviceId: recentChatDeviceId }]
+       : previewDevices} />
+@@ -358,7 +372,7 @@ export function EmployeePageHeader({
+           {selector ? <div className={`aglit-remote-workspace-selector min-w-0 flex-1 ${chatSearch ? '' : 'lg:w-[220px] lg:flex-none'} ${compactHeader ? 'hidden' : 'block'}`}>
+             {selector}
+           </div> : null}
+-          {!isConsoleWeb && !compactHeader ? <UpgradeToProButton /> : null}
++          {!copyRoomLink && !isConsoleWeb && !compactHeader ? <UpgradeToProButton /> : null}
+         </div>
+         {chatSearch}
+         <div className={chatSearch ? 'flex min-w-0 items-center justify-end gap-2' : 'contents'}>
+@@ -371,7 +385,7 @@ export function EmployeePageHeader({
+             {newChat}
+             {recentChats}
+             {notifications}
+-            {more}
++            {copyRoomLink ? null : more}
+           </div>
+         </div>
+       </header>
+diff --git a/packages/runtime-ui/src/hooks/useOpenedChatLayout.ts b/packages/runtime-ui/src/hooks/useOpenedChatLayout.ts
+index b8172bc86f..667c91e3fe 100644
+--- a/packages/runtime-ui/src/hooks/useOpenedChatLayout.ts
++++ b/packages/runtime-ui/src/hooks/useOpenedChatLayout.ts
+@@ -15,7 +15,7 @@ const client = createPublicApiClient({
+ export function useOpenedChatLayout(accountScopeKey: string | null): boolean {
+   const [importingAccount, setImportingAccount] = useState<string | null>(null);
+   useEffect(() => {
+-    if (!accountScopeKey || !/^https?:$/.test(window.location.protocol)) return;
++    if (!accountScopeKey || accountScopeKey.startsWith('browser-room:') || !/^https?:$/.test(window.location.protocol)) return;
+     setImportingAccount(null);
+     const markerKey = 'aglit:opened-chat-layout-local:v1:' + accountScopeKey;
+     const legacyReceiptKey = 'aglit:opened-chat-layout-ack:v1:' + accountScopeKey;
+diff --git a/packages/runtime-ui/src/pages/NewChatPage.tsx b/packages/runtime-ui/src/pages/NewChatPage.tsx
+index de3f633d18..f071a275bd 100644
+--- a/packages/runtime-ui/src/pages/NewChatPage.tsx
++++ b/packages/runtime-ui/src/pages/NewChatPage.tsx
+@@ -1,3 +1,4 @@
++import { DemoSuggestions } from '../browser-computer/DemoSuggestions';
+ import { ChatDesktopFrame, NewChatWorkspace } from '../components/chat/new-chat/NewChatWorkspace';
+ import { bindChatTiming, finishChatTiming, startChatTiming } from '../utils/operationsTiming';
+ import { RemoteConnectionFailureDetails } from '../components/RemoteConnectionFailureDetails';
+@@ -1251,6 +1252,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
+     []
+   );
+   const nativeAgent = React.useContext(NativeRuntimeAgentContext);
++  const isBrowserRoom = Boolean(nativeAgent && mobileNativeRuntimeBridge()?.copyRoomLink);
+   const nativePeer = useNativeWorkspaceStore(state => state.selected);
+   const agents = useAgentStore(state => state.agents);
+   const setCurrentView = usePageStore(state => state.setCurrentView);
+@@ -2249,7 +2251,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
+   const projectDeviceId = isProjectsSurface ? effectiveRemoteDeviceId : selectedLiveStreamDeviceId;
+   const newChatProjectScope = JSON.stringify([submissionAccount, effectiveRemoteDeviceId ?? 'local', projectEmployeeId, isProjectsSurface ? projectEmployeeId : selectedEmployee.id]);
+   const projectScopeKey = isProjectsSurface ? `code:${newChatProjectScope}` : newChatProjectScope;
+-  const [selectedProjectDirectory, selectProjectDirectory, registeredProjects, projectPreferenceError, projectDirectoryLabel, clearDraftProject, registeredProjectId, registeredProjectSource, projectIdToRemember] = useNewChatProjectDirectory(projectScopeKey, {employeeId: projectEmployeeId, deviceId: projectDeviceId, teamId: selectedEmployee.teamId || undefined, reviewOnly: isProjectsSurface});
++  const [selectedProjectDirectory, selectProjectDirectory, registeredProjects, projectPreferenceError, projectDirectoryLabel, clearDraftProject, registeredProjectId, registeredProjectSource, projectIdToRemember] = useNewChatProjectDirectory(projectScopeKey, {employeeId: isBrowserRoom ? null : projectEmployeeId, deviceId: projectDeviceId, teamId: selectedEmployee.teamId || undefined, reviewOnly: isProjectsSurface});
+   const projectOncallKey = `aglit.project-oncall.v2:${JSON.stringify([submissionAccount ?? getRemoteUserEmail(), registeredProjectId ?? selectedProjectDirectory])}`;
+   const projectTargetKey = JSON.stringify([projectOncallKey, projectEmployeeId, projectDeviceId, selectedEmployee.teamId, selectedProjectDirectory,
+     registeredProjectSource?.device_id, registeredProjectSource?.employee_id]);
+@@ -5563,7 +5565,11 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
+                   </div>
+                 )}
+                 <div className={`h-full min-h-0 w-full ${employeeConnectionPending ? 'invisible pointer-events-none' : ''}`} inert={employeeConnectionPending}>
+-                  <AssignedDeviceSelectorHostContext.Provider value={deviceSelectorHost}>
++                  {isBrowserRoom && mobileNativeRuntimeBridge()?.mountRoomWorkspace ? (
++                    <div className="h-full w-full" style={{paddingBottom: showNewChatComposer ? 166 : 0,
++                      paddingRight: windowedChatsOpen && !isCompactStreamViewport ? 'min(360px, 46vw)' : 0}}
++                      ref={mobileNativeRuntimeBridge()?.mountRoomWorkspace} />
++                  ) : <AssignedDeviceSelectorHostContext.Provider value={deviceSelectorHost}>
+                     <NewChatFocusedStreamStage
+                       avatarMonitorActive={Boolean(avatarMonitorTarget)}
+                       connectionPending={employeeConnectionPending}
+@@ -5639,7 +5645,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
+                         });
+                       }}
+                     />
+-                  </AssignedDeviceSelectorHostContext.Provider>
++                  </AssignedDeviceSelectorHostContext.Provider>}
+                 </div>
+                 {showStreamChatWorkspaceActions && !employeeConnectionPending ? (
+                   <StreamChatWorkspaceActions
+@@ -5688,9 +5694,16 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
+               </div>}
+
+               {showNewChatComposer ? (
+-                <div className="aglit-new-chat-composer-dock pointer-events-none z-20 flex w-full flex-col items-center gap-2 px-4">
++                <div className="aglit-new-chat-composer-dock pointer-events-none z-20 flex w-full flex-col items-center gap-2 px-4"
++                  style={isBrowserRoom
++                    ? { top: 'calc(100% - 12px)', paddingRight: windowedChatsOpen && !isCompactStreamViewport ? 'min(360px, 46vw)' : undefined } : undefined}>
+                   <MovableNewChatGroup>
+-                    <NewChatProjectCard
++                    {isBrowserRoom ? (
++                      <div className="mb-2 rounded-2xl bg-[var(--aglit-new-chat-surface)] px-3 py-2">
++                        <DemoSuggestions label="Room suggestions" examples={agentExamplePhrases}
++                          submit={text => { if (!launchingText && !initializingSession) void handleSubmit(text); }} />
++                      </div>
++                    ) : <NewChatProjectCard
+                       employeeSelector={projectEmployeeSelector}
+                       deviceSelectorHostRef={setDeviceSelectorHost}
+                       deviceSelector={(nativePeer && !participantPrimaryStream) || (useLocalDesktopTransport && (!showVmStreamStage || !participantPrimaryStream)) ? (
+@@ -5709,7 +5722,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
+                       disabled={launchingText || launchingVoice || initializingSession}
+                       onSelect={selectProjectDirectory}
+                       onOpenChange={setProjectPickerOpen}
+-                    />
++                    />}
+                     <NewChatComposer
+                       modelPicker={draftModelEmployeeId ? <ChatModelPicker key={draftModelScope}
+                         employeeId={draftModelEmployeeId} deviceId={effectiveRemoteDeviceId}

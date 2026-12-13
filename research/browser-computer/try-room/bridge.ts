@@ -166,7 +166,10 @@ async function openRoom() {
 }
 
 const ready = openRoom();
-const bridge:PrivateNativeRuntimeBridge = {
+const bridge:PrivateNativeRuntimeBridge & {
+  mountRoomWorkspace: typeof mountRoomWorkspace;
+  copyRoomLink(): Promise<void>;
+} = {
   version:1, kind:'mobile',
   mountRoomWorkspace,
   copyRoomLink:() => navigator.clipboard.writeText(invite),

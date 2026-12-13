@@ -1,0 +1,13 @@
+<!doctype html><title>Script pending</title>
+<body style="font:24px sans-serif;text-align:center;background:#fff3cd;padding:40px">
+<p>SPUD CLUB / KITCHEN</p>
+<h1 id="result">Waiting for JavaScript</h1><button style="padding:18px;font-size:22px">Add a potato</button>
+<script>
+let count = 0;
+function render(){
+  document.title = 'Potatoes: ' + count;
+  document.getElementById('result').textContent = count + ' in the basket';
+}
+document.querySelector('button').onclick = () => { count++; render(); };
+render();
+</script>

@@ -5,7 +5,7 @@ import { nativeAppRouteLink } from './utils/nativeAppLinks';
 import { detectMobileEmbed } from './utils/mobileEmbed';
 import { installAppNavigationInterceptor } from './utils/appNavigation';
 import { RemoteAccountSettings } from './components/settings/RemoteAccountSettings';
-import { isPrivateNativeRuntimeView, privateNativeRuntimeBridge, privateNativeRuntimeConfiguredAgent, mobileNativeRuntimeBridge, mobileNativeRuntimeDeviceId } from './api/private-native-runtime';
+import { isPrivateNativeRuntimeView, privateNativeRuntimeBridge, privateNativeRuntimeConfiguredAgent, mobileNativeRuntimeBridge } from './api/private-native-runtime';
 import { parseTeamInvitationUrl } from '@aglit-ai/types';
 import { type TypedTFunction, useTypedTranslation } from '@/i18n';
 
@@ -603,8 +603,7 @@ function AppShell({
   } = useAuth();
   const isAuthenticated = remoteScoped ? Boolean(storeRemoteAccountLabel) : storeIsAuthenticated;
   const isAuthResolved = remoteScoped || storeIsAuthResolved;
-  const roomDevice = !remoteScoped && mobileNativeRuntimeBridge()?.copyRoomLink && mobileNativeRuntimeDeviceId();
-  const dockAccountScopeKey = roomDevice ? 'browser-room:' + roomDevice :
+  const dockAccountScopeKey =
     !remoteScoped && storeIsAuthenticated && storeIsAuthResolved
       ? buildWebChatDockAccountScopeKey(user?.email, user?.userId || user?.id)
       : null;
