@@ -68,6 +68,7 @@ import {
 import { getOrCreateTaskIntroSession } from '../../../../task/task-intro-session';
 import { compactTasksForList, summarizeTaskForNavigation } from '../../../../task/task-list-output';
 import { createTaskParentResolver } from '../../../../task/task-parent-reference';
+import { pausedRunSummary } from '../../../../task/task-execution-projection';
 import { readTaskRunActivity } from '../../../../task/task-run-activity';
 import {
   TaskExecutionService,
@@ -2620,8 +2621,14 @@ this.notifyTaskCreated(
       task.delegatedExecution?.role === 'employee'
         ? (await this.taskService.listTaskRuns(task.id))[0]
         : undefined;
+    const [detail] = await this.taskService.projectTaskPageExecution(
+      await this.taskService.attachCanonicalProgress([projectResolver.project(task)], latestRun)
+    );
+    const execution = detail.latestRunExecution;
+    const pause = pausedRunSummary(detail.latestRunStatus, execution?.state, execution?.reason);
     const outputTask = materializeTaskForOutput({
-      ...(await this.taskService.attachCanonicalProgress([projectResolver.project(task)], latestRun))[0],
+      ...detail,
+      ...(pause ? { latestRunSummary: pause } : {}),
       participantEmails: await this.taskService.resolveTaskParticipantEmails(task),
     });
     const usage = await readModelUsage({
@@ -3331,6 +3338,7 @@ this.notifyTaskCreated(
     const runEmployeeId = extractTaskRunEmployeeId(run) ?? getConfiguredTaskEmployeeId(task);
     const durableRun = await container.resolve(DurableTaskRuntimeStore).get(runId);
     const durable = durableRun?.taskId === task.id ? durableRun : undefined;
+    const pause = pausedRunSummary(run.status, durable?.state, durable?.waitReason);
     const staleCancellation = durable?.state === 'cancelled' &&
       (run.status === 'pending' || run.status === 'running');
     const finishedAt = staleCancellation && durable.finishedAt !== null
@@ -3363,7 +3371,8 @@ this.notifyTaskCreated(
         startedAt: run.startedAt,
         ...(finishedAt ? { finishedAt } : {}),
         ...(run.chatSessionId ? { chatSessionId: run.chatSessionId } : {}),
-        ...(staleCancellation ? { summary: 'Task run was cancelled.' }
+        ...(pause ? { summary: pause }
+          : staleCancellation ? { summary: 'Task run was cancelled.' }
           : run.summary ? { summary: run.summary.slice(0, 1200) } : {}),
         ...(run.errorDetails ? { errorDetails: run.errorDetails.slice(0, 1200) } : {}),
       },
