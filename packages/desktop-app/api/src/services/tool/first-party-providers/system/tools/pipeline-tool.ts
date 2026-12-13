@@ -228,6 +228,11 @@ export class PipelineTool extends BaseTool {
         return this.createErrorResult('Pipeline record not found.');
       if (/^(?:Invalid |Repository must |Unknown history cursor|Unsupported pipeline|Pipeline account or device changed|Pipeline management requires|Pipeline project)/.test(error?.message || ''))
         return this.createErrorResult(error.message);
+      // The caller sees a generic message; keep the real cause for whoever investigates.
+      console.warn('[Pipelines] pipeline tool operation failed', {
+        action: args?.action, pipelineId: args?.pipelineId, projectId: args?.project_id,
+        code: error?.code, reason: String(error?.message ?? error).slice(0, 300),
+      });
       return this.createErrorResult('Pipeline operation could not be completed. Refresh to inspect its saved state.');
     }
   }
