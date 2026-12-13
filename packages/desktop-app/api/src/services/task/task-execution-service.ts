@@ -4931,13 +4931,11 @@ export class TaskExecutionService {
       )
       .sort((a, b) => b.updatedAt - a.updatedAt)[0];
     if (!run) return null;
-    // Resource contention can park a run before its first claim. The normal
-    // launch writes its task-run record only after claiming the resource.
-    // Wake only the exact automatic wait and let runTaskNow claim it as usual.
-    const firstResourceWait =
-      expectedWait?.waitCondition?.type === 'resource_available' &&
-      run.attempt === 0 && run.startedAt === null && run.finishedAt === null &&
+    // A resource wait can be replaced by a chat wait before the first claim.
+    // Neither has a task-run projection until runTaskNow claims the resource.
+    const beforeFirstClaim = run.attempt === 0 && run.startedAt === null && run.finishedAt === null &&
       run.ownerId === null && run.providerPid === null && run.leaseExpiresAt === null;
+    const firstResourceWait = beforeFirstClaim && expectedWait?.waitCondition?.type === 'resource_available';
     if (firstResourceWait && (
       task.status !== 'active' || isTaskSchedulingDisabled(task) ||
       !run.sessionId || task.chatSessionId !== run.sessionId ||
@@ -4945,6 +4943,14 @@ export class TaskExecutionService {
       task.waitingCondition?.type !== 'resource_available' ||
       task.waitingCondition.resource_key !== run.resourceKey ||
       run.waitCondition?.resource_key !== run.resourceKey
+    )) return null;
+    const firstChatWait = beforeFirstClaim && isDurableWaitCondition(expectedWait?.waitCondition);
+    if (firstChatWait && (
+      task.status !== 'paused' || task.delegatedExecution?.role === 'manager' ||
+      !run.sessionId || task.chatSessionId !== run.sessionId ||
+      run.waitCondition?.session_id !== run.sessionId ||
+      (task.waitingResourceKey ?? null) !== run.resourceKey ||
+      !isDeepStrictEqual(task.waitingCondition, run.waitCondition)
     )) return null;
     if (run.state === 'paused' && run.sessionId) {
       await pruneReusedInMemoryProviderPidsForSession(run.sessionId);
@@ -5003,7 +5009,7 @@ export class TaskExecutionService {
       persistedRunFound: Boolean(persistedRun),
       persistedRunStatus: persistedRun?.status ?? null,
     });
-    if (!persistedRun && !firstResourceWait) {
+    if (!persistedRun && !firstResourceWait && !firstChatWait) {
       throw new Error(
         `Cannot resume durable run ${run.id}: its persisted task-run projection is missing.`
       );
@@ -6524,14 +6530,19 @@ export class TaskExecutionService {
       nextRunAt?: string | null;
       reason: string;
     }> = [];
-    const p0TaskIds = getP0TaskIds(tasks);
+    // Committed transfers keep their schedule as history on the source. Only
+    // the receiving device can act on it, including when determining P0 capacity.
+    const localTasks = tasks.filter(task =>
+      task.reassignment?.status !== 'committed' && task.reassignment?.status !== 'completed'
+    );
+    const p0TaskIds = getP0TaskIds(localTasks);
     // Capacity discovery walks the cross-generation provider registry and the bounded live-process
     // cache. It is a snapshot for this scheduler pass, so compute it once rather than repeating the
     // same filesystem/process work for every due task. Global admission still performs the
     // authoritative reservation immediately before each launch.
     const activeScheduledRunsAtTickStart = await this.getActiveRunCount();
 
-    for (const task of this.sortTasksForScheduling(tasks, now)) {
+    for (const task of this.sortTasksForScheduling(localTasks, now)) {
       if (!(await this.canContinueAutomaticScheduling())) return;
       if (task.delegatedExecution?.role === 'manager') continue;
       if (isTaskTerminalForAutomaticScheduling(task)) {
@@ -6741,6 +6752,10 @@ export class TaskExecutionService {
         if (launchTask?.nextRunAt) {
           await this.taskService.updateTask(launchTask.id, { nextRunAt: null });
         }
+        continue;
+      }
+      if (launchTask.reassignment?.status === 'committed' || launchTask.reassignment?.status === 'completed') {
+        dueCandidates[dueCandidates.length - 1].reason = 'task_reassigned';
         continue;
       }
       if (isTaskSchedulingDisabled(launchTask)) {
