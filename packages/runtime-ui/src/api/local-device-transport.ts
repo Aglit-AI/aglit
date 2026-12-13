@@ -1,5 +1,5 @@
 import type { PrivateNativeRuntimeBridge } from '../../../host-setup-shared/src/contracts/private-native-runtime';
-import { nativeBridgeResponse } from './private-native-runtime';
+import { mobileNativeRuntimeDeviceId, nativeBridgeResponse } from './private-native-runtime';
 
 /**
  * This phone's own employee, reached from the Console document as one more
@@ -23,6 +23,9 @@ export function localDeviceId(): string | null {
   const id = localDeviceBridge()?.deviceId;
   return typeof id === 'string' && id && id.length <= 256 ? id : null;
 }
+
+// The private Mini Computer and the Console use different local transports.
+export const notificationLocalDeviceId = () => mobileNativeRuntimeDeviceId() ?? localDeviceId();
 
 /** The request's own device selector wins; a request without one targets the selected device. */
 export function localDeviceRequestTarget(path: string, selectedDeviceId: string | null | undefined): string | null {

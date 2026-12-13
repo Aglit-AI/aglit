@@ -12,6 +12,10 @@ export interface MobileComputersBridge {
   listOther?(input?: { cursor?: string }): Promise<MobileComputerPage>;
   /** Return to the native account sign-in screen; grants no remote access. */
   signIn?(): Promise<void>;
+  /** Verified computers in the active account, scoped to this document installation. */
+  notificationScope?: string;
+  notificationDevices?(): Promise<{ id: string; name: string }[]>;
+  notificationAction?(input: unknown): Promise<unknown>;
   listRemote?(input?: { includeConnectionWarnings: true }): Promise<{ employees: MobileRemoteEmployee[] }>;
   editRemote?(input: { id: string }): Promise<void>;
   removeRemote?(input: { id: string }): Promise<void>;

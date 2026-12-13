@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { buildEmployeeChatPath } from '@aglit-ai/types';
 import { detectMobileEmbed } from '../utils/mobileEmbed';
-import { localDeviceId } from '../api/local-device-transport';
-import { useQueries, useQueryClient } from '@tanstack/react-query';
+import { getMobileComputersBridge } from '../../../host-setup-shared/src/contracts/mobile-computers';
+import { mobileNativeRuntimeDeviceId, mobileNativeRuntimeEmployeeId, privateNativeRuntimeResponse } from '../api/private-native-runtime';
+import { notificationLocalDeviceId } from '../api/local-device-transport';
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   hasNativeNotificationAttention,
   requestNativeNotificationDeviceAction,
@@ -115,6 +118,17 @@ function bounded<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
   });
 }
 
+function notificationStream(deviceId: string, signal: AbortSignal, mode: 'snapshot' | 'follow' | 'changes') {
+  const url = new URL(runtimeAPI.getActiveSessionsStreamUrl(null, { deviceId }), window.location.origin);
+  const local = deviceId === mobileNativeRuntimeDeviceId();
+  if (local) url.search = ''; // the private document is already bound to its phone
+  if (mode !== 'changes') url.searchParams.set('todoAttention', 'true');
+  if (mode === 'follow') url.searchParams.set('follow', 'true');
+  const path = url.pathname + url.search;
+  return local ? privateNativeRuntimeResponse('GET', path, undefined, { signal, stream: true })
+    : requestScopedRemoteRaw({ deviceId }, path, { method: 'GET', signal, headers: { Accept: 'text/event-stream' } });
+}
+
 const SNAPSHOT_WAIT_MS = 6_000;
 const REQUEST_READ_WAIT_MS = 6_000;
 type PendingTarget = { sessionId: string; employeeId?: string; approvalRevision?: string };
@@ -193,7 +207,7 @@ async function readDeviceInventory(
     };
   };
   let discovered: PendingTarget[] = [...targets];
-  const nativeSnapshot = hasNativeNotificationAttention() && deviceId !== localDeviceId();
+  const nativeSnapshot = hasNativeNotificationAttention() && deviceId !== notificationLocalDeviceId();
   // The native bridge bounds both queue admission and the signed read. A web
   // timeout started before admission can cancel an entire second batch of devices.
   const snapshotSignal = nativeSnapshot ? signal : AbortSignal.any([signal, AbortSignal.timeout(SNAPSHOT_WAIT_MS)]);
@@ -221,19 +235,35 @@ async function readDeviceInventory(
       appendAttention(frame);
       sessions = (frame.sessions as ActiveSession[]).filter(needsAttention);
     } else {
-      const url = new URL(runtimeAPI.getActiveSessionsStreamUrl(null, { deviceId }), window.location.origin);
-      url.searchParams.set('todoAttention', 'true');
-      const response = await bounded(requestScopedRemoteRaw({ deviceId }, url.pathname + url.search, {
-        method: 'GET',
-        signal: snapshotSignal,
-        headers: { Accept: 'text/event-stream' },
-      }), snapshotSignal);
+      const response = await bounded(notificationStream(deviceId, snapshotSignal, 'snapshot'), snapshotSignal);
       sessions = await bounded(readActiveChatSnapshot(response, async event => appendAttention(event), needsAttention), snapshotSignal);
     }
     if (!liveFrame && !incomplete) snapshotStarted = started;
     // A fresh snapshot owns absence too. Old client-only/native-thread rows
     // must not keep querying chats that are no longer pending.
     discovered = pendingTargets(sessions, [...openTodoChats.values()]);
+    if (deviceId === mobileNativeRuntimeDeviceId()) {
+      // Local approvals live in the phone session store. There is no remote
+      // oversight endpoint for them. Keep the decision in the original chat.
+      for (const { sessionId, employeeId, pausedAction: action, title } of sessions) {
+        if (!sessionId || !employeeId || !action?.id || action.status !== 'pending' ||
+            action.employeeId !== employeeId || action.sessionId !== sessionId ||
+            employeeId !== mobileNativeRuntimeEmployeeId()) {
+          incomplete = true;
+          continue;
+        }
+        const context = { id: action.id, sessionId, employeeId, deviceId, taskName: title,
+          requestedAt: new Date(action.createdAt).toISOString(),
+          chatPath: buildEmployeeChatPath(employeeId, { sessionId, deviceId }) };
+        const row: OversightItem = action.userInputRequest
+          ? { ...context, kind: 'clarification', question: action.message || 'Open this chat to answer.' }
+          : { ...context, kind: 'approval', toolName: action.tool?.name || 'Phone action',
+              reason: action.message || 'Review this action on your phone.', canApprove: false,
+              denialReason: 'Open the original chat to review this action.' };
+        items.set(oversightKey(row), row);
+      }
+      if (!incomplete) return result();
+    }
   } catch (error) {
     incomplete = true;
     snapshotUnavailable = true;
@@ -266,6 +296,13 @@ async function readDeviceInventory(
   };
   publishProgress();
   const readApproval = async (target: PendingTarget) => {
+    if (deviceId === mobileNativeRuntimeDeviceId()) {
+      for (const row of previous?.items ?? []) {
+        if (targetKey(target) === targetKey(row) && !settled(row) && !items.has(oversightKey(row)))
+          items.set(oversightKey(row), row);
+      }
+      return;
+    }
     if (!target.employeeId) {
       incomplete = true;
       return;
@@ -320,20 +357,36 @@ function subscribeToPhoneDevice(listener: () => void) {
 
 function subscribeToBridge(listener: (event: Event) => void) {
   window.addEventListener('aglitMobileBridgeReady', listener);
+  window.addEventListener('aglit-mobile-computers-changed', listener);
   window.addEventListener('aglitMobileBridgeRuntimeUpdated', listener);
   return () => {
     window.removeEventListener('aglitMobileBridgeReady', listener);
+    window.removeEventListener('aglit-mobile-computers-changed', listener);
     window.removeEventListener('aglitMobileBridgeRuntimeUpdated', listener);
   };
 }
 
 export function useNotificationActionCount(devices: readonly NotificationDevice[] | string, { live = false, paused = false, panelOpen = false }: { live?: boolean; paused?: boolean; panelOpen?: boolean } = {}) {
-  const account = useWebChatDockStore(state => state.accountScopeKey);
-  const inventory: readonly NotificationDevice[] = typeof devices === 'string' ? [{ deviceId: devices }] : devices;
-  const phoneDeviceId = useSyncExternalStore(subscribeToPhoneDevice, localDeviceId, () => null);
+  const owner = useWebChatDockStore(state => state.accountScopeKey);
+  const phoneDeviceId = useSyncExternalStore(subscribeToPhoneDevice, notificationLocalDeviceId, () => null);
+  const privatePhone = mobileNativeRuntimeDeviceId();
+  const computers = useSyncExternalStore(subscribeToBridge, getMobileComputersBridge, () => null);
+  const account = privatePhone ? JSON.stringify([owner, privatePhone, computers?.notificationScope]) : owner;
+  const hasRoster = Boolean(privatePhone && computers?.notificationDevices && computers.notificationAction);
+  const roster = useQuery({
+    queryKey: ['notification-phone-roster', account], enabled: !paused && hasRoster,
+    staleTime: 60_000, retry: false,
+    queryFn: async () => {
+      const rows = await computers!.notificationDevices!();
+      if (computers !== getMobileComputersBridge()) throw new Error('Notification account changed');
+      return rows.map(({ id, name }) => ({ deviceId: id, deviceName: name }));
+    },
+  });
+  const inventory: readonly NotificationDevice[] = privatePhone ? (hasRoster ? roster.data ?? [] : [])
+    : typeof devices === 'string' ? [{ deviceId: devices }] : devices;
   const mobile = detectMobileEmbed();
   const deviceOwners = new Map<string, string | null>();
-  if (phoneDeviceId) deviceOwners.set(phoneDeviceId, null);
+  if (phoneDeviceId) deviceOwners.set(phoneDeviceId, mobileNativeRuntimeEmployeeId());
   for (const { deviceId, employeeId } of inventory) {
     // Every accessible computer is read on its own e2e connection; one failing never hides the others.
     // New Chat uses agent:<employee> as a presentation fallback before a
@@ -595,14 +648,7 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
         let lastFrameIncomplete = false;
         let sawFrame = false;
         try {
-          const url = new URL(runtimeAPI.getActiveSessionsStreamUrl(null, { deviceId }), window.location.origin);
-          if (follows) {
-            url.searchParams.set('todoAttention', 'true');
-            url.searchParams.set('follow', 'true');
-          }
-          const response = await requestScopedRemoteRaw({ deviceId }, url.pathname + url.search, {
-            method: 'GET', signal, headers: { Accept: 'text/event-stream' },
-          });
+          const response = await notificationStream(deviceId, signal, follows ? 'follow' : 'changes');
           await followActiveSessions(response, signal, (sessions, frame) => {
             if (signal.aborted) return;
             awaitingFirstFrame.delete(deviceId);
@@ -778,10 +824,14 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
     todoChats,
     pendingCount,
     lastContact,
-    hasConfirmedCount: deviceScopes.length > 0 && deviceScopes.every(hasCount),
-    incomplete: failedChecks.length > 0,
+    privatePhone: Boolean(privatePhone),
+    rosterNotice: hasRoster && roster.isError ? 'Couldn’t refresh your team computers.'
+      : privatePhone && computers?.listRemote && !hasRoster ? 'Update Aglit to include notifications from your other computers.' : '',
+    hasConfirmedCount: (!hasRoster || roster.isSuccess) && deviceScopes.length > 0 && deviceScopes.every(hasCount),
+    incomplete: failedChecks.length > 0 || (hasRoster && roster.isError),
     failedChecks,
     retryFailedChecks: () => {
+      if (!paused && hasRoster && roster.isError) void roster.refetch();
       const current = queriesRef.current;
       if (!current.enabled || current.scope !== scope) return;
       for (const { deviceId } of failedChecks) {
@@ -789,7 +839,7 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
         if (query && !query.isFetching) void query.refetch({ cancelRefetch: false });
       }
     },
-    loading: queries.some((query, index) => query.isFetching ||
+    loading: (hasRoster && roster.isFetching) || queries.some((query, index) => query.isFetching ||
       (live && enabled && query.isPending && !hasCount(deviceScopes[index]!))),
     hasDevices: deviceIds.length > 0,
     refresh,

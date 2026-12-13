@@ -47,15 +47,32 @@ export type NativeNotificationDeviceOperation =
   | { operation: 'attentionSnapshot' }
   | (NativeNotificationEmployeeOperation & { employeeId: string });
 
+// The private Mini Computer has no selected remote WebView session. Its
+// document bridge exposes only account-bound, signed notification operations.
+function phoneNotifications() {
+  if (typeof window === 'undefined') return null;
+  const target = window as unknown as {
+    aglitNativeRuntime?: { kind: string; version: number };
+    aglitMobileComputers?: { kind: string; version: number; notificationAction?(input: unknown): Promise<unknown> };
+  };
+  const bridge = target.aglitMobileComputers;
+  return target.aglitNativeRuntime?.kind === 'mobile' && target.aglitNativeRuntime.version === 1 &&
+    bridge?.version === 1 && bridge.kind === 'mobile-computers' && typeof bridge.notificationAction === 'function'
+    ? bridge : null;
+}
+
 export function hasNativeNotificationAttention(): boolean {
+  if (phoneNotifications()) return true;
   return typeof window !== 'undefined' && (window as any).__AGLIT_NATIVE_NOTIFICATION_ATTENTION_VERSION__ === 1;
 }
 
 export function hasNativeNotificationReview(): boolean {
+  if (phoneNotifications()) return true;
   return hasNativeNotificationAttention() && (window as any).__AGLIT_NATIVE_NOTIFICATION_REVIEW_VERSION__ === 1;
 }
 
 export function hasNativeNotificationDeviceActions(): boolean {
+  if (phoneNotifications()) return true;
   return typeof window !== 'undefined' && (window as any).__AGLIT_NATIVE_NOTIFICATION_ACTIONS_VERSION__ === 1;
 }
 
@@ -70,6 +87,14 @@ export async function requestNativeNotificationDeviceAction<T>(
     throw Object.assign(new Error('Update Aglit to use notifications from other devices.'), { status: 426 });
   }
   try {
+    const phone = phoneNotifications();
+    if (phone) {
+      input.signal?.throwIfAborted();
+      const result = await phone.notificationAction!({ ...operation, deviceId: input.deviceId });
+      input.signal?.throwIfAborted();
+      if (phone !== phoneNotifications()) throw new Error('Notification account changed');
+      return result as T;
+    }
     return await requestNativeDeviceRead(input, { type: 'nativeNotificationDeviceAction', ...operation }) as T;
   } catch (error) {
     if (input.signal?.aborted) throw error;

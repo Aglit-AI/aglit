@@ -9,7 +9,7 @@ import { useWebChatDockStore } from '../stores/webChatDockStore';
 import { rememberNativeWarmChatRead, nativeChatReadScope, rememberWarmChatRead, revokeWarmChatRead, warmChatReadInvalidation } from '../utils/warmChatRead';
 import {isCustomerHostGuestView,customerHostResponse,customerHostChatReceipt} from './customer-host-transport';
 import { mobileNativeRuntimeBridge, isPrivateNativeRuntimeView, privateNativeRuntimeResponse } from './private-native-runtime';
-import { localDeviceId, localDeviceRequestTarget, localDeviceResponse } from './local-device-transport';
+import { notificationLocalDeviceId, localDeviceRequestTarget, localDeviceResponse } from './local-device-transport';
 import { decodeRemoteHttpResponse } from '@aglit-ai/crypto/remote-http-channel';
 import { canRepairRemoteChannelRead } from '../utils/remoteChannelReadRecovery';
 import { verifyRemoteBootstrapIdentity, readVerifiedDeviceFingerprint } from './verified-device-identity';
@@ -3810,7 +3810,7 @@ export class RuntimeAPI {
     }
 
     if (readPolicy?.notificationRead && hasNativeNotificationAttention() && normalizedEmployeeId &&
-        deviceId && deviceId !== localDeviceId()) {
+        deviceId && deviceId !== notificationLocalDeviceId()) {
       // The bridge bounds admission and response separately. A chat deadline
       // started here can expire before native receives the selected card.
       return requestNativeNotificationDeviceAction({ deviceId, signal: readPolicy.signal }, {
@@ -4942,7 +4942,7 @@ export class RuntimeAPI {
       // The generated transport schema only declares stream and session keys.
       // Require the UI executor's explicit read policy at runtime.
       const policy = request._meta as { source?: unknown; persistExecution?: unknown } | undefined;
-      if (targetDeviceId && targetDeviceId !== localDeviceId() && hasNativeNotificationReview() &&
+      if (targetDeviceId && targetDeviceId !== notificationLocalDeviceId() && hasNativeNotificationReview() &&
           requestedEmployeeId && sessionId && policy?.source === 'user' &&
           policy.persistExecution === false && args?.__userInitiated === true) {
         const allowed = ['action', '__userInitiated', 'x_aglit_ai_tool_reason'];
@@ -4994,7 +4994,7 @@ export class RuntimeAPI {
     employeeId: string,
     scope: { deviceId: string; signal?: AbortSignal }
   ): Promise<RuntimeApi.ListApprovalOversightOutput> {
-    if (hasNativeNotificationAttention() && scope.deviceId !== localDeviceId()) {
+    if (hasNativeNotificationAttention() && scope.deviceId !== notificationLocalDeviceId()) {
       return requestNativeNotificationDeviceAction(scope, { operation: 'listApprovals', employeeId, sessionId });
     }
     const path = this.getRoutePath(RuntimeApiEndpoint.LIST_APPROVAL_OVERSIGHT, { sessionId });
@@ -5016,7 +5016,7 @@ export class RuntimeAPI {
         message: 'Reopen the original chat on its owning device.',
       };
     }
-    if (hasNativeNotificationAttention() && row.deviceId !== localDeviceId()) {
+    if (hasNativeNotificationAttention() && row.deviceId !== notificationLocalDeviceId()) {
       return requestNativeNotificationDeviceAction({ deviceId: row.deviceId }, {
         operation: 'decideApproval', employeeId: row.employeeId, sessionId: row.sessionId,
         approvalId: row.id, action, ...(action === 'reject' && reason ? { reason } : {}),
@@ -5062,7 +5062,7 @@ export class RuntimeAPI {
     }
 
     const deviceId = options?.ownerScope?.deviceId;
-    if (hasNativeNotificationAttention() && deviceId && deviceId !== localDeviceId() &&
+    if (hasNativeNotificationAttention() && deviceId && deviceId !== notificationLocalDeviceId() &&
         options?.userInputAnswers && options.sessionId && targetEmployeeId) {
       return requestNativeNotificationDeviceAction({ deviceId }, {
         operation: 'answerQuestion', approvalId: normalizedToolExecutionId, employeeId: targetEmployeeId,

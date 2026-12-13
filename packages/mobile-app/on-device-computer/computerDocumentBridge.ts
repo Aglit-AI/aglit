@@ -7,7 +7,7 @@ export type NativeMobileComputersBridge = Omit<MobileComputersBridge, 'create'> 
 /** Separate from runtime transport: selecting a local employee never redirects
  * an existing remote computer's API requests to the phone. */
 export function createComputerDocumentBridge(options: {
-  origin: string; token: string; computers: NativeMobileComputersBridge; current(): boolean; send(script: string): void;
+  origin: string; token: string; computers: NativeMobileComputersBridge; notificationsVisible?(): boolean; current(): boolean; send(script: string): void;
 }) {
   let document: string | null = null, generation = 0;
   const pending = new Set<string>();
@@ -15,6 +15,8 @@ export function createComputerDocumentBridge(options: {
   const installationId = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
   const initialLocalEmployee = options.computers.initialLocalEmployee;
   const initialLocalProperty = initialLocalEmployee ? `,initialLocalEmployee:Object.freeze(${JSON.stringify({ id: initialLocalEmployee.id, name: initialLocalEmployee.name }).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029')})` : '';
+  const notificationProperty = options.computers.notificationAction && options.computers.notificationDevices && options.notificationsVisible
+    ? ",notificationScope:installationId,notificationDevices:()=>call('notificationDevices'),notificationAction:input=>call('notificationAction',input)" : '';
   const otherListProperty = options.computers.listOther ? ",listOther:input=>call('listOther',input)" : '';
   const script = `(() => {
     if(window!==window.top||location.origin!==${JSON.stringify(options.origin)})return;
@@ -30,10 +32,10 @@ export function createComputerDocumentBridge(options: {
     // parallel folder inventories cannot silently exceed that unchanged bound.
     function pump(){while(alive&&pending.size<4&&queued.length){const item=queued.shift(),timer=setTimeout(()=>{pending.delete(item.id);item.reject(new Error('Computer request timed out'));pump();},60000);pending.set(item.id,{resolve:item.resolve,reject:item.reject,timer});post('bootstrap','hello');post(item.id,item.method,item.payload);}}
     function call(method,payload){return new Promise((resolve,reject)=>{if(!alive){reject(new Error('Mobile account changed'));return;}if(pending.size+queued.length>=256){reject(new Error('Too many queued computer requests'));return;}queued.push({id:'computer-'+(++sequence),method,payload,resolve,reject});pump();});}
-    window.__aglitMobileComputersReceive=frame=>{if(!alive||frame.token!==token||frame.document!==documentId)return;const item=pending.get(frame.id);if(!item)return;pending.delete(frame.id);clearTimeout(item.timer);if(frame.error)item.reject(new Error(frame.error));else item.resolve(frame.result);pump();};
+    window.__aglitMobileComputersReceive=frame=>{if(!alive||frame.token!==token||frame.document!==documentId)return;const item=pending.get(frame.id);if(!item)return;pending.delete(frame.id);clearTimeout(item.timer);if(frame.error)item.reject(Object.assign(new Error(frame.error),{status:frame.status}));else item.resolve(frame.result);pump();};
     Object.defineProperty(window,'aglitMobileComputers',{configurable:true,value:Object.freeze({version:1,kind:'mobile-computers',list:input=>call('list',input)${options.computers.syncStorage ? ",syncStorage:input=>call('syncStorage',input)" : ''}${options.computers.create ? ",create:()=>call('create',location.href)" : ''}${options.computers.delete ? ",delete:input=>call('delete',input)" : ''},select:input=>call('select',input)${options.computers.signIn ? ",signIn:()=>call('signIn')" : ''}${options.computers.edit ? ",edit:input=>call('edit',input)" : ''}${options.computers.editRemote ? ",editRemote:input=>call('editRemote',input)" : ''}${options.computers.listRemote && options.computers.selectRemote ? ",listRemote:input=>call('listRemote',input),selectRemote:input=>call('selectRemote',input)" : ''}})});
     window.__aglitMobileComputersBootstrap=(candidate,id)=>{if(!alive||candidate!==token||id!==installationId)return false;post('bootstrap','hello');return true;};
-    ${initialLocalProperty || otherListProperty ? `Object.defineProperty(window,'aglitMobileComputers',{configurable:true,value:Object.freeze({...window.aglitMobileComputers${initialLocalProperty}${otherListProperty}})});` : ''}
+    ${initialLocalProperty || otherListProperty || notificationProperty ? `Object.defineProperty(window,'aglitMobileComputers',{configurable:true,value:Object.freeze({...window.aglitMobileComputers${initialLocalProperty}${otherListProperty}${notificationProperty}})});` : ''}
     post('bootstrap','hello');
     window.dispatchEvent(new Event('aglit-mobile-computers-changed'));
   })();true;`;
@@ -60,9 +62,16 @@ export function createComputerDocumentBridge(options: {
         const epoch = generation, id = frame.id, target = document;
         pending.add(id);
         const active = () => options.current() && generation === epoch && document === target && pending.has(id);
-        let result: unknown, error: string | undefined;
+        let result: unknown, error: string | undefined, status: number | undefined;
+        const notification = frame.method === 'notificationDevices' || frame.method === 'notificationAction';
         try {
-          if (frame.method === 'syncStorage' && options.computers.syncStorage) result = await options.computers.syncStorage(frame.payload);
+          if (notification && !options.notificationsVisible?.())
+            throw Object.assign(new Error('Notification view is hidden'), { status: 408 });
+          if (frame.method === 'notificationDevices' && frame.payload === undefined && options.computers.notificationDevices)
+            result = await options.computers.notificationDevices();
+          else if (frame.method === 'notificationAction' && options.computers.notificationAction)
+            result = await options.computers.notificationAction(frame.payload);
+          else if (frame.method === 'syncStorage' && options.computers.syncStorage) result = await options.computers.syncStorage(frame.payload);
           else if (frame.method === 'create' && options.computers.create) {
             const route = frame.payload ?? event.nativeEvent.url;
             if (typeof route !== 'string' || !isTrustedMobileWebUrl(route, options.origin)) throw new Error('Invalid employee setup return page');
@@ -84,9 +93,15 @@ export function createComputerDocumentBridge(options: {
           else if (frame.method === 'edit' && options.computers.edit) result = await options.computers.edit(parseMobileComputerSelection(frame.payload));
           else if (frame.method === 'select') result = await options.computers.select(parseMobileComputerSelection(frame.payload));
           else throw new Error('Closed computer operation required');
-        } catch (failure) { error = failure instanceof Error ? failure.message.slice(0, 512) : 'Computer operation failed'; }
+        } catch (failure) {
+          if (notification) {
+            const code = (failure as { status?: unknown })?.status;
+            status = typeof code === 'number' && Number.isInteger(code) && code >= 400 && code <= 599 ? code : 503;
+            error = 'Notification request failed';
+          } else error = failure instanceof Error ? failure.message.slice(0, 512) : 'Computer operation failed';
+        }
         if (active()) {
-          const message = JSON.stringify({ token: options.token, document: target, id, result: result ?? null, ...(error ? { error } : {}) }).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
+          const message = JSON.stringify({ token: options.token, document: target, id, result: result ?? null, ...(error ? { error, status } : {}) }).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
           options.send(`window.__aglitMobileComputersReceive?.(${message});true;`);
         }
         if (generation === epoch && document === target) pending.delete(id);

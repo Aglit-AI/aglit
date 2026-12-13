@@ -3388,10 +3388,10 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   useEffect(() => nativeBrowserSessionBridge?.retain(), [nativeBrowserSessionBridge]);
 
   const nativeDeviceRefreshRef = useRef(new Map<string, Promise<void>>());
-  const onNativeDeviceRead = useCallback(async (message: unknown) => {
+  const onNativeDeviceRead = useCallback(async (message: unknown, fromPhone = false) => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 15000);
-    const getRequestContext = () => ({ ...getNativeDeviceReadContext(), signal: controller.signal });
+    const getRequestContext = () => ({ ...(fromPhone ? getNativeEmployeeContext() : getNativeDeviceReadContext()), signal: controller.signal });
     let visibility: ReturnType<typeof AppState.addEventListener> | undefined;
     try {
     const messageType = (message as { type?: unknown })?.type;
@@ -3515,7 +3515,41 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     assertCurrent();
     return await readMobileNativeDeviceRequest(message, getRequestContext);
     } finally { visibility?.remove(); clearTimeout(timer); }
-  }, [getNativeDeviceReadContext, buildAuthHeaders, persistRemoteSessionMap, nativeEmployeeTool]);
+  }, [getNativeDeviceReadContext, getNativeEmployeeContext, buildAuthHeaders, persistRemoteSessionMap, nativeEmployeeTool]);
+  const deviceReadRef = useRef(onNativeDeviceRead);
+  deviceReadRef.current = onNativeDeviceRead;
+  // The private Mini Computer document has no selected remote session. Bind
+  // only notification operations to the same signed-in account as its roster.
+  const phoneComputers = useMemo(() => {
+    if (!mobileEmployeeComputers || !remoteEmployeeAccount || !mobileEmployeeComputers.listRemote)
+      return mobileEmployeeComputers;
+    const current = () => {
+      const catalog = notificationCatalogRef.current;
+      if (AppState.currentState !== 'active' || remoteEmployeeAccountRef.current !== remoteEmployeeAccount ||
+          catalog.accountId !== remoteEmployeeAccount || getNativeEmployeeContext().scopeId !== nativeAccountScopeId)
+        throw Object.assign(new Error('Notification account unavailable'), { status: 403 });
+      return catalog.deviceIds;
+    };
+    return {
+      ...mobileEmployeeComputers,
+      async notificationDevices() {
+        const { employees } = await mobileEmployeeComputers.listRemote!();
+        const allowed = current();
+        return employees.filter(employee => allowed.has(employee.id)).map(({ id, name }) => ({ id, name }));
+      },
+      async notificationAction(input: unknown) {
+        const deviceId = (input as { deviceId?: unknown })?.deviceId;
+        if (!input || typeof input !== 'object' || Array.isArray(input) ||
+            typeof deviceId !== 'string' || !current().has(deviceId))
+          throw Object.assign(new Error('Notification computer unavailable'), { status: 403 });
+        const result = await deviceReadRef.current({
+          ...input, type: 'nativeNotificationDeviceAction', scopeId: nativeAccountScopeId, id: generateNonce(),
+        }, true);
+        if (!current().has(deviceId)) throw new Error('Notification computer changed');
+        return result;
+      },
+    };
+  }, [mobileEmployeeComputers, remoteEmployeeAccount, nativeAccountScopeId, getNativeEmployeeContext]);
   const { handleWebViewMessage } = useMobileChatWebViewBridge({
     onNativeDeviceRead,
     chatWebViewRef,
@@ -3988,7 +4022,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         authorized={Boolean(mobileComputerAccount && localComputers.active && localComputers.computers)}
         onDiagnostic={reportNativeComputerDiagnostic} onRuntime={publishLocalDeviceRuntime} editRequest={localComputers.editRequest}
         browserLink={localComputers.browserLink} onBrowserLinkHandled={localComputers.consumeBrowserLink}
-        computerRef={mountedComputer} computers={mobileEmployeeComputers} readVerifiedAsset={readVerifiedAsset} restoreRoute={localComputers.restoredCreationRoute}
+        computerRef={mountedComputer} computers={phoneComputers} readVerifiedAsset={readVerifiedAsset} restoreRoute={localComputers.restoredCreationRoute}
         onNamed={localComputers.renamed} onSignIn={shouldShowNativeLogin ? () => { void localComputers.prepareSignIn().then(() => setNativeAccountRequested(true)).catch(() => {}); } : undefined}
         sourceUrl={`${NATIVE_RUNTIME_UI_HOST_URL.replace(/\/+$/, '')}/setup/local-employee?client=mobile`}
         onClose={localComputers.close} onCancelSetup={localComputers.cancelCreation} /></BrowserAccount.Provider>
