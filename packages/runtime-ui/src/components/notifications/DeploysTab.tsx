@@ -1,6 +1,6 @@
 // Notifications → Releases: project actions, manual promotions, and recent Pipeline steps.
 import { useEffect, useRef, useState } from 'react';
-import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import { type QueryFunctionContext, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { RuntimeApiEndpoint } from '@aglit-ai/types';
 import { Check, ChevronRight, Circle, GitMerge, Loader2, X } from 'lucide-react';
 import { getRuntimeAPI } from '../../api/runtime-api';
@@ -39,7 +39,7 @@ const action = 'flex min-h-14 w-full items-center gap-3 rounded-2xl border borde
 const retryFailedCatalog = (query: { state: { status: string } }) =>
   query.state.status === 'error' ? 60_000 : false;
 
-function useDeployProjects(live = true) {
+function useDeployProjects(live = true, observeOnly = false) {
   const account = useWebChatDockStore(state => state.accountScopeKey);
   const devices = useRemoteBootstrapStore(state => state.remoteHeaderDevices);
   const identity = useTaskQueryIdentity();
@@ -91,7 +91,7 @@ function useDeployProjects(live = true) {
       });
     },
   })) });
-  const replicas = catalogs.flatMap(query => query.isError ? [] : query.data ?? []);
+  const replicas = catalogs.flatMap(query => query.isError && !observeOnly ? [] : query.data ?? []);
   const projects = replicas.filter(project => groups.some(group =>
     group.id === project.id && group.source.device_id === project.deviceId && group.source.employee_id === project.employeeId))
     .map(project => ({ ...project, pipelineComputers: computers }));
@@ -102,11 +102,19 @@ function useDeployProjects(live = true) {
   return { account, identity, canLoadRegistry, registry, computers, enabled, projects, loadingProjects, failedCatalogs, sourceUnavailable };
 }
 
+// Retain only enough to display a notice. A failed read must never supply
+// a candidate, a permission, or a link to a previously selected run.
+type ReleaseNoticeSnapshot = {
+  pipelineId: string;
+  controller: string;
+  notice: Pick<ReturnType<typeof pipelineNotices>[number], 'kind' | 'key' | 'title' | 'deviceId' | 'requestedAt'>;
+};
+
 function pipelineInventory(project: Project, identityKey: unknown, account: unknown) {
   return {
     queryKey: ['deploys-pipelines', identityKey, account, project.id, project.pipelineComputers],
     staleTime: 30_000, retry: false,
-    queryFn: async ({ signal }: { signal: AbortSignal }) => {
+    queryFn: async ({ signal, client, queryKey }: QueryFunctionContext) => {
       const heldIds = new Set<string>();
       const results = await Promise.allSettled(project.pipelineComputers.map(async computer => {
         const result = await executeTool({ toolName: 'p1_pipeline', args: { action: 'list', project_id: project.id }, ...hidden(computer),
@@ -148,13 +156,38 @@ function pipelineInventory(project: Project, identityKey: unknown, account: unkn
       }
       const resolved = [...pipelines.values()];
       const missingController = [...heldIds].some(id => !pipelines.has(id) || pipelines.get(id)?.admissionHold);
-      return { pipelines: resolved, permissions: { manage: resolved.some(pipeline => pipeline.canPromote) },
+      // The query key binds the account, session epoch, project and roster.
+      // A successful empty list, a transfer or an ambiguous owner retires the
+      // previous notice. Unrelated offline devices cannot resurrect it.
+      const prior = client.getQueryData<{ snapshots: ReleaseNoticeSnapshot[] }>(queryKey)?.snapshots ?? [];
+      const controllerKey = (computer: Computer) => JSON.stringify([computer.deviceId, computer.employeeId]);
+      const failed = new Set(results.flatMap((result, index) => result.status === 'rejected'
+        ? [controllerKey(project.pipelineComputers[index])] : []));
+      const retained = prior.filter(({ pipelineId, controller }) => {
+        if (ambiguous.has(pipelineId)) return false;
+        const current = pipelines.get(pipelineId);
+        if (!current) return failed.has(controller);
+        return !current.admissionHold && controllerKey(current.releaseComputer) === controller &&
+          Boolean((current as OperationalPipeline).currentRunUnavailable);
+      });
+      const snapshots: ReleaseNoticeSnapshot[] = [...retained];
+      for (const pipeline of resolved) {
+        if ((pipeline as OperationalPipeline).currentRunUnavailable) continue;
+        const [notice] = pipelineNotices([pipeline as OperationalPipeline], project.deviceId, () => ({
+          href: projectUrl(project, 'pipelines'), open: () => openProject(project, 'pipelines'),
+        }));
+        if (!notice) continue;
+        const { kind, key, title, deviceId, requestedAt } = notice;
+        snapshots.push({ pipelineId: pipeline.id, controller: controllerKey(pipeline.releaseComputer),
+          notice: { kind, key, title, deviceId, requestedAt } });
+      }
+      return { snapshots, retained, pipelines: resolved, permissions: { manage: resolved.some(pipeline => pipeline.canPromote) },
         unavailable: missingController || ambiguous.size > 0 || results.some(result => result.status === 'rejected') };
     },
   };
 }
 function useObservedPipelineInventory(live: boolean) {
-  const { projects, identity, account, enabled, registry, loadingProjects, sourceUnavailable } = useDeployProjects(live);
+  const { projects, identity, account, enabled, registry, loadingProjects, sourceUnavailable } = useDeployProjects(live, true);
   const queries = useQueries({ queries: projects.map(project => ({ ...pipelineInventory(project, identity.key, account),
     enabled, refetchInterval: live ? 60_000 : false as const })) });
   // An unavailable project source can hide every release on its controller.
@@ -162,7 +195,7 @@ function useObservedPipelineInventory(live: boolean) {
   const incomplete = registry.isError || sourceUnavailable
     || queries.some(query => query.isError || query.data?.unavailable ||
       query.data?.pipelines.some(pipeline => (pipeline as OperationalPipeline).currentRunUnavailable));
-  return { projects, queries, checking, incomplete };
+  return { projects, queries, checking, incomplete, catalogFailed: registry.isError || sourceUnavailable };
 }
 
 export function useBlockedPipelines(live: boolean) {
@@ -171,13 +204,23 @@ export function useBlockedPipelines(live: boolean) {
 }
 
 export function usePipelineNotices(live: boolean) {
-  const { projects, queries, checking, incomplete } = useObservedPipelineInventory(live);
-  const notices = projects.flatMap((project, index) => pipelineNotices(
-    (queries[index]?.isError ? [] : queries[index]?.data?.pipelines ?? []) as OperationalPipeline[], project.deviceId, (pipelineId, runId, stage) => {
-      const releaseComputer = queries[index]?.data?.pipelines.find(pipeline => pipeline.id === pipelineId)?.releaseComputer;
+  const { projects, queries, checking, incomplete, catalogFailed } = useObservedPipelineInventory(live);
+  const notices = projects.flatMap((project, index) => {
+    const query = queries[index];
+    const stale = catalogFailed || query?.isError;
+    const previous = stale ? query?.data?.snapshots : query?.data?.retained;
+    const current = stale ? [] : query?.data?.pipelines ?? [];
+    const fresh = pipelineNotices(current as OperationalPipeline[], project.deviceId, (pipelineId, runId, stage) => {
+      const releaseComputer = current.find(pipeline => pipeline.id === pipelineId)?.releaseComputer;
       const target = runId && stage ? { pipelineId, runId, stage, releaseComputer } : undefined;
       return { href: projectUrl(project, 'pipelines', target), open: () => openProject(project, 'pipelines', target) };
-    }));
+    });
+    const freshKeys = new Set(fresh.map(notice => notice.key));
+    return [...(previous ?? []).filter(({ notice }) => !freshKeys.has(notice.key)).map(({ notice }) => ({
+      ...notice, detail: 'Last known status. Checking for an update.', action: 'Open pipelines',
+      href: projectUrl(project, 'pipelines'), open: () => openProject(project, 'pipelines'),
+    })), ...fresh];
+  });
   return { notices: [...new Map(notices.map(notice => [notice.key, notice])).values()], checking, incomplete };
 }
 
