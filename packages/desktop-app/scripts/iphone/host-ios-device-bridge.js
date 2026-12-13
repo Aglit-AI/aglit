@@ -3373,6 +3373,27 @@ async function screenshot(payload, maxWidth) {
   });
 }
 
+// Keep discovery independent of the short-lived video encoder. macOS can
+// otherwise detach the USB network interface when the last viewer leaves.
+let usbDiscovery;
+function retainUsbDiscovery() {
+  if (simulatorsOnly || usbDiscovery || process.platform !== 'darwin') return;
+  const child = spawn('/usr/bin/swift', [path.join(__dirname, 'iphone-usb-discovery.swift')], {
+    stdio: ['pipe', 'ignore', 'inherit'],
+    env: {
+      HOME: os.homedir(),
+      PATH: '/usr/bin:/bin',
+      DEVELOPER_DIR: process.env.DEVELOPER_DIR || undefined,
+    },
+  });
+  usbDiscovery = child;
+  child.on('error', error => console.warn('[host-ios-device-bridge] USB discovery:', error.code));
+  child.once('close', code => {
+    if (usbDiscovery === child) usbDiscovery = undefined;
+    console.warn('[host-ios-device-bridge] USB discovery stopped:', code);
+  });
+}
+
 function streamNativeIphoneVideo(req, res, url) {
   let query;
   try {
@@ -3383,6 +3404,7 @@ function streamNativeIphoneVideo(req, res, url) {
   }
   const controller = new AbortController();
   const source = openIphoneVideoStream({ udid: query.udid, signal: controller.signal });
+  retainUsbDiscovery();
   const stop = () => controller.abort();
   req.once('aborted', stop);
   res.once('close', stop);
@@ -4796,6 +4818,7 @@ server.on('listening', () => {
   if (token) {
     console.log('[host-ios-device-bridge] Token authentication enabled.');
   }
+  if (process.env.AGLIT_IOS_VIDEO_CAPTURE_BINDINGS_JSON) retainUsbDiscovery();
   if (!simulatorsOnly) void restoreMetroProxyConfigurations();
   // Registration, live video and bridge restarts must not raise Apple's
   // authorization prompt. The first explicit control action owns driver startup.
