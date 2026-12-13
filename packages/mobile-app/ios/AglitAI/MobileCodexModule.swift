@@ -9,7 +9,7 @@ import CryptoKit
 
 #if AGLIT_CODEX_EMBEDDED
 private typealias CodexCallback = @convention(c) (UnsafePointer<CChar>?, UInt64) -> Void
-@_silgen_name("aglit_codex_start") private func codexStart(_ root: UnsafePointer<CChar>, _ callback: CodexCallback, _ context: UInt64) -> Int32
+@_silgen_name("aglit_codex_start_scoped") private func codexStart(_ root: UnsafePointer<CChar>, _ callback: CodexCallback, _ context: UInt64, _ proxyPort: UInt16) -> Int32
 @_silgen_name("aglit_codex_send") private func codexSend(_ message: UnsafePointer<CChar>) -> Int32
 @_silgen_name("aglit_codex_stop") private func codexStop()
 @_silgen_name("aglit_codex_memory_request") private func codexMemoryRequest(_ root: UnsafePointer<CChar>, _ request: UnsafePointer<CChar>, _ callback: CodexCallback, _ context: UInt64) -> Int32
@@ -73,7 +73,8 @@ class MobileCodexModule: RCTEventEmitter, SFSafariViewControllerDelegate {
                     attributes: [.protectionKey: FileProtectionType.complete, .posixPermissions: 0o700])
                 var values = URLResourceValues(); values.isExcludedFromBackup = true
                 try root.setResourceValues(values)
-                let result = root.path.withCString { codexStart($0, receiveCodex, current) }
+                let proxyPort = try MobileProviderProxyModule.codexPort(namespace: namespace)
+                let result = root.path.withCString { codexStart($0, receiveCodex, current, proxyPort) }
                 guard result == 0 else { throw NSError(domain: "AglitMobileCodex", code: 1,
                     userInfo: [NSLocalizedDescriptionKey: "Codex could not start"]) }
                 resolve(nil)

@@ -20,7 +20,7 @@ fn emit(callback: Callback, context: u64, value: Value) {
     if let Ok(text) = CString::new(value.to_string()) { callback(text.as_ptr(), context); }
 }
 
-async fn start(root: PathBuf) -> std::io::Result<InProcessAppServerClient> {
+async fn start(root: PathBuf, proxy_port: u16) -> std::io::Result<InProcessAppServerClient> {
     let home = root.join("codex");
     let cwd = root.join("runtime");
     // Shared access tokens are process-memory only. Clear the previous engine's
@@ -31,7 +31,7 @@ async fn start(root: PathBuf) -> std::io::Result<InProcessAppServerClient> {
     std::fs::create_dir_all(&cwd)?;
     // The native app owns this home. Never load the development host's config/auth.
     let loader = LoaderOverrides { ignore_project_config: true, ignore_user_config: true, ..Default::default() };
-    let overrides = vec![
+    let mut overrides = vec![
         ("forced_login_method".into(), "chatgpt".into()),
         ("cli_auth_credentials_store".into(), "file".into()),
         ("features.shell_tool".into(), false.into()),
@@ -44,6 +44,20 @@ async fn start(root: PathBuf) -> std::io::Result<InProcessAppServerClient> {
         ("features.code_mode_prewarm".into(), false.into()),
         ("web_search".into(), "disabled".into()),
     ];
+    // Codex checks the active server configuration again on resume and
+    // turn/start. A thread-only override leaves the server on its default.
+    // Only the native lease can supply this port. Credentials stay in memory.
+    if proxy_port != 0 {
+        overrides.extend([
+            ("model_provider".into(), "aglit-mobile-proxy".into()),
+            ("model_providers.aglit-mobile-proxy.name".into(), "On-device OAuth provider".into()),
+            ("model_providers.aglit-mobile-proxy.base_url".into(), format!("http://127.0.0.1:{proxy_port}/v1").into()),
+            ("model_providers.aglit-mobile-proxy.wire_api".into(), "responses".into()),
+            ("model_providers.aglit-mobile-proxy.requires_openai_auth".into(), false.into()),
+            ("model_providers.aglit-mobile-proxy.supports_websockets".into(), false.into()),
+            ("model_providers.aglit-mobile-proxy.env_http_headers.Authorization".into(), "AGLIT_MOBILE_PROXY_AUTHORIZATION".into()),
+        ]);
+    }
     let cloud = CloudConfigBundleLoader::default();
     let config = ConfigBuilder::default().codex_home(home)
         .cli_overrides(overrides.clone()).loader_overrides(loader.clone())
@@ -98,7 +112,7 @@ fn allowed(value: &Value) -> bool {
 /// Returns 0 on admission, -1 for invalid input/busy. Startup completion is an event.
 /// The callback copies its string before returning; context is an opaque native generation.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn aglit_codex_start(root: *const c_char, callback: Callback, context: u64) -> i32 {
+pub unsafe extern "C" fn aglit_codex_start_scoped(root: *const c_char, callback: Callback, context: u64, proxy_port: u16) -> i32 {
     if root.is_null() { return -1; }
     let Ok(root) = (unsafe { CStr::from_ptr(root) }).to_str() else { return -1; };
     let root = PathBuf::from(root);
@@ -111,7 +125,7 @@ pub unsafe extern "C" fn aglit_codex_start(root: *const c_char, callback: Callba
             .thread_stack_size(8 * 1024 * 1024).enable_all().build();
         let Ok(runtime) = runtime else { emit(callback, context, json!({"method":"bridge/failed","params":{"message":"Codex runtime could not start"}})); return; };
         runtime.block_on(async move {
-            let mut client = match start(root).await {
+            let mut client = match start(root, proxy_port).await {
                 Ok(client) => client,
                 Err(error) => { emit(callback, context, json!({"method":"bridge/failed","params":{"message":error.to_string()}})); return; }
             };

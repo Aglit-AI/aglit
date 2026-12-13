@@ -109,6 +109,11 @@ import java.util.concurrent.atomic.AtomicLong
         else id to entry.optString("display_name", entry.optString("name", registry[id])).takeIf { it.isNotEmpty() && it.length <= 200 }.orEmpty().ifEmpty { id }
       }
     }
+    fun codexPort(namespace: String): Int = synchronized(ownership) {
+      val current = lease ?: return@synchronized 0
+      require(current.namespace == namespace && current.port in 1..65535)
+      current.port
+    }
     fun prepareCodexMessage(message: String, namespace: String): String = synchronized(ownership) {
       val current = lease ?: return@synchronized message
       require(current.namespace == namespace && current.port > 0)
