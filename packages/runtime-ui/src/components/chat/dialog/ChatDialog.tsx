@@ -3254,6 +3254,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const handoffEmployeeId = handoffTarget?.employeeId;
   const handoffDeviceId = handoffTarget?.deviceId;
   const [handoffNotice, setHandoffNotice] = useState<string | null>(null);
+  const [handoffRetry, setHandoffRetry] = useState(0);
   useEffect(() => {
     if (!isOpen || nativeHistoryReadOnly || !handoffSessionId || !handoffEmployeeId || !handoffDeviceId ||
         !handoffTaskId || !conversationSessionKey || !effectiveRemoteDeviceId || !employeeId) return;
@@ -3264,7 +3265,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       { sessionId: handoffSessionId, deviceId: handoffDeviceId, employeeId: handoffEmployeeId },
       handoffTaskId,
       controller.signal
-    ).catch((error: unknown) => {
+    ).then(opened => {
+      if (!opened && !controller.signal.aborted) {
+        setHandoffNotice('This task moved. You’re still viewing the original chat.');
+      }
+    }).catch((error: unknown) => {
       if (controller.signal.aborted) return;
       // Say where the task went instead of leaving this stale source chat looking current.
       const name = (deviceId: string) => (peekRemoteDeviceInventory() as {
@@ -3277,7 +3282,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     });
     return () => controller.abort();
   }, [isOpen, nativeHistoryReadOnly, handoffSessionId, handoffEmployeeId, handoffDeviceId, handoffTaskId,
-    conversationSessionKey, effectiveRemoteDeviceId, employeeId]);
+    conversationSessionKey, effectiveRemoteDeviceId, employeeId, handoffRetry]);
   const hasPendingTodos = queuedMessages.some(item =>
     (!item.type || item.type === 'todo') && isTodoPendingLikeStatus(item.status));
   // The task this chat just completed; its rating step stays until rated.
@@ -7136,7 +7141,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     <div ref={timelineContainerRef} className="flex flex-1 min-h-0 w-full flex-col overflow-hidden">
       {handoffNotice && handoffSessionId ? (
         <div role="status" className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-center text-xs text-amber-900">
-          {handoffNotice}
+          {handoffNotice}{' '}
+          <button
+            type="button"
+            className="inline-flex min-h-10 items-center px-2 font-semibold underline"
+            onClick={() => setHandoffRetry(attempt => attempt + 1)}
+          >
+            Retry opening chat
+          </button>
         </div>
       ) : handoffRelayed ? (
         <div role="status" className="border-b border-gray-200 bg-gray-50 px-4 py-2 text-center text-xs text-gray-600">
