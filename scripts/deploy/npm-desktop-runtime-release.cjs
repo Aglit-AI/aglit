@@ -870,7 +870,10 @@ async function publishParts(plan, context, token, earlyReadbacks) {
       if (next < plan.packages.length) enqueue();
       const accepted = await publishPackage(item, context, token, context.built.platform, true, result.value);
       published.push(accepted);
-      earlyReadbacks.add(accepted, item.manifest);
+      // On Windows Production a speculative poll synchronously rechecks the
+      // remote supervisor, blocking the next upload for tens of seconds. Leave
+      // every part for the bounded mandatory readback before qualification.
+      if (context.staging || process.platform !== 'win32') earlyReadbacks.add(accepted, item.manifest);
     }
   } finally {
     // Never leave preparation children behind when a write or custody check fails.
