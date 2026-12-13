@@ -604,6 +604,13 @@ function start({watchStartup = true, preparedRuntime, onTiming = () => {}} = {})
   // Do not let an operator's guest/development environment adopt another identity.
   for (const key of Object.keys(env)) if (key.startsWith('AGLIT_') || key.startsWith('VITE_') || ['NODE_ENV', 'ELECTRON_RUN_AS_NODE', 'SERVER_PORT', 'ELECTRON_BRIDGE_PORT'].includes(key)) delete env[key];
   if (environment.identity) for (const key of ['REMOTE_ACCESS_SERVER_PORT', 'REMOTE_CHAT_PORT', 'REMOTE_WEBHOOK_PORT', 'PUBLIC_API_URL']) delete env[key];
+  // A Production CLI can be invoked inside a Staging or Dev terminal.
+  // Never select that environment's enrollment through its legacy API variable.
+  if (environment.name === 'production' && !miniComputer && env.PUBLIC_API_URL) {
+    const inherited = URL.canParse(env.PUBLIC_API_URL) ? new URL(env.PUBLIC_API_URL).origin : undefined;
+    if (['dev', 'staging'].some(name => environments.current(name).identity.appOrigin === inherited))
+      delete env.PUBLIC_API_URL;
+  }
   Object.assign(env, { AGLIT_USER_DATA_PATH: profile, AGLIT_ELECTRON_USER_DATA_PATH: profile, ...(environment.identity ? {AGLIT_DESKTOP_ENVIRONMENT: environment.name} : {}) });
   // The verified packaged Staging profile needs production mode for its private route.
   if (process.platform === 'win32' && environment.name === 'staging' && environment.identity) env.NODE_ENV = 'production';
