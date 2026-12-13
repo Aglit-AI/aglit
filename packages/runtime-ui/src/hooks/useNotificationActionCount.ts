@@ -148,7 +148,7 @@ const pendingKeyOf = (targets: PendingTarget[]) => JSON.stringify(targets.map(
   row => [targetKey(row), row.approvalRevision]).sort());
 type DeviceInventory = {
   items: OversightItem[]; todoChats: OpenTodoChat[]; reviewChats: ReviewChat[]; waitingChats: WaitingChat[];
-  incomplete: boolean; snapshotUnavailable: boolean; approvalReadFailed?: boolean;
+  incomplete: boolean; snapshotUnavailable: boolean; snapshotStatus?: number; approvalReadFailed?: boolean;
   pending: PendingTarget[]; snapshotStarted?: number;
 };
 
@@ -178,6 +178,7 @@ async function readDeviceInventory(
   const waitingChats: WaitingChat[] = [];
   let incomplete = false;
   let snapshotUnavailable = false;
+  let snapshotStatus: number | undefined;
   let approvalReadFailed = false;
   // A read backed by a cached stream frame is not an independent snapshot.
   const started = performance.now();
@@ -188,7 +189,7 @@ async function readDeviceInventory(
     const todoChats = [...openTodoChats.entries()].filter(([key]) => !chatsWithInput.has(key)).map(([, row]) => row);
     return {
       items: [...items.values()], todoChats, reviewChats, waitingChats, incomplete,
-      snapshotUnavailable, approvalReadFailed, snapshotStarted, pending: discovered,
+      snapshotUnavailable, snapshotStatus, approvalReadFailed, snapshotStarted, pending: discovered,
     };
   };
   let discovered: PendingTarget[] = [...targets];
@@ -233,9 +234,10 @@ async function readDeviceInventory(
     // A fresh snapshot owns absence too. Old client-only/native-thread rows
     // must not keep querying chats that are no longer pending.
     discovered = pendingTargets(sessions, [...openTodoChats.values()]);
-  } catch {
+  } catch (error) {
     incomplete = true;
     snapshotUnavailable = true;
+    if (nativeSnapshot) snapshotStatus = (error as { status?: number })?.status;
     if (previous) {
       // Keep the last verified inventory of a computer that did not answer.
       reviewChats.splice(0, reviewChats.length, ...previous.reviewChats);
@@ -253,13 +255,17 @@ async function readDeviceInventory(
   // A verified phone snapshot already contains review and stopped-work cards.
   // Let them render while the bridge checks individual approval sessions. Never
   // replace existing requests or expose a stopped card for a pending session.
-  if (nativeSnapshot && !hasCards(previous) && !snapshotUnavailable && discovered.length && publishSnapshot) {
-    const pending = new Set(discovered.map(targetKey));
+  const pending = new Set(discovered.map(targetKey));
+  const publishProgress = () => {
+    if (!nativeSnapshot || hasCards(previous) || snapshotUnavailable || signal.aborted ||
+        !pending.size || !publishSnapshot) return;
     const rows = result();
     const todoChats = rows.todoChats.filter(row => !pending.has(targetKey(row)));
-    if (todoChats.length || rows.reviewChats.length) publishSnapshot({ ...rows, todoChats });
-  }
-  await Promise.all(discovered.map(async target => {
+    if (rows.items.length || todoChats.length || rows.reviewChats.length)
+      publishSnapshot({ ...rows, todoChats });
+  };
+  publishProgress();
+  const readApproval = async (target: PendingTarget) => {
     if (!target.employeeId) {
       incomplete = true;
       return;
@@ -281,7 +287,25 @@ async function readDeviceInventory(
       for (const row of previous?.items ?? [])
         if (row.sessionId === target.sessionId && row.employeeId === target.employeeId && !settled(row)) items.set(oversightKey(row), row);
     }
-  }));
+  };
+  if (nativeSnapshot) {
+    // A busy employee must not fill the entire bridge queue and time out
+    // other computers before they start. Keep two reads per computer in flight.
+    let cursor = 0;
+    const worker = async () => {
+      while (cursor < discovered.length && !signal.aborted) {
+        const target = discovered[cursor++]!;
+        const before = items.size;
+        await readApproval(target);
+        pending.delete(targetKey(target));
+        // Reveal the first verified request even if the next one stalls.
+        if (before === 0 && items.size > 0) publishProgress();
+      }
+    };
+    await Promise.all([worker(), worker()]);
+  } else {
+    await Promise.all(discovered.map(readApproval));
+  }
   return result();
 }
 
@@ -363,7 +387,10 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
           queryClient.getQueryData<DeviceInventory>(queryKey), row => settledRef.current(row),
           live ? connectedFrames.current.get(JSON.stringify([inventoryScope, deviceId])) : undefined,
           rows => {
-            if (!signal.aborted && !hasCards(queryClient.getQueryData<DeviceInventory>(queryKey))) {
+            if (signal.aborted) return;
+            const current = queryClient.getQueryData<DeviceInventory>(queryKey);
+            if (!hasCards(current) || (current?.snapshotStarted === rows.snapshotStarted &&
+                rows.snapshotStarted !== undefined && !current?.items.length && rows.items.length)) {
               queryClient.setQueryData<DeviceInventory>(queryKey, rows);
             }
           }),
@@ -695,6 +722,7 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
       deviceId,
       name: deviceNames.get(deviceId) || (deviceId === phoneDeviceId ? 'this phone' : `computer ${deviceId.slice(0, 8)}`),
       unavailable: !live && (query.isError || query.data?.snapshotUnavailable === true),
+      status: !live && !query.isError ? query.data?.snapshotStatus : undefined,
     }];
   });
   const pushed = [...pushedByDevice.values()];

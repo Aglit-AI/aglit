@@ -94,7 +94,7 @@ const nativeDeviceReads = new Map<string, {
   reject(error: Error): void;
 }>();
 let nativeDeviceReadActive = 0;
-const nativeDeviceReadQueue: Array<() => void> = [];
+const nativeDeviceReadQueue: Array<{ admit: () => void; priority: number }> = [];
 
 async function requestNativeDeviceRead(
   input: NativeDeviceReadInput,
@@ -113,8 +113,14 @@ async function requestNativeDeviceRead(
   const scopeId = target.__AGLIT_NATIVE_SESSION_SCOPE__;
   // Inventory reads can wait behind other computers and the task board. Give the
   // native handler its own bounded response window once a queue slot is available.
-  const inventoryRead = fields.type === 'nativeNotificationDeviceAction' &&
-    (fields.operation === 'attentionSnapshot' || fields.operation === 'listApprovals');
+  const notification = fields.type === 'nativeNotificationDeviceAction';
+  const inventoryRead = notification && (fields.operation === 'attentionSnapshot' ||
+    fields.operation === 'listApprovals' || fields.operation === 'readChat');
+  // Keep explicit actions and visible cards ahead of bulk reads, preserving FIFO
+  // within each tier. Never replay a decision or send on a busy bridge.
+  const priority = fields.type === 'nativeDeviceTaskCancel' || (notification &&
+    ['readChat', 'answerQuestion', 'decideApproval', 'sendMessage', 'completeTask'].includes(String(fields.operation)))
+    ? 0 : inventoryRead ? 1 : 2;
   const deadline = Date.now() + 20000;
   if (nativeDeviceReadQueue.length >= 64) throw Object.assign(new Error('Native device reads busy'), { status: 429 });
   await new Promise<void>((resolve, reject) => {
@@ -122,14 +128,24 @@ async function requestNativeDeviceRead(
     if (nativeDeviceReadActive < 4) { nativeDeviceReadActive += 1; resolve(); }
     else {
       const cleanup = () => { clearTimeout(timer); input.signal?.removeEventListener('abort', abort); };
-      const remove = () => { const index = nativeDeviceReadQueue.indexOf(admit); if (index >= 0) nativeDeviceReadQueue.splice(index, 1); cleanup(); };
+      const remove = () => { const index = nativeDeviceReadQueue.findIndex(entry => entry.admit === admit); if (index >= 0) nativeDeviceReadQueue.splice(index, 1); cleanup(); };
       const abort = () => { remove(); reject(Object.assign(new Error('Device read cancelled'), { name: 'AbortError' })); };
       const admit = () => { cleanup(); resolve(); };
       const timer = setTimeout(() => { remove(); reject(Object.assign(new Error('Native device read timed out'), { status: 408 })); }, 20000);
       input.signal?.addEventListener('abort', abort, { once: true });
-      nativeDeviceReadQueue.push(admit);
+      const index = nativeDeviceReadQueue.findIndex(entry => entry.priority > priority);
+      nativeDeviceReadQueue.splice(index < 0 ? nativeDeviceReadQueue.length : index, 0, { admit, priority });
     }
   });
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    const next = nativeDeviceReadQueue.shift();
+    if (next) next.admit();
+    else nativeDeviceReadActive -= 1;
+  };
+  let draining = false;
   try {
     assertCurrent();
     if (input.signal?.aborted) throw Object.assign(new Error('Device read cancelled'), { name: 'AbortError' });
@@ -147,8 +163,14 @@ async function requestNativeDeviceRead(
         clearTimeout(timer);
         input.signal?.removeEventListener('abort', abort);
         nativeDeviceReads.delete(id);
+        release();
       };
-      const abort = () => { cleanup(); reject(Object.assign(new Error('Device read cancelled'), { name: 'AbortError' })); };
+      // Cancelling the WebView caller cannot stop an already posted native
+      // request. Hold its slot until the reply or watchdog to avoid native 429s.
+      const abort = () => {
+        draining = true;
+        reject(Object.assign(new Error('Device read cancelled'), { name: 'AbortError' }));
+      };
       const timer = setTimeout(() => { cleanup(); reject(Object.assign(new Error('Native device read timed out'), { status: 408 })); }, inventoryRead ? 20_000 : Math.max(0, deadline - Date.now()));
       nativeDeviceReads.set(id, {
         accept(value) { cleanup(); resolve(value); },
@@ -162,9 +184,7 @@ async function requestNativeDeviceRead(
     if (input.signal?.aborted) throw Object.assign(new Error('Device read cancelled'), { name: 'AbortError' });
     return result;
   } finally {
-    const next = nativeDeviceReadQueue.shift();
-    if (next) next();
-    else nativeDeviceReadActive -= 1;
+    if (!draining) release();
   }
 }
 

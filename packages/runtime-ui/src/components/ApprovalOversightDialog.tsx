@@ -1,5 +1,6 @@
 import { NotificationCardHeader, NotificationCardShell, NotificationHeaderContext, notificationAgeLabel } from './notifications/NotificationCardShell';
 import { Loader2 } from 'lucide-react';
+import { hasNativeNotificationAttention } from '@aglit-ai/public-api-client/browser-native-bootstrap';
 import { PublicApiClientError } from '@aglit-ai/public-api-client';
 import { getPublicAppOrigin } from '../config/service-endpoints';
 import { NotificationActions, NotificationActionsContext } from './notifications/NotificationActions';
@@ -337,6 +338,8 @@ export function NotificationAttentionDialog({
   const neighbourKey = neighbours.map(entry => entry.key).join('\n');
   useEffect(() => {
     if (!isOpen || tab !== 'attention') return;
+    // A phone shares four native slots across the entire fleet.
+    if (hasNativeNotificationAttention()) return;
     for (const entry of neighbours) {
       if (entry.kind === 'request' && entry.row.kind !== 'reply') void readPendingRequest(entry.row).catch(() => undefined);
     }

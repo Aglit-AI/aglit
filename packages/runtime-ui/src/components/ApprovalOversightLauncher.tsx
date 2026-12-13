@@ -56,7 +56,11 @@ export function ApprovalOversightLauncher({
   const visible = useDocumentVisibility();
   const { items, todoChats, reviewChats, pendingCount, loading, incomplete, failedChecks, hasDevices, hasConfirmedCount, lastContact, refresh, scope } =
     useNotificationActionCount(devices, { live: true, paused: !visible });
-  const unavailable = failedChecks.filter(check => check.unavailable).map(check => check.name);
+  const needsAccess = (status?: number) => status === 401 || status === 403 || status === 428;
+  const access = failedChecks.filter(check => needsAccess(check.status)).map(check => check.name);
+  const incompatible = failedChecks.filter(check => check.status === 400 || check.status === 426).map(check => check.name);
+  const unavailable = failedChecks.filter(check => check.unavailable && !needsAccess(check.status) &&
+    check.status !== 400 && check.status !== 426).map(check => check.name);
   const partial = failedChecks.filter(check => !check.unavailable).map(check => check.name);
   const live = visible;
   const pipelines = usePipelineNotices(live);
@@ -64,6 +68,8 @@ export function ApprovalOversightLauncher({
     : pipelines.incomplete ? 'Some release notifications couldn’t be checked. Retrying automatically.' : '';
   const checkNotice = [
     pipelineNotice,
+    access.length ? `Check your access and device verification for ${access.join(', ')}.` : '',
+    incompatible.length ? `Update the mobile app to retry notifications from ${incompatible.join(', ')}.` : '',
     unavailable.length ? `Couldn’t reach ${unavailable.join(', ')} to check notifications.` : '',
     partial.length ? `Couldn’t finish checking notifications on ${partial.join(', ')}.` : '',
   ].filter(Boolean).join(' ');
