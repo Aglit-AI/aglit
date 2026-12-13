@@ -6,6 +6,21 @@ control. The installer includes the command-line tools you need.
 
 The CLI is distributed under the [Aglit License](./LICENSE). Use of Aglit customer applications and services is also subject to the [Aglit Terms of Service](https://aglit.ai/terms/).
 
+## Your first week with Aglit
+
+**Start locally.** During setup, choose **Continue locally** and **Choose a
+model later**. Look for **Ready for local use**. You can reach this step
+without an account or an AI provider.
+
+**Try it from your phone.** When you’re ready, follow [Mobile app control](#mobile-app-control).
+Open a blank document on your computer, then use your phone to type a few words
+in it. Later in the week, try a task you’d normally need to return to your desk for.
+
+**At the end of the week**, decide whether you use remote access often enough
+to keep it. New accounts get 30 days of Anywhere Access from signup. The account
+trial doesn’t automatically start a subscription. After the trial, Anywhere
+Access requires Pro. Local personal use stays free. AI usage is billed separately.
+
 ## Initialize a device
 
 ### Install Aglit
@@ -24,12 +39,14 @@ user. Paste this line and press Enter.
 irm -UseBasicParsing https://aglit.ai/install.ps1 | iex
 ```
 
-Keep the window open while Aglit downloads Desktop and starts guided setup.
-You only need to run the installer once. If the terminal cannot find `aglit`
-after installation, open a new terminal. Aglit checks for updates automatically
-while Desktop is running. If Desktop hosts a running or starting VM,
-the update waits for the VM to shut down normally. If Desktop cannot confirm
-VM activity, it defers the restart. You can leave the VM running.
+Run the command once on the computer you want to control. It installs the
+Aglit CLI and the software that runs on that computer. Keep the terminal open
+through guided setup. If the terminal cannot find `aglit` afterward, open a new
+terminal.
+
+Aglit checks for updates automatically while running. If a VM is starting or
+running, Aglit waits for it to shut down normally before updating. If Aglit
+cannot confirm VM activity, it defers the restart. You can leave the VM running.
 
 On Windows, if an older npm install says PowerShell has disabled scripts,
 use the explicit launcher to update (`aglit.cmd update`, `aglit-dev.cmd update`,
@@ -478,8 +495,8 @@ aglit account reset
 ```
 
 - `aglit console` opens the web Console.
-- `aglit status` checks whether Desktop is installed and running on this
-  computer. When running, it reports the computer name, Desktop version,
+- `aglit status` checks whether Aglit is installed and running on this
+  computer. When running, it reports the computer name, runtime version,
   sign-in, provider, permissions, and Anywhere Access state. Use `--json`
   for scripts and agents.
 - `aglit status --transport` checks the enrolled computer's gateway route and

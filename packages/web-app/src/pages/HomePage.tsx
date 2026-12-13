@@ -38,9 +38,10 @@ import { HomeHeroTerrain } from './HomeHeroTerrain';
 import './HomeLandingHero.css';
 import './HomeAppearance.css';
 import aglitWordmark from '../../../runtime-ui/src/components/aglit/aglit-wordmark.svg?inline';
-import { cliSetup, webMarketingHeadline } from '../content/marketingSeo';
+import { SetupInstructions } from './DownloadPage';
+import { webMarketingHeadline } from '../content/marketingSeo';
 import { HomeSectionDepth } from './HomeSectionDepth';
-import { HomeHeroInstallCommand, HomeHeroNavigation, HomeNextSection } from '../components/HomeHeroActions';
+import { HomeHeroNavigation, HomeNextSection } from '../components/HomeHeroActions';
 import {
   APP_CHAT_BASE_URL,
   API_BASE_URL,
@@ -1837,17 +1838,6 @@ function MarketingHomePage() {
               <p className="home-hero-description">
                 Watch an agent work on a shared desktop. Take over when it gets stuck, then hand the same session back.
               </p>
-              <div className="home-handoff-actions">
-                <a href="#tour-desktop" className="home-hero-action-button"
-                  data-analytics-skip="true" onClick={() => trackEvent('handoff_demo_start', { surface: 'home' })}>
-                  Try a team handoff
-                </a>
-                <a href="#try-aglit" className="home-hero-action-button" data-analytics-skip="true"
-                  onClick={() => trackEvent('setup_review_click', { surface: 'home' })}>
-                  Review setup
-                </a>
-              </div>
-              <p className="home-handoff-note">Browser simulation · No installation, sign-in or device access</p>
             </div>
             <HomeHeroNavigation
               consoleHref={getAppEntryUrl()}
@@ -1857,28 +1847,18 @@ function MarketingHomePage() {
             />
             <HomeHeroTerrain />
           </div>
-          <HomeNextSection id="example-workflow" label="Process Supervision" className="home-hero-next" />
+          <HomeNextSection id="try-aglit" label="Setup" className="home-hero-next" />
         </section>
+
+        <SetupInstructions />
 
         <Suspense fallback={null}><HomeProductTour onRequestDemo={() => openRequestDemoFlow('demo')} /></Suspense>
 
-        <section id="try-aglit" aria-labelledby="try-aglit-title" className="w-full max-w-6xl px-4 pb-20 pt-10 sm:px-6">
-          <h2 id="try-aglit-title" className="home-try-title">Before you install</h2>
-          <p className="mb-7 mt-3 max-w-xl text-neutral-600">Use a Mac or Windows PC you control. You can start locally, choose a model later and leave remote access off.</p>
+        <section className="w-full max-w-6xl px-4 pb-20 pt-10 sm:px-6">
           <div className="grid gap-4 md:grid-cols-2">
-            <div className="grid min-w-0 gap-4 rounded-2xl border border-black/10 bg-white p-6 md:col-span-2 md:grid-cols-[1fr_1.2fr] md:items-center md:p-8">
-              <div>
-                <h3 className="text-2xl font-semibold tracking-tight">Set up your computer</h3>
-                <p className="mt-2 text-neutral-600">The command downloads and runs Aglit in Terminal on an Apple silicon Mac or PowerShell on a Windows x64 PC. Use your regular account.</p>
-                <p className="mt-2 text-neutral-600">Computer control can expose what’s on screen and let agents use your keyboard, mouse, files and signed-in apps. For a team trial, use a dedicated test account with sample data.</p>
-                <p className="mt-2 text-neutral-600">For agent tasks, connect a model your team approves. Your provider may charge for usage.</p>
-                <Link to={cliSetup.href} className="mt-3 inline-block text-sm font-semibold underline underline-offset-4">{cliSetup.label}</Link>
-              </div>
-              <HomeHeroInstallCommand />
-            </div>
-            <div id="request-a-demo" className="flex flex-col items-start gap-4 rounded-2xl border border-black/10 bg-white p-6 md:col-span-2 md:p-8">
+            <div id="request-a-demo" className="flex flex-col items-start gap-4 rounded-2xl border border-[var(--aglit-color-border)] bg-[var(--aglit-color-surface)] text-[var(--aglit-color-text)] p-6 md:col-span-2 md:p-8">
               <h3 id="enterprise-solutions" className="text-2xl font-semibold tracking-tight">Request a custom demo</h3>
-              <p className="text-neutral-600">See how an operator can take control of a team computer while a teammate watches the live desktop. We’ll use sample data for the walkthrough.</p>
+              <p className="text-[var(--aglit-color-secondary)]">See how an operator can take control of a team computer while a teammate watches the live desktop. We’ll use sample data for the walkthrough.</p>
               <Link to="/docs/#self-hosting" className="text-sm font-semibold underline underline-offset-4">Self-hosting guide</Link>
               <button type="button" onClick={() => openRequestDemoFlow('demo')}
                 className="mt-auto rounded-lg border border-[var(--aglit-color-border)] px-4 py-2 text-sm font-semibold text-[var(--aglit-color-text)] hover:bg-[var(--aglit-color-raised)]">

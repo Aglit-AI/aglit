@@ -1,90 +1,65 @@
 import { useState } from 'react';
-import { ArrowRight, ArrowUpRight } from 'lucide-react';
-import { DesktopPlatformIcon } from '../../../runtime-ui/src/components/chat/shared/DesktopPlatformIcon';
-import androidIcon from '../assets/android-platform.svg?inline';
-import { HomeHeroInstallCommand } from '../components/HomeHeroActions';
-import { CUSTOMER_STORE_LINKS } from '../hooks/useCustomerDownload';
+import { Link } from 'react-router-dom';
+import { HomeHeroInstallCommand, HomeHeroNavigation } from '../components/HomeHeroActions';
+import { APP_CHAT_BASE_URL, APP_ORIGIN } from '../config';
 import { cliSetup } from '../content/marketingSeo';
+import { CUSTOMER_STORE_LINKS } from '../hooks/useCustomerDownload';
 import { installerCommand } from '../publicWebEnvironment';
 
-const stores = [
-  { id: 'ios', title: 'App Store', devices: 'iPhone & iPad' },
-  { id: 'android', title: 'Google Play', devices: 'Android' },
-] as const;
-
-export function DownloadPage() {
+export function SetupInstructions() {
   const [platform, setPlatform] = useState<'mac' | 'windows'>(() =>
     typeof navigator !== 'undefined' && /Windows/i.test(navigator.userAgent) ? 'windows' : 'mac'
   );
-  const isMac = platform === 'mac';
 
   return (
-    <main className="min-h-screen bg-[#f5f6f8] px-5 py-8 text-slate-950 sm:py-14">
-      <div className="mx-auto flex max-w-2xl flex-col items-start">
-        <a href="/" className="inline-flex items-center gap-2 font-semibold">
-          <img src="/logo-icon.png" alt="" width="32" height="32" className="rounded-lg" />
-          Aglit AI
-        </a>
-        <h1 className="mt-6 text-4xl font-semibold tracking-tight sm:text-5xl">Set up Aglit AI</h1>
-        <p className="mt-3 text-slate-700">
-          Run AI agents on your computer and check their work from your phone.
+    <section id="try-aglit" tabIndex={-1} aria-labelledby="try-aglit-title" className="mx-auto w-full max-w-2xl py-10 text-left">
+      <h2 id="try-aglit-title" className="text-2xl font-semibold tracking-tight">Set up your computer</h2>
+      <div data-analytics-section="desktop_setup">
+        <p className="mt-3 leading-6">
+          Use the computer you want to control. Aglit needs permission to see your screen and use your keyboard and mouse.
         </p>
-        <section className="mt-7 w-full sm:order-last sm:border-t sm:border-slate-300 sm:pt-6" data-analytics-section="mobile_setup">
-          <h2 className="text-xl font-semibold">Connect your phone</h2>
-          <p className="mt-2 text-slate-700">
-            Enable Anywhere Access on your computer, keep it online and sign in with the same account on your phone.
-          </p>
-          <div className="mt-4 grid gap-3 sm:grid-cols-2">
-            {stores.map(store => (
-              <a
-                key={store.id}
-                href={CUSTOMER_STORE_LINKS[store.id]}
-                data-analytics-event="cta_download_click"
-                data-analytics-label={store.id}
-                className="flex items-center gap-3 rounded-xl border border-slate-300 bg-white px-4 py-3 hover:border-slate-600"
-              >
-                {store.id === 'ios'
-                  ? <DesktopPlatformIcon platform="apple" width={24} height={24} />
-                  : <img src={androidIcon} alt="" width="24" height="24" />}
-                <span className="font-semibold">
-                  {store.title}
-                  <span className="block text-sm font-normal text-slate-600">{store.devices}</span>
-                </span>
-                <ArrowUpRight className="ml-auto" size={18} aria-hidden="true" />
-              </a>
-            ))}
-          </div>
-          <a href="/docs/#mobile-app-control" className="mt-4 inline-flex items-center gap-2 text-sm font-semibold hover:underline">
-            Open your desktop from your phone <ArrowRight size={16} aria-hidden="true" />
-          </a>
-        </section>
-        <section className="mt-7 w-full border-t border-slate-300 pt-6 sm:border-0 sm:pt-0" data-analytics-section="desktop_setup">
-          <h2 className="text-xl font-semibold">Install the Aglit CLI on Mac or Windows</h2>
-          <div role="group" aria-label="Operating system" className="mt-4 flex gap-1 rounded-xl bg-slate-200 p-1">
-            {(['mac', 'windows'] as const).map(os => (
-              <button
-                key={os}
-                type="button"
-                aria-pressed={os === platform}
-                onClick={() => setPlatform(os)}
-                className="flex min-h-11 flex-1 items-center justify-center gap-2 rounded-lg text-sm font-semibold transition hover:bg-white/60 aria-pressed:bg-white aria-pressed:shadow-sm"
-              >
-                <DesktopPlatformIcon platform={os === 'mac' ? 'apple' : 'windows'} width={18} height={18} />
-                {os === 'mac' ? 'Mac' : 'Windows'}
-              </button>
-            ))}
-          </div>
-          <div className="mt-4 [&_.home-hero-command]:mt-3" aria-live="polite">
-            <p className="text-slate-700">
-              {isMac ? cliSetup.mac : cliSetup.windows}
-            </p>
-            <HomeHeroInstallCommand key={platform} command={installerCommand(platform)} analyticsLabel={`copy_${platform}_installer`} />
-          </div>
-          <p className="mt-3 text-sm text-slate-700">{cliSetup.check}</p>
-          <a href={cliSetup.href} className="mt-3 inline-flex items-center gap-2 text-sm font-semibold hover:underline">
-            {cliSetup.label} <ArrowRight size={16} aria-hidden="true" />
-          </a>
-        </section>
+        <div role="group" aria-label="Operating system" className="mt-4 flex gap-5 border-b border-current/15">
+          {(['mac', 'windows'] as const).map(os => (
+            <button key={os} type="button" aria-pressed={os === platform} onClick={() => setPlatform(os)}
+              className="min-h-11 border-b-2 border-transparent text-sm font-semibold opacity-65 hover:opacity-100 aria-pressed:border-current aria-pressed:opacity-100">
+              {os === 'mac' ? 'Mac' : 'Windows'}
+            </button>
+          ))}
+        </div>
+        <div className="mt-4 grid min-w-0 grid-cols-1 gap-3 [&_code]:w-auto [&_code]:whitespace-pre-wrap [&_code]:[overflow-wrap:anywhere]" aria-live="polite">
+          <p>{platform === 'mac' ? cliSetup.mac : cliSetup.windows}</p>
+          <HomeHeroInstallCommand key={platform} command={installerCommand(platform)} analyticsLabel={`copy_${platform}_installer`} />
+        </div>
+        <p className="mt-4 leading-6">
+          Choose <strong>Sign in to Aglit</strong> and enable <strong>Anywhere Access</strong>.
+          Keep the computer online, then open <strong>Console</strong> with the same account.
+        </p>
+      </div>
+      <p id="phone" data-analytics-section="mobile_setup" className="mt-4 leading-6">
+        On your phone, get Aglit for{' '}
+        <a href={CUSTOMER_STORE_LINKS.ios} data-analytics-event="cta_download_click" data-analytics-label="ios" className="font-semibold underline underline-offset-4">iOS</a>
+        {' '}or{' '}
+        <a href={CUSTOMER_STORE_LINKS.android} data-analytics-event="cta_download_click" data-analytics-label="android" className="font-semibold underline underline-offset-4">Android</a>.
+        {' '}Sign in, open a chat and tap <strong>Open desktop</strong>.
+      </p>
+      <details className="mt-4 text-sm">
+        <summary className="cursor-pointer py-3 font-semibold">Already see “Ready for local use”?</summary>
+        <p>Run <code>aglit init</code>, choose <strong>This computer</strong>, sign in and enable Anywhere Access. No reinstall needed.</p>
+        <Link to={cliSetup.href} className="inline-block py-3 underline">Full setup guide</Link>
+      </details>
+    </section>
+  );
+}
+
+export function DownloadPage() {
+  return (
+    <main className="home-page min-h-screen px-5 py-8 sm:py-14">
+      <div className="mx-auto max-w-2xl">
+        <header className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
+          <h1 className="text-2xl font-semibold tracking-tight"><Link to="/">Aglit AI</Link></h1>
+          <HomeHeroNavigation consoleHref={APP_CHAT_BASE_URL || APP_ORIGIN} />
+        </header>
+        <SetupInstructions />
       </div>
     </main>
   );
