@@ -676,6 +676,16 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
       if (entry && snapshot !== undefined && snapshot > entry.received) return [];
       return entry?.employeeId === employeeId ? [[deviceId, entry.attention] as const] : [];
     }) : []);
+  // Use only the time of a device response in this account and employee
+  // scope. Repainting retained cards or a failed refetch is not a heartbeat.
+  const lastContact = new Map<string, number>();
+  for (const { deviceId, employeeId } of deviceScopes) {
+    const frame = live && liveAttention?.scope === scope ? liveAttention.devices[deviceId] : undefined;
+    const snapshot = currentQueries.get(deviceId)?.query.data?.snapshotStarted;
+    const received = frame?.employeeId === employeeId ? frame.received : undefined;
+    if (snapshot !== undefined || received !== undefined)
+      lastContact.set(deviceId, Math.max(snapshot ?? 0, received ?? 0));
+  }
   const deviceNames = new Map(inventory.map(device => [device.deviceId, device.deviceName?.trim()]));
   const failedChecks = deviceScopes.flatMap(({ deviceId }, index) => {
     const query = queries[index];
@@ -718,6 +728,7 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
     waitingChats,
     todoChats,
     pendingCount,
+    lastContact,
     hasConfirmedCount: deviceScopes.length > 0 && deviceScopes.every(hasCount),
     incomplete: failedChecks.length > 0,
     failedChecks,
