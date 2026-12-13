@@ -42,7 +42,7 @@ import { Loader2, Monitor, ShieldCheck } from 'lucide-react';
 
 import analyticsService from '../analytics';
 import type { SendMessageAttachmentInput } from '../api/runtime-api';
-import { isMobileNativeRuntimeView, isPrivateNativeRuntimeView, mobileNativeRuntimeDeviceId } from '../api/private-native-runtime';
+import { isMobileNativeRuntimeView, isPrivateNativeRuntimeView, mobileNativeRuntimeDeviceId, mobileNativeRuntimeEmployeeId } from '../api/private-native-runtime';
 import { NativeRuntimeAgentContext } from '../components/setup/CustomerHostAgentContext';
 import { getRuntimeAPI } from '../api/runtime-api';
 import { confirmNewChatProjectUse } from '../components/chat/new-chat/newChatProjectPreference';
@@ -1194,15 +1194,24 @@ export function RemoteChatPage(props: RemoteChatPageProps = {}) {
   const matchedRoute =
     typeof window === 'undefined' ? null : matchRemoteRoute(window.location.pathname);
   const identifier = matchedRoute?.page === 'chat' ? matchedRoute.sessionId : null;
-  const deviceId =
-    matchedRoute?.deviceId || route.deviceId || scope.activeContext?.deviceId || scope.deviceId;
+  // A phone can open its own approval in a new WebView with no roster or
+  // history state. Employee links may also name peripherals. Only the admitted
+  // native employee and device can supply the missing local transport.
+  const phoneDevice = mobileNativeRuntimeDeviceId();
+  const selectedDevice = phoneDevice && identifier ? new URLSearchParams(window.location.search).get('deviceId') : null;
+  const localChat = phoneDevice && identifier && matchedRoute?.employeeId &&
+    matchedRoute.employeeId === mobileNativeRuntimeEmployeeId() &&
+    (!selectedDevice || selectedDevice === phoneDevice);
+  const deviceId = matchedRoute?.deviceId || route.deviceId ||
+    (localChat ? phoneDevice : null) || scope.activeContext?.deviceId || scope.deviceId;
   const savedOwner = useWebChatDockStore(
     state => state.chats.find(chat =>
       chat.sessionId === identifier && chat.deviceId === deviceId
     )?.employeeId ?? null
   );
   // A saved owner is a routing hint only. The fresh scoped read still authorizes history.
-  const employeeId = route.sessionInitEmployeeId || route.employeeId || savedOwner || null;
+  const employeeId = localChat && deviceId === phoneDevice ? matchedRoute.employeeId
+    : route.sessionInitEmployeeId || route.employeeId || savedOwner || null;
   const accountScopeKey = useWebChatDockStore(state => state.accountScopeKey);
   const warmRevision = useSyncExternalStore(subscribeWarmChatReads, warmChatReadRevision, warmChatReadRevision);
   const cachedConversation = useSessionConversationStore(state =>
