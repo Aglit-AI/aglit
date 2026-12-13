@@ -244,8 +244,18 @@ function remotePublication(input,assertSource,production=false){
   const receipt=record(plan.receiptPath,65536),identity=receipt.supervisorIdentity;
   need(receipt.status==='running'&&receipt.closureConfirmed!==true&&receipt.token===plan.token&&identity?.pid===receipt.supervisorPid&&identity.birth&&require('node:crypto').createHash('sha256').update(fs.readFileSync(plan.supervisorEntry)).digest('hex')===plan.supervisorEntrySha256,'the attempt receipt is no longer running, has a different token or supervisor, or the supervisor program on disk changed');
   need(require('./package-publication-owner.cjs').assertPipelineSupervisorRole(identity.pid,{executable:process.execPath,entry:plan.supervisorEntry,launchPath:value.launchPath}).birth===identity.birth,'the supervisor process of the attempt is gone or was replaced');
-  if(original){need(value.launchPath===launchPath&&JSON.stringify(value.projection)===JSON.stringify(original),'the origin computer now reports a different admission for this step than when the step started');files.unchanged(launchPath,heldLaunch);}else{original=value.projection;launchPath=value.launchPath;heldLaunch=held;}
-  files.unchanged(config,heldConfig);files.unchanged(value.launchPath,held);return value.projection;
+  if(original)need(value.launchPath===launchPath&&JSON.stringify(value.projection)===JSON.stringify(original),'the origin computer now reports a different admission for this step than when the step started');
+ // Recheck the pinned launch, current launch and control file together. The
+ // Windows helper holds each distinct file through this one synchronous check.
+ const evidence=[[config,heldConfig],[value.launchPath,held]];
+ if(original)evidence.unshift([launchPath,heldLaunch]);
+ const verify=token=>{for(const [file,snapshot] of evidence)files.unchanged(file,snapshot,token);};
+ if(process.platform==='win32')files.withPrivateAssertionBatch(token=>{
+  for(const [file,snapshot] of evidence)files.collectPrivateAssertion(token,file,snapshot);
+ },verify);
+ else verify();
+ if(!original){original=value.projection;launchPath=value.launchPath;heldLaunch=held;}
+ return value.projection;
  };
  read();
  const pairedDesktop = pairedDesktopFromFrozenGraph(input, original);
