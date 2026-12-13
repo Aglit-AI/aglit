@@ -86,6 +86,8 @@ export async function requestCodexUserInput(options: {
   await approvals.ensureStorageLoaded();
   const storage = container.resolve<FileStorageManager>('StorageManager');
   const sessionPath = resolveSessionPath(storage, { employeeId: options.employeeId, sessionId: options.sessionId });
+  // Shown on the pending request card and in Notifications.
+  const questionText = options.request.questions.map(question => question.question).join('\n');
   const recordHistory = (answers?: CodexUserInputResponse['answers'], author?: import('@aglit-ai/types/generated/runtime-api-types').MessageAuthor) => {
     const nativeHistory = codexUserInputHistory(options.request, answers);
     const history = {
