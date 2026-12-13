@@ -194,7 +194,7 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
   }
 
   readComputerUseTrayState = async () => {
-    const [config, permissions, current] = await Promise.all([settings.getSettings(), setup.permissions(), account().catch(error => {
+    const [config, permissions, browser, current] = await Promise.all([settings.getSettings(), setup.permissions(), getComputerUseBrowserStatus(), account().catch(error => {
       if (error?.status !== 401) throw error;
       return undefined;
     })]);
@@ -206,7 +206,9 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
       email: current?.email,
       anywhereAccessEnabled: config.enableAnywhereAccess === true,
       consoleAvailable,
-      setupIncomplete: missingPermissions || Boolean(current && config.enableAnywhereAccess && !consoleAvailable),
+      setupIncomplete: missingPermissions || !browser.connected || Boolean(current && config.enableAnywhereAccess && !consoleAvailable),
+      browserDisconnected: !browser.connected,
+      desktopPermissionsMissing: missingPermissions,
       stagedUpdateVersion: readStagedUpdateVersion(),
     };
   };

@@ -469,7 +469,14 @@ async function main() {
       const registrationTeam = connected && !values['keep-team']
         ? await require('../src/setup-team.cjs').confirmSetupTeam(control, ui, state, interactive) : undefined;
       const accessPending = requestedAnywhereAccess && !connected;
-      ui.result({ ...state, ...(registrationTeam ? { registrationTeam } : {}), setup: {
+      let browser;
+      if (process.platform === 'darwin') {
+        const desktop = require('../src/screen-control.cjs').inspectScreenControl(state, installation.environment.name);
+        if (!desktop.ready) throw Error('Desktop control is unavailable. Run aglit vm VM_ID init on the original host.');
+        browser = await control('browser-status');
+        if (browser?.connected !== true) throw Error('Chrome is disconnected. Run aglit vm VM_ID init on the original host.');
+      }
+      ui.result({ ...state, ...(browser ? {browser} : {}), ...(registrationTeam ? { registrationTeam } : {}), setup: {
         ...(accessPending ? state.setup : { complete: true, scope: connected ? 'anywhere-access' : 'local' }),
         endToEndAcceptance: 'not-checked',
       } });

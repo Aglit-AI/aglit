@@ -149,16 +149,13 @@ async function resolveCodexUserInput(params, { threadId, turnId, signal, request
 }
 
 /** Display-only transcript entries. Secret answers never enter durable history. */
-function codexUserInputHistory(request, answers, resource) {
-  let content = answers === undefined
+function codexUserInputHistory(request, answers) {
+  const content = answers === undefined
     ? request.questions.map(question => question.question).join('\n\n')
     : request.questions.map(question => {
         const values = question.isSecret ? '[Hidden answer]' : (answers[question.id]?.answers ?? []).join(', ');
         return request.questions.length > 1 ? `${question.header}: ${values}` : values;
       }).join('\n\n');
-  if (answers === undefined && resource && !content.includes('/session-resources/')) {
-    content += `\n\n[${resource.label}](${resource.uri})`;
-  }
   return { role: answers === undefined ? 'assistant' : 'user', content,
     metadata: { source: 'native_user_input', excludeFromLLM: true,
       nativeUserInputItemId: request.itemId, nativeThreadId: request.threadId,

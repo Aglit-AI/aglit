@@ -5458,6 +5458,8 @@ const refreshComputerUseTrayMenu = () => {
         const result = await control({ action: 'login' }) as { opened?: boolean };
         if (result.opened === false) throw new Error('Sign-in browser did not open');
       }, 'Could not start sign-in. Run aglit init to choose a sign-in method.'),
+      repairControls: () => run(() => openComputerUseSetupTerminal(environment ?? 'production', true),
+        'Could not open control repair in Terminal. Run init --repair with the CLI for this installation.'),
       finishSetup: () => run(() => openComputerUseSetupTerminal(environment ?? 'production'),
         'Could not open setup in Terminal. Run aglit init for this installation.'),
       setAnywhereAccess: (enabled: boolean) => run(async () => {

@@ -197,7 +197,7 @@ import {
   resolveSessionActionDeviceId,
 } from './resolveSessionActionDeviceId';
 import { canReplyToNativeInput as supportsNativeChatReply, getPendingNativeInput, NativeInputClosedError, submitNativeInputAnswer } from '../nativeUserInputReply';
-import { NativeUserInputResourceContext } from '../NativeUserInputResource';
+import { NativeUserInputScopeContext } from '../NativeUserInputResource';
 import type {
   AttachmentPayload,
   ChatAgentSummary,
@@ -7130,13 +7130,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       }
     : sessionForTimeline, [handoffHistory.messages, handoffHistory.tools, sessionForTimeline]);
   const timelinePane = (
-    <NativeUserInputResourceContext.Provider value={pendingNativeInput?.sessionId ? {
-      resource: pendingNativeInput.approvalResource,
-      scope: {
-        employeeId: pendingNativeInput.employeeId,
-        sessionId: pendingNativeInput.sessionId,
-        deviceId: effectiveRemoteDeviceId ?? undefined,
-      },
+    <NativeUserInputScopeContext.Provider value={pendingNativeInput?.sessionId ? {
+      employeeId: pendingNativeInput.employeeId,
+      sessionId: pendingNativeInput.sessionId,
+      deviceId: effectiveRemoteDeviceId ?? undefined,
     } : undefined}>
     <div ref={timelineContainerRef} className="flex flex-1 min-h-0 w-full flex-col overflow-hidden">
       {handoffNotice && handoffSessionId ? (
@@ -7212,7 +7209,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         taskActionCard={taskActionCard}
       />
     </div>
-    </NativeUserInputResourceContext.Provider>
+    </NativeUserInputScopeContext.Provider>
   );
 
   const thumbnailOpenRequest = useRef(0);

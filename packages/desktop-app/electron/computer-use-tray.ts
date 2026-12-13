@@ -7,6 +7,8 @@ export type ComputerUseTrayState = {
   anywhereAccessEnabled: boolean;
   consoleAvailable: boolean;
   setupIncomplete: boolean;
+  browserDisconnected: boolean;
+  desktopPermissionsMissing: boolean;
   stagedUpdateVersion?: string;
 };
 
@@ -14,6 +16,7 @@ type TrayActions = {
   openConsole(): void;
   signIn(): void;
   finishSetup(): void;
+  repairControls(): void;
   setAnywhereAccess(enabled: boolean): void;
   restartForUpdate(): void;
   quit(): void;
@@ -68,6 +71,8 @@ export function configureComputerUseTray(
   );
   if (!state?.email) items.push({ label: 'Sign In', click: actions.signIn });
   if (state?.setupIncomplete) {
+    if (state.browserDisconnected) items.push({ label: 'Repair Chrome extension connection…', click: actions.repairControls });
+    if (state.desktopPermissionsMissing) items.push({ label: 'Repair desktop control permissions…', click: actions.repairControls });
     items.push({ label: 'Setup not complete. Finish setup.', click: actions.finishSetup });
   }
   items.push({ type: 'separator' });

@@ -175,13 +175,19 @@ async function setupGuestAccount(configFile, id, values, log) {
     if (reason) throw Error(reason);
     state = await guest('status');
   }
-  const browser = await guest('browser-status');
-  const granted = !state.permissions?.supported || state.permissions.screenRecording === 'granted' && state.permissions.accessibility === 'granted';
-  const ready = state.enabled === true && state.connected === true && Boolean(state.deviceId) && browser.connected === true && granted;
-  if (!ready && values['anywhere-access'])
-    throw Error(!granted ? 'Screen Recording or Accessibility is not granted in the VM. Run aglit vm init with this VM ID again to repeat permission setup.'
-      : state.connected !== true ? 'Anywhere Access in the VM is enabled but not connected yet. Run aglit vm init with this VM ID again to recheck.'
-      : 'The Aglit Chrome extension in the VM is not connected. Run aglit vm init with this VM ID again to repair it.');
+  const browser = await guest('browser-status').catch(error => {
+    if (process.platform === 'darwin') error.controlsIncomplete = true;
+    throw error;
+  });
+  const granted = state.permissions?.supported === true
+    ? state.permissions.screenRecording === 'granted' && state.permissions.accessibility === 'granted'
+    : process.platform !== 'darwin';
+  if ((!granted || browser?.connected !== true) && (process.platform === 'darwin' || values['anywhere-access'])) {
+    const reason = !granted ? 'Desktop control permissions are unconfirmed.' : 'The Chrome extension is disconnected.';
+    throw Object.assign(Error(`Guest setup is incomplete. ${reason} Run aglit vm ${id} init on this host to repair it.`), { controlsIncomplete: true });
+  }
+  if (values['anywhere-access'] && !(state.enabled && state.connected && state.deviceId))
+    throw Error(`Anywhere Access is unconfirmed. Run aglit vm ${id} init on this host to recheck.`);
   return { email: state.email, deviceId: state.deviceId ?? null, anywhereAccess: state.enabled === true ? (state.connected === true ? 'connected' : 'connecting') : 'off',
     teamId: state.teamId ?? null, permissions: granted ? 'granted' : 'missing', browserExtension: browser.connected === true ? 'connected' : 'not-connected' };
 }
@@ -230,6 +236,7 @@ async function runVm(arguments_, values, installation) {
     catch (error) {
       // Without --account or --anywhere-access the VM itself is ready; report
       // the unfinished account step and its next command instead of failing.
+      if (error.controlsIncomplete) throw error;
       if (requested) throw Error(error.message + ' VM ID ' + result.id + '.');
       result.guest = error.unavailable ? null : { email: null, anywhereAccess: 'unknown', reason: error.message,
         nextAction: `aglit vm ${result.id} init --account EMAIL --anywhere-access` };

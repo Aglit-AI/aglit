@@ -20,7 +20,8 @@ import { hasProviderInvocationOwnerForSession } from '../chat/chat-orchestrator-
 import { admitNativeSessionHistory, nativeHistoryExecutable, persistNativeSessionHistory, withNativeSessionHistory } from '../provider/codex-session-history';
 import { getTaskDefinitionEmployeeId } from '../task/task-definition-contract';
 import { parseTaskReassignmentHistory, readReassignmentModel, SINGLE_STAGE_BYTES, STAGE_PART_BYTES,
-  MAX_CHUNKED_SNAPSHOT_BYTES, MAX_STAGE_PARTS, readTaskReassignment,
+  MAX_CHUNKED_SNAPSHOT_BYTES, MAX_STAGE_PARTS, readTaskReassignment, readCompletedSessionHandoff,
+  readTaskReassignmentConfig,
   archiveCompletedTaskReassignment, releaseArchivedTaskReassignment, type ReassignmentTarget } from './task-reassignment-state';
 import { parseReassignmentProject, resolveReassignmentProject, REASSIGNMENT_PROJECT_NOT_READY, type ReassignmentProject } from './task-reassignment-project';
 
@@ -29,7 +30,7 @@ type ExchangeInput = { version: 1; operation: 'preflight' | 'stage' | 'stage_par
   part_index?: number; part_count?: number };
 type Incoming = { version: 1; requestId: string; taskId: string; sourceDeviceId: string;
   employeeId: string; status: 'staging' | 'staged' | 'activating' | 'activated' | 'abandoned'; sha256: string;
-  originalStatus: string; reason: string; project?: ReassignmentProject; activationRunId?: string;
+  originalStatus: string; reason: string; project?: ReassignmentProject; activationRunId?: string; replacesRequestId?: string;
   /** The last failed stage/activate attempt, kept on this computer so a stuck transfer is diagnosable. */
   lastError?: string; lastErrorAt?: number; lastErrorOperation?: string; failures?: number };
 const flights = new Map<string, Promise<unknown>>();
@@ -357,16 +358,35 @@ export async function receiveTaskReassignment(storage: FileStorageManager, body:
     await principal.assertCurrent();
     let task = await tasks.getTaskForExecution(body.task_id);
     if (saved.replacesRequestId) {
-      const prior = previousLocalHandoff();
-      if (prior) {
-        if (prior.requestId !== saved.replacesRequestId ||
-            (task?.chatSessionId !== prior.sourceSessionId && task?.chatSessionId !== body.request_id))
-          throw fail('The prior handoff changed before activation');
+      const current = previousLocalHandoff();
+      // An older receiver could resume its archived run during activation and
+      // overwrite the task's chat. Recover only this staged return's exact chain.
+      const sessionPath = getAgentSessionPath(storage, employee.id, body.request_id);
+      const history = readTaskReassignmentConfig(sessionPath).history;
+      const replaced = history.find(entry => entry.id === saved?.replacesRequestId);
+      const prior = current ?? (replaced && readCompletedSessionHandoff(storage.userDataPath, body.task_id, replaced.source));
+      if (!prior || !continuesLocalHandoff(history, prior) || prior.sourceDeviceId !== localDeviceId ||
+          prior.sourceEmployeeId !== employee.id || prior.requestId !== saved.replacesRequestId)
+        throw fail('The prior handoff changed before activation');
+      if (!task || getTaskDefinitionEmployeeId(task) !== employee.id ||
+          (task.chatSessionId !== prior.sourceSessionId && task.chatSessionId !== body.request_id))
+        throw fail('The prior handoff changed before activation');
+      if (!current && (readTaskReassignment(storage.userDataPath, body.task_id, true) ||
+          (task.chatSessionId === prior.sourceSessionId &&
+           (saved.status !== 'activating' || saved.activationRunId !== body.request_id || task.status !== 'active'))))
+        throw fail('The returning task changed after activation began');
+      await principal.assertCurrent();
+      await container.resolve(TaskExecutionService).retireTransferredRun(body.task_id, prior.sourceSessionId);
+      if (current) {
         await archiveCompletedTaskReassignment(storage.userDataPath, prior);
         await principal.assertCurrent();
         const updates = JSON.parse(fs.readFileSync(returnTaskFile, 'utf8')) as UpdateTaskRequest;
         task = await tasks.bindReturningTask(body.task_id, prior.sourceSessionId, body.request_id, updates);
         await releaseArchivedTaskReassignment(storage.userDataPath, prior);
+      } else if (task.chatSessionId === prior.sourceSessionId) {
+        await principal.assertCurrent();
+        task = await tasks.updateTask(body.task_id, { chatSessionId: body.request_id }, undefined,
+          { expectedChatSessionId: prior.sourceSessionId });
       }
     }
     if (!task || getTaskDefinitionEmployeeId(task) !== employee.id || task.chatSessionId !== body.request_id)
@@ -407,7 +427,7 @@ export async function receiveTaskReassignment(storage: FileStorageManager, body:
         }
         await principal.assertCurrent();
         const launched = await container.resolve(TaskExecutionService).runTaskNow(task.id, {
-          triggerSource: 'manual', runtime: { runId: body.request_id, sessionId: body.request_id },
+          triggerSource: 'manual', runtime: { handoffActivation: true, runId: body.request_id, sessionId: body.request_id },
         });
         if (launched.runId !== body.request_id || launched.sessionId !== body.request_id)
           throw fail('Activation run identity changed');

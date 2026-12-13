@@ -148,6 +148,7 @@ type WebhookEvent = {
 };
 
 export type TaskExecutionRuntimeOptions = {
+  handoffActivation?: boolean;
   admission?: TaskAdmissionDecision;
   runId?: string;
   sessionId?: string;
@@ -5408,6 +5409,20 @@ export class TaskExecutionService {
     return normalized;
   }
 
+  /** Called at return cutover for the exact chat named in the completed outgoing receipt. */
+  public async retireTransferredRun(taskId: string, sessionId: string): Promise<void> {
+    const run = await this.durableRuntime.getActiveBySessionId(sessionId) ??
+      await this.durableRuntime.getResumableBySessionId(sessionId);
+    if (!run || ['succeeded', 'failed', 'cancelled'].includes(run.state)) return;
+    const projection = await this.taskService.getTaskRun(taskId, run.id);
+    if (run.taskId !== taskId || run.sessionId !== sessionId || run.providerPid ||
+        this.hasActiveRun(taskId) || this.hasActiveRunForKey(this.getTaskSingleFlightKey(taskId)) ||
+        (projection && (projection.chatSessionId !== sessionId || await this.isTaskRunProviderActive(projection))) ||
+        !(await cancelOrphanedDurableTaskRun(this.durableRuntime, taskId, run.id, this.leaseOwnerId))) {
+      throw new Error('The previous local task run has not released its execution');
+    }
+  }
+
   public async runTaskNow(
     taskId: string,
     options?: {
@@ -5477,7 +5492,7 @@ export class TaskExecutionService {
     if ((options?.triggerSource ?? 'manual') === 'manual') {
       // Reject an existing owner before reopening an occurrence or clearing its stop gates.
       await assertNoActiveOwner('before_prepare');
-      await this.prepareTaskForContinuation(task);
+      if (!options?.runtime?.handoffActivation) await this.prepareTaskForContinuation(task);
     }
     // Manual preparation yields, so all launches check ownership at admission.
     await assertNoActiveOwner('before_admission');
@@ -7323,6 +7338,10 @@ export class TaskExecutionService {
       },
     };
     let { run: durableRun, deduplicated } = await this.taskRunEnqueue.enqueue(enqueueRequest);
+    if (options?.runtime?.handoffActivation &&
+        (durableRun.id !== runId || durableRun.sessionId !== taskSessionId || durableRun.taskId !== task.id)) {
+      throw new Error('Another run still owns the returning task');
+    }
     // Older enqueued rows may contain a replaced/foreign chat. Check the durable
     // identity before any reuse, schedule write, claim or run persistence.
     if (

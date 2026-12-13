@@ -8,7 +8,7 @@ import { ChatInputPanel } from './chat/shared/ChatInputPanel';
 import { RuntimeAPI } from '../api/runtime-api';
 import { useAttachmentStorageKey } from '../stores/attachmentStore';
 import { submitNativeInputAnswer } from './chat/nativeUserInputReply';
-import { NativeUserInputQuestion, NativeUserInputTakeover } from './chat/NativeUserInputResource';
+import { NativeUserInputQuestion } from './chat/NativeUserInputResource';
 import { SuggestedReplyChip } from './chat/shared/SuggestedReplyChip';
 import { useTaskMoreActions } from './notifications/TaskMoreActions';
 import { InputOptions } from './chat/NativeUserInputCard';
@@ -102,7 +102,6 @@ export function OversightClarification({ row, action, onBusyChange, onAnswered, 
   return <div className="space-y-3">
       {questions.length > 1 && <p className="text-xs text-[var(--aglit-color-secondary)]">Question {questionIndex + 1} of {questions.length}</p>}
       <p className="whitespace-pre-wrap break-words text-sm font-semibold leading-snug text-[var(--aglit-color-text)]"><NativeUserInputQuestion text={question.question} scope={resourceScope} /></p>
-      {action.approvalResource && <div data-swipe-ignore><NativeUserInputTakeover resource={action.approvalResource} scope={resourceScope} /></div>}
     <NotificationActions>
     <form className="space-y-2" onSubmit={event => {
       event.preventDefault();
