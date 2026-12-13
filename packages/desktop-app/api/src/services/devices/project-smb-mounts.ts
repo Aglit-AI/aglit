@@ -35,6 +35,12 @@ export class ProjectSmbMounts {
   private failureCounts = new Map<string, number>();
   constructor(private profile: string, private storage: import('../core/file-storage-manager').FileStorageManager) {}
 
+  private rememberFailure(key: string, failure: Omit<Challenge, 'until'>, confirmation = Boolean(failure.challengeId)) {
+    const count = (this.failureCounts.get(key) ?? 0) + 1;
+    this.failureCounts.set(key, count);
+    const delay = confirmation ? 180000 : Math.min(5000 * 2 ** (count - 1), 600000);
+    this.failures.set(key, { ...failure, until: Date.now() + delay });
+  }
   supports(record: FolderSyncRecord) {
     return ['darwin','win32'].includes(process.platform) && record.folder.role === 'follow' &&
       Boolean(record.folder.account_group_id && record.folder.source);
@@ -141,6 +147,7 @@ export class ProjectSmbMounts {
           if (!stats.isDirectory() || !await canReadProjectDirectory(volume.directory) || this.mounts.get(key) !== mount) throw Error('Project volume is unavailable');
           mount.volume = stats.dev;
           mount.directory = volume.directory;
+          this.failureCounts.delete(key);
         }
         catch (error) { volume.close(); throw error; }
         return volume.directory;
@@ -151,11 +158,14 @@ export class ProjectSmbMounts {
       catch (error) {
         if (this.mounts.get(key) === mount) this.mounts.delete(key);
         const {RemoteModelAuthenticationRequired} = await import('../provider/remote-model-connection-client');
+        // A closed volume can already have a successor. Never delay that new mount.
+        if (this.mounts.has(key)) throw error;
         if (error instanceof RemoteModelAuthenticationRequired) {
           const message = 'Enter the Remote Access code in project Sync settings.';
-          this.failures.set(key,{message,challengeId:error.challengeId,consoleUrl:error.consoleUrl,until:Date.now()+180000});
+          this.rememberFailure(key, { message, challengeId: error.challengeId, consoleUrl: error.consoleUrl }, true);
           throw Error(message);
         }
+        this.rememberFailure(key, { message: 'Project volume is unavailable. Open the project to retry.' });
         throw error;
       }
     }
@@ -218,11 +228,8 @@ export class ProjectSmbMounts {
       });
       child.once('message', async (message: { directory?: string; error?: string; challengeId?: string; consoleUrl?: string; phase?: ChallengePhase }) => {
         if (message.error) {
-          const count = (this.failureCounts.get(key) ?? 0) + 1;
-          this.failureCounts.set(key, count);
-          this.failures.set(key, { message: message.error, challengeId: message.challengeId,
-            consoleUrl: message.consoleUrl, phase: message.phase,
-            until: Date.now() + (message.challengeId ? 180000 : Math.min(5000 * 2 ** (count - 1), 600000)) });
+          this.rememberFailure(key, { message: message.error, challengeId: message.challengeId,
+            consoleUrl: message.consoleUrl, phase: message.phase });
           reject(Error(message.error));
           return;
         }
