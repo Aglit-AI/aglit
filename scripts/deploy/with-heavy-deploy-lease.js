@@ -274,8 +274,8 @@ function competingDiskWork(policy) {
     const stat = fs.statfsSync(os.homedir());
     const free = stat.bavail * stat.bsize;
     // If Desktop started staging first, give it room to finish. The updater
-    // likewise defers new downloads while an Android preparation is live.
-    if (label === 'mobile-pipeline-android' && free < 18e9) {
+    // likewise defers automatic downloads while a competing build is live.
+    if (free < 18e9) {
       try {
         const lock = path.join(os.homedir(), 'Library/Application Support/Aglit Computer Use (Staging)/updating.lock');
         const {pid} = JSON.parse(fs.readFileSync(lock, 'utf8'));
@@ -332,11 +332,10 @@ async function waitForMachineHeadroom(policy) {
       console.log(`[HeavyDeployLease] ${label} starting after waiting ${waitedFor()}, the ${Math.round(headroomWaitMs / 60000)} min cap, despite ${reason}.`);
       return;
     }
+    // Space can fall while we wait. Yield if this job can no longer
+    // fit alone, instead of blocking a smaller job behind an idle lease.
+    if (competingBuilds.has(label)) diskAdmission.inspect(policy);
     if (!waited) {
-      // A queued build still holds its lease and runs the reserve watcher.
-      // Yield through normal capacity waiting if it cannot even fit alone.
-      // start() checks again under the shared gate immediately before spawn.
-      if (competingBuilds.has(label)) diskAdmission.inspect(policy);
       console.log(`[HeavyDeployLease] ${label} holding its lease until this machine has headroom (${reason}).`);
     }
     waited = true;

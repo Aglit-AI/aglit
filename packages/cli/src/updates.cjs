@@ -799,14 +799,33 @@ function collectSoftwareRetention() {
   }
 }
 
-// The background worker retries every minute. Avoid unpacking a new Desktop
-// alongside Android on a tight Staging Mac, even if both could start alone.
-function androidBuildNeedsSpace() {
-  if (process.platform !== 'darwin' || installation.environment.name !== 'staging') return false;
+// Automatic updates retry every minute. Avoid unpacking over a live build
+// on a tight Staging Mac. The build can also see our updating.lock.
+function stagingBuildDeferral() {
+  if (process.platform !== 'darwin' || installation.environment.name !== 'staging') return;
   try {
     const disk = fs.statfsSync(installation.root);
-    // 10 GB reserve plus about 4 GB each for update staging and Android.
-    if (disk.bavail * disk.bsize >= 18e9) return false;
+    if (disk.bavail * disk.bsize >= 18e9) return;
+    const root = path.join(os.homedir(), '.aglit-ai/deploy/aglit-ai/.deploy-locks/build-invocations');
+    // Build heartbeats are advisory, not private updater records. Never act
+    // on a stale PID, another host, or a path redirected outside this tree.
+    if (fs.existsSync(root)) for (const entry of fs.readdirSync(root, {withFileTypes:true})) {
+      if (!entry.isDirectory()) continue;
+      try {
+        const file = path.join(root, entry.name, 'build.lease/owner.json');
+        if (fs.realpathSync(file) !== file) continue;
+        const stat = fs.statSync(file);
+        if (!stat.isFile() || stat.uid !== process.getuid() || stat.mode & 0o022 || stat.size > 65536) continue;
+        const owner = JSON.parse(fs.readFileSync(file, 'utf8'));
+        const age = Date.now() - Date.parse(owner.heartbeatAt);
+        if (owner.family !== 'build' || owner.hostname !== os.hostname() || !(age >= 0 && age < 90000) ||
+            !Number.isSafeInteger(owner.pid) || owner.pid <= 1 || !live(owner.pid)) continue;
+        if (owner.label === 'mobile-pipeline-android') return 'android-build-in-progress';
+        if (['public-api-build', 'public-api-staging-build', 'web-app-build'].includes(owner.label)) return 'build-in-progress';
+      } catch { /* A lease can close during this scan. */ }
+    }
+  } catch { /* Older runners may have only the preparation pool. */ }
+  try {
     const pool = path.join(os.homedir(), '.aglit-ai/pipelines/cache/mobile-preparations/staging-android');
     for (const name of fs.readdirSync(pool)) {
       if (!/^[a-f0-9]{64}[.]json$/.test(name)) continue;
@@ -814,11 +833,10 @@ function androidBuildNeedsSpace() {
         const row = privateJson(path.join(pool, name));
         if (row.pool === 'staging-android' && ['preparing', 'prepared'].includes(row.status) &&
             Date.now() - row.createdAt < 60 * 60 * 1000 && // A dead preparation can outlive its PID.
-            Number.isSafeInteger(row.ownerPid) && row.ownerPid > 1 && live(row.ownerPid)) return true;
+            Number.isSafeInteger(row.ownerPid) && row.ownerPid > 1 && live(row.ownerPid)) return 'android-build-in-progress';
       } catch { /* The slot may have closed. */ }
     }
   } catch { /* Most devices have no build pool. */ }
-  return false;
 }
 
 // A Windows CLI release can advance while still pinning the same Desktop.
@@ -928,8 +946,8 @@ async function update({check = false, channel, cliFirst = false} = {}) {
       prepared = rebound;
     }
     if (!prepared) {
-      if (cliFirst && androidBuildNeedsSpace())
-        return {updated: false, deferred: true, reason: 'android-build-in-progress'};
+      const deferral = cliFirst && stagingBuildDeferral();
+      if (deferral) return {updated: false, deferred: true, reason: deferral};
       await stage(cli, path.join(installation.root, 'cli'), latestRuntime, false, async pending => {
         cancelled();
         const candidate = pointer(pending.directory, cli, cli.dist.integrity);
