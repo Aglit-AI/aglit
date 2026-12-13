@@ -125,8 +125,8 @@ export async function startCustomerGuestService(signal: AbortSignal, capabilitie
         await assertOwner(); assertStarting(); phase = 'selected'; const snapshot = selectedRuntime();
       if (current && (!snapshot || current.lease.generationId !== snapshot.generationId || current.lease.source !== snapshot.source)) { retire(current); current = undefined; }
       if (!snapshot) return null;
-      if (current) { current.lease.assertCurrent(); const selected = custody.selection();
-        if (Object.entries(current.worker.binding).some(([k, value]) => selected[k] !== value)) { retire(current); current = undefined; return null; }
+      if (current) { current.lease.assertCurrent();
+        if (!custody.matchesWorker(current.worker.binding)) { retire(current); current = undefined; return null; }
         return current; }
         phase = 'lease'; lease = await capabilities.acquireRuntimeWorker(); await assertOwner(); assertStarting();
         phase = 'lease-binding';
@@ -138,16 +138,15 @@ export async function startCustomerGuestService(signal: AbortSignal, capabilitie
         const factory = lease.workerExports[custody.owner.kind === 'customer-local-guest-owner-v1' ? 'createCustomerMacGuestModelWorker' : 'createCustomerWindowsGuestModelWorker'];
         if (typeof factory !== 'function') throw new Error('Fixed verified worker ABI required');
         phase = 'factory';
-        worker = await (factory as CustomerGuestModelWorkerFactory)({ signal: startupSignal,
+        worker = await (factory as CustomerGuestModelWorkerFactory)({ signal: startupSignal, supportsPoolOnly: true,
           admitBrokerRequest: async request => { await admit(request); const permit = permits.get(request); if (!permit || permit.worker !== worker || permit.lease !== lease) throw new Error('Original admitted request handle required'); } });
         phase = 'revalidate'; await assertOwner(); assertStarting(); lease.assertCurrent(); const after = selectedRuntime();
         if (!after || after.generationId !== lease.generationId || after.source !== lease.source) throw new Error('Worker generation changed during startup');
         if (!worker) { await lease.release(); lease = undefined; return null; }
-        phase = 'binding'; const selected = custody.selection(), binding = worker.binding;
+        phase = 'binding';
         if (worker.kind !== (custody.owner.kind === 'customer-local-guest-owner-v1' ? 'customer-mac-guest-model-worker-v1' : 'customer-windows-guest-model-worker-v1') ||
             typeof worker.handle !== 'function' || typeof worker.close !== 'function' || worker.maxRequestBytes !== 1048576 || worker.requestBodyDeadlineMs !== 15000 ||
-            !binding || Object.keys(binding).sort().join(',') !== 'accountId,enrollmentRevision,installationId,model,provider,vmId' ||
-            ['installationId', 'vmId', 'enrollmentRevision', 'provider', 'accountId', 'model'].some(k => binding[k as keyof typeof binding] !== selected[k])) throw new Error('Actual selected native worker binding required');
+            !custody.matchesWorker(worker.binding)) throw new Error('Actual selected native worker binding required');
         const handle = { worker, lease, active: 0, jobs: 0, retired: false }; handles.add(handle); current = handle; return handle;
       } catch (error) {
         workerStartupFailure(phase, error);
@@ -236,12 +235,15 @@ export async function startCustomerGuestService(signal: AbortSignal, capabilitie
           const observed = await observe(rawSession); await admit(request);
           if (affinities.get(rawSession) !== admittedJob.affinity || observed.state !== 'active' || observed.jobId !== admittedJob.affinity.jobId || observed.generationId !== admittedJob.affinity.generationId) throw new Error('Original active browser job unavailable');
           handle = admittedJob.affinity.handle; handle.lease.assertCurrent();
+          if ('poolOnly' in handle.worker.binding) throw new Error('Original browser account required');
           const selected = custody.selection();
           if (Object.entries(handle.worker.binding).some(([key, value]) => selected[key] !== value)) throw new Error('Original browser job account changed');
         } else {
           handle = await refresh(); await admit(request);
           if (handle) { const selected = selectedRuntime(); if (handle.retired || !selected || selected.generationId !== handle.lease.generationId || selected.source !== handle.lease.source) throw new Error('Original health generation changed'); handle.lease.assertCurrent(); }
         }
+        // A pool worker cannot attest local account, browser or preflight readiness.
+        if (handle && 'poolOnly' in handle.worker.binding) handle = null;
         // Exact metadata-only native-owner exceptions. The model catalog uses
         // the selected held worker's read route; it never creates a job or grant.
         if (!healthRequest) {

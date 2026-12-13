@@ -56,6 +56,22 @@ export function customerGuestServiceCustody(signal: AbortSignal) {
       throw new Error('Original closed selected guest account required');
     return Object.freeze(value);
   };
+  // The absence of a local selection permits no local model or browser access.
+  // Never reinterpret a malformed, unreadable or replaced record as a pool selection.
+  const matchesWorker = (binding: import('./customer-guest-service-contract').CustomerGuestModelWorker['binding']) => {
+    if (!binding || typeof binding !== 'object' || Array.isArray(binding)) return false;
+    const keys = Object.keys(binding).sort().join(',');
+    if ('poolOnly' in binding) {
+      return owner.kind === 'customer-local-guest-owner-v1' && binding.poolOnly === true &&
+        keys === 'enrollmentRevision,installationId,poolOnly,vmId' &&
+        binding.installationId === owner.installationId && binding.vmId === owner.vmId &&
+        binding.enrollmentRevision === owner.enrollmentRevision &&
+        !fs.lstatSync(path.join(profile, 'mac-model-selection.json'), { throwIfNoEntry: false });
+    }
+    const selected = selection();
+    return keys === 'accountId,enrollmentRevision,installationId,model,provider,vmId' &&
+      Object.entries(binding).every(([key, value]) => value === selected[key]);
+  };
   let written: { st: fs.Stats; bytes: Buffer } | undefined;
   const publishConnection = async (value: object) => {
     await assertOwner(); const file = path.join(profile, 'customer-model-transport.json');
@@ -120,5 +136,5 @@ export function customerGuestServiceCustody(signal: AbortSignal) {
     } catch { throw new Error('Actual original guest canary unavailable'); }
     finally { try { db?.close(); } finally { fs.closeSync(fd); for (const side of sidecars) fs.closeSync(side.fd); } }
   };
-  return Object.freeze({ owner, profile, assertOwner, selection, publishConnection, assertConnection, retireConnection, resolveCanaryAgent });
+  return Object.freeze({ owner, profile, assertOwner, selection, matchesWorker, publishConnection, assertConnection, retireConnection, resolveCanaryAgent });
 }

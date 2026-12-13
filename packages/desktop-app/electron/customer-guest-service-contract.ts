@@ -61,9 +61,13 @@ export interface CustomerGuestWorkerBinding {
   installationId: string; vmId: string; enrollmentRevision: string;
   provider: CustomerGuestWorkerProvider; accountId: string; model: string;
 }
+// A managed pool request is authorized per session and model. It carries no local account.
+export type CustomerGuestPoolBinding = Pick<CustomerGuestWorkerBinding, 'installationId' | 'vmId' | 'enrollmentRevision'> & {
+  readonly poolOnly: true;
+};
 export interface CustomerGuestModelWorker {
   kind: 'customer-mac-guest-model-worker-v1' | 'customer-windows-guest-model-worker-v1';
-  readonly binding: Readonly<CustomerGuestWorkerBinding>;
+  readonly binding: Readonly<CustomerGuestWorkerBinding | CustomerGuestPoolBinding>;
   readonly requestBodyDeadlineMs: 15000;
   readonly maxRequestBytes: 1048576;
   /** Settles only after stream and provider/child cleanup for this request. */
@@ -71,6 +75,8 @@ export interface CustomerGuestModelWorker {
   close(): Promise<void>;
 }
 export interface CustomerGuestWorkerComposition {
+  /** Older supervisors only understand local-account bindings. */
+  readonly supportsPoolOnly?: true;
   readonly signal: AbortSignal;
   /** This native closure checks the actual admitted request and private token.
    * It is not a claimed account, role, worker generation or browser-proof bit. */
