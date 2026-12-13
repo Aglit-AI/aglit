@@ -64,8 +64,25 @@ type Entry = {
   id: string; binding: string; directory?: string; socket?: net.Socket; child?: ChildProcess;
   closed: boolean; output: Buffer; touched: number;
   assertCurrent(): Promise<void>; checking: boolean; timer: NodeJS.Timeout;
+  /** Last time the ongoing authorization check was answered and passed. */
+  authorizedAt: number; unansweredLoggedAt?: number;
   claimed?: boolean; capture?: (bytes: Buffer) => void;
 };
+// A live tunnel re-checks authorization every second. An account service that
+// does not answer has denied nothing: one slow Staging API switch timed the
+// check out once and closed all 18 project mounts (Agle, 2026-12-13). Keep the
+// tunnel on the last passed check for this long; any real refusal still closes
+// it at once, and so does an unanswered check past the limit.
+const UNANSWERED_AUTHORIZATION_MS = 120_000;
+function authorizationUnanswered(error: unknown): boolean {
+  for (let value: unknown = error, depth = 0; value instanceof Error && depth < 4; value = value.cause, depth += 1) {
+    const status = 'status' in value ? Number(value.status) : 0;
+    if (value.name === 'TimeoutError' || (value instanceof TypeError && value.message === 'fetch failed') ||
+        [408, 429, 500, 502, 503, 504].includes(status) ||
+        /timed out|unavailable \(HTTP (?:408|429|5\d\d)\)/.test(value.message)) return true;
+  }
+  return false;
+}
 type StreamCloseCause = 'relay-error' | 'relay-close' | 'invalid-frame' | 'stream-error' | 'stream-close' | 'source-socket-error' | 'source-socket-close';
 type TunnelCloseCause = StreamCloseCause | 'idle' | 'authorization' | 'share-exit' | 'requested';
 
@@ -136,7 +153,7 @@ export class SshTunnelStreams {
       const id = randomUUID();
       const entry: Entry = { id, binding, directory, socket, pendingSshd: peerSocket && { peer: peerSocket, config },
         pendingWindowsSshd: windows ? config : undefined,
-        project, closed: false, output: Buffer.alloc(0), touched: Date.now(),
+        project, closed: false, output: Buffer.alloc(0), touched: Date.now(), authorizedAt: Date.now(),
         assertCurrent: async () => { await assertCurrent(); await project?.assertCurrent(); }, checking: false, timer: undefined! };
       this.observe(entry);
       this.entries.set(id, entry); openedId = id;
@@ -166,8 +183,17 @@ export class SshTunnelStreams {
         void this.close(id, binding, 'idle');
         return;
       }
-      if (!entry.checking) { entry.checking = true; void entry.assertCurrent().catch(error => {
-        console.warn('[SshTunnel] closing tunnel after authorization check:', error instanceof Error ? error.message : 'unknown error');
+      if (!entry.checking) { entry.checking = true; void entry.assertCurrent().then(() => { entry.authorizedAt = Date.now(); }, error => {
+        const reason = error instanceof Error ? error.message : 'unknown error';
+        const unansweredSeconds = Math.round((Date.now() - entry.authorizedAt) / 1000);
+        if (authorizationUnanswered(error) && Date.now() - entry.authorizedAt < UNANSWERED_AUTHORIZATION_MS) {
+          if (Date.now() - (entry.unansweredLoggedAt ?? 0) >= 15_000) {
+            entry.unansweredLoggedAt = Date.now();
+            console.warn('[SshTunnel] authorization check unanswered; keeping the tunnel', { tunnelId: id, reason, unansweredSeconds });
+          }
+          return;
+        }
+        console.warn('[SshTunnel] closing tunnel after authorization check:', reason, { tunnelId: id, unansweredSeconds });
         return this.close(id, binding, 'authorization');
       }).finally(() => { entry.checking = false; }); }
     }, 1000); entry.timer.unref();
@@ -196,7 +222,7 @@ export class SshTunnelStreams {
       await new Promise<void>((resolve,reject) => { socket!.once('connect',resolve); socket!.once('error',reject); });
       const share = project;
       const entry: Entry = { id, binding, socket, project, rawProjectStream: true, closed:false, output:Buffer.alloc(0),
-        touched:Date.now(), checking:false, timer:undefined!,
+        touched:Date.now(), authorizedAt:Date.now(), checking:false, timer:undefined!,
         assertCurrent:async () => { await assertCurrent(); await share.assertCurrent(); } };
       this.observe(entry);
       this.entries.set(id, entry);
