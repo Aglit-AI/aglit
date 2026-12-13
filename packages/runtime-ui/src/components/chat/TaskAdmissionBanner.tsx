@@ -28,6 +28,7 @@ type Props = {
   executionStatus?: string | null;
   userStopped?: boolean;
   awaitingClarification?: boolean;
+  dialogHandlesHandoff?: boolean;
   deviceId?: string | null;
 };
 type ActiveTask = {
@@ -72,6 +73,7 @@ export function TaskAdmissionBanner({
   executionStatus,
   userStopped = false,
   awaitingClarification = false,
+  dialogHandlesHandoff = false,
   deviceId,
 }: Props) {
   const [reviewOpen, setReviewOpen] = useState(false);
@@ -181,21 +183,33 @@ export function TaskAdmissionBanner({
     employeeId: destinationEmployeeId,
     sessionId: destinationSessionId,
   } = record(reassignment.destination);
+  // The task stream can report completion before the conversation has a forwarding target.
+  const followFromTask = reassignedAway && canRead && !dialogHandlesHandoff &&
+    taskId && sessionId && deviceId && typeof destinationDeviceId === 'string' &&
+    typeof destinationEmployeeId === 'string' && typeof destinationSessionId === 'string' &&
+    (deviceId !== destinationDeviceId || employeeId !== destinationEmployeeId ||
+      sessionId !== destinationSessionId);
+  const followKey = followFromTask ? JSON.stringify([identity.key, taskId, deviceId, employeeId,
+    sessionId, destinationDeviceId, destinationEmployeeId, destinationSessionId]) : null;
+  const [failedFollow, setFailedFollow] = useState<string | null>(null);
+  const [retryFollow, setRetryFollow] = useState(0);
   useEffect(() => {
-    if (!reassignedAway || !taskId || !sessionId || !deviceId ||
-        typeof destinationDeviceId !== 'string' || typeof destinationEmployeeId !== 'string' ||
-        typeof destinationSessionId !== 'string') return;
+    setFailedFollow(null);
+    if (!followKey || !deviceId || !sessionId || !taskId) return;
     const controller = new AbortController();
+    const showFailure = () => {
+      if (!controller.signal.aborted) setFailedFollow(followKey);
+    };
     void followOpenTaskReassignment(
       { deviceId, employeeId, sessionId },
       { deviceId: destinationDeviceId, employeeId: destinationEmployeeId, sessionId: destinationSessionId },
       taskId,
       controller.signal
-    ).catch(() => {
-      // The open chat dialog shows where the task went (ChatDialog's hand-off notice).
-    });
+    ).then(opened => {
+      if (!opened) showFailure();
+    }, showFailure);
     return () => controller.abort();
-  }, [reassignmentStatus, reassignedAway, taskId, sessionId, deviceId, employeeId,
+  }, [followKey, retryFollow, taskId, sessionId, deviceId, employeeId,
     destinationDeviceId, destinationEmployeeId, destinationSessionId]);
   const taskStatus = String(task.status ?? '')
     .trim()
@@ -334,6 +348,17 @@ export function TaskAdmissionBanner({
     nextRunAt,
     now
   ).some(trigger => trigger.type === 'time');
+  if (followKey && failedFollow === followKey) {
+    return (
+      <div role="status" className="px-3 py-2 text-center text-xs text-foreground">
+        This task moved. You’re viewing the original chat.{' '}
+        <button type="button" className="min-h-10 px-2 font-semibold underline"
+          onClick={() => setRetryFollow(attempt => attempt + 1)}>
+          Retry opening chat
+        </button>
+      </div>
+    );
+  }
   if (isHandoffPending(reassignmentStatus)) {
     const message = query.isError
       ? 'Unable to confirm the handoff. Checking again shortly.'
