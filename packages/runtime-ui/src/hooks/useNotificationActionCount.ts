@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { detectMobileEmbed } from '../utils/mobileEmbed';
 import { localDeviceId } from '../api/local-device-transport';
 import { useQueries, useQueryClient } from '@tanstack/react-query';
 import {
@@ -306,10 +307,14 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
   const account = useWebChatDockStore(state => state.accountScopeKey);
   const inventory: readonly NotificationDevice[] = typeof devices === 'string' ? [{ deviceId: devices }] : devices;
   const phoneDeviceId = useSyncExternalStore(subscribeToPhoneDevice, localDeviceId, () => null);
+  const mobile = detectMobileEmbed();
   const deviceOwners = new Map<string, string | null>();
   if (phoneDeviceId) deviceOwners.set(phoneDeviceId, null);
   for (const { deviceId, employeeId } of inventory) {
     // Every accessible computer is read on its own e2e connection; one failing never hides the others.
+    // New Chat uses agent:<employee> as a presentation fallback before a
+    // phone has a computer. Only the native bridge can name the local device.
+    if (mobile && deviceId?.startsWith('agent:')) continue;
     if (deviceId) deviceOwners.set(deviceId, employeeId || deviceOwners.get(deviceId) || null);
   }
   const deviceIds = [...deviceOwners.keys()].sort();

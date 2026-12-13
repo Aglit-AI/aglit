@@ -465,7 +465,13 @@ export function NotificationAttentionDialog({
         {tab === 'updates' && <NotificationUpdates />}
       </div>
       <div hidden={tab !== 'attention'} className={`${tab === 'attention' ? 'flex' : 'hidden'} min-h-0 flex-col gap-3 pt-1`}>
-        {(invitationError || teamInvitations?.error) && <p role="alert" className="text-sm text-[var(--aglit-color-danger)]">{invitationError || teamInvitations?.error}</p>}
+        {(invitationError || teamInvitations?.error) && <div className="flex flex-wrap items-center gap-2">
+          <p role="alert" className="text-sm text-[var(--aglit-color-danger)]">{invitationError || teamInvitations?.error}</p>
+          {!invitationError && teamInvitations?.error && (
+            <button type="button" className={button} disabled={teamInvitations.loading}
+              onClick={() => void teamInvitations.refresh()}>Retry invitations</button>
+          )}
+        </div>}
         {selected ? (() => {
           if (selected.kind === 'operational') {
             const { row } = selected;

@@ -57,11 +57,17 @@ export function useTeamInvitations(onAccepted?: () => void) {
     },
   });
   return {
+    hasAccount: Boolean(account),
     invitations: account ? query.data ?? [] : [],
     loading: query.isFetching,
     resolved: Boolean(account) && query.isSuccess,
-    error: query.isError ? 'Team invitations could not be loaded.' : '',
-    refresh: async () => { void ownership.refetch(); return query.refetch(); },
+    error: account && query.isError ? 'Team invitations could not be loaded.' : '',
+    refresh: async () => {
+      // Manual refetch bypasses the enabled guard, including before sign-in.
+      if (!account || useWebChatDockStore.getState().accountScopeKey !== account) return;
+      void ownership.refetch({ cancelRefetch: false });
+      return query.refetch({ cancelRefetch: false });
+    },
     ownershipRequests: account ? ownership.data ?? [] : [],
     decideOwnership: async (request: { teamId: string; requestId: string }, action: 'accept' | 'reject') => {
       await client.invoke('/team/owner', { action, teamId: request.teamId, requestId: request.requestId });
