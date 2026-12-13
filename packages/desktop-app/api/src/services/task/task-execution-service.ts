@@ -4457,7 +4457,18 @@ export class TaskExecutionService {
     let livePausedDelivery = false;
     // EFTO-406: set when the follow-up runs as a chat turn beside a registered durable wake-up.
     let durableWaitDelivery = false;
-    if (run.state === 'waiting') {
+    // A run waiting for its first resource lease has no task-run record to reopen.
+    // Save the reply in the same mailbox. Only the scheduler may acquire the lease
+    // and start this turn, even if the resource becomes free during the send.
+    const waitingForResource = task.status === 'active' && run.state === 'paused' &&
+      run.waitCondition?.type === 'resource_available';
+    if (waitingForResource) {
+      if (isTaskSchedulingDisabled(task) || task.chatSessionId !== sessionId ||
+          !run.resourceKey || task.waitingResourceKey !== run.resourceKey ||
+          task.waitingCondition?.type !== 'resource_available' ||
+          task.waitingCondition.resource_key !== run.resourceKey ||
+          run.waitCondition?.resource_key !== run.resourceKey) return null;
+    } else if (run.state === 'waiting') {
       // The continuation owns this exact queued row below.
     } else if (run.state === 'starting' || run.state === 'running') {
       const persistedProviderPid = await this.readPersistedProviderInvocationPid(
@@ -4525,7 +4536,7 @@ export class TaskExecutionService {
     if (!activeRun) return null;
 
     let continuationReservation: { release(): void } | undefined;
-    let queuedForCapacity = false;
+    let queuedForCapacity = waitingForResource;
     // The run this reply belongs to is being started by another owner (durable maintenance, or a
     // runtime that has not taken the scheduler lease yet right after an update). Never launch
     // through its identity, but keep the reply: persist it for that provider's next turn instead
@@ -4551,7 +4562,7 @@ export class TaskExecutionService {
       return true;
     };
     // A failed requeue may mean another owner won the lease. Never launch through its identity.
-    if (!providerAlive && activeRun.state !== 'waiting' && !(await queueForStartingOwner())) {
+    if (!queuedForCapacity && !providerAlive && activeRun.state !== 'waiting' && !(await queueForStartingOwner())) {
       return null;
     }
     if (!providerAlive && activeRun.state === 'waiting') {
