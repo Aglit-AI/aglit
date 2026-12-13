@@ -439,7 +439,11 @@ export function NotificationAttentionDialog({
       footer={tab === 'attention' ? <>
         <div ref={setActionFooter} className="empty:hidden px-4 pb-2 sm:px-6" />
         {attentionNotice.notice && <p role="status" className="min-h-7 max-w-full break-words px-4 text-xs font-medium text-[var(--aglit-color-secondary)]">{attentionNotice.notice}</p>}
-        {notice && <p role="status" className="max-w-full break-words px-4 text-xs text-[var(--aglit-color-secondary)]">{notice}</p>}
+        {notice && <p role="status" className="max-w-full break-words px-4 text-xs text-[var(--aglit-color-secondary)]">
+          {notice}
+          {selected && onRetryChecks && <button type="button" onClick={onRetryChecks}
+            className="ml-1 min-h-8 px-1 font-medium underline">Check again</button>}
+        </p>}
         {selected && attention.length > 1 && <NotificationPager index={selectedIndex} total={attention.length}
           disabled={Boolean(busy || sendingReply || invitationBusy)} onNavigate={navigateRequest} />}
         <p className="px-4 text-center text-xs text-[var(--aglit-color-secondary)]">

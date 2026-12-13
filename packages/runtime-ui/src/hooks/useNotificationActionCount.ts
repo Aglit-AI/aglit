@@ -327,7 +327,7 @@ function subscribeToBridge(listener: (event: Event) => void) {
   };
 }
 
-export function useNotificationActionCount(devices: readonly NotificationDevice[] | string, { live = false, paused = false }: { live?: boolean; paused?: boolean } = {}) {
+export function useNotificationActionCount(devices: readonly NotificationDevice[] | string, { live = false, paused = false, panelOpen = false }: { live?: boolean; paused?: boolean; panelOpen?: boolean } = {}) {
   const account = useWebChatDockStore(state => state.accountScopeKey);
   const inventory: readonly NotificationDevice[] = typeof devices === 'string' ? [{ deviceId: devices }] : devices;
   const phoneDeviceId = useSyncExternalStore(subscribeToPhoneDevice, localDeviceId, () => null);
@@ -725,6 +725,27 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
       status: !live && !query.isError ? query.data?.snapshotStatus : undefined,
     }];
   });
+  // On a cold phone the first signed requests can time out together. Give
+  // each missed computer one more turn while the panel is visible. Stagger
+  // them and leave the bridge free for the card the user is reading.
+  const missed = JSON.stringify(failedChecks.filter(check => check.unavailable &&
+    check.deviceId !== phoneDeviceId && (check.status == null ||
+      [408, 429, 500, 502, 503, 504].includes(check.status))).map(check => check.deviceId));
+  const retried = useRef(new Set<string>());
+  useEffect(() => { retried.current.clear(); }, [panelOpen, inventoryScope]);
+  useEffect(() => {
+    if (!panelOpen || !enabled || !nativeAttention) return;
+    const timers = (JSON.parse(missed) as string[]).filter(id => !retried.current.has(id))
+      .map((id, index) => setTimeout(() => {
+        const current = queriesRef.current;
+        const query = current.devices.get(id)?.query;
+        if (!current.enabled || current.scope !== scope || !query || document.hidden ||
+            (!query.isError && !query.data?.snapshotUnavailable)) return;
+        retried.current.add(id);
+        if (!query.isFetching) void query.refetch({ cancelRefetch: false });
+      }, 2500 + index * 1000));
+    return () => { for (const timer of timers) clearTimeout(timer); };
+  }, [panelOpen, enabled, nativeAttention, inventoryScope, scope, missed]);
   const pushed = [...pushedByDevice.values()];
   const isPushed = (row: { deviceId: string }) => pushedByDevice.has(row.deviceId);
   const chatsWithInput = new Set(items
@@ -760,6 +781,14 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
     hasConfirmedCount: deviceScopes.length > 0 && deviceScopes.every(hasCount),
     incomplete: failedChecks.length > 0,
     failedChecks,
+    retryFailedChecks: () => {
+      const current = queriesRef.current;
+      if (!current.enabled || current.scope !== scope) return;
+      for (const { deviceId } of failedChecks) {
+        const query = current.devices.get(deviceId)?.query;
+        if (query && !query.isFetching) void query.refetch({ cancelRefetch: false });
+      }
+    },
     loading: queries.some((query, index) => query.isFetching ||
       (live && enabled && query.isPending && !hasCount(deviceScopes[index]!))),
     hasDevices: deviceIds.length > 0,

@@ -54,8 +54,8 @@ export function ApprovalOversightLauncher({
   // open: what another window or a teammate clears leaves the bell and the list at once.
   // A hidden tab lets go and catches up from the first frame when it is shown again.
   const visible = useDocumentVisibility();
-  const { items, todoChats, reviewChats, pendingCount, loading, incomplete, failedChecks, hasDevices, hasConfirmedCount, lastContact, refresh, scope } =
-    useNotificationActionCount(devices, { live: true, paused: !visible });
+  const { items, todoChats, reviewChats, pendingCount, loading, incomplete, failedChecks, hasDevices, hasConfirmedCount, lastContact, refresh, retryFailedChecks, scope } =
+    useNotificationActionCount(devices, { live: true, paused: !visible, panelOpen: open });
   const needsAccess = (status?: number) => status === 401 || status === 403 || status === 428;
   const access = failedChecks.filter(check => needsAccess(check.status)).map(check => check.name);
   const incompatible = failedChecks.filter(check => check.status === 400 || check.status === 426).map(check => check.name);
@@ -162,7 +162,7 @@ export function ApprovalOversightLauncher({
         notice={!teamInvitations.hasAccount
           ? 'Sign in to check team invitations and requests from your computers.'
           : !hasDevices ? 'No connected computers are available to review requests.' : checkNotice}
-        onRetryChecks={teamInvitations.hasAccount && incomplete ? () => { void refresh({ cancelRefetch: false }); } : undefined}
+        onRetryChecks={teamInvitations.hasAccount && incomplete ? retryFailedChecks : undefined}
         onDecision={(row, action, reason) => sendApprovalDecision(row, action,
           () => runtimeAPI.decideApprovalOversight(row, action, reason))}
         onResolved={() => void refresh()}
