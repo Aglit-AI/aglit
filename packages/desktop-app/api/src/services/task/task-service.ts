@@ -2902,9 +2902,14 @@ export class TaskService {
     }
     return attachCanonicalProgress(this.storageManager, tasks,
       (sessionId, employeeId) => resolveSessionPath(this.storageManager, { sessionId, employeeId }),
-      async taskId => this.getTaskForLifecycle(taskId), undefined, evidenceRun, boardTodoTaskIds);
+      taskId => this.readLifecycleTask(taskId, boardTodoTaskIds !== undefined && evidenceRun === undefined),
+      undefined, evidenceRun, boardTodoTaskIds);
   }
-  async getTaskForLifecycle(taskId: string): Promise<Task | null> {
+  getTaskForLifecycle(taskId: string): Promise<Task | null> {
+    return this.readLifecycleTask(taskId);
+  }
+
+  private async readLifecycleTask(taskId: string, forDisplay = false): Promise<Task | null> {
     const canonicalTaskId = await this.resolveCanonicalTaskId(taskId);
     const local = await this.storageManager.get<Task>(
       TASK_DATABASE,
@@ -2914,8 +2919,9 @@ export class TaskService {
       return null;
     }
     const normalized = normalizeTask(synchronizeGeneratedChatTaskObjective(local));
-    const { readTaskReassignment } = await import('../devices/task-reassignment-state');
-    const reassignment = readTaskReassignment(this.storageManager.userDataPath, normalized.id);
+    const { readTaskReassignment, readTaskReassignmentForDisplay } = await import('../devices/task-reassignment-state');
+    const readReassignment = forDisplay ? readTaskReassignmentForDisplay : readTaskReassignment;
+    const reassignment = readReassignment(this.storageManager.userDataPath, normalized.id);
     return reassignment ? { ...normalized, reassignment: {
       requestId: reassignment.requestId, status: reassignment.status, destination: reassignment.destination,
     } } : normalized;

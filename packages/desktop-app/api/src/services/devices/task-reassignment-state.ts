@@ -189,6 +189,29 @@ export function readTaskReassignment(root: string, taskId: string, includeReturn
   return readReassignmentFile(taskReassignmentPath(root, taskId), taskId, includeReturning);
 }
 
+const displayReceiptMisses = new Map<string, number>();
+const DISPLAY_RECEIPT_MISS_TTL_MS = 5_000;
+const MAX_DISPLAY_RECEIPT_MISSES = 4_096;
+
+/** Board reads may briefly reuse an absent receipt. Lifecycle and execution fences read disk. */
+export function readTaskReassignmentForDisplay(root: string, taskId: string) {
+  const file = taskReassignmentPath(root, taskId);
+  const now = performance.now();
+  const expiresAt = displayReceiptMisses.get(file);
+  if (expiresAt !== undefined && expiresAt > now) return null;
+  displayReceiptMisses.delete(file);
+
+  const receipt = readReassignmentFile(file, taskId, true);
+  if (!receipt) {
+    if (displayReceiptMisses.size >= MAX_DISPLAY_RECEIPT_MISSES) {
+      const oldest = displayReceiptMisses.keys().next().value;
+      if (oldest !== undefined) displayReceiptMisses.delete(oldest);
+    }
+    displayReceiptMisses.set(file, now + DISPLAY_RECEIPT_MISS_TTL_MS);
+  }
+  return receipt?.returning ? null : receipt;
+}
+
 export function readSessionReassignment(root: string, taskId: string, sessionId: string) {
   const active = readTaskReassignment(root, taskId);
   if (active?.sourceSessionId === sessionId) return active;
@@ -254,7 +277,11 @@ export async function writeTaskReassignment(root: string, value: TaskReassignmen
   const file = taskReassignmentPath(root, value.taskId);
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   if (fs.realpathSync(path.dirname(file)) !== path.dirname(file)) throw Error('Canonical reassignment directory required');
-  await replaceJsonFileDurably(file, JSON.stringify(value));
+  try {
+    await replaceJsonFileDurably(file, JSON.stringify(value));
+  } finally {
+    displayReceiptMisses.delete(file);
+  }
 }
 export function taskReassignmentTarget(root: string, taskId: string, source?: ReassignmentTarget): ReassignmentTarget | null {
   if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/.test(taskId)) return null;
