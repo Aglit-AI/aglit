@@ -7,6 +7,7 @@ import { DEFAULT_CHAT_PROVIDER, isProviderDefaultModelSelection } from '@aglit-a
 import { modelProxyAction } from '../../setup/model-proxy-action';
 import { AnchoredMenu } from '../../AnchoredMenu';
 import { isMobileNativeRuntimeView, mobileNativeRuntimeDeviceId, mobileNativeRuntimeEmployeeId } from '../../../api/private-native-runtime';
+import { invalidateChatReads } from '../../../api/chatReadCache';
 import { customerHostConfiguredEmployeeId } from '../../../api/customer-host-transport';
 import { isElectronDesktopContext } from '../../../config/electron-desktop-context';
 import { useRemoteScopeStore } from '../../../stores/remoteScopeStore';
@@ -94,6 +95,9 @@ export async function saveChatModelSelection(employeeId: string, deviceId: strin
     provider_settings: { chatModel: '', chatEndpointId: '', ...selection },
   }, 'Save chat model settings', { employeeId, deviceId: deviceId ?? undefined });
   if (!result.success || result.isError) throw new Error(result.error || 'Could not save chat model settings.');
+  // The tool POST carries this ID in the body, outside path-based invalidation.
+  // The next history read must see the model the runner just acknowledged.
+  invalidateChatReads(sessionId);
 }
 
 const effortLabel = (effort: string) => effort === 'xhigh' ? 'Extra high' : effort.charAt(0).toUpperCase() + effort.slice(1);
@@ -301,7 +305,7 @@ function ChatModelFieldsContent({ value, defaults, disabled, forReassignment, on
   const status = connectionPending ? <p role="status">Connect to this computer to load its account models.</p> :
     loading ? <p role="status">Loading account models…</p> : failed || !data ?
     <p role="status">{options.some(option => option.available) ? 'Showing available models. Could not refresh the full list.' : 'Could not load account models.'} <button type="button" className="underline" onClick={retry}>Retry</button></p> :
-    !options.length ? <p role="status">No models in the account pool.</p> : null;
+    !options.some(option => option.available) ? <p role="status">No models available right now. <button type="button" className="underline" onClick={retry}>Retry</button></p> : null;
 
   if (onAddModels) {
     const models = new Map<string, typeof options>();
@@ -483,7 +487,10 @@ export function ChatModelPicker({ compact = false, inline = false, modelOnly = f
         // Accounts signed in on that computer since the last read (e.g. after the
         // desktop hand-off) appear when the picker reopens.
         if (open) { close(); return; }
-        if (catalog.data) catalog.refreshIfStale();
+        // An empty discovery during phone startup can predate pairing readiness.
+        // Retry on explicit open without polling idle phones.
+        if (!hasUsableModels && !catalog.loading && !catalog.connectionPending) catalog.retry();
+        else if (catalog.data) catalog.refreshIfStale();
         setOpen(true);
       }}>
       <span className="min-w-0 truncate">{modelLabel}</span>

@@ -412,6 +412,7 @@ const messageSpeakerSignature = (message: SessionMessage | undefined): string =>
 const hydrationContextFields = [
   'awaitingUserMessage',
   'followUpSuggestionsUpdatedAt',
+  'reasoningEffortOverride',
   'hiddenUntilUserMessage',
   'hasPendingApproval',
   'hasError',
@@ -446,6 +447,17 @@ export const areConversationsEquivalent = (
   ) {
     return false;
   }
+  // Saving a model does not add a message. Compare the execution settings by
+  // value so hydration can replace a stale selection without rerendering on clones.
+  const leftModel = left.sessionContext?.providerSettings;
+  const rightModel = right.sessionContext?.providerSettings;
+  if (
+    leftModel?.chatProvider !== rightModel?.chatProvider ||
+    leftModel?.chatModel !== rightModel?.chatModel ||
+    leftModel?.chatEndpointId !== rightModel?.chatEndpointId ||
+    leftModel?.useModelProxy !== rightModel?.useModelProxy ||
+    leftModel?.reasoningEffort !== rightModel?.reasoningEffort
+  ) return false;
   const leftMessages = left.messages ?? [];
   const rightMessages = right.messages ?? [];
   if (leftMessages.length !== rightMessages.length) {
