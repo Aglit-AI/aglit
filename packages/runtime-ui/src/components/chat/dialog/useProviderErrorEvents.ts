@@ -509,7 +509,7 @@ export const useProviderErrorEvents = (params: UseProviderErrorEventsParams) => 
         isQuotaExceeded && !shouldTreatQuotaAsCapacity && messageTextRaw && messageTextRaw !== quotaMessage
       );
       const fallbackMessage = isQuotaExceeded && shouldTreatQuotaAsCapacity
-        ? `${providerLabel} is temporarily at capacity. ${messageTextRaw ?? detailText ?? 'Try again later or switch accounts.'}`
+        ? messageTextRaw ?? detailText ?? `${providerLabel} is temporarily at capacity. Try again later.`
         : isAuthRequired
         ? authMessage
         : rawMessageWithDetail && !isQuotaExceeded
@@ -532,7 +532,10 @@ export const useProviderErrorEvents = (params: UseProviderErrorEventsParams) => 
       const persistedMessageId =
         typeof event.messageId === 'string' && event.messageId.trim() ? event.messageId.trim() : null;
       const providerMetadata: MessageMetadata = {
-        providerEventType: isQuotaExceeded ? 'provider_quota_exceeded' : 'provider_error',
+        // The dialog and timeline both use this field to suggest buying an
+        // upgrade. Keep throttling inline unless there is a hard quota signal.
+        providerEventType: isQuotaExceeded && !shouldTreatQuotaAsCapacity
+          ? 'provider_quota_exceeded' : 'provider_error',
         provider: providerLabel,
         ...(modelLabel ? { model: modelLabel } : {}),
         ...(persistedMessageId ? { messageId: persistedMessageId } : {}),
