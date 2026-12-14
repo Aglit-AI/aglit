@@ -1316,7 +1316,9 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
         }
         // A check name only: an exception message never leaves the relay.
         const refusal = peerRefusal as string | undefined;
-        const cause = deniedScope !== 'computer_scope' ? deniedScope : !refusal ? 'computer_scope'
+        // authorizeDevice assigns deniedScope inside a closure, which narrowing cannot see.
+        const denied = deniedScope as keyof typeof lastBootstrapScopeWarning;
+        const cause = denied !== 'computer_scope' ? denied : !refusal ? 'computer_scope'
           : 'peer_' + (refusal.startsWith('error: ') ? 'error' : refusal.replace(/[^a-z0-9]+/g, '_').slice(0, 64));
         return c.json({ error: 'device_forbidden', reason: 'device_forbidden_' + cause }, 403);
       }
