@@ -12,7 +12,7 @@ export class ProjectSmbWorkspace implements ComputerWorkspace {
   close() { this.lifetime.abort(); }
   constructor(private sync: MobileEmployeeTool['projectSync'], private namespace:string, private employee:string, private device:string) {}
 
-  async catalog(team?:string, includeHidden = false) {
+  async catalog(team?:string, includeHidden = false, onIncomplete?: () => void) {
     const current = await this.sync.acquireOwner(this.namespace);
     const inventory = await this.sync.list(this.employee,undefined,team);
     current();
@@ -33,7 +33,11 @@ export class ProjectSmbWorkspace implements ComputerWorkspace {
     }
     for (const [key,value] of this.projects) if (value.team === team) this.projects.delete(key);
     for (const row of rows) this.projects.set(row.id,row);
-    if (!rows.length && inventory.account_error) throw Error('Project source unavailable');
+    // Discovery can represent partial results. File operations still require a source.
+    if (inventory.account_error) {
+      if (onIncomplete) onIncomplete();
+      else if (!rows.length) throw Error('Project source unavailable');
+    }
     return includeHidden ? rows : rows.filter(row=>!row.pickerHidden);
   }
   private async operation(path:string, action:Operation['Action'], content?:string, expected?:string, binary?:Pick<Operation,'Data'|'Previous'|'Exclusive'>) {
