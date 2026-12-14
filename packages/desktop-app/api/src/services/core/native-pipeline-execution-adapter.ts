@@ -350,7 +350,8 @@ export function createNativePipelineExecutionAdapter(options: {
       }
       return { status, closureConfirmed: closed,
         ...((terminal || waiting || receipt.status === 'interrupted') && closed && receipt.result ? {result:receipt.result} : {}),
-        ...(waiting ? { executionStarted: true } : {}),
+        // A running command must say it began, or latest-wins treats it as still queued.
+        ...(waiting || receipt.executionStarted === true ? { executionStarted: true } : {}),
         ...(awaitingRunner ? { executionStarted: false, reason: typeof receipt.reason === 'string' && receipt.reason.trim()
           ? admissionRefusalReason(receipt.reason) : 'waiting for admission' } : {}),
         ...(closed && unstartedFailure && receipt.kind === 'command' &&
