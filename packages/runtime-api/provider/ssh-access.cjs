@@ -14,7 +14,7 @@ function describeSshAccess(devices) {
     requirements: ['Same signed-in account on both personal computers', 'Anywhere Access enabled', 'Compatible macOS runtime and CLI', 'Complete the existing Remote Access security-code challenge if requested'],
     mobile: 'Discovery is available on mobile. Native SSH execution on the phone is not implemented; run the command on an eligible desktop computer. Production mobile access does not require a VPN setting change.',
     inventory_status: devices === undefined ? 'unavailable_in_this_runtime' : 'account_personal_candidates',
-    devices: (devices ?? []).filter(value => value && value.registrationType === 'personal' && value.enabled !== false && !value.localOnly &&
+    devices: (devices ?? []).filter(value => value && value.owned === true && value.enabled !== false && !value.localOnly &&
       typeof value.deviceId === 'string' && /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(value.deviceId)).map(value => ({
         device_id: value.deviceId,
         name: typeof value.deviceName === 'string' ? value.deviceName.slice(0, 120) : value.deviceId,
