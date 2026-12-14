@@ -200,7 +200,12 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
         if (shown?.path) return;
         setSelection(previous => previous.scope === scope && (previous.path || previous.label) ? previous
           : {scope, path: null, label: name, projects: readProjects(scope)});
-        setFailure({scope, error: `Couldn’t load this computer’s projects: ${reason}`});
+        // Older installed runtimes reject the whole list if a source is offline.
+        // Preserve the user's selection and don't treat an outage as an empty list.
+        const offline = phone && reason.endsWith('Project source unavailable');
+        setFailure({scope, error: offline
+          ? 'Project sync is unavailable. Reopen the picker when the source computer reconnects.'
+          : `Couldn’t load this computer’s projects: ${reason}`});
       };
       // An unreachable computer can leave the request pending for minutes: say so meanwhile.
       // A late answer still applies normally.
