@@ -27,6 +27,13 @@ class SharedKeychainModule: NSObject {
         return signature.base64EncodedString() as NSString
     }
 
+    @objc(sessionPublicKeyP256:)
+    func sessionPublicKeyP256(_ encoded: String) -> NSString? {
+        guard let scalar = Data(base64Encoded: encoded), scalar.count == 32,
+              let key = try? P256.KeyAgreement.PrivateKey(rawRepresentation: scalar) else { return nil }
+        return key.publicKey.derRepresentation.base64EncodedString() as NSString
+    }
+
     @objc(deriveSessionP256:peer:)
     func deriveSessionP256(_ encoded: String, peer: String) -> NSArray? {
         guard let scalar = Data(base64Encoded: encoded), scalar.count == 32,

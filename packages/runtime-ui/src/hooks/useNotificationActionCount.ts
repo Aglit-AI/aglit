@@ -131,6 +131,8 @@ function notificationStream(deviceId: string, signal: AbortSignal, mode: 'snapsh
 
 const SNAPSHOT_WAIT_MS = 6_000;
 const REQUEST_READ_WAIT_MS = 6_000;
+const transientReadFailure = (status?: number) =>
+  status == null || [408, 429, 500, 502, 503, 504].includes(status);
 type PendingTarget = { sessionId: string; employeeId?: string; approvalRevision?: string };
 const targetKey = (row: PendingTarget) => JSON.stringify([row.employeeId, row.sessionId]);
 function mergeAttention(current: DeviceAttention, previous?: DeviceAttention): DeviceAttention {
@@ -162,7 +164,7 @@ const pendingKeyOf = (targets: PendingTarget[]) => JSON.stringify(targets.map(
   row => [targetKey(row), row.approvalRevision]).sort());
 type DeviceInventory = {
   items: OversightItem[]; todoChats: OpenTodoChat[]; reviewChats: ReviewChat[]; waitingChats: WaitingChat[];
-  incomplete: boolean; snapshotUnavailable: boolean; snapshotStatus?: number; approvalReadFailed?: boolean;
+  incomplete: boolean; snapshotUnavailable: boolean; snapshotStatus?: number; approvalReadFailed?: boolean; retryableApprovalFailure?: boolean;
   pending: PendingTarget[]; snapshotStarted?: number;
 };
 
@@ -194,6 +196,7 @@ async function readDeviceInventory(
   let snapshotUnavailable = false;
   let snapshotStatus: number | undefined;
   let approvalReadFailed = false;
+  let retryableApprovalFailure = false;
   // A read backed by a cached stream frame is not an independent snapshot.
   const started = performance.now();
   let snapshotStarted = previous?.snapshotStarted;
@@ -203,7 +206,7 @@ async function readDeviceInventory(
     const todoChats = [...openTodoChats.entries()].filter(([key]) => !chatsWithInput.has(key)).map(([, row]) => row);
     return {
       items: [...items.values()], todoChats, reviewChats, waitingChats, incomplete,
-      snapshotUnavailable, snapshotStatus, approvalReadFailed, snapshotStarted, pending: discovered,
+      snapshotUnavailable, snapshotStatus, approvalReadFailed, retryableApprovalFailure, snapshotStarted, pending: discovered,
     };
   };
   let discovered: PendingTarget[] = [...targets];
@@ -318,9 +321,10 @@ async function readDeviceInventory(
         return;
       }
       for (const row of response.items) items.set(oversightKey(row), row);
-    } catch {
+    } catch (error) {
       incomplete = true;
       approvalReadFailed = true;
+      if (transientReadFailure((error as { status?: number } | null)?.status)) retryableApprovalFailure = true;
       for (const row of previous?.items ?? [])
         if (row.sessionId === target.sessionId && row.employeeId === target.employeeId && !settled(row)) items.set(oversightKey(row), row);
     }
@@ -774,9 +778,14 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
   // On a cold phone the first signed requests can time out together. Give
   // each missed computer one more turn while the panel is visible. Stagger
   // them and leave the bridge free for the card the user is reading.
-  const missed = JSON.stringify(failedChecks.filter(check => check.unavailable &&
-    (check.deviceId !== phoneDeviceId || privatePhone) && (check.status == null ||
-      [408, 429, 500, 502, 503, 504].includes(check.status))).map(check => check.deviceId));
+  // A successful employee snapshot can still have missed individual requests.
+  // Use the same single retry budget for both, never retry a denied snapshot.
+  const missed = JSON.stringify(failedChecks.filter(check => {
+    if (check.deviceId === phoneDeviceId && !privatePhone) return false;
+    const query = currentQueries.get(check.deviceId)?.query;
+    if (!query || query.isFetching) return false;
+    return check.unavailable ? transientReadFailure(check.status) : query.data?.retryableApprovalFailure;
+  }).map(check => check.deviceId));
   const retried = useRef(new Set<string>());
   useEffect(() => { retried.current.clear(); }, [panelOpen, inventoryScope]);
   useEffect(() => {
@@ -786,9 +795,10 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
         const current = queriesRef.current;
         const query = current.devices.get(id)?.query;
         if (!current.enabled || current.scope !== scope || !query || document.hidden ||
-            (!query.isError && !query.data?.snapshotUnavailable)) return;
+            query.isFetching || (!query.isError && !query.data?.snapshotUnavailable &&
+              !query.data?.retryableApprovalFailure)) return;
         retried.current.add(id);
-        if (!query.isFetching) void query.refetch({ cancelRefetch: false });
+        void query.refetch({ cancelRefetch: false });
       }, 2500 + index * 1000));
     return () => { for (const timer of timers) clearTimeout(timer); };
   }, [panelOpen, enabled, nativeAttention, privatePhone, inventoryScope, scope, missed]);

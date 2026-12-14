@@ -2,8 +2,8 @@ import {
   generateNonce,
   prepareEncryptedRemoteSessionRequest,
   readRemoteSessionJsonResponse,
-  signRaw,
 } from '@aglit-ai/public-api-client/mobile-remote-session-client';
+import { sessionKeyReader, signRaw } from '../utils/mobileSessionCrypto';
 import { RuntimeApiEndpoint, createRuntimeApiClient } from '@aglit-ai/types';
 import * as ExpoCrypto from 'expo-crypto';
 import type { RegisteredMobileNotificationRecipient } from './mobilePushRegistration';
@@ -97,7 +97,7 @@ export function updateMobileNotificationRecipient(input: EnrollmentContext): Pro
         generateNonce,
         signRequest: ({ privateKeyBase64, dataToSign, algorithm }) =>
           signRaw(privateKeyBase64, dataToSign, algorithm),
-        getCachedAesKey: () => null,
+        getCachedAesKey: sessionKeyReader(input.encryption?.privateKeyBase64, session.serverPublicKey),
       });
       if (!input.isCurrent()) { receipt('scope_changed'); return; }
       stage = 'transport';

@@ -1,9 +1,10 @@
+import { signRaw } from './mobileSessionCrypto';
 import { scopedMobileStorageKey } from '../config/mobileStorageKeys';
 import { sha256 } from '@noble/hashes/sha256';
 // @ts-ignore -- node-forge has no bundled declarations in the mobile workspace.
 import forge from 'node-forge';
 import * as SecureStore from 'expo-secure-store';
-import { enrollmentData, verifyClientEnrollment, buildRemoteRequestProof, signRaw, generateNonce, logRemoteAuthDiagnostic,
+import { enrollmentData, verifyClientEnrollment, buildRemoteRequestProof, generateNonce, logRemoteAuthDiagnostic,
   type RemoteClientEnrollment } from '@aglit-ai/public-api-client/mobile-remote-session-client';
 import {
   normalizeDeviceFingerprint,

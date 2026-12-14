@@ -13,10 +13,10 @@ import { buildMobileWebViewAppStateScript } from '../utils/mobileWebViewDocument
 import { readMobileBootstrapStorage, readVerifiedStoredRemoteSessions } from './mobileBootstrapStorage';
 import { markMobileStartup } from '../utils/mobileStartupTrace';
 import {
-  deriveECDHPublicKeyBase64,
   generateECDHKeyPair,
   generateEd25519KeyPair,
 } from '@aglit-ai/public-api-client/mobile-remote-session-client';
+import { deriveECDHPublicKeyBase64 } from '../utils/mobileSessionCrypto';
 
 const resolveMountedTargetDeviceId = (
   target: { deviceId?: unknown } | null | undefined,
