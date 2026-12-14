@@ -135,7 +135,7 @@ export function createComputerUseUpdateControl(deps: {
   preparePipelinePromotion: (updateKey: string | undefined, attempt: PipelinePreparation) => Promise<PipelinePromotion>;
   forceInstalledRestart?: () => boolean;
   announceRemoteUpdate?: (signal: AbortSignal) => Promise<void>;
-  quit: () => void;
+  quit: () => void | Promise<void>;
   retirementFailed?: () => void;
 }) {
   let accepted: Record<string, unknown> | null = null;
@@ -346,7 +346,7 @@ export function createComputerUseUpdateControl(deps: {
             // relaunches it; the detached updater relaunches it if that CLI is gone.
             recordUpdateRestart(deps.root, deps.pid);
             quitInvoked = true;
-            deps.quit();
+            await deps.quit();
           } catch (error) {
             if (quitInvoked) {
               console.warn('[ComputerUseUpdate] Parent quit outcome is unknown; pipeline remains retired', error);
