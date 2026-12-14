@@ -129,7 +129,7 @@ export class AccountFolderSync {
   ownGroups():Promise<Group[]>{
     return this.withCatalogState(()=>this.ownGroupsNow());
   }
-  private async ownGroupsNow():Promise<Group[]>{
+  private async ownGroupsNow(forPeer=false):Promise<Group[]>{
     const owner=await currentModelOwner(this.storage),device=getLocalSessionDeviceId();
     const identity=await readRemoteDeviceIdentity(this.storage.userDataPath);
     const state=await this.catalogState(owner.ownerId),now=new Date().toISOString();
@@ -143,6 +143,13 @@ export class AccountFolderSync {
       const digest=createHash('sha256').update(JSON.stringify(body)).digest('hex');
       let entry=state.updated[body.id];
       if(entry?.digest!==digest){entry={digest,at:now,group:{...body,updated_at:now}};state.updated[body.id]=entry;changed=true;}
+      // Pause followers while a registered source is missing. Never remove its
+      // registration or persist this temporary state in the owner's catalog.
+      if(forPeer && folder.enabled && folder.path){
+        const missing=await lstat(folder.path).then(()=>false,
+          error=>error.code==='ENOENT'||error.code==='ENOTDIR');
+        if(missing){groups.push({...entry.group,enabled:false});continue;}
+      }
       groups.push(entry.group);
     }
     const live=new Set(groups.map(group=>group.id));
@@ -259,7 +266,8 @@ export class AccountFolderSync {
       throw Error('Enrolled account computer required');
     const shared=registry.teams.filter(team=>team.device_ids.includes(requester.deviceId)&&team.device_ids.includes(own));
     if(!shared.length)throw Error('Enrolled account computer required');
-    const groups = (await this.ownGroups()).filter(group => !group.team_id || shared.some(team => team.team_id === group.team_id));
+    const catalog = await this.withCatalogState(()=>this.ownGroupsNow(true));
+    const groups = catalog.filter(group => !group.team_id || shared.some(team => team.team_id === group.team_id));
     if (!projectId) return { groups };
     const project = groups.find(group => group.id === projectId && group.enabled && !group.deleted);
     if (!project) return { groups: [] };
