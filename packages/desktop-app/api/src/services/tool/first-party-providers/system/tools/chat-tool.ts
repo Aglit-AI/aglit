@@ -1014,12 +1014,15 @@ export class ChatTool extends ChatInvocationTool {
             }
             // One attempt for prompt response; lifecycle release and the bounded recovery
             // sweep own subsequent attempts. No sleeps or restart ladder in ingress.
-            if (passiveCoordination) {
-              // Agent-to-agent delivery ends at the mailbox and the ready wake record. Do not
-              // hold the sender for the idle provider's start (30s first-event limit).
+            // The mailbox and ready record are durable. Waiting for the first
+            // provider event here can exhaust the caller's entire send timeout.
+            const queuedComposer = userInitiated && executionMetadata?.queuedComposerFollowUp === true &&
+              !requestedSessionConfig?.taskId && !requestedSessionConfig?.taskRunId &&
+              !continuationAuthor && !executionMetadata.explicitTaskContinuation;
+            if (passiveCoordination || queuedComposer) {
               wakeInBackground = true;
               void dispatcher.dispatch(dispatchRecord).catch(error => {
-                console.warn('[ChatTool] Coordination follow-up remains durably pending', error);
+                console.warn('[ChatTool] Follow-up remains durably pending', error);
               });
             } else {
               resumedInactiveSession = await dispatcher.dispatch(dispatchRecord);
