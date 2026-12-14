@@ -1,4 +1,5 @@
-import { getAppBaseUrl } from '../../config/remote-config';
+import { getAppBaseUrl, getPublicApiBaseUrl } from '../../config/remote-config';
+import { createBearerAuthHeaders } from '../../utils/public-api-client';
 import type { FileStorageManager } from '../core/file-storage-manager';
 
 import { UserOAuthRouter } from '../../routers/user-oauth-router';
@@ -122,17 +123,18 @@ export const fetchTeamEnergySummary = async (
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), TEAM_ENERGY_REQUEST_TIMEOUT_MS);
   try {
-    const response = await fetch(
-      resolveTeamEnergyStatusUrl(process.env.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL),
-      {
-        method: 'GET',
-        headers: {
-          Accept: 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        signal: controller.signal,
-      }
-    );
+    const url = resolveTeamEnergyStatusUrl(process.env.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL);
+    // An account session is bound to its issuing server, even with a custom model proxy.
+    if (token.startsWith('aglit-session-v1.') && new URL(url).origin !== new URL(getPublicApiBaseUrl()).origin) {
+      throw new Error('Team energy endpoint does not match the account server');
+    }
+    const headers = new Headers(createBearerAuthHeaders(token));
+    headers.set('Accept', 'application/json');
+    const response = await fetch(url, {
+      headers,
+      redirect: 'error',
+      signal: controller.signal,
+    });
     if (!response.ok) {
       const detail = (await response.text())
         .replace(/\s+/g, ' ')
