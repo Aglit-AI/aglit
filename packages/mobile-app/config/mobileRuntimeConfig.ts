@@ -1,3 +1,4 @@
+import { publicEnv } from './embeddedPublicEnv';
 import { mobileComputerTerms } from '../../host-setup-shared/src/contracts/mobile-computer-terms';
 import {MOBILE_DEEP_LINK_SCHEME, MOBILE_OAUTH_DEEP_LINK_PREFIX, MOBILE_PINNED_APP_ORIGIN} from './mobileAppIdentity';
 import {mobileAccountServerAllowsLoopback, readMobileAccountServer} from './accountServerSelection';
@@ -101,37 +102,37 @@ const pinnedDevGoogle = MOBILE_PINNED_APP_ORIGIN ? {
 
 export const GOOGLE_WEB_CLIENT_ID =
   pinnedDevGoogle?.toolsWeb ||
-  process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID ||
+  publicEnv(process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID, 'EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID') ||
   '457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com';
-export const GOOGLE_LOGIN_WEB_CLIENT_ID = pinnedDevGoogle?.loginWeb || process.env.EXPO_PUBLIC_GOOGLE_LOGIN_WEB_CLIENT_ID || '';
+export const GOOGLE_LOGIN_WEB_CLIENT_ID = pinnedDevGoogle?.loginWeb || publicEnv(process.env.EXPO_PUBLIC_GOOGLE_LOGIN_WEB_CLIENT_ID, 'EXPO_PUBLIC_GOOGLE_LOGIN_WEB_CLIENT_ID') || '';
 export const GOOGLE_IOS_CLIENT_ID =
   pinnedDevGoogle?.toolsIos ||
-  process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID ||
+  publicEnv(process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID, 'EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID') ||
   '457287340016-jq2uocq663hbpssls1ni2teokkgbdkn3.apps.googleusercontent.com';
 // Public login-only client registered for this bundle and its native callback.
 // Releases must not depend on a private env backup containing this public ID.
 export const GOOGLE_LOGIN_IOS_CLIENT_ID =
   pinnedDevGoogle?.loginIos ||
-  process.env.EXPO_PUBLIC_GOOGLE_LOGIN_IOS_CLIENT_ID ||
+  publicEnv(process.env.EXPO_PUBLIC_GOOGLE_LOGIN_IOS_CLIENT_ID, 'EXPO_PUBLIC_GOOGLE_LOGIN_IOS_CLIENT_ID') ||
   '457287340016-t3q5764gajh0ra0rs3psj9tosltjpn92.apps.googleusercontent.com';
 export const GOOGLE_ANDROID_CLIENT_ID =
-  process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID || GOOGLE_WEB_CLIENT_ID;
+  publicEnv(process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID, 'EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID') || GOOGLE_WEB_CLIENT_ID;
 export const GOOGLE_ANDROID_NATIVE_CLIENT_ID =
-  process.env.EXPO_PUBLIC_GOOGLE_ANDROID_NATIVE_CLIENT_ID ||
+  publicEnv(process.env.EXPO_PUBLIC_GOOGLE_ANDROID_NATIVE_CLIENT_ID, 'EXPO_PUBLIC_GOOGLE_ANDROID_NATIVE_CLIENT_ID') ||
   '457287340016-3omr0jf3lfoeja2164ismgq2974531dg.apps.googleusercontent.com';
 // Dedicated Web server audience for native Android ID-token login, independent
 // of the browser login client and Google's Android package/certificate binding.
 export const GOOGLE_LOGIN_ANDROID_CLIENT_ID =
-  process.env.EXPO_PUBLIC_GOOGLE_LOGIN_ANDROID_CLIENT_ID ||
+  publicEnv(process.env.EXPO_PUBLIC_GOOGLE_LOGIN_ANDROID_CLIENT_ID, 'EXPO_PUBLIC_GOOGLE_LOGIN_ANDROID_CLIENT_ID') ||
   '457287340016-6av0a2tsi110dtuna447e3arksd8b42t.apps.googleusercontent.com';
 export const GOOGLE_STRICT_ANDROID_NATIVE_AUTH =
-  process.env.EXPO_PUBLIC_GOOGLE_STRICT_ANDROID_NATIVE_AUTH !== '0';
+  publicEnv(process.env.EXPO_PUBLIC_GOOGLE_STRICT_ANDROID_NATIVE_AUTH, 'EXPO_PUBLIC_GOOGLE_STRICT_ANDROID_NATIVE_AUTH') !== '0';
 export const WEB_GA_MEASUREMENT_ID =
-  process.env.EXPO_PUBLIC_GA_MEASUREMENT_ID_WEB || 'G-9BD7CF7579';
+  publicEnv(process.env.EXPO_PUBLIC_GA_MEASUREMENT_ID_WEB, 'EXPO_PUBLIC_GA_MEASUREMENT_ID_WEB') || 'G-9BD7CF7579';
 export const IOS_GA_MEASUREMENT_ID =
-  process.env.EXPO_PUBLIC_GA_MEASUREMENT_ID_IOS || WEB_GA_MEASUREMENT_ID;
+  publicEnv(process.env.EXPO_PUBLIC_GA_MEASUREMENT_ID_IOS, 'EXPO_PUBLIC_GA_MEASUREMENT_ID_IOS') || WEB_GA_MEASUREMENT_ID;
 export const ANDROID_GA_MEASUREMENT_ID =
-  process.env.EXPO_PUBLIC_GA_MEASUREMENT_ID_ANDROID || WEB_GA_MEASUREMENT_ID;
+  publicEnv(process.env.EXPO_PUBLIC_GA_MEASUREMENT_ID_ANDROID, 'EXPO_PUBLIC_GA_MEASUREMENT_ID_ANDROID') || WEB_GA_MEASUREMENT_ID;
 export const GOOGLE_NATIVE_STATE_MARKER = '::native::';
 export const GOOGLE_NATIVE_CALLBACK_URL = `${MOBILE_OAUTH_DEEP_LINK_PREFIX}oauth/google/callback`;
 export const GOOGLE_NATIVE_OAUTH_STATE_TTL_MS = 5 * 60 * 1000;
@@ -142,8 +143,8 @@ export const X_NATIVE_CALLBACK_URL = `${MOBILE_OAUTH_DEEP_LINK_PREFIX}oauth/x/ca
 export const X_OAUTH_REQUEST_TTL_MS = 5 * 60 * 1000;
 export const DEFAULT_FACEBOOK_APP_ID = '1457037565868722';
 export const FACEBOOK_APP_ID =
-  process.env.EXPO_PUBLIC_FACEBOOK_APP_ID ||
-  process.env.EXPO_PUBLIC_META_APP_ID ||
+  publicEnv(process.env.EXPO_PUBLIC_FACEBOOK_APP_ID, 'EXPO_PUBLIC_FACEBOOK_APP_ID') ||
+  publicEnv(process.env.EXPO_PUBLIC_META_APP_ID, 'EXPO_PUBLIC_META_APP_ID') ||
   DEFAULT_FACEBOOK_APP_ID;
 export const GOOGLE_OAUTH_REDIRECT_URI = resolvePlatformEnv(
   'GOOGLE_OAUTH_REDIRECT_URI',

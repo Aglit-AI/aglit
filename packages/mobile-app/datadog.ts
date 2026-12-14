@@ -1,3 +1,4 @@
+import { publicEnv } from './config/embeddedPublicEnv';
 import { API_BASE_URL, resolvePlatformEnv } from './config/mobileRuntimeConfig';
 import { Platform } from 'react-native';
 
@@ -29,7 +30,7 @@ const shouldEnable = (): boolean => {
   if (!isProd()) {
     return false;
   }
-  const raw = (process.env.EXPO_PUBLIC_DATADOG_LOGS_ENABLED || '').trim().toLowerCase();
+  const raw = (publicEnv(process.env.EXPO_PUBLIC_DATADOG_LOGS_ENABLED, 'EXPO_PUBLIC_DATADOG_LOGS_ENABLED') || '').trim().toLowerCase();
   return raw === '1' || raw === 'true' || raw === 'on';
 };
 
@@ -40,10 +41,10 @@ const getConfig = () => {
     return null;
   }
   const apiBaseUrl = API_BASE_URL;
-  const service = (process.env.EXPO_PUBLIC_DATADOG_SERVICE || 'aglit-mobile-app').trim();
+  const service = (publicEnv(process.env.EXPO_PUBLIC_DATADOG_SERVICE, 'EXPO_PUBLIC_DATADOG_SERVICE') || 'aglit-mobile-app').trim();
   const env = (
-    process.env.EXPO_PUBLIC_DATADOG_ENV ||
-    process.env.EXPO_PUBLIC_ENVIRONMENT ||
+    publicEnv(process.env.EXPO_PUBLIC_DATADOG_ENV, 'EXPO_PUBLIC_DATADOG_ENV') ||
+    publicEnv(process.env.EXPO_PUBLIC_ENVIRONMENT, 'EXPO_PUBLIC_ENVIRONMENT') ||
     'production'
   ).trim();
   return {

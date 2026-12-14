@@ -9,7 +9,7 @@
     <key>EXUpdatesLaunchWaitMs</key>
     <integer>0</integer>
     <key>EXUpdatesRuntimeVersion</key>
-    <string>aglit-native-1</string>
+    <string>aglit-native-2</string>
     <key>EXUpdatesURL</key>
     <string>https://console.aglit.ai/mobile-updates/ios/manifest.json</string>
   </dict>
