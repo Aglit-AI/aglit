@@ -20,7 +20,7 @@ type RuntimeOptions = {
   accountNamespace?: string;
   tasks?: NativeTaskStore;
   employeeTool?: import('./employeeTool').MobileEmployeeTool;
-  computer?: { pendingProjects(): Promise<Array<{name:string;path:string}>>; promotePendingProject(path:string,groupId:string,assertCurrent?:()=>void): Promise<void>; prepareProjectImport(source: string): Promise<(target: string, assertCurrent?: () => void) => Promise<void>>; projectDirectories(teamId?: string, includeHidden?: boolean, onIncomplete?: () => void): Promise<Array<{id:string;name:string;path:string;enabled:boolean}>>; state(): unknown; desktopState(): unknown; executeTool(input: { action: 'files_list'; path: string }): Promise<import('@aglit-ai/types/generated/runtime-api-types').OnDeviceComputerToolResult> };
+  computer?: { providerStatus(): Promise<boolean>; pendingProjects(): Promise<Array<{name:string;path:string}>>; promotePendingProject(path:string,groupId:string,assertCurrent?:()=>void): Promise<void>; prepareProjectImport(source: string): Promise<(target: string, assertCurrent?: () => void) => Promise<void>>; projectDirectories(teamId?: string, includeHidden?: boolean, onIncomplete?: () => void): Promise<Array<{id:string;name:string;path:string;enabled:boolean}>>; state(): unknown; desktopState(): unknown; executeTool(input: { action: 'files_list'; path: string }): Promise<import('@aglit-ai/types/generated/runtime-api-types').OnDeviceComputerToolResult> };
   projectsChanged?(): void;
   updateMemory?(input: { name: string; text: string; expectedText: string }): Promise<void>;
   memories?(): Promise<import('@aglit-ai/types').RuntimeApi.GetAgentCodexMemoriesOutput>;
@@ -180,7 +180,9 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
     if (typeof clientRequestId !== 'string' || !CLIENT_REQUEST_ID.test(clientRequestId)) throw new Error('Invalid chat request identifier');
     return body;
   }
+  let stopEpoch = 0;
   async function prepareMessage(input: PrivateNativeRuntimeRequest) {
+    const stop = stopEpoch;
     const body = input.body as Record<string, unknown>;
     const sessionId = body.sessionId;
     if (typeof sessionId !== 'string') throw new Error('Initialize this mobile chat first');
@@ -197,6 +199,16 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
       : undefined;
     assertCurrent();
     const duplicate = typeof clientMessageId === 'string' && sessions.hasAcceptedMessage(sessionId, clientMessageId, message, attachments);
+    if (!duplicate && options.computer && !options.state().provider_connected && !sessions.chatProviderSettings(sessionId)?.chatEndpointId) {
+      // The UI opens before account discovery. Join the startup check or
+      // refresh a failed connection on explicit send, never on a timer.
+      const settings = JSON.stringify(sessions.chatProviderSettings(sessionId));
+      const connected = await options.computer.providerStatus().catch(() => false);
+      assertCurrent();
+      if (stop !== stopEpoch || settings !== JSON.stringify(sessions.chatProviderSettings(sessionId)))
+        throw Error('Chat changed before sending. Review your message and try again.');
+      if (!connected) throw Error('The selected model connection is unavailable. Check the account in Chat settings.');
+    }
     if (!duplicate) sessions.assertCanRun(sessionId, message);
     return { sessionId, message, clientMessageId: clientMessageId as string | undefined, duplicate, attachments };
   }
@@ -705,7 +717,7 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
             const all = sessions.summaries(), offset = integer(input.query.offset, 0, 0, 100000), limit = integer(input.query.limit, 20, 1, 100);
             return response(200, { success: true, summaries: all.slice(offset, offset + limit), totalCount: all.length, hasMore: offset + limit < all.length });
           }
-          case 'stopChat': sessions.stop(input.pathParams.sessionId); return response(200, { success: true });
+          case 'stopChat': stopEpoch++; sessions.stop(input.pathParams.sessionId); return response(200, { success: true });
           default: return response(404, { error: 'Unavailable mobile operation' });
         }
       } catch (error) {

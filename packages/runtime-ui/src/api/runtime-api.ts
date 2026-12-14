@@ -8,7 +8,7 @@ import { shouldRevokeChatRead } from '../utils/restoredChatRead';
 import { useWebChatDockStore } from '../stores/webChatDockStore';
 import { rememberNativeWarmChatRead, nativeChatReadScope, rememberWarmChatRead, revokeWarmChatRead, warmChatReadInvalidation } from '../utils/warmChatRead';
 import {isCustomerHostGuestView,customerHostResponse,customerHostChatReceipt} from './customer-host-transport';
-import { mobileNativeRuntimeBridge, isPrivateNativeRuntimeView, privateNativeRuntimeResponse } from './private-native-runtime';
+import { mobileNativeRuntimeBridge, mobileNativeRuntimeDeviceId, mobileNativeRuntimeEmployeeId, isPrivateNativeRuntimeView, privateNativeRuntimeResponse } from './private-native-runtime';
 import { notificationLocalDeviceId, localDeviceRequestTarget, localDeviceResponse } from './local-device-transport';
 import { decodeRemoteHttpResponse } from '@aglit-ai/crypto/remote-http-channel';
 import { canRepairRemoteChannelRead } from '../utils/remoteChannelReadRecovery';
@@ -2125,6 +2125,43 @@ async function readModelAdmissionFailure(response: Response): Promise<Error | un
   });
 }
 
+// Installed phone runtimes report a disconnected account while their initial
+// provider check is pending. Only retry a definitive pre-receipt rejection,
+// once, with the same durable message ID. Never replay an ambiguous failure.
+let phoneStopEpoch = 0;
+const phoneRequest = async (method: string, path: string, body: any, signal?: AbortSignal) => {
+  const request = () => privateNativeRuntimeResponse(method, path, body, { signal });
+  if (method !== 'POST' || !body?.sessionId || !body?.queuedMessageId ||
+      new URL(path, 'https://native-runtime.invalid').pathname.replace(/^\/(?:remote-access\/)?api\//, '/') !== buildRuntimeApiPath('providerStreamPublic', {})) {
+    return request();
+  }
+  const device = mobileNativeRuntimeDeviceId();
+  if (!device || body.employeeId !== mobileNativeRuntimeEmployeeId()) return request();
+  const stop = phoneStopEpoch;
+  const epoch = useRemoteScopeStore.getState().cacheEpoch;
+  const bridge = mobileNativeRuntimeBridge();
+  const account = useWebChatDockStore.getState().accountScopeKey;
+  const current = () => stop === phoneStopEpoch && epoch === useRemoteScopeStore.getState().cacheEpoch &&
+    account === useWebChatDockStore.getState().accountScopeKey && bridge === mobileNativeRuntimeBridge() &&
+    device === mobileNativeRuntimeDeviceId() && body.employeeId === mobileNativeRuntimeEmployeeId() &&
+    !nativeWorkspaceRequestScope() && !document.hidden;
+  const response = await request();
+  if (response.status !== 400 || !current()) return response;
+  const failure = await response.clone().json().catch(() => null);
+  if (failure?.error !== 'Connect your ChatGPT account first') return response;
+  const deadline = Date.now() + 15000;
+  for (const delay of [0, 400, 900, 1800, 3000, 4000, 4000]) {
+    if (delay) await sleepForRemoteTunnelRetry(delay, signal);
+    if (!current() || Date.now() >= deadline) break;
+    const status = await privateNativeRuntimeResponse('GET', buildRuntimeApiPath('getOnDeviceComputer', {}), undefined, { signal });
+    if (!status.ok) break;
+    const computer = await status.json();
+    if (!current() || Date.now() >= deadline || computer?.configured !== true) break;
+    if (computer.provider_connected === true) return request();
+  }
+  return response;
+};
+
 const makeRequest = async <T>(
   context: ChatContext,
   method: string,
@@ -2167,7 +2204,7 @@ const makeRequest = async <T>(
     return response.status === 204 ? undefined as T : response.json() as Promise<T>;
   }
   if (mobileNativeRuntimeBridge()) {
-    const response = await privateNativeRuntimeResponse(method, path, body, { signal: options?.signal });
+    const response = await phoneRequest(method, path, body, options?.signal);
     if (!response.ok) {
       const failure = await response.json().catch(() => null);
       const detail = typeof failure?.error === 'string' && failure.error.length <= 1000 ? failure.error.trim() : '';
@@ -4046,6 +4083,7 @@ export class RuntimeAPI {
       throw new Error('Session ID is required');
     }
 
+    phoneStopEpoch++;
     const path = this.getRoutePath(RuntimeApiEndpoint.STOP_CHAT, { sessionId: targetSessionId });
     return makeRequest<StopChatResponse>(this.context, 'POST', path, options, {
       sessionId: targetSessionId,

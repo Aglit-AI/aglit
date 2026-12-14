@@ -31,6 +31,8 @@ export const CLAUDE_SHARED_PROTOCOL = 'anthropic-messages';
 export const CLAUDE_SHARED_MAX_REQUEST_BYTES = 32 * 1024 * 1024;
 /** Upstream calls the host runs at once for other computers. Further requests get 429 and Claude Code retries. */
 export const CLAUDE_SHARED_MAX_CONCURRENT = 8;
+/** How long a request waits for a busy host before it is refused with 429. */
+const CLAUDE_SHARED_SLOT_WAIT_MS = 30_000;
 /** Waits before the second and third try when the account host cannot be reached for a moment. */
 const RETRY_DELAYS_MS = [1500, 4000];
 /** Every message this module shows in a chat starts with this, so the chat can drop Claude Code's own prefix. */
@@ -132,6 +134,35 @@ export async function claudeSharingConfigured(): Promise<boolean> {
 }
 
 let active = 0;
+/** Requests waiting for one of the host's upstream slots, oldest first. */
+const slotWaiters: Array<() => void> = [];
+/**
+ * Takes an upstream slot, waiting up to CLAUDE_SHARED_SLOT_WAIT_MS for one when all are
+ * busy. A phone does not retry a refusal the way Claude Code does, so a short wait here
+ * is the difference between a reply and a failed turn. False: none came free in time.
+ */
+function takeSlot(signal: AbortSignal): Promise<boolean> {
+  if (active < CLAUDE_SHARED_MAX_CONCURRENT) { active += 1; return Promise.resolve(true); }
+  if (signal.aborted) return Promise.resolve(false);
+  return new Promise(resolve => {
+    const settle = (granted: boolean) => {
+      clearTimeout(timer); signal.removeEventListener('abort', giveUp);
+      const index = slotWaiters.indexOf(grant);
+      if (index >= 0) slotWaiters.splice(index, 1);
+      resolve(granted);
+    };
+    // The releasing request hands its slot over, so `active` stays counted.
+    const grant = () => settle(true);
+    const giveUp = () => settle(false);
+    const timer = setTimeout(giveUp, CLAUDE_SHARED_SLOT_WAIT_MS);
+    signal.addEventListener('abort', giveUp, { once: true });
+    slotWaiters.push(grant);
+  });
+}
+function freeSlot(): void {
+  const next = slotWaiters[0];
+  if (next) next(); else active -= 1;
+}
 
 /**
  * Serves one wrapped Anthropic request on the account host. The caller (the model
@@ -157,8 +188,14 @@ export async function dispatchSharedClaudeRequest(body: ModelResponseRequest, si
   const credential = await readSharingCredential();
   if (!credential) return done(errorResponse(403, 'permission_error',
     `${hostName()} has no current Claude Code sign-in to share. On ${hostName()}, open Claude Code and sign in again (run "claude", then /login).`));
-  if (active >= CLAUDE_SHARED_MAX_CONCURRENT) return done(errorResponse(429, 'rate_limit_error',
-    `${hostName()} is already serving ${CLAUDE_SHARED_MAX_CONCURRENT} Claude requests for other computers.`));
+  const waitStarted = Date.now();
+  if (!await takeSlot(signal)) {
+    if (signal.aborted) throw Error('Shared Claude request cancelled while waiting for a slot');
+    console.warn('[ClaudeSharedProxy] Refused a request: every upstream slot stayed busy', {
+      status: 429, active, waiting: slotWaiters.length, waitedMs: Date.now() - waitStarted, model: input.model, path: metadata.path });
+    return done(errorResponse(429, 'rate_limit_error',
+      `${hostName()} is already serving ${CLAUDE_SHARED_MAX_CONCURRENT} Claude requests for other computers.`));
+  }
   const oauth = credential.startsWith('sk-ant-oat');
   const betas = new Set(typeof metadata.anthropic_beta === 'string'
     ? metadata.anthropic_beta.split(',').map((value: string) => value.trim()).filter(Boolean) : []);
@@ -174,9 +211,8 @@ export async function dispatchSharedClaudeRequest(body: ModelResponseRequest, si
     ...(oauth ? { authorization: 'Bearer ' + credential } : { 'x-api-key': credential }),
   };
   const url = ANTHROPIC_ORIGIN + (countTokens ? '/v1/messages/count_tokens' : '/v1/messages') + (metadata.beta_query === true ? '?beta=true' : '');
-  active += 1;
   let released = false;
-  const free = () => { if (!released) { released = true; active -= 1; } };
+  const free = () => { if (!released) { released = true; freeSlot(); } };
   try {
     const response = await fetch(url, { method: 'POST', redirect: 'error', headers, body: JSON.stringify(input), signal });
     if (response.status === 401) {

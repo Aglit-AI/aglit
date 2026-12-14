@@ -201,7 +201,10 @@ export function useRestoredDockChatState(
         keys: [...identities].filter(key => keys.has(key)),
       };
       const previous = verifiedRef.current;
-      if (!batchComplete && previous.account === next.account && previous.keys.length === next.keys.length &&
+      // A finished batch redraws so `restoring` reads the newly checked keys. A batch that
+      // had nothing to check changes nothing: do not redraw every open chat for it.
+      if ((!batchComplete || !missing.length) && previous.account === next.account &&
+          previous.keys.length === next.keys.length &&
           previous.keys.every((key, index) => key === next.keys[index])) return;
       verifiedRef.current = next;
       setVerified(next);
