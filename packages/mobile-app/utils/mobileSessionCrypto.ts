@@ -1,5 +1,6 @@
 import { NativeModules, Platform } from 'react-native';
 import {
+  deriveECDHPublicKeyBase64 as portablePublicKey,
   deriveAESKey as portableDerive, signRaw as portableSign,
 } from '@aglit-ai/public-api-client/mobile-remote-session-client';
 
@@ -7,6 +8,7 @@ import {
 // nonce creation, payload framing and pin verification in the existing callers.
 type SessionCrypto = {
   signSessionEd25519?(secret: string, message: string): string | null;
+  sessionPublicKeyP256?(secret: string): string | null;
   deriveSessionP256?(secret: string, peer: string): number[] | null;
 };
 const cryptoKit: SessionCrypto | undefined = Platform.OS === 'ios' ? NativeModules.SharedKeychainModule : undefined;
@@ -17,6 +19,16 @@ export const signRaw: typeof portableSign = (secret, message, algorithm = 'Ed255
     if (typeof signature === 'string' && signature.length === 88) return signature;
   }
   return portableSign(secret, message, algorithm);
+};
+
+// Restore and push enrollment both compare the public key with the stored
+// private scalar. Keep that check, including the original SPKI encoding.
+export const deriveECDHPublicKeyBase64: typeof portablePublicKey = secret => {
+  if (secret?.length === 44) {
+    const spki = cryptoKit?.sessionPublicKeyP256?.(secret);
+    if (typeof spki === 'string' && spki.length === 124) return spki;
+  }
+  return portablePublicKey(secret);
 };
 
 export const deriveAESKey: typeof portableDerive = (secret, peer) => {
@@ -31,3 +43,9 @@ export const deriveAESKey: typeof portableDerive = (secret, peer) => {
   }
   return portableDerive(secret, peer);
 };
+
+// Capture the same pair as the request provider. Do not retain a derived
+// key across requests. Missing material still fails in the shared client.
+export function sessionKeyReader(secret?: string | null, peer?: string | null) {
+  return () => secret && peer ? deriveAESKey(secret, peer) : null;
+}

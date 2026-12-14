@@ -95,7 +95,6 @@ export interface ChatInputPanelProps {
   showUnsafeWarning: boolean;
   followUpMessage: string;
   suggestedFollowUps?: readonly string[];
-  suggestedFollowUpAction?: ReactNode;
   suggestedFollowUpsContainer?: HTMLDivElement | null;
   onSuggestedFollowUpsDisplayed?: () => void;
   /** Keeps timeline suggestions visible while a run waits for this reply. */
@@ -132,7 +131,6 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   showUnsafeWarning,
   followUpMessage,
   suggestedFollowUps,
-  suggestedFollowUpAction,
   suggestedFollowUpsContainer,
   onSuggestedFollowUpsDisplayed,
   awaitingSuggestedReply = false,
@@ -407,8 +405,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
       : 'min-h-9 px-3 py-2 overflow-y-auto';
   const hasAttachment = pendingAttachments.length > 0;
   const showSuggestedFollowUps = (!isSending || awaitingSuggestedReply) && (!activeSessionHasRun || awaitingSuggestedReply) &&
-    !hasAttachment && Boolean(suggestedFollowUpsContainer) && Boolean(suggestedFollowUps?.length);
-  const showSuggestionsRow = Boolean(suggestedFollowUpsContainer) && (showSuggestedFollowUps || Boolean(suggestedFollowUpAction));
+    !hasAttachment && Boolean(suggestedFollowUps?.length);
   useEffect(() => {
     const row = suggestionsRef.current;
     if (!showSuggestedFollowUps || !row || !onSuggestedFollowUpsDisplayed) return;
@@ -439,7 +436,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     };
     row.addEventListener('wheel', onWheel, { passive: false });
     return () => row.removeEventListener('wheel', onWheel);
-  }, [showSuggestionsRow, suggestedFollowUpsContainer]);
+  }, [showSuggestedFollowUps, suggestedFollowUpsContainer]);
   const composerRunActive = Boolean(onAbort) || activeSessionHasRun || isStreaming;
   const shouldShowSpeakAction = !composerRunActive && shouldShowComposerVoiceAction({ voiceAvailable, hasTextDraft: hasContent, hasPendingAttachments: hasAttachment });
   // An existing call must stay cancellable even if the account catalog refreshes,
@@ -708,12 +705,11 @@ export const ChatInputPanel = memo(function ChatInputPanel({
                     : 'Start voice session'
               }
             />);
-  const suggestionsRow = showSuggestionsRow ? (
+  const suggestionsRow = showSuggestedFollowUps ? (
     <div className="min-w-0 [&:not(:has(button))]:hidden [&:hover>.aglit-horizontal-scrollbar]:opacity-100 [&>.aglit-horizontal-scrollbar:disabled]:hidden">
       <div ref={suggestionsRef} className="-mx-1 overflow-x-auto overscroll-x-contain bg-transparent pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" aria-label="Suggested follow-ups" role="region" tabIndex={0}>
       <div className="flex w-max flex-nowrap items-center gap-2 px-1">
-        {suggestedFollowUpAction}
-        {showSuggestedFollowUps && suggestedFollowUps?.map(suggestion => (
+        {suggestedFollowUps?.map(suggestion => (
           <SuggestedReplyChip
             key={suggestion}
             label={suggestion}
@@ -748,8 +744,10 @@ export const ChatInputPanel = memo(function ChatInputPanel({
         />
       )}
       <div className={isInlineLayout ? 'space-y-2' : 'space-y-2'}>
-        {/* Suggestions belong to the chat timeline slot only, never inside the composer. */}
-        {suggestionsRow && suggestedFollowUpsContainer && createPortal(suggestionsRow, suggestedFollowUpsContainer)}
+        {/* Full-screen chats keep agent suggestions visible above the input. */}
+        {suggestionsRow && (suggestedFollowUpsContainer
+          ? createPortal(suggestionsRow, suggestedFollowUpsContainer)
+          : suggestionsRow)}
         {quotaNotice && (
           <button
             type="button"

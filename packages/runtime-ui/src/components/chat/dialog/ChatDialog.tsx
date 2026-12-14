@@ -124,7 +124,6 @@ import { openRegisteredDeviceStream } from '../live-stream/registeredDeviceStrea
 import { ChatInputPanel } from '../shared/ChatInputPanel';
 import { saveChatModelSelection, type ChatModelPickerProps } from '../shared/ChatModelPicker';
 import { TaskReassignForm } from '../../tasks/TaskReassignForm';
-import { sendTaskContinue, TaskContinueSuggestion } from '../../tasks/TaskContinueButton';
 import {
   SKETCH_APP_ICON,
   SKETCH_APP_ID,
@@ -222,7 +221,6 @@ import { TaskReviewCompletion } from '../../tasks/TaskReviewCompletion';
 import { hasReviewableTodos } from '../../tasks/taskStatus';
 import { taskActionClass, useTaskMoreActions } from '../../notifications/TaskMoreActions';
 import { useUpdateTask } from '../../../hooks/useTasks';
-import { isTodoPendingLikeStatus } from './todoPendingCount';
 import { readFreshReviewTodos, useChatTodo } from './useChatTodo';
 import { useDialogState } from './useDialogState';
 import { useLiveStreamEnvelopeEvents } from './useLiveStreamEnvelopeEvents';
@@ -510,6 +508,10 @@ function createPlaceholderSession({
 }
 
 const NO_SEEDED_EXAMPLE_PHRASES: string[] = [];
+
+// Display acknowledges and clears the server copy. Expanding a dock chat mounts a
+// different dialog, so keep the current turn's replies in memory across that switch.
+const displayedSuggestionsByChat = new Map<string, { revision: string; phrases: readonly string[] }>();
 
 export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const {
@@ -3188,8 +3190,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     return () => controller.abort();
   }, [isOpen, nativeHistoryReadOnly, handoffSessionId, handoffEmployeeId, handoffDeviceId, handoffTaskId,
     conversationSessionKey, effectiveRemoteDeviceId, employeeId, handoffRetry]);
-  const hasPendingTodos = queuedMessages.some(item =>
-    (!item.type || item.type === 'todo') && isTodoPendingLikeStatus(item.status));
   // The task this chat just completed; its rating step stays until rated.
   const [ratingTaskId, setRatingTaskId] = useState<string | null>(null);
   const {
@@ -6416,28 +6416,49 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     ? pendingNativeInput?.userInputRequest?.questions.find(question => !nativeReplyAnswers[question.id])
     : undefined;
   const suggestionSessionId = sessionForTimeline.id;
-  const suggestionRevision = sessionForTimeline.sessionContext?.followUpSuggestionsUpdatedAt;
-  const storedSuggestions = sessionForTimeline.sessionContext?.followUpSuggestions;
-  const canShowStoredSuggestions = !nativeHistoryReadOnly && !pendingNativeInput &&
-    isStoppedSession && !hasPendingApprovalSignal && !localSendPending;
-  const [displayedSuggestions, setDisplayedSuggestions] = useState<{
-    sessionId: string; revision: string; phrases: readonly string[];
-  } | null>(null);
-  useEffect(() => {
-    if (!canShowStoredSuggestions || displayedSuggestions?.sessionId !== suggestionSessionId) {
-      setDisplayedSuggestions(null);
+  // A metadata-only update can be newer than the snapshot with the longest transcript.
+  const timelineContext = sessionForTimeline.sessionContext;
+  const storedContext = conversationFromStore?.id === suggestionSessionId
+    ? conversationFromStore.sessionContext : undefined;
+  const suggestionContext = (storedContext?.followUpSuggestionsUpdatedAt ?? '') >
+    (timelineContext?.followUpSuggestionsUpdatedAt ?? '') ? storedContext : timelineContext;
+  const suggestionRevision = suggestionContext?.followUpSuggestionsUpdatedAt;
+  const storedSuggestions = suggestionContext?.followUpSuggestions;
+  const suggestionDeviceId = resolveSessionActionDeviceId(sessionForTimeline, null, effectiveRemoteDeviceId);
+  const suggestionKey = JSON.stringify([suggestionDeviceId, employeeId, suggestionSessionId]);
+  const latestUserTime = useMemo(() => {
+    const messages = sessionForTimeline.messages ?? [];
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].role === 'user' && !messages[i].hidden) return new Date(messages[i].timestamp).getTime();
     }
-  }, [canShowStoredSuggestions, displayedSuggestions?.sessionId, suggestionSessionId]);
+    return 0;
+  }, [sessionForTimeline.messages]);
+  const displayedSuggestions = displayedSuggestionsByChat.get(suggestionKey);
+  const currentSuggestions = storedSuggestions?.length ? storedSuggestions : displayedSuggestions?.phrases;
+  const currentRevision = storedSuggestions?.length ? suggestionRevision : displayedSuggestions?.revision;
+  const canShowStoredSuggestions = !nativeHistoryReadOnly && !pendingNativeInput &&
+    (isStoppedSession || !isChatActive) && !hasPendingApprovalSignal && !localSendActive &&
+    (!currentRevision || latestUserTime <= Date.parse(currentRevision));
+  useEffect(() => {
+    if (localSendActive || chatSessionRecordActive ||
+        (displayedSuggestions && latestUserTime > Date.parse(displayedSuggestions.revision))) {
+      displayedSuggestionsByChat.delete(suggestionKey);
+    }
+  }, [suggestionKey, localSendActive, chatSessionRecordActive, latestUserTime, displayedSuggestions]);
   const acknowledgeDisplayedSuggestions = useCallback(() => {
     if (!canShowStoredSuggestions || !suggestionRevision || !storedSuggestions?.length || !employeeId ||
-        (displayedSuggestions?.sessionId === suggestionSessionId && displayedSuggestions.revision === suggestionRevision)) return;
-    const deviceId = resolveSessionActionDeviceId(sessionForTimeline, null, effectiveRemoteDeviceId);
-    if ((runtimeAPI.hasScopedRemoteContext() || runtimeAPI.isSharedRemoteContext()) && !deviceId) return;
-    setDisplayedSuggestions({ sessionId: suggestionSessionId, revision: suggestionRevision, phrases: storedSuggestions });
-    void runtimeAPI.instance.acknowledgeFollowUpSuggestions(suggestionSessionId, employeeId, suggestionRevision, deviceId)
+        displayedSuggestionsByChat.get(suggestionKey)?.revision === suggestionRevision) return;
+    if ((runtimeAPI.hasScopedRemoteContext() || runtimeAPI.isSharedRemoteContext()) && !suggestionDeviceId) return;
+    displayedSuggestionsByChat.delete(suggestionKey);
+    displayedSuggestionsByChat.set(suggestionKey, { revision: suggestionRevision, phrases: storedSuggestions });
+    if (displayedSuggestionsByChat.size > 64) {
+      const oldest = displayedSuggestionsByChat.keys().next().value;
+      if (oldest) displayedSuggestionsByChat.delete(oldest);
+    }
+    void runtimeAPI.instance.acknowledgeFollowUpSuggestions(suggestionSessionId, employeeId, suggestionRevision, suggestionDeviceId)
       .catch(error => console.warn('[ChatSuggestions] Acknowledgement unavailable', error));
-  }, [canShowStoredSuggestions, suggestionRevision, storedSuggestions, employeeId, displayedSuggestions,
-    suggestionSessionId, sessionForTimeline, effectiveRemoteDeviceId]);
+  }, [canShowStoredSuggestions, suggestionRevision, storedSuggestions, employeeId, suggestionKey,
+    suggestionSessionId, suggestionDeviceId]);
 
   const handleSend = useCallback(
     async (messageOverride?: string) => {
@@ -6965,23 +6986,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   });
 
   const [suggestionContainer, setSuggestionContainer] = useState<HTMLDivElement | null>(null);
-  const taskContinueSuggestion = linkedTaskId && settingsSessionId && employeeId && canUseSessionActions && isStoppedSession &&
-    (!isPublicLayout || isMobileEmbeddedPublicChat) && !nativeHistoryReadOnly && !pendingNativeInput && !hasPendingApprovalSignal &&
-    persistedTaskMetadata?.status !== 'completed' && persistedTaskMetadata?.status !== 'cancelled' && hasPendingTodos ? (
-      <TaskContinueSuggestion
-        key={JSON.stringify([effectiveRemoteDeviceId, employeeId, settingsSessionId])}
-        available={!localSendPending && !modelSavePending && !isConnectionDegraded}
-        onSend={async clientMessageId => {
-          const deviceId = resolveSessionActionDeviceId(sessionForTimeline, null, effectiveRemoteDeviceId);
-          if ((runtimeAPI.hasScopedRemoteContext() || runtimeAPI.isSharedRemoteContext()) && !deviceId) {
-            throw new Error('Unable to send because the session device could not be resolved.');
-          }
-          await sendTaskContinue(runtimeAPI.instance, { deviceId, employeeId, sessionId: settingsSessionId }, clientMessageId);
-          void hydrateSession(settingsSessionId, { force: true });
-        }}
-        onError={showError}
-      />
-    ) : undefined;
   const timelineSessionId = sessionIdForStreams ?? sessionForTimeline.id;
   const timelineExecutionStatus = chatActiveSessionEntry?.executionStatus ?? null;
   const timelineUserStopped = locallyAborted || wasManuallyStoppedSession || Boolean(chatActiveSessionEntry?.recentStopAt);
@@ -7071,7 +7075,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         deviceId={effectiveRemoteDeviceId}
         sessionId={sessionIdForStreams ?? sessionForTimeline.id}
         employeeId={employeeId}
-        followUpSuggestionsRef={!nativeHistoryReadOnly && (canReplyToNativeInput || canShowStoredSuggestions || taskContinueSuggestion)
+        followUpSuggestionsRef={!nativeHistoryReadOnly && (canReplyToNativeInput || (windowed && canShowStoredSuggestions))
           ? setSuggestionContainer : undefined}
         followUpHelperText={!nativeHistoryReadOnly && canReplyToNativeInput && (pendingNativeInput?.userInputRequest?.questions.length ?? 0) > 1
           ? nativeReplyQuestion?.question : undefined}
@@ -7454,12 +7458,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           showUnsafeWarning={false}
           followUpMessage={message}
           awaitingSuggestedReply={canReplyToNativeInput}
-          suggestedFollowUpsContainer={suggestionContainer}
-          suggestedFollowUpAction={taskContinueSuggestion}
+          suggestedFollowUpsContainer={canReplyToNativeInput || windowed ? suggestionContainer : null}
           suggestedFollowUps={nativeHistoryReadOnly ? undefined : canReplyToNativeInput
             ? nativeReplyQuestion?.options?.map(option => option.label) : canShowStoredSuggestions
-            ? (storedSuggestions?.length ? storedSuggestions :
-              displayedSuggestions?.sessionId === suggestionSessionId ? displayedSuggestions.phrases : undefined)
+            ? currentSuggestions
             : undefined}
           onSuggestedFollowUpsDisplayed={canShowStoredSuggestions ? acknowledgeDisplayedSuggestions : undefined}
           placeholder={messagePlaceholder}

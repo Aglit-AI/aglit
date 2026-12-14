@@ -5,15 +5,14 @@ import * as Device from 'expo-device';
 import * as Application from 'expo-application';
 import {
   arrayBufferToBase64,
-  signRaw,
   buildRemoteRequestProof,
   generateNonce,
   decryptPayload,
-  deriveAESKey,
   type DeviceIdentityProof,
   type RemoteClientEnrollment,
   logRemoteAuthDiagnostic,
 } from '@aglit-ai/public-api-client/mobile-remote-session-client';
+import { deriveAESKey, signRaw } from '../utils/mobileSessionCrypto';
 import { openRemoteBootstrapEnvelope } from '@aglit-ai/crypto/remote-bootstrap-envelope';
 
 import { inferSigningAlgorithm } from '../config/mobileAppConstants';

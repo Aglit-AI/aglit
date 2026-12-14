@@ -1,12 +1,13 @@
 import { gcm } from '@noble/ciphers/aes';
 import * as ExpoCrypto from 'expo-crypto';
 import {
-  deriveRemoteSessionAesKeyFromEcdh,
   encryptRemoteSessionPayload,
   decryptRemoteSessionPayload,
   remoteSessionBase64ToBytes,
   remoteSessionBytesToBase64,
 } from '@aglit-ai/public-api-client/mobile-remote-session-client';
+
+import { deriveAESKey } from './mobileSessionCrypto';
 
 export type MobileNativeCryptoContext = {
   scopeId: string;
@@ -91,7 +92,7 @@ export function createMobileNativeCrypto(getContext: () => MobileNativeCryptoCon
     if (requestedHandle && requestedHandle !== handle)
       throw new Error('native_crypto_stale_key_handle');
     if (!key) {
-      key = deriveRemoteSessionAesKeyFromEcdh(context);
+      key = deriveAESKey(context.privateKeyBase64, context.serverPublicKeyBase64);
       handle = `native:${remoteSessionBytesToBase64(ExpoCrypto.getRandomBytes(32))}`;
     }
     return key;
@@ -111,10 +112,7 @@ export function createMobileNativeCrypto(getContext: () => MobileNativeCryptoCon
             !request.serverPublicKeyBase64 || !request.envelope) {
           throw new Error('native_crypto_bootstrap_key_mismatch');
         }
-        const bootstrapKey = deriveRemoteSessionAesKeyFromEcdh({
-          privateKeyBase64: context.privateKeyBase64,
-          serverPublicKeyBase64: request.serverPublicKeyBase64,
-        });
+        const bootstrapKey = deriveAESKey(context.privateKeyBase64, request.serverPublicKeyBase64);
         try {
           return decryptRemoteSessionPayload(bootstrapKey, request.envelope as any);
         } finally {

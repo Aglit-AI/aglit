@@ -96,8 +96,10 @@ export function ApprovalOversightLauncher({
   const showBoard = !open && boardCount != null;
   // A background refresh or a slow release catalog must not replace a task count.
   const badgeCount = showBoard ? boardCount : actionCount;
-  const countUnavailable = !showBoard && !actionCount && (incomplete || pipelines.incomplete);
-  const checkingCount = !showBoard && !actionCount && !countUnavailable && loading && !hasConfirmedCount;
+  // A single early failure says nothing about the computers still responding.
+  // Keep release errors in the panel and accessible label, separate from chat counts.
+  const checkingCount = !showBoard && !actionCount && loading && !hasConfirmedCount;
+  const countUnavailable = !showBoard && !actionCount && !checkingCount && incomplete;
   const countLabel = showBoard
     ? `Notifications, ${boardCount} tasks need attention on this board, ${actionCount} pending actions overall`
     : actionCount ? `Notifications for you, ${actionCount} pending actions`

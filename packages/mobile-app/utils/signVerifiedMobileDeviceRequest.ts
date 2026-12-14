@@ -1,4 +1,4 @@
-import { signRaw } from '@aglit-ai/public-api-client/mobile-remote-session-client';
+import { signRaw } from './mobileSessionCrypto';
 import type { RemoteSessionRecord } from '../remote-access/deviceSessionSelection';
 import { assertMobileRequestProof } from './mobileRequestProof';
 

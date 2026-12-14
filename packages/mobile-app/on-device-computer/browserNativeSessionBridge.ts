@@ -8,7 +8,7 @@ import { validateNativeInput } from './schemaValidation';
 import { createMobileNativeCrypto, type MobileNativeCryptoRequest } from '../utils/mobileNativeCrypto';
 import { mobileDeviceIdentityStorageKey, verifyMobileDeviceIdentity } from '../utils/mobileDeviceIdentity';
 import { readMobileWebSessionSnapshot } from '../remote-access/mobileWebSessionSync';
-import { deriveAESKey } from '@aglit-ai/public-api-client/mobile-remote-session-client';
+import { deriveAESKey } from '../utils/mobileSessionCrypto';
 import type { RemoteSessionRecord } from '../remote-access/deviceSessionSelection';
 import { publicMobileSigningMaterial, publicMobileEncryptionMaterial } from '../utils/mobileWebViewSecurity';
 import { signVerifiedMobileDeviceRequest } from '../utils/signVerifiedMobileDeviceRequest';

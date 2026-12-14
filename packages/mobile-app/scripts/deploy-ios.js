@@ -2075,13 +2075,15 @@ function resolveAppStoreConnectUploadConfig() {
 }
 
 function createAppStoreConnectJwt(config) {
-  const now = Math.floor(Date.now() / 1000);
+  // Allow for clock skew on the first request. Keep the same 20-minute
+  // lifetime from issuance, including the skew allowance.
+  const issuedAt = Math.floor(Date.now() / 1000) - 30;
   const header = { alg: 'ES256', kid: config.keyId, typ: 'JWT' };
   const payload = {
     iss: config.issuerId,
-    exp: now + 20 * 60,
+    exp: issuedAt + 20 * 60,
     aud: 'appstoreconnect-v1',
-    iat: now,
+    iat: issuedAt,
   };
   const unsigned = `${base64UrlEncode(JSON.stringify(header))}.${base64UrlEncode(
     JSON.stringify(payload)

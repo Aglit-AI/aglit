@@ -51,7 +51,7 @@ import {
   readRemoteSessionJsonResponse,
   signRequest as signRequestWithKey,
 } from '@aglit-ai/public-api-client/mobile-remote-session-client';
-import { deriveAESKey, signRaw as signRawWithKey } from './utils/mobileSessionCrypto';
+import { deriveAESKey, sessionKeyReader, signRaw as signRawWithKey } from './utils/mobileSessionCrypto';
 import {
   ACCOUNT_SESSION_SYNC_PATH, RuntimeApiEndpoint, createRuntimeApiClient,
   readChatSessionTarget, type ChatSessionTarget, type RuntimeApiInput,
@@ -2790,7 +2790,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
           generateNonce,
           signRequest: ({ privateKeyBase64, dataToSign, algorithm }) =>
             signRawWithKey(privateKeyBase64, dataToSign, algorithm),
-          getCachedAesKey: () => null,
+          getCachedAesKey: sessionKeyReader(encryptionKeys.privateKeyBase64, remoteSession.serverPublicKey),
         });
         return { ...prepared, readResponse: (response: Response) =>
           readRemoteSessionJsonResponse<{
@@ -3212,7 +3212,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
           generateNonce,
           signRequest: ({ privateKeyBase64, dataToSign, algorithm }) =>
             signRawWithKey(privateKeyBase64, dataToSign, algorithm),
-          getCachedAesKey: () => null,
+          getCachedAesKey: sessionKeyReader(encryption.privateKeyBase64, session.serverPublicKey),
         },
       };
     },
