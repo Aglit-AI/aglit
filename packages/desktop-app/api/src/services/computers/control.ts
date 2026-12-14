@@ -1,3 +1,4 @@
+import { hostInventory } from './host-inventory';
 import { randomUUID } from 'node:crypto';
 import { statfsSync } from 'node:fs';
 import { availableParallelism, freemem } from 'node:os';
@@ -103,7 +104,10 @@ export async function executeVmCliControl(input: Record<string, string>, scope: 
       if (!pendingCatalogMutations.has(profile) && list().some(entry => entry.id === computer.id && entry.state.status === recorded))
         store.recordVmState(computer.id, next);
     }
-    return { computers: list() };
+    const { guests, ...host } = await hostInventory();
+    await scope.assertCurrent();
+    const desktop = list().map(vm => ({ ...vm, ...host, environment: host.hostEnvironment, managedBy: 'Desktop' }));
+    return { computers: [...desktop, ...guests.filter(vm => !desktop.some(other => other.id === vm.id))] };
   }
   if (input.id !== undefined && !computerIdPattern.test(input.id)) throw Error('Provide an exact VM ID.');
   if (input.name !== undefined && (input.id || !computerNamePattern.test(input.name))) throw Error('Provide a name when creating a VM.');

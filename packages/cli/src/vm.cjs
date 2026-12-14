@@ -229,8 +229,11 @@ async function linuxVm(profile, action, fields, values) {
 function printList(result, json) {
   if (!Array.isArray(result?.computers)) throw Error('Invalid VM list.');
   if (json) return process.stdout.write(JSON.stringify(result, null, 2) + '\n');
-  for (const { id, name, state, os } of result.computers)
-    process.stdout.write(id + '\t' + name + '\t' + state.status + (os === 'linux' ? '\tLinux' : '') + '\n');
+  for (const { id, name, state, os, environment, hostName, hostEnvironment, managedBy, discoveryOnly, sshAlias } of result.computers)
+    process.stdout.write(id + '\t' + name + '\t' + state.status + (os === 'linux' ? '\tLinux' : '') +
+      (hostName ? '\t' + environment + ' guest on ' + hostName + ' (' + hostEnvironment + ' Desktop)' +
+        (discoveryOnly ? ' · managed by ' + managedBy + ', discovery only' : '') +
+        (sshAlias ? ' · SSH alias ' + sshAlias : '') : '') + '\n');
   if (!result.computers.length) process.stdout.write('No VMs found. Run aglit vm init to create one.\n');
 }
 
