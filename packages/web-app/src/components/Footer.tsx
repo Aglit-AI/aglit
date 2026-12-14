@@ -70,7 +70,7 @@ export function Footer({ fixed = false, homepage = false }: FooterProps) {
       className={`${positionClasses} ${appearanceClasses} aglit-editorial-footer flex-shrink-0 border-t border-black/10 bg-white/86 py-5 text-black`}
     >
       <div className="mx-auto max-w-7xl px-4 sm:px-6">
-        <div className="home-page__footer grid grid-cols-1 items-center gap-3 text-black/54 md:grid-cols-[1fr_auto_1fr] md:gap-4">
+        <div className="home-page__footer grid grid-cols-1 items-center gap-3 md:grid-cols-[1fr_auto_1fr] md:gap-4 text-black/64">
           <p className="text-center text-xs sm:text-sm md:text-left">
             {t('webApp.footer.copyright', { year: new Date().getFullYear() })}
           </p>
@@ -109,6 +109,12 @@ export function Footer({ fixed = false, homepage = false }: FooterProps) {
               className="text-sm font-medium text-black/58 transition-colors duration-300 hover:text-black hover:underline"
             >
               {t('webApp.footer.terms')}
+            </a>
+            <a
+              href={`${WEBSITE_ORIGIN}/accessibility`}
+              className="text-sm font-medium text-black/58 transition-colors duration-300 hover:text-black hover:underline"
+            >
+              Accessibility
             </a>
             {!homepage && (
               <a
