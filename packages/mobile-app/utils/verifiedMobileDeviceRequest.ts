@@ -1,8 +1,8 @@
 import {
-  createRemoteFrameDecoder, createRemoteSessionResponseDecoder, decryptPayload, generateNonce, isEncryptedEnvelope,
+  createRemoteFrameDecoder, createRemoteSessionResponseDecoder, generateNonce, isEncryptedEnvelope,
   prepareEncryptedRemoteSessionRequest, prepareSignedRemoteSessionRequest,
 } from '@aglit-ai/public-api-client/mobile-remote-session-client';
-import { deriveAESKey, signRaw } from './mobileSessionCrypto';
+import { deriveAESKey, openSessionPayload, signRaw } from './mobileSessionCrypto';
 import { buildRuntimeApiPath, RuntimeApiEndpoint } from '@aglit-ai/types';
 import * as ExpoCrypto from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
@@ -156,7 +156,7 @@ async function consumeVerifiedDeviceStream(response: Response, nonce: string, ke
     assertCurrent();
     const envelope: unknown = JSON.parse(line.slice(5).trim());
     if (!isEncryptedEnvelope(envelope)) throw denied('authenticated_device_stream_required');
-    const frame = frames.accept(decryptPayload(key, envelope));
+    const frame = frames.accept(openSessionPayload(key, envelope));
     if (!frame.done) await receive(frame.payload);
   };
   try {
@@ -259,9 +259,9 @@ export async function performVerifiedMobileDeviceRequest(
   try {
     if (request.method === 'GET') {
       const signed = prepareSignedRemoteSessionRequest(request.body ?? {}, provider);
-      prepared = { ...signed, decryptResponse: createRemoteSessionResponseDecoder(key, signed.headers['x-aglit-request-nonce']) };
+      prepared = { ...signed, decryptResponse: createRemoteSessionResponseDecoder(key, signed.headers['x-aglit-request-nonce'], openSessionPayload) };
     } else {
-      prepared = prepareEncryptedRemoteSessionRequest(request.body ?? {}, provider);
+      prepared = prepareEncryptedRemoteSessionRequest(request.body ?? {}, provider, openSessionPayload);
     }
     reportPreparation('complete');
     assertCurrent();
@@ -294,6 +294,7 @@ export async function performVerifiedMobileDeviceRequest(
       let diagnostic: string | null = null;
       try {
         const encodedError = await readBoundedResponse(response);
+        assertCurrent();
         if (encodedError.length <= 65536) {
           const parsed = JSON.parse(encodedError) as unknown;
           diagnostic = safeFailureDiagnostic(parsed);
@@ -327,6 +328,7 @@ export async function performVerifiedMobileDeviceRequest(
     });
     assertCurrent();
     if (encoded === null) return {};
+    if (controller.signal.aborted) throw denied('native_device_read_timed_out', 408);
     if (encoded.length > 8 * 1024 * 1024) throw new Error('asset_too_large');
     const payload = prepared.decryptResponse?.(JSON.parse(encoded), response.status) as Record<string, unknown>;
     assertCurrent();

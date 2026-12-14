@@ -2,11 +2,13 @@ import { NativeModules, Platform } from 'react-native';
 import {
   deriveECDHPublicKeyBase64 as portablePublicKey,
   deriveAESKey as portableDerive, signRaw as portableSign,
+  decryptRemoteSessionPayload as portableOpen,
 } from '@aglit-ai/public-api-client/mobile-remote-session-client';
 
 // Only the app's native request code uses this adapter. Keep authorization,
 // nonce creation, payload framing and pin verification in the existing callers.
 type SessionCrypto = {
+  openSessionGCM?(key: number[], nonce: string, ciphertext: string): string | null;
   signSessionEd25519?(secret: string, message: string): string | null;
   sessionPublicKeyP256?(secret: string): string | null;
   deriveSessionP256?(secret: string, peer: string): number[] | null;
@@ -42,6 +44,24 @@ export const deriveAESKey: typeof portableDerive = (secret, peer) => {
     }
   }
   return portableDerive(secret, peer);
+};
+
+// Avoid decoding each byte of large chat and preview responses in Hermes.
+// Only the authenticated plaintext crosses back. The shared decoder still
+// verifies the envelope, request nonce, direction, sequence and status.
+export const openSessionPayload: typeof portableOpen = (key, envelope) => {
+  if (!cryptoKit?.openSessionGCM || envelope.ciphertext.length < 4096 ||
+      envelope.nonce.length !== 16 || key.byteLength !== 32) {
+    return portableOpen(key, envelope);
+  }
+  const bytes = Array.from(key instanceof Uint8Array ? key : new Uint8Array(key));
+  try {
+    const json = cryptoKit.openSessionGCM(bytes, envelope.nonce, envelope.ciphertext);
+    if (typeof json !== 'string') throw new Error('Authenticated response required');
+    return JSON.parse(json);
+  } finally {
+    bytes.fill(0);
+  }
 };
 
 // Capture the same pair as the request provider. Do not retain a derived

@@ -382,6 +382,17 @@ async function requestRemoteAuthenticate(
   }
 }
 
+// WebView suspension does not cancel work already submitted to React Native.
+// Limit this to presentation reads. Messages, decisions and task mutations
+// must be allowed to finish when the user switches apps.
+function watchVisibleRead(controller: AbortController) {
+  if (AppState.currentState === 'background')
+    throw Object.assign(new Error('View is hidden'), { status: 408 });
+  return AppState.addEventListener('change', state => {
+    if (state === 'background') controller.abort();
+  });
+}
+
 function AppContent({ orientationViewTag }: { orientationViewTag: number | null }): React.JSX.Element {
   const palette = useDevicePalette();
   const { canvas: shellBackground, dark: darkAppearance } = palette;
@@ -486,7 +497,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   const notificationRevokedAccountRef = useRef<string | null>(null);
   const notificationEnrollmentRetryRef = useRef({ key: '', attempts: 0 });
   const notificationEnrollmentOutcomesRef = useRef(new Map<string, {
-    binding: string; status: 'complete' | 'denied';
+    binding: string; completedAt: number;
   }>());
   // Notification authentication must not replace the selected employee's
   // WebView session, active token or AES state.
@@ -2350,9 +2361,16 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         encryptionKeysRef.current?.publicKeyBase64 === clientEncryption.publicKeyBase64;
       if (!authenticationIsCurrent()) return;
       const deviceIds = JSON.parse(notificationDeviceIdsKey) as string[];
-      const retryKey = JSON.stringify([registeredRecipient, accessTokenVersion,
-        clientSigning.publicKeyBase64, clientEncryption.publicKeyBase64,
-        notificationDeviceIdsKey, notificationAvailabilityKey]);
+      for (const id of notificationEnrollmentOutcomesRef.current.keys()) {
+        if (!notificationCatalogRef.current.deviceIds.has(id)) notificationEnrollmentOutcomesRef.current.delete(id);
+      }
+      // A change on one computer may warrant a retry, but it does not
+      // invalidate every other computer's signed registration.
+      const recipientKey = JSON.stringify([registeredRecipient, accessTokenVersion, clientInstanceId,
+        clientSigning.publicKeyBase64, clientEncryption.publicKeyBase64]);
+      const availability = new Map((JSON.parse(notificationAvailabilityKey) as
+        [string, boolean | null, boolean | null][]).map(([id, , healthy]) => [id, healthy] as const));
+      const retryKey = JSON.stringify([recipientKey, notificationDeviceIdsKey, notificationAvailabilityKey]);
       if (notificationEnrollmentRetryRef.current.key !== retryKey) {
         notificationEnrollmentRetryRef.current = { key: retryKey, attempts: 0 };
       }
@@ -2397,9 +2415,14 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
           let refreshed = false;
           for (;;) {
             if (!isCurrent()) return;
-            const binding = JSON.stringify([retryKey, session.sessionId, session.sessionToken,
-              session.serverPublicKey, session.verifiedIdentityFingerprint]);
-            if (notificationEnrollmentOutcomesRef.current.get(deviceId)?.binding === binding) return;
+            const binding = JSON.stringify([recipientKey, availability.get(deviceId), viewer?.sessionId,
+              session.sessionId, session.sessionToken, session.serverPublicKey, session.verifiedIdentityFingerprint]);
+            const previous = notificationEnrollmentOutcomesRef.current.get(deviceId);
+            if (previous?.binding === binding) {
+              const age = Date.now() - previous.completedAt;
+              if (age >= 0 && age < 60_000) return;
+            }
+            notificationEnrollmentOutcomesRef.current.delete(deviceId);
             let trusted = false;
             try {
               trusted = await setVerifiedMobileNotificationTrust({
@@ -2438,7 +2461,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
               throw error;
             }
             if (isCurrent()) notificationEnrollmentOutcomesRef.current.set(deviceId,
-              { binding, status: 'complete' });
+              { binding, completedAt: Date.now() });
             results.push(true);
             return;
           }
@@ -2486,9 +2509,8 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   useEffect(() => {
     const subscription = AppState.addEventListener('change', state => {
       if (state === 'active') {
-        // A computer may have dropped the session while the app was suspended.
-        // Reconfirm through the signed endpoint even if the push token is unchanged.
-        notificationEnrollmentOutcomesRef.current.clear();
+        // Retry failed or expired bindings. A brief switch to another app
+        // must not force a fresh keychain write and signed POST per employee.
         notificationEnrollmentRetryRef.current.attempts = 0;
         setNotificationEnrollmentRevision(value => value + 1);
       }
@@ -3256,15 +3278,21 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     const context = getNativeEmployeeContext();
     if (!remoteEmployeeAccount || context.accountId !== remoteEmployeeAccount) throw new Error('Employee account scope changed');
     const request = { type: 'nativeDeviceAssetRead', id: 'document-asset', scopeId: context.scopeId, deviceId, path };
-    const read = () => readMobileNativeDeviceRequest(request, getNativeEmployeeContext) as Promise<{ dataBase64: string; contentType: string }>;
-    try { return await read(); }
-    catch (error) {
+    const controller = new AbortController();
+    const visibility = watchVisibleRead(controller);
+    const getContext = () => ({ ...getNativeEmployeeContext(), signal: controller.signal });
+    const read = () => readMobileNativeDeviceRequest(request, getContext) as Promise<{ dataBase64: string; contentType: string }>;
+    try {
+      return await read();
+    } catch (error) {
       const tool = nativeEmployeeToolRef.current;
-      if (!tool || (error as { status?: unknown })?.status !== 401) throw error;
+      if (!tool || controller.signal.aborted || (error as { status?: unknown })?.status !== 401) throw error;
       const current = getNativeEmployeeContext();
       if (current.scopeId !== context.scopeId || current.accountId !== context.accountId) throw error;
-      await tool.ensureSession(deviceId, undefined, false);
-      return read();
+      await tool.ensureSession(deviceId, controller.signal, false);
+      return await read();
+    } finally {
+      visibility.remove();
     }
   }, [remoteEmployeeAccount, getNativeEmployeeContext]);
   const openNativeEmployeeVerificationRef = useRef<(deviceId: string) => Promise<void>>(async () => {});
@@ -3399,15 +3427,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       const readOnly = action.operation === 'chatMetadata' || action.operation === 'presentation' ||
         action.operation === 'readReviewTask' || action.operation === 'readReviewTodos' ||
         action.operation === 'attentionSnapshot' || action.operation === 'listApprovals' || action.operation === 'readChat';
-      if (readOnly) {
-        // WebView suspension does not cancel requests already posted to native.
-        // Never interrupt a user decision, reply or task completion here.
-        if (AppState.currentState === 'background')
-          throw Object.assign(new Error('Notification view is hidden'), { status: 408 });
-        visibility = AppState.addEventListener('change', state => {
-          if (state === 'background') controller.abort();
-        });
-      }
+      if (readOnly) visibility = watchVisibleRead(controller);
       const original = getRequestContext();
       if (original.scopeId !== action.scopeId || !original.deviceIds.includes(action.deviceId)) {
         throw Object.assign(new Error('Verified notification computer unavailable'), { status: 403 });
@@ -3446,6 +3466,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     }
     if (messageType === 'nativeDeviceTaskCancel' || messageType === 'nativeDeviceTaskList') {
       const list = messageType === 'nativeDeviceTaskList';
+      if (list) visibility = watchVisibleRead(controller);
       const action = list ? parseMobileNativeTaskList(message) : parseMobileNativeTaskCancel(message);
       const original = getRequestContext();
       if (!nativeEmployeeTool || original.scopeId !== action.scopeId || !original.deviceIds.includes(action.deviceId)) {
@@ -3461,6 +3482,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         ? await listMobileNativeDeviceTasks(action as ReturnType<typeof parseMobileNativeTaskList>, getRequestContext)
         : await cancelMobileNativeDeviceTask(action as ReturnType<typeof parseMobileNativeTaskCancel>, getRequestContext);
     }
+    visibility = watchVisibleRead(controller);
     const target = message as { deviceId?: unknown; scopeId?: unknown };
     const originalSession = typeof target?.deviceId === 'string'
       ? remoteSessionByDeviceRef.current[target.deviceId] : null;

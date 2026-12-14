@@ -312,7 +312,8 @@ export type PreparedRemoteSessionRequest = {
 /** Capture the request's own key and nonce so concurrent device switches cannot rebind a response. */
 export function createRemoteSessionResponseDecoder(
   material: RemoteSessionEcdhMaterial | Uint8Array | ArrayBuffer,
-  requestNonce: string
+  requestNonce: string,
+  openPayload: typeof decryptRemoteSessionPayload = decryptRemoteSessionPayload
 ): RemoteSessionResponseDecoder {
   const key = material instanceof Uint8Array || material instanceof ArrayBuffer
     ? new Uint8Array(normalizeBytes(material)) : deriveRemoteSessionAesKeyFromEcdh(material);
@@ -322,7 +323,7 @@ export function createRemoteSessionResponseDecoder(
     consumed = true;
     try {
       if (!isRemoteSessionEncryptedPayload(envelope)) throw new Error('Encrypted remote response required');
-      return unwrapRemoteResponse(decryptRemoteSessionPayload(key, envelope), requestNonce, httpStatus);
+      return unwrapRemoteResponse(openPayload(key, envelope), requestNonce, httpStatus);
     } finally { key.fill(0); }
   };
 }
@@ -365,7 +366,8 @@ export const prepareSignedRemoteSessionRequest = (
 
 export const prepareEncryptedRemoteSessionRequest = (
   body: unknown,
-  provider: RemoteSessionCryptoProvider
+  provider: RemoteSessionCryptoProvider,
+  openPayload: typeof decryptRemoteSessionPayload = decryptRemoteSessionPayload
 ): PreparedRemoteSessionRequest => {
   const cachedKey = provider.getCachedAesKey?.();
   const aesKey = cachedKey
@@ -388,6 +390,6 @@ export const prepareEncryptedRemoteSessionRequest = (
       payload: jsonBody,
     }),
     jsonBody,
-    decryptResponse: createRemoteSessionResponseDecoder(aesKey, signingHeaders['x-aglit-request-nonce']),
+    decryptResponse: createRemoteSessionResponseDecoder(aesKey, signingHeaders['x-aglit-request-nonce'], openPayload),
   };
 };

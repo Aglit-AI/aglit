@@ -27,6 +27,20 @@ class SharedKeychainModule: NSObject {
         return signature.base64EncodedString() as NSString
     }
 
+    // The wire format carries the nonce separately and appends the
+    // 16-byte tag to the ciphertext. Never return unauthenticated bytes.
+    @objc(openSessionGCM:nonce:ciphertext:)
+    func openSessionGCM(_ bytes: [NSNumber], nonce: String, ciphertext: String) -> NSString? {
+        guard bytes.count == 32, bytes.allSatisfy({ $0.intValue >= 0 && $0.intValue <= 255 }),
+              let iv = Data(base64Encoded: nonce), iv.count == 12,
+              let sealed = Data(base64Encoded: ciphertext), sealed.count >= 16,
+              let box = try? AES.GCM.SealedBox(nonce: AES.GCM.Nonce(data: iv),
+                                              ciphertext: sealed.dropLast(16), tag: sealed.suffix(16)),
+              let clear = try? AES.GCM.open(box, using: SymmetricKey(data: Data(bytes.map { $0.uint8Value }))),
+              let json = String(data: clear, encoding: .utf8) else { return nil }
+        return json as NSString
+    }
+
     @objc(sessionPublicKeyP256:)
     func sessionPublicKeyP256(_ encoded: String) -> NSString? {
         guard let scalar = Data(base64Encoded: encoded), scalar.count == 32,
