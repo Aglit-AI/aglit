@@ -967,7 +967,8 @@ export function buildMobileWebViewBridgeScript(params: any): string {
       if (viewport) {
         viewport.setAttribute(
           'content',
-          'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover'
+          // Pinch zoom stays enabled for low-vision users (WCAG 1.4.4 Resize Text).
+          'width=device-width, initial-scale=1, viewport-fit=cover'
         );
       }
       var mobileComposerValues =
