@@ -537,13 +537,35 @@ export class PausedToolService {
     return this.executionOwners.has(toolExecutionId);
   }
 
-  /** Only an active tool waiter would be lost by replacing this process. */
-  hasLiveToolApproval(): boolean {
+  /**
+   * Only an active tool waiter would be lost by replacing this process.
+   * `askedWithinMs` counts only requests made that recently, so one request
+   * nobody answers cannot hold an update restart for days.
+   */
+  hasLiveToolApproval(askedWithinMs?: number): boolean {
+    return this.liveToolApprovals(askedWithinMs).length > 0;
+  }
+
+  /** Live tool waits older than `askedAtLeastMsAgo`: an update restart disconnects them. */
+  overdueLiveToolApprovals(askedAtLeastMsAgo: number): Array<{ id: string; sessionId?: string; toolName: string; requestedAt: string }> {
+    const recent = new Set(this.liveToolApprovals(askedAtLeastMsAgo).map(entry => entry.id));
+    return this.liveToolApprovals().filter(entry => !recent.has(entry.id))
+      .map(entry => ({ id: entry.id, sessionId: entry.sessionId, toolName: entry.toolName, requestedAt: entry.requestedAt }));
+  }
+
+  private liveToolApprovals(askedWithinMs?: number): PendingApprovalEntry[] {
+    const live: PendingApprovalEntry[] = [];
     for (const id of this.executionOwners) {
       const entry = this.pendingApprovals.get(id);
-      if (entry?.status === 'pending' && entry.pausedType !== 'manual' && !entry.userInputRequest) return true;
+      if (entry?.status !== 'pending' || entry.pausedType === 'manual' || entry.userInputRequest) continue;
+      if (askedWithinMs !== undefined) {
+        // An unreadable request time counts as recent: never drop a wait on bad data.
+        const askedAt = Date.parse(entry.requestedAt || '');
+        if (Number.isFinite(askedAt) && Date.now() - askedAt > askedWithinMs) continue;
+      }
+      live.push(entry);
     }
-    return false;
+    return live;
   }
 
   public resolvePendingApproval(
