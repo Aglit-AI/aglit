@@ -269,8 +269,10 @@ export async function requestPrivateDevice(deps: {
           encryptionPublicKey,encryptionKeyAlgorithm:'ECDH-P256',...verification};
         // At bootstrap there is no remote session yet. Bind the same v2 proof
         // to the fresh bootstrap nonce and the exact destination instead.
+        // Sign it with the enrolled key every time: the relay refuses an unsigned bootstrap
+        // from a session bound to this computer (Joe's handoffs, 2026-12-14: peer_proof_missing).
         const projectProof: Record<string, string> = {};
-        if (deps.nativeDeviceOnly) {
+        {
           const timestamp = String(Date.now());
           const data = await remoteRequestProofData(payload, requestNonce, {
             version: '2', timestamp, method: 'POST', path: bootstrapUrl.pathname + bootstrapUrl.search, sessionToken: requestNonce,
