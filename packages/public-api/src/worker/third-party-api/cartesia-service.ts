@@ -109,7 +109,9 @@ export class CartesiaService {
       headers.get('cartesia-version') || this.env.CARTESIA_API_VERSION || DEFAULT_CARTESIA_VERSION
     );
     const cartesiaVersion = headers.get('cartesia-version') || DEFAULT_CARTESIA_VERSION;
-    const shouldCacheTtsBytes = requestUrl.pathname === '/cartesia/tts/bytes';
+    const tts = requestUrl.pathname === '/cartesia/tts/bytes';
+    const privateTake = tts && /(?:^|,)\s*no-store\s*(?:,|$)/i.test(request.headers.get('cache-control') ?? '');
+    const shouldCacheTtsBytes = tts && !privateTake;
     const cache = shouldCacheTtsBytes ? getDefaultCache() : null;
     const cacheRequest = cache ? await buildTtsCacheRequest(request, body, cartesiaVersion) : null;
 
@@ -133,7 +135,10 @@ export class CartesiaService {
     });
 
     const responseHeaders = copyResponseHeaders(upstream.headers);
-    if (shouldCacheTtsBytes && upstream.ok) {
+    if (privateTake) {
+      responseHeaders.set('cache-control', 'private, no-store');
+      responseHeaders.set('x-aglit-cache', 'bypass');
+    } else if (shouldCacheTtsBytes && upstream.ok) {
       responseHeaders.set('cache-control', `public, max-age=${CARTESIA_TTS_CACHE_TTL_SECONDS}`);
       responseHeaders.set('x-aglit-cache', 'miss');
     }
