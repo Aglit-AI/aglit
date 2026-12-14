@@ -159,9 +159,21 @@ function pipelineInventory(project: Project, identityKey: unknown, account: unkn
       // The query key binds the account, session epoch, project and roster.
       // A successful empty list, a transfer or an ambiguous owner retires the
       // previous notice. Unrelated offline devices cannot resurrect it.
-      const prior = client.getQueryData<{ snapshots: ReleaseNoticeSnapshot[] }>(queryKey)?.snapshots ?? [];
+      const cached = client.getQueryData<{ snapshots: ReleaseNoticeSnapshot[];
+        pipelines?: Array<{ releaseComputer: Computer; admissionHold?: unknown }> }>(queryKey);
+      const prior = cached?.snapshots ?? [];
       const controllerKey = (computer: Computer) => JSON.stringify([computer.deviceId, computer.employeeId]);
       const failedComputers = project.pipelineComputers.filter((_, index) => results[index].status === 'rejected');
+      // Every team computer is asked, but only a pipeline's controller holds its releases.
+      // One slow or outdated computer that runs no pipeline left "Some release notifications
+      // couldn't be checked" up all day (Staging, 2026-12-14). A missed answer counts only
+      // when it came from a known controller, or when no live controller answered at all.
+      const knownControllers = new Set([...prior.map(snapshot => snapshot.controller),
+        ...(cached?.pipelines ?? []).filter(pipeline => !pipeline.admissionHold)
+          .map(pipeline => controllerKey(pipeline.releaseComputer))]);
+      const liveController = resolved.some(pipeline => !pipeline.admissionHold);
+      const missedController = failedComputers.some(computer => knownControllers.has(controllerKey(computer))) ||
+        (!liveController && failedComputers.length > 0);
       const failed = new Set(failedComputers.map(controllerKey));
       const retained = prior.filter(({ pipelineId, controller }) => {
         if (ambiguous.has(pipelineId)) return false;
@@ -182,7 +194,7 @@ function pipelineInventory(project: Project, identityKey: unknown, account: unkn
           notice: { kind, key, title, deviceId, requestedAt } });
       }
       return { snapshots, retained, pipelines: resolved, permissions: { manage: resolved.some(pipeline => pipeline.canPromote) },
-        failedComputers, unavailable: missingController || ambiguous.size > 0 || failedComputers.length > 0 };
+        failedComputers, unavailable: missingController || ambiguous.size > 0 || missedController };
     },
   };
 }
