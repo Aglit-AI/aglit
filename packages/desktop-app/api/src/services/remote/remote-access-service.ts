@@ -1767,6 +1767,43 @@ export class RemoteAccessService extends EventEmitter {
     );
     this.loadPersistedPublicChatSessionsFromDisk();
     this.initializeTunnelEventHandlers();
+    this.restorePrivateWorkerIdentityPublicKey();
+  }
+
+  /** Where the private account server's signing key is kept between launches. */
+  private get privateWorkerIdentityKeyPath(): string {
+    return path.join(this.storageManager.userDataPath, 'private-account-server-signing-key.json');
+  }
+
+  /**
+   * Trust the key learned on the previous launch until discovery answers again. The API
+   * starts answering before discovery finishes; in that gap every request the account
+   * server had signed was refused, and an open Console read the refusal as "This device
+   * connection needs to be verified again" on each app update.
+   */
+  private restorePrivateWorkerIdentityPublicKey(): void {
+    if (selectedAccountServerOrigin() || !this.canDiscoverPrivateEnvironmentTransport()) return;
+    try {
+      const saved = JSON.parse(fs.readFileSync(this.privateWorkerIdentityKeyPath, 'utf8')) as { origin?: unknown; key?: unknown };
+      if (saved.origin !== new URL(this.managementServiceUrl).origin) return;
+      setDefaultPrivateWorkerIdentityPublicKey(saved.key);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+      console.warn('[RemoteAccess] Saved account server signing key could not be restored', {
+        reason: String(error instanceof Error ? error.message : error).slice(0, 200) });
+    }
+  }
+
+  private rememberPrivateWorkerIdentityPublicKey(origin: string, key: string): void {
+    try {
+      const file = this.privateWorkerIdentityKeyPath, next = JSON.stringify({ origin, key });
+      try { if (fs.readFileSync(file, 'utf8') === next) return; } catch { /* Written below. */ }
+      fs.writeFileSync(file + '.tmp', next, { mode: 0o600 });
+      fs.renameSync(file + '.tmp', file);
+    } catch (error) {
+      console.warn('[RemoteAccess] Account server signing key could not be saved', {
+        reason: String(error instanceof Error ? error.message : error).slice(0, 200) });
+    }
   }
 
   /** Registration names depend on the initialized employee profile service. */
@@ -2047,6 +2084,7 @@ export class RemoteAccessService extends EventEmitter {
     if (origin !== new URL(this.managementServiceUrl).origin) throw Error('Account server changed during transport discovery');
     if (!selectedAccountServerOrigin() && this.canDiscoverPrivateEnvironmentTransport() && deploymentMode === 'self-hosted') {
       setDefaultPrivateWorkerIdentityPublicKey(workerIdentityPublicKey);
+      this.rememberPrivateWorkerIdentityPublicKey(origin, workerIdentityPublicKey as string);
     }
     if (deploymentMode === 'self-hosted' && deviceTransport?.provider === 'relay')
       return { origin, provider: 'relay' };
