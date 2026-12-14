@@ -309,11 +309,24 @@ export class OnDeviceComputer {
     this.selectedProvider = provider; this.providerConnected = false; this.adapter.clear();
     bindNativeCodexAccount(this.storage.providerNamespace, provider);
   }
+  private providerCheck?: { current(): boolean; result: Promise<boolean> };
   async providerStatus() {
-    const provider = this.selectedProvider;
-    const connected = await this.adapter.connected(undefined, {});
-    if (provider !== this.selectedProvider) return false;
-    this.providerConnected = connected; return connected;
+    // Startup, voice discovery and the first message can overlap. Share one
+    // account check only for the same provider, model and connection.
+    if (this.providerCheck?.current()) return this.providerCheck.result;
+    const provider = this.selectedProvider, selection = this.modelSelection, shared = this.sharedModels;
+    const preview = this.localProviderPreview;
+    const current = () => provider === this.selectedProvider && selection === this.modelSelection &&
+      shared === this.sharedModels && preview === this.localProviderPreview;
+    const result: Promise<boolean> = this.adapter.connected(undefined, {}).then(connected => {
+      if (!current() || this.providerCheck?.result !== result) return false;
+      this.providerConnected = connected;
+      return connected;
+    }).finally(() => {
+      if (this.providerCheck?.result === result) this.providerCheck = undefined;
+    });
+    this.providerCheck = { current, result };
+    return result;
   }
   async updateCodexMemory(input: { name: string; text: string; expectedText: string }) {
     if (this.activeTurn || this.providerBusy) throw new Error('Wait for the current operation before editing memories');
@@ -529,6 +542,7 @@ export class OnDeviceComputer {
   }
   async disconnect() {
     if (this.activeTurn || this.providerBusy) throw new Error('Stop the current operation first');
+    this.providerCheck = undefined;
     await this.adapter.disconnect(); this.providerConnected = false; this.adapter.clear();
   }
 
