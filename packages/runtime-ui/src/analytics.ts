@@ -59,6 +59,26 @@ interface AnalyticsEvent {
 
 type AnalyticsPayload = Record<string, any>;
 
+/**
+ * One line that names the kind of provider failure without identifying anyone.
+ * Provider text can carry project names, URLs, account ids and local paths.
+ */
+function providerErrorSummary(text: string | undefined): string | undefined {
+  if (!text) return undefined;
+  const summary = text
+    .replace(/https?:\/\/\S+/g, '<url>')
+    .replace(/\S+@\S+/g, '<email>')
+    .replace(/"[^"]*"|\u201c[^\u201d]*\u201d|\[[^\]]*\]|\{[^}]*\}/g, '<name>')
+    .replace(/(?:[A-Za-z]:)?[\\/][^\n.,;:]*/g, '<path>')
+    .replace(/\b[0-9a-f]{8,}(?:-[0-9a-f]+)*\b/gi, '<id>')
+    .replace(/\d{4,}/g, 'N')
+    .replace(/[^\x20-\x7e]+/g, ' ')
+    .replace(/[*_`#]+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return summary ? summary.slice(0, 100) : undefined;
+}
+
 class AnalyticsService {
   private baseUrl = DESKTOP_ANALYTICS_BASE_URL;
   private isEnabled = true;
@@ -771,7 +791,14 @@ class AnalyticsService {
     if (!this.isEnabled) return;
 
     const category = errorType === 'provider_quota_exceeded' ? errorType : 'provider_error';
-    this.sendToGtag('provider_error', { error_type: category });
+    this.sendToGtag('provider_error', {
+      error_type: category,
+      provider_name: provider.slice(0, 40),
+      model_name: options?.model?.slice(0, 60),
+      error_status: options?.errorStatus,
+      error_code: options?.errorCode ? providerErrorSummary(options.errorCode) : undefined,
+      error_message: providerErrorSummary(options?.message || options?.detail || options?.errorReason),
+    });
 
     if (isAnalyticsDebugLoggingEnabled()) {
       console.log('Analytics:', {
