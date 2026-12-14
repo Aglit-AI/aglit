@@ -233,7 +233,7 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
   async function status(includeRepairActivity = false) {
     const [config, access, current, requireTwoFactor] = await Promise.all([
       settings.getSettings(),
-      remote.getUserRemoteAccessInfo({ repairManagedTunnel: false }),
+      remote.getUserRemoteAccessInfo(),
       account().catch(() => null),
       settings.isAnywhereAccessTwoFactorRequired(),
     ]);

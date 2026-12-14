@@ -54,7 +54,7 @@ export function initializeMiniComputerCli(
     const current=data&&OAuthStorageHelper.getExplicitCurrentSession(data);
     const email=current?.session.isActive&&Date.parse(current.session.expiresAt)>Date.now()&&Date.parse(current.tokens.expiresAt)>Date.now()?current.user.email:null;
     const access=email&&config.enableAnywhereAccess===true
-      ?await remote.getUserRemoteAccessInfo({repairManagedTunnel:false}):null;
+      ?await remote.getUserRemoteAccessInfo():null;
     return {
     product:'Aglit Mini Computer', running:true, pid:process.pid, version:app.getVersion(),
     bootstrapVersion:1,sourceCommit:getDesktopBuildInfo()?.gitCommit||null,fingerprint:getDesktopBuildInfo()?.fingerprint||null,

@@ -93,14 +93,12 @@ export class RegistrationError extends Error {
 // without starting an API runtime or importing unrelated native integrations.
 import {
   getDetailedDeviceInfo,
-  getManagedRemoteAccessDeviceOverrides,
   getRegisteredComputerDisplayName,
   type RegisteredDevicePlatform,
   type RegisteredDeviceSpecs,
 } from './registered-device-info';
 export {
   getDeviceInfo,
-  getManagedRemoteAccessDeviceOverrides,
   getDetailedDeviceInfo,
   sanitizeRegisteredDeviceModelText,
   type RegisteredDevicePlatform,
@@ -753,10 +751,6 @@ export class RemoteAccessService extends EventEmitter {
       return false;
     }
 
-    if (this.isManagedRemoteAccessRuntime()) {
-      return true;
-    }
-
     try {
       if (typeof this.storageManager.get !== 'function') {
         return false;
@@ -775,16 +769,6 @@ export class RemoteAccessService extends EventEmitter {
       await this.getPrimaryUserId(),
       await this.getFallbackAnywhereAccessUserId(),
     ];
-
-    if (this.isManagedRemoteAccessRuntime()) {
-      for (const candidate of candidates) {
-        const normalizedCandidate = typeof candidate === 'string' ? candidate.trim() : '';
-        if (normalizedCandidate) {
-          return normalizedCandidate;
-        }
-      }
-      return 'default-user';
-    }
 
     for (const candidate of candidates) {
       if (await this.getStoredUserAnywhereAccessEnabled(candidate)) {
@@ -893,14 +877,6 @@ export class RemoteAccessService extends EventEmitter {
     }
   }
 
-  private isManagedRemoteAccessRuntime(): boolean {
-    return (
-      process.env.AGLIT_MANAGED_DEVICE === '1' &&
-      this.hasPackagedRuntimeClaim() &&
-      process.env.AGLIT_RUNTIME_MODE !== 'development'
-    );
-  }
-
   private hasPackagedRuntimeClaim(): boolean {
     if (process.env.AGLIT_IS_PACKAGED === '1') {
       return true;
@@ -927,7 +903,7 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   private tunnelDiagnosticsEnabled(): boolean {
-    return USER_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS_ENABLED || this.isManagedRemoteAccessRuntime();
+    return USER_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS_ENABLED;
   }
 
   private isTunnelProcessAlive(
@@ -1025,17 +1001,7 @@ export class RemoteAccessService extends EventEmitter {
     const developmentDeviceId = nativeComputer || miniComputer ? null : resolveDevelopmentSquadRoutingDeviceId(this.storageManager.userDataPath);
     if (developmentDeviceId && !nativeComputer) return developmentDeviceId;
     const systemSettingsService = await this.resolveSystemSettingsService();
-    const rawManagedOverrides = getManagedRemoteAccessDeviceOverrides();
-    const managedOverrides: ReturnType<typeof getManagedRemoteAccessDeviceOverrides> =
-      rawManagedOverrides.deviceId && !this.isManagedRemoteAccessRuntime()
-        ? (() => {
-            this.log(
-              `⚠️ [RemoteAccess] Ignoring managed remote access device override outside packaged managed runtime: ${rawManagedOverrides.deviceId}`
-            );
-            return {};
-          })()
-        : rawManagedOverrides;
-    let remoteAccessDeviceId = managedOverrides.deviceId ?? '';
+    let remoteAccessDeviceId = '';
     if (systemSettingsService) {
       const boundIdentity = nativeComputer || miniComputer;
       const savedId = await systemSettingsService.getSetting<string>('remoteAccessDeviceId')
@@ -1044,8 +1010,6 @@ export class RemoteAccessService extends EventEmitter {
           if (boundIdentity) throw error;
           return '';
         });
-      if (nativeComputer && remoteAccessDeviceId && savedId && remoteAccessDeviceId !== savedId)
-        throw Error('Managed device override conflicts with the native enrollment');
       remoteAccessDeviceId ||= savedId;
       if (miniComputer) {
         remoteAccessDeviceId = await this.resolveMiniComputerDeviceId(systemSettingsService, remoteAccessDeviceId);
@@ -1339,8 +1303,7 @@ export class RemoteAccessService extends EventEmitter {
 
       const removed = await this.storageManager.get<{deviceId:string}>('remote-access/removed-employees',userId);
       if (removed?.deviceId === (await this.getRegisteredDeviceIdentity()).deviceId) { await this.stopUserRemoteAccessRuntime(); return; }
-      const managedRuntime = this.isManagedRemoteAccessRuntime();
-      const isEnabled = managedRuntime || (await this.getUserRemoteAccessSetting(userId));
+      const isEnabled = await this.getUserRemoteAccessSetting(userId);
       const hasAnywhereAccess = isEnabled || (await this.anyUserHasAnywhereAccessEnabled());
       shouldKeepRetrying = hasAnywhereAccess;
       this.agentTunnelProvisioningAllowed = hasAnywhereAccess;
@@ -1438,10 +1401,6 @@ export class RemoteAccessService extends EventEmitter {
         return false;
       }
 
-      if (this.isManagedRemoteAccessRuntime()) {
-        return true;
-      }
-
       const { container } = await import('tsyringe');
       if (!container.isRegistered('UserInformationService')) {
         const fallbackUserId = await this.resolveUserRemoteAccessOwnerId();
@@ -1512,7 +1471,7 @@ export class RemoteAccessService extends EventEmitter {
     }
   }
 
-  async getUserRemoteAccessInfo(options: { repairManagedTunnel?: boolean } = {}): Promise<{
+  async getUserRemoteAccessInfo(): Promise<{
     enabled: boolean;
     tunnelUrl: string | null;
   }> {
@@ -1528,23 +1487,12 @@ export class RemoteAccessService extends EventEmitter {
         ? origin + '/remote-access?deviceId=' + encodeURIComponent(await this.getRegisteredDeviceId()) : null };
     }
     if(companyOrigin && !this.privateEnvironmentOrigin())return {enabled:systemEnabled,tunnelUrl:systemEnabled&&this.companyRelay?.origin===companyOrigin&&this.companyRelay.transport.connected?companyOrigin+'/remote-access?deviceId='+encodeURIComponent(await this.getRegisteredDeviceId()):null};
-    if (!systemEnabled && !this.isManagedRemoteAccessRuntime()) {
+    if (!systemEnabled) {
       return { enabled: false, tunnelUrl: null };
     }
 
     try {
-      const enabled =
-        this.isManagedRemoteAccessRuntime() || !userId
-          ? true
-          : await this.getUserRemoteAccessSetting(userId);
-      if (
-        options.repairManagedTunnel !== false &&
-        this.isManagedRemoteAccessRuntime() &&
-        enabled &&
-        this.userRemoteAccessTunnel?.info?.status !== 'active'
-      ) {
-        await this.ensureUserRemoteAccessForOwner();
-      }
+      const enabled = !userId ? true : await this.getUserRemoteAccessSetting(userId);
       const developmentOrigin = this.privateEnvironmentOrigin();
       if (developmentOrigin) return { enabled, tunnelUrl:
         enabled && userId === this.userRemoteAccessUserId && this.privateDevelopmentReachable ? developmentOrigin : null };
@@ -2168,7 +2116,7 @@ export class RemoteAccessService extends EventEmitter {
    * every 5 min, so its owner's Console shows "Signed out" and a Notification
    * asks for a sign-in here instead of a generic offline. Reports nothing else. */
   private async reportAccountSignedOut(): Promise<void> {
-    if (this.isManagedRemoteAccessRuntime() || Date.now() - this.accountSignedOutReportedAt < 5 * 60_000) return;
+    if (Date.now() - this.accountSignedOutReportedAt < 5 * 60_000) return;
     this.accountSignedOutReportedAt = Date.now();
     const deviceId = await this.getRegisteredDeviceId();
     const appKey = await this.getOrGenerateAppRSAKeypair();
@@ -6847,8 +6795,6 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   private async assertAnywhereAccessSubscription(userId: string): Promise<void> {
-    // Fleet connectors serve shared teams and retain their existing signed-device lifecycle.
-    if (this.isManagedRemoteAccessRuntime()) return;
     if (!await this.hasAnywhereAccessSubscription(userId))
       throw new RegistrationError('Anywhere Access requires an active Aglit account trial, a verified subscription, or accepted team membership.', false);
   }
@@ -6979,7 +6925,7 @@ export class RemoteAccessService extends EventEmitter {
     }
     // Enroll the public key through the signed-in owner before asking for a connector.
     // Existing unattended runtimes renew with their already-enrolled device proof.
-    if (!this.isManagedRemoteAccessRuntime()) await this.refreshUserRemoteAccessDevice(userId, registeredDevice);
+    await this.refreshUserRemoteAccessDevice(userId, registeredDevice);
     const deviceTunnel = await this.requestUserRemoteAccessTunnelToken(registeredDevice);
 
     const localPort = this.tunnelConfig.localPort;
@@ -7491,7 +7437,7 @@ export class RemoteAccessService extends EventEmitter {
       if (enableAnywhereAccess) {
         await this.storageManager.put('remote-access/removed-employees',userId,{deviceId:null});
         // Account enrollment is independent of the optional network connector.
-        if (!this.isManagedRemoteAccessRuntime()) await this.refreshUserRemoteAccessDevice(userId);
+        await this.refreshUserRemoteAccessDevice(userId);
         if (!selectedAccountServerOrigin() && !this.remoteInfraConfig.features.tunnelsEnabled &&
             !this.privateEnvironmentOrigin() && !this.canDiscoverPrivateEnvironmentTransport()) return { success: true, user };
         if (!this.ensureWorkerModeEnabled('update user remote access setting')) {
@@ -7749,8 +7695,7 @@ export class RemoteAccessService extends EventEmitter {
 
     this.userRemoteAccessUserId = userId;
 
-    const managedRuntime = this.isManagedRemoteAccessRuntime();
-    const anywhereEnabled = managedRuntime || (await this.getUserRemoteAccessSetting(userId));
+    const anywhereEnabled = await this.getUserRemoteAccessSetting(userId);
     if (!anywhereEnabled) {
       this.log(
         `ℹ️ Skipping user remote access tunnel setup for ${userId}; anywhere access flag is disabled`
@@ -7834,17 +7779,10 @@ export class RemoteAccessService extends EventEmitter {
   private async requestUserRemoteAccessTunnelToken(
     registeredDevice: RegisteredRemoteAccessDeviceInfo
   ): Promise<DeviceTunnelTokenResponse> {
-    const explicitManagedDeviceId =
-      process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() ||
-      process.env.AGLIT_MANAGED_DEVICE_ID?.trim() ||
-      '';
-    if (
-      explicitManagedDeviceId &&
-      registeredDevice.deviceId === explicitManagedDeviceId &&
-      !this.isManagedRemoteAccessRuntime()
-    ) {
+    const launchDeviceId = process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() || '';
+    if (launchDeviceId && registeredDevice.deviceId === launchDeviceId) {
       throw new RegistrationError(
-        'Refusing to request a managed device tunnel token outside packaged managed runtime',
+        'Refusing to request a device tunnel token for a device id supplied at launch',
         false
       );
     }
@@ -7856,12 +7794,9 @@ export class RemoteAccessService extends EventEmitter {
       timestamp,
       appRSAKeypair.privateKey
     ).signature;
-    const managedDeviceRuntime = process.env.AGLIT_MANAGED_DEVICE === '1';
     const runtimeMode =
-      managedDeviceRuntime || this.isManagedRemoteAccessRuntime()
-        ? 'production'
-        : process.env.AGLIT_RUNTIME_MODE ||
-          (process.env.NODE_ENV === 'production' ? 'production' : 'development');
+      process.env.AGLIT_RUNTIME_MODE ||
+      (process.env.NODE_ENV === 'production' ? 'production' : 'development');
     const appVersion =
       (process.env.AGLIT_APP_VERSION || process.env.npm_package_version || '').trim() || undefined;
 
@@ -7889,9 +7824,8 @@ export class RemoteAccessService extends EventEmitter {
           deviceName: registeredDevice.deviceName,
           localPort: this.tunnelConfig.localPort,
           runtimeMode,
-          isPackaged: managedDeviceRuntime || this.hasPackagedRuntimeClaim(),
-          managedDevice: managedDeviceRuntime,
-          runtimeInstanceId: this.debugInstanceId || 'managed-runtime',
+          isPackaged: this.hasPackagedRuntimeClaim(),
+          runtimeInstanceId: this.debugInstanceId || 'desktop-runtime',
           ...(appVersion ? { appVersion } : {}),
         },
         mcpServerInfo: {
@@ -7980,11 +7914,10 @@ export class RemoteAccessService extends EventEmitter {
       (process.env.AGLIT_APP_VERSION || process.env.npm_package_version || '').trim() || undefined;
 
     const appKey = await this.getOrGenerateAppRSAKeypair();
-    const managedRuntime = this.isManagedRemoteAccessRuntime();
     const registrationScope = JSON.stringify([this.managementServiceUrl, userId, deviceId, appKey.fingerprint]);
     const conflict = this.userRemoteAccessRegistrationConflict;
     // Startup and private-route recovery can call this method outside the presence timer.
-    if (!managedRuntime && conflict?.scope === registrationScope && Date.now() < conflict.retryAt) return;
+    if (conflict?.scope === registrationScope && Date.now() < conflict.retryAt) return;
 
     const { readDeviceDirectoryInventory } = await import('../devices/device-directory-publication');
     // Unavailable owner admission must not erase the last published inventory.
@@ -8003,7 +7936,7 @@ export class RemoteAccessService extends EventEmitter {
     };
 
     const signature = JSON.stringify([userId, appKey.fingerprint, remoteDeviceRegistrationSignature(registrationPayload)]);
-    const needsRegistration = !managedRuntime && this.userRemoteAccessRegistrationSignature !== signature;
+    const needsRegistration = this.userRemoteAccessRegistrationSignature !== signature;
     if (needsRegistration) {
       this.log(`📡 Registering device with API: deviceId=${deviceId}, deviceName=${deviceName}`);
     }
@@ -8017,27 +7950,7 @@ export class RemoteAccessService extends EventEmitter {
     }
 
     try {
-      // A managed runtime must continue reporting while no human is logged in.
-      // Authenticate its existing device key through the consolidated boundary.
-      const response = managedRuntime
-        ? await (async () => {
-            const appKey = await this.getOrGenerateAppRSAKeypair();
-            const target = new URL(
-              'devices/heartbeat',
-              `${this.managementServiceUrl.replace(/\/+$/, '')}/`
-            );
-            return signedManagedDeviceRequest({
-              baseUrl: target.origin,
-              path: target.pathname,
-              method: 'POST',
-              deviceId,
-              privateKey: appKey.privateKey,
-              body: { platform, specs, ...(attachedDevices !== undefined ? { attachedDevices } : {}) },
-              fetchImpl: (await getFetch()) as typeof fetch,
-              timeoutMs: 10_000,
-            }) as Promise<{ success: boolean; totalDevices?: number }>;
-          })()
-        : needsRegistration
+      const response = needsRegistration
           ? await this.callManagementService<{ success: boolean; totalDevices?: number }>(
               'users/me/devices', registrationPayload
             )
@@ -8159,10 +8072,6 @@ export class RemoteAccessService extends EventEmitter {
       if (!systemEnabled) {
         return false;
       }
-      if (this.isManagedRemoteAccessRuntime()) {
-        return true;
-      }
-
       if (typeof this.storageManager.get !== 'function') {
         return false;
       }

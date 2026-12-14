@@ -80,7 +80,7 @@ async function inspect(profile,executable,pid=process.pid){
  const binaryIdentity=process.platform==='win32'?await windowsBinaryIdentity(executable,binary,native.security):fileStamp(binary);
  return {profile,executable:fs.realpathSync(executable),pid,birth:native.birth,owner:native.owner,stamp:JSON.stringify([dirs,stamp,binaryIdentity,crypto.createHash('sha256').update(bytes).digest('hex')])};
 }
-function nativeApp(){const app=require('electron').app;if(!app||process.type!=='browser'||!app.isPackaged||!app.isReady()||!app.hasSingleInstanceLock()||!process.argv.includes('--computer-use')||['AGLIT_DEPLOY_GENERATION_ID','AGLIT_SUPERVISED_GENERATION','AGLIT_RUNTIME_SUPERVISOR_PORT','AGLIT_MANAGED_DEVICE_ID','AGLIT_REMOTE_ACCESS_DEVICE_ID'].some(key=>!!process.env[key])||process.env.AGLIT_LOCAL_GUEST==='1'||process.env.AGLIT_MANAGED_DEVICE==='1')throw Error('Verified installed Computer Use primary required');return app;}
+function nativeApp(){const app=require('electron').app;if(!app||process.type!=='browser'||!app.isPackaged||!app.isReady()||!app.hasSingleInstanceLock()||!process.argv.includes('--computer-use')||['AGLIT_DEPLOY_GENERATION_ID','AGLIT_SUPERVISED_GENERATION','AGLIT_RUNTIME_SUPERVISOR_PORT','AGLIT_REMOTE_ACCESS_DEVICE_ID'].some(key=>!!process.env[key])||process.env.AGLIT_LOCAL_GUEST==='1')throw Error('Verified installed Computer Use primary required');return app;}
 /** Called only at the native bootstrap's verified installation boundary. */
 async function mount(profile){
  if(mounted)throw Error('Computer Use scheduler owner already mounted');

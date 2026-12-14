@@ -222,7 +222,7 @@ async function dispatch(request: ControlRequest, permissionSignal?: AbortSignal)
   const localAction = String((request.body as { action?: unknown } | undefined)?.action);
   const vmCli = Object.hasOwn(vmCliControlFields, localAction);
   if (vmCli || Object.hasOwn(computerControlFields, localAction)) {
-    if (state.miniComputerControl || process.env.AGLIT_LOCAL_GUEST === '1' || process.env.AGLIT_MANAGED_DEVICE === '1')
+    if (state.miniComputerControl || process.env.AGLIT_LOCAL_GUEST === '1')
       throw Error('The computers catalog is only available in the owning Desktop runtime.');
     if (request.method !== 'POST' || request.path !== COMPUTER_USE_CONTROL_PATH ||
       Object.keys(request).some(key => !['method', 'path', 'body', 'params', 'headers'].includes(key)) ||
@@ -248,7 +248,7 @@ async function dispatch(request: ControlRequest, permissionSignal?: AbortSignal)
       throw Error('This command is not available on a VM computer');
     return state.miniComputerControl(input, permissionSignal);
   }
-  if (!process.argv.includes('--computer-use') || process.env.AGLIT_MANAGED_DEVICE === '1' || process.env.AGLIT_LOCAL_GUEST === '1' || !nativeControl || !accessControl)
+  if (!process.argv.includes('--computer-use') || process.env.AGLIT_LOCAL_GUEST === '1' || !nativeControl || !accessControl)
     throw new Error('This runtime is not an initialized Computer Use installation');
   if (request.method !== 'POST' || request.path !== COMPUTER_USE_CONTROL_PATH ||
       Object.keys(request).some(key => !['method', 'path', 'body', 'params', 'headers'].includes(key)) ||

@@ -212,7 +212,6 @@ export function resolveNotificationSessionScope(
       ]));
   const deviceId =
     process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() ||
-    process.env.AGLIT_MANAGED_DEVICE_ID?.trim() ||
     readInstalledEmployeeIdentity(storageManager.userDataPath)?.deviceId ||
     undefined;
   return {

@@ -27,6 +27,7 @@ import { getConfiguredTeamId } from '../remote/configured-team';
 import { teamTaskIds } from './team-task-ids';
 import { broadcastSessionEventGlobally, emitEventToSession } from '../chat/chat-orchestrator-service';
 import { ensureCanonicalStandupChat, stableStandupTitle } from '@aglit-ai/runtime-api/node/conversations/canonical-standup-chat';
+import { readInstalledEmployeeIdentity } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { getAgentSessionPath, resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 import { ensureSessionTimeline } from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 import { writeSessionConfigFile } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
@@ -2410,10 +2411,7 @@ export class TaskService {
     // migration and pruning outside the task-reconciliation batch would otherwise let a single
     // minute-timer callback perform an unbounded number of storage mutations before yielding.
     if (!checkpoint.legacyCompletedAt) {
-      if (process.env.AGLIT_MANAGED_DEVICE === '1') {
-        checkpoint.legacyCompletedAt = new Date().toISOString();
-        await persistCheckpoint({ legacyCompletedAt: checkpoint.legacyCompletedAt });
-      } else {
+      {
         const legacyKeys = (await this.storageManager.list(TASK_DATABASE))
           .filter(
             key => !key.startsWith(TASK_KEY_PREFIX) && !key.startsWith(TASK_COUNTER_KEY_PREFIX)
@@ -3275,9 +3273,11 @@ export class TaskService {
   private async provisionHourlyReportChat(task: Task, onCreated?: () => void): Promise<Task> {
     if (task.reportHandoffPolicy !== 'hourly_persistent_chat') return task;
     const employeeId = getTaskDefinitionEmployeeId(task);
-    const deviceId = toTrimmedString(process.env.AGLIT_MANAGED_DEVICE_ID);
+    const deviceId =
+      toTrimmedString(process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID) ||
+      toTrimmedString(readInstalledEmployeeIdentity(this.storageManager.userDataPath)?.deviceId);
     if (!employeeId || !deviceId) {
-      throw new Error('Hourly report chat requires an owning agent and managed device');
+      throw new Error('Hourly report chat requires an owning agent and an enrolled device');
     }
     const chat = await ensureCanonicalStandupChat({
       taskId: task.id,

@@ -328,7 +328,6 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
     const rawDeviceId =
       metadataDeviceId ||
       process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() ||
-      process.env.AGLIT_MANAGED_DEVICE_ID?.trim() ||
       '';
     const deviceId = rawDeviceId.toLowerCase();
     if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(deviceId)) {

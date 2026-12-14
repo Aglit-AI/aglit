@@ -189,7 +189,7 @@ async function performModelProxy(args: Record<string, any>, context?: Parameters
   if (operation === 'credentials') return {action:'model_proxy',credentials:await service.credentials()};
   if (operation === 'list') {
     const config = await settings.getSettings();
-    const access = await container.resolve<RemoteAccessService>('RemoteAccessService').getUserRemoteAccessInfo({repairManagedTunnel:false});
+    const access = await container.resolve<RemoteAccessService>('RemoteAccessService').getUserRemoteAccessInfo();
     return {action:'model_proxy',snapshot:await service.snapshot(),anywhere_access:{
       enabled:config.enableAnywhereAccess === true,connected:config.enableAnywhereAccess === true && access.enabled && Boolean(access.tunnelUrl),
       require_two_factor:await settings.isAnywhereAccessTwoFactorRequired(),
