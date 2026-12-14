@@ -188,6 +188,17 @@ function settleCancelledSteps(run) {
   for (const command of run.commands) {
     if (!command.cancelRequestedAt) continue;
     for (const key of ['retryAt', 'capacityRetryAt', 'waitReason']) delete command[key];
+    // A newer commit cancels a step only on the belief that its runner has not started it,
+    // and a slow runner can keep that belief wrong until the step ends. A step that then
+    // succeeds was started: keep its result. Discarding it threw away every Windows build
+    // for a day and left Windows computers without a Staging update (Eglit, 2026-12-14).
+    const last = command.attempts.at(-1);
+    if (command.cancelRequestedBy?.via === 'latest-wins' && !run.cancelRequestedAt &&
+        last?.status === 'succeeded' && last.closureConfirmed === true) {
+      for (const key of ['cancelRequestedAt', 'cancelRequestedBy', 'reason']) delete command[key];
+      command.status = 'succeeded';
+      continue;
+    }
     if (command.attempts.every(attempt => attempt.closureConfirmed === true) &&
         !require('./pipeline-automatic-repair.cjs').isRepairActive(command.repair)) {
       command.status = 'skipped';
