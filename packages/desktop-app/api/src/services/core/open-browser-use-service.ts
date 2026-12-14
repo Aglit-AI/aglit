@@ -44,7 +44,7 @@ let browserWakeFailedAt = 0;
  * Nothing restarts either until Chrome sees a browser event, so an idle Chrome
  * stays disconnected. Start the registered extension and wait for its host
  * rather than fail the browser call. Calls share one attempt. */
-async function resolveBrowserConnection(): Promise<Connection> {
+export async function resolveBrowserConnection(): Promise<Connection> {
   const { host } = browserExtensionRuntime();
   const profile = PathManager.getUserDataPath();
   try { return await host.resolveConnection(profile); }
