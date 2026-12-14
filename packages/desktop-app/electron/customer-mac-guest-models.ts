@@ -124,7 +124,10 @@ export async function createCustomerMacGuestModelWorker(deps: {
       headers: { 'content-type': 'application/json', 'x-aglit-sdk-authorization': sdk.token,
         ...(poolModel ? { 'x-aglit-guest-pool-model': poolModel } : {}) }, body: JSON.stringify({ sessionId }),
       signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(8000)]) });
-    if (!response.ok) throw new Error('Actual configured guest session required');
+    if (!response.ok) {
+      const refusal = await response.json().catch(() => null) as { error?: unknown } | null;
+      throw new Error('Actual configured guest session required (' + response.status + ' ' + String(refusal?.error ?? '').slice(0, 80) + ')');
+    }
     const value = await response.json(); await live();
     const keys = poolModel ? 'deviceId,local_installation_id,sessionId' : 'local_installation_id,sessionId';
     if (!value || typeof value !== 'object' || Object.keys(value).sort().join(',') !== keys || !('local_installation_id' in value) || value.local_installation_id !== owner.installationId || !('sessionId' in value) || value.sessionId !== sessionId)
@@ -234,7 +237,15 @@ export async function createCustomerMacGuestModelWorker(deps: {
       const headers: Record<string, string> = {}; for (const name of ['content-type', 'cache-control']) { const value = result.response.headers.get(name); if (value) headers[name] = value; }
       res.writeHead(result.response.status, headers); if (result.response.body) await pipeline(Readable.fromWeb(result.response.body as any), res); else res.end();
     } finally { await result.release(); } } finally { bytes.fill(0); }
-  })().catch(() => { if (!res.headersSent) res.writeHead(503); res.end(); }); };
+  })().catch((error: unknown) => {
+    // An empty 503 reached the chat as "Unknown error" and left no trace of which check refused it.
+    const reason = String(error instanceof Error ? error.message : error).slice(0, 300);
+    console.warn('[CustomerMacGuestModels] Request unavailable', {
+      reason, method: req.method, path: (req.url ?? '').split('?')[0].slice(0, 120), status: 503, sent: res.headersSent });
+    if (res.headersSent) { res.end(); return; }
+    res.writeHead(503, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+    res.end(JSON.stringify({ error: { code: 'guest_model_unavailable', message: 'Guest model worker unavailable: ' + reason } }));
+  }); };
   let starting: Promise<void> | undefined;
   const abort = () => { lifetime.abort(); void close().catch(() => undefined); };
   const close = () => closing ??= (async () => {
