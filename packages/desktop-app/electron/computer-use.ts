@@ -16,6 +16,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { physicalComputerUseRoot } from './computer-use-environment';
 import { container } from 'tsyringe';
+import { TaskExecutionService } from '../api/src/services/task/task-execution-service';
 import { BaseRouter } from '../api/src/utils/base-router';
 import { FileStorageManager } from '../api/src/services/core/file-storage-manager';
 import { OAuthStorageHelper, type UnifiedOAuthStorage } from '../api/src/services/core/oauth-storage-schema';
@@ -373,7 +374,7 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
         });
       } finally { cancelApplicationRestart(); }
     },
-    quit: () => {
+    quit: async () => {
       // Schedule a relaunch only after provider retirement has succeeded.
       if (applicationRestartPending) {
         app.relaunch({ args: ['--computer-use'] });
@@ -382,6 +383,16 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
       app.emit('before-quit-for-update');
       // Cleanup can be blocked on an active tool. Bound the exit transition.
       setTimeout(() => app.exit(0), 5000);
+      // Providers have retired and this update is committed. Electron does not
+      // await will-quit listeners, so finish releasing our scheduler lease here.
+      try {
+        await Promise.race([
+          container.resolve(TaskExecutionService).stop('desktop-update'),
+          new Promise<void>(resolve => setTimeout(resolve, 1000).unref()),
+        ]);
+      } catch (error) {
+        console.warn('[ComputerUseUpdate] Scheduler shutdown failed', error);
+      }
       app.quit();
     },
   });

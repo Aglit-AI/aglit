@@ -1889,6 +1889,8 @@ export class TaskExecutionService {
       }
       return false;
     }
+    // A queued tick can finish its ownership checks after shutdown began.
+    if (this.disposed) return false;
     const acquired = await this.durableRuntime.acquireLease(
       this.leaseKey,
       this.leaseOwnerId,
@@ -1897,6 +1899,10 @@ export class TaskExecutionService {
     if (acquired && ownsInstalledComputerUsePrimary &&
         !(await computerUseSchedulerOwner.qualifies(PathManager.getUserDataPath()))) {
       await this.durableRuntime.releaseLease(this.leaseKey, this.leaseOwnerId);
+      return false;
+    }
+    if (this.disposed) {
+      if (acquired) await this.durableRuntime.releaseLease(this.leaseKey, this.leaseOwnerId);
       return false;
     }
     if (acquired && options.runRecovery !== false) {
@@ -3553,7 +3559,8 @@ export class TaskExecutionService {
     }
   }
 
-  stop(reason = 'shutdown'): void {
+  async stop(reason = 'shutdown'): Promise<void> {
+    if (this.disposed) return;
     appendTaskSchedulerDebugLog('stop', {
       reason,
       hadTimer: Boolean(this.taskTruthMaintenanceTimer),
@@ -3568,7 +3575,7 @@ export class TaskExecutionService {
     this.unsubscribePausedWaitChanges = null;
     this.pausedWaitSnapshot = null;
     this.userReplyWatches.close();
-    void this.durableRuntime.releaseLease(this.leaseKey, this.leaseOwnerId).catch(error => {
+    const released = this.durableRuntime.releaseLease(this.leaseKey, this.leaseOwnerId).catch(error => {
       appendTaskSchedulerDebugLog('stop.durable_lease_release_error', {
         error: error instanceof Error ? error.message : String(error),
       });
@@ -3581,6 +3588,7 @@ export class TaskExecutionService {
       clearInterval(this.taskTruthMaintenanceTimer);
       this.taskTruthMaintenanceTimer = null;
     }
+    await released;
     console.log('🛑 [TaskScheduler] Stopped');
   }
 
