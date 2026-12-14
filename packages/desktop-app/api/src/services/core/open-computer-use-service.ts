@@ -29,25 +29,52 @@ const record=(value:unknown):Value=>value&&typeof value==='object'&&!Array.isArr
 
 // Windows release signing changes the executable after the upstream hash check.
 // Match the same PE image as the builder and verify the packaged app's signer.
+// The signer check starts PowerShell, which took over 20 s on a demo VM (Joe) and
+// made every Computer Use action fail there. The helper's bytes are hashed on each
+// call, so one accepted image is remembered for this app process and only a new
+// image pays the check again.
+const verifiedWindowsHelpers = new Map<string, string>();
 async function signedWindowsHelper(file: string, bytes: Buffer, pin: string): Promise<boolean> {
   const pe = require('../../../../scripts/utils/pe-authenticode.cjs') as {
     signatureSize(bytes: Buffer): number;
     unsignedImageSha256(bytes: Buffer): string;
   };
   if (!pe.signatureSize(bytes) || pe.unsignedImageSha256(bytes) !== pin) return false;
+  const digest = createHash('sha256').update(bytes).digest('hex');
+  const key = JSON.stringify([process.execPath, file]);
+  if (verifiedWindowsHelpers.get(key) === digest) return true;
   const powershell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const command = `$ErrorActionPreference='Stop'
 $app=Get-AuthenticodeSignature -LiteralPath $env:AGLIT_VERIFY_DESKTOP
 $helper=Get-AuthenticodeSignature -LiteralPath $env:AGLIT_VERIFY_HELPER
-if ($app.Status -ne 'Valid' -or $helper.Status -ne 'Valid' -or
-    !$app.SignerCertificate -or !$helper.SignerCertificate -or
-    $app.SignerCertificate.Thumbprint -cne $helper.SignerCertificate.Thumbprint) { exit 1 }
+$same=[bool]($app.SignerCertificate -and $helper.SignerCertificate -and
+    $app.SignerCertificate.Thumbprint -ceq $helper.SignerCertificate.Thumbprint)
+if ($app.Status -ne 'Valid' -or $helper.Status -ne 'Valid' -or !$same) {
+  [Console]::Error.Write("app=$($app.Status) helper=$($helper.Status) sameSigner=$same"); exit 1 }
 (Get-FileHash -Algorithm SHA256 -LiteralPath $env:AGLIT_VERIFY_HELPER).Hash`;
-  const { stdout } = await promisify(execFile)(powershell, ['-NoProfile', '-NonInteractive', '-Command', command], {
-    windowsHide: true, timeout: 20_000, maxBuffer: 4096, encoding: 'utf8',
-    env: { SystemRoot: process.env.SystemRoot, WINDIR: process.env.WINDIR, AGLIT_VERIFY_DESKTOP: process.execPath, AGLIT_VERIFY_HELPER: file },
-  });
-  return stdout.trim().toLowerCase() === createHash('sha256').update(bytes).digest('hex');
+  const started = Date.now();
+  let stdout: string;
+  try {
+    ({ stdout } = await promisify(execFile)(powershell, ['-NoProfile', '-NonInteractive', '-Command', command], {
+      windowsHide: true, timeout: 120_000, maxBuffer: 4096, encoding: 'utf8',
+      env: { SystemRoot: process.env.SystemRoot, WINDIR: process.env.WINDIR, AGLIT_VERIFY_DESKTOP: process.execPath, AGLIT_VERIFY_HELPER: file },
+    }));
+  } catch (error) {
+    const failure = error as { killed?: boolean; code?: unknown; stderr?: unknown };
+    // Closed values only: Windows' own status names, never paths or the command.
+    const detail = /^app=\w+ helper=\w+ sameSigner=\w+$/.exec(String(failure.stderr ?? '').trim())?.[0];
+    console.error('[OpenComputerUse] Windows helper signature check failed', {
+      timedOut: failure.killed === true, exitCode: typeof failure.code === 'number' ? failure.code : undefined,
+      elapsedMs: Date.now() - started, detail });
+    throw Error(failure.killed === true
+      ? 'Windows took longer than two minutes to check the Computer Use helper signature. Try again.'
+      : 'Windows did not accept the Computer Use helper signature' + (detail ? ' (' + detail + ').' : '.'));
+  }
+  if (stdout.trim().toLowerCase() !== digest) return false;
+  if (Date.now() - started > 10_000)
+    console.warn('[OpenComputerUse] Windows helper signature check was slow', { elapsedMs: Date.now() - started });
+  verifiedWindowsHelpers.set(key, digest);
+  return true;
 }
 
 /** Resolve the exact published dependency or explicit packaged resource. No
