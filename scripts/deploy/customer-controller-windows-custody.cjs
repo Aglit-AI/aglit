@@ -352,9 +352,19 @@ function nativeResult(error,raw){
 }
 function native(...request){
  const {program,args,options,input}=nativeInvocation(...request);
+ const run=()=>execFileSync(program,args,{...options,input,stdio:['pipe','pipe','pipe']});
  let raw;
- try{raw=execFileSync(program,args,{...options,input,stdio:['pipe','pipe','pipe']});}
- catch(error){return nativeResult(error);}
+ try{raw=run();}
+ catch(error){
+  // A loaded Windows publisher can time out starting PowerShell. Retry only
+  // a silent read with the original handles held. Never replay a mutation,
+  // a partial proof or a denial. The caller still checks every byte and ACL.
+  const [operation,,maximum,privacy]=request;
+  if(!privacy || maximum<=1 || !['file','private-child-file','private-child-files'].includes(operation) ||
+     error.code!=='ETIMEDOUT' || error.stdout?.length || error.stderr?.length)return nativeResult(error);
+  console.warn('Windows private file verification timed out without output. Retrying once:',operation);
+  try{raw=run();}catch(retryError){return nativeResult(retryError);}
+ }
  return nativeResult(null,raw);
 }
 function nativeAsync(...request){
