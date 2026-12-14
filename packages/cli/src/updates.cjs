@@ -7,6 +7,9 @@ const { createRequire } = require('node:module');
 const { spawn, spawnSync, execFileSync } = require('node:child_process');
 const installation = require('./installation.cjs');
 const { control } = require('./control.cjs');
+// Windows PowerShell alone can take over 15 s to start on a busy or small PC. The old 15 s
+// limit deferred an automatic update on a demo VM (spawnSync powershell.exe ETIMEDOUT, 2026-12-14).
+const WINDOWS_POWERSHELL_TIMEOUT_MS = 45000;
 const ownPackage = path.resolve(__dirname, '..');
 const identity = JSON.parse(fs.readFileSync(path.join(ownPackage, 'package.json'), 'utf8'));
 const channels = require('./update-channels.cjs').channels;
@@ -567,7 +570,7 @@ function runtimeStopped(installed) {
   if (process.platform === 'win32') {
     const powershell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe');
     const script = '$ErrorActionPreference="Stop";$name=[IO.Path]::GetFileName($env:AGLIT_EXPECTED_RUNTIME);$rows=@(Get-CimInstance Win32_Process|Where-Object{$_.Name -eq $name});$unknown=@($rows|Where-Object{![bool]$_.ExecutablePath});$matches=@($rows|Where-Object{$_.ExecutablePath -eq $env:AGLIT_EXPECTED_RUNTIME});@{stopped=($unknown.Count -eq 0 -and $matches.Count -eq 0)}|ConvertTo-Json -Compress';
-    const output = execFileSync(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], {encoding: 'utf8', timeout: 15000, maxBuffer: 65536, windowsHide: true, env: {...process.env, PSModulePath:path.join(path.dirname(powershell),'Modules'), AGLIT_EXPECTED_RUNTIME: installed.executable}});
+    const output = execFileSync(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], {encoding: 'utf8', timeout: WINDOWS_POWERSHELL_TIMEOUT_MS, maxBuffer: 65536, windowsHide: true, env: {...process.env, PSModulePath:path.join(path.dirname(powershell),'Modules'), AGLIT_EXPECTED_RUNTIME: installed.executable}});
     return JSON.parse(output).stopped === true;
   }
   throw Error('Native process ownership proof unavailable');
@@ -607,7 +610,7 @@ function guestRestartHold(installed, desktopPid) {
     else { 'clear' }`;
   try {
     const state = execFileSync(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], {
-      encoding: 'utf8', timeout: 15000, maxBuffer: 65536, windowsHide: true,
+      encoding: 'utf8', timeout: WINDOWS_POWERSHELL_TIMEOUT_MS, maxBuffer: 65536, windowsHide: true,
       env: {...process.env, PSModulePath: path.join(path.dirname(powershell), 'Modules'), AGLIT_DESKTOP_PID: String(desktopPid),
         AGLIT_DESKTOP_EXE: installed.executable, AGLIT_GUEST_ENGINE: path.join(path.dirname(installed.executable), 'resources', 'windows-openvmm', 'openvmm.exe')},
     }).trim();
@@ -664,7 +667,7 @@ function parentPid(pid) {
       const powershell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe');
       output = execFileSync(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command',
         '$ErrorActionPreference="Stop";(Get-CimInstance Win32_Process -Filter ("ProcessId=" + [int]$env:AGLIT_EXPECTED_PID)).ParentProcessId'],
-        {encoding: 'utf8', timeout: 15000, maxBuffer: 65536, windowsHide: true, env: {...process.env, PSModulePath: path.join(path.dirname(powershell), 'Modules'), AGLIT_EXPECTED_PID: String(pid)}});
+        {encoding: 'utf8', timeout: WINDOWS_POWERSHELL_TIMEOUT_MS, maxBuffer: 65536, windowsHide: true, env: {...process.env, PSModulePath: path.join(path.dirname(powershell), 'Modules'), AGLIT_EXPECTED_PID: String(pid)}});
     } else output = execFileSync('/bin/ps', ['-o', 'ppid=', '-p', String(pid)], {encoding: 'utf8', timeout: 5000, maxBuffer: 8192});
     const value = Number(output.trim());
     return /^\d+$/.test(output.trim()) && Number.isSafeInteger(value) && value > 1 ? value : null;

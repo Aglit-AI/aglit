@@ -6,7 +6,7 @@ import type {
   ToolExecutionRecord,
 } from '@aglit-ai/types';
 import { shouldQueueTextInputForPendingApproval } from './useToolApproval';
-import { reportsServerFault } from '../shared/providerErrorText';
+import { aglitRefusalCode, reportsServerFault } from '../shared/providerErrorText';
 import { ENABLE_SESSION_DEBUG_LOGS } from '../../../utils/debugFlags';
 export {
   INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
@@ -133,7 +133,7 @@ export const resolveCompletionApprovalStatus = ({
 
 export const isAuthErrorMessage = (value: string): boolean => {
   const normalized = value.trim().toLowerCase();
-  if (!normalized || reportsServerFault(normalized)) {
+  if (!normalized || reportsServerFault(normalized) || aglitRefusalCode(normalized)) {
     return false;
   }
   return AUTH_ERROR_TOKENS.some(token => normalized.includes(token));

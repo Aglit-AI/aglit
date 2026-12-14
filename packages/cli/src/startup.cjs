@@ -28,11 +28,14 @@ function privateJson(file){
  need(windows||s.uid===process.getuid()&&!(s.mode&0o077),`CLI startup record ${shown(file)} must be private to this user (owner ${s.uid}, mode ${(s.mode&0o777).toString(8)})`);
  return JSON.parse(fs.readFileSync(file,'utf8'));
 }
+// Windows PowerShell alone can take over 10 s to start on a busy or small PC. The old 10 s
+// limit failed the startup-entry refresh on a demo VM (2026-12-14).
+const WINDOWS_POWERSHELL_TIMEOUT_MS=45000;
 // PowerShell prints a thrown message as the first stderr line; surface it instead of the script text.
 function runPowerShell(script,env,what){
  const program=path.join(process.env.SystemRoot||'C:\\Windows','System32/WindowsPowerShell/v1.0/powershell.exe');
  try{
-  return execFileSync(program,['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-Command',script],{windowsHide:true,timeout:10000,stdio:'pipe',env:{...process.env,PSModulePath:path.join(path.dirname(program),'Modules'),...env}});
+  return execFileSync(program,['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-Command',script],{windowsHide:true,timeout:WINDOWS_POWERSHELL_TIMEOUT_MS,stdio:'pipe',env:{...process.env,PSModulePath:path.join(path.dirname(program),'Modules'),...env}});
  }catch(error){
   const detail=String(error.stderr||'').split(/\r?\n/).map(line=>line.trim()).find(Boolean);
   throw Error(what+': '+(detail||(error.signal?'PowerShell timed out':error.message)));

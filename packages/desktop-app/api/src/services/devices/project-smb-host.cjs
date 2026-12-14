@@ -43,8 +43,15 @@ async function serveProject({ binary, root, share, user, password, excludes, pla
       !Number.isInteger(port) || (port !== 0 && port < 1024) || port > 65535 ||
       !/^[a-z0-9-]{1,80}$/.test(share) || !/^[a-z0-9-]{1,64}$/.test(user) ||
       typeof password !== 'string' || password.length < 32) throw Error('Invalid project share configuration');
-  if (root === '/' || !path.isAbsolute(root) || await fs.realpath(root) !== root || !(await fs.stat(root)).isDirectory())
-    throw Error('Original project directory required');
+  try {
+    if (root === '/' || !path.isAbsolute(root) || await fs.realpath(root) !== root || !(await fs.stat(root)).isDirectory())
+      throw Error('Original project directory required');
+  } catch (error) {
+    // A folder can disappear after catalog discovery. Keep its private path out of tunnel logs.
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR')
+      throw Error('Project source directory missing', { cause: error });
+    throw error;
+  }
   const child = spawn(binary, [], { stdio: ['pipe','pipe','inherit'] });
   const closed = once(child, 'close');
   const cache = new Map();

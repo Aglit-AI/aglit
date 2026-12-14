@@ -24,6 +24,7 @@ const projectOpenFailures = new Map([
   ['Computer is not enrolled in the project team', 'source-team'],
   ['Project source or requesting device is not enrolled', 'project-membership'],
   ['Original project directory required', 'source-directory'],
+  ['Project source directory missing', 'source-directory-missing'],
   ['Project share exited before listening', 'share-startup'],
   ['Project share closed before listening', 'share-startup'],
   ['Project share capacity reached', 'capacity'],

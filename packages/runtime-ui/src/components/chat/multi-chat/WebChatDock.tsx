@@ -166,8 +166,12 @@ function classifyChatHydrationFailure(error: unknown): ChatHydrationFailureReaso
   }
 }
 
-function chatHydrationFailureDescription(failure: ChatHydrationFailure | null, scopeKey: string): string | undefined {
+function chatHydrationFailureDescription(failure: ChatHydrationFailure | null, scopeKey: string, otherComputer = false): string | undefined {
   if (!failure || failure.scopeKey !== scopeKey) return undefined;
+  // A chat on a computer that is not selected loads over its own connection, which this
+  // browser may not be verified for. That is not a lost sign-in or a revoked chat.
+  if (otherComputer && (failure.reason === 'http-401' || failure.reason === 'http-403'))
+    return 'This chat is on another computer. Select its employee to open it.';
   const explanations: Record<ChatHydrationFailureReason, string> = {
     'http-401': 'Sign in again to access this chat.',
     'http-403': 'Access to this chat was denied.',
@@ -436,6 +440,20 @@ const MiniChat = memo(function MiniChat({
     setHistoryRetry(null);
     setHydrationAttempt(attempt => attempt + 1);
   };
+
+  // A refused read stays refused until someone retries. Selecting this chat's computer
+  // brings its verified connection, so read again instead of leaving the error up.
+  const selectedDeviceId = useRemoteScopeStore(state => state.deviceId);
+  const onSelectedComputer = Boolean(chat.deviceId) && selectedDeviceId === chat.deviceId;
+  const wasOnSelectedComputer = useRef(onSelectedComputer);
+  useEffect(() => {
+    const selectedNow = onSelectedComputer && !wasOnSelectedComputer.current;
+    wasOnSelectedComputer.current = onSelectedComputer;
+    if (!selectedNow || (deniedHydrationScopeKey !== chatReadScopeKey && hydrationError !== chatReadScopeKey)) return;
+    reconnectAttemptRef.current = null;
+    setHistoryRetry(null);
+    setHydrationAttempt(attempt => attempt + 1);
+  }, [onSelectedComputer, deniedHydrationScopeKey, hydrationError, chatReadScopeKey]);
 
   useEffect(() => {
     const resumed = isDocumentVisible && !wasDocumentVisible.current;
@@ -825,10 +843,10 @@ const MiniChat = memo(function MiniChat({
       >
         {shouldRenderChatBody && hasRenderableConversation && hydrationError === chatReadScopeKey ? (
           <button type="button" className="w-full shrink-0 px-3 py-1 text-xs text-neutral-600"
-            title={chatHydrationFailureDescription(hydrationFailure, chatReadScopeKey)}
-            aria-description={chatHydrationFailureDescription(hydrationFailure, chatReadScopeKey)}
-            aria-label={chatHydrationFailureDescription(hydrationFailure, chatReadScopeKey)
-              ? `${chatHydrationFailureDescription(hydrationFailure, chatReadScopeKey)} Retry loading chat.` : undefined}
+            title={chatHydrationFailureDescription(hydrationFailure, chatReadScopeKey, !onSelectedComputer)}
+            aria-description={chatHydrationFailureDescription(hydrationFailure, chatReadScopeKey, !onSelectedComputer)}
+            aria-label={chatHydrationFailureDescription(hydrationFailure, chatReadScopeKey, !onSelectedComputer)
+              ? `${chatHydrationFailureDescription(hydrationFailure, chatReadScopeKey, !onSelectedComputer)} Retry loading chat.` : undefined}
             onClick={retryHistory}>
             Couldn't refresh this chat. Retry
           </button>
@@ -876,7 +894,7 @@ const MiniChat = memo(function MiniChat({
           <LoadState
             what="dock-chat"
             error={hydrationError === chatReadScopeKey
-              ? chatHydrationFailureDescription(hydrationFailure, chatReadScopeKey) ?? "Couldn't load this chat."
+              ? chatHydrationFailureDescription(hydrationFailure, chatReadScopeKey, !onSelectedComputer) ?? "Couldn't load this chat."
               : undefined}
             monitor={isRuntimeInRange}
             onRetry={retryHistory}

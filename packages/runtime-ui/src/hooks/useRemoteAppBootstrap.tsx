@@ -76,6 +76,7 @@ import {
 import {
   type RemoteRouteView,
   isCanonicalRemoteDeviceSurface,
+  parseRemoteRouteFromWindow,
   useRemoteRouteStore,
 } from '../stores/remoteRouteStore';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
@@ -1112,11 +1113,10 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     /^\/(?:chats|new-chat|projects)?\/*$/.test(window.location.pathname);
   const requestedEmployeeId = routeFromLocation?.employeeId ??
     (isConsoleLanding ? normalizeExplicitRemoteEmployeeId(routeEmployeeId) : null);
-  // /projects keeps its device in the history entry (see remoteRouteStore), not
-  // the path. Treat that as explicit: otherwise the bootstrap "adopts" the same
-  // device route, which is a no-op, and readiness never arrives.
-  const hasExplicitScopedRoute = Boolean(requestedEmployeeId) || hasExplicitRemoteDeviceRoute(routeFromLocation) ||
-    (routeFromLocation?.routeId === 'projects' && Boolean(routeDeviceId?.trim()));
+  // Query-only devices and /projects history entries are resolved by the store.
+  // Adopting that same route again is a no-op and would leave readiness pending.
+  const hasExplicitScopedRoute = Boolean(requestedEmployeeId || routeDeviceId?.trim()) ||
+    hasExplicitRemoteDeviceRoute(routeFromLocation);
   const remoteResolvedContext = useRemoteResolvedContextStore(state => state.activeContext);
   const clearRemoteResolvedContext = useRemoteResolvedContextStore(state => state.clearContext);
 
@@ -1566,6 +1566,16 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       );
     };
 
+    // The address bar can change before the route store catches up. Check at
+    // the point of selection, after any roster or account request has settled.
+    const skipDeviceFallback = () => {
+      if (!isCurrentAuthCheck() || hasExplicitScopedRoute) return true;
+      const live = parseRemoteRouteFromWindow();
+      if (!live.employeeId && !live.deviceId) return false;
+      useRemoteRouteStore.getState().hydrateFromLocation();
+      return true;
+    };
+
     const routeToFirstAvailableUserDevice = async (): Promise<
       'routed' | 'no-devices' | 'no-employee' | 'no-console-employees'
     > => {
@@ -1621,7 +1631,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       ];
       if (isConsoleLanding) {
         const lastEmployeeId = readLastConsoleEmployee(await verifyAccount());
-        if (!isCurrentAuthCheck()) return 'routed';
+        if (skipDeviceFallback()) return 'routed';
         const preferredDevices = lastEmployeeId ? userDevices.filter(device =>
           device.employeeId === lastEmployeeId && device.enabled !== false && device.isHealthy !== false
         ) : [];
@@ -1636,6 +1646,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         });
         return 'routed';
       }
+      if (skipDeviceFallback()) return 'routed';
       const seenDeviceIds = new Set<string>();
       for (const userDevice of orderedUserDevices) {
         if (seenDeviceIds.has(userDevice.deviceId)) {
@@ -1717,7 +1728,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         userDevices = remoteHeaderDevices;
       }
 
-      if (userDevices.length === 0) {
+      if (skipDeviceFallback() || userDevices.length === 0) {
         return false;
       }
 
@@ -2207,6 +2218,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         // Root entry points must adopt the verified device route before mounting
         // the desktop: its transport is scoped by the route, not the selector.
         if (targetDeviceId && !hasExplicitScopedRoute) {
+          if (skipDeviceFallback()) return;
           const routeTarget = resolveLiveRemoteRouteTarget(bootstrapRouteTarget);
           replaceRoute({
             deviceId: targetDeviceId,

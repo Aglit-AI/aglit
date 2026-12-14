@@ -5,12 +5,19 @@ import androidPlatformIcon from '../assets/android-platform.svg?inline';
 import { CustomerDownloadButton } from './CustomerDownloadButton';
 import { CUSTOMER_STORE_LINKS, DESKTOP_SETUP_URL, useCustomerDownload } from '../hooks/useCustomerDownload';
 import { downloadMarketing } from '../content/marketingSeo';
-import { CLI_INSTALL_COMMAND } from '../publicWebEnvironment';
+import { CLI_INSTALL_COMMAND, CLI_INSTALL_HAS_PLATFORMS, CLI_INSTALL_PLATFORM, installerCommand } from '../publicWebEnvironment';
 
-export function HomeHeroInstallCommand({ command = CLI_INSTALL_COMMAND, analyticsLabel }: {
+export function HomeHeroInstallCommand({ command: fixedCommand, analyticsLabel }: {
   command?: string;
   analyticsLabel?: string;
 }) {
+  // A phone visitor installs on a computer we cannot detect, and the page used
+  // to show them only the Mac command. Let anyone switch to the other system.
+  const [platform, setPlatform] = useState(CLI_INSTALL_PLATFORM);
+  const canSwitch = fixedCommand === undefined && CLI_INSTALL_HAS_PLATFORMS;
+  const command = fixedCommand ?? (canSwitch ? installerCommand(platform) : CLI_INSTALL_COMMAND);
+  const other = platform === 'mac' ? 'windows' : 'mac';
+  const name = (os: 'mac' | 'windows') => os === 'mac' ? 'Mac' : 'Windows';
   const [copyStatus, setCopyStatus] = useState('Copy install command');
   const copyCommand = async () => {
     try {
@@ -22,7 +29,16 @@ export function HomeHeroInstallCommand({ command = CLI_INSTALL_COMMAND, analytic
   };
   return (
     <div className="home-hero-command">
-      <Terminal size={21} aria-hidden="true" />
+      {canSwitch ? (
+        <button type="button" className="home-hero-command-os" data-analytics-label={`install_os_${other}`}
+          aria-label={`Showing the ${name(platform)} install command. Switch to ${name(other)}.`}
+          title={`Switch to ${name(other)}`}
+          onClick={() => { setPlatform(other); setCopyStatus('Copy install command'); }}>
+          <DesktopPlatformIcon platform={platform === 'mac' ? 'apple' : 'windows'} width={16} height={16} />
+          {name(platform)}
+          <ChevronDown size={14} aria-hidden="true" />
+        </button>
+      ) : <Terminal size={21} aria-hidden="true" />}
       <div className="home-hero-command-scroll" tabIndex={0} role="region" aria-label="Install command, scroll horizontally to read">
         <code>{command}</code>
       </div>

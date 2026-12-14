@@ -21,6 +21,23 @@ to keep it. New accounts get 30 days of Anywhere Access from signup. The account
 trial doesn’t automatically start a subscription. After the trial, Anywhere
 Access requires Pro. Local personal use stays free. AI usage is billed separately.
 
+## Remove Computer Use on Windows
+
+Save your work and back up anything you want to keep from the local profile.
+In a regular PowerShell window under the account that installed Computer Use,
+run `aglit uninstall`. This requests access revocation, waits for the app to
+quit and removes this installation, including its profile and old runtimes.
+If Windows reports a locked file, close the app and retry the same command.
+If revocation fails, keep the installation intact until revocation succeeds.
+
+For a manual check, look for `installation.json` under
+`%APPDATA%\Aglit Computer Use Runtime` or, on older installs,
+`%APPDATA%\Aglit Computer Use`. Confirm its root and environment first.
+After revocation and shutdown, leftover software folders are `runtime`,
+`runtimes` and `cli` under that root. Leave shared identity files, other
+environments and any separate Store app alone. To remove a separately
+installed npm command, run `npm uninstall -g @aglit-ai/cli` last.
+
 ## Initialize a device
 
 ### Install Aglit

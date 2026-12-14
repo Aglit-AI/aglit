@@ -3,7 +3,7 @@ import { useCallback, type Dispatch, type MutableRefObject, type SetStateAction 
 import type { Provider, SessionConversation, SessionMessage } from '@aglit-ai/types';
 import { normalizeProviderInput, providerDisplayLabel } from '@aglit-ai/types';
 import type { ChatAgentSummary } from './types';
-import { reportsServerFault } from '../shared/providerErrorText';
+import { aglitRefusalCode, reportsServerFault } from '../shared/providerErrorText';
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
 import { useVoiceSessionStore } from '../../../stores/voiceSessionStore';
 
@@ -449,11 +449,18 @@ export const useProviderErrorEvents = (params: UseProviderErrorEventsParams) => 
         details?.code ??
         details?.errorCode ??
         null;
-      const isAuthRequired =
+      // Aglit's own refusal (team pool, grant, guest session) is not the provider account's fault.
+      const aglitRefusal = aglitRefusalCode(`${messageTextRaw ?? ''}\n${detailText ?? ''}`);
+      if (aglitRefusal) {
+        console.warn('[ProviderError] Aglit refused the model request', {
+          sessionId: trackedSessionId, status: statusValue ?? null, code: aglitRefusal });
+      }
+      const isAuthRequired = !aglitRefusal && (
         hasAuthStatus(statusValue) ||
         hasAuthStatus(event.error) ||
         (messageTextRaw ? isAuthErrorMessage(messageTextRaw) : false) ||
-        (detailText ? isAuthErrorMessage(detailText) : false);
+        (detailText ? isAuthErrorMessage(detailText) : false)
+      );
       const hasQuotaHint =
         (messageTextRaw ? isQuotaErrorMessage(messageTextRaw) : false) ||
         (detailText ? isQuotaErrorMessage(detailText) : false);
