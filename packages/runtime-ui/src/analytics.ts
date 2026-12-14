@@ -12,6 +12,50 @@ const MOBILE_ANALYTICS_PLATFORMS = new Set(['ios', 'android']);
 const ANALYTICS_FORWARD_EVENT = 'aglit-analytics-event';
 const DESKTOP_ANALYTICS_BASE_URL = 'https://desktop.aglit.ai';
 const UNKNOWN_TELEMETRY_VALUE = 'unknown';
+/** Same key the website cookie banner writes, so one choice covers the Console on that origin. */
+const ANALYTICS_CONSENT_STORAGE_KEY = 'aglit_analytics_consent';
+/** Values that are code-defined or random pseudonymous ids; every other string is redacted. */
+const GA4_UNREDACTED_KEYS = new Set([
+  'analytics_platform', 'analytics_surface', 'desktop_os', 'desktop_app_version_id', 'send_to',
+  'page_title', 'page_path', 'page_location', 'page_referrer', 'route',
+  'employee_id', 'session_id', 'chat_session_id', 'tool_execution_id',
+]);
+
+type AnalyticsConsent = 'granted' | 'denied' | 'pending';
+
+const readStoredConsent = (): AnalyticsConsent => {
+  try {
+    const value = window.localStorage?.getItem(ANALYTICS_CONSENT_STORAGE_KEY);
+    return value === 'granted' || value === 'denied' ? value : 'pending';
+  } catch {
+    return 'pending';
+  }
+};
+
+/** Global Privacy Control or Do Not Track: treated as a refusal everywhere, with no prompt. */
+export const browserPrivacySignalOptOut = (): boolean => {
+  if (typeof navigator === 'undefined') return false;
+  const nav = navigator as Navigator & { globalPrivacyControl?: boolean; msDoNotTrack?: string };
+  const win = typeof window === 'undefined' ? undefined : (window as Window & { doNotTrack?: string });
+  return nav.globalPrivacyControl === true ||
+    [nav.doNotTrack, nav.msDoNotTrack, win?.doNotTrack].some(value => value === '1' || value === 'yes');
+};
+
+/**
+ * Best-effort check for people whose law requires opt-in consent before analytics (EEA, UK,
+ * Switzerland). The app has no IP geolocation, so the device time zone stands in; anyone it
+ * flags gets no analytics until they opt in.
+ */
+const isOptInConsentRegion = (): boolean => {
+  try {
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+    return /^Europe\//.test(zone) ||
+      ['Atlantic/Reykjavik', 'Atlantic/Canary', 'Atlantic/Madeira', 'Atlantic/Azores',
+        'Atlantic/Faroe', 'Arctic/Longyearbyen', 'Asia/Nicosia', 'Asia/Famagusta'].includes(zone);
+  } catch {
+    return true;
+  }
+};
 
 const isAnalyticsDebugLoggingEnabled = (): boolean => {
   if (typeof window === 'undefined') {
@@ -105,7 +149,7 @@ class AnalyticsService {
       this.resetInvalidGaSessionState();
     }
     if (this.isEnabled && this.isGoogleAnalyticsEnabled) {
-      this.ensureGtag();
+      if (this.isPrivacyAllowed()) this.ensureGtag();
     }
   }
 
@@ -113,8 +157,23 @@ class AnalyticsService {
     if (typeof window === 'undefined') {
       return false;
     }
-    // Always enable analytics in desktop UI across dev and prod.
     return true;
+  }
+
+  /**
+   * Whether this person allows analytics right now. Checked on every send, so a later consent
+   * change applies without reload. Browser surfaces (the Console in a browser) need an explicit
+   * opt-in from the cookie banner. The installed apps are opt-out, except where local law needs
+   * opt-in. Privacy signals and a stored refusal always win.
+   */
+  private isPrivacyAllowed(): boolean {
+    if (typeof window === 'undefined') return false;
+    if (browserPrivacySignalOptOut()) return false;
+    const consent = readStoredConsent();
+    if (consent === 'denied') return false;
+    if (consent === 'granted') return true;
+    if (this.resolveAnalyticsSurface() === 'web_app') return false;
+    return !isOptInConsentRegion();
   }
 
   private shouldEnableGoogleAnalytics() {
@@ -302,7 +361,7 @@ class AnalyticsService {
   }
 
   private ensureGtag() {
-    if (!this.isEnabled || !this.isGoogleAnalyticsEnabled) {
+    if (!this.isEnabled || !this.isGoogleAnalyticsEnabled || !this.isPrivacyAllowed()) {
       return;
     }
 
@@ -321,6 +380,16 @@ class AnalyticsService {
       function gtag() {
         window.dataLayer!.push(arguments);
       };
+
+    if (!this.gtagJsInitialized) {
+      // Consent mode: everything starts denied. Analytics alone is granted because
+      // isPrivacyAllowed already passed; advertising signals stay denied.
+      window.gtag('consent', 'default', {
+        analytics_storage: 'denied', ad_storage: 'denied',
+        ad_user_data: 'denied', ad_personalization: 'denied',
+      });
+      window.gtag('consent', 'update', { analytics_storage: 'granted' });
+    }
 
     const expectedScriptSrc = `https://www.googletagmanager.com/gtag/js?id=${measurementId}`;
     const existingScript = document.getElementById(GA_SCRIPT_ID) as HTMLScriptElement | null;
@@ -358,6 +427,8 @@ class AnalyticsService {
       // Force GA collection host root so downstream path composition stays valid
       // even if external tag settings previously pointed at a /g/collect path.
       transport_url: 'https://www.google-analytics.com',
+      allow_google_signals: false,
+      allow_ad_personalization_signals: false,
     };
 
     if (!this.gtagJsInitialized) {
@@ -431,7 +502,7 @@ class AnalyticsService {
   }
 
   private sendToCloudflare(event: AnalyticsEvent) {
-    if (!this.isEnabled || !this.isCloudflareAnalyticsEnabled) {
+    if (!this.isEnabled || !this.isCloudflareAnalyticsEnabled || !this.isPrivacyAllowed()) {
       return;
     }
     try {
@@ -454,7 +525,7 @@ class AnalyticsService {
   }
 
   private sendToGtag(eventName: string, params?: Record<string, any>) {
-    if (!this.isEnabled || !this.isGoogleAnalyticsEnabled) {
+    if (!this.isEnabled || !this.isGoogleAnalyticsEnabled || !this.isPrivacyAllowed()) {
       return;
     }
     this.ensureGtag();
@@ -538,6 +609,14 @@ class AnalyticsService {
 
   private sanitizeForGa4(payload: AnalyticsPayload): AnalyticsPayload {
     const sanitized: AnalyticsPayload = { ...payload };
+
+    // Free text can carry emails, URLs with tokens, file paths, names or chat content.
+    for (const [key, value] of Object.entries(sanitized)) {
+      if (typeof value !== 'string' || GA4_UNREDACTED_KEYS.has(key)) continue;
+      const redacted = redactProviderErrorText(value).slice(0, 100);
+      if (redacted) sanitized[key] = redacted;
+      else delete sanitized[key];
+    }
 
     // GA4 treats session_id as reserved session control (sid) and expects a numeric value.
     // We use UUIDs for app sessions, so remap to a custom param to avoid silent drops.
@@ -654,10 +733,9 @@ class AnalyticsService {
       name: eventName,
       timestamp: Date.now(),
       url: window.aglit_location?.href || `${this.baseUrl}/home`,
-      ...data,
     };
 
-    if (this.isCloudflareAnalyticsEnabled) {
+    if (this.isCloudflareAnalyticsEnabled && this.isPrivacyAllowed()) {
       try {
         const customEvent = new CustomEvent('cf-analytics-event', {
           detail: event,
@@ -740,22 +818,17 @@ class AnalyticsService {
 
     const hostname = parsed.hostname.toLowerCase();
     const domain = hostname.startsWith('www.') ? hostname.slice(4) : hostname;
-    const path = (parsed.pathname || '/').slice(0, 180);
     const scheme = parsed.protocol.replace(':', '').toLowerCase();
     const isLocalhost =
       hostname === 'localhost' ||
       hostname === '127.0.0.1' ||
       hostname === '::1' ||
       hostname.endsWith('.local');
-    const normalizedUrl = `${parsed.origin}${path}`.slice(0, 240);
 
+    // Domain only: paths of sites the agent visits can name people, documents or accounts.
     this.sendToGtag('browser_visited', {
-      website_domain: domain.slice(0, 120),
-      website_host: hostname.slice(0, 120),
-      website_origin: parsed.origin.slice(0, 180),
-      website_path: path,
+      website_domain: isLocalhost ? 'localhost' : domain.slice(0, 120),
       website_scheme: scheme.slice(0, 20),
-      visited_url: normalizedUrl,
       is_localhost: isLocalhost ? 1 : 0,
       tool_id: options.toolId?.slice(0, 120),
       tool_execution_id: options.toolExecutionId,
@@ -915,7 +988,6 @@ class AnalyticsService {
 
     this.sendToGtag('agent_usage', {
       employee_id: options.employeeId,
-      agent_name: options.agentName,
       provider_name: options.provider,
       model_name: options.model,
       action: options.action,
@@ -969,7 +1041,6 @@ class AnalyticsService {
 
     this.sendToGtag('mcp_server', {
       action,
-      server_name: options?.serverName,
       tool_count: options?.toolCount,
       employee_id: options?.employeeId,
       error_message: options?.errorMessage?.slice(0, 100),
