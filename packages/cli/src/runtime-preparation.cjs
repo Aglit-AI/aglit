@@ -12,7 +12,7 @@ function directoryFor(executable) {
 // Metadata only: ctime cannot be restored with utimes. Include every directory,
 // file and link so additions, removals, replacements and edits invalidate trust.
 // Never persist this digest as authority; only this process can issue a permit.
-function snapshot(directory, visit) {
+function snapshot(directory, visit, executed) {
   const actual = fs.realpathSync(directory);
   if ((process.platform === 'win32' ? actual.toLowerCase() !== directory.toLowerCase() : actual !== directory))
     throw Error('Canonical candidate required');
@@ -33,7 +33,7 @@ function snapshot(directory, visit) {
     // covered by the walk's names, and every file keeps its own ctime, so leave
     // directory ctime out; file and link metadata stays complete.
     digest.update(JSON.stringify([relative, ...fields.map(key =>
-      key === 'ctimeNs' && stat.isDirectory() ? null : String(stat[key])),
+      key === 'ctimeNs' && (stat.isDirectory() || file === executed) ? null : String(stat[key])),
       stat.isSymbolicLink() ? fs.readlinkSync(file) : null]) + '\n');
     if (stat.isDirectory()) {
       for (const name of fs.readdirSync(file).sort()) walk(path.join(file, name), relative + '/' + name);
@@ -91,6 +91,11 @@ function warmExecution(executable) {
 async function prepare(executable, release, verify, mark = () => {}) {
   const directory = directoryFor(executable);
   const before = snapshot(directory);
+  // Windows stamps a new change time on an executable at its first run. Every
+  // update to 5.0.25912 failed on it (Iris: only "Aglit AI.exe" ctime moved).
+  // Compare that one file without its change time, then verify it again below.
+  const ran = process.platform === 'win32' ? path.join(directory, path.basename(executable)) : undefined;
+  const beforeRun = ran ? snapshot(directory, undefined, ran) : before;
   verify(executable, release);
   mark('codesignDone');
   if (process.platform === 'darwin') {
@@ -107,9 +112,16 @@ async function prepare(executable, release, verify, mark = () => {}) {
   });
   mark('cacheWarmDone');
   mark(warmExecution(executable) ? 'executionWarmDone' : 'executionWarmSkipped');
-  if (snapshot(directory) !== before) throw Error('Candidate changed during preparation');
+  let trusted = snapshot(directory);
+  if (trusted !== before) {
+    if (!ran || snapshot(directory, undefined, ran) !== beforeRun) throw Error('Candidate changed during preparation');
+    // Nothing but the executed file's change time moved. Check its publisher and
+    // contents again, and trust the tree only if it stayed still meanwhile.
+    verify(executable, release);
+    if (snapshot(directory) !== trusted) throw Error('Candidate changed during preparation');
+  }
   const permit = Object.freeze({});
-  permits.set(permit, {identity: identity(executable, release), directory, snapshot: before});
+  permits.set(permit, {identity: identity(executable, release), directory, snapshot: trusted});
   return permit;
 }
 function assertPrepared(permit, executable, release) {
