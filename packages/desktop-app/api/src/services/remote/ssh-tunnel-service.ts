@@ -75,7 +75,9 @@ export class SshTunnelService {
       throw Error('SSH requires a personal Computer Use installation');
     return currentModelOwner(this.storage);
   }
-  /** Existing account API distinguishes personal enrollment from team visibility.
+  /** The account API marks each computer this account enrolled itself (`owned`).
+   * Team ownership is a different fact: a member's own computers in a team someone
+   * else owns were refused here, which left their Windows projects unavailable.
    * Recheck during live streams too; a successful upgrade is not a lasting grant. */
   private async assertRegisteredOwner(owner: Awaited<ReturnType<typeof currentModelOwner>>, deviceId: string) {
     const scope = JSON.stringify([owner.ownerId, owner.sessionId, owner.email]);
@@ -112,7 +114,7 @@ export class SshTunnelService {
       // limit timed out twice and tore down working project mounts (Mike, 2026-11-24).
       const signal = AbortSignal.timeout(15000);
       try {
-        const response = await fetch(client.resolveUrl('/users/me/devices', { view: 'roster' }), {
+        const response = await fetch(client.resolveUrl('/users/me/devices', { view: 'enrollment' }), {
           headers: createBearerAuthHeaders(token), redirect: 'error', cache: 'no-store', signal,
         });
         if (!response.ok) {
@@ -138,7 +140,7 @@ export class SshTunnelService {
     await assertOwner();
     if (!Array.isArray(data?.devices)) throw Error('Invalid SSH registration inventory');
     return new Set<string>(data.devices.filter(device =>
-      typeof device?.deviceId === 'string' && device.registrationType === 'personal' &&
+      typeof device?.deviceId === 'string' && device.owned === true &&
       device.enabled !== false && !device.localOnly).map(device => device.deviceId));
   }
   async status() {
@@ -164,7 +166,7 @@ export class SshTunnelService {
     catch (error) { if (expectedEmail) throw error; return describeSshAccess(); }
     if (expectedEmail && owner.email !== expectedEmail) throw Error('SSH owner required');
     const client = createDesktopPublicApiClient();
-    const response = await fetch(client.resolveUrl('/users/me/devices', { view: 'roster' }), {
+    const response = await fetch(client.resolveUrl('/users/me/devices', { view: 'enrollment' }), {
       headers: createBearerAuthHeaders(owner.token), redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(5000),
     });
     if (!response.ok) {
