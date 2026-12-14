@@ -2,6 +2,7 @@
 """Compare a selected vendor tree with its exact public registry archive."""
 import base64
 import hashlib
+import http.client
 import io
 import json
 import os
@@ -10,7 +11,36 @@ import re
 import stat
 import sys
 import tarfile
+import socket
 import urllib.request
+
+
+def connect_registry(address, timeout, source_address=None):
+    host, port = address
+    if host == 'registry.npmjs.org':
+        # macOS can return a dozen unreachable IPv6 addresses before IPv4.
+        # Give IPv4 one short attempt, keeping the normal resolver as fallback.
+        try:
+            ipv4 = socket.gethostbyname(host), port
+            connection = socket.create_connection(ipv4, min(3, timeout), source_address)
+        except OSError:
+            pass
+        else:
+            connection.settimeout(timeout)
+            return connection
+    return socket.create_connection(address, timeout, source_address)
+
+
+class RegistryConnection(http.client.HTTPSConnection):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # Preserve the original hostname for SNI and certificate verification.
+        self._create_connection = connect_registry
+
+
+class RegistryHandler(urllib.request.HTTPSHandler):
+    def https_open(self, request):
+        return self.do_open(RegistryConnection, request)
 
 
 def main():
@@ -29,7 +59,9 @@ def main():
         assert re.match(r'^[A-Za-z]:\\', str(root))
         root = Path('\\\\?\\' + str(root))
     url = 'https://registry.npmjs.org/' + name + '/-/' + name.split('/')[-1] + '-' + version + '.tgz'
-    with urllib.request.urlopen(url, timeout=30) as response:
+    fetch = (urllib.request.build_opener(RegistryHandler()).open
+             if sys.platform == 'darwin' else urllib.request.urlopen)
+    with fetch(url, timeout=30) as response:
         assert response.url == url
         payload = response.read(16 * 1024**2 + 1)
     assert len(payload) <= 16 * 1024**2
