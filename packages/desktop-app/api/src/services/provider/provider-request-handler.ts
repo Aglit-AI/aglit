@@ -123,7 +123,7 @@ const resolveTaskIdFromTaskSessionId = (sessionId: string): string | undefined =
   TASK_SESSION_ID_PATTERN.exec(sessionId)?.[1];
 
 import { perfLog } from '../../utils/perf-log';
-import { buildProviderInvocationPrompt, containsReservedAttribution } from '@aglit-ai/runtime-api/provider/prompt';
+import { buildProviderInvocationPrompt, containsReservedAttribution, FOLLOW_UP_CONTINUATION_PROMPT } from '@aglit-ai/runtime-api/provider/prompt';
 import { takeProviderFollowUps } from './provider-follow-up-delivery';
 import type {
   AgentConfig,
@@ -5555,11 +5555,22 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                   !isUserInitiatedStop && !providerErrorWithSpecificMessageObserved;
                 if (needsFallback && kind === 'process' && effectiveProviderForAgent === 'codex' &&
                     !lastProviderErrorMessage && !providerIdleTimeoutTriggered &&
-                    savedFinalAt && sessionConfigTaskRunId && sessionConfigTaskId &&
+                    savedFinalAt && sessionConfigTaskId &&
                     hintAtFinal === providerErrorDetailHint &&
                     /codex_api::endpoint::responses_websocket: failed to connect to Responses WebSocket\b/i.test(hintAtFinal ?? '')) {
-                  const run = await container.resolve(DurableTaskRuntimeStore)
-                    .get(sessionConfigTaskRunId).catch(() => null);
+                  // Mailbox retries have no scheduler lease. Look up the current
+                  // paused run only to classify this diagnostic. Never adopt its owner.
+                  let replyRunId = sessionConfigTaskRunId;
+                  if (!replyRunId && internalDispatch && suppressUserMessageLog === true &&
+                      recordUserMessage === false && query === FOLLOW_UP_CONTINUATION_PROMPT) {
+                    const task = await container.resolve(TaskService).getTask(sessionConfigTaskId).catch(() => null);
+                    if (task?.status === 'paused' && task.id === sessionConfigTaskId &&
+                        task.latestRunChatSessionId === actualSessionId) {
+                      replyRunId = task.latestRunId;
+                    }
+                  }
+                  const run = replyRunId ? await container.resolve(DurableTaskRuntimeStore)
+                    .get(replyRunId).catch(() => null) : null;
                   const wait = run?.waitCondition;
                   repliedBeforeWaitExit = run?.state === 'paused' && run.taskId === sessionConfigTaskId &&
                     run.sessionId === actualSessionId && wait?.type === 'wait_until' &&
