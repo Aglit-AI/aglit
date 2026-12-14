@@ -15,8 +15,29 @@ const need=(v,m)=>{if(!v)throw new RetentionError(m);};
 const win=process.platform==='win32';
 const owned=s=>win||s.uid===process.getuid();
 const samePath=(a,b)=>win?a.toLowerCase()===b.toLowerCase():a===b;
-const within=(text,p)=>win?text.toLowerCase().includes(p.toLowerCase()):text.includes(p);
-const REMOVING=/^(\d+\.\d+\.\d+-[A-Za-z0-9]{6}|aglit-cli-[A-Za-z0-9]{6})\.removing-[0-9a-f-]{36}$/;
+// A reference to runtimes\... must not also pin the sibling runtime\.
+function within(text,p){
+ if(!win)return text.includes(p);
+ const paths=text.replaceAll('/','\\').toLowerCase(),prefix=p.toLowerCase();
+ for(let i=paths.indexOf(prefix);i!==-1;i=paths.indexOf(prefix,i+1)){
+  if(!/[a-z0-9_.-]/i.test(paths[i+prefix.length]||''))return true;
+ }
+ return false;
+}
+const generation=/^\d+\.\d+\.\d+-[A-Za-z0-9]{6}$/;
+const cliGeneration=/^aglit-cli-[A-Za-z0-9]{6}$/;
+function windowsRuntime(runtime,environment){
+ directory(runtime);
+ const resources=path.join(runtime,'resources');directory(resources);
+ const executable=path.join(runtime,environment.productName+'.exe');
+ for(const file of [executable,path.join(resources,'app.asar')]){
+  const stat=fs.lstatSync(file);need(stat.isFile()&&stat.size>0,'Original runtime payload required');
+ }
+ const build=JSON.parse(read(path.join(resources,'app.asar.unpacked/dist-electron/desktop-app/build-info.json')).raw);
+ need(typeof build.version==='string'&&/^\d+\.\d+\.\d+$/.test(build.version)&&build.computerUseControlVersion===1&&
+  build.dirty===false&&build.runtimeMinified===true,'Original runtime build required');
+ return build.version;
+}
 function cleanupFailureReason(error){
  if(error instanceof RetentionError)return error.message;
  if(error instanceof SyntaxError)return 'Invalid retention metadata';
@@ -32,12 +53,20 @@ function controls(root){
  // A staged pending update is not a handoff: it can wait for days (for example on a
  // signed-out Desktop), so it pins its own generations instead of blocking collection.
  need(!handoffInProgress(root),'Restart handoff in progress');
- const held=['installation.json','installation.previous.json','pending-update.json','cli-installation.json','cli-startup.json'].filter(n=>fs.existsSync(path.join(root,n))).map(n=>{
+ const held=['installation.json','installation.previous.json','pending-update.json','cli-installation.json','cli-startup.json',...(win?['windows-launchers.json']:[])].filter(n=>fs.existsSync(path.join(root,n))).map(n=>{
   const file=path.join(root,n),value=read(file);return {file,raw:value.raw,record:JSON.parse(value.raw)};
  });
  const installed=held.find(v=>path.basename(v.file)==='installation.json')?.record;
  need(installed?.kind==='aglit-computer-use-installation-v1'&&installed.root===root&&typeof installed.executable==='string'&&path.isAbsolute(installed.executable),'Original installation selection required');
  const references=[installed.executable];
+ if(win){
+  for(const {record} of held)need(record&&typeof record==='object','Invalid Windows software selection');
+  const launch=held.find(v=>path.basename(v.file)==='windows-launchers.json')?.record;
+  if(launch){
+   need(launch.kind==='aglit-windows-launchers-v1'&&typeof launch.executable==='string','Invalid Windows launcher');
+   references.push(launch.executable);
+  }
+ }
  const runtimes=path.join(root,'runtimes')+path.sep,clis=path.join(root,'cli')+path.sep;
  const previous=held.find(v=>path.basename(v.file)==='installation.previous.json')?.record;
  if(previous){need(previous.kind==='aglit-computer-use-installation-v1'&&previous.root===root&&typeof previous.executable==='string','Original previous installation required');references.push(previous.executable);}
@@ -59,6 +88,9 @@ function controls(root){
  }
  const startup=held.find(v=>path.basename(v.file)==='cli-startup.json')?.record;
  if(startup){need(startup.kind==='aglit-computer-use-cli-startup-v1'&&typeof startup.nodeExecutable==='string','Original startup selection required');references.push(startup.nodeExecutable);}
+ if(win)for(const reference of references){
+  need(path.isAbsolute(reference)&&samePath(path.normalize(reference),reference)&&!reference.includes('~'),'Canonical Windows selection required');
+ }
  return {installed,stamp:JSON.stringify(held.map(v=>({file:v.file,sha256:crypto.createHash('sha256').update(v.raw).digest('hex')}))),references};
 }
 function native(){
@@ -74,10 +106,10 @@ function native(){
   // checked here; a file held open another way stops the rename in prune().
   const powershell=path.join(process.env.SystemRoot||'C:\\Windows','System32/WindowsPowerShell/v1.0/powershell.exe');
   const result=spawnSync(powershell,['-NoLogo','-NoProfile','-NonInteractive','-Command',
-   "$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';Get-CimInstance Win32_Process|ForEach-Object{$_.ExecutablePath;$_.CommandLine}"],
+   "$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);Get-CimInstance Win32_Process|ForEach-Object{$_.ExecutablePath;$_.CommandLine};$key=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\\Microsoft\\Windows\\CurrentVersion\\Run');if($key){try{foreach($name in $key.GetValueNames()){$key.GetValue($name)}}finally{$key.Dispose()}};'AGLIT-INVENTORY-END'"],
    {...options,windowsHide:true,env:{...process.env,PSModulePath:path.join(path.dirname(powershell),'Modules')}});
   need(result.error?.code!=='ETIMEDOUT','Process inventory timed out');
-  need(!result.error&&!result.signal&&result.status===0&&result.stdout.trim().length>0,'Process inventory incomplete');
+  need(!result.error&&!result.signal&&result.status===0&&!result.stderr&&result.stdout.trimEnd().endsWith('AGLIT-INVENTORY-END')&&within(result.stdout,path.dirname(process.execPath)),'Process inventory incomplete');
   return result.stdout;
  }
  // -w: lsof warns on stderr about file systems it cannot stat (a stalled network
@@ -86,21 +118,25 @@ function native(){
  return scan('/bin/ps',['-axo','args='],'Process')+'\n'+scan('/usr/sbin/lsof',['-w','-nP','-Fpn'],'Open-file');
 }
 function software(p,lane,environment){
- directory(p);const names=fs.readdirSync(p),allowed=lane==='runtimes'?['runtime','.DS_Store']:['node_modules','package.json','package-lock.json','.DS_Store'];
+ const initial=lane==='initial';
+ directory(p);const names=fs.readdirSync(p),allowed=initial?[
+  environment.productName+'.exe','resources','locales','chrome_100_percent.pak','chrome_200_percent.pak',
+  'd3dcompiler_47.dll','dxcompiler.dll','dxil.dll','ffmpeg.dll','icudtl.dat','libEGL.dll','libGLESv2.dll',
+  'LICENSE.electron.txt','LICENSES.chromium.html','resources.pak','snapshot_blob.bin','v8_context_snapshot.bin',
+  'vk_swiftshader.dll','vk_swiftshader_icd.json','vulkan-1.dll'
+ ]:lane==='runtimes'?['runtime','.DS_Store']:['node_modules','package.json','package-lock.json','.DS_Store'];
  const incomplete=lane==='cli'&&/^aglit-cli-[A-Za-z0-9]{6}$/.test(path.basename(p))&&names.includes('npmrc');
  if(incomplete){
   need(read(path.join(p,'npmrc')).raw.toString('utf8')===npmStagingConfig,'Unknown npm staging config preserved');
   allowed.push('npmrc');
  }
  need(names.every(n=>allowed.includes(n)),'Unknown software-generation contents preserved');
- if(lane==='runtimes'){
-  const runtime=path.join(p,'runtime'),bundleName=environment.productName+'.app';
+ if(initial||lane==='runtimes'){
+  const runtime=initial?p:path.join(p,'runtime'),bundleName=environment.productName+'.app';
   directory(runtime);
   if(win){
-   // The release decides whether a Windows runtime is signed, so identify it by the
-   // layout the installer writes inside this private installation root.
-   need(fs.lstatSync(path.join(runtime,environment.productName+'.exe')).isFile()&&
-    fs.lstatSync(path.join(runtime,'resources')).isDirectory(),'Original runtime executable required');
+   const version=windowsRuntime(runtime,environment);
+   need(initial||path.basename(p).startsWith(version+'-'),'Runtime generation differs from build');
   }else{
   need(fs.readdirSync(runtime).every(n=>[bundleName,'.DS_Store'].includes(n)),'Original runtime bundle required');
   const bundle=path.join(runtime,bundleName);directory(bundle);
@@ -119,7 +155,8 @@ function software(p,lane,environment){
  while(pending.length){for(const e of fs.readdirSync(pending.pop(),{withFileTypes:true})){
   need(++count<=100000,'Software inventory bound reached');
   const entryPath=path.join(e.parentPath||e.path,e.name),relative=path.relative(p,entryPath);
-  const packagedCode=lane==='runtimes'||relative.split(path.sep).includes('node_modules');
+  if(win)need(e.isDirectory()||e.isFile(),'Unrecognized software link preserved');
+  const packagedCode=lane!=='cli'||relative.split(path.sep).includes('node_modules');
   need(!/^(auth\.json|credentials\.json|storage-v2\.sqlite.*|state_\d+\.sqlite.*|history\.jsonl|rollout-.*\.jsonl)$/i.test(e.name)&&
     !(e.isDirectory()&&!packagedCode&&/^(profile|agents|sessions)$/i.test(e.name)),'Embedded user state preserved');
   if(e.isDirectory())pending.push(path.join(e.parentPath||e.path,e.name));
@@ -138,6 +175,12 @@ function prune(root,{maxCandidates=4,preview=false}={}){
   const baseline=controls(root);
   const installed=baseline.installed;
   const environment=environments.current(installed.environment||'production');
+  if(win){
+   need(process.env.APPDATA&&samePath(root,environments.installationRoot(process.env.APPDATA,environment.name)),
+    'Original Windows installation root required');
+   need(samePath(installed.executable,path.join(path.dirname(installed.executable),environment.productName+'.exe'))&&
+    fs.lstatSync(installed.executable).isFile(),'Selected Windows executable required');
+  }
   const miniComputer=require('./mini-computer-installation.cjs');
   if(root===miniComputer.paths().root){
    need(environment.name==='production','Original enrolled Production guest required');
@@ -151,22 +194,29 @@ function prune(root,{maxCandidates=4,preview=false}={}){
   const rows=[];let inspected=0;
   // Do not spend a pass on an active generation or on unexplained contents.
   const readers=native();
-  for(const lane of ['runtimes','cli']){
-   const parent=path.join(root,lane);if(!fs.existsSync(parent))continue;directory(parent);
-   const candidates=fs.readdirSync(parent,{withFileTypes:true}).filter(e=>e.isDirectory()&&!e.isSymbolicLink()).map(e=>path.join(parent,e.name));
-   // A generation renamed by an earlier pass passed every check then; finish removing it.
-   for(const p of candidates.filter(c=>win&&REMOVING.test(path.basename(c)))){
-    let disposition='preserved',reason;
-    try{if(preview)disposition='eligible';else{fs.rmSync(p,{recursive:true,maxRetries:3,retryDelay:200});disposition='removed';}}
-    catch(error){reason=String(error.message).slice(0,160);}finally{rows.push({path:p,disposition,...(reason?{reason}:{})});}
-   }
+  const lanes=['runtimes','cli'];
+  if(win&&fs.existsSync(path.join(root,'runtime')))lanes.unshift('initial');
+  for(const lane of lanes){
+   const initial=lane==='initial';
+   const parent=initial?root:path.join(root,lane);if(!fs.existsSync(parent))continue;directory(parent);
+   // Never trust a .removing suffix as proof of ownership after a crash.
+   const candidates=initial?[path.join(root,'runtime')]:fs.readdirSync(parent,{withFileTypes:true})
+    .filter(e=>e.isDirectory()&&!e.isSymbolicLink()&&(!win||(lane==='cli'?cliGeneration:generation).test(e.name)))
+    .map(e=>path.join(parent,e.name));
    for(const p of candidates){let disposition='preserved',reason;
-    if(win&&REMOVING.test(path.basename(p)))continue;
     try{
      if(baseline.references.some(reference=>samePath(reference,p)||samePath(reference.slice(0,p.length+1),p+path.sep))){reason='selected-or-recovery-input';continue;}
      if(within(readers,p)){reason='native-software-input';continue;}
      if(lane==='cli'&&Date.now()-fs.lstatSync(p).mtimeMs<3600000){reason='recent-writer';continue;}
      if(inspected>=maxCandidates){reason='inspection-budget';continue;}
+     if(initial){
+      const selected=path.dirname(installed.executable),folder=path.dirname(selected);
+      need(generation.test(path.basename(folder))&&samePath(path.dirname(folder),path.join(root,'runtimes'))&&
+       samePath(installed.executable,path.join(folder,'runtime',environment.productName+'.exe')),'Versioned replacement required');
+      directory(path.dirname(folder));directory(folder);
+      need(windowsRuntime(selected,environment)===installed.version&&path.basename(folder).startsWith(installed.version+'-'),
+       'Verified replacement required');
+     }
      const original=directory(p);software(p,lane,environment);inspected++;
      need(!within(native(),p),'Native software input remains active');
      assertLock();need(controls(root).stamp===baseline.stamp,'Software selections changed');need(directory(p).ino===original.ino,'Software directory changed');
@@ -176,6 +226,8 @@ function prune(root,{maxCandidates=4,preview=false}={}){
       const moved=p+'.removing-'+crypto.randomUUID();
       try{fs.renameSync(p,moved);}
       catch(error){if(['EPERM','EBUSY','EACCES','ENOTEMPTY'].includes(error.code)){reason='native-software-input';continue;}throw error;}
+      need(directory(moved).ino===original.ino,'Moved software directory changed');
+      assertLock();need(controls(root).stamp===baseline.stamp,'Software selection changed after rename');
       fs.rmSync(moved,{recursive:true,maxRetries:3,retryDelay:200});disposition='removed';
      }else{fs.rmSync(p,{recursive:true});disposition='removed';}
     }catch(error){reason=String(error.message).slice(0,160);}finally{rows.push({path:p,disposition,...(reason?{reason}:{})});}
