@@ -10,6 +10,7 @@ import { isInternalQueuedMessageSource } from '../chat/hidden-user-message-proje
 import { container, inject, singleton, delay } from 'tsyringe';
 import { ComputerMetricsService } from '../core/computer-metrics-service';
 import { attachResourcePressureHint } from './resource-pressure-hint';
+import { readOverloadDelegation } from '../devices/teammate-capacity-hint';
 
 import { runWithLoggingContext } from '../../utils/logging-context';
 import { attachSessionResourceLink } from './session-resource-links';
@@ -600,7 +601,9 @@ export class ToolsProviderService extends ToolRegistry {
         finalResult = attachResourcePressureHint(
           finalResult,
           `${enrichedContext.employeeId}:${enrichedContext.sessionId}`,
-          () => container.resolve(ComputerMetricsService).getMetrics()
+          () => container.resolve(ComputerMetricsService).getMetrics(),
+          undefined,
+          metrics => readOverloadDelegation(enrichedContext.employeeId, enrichedContext.sessionId, metrics)
         );
       }
 
