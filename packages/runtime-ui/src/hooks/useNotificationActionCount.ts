@@ -379,8 +379,14 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
   const hasRoster = Boolean(privatePhone && computers?.notificationDevices && computers.notificationAction);
   const roster = useQuery({
     queryKey: ['notification-phone-roster', account], enabled: !paused && hasRoster,
-    staleTime: 60_000, retry: false,
+    staleTime: 60_000,
+    // A cold Mini Computer can ask while native is publishing the new roster.
+    // One delayed read of the same visible account is enough. Never poll.
+    retry: (failures, error) => failures === 0 && !document.hidden &&
+      computers === getMobileComputersBridge() && transientReadFailure((error as { status?: number })?.status),
+    retryDelay: 1_500,
     queryFn: async () => {
+      if (document.hidden || computers !== getMobileComputersBridge()) throw new Error('Notification view changed');
       const rows = await computers!.notificationDevices!();
       if (computers !== getMobileComputersBridge()) throw new Error('Notification account changed');
       return rows.map(({ id, name }) => ({ deviceId: id, deviceName: name }));

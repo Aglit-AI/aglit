@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { hasNativeNotificationReview } from '@aglit-ai/public-api-client/browser-native-bootstrap';
 import { customerHostChatDeviceMatches } from '../../api/customer-host-transport';
 import { runtimeAPI } from '../../api/runtime-api';
@@ -276,32 +276,41 @@ export async function readOriginalAsk(scope: AskScope, signal: AbortSignal,
 export function useNotificationOriginalAsk(scope: AskScope) {
   const { deviceId, employeeId, sessionId, taskId } = scope;
   const identity = useTaskQueryIdentity(deviceId);
-  return useQuery<Awaited<ReturnType<typeof readOriginalAsk>>>({
+  const client = useQueryClient();
+  type Result = Awaited<ReturnType<typeof readOriginalAsk>> & { misses: number; retryDelay?: number };
+  return useQuery<Result>({
     queryKey: ['notification-original-message', identity.key, deviceId, employeeId, sessionId, taskId],
     enabled: identity.ready && Boolean(deviceId && employeeId && sessionId),
     // Cross-device reads can time out while a peer or relay is cold. Keep an
     // unavailable result as data (agentName is still useful), but treat it as
     // stale and read again shortly instead of caching the failure for a minute.
     staleTime: query => query.state.data?.unavailable ? 0 : 60_000,
-    refetchInterval: query => query.state.data?.unavailable &&
-      (!query.state.data.message || query.state.data.message.kind === 'task-instructions') &&
-      query.state.dataUpdateCount < 3 ? 2_000 * query.state.dataUpdateCount : false,
+    refetchInterval: query => query.state.status === 'error' ? false : query.state.data?.retryDelay ?? false,
     retry: false, refetchOnWindowFocus: false,
-    queryFn: ({ signal }) => readOriginalAsk(scope, signal),
+    queryFn: async ({ signal, queryKey }) => {
+      const ask = await readOriginalAsk(scope, signal);
+      // Keep a partial sender visible and describe the actual scheduled retry.
+      // The third miss is terminal. A successful read resets the budget.
+      const previous = client.getQueryData<Result>(queryKey);
+      const misses = ask.unavailable && (!ask.message || ask.message.kind === 'task-instructions')
+        ? (previous?.misses ?? 0) + 1 : 0;
+      return { ...ask, misses, retryDelay: misses > 0 && misses < 3 ? 2_000 * misses : undefined };
+    },
   });
 }
 
 export function NotificationOriginalAsk({ scope }: { scope: AskScope }) {
-  const { data: ask, isError, isPending } = useNotificationOriginalAsk(scope);
+  const { data: ask, isError, isPending, isFetching } = useNotificationOriginalAsk(scope);
   if (!scope.deviceId || !scope.employeeId || !scope.sessionId) return null;
-  return <NotificationOriginalMessage message={ask?.message} unavailable={isError || ask?.unavailable} pending={isPending} />;
+  const pending = isPending || isFetching || (!isError && Boolean(ask?.retryDelay));
+  return <NotificationOriginalMessage message={ask?.message} unavailable={isError || ask?.unavailable} pending={pending} />;
 }
 
 export function NotificationOriginalMessage({ message, unavailable, pending }: {
   message?: OriginalMessage; unavailable?: boolean; pending?: boolean;
 }) {
   if (!message) {
-    const status = unavailable ? 'Could not load the original message.' : pending ? 'Loading original message…' : null;
+    const status = pending ? 'Loading original message…' : unavailable ? 'Could not load the original message.' : null;
     return status && <p role="status" className="text-xs text-[var(--aglit-color-secondary)]">{status}</p>;
   }
   return <UserCard data-notification-original-ask data-swipe-ignore aria-label={message.kind === 'task-instructions' ? 'Task instructions' : 'Original message'}
