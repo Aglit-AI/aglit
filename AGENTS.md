@@ -58,6 +58,12 @@ durable facts go in [docs/agent-guidance/memories.md](docs/agent-guidance/memori
 - **Check logs before asking the user.** Trace the failure in the relevant device and service logs. Don’t ask someone to identify a screen, repeat an action or send an error you can find there.
 - Ask the user only for a real decision, approval or human-only action; otherwise do the
   authorized, reversible work yourself.
+- **Use Aglit for device work, not side channels.** To see or act on a team computer, use Aglit:
+  an Aglit chat on that computer or the Console's live desktop (Claude in Chrome on Allen's Mac is
+  signed in to the Staging Console). Answer chat questions and approvals there yourself. Don't open
+  macOS Screen Sharing or VNC, and don't hand Allen a click (an account pick, a consent button, a
+  pending question) when Aglit can do it. An agent that asks again after Allen has answered is a
+  bug: answer in the Console and fix the cause.
 
 ## Devices (standing assignments)
 
