@@ -5721,7 +5721,9 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                     <NewChatProjectCard
                       employeeSelector={projectEmployeeSelector}
                       deviceSelectorHostRef={setDeviceSelectorHost}
-                      deviceSelector={(nativePeer && !participantPrimaryStream) || (useLocalDesktopTransport && (!showVmStreamStage || !participantPrimaryStream)) ? (
+                      // The phone bridge owns one local computer and has no desktop
+                      // inventory endpoint. Peer selection stays in the employee menu.
+                      deviceSelector={(nativePeer && !participantPrimaryStream) || (!localPhone && useLocalDesktopTransport && (!showVmStreamStage || !participantPrimaryStream)) ? (
                         <ComposerDeviceSelector employeeId={activeChatEmployeeId} deviceId={runtimeDeviceId}
                           localTransport={useLocalDesktopTransport} onSelect={chatDesktopParticipants.setSelectedId} />
                       ) : undefined}
