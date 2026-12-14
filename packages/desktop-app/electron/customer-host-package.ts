@@ -233,11 +233,10 @@ export function isCustomerControllerPackage(resourcesPath: string): boolean {
 }
 export function hasManagedCustomerEnvironment(): boolean {
   return (
-    ['AGLIT_MANAGED_DEVICE', 'AGLIT_MANAGED_RUNTIME', 'AGLIT_LOCAL_GUEST'].some(
-      key => Boolean(process.env[key]) && !['0', 'false'].includes(process.env[key]!.toLowerCase())
-    ) ||
+    (Boolean(process.env.AGLIT_LOCAL_GUEST) &&
+      !['0', 'false'].includes(process.env.AGLIT_LOCAL_GUEST!.toLowerCase())) ||
     [
-      'AGLIT_MANAGED_DEVICE_ID',
+      'AGLIT_REMOTE_ACCESS_DEVICE_ID',
       'AGLIT_DEPLOY_GENERATION_ID',
       'AGLIT_RUNTIME_SUPERVISOR_MAIN_PORT',
     ].some(key => Boolean(process.env[key]))

@@ -8,13 +8,13 @@ export const miniComputerCliRuntime: Readonly<{
   root:string;profile:string;ownerSha256:string;owner:Record<string,unknown>;installation:Record<string,unknown>;
 }> | null = requested ? contract.runtimeContext(process.execPath) : null;
 if (miniComputerCliRuntime) {
-  if (process.argv.includes('--computer-use') || process.env.AGLIT_MANAGED_DEVICE === '1' || process.env.AGLIT_MANAGED_RUNTIME === '1')
-    throw Error('Mini computer, managed employee and physical Computer Use launches must remain separate');
+  if (process.argv.includes('--computer-use'))
+    throw Error('Mini computer and physical Computer Use launches must remain separate');
   const profile = miniComputerCliRuntime.profile;
   Object.assign(process.env, {
     AGLIT_LOCAL_GUEST:'1', AGLIT_LOCAL_GUEST_REMOTE_PUBLISHING_ENABLED:process.platform==='darwin'?'0':'1',
-    AGLIT_REMOTE_ACCESS_ENABLED:'1', AGLIT_REMOTE_ACCESS_DEVICE_ID:'', AGLIT_MANAGED_DEVICE_ID:'',
-    AGLIT_MANAGED_DEVICE:'0', AGLIT_MANAGED_RUNTIME:'0', AGLIT_RUNTIME_MODE:'production', NODE_ENV:'production',
+    AGLIT_REMOTE_ACCESS_ENABLED:'1', AGLIT_REMOTE_ACCESS_DEVICE_ID:'',
+    AGLIT_RUNTIME_MODE:'production', NODE_ENV:'production',
     AGLIT_USER_DATA_PATH:profile, AGLIT_ELECTRON_USER_DATA_PATH:profile,
     AGLIT_SDK_IPC_DIR:path.join(profile,'ipc'), AGLIT_SDK_IPC_CONFIG_PATH:path.join(profile,'ipc/sdk-ipc.json'),
     AGLIT_API_SDK_IPC_CONFIG_PATH:path.join(profile,'ipc/sdk-ipc.json'),

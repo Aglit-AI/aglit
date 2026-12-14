@@ -128,7 +128,7 @@ export const canControlLocalMacGuest = (input: {
   isLocalMacGuestHostRendererUrl(input.currentUrl, input.apiPort, input.devPort);
 
 export const GUEST_PUBLISHING_PREFLIGHT_COMMAND =
-  'test ! -e "$HOME/Library/Application Support/Aglit AI/app-rsa-key.pem" && printf \'AGLIT_LOCAL_GUEST=%s\\nAGLIT_LOCAL_GUEST_REMOTE_PUBLISHING_ENABLED=%s\\nAGLIT_REMOTE_ACCESS_DEVICE_ID=%s\\nAGLIT_MANAGED_DEVICE_ID=%s\\nAGLIT_MANAGED_DEVICE=%s\\nAGLIT_MANAGED_RUNTIME=%s\\n\' "${AGLIT_LOCAL_GUEST-}" "${AGLIT_LOCAL_GUEST_REMOTE_PUBLISHING_ENABLED-}" "${AGLIT_REMOTE_ACCESS_DEVICE_ID-}" "${AGLIT_MANAGED_DEVICE_ID-}" "${AGLIT_MANAGED_DEVICE-}" "${AGLIT_MANAGED_RUNTIME-}"';
+  'test ! -e "$HOME/Library/Application Support/Aglit AI/app-rsa-key.pem" && printf \'AGLIT_LOCAL_GUEST=%s\\nAGLIT_LOCAL_GUEST_REMOTE_PUBLISHING_ENABLED=%s\\nAGLIT_REMOTE_ACCESS_DEVICE_ID=%s\\n\' "${AGLIT_LOCAL_GUEST-}" "${AGLIT_LOCAL_GUEST_REMOTE_PUBLISHING_ENABLED-}" "${AGLIT_REMOTE_ACCESS_DEVICE_ID-}"';
 
 const isDisabledGuestEnv = (value: string | undefined): boolean => {
   const normalized = (value || '').trim().toLowerCase();
@@ -152,17 +152,8 @@ export const assertGuestPublishingPreflight = (env: Record<string, string>): voi
   if (!isDisabledGuestEnv(env.AGLIT_LOCAL_GUEST_REMOTE_PUBLISHING_ENABLED)) {
     throw new Error('Guest remote publishing is enabled');
   }
-  if (
-    (env.AGLIT_REMOTE_ACCESS_DEVICE_ID || '').trim() !== '' ||
-    (env.AGLIT_MANAGED_DEVICE_ID || '').trim() !== ''
-  ) {
+  if ((env.AGLIT_REMOTE_ACCESS_DEVICE_ID || '').trim() !== '') {
     throw new Error('Guest has a remote access device identity');
-  }
-  if (
-    !isDisabledGuestEnv(env.AGLIT_MANAGED_DEVICE) ||
-    !isDisabledGuestEnv(env.AGLIT_MANAGED_RUNTIME)
-  ) {
-    throw new Error('Guest inherited managed device identity');
   }
 };
 
@@ -224,10 +215,6 @@ export class LocalMacGuestController {
     let enrolled: LocalMacGuestOptions;
     try {
       if (generation !== this.generation) throw new Error('Customer guest activation revoked');
-      if (
-        !isDisabledGuestEnv(process.env.AGLIT_MANAGED_DEVICE) ||
-        !isDisabledGuestEnv(process.env.AGLIT_MANAGED_RUNTIME) || Boolean(process.env.AGLIT_MANAGED_DEVICE_ID)
-      ) throw new Error('Fresh guest control is available only on unmanaged macOS hosts');
       if (!activation.ownedVm) {
         if (!this.resolveTart) throw new Error('Verified native Tart installation required');
         this.tartExecutable = await this.resolveTart();

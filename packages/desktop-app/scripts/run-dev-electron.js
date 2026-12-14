@@ -70,7 +70,6 @@ const env = {
 if (env.NODE_ENV !== 'production') {
   delete env.AGLIT_SUPERVISED_GENERATION;
   delete env.AGLIT_DEPLOY_GENERATION_ID;
-  delete env.AGLIT_MANAGED_GENERATION_NICE;
 }
 
 const runStrictElectronTypecheck = String(env.AGLIT_DEV_STRICT_ELECTRON_TSC || '0') === '1';

@@ -95,7 +95,7 @@ export async function captureInterruptedComputerUseChats() {
 
 export async function initializeComputerUse(setup: NativeSetup, interruptedChats: Awaited<ReturnType<typeof captureInterruptedComputerUseChats>>): Promise<void> {
   if (!isComputerUse()) return;
-  if (process.env.AGLIT_MANAGED_DEVICE === '1' || process.env.AGLIT_LOCAL_GUEST === '1')
+  if (process.env.AGLIT_LOCAL_GUEST === '1')
     throw new Error('Computer Use cannot adopt an existing guest identity');
   const storage = container.resolve<FileStorageManager>('FileStorageManager');
   const profile = storage.userDataPath;

@@ -41,7 +41,6 @@ import { admittedCustomerDevelopmentSource } from './customer-development-contro
 import { protectConsoleOutput } from '../shared/runtime/console-output';
 import { createDesktopCaptureSourceQuery } from './desktop-capture-source-query';
 import { registerDesktopWebAuthnIpc } from './desktop-webauthn-ipc';
-import { startManagedExtensionObservation } from './managed-extension-observation';
 import {
   CUSTOMER_HOST_PROFILE_NAME,
   assertFreshCustomerProfileEnvironment,
@@ -262,7 +261,6 @@ let systemSuspendListenerRegistered = false;
 const resolveEvaluationPublisher = (): { start: () => void; stop: () => void } | null => {
   if (
     process.env.AGLIT_DISABLE_EVALUATION_PUBLISHER === '1' ||
-    process.env.AGLIT_MANAGED_DEVICE === '1' ||
     process.env.AGLIT_SUPERVISED_GENERATION === '1'
   ) {
     return null;
@@ -1650,11 +1648,7 @@ try {
     }
   }
 
-  const preservesManagedPackagedClaim =
-    process.env.AGLIT_IS_PACKAGED === '1' &&
-    process.env.AGLIT_MANAGED_DEVICE === '1' &&
-    process.env.AGLIT_RUNTIME_MODE !== 'development';
-  process.env.AGLIT_IS_PACKAGED = app.isPackaged || preservesManagedPackagedClaim ? '1' : '0';
+  process.env.AGLIT_IS_PACKAGED = app.isPackaged ? '1' : '0';
   process.env.AGLIT_DISABLE_STANDALONE_SERVER_AUTOSTART = '1';
 
   // Set AGLIT_USER_DATA_PATH for API server and other processes that don't have access to app.
@@ -3378,14 +3372,8 @@ if (!envLoaded) {
 }
 
 // Native launch composition owns identity; legacy JSON preferences never enroll a runtime.
-if (process.env.AGLIT_LOCAL_GUEST === '1' &&
-    (process.env.AGLIT_MANAGED_DEVICE === '1' || process.env.AGLIT_MANAGED_DEVICE_ID ||
-     process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID)) throw new Error('Local guest cannot use a managed device identity');
-if (isDevModeEarly()) {
-  delete process.env.AGLIT_MANAGED_DEVICE;
-  delete process.env.AGLIT_MANAGED_DEVICE_ID;
-  delete process.env.AGLIT_MANAGED_GENERATION_NICE;
-}
+if (process.env.AGLIT_LOCAL_GUEST === '1' && process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID)
+  throw new Error('Local guest cannot use a launch-supplied device identity');
 if (process.env.AGLIT_LOCAL_GUEST === '1' && process.platform === 'darwin') {
   const customerModelEnvironment = readCustomerGuestModelEnvironment(getUserDataPathEarly());
   if (customerModelEnvironment) {
@@ -3414,11 +3402,8 @@ const isTrayOnlyDesktop = (): boolean => isComputerUse() || isDevModeEarly();
 const shouldStartHiddenForManagedRuntime = (): boolean => {
   if (miniComputerCliRuntime) return true;
   if (isTrayOnlyDesktop()) return true;
-  const managedRuntime =
-    parseBoolEnv(process.env.AGLIT_MANAGED_DEVICE, false);
   // Native Mac guests keep the hidden shell and its Electron bridge initialized.
-  const nativeMacGuest = process.platform === 'darwin' && process.env.AGLIT_LOCAL_GUEST === '1';
-  return managedRuntime || nativeMacGuest;
+  return process.platform === 'darwin' && process.env.AGLIT_LOCAL_GUEST === '1';
 };
 
 const shouldKeepManagedRendererHotWhenHidden = (): boolean =>
@@ -3473,11 +3458,7 @@ const appendRendererJsHeapLimit = (): void => {
     return;
   }
   const configuredLimit = (process.env.AGLIT_ELECTRON_RENDERER_OLD_SPACE_MB || '').trim();
-  const defaultLimit =
-    process.env.AGLIT_MANAGED_RUNTIME === '1'
-      ? '1024'
-      : '';
-  const rawLimit = configuredLimit || defaultLimit;
+  const rawLimit = configuredLimit;
   const limitMb = Number.parseInt(rawLimit, 10);
   if (!Number.isFinite(limitMb) || limitMb <= 0) {
     return;
@@ -3497,10 +3478,7 @@ const disableElectronHardwareAcceleration = (): void => {
   const launchedAsManagedRuntime = process.argv.some(arg =>
     ['--aglit-runtime-supervisor', '--aglit-managed-runtime'].includes(arg)
   );
-  const managedRuntime =
-    process.env.AGLIT_MANAGED_RUNTIME === '1' ||
-    process.env.AGLIT_MANAGED_DEVICE === '1' ||
-    launchedAsManagedRuntime;
+  const managedRuntime = launchedAsManagedRuntime;
   let disableByDefault = process.platform === 'linux' && managedRuntime;
   if (process.platform === 'darwin' && managedRuntime) {
     // Prefer software rendering with managed virtual GPUs. The explicit
@@ -4351,7 +4329,6 @@ const installRemoteDesktopHostRendererRecovery = (
   });
 };
 let disposeDesktopWebAuthn: ReturnType<typeof registerDesktopWebAuthnIpc> | null = null;
-let disposeManagedExtensionObservation: (() => void) | null = null;
 const collectRemoteDesktopHostWindows = (): any[] => {
   const windows: any[] = [];
   const consider = (win: any) => {
@@ -5980,16 +5957,6 @@ const requestMacOSSetupPermission = async (
       };
     }
     if (permission === 'screen-recording') {
-      if (process.env.AGLIT_MANAGED_DEVICE === '1') {
-        return {
-          supported: true,
-          permission,
-          granted: true,
-          openedSettings: false,
-          status: 'granted',
-        };
-      }
-
       const initialStatus = PermissionManager.getScreenRecordingStatus(systemPreferences);
       if (initialStatus === 'granted') {
         return {
@@ -7722,10 +7689,8 @@ const scheduleActiveRuntimeStartup = (): void => {
   pollTimer.unref?.();
 };
 
-// Register the packaged native host and stable extension directory only after
-// this generation becomes active. Prewarming must not change a serving guest's
-// browser integration. Chrome installation/reload remains the managed deploy's
-// separate browser readiness gate.
+// Browser setup runs only after this generation becomes active. Prewarming must
+// not change a serving guest's browser integration.
 function installManagedChromeExtensionResources(): void {
   if (miniComputerCliRuntime) {
     // Only the active generation may replace a retired native host or show a tray.
@@ -7738,52 +7703,6 @@ function installManagedChromeExtensionResources(): void {
   // Run after active-generation admission in both Dev and packaged runtimes.
   void ensureConfiguredNativeBrowserExtension().catch(() => {
     console.warn('[NativeBrowserSetup] Automatic browser setup is pending; native browser acceptance remains open.');
-  });
-  if (!app?.isPackaged || process.env.AGLIT_MANAGED_DEVICE !== '1') return;
-  const resources = path.join(process.resourcesPath, 'chrome-extension');
-  const installer = path.join(resources, 'install.cjs');
-  const node = path.join(process.resourcesPath, 'app.asar.unpacked', 'dist-electron', 'runtime',
-    process.platform === 'win32' ? 'node.exe' : 'node');
-  if (!fs.existsSync(installer) || !fs.existsSync(node)) {
-    console.warn('[ChromeExtension] Packaged extension or native Node runtime is missing.');
-    return;
-  }
-  const registration = new AbortController();
-  const stopRegistration = () => registration.abort();
-  app.once('will-quit', stopRegistration);
-  execFile(node, [installer, '--user-data', PathManager.getUserDataPath(),
-    '--browser', 'chrome', '--node', node, '--managed', '1', '--update', '1'],
-  { timeout: 10_000, signal: registration.signal }, error => {
-    app.removeListener('will-quit', stopRegistration);
-    if (registration.signal.aborted) return;
-    if (error) {
-      console.warn('[ChromeExtension] Native host registration failed.');
-      return;
-    }
-    console.log('[ChromeExtension] Managed scripts and FIDO2 resources registered.');
-    if (disposeManagedExtensionObservation || !isSupervisedRuntimeGeneration) return;
-    disposeManagedExtensionObservation = startManagedExtensionObservation({
-      resourcesPath: process.resourcesPath, userDataPath: PathManager.getUserDataPath(),
-      observe: () => {
-        if (!disposeDesktopWebAuthn) return Promise.reject(new Error('Native bridge is not initialized'));
-        return disposeDesktopWebAuthn.observeManagedExtension();
-      },
-      activeRuntime: async () => {
-        const generationId=process.env.AGLIT_DEPLOY_GENERATION_ID?.trim();
-        const host=process.env.AGLIT_RUNTIME_SUPERVISOR_HOST || '127.0.0.1';
-        const port=Number(process.env.AGLIT_RUNTIME_SUPERVISOR_PORT);
-        if (!generationId || !['127.0.0.1','localhost','[::1]'].includes(host) || !Number.isInteger(port) || port<1 || port>65535) return null;
-        const response=await fetch(`http://${host}:${port}/__aglit/deploy/inventory`, {
-          headers:{Accept:'application/json',...getLocalSdkAuthorizationHeaders()}, signal:AbortSignal.timeout(3000),
-        });
-        if (!response.ok) return null;
-        const inventory=await response.json() as {deviceId?:string;activeGenerationId?:string;generations?:{id?:string;pid?:number;live?:boolean;gitCommit?:string}[]};
-        const active=inventory.generations?.find(g=>g.id===generationId && g.live && g.pid===process.pid);
-        if (inventory.activeGenerationId!==generationId || !/^[0-9a-f]{16}$/.test(inventory.deviceId || '') || !/^[0-9a-f]{40}$/.test(active?.gitCommit || '')) return null;
-        return {deviceId:inventory.deviceId!,generationId,sourceCommit:active!.gitCommit!,pid:process.pid};
-      },
-    });
-    app.once('before-quit', () => { disposeManagedExtensionObservation?.();disposeManagedExtensionObservation=null; });
   });
 }
 if (isElectronContext && app?.isPackaged) {
@@ -8669,8 +8588,7 @@ async function initializeServices() {
       // Every Desktop build (Store or downloaded) owns VM setup; local Dev opts in.
       const isDirectVmOwner = () => (app.isPackaged || process.env.AGLIT_LOCAL_DESKTOP_VM === '1') &&
         !customerHostModule && !isCustomerVmOnlyHost() &&
-        process.env.AGLIT_LOCAL_GUEST !== '1' && process.env.AGLIT_MANAGED_RUNTIME !== '1' &&
-        !parseBoolEnv(process.env.AGLIT_MANAGED_DEVICE, false) && !process.env.AGLIT_MANAGED_DEVICE_ID?.trim() &&
+        process.env.AGLIT_LOCAL_GUEST !== '1' &&
         !process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() && profile === storageManager.userDataPath &&
         profile === process.env.AGLIT_USER_DATA_PATH;
       if (profile && isDirectVmOwner() && process.platform === 'darwin' && process.arch === 'arm64') {
@@ -8948,7 +8866,6 @@ async function initializeServices() {
       const disableTaskScheduler = process.env.AGLIT_DISABLE_TASK_SCHEDULER === '1';
       const disableEvaluationPublisher =
         process.env.AGLIT_DISABLE_EVALUATION_PUBLISHER === '1' ||
-        process.env.AGLIT_MANAGED_DEVICE === '1' ||
         process.env.AGLIT_SUPERVISED_GENERATION === '1';
       // Start evaluation publisher (daily)
       if (!disableEvaluationPublisher) {
@@ -11828,11 +11745,7 @@ if (shouldRunRuntimeSupervisor) {
       if (process.platform === 'darwin' && shouldStartHiddenForManagedRuntime()) {
         applyManagedHiddenAppShellForStartup('supervisor-ready');
       }
-      const managedDeviceId = (
-        process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID ||
-        process.env.AGLIT_MANAGED_DEVICE_ID ||
-        ''
-      ).trim();
+      const managedDeviceId = (process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID || '').trim();
       let persistentPublisherLifecycle;
       if (managedDeviceId && isProviderMediaFanoutEnabled()) {
         configureDesktopDisplayMediaRequestHandler();
@@ -12221,11 +12134,7 @@ if (shouldRunRuntimeSupervisor) {
         | ReturnType<typeof createElectronPersistentDesktopPublisherLifecycle>
         | undefined;
       const localManagedDeviceId = !isSupervisedRuntimeGeneration
-        ? (
-            process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID ||
-            process.env.AGLIT_MANAGED_DEVICE_ID ||
-            ''
-          ).trim()
+        ? (process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID || '').trim()
         : '';
       if (localManagedDeviceId && isProviderMediaFanoutEnabled()) {
         try {
@@ -13327,8 +13236,7 @@ if (shouldStartElectronApp) {
       (app as any).isQuitting = false;
       ensureSupervisedGenerationKeepAlive();
       if (app.isPackaged && process.env.NODE_ENV !== 'development' &&
-          !parseBoolEnv(process.env.AGLIT_MANAGED_DEVICE, false) &&
-          !process.env.AGLIT_MANAGED_DEVICE_ID?.trim() && !process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() &&
+          !process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() &&
           process.env.AGLIT_LOCAL_GUEST !== '1' && !isCustomerVmOnlyHost() && !isCustomerHostPackage({
             packaged: app.isPackaged, platform: process.platform, resourcesPath: process.resourcesPath,
           })) {

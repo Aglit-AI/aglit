@@ -212,7 +212,6 @@ applyDevUserDataIsolation(process.env, { force: true });
 const env = { ...process.env, NODE_ENV: 'development' };
 delete env.AGLIT_SUPERVISED_GENERATION;
 delete env.AGLIT_DEPLOY_GENERATION_ID;
-delete env.AGLIT_MANAGED_GENERATION_NICE;
 // Ordinary local Electron must keep the isolated Dev store. Sharing the packaged
 // sqlite with the running production app dual-writes task state and stalls prod runs.
 if (!String(env.AGLIT_DEV_USE_PACKAGED_USER_DATA || '').trim()) {

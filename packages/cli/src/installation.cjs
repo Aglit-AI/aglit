@@ -625,7 +625,7 @@ function start({watchStartup = true, preparedRuntime, onTiming = () => {}} = {})
   const launchArguments = miniComputer ? ['--aglit-mini-computer-cli'] : ['--computer-use'];
   if (miniComputer) Object.assign(env, {
     AGLIT_LOCAL_GUEST: '1', AGLIT_LOCAL_GUEST_REMOTE_PUBLISHING_ENABLED: '1',
-    AGLIT_REMOTE_ACCESS_ENABLED: '1', AGLIT_MANAGED_DEVICE: '0', AGLIT_MANAGED_RUNTIME: '0',
+    AGLIT_REMOTE_ACCESS_ENABLED: '1',
     AGLIT_RUNTIME_MODE: 'production', NODE_ENV: 'production', SERVER_PORT: '49117',
     AGLIT_SDK_IPC_DIR: path.join(profile, 'ipc'),
     AGLIT_SDK_IPC_CONFIG_PATH: path.join(profile, 'ipc/sdk-ipc.json'),
