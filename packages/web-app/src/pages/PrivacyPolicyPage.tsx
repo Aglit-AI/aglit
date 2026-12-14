@@ -1,11 +1,83 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 
 import { useTypedTranslation } from '../i18n';
+import {
+  getConsentStatus,
+  hasBrowserPrivacySignal,
+  setConsentStatus,
+  type ConsentStatus,
+} from '../utils/analytics';
+
+// The date this policy text last changed. Update it whenever the policy text changes;
+// never derive it from the current date.
+const POLICY_LAST_UPDATED_UTC = Date.UTC(2026, 11, 14);
+
+function PrivacyChoices(): React.JSX.Element {
+  const { t } = useTypedTranslation();
+  const [status, setStatus] = useState<ConsentStatus>(() => getConsentStatus());
+  const signal = hasBrowserPrivacySignal();
+
+  const choose = (next: 'granted' | 'denied') => {
+    setConsentStatus(next);
+    setStatus(getConsentStatus());
+  };
+
+  const statusText = signal
+    ? t('webApp.legal.privacy.sections.choices.statusSignal')
+    : status === 'granted'
+      ? t('webApp.legal.privacy.sections.choices.statusGranted')
+      : status === 'denied'
+        ? t('webApp.legal.privacy.sections.choices.statusDenied')
+        : t('webApp.legal.privacy.sections.choices.statusPending');
+
+  const buttonClass =
+    'rounded-md border border-[var(--aglit-color-border)] px-4 py-2 text-sm font-semibold text-[var(--aglit-color-text)] transition-colors hover:bg-[var(--aglit-color-border)] disabled:cursor-not-allowed disabled:opacity-50';
+
+  return (
+    <section
+      id="your-privacy-choices"
+      className="space-y-4 scroll-mt-8"
+      data-analytics-section="privacy_choices"
+    >
+      <h2 className="text-2xl font-semibold text-[var(--aglit-color-text)]">
+        {t('webApp.legal.privacy.sections.choices.title')}
+      </h2>
+      <p className="text-[var(--aglit-color-secondary)]">{t('webApp.legal.privacy.sections.choices.body')}</p>
+      <p className="text-[var(--aglit-color-text)]" role="status" aria-live="polite">
+        {statusText}
+      </p>
+      <div className="flex flex-wrap gap-3">
+        <button
+          type="button"
+          className={buttonClass}
+          onClick={() => choose('denied')}
+          disabled={signal || status === 'denied'}
+        >
+          {t('webApp.legal.privacy.sections.choices.optOut')}
+        </button>
+        <button
+          type="button"
+          className={buttonClass}
+          onClick={() => choose('granted')}
+          disabled={signal || status === 'granted'}
+        >
+          {t('webApp.legal.privacy.sections.choices.optIn')}
+        </button>
+      </div>
+      <p className="text-[var(--aglit-color-secondary)]">{t('webApp.legal.privacy.sections.choices.noSale')}</p>
+    </section>
+  );
+}
 
 export function PrivacyPolicyPage(): React.JSX.Element {
   const { t } = useTypedTranslation();
-  const lastUpdated = new Date().toLocaleDateString();
+  const lastUpdated = new Date(POLICY_LAST_UPDATED_UTC).toLocaleDateString(undefined, {
+    timeZone: 'UTC',
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric',
+  });
   const location = useLocation();
   const params = new URLSearchParams(location.search);
   const isMobileClient = params.get('client') === 'mobile';
@@ -51,9 +123,12 @@ export function PrivacyPolicyPage(): React.JSX.Element {
             <p className="text-[var(--aglit-color-secondary)]">{t('webApp.legal.privacy.sections.collect.intro')}</p>
             <ul className="ml-4 list-disc space-y-2 text-[var(--aglit-color-secondary)]">
               <li>{t('webApp.legal.privacy.sections.collect.items.usageData')}</li>
+              <li>{t('webApp.legal.privacy.sections.collect.items.accountData')}</li>
               <li>{t('webApp.legal.privacy.sections.collect.items.systemInfo')}</li>
               <li>{t('webApp.legal.privacy.sections.collect.items.agentActivities')}</li>
               <li>{t('webApp.legal.privacy.sections.collect.items.browserData')}</li>
+              <li>{t('webApp.legal.privacy.sections.collect.items.ipAddresses')}</li>
+              <li>{t('webApp.legal.privacy.sections.collect.items.payments')}</li>
               <li>{t('webApp.legal.privacy.sections.collect.items.errorReports')}</li>
             </ul>
           </section>
@@ -83,6 +158,7 @@ export function PrivacyPolicyPage(): React.JSX.Element {
               <li>{t('webApp.legal.privacy.sections.sharing.items.lawEnforcement')}</li>
               <li>{t('webApp.legal.privacy.sections.sharing.items.consent')}</li>
             </ul>
+            <p className="text-[var(--aglit-color-secondary)]">{t('webApp.legal.privacy.sections.sharing.noSale')}</p>
           </section>
 
           <section className="space-y-4" data-analytics-section="analytics_and_cookies">
@@ -132,6 +208,20 @@ export function PrivacyPolicyPage(): React.JSX.Element {
 
             <p className="mt-4 text-[var(--aglit-color-secondary)]">
               <strong className="text-[var(--aglit-color-text)]">
+                {t('webApp.legal.privacy.sections.analytics.signalsLabel')}
+              </strong>{' '}
+              {t('webApp.legal.privacy.sections.analytics.signalsBody')}
+            </p>
+
+            <p className="mt-4 text-[var(--aglit-color-secondary)]">
+              <strong className="text-[var(--aglit-color-text)]">
+                {t('webApp.legal.privacy.sections.analytics.replayLabel')}
+              </strong>{' '}
+              {t('webApp.legal.privacy.sections.analytics.replayBody')}
+            </p>
+
+            <p className="mt-4 text-[var(--aglit-color-secondary)]">
+              <strong className="text-[var(--aglit-color-text)]">
                 {t('webApp.legal.privacy.sections.analytics.yourConsentLabel')}
               </strong>
             </p>
@@ -153,6 +243,8 @@ export function PrivacyPolicyPage(): React.JSX.Element {
               {t('webApp.legal.privacy.sections.analytics.preferencesBody')}
             </p>
           </section>
+
+          <PrivacyChoices />
 
           <section className="space-y-4" data-analytics-section="choices_and_rights">
             <h2 className="text-2xl font-semibold text-[var(--aglit-color-text)]">
