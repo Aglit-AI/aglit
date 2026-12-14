@@ -10,6 +10,7 @@ type SecurityBridge = { request(action:'get'|'approve'|'copy'|'hide'|'cancel', c
 export default function RemoteSecurityWindow() {
   const {t}=useTypedTranslation();
   const runtimeName = new URLSearchParams(window.location.search).get('runtimeName') || undefined;
+  const computerName = new URLSearchParams(window.location.search).get('computerName');
   const bridge=remoteSecurityBridge() as SecurityBridge | undefined;
   const [challenge,setChallenge]=useState<SecurityChallenge|null>(null);
   const device = challenge && getRemoteSecurityDeviceLabel(challenge, t('dialogs.remoteDevice.unnamedDevice'));
@@ -17,7 +18,10 @@ export default function RemoteSecurityWindow() {
   useEffect(()=>{document.title=device && createdAt ? `${t('dialogs.remoteDevice.title')} — ${device} · ${new Date(createdAt).toLocaleTimeString()}` : t('dialogs.remoteDevice.title');},[t,device,createdAt]);
   useEffect(()=>{let active=true;const refresh=()=>void bridge?.request('get').then(value=>{if(active)setChallenge(value as SecurityChallenge|null);}).catch(()=>{if(active)setChallenge(null);});refresh();const release=bridge?.onChanged?.(refresh);return()=>{active=false;release?.();};},[bridge]);
   const action=(value:'copy'|'cancel'|'hide')=>()=>{void bridge?.request(value, challenge?.challengeId);};
-  return <RemoteSecurityCodeDialog isOpen={Boolean(challenge)} onClose={action('hide')} standalone description={challenge?.teamLabel ? `Team: ${challenge.teamLabel}` : runtimeName}>
+  const context = challenge?.teamLabel ? `Team: ${challenge.teamLabel}` : runtimeName;
+  const description = challenge?.deviceLabel === 'Console viewer' && computerName
+    ? [context, `Viewing ${computerName}`].filter(Boolean).join(' · ') : context;
+  return <RemoteSecurityCodeDialog isOpen={Boolean(challenge)} onClose={action('hide')} standalone description={description}>
     {challenge&&<RemoteSecurityCodeContent key={challenge.challengeId} standalone challenge={challenge} onApprove={async () => { const value = await bridge?.request('approve', challenge.challengeId); if (!value) throw Error('Sign-in request expired'); setChallenge(value); }} onCopy={action('copy')} onCancel={action('cancel')} onDismiss={action('hide')}/>}
   </RemoteSecurityCodeDialog>;
 }

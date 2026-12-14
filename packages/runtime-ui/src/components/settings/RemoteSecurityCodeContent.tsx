@@ -1,3 +1,4 @@
+import { requestReference } from '../../utils/remoteSignInDeviceLabel';
 import { useState } from 'react';
 import { Copy } from 'lucide-react';
 import type { RemoteTwoFactorChallenge } from '@aglit-ai/types';
@@ -6,6 +7,9 @@ import { SignInLocationLine, SignInLocationMap } from './RemoteSignInLocation';
 
 export function getRemoteSecurityDeviceLabel(challenge: RemoteTwoFactorChallenge, fallback: string) {
  const label = challenge.deviceLabel?.trim();
+ if (label === 'Console viewer' && challenge.userAgentSummary) {
+   return `Console viewer · ${challenge.userAgentSummary}`;
+ }
  if (label && !/^unknown device$|^remote-device:|^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(label)) {
    return label;
  }
@@ -21,9 +25,10 @@ export function RemoteSecurityCodeContent({challenge,onApprove,onCopy,onCancel,o
  const approve=async()=>{if(approving)return;setApproving(true);setError('');try{await onApprove?.();setApprovedId(challenge.challengeId);}catch{setError('This sign-in request expired. Request a new code.');}finally{setApproving(false);}};
  const device=getRemoteSecurityDeviceLabel(challenge, t('dialogs.remoteDevice.unnamedDevice'));
  const requestedAt=new Date(challenge.createdAt);
+ const viewer = challenge.deviceLabel === 'Console viewer';
  return (
           <div className={standalone ? "flex min-h-0 flex-1 flex-col gap-6" : "space-y-6"}>
-            <div className="overflow-hidden rounded-xl border border-[var(--aglit-line-soft)] bg-[var(--aglit-color-raised)]">
+            <div className="shrink-0 overflow-hidden rounded-xl border border-[var(--aglit-line-soft)] bg-[var(--aglit-color-raised)]">
               <SignInLocationMap location={challenge.location} />
               <div className="p-4">
                 <p className="break-words text-base font-semibold text-[var(--aglit-color-text)]">{device}</p>
@@ -31,16 +36,19 @@ export function RemoteSecurityCodeContent({challenge,onApprove,onCopy,onCancel,o
                 <SignInLocationLine location={challenge.location} />
                 {Number.isFinite(requestedAt.getTime()) && (
                   <p className="mt-1 text-xs text-[var(--aglit-color-secondary)]">
-                    Requested at{' '}
+                    {viewer ? `Request ${requestReference(challenge.challengeId)} · Opened ` : 'Requested at '}
                     <time dateTime={challenge.createdAt}>
-                      {requestedAt.toLocaleTimeString([], {hour:'numeric', minute:'2-digit', second:'2-digit'})}
+                      {viewer ? requestedAt.toLocaleString([], {month:'short', day:'numeric', hour:'numeric', minute:'2-digit', second:'2-digit', timeZoneName:'short'})
+                        : requestedAt.toLocaleTimeString([], {hour:'numeric', minute:'2-digit', second:'2-digit'})}
                     </time>
                   </p>
                 )}
               </div>
             </div>
             <p className="text-sm text-[var(--aglit-color-secondary)] leading-relaxed">
-              {approved ? t('dialogs.remoteDevice.enterCode', { device }) : `Allow ${device} to sign in? Approve to reveal its security code.`}
+              {approved ? t('dialogs.remoteDevice.enterCode', { device }) : viewer
+                ? 'Match the request on your Console viewer before approving to reveal the security code.'
+                : `Allow ${device} to sign in? Approve to reveal its security code.`}
             </p>
             {approved && <div className="flex items-center gap-3">
               <div className="flex-1 rounded-2xl border border-[var(--aglit-line-soft)] bg-[var(--aglit-color-raised)] px-4 py-4 text-center text-4xl font-semibold tracking-[0.45em] text-[var(--aglit-color-text)]">

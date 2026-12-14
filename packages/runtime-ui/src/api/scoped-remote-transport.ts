@@ -304,14 +304,19 @@ async function authenticate(
     return payload;
   };
   let registeredFingerprint = dependencies.getRegisteredDeviceFingerprint?.(scope.deviceId) ?? null;
-  const needsPairing = !enrollmentOnly && !enrollment && !registeredFingerprint &&
+  const needsPairing = canPromptForPairing && !enrollment && !registeredFingerprint &&
     requiresRemoteDevicePairing(scope.deviceId, account);
-  if (canProbeCachedPreview && !enrollment) {
-    // Reuse a browser identity that already verified this guest. The metadata-only
-    // request never asks the guest to display a code or grants a preview.
+  if (!canPromptForPairing && !enrollment) {
+    // Only the primary viewer can collect a code. Probe policy before sending
+    // keys, since an unpaired POST can open an unrelated approval window.
     const policy = await request();
     if (policy?.viewerAuthorized !== true || policy?.requiresKeyEnrollment !== true ||
-        policy?.requiresTwoFactor !== false) throw pairingRequiredError();
+        policy?.requiresTwoFactor !== false || policy.challenge) throw pairingRequiredError();
+    if (!canProbeCachedPreview && !registeredFingerprint) {
+      registeredFingerprint = await dependencies.loadRegisteredDeviceFingerprint?.(scope.deviceId) ?? null;
+      assertAccount();
+      if (!registeredFingerprint) throw pairingRequiredError();
+    }
   }
   // A 503 `enrollment_unavailable` refuses nothing: the computer could not finish its
   // own check (its team roster read timed out, usually while the gateway restarts).
@@ -353,7 +358,8 @@ async function authenticate(
     }
     payload = await request(undefined, true);
   }
-  if (needsPairing && payload?.requiresTwoFactor === false && payload.requiresKeyEnrollment === true &&
+  if (canPromptForPairing && payload?.viewerAuthorized === true &&
+      payload.requiresTwoFactor === false && payload.requiresKeyEnrollment === true &&
       !payload.challenge) {
     // The computer does not require 2FA (team 2FA off): enroll these keys without a code.
     // The registered key from the signed-in account anchors the identity proof below.

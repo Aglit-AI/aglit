@@ -7,6 +7,7 @@ import { authenticateRemoteDevicePairing } from '@aglit-ai/public-api-client/bro
 import { getNativeRemoteBootstrapKeys, isNativeRemoteSessionContext } from '@aglit-ai/public-api-client/browser-native-bootstrap';
 import { runtimeAPI } from '../api/runtime-api';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
+import { isConsoleViewerRequest, requestReference } from '../utils/remoteSignInDeviceLabel';
 import { OneTimeCodeField } from '../components/shared/OneTimeCodeField';
 import { MobilePairingComputerSelector } from '../components/aglit/MobileComputerEmployees';
 import { TwoFactorHeader } from '../components/shared/TwoFactorHeader';
@@ -18,6 +19,14 @@ import { requestAccountDeviceApprovals, findAcceptedDevice, routeToAcceptedDevic
   waitForAcceptedNativeScope, takePendingDeviceApproval, clearPendingDeviceApproval,
   listAccountApprovalTeams, commitAccountTeamApproval,
   type AccountApprovalTeam, type DeviceApprovalChallenge, type AcceptedDeviceApproval } from '../utils/accountDeviceApproval';
+
+function ViewerReferences({ challenges }: { challenges: DeviceApprovalChallenge[] }) {
+  if (!isConsoleViewerRequest() || !challenges.length) return null;
+  return <p className="break-words text-sm">
+    Match the request on the computer before approving.{' '}
+    <strong>{challenges.map(item => requestReference(item.challengeId)).join(' · ')}</strong>
+  </p>;
+}
 
 interface RemoteTwoFactorPageProps {
   embedded?: boolean; externalPublicKey?: string;
@@ -216,6 +225,7 @@ function SingleDeviceVerification({ onComplete, onCancel, externalPublicKey, emb
           {hasUnlabeledDevices && <li>Other eligible computers</li>}
         </ul>
       </section>}
+      {stage === 'entry' && <ViewerReferences challenges={challenges} />}
       {stage === 'entry' && <OneTimeCodeField inputId="device-approval-code" label="Security code" value={code}
         onChange={value => {
           const nextCode = value.replace(/\D/g, '').slice(0, 6);
@@ -412,6 +422,7 @@ function AccountTeamVerification({ onComplete, onCancel, embedded }: RemoteTwoFa
         <span className="min-w-0">Team: <strong className="font-medium text-[var(--aglit-color-text)]">{prompt.team.label}</strong></span>
         {prompt.team.ownerEmail && <span className="min-w-0">Admin: <strong className="font-medium text-[var(--aglit-color-text)]">{prompt.team.ownerEmail}</strong></span>}
       </p>}
+      {stage === 'entry' && prompt && <ViewerReferences challenges={prompt.challenges} />}
       {stage === 'entry' && prompt && <OneTimeCodeField inputId="team-approval-code" label="Security code" value={code}
         onChange={value => {
           const nextCode = value.replace(/\D/g, '').slice(0, 6);

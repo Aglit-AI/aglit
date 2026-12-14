@@ -1,3 +1,4 @@
+import { hostname } from 'node:os';
 import appearancePalette from '../../types/src/appearance-palette.json';
 import { app, BrowserWindow, clipboard, ipcMain, nativeTheme } from 'electron';
 import type { RemoteSessionService } from '../api/src/services/remote/remote-session-service';
@@ -104,6 +105,7 @@ export function initializeRemoteSecurityWindow(sessions: RemoteSessionService, p
       target.pathname = devRenderer ? `${target.pathname.replace(/\/+$/, '')}/` : '/';
       target.search = '?aglitSecurityCodeWindow=1';
       target.searchParams.set('runtimeName', app.getName());
+      target.searchParams.set('computerName', hostname());
       target.hash = '';
       const documentUrl = target.href;
       // Reserve the identity before Electron emits browser-window-created.
