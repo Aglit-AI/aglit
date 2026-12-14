@@ -29,7 +29,16 @@ function poolFailure(error: unknown) {
   if (code === 'authenticated_device_stream_required') return 'The sharing computer did not return a verified stream.';
   if (code === 'native_device_read_transport_failed') return 'The phone lost its connection to the sharing computer.';
   if (typeof status === 'number' && Number.isInteger(status) && status >= 400 && status <= 599) {
-    if (status === 429) return 'The shared model declined this request (HTTP 429). Try later or choose another model in Chat settings.';
+    if (status === 429) {
+      switch ((error as { diagnostic?: unknown }).diagnostic) {
+        case 'claude_host_concurrency': return 'The sharing computer is busy with other Claude requests (HTTP 429). Try again when one finishes.';
+        case 'provider_rate_limit': return 'The model provider rate-limited this request (HTTP 429). Try again later.';
+        case 'team_quota_exhausted': return 'The team has used its daily Aglit pool allowance (HTTP 429).';
+        case 'team_user_quota_exhausted': return 'You have used your daily Aglit pool allowance (HTTP 429).';
+        case 'team_pool_model_exhausted': return 'No account in the team pool can serve this model right now (HTTP 429).';
+        default: return 'The shared model declined this request (HTTP 429). Try later or choose another model in Chat settings.';
+      }
+    }
     if (status === 403 || status === 401 || status === 428) return 'The shared model denied access. Check pairing and the account on the sharing computer.';
     return 'The shared model request failed (HTTP ' + status + '). Check the account on the sharing computer.';
   }
