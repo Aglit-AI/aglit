@@ -35,6 +35,50 @@ const tabId = (value: unknown): number => {
 };
 const text = (value: unknown): string | undefined => typeof value === 'string' && value.trim() ? value : undefined;
 const readMethods = new Set(['getInfo', 'getTabs', 'getUserTabs']);
+const BROWSER_WAKE_WAIT_MS = 15_000;
+const BROWSER_WAKE_RETRY_AFTER_MS = 60_000;
+let pendingBrowserWake: Promise<Connection> | undefined;
+let browserWakeFailedAt = 0;
+
+/** Chrome stops an idle extension worker, and its native host exits with it.
+ * Nothing restarts either until Chrome sees a browser event, so an idle Chrome
+ * stays disconnected. Start the registered extension and wait for its host
+ * rather than fail the browser call. Calls share one attempt. */
+async function resolveBrowserConnection(): Promise<Connection> {
+  const { host } = browserExtensionRuntime();
+  const profile = PathManager.getUserDataPath();
+  try { return await host.resolveConnection(profile); }
+  catch (original) {
+    const reason = original instanceof Error ? original.message : String(original);
+    if (!/^Aglit browser (?:extension is not connected|registration is stale)/.test(reason) ||
+        Date.now() - browserWakeFailedAt < BROWSER_WAKE_RETRY_AFTER_MS) throw original;
+    return pendingBrowserWake ??= (async () => {
+      const started = Date.now();
+      try {
+        if (!await host.wakeRegisteredExtension(profile)) throw original;
+        console.warn('[OpenBrowserUse] Chrome extension not connected; opened its page to start it', { reason: reason.slice(0, 80) });
+        for (;;) {
+          await new Promise(resolve => setTimeout(resolve, 500));
+          try {
+            const connection = await host.resolveConnection(profile);
+            console.warn('[OpenBrowserUse] Chrome extension connected after start', { waitedMs: Date.now() - started });
+            return connection;
+          } catch (error) {
+            if (Date.now() - started < BROWSER_WAKE_WAIT_MS) continue;
+            console.warn('[OpenBrowserUse] Chrome extension did not connect after start', { waitedMs: Date.now() - started,
+              reason: (error instanceof Error ? error.message : String(error)).slice(0, 80) });
+            throw original;
+          }
+        }
+      } catch (error) {
+        browserWakeFailedAt = Date.now();
+        if (error !== original) console.warn('[OpenBrowserUse] Chrome extension start failed', {
+          reason: (error instanceof Error ? error.message : String(error)).slice(0, 160) });
+        throw original;
+      }
+    })().finally(() => { pendingBrowserWake = undefined; });
+  }
+}
 const MAX_SCREENSHOTS_PER_EXECUTION = 2;
 const IDLE_RETIRE_MS = 15 * 60_000;
 const FRESH_SESSION_HINT = 'This chat\'s browser session restarted (after 15 idle minutes or an app restart), ' +
@@ -157,7 +201,7 @@ export class OpenBrowserUseService {
   private async connectNew(session: Session, invocation: Invocation): Promise<Client> {
     if (session.client) return session.client;
     await this.admitted(session, invocation);
-    const connection: Connection = await browserExtensionRuntime().host.resolveConnection(PathManager.getUserDataPath());
+    const connection: Connection = await resolveBrowserConnection();
     await this.admitted(session, invocation);
     const original = session.connection;
     if (original && (original.socketPath !== connection.socketPath || original.extensionId !== connection.extensionId ||

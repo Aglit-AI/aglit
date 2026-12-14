@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const crypto = require('node:crypto');
-const { execFileSync } = require('node:child_process');
+const { execFile, execFileSync } = require('node:child_process');
 const HOST = 'ai.aglit.browser_use';
 const store = require('./store-identity.json');
 const bundledManifest = require('./manifest.json');
@@ -215,4 +215,24 @@ function writeRegistration(userData, file, node, extension, existingOnly = false
   }
   return extension.id;
 }
-module.exports = { nativeHost: HOST, browserProfileAccessErrorCode, inspect, register, refreshExistingRegistration, replaceRetiredAglitRegistration, nativeManifest, resolveConnection: require('./open-browser-use-native-host.cjs').resolveConnection, resolveMacChromeBundle: require('./open-browser-use-native-host.cjs').resolveMacChromeBundle };
+// Chrome starts an extension worker only for a browser event. In an idle Chrome
+// (a demo VM after an update) the worker can stay stopped, and with it the
+// native host. Loading the extension's own page starts the worker, which then
+// reconnects. Only the extension already registered for this profile is opened.
+function wakeRegisteredExtension(userData) {
+  if (process.platform !== 'darwin') return Promise.resolve(false);
+  const file = nativeManifest('chrome');
+  if (!fs.existsSync(file)) return Promise.resolve(false);
+  const existing = read(file);
+  const wrapper = path.join(fs.realpathSync(userData), 'open-browser-use', 'native-host');
+  const origins = Array.isArray(existing.allowed_origins) ? existing.allowed_origins : [];
+  const match = origins.length === 1 && /^chrome-extension:\/\/([a-p]{32})\/$/.exec(origins[0]);
+  if (existing.name !== HOST || existing.path !== wrapper || !match) return Promise.resolve(false);
+  const bundle = require('./open-browser-use-native-host.cjs').resolveMacChromeBundle();
+  return new Promise((resolve, reject) => {
+    // -g keeps Chrome behind the person's current app.
+    execFile('/usr/bin/open', ['-g', '-a', bundle, 'chrome-extension://' + match[1] + '/popup.html'],
+      {timeout: 10000}, error => error ? reject(error) : resolve(true));
+  });
+}
+module.exports = { nativeHost: HOST, browserProfileAccessErrorCode, inspect, register, refreshExistingRegistration, replaceRetiredAglitRegistration, wakeRegisteredExtension, nativeManifest, resolveConnection: require('./open-browser-use-native-host.cjs').resolveConnection, resolveMacChromeBundle: require('./open-browser-use-native-host.cjs').resolveMacChromeBundle };

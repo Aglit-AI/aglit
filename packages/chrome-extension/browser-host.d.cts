@@ -3,6 +3,8 @@ export function register(userData: string, file?: string, node?: string, channel
 export function nativeManifest(browser?: string): string;
 export function refreshExistingRegistration(userData: string, node?: string): boolean;
 export function replaceRetiredAglitRegistration(userData: string): boolean;
+/** Mac: open the registered extension's page so Chrome starts its worker. False when nothing is registered. */
+export function wakeRegisteredExtension(userData: string): Promise<boolean>;
 export function resolveMacChromeBundle(): string;
 export function resolveConnection(userData: string): Promise<{
   socketPath: string; token: string; extensionId: string;
