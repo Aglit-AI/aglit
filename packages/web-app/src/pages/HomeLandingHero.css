@@ -157,6 +157,16 @@
   cursor: pointer;
 }
 
+.home-hero-command .home-hero-command-os {
+  grid-auto-flow: column;
+  gap: 6px;
+  margin-left: -7px;
+  padding: 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
 .home-hero-command button:hover { background: #303640; }
 
 .home-hero-command button:focus-visible,
