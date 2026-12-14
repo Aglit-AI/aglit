@@ -1,5 +1,5 @@
 import {
-  createRemoteFrameDecoder, decryptPayload, deriveAESKey, generateNonce, isEncryptedEnvelope,
+  createRemoteFrameDecoder, createRemoteSessionResponseDecoder, decryptPayload, deriveAESKey, generateNonce, isEncryptedEnvelope,
   prepareEncryptedRemoteSessionRequest, prepareSignedRemoteSessionRequest, signRaw,
 } from '@aglit-ai/public-api-client/mobile-remote-session-client';
 import { buildRuntimeApiPath, RuntimeApiEndpoint } from '@aglit-ai/types';
@@ -29,6 +29,21 @@ function safeFailureDiagnostic(payload: unknown): string | null {
   }
   return pieces.length ? pieces.join(',') : null;
 }
+// Only classify a nonce/status-bound device response. Never forward provider text.
+function modelLimitDiagnostic(payload: unknown): string | null {
+  const error = plainRecord(plainRecord(payload).error);
+  switch (error.code) {
+    case 'team_quota_exhausted':
+    case 'team_user_quota_exhausted':
+    case 'team_pool_model_exhausted':
+      return error.code;
+  }
+  if (error.type !== 'rate_limit_error' || typeof error.message !== 'string') return null;
+  if (error.message.startsWith('Shared Claude account: ') && error.message.includes('already serving'))
+    return 'claude_host_concurrency';
+  return 'provider_rate_limit';
+}
+
 async function readBoundedResponse(response: Response): Promise<string> {
   const maximum = 8 * 1024 * 1024;
   const advertised = response.headers.get('content-length');
@@ -70,6 +85,58 @@ export type NativeDeviceAssetContext = {
   runtimeBaseUrl: string;
   signal?: AbortSignal;
 };
+
+// Thumbnails and attention reads fan out on the React Native JS thread. Reuse
+// only the ECDH result for the same pinned session, never a nonce or decoder.
+const keyLifetimeMs = 30_000;
+type SessionKey = {
+  material: ReturnType<typeof expiringMaterial>;
+  matches: (context: NativeDeviceAssetContext, deviceId: string, pin: string) => boolean;
+};
+const sessionKeys = new WeakMap<RemoteSessionRecord, SessionKey>();
+
+// Timer captures only the derived bytes. A delayed timer after suspension
+// cannot extend the deadline, and a clock change cannot revive erased bytes.
+function expiringMaterial(key: Uint8Array) {
+  let expires = Date.now() + keyLifetimeMs;
+  const discard = () => {
+    expires = 0;
+    key.fill(0);
+    clearTimeout(timer);
+  };
+  const timer = setTimeout(discard, keyLifetimeMs);
+  return { key, discard, expired: () => Date.now() >= expires };
+}
+
+function requestKey(
+  { accountId, accountScopeId, scopeId, encryption }: NativeDeviceAssetContext,
+  deviceId: string, session: RemoteSessionRecord, pin: string
+) {
+  const { sessionId, sessionToken, serverPublicKey } = session;
+  const privateKey = encryption.privateKeyBase64;
+  if (!privateKey || !serverPublicKey) throw denied('verified_device_session_required');
+  const key = deriveAESKey(privateKey, serverPublicKey);
+  const entry: SessionKey = {
+    material: expiringMaterial(key),
+    matches: (next, id, fingerprint) => id === deviceId && fingerprint === pin &&
+      next.accountId === accountId && next.accountScopeId === accountScopeId && next.scopeId === scopeId &&
+      next.encryption === encryption && next.encryption.privateKeyBase64 === privateKey &&
+      session.sessionId === sessionId && session.sessionToken === sessionToken && session.serverPublicKey === serverPublicKey,
+  };
+  sessionKeys.set(session, entry);
+  return entry;
+}
+
+function copyVerifiedKey(context: NativeDeviceAssetContext, deviceId: string, session: RemoteSessionRecord, pin: string) {
+  let cached = sessionKeys.get(session);
+  if (cached && (cached.material.expired() || !cached.matches(context, deviceId, pin))) {
+    cached.material.discard();
+    sessionKeys.delete(session);
+    cached = undefined;
+  }
+  // A stream may outlive the cache entry or a session switch.
+  return new Uint8Array((cached ?? requestKey(context, deviceId, session, pin)).material.key);
+}
 
 export type NativeDeviceReadObservation={phase:'before-pin'|'prepare'|'network'|'after-pin';edge:'start'|'complete'|'failed';elapsedMs:number;
   failure:'none'|'owner'|'session'|'transport'|'http'|'authentication'|'invalid'|'aborted'|'deadline'|'other';httpStatus:number|null};
@@ -166,17 +233,18 @@ export async function performVerifiedMobileDeviceRequest(
     queryCount === 2 && url.searchParams.get('todoAttention') === 'true';
   if (receive && !notificationSnapshot && (request.method !== 'POST' || !url.pathname.endsWith('/models/responses')))
     throw denied('invalid_device_stream_request', 400);
-  const prepare = request.method === 'GET' ? prepareSignedRemoteSessionRequest : prepareEncryptedRemoteSessionRequest;
   const preparationStarted=Date.now();
   const reportPreparation=(edge:'start'|'complete'|'failed')=>{
     try{observe?.({phase:'prepare',edge,elapsedMs:Date.now()-preparationStarted,
       failure:edge==='failed'?'other':'none',httpStatus:null});}catch{/* Diagnostics cannot alter signing. */}
   };
   reportPreparation('start');
-  const prepared = (()=>{try{const result=prepare(request.body ?? {}, {
+  const timeoutMs = request.timeoutMs ?? 15000;
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 1000 || timeoutMs > 120000) throw denied('invalid_device_request_timeout', 400);
+  const key = copyVerifiedKey(context, deviceId, session, pin);
+  const provider: Provider = {
     requestContext: { method: request.method, path: transportUrl },
     signing: context.signing,
-    encryption: { ...context.encryption, serverPublicKeyBase64: serverPublicKey },
     remoteSessionToken: session.sessionToken,
     headers: request.sessionId
       ? { ...context.headers, 'x-aglit-runtime-session-id': request.sessionId }
@@ -184,11 +252,23 @@ export async function performVerifiedMobileDeviceRequest(
     randomBytes: ExpoCrypto.getRandomBytes,
     generateNonce,
     signRequest: ({ privateKeyBase64, dataToSign, algorithm }) => signRaw(privateKeyBase64, dataToSign, algorithm),
-    getCachedAesKey: () => null,
-  });reportPreparation('complete');return result;}catch(error){reportPreparation('failed');throw error;}})();
-  assertCurrent();
-  const timeoutMs = request.timeoutMs ?? 15000;
-  if (!Number.isInteger(timeoutMs) || timeoutMs < 1000 || timeoutMs > 120000) throw denied('invalid_device_request_timeout', 400);
+    getCachedAesKey: () => key,
+  };
+  let prepared: ReturnType<typeof prepareSignedRemoteSessionRequest>;
+  try {
+    if (request.method === 'GET') {
+      const signed = prepareSignedRemoteSessionRequest(request.body ?? {}, provider);
+      prepared = { ...signed, decryptResponse: createRemoteSessionResponseDecoder(key, signed.headers['x-aglit-request-nonce']) };
+    } else {
+      prepared = prepareEncryptedRemoteSessionRequest(request.body ?? {}, provider);
+    }
+    reportPreparation('complete');
+    assertCurrent();
+  } catch (error) {
+    key.fill(0);
+    reportPreparation('failed');
+    throw error;
+  }
   const controller = new AbortController();
   const abort = () => controller.abort();
   context.signal?.addEventListener('abort', abort, { once: true });
@@ -215,19 +295,20 @@ export async function performVerifiedMobileDeviceRequest(
         const encodedError = await readBoundedResponse(response);
         if (encodedError.length <= 65536) {
           const parsed = JSON.parse(encodedError) as unknown;
-          let decoded = parsed;
-          try { decoded = prepared.decryptResponse?.(parsed, response.status) ?? parsed; } catch { /* Plain JSON errors have no device envelope. */ }
-          diagnostic = safeFailureDiagnostic(decoded) ?? safeFailureDiagnostic(parsed);
+          diagnostic = safeFailureDiagnostic(parsed);
+          if (prepared.decryptResponse && isEncryptedEnvelope(parsed)) {
+            const decoded = prepared.decryptResponse(parsed, response.status);
+            const modelLimit = response.status === 429 && request.method === 'POST' && url.pathname.endsWith('/models/responses');
+            diagnostic = (modelLimit ? modelLimitDiagnostic(decoded) : null) ?? safeFailureDiagnostic(decoded);
+          }
         }
       } catch { /* Preserve the HTTP status when an error body is unavailable. */ }
       throw Object.assign(denied(`native_asset_read_failed_${response.status}`, response.status), { diagnostic });
     }
     if (receive) {
-      const privateKey = context.encryption.privateKeyBase64;
       const nonce = prepared.headers['x-aglit-request-nonce'];
-      if (!privateKey || !nonce || !response.headers.get('content-type')?.includes('text/event-stream'))
+      if (!nonce || !response.headers.get('content-type')?.includes('text/event-stream'))
         throw denied('authenticated_device_stream_required');
-      const key = deriveAESKey(privateKey, serverPublicKey);
       await consumeVerifiedDeviceStream(response, nonce, key, () => {
         assertCurrent();
         if (controller.signal.aborted || SecureStore.getItem(mobileDeviceIdentityStorageKey(context.accountId!, deviceId)) !== pin)
@@ -250,5 +331,5 @@ export async function performVerifiedMobileDeviceRequest(
     assertCurrent();
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw denied('authenticated_device_response_required');
     return payload;
-  } finally { clearTimeout(timer); context.signal?.removeEventListener('abort', abort); }
+  } finally { key.fill(0); clearTimeout(timer); context.signal?.removeEventListener('abort', abort); }
 }
