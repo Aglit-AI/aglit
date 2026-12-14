@@ -9,8 +9,11 @@ import { getAuthorizedRemoteContext, hasAuthorizedRemoteContext } from './author
 type Env = TeamAccessEnv & ComputerIdentityEnv;
 type OwnedEndpoint = { deviceId: string; ownerUserId: string };
 
-export async function currentSharedDeviceTeam(env: TeamAccessEnv, source: OwnedEndpoint, target: OwnedEndpoint): Promise<string | undefined> {
-  if (source.ownerUserId !== target.ownerUserId) return;
+export async function currentSharedDeviceTeam(env: TeamAccessEnv, source: OwnedEndpoint, target: OwnedEndpoint,
+  acrossAccounts = false): Promise<string | undefined> {
+  // Teammates sign in with their own accounts. Only a caller that admits nothing but the
+  // team's own grant exchange may ask for a team shared across accounts.
+  if (!acrossAccounts && source.ownerUserId !== target.ownerUserId) return;
   const [sourceTeams, targetTeams] = await Promise.all([
     teamsForDevice(env, source.deviceId),
     teamsForDevice(env, target.deviceId),

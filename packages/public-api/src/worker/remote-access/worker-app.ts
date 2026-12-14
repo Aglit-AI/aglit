@@ -1262,12 +1262,14 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
       const authorizeDevice = async (
         deviceId: string, registeredDevice?: ScopedRemoteDeviceRecord
       ): Promise<boolean> => {
+        let signedPeer = false;
         if (sessionComputerId && !ownerKeyLookup && !remoteDeviceIdsMatch(deviceId, sessionComputerId)) {
           if (principal.mechanism !== 'session' || principal.transport !== 'session-header' ||
               !await permitsSignedPeerRequest(env, c.req.raw, userId, sessionComputerId, deviceId)) {
             deniedScope = 'computer_scope';
             return false;
           }
+          signedPeer = true;
         }
         if (decisions.has(deviceId)) return decisions.get(deviceId)!;
         const [owned, identity] = await Promise.all([
@@ -1275,7 +1277,8 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
         ]);
         const ownedDevice = identity?.ownerUserId === userId ? owned?.devices?.find(device =>
           remoteDeviceIdsMatch(device.deviceId, deviceId) && device.enabled !== false) : undefined;
-        const shared = !sessionComputerId && !ownerOnlySsh && !ownedDevice && (catalogPolicy ? catalogPolicy.has(deviceId) :
+        // A computer session reaches a teammate's computer only through the signed peer policy above.
+        const shared = (!sessionComputerId || signedPeer) && !ownerOnlySsh && !ownedDevice && (catalogPolicy ? catalogPolicy.has(deviceId) :
           (await teamAccess.devices([deviceId])).has(deviceId));
         if (!ownedDevice && !shared) { decisions.set(deviceId, false); return false; }
         const record = registeredDevice ??

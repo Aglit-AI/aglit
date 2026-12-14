@@ -39,8 +39,13 @@ export function privateAccountDeviceChannel(storage: FileStorageManager,
       const devices = await roster();
       const local = devices.find(device => device.deviceId === getLocalSessionDeviceId());
       const peer = devices.find(device => device.deviceId === endpoint.device_id);
-      return local?.owned === true && peer?.owned === true && local.deviceId !== peer.deviceId &&
-        Boolean(local.employeeTeam?.id) && local.employeeTeam?.id === peer.employeeTeam?.id;
+      if (local?.owned !== true || !peer || local.deviceId === peer.deviceId || !local.employeeTeam?.id) return false;
+      if (peer.owned === true) return local.employeeTeam.id === peer.employeeTeam?.id;
+      // A teammate signed in with another account: only inside the approved team this
+      // channel was opened for. The relay admits just the team grant exchange for it.
+      const team = await approvedTeam?.();
+      return team?.teamId === local.employeeTeam.id &&
+        [local.deviceId, peer.deviceId].every(id => team.computers.some(computer => computer.deviceId === id));
     },
     approvedClient: async (ownerId: string) => {
       const team = await approvedTeam?.();

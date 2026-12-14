@@ -41,8 +41,13 @@ export async function permitsSignedPeerRequest(
     if (bootstrap && nonce !== sessionToken) return false;
     requestProofExpiry(timestamp);
     const [source, target] = await enrolledComputerIdentities(env, [computerId, targetId], { requireEnabled: true });
-    if (!source || !target || source.ownerUserId !== ownerId || target.ownerUserId !== ownerId ||
-        !await currentSharedDeviceTeam(env, source, target)) return false;
+    // The signing computer always belongs to this session's account. Its destination may be a
+    // teammate's computer only for the team model grant exchange: the sealed bootstrap and the
+    // encrypted provider sync. Projects, catalogs and tunnels stay within one account. The
+    // destination still decides enrollment, team membership and which accounts it grants.
+    const teammate = Boolean(source && target && target.ownerUserId !== ownerId && (bootstrap || providerSync));
+    if (!source || !target || source.ownerUserId !== ownerId || (target.ownerUserId !== ownerId && !teammate) ||
+        !await currentSharedDeviceTeam(env, source, target, teammate)) return false;
     let body = {};
     if (!stream) {
       const reader = request.clone().body?.getReader();
