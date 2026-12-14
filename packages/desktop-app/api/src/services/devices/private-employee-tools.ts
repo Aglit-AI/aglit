@@ -68,11 +68,11 @@ async function refusal(response: Response, receiver?: string) {
 }
 async function request(storage: FileStorageManager, device: Device, employeeId: string | undefined,
   operation: 'listAgents' | 'executeAgentTool', body: unknown, signal?: AbortSignal, team?: EnrollmentTeam | null,
-  receiver?: string) {
+  receiver?: string, employeeSource = false) {
   if (typeof device.publicKeyFingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(device.publicKeyFingerprint))
     throw Error('Registered device identity fingerprint is unavailable');
   const channel = privateEmployeeChannel(storage, device, employeeId, team);
-  const response = await requestPrivateDevice(channel, operation, body, signal);
+  const response = await requestPrivateDevice(channel, operation, body, signal, undefined, { employeeSource });
   if (!response.ok) throw await refusal(response, receiver);
   const value: unknown = await response.json();
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('Invalid private employee response');
@@ -216,7 +216,7 @@ export async function openPrivateEmployeeTaskRunWatch(storage: FileStorageManage
   };
   const response = await requestPrivateDevice({ ...channel, nativeRuntimeOperation: {
     operationId: 'executeAgentTool', pathParams: { employeeId: employee.employeeId }, query: {}, body, stream: true,
-  } }, 'nativeRuntimeRequest', undefined, signal);
+  } }, 'nativeRuntimeRequest', undefined, signal, undefined, { employeeSource: true });
   if (!response.ok) {
     const error = await refusal(response, employee.name);
     if (response.status < 500 && response.status !== 408 && response.status !== 429)
@@ -282,7 +282,8 @@ export async function executePrivateEmployeeTool(storage: FileStorageManager, em
       ...(delegatedApproval ? { _meta: delegatedApproval } : {}),
       ...(continuationAuthor ? { _meta: continuationAuthor } : {}),
       params: { name, arguments: forwarded },
-    }, context.abortSignal, team, employee.name);
+    }, context.abortSignal, team, employee.name,
+    Boolean(delegatedCreate || delegatedCancel || delegatedApproval || continuationAuthor));
   if (reply.error) throw Error(typeof reply.error.message === 'string' ? reply.error.message : 'Private employee tool failed');
   const result = reply.result ?? reply;
   if (!Array.isArray(result.content)) throw Error('Invalid private employee tool response');
