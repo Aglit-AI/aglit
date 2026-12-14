@@ -1211,6 +1211,19 @@ export const clearRemoteSessionId = (): void => {
   }
 };
 
+// Tab-local desktop handoff. The source ID is only a display hint. It must
+// never select a destination, establish trust, or authorize a connection.
+export function readDesktopWebClient(): { clientInstanceId: string; previewSourceDeviceId?: string } | null {
+  if (typeof window === 'undefined' || isNativeRemoteSessionContext()) return null;
+  try {
+    const record = JSON.parse(window.sessionStorage.getItem('aglit.desktopWeb.client.v1') || 'null');
+    if (record && record.account === getRemoteUserEmail()?.trim().toLowerCase() &&
+        typeof record.clientInstanceId === 'string' && /^[a-f0-9-]{36}$/.test(record.clientInstanceId))
+      return record;
+  } catch { /* Ordinary browser enrollment remains the fallback. */ }
+  return null;
+}
+
 export const getRemoteSessionClientId = (): string => {
   if (typeof window === 'undefined') {
     return generateClientInstanceId();
@@ -1218,14 +1231,8 @@ export const getRemoteSessionClientId = (): string => {
 
   // Keep an already approved tab on its exact identity. Other tabs recover that
   // account's persisted browser enrollment below, rather than pairing again.
-  if (!isNativeRemoteSessionContext()) {
-    try {
-      const record = JSON.parse(window.sessionStorage.getItem('aglit.desktopWeb.client.v1') || 'null');
-      if (record && record.account === getRemoteUserEmail()?.trim().toLowerCase() &&
-          typeof record.clientInstanceId === 'string' && /^[a-f0-9-]{36}$/.test(record.clientInstanceId))
-        return record.clientInstanceId;
-    } catch { /* Ordinary browser enrollment remains the fallback. */ }
-  }
+  const handoff = readDesktopWebClient();
+  if (handoff) return handoff.clientInstanceId;
   const cached = sanitizeToken((window as any).__AGLIT_REMOTE_CLIENT_ID__);
   let stored: string | null = null;
   try {
