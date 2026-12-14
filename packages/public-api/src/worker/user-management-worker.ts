@@ -6699,7 +6699,9 @@ app.get('/me/devices', requireAuth, async c => {
     }
     const waitStartedAt = performance.now();
     const { body, timing } = await entry[view];
-    if (includePeerRoutes) c.header('Cache-Control', 'no-store');
+    // Never cacheable: Chrome's HTTP cache lock otherwise stalls a repeat of this URL
+    // for 20 s behind any still-open request for it, and the Console waits on this list.
+    c.header('Cache-Control', 'no-store');
     c.header('Server-Timing', `${timing}, employee_wait;dur=${Math.round(performance.now() - waitStartedAt)}`);
     return c.json(body);
   } catch (error) {
