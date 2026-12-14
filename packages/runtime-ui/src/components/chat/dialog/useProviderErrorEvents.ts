@@ -3,6 +3,7 @@ import { useCallback, type Dispatch, type MutableRefObject, type SetStateAction 
 import type { Provider, SessionConversation, SessionMessage } from '@aglit-ai/types';
 import { normalizeProviderInput, providerDisplayLabel } from '@aglit-ai/types';
 import type { ChatAgentSummary } from './types';
+import { reportsServerFault } from '../shared/providerErrorText';
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
 import { useVoiceSessionStore } from '../../../stores/voiceSessionStore';
 
@@ -259,6 +260,7 @@ const isTransientCapacityMessage = (value: string): boolean => {
 };
 
 const isAuthErrorMessage = (value: string): boolean => {
+  if (reportsServerFault(value)) return false;
   const normalized = value.trim().toLowerCase();
   if (!normalized) {
     return false;
@@ -511,7 +513,7 @@ export const useProviderErrorEvents = (params: UseProviderErrorEventsParams) => 
       const fallbackMessage = isQuotaExceeded && shouldTreatQuotaAsCapacity
         ? messageTextRaw ?? detailText ?? `${providerLabel} is temporarily at capacity. Try again later.`
         : isAuthRequired
-        ? authMessage
+        ? messageTextRaw && messageTextRaw !== authMessage ? `${authMessage}\n${messageTextRaw}` : authMessage
         : rawMessageWithDetail && !isQuotaExceeded
           ? rawMessageWithDetail
           : isQuotaExceeded

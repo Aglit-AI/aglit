@@ -4,6 +4,7 @@ import { getProviderLogoFile, normalizeProviderInput, providerDisplayLabel } fro
 import { AlertTriangle, ChevronDown, Gauge, KeyRound } from 'lucide-react';
 
 import { getAssetPath } from '../../../utils/assets';
+import { reportsServerFault } from './providerErrorText';
 
 export type ProviderErrorKind = 'error' | 'quota' | 'account';
 
@@ -24,7 +25,7 @@ export const getProviderErrorMetadata = (
 };
 
 export const resolveProviderErrorKind = (eventType: string, message: string): ProviderErrorKind =>
-  AUTH_HINT.test(message) ? 'account' : eventType === 'provider_quota_exceeded' ? 'quota' : 'error';
+  AUTH_HINT.test(message) && !reportsServerFault(message) ? 'account' : eventType === 'provider_quota_exceeded' ? 'quota' : 'error';
 
 const KIND_ICON = { error: AlertTriangle, quota: Gauge, account: KeyRound } as const;
 
