@@ -1748,7 +1748,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         const state = serializeRecentConversationSummary(conversation, active.get(deliverySessionId));
         conversation.sessionContext = (conversation.sessionContext as Record<string, unknown> | undefined)?.latestTurnFailed === true
           ? { ...conversation.sessionContext, ...state.sessionContext }
-          : { ...conversation.sessionContext, executionStatus: state.sessionContext.executionStatus };
+          : { ...conversation.sessionContext, ...{ executionStatus: state.executionStatus } };
         if (usage) conversation.sessionContext = { ...conversation.sessionContext, usage };
       }
       return sendTimedChatDetailResponse(
