@@ -1183,15 +1183,16 @@ export class TaskTool extends BaseTool {
         const workingDirectory = await resolveReassignmentProject(container.resolve(FileStorageManager), employeeId, syncedProject);
         chatProject = { binding: syncedProject, workingDirectory };
       } catch (error) {
+        const projectContext = `Synced project ${syncedProject.groupId} on receiving device ${getLocalSessionDeviceId()}:`;
         if (error instanceof ReassignmentProjectResolutionError) {
           const guidance = {
-            registration: 'The project is not registered and enabled for the receiving computer. Verify the project and team in Sync.',
-            snapshot: 'The receiving computer has no usable current synced copy. Check Sync and wait until the project is Current.',
-            directory: 'The requested working directory is unavailable in the synced project. Choose an existing directory within the project.',
+            registration: 'Not registered or enabled. Open Sync on the receiving computer and enable this project for the correct team.',
+            snapshot: 'No usable synced copy. Open the project in Sync on the receiving computer and retry once it is available.',
+            directory: 'Working directory unavailable. Choose an existing directory within the synced project.',
           };
-          return this.createErrorResult(guidance[error.reason]);
+          return this.createErrorResult(`${projectContext} ${guidance[error.reason]}`);
         }
-        return this.createErrorResult(reportUnexpectedDelegatedProjectError(syncedProject.groupId, error));
+        return this.createErrorResult(`${projectContext} ${reportUnexpectedDelegatedProjectError(syncedProject.groupId, error)}`);
       }
     }
     const sequenceWithPreview =
@@ -1252,7 +1253,9 @@ export class TaskTool extends BaseTool {
       requestedParentId &&
       !(await this.resolveAccessibleTask(requestedParentId, args))
     ) {
-      return this.createErrorResult(`Parent task not found or inaccessible: ${requestedParentId}`);
+      return this.createErrorResult(delegatedCreate
+        ? `Parent task ${requestedParentId} is not accessible on receiving device ${getLocalSessionDeviceId()}. Use an accessible parent on that device, or omit parentTaskId and include the sender-side ticket in the delegation message.`
+        : `Parent task not found or inaccessible: ${requestedParentId}`);
     }
     const inheritedRequester =
       sourceAudience?.requesterEmail ??
