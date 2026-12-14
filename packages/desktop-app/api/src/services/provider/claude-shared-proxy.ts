@@ -29,10 +29,6 @@ const execute = promisify(execFile);
 export const CLAUDE_SHARED_PROTOCOL = 'anthropic-messages';
 /** Largest Anthropic request body forwarded; Claude Code reports 413 as "Request too large (max 32MB)". */
 export const CLAUDE_SHARED_MAX_REQUEST_BYTES = 32 * 1024 * 1024;
-/** Upstream calls the host runs at once for other computers. Further requests get 429 and Claude Code retries. */
-export const CLAUDE_SHARED_MAX_CONCURRENT = 8;
-/** How long a request waits for a busy host before it is refused with 429. */
-const CLAUDE_SHARED_SLOT_WAIT_MS = 30_000;
 /** Waits before the second and third try when the account host cannot be reached for a moment. */
 const RETRY_DELAYS_MS = [1500, 4000];
 /** Every message this module shows in a chat starts with this, so the chat can drop Claude Code's own prefix. */
@@ -133,36 +129,6 @@ export async function claudeSharingConfigured(): Promise<boolean> {
   return (await readSharingCredential()) !== null;
 }
 
-let active = 0;
-/** Requests waiting for one of the host's upstream slots, oldest first. */
-const slotWaiters: Array<() => void> = [];
-/**
- * Takes an upstream slot, waiting up to CLAUDE_SHARED_SLOT_WAIT_MS for one when all are
- * busy. A phone does not retry a refusal the way Claude Code does, so a short wait here
- * is the difference between a reply and a failed turn. False: none came free in time.
- */
-function takeSlot(signal: AbortSignal): Promise<boolean> {
-  if (active < CLAUDE_SHARED_MAX_CONCURRENT) { active += 1; return Promise.resolve(true); }
-  if (signal.aborted) return Promise.resolve(false);
-  return new Promise(resolve => {
-    const settle = (granted: boolean) => {
-      clearTimeout(timer); signal.removeEventListener('abort', giveUp);
-      const index = slotWaiters.indexOf(grant);
-      if (index >= 0) slotWaiters.splice(index, 1);
-      resolve(granted);
-    };
-    // The releasing request hands its slot over, so `active` stays counted.
-    const grant = () => settle(true);
-    const giveUp = () => settle(false);
-    const timer = setTimeout(giveUp, CLAUDE_SHARED_SLOT_WAIT_MS);
-    signal.addEventListener('abort', giveUp, { once: true });
-    slotWaiters.push(grant);
-  });
-}
-function freeSlot(): void {
-  const next = slotWaiters[0];
-  if (next) next(); else active -= 1;
-}
 
 /**
  * Serves one wrapped Anthropic request on the account host. The caller (the model
@@ -188,14 +154,6 @@ export async function dispatchSharedClaudeRequest(body: ModelResponseRequest, si
   const credential = await readSharingCredential();
   if (!credential) return done(errorResponse(403, 'permission_error',
     `${hostName()} has no current Claude Code sign-in to share. On ${hostName()}, open Claude Code and sign in again (run "claude", then /login).`));
-  const waitStarted = Date.now();
-  if (!await takeSlot(signal)) {
-    if (signal.aborted) throw Error('Shared Claude request cancelled while waiting for a slot');
-    console.warn('[ClaudeSharedProxy] Refused a request: every upstream slot stayed busy', {
-      status: 429, active, waiting: slotWaiters.length, waitedMs: Date.now() - waitStarted, model: input.model, path: metadata.path });
-    return done(errorResponse(429, 'rate_limit_error',
-      `${hostName()} is already serving ${CLAUDE_SHARED_MAX_CONCURRENT} Claude requests for other computers.`));
-  }
   const oauth = credential.startsWith('sk-ant-oat');
   const betas = new Set(typeof metadata.anthropic_beta === 'string'
     ? metadata.anthropic_beta.split(',').map((value: string) => value.trim()).filter(Boolean) : []);
@@ -211,21 +169,23 @@ export async function dispatchSharedClaudeRequest(body: ModelResponseRequest, si
     ...(oauth ? { authorization: 'Bearer ' + credential } : { 'x-api-key': credential }),
   };
   const url = ANTHROPIC_ORIGIN + (countTokens ? '/v1/messages/count_tokens' : '/v1/messages') + (metadata.beta_query === true ? '?beta=true' : '');
-  let released = false;
-  const free = () => { if (!released) { released = true; freeSlot(); } };
+  // The host sets no limit of its own on how many requests it serves at once: Anthropic
+  // applies the account's real limits and its answer is passed through unchanged.
   try {
     const response = await fetch(url, { method: 'POST', redirect: 'error', headers, body: JSON.stringify(input), signal });
+    // Only the status and the model: never the request, the credential or Anthropic's text.
+    if (!response.ok) console.warn('[ClaudeSharedProxy] Anthropic refused a shared request', {
+      status: response.status, model: input.model, path: metadata.path, retryAfter: response.headers.get('retry-after') });
     if (response.status === 401) {
       // The private device channel reads 401 as its own sign-in failure, and Claude Code may
       // have just renewed its sign-in: answer 403 and read the stores again next time.
       await response.body?.cancel().catch(() => undefined);
-      cached = undefined; free();
+      cached = undefined;
       return done(errorResponse(403, 'permission_error',
         `Anthropic rejected the Claude Code sign-in on ${hostName()} (expired or revoked). On ${hostName()}, open Claude Code and sign in again (run "claude", then /login).`));
     }
-    return { response, release: async () => { try { await response.body?.cancel().catch(() => undefined); } finally { free(); } } };
+    return done(response);
   } catch (error) {
-    free();
     if (signal.aborted) throw error;
     // Only the fixed category: never the request, the credential or Anthropic's raw error.
     console.error('[ClaudeSharedProxy] Anthropic request failed', error instanceof Error ? error.name : 'Unknown error');
