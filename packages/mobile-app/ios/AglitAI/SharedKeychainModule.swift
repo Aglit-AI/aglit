@@ -16,6 +16,30 @@ import UserNotifications
 @objc(SharedKeychainModule)
 class SharedKeychainModule: NSObject {
 
+    // CPU-only React Native methods. No keychain lookups, persistence or WebView
+    // exposure. Only accelerate the standard encodings emitted by this app.
+    @objc(signSessionEd25519:message:)
+    func signSessionEd25519(_ encoded: String, message: String) -> NSString? {
+        guard let pair = Data(base64Encoded: encoded), pair.count == 64,
+              let key = try? Curve25519.Signing.PrivateKey(rawRepresentation: pair.prefix(32)),
+              key.publicKey.rawRepresentation == pair.suffix(32),
+              let signature = try? key.signature(for: Data(message.utf8)) else { return nil }
+        return signature.base64EncodedString() as NSString
+    }
+
+    @objc(deriveSessionP256:peer:)
+    func deriveSessionP256(_ encoded: String, peer: String) -> NSArray? {
+        guard let scalar = Data(base64Encoded: encoded), scalar.count == 32,
+              let bytes = Data(base64Encoded: peer), bytes.count == 65 || bytes.count == 91,
+              let key = try? P256.KeyAgreement.PrivateKey(rawRepresentation: scalar),
+              let other = try? P256.KeyAgreement.PublicKey(x963Representation: bytes.suffix(65)),
+              let shared = try? key.sharedSecretFromKeyAgreement(with: other) else { return nil }
+        // Same SHA-256 of the 32-byte X coordinate as the shared runtime.
+        return shared.withUnsafeBytes { raw in
+            SHA256.hash(data: Data(raw)).map { NSNumber(value: $0) } as NSArray
+        }
+    }
+
     private static let keychainAccessGroupSuffix = "group.ai.aglit.mobile.shared"
     private static let encryptionKeyService = "ai.aglit.mobile.encryptionPrivateKey"
 

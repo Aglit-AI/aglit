@@ -1,7 +1,8 @@
 import {
-  createRemoteFrameDecoder, createRemoteSessionResponseDecoder, decryptPayload, deriveAESKey, generateNonce, isEncryptedEnvelope,
-  prepareEncryptedRemoteSessionRequest, prepareSignedRemoteSessionRequest, signRaw,
+  createRemoteFrameDecoder, createRemoteSessionResponseDecoder, decryptPayload, generateNonce, isEncryptedEnvelope,
+  prepareEncryptedRemoteSessionRequest, prepareSignedRemoteSessionRequest,
 } from '@aglit-ai/public-api-client/mobile-remote-session-client';
+import { deriveAESKey, signRaw } from './mobileSessionCrypto';
 import { buildRuntimeApiPath, RuntimeApiEndpoint } from '@aglit-ai/types';
 import * as ExpoCrypto from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';

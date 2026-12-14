@@ -41,7 +41,6 @@ import type WebView from 'react-native-webview';
 import {
   arrayBufferToBase64,
   decryptPayload,
-  deriveAESKey,
   deriveECDHPublicKeyBase64,
   deviceIdentityFingerprint,
   generateECDHKeyPair,
@@ -50,9 +49,9 @@ import {
   isEncryptedEnvelope,
   prepareEncryptedRemoteSessionRequest,
   readRemoteSessionJsonResponse,
-  signRaw as signRawWithKey,
   signRequest as signRequestWithKey,
 } from '@aglit-ai/public-api-client/mobile-remote-session-client';
+import { deriveAESKey, signRaw as signRawWithKey } from './utils/mobileSessionCrypto';
 import {
   ACCOUNT_SESSION_SYNC_PATH, RuntimeApiEndpoint, createRuntimeApiClient,
   readChatSessionTarget, type ChatSessionTarget, type RuntimeApiInput,
