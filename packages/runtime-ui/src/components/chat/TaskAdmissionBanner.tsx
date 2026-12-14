@@ -204,7 +204,8 @@ export function TaskAdmissionBanner({
       { deviceId, employeeId, sessionId },
       { deviceId: destinationDeviceId, employeeId: destinationEmployeeId, sessionId: destinationSessionId },
       taskId,
-      controller.signal
+      controller.signal,
+      'completed-task'
     ).then(opened => {
       if (!opened) showFailure();
     }, showFailure);
