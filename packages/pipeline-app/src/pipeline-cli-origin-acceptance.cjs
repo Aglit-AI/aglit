@@ -14,8 +14,9 @@ function isPairedDesktopRun(run) {
  if (Object.values(run.config?.sources || {}).includes('packages/desktop-app')) return true;
  // Current definitions record working directories on the compiled command graph.
  // Each platform is its own pipeline, so one platform's Desktop build pairs its CLI.
+ // A Production redeploy run holds only the production build and its deploy; it is paired too.
  return Array.isArray(run.nodes) && ['mac', 'windows'].some(branch => run.nodes.some(node =>
-   node.branch === branch && node.command === 'build' && node.packageSource === 'packages/desktop-app'));
+   node.branch === branch && ['build', 'build:production'].includes(node.command) && node.packageSource === 'packages/desktop-app'));
 }
 function project({run,pipeline,repository,node,attempt,request,verified,binding,readResult}){
  selector(request);
