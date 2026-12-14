@@ -3231,12 +3231,19 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               console.warn('[ProviderInvocationRouter] Could not save the retry deadline:', error);
             }
           }
+          // A queued message whose launch failed before any provider started (its project
+          // is unavailable, for example) is still in the mailbox, and the dispatcher launches
+          // it again every 30 seconds. Say so and keep a single note: one chat whose project
+          // had been removed collected 3,824 identical notes in a day.
+          const stillQueued = internalDispatch && !followUpDelivery && handlerFailureDetail !== null &&
+            !terminalPolicyFailure && !lastProviderErrorMessage && !handoffBlockedReply &&
+            pendingUserMessageService?.hasPending(actualSessionId) === true;
           const nextStep = delayWriteFailed ? 'Aglit could not confirm the retry time. Check the queued message before resending.'
-            : deferred ? 'Your message is still queued. Aglit will retry automatically.'
+            : deferred || stillQueued ? 'Your message is still queued. Aglit will retry automatically.'
             : 'Nothing was changed. Send your message again to retry.';
           const content = handoffBlockedReply ?? `${detail}\n\n${nextStep}`;
           try {
-            const previousFailure = internalDispatch && (modelAccountUnavailable || deferred)
+            const previousFailure = internalDispatch && (modelAccountUnavailable || deferred || stillQueued)
               ? readRecentSessionTimelineEntries(sessionPath, { roles: ['user', 'assistant'], limit: 1 })[0]
               : undefined;
             const previousMetadata = previousFailure?.metadata;
@@ -5798,7 +5805,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         }
       });
     } catch (error) {
-      console.error('âŒ [ProviderInvocationRouter] Handler error:', error);
+      console.error('âŒ [ProviderInvocationRouter] Handler error:', { employeeId: req.params?.employeeId,
+        sessionId: typeof req.body?.sessionId === 'string' ? req.body.sessionId : undefined }, error);
       terminalProviderFailureObserved = true;
       handlerFailureDetail = sanitizeProviderErrorDetail(error instanceof Error ? error.message : String(error));
 
