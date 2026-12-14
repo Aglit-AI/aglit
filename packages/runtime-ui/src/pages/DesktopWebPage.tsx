@@ -130,6 +130,8 @@ export function DesktopWebPage() {
       auth.setRemoteUserEmail(expectedEmail);
       sessionStorage.setItem('aglit.desktopWeb.client.v1', JSON.stringify({
         account: expectedEmail, clientInstanceId: handoff.clientInstanceId,
+        // The originating desktop can differ from the requested destination.
+        previewSourceDeviceId: handoff.deviceId,
       }));
       step = 'verify this browser';
       setMessage('Verifying this browser and establishing encryption…');

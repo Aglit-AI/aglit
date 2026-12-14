@@ -54,6 +54,7 @@ import {
   getRemoteDeviceId,
   getRemoteUserEmail,
   getRemoteSessionClientId,
+  readDesktopWebClient,
   getRemoteSessionId,
   getRemoteSessionToken,
   isRemoteAccessAuthReady,
@@ -2573,7 +2574,19 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
   // Streaming the phone's own desktop back into its WebView keeps a
   // capture, encoder and renderer running even underneath the project picker.
   const directPhoneDesktop = phoneOwner && !isRemoteLaunchedDesktopView ? mobileNativeRuntimeBridge() : null;
-  const allowAutomaticDesktopPreview = !directPhoneDesktop?.openComputer;
+  // A Console opened by this computer can feed its own screen back into
+  // the browser indefinitely. Require an explicit preview only on that device.
+  const [previewClient, setPreviewClient] = React.useState<string | null>(null);
+  const desktopClient = isRemoteScopedRoute && !nativePeer && !isRemoteLaunchedDesktopView &&
+    !isPrivateNativeRuntimeView() && !isElectronDesktopContext() ? readDesktopWebClient() : null;
+  const selfPreviewClient = effectiveRemoteDeviceId && desktopClient?.previewSourceDeviceId === effectiveRemoteDeviceId
+    ? desktopClient.clientInstanceId : null;
+  React.useEffect(() => { setPreviewClient(null); }, [selfPreviewClient]);
+  const explicitView = selfPreviewClient
+    ? readDeviceViewLaunchIntent({ employeeId, deviceId: effectiveRemoteDeviceId }) : null;
+  const deferSelfPreview = Boolean(selfPreviewClient && previewClient !== selfPreviewClient &&
+    !explicitView?.fullscreen && !explicitView?.registeredDeviceId && !fullscreenLiveStreamId);
+  const allowAutomaticDesktopPreview = !directPhoneDesktop?.openComputer && !deferSelfPreview;
   const embeddedLiveStream = React.useMemo(
     () =>
       (isRemoteScopedRoute ? desktopLiveStream : null) ??
@@ -5168,10 +5181,10 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
       !fullscreenLiveStreamId &&
       !isMobileEmbeddedNewChat
   );
-  const showPhoneDesktopLauncher = Boolean(directPhoneDesktop?.openComputer && !rightChatPanelOpen &&
+  const showDesktopLauncher = Boolean((directPhoneDesktop?.openComputer || deferSelfPreview) && !rightChatPanelOpen &&
     !participantPrimaryStream && !fullscreenLiveStreamId && !employeeConnectionPending && !companionPaneVisible);
   const hasVisibleStreamSurface =
-    showVmStreamStage && Boolean(hasPrimaryStreamStageSurface || participantPrimaryStream || showPhoneDesktopLauncher) && !showConversationTextOnly;
+    showVmStreamStage && Boolean(hasPrimaryStreamStageSurface || participantPrimaryStream || showDesktopLauncher) && !showConversationTextOnly;
   // Collapsed chats still leave a row of bars along the bottom that the composer must clear.
   const windowedChatsPresent = useWebChatDockStore(state => state.chats.length > 0);
   // Collapsed (minimized) windowed chats leave the stream free, so only expanded ones count.
@@ -5577,7 +5590,16 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                   </div>
                 )}
                 <div className={`h-full min-h-0 w-full ${employeeConnectionPending ? 'invisible pointer-events-none' : ''}`} inert={employeeConnectionPending}>
-                  {showPhoneDesktopLauncher ? (
+                  {showDesktopLauncher && deferSelfPreview ? (
+                    <div className="flex h-full w-full items-center justify-center bg-slate-900">
+                      <button type="button"
+                        className="inline-flex items-center gap-2 rounded-full bg-white/10 px-5 py-3 text-sm font-medium text-white hover:bg-white/20 focus-visible:outline focus-visible:outline-offset-4"
+                        onClick={() => setPreviewClient(selfPreviewClient)}>
+                        <Monitor className="h-5 w-5" aria-hidden="true" />
+                        View this desktop
+                      </button>
+                    </div>
+                  ) : showDesktopLauncher ? (
                     <button type="button"
                       className="flex h-full w-full flex-col items-center justify-center gap-3 text-white focus-visible:outline focus-visible:-outline-offset-4"
                       style={{ background: 'linear-gradient(135deg, #17384e, #295977 58%, #17384e)' }}
