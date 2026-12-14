@@ -4253,20 +4253,21 @@ export class TaskExecutionService {
         owner.awaitingUserMessage !== true ? owner : null;
     };
     const owner = activeOwner();
-    if (!owner || wasSessionUserCancelled(sessionId) ||
-        isSessionProviderExplicitlyReleased(sessionId) ||
-        isSessionPersistentlyTerminal(sessionId, employeeId)) return false;
-    const readBoundConfig = async () => {
+    if (!owner || wasSessionUserCancelled(sessionId) || isSessionProviderExplicitlyReleased(sessionId)) return false;
+    const readBoundConfig = async (startedAt: number | undefined) => {
       const config = JSON.parse(await fs.promises.readFile(path.join(sessionPath, 'session-config.json'), 'utf8'));
+      // A resumed provider can retain the previous turn's completion marker.
+      // Only a strictly newer, verified owner can receive a reply past it.
+      const previousTurn = config.terminalReason === 'completed' && startedAt !== undefined &&
+        Number.isSafeInteger(config.terminalAt) && config.terminalAt > 0 && config.terminalAt < startedAt;
       return config.employeeId === employeeId && config.taskId === task.id && config.taskRunId === run.id &&
-        config.terminalReason == null && config.pausedAction == null &&
+        (config.terminalReason == null || previousTurn) && config.pausedAction == null &&
         (config.pausedByUser == null || config.pausedByUser === false) &&
         (config.pauseReason == null || config.pauseReason === '') &&
         (config.pendingApprovals == null ||
           (Array.isArray(config.pendingApprovals) && config.pendingApprovals.length === 0));
     };
     try {
-      if (!(await readBoundConfig())) return false;
       // This probe must not retire records while deciding whether delivery is allowed.
       const persistedOwner = JSON.parse(await fs.promises.readFile(
         path.join(PathManager.getActiveProviderInvocationsDir(),
@@ -4281,16 +4282,19 @@ export class TaskExecutionService {
           !Number.isSafeInteger(persistedOwner.ownerProcessPid) || persistedOwner.ownerProcessPid <= 0 ||
           !(await this.isManagedProviderProcessAlive(owner.pid)) ||
           !(await this.isNonZombieProcessAlive(persistedOwner.ownerProcessPid))) return false;
+      const startedAt: number | undefined = Number.isSafeInteger(persistedOwner.startTime) &&
+        persistedOwner.startTime > 0 && persistedOwner.startTime <= Date.now() ? persistedOwner.startTime : undefined;
+      if (!(await readBoundConfig(startedAt))) return false;
       const [currentTask, currentRun] = await Promise.all([
         this.taskService.getTaskForLifecycle(task.id), this.durableRuntime.get(run.id),
       ]);
-      if (!(await readBoundConfig())) return false;
+      if (!(await readBoundConfig(startedAt))) return false;
       const currentOwner = activeOwner();
       return Boolean(currentTask && currentRun && eligible(currentTask, currentRun) &&
         currentOwner?.pid === owner.pid && currentOwner.streamId === owner.streamId &&
         !wasSessionUserCancelled(sessionId) &&
         !isSessionProviderExplicitlyReleased(sessionId) &&
-        !isSessionPersistentlyTerminal(sessionId, employeeId));
+        readSessionTerminalReason(sessionId, employeeId, sessionPath, startedAt) === null);
     } catch {
       // Missing/malformed identity or unavailable authority cannot authorize delivery.
       return false;
