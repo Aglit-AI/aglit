@@ -1,4 +1,11 @@
-module.exports = ({ config }) => {
+// Each native build embeds its public environment in the app config. Web-hosted
+// JavaScript updates are exported without one and read the installed build's values.
+const aglitPublicEnv = Object.fromEntries(Object.entries(process.env)
+  .filter(([key, value]) => key.startsWith('EXPO_PUBLIC_') && typeof value === 'string')
+  .sort(([left], [right]) => left.localeCompare(right)));
+
+module.exports = (context) => {
+  const config = { ...context.config, extra: { ...context.config.extra, aglitPublicEnv } };
   const source = process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT ?? process.env.AGLIT_MOBILE_PACKAGE_SOURCE_COMMIT;
   const version = process.env.ORG_GRADLE_PROJECT_ANDROID_VERSION_NAME;
   const build = process.env.ORG_GRADLE_PROJECT_ANDROID_VERSION_CODE;
