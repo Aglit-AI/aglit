@@ -2571,9 +2571,9 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
   // including the web employee chat route (/chats?employeeId=...). 6ca3b89bb3 had
   // skipped that feed on the empty composer, which left New Chat with no desktop
   // at all; Allen asked for it back (2026-11-29).
-  // Streaming the phone's own desktop back into its WebView keeps a
-  // capture, encoder and renderer running even underneath the project picker.
-  const directPhoneDesktop = phoneOwner && !isRemoteLaunchedDesktopView ? mobileNativeRuntimeBridge() : null;
+  // The phone's own Mini Computer loads in place like any other employee
+  // desktop. e1dc8d7b04 replaced it with a tap-to-open launcher; Allen asked
+  // for the embedded view back (2026-12-14).
   // A Console opened by this computer can feed its own screen back into
   // the browser indefinitely. Require an explicit preview only on that device.
   const [previewClient, setPreviewClient] = React.useState<string | null>(null);
@@ -2586,7 +2586,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
     ? readDeviceViewLaunchIntent({ employeeId, deviceId: effectiveRemoteDeviceId }) : null;
   const deferSelfPreview = Boolean(selfPreviewClient && previewClient !== selfPreviewClient &&
     !explicitView?.fullscreen && !explicitView?.registeredDeviceId && !fullscreenLiveStreamId);
-  const allowAutomaticDesktopPreview = !directPhoneDesktop?.openComputer && !deferSelfPreview;
+  const allowAutomaticDesktopPreview = !deferSelfPreview;
   const embeddedLiveStream = React.useMemo(
     () =>
       (isRemoteScopedRoute ? desktopLiveStream : null) ??
@@ -5181,7 +5181,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
       !fullscreenLiveStreamId &&
       !isMobileEmbeddedNewChat
   );
-  const showDesktopLauncher = Boolean((directPhoneDesktop?.openComputer || deferSelfPreview) && !rightChatPanelOpen &&
+  const showDesktopLauncher = Boolean(deferSelfPreview && !rightChatPanelOpen &&
     !participantPrimaryStream && !fullscreenLiveStreamId && !employeeConnectionPending && !companionPaneVisible);
   const hasVisibleStreamSurface =
     showVmStreamStage && Boolean(hasPrimaryStreamStageSurface || participantPrimaryStream || showDesktopLauncher) && !showConversationTextOnly;
@@ -5590,7 +5590,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                   </div>
                 )}
                 <div className={`h-full min-h-0 w-full ${employeeConnectionPending ? 'invisible pointer-events-none' : ''}`} inert={employeeConnectionPending}>
-                  {showDesktopLauncher && deferSelfPreview ? (
+                  {showDesktopLauncher ? (
                     <div className="flex h-full w-full items-center justify-center bg-slate-900">
                       <button type="button"
                         className="inline-flex items-center gap-2 rounded-full bg-white/10 px-5 py-3 text-sm font-medium text-white hover:bg-white/20 focus-visible:outline focus-visible:outline-offset-4"
@@ -5599,18 +5599,6 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                         View this desktop
                       </button>
                     </div>
-                  ) : showDesktopLauncher ? (
-                    <button type="button"
-                      className="flex h-full w-full flex-col items-center justify-center gap-3 text-white focus-visible:outline focus-visible:-outline-offset-4"
-                      style={{ background: 'linear-gradient(135deg, #17384e, #295977 58%, #17384e)' }}
-                      onClick={() => {
-                        if (mobileNativeRuntimeBridge() !== directPhoneDesktop || mobileNativeRuntimeEmployeeId() !== phoneOwner ||
-                            mobileNativeRuntimeDeviceId() !== effectiveRemoteDeviceId || !directPhoneDesktop?.openComputer) return;
-                        void directPhoneDesktop.openComputer().catch(() => showError('Could not open this phone’s desktop.'));
-                      }}>
-                      <Monitor className="h-9 w-9" aria-hidden="true" />
-                      <span className="rounded-full bg-black/35 px-4 py-2 text-sm font-medium">Open Mini Computer</span>
-                    </button>
                   ) : (
                   <AssignedDeviceSelectorHostContext.Provider value={deviceSelectorHost}>
                     <NewChatFocusedStreamStage
