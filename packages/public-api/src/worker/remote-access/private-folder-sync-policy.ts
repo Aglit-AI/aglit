@@ -10,7 +10,8 @@ import { currentSharedDeviceTeam } from './team-device-access';
  * request proved by the enrolled computer itself. The destination still checks
  * pairing, nonce consumption and the specific project or provider grant. */
 export async function permitsSignedPeerRequest(
-  env: RemoteChatEnv, request: Request, ownerId: string, computerId: string, targetId: string
+  env: RemoteChatEnv, request: Request, ownerId: string, computerId: string, targetId: string,
+  refused?: (reason: string) => void
 ): Promise<boolean> {
   const url = new URL(request.url);
   const query = url.searchParams;
@@ -19,6 +20,7 @@ export async function permitsSignedPeerRequest(
   const deny = (reason: string): false => {
     // One line of JSON: the packaged server forwards only single-string marker lines.
     console.log('[remote-auth] Signed peer request denied ' + JSON.stringify({ reason, source: computerId, target: targetId, path: url.pathname }));
+    refused?.(reason);
     return false;
   };
   const bootstrap = url.pathname === '/remote-access/api/auth';

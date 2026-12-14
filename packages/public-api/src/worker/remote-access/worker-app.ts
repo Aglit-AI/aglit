@@ -1245,6 +1245,10 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
       const devices = new Map<string, DeviceRegistration>();
       const decisions = new Map<string, boolean>();
       let deniedScope: keyof typeof lastBootstrapScopeWarning = 'device_access';
+      // Which signed peer check refused the computer. It goes back to that computer in the
+      // 403 so its own log names the cause: the packaged Staging server keeps no worker
+      // console, and a computer stayed refused for more than a day with nothing to read.
+      let peerRefusal: string | undefined;
       const ownerDevices = new Set<string>();
       let workspaceId = inputs.target.workspaceId || workspaceIds[0] || null;
       const teamAccess = createRequestTeamAccess(env, viewer.email ?? '');
@@ -1265,7 +1269,8 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
         let signedPeer = false;
         if (sessionComputerId && !ownerKeyLookup && !remoteDeviceIdsMatch(deviceId, sessionComputerId)) {
           if (principal.mechanism !== 'session' || principal.transport !== 'session-header' ||
-              !await permitsSignedPeerRequest(env, c.req.raw, userId, sessionComputerId, deviceId)) {
+              !await permitsSignedPeerRequest(env, c.req.raw, userId, sessionComputerId, deviceId,
+                reason => { peerRefusal = reason; })) {
             deniedScope = 'computer_scope';
             return false;
           }
@@ -1309,7 +1314,11 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
             console.log(`[remote-auth] Device bootstrap denied ${deniedScope}`);
           }
         }
-        return c.json({ error: 'device_forbidden' }, 403);
+        // A check name only: an exception message never leaves the relay.
+        const refusal = peerRefusal as string | undefined;
+        const cause = deniedScope !== 'computer_scope' ? deniedScope : !refusal ? 'computer_scope'
+          : 'peer_' + (refusal.startsWith('error: ') ? 'error' : refusal.replace(/[^a-z0-9]+/g, '_').slice(0, 64));
+        return c.json({ error: 'device_forbidden', reason: 'device_forbidden_' + cause }, 403);
       }
       // All explicit aliases and headers are scope claims. Contradictions never choose a target.
       if (requestedDevices.some(id => deviceId && !remoteDeviceIdsMatch(id, deviceId))) return c.json({ error: 'invalid_device_scope' }, 400);
