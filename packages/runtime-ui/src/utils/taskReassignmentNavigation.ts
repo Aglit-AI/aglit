@@ -20,7 +20,8 @@ export async function followOpenTaskReassignment(
   source: MiniChatIdentity,
   target: Destination,
   taskId: string,
-  signal: AbortSignal
+  signal: AbortSignal,
+  receipt?: 'completed-task'
 ): Promise<boolean> {
   if (![target.sessionId, target.employeeId, target.deviceId].every(
     value => typeof value === 'string' && value.trim()
@@ -58,7 +59,16 @@ export async function followOpenTaskReassignment(
             !customerHostChatDeviceMatches(scope.deviceId, read.sessionContext?.deviceId,
               read.employeeId)) return false;
         conversation = read;
-        return readChatForwardingTarget(read, sessionId, scope) ?? true;
+        const forwarding = readChatForwardingTarget(read, sessionId, scope);
+        if (forwarding) return forwarding;
+        // The completed task can arrive before the source chat's forwarding record.
+        // Use its destination only as a selector for a fresh authorized read.
+        // No relay through the source without an actual forwarding record.
+        if (receipt === 'completed-task' && sessionId === source.sessionId &&
+            scope.deviceId === source.deviceId && scope.employeeId === source.employeeId) {
+          return { sessionId: target.sessionId, deviceId: target.deviceId, employeeId: target.employeeId };
+        }
+        return true;
       } catch (error) {
         if (scope.via) forgetHandoffRelay(scope.deviceId, sessionId);
         throw error;
