@@ -41,9 +41,9 @@ These are standing assignments. Check the device registry for current identity a
 | Device | Standing assignment |
 | --- | --- |
 | Agle | Allen’s interactive Mac for coordination, source edits, artifact verification, and shared physical iPhone QA. |
-| Brian | iOS and TestFlight builds and signing. Task-owned Android emulator QA when explicitly requested. |
+| Brian | Mac Desktop, SDK, iOS and TestFlight builds and signing (Mac Desktop lane moved from Miki on 2026-12-14). Task-owned Android emulator QA when explicitly requested. |
 | Mike | Android and Google Play builds in an isolated Pipeline lane, existing desktop and Mac Store work, and model proxy operations. |
-| Miki | Mac installer canary. Use the submitted TestFlight app. |
+| Miki | Mac installer canary and Production demo VM host. Use the submitted TestFlight app. No Pipeline builds: build load starves the demo VM. |
 | Joe | Windows Demo Host, installer canary and default release runner. Run native release jobs in Joe’s isolated Staging Pipeline profile. |
 | Eglit | Windows development and native Pipeline builds in its assigned guest. |
 | Iris | Dedicated managed Windows host. Verify its current runtime and guest before use. |
@@ -137,9 +137,9 @@ After changing API reload/startup behavior, verify a real request logs a tempora
 
 ## Mac Desktop releases
 
-- Miki signs and notarizes each new Mac Desktop native release. Enroll the reviewed runtime verification key in the native build and verify it in the packaged build metadata before using the runtime update path.
+- Brian signs and notarizes each new Mac Desktop native release. Enroll the reviewed runtime verification key in the native build and verify it in the packaged build metadata before using the runtime update path.
 - For compatible UI and application logic changes, build a signed application archive against the exact installed native baseline and deliver it through the authenticated application updater. Keep the notarized app bundle intact. Require both source compatibility and the compiled controller and publisher byte checks. Native dependencies, Electron, helpers, entitlements, trust keys and immutable controller changes require a new native release.
-- Keep the runtime signing private key in Miki's protected operator store. Document the source, installed baseline and original device when verifying activation. See [Computer Use application updates](../development/computer-use-application-updates.md).
+- Keep the runtime signing private key in Brian's protected operator store (moved from Miki on 2026-12-14). Document the source, installed baseline and original device when verifying activation. See [Computer Use application updates](../development/computer-use-application-updates.md).
 
 ## Agentic Dev Swarm development
 

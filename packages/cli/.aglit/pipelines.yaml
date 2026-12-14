@@ -47,14 +47,14 @@ stages:
           # A named Desktop build is required for paired publication approval.
           command: pnpm run build
           workingDirectory: packages/desktop-app
-          employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
+          employeeId: 39469cef-b153-4de8-8975-ef881ec5c4ee
         - id: desktop-cli-staging
           name: Staging
           command: pnpm run deploy:staging
           workingDirectory: packages/desktop-app
-          employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
+          employeeId: 39469cef-b153-4de8-8975-ef881ec5c4ee
         # Mac Staging closes on npm's upload acknowledgement. Every Mac step
-        # holds the same reusable source on Miki, and the controller admits one
+        # holds the same reusable source on Brian, and the controller admits one
         # active publication command per run, so these run in order: Verify
         # reads every upload back (re-uploading a lost one) and qualifies the
         # runtime, then Publish CLI pins it. A failure stays on its step and
@@ -63,12 +63,12 @@ stages:
           name: Verify runtime
           command: pnpm run deploy:staging-verify
           workingDirectory: packages/desktop-app
-          employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
+          employeeId: 39469cef-b153-4de8-8975-ef881ec5c4ee
           workflows:
             - id: desktop-cli-publish-staging
               name: Publish CLI
               command: pnpm run deploy:staging
-              employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
+              employeeId: 39469cef-b153-4de8-8975-ef881ec5c4ee
         # The Mac Build step makes only the staging identity. This builds the
         # production identity after Staging reaches Agle; Production promotes
         # that retained payload.
@@ -76,20 +76,20 @@ stages:
           name: Build production
           command: pnpm run build:production
           workingDirectory: packages/desktop-app
-          employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
+          employeeId: 39469cef-b153-4de8-8975-ef881ec5c4ee
         - id: desktop-cli-production
           name: Production
           command: pnpm run deploy
           manualApproval: true
           workingDirectory: packages/desktop-app
-          employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
+          employeeId: 39469cef-b153-4de8-8975-ef881ec5c4ee
           workflows:
             - id: desktop-cli-publish-production
               name: Publish CLI
               command: pnpm run deploy:mac
-              employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
+              employeeId: 39469cef-b153-4de8-8975-ef881ec5c4ee
       # Staging-only JavaScript shortcut. When a commit changes only application
-      # code against the installed Staging baseline, Miki signs
+      # code against the installed Staging baseline, Brian signs
       # application.runtime.gz and Agle applies it with
       # `aglit-staging update --application`; otherwise both steps report a skip.
       # It is its own branch so it never waits for the native Mac build, and it
@@ -99,7 +99,7 @@ stages:
           name: Sign app update (JavaScript only)
           command: pnpm run desktop:staging-application
           workingDirectory: .
-          employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
+          employeeId: 39469cef-b153-4de8-8975-ef881ec5c4ee
         - id: apply
           name: Update Agle Staging
           command: pnpm run desktop:staging-application-apply
@@ -136,7 +136,7 @@ stages:
             - id: desktop-cli-publish-staging
               name: Publish CLI
               command: pnpm run deploy:staging
-              employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
+              employeeId: 39469cef-b153-4de8-8975-ef881ec5c4ee
         # Keep the second signed package off the Staging publication path.
         - id: desktop-cli-build-production
           name: Build production
@@ -153,4 +153,4 @@ stages:
             - id: desktop-cli-publish-production
               name: Publish CLI
               command: pnpm run deploy:windows
-              employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
+              employeeId: 39469cef-b153-4de8-8975-ef881ec5c4ee
