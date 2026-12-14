@@ -16,7 +16,7 @@ try {
 $r=[Console]::In.ReadToEnd()|ConvertFrom-Json
 $keys=if($r.operation -ceq 'replace-private-receipt'){'bytes,file,maximum,operation,pid,previousSha256,private'}elseif($r.operation -ceq 'write-private-file'){'bytes,file,maximum,operation,pid,private'}else{'file,maximum,operation,pid,private'}
 if(($r.PSObject.Properties.Name|Sort-Object)-join ',' -cne $keys){throw 'Closed native request required'}
-if($r.pid -isnot [int] -or $r.pid -lt 2 -or $r.operation -cnotin @('file','protect-private-directory','private-child-file','private-child-files','files','artifact-files','empty-files','create-directory','create-directories','write-private-file','replace-private-receipt','detach-source','source-lease-file','queues','public-git-directories') -or $r.private -isnot [bool] -or $r.maximum -isnot [int] -or $r.maximum -lt 1 -or ($r.operation -ceq 'artifact-files' -and $r.maximum -ne 2147483647) -or ($r.operation -cne 'artifact-files' -and $r.maximum -gt 134217728)){throw 'Typed native request required'}
+if($r.pid -isnot [int] -or $r.pid -lt 2 -or $r.operation -cnotin @('file','scheduler-installation','protect-private-directory','private-child-file','private-child-files','files','artifact-files','empty-files','create-directory','create-directories','write-private-file','replace-private-receipt','detach-source','source-lease-file','queues','public-git-directories') -or $r.private -isnot [bool] -or $r.maximum -isnot [int] -or $r.maximum -lt 1 -or ($r.operation -ceq 'artifact-files' -and $r.maximum -ne 2147483647) -or ($r.operation -cne 'artifact-files' -and $r.maximum -gt 134217728)){throw 'Typed native request required'}
 if($r.operation -cin @('private-child-files','files','artifact-files','empty-files','public-git-directories','detach-source','create-directories')){
  if($r.operation -ceq 'create-directories' -and ($r.private -cne $true -or $r.maximum -ne 1 -or $r.file.Count -gt 66)){throw 'Bounded private directories required'}
  if($r.operation -ceq 'empty-files' -and ($r.private -cne $false -or $r.maximum -ne 1)){throw 'Closed empty public files required'}
@@ -137,6 +137,14 @@ if($r.operation -ceq 'file'){
  [AglitControllerBuildCustody]::ProtectEmptyPrivateDirectory($r.file,$sid)|ConvertTo-Json -Compress
 }elseif($r.operation -ceq 'public-git-directories'){
  [pscustomobject]@{kind='aglit-windows-public-git-directories-proof-v1';files=[AglitControllerBuildCustody]::ReadPublicGitDirectories([string[]]$r.file,$sid)}|ConvertTo-Json -Depth 4 -Compress
+}elseif($r.operation -ceq 'scheduler-installation'){
+ if(!$r.private -or $r.maximum -ne 65536){throw 'Private scheduler installation required'}
+ $root=[IO.Path]::GetDirectoryName($r.file)
+ foreach($dir in @($root,$r.file)){
+  $proof=[AglitControllerBuildCustody]::Read($dir,$sid,$true,1)
+  if($proof.bytes -ne 0 -or $null -ne $proof.sha256){throw 'Private scheduler directory required'}
+ }
+ [AglitControllerBuildCustody]::ReadPrivateChild([IO.Path]::Combine($root,'installation.json'),$sid,65536)|ConvertTo-Json -Compress
 }elseif($r.operation -ceq 'private-child-file'){
  if($r.private -cne $true){throw 'Private child file required'}
  [AglitControllerBuildCustody]::ReadPrivateChild($r.file,$sid,[long]$r.maximum)|ConvertTo-Json -Compress
@@ -344,7 +352,7 @@ function nativeResult(error,raw){
  if(error){
   const code=['ETIMEDOUT','ENOENT','EACCES','EPERM','ENOBUFS'].includes(error.code)?error.code:'native-exit';
   const diagnostic=Buffer.isBuffer(error.stderr)?error.stderr.toString('utf8'):String(error.stderr||'');
-  const stage=/^Windows build custody denied: (request|parent-identity|native-compiler|native-file|native-protect-private-directory|native-public-git-directories|native-private-child-file|native-private-child-files|native-files|native-artifact-files|native-empty-files|native-create-directory|native-create-directories|native-write-private-file|native-detach-source|native-source-lease-file|native-queues|queue-interpreter|queue-ancestor|queue-wrapper|queue-completeness)$/.exec(diagnostic)?.[1];
+  const stage=/^Windows build custody denied: (request|parent-identity|native-compiler|native-file|native-protect-private-directory|native-public-git-directories|native-scheduler-installation|native-private-child-file|native-private-child-files|native-files|native-artifact-files|native-empty-files|native-create-directory|native-create-directories|native-write-private-file|native-detach-source|native-source-lease-file|native-queues|queue-interpreter|queue-ancestor|queue-wrapper|queue-completeness)$/.exec(diagnostic)?.[1];
   const sourceFailure=/^Windows build custody denied: (native-detach-source|native-source-lease-file): (sharing-violation|access-denied|not-found|source-validation)$/.exec(diagnostic);
   throw Error(`Native Windows build custody unavailable (${code}${sourceFailure?': '+sourceFailure[1]+': '+sourceFailure[2]:stage?': '+stage:''})`);
  }
@@ -540,6 +548,15 @@ function readHeldBytes(file,maximum,privacy,privateChild=true){
  catch(error){throw noteCustodyLocation(error,file,privacy);}
  finally{held?.close();}
 }
+// One fresh helper per check. The profile and its parent still get separate
+// private ACL checks, and ReadPrivateChild rechecks the parent around the read.
+async function readSchedulerInstallation(profile){
+ need(process.platform==='win32'&&path.resolve(absolute(profile))===profile);
+ const file=path.join(path.dirname(profile),'installation.json');
+ const held=holdBytesForNativeProof(file,65536);
+ try{return held.verify(await nativeAsync('scheduler-installation',profile,65536,true),true);}
+ finally{held.close();}
+}
 async function heldPrivateWindowsBytesAsync(file,maximum){
  let held;
  try{held=holdBytesForNativeProof(file,maximum);return held.verify(await nativeAsync('private-child-file',file,maximum,true),true);}
@@ -662,4 +679,4 @@ function admitWindowsReceiptSelectionFile(file){
  need(arguments.length===1&&file.toLowerCase()===path.join(repo,'.deploy-state/desktop-receipt-selection.sqlite').toLowerCase());
  const proof=fileProof(native('source-lease-file',file,65536,true),true);need(proof.bytes===4096);return proof;
 }
-module.exports={protectEmptyPrivateWindowsDirectory,admitWindowsReceiptSelectionFile,admitOrProtectEmptyPrivateWindowsDirectoryAsync,admitPrivateWindowsDirectoryAsync,createPrivateWindowsChildAsync,heldPrivateWindowsBytesAsync,writePrivateWindowsFileAsync,createPrivateWindowsDirectories,privatizeWindowsSourceFiles,admitWindowsSourceLeaseFile,admitWindowsEmptyFiles,windowsPrivateOutputTypeSource,writePrivateWindowsFile,replacePrivateWindowsReceipt,admitWindowsArtifactFiles,heldPublicWindowsBatch,admitWindowsDirectoryBatch,heldProtectedWindowsFileBytes,createWindowsCompilerSnapshotSession,admitWindowsCompilerSnapshot,admitWindowsDirectory,admitPublicWindowsGitDirectories,createPrivateWindowsDirectory,admitCanonicalWindowsQueues,heldBytes,createPrivateWindowsChild,heldPrivateWindowsBytes,heldPrivateWindowsBatch};
+module.exports={readSchedulerInstallation,protectEmptyPrivateWindowsDirectory,admitWindowsReceiptSelectionFile,admitOrProtectEmptyPrivateWindowsDirectoryAsync,admitPrivateWindowsDirectoryAsync,createPrivateWindowsChildAsync,heldPrivateWindowsBytesAsync,writePrivateWindowsFileAsync,createPrivateWindowsDirectories,privatizeWindowsSourceFiles,admitWindowsSourceLeaseFile,admitWindowsEmptyFiles,windowsPrivateOutputTypeSource,writePrivateWindowsFile,replacePrivateWindowsReceipt,admitWindowsArtifactFiles,heldPublicWindowsBatch,admitWindowsDirectoryBatch,heldProtectedWindowsFileBytes,createWindowsCompilerSnapshotSession,admitWindowsCompilerSnapshot,admitWindowsDirectory,admitPublicWindowsGitDirectories,createPrivateWindowsDirectory,admitCanonicalWindowsQueues,heldBytes,createPrivateWindowsChild,heldPrivateWindowsBytes,heldPrivateWindowsBatch};
