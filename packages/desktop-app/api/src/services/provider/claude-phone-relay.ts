@@ -70,11 +70,11 @@ export async function relayPersonalClaude(body: Request, signal: AbortSignal, as
     choice.type === 'none' ? 'none' : 'auto';
   if (toolChoice === 'required' && !selectedTools.length)
     return dispatch(Response.json({error: 'invalid_phone_tool_choice'}, {status: 400}));
-  // The restricted adapter invokes a native executable in an empty directory
+  // The restricted adapter invokes the resolved CLI in an empty directory
   // with only HOME and PATH. Never substitute the physical user's login for an
   // isolated runtime, managed guest or explicit Claude configuration directory.
   const { cli } = await resolveClaudeCodeCli();
-  if (!cli || cli.prefixArgs.length || PathManager.getProviderHomes().claude.source !== 'user')
+  if (!cli || PathManager.getProviderHomes().claude.source !== 'user')
     return dispatch(Response.json({error: 'personal_claude_unavailable'}, {status: 503}));
   await assertCurrent();
   signal.throwIfAborted();
@@ -82,7 +82,7 @@ export async function relayPersonalClaude(body: Request, signal: AbortSignal, as
     const response = await dispatchClaudePool(cli.command, {
       model: body.model, input: input.messages, stream: false, tools: selectedTools, tool_choice: toolChoice,
       instructions: typeof input.system === 'string' ? input.system : JSON.stringify(input.system ?? []),
-    } as unknown as Request, signal);
+    } as unknown as Request, signal, cli.prefixArgs);
     if (!response.ok) {
       console.warn('[ClaudePhoneRelay] Personal Claude Code refused a turn', { status: response.status });
       return dispatch(response);

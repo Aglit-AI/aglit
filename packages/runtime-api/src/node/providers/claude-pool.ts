@@ -6,7 +6,10 @@ import type { RuntimeApi } from '@aglit-ai/types';
 import { nativePrompt, nativeResponse, readReply } from './native-responses';
 
 let active = 0;
-export async function dispatchClaudePool(command: string, body: RuntimeApi.ModelResponseRequest, caller: AbortSignal): Promise<Response> {
+// The desktop resolver may supply its sealed Node launcher and wrapper path.
+// Neither the executable nor its launcher prefix comes from the request.
+export async function dispatchClaudePool(command: string, body: RuntimeApi.ModelResponseRequest,
+  caller: AbortSignal, prefixArgs: readonly string[] = []): Promise<Response> {
   if (!/^claude-[a-z0-9.-]+$/.test(body.model) || body.previous_response_id)
     return Response.json({ error: 'Claude requires the selected model and full conversation.' }, { status: 400 });
   if (active >= 8) return Response.json({ error: 'Claude pool is busy.' }, { status: 503 });
@@ -15,7 +18,7 @@ export async function dispatchClaudePool(command: string, body: RuntimeApi.Model
   let cwd: string | undefined;
   try {
     cwd = await mkdtemp(join(tmpdir(), 'aglit-claude-pool-'));
-    const args = ['-p', '--restricted', '--tools', '', '--no-chrome', '--disable-slash-commands',
+    const args = [...prefixArgs, '-p', '--restricted', '--tools', '', '--no-chrome', '--disable-slash-commands',
       '--setting-sources', '', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}',
       '--no-session-persistence', '--model', body.model, '--output-format', 'json'];
     const signal = AbortSignal.any([caller, AbortSignal.timeout(90000)]);
