@@ -240,7 +240,10 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
           setSelection(previous => previous.scope === scope && (previous.path || previous.label) ? previous
             : {scope, path: keptPath, label: keptName, projects: readProjects(scope)});
           const shown = selectionRef.current.scope === scope ? selectionRef.current : undefined;
-          setFailure({scope, error: keptPath || shown?.path ? '' : 'Projects are temporarily unavailable. Retry when sync reconnects.'});
+          // The picker reports its own live sync result. Don't carry a background
+          // discovery warning into a new, empty phone selection.
+          const emptyPhoneChoice = phone && !reviewOnly && !keptName && !shown?.label;
+          setFailure({scope, error: keptPath || shown?.path || emptyPhoneChoice ? '' : 'Projects are temporarily unavailable. Retry when sync reconnects.'});
           return;
         }
         catalog.current = {scope, projects: shared};

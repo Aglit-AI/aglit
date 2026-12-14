@@ -20,7 +20,7 @@ type RuntimeOptions = {
   accountNamespace?: string;
   tasks?: NativeTaskStore;
   employeeTool?: import('./employeeTool').MobileEmployeeTool;
-  computer?: { pendingProjects(): Promise<Array<{name:string;path:string}>>; promotePendingProject(path:string,groupId:string,assertCurrent?:()=>void): Promise<void>; prepareProjectImport(source: string): Promise<(target: string, assertCurrent?: () => void) => Promise<void>>; projectDirectories(teamId?: string, includeHidden?: boolean): Promise<Array<{id:string;name:string;path:string;enabled:boolean}>>; state(): unknown; desktopState(): unknown; executeTool(input: { action: 'files_list'; path: string }): Promise<import('@aglit-ai/types/generated/runtime-api-types').OnDeviceComputerToolResult> };
+  computer?: { pendingProjects(): Promise<Array<{name:string;path:string}>>; promotePendingProject(path:string,groupId:string,assertCurrent?:()=>void): Promise<void>; prepareProjectImport(source: string): Promise<(target: string, assertCurrent?: () => void) => Promise<void>>; projectDirectories(teamId?: string, includeHidden?: boolean, onIncomplete?: () => void): Promise<Array<{id:string;name:string;path:string;enabled:boolean}>>; state(): unknown; desktopState(): unknown; executeTool(input: { action: 'files_list'; path: string }): Promise<import('@aglit-ai/types/generated/runtime-api-types').OnDeviceComputerToolResult> };
   projectsChanged?(): void;
   updateMemory?(input: { name: string; text: string; expectedText: string }): Promise<void>;
   memories?(): Promise<import('@aglit-ai/types').RuntimeApi.GetAgentCodexMemoriesOutput>;
@@ -525,7 +525,9 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
                 if (!schema || !options.computer) throw Error('Native projects unavailable');
                 options.validate(schema as Schema, values);
                 if (values.employee_id !== sessions.employeeId) throw Error('Foreign project employee denied');
-                let folders = await options.computer.projectDirectories(values.team_id as string | undefined);
+                let incomplete = false;
+                let folders = await options.computer.projectDirectories(values.team_id as string | undefined, false,
+                  values.action === 'get_team_projects' ? () => { incomplete = true; } : undefined);
                 if (values.action === 'read_project_wiki') {
                   const wikiMeta = meta as Record<string, unknown>;
                   if (selectors.length || wikiMeta.source !== 'user' || wikiMeta.persistExecution !== false || args.__userInitiated !== true) {
@@ -628,7 +630,7 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
                     }
                   } finally { invalidationListeners.delete(cancel); }
                 } else {
-                  data = {action:values.action,success:true,projects:folders.filter(folder => folder.enabled).map(folder => folder.path),team_projects:folders};
+                  data = {action:values.action,success:true,projects:folders.filter(folder => folder.enabled).map(folder => folder.path),team_projects:folders, ...(incomplete ? {sync_unavailable:true} : {})};
                 }
               } else if (projectSchemaRead) {
                 if (!options.computer || values.tool_name !== 'p1_file' || values.tool_action !== undefined && values.tool_action !== 'browse' ||
