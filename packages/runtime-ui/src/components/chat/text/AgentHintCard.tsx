@@ -16,6 +16,8 @@ export function toolReminderText(tool: ToolExecutionRecord): string | null {
  */
 export function hintStatusForPeople(text: string): string | null {
   const hint = text.replace(/^\s*Hint:\s*/i, '');
+  const update = /^A desktop update interrupted this turn\. This is automatic retry (\d+) of (\d+)/i.exec(hint);
+  if (update) return `Resuming after a desktop update (${update[1]} of ${update[2]}).`;
   const retry = /^Your last turn failed with a temporary model error\b[\s\S]*?automatic retry (\d+) of (\d+)/i.exec(hint);
   if (retry) return `The model was unavailable; retrying (${retry[1]} of ${retry[2]}).`;
   if (/^Your last turn failed\b/i.test(hint)) return 'The last turn failed; continuing with the open todos.';

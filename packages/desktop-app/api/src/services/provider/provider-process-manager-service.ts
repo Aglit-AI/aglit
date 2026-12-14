@@ -52,6 +52,12 @@ export class ProviderProcessManagerService {
   private readonly residentCodex = new Map<string, ResidentCodexOwner>();
   private readonly nativeInvocations = new Map<CodexNativeInvocationHandle, { sessionId: string; closed: Promise<void> }>();
   private stoppingForUpdate = false;
+  // Resident turns can have a new handle for the same native process.
+  private readonly updateStops = new Set<number>();
+
+  requestedUpdateStop(pid: number | undefined): boolean {
+    return pid !== undefined && this.updateStops.has(pid);
+  }
 
   private assertProviderAdmission(): void {
     if (this.stoppingForUpdate) throw new Error('Desktop update is closing provider processes');
@@ -103,6 +109,7 @@ export class ProviderProcessManagerService {
               pid: handle.pid,
               senderPid: process.pid,
             });
+            if (handle.pid) this.updateStops.add(handle.pid);
             await handle.kill('SIGKILL');
             await closed;
           }),
@@ -113,6 +120,7 @@ export class ProviderProcessManagerService {
         }),
       ]);
     } catch (error) {
+      this.updateStops.clear();
       this.stoppingForUpdate = false;
       resumeClaudeCodeAdmission();
       throw error;
