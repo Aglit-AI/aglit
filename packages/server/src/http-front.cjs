@@ -133,9 +133,21 @@ async function createHttpFront({directory,artifact=uiManifest(directory),origin,
   delete result.forwarded;delete result['x-forwarded-port'];return result;
  }
  const send=createAssetResponder(directory,artifact,mime);
+ // Phone JavaScript updates (packages/mobile-app/scripts/export-web-update.cjs). expo-updates
+ // requires its protocol header and absolute asset URLs; answer with this website's origin.
+ async function sendMobileUpdateManifest(req,res,file){
+  const bytes=await fs.promises.readFile(path.join(directory,file));
+  if(crypto.createHash('sha256').update(bytes).digest('hex')!==artifact.files[file])throw Error('Server asset differs from manifest');
+  const manifest=JSON.parse(bytes.toString('utf8'));
+  for(const asset of [manifest.launchAsset,...(manifest.assets||[])])asset.url=new URL(asset.url,publicUrl.origin).href;
+  const body=Buffer.from(JSON.stringify(manifest));
+  res.writeHead(200,{'content-type':'application/json; charset=utf-8','content-length':body.length,'cache-control':'no-cache','expo-protocol-version':'0','expo-sfv-version':'0','x-content-type-options':'nosniff'});
+  res.end(req.method==='HEAD'?undefined:body);
+ }
  const server=http.createServer(async(req,res)=>{
   try{
    const pathname=requestPath(req),file=resolveStaticFile(artifact,pathname,req,origin);
+   if(file&&/^\/mobile-updates\/(?:ios|android)\/manifest\.json$/.test(pathname)){await sendMobileUpdateManifest(req,res,file);return;}
    if(file){await send(req,res,file);return;}
    proxyRequest(req,res,headers(req),upstreamPort);
   }catch{if(res.headersSent)res.destroy();else res.writeHead(400,{'cache-control':'no-store'}).end('Invalid server request');}

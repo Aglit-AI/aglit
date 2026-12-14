@@ -254,6 +254,28 @@ const fetchAssetFromBinding = (
   return env.ASSETS.fetch(request as never) as unknown as Response | Promise<Response>;
 };
 
+// Phone JavaScript updates (packages/mobile-app/scripts/export-web-update.cjs). expo-updates
+// requires its protocol header and absolute asset URLs; answer with this host's origin.
+const MOBILE_UPDATE_MANIFEST_PATH = /^\/mobile-updates\/(?:ios|android)\/manifest\.json$/;
+const mobileUpdateManifestResponse = async (env: Pick<Env, 'ASSETS'>, request: Request): Promise<Response> => {
+  const asset = await fetchAssetFromBinding(env, new Request(request.url, { method: 'GET' }));
+  if (!asset?.ok || !(asset.headers.get('content-type') ?? '').includes('json')) return metadataFreeNotFoundResponse();
+  const manifest = (await asset.json()) as { launchAsset?: { url?: string }; assets?: Array<{ url?: string }> };
+  const origin = new URL(request.url).origin;
+  for (const entry of [manifest.launchAsset, ...(manifest.assets ?? [])]) {
+    if (typeof entry?.url === 'string') entry.url = new URL(entry.url, origin).href;
+  }
+  return new Response(request.method === 'HEAD' ? null : JSON.stringify(manifest), {
+    headers: {
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'no-cache',
+      'expo-protocol-version': '0',
+      'expo-sfv-version': '0',
+      'x-content-type-options': 'nosniff',
+    },
+  });
+};
+
 const API_NAMESPACE_PREFIXES = [
   '/api',
   '/auth',
@@ -1362,6 +1384,7 @@ app.notFound(c => {
     c.env.ASSETS &&
     typeof c.env.ASSETS.fetch === 'function'
   ) {
+    if (MOBILE_UPDATE_MANIFEST_PATH.test(c.req.path)) return mobileUpdateManifestResponse(c.env, c.req.raw);
     return fetchAssetFromBinding(c.env, c.req.raw) as Response | Promise<Response>;
   }
   Object.entries(SECURITY_HEADERS).forEach(([key, value]) => c.header(key, value));

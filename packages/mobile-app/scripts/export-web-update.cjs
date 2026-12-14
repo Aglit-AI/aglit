@@ -94,7 +94,8 @@ function exportPlatform(platform, workDirectory, outputDirectory, runtimeVersion
   const environment = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('EXPO_PUBLIC_')));
   Object.assign(environment, {EXPO_NO_DOTENV: '1', NODE_ENV: 'production', CI: '1', EXPO_NO_TELEMETRY: '1'});
   const cli = require.resolve('expo/bin/cli', {paths: [appRoot]});
-  const child = spawnSync(process.execPath, [cli, 'export', '--platform', platform, '--output-dir', exported, '--clear'],
+  // The Metro cache key includes the (empty) public environment, so reuse is safe.
+  const child = spawnSync(process.execPath, [cli, 'export', '--platform', platform, '--output-dir', exported],
     {cwd: appRoot, env: environment, stdio: 'inherit', timeout: 20 * 60 * 1000});
   if (child.status !== 0) throw Error(`expo export failed for ${platform}`);
   const metadata = JSON.parse(fs.readFileSync(path.join(exported, 'metadata.json'), 'utf8')).fileMetadata?.[platform];
@@ -130,8 +131,12 @@ function main(argv) {
     return;
   }
   const outIndex = argv.indexOf('--out');
-  if (outIndex < 0 || !argv[outIndex + 1]) throw Error('Usage: export-web-update.cjs --out <website dist>/mobile-updates | --check | --bump');
-  const outputDirectory = path.resolve(argv[outIndex + 1]);
+  // --website writes into the Console build the Public API pipeline deploys to Staging and Production.
+  const outputDirectory = argv.includes('--website')
+    ? path.join(repoRoot, 'packages/public-api', process.env.AGLIT_REMOTE_ACCESS_DIST_DIR?.trim() || 'remote-access-dist', 'mobile-updates')
+    : outIndex >= 0 && argv[outIndex + 1] ? path.resolve(argv[outIndex + 1]) : null;
+  if (!outputDirectory) throw Error('Usage: export-web-update.cjs --website | --out <dir> | --check | --bump');
+  if (argv.includes('--website') && !fs.existsSync(path.dirname(outputDirectory))) throw Error('Build the Console first');
   fs.rmSync(outputDirectory, {recursive: true, force: true});
 
   const versions = nativeRuntimeVersions();
@@ -146,6 +151,10 @@ function main(argv) {
   const createdAt = new Date(git('log', '-1', '--format=%cI', 'HEAD')).toISOString();
   const workDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-mobile-update-'));
   try {
+    // The bundle embeds the phone's local UI documents, generated from this commit.
+    const assets = spawnSync(process.execPath, [path.join(repoRoot, 'scripts/mobile/build-local-ui-assets.cjs')],
+      {cwd: appRoot, stdio: 'inherit', timeout: 5 * 60 * 1000});
+    if (assets.status !== 0) throw Error('Phone local UI assets failed to build');
     for (const platform of platforms) exportPlatform(platform, workDirectory, outputDirectory, runtime.runtimeVersion, createdAt);
   } catch (error) {
     // A failed phone export must not block the website: phones keep their current JavaScript.
@@ -157,4 +166,8 @@ function main(argv) {
 }
 
 try { main(process.argv.slice(2)); }
-catch (error) { console.error('[mobile-update]', error.message); process.exitCode = 1; }
+catch (error) {
+  console.error('[mobile-update]', error.message);
+  // Never block a website deploy: phones keep the JavaScript they have.
+  if (!process.argv.includes('--website')) process.exitCode = 1;
+}
