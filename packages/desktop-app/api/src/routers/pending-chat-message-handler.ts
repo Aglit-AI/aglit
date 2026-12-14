@@ -191,6 +191,9 @@ export function createPendingChatMessageHandler(deps: {
           sessionId,
           metadata: {
             userInitiated: true,
+            // Task continuations above need a delivery result. Ordinary queued
+            // composer sends only need confirmation of durable acceptance.
+            queuedComposerFollowUp: action === 'queue_message',
             ...(isAuthenticatedLocalSdkRequest(req)
               ? { localSdkOperator: true, ...(body.sourceSessionId ? { cliSourceSessionId: body.sourceSessionId } : {}) }
               : {}),
