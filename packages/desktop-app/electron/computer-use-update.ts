@@ -195,8 +195,20 @@ export function createComputerUseUpdateControl(deps: {
   }
   // The approval record survives a restart, but its waiting tool call cannot.
   // Persisted records alone must never hold a future update.
+  // A request someone is about to answer is worth a short delay. One that
+  // nobody answers must not keep this computer on old software: a single
+  // unanswered request held a computer two releases behind for ten hours.
+  // After the limit the restart proceeds and the request shows as
+  // disconnected in its chat, where it can be rejected and asked again.
+  const APPROVAL_UPDATE_HOLD_MS = 30 * 60_000;
   const approvalWait = 'a live tool approval to be resolved';
-  const approvalPending = () => container.resolve(PausedToolService).hasLiveToolApproval();
+  const approvalPending = () => container.resolve(PausedToolService).hasLiveToolApproval(APPROVAL_UPDATE_HOLD_MS);
+  const logOverdueApprovals = () => {
+    for (const overdue of container.resolve(PausedToolService).overdueLiveToolApprovals(APPROVAL_UPDATE_HOLD_MS))
+      process.stderr.write('[ComputerUseUpdate] Update restart no longer waits for tool approval ' + overdue.id +
+        ' (' + overdue.toolName + ', chat ' + (overdue.sessionId ?? 'unknown') + ', asked ' + overdue.requestedAt +
+        '); unanswered for over ' + APPROVAL_UPDATE_HOLD_MS / 60_000 + ' minutes, it will show as disconnected\n');
+  };
   const readiness = async () => {
     const drain = await deps.drain();
     const syncing = process.env.NODE_ENV === 'development' && Boolean(deps.installation.sourceRoot)
@@ -339,6 +351,7 @@ export function createComputerUseUpdateControl(deps: {
               // Admission is now closed. Abort retirement before signalling any
               // provider if a tool paused during the remote announcement.
               if (approvalPending()) throw new Error('Restart waiting for ' + approvalWait);
+              logOverdueApprovals();
               checkpointChats();
             });
             logDevPhase('provider stop', providerStopStartedAt);
