@@ -131,7 +131,9 @@ export class OpenComputerUseService {
     const namespace=randomUUID();
     const child=spawn(assets.executable,process.platform==='darwin'?['--capture-connect','computer-use']:['mcp'],{cwd:assets.root,windowsHide:true,stdio:['pipe','pipe','pipe'],env:{...process.env,
       OPEN_COMPUTER_USE_IMAGE_FORMAT:'png',OPEN_COMPUTER_USE_ACTION_READ_BACK:'0',
-      OPEN_COMPUTER_USE_AGENT_SOCKET_NAMESPACE:namespace,OPEN_COMPUTER_USE_ALLOW_GLOBAL_POINTER_FALLBACKS:'0',OPEN_COMPUTER_USE_VIRTUAL_DISPLAY_ENABLED:'false'}});
+      OPEN_COMPUTER_USE_AGENT_SOCKET_NAMESPACE:namespace,OPEN_COMPUTER_USE_ALLOW_GLOBAL_POINTER_FALLBACKS:'0',OPEN_COMPUTER_USE_VIRTUAL_DISPLAY_ENABLED:'false',
+      // Mac starts a named app that is not running; Windows only does so with this flag.
+      OPEN_COMPUTER_USE_WINDOWS_ALLOW_APP_LAUNCH:'1'}});
     const peer:Peer=createOpenComputerPeer(pathToFileURL(assets.repl).href,child);
     const worker=new Worker(OPEN_COMPUTER_WORKER_SOURCE,{eval:true,workerData:{replUrl:pathToFileURL(assets.repl).href}});
     const session:Session={resourceId:`open-computer:${namespace}`,agentSocket:process.platform==='darwin'?undefined:openComputerAgentSocket(namespace),executable:assets.executable,worker,child,peer,initialized:peer.initialize(),queue:Promise.resolve(),nativeQueue:Promise.resolve(),queued:0,closed:false};
