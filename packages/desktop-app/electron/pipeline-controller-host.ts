@@ -95,6 +95,9 @@ async function main(): Promise<void> {
         process.exit(0);
       })();
     }, 400);
+    // The listening server keeps the installed host alive between attachments.
+    // After handoff this watcher must not pin the retired runtime on disk.
+    watch.unref();
   }
 }
 
