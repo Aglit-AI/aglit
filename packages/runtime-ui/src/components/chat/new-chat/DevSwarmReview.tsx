@@ -585,7 +585,7 @@ function ScopedDevSwarmReview(props: Props & { authScope: number }) {
           No published comparison is available on this computer. Open the project on a computer with a Git checkout, a GitHub remote, and a published integration branch.
         </p>}
         {current && endpoints.length > 0 && <div className="flex flex-wrap items-center gap-2">
-          <label className="flex min-w-[14rem] flex-1 items-center gap-2 rounded-lg border border-[var(--aglit-color-border)] bg-[var(--aglit-color-surface)] pl-3 text-sm">
+          <label className="flex min-w-[14rem] flex-1 items-center gap-2 rounded-lg border border-[var(--aglit-color-border)] bg-[var(--aglit-color-surface)] pl-3 text-sm focus-within:ring-2 focus-within:ring-[var(--aglit-color-text)]">
             <span className="shrink-0 text-xs text-[var(--aglit-color-secondary)]" title={current.review.base ? `${current.review.base_branch ?? 'Base'} tip ${current.review.base.slice(0, 8)}` : undefined}>
               {current.review.base_branch ?? 'Base'} <span aria-hidden="true">→</span>
             </span>

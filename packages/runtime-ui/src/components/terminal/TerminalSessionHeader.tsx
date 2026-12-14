@@ -64,8 +64,8 @@ export const TerminalSessionHeader = memo(function TerminalSessionHeader({
             onClick={onBack}
             className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-xl leading-none outline-none transition ${
               isLight
-                ? 'border border-neutral-300 bg-white text-neutral-800 hover:bg-neutral-50 focus:ring-2 focus:ring-neutral-400/30'
-                : 'border border-slate-700/80 bg-slate-900/90 text-slate-100 hover:border-slate-500 hover:bg-slate-800 focus:ring-2 focus:ring-sky-400/20'
+                ? 'border border-neutral-300 bg-white text-neutral-800 hover:bg-neutral-50 focus-visible:ring-2 focus-visible:ring-neutral-900'
+                : 'border border-slate-700/80 bg-slate-900/90 text-slate-100 hover:border-slate-500 hover:bg-slate-800 focus-visible:ring-2 focus-visible:ring-sky-400'
             }`}
             aria-label="Go back"
             title="Go back"
