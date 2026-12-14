@@ -522,8 +522,13 @@ async function main() {
       need((manifest.os || ['darwin']).includes(target.os) && (manifest.cpu || ['arm64']).includes(target.cpu), 'RELEASE_PLATFORM_UNAVAILABLE');
       manifest.os = [target.os]; manifest.cpu = [target.cpu];
       manifest.bin = {aglit: 'bin/aglit.cjs'};
-      // The per-commit version keeps the platform tag moving forward.
-      manifest.version = require('./package-release-version.cjs').packageVersion(root, 'cli', revision, true) +
+      // Installed clients compare the shared and platform CLI by semver. Give the
+      // platform its own minor so the shared compatibility build's doubled patch
+      // cannot hide a newer runtime for this OS, even if the other OS finishes first.
+      const core = require('./package-release-version.cjs').packageVersion(root, 'cli', revision, true);
+      const [major, minor, patch] = core.split('.').map(Number);
+      need(minor < 65535, 'RELEASE_PLATFORM_VERSION');
+      manifest.version = [major, minor + 1, patch].join('.') +
         '-production.' + revision.slice(0, 12) + '.' + platformKey(productionPlatform);
       fs.writeFileSync(path.join(stage, 'package.json'), JSON.stringify(manifest, null, 2) + '\n');
     }
@@ -547,18 +552,26 @@ async function main() {
       need(keys.length > 0, 'RELEASE_SHARED_PINS_REQUIRED');
       manifest.os = keys.map(key => key.split('-')[0]); manifest.cpu = keys.map(key => key.split('-')[1]);
       manifest.bin = {aglit: 'bin/aglit.cjs'};
-      // Each pin-set generation of one source needs its own immutable plain version, ordered after every
-      // earlier generation and source: patch = base + 2 x commit count + (pinned platforms - 1).
+      // Count platforms published from this source. The second promotion changes
+      // the pins even when both platforms were already present in the first set.
+      const generation = keys.filter(key =>
+        value['dist-tags']['latest-' + key].endsWith('-production.' + revision.slice(0, 12) + '.' + key)
+      ).length;
       const versions = require('./package-release-version.cjs'), base = versions.packageVersion(root, 'cli', revision, false);
       const count = Number(run('git', ['rev-list', '--count', revision], {cwd: root}).trim());
-      need(Number.isSafeInteger(count) && count > 0 && keys.length <= 2, 'RELEASE_SHARED_VERSION');
-      manifest.version = versions.continuousVersion(base, 2 * count + keys.length - 1);
+      need(Number.isSafeInteger(count) && count > 0 && generation > 0 && generation <= 2, 'RELEASE_SHARED_VERSION');
+      manifest.version = versions.continuousVersion(base, 2 * count + generation - 1);
+      const latest = value['dist-tags']?.latest;
+      // Never upload older shared code over a newer release. The verified platform
+      // package remains independently installable while shared publication waits.
+      need(!latest || require('../../packages/cli/src/updates.cjs').compareVersions(manifest.version, latest) >= 0,
+        'RELEASE_SHARED_TAG_ADVANCED');
       manifest.aglitDesktopRuntimeVersions = pins;
       fs.writeFileSync(path.join(stage, 'package.json'), JSON.stringify(manifest, null, 2) + '\n');
       const retained = value.versions?.[manifest.version];
       if (retained) {
         // This generation is already public: never republish it; confirm it and make it latest.
-        need(JSON.stringify(retained.aglitDesktopRuntimeVersions) === JSON.stringify(pins) && JSON.stringify(retained.os) === JSON.stringify(manifest.os) &&
+        need(require('node:util').isDeepStrictEqual(retained.aglitDesktopRuntimeVersions, pins) && JSON.stringify(retained.os) === JSON.stringify(manifest.os) &&
           JSON.stringify(retained.cpu) === JSON.stringify(manifest.cpu) && JSON.stringify(retained.bin) === JSON.stringify(manifest.bin), 'RELEASE_SHARED_RETAINED_DIFFERS');
         const current = value['dist-tags']?.latest;
         if (current !== manifest.version) {
