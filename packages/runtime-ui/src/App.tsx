@@ -27,6 +27,7 @@ import { RemoteSecurityCodeContent } from './components/settings/RemoteSecurityC
 import type { ScreenOverlayState } from '../../desktop-app/shared/native/screen-overlay';
 // Load debug tools
 import analyticsService from './analytics';
+import { isResizeObserverNotice, rendererErrorCallSite } from './utils/rendererErrors';
 import { typedApi } from './api/desktop-api';
 import { CompanyEmailLoginDialog } from './components/CompanyEmailLoginDialog';
 import { isStandaloneServer } from './config/standaloneServer';
@@ -548,6 +549,9 @@ function AppShell({
     };
 
     const onUnhandledError = (event: ErrorEvent) => {
+      if (isResizeObserverNotice(event.message)) {
+        return;
+      }
       const message = (event.message || 'Unknown renderer error').slice(0, 240);
       const signature = `${message}:${event.filename || ''}:${event.lineno || 0}:${event.colno || 0}`;
       if (shouldSkipDuplicate(signature)) {
@@ -555,9 +559,11 @@ function AppShell({
       }
       analyticsService.trackEvent('app_unhandled_error', {
         message,
-        filename: event.filename || undefined,
+        // The page address can carry employee and device ids; a script address cannot.
+        filename: (event.filename || '').split(/[?#]/, 1)[0] || undefined,
         line: event.lineno || undefined,
         column: event.colno || undefined,
+        call_site: rendererErrorCallSite(event.error),
       });
     };
 
@@ -575,6 +581,7 @@ function AppShell({
       }
       analyticsService.trackEvent('app_unhandled_rejection', {
         message,
+        call_site: rendererErrorCallSite(event.reason),
       });
     };
 
