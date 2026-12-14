@@ -175,6 +175,17 @@ export class ReassignmentProjectResolutionError extends Error {
   }
 }
 
+/**
+ * False only when the account's project list was read and holds no enabled project with
+ * this id. A failed or empty read is not an answer, so a sign-out never reads as a removal.
+ */
+export async function isSyncedProjectRegistered(storage: FileStorageManager, project: ReassignmentProject) {
+  const registry = await folderSync(storage).account.snapshot().catch(() => null);
+  if (!registry?.groups.length) return true;
+  return registry.groups.some(group => group.id === project.groupId && group.team_id === project.teamId &&
+    group.enabled && !group.deleted);
+}
+
 export async function resolveReassignmentProject(storage: FileStorageManager, employeeId: string, project: ReassignmentProject) {
   const sync = folderSync(storage);
   const scope = await sync.scope(employeeId, getLocalSessionDeviceId());
