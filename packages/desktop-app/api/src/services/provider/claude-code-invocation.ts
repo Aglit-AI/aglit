@@ -26,7 +26,7 @@ export const CLAUDE_CODE_CONNECTION_ID = 'local:claude';
 export const CLAUDE_CODE_MINIMUM_VERSION = '2.1.251';
 /**
  * Oldest CLI for a Claude account that another computer shares (full proxy). The CLI
- * bundled with the app (2.1.241) qualifies, so the requesting computer needs nothing installed.
+ * bundled with the app is newer, so the requesting computer needs nothing installed.
  */
 export const CLAUDE_CODE_SHARED_MINIMUM_VERSION = '2.1.241';
 /** Models offered for the CLI, by the ids the CLI itself accepts with --model. */
@@ -38,7 +38,7 @@ export const CLAUDE_CODE_MODELS = ['claude-fable-5-2', 'claude-fable-5-1', 'clau
  */
 export const CLAUDE_CODE_AUTO_COMPACT_WINDOW = '200000';
 
-export type ClaudeCodeCli = { command: string; prefixArgs: string[]; version: string; source: 'bundled' | 'device' };
+export type ClaudeCodeCli = { command: string; prefixArgs: string[]; version: string; source: 'bundled' };
 
 const versionAtLeast = (version: string, minimum: string): boolean => {
   const parse = (value: string) => value.split('.').map(part => Number.parseInt(part, 10) || 0);
@@ -57,21 +57,19 @@ async function cliVersion(command: string, prefixArgs: string[]): Promise<string
 
 const resolvedClis = new Map<string, { value: ClaudeCodeCli | null; reason?: string; until: number }>();
 /**
- * The bundled CLI when it is new enough, otherwise the one this computer's user installed.
- * Only two fixed locations are considered; nothing is searched for or downloaded.
+ * The CLI bundled with this app, and only that one. A copy the computer's user installed
+ * is never used: its version would differ per computer and the API rejects old ones.
  */
 export async function resolveClaudeCodeCli(minimum: string = CLAUDE_CODE_MINIMUM_VERSION): Promise<{ cli: ClaudeCodeCli | null; reason?: string }> {
   let resolvedCli = resolvedClis.get(minimum);
   if (resolvedCli && resolvedCli.until > Date.now()) return { cli: resolvedCli.value, reason: resolvedCli.reason };
-  const candidates: Array<{ command: string; prefixArgs: string[]; source: 'bundled' | 'device' }> = [];
+  const candidates: Array<{ command: string; prefixArgs: string[]; source: 'bundled' }> = [];
   try {
     const bundled = PathManager.getClaudeCliPath();
     candidates.push(/\.(?:c?js|mjs)$/i.test(bundled)
       ? { command: PathManager.getNodeExecutablePath(), prefixArgs: [bundled], source: 'bundled' }
       : { command: bundled, prefixArgs: [], source: 'bundled' });
   } catch { /* No bundled CLI in this build. */ }
-  const installed = path.join(os.homedir(), '.local', 'bin', process.platform === 'win32' ? 'claude.exe' : 'claude');
-  if (fs.existsSync(installed)) candidates.push({ command: installed, prefixArgs: [], source: 'device' });
   let newest: string | null = null;
   for (const candidate of candidates) {
     const version = await cliVersion(candidate.command, candidate.prefixArgs);
@@ -83,8 +81,13 @@ export async function resolveClaudeCodeCli(minimum: string = CLAUDE_CODE_MINIMUM
     if (version && (!newest || versionAtLeast(version, newest))) newest = version;
   }
   const reason = newest
-    ? `Claude Code ${newest} on this computer is older than ${minimum}; update Claude Code`
-    : 'Claude Code is not installed on this computer';
+    ? `The Claude Code bundled with Aglit (${newest}) is older than ${minimum}; update Aglit`
+    : candidates.length
+      ? 'The Claude Code bundled with Aglit did not start on this computer'
+      : 'This Aglit build does not include Claude Code';
+  console.warn('[claude-code] Bundled Claude Code is unavailable', {
+    reason, minimum, bundledVersion: newest, command: candidates[0]?.command, script: candidates[0]?.prefixArgs[0],
+  });
   resolvedCli = { value: null, reason, until: Date.now() + 60_000 };
   resolvedClis.set(minimum, resolvedCli);
   return { cli: null, reason };
