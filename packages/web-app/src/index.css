@@ -1,6 +1,16 @@
 @import '../../runtime-ui/src/components/shared/HorizontalScrollbar.css';
-/* Align typography with desktop app */
-@import url('https://fonts.googleapis.com/css2?family=Manrope:wght@300;400;500;600;700;800&family=Sora:wght@400;500;600;700&display=swap');
+/* Align typography with desktop app. Fonts are self-hosted (bundled from @fontsource)
+   so visitors' IP addresses are not sent to Google Fonts. */
+@import '@fontsource/manrope/300.css';
+@import '@fontsource/manrope/400.css';
+@import '@fontsource/manrope/500.css';
+@import '@fontsource/manrope/600.css';
+@import '@fontsource/manrope/700.css';
+@import '@fontsource/manrope/800.css';
+@import '@fontsource/sora/400.css';
+@import '@fontsource/sora/500.css';
+@import '@fontsource/sora/600.css';
+@import '@fontsource/sora/700.css';
 
 @import '../../runtime-ui/src/aglit-brand.css';
 
