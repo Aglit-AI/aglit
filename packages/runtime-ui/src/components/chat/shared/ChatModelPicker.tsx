@@ -111,7 +111,7 @@ function composerEffort(provider: string, props: Pick<ChatModelPickerProps, 'val
   return { supported, effort };
 }
 
-type ChatModelCatalogSnapshot = { scope: string; local?: RuntimeApi.GetAgentModelCatalogOutput; full?: RuntimeApi.GetAgentModelCatalogOutput; failed?: boolean; refreshedAt?: number };
+type ChatModelCatalogSnapshot = { scope: string; local?: RuntimeApi.GetAgentModelCatalogOutput; full?: RuntimeApi.GetAgentModelCatalogOutput; failed?: boolean; reason?: string; refreshedAt?: number };
 // Display-only cache. Account, device and authorization epoch remain part of its identity;
 // the backend still validates every model selection and inference request.
 const chatModelCatalogCache = new Map<string, ChatModelCatalogSnapshot>();
@@ -166,7 +166,7 @@ function useChatModelCatalog({ employeeId, deviceId, connectForCatalog }: ChatMo
       return request.then(data => {
         const snapshot = {
           ...chatModelCatalogCache.get(scope), scope,
-          ...(localOnly ? { local: data } : { full: data, failed: false, refreshedAt: Date.now() }),
+          ...(localOnly ? { local: data } : { full: data, failed: false, reason: undefined, refreshedAt: Date.now() }),
         };
         if (!localOnly && persistedKey && active) {
           try { window.localStorage.setItem(persistedKey, JSON.stringify(data)); } catch {}
@@ -187,8 +187,11 @@ function useChatModelCatalog({ employeeId, deviceId, connectForCatalog }: ChatMo
       if (connectionPending) void local?.then(loaded => { if (active && !loaded) void readLocal(); });
       await read(false);
     };
-    void load().catch(() => {
-      if (active) setCatalog(previous => ({ ...(previous?.scope === scope ? previous : chatModelCatalogCache.get(scope)), scope, failed: true }));
+    void load().catch(failure => {
+      // Say why the catalog failed; a bare "could not load" cannot be acted on.
+      const reason = (failure instanceof Error ? failure.message : String(failure)).trim().slice(0, 300);
+      console.error('[ChatModelPicker] Model catalog read failed', { employeeId, deviceId, nativeMobile, reason });
+      if (active) setCatalog(previous => ({ ...(previous?.scope === scope ? previous : chatModelCatalogCache.get(scope)), scope, failed: true, reason }));
     });
     return () => { active = false; };
   }, [employeeId, deviceId, scope, attempt, connectionPending, connectForCatalog, canLoad, persistedKey, persistedCatalog]);
@@ -200,6 +203,7 @@ function useChatModelCatalog({ employeeId, deviceId, connectForCatalog }: ChatMo
     connectionPending: connectionPending && !connectForCatalog,
     loading: !current?.full && !current?.failed,
     failed: current?.failed,
+    reason: current?.reason,
     retry: () => {
       setCatalog(previous => ({ scope, local: previous?.scope === scope ? previous.local : undefined }));
       setAttempt(count => count + 1);
@@ -248,7 +252,7 @@ function ChatModelFieldsContent({ value, defaults, disabled, forReassignment, on
   const [error, setError] = useState<string>();
   const [query, setQuery] = useState('');
   const modelList = useRef<HTMLDivElement>(null);
-  const { data, connectionPending, loading, failed, retry } = catalog;
+  const { data, connectionPending, loading, failed, reason, retry } = catalog;
   const selectableAccounts = (data?.accounts ?? []).filter(account => account.source_connection_id !== 'local:aglit-account-pool');
   const accountOptions = selectableAccounts.flatMap(account => account.models.map(model => ({
     key: modelKey(model.provider, model.id, account.id),
@@ -309,7 +313,7 @@ function ChatModelFieldsContent({ value, defaults, disabled, forReassignment, on
   const selectEffort = (effort: string) => void save({ ...value, reasoningEffort: normalizeProviderReasoningEffort(effort) ?? undefined });
   const status = connectionPending ? <p role="status">Connect to this computer to load its account models.</p> :
     loading ? <p role="status">Loading account models…</p> : failed || !data ?
-    <p role="status">{options.some(option => option.available) ? 'Showing available models. Could not refresh the full list.' : 'Could not load account models.'} <button type="button" className="underline" onClick={retry}>Retry</button></p> :
+    <p role="status">{options.some(option => option.available) ? 'Showing available models. Could not refresh the full list.' : `Could not load account models${reason ? `: ${reason}` : '.'}`} <button type="button" className="underline" onClick={retry}>Retry</button></p> :
     !options.some(option => option.available) ? <p role="status">No models available right now. <button type="button" className="underline" onClick={retry}>Retry</button></p> : null;
 
   if (onAddModels) {
