@@ -1244,10 +1244,11 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
       const records = new Map<string, ScopedRemoteDeviceRecord>();
       const devices = new Map<string, DeviceRegistration>();
       const decisions = new Map<string, boolean>();
-      // Track the failed scope and peer check across async authorization calls.
-      const denial: { scope: keyof typeof lastBootstrapScopeWarning; peerRefusal?: string } = {
-        scope: 'device_access',
-      };
+      let deniedScope: keyof typeof lastBootstrapScopeWarning = 'device_access';
+      // Which signed peer check refused the computer. It goes back to that computer in the
+      // 403 so its own log names the cause: the packaged Staging server keeps no worker
+      // console, and a computer stayed refused for more than a day with nothing to read.
+      let peerRefusal: string | undefined;
       const ownerDevices = new Set<string>();
       let workspaceId = inputs.target.workspaceId || workspaceIds[0] || null;
       const teamAccess = createRequestTeamAccess(env, viewer.email ?? '');
@@ -1269,8 +1270,8 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
         if (sessionComputerId && !ownerKeyLookup && !remoteDeviceIdsMatch(deviceId, sessionComputerId)) {
           if (principal.mechanism !== 'session' || principal.transport !== 'session-header' ||
               !await permitsSignedPeerRequest(env, c.req.raw, userId, sessionComputerId, deviceId,
-                reason => { denial.peerRefusal = reason; })) {
-            denial.scope = 'computer_scope';
+                reason => { peerRefusal = reason; })) {
+            deniedScope = 'computer_scope';
             return false;
           }
           signedPeer = true;
@@ -1289,7 +1290,7 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
           await loadGlobalDeviceRegistrationByDeviceId(env, deviceId) ?? ownedDevice ?? null;
         const device = record ? scopedRemoteDeviceToDeviceRegistration(record) : null;
         const allowed = Boolean(device && device.enabled !== false && !isHiddenHostRuntimeTarget(device));
-        if (!allowed) denial.scope = 'device_record';
+        if (!allowed) deniedScope = 'device_record';
         decisions.set(deviceId, allowed);
         if (allowed) {
           if (ownedDevice) ownerDevices.add(deviceId);
@@ -1308,14 +1309,16 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
         if (await authorizeDevice(id)) continue;
         if (sealedAuthPost) {
           const now = Date.now();
-          if (now - lastBootstrapScopeWarning[denial.scope] >= 60_000) {
-            lastBootstrapScopeWarning[denial.scope] = now;
-            console.log(`[remote-auth] Device bootstrap denied ${denial.scope}`);
+          if (now - lastBootstrapScopeWarning[deniedScope] >= 60_000) {
+            lastBootstrapScopeWarning[deniedScope] = now;
+            console.log(`[remote-auth] Device bootstrap denied ${deniedScope}`);
           }
         }
         // A check name only: an exception message never leaves the relay.
-        const { scope: deniedScope, peerRefusal: refusal } = denial;
-        const cause = deniedScope !== 'computer_scope' ? deniedScope : !refusal ? 'computer_scope'
+        const refusal = peerRefusal as string | undefined;
+        // authorizeDevice assigns deniedScope inside a closure, which narrowing cannot see.
+        const denied = deniedScope as keyof typeof lastBootstrapScopeWarning;
+        const cause = denied !== 'computer_scope' ? denied : !refusal ? 'computer_scope'
           : 'peer_' + (refusal.startsWith('error: ') ? 'error' : refusal.replace(/[^a-z0-9]+/g, '_').slice(0, 64));
         return c.json({ error: 'device_forbidden', reason: 'device_forbidden_' + cause }, 403);
       }
