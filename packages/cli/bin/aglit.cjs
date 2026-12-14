@@ -488,6 +488,10 @@ async function main() {
       accountChoice: server.accountChoice,
     });
     if (values['anywhere-access'] && !state.email) throw Error('Sign in to Aglit before enabling Anywhere Access. Rerun aglit init --account EMAIL --anywhere-access.');
+    // Setup needs an Aglit account. Without one, saving the computer's settings failed minutes
+    // later with "account session expired", though nobody had ever signed in. Say so now.
+    if (!state.email && !installation.miniComputer)
+      throw Error('This computer is not signed in to Aglit. Open a terminal and run aglit init to sign in, or rerun with --account EMAIL to sign in through this computer\'s browser.');
     const requestedAnywhereAccess = Boolean(state.email) &&
       (values['anywhere-access'] === true || state.enabled === true || interactive && await ui.anywhereAccess());
     if (requestedAnywhereAccess && !installation.miniComputer) await requestSetupPermissions();
