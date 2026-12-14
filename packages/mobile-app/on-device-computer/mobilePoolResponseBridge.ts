@@ -54,6 +54,9 @@ export async function pumpMobilePoolResponses(
   reportFailure: (failure: string | undefined) => void
 ) {
   const inFlight = new Set<Promise<void>>();
+  // This pump belongs to one native turn. The engine can issue new loopback
+  // jobs after a refusal. Keep answering those jobs locally until the turn ends.
+  let rateLimited: string | undefined;
   try {
     while (!signal.aborted) {
       if (inFlight.size >= 4) await Promise.race(inFlight);
@@ -63,6 +66,10 @@ export async function pumpMobilePoolResponses(
       const job = JSON.parse(next) as { id?: unknown; body?: unknown; messages?: unknown };
       const id = job.id;
       if (typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0 || !job.body) continue;
+      if (rateLimited) {
+        await native.sendPool(namespace, id, 'refused', 2).catch(() => false);
+        continue;
+      }
       reportFailure(undefined);
       const request = new AbortController();
       const stop = () => request.abort();
@@ -80,7 +87,9 @@ export async function pumpMobilePoolResponses(
           if (request.signal.aborted) return;
           // A failed dispatch may already have reached the account owner.
           // End this request once instead of retrying it as a loopback 502.
-          reportFailure(poolFailure(error));
+          const failure = poolFailure(error);
+          if ((error as { status?: unknown } | null)?.status === 429) rateLimited ??= failure;
+          reportFailure(rateLimited ?? failure);
           await native.sendPool(namespace, id, 'refused', 2).catch(() => false);
         } finally {
           signal.removeEventListener('abort', stop);
