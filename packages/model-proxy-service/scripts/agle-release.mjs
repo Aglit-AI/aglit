@@ -10,9 +10,9 @@ if (homedir() !== '/Users/allen' || execFileSync('/usr/sbin/scutil', ['--get', '
   throw Error('Agle model release requires the registered physical host');
 }
 // Concurrent package builds briefly raise pressure on Agle. Wait before
-// collecting any release evidence. The deployment still checks fresh pressure,
-// disk, service identity and build custody, including after this wait expires.
-if (operation === 'check') {
+// collecting any release evidence or promoting. The deployment still checks fresh
+// pressure, disk, service identity and build custody, including after this wait expires.
+{
   const deadline = performance.now() + 5 * 60_000;
   let waiting = false;
   while (performance.now() < deadline) {
