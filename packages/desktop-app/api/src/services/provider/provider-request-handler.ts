@@ -4900,6 +4900,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 }
               };
 
+              // A process can close after a task deliberately paused and saved its final reply.
+              // Never infer that boundary from streamed text, tool activity or commentary.
+              let savedFinalAt = 0;
+              let hintAtFinal: string | null = null;
               const adapterContext: AdapterInvocationContext = {
                 employeeId,
                 sessionId: actualSessionId,
@@ -4951,6 +4955,11 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                       const persisted = appendSessionTimelineEntry(sessionPath, referenceCodexTranscriptEntry(
                         sessionPath, assistantLogEntry, adapterContext.runtimeState.codexNativeHistory
                       ));
+                      if (normalizedMessageType === 'message' &&
+                          options?.metadata?.fromProviderFinalAnswer === true) {
+                        savedFinalAt = Date.now();
+                        hintAtFinal = providerErrorDetailHint;
+                      }
                       void publishPersistedReplyAttention(
                         { employeeId, sessionId: actualSessionId,
                           enabled: adapterContext.runtimeState.nativeReplyEffectsEnabled === true },
@@ -5263,6 +5272,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 }
                 if (effectiveProviderForAgent === 'codex') {
                   const failure = event.type === 'turn.failed' || event.type === 'error';
+                  if (event.type === 'turn.started' || failure) savedFinalAt = 0;
                   if (failure) {
                     const detail = sanitizeProviderErrorDetail(event.error?.message ?? event.message);
                     observeNativeRejection?.(detail);
@@ -5537,12 +5547,27 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 // 2. No provider event payload (adapter didn't provide specific error)
                 // 3. NOT a user-initiated termination (exit code 143 = SIGTERM from stop button)
                 const isUserInitiatedStop = code === 143 && !providerIdleTimeoutTriggered; // SIGTERM (128 + 15)
-                if (
-                  !success &&
-                  !providerEventPayload &&
-                  !isUserInitiatedStop &&
-                  !providerErrorWithSpecificMessageObserved
-                ) {
+                // Match the orchestrator's durable pause. A startup WebSocket diagnostic
+                // can outlive a successful fallback and otherwise become a second, false
+                // "couldn't respond" card when the waiting task releases its process.
+                let repliedBeforeWaitExit = false;
+                const needsFallback = !success && !providerEventPayload &&
+                  !isUserInitiatedStop && !providerErrorWithSpecificMessageObserved;
+                if (needsFallback && kind === 'process' && effectiveProviderForAgent === 'codex' &&
+                    !lastProviderErrorMessage && !providerIdleTimeoutTriggered &&
+                    savedFinalAt && sessionConfigTaskRunId && sessionConfigTaskId &&
+                    hintAtFinal === providerErrorDetailHint &&
+                    /codex_api::endpoint::responses_websocket: failed to connect to Responses WebSocket\b/i.test(hintAtFinal ?? '')) {
+                  const run = await container.resolve(DurableTaskRuntimeStore)
+                    .get(sessionConfigTaskRunId).catch(() => null);
+                  const wait = run?.waitCondition;
+                  repliedBeforeWaitExit = run?.state === 'paused' && run.taskId === sessionConfigTaskId &&
+                    run.sessionId === actualSessionId && wait?.type === 'wait_until' &&
+                    wait.session_id === actualSessionId && wait.employee_id === employeeId &&
+                    typeof wait.started_at === 'number' && wait.started_at >= startTime &&
+                    wait.started_at <= savedFinalAt;
+                }
+                if (needsFallback && !repliedBeforeWaitExit) {
                   const fallbackDetail = providerIdleTimeoutTriggered
                     ? `Provider invocation became idle for ${Math.round(invocationIdleTimeoutMs / 1000)}s`
                     : providerErrorDetailHint;
@@ -5568,7 +5593,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                   };
                 }
 
-                terminalProviderFailureObserved = !success || Boolean(providerEventPayload);
+                // Keep queue acknowledgement tied to the original provider outcome.
+                terminalProviderFailureObserved = (!success && !repliedBeforeWaitExit) || Boolean(providerEventPayload);
 
                 if (providerEventPayload) {
                   const emittedProviderEventMessage = providerEventPayload.message;
