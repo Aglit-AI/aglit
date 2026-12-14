@@ -401,7 +401,11 @@ export async function dispatchEmployeeTool(
       'Tool execution cancelled due to session stop'
     );
   }
-  if (persistToolExecution && !hideToolExecutionFromConversation && requestSessionId &&
+  // A task audit can read hundreds of records in one chat. Keep every tool
+  // event on its timeline without announcing each lookup as newly started work.
+  const inventoryLookup = (toolName === 'p1_employee' || toolName === 'p1_task') &&
+    operation === 'get' && args.action === 'get';
+  if (!inventoryLookup && persistToolExecution && !hideToolExecutionFromConversation && requestSessionId &&
       requestSessionId !== 'hidden') {
     void this.ports.publishSessionStartedAttention({
       employeeId, sessionId: requestSessionId,
