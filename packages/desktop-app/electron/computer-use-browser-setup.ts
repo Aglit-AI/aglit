@@ -4,7 +4,7 @@ import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { Worker } from 'node:worker_threads';
 import { promisify } from 'node:util';
-import { browserExtensionRuntime } from '../api/src/utils/browser-extension-runtime';
+import { browserExtensionRuntime, resolveBrowserConnection as connectRegisteredBrowser } from '../api/src/utils/browser-extension-runtime';
 import { PathManager } from '../api/src/utils/path-manager';
 
 const execute = promisify(execFile);
@@ -221,8 +221,7 @@ async function recoverBrowserAfterUpgrade() {
     { timeout: 2000, maxBuffer: 4 * 1024 * 1024 });
   if (!stdout.split('\n').some(line => line.trim() === executable)) return;
   // Join any first-call wake already in progress. Never replay a browser action.
-  const service = await import('../api/src/services/core/open-browser-use-service');
-  await service.resolveBrowserConnection();
+  await connectRegisteredBrowser();
   if (!await liveExtension()) throw Error('Chrome did not answer the authenticated extension check');
   console.info('[Computer Use] Verified Chrome extension after update');
 }
