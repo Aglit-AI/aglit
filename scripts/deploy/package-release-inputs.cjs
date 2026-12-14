@@ -280,6 +280,7 @@ const WINDOWS_INSPECTION_INPUTS=Object.freeze([
  'packages/desktop-app/api/src/remote-access-server.ts',
  'packages/desktop-app/api/src/services/core/telemetry-proxy-service.ts',
  'packages/desktop-app/api/src/utils/desktop-startup-phase.ts',
+ 'packages/desktop-app/api/src/utils/browser-extension-runtime.ts',
  'packages/desktop-app/electron/main.ts',
  'packages/desktop-app/electron/computer-use-tray.ts',
  'packages/desktop-app/electron/computer-use-browser-setup.ts',

@@ -124,7 +124,7 @@ function register(userData, file = process.platform === 'win32' ? path.join(user
 // An installed generation may be retired while Chrome retains this wrapper.
 // Refresh only a registration already bound to this profile and known extension;
 // do not inspect Chrome profiles or create a browser registration during startup.
-function refreshExistingRegistration(userData, node = process.execPath) {
+function refreshExistingRegistration(userData, node = process.execPath, onUpgrade) {
   let file;
   try { file = nativeManifest('chrome'); }
   catch (error) {
@@ -152,7 +152,11 @@ function refreshExistingRegistration(userData, node = process.execPath) {
   const id = [extension.id, store.extensionId].find(value =>
     existing.allowed_origins[0] === `chrome-extension://${value}/`);
   if (!id) throw Error('A different native browser registration was preserved');
+  // Check only the validated private wrapper, before replacing its runtime path.
+  const upgraded = onUpgrade && process.platform === 'darwin' &&
+    fs.statSync(wrapper).size <= 8192 && !fs.readFileSync(wrapper, 'utf8').includes(node);
   writeRegistration(userData, file, node, {...extension, id}, true);
+  if (upgraded) onUpgrade();
   return true;
 }
 // A mini computer guest has one Aglit owner. A Chrome registration left by

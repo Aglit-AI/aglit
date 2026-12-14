@@ -4,7 +4,7 @@ import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { Worker } from 'node:worker_threads';
 import { promisify } from 'node:util';
-import { browserExtensionRuntime } from '../api/src/utils/browser-extension-runtime';
+import { browserExtensionRuntime, resolveBrowserConnection as connectRegisteredBrowser } from '../api/src/utils/browser-extension-runtime';
 import { PathManager } from '../api/src/utils/path-manager';
 
 const execute = promisify(execFile);
@@ -202,7 +202,28 @@ function browserHostNodeExecutable(): string {
 /** Keep an existing host on the current generation without changing browser setup. */
 export function refreshComputerUseBrowserRegistration() {
   const { host } = browserExtensionRuntime();
-  return host.refreshExistingRegistration(PathManager.getUserDataPath(), browserHostNodeExecutable());
+  return host.refreshExistingRegistration(PathManager.getUserDataPath(), browserHostNodeExecutable(), () => {
+    // A missing worker cannot see a launcher rewrite. Give a retiring helper
+    // (2 s) and Chrome's normal retry (5 s) time to finish without blocking boot.
+    setTimeout(() => void recoverBrowserAfterUpgrade().catch(error => {
+      console.warn('[Computer Use] Browser recovery after update failed',
+        (error instanceof Error ? error.message : String(error)).slice(0, 160));
+    }), 8_000).unref();
+  });
+}
+
+async function recoverBrowserAfterUpgrade() {
+  if (await liveExtension().catch(() => undefined)) return;
+  // An update must not launch a closed browser or target another user's Chrome.
+  const { host } = browserExtensionRuntime();
+  const executable = path.join(host.resolveMacChromeBundle(), 'Contents/MacOS/Google Chrome');
+  const { stdout } = await execute('/bin/ps', ['-U', String(process.getuid!()), '-o', 'comm='],
+    { timeout: 2000, maxBuffer: 4 * 1024 * 1024 });
+  if (!stdout.split('\n').some(line => line.trim() === executable)) return;
+  // Join any first-call wake already in progress. Never replay a browser action.
+  await connectRegisteredBrowser();
+  if (!await liveExtension()) throw Error('Chrome did not answer the authenticated extension check');
+  console.info('[Computer Use] Verified Chrome extension after update');
 }
 
 export async function setupComputerUseBrowser({ managedStore = false, soleOwner = false } = {}) {
