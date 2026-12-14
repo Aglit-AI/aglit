@@ -227,7 +227,7 @@ async function signedDeviceFetch(input: RequestInfo | URL, init?: RequestInit): 
     headers,
     body: body.length > 0 ? body : undefined,
   } as RequestInit);
-  if (!response.ok) {
+  if (!response.ok && !request.headers.get('cache-control')?.includes('no-store')) {
     const errorText = await response
       .clone()
       .text()
@@ -413,6 +413,35 @@ export async function transcribeFileWithCartesia(
     durationSeconds: data.duration,
     words: data.words,
   };
+}
+
+// The proxy owns the Cartesia credential. Keep the device request signed,
+// use one attempt only and never silently substitute the device's default voice.
+export const CARTESIA_NARRATION_MODEL = 'sonic-3.6';
+export const CARTESIA_SKYLAR_ID = 'db6b0ed5-d5d3-463d-ae85-518a07d3c2b4';
+
+export async function requestCartesiaNarration(text: string, signal: AbortSignal) {
+  signal.throwIfAborted();
+  const base = resolveThirdPartyAPIBaseUrl();
+  if (!base.startsWith('https://')) throw new Error('Narration requires HTTPS');
+  return signedDeviceFetch(base + '/cartesia/tts/bytes', {
+    method: 'POST',
+    redirect: 'error',
+    signal: AbortSignal.any([signal, AbortSignal.timeout(60000)]),
+    headers: {
+      'content-type': 'application/json',
+      'cartesia-version': CARTESIA_API_VERSION,
+      'cache-control': 'no-store',
+    },
+    body: JSON.stringify({
+      model_id: CARTESIA_NARRATION_MODEL,
+      transcript: text,
+      voice: { mode: 'id', id: CARTESIA_SKYLAR_ID },
+      language: 'en',
+      output_format: { container: 'wav', encoding: 'pcm_s16le', sample_rate: 44100 },
+      generation_config: { speed: 1, volume: 1 },
+    }),
+  });
 }
 
 export async function synthesizeCartesiaToFile(

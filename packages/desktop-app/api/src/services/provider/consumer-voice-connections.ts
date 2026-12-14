@@ -81,6 +81,17 @@ export async function disconnectConsumerVoiceAccount(storage: FileStorageManager
   entries.get(key(storage, owner, selected.provider, selected.profileId))?.close();
 }
 
+// Resolve a one-off narration without changing the owner's saved Voice choice.
+export async function consumerVoiceForProvider(
+  storage: FileStorageManager, owner: Owner, provider: string, selected: string | null
+): Promise<string | undefined> {
+  if (provider !== 'claude' && provider !== 'gemini') return undefined;
+  const matches = (await choices(storage, owner)).filter(choice => choice.provider === provider);
+  if (selected && matches.some(choice => choice.connectionId === selected)) return selected;
+  if (matches.length > 1) throw Error('Select a single native voice account');
+  return matches[0]?.connectionId;
+}
+
 export async function selectedConsumerVoiceConnection(storage: FileStorageManager, owner: Owner): Promise<string | null> {
   const selected = await storage.get<string>(database, owner.ownerId + ':selected');
   if (selected == null) return null;

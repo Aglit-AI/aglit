@@ -1,4 +1,5 @@
-import { spawn } from 'node:child_process';
+import { playDeviceSpeech, synthesizeBuiltInSpeech } from './system-audio';
+export { playDeviceSpeech, synthesizeBuiltInSpeech } from './system-audio';
 import * as fs from 'node:fs/promises';
 import { selectProviderRealtimeVoice, type ProviderModelSettings } from '@aglit-ai/types';
 import { speechWav, synthesizeNativeVoiceSpeech, type SpeechAudio } from '@aglit-ai/runtime-api/node/providers/voice-bridge/speech';
@@ -13,40 +14,34 @@ export type DeviceSpeechResult = {
 };
 const activeDevices = new Set<string>();
 
-/** No shell interpolation or text in command-line/process listings. */
-async function audioCommand(command: string, args: string[], signal: AbortSignal, input = '') {
-  signal.throwIfAborted();
-  await new Promise<void>((resolve, reject) => {
-    const child = spawn(command, args, { stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true, signal });
-    const deadline = setTimeout(() => { child.kill(); reject(Error('Device speech command timed out')); }, 120_000);
-    child.once('error', () => { clearTimeout(deadline); reject(Error('Device speech command unavailable')); });
-    child.once('close', code => {
-      clearTimeout(deadline);
-      code === 0 ? resolve() : reject(Error('Device speech command failed'));
-    });
-    child.stdin.on('error', () => {}); child.stdin.end(input);
-  });
-}
-const powershell = 'powershell.exe';
-export async function synthesizeBuiltInSpeech(text: string, outputPath: string, signal: AbortSignal) {
-  if (process.platform === 'darwin') {
-    await audioCommand('/usr/bin/say', ['-o', outputPath, '--file-format=WAVE', '--data-format=LEI16@22050', '-f', '-'], signal, text);
-  } else if (process.platform === 'win32') {
-    // Both values travel over stdin; neither can become PowerShell source.
-    await audioCommand(powershell, ['-NoProfile', '-NonInteractive', '-Command',
-      "Add-Type -AssemblyName System.Speech; $v = [Console]::In.ReadToEnd() | ConvertFrom-Json; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; try { $s.SetOutputToWaveFile($v.path); $s.Speak([string]$v.text) } finally { $s.Dispose() }"],
-      signal, JSON.stringify({ path: outputPath, text }));
+export async function resolveDeviceVoice(
+  storage: FileStorageManager, settings: ProviderModelSettings, requested = 'selected'
+) {
+  const owner = await currentModelOwner(storage);
+  const service = await userModelConnections(storage, owner.email);
+  const selected = await selectedConsumerVoiceConnection(storage, owner);
+  let connection: string;
+  if (requested === 'selected') {
+    connection = selected ?? (await resolveUserModelConnection(storage,
+      settings.chatProvider ?? 'codex', settings.useModelProxy === true, settings.chatEndpointId, settings.chatModel ?? undefined)).id;
   } else {
-    await audioCommand('espeak', ['--stdin', '-w', outputPath], signal, text);
+    const { consumerVoiceForProvider } = await import('../provider/consumer-voice-connections');
+    const consumer = await consumerVoiceForProvider(storage, owner, requested, selected);
+    if (consumer) connection = consumer;
+    else {
+      const { nativeVoiceAccountAvailable } = await import('@aglit-ai/runtime-api/node/providers/model-connection-service');
+      const candidates = (await service.detectedAccounts()).filter(candidate =>
+        nativeVoiceAccountAvailable(candidate) && candidate.models.some(model => model.provider === requested));
+      const exact = candidates.find(candidate => candidate.id === settings.chatEndpointId);
+      if (!exact && candidates.length !== 1) throw Error('Select a single available voice connection');
+      connection = (exact ?? candidates[0]).id;
+    }
   }
-}
-export async function playDeviceSpeech(outputPath: string, signal: AbortSignal) {
-  if (process.platform === 'darwin') await audioCommand('/usr/bin/afplay', [outputPath], signal);
-  else if (process.platform === 'win32') await audioCommand(powershell,
-    ['-NoProfile', '-NonInteractive', '-Command',
-      "$p = New-Object System.Media.SoundPlayer([Console]::In.ReadToEnd()); try { $p.PlaySync() } finally { $p.Dispose() }"],
-    signal, outputPath);
-  else await audioCommand('aplay', [outputPath], signal);
+  const account = await service.acquireNativeVoiceAccount(connection);
+  const provider = account.provider ?? 'codex';
+  if (requested !== 'selected' && provider !== requested) throw Error('Voice provider mismatch');
+  const voice = account.voice ?? selectProviderRealtimeVoice({ ...settings, chatProvider: provider }).voice;
+  return { account, provider, voice };
 }
 
 /** Exact Voice account and gender mapping; OS TTS is the only fallback. */
@@ -65,14 +60,7 @@ export async function speakOnDevice(options: {
   let audio: SpeechAudio | undefined;
   try {
     try {
-      const owner = await currentModelOwner(storage);
-      const service = await userModelConnections(storage);
-      const selectedVoice = await selectedConsumerVoiceConnection(storage, owner);
-      const connection = selectedVoice ?? (await resolveUserModelConnection(storage,
-        settings.chatProvider ?? 'codex', settings.useModelProxy === true, settings.chatEndpointId, settings.chatModel ?? undefined)).id;
-      const account = await service.acquireNativeVoiceAccount(connection);
-      const provider = account.provider ?? 'codex';
-      const voice = account.voice ?? selectProviderRealtimeVoice({ ...settings, chatProvider: provider }).voice;
+      const { account, provider, voice } = await resolveDeviceVoice(storage, settings);
       stage = 'synthesis';
       audio = provider === 'codex'
         ? await synthesizeOwnedCodexSpeech({ sessionId, employeeId, text, voice, signal })

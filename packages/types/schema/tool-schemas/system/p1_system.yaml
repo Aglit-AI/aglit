@@ -40,12 +40,13 @@ p1_system:
     native_mcp_approval_coverage: "View native approval coverage"
     enable_anywhere_access_two_factor: "Enable remote access verification"
     disable_anywhere_access_two_factor: "Disable remote access verification"
+    narrate: "Create private narration"
     speak: "Speak on device"
     view_tool_result: "View tool result"
     list_resources: "View chat resources"
     cleanup_resources: "Close unused chat resources"
     computer_metrics: "View computer resource usage"
-  description: Core session/system actions. Use speak with text to speak on this device using the selected Voice provider and voice, falling back to built-in device TTS only when provider speech is unavailable. Use set_chat_title with title to name this chat; createTask=true reuses its linked task or creates tracked work. Use initialize_project to register a directory with sync enabled, rename_project to update its shared name, remove_project to remove its account registration while retaining local files, and get_team_projects to list available projects.
+  description: Core session/system actions. Use narrate to save a private WAV with the selected Voice account or a requested provider, without playback or fallback. The separate paid OpenAI API route is opt-in. Use speak with text to speak on this device using the selected Voice provider and voice, falling back to built-in device TTS only when provider speech is unavailable. Use set_chat_title with title to name this chat; createTask=true reuses its linked task or creates tracked work. Use initialize_project to register a directory with sync enabled, rename_project to update its shared name, remove_project to remove its account registration while retaining local files, and get_team_projects to list available projects.
   x_aglit_ai_autoexecute:
     - get_account_server
     - inspect_account_server
@@ -122,6 +123,7 @@ p1_system:
       - $ref: ./view_tool_result.yaml#/$defs/P1SystemViewToolResultInput
       - $ref: ./update.yaml#/$defs/P1SystemUpdateInput
       - $ref: ./replay_speech.yaml#/$defs/P1SystemReplaySpeechInput
+      - $ref: ./narrate.yaml#/$defs/P1SystemNarrateInput
       - $ref: ./speak.yaml#/$defs/P1SystemSpeakInput
       - $ref: ./play_audio.yaml#/$defs/P1SystemPlayAudioInput
       - $ref: ./start_audio_recording.yaml#/$defs/P1SystemStartAudioRecordingInput
@@ -198,6 +200,7 @@ p1_system:
         view_tool_result: ./view_tool_result.yaml#/$defs/P1SystemViewToolResultInput
         update: ./update.yaml#/$defs/P1SystemUpdateInput
         replay_speech: ./replay_speech.yaml#/$defs/P1SystemReplaySpeechInput
+        narrate: ./narrate.yaml#/$defs/P1SystemNarrateInput
         speak: ./speak.yaml#/$defs/P1SystemSpeakInput
         play_audio: ./play_audio.yaml#/$defs/P1SystemPlayAudioInput
         start_audio_recording: ./start_audio_recording.yaml#/$defs/P1SystemStartAudioRecordingInput
@@ -241,6 +244,7 @@ p1_system:
       - $ref: ./execute_app_js.yaml#/$defs/P1SystemExecuteAppJsOutput
       - $ref: ./view_app_logs.yaml#/$defs/P1SystemViewAppLogsOutput
       - $ref: ./update.yaml#/$defs/P1SystemUpdateOutput
+      - $ref: ./narrate.yaml#/$defs/P1SystemNarrateOutput
       - $ref: ./speak.yaml#/$defs/P1SystemSpeakOutput
       - $ref: ./play_audio.yaml#/$defs/P1SystemPlayAudioOutput
       - $ref: ./start_audio_recording.yaml#/$defs/P1SystemStartAudioRecordingOutput

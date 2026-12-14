@@ -1,0 +1,62 @@
+$defs:
+  P1SystemNarrateInput:
+    type: object
+    additionalProperties: false
+    required: [action, text]
+    properties:
+      action:
+        type: string
+        const: narrate
+        description: Create a private WAV without speaker playback or automatic fallback. Use only an authorized provider and script. Never substitute another voice for Codex-only work.
+      provider:
+        type: string
+        enum: [selected, claude, gemini, grok, local, cartesia, openai_api, codex]
+        description: Defaults to the selected Voice account. Cartesia explicitly uses signed Aglit access to Sonic 3.6 and consumes provider credits. Verify authorization, commercial rights and available credits before use. Other native providers require a matching connected account. Local explicitly requests OS speech. Codex lacks standalone export and reports unavailable. The separate paid openai_api route requires explicit authorization and operator opt-in.
+      voice:
+        type: string
+        maxLength: 128
+        description: Omit for the configured voice. Fixed accounts only support their own voice. Cartesia accepts skylar (default) or its stock UUID. OpenAI API supports marin (default) and cedar.
+      text:
+        type: string
+        minLength: 1
+        maxLength: 2000
+        description: One spoken passage. Use punctuation for natural pauses.
+      direction:
+        type: string
+        maxLength: 500
+        description: OpenAI API only. Optional performance guidance on emphasis, pauses, emotion and pace. Keep stage directions out of the script.
+  P1SystemNarrateOutput:
+    type: object
+    additionalProperties: false
+    required: [action, success, message]
+    properties:
+      action:
+        type: string
+        const: narrate
+      success:
+        type: boolean
+      provider:
+        type: string
+        enum: [claude, gemini, grok, local, cartesia, openai_api, codex]
+      model:
+        type: string
+      voice:
+        type: string
+      fallback:
+        type: boolean
+        const: false
+      sessionAssetUri:
+        type: string
+        description: Private session WAV link for review.
+      durationMs:
+        type: integer
+      cache:
+        type: string
+        enum: [miss, bypass]
+      responseId:
+        type: string
+      transcript:
+        type: string
+        description: Provider transcript when available. Check spoken words against the script before use.
+      message:
+        type: string

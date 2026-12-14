@@ -728,6 +728,8 @@ export class SystemToolsProvider {
             return this.handleListSpeechClips(args, context);
           case 'view_tool_result':
             return this.handleViewToolResult(args, context);
+          case 'narrate':
+            return this.handleNarrate(args, context);
           case 'speak':
             return this.handleSpeak(args, context);
           case 'play_audio':
@@ -3438,6 +3440,71 @@ export class SystemToolsProvider {
     };
   }
 
+  private async speechSettings(employeeId: string, sessionPath: string) {
+    const agent = await this.agentService.getAgent(employeeId, { skipProviderHydration: true });
+    if (!agent) throw Error('Speech employee unavailable');
+    const system = await this.systemSettingsService.getSettings();
+    const session = readSessionConfig(sessionPath);
+    // Match chat admission: an explicit session provider inherits its agent's
+    // connection, while a device/system selection inherits device settings.
+    const connectionSettings = session?.modelConnectionSource === 'device' || session?.providerSource === 'system'
+      ? system.providerSettings : agent.providerSettings;
+    const useModelProxy = resolveModelProxyPreference({
+      session: session?.providerSettings?.useModelProxy, agent: connectionSettings?.useModelProxy,
+    });
+    return {
+      ...system.providerSettings, ...agent.providerSettings, ...session?.providerSettings,
+      useModelProxy, chatEndpointId: useModelProxy ? connectionSettings?.chatEndpointId : undefined,
+    };
+  }
+
+  private async handleNarrate(
+    args: Record<string, any>, context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    const action = 'narrate';
+    const failure = (message: string): CallToolResult => ({
+      isError: true, content: [{ type: 'text', text: JSON.stringify({ action, success: false, message }) }],
+    });
+    if (!context?.employeeId || !context.sessionId) return failure('Narration requires an active employee chat.');
+    const { employeeId, sessionId } = context;
+    const { narrate, NarrationError } = await import('../../../voice/narration-service');
+    const signal = context.abortSignal ?? new AbortController().signal;
+    let outputPath: string | undefined;
+    try {
+      signal.throwIfAborted();
+      const storage = container.resolve(FileStorageManager);
+      const root = resolveSessionPath(storage, { employeeId, sessionId, ensureDirectory: true });
+      const relative = `speech/narration-${randomUUID()}.wav`;
+      outputPath = path.join(root, relative);
+      await fs.promises.mkdir(path.dirname(outputPath), { recursive: true, mode: 0o700 });
+      let binding: string | undefined;
+      const result = await narrate(args, {
+        storage, employeeId, outputPath, signal,
+        voiceSettings: () => this.speechSettings(employeeId, root),
+        readOpenAIKey: async () => {
+          const { narrationAuthorization, narrationEndpoint } = await import('../../../voice/openai-narration');
+          const endpoint = narrationEndpoint(employeeId);
+          const owner = await currentModelOwner(storage);
+          const identity = JSON.stringify([endpoint, owner.ownerId, owner.sessionId]);
+          if (binding && binding !== identity) throw Error('Narration configuration changed');
+          binding = identity;
+          const settings = await this.systemSettingsService.getSettings();
+          return narrationAuthorization(settings.providerSettings?.customEndpoints ?? [], endpoint, owner.ownerId);
+        },
+      });
+      signal.throwIfAborted();
+      const sessionAssetUri = `/session-assets/${encodeURIComponent(employeeId)}/${encodeURIComponent(sessionId)}/${relative}`;
+      return { content: [{ type: 'text', text: JSON.stringify({
+        action, success: true, ...result, fallback: false, sessionAssetUri,
+        message: 'Private AI narration saved. Compare the take to the script and disclose AI narration to listeners.',
+      }) }] };
+    } catch (error) {
+      if (outputPath) await fs.promises.rm(outputPath, { force: true }).catch(() => {});
+      return failure(signal.aborted ? 'Narration cancelled.' :
+        error instanceof NarrationError ? error.message : 'Could not export narration. No fallback was used.');
+    }
+  }
+
   private async handleSpeak(
     args: Record<string, any>, context?: ToolExecutionContext
   ): Promise<CallToolResult> {
@@ -3451,23 +3518,12 @@ export class SystemToolsProvider {
     const relativePath = `speech/speak-${randomUUID()}.wav`;
     const outputPath = path.join(sessionPath, relativePath);
     try {
-      const agent = await this.agentService.getAgent(employeeId, { skipProviderHydration: true });
-      if (!agent) throw Error('Speech employee unavailable');
-      const system = await this.systemSettingsService.getSettings();
-      const session = readSessionConfig(sessionPath);
-      // Match chat admission: an explicit session provider inherits its agent's
-      // connection, while a device/system selection inherits device settings.
-      const connectionSettings = session?.modelConnectionSource === 'device' || session?.providerSource === 'system'
-        ? system.providerSettings : agent.providerSettings;
-      const useModelProxy = resolveModelProxyPreference({
-        session: session?.providerSettings?.useModelProxy, agent: connectionSettings?.useModelProxy,
-      });
+      const settings = await this.speechSettings(employeeId, sessionPath);
       const { speakOnDevice } = await import('../../../voice/device-speech-service');
       await fs.promises.mkdir(path.dirname(outputPath), { recursive: true });
       const result = await speakOnDevice({
         storage, employeeId, sessionId, text: args.text.trim(),
-        settings: { ...system.providerSettings, ...agent.providerSettings, ...session?.providerSettings,
-          useModelProxy, chatEndpointId: useModelProxy ? connectionSettings?.chatEndpointId : undefined },
+        settings,
         outputPath, signal: context.abortSignal ?? new AbortController().signal,
       });
       const sessionAssetUri = buildSessionAssetUri(`agents/${employeeId}/sessions/${sessionId}/${relativePath}`);
