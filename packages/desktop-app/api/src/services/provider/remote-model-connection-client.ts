@@ -121,7 +121,7 @@ export async function requestPrivateDevice(deps: {
   isOwnedPeer?(): Promise<boolean>;
   /** Bind this channel to the enrolled computer's signing key. */
   nativeDeviceOnly?: boolean;
-}, operation: 'syncProviderAccountFolder' | 'proxyModelResponses' | 'openSshTunnel' | 'closeSshTunnel' | 'exchangeFolderSync' | 'listAgents' | 'executeAgentTool' | 'codexMemoryBackend' | 'publishCodexMemorySnapshot' | 'exchangeTaskReassignment' | 'listFolderSyncCatalog' | 'nativeRuntimeRequest', body: unknown, signal?: AbortSignal, authentication?: { challenge_id?: string; code?: string }, options?: { foreground?: boolean }): Promise<Response> {
+}, operation: 'syncProviderAccountFolder' | 'proxyModelResponses' | 'openSshTunnel' | 'closeSshTunnel' | 'exchangeFolderSync' | 'listAgents' | 'executeAgentTool' | 'codexMemoryBackend' | 'publishCodexMemorySnapshot' | 'exchangeTaskReassignment' | 'listFolderSyncCatalog' | 'nativeRuntimeRequest', body: unknown, signal?: AbortSignal, authentication?: { challenge_id?: string; code?: string }, options?: { foreground?: boolean; employeeSource?: boolean }): Promise<Response> {
   const nativeOperation = operation === 'nativeRuntimeRequest'
     ? prepareNativeRuntimeOperation(deps.nativeRuntimeOperation, deps.endpoint.device_id) : undefined;
   if (nativeOperation) body = nativeOperation.body;
@@ -159,8 +159,16 @@ export async function requestPrivateDevice(deps: {
   // key for both bootstrap and sync, retaining normal pairing and refusal checks.
   if (operation === 'syncProviderAccountFolder' && await deps.isOwnedPeer?.())
     deps = { ...deps, nativeDeviceOnly: true };
-  const { approved, recovery } = await privateDeviceClientGrant(deps, owner.ownerId);
-  // Recovery takes precedence once the computer has refused a shared viewer key.
+  const { approved, recovery: viewerRecovery } = await privateDeviceClientGrant(deps, owner.ownerId);
+  // A viewer recovery certificate issued by the destination cannot identify
+  // the sending employee. Only use a team grant explicitly issued by that
+  // destination to this computer's enrolled key. The peer verifies it again.
+  const sourceGrant = options?.employeeSource && viewerRecovery && approved &&
+    approved.certificate.issuerDeviceId === deps.endpoint.device_id &&
+    approved.certificate.signingPublicKey === deviceIdentity.publicKey &&
+    approved.certificate.account === owner.email.trim().toLowerCase() &&
+    approved.certificate.expiresAt > Date.now();
+  const recovery = sourceGrant ? undefined : viewerRecovery;
   const chosen = recovery ?? approved;
   const savedNative = chosen ? null : await deps.nativePairing?.(owner.ownerId);
   const native = savedNative && savedNative.certificate.issuerDeviceId === deps.endpoint.device_id &&
@@ -169,7 +177,9 @@ export async function requestPrivateDevice(deps: {
     savedNative.certificate.expiresAt > Date.now() ? savedNative : undefined;
   // Reuse one session when both paths sign with the enrolled device key. A second
   // bootstrap with new encryption keys would revoke the first session.
-  const cacheKey = privateDeviceClientKey(original, deps.endpoint, Boolean(chosen));
+  // Keep the paired viewer (including any SSH stream) on its own session.
+  const cacheKey = privateDeviceClientKey(original, deps.endpoint, Boolean(chosen)) +
+    (sourceGrant ? ':employee-source' : '');
   const grantSignature = recovery
     ? 'recovery:' + recovery.identity.clientInstanceId + ':' + (recovery.certificate?.signature ?? '')
     : approved?.certificate.signature ?? native?.certificate.signature;
@@ -296,7 +306,7 @@ export async function requestPrivateDevice(deps: {
           // needs the computer's local code. Never present the refused key again.
           if ((raw?.enrollmentRevoked === true ||
               options?.foreground && raw?.reason === 'enrollment_pairing_required') &&
-              verification?.enrollment && !deps.nativeDeviceOnly && deps.startRecovery) {
+              verification?.enrollment && !sourceGrant && !deps.nativeDeviceOnly && deps.startRecovery) {
             await deps.startRecovery(owner.ownerId, held.clientId);
             if (clients.get(cacheKey) === held) clients.delete(cacheKey);
             throw new RemoteModelAuthenticationRequired(undefined, consoleUrl);
