@@ -612,7 +612,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         let lastFrame = '';
         // Each frame is a full scoped inventory; identical frames are not re-sent.
         const writeAttention = async (rowsOnly = false): Promise<boolean> => {
-          const sessions = await filterSessions(getActiveProviderInvocations());
+          const sessions = await filterSessions(getActiveProviderInvocations(false, 'device', toolApprovalService));
           let frame: Record<string, unknown>;
           try {
             const inventory = await (rowsOnly ? todoAttentionProjection.readRows() : todoAttentionProjection.read());

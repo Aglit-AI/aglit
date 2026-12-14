@@ -3034,12 +3034,14 @@ async function adjustDesktopCapturesForSession(
 
 export function getActiveProviderInvocations(
   includeHidden = false,
-  scope: 'device' | 'runtime' = 'device'
+  scope: 'device' | 'runtime' = 'device',
+  attentionApprovals?: import('../../runtime/desktop-approvals').PausedToolService
 ): ActiveSessionSnapshot[] {
   pruneDeadActiveProviderInvocations();
   const result: ActiveSessionSnapshot[] = [];
   const projectedSessionIds = new Set<string>();
   const projectedStreamIds = new Set<string>();
+  const hidden = attentionApprovals?.hasLiveToolApproval() ? new Set<string>() : undefined;
 
   for (const [streamId, entry] of activeProviderInvocations.entries()) {
     // Filter out hidden agents and sessions unless explicitly requested
@@ -3048,6 +3050,7 @@ export function getActiveProviderInvocations(
         continue;
       }
       if (entry.hiddenUntilUserMessage === true) {
+        if (entry.sessionId) hidden?.add(entry.sessionId);
         continue;
       }
     }
@@ -3116,6 +3119,7 @@ export function getActiveProviderInvocations(
         isHiddenSessionId(sessionId) ||
         record.hiddenUntilUserMessage === true)
     ) {
+      hidden?.add(sessionId);
       continue;
     }
     const terminalReason = readSessionTerminalReason(
@@ -3146,6 +3150,29 @@ export function getActiveProviderInvocations(
     projectedSessionIds.add(sessionId);
   }
 
+  // A tool can still be waiting after its provider exits. Only the notification
+  // inventory needs these chat identifiers. Do not revive a process or forward
+  // the request payload. The router scopes the rows before the normal approval read.
+  if (attentionApprovals && hidden) {
+    for (const entry of attentionApprovals.listAllPendingApprovals()) {
+      const { sessionId, employeeId } = entry;
+      if (!sessionId || !employeeId || hidden.has(sessionId) ||
+          isHiddenSessionId(sessionId) || isHiddenEmployeeId(employeeId) ||
+          entry.pausedType === 'manual' || entry.userInputRequest ||
+          !attentionApprovals.hasExecutionOwner(entry.id) || wasSessionFinalized(sessionId)) continue;
+      const existing = result.find(row => row.sessionId === sessionId && row.employeeId === employeeId);
+      if (existing) {
+        existing.hasPendingApproval = true;
+        continue;
+      }
+      const startTime = Date.parse(entry.requestedAt);
+      if (!Number.isFinite(startTime)) continue;
+      result.push({
+        streamId: 'approval:' + sessionId, employeeId, sessionId, startTime,
+        status: 'ended', providerProcessAlive: false, hasPendingApproval: true,
+      });
+    }
+  }
   return result;
 }
 
