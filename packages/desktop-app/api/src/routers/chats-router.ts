@@ -1913,13 +1913,20 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       });
       if (!conversation || conversation.employeeId !== scope.employeeId) throw new Error('Original chat unavailable');
       const taskId = conversation.taskId || (conversation.sessionContext as { taskId?: string })?.taskId;
-      const task = taskId ? await taskService.getTask(taskId) : null;
+      const executable = taskId ? await taskService.getTask(taskId) : null;
+      // Conflicting saved chat settings can prevent execution while a request
+      // still exists. Show it on the original chat only, always on hold.
+      const task = executable ?? (taskId ? await taskService.getTaskForLifecycle(taskId) : null);
+      if (task && !executable && (task.id !== taskId || task.chatSessionId !== scope.sessionId ||
+          task.reassignment || task.delegatedExecution?.role === 'manager')) {
+        throw new Error('Original task binding unavailable');
+      }
       if (taskId && !task) throw new Error('Original task unavailable');
       if (task && getTaskDefinitionEmployeeId(task) !== scope.employeeId) throw new Error('Original task owner changed');
       const entries = toolApprovalService.listPendingApprovalsForSession(scope.sessionId)
         .filter(entry => entry.employeeId === scope.employeeId);
       const lastActivity = new Date(conversation.lastActivity);
-      const hold = wasSessionUserCancelled(scope.sessionId) || !!(task && task.status !== 'active');
+      const hold = wasSessionUserCancelled(scope.sessionId) || !!(task && (!executable || task.status !== 'active'));
       const awaitingReplyAt = !hold && conversation.sessionContext?.awaitingUserMessage === true &&
         Number.isFinite(lastActivity.getTime()) ? lastActivity.toISOString() : undefined;
       return {
