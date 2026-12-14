@@ -16,7 +16,7 @@ export function createComputerDocumentBridge(options: {
   const initialLocalEmployee = options.computers.initialLocalEmployee;
   const initialLocalProperty = initialLocalEmployee ? `,initialLocalEmployee:Object.freeze(${JSON.stringify({ id: initialLocalEmployee.id, name: initialLocalEmployee.name }).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029')})` : '';
   const notificationProperty = options.computers.notificationAction && options.computers.notificationDevices && options.notificationsVisible
-    ? ",notificationScope:installationId,notificationDevices:()=>call('notificationDevices'),notificationAction:input=>call('notificationAction',input)" : '';
+    ? ",notificationHistoryVersion:1,notificationScope:installationId,notificationDevices:()=>call('notificationDevices'),notificationAction:input=>call('notificationAction',input)" : '';
   const otherListProperty = options.computers.listOther ? ",listOther:input=>call('listOther',input)" : '';
   const script = `(() => {
     if(window!==window.top||location.origin!==${JSON.stringify(options.origin)})return;

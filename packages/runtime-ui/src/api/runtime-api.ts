@@ -23,7 +23,7 @@ import {
 } from './chatReadCache';
 import { extractRemoteDeviceRouteParams, isLocalDesktopRoute } from '../config/remote-route-paths';
 import {
-  commitNativeRemoteBootstrap, hasNativeNotificationAttention, hasNativeNotificationReview, isNativeRemoteSessionContext,
+  commitNativeRemoteBootstrap, hasNativeNotificationAttention, hasNativeNotificationHistory, hasNativeNotificationReview, isNativeRemoteSessionContext,
   requestNativeNotificationDeviceAction,
 } from '@aglit-ai/public-api-client/browser-native-bootstrap';
 import { decodeVerifiedEstablishedBootstrapResponse } from '@aglit-ai/public-api-client/browser-remote-session-manager';
@@ -3851,12 +3851,14 @@ export class RuntimeAPI {
     }
 
     if (readPolicy?.notificationRead && hasNativeNotificationAttention() && normalizedEmployeeId &&
+        (options?.historyHandoffId === undefined || hasNativeNotificationHistory()) &&
         deviceId && deviceId !== notificationLocalDeviceId()) {
       // The bridge bounds admission and response separately. A chat deadline
       // started here can expire before native receives the selected card.
       return requestNativeNotificationDeviceAction({ deviceId, signal: readPolicy.signal }, {
         operation: 'readChat', employeeId: normalizedEmployeeId, sessionId: targetSessionId,
-        options: { includeMessages: options?.includeMessages, includeToolExecutions: options?.includeToolExecutions,
+        options: { ...(options?.historyHandoffId ? { historyHandoffId: options.historyHandoffId } : {}),
+          includeMessages: options?.includeMessages, includeToolExecutions: options?.includeToolExecutions,
           messageLimit: options?.messageLimit, messageOffset: options?.messageOffset, messageCursor: options?.messageCursor },
       });
     }

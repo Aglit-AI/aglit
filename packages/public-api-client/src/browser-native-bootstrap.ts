@@ -24,6 +24,7 @@ type NativeDeviceReadInput = {
 };
 type NativeDeviceAssetInput = NativeDeviceReadInput & { path: string };
 export type NativeNotificationChatOptions = {
+  historyHandoffId?: string;
   includeMessages?: boolean;
   includeToolExecutions?: boolean;
   messageLimit?: number;
@@ -53,7 +54,7 @@ function phoneNotifications() {
   if (typeof window === 'undefined') return null;
   const target = window as unknown as {
     aglitNativeRuntime?: { kind: string; version: number };
-    aglitMobileComputers?: { kind: string; version: number; notificationAction?(input: unknown): Promise<unknown> };
+    aglitMobileComputers?: { kind: string; version: number; notificationHistoryVersion?: number; notificationAction?(input: unknown): Promise<unknown> };
   };
   const bridge = target.aglitMobileComputers;
   return target.aglitNativeRuntime?.kind === 'mobile' && target.aglitNativeRuntime.version === 1 &&
@@ -64,6 +65,12 @@ function phoneNotifications() {
 export function hasNativeNotificationAttention(): boolean {
   if (phoneNotifications()) return true;
   return typeof window !== 'undefined' && (window as any).__AGLIT_NATIVE_NOTIFICATION_ATTENTION_VERSION__ === 1;
+}
+
+export function hasNativeNotificationHistory(): boolean {
+  const phone = phoneNotifications();
+  if (phone) return phone.notificationHistoryVersion === 1;
+  return hasNativeNotificationAttention() && (window as any).__AGLIT_NATIVE_NOTIFICATION_HISTORY_VERSION__ === 1;
 }
 
 export function hasNativeNotificationReview(): boolean {

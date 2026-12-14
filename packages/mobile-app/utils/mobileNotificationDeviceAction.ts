@@ -46,9 +46,12 @@ function readAttachments(value: unknown): ProviderStreamPublicInput['attachments
 function readChatOptions(input: unknown): NativeNotificationChatOptions {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw invalidAction();
   const options = asRecord(input);
-  const { includeMessages, includeToolExecutions, messageLimit, messageOffset, messageCursor } = options;
+  const { includeMessages, includeToolExecutions, messageLimit, messageOffset, messageCursor, historyHandoffId } = options;
   if (Object.keys(options).some(key =>
-        !['includeMessages', 'includeToolExecutions', 'messageLimit', 'messageOffset', 'messageCursor'].includes(key)) ||
+        !['includeMessages', 'includeToolExecutions', 'messageLimit', 'messageOffset', 'messageCursor', 'historyHandoffId'].includes(key)) ||
+      (historyHandoffId !== undefined && (typeof historyHandoffId !== 'string' ||
+        !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(historyHandoffId) ||
+        includeMessages !== true || includeToolExecutions !== false)) ||
       (includeMessages !== undefined && typeof includeMessages !== 'boolean') ||
       (includeToolExecutions !== undefined && typeof includeToolExecutions !== 'boolean') ||
       (messageLimit !== undefined && (typeof messageLimit !== 'number' ||
@@ -188,13 +191,15 @@ export async function executeMobileNotificationDeviceAction(
       method: 'GET', sessionId, timeoutMs: 8_000,
       path: client.url(RuntimeApiEndpoint.GET_CHAT, { sessionId }, { query: {
         ...query, ...options, includeFullToolData: false,
+        ...(options.historyHandoffId ? { compactHistory: true } : {}),
         includeToolExecutions: options.includeToolExecutions === true,
         toolExecutionLimit: 1, messageLimit: options.messageLimit ?? 20,
       } }),
     }, getContext);
     const conversation = asRecord(payload.conversation ?? payload.chat);
+    const context = asRecord(conversation.sessionContext);
     if (payload.success === false || conversation.id !== sessionId || conversation.employeeId !== employeeId ||
-        asRecord(conversation.sessionContext).deviceId !== deviceId) {
+        context.deviceId !== deviceId || (options.historyHandoffId && context.historyHandoffId !== options.historyHandoffId)) {
       throw Object.assign(new Error('Notification chat unavailable'), { status: 404 });
     }
     return { success: true, conversation };
