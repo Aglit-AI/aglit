@@ -99,6 +99,14 @@ pool, with the pool's membership, selection, stickiness and failover.
   anthropic_beta, user_agent, x_app } }`. It travels on the existing
   `POST /models/responses` device operation. There is no new route, schema or Cloudflare
   resource.
+- **Personal Mini Computer.** A paired phone with the same verified owner as
+  the enrolled account computer can send a Messages turn through the encrypted
+  team connection to that computer's native Claude Code executable. Pool membership,
+  model availability and owner checks apply before and after the turn. Claude Code
+  runs with tools disabled and session persistence off, in an empty temporary
+  directory. The phone receives the completed text or tool request as Messages
+  events and owns tool approvals and execution. This route never retries a refusal
+  through another account. Managed homes are excluded.
 - **Account host.** `POST /models/responses` checks the owner, the enrolled device and
   the publication of `local:claude` for the chat model, then the Claude connection
   validates the envelope, attaches the host's credential and calls

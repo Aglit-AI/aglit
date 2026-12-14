@@ -31,7 +31,16 @@ export async function dispatchClaudePool(command: string, body: RuntimeApi.Model
     const result = JSON.parse(output);
     if (result.type !== 'result') throw Error('Claude result unavailable');
     if (result.is_error) {
-      const status = result.api_error_status;
+      const status = result.api_error_status ?? (result.error === 'rate_limit' ? 429 : undefined);
+      if (status === 429) {
+        // Report only an explicit category, never the prompt, account or provider text.
+        const detail = typeof result.result === 'string' ? result.result.slice(0, 2048) : '';
+        const reason = result.error?.details?.error_code === 'enforced_spend_limit_reached' ||
+          /monthly API usage threshold/i.test(detail) ? 'spend_limit' :
+          /hit your weekly limit/i.test(detail) ? 'weekly_limit' :
+          /(?:requests|tokens) per minute/i.test(detail) ? 'per_minute_limit' : 'unspecified';
+        console.warn('[ClaudePool] Claude Code refused a request', { status, reason });
+      }
       return Response.json({ error: { code: status === 429 ? 'rate_limit_exceeded' : 'claude_request_failed',
         message: status === 429 ? 'The Claude account reached its provider quota.' : 'Claude could not complete the request.' } },
         { status: Number.isInteger(status) && status >= 400 && status <= 599 ? status : 502 });

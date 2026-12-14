@@ -60,7 +60,7 @@ export function createModelConnectionsRouter(deps: { service(email: string): Pro
       await service.assertCurrentOwner();
       return host.pool.accounts.filter(ref => ref.deviceId === host.deviceId).map(ref => ref.connectionId);
     };
-    return { service, read };
+    return { service, read, personal: owner.email === email.trim().toLowerCase() };
   };
   const action = (operation: keyof typeof RUNTIME_API_ROUTE_DEFS | null, handle: (service: ModelConnectionService,req: any,res: Response) => Promise<unknown>) =>
     (req: Request,res: Response) => { void (async () => {
@@ -127,7 +127,13 @@ export function createModelConnectionsRouter(deps: { service(email: string): Pro
         if (!account) throw Error('Team model account unavailable');
         await assertCurrent();
         cancellation.signal.throwIfAborted();
-        result = await account.dispatch(responseRequest, cancellation.signal);
+        // Only the signed-in owner's encrypted viewer can use the personal
+        // relay. Keep desktop broker and other team members on their own routes.
+        const relay = accountId === 'local:claude' && req.team.personal
+          ? await import('../services/provider/claude-phone-relay') : undefined;
+        result = relay?.phoneMessages(responseRequest)
+          ? await relay.relayPersonalClaude(responseRequest, cancellation.signal, assertCurrent)
+          : await account.dispatch(responseRequest, cancellation.signal);
         await assertCurrent();
       } else {
         result = await service.dispatch(req.body,cancellation.signal,true);
