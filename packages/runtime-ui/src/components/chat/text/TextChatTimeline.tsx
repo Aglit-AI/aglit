@@ -4627,7 +4627,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const streamingTextElement = streamingPreviewVisible ? (
     <div className="pb-2 last:pb-0">
       <div className={`flex justify-start ${timelineMessagePaddingClass}`}>
-        <ChatCard kind="thought" className={getChatCardBubbleClass('thought')} aria-live="polite">
+        <ChatCard kind="thought" className={getChatCardBubbleClass('thought')} aria-busy="true">
           <div className="relative z-10">
             <div data-message-sender-row="" className="mb-2 flex items-center gap-2 text-xs uppercase tracking-wide text-neutral-500">
               <ChatParticipantAvatar name={derivedAgentName} compact />
@@ -4650,6 +4650,10 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   return (
     <Fragment>
     <div className="relative flex min-h-0 w-full min-w-0 flex-1 flex-col">
+      {/* One short polite announcement per reply instead of re-reading streamed text (WCAG 4.1.3). */}
+      <span className="sr-only" role="status" aria-live="polite">
+        {streamingPreviewVisible ? `${derivedAgentName} is replying` : ''}
+      </span>
       <div
         ref={attachScrollContainer}
         tabIndex={-1}
