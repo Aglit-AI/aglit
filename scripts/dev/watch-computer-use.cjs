@@ -345,6 +345,38 @@ function scheduleRebuild(delay=sourceDebounceMs){
  timer=setTimeout(rebuild,manualRebuildPending?0:delay);
 }
 const candidateReadinessMs=90000;
+// Dev runs on this checkout's installed packages. A lockfile change (a newer bundled
+// Claude Code or Codex, a new workspace link) reaches Dev only after an install, so
+// install whenever the lockfile differs from the one last installed here.
+const dependencyStamp=path.join(source,'node_modules','.aglit-dev-lockfile.sha256');
+async function syncWorkspaceDependencies(){
+ if(values['inspect-profile'])return;
+ const lockfile=path.join(source,'pnpm-lock.yaml');
+ if(!fs.existsSync(lockfile)||!fs.existsSync(path.join(source,'node_modules')))return;
+ const hash=createHash('sha256').update(fs.readFileSync(lockfile)).digest('hex');
+ let installed='';
+ try{installed=fs.readFileSync(dependencyStamp,'utf8').trim();}catch{}
+ if(installed===hash)return;
+ const {nativePackageManager}=require('../deploy/native-package-manager.cjs'),pm=nativePackageManager('pnpm');
+ const args=[...pm.args,'install','--frozen-lockfile','--prefer-offline'];
+ log('Lockfile changed since the last install; installing workspace packages');
+ writeStatus({state:'building',message:'Installing workspace packages from the lockfile'});
+ const started=Date.now();
+ const result=await new Promise(resolve=>{
+  const child=spawn(pm.executable,args,{cwd:source,env:process.env,stdio:['ignore','pipe','pipe'],windowsHide:true});
+  let tail='';const keep=chunk=>{tail=(tail+chunk).slice(-4000);};
+  child.stdout.on('data',keep);child.stderr.on('data',keep);
+  child.on('error',error=>resolve({code:null,tail:String(error.message)}));
+  child.on('close',code=>resolve({code,tail}));
+ });
+ if(result.code!==0){
+  // Keep building with the packages already installed; the next build retries.
+  log('Workspace package install failed (exit '+result.code+'); building with the installed packages: '+result.tail.trim().split('\n').slice(-6).join(' | '));
+  return;
+ }
+ fs.writeFileSync(dependencyStamp,hash+'\n');
+ log('Installed workspace packages from the lockfile in '+Math.round((Date.now()-started)/1000)+' s');
+}
 const launchEnvFor=directory=>({...env,AGLIT_DEV_RUNTIME_ROOT_BASE:path.join(directory,'runtime-emulation'),VITE_DEV_SERVER_URL:process.env.VITE_DEV_SERVER_URL||'http://127.0.0.1:58884/remote-access/',VITE_DESKTOP_APP_PORT:process.env.VITE_DESKTOP_APP_PORT||'58884',AGLIT_DEV_CAPTURE_STARTUP:'1'});
 const launchArgsFor=entry=>[path.join(source,'scripts/dev/run-computer-use.cjs'),'--root',root,'--entry',entry,'--executable',receipt.executable,'--port',String(receipt.ports[0])];
 const selectedSourceEntry=()=>JSON.parse(fs.readFileSync(path.join(root,'source-app/package.json'),'utf8')).main;
@@ -509,6 +541,7 @@ async function rebuild(){
   if(!ownedGenerations.includes(directory))ownedGenerations.push(directory);
   log('Compiling current checkout; running app remains available');
   writeStatus({state:'building'});
+  await syncWorkspaceDependencies();
   const inputFile=path.join(directory,'source-inputs.json');
   const buildEnv={...env,AGLIT_DEV_SOURCE_API:'1',AGLIT_DEV_SOURCE_INPUTS_FILE:inputFile,AGLIT_ELECTRON_DIST_DIR:directory,AGLIT_SKIP_ELECTRON_TYPE_CHECK:'1'};
   const compile=async base=>{
