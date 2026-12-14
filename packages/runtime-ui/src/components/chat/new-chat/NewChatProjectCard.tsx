@@ -108,7 +108,8 @@ export function NewChatProjectCard({ employeeSelector, deviceSelector, deviceSel
       {employeeSelector ? <div className="aglit-new-chat-employee-selector w-44 shrink-0" data-testid="chat-employee-selector-slot">{employeeSelector}</div> : null}
       <div ref={deviceSelectorHostRef} className="shrink-0 empty:hidden" data-testid="chat-device-selector-slot">{deviceSelector}</div>
       <div className="flex shrink-0 items-center gap-2">
-      <ProjectPickerButton path={value} label={projectLabel} problem={preferenceError} disabled={disabled || !employeeId} open={isOpen} onClick={open} />
+      {/* A catalog error belongs in the picker. Only a named project can fail to open. */}
+      <ProjectPickerButton path={value} label={projectLabel} problem={projectLabel?.trim() ? preferenceError : undefined} disabled={disabled || !employeeId} open={isOpen} onClick={open} />
       </div>
     </div>
     {isOpen && employeeId && <ProjectDirectoryPicker key={`${employeeId}:${deviceId ?? ''}:${teamId ?? ''}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} value={value} projects={projects} preferenceError={preferenceError} supported={available} onSelect={onSelect} onClose={close} />}
