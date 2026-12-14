@@ -419,7 +419,13 @@ export class MobileCodexAdapter {
     if (!this.available) return false;
     const selected = this.selection?.();
     if (selected?.poolId) {
-      if (fallback?.signal?.aborted || !(await this.models(true)).some(entry => entry.id === (fallback?.model ?? selected.model))) return false;
+      if (fallback?.signal?.aborted) return false;
+      // A send is authorized by streamPool at dispatch. Setup and connection
+      // previews still need the live catalog because they do not dispatch.
+      if (timing && fallback?.model) {
+        if (!mobilePoolAvailable || !selected.sharedModels || selected.model !== fallback.model)
+          throw new Error('The selected pool model changed. Check Chat settings.');
+      } else if (!(await this.models(true)).some(entry => entry.id === (fallback?.model ?? selected.model))) return false;
       await connection.open();
       timing?.mark('account_ready');
       return true;
@@ -823,13 +829,22 @@ export class MobileCodexAdapter {
     this.teamDeviceContext = visible && this.session?.employeeTool
       ? formatTeamDeviceContext(await this.session.employeeTool.promptContext(signal)) : '';
     throwIfMobileAborted(signal);
-    const models = await this.models(connection.usesSharedAccount || Boolean(this.selection?.().poolId));
+    const selected = this.selection?.();
+    if (selected?.poolId) {
+      // Never infer a default from a second, possibly partial fleet scan.
+      // Only the exact saved model can enter the local loopback. The bridge
+      // validates provider, model and account against a fresh signed manifest
+      // before sending any content, including after a tool call.
+      if (provider !== 'codex' || !model || model !== selected.model || !selected.sharedModels ||
+          !mobilePoolAvailable || !selected.namespace)
+        throw new Error('The selected pool model changed. Check Chat settings.');
+    } else {
+      const models = await this.models(connection.usesSharedAccount);
+      model = selectCodexAccountModel({ provider, model, catalog: {
+        models: models.map(entry => ({ ...entry, provider })), defaultModel: null,
+      } }).model;
+    }
     if (generation !== connection.generation || provider !== connection.provider) throw new Error('Provider account changed');
-    // Both platforms use the same exact account catalog selection. Provider
-    // labels select credentials/models; execution always stays on Codex.
-    model = selectCodexAccountModel({ provider, model, catalog: {
-      models: models.map(entry => ({ ...entry, provider })), defaultModel: null,
-    } }).model;
     if (signal.aborted) throw new Error('Stopped. Your files are saved.');
     if (!this.thread || this.thread.model !== model || this.thread.assistant !== assistant || this.thread.tools !== visible || this.thread.generation !== connection.generation) {
       const toolInputSchema = { type: 'object', additionalProperties: false,
@@ -1011,21 +1026,30 @@ export class MobileCodexAdapter {
           return await dispatchToolCall(this.thread!.catalogue, params.namespace, params.tool, params.arguments, toolSignal, async (args, toolSignal) => {
             if (params.tool === 'p1_system' && params.namespace === 'aglit') {
               if (MOBILE_PROJECT_ACTIONS.includes(String(args.action))) return runProject(args, toolSignal);
+              // The model-facing schema adds these two fields to each
+              // action. Validate them separately from the action payload.
+              const { x_aglit_ai_tool_reason: reason, x_aglit_ai_risk_score: score, ...actionArgs } = args;
+              riskScore = mobileToolRiskScore(score);
+              if (reason !== undefined) {
+                if (typeof reason !== 'string' || !reason.trim() || reason.trim().length > 240) throw new Error('Invalid tool reason');
+                toolReason = reason.trim();
+              }
               if (args.action === 'get_ssh_access') {
-                if (Object.keys(args).some(key => key !== 'action')) throw new Error('Unknown SSH discovery input');
+                if (Object.keys(actionArgs).some(key => key !== 'action')) throw new Error('Unknown SSH discovery input');
                 const result = describeMobileSshAccess();
                 input = { action: args.action } as unknown as ExecuteOnDeviceComputerToolInput;
-                await publish({ type: 'tool_start', id: callId, input, toolName: 'p1_system' });
-                await publish({ type: 'tool_complete', id: callId, input, result: { text: JSON.stringify(result) }, toolName: 'p1_system' });
+                await publish({ type: 'tool_start', id: callId, input, toolName: 'p1_system', toolReason, riskScore });
+                await publish({ type: 'tool_complete', id: callId, input, result: { text: JSON.stringify(result) }, toolName: 'p1_system', toolReason, riskScore });
                 return { contentItems: [{ type: 'inputText', text: formatMobileToolData(JSON.stringify(result)) }], success: true };
               }
-              if (Object.keys(args).some(key => !['action', 'title'].includes(key)) ||
-                  !this.session?.setChatTitle || args.action !== 'set_chat_title' || typeof args.title !== 'string' ||
+              if (args.action !== 'set_chat_title') throw new Error('Unknown phone system action. Use mini_computer.local_tool for terminal and file actions.');
+              if (Object.keys(actionArgs).some(key => !['action', 'title'].includes(key)) ||
+                  !this.session?.setChatTitle || typeof args.title !== 'string' ||
                   !args.title.trim() || args.title.trim().length > 100) throw new Error('Invalid chat title request');
               input = { action: args.action, title: args.title } as unknown as ExecuteOnDeviceComputerToolInput;
-              await publish({ type: 'tool_start', id: callId, input, toolName: 'p1_system' });
+              await publish({ type: 'tool_start', id: callId, input, toolName: 'p1_system', toolReason, riskScore });
               const result = await this.session.setChatTitle(args.title);
-              await publish({ type: 'tool_complete', id: callId, input, result: { text: JSON.stringify(result) }, toolName: 'p1_system' });
+              await publish({ type: 'tool_complete', id: callId, input, result: { text: JSON.stringify(result) }, toolName: 'p1_system', toolReason, riskScore });
               return { contentItems: [{ type: 'inputText', text: formatMobileToolData(JSON.stringify(result)) }], success: true };
             }
             if (Object.keys(args).some(key => !['request_json', 'x_aglit_ai_tool_reason', 'x_aglit_ai_risk_score'].includes(key))) throw new Error('Invalid mobile tool arguments');

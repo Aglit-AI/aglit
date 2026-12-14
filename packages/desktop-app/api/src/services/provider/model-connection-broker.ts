@@ -252,8 +252,14 @@ async function prepareUserModelConnectionBrokerNow(storage: FileStorageManager) 
         let summary = await summarize(false);
         if ('reason' in summary && !transient(summary.upstream?.status)) {
           console.warn(`[ModelConnectionBroker] Context summary failed (${summary.reason}); retrying with a shorter transcript`);
+          const emptySummary = summary.reason === 'empty summary';
           summary = await summarize(true);
-          if ('reason' in summary && !transient(summary.upstream?.status)) {
+          // A completed but empty summary followed by a failed short retry can loop
+          // forever on the same history. Use the existing transcript handoff once
+          // both attempts fail. Preserve first-attempt outages and explicit backoff.
+          if ('reason' in summary && (!transient(summary.upstream?.status) ||
+              (emptySummary && summary.upstream?.status === 500 && !summary.upstream.headers.has('retry-after')))) {
+            await summary.upstream?.body?.cancel().catch(() => undefined);
             console.warn(`[ModelConnectionBroker] Context summary failed again (${summary.reason}); starting a fresh context from a handoff`);
             summary = { id: 'resp_aglit_' + randomBytes(12).toString('hex'), summary: codexCompactionHandoff(input) };
           }

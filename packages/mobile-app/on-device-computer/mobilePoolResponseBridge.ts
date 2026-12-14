@@ -29,7 +29,7 @@ function poolFailure(error: unknown) {
   if (code === 'authenticated_device_stream_required') return 'The sharing computer did not return a verified stream.';
   if (code === 'native_device_read_transport_failed') return 'The phone lost its connection to the sharing computer.';
   if (typeof status === 'number' && Number.isInteger(status) && status >= 400 && status <= 599) {
-    if (status === 429) return 'The shared model is busy or at its usage limit. Try later or choose another model.';
+    if (status === 429) return 'The shared model declined this request (HTTP 429). Try later or choose another model in Chat settings.';
     if (status === 403 || status === 401 || status === 428) return 'The shared model denied access. Check pairing and the account on the sharing computer.';
     return 'The shared model request failed (HTTP ' + status + '). Check the account on the sharing computer.';
   }
