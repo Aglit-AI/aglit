@@ -25,6 +25,8 @@ import {
   isCurrentManagedGenerationProcess,
 } from './chat-orchestrator-service';
 
+const REMOVED_PROJECT_WAKE_MS = 24 * 60 * 60 * 1000;
+
 export function getFollowUpDispatcher(): FollowUpDispatcher {
   const mailbox = container.resolve(PendingUserMessageService);
   return new FollowUpDispatcher({
@@ -88,6 +90,35 @@ export function getFollowUpDispatcher(): FollowUpDispatcher {
           })}\n`, 'utf8');
         } catch { /* diagnostics only */ }
         return false;
+      }
+      // A message queued for a project that has since been removed can never start: one
+      // such chat was relaunched every 15 minutes for days. After a day, stop waking it.
+      // The message stays in the chat's mailbox; only this wake is dropped.
+      if (Date.now() - acceptedAt > REMOVED_PROJECT_WAKE_MS) {
+        const config = readSessionConfig(intent.sessionPath) as
+          { syncedProject?: unknown; reassignedProject?: unknown; workingDirectory?: unknown } | null;
+        const directory = typeof config?.workingDirectory === 'string' ? config.workingDirectory : '';
+        let removed = false;
+        try {
+          const { parseReassignmentProject, isSyncedProjectRegistered } = await import('../devices/task-reassignment-project');
+          const project = parseReassignmentProject(config?.syncedProject ?? config?.reassignedProject);
+          removed = Boolean(project) && !(directory && fs.existsSync(directory)) &&
+            !await isSyncedProjectRegistered(container.resolve<FileStorageManager>('StorageManager'), project!);
+        } catch (error) {
+          console.warn('[FollowUpDispatcher] Could not check the queued chat\'s project', {
+            sessionId: intent.sessionId, reason: error instanceof Error ? error.message : String(error) });
+        }
+        if (removed) {
+          try {
+            fs.appendFileSync(path.join(intent.sessionPath, 'provider-routing-debug.jsonl'), `${JSON.stringify({
+              timestamp: new Date().toISOString(), event: 'follow_up_launch_skipped', reason: 'project_removed',
+              messageId: intent.messageId,
+            })}\n`, 'utf8');
+          } catch { /* diagnostics only */ }
+          console.warn('[FollowUpDispatcher] Dropped the wake for a queued message: its project was removed', {
+            sessionId: intent.sessionId, messageId: intent.messageId });
+          return 'retired';
+        }
       }
       const { TaskService } = await import('../task/task-service');
       const tasks = container.resolve(TaskService);
