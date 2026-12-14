@@ -59,7 +59,11 @@ export function createSshTunnelRouter() {
           const reason = error instanceof Error
             ? projectOpenFailures.get(error.message) ?? (error.name === 'TimeoutError' ? 'timeout' : 'unexpected')
             : 'unexpected';
-          console.warn('[SshTunnel] project open failed', { reason });
+          // An unlisted failure used to log only 'unexpected', which hid why a
+          // Production source refused its Windows followers (2026-12-14).
+          console.warn('[SshTunnel] project open failed', reason === 'unexpected'
+            ? { reason, error: error instanceof Error ? `${error.name}: ${error.message}`.slice(0, 200) : typeof error }
+            : { reason });
         }
         throw error;
       });
