@@ -7,7 +7,7 @@ import { describeMobileSshAccess } from './mobileSsh';
 import { createSessionEventsSseLifecycle } from '@aglit-ai/runtime-api/provider/session-store';
 import { DEFAULT_AGENT_EXAMPLE_PHRASES, getToolSchema, normalizeProviderReasoningEffort, type ProviderModelSettings } from '@aglit-ai/types';
 import { isPipelineDeviceId } from '@aglit-ai/types/pipeline-native-execution';
-import { RUNTIME_API_ROUTE_DEFS } from '@aglit-ai/types/generated/runtime-api-types';
+import { RUNTIME_API_ROUTE_DEFS, type ExecuteOnDeviceComputerToolInput, type OnDeviceComputerToolResult } from '@aglit-ai/types/generated/runtime-api-types';
 import type { PrivateNativeRuntimeBridge, PrivateNativeRuntimeRequest, PrivateNativeRuntimeResponse } from '../../host-setup-shared/src/contracts/private-native-runtime';
 import type { NativeTaskStore } from './taskStore';
 import { NativeSessionStore } from './sessionStore';
@@ -20,7 +20,7 @@ type RuntimeOptions = {
   accountNamespace?: string;
   tasks?: NativeTaskStore;
   employeeTool?: import('./employeeTool').MobileEmployeeTool;
-  computer?: { providerStatus(): Promise<boolean>; pendingProjects(): Promise<Array<{name:string;path:string}>>; promotePendingProject(path:string,groupId:string,assertCurrent?:()=>void): Promise<void>; prepareProjectImport(source: string): Promise<(target: string, assertCurrent?: () => void) => Promise<void>>; projectDirectories(teamId?: string, includeHidden?: boolean, onIncomplete?: () => void): Promise<Array<{id:string;name:string;path:string;enabled:boolean}>>; state(): unknown; desktopState(): unknown; executeTool(input: { action: 'files_list'; path: string }): Promise<import('@aglit-ai/types/generated/runtime-api-types').OnDeviceComputerToolResult> };
+  computer?: { providerStatus(): Promise<boolean>; pendingProjects(): Promise<Array<{name:string;path:string}>>; promotePendingProject(path:string,groupId:string,assertCurrent?:()=>void): Promise<void>; prepareProjectImport(source: string): Promise<(target: string, assertCurrent?: () => void) => Promise<void>>; projectDirectories(teamId?: string, includeHidden?: boolean, onIncomplete?: () => void): Promise<Array<{id:string;name:string;path:string;enabled:boolean}>>; state(): unknown; desktopState(): unknown; executeTool(input: ExecuteOnDeviceComputerToolInput, signal?: AbortSignal): Promise<OnDeviceComputerToolResult> };
   projectsChanged?(): void;
   updateMemory?(input: { name: string; text: string; expectedText: string }): Promise<void>;
   memories?(): Promise<import('@aglit-ai/types').RuntimeApi.GetAgentCodexMemoriesOutput>;
@@ -40,7 +40,7 @@ type RuntimeOptions = {
   state(): { configured: boolean; assistant_name: string; model: string; provider?: string; provider_connected?: boolean; system_prompt?: string };
   validate(schema: Schema, input: unknown): void;
 };
-const operations = new Set(['getAgentFolderSync','exchangeFolderSync','getSshAccess','getAgentCodexMemories', 'updateAgentCodexMemory', 'getAgentSkillOverview', 'updateAgentSkills', 'updateAgentApprovalSettings', 'updateAgentName', 'updateAgentSystemPrompt', 'getAgentModelCatalog', 'updateAgentModelSelection', 'approveToolPublic', 'rejectToolPublic', 'executeAgentTool', 'getOnDeviceComputer', 'getOnDeviceComputerDesktop', 'listAgents', 'getAgent', 'getAgentChatConfig', 'initSession', 'getChat', 'providerStreamPublic', 'sessionEventsStream', 'listChats', 'activeChatsStream', 'stopChat', 'updateVoiceMode']);
+const operations = new Set(['getAgentFolderSync','exchangeFolderSync','getSshAccess','getAgentCodexMemories', 'updateAgentCodexMemory', 'getAgentSkillOverview', 'updateAgentSkills', 'updateAgentApprovalSettings', 'updateAgentName', 'updateAgentSystemPrompt', 'getAgentModelCatalog', 'updateAgentModelSelection', 'approveToolPublic', 'rejectToolPublic', 'executeAgentTool', 'executeOnDeviceComputerTool', 'getOnDeviceComputer', 'getOnDeviceComputerDesktop', 'listAgents', 'getAgent', 'getAgentChatConfig', 'initSession', 'getChat', 'providerStreamPublic', 'sessionEventsStream', 'listChats', 'activeChatsStream', 'stopChat', 'updateVoiceMode']);
 const streams = new Set(['providerStreamPublic', 'sessionEventsStream', 'activeChatsStream']);
 const jsonHeaders = { 'content-type': 'application/json' };
 const streamHeaders = { 'content-type': 'text/event-stream', 'cache-control': 'no-store' };
@@ -679,6 +679,20 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
           case 'getOnDeviceComputerDesktop':
             if (!options.computer) throw new Error('Native desktop unavailable');
             return response(200, options.computer.desktopState());
+          case 'executeOnDeviceComputerTool': {
+            // The website drives the phone's terminal, files and browser through
+            // the agent's own executor: same schema, same approval policy.
+            if (!options.computer) throw new Error('Native computer unavailable');
+            const controller = new AbortController(), cancel = () => controller.abort();
+            invalidationListeners.add(cancel);
+            try {
+              const result = await options.computer.executeTool(input.body as ExecuteOnDeviceComputerToolInput, controller.signal);
+              admit(input);
+              return response(200, result);
+            } finally {
+              invalidationListeners.delete(cancel);
+            }
+          }
           case 'listAgents': return response(200, { success: true, installedEmployeeId: sessions.employeeId, agents: [agent()] });
           case 'getAgent': return response(200, { success: true, agent: agent() });
           case 'updateAgentCodexMemory':

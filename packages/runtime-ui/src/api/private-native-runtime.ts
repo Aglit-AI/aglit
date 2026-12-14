@@ -94,10 +94,10 @@ function operation(method: string, path: string, body: unknown): PrivateNativeRu
   const target = new URL(path, 'https://native-runtime.invalid');
   if (!path.startsWith('/') || target.origin !== 'https://native-runtime.invalid' || target.hash || path.length > 32768) throw Error('Scoped native runtime operation required');
   const matched = matchRoute(method, target.pathname.replace(/^\/(?:remote-access\/)?api\//, '/'));
-  // These canonical reads exist only behind the installed phone capability;
-  // they do not declare an HTTP authorization exception or desktop SDK access.
-  const mobileComputerRead = matched && ['getOnDeviceComputer', 'getOnDeviceComputerDesktop'].includes(matched.operationId);
-  if (!matched || !(mobileComputerRead || RUNTIME_API_ROUTE_DEFS[matched.operationId].localSdkAlternative || RUNTIME_API_ROUTE_DEFS[matched.operationId].security.includes('localSdk'))) throw Error('Native runtime operation unavailable');
+  // These Mini Computer operations exist only behind the installed phone
+  // capability; they declare no HTTP authorization exception or desktop SDK access.
+  const mobileComputerOperation = matched && ['getOnDeviceComputer', 'getOnDeviceComputerDesktop', 'executeOnDeviceComputerTool'].includes(matched.operationId);
+  if (!matched || !(mobileComputerOperation || RUNTIME_API_ROUTE_DEFS[matched.operationId].localSdkAlternative || RUNTIME_API_ROUTE_DEFS[matched.operationId].security.includes('localSdk'))) throw Error('Native runtime operation unavailable');
   const query: Record<string, string | string[]> = {};
   for (const key of new Set(target.searchParams.keys())) {
     const values = target.searchParams.getAll(key);
