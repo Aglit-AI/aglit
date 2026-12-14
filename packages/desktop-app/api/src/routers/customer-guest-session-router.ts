@@ -2,6 +2,9 @@ import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversation
 import { resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 import { readSessionConfig } from '../services/chat/chat-history-service';
 import { AGLIT_ACCOUNT_POOL_CONNECTION_ID } from '../services/provider/aglit-account-pool-connection';
+import { container } from 'tsyringe';
+import type { EmployeeManagementService } from '../services/agent/employee-management-service';
+import { SystemSettingsService } from '../services/system-settings-service';
 import { Router } from 'express';
 import { RuntimeApiEndpoint, RUNTIME_API_ROUTE_DEFS } from '@aglit-ai/types';
 import { requireLocalSdkHttpAuthorization } from '../middleware/local-sdk-http-authorization';
@@ -57,13 +60,34 @@ export function createCustomerGuestSessionRouter(deps: Parameters<typeof authori
         if (typeof receipt?.employeeId !== 'string' || !receipt.employeeId.trim())
           throw new LocalHostTargetError(403, 'guest_pool_selection_required');
         const sessionPath = resolveSessionPath(deps.storage, { sessionId: input.sessionId, employeeId: receipt.employeeId });
-        const settings = readSessionConfig(sessionPath)?.providerSettings;
-        if (settings?.useModelProxy !== true || settings.chatEndpointId !== AGLIT_ACCOUNT_POOL_CONNECTION_ID || settings.chatModel !== model)
+        const config = readSessionConfig(sessionPath);
+        const settings = config?.providerSettings;
+        // A chat started from another device saves its model without a model account. Launch then
+        // uses the account saved for the employee (or for this computer), so the same account is
+        // read here; requiring it in the chat itself refused every such chat on a pool-only guest.
+        let endpoint: string | undefined = settings?.chatEndpointId || undefined;
+        if (!endpoint) {
+          const saved = config?.modelConnectionSource === 'device'
+            ? (await container.resolve(SystemSettingsService).getSettings()).providerSettings
+            : (await container.resolve<EmployeeManagementService>('EmployeeManagementService')
+                .getAgent(receipt.employeeId, { skipProviderHydration: true }))?.providerSettings;
+          endpoint = saved?.chatEndpointId || undefined;
+        }
+        if (settings?.useModelProxy !== true || endpoint !== AGLIT_ACCOUNT_POOL_CONNECTION_ID || settings.chatModel !== model) {
+          console.warn('[CustomerGuestSession] Team pool request refused', {
+            sessionId: input.sessionId, requestedModel: model, chatModel: settings?.chatModel ?? null,
+            useModelProxy: settings?.useModelProxy ?? null, chatAccount: settings?.chatEndpointId || null,
+            savedAccount: endpoint ?? null, status: 403,
+          });
           throw new LocalHostTargetError(403, 'guest_pool_selection_required');
+        }
         return res.json({ ...scope, deviceId: getLocalSessionDeviceId() });
       } catch (error) {
         if (error instanceof LocalHostTargetError)
           return res.status(error.status).json({ error: error.message });
+        console.warn('[CustomerGuestSession] Session authority unavailable', {
+          reason: String(error instanceof Error ? error.message : error).slice(0, 300), status: 503,
+        });
         return res.status(503).json({ error: 'customer_guest_session_unavailable' });
       }
     }
