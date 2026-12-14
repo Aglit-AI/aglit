@@ -1740,12 +1740,15 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
           withLatestTurnFailures([conversation]),
         ]);
         conversation = enriched;
-        if ((conversation.sessionContext as Record<string, unknown> | undefined)?.latestTurnFailed === true) {
-          const run = await container.resolve(DurableTaskRuntimeStore).getActiveBySessionId(deliverySessionId);
-          const active = buildActiveSessionStateMap(getActiveProviderInvocations(), run ? [run] : []);
-          const state = serializeRecentConversationSummary(conversation, active.get(deliverySessionId));
-          conversation.sessionContext = { ...conversation.sessionContext, ...state.sessionContext };
-        }
+        // Every read states whether the chat is running, as the chat list does. A read
+        // that omitted it left `aglit chats get` for another computer's chat, and any
+        // chat past the newest 100, reporting the status as unknown.
+        const run = await container.resolve(DurableTaskRuntimeStore).getActiveBySessionId(deliverySessionId);
+        const active = buildActiveSessionStateMap(getActiveProviderInvocations(), run ? [run] : []);
+        const state = serializeRecentConversationSummary(conversation, active.get(deliverySessionId));
+        conversation.sessionContext = (conversation.sessionContext as Record<string, unknown> | undefined)?.latestTurnFailed === true
+          ? { ...conversation.sessionContext, ...state.sessionContext }
+          : { ...conversation.sessionContext, ...{ executionStatus: state.executionStatus } };
         if (usage) conversation.sessionContext = { ...conversation.sessionContext, usage };
       }
       return sendTimedChatDetailResponse(
