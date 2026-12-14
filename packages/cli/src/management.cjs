@@ -695,8 +695,13 @@ async function managementCommand(configPath, control, command, argument, values,
   }
   if(command==='pipelines-promote'){
     const selected=await call('p1_pipeline',{action:'get',pipelineId:argument});
-    const pipeline=selected.pipeline||selected,run=pipeline.currentRun;
-    if(!run||pipeline.activeRunId!==run.id)throw Error('No active Pipeline candidate to promote.');
+    const pipeline=selected.pipeline||selected;
+    // A run parked at its gate stays approvable while newer commits build, so --run may name
+    // any open run; the controller still checks that it is open and eligible.
+    const named=values.run!==undefined&&values.run!==pipeline.currentRun?.id
+      ? await call('p1_pipeline',{action:'get_run',pipelineId:argument,runId:values.run}) : null;
+    const run=named?(named.run||named):pipeline.currentRun;
+    if(!run||!named&&pipeline.activeRunId!==run.id)throw Error('No active Pipeline candidate to promote.');
     if(values.run!==undefined&&values.run!==run.id||values.source!==undefined&&values.source!==run.sourceCommit)
       throw Error('Pipeline candidate changed; refresh before promoting.');
     const requestId=values['request-id']||require('node:crypto').randomUUID();
