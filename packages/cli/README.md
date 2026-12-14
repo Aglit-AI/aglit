@@ -624,6 +624,22 @@ Check or grant screen-control permissions with `status` and `setup`.
 
 ### VM
 
+For a guest on another computer, use `aglit ssh list` to find the enrolled host.
+Use its unique name or device ID. The host keeps the guest key and connects
+on its private network. Omit `--command` for a shell.
+
+```sh
+aglit vm ssh VM_ID --device HOST --command whoami
+aglit vm ssh demo --device HOST --command 'aglit browser status --json'
+```
+
+`demo` selects the host's configured Android demo guest. For a VM ID, the
+host runs the matching environment's CLI. Check guest availability on that
+host if the connection fails. If the guest network is reachable only from a
+standard SSH session, explicitly select an already trusted SSH account with
+`--device ssh://USER@HOST`. This uses your system SSH client in batch mode
+with strict host key checking. Aglit never switches routes automatically.
+
 Run `aglit vm init` or `aglit vm create --name NAME` on the physical computer.
 On Apple silicon, choose **macOS VM** or **Linux VM**. Windows 11 x64
 hosts offer **Windows VM**. Use `--os macos`, `--os windows` or `--os linux`

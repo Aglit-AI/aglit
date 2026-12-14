@@ -234,7 +234,77 @@ function printList(result, json) {
   if (!result.computers.length) process.stdout.write('No VMs found. Run aglit vm init to create one.\n');
 }
 
+async function guestHost(target, installation) {
+  if (!target) throw Error('Choose the guest host with --device NAME_OR_ID from aglit ssh list.');
+  if (target.startsWith('ssh://')) {
+    if (!/^ssh:\/\/[a-zA-Z0-9_][\w.-]*@[a-zA-Z0-9][a-zA-Z0-9.-]*$/.test(target))
+      throw Error('Use ssh://USER@HOST for an already trusted SSH host.');
+    return { direct: true, name: target.slice('ssh://'.length) };
+  }
+  installation.readInstallation();
+  const config = path.join(installation.profile, 'ipc', 'sdk-ipc.json');
+  const invoke = (action, fields) => control(config, action, fields);
+  const { devices = [] } = await invoke('ssh-discover');
+  const byId = devices.find(row => row.device_id === target);
+  const matches = byId ? [byId] : devices.filter(row => row.name?.toLowerCase() === target.toLowerCase());
+  if (matches.length !== 1) throw Error('Choose a unique host for ' + target + ' using the device ID from aglit ssh list.');
+  const [{ device_id, name }] = matches;
+  return { invoke, device_id, name: name || device_id };
+}
+
+// The host owns the guest key. Pass the guest command as one argument through its login shell.
+async function remoteGuest(id, values, installation, interactive) {
+  if (values.os !== undefined) throw Error('Choose a remote VM by ID or demo, without --os.');
+  const { name, direct, invoke, device_id } = await guestHost(values.device?.trim(), installation);
+  const tty = values.tty || (!values.command && process.stdin.isTTY);
+  if (tty && !process.stdin.isTTY) throw Error('Run aglit vm ssh --tty from an interactive terminal.');
+  const cli = installation.environment.name === 'production' ? 'aglit' : 'aglit-' + installation.environment.name;
+  const quote = value => "'" + value.replaceAll("'", "'\\''") + "'";
+  let command;
+  if (id === 'demo') {
+    command = 'exec /usr/bin/ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ForwardAgent=no -o ConnectTimeout=10 ' +
+      (tty ? '-t ' : '-T ') + '-F "$HOME/.aglit-ai/demo-simulator/android-demo-guest.sshconfig" aglit-demo-guest';
+    if (values.command) command += ' ' + quote('export PATH="$HOME/.local/bin:$PATH"; ' + values.command);
+  } else {
+    command = 'export PATH="$HOME/.local/bin:$PATH"; exec ' + cli + ' vm ssh ' + id + (tty ? ' --tty' : '');
+    if (values.command) command += ' --command=' + quote(values.command);
+  }
+  const hint = 'Guest ' + id + ' requires host ' + name + '. Check the running VM and guest SSH access on ' + name + '.';
+  try {
+    // Explicit OS trust only. Never switch transports on an admission or connection failure.
+    if (direct) {
+      const executable = process.platform === 'win32'
+        ? path.win32.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'OpenSSH', 'ssh.exe')
+        : '/usr/bin/ssh';
+      const child = spawn(executable, ['-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
+        '-o', 'ForwardAgent=no', '-o', 'ClearAllForwardings=yes', '-o', 'ConnectTimeout=10',
+        tty ? '-t' : '-T', '--', name, command], { stdio: 'inherit' });
+      process.exitCode = await new Promise((resolve, reject) => {
+        child.once('error', reject);
+        child.once('exit', (code, signal) => resolve(code ?? (signal ? 130 : 1)));
+      });
+      if (process.exitCode === 255) process.stderr.write(hint + '\n');
+      return;
+    }
+    const question = interactive ? (await require('./ui.cjs').createUi(true)).projectAccessCode : undefined;
+    const { sshCommand } = require('./ssh.cjs');
+    const result = await sshCommand(invoke, device_id, { command, tty }, question);
+    if (result.exit_code === 255) process.stderr.write(hint +
+      ' If the guest requires a standard SSH session, use --device ssh://USER@HOST with an already trusted account on ' + name + '.\n');
+  } catch (error) {
+    error.message = hint + ' ' + error.message;
+    throw error;
+  }
+}
+
 async function runVm(arguments_, values, installation, interactive) {
+  if (arguments_[0] === 'ssh' && (values.device !== undefined || arguments_[1] === 'demo')) {
+    const { device, ...options } = values;
+    const id = arguments_[1];
+    if (!id) throw Error('Specify a VM ID or demo with --device NAME_OR_ID.');
+    parseVm(id === 'demo' ? ['ssh', ...arguments_.slice(2)] : arguments_, options);
+    return remoteGuest(id, values, installation, interactive);
+  }
   const { action, fields } = parseVm(arguments_, values);
   let os = values.os?.toLowerCase();
   if (os === 'mac') os = 'macos';
