@@ -15,6 +15,22 @@ type ThirdPartyAPIWorkerEnv = CartesiaProxyEnv &
     AGLIT_ARTIFACTS?: R2Bucket;
   };
 
+// EFTO-1478: pin only Agle's Staging signing key for uncached narration.
+const agleNarrationKeys = new Map([['8be24723-a29f-4067-b952-2bc195a435e7', `-----BEGIN PUBLIC KEY-----
+MIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEAkbd8ERJ1LUCvt9Ug+EMB
+QUWNH2Go2nm78B2zsMgZE14pCQe6SDzsxo/GBsu94xqMPE+YGn5Zd1HPb3SEoMLT
+iuMvnpOIGkO56GUdkKQjpiqvDvc+QdZhqB/cgMFQ9FyxhfStZq6xelP/gwOws0uv
+pYazVPoTqUkou1vcJf4D1FNYgAU+9kG4A54Nec8xFo0TtP+rt4xnAKc/R7N+uPld
+Rii+HORtwIsOcnxrMXA/xNXxMQUHpR3mZcZtVVmFUg4q8H504cilJLRhOsxIZprX
+WR88fh+S4JIN1prKHdvtn348yEzHzFy/oDP6YOz53QUMrVn3Q+OWsJ3DZ9uD1xLq
+t01rSrM6vYXL23Q6wMCOvxmq2zpDcZXIE0Q4WUgn/ORSDxoIAtgRTkQLjbZ6Z+vJ
+s4u86ktpt1KwCbNj9xpw5r2vAPEjv2Sc5cmpP5fU/3ctTtl3cZuG9UQxILGLgE/+
+Q8NhIbr0etPqxehNb8wJVNDmcDI41vi7NpOjEamCNydcy23rRkA/RrbLAlmZuyaw
+tHuRPEGbH8AV8z+7mxd5D9aoTcLmT2KWJwYYzHBJrhoSOZagY3bvs/cuJlkCUAH8
+d+gqDpYGxsqJ/sZBbDsfjDo6Ff3NegqqARNxLwlonqJWLZi0AEI8R/oCcL6KyvyI
+wlKZC5vCAH/vtd0qwcMp+10CAwEAAQ==
+-----END PUBLIC KEY-----`]]);
+
 const sha256Hex = async (value: ArrayBuffer): Promise<string> => {
   const digest = await crypto.subtle.digest('SHA-256', value);
   return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, '0')).join('');
@@ -92,6 +108,16 @@ export default {
         );
       }
 
+      const agleNarration = agleNarrationKeys.has(request.headers.get('x-aglit-device-id')?.trim() ?? '');
+      if (agleNarration && (
+        request.method !== 'POST' ||
+        url.pathname !== '/cartesia/tts/bytes' ||
+        url.search ||
+        request.headers.get('cache-control')?.trim().toLowerCase() !== 'no-store'
+      )) {
+        return withCors(jsonError(403, 'narration_only', 'This device is restricted to private narration.'));
+      }
+
       const body = request.method === 'GET' || request.method === 'HEAD'
         ? new ArrayBuffer(0)
         : await request.arrayBuffer();
@@ -99,6 +125,7 @@ export default {
       const auth = await verifyThirdPartyDeviceRequest({
         request,
         bodySha256,
+        ...(agleNarration ? { trustedPublicKeys: agleNarrationKeys } : {}),
         expectedPath: `${url.pathname}${url.search}`,
         env,
       });
