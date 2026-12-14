@@ -14,31 +14,37 @@ export async function permitsSignedPeerRequest(
 ): Promise<boolean> {
   const url = new URL(request.url);
   const query = url.searchParams;
+  // Every refusal here reaches the computer as a bare 403 device_forbidden. Say which check
+  // refused it: on 2026-12-14 a teammate's grant renewal stayed refused with nothing to read.
+  const deny = (reason: string): false => {
+    console.log('[remote-auth] Signed peer request denied', { reason, source: computerId, target: targetId, path: url.pathname });
+    return false;
+  };
   const bootstrap = url.pathname === '/remote-access/api/auth';
   const catalog = url.pathname === '/remote-access/api/folder-sync/catalog';
   // Catalog and lease renewal share this one endpoint. No inference or
   // model settings routes are admitted by a computer-scoped session.
   const providerSync = url.pathname === '/remote-access/api/models/provider-accounts/sync';
   if (providerSync && (request.headers.get('x-aglit-encrypted') !== '1' ||
-      request.headers.get('content-type') !== 'application/json' || request.headers.has('upgrade'))) return false;
+      request.headers.get('content-type') !== 'application/json' || request.headers.has('upgrade'))) return deny('provider_sync_shape');
   const stream = url.pathname === '/remote-access/api/ssh/stream';
   const tunnel = stream || url.pathname === '/remote-access/api/ssh/open' || url.pathname === '/remote-access/api/ssh/close';
   if ((!bootstrap && !catalog && !providerSync && !tunnel) || request.method !== (stream ? 'GET' : 'POST') ||
       stream !== (request.headers.get('upgrade')?.toLowerCase() === 'websocket') ||
       query.get('deviceId') !== targetId || (tunnel && query.get('projectOnly') !== '1') ||
-      (bootstrap && request.headers.get('x-aglit-bootstrap-version') !== '2')) return false;
+      (bootstrap && request.headers.get('x-aglit-bootstrap-version') !== '2')) return deny('route_or_method');
   const keys = ['deviceId', ...(tunnel ? ['projectOnly'] : []), ...(stream ? ['tunnel_id', '_v', '_nonce', '_ts', '_sig'] : [])];
-  if ([...query.keys()].length !== keys.length || keys.some(key => !query.get(key))) return false;
+  if ([...query.keys()].length !== keys.length || keys.some(key => !query.get(key))) return deny('query_shape');
 
   try {
-    if (!permitsPrivateSshTransport(env, targetId)) return false;
+    if (!permitsPrivateSshTransport(env, targetId)) return deny('private_transport');
     const version = stream ? query.get('_v') : request.headers.get('x-aglit-request-version');
     const timestamp = stream ? query.get('_ts') : request.headers.get('x-aglit-request-timestamp');
     const nonce = stream ? query.get('_nonce') : request.headers.get('x-aglit-request-nonce');
     const signature = stream ? query.get('_sig') : request.headers.get('x-aglit-request-signature');
     const sessionToken = request.headers.get(bootstrap ? 'x-aglit-bootstrap-nonce' : 'x-aglit-remote-session');
-    if (version !== '2' || !timestamp || !nonce || !signature || !sessionToken) return false;
-    if (bootstrap && nonce !== sessionToken) return false;
+    if (version !== '2' || !timestamp || !nonce || !signature || !sessionToken) return deny('proof_missing');
+    if (bootstrap && nonce !== sessionToken) return deny('bootstrap_nonce');
     requestProofExpiry(timestamp);
     const [source, target] = await enrolledComputerIdentities(env, [computerId, targetId], { requireEnabled: true });
     // The signing computer always belongs to this session's account. Its destination may be a
@@ -46,19 +52,24 @@ export async function permitsSignedPeerRequest(
     // encrypted provider sync. Projects, catalogs and tunnels stay within one account. The
     // destination still decides enrollment, team membership and which accounts it grants.
     const teammate = Boolean(source && target && target.ownerUserId !== ownerId && (bootstrap || providerSync));
-    if (!source || !target || source.ownerUserId !== ownerId || (target.ownerUserId !== ownerId && !teammate) ||
-        !await currentSharedDeviceTeam(env, source, target, teammate)) return false;
+    if (!source) return deny('source_not_enrolled');
+    if (!target) return deny('target_not_enrolled');
+    if (source.ownerUserId !== ownerId) return deny('source_other_account');
+    if (target.ownerUserId !== ownerId && !teammate) return deny('target_other_account');
+    let teamRefusal = 'no_shared_team';
+    if (!await currentSharedDeviceTeam(env, source, target, teammate, reason => { teamRefusal = reason; }))
+      return deny(teamRefusal);
     let body = {};
     if (!stream) {
       const reader = request.clone().body?.getReader();
-      if (!reader) return false;
+      if (!reader) return deny('body_missing');
       const chunks: Uint8Array[] = [];
       let size = 0;
       try {
         for (;;) {
           const { done, value } = await reader.read();
           if (done) break;
-          if ((size += value.byteLength) > 128 * 1024) return false;
+          if ((size += value.byteLength) > 128 * 1024) return deny('body_too_large');
           chunks.push(value);
         }
       } finally { void reader.cancel().catch(() => {}); }
@@ -71,18 +82,18 @@ export async function permitsSignedPeerRequest(
         if (Object.keys(input).some(key => !fields.includes(key)) || input.signingKeyAlgorithm !== 'RSA-SHA256' ||
             input.encryptionKeyAlgorithm !== 'ECDH-P256' || typeof input.signingPublicKey !== 'string' ||
             createHash('sha256').update(Buffer.from(input.signingPublicKey, 'base64')).digest('hex') !== source.publicKeyFingerprint)
-          return false;
+          return deny('bootstrap_body');
       } else if (providerSync) {
         if (!isRemoteSessionEncryptedPayload(input) || Object.keys(input).length !== 4 ||
-            !input.nonce || !input.ciphertext) return false;
-      } else if (input._aglitEncrypted !== true) return false;
+            !input.nonce || !input.ciphertext) return deny('provider_sync_body');
+      } else if (input._aglitEncrypted !== true) return deny('body_not_encrypted');
       body = input;
     }
     const data = await remoteRequestProofData(body, nonce, {
       version, timestamp, method: request.method, path: url.pathname + url.search, sessionToken,
     });
-    return verify('RSA-SHA256', Buffer.from(data), source.publicKey, Buffer.from(signature, 'base64'));
-  } catch { return false; }
+    return verify('RSA-SHA256', Buffer.from(data), source.publicKey, Buffer.from(signature, 'base64')) || deny('signature');
+  } catch (error) { return deny('error: ' + (error instanceof Error ? error.message : String(error)).slice(0, 120)); }
 }
 
 /** Automerge synchronization messages must never use the development public-route

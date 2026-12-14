@@ -10,21 +10,26 @@ type Env = TeamAccessEnv & ComputerIdentityEnv;
 type OwnedEndpoint = { deviceId: string; ownerUserId: string };
 
 export async function currentSharedDeviceTeam(env: TeamAccessEnv, source: OwnedEndpoint, target: OwnedEndpoint,
-  acrossAccounts = false): Promise<string | undefined> {
+  acrossAccounts = false, refused?: (reason: string) => void): Promise<string | undefined> {
   // Teammates sign in with their own accounts. Only a caller that admits nothing but the
   // team's own grant exchange may ask for a team shared across accounts.
-  if (!acrossAccounts && source.ownerUserId !== target.ownerUserId) return;
+  if (!acrossAccounts && source.ownerUserId !== target.ownerUserId) { refused?.('team_other_account'); return; }
   const [sourceTeams, targetTeams] = await Promise.all([
     teamsForDevice(env, source.deviceId),
     teamsForDevice(env, target.deviceId),
   ]);
-  if (sourceTeams.length !== 1 || targetTeams.length !== 1) return;
+  if (sourceTeams.length !== 1 || targetTeams.length !== 1)
+    { refused?.(`team_count source=${sourceTeams.length} target=${targetTeams.length}`); return; }
   const [sourceTeam] = sourceTeams, [targetTeam] = targetTeams;
+  if (sourceTeam.teamId !== targetTeam.teamId) { refused?.('different_teams'); return; }
+  if (teamEnrollmentOwner(sourceTeam, source.deviceId) !== source.ownerUserId) { refused?.('source_team_enrollment_owner'); return; }
+  if (teamEnrollmentOwner(targetTeam, target.deviceId) !== target.ownerUserId) { refused?.('target_team_enrollment_owner'); return; }
   if (sourceTeam.teamId === targetTeam.teamId &&
       teamEnrollmentOwner(sourceTeam, source.deviceId) === source.ownerUserId &&
       teamEnrollmentOwner(targetTeam, target.deviceId) === target.ownerUserId &&
       [source.deviceId, target.deviceId].every(id => sourceTeam.deviceIds.includes(id) && targetTeam.deviceIds.includes(id)))
     return sourceTeam.teamId;
+  refused?.('team_device_list');
 }
 
 /** Both current membership and the computer's current account owner must match. */
