@@ -300,9 +300,16 @@ const eventTime = (value: string | number | undefined): number => {
 async function releaseLanded(condition: DurableWaitCondition, now: number): Promise<DurableWaitResult | undefined> {
   const { until } = condition;
   const root = path.join(PathManager.getUserDataPath(), 'pipelines');
+  const stallMinutes = until.stall_minutes ?? DEFAULT_STALL_MINUTES;
+  // A missing local receipt is not a successful release. Wake the owner at
+  // the requested stall interval even when no run ever matched this wait.
+  const missingReceipt = (detail: string): DurableWaitResult | undefined =>
+    now - condition.started_at >= stallMinutes * 60_000
+      ? { met: true, outcome: 'stalled', detail }
+      : undefined;
   let state: any;
   try { state = JSON.parse(await fs.promises.readFile(path.join(root, 'state.json'), 'utf8')); }
-  catch { return; }
+  catch { return missingReceipt('This computer could not read its Pipeline catalog.'); }
   const commit = until.commit!.toLowerCase();
   type Candidate = { run: ReleaseRun; admittedAt: number };
   let newest: Candidate | undefined, active: Candidate | undefined;
@@ -341,9 +348,12 @@ async function releaseLanded(condition: DurableWaitCondition, now: number): Prom
       return { met: true, outcome: 'met' };
     }
   }
-  if (!newest) return;
+  if (!newest) return missingReceipt(queuedSources.length
+    ? 'No local run confirmed this commit. Check the source and the Pipeline owner.'
+    : 'No local Pipeline matches this package. Check the controller and use the Pipeline name, not a platform or step.');
   const { run } = active ?? newest;
-  if (run.status === 'superseded') return;
+  if (run.status === 'superseded')
+    return missingReceipt('The matching run was superseded. Check the replacement run on the Pipeline owner.');
   const commands = run.commands ?? [];
   const runLabel = `Pipeline run ${run.id.slice(0, 8)}`;
   if (unsuccessfulStatuses.has(run.status)) {
@@ -359,7 +369,6 @@ async function releaseLanded(condition: DurableWaitCondition, now: number): Prom
     }
     // A queued retry suppresses terminal failure, not the bounded stall notification.
   }
-  const stallMinutes = until.stall_minutes ?? DEFAULT_STALL_MINUTES;
   let latest = Math.max(condition.started_at, eventTime(run.startedAt), eventTime(run.createdAt));
   for (const command of commands) {
     for (const attempt of command.attempts ?? []) {
