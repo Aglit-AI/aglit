@@ -184,6 +184,13 @@ const SubscriptionSuccessPage: React.FC = () => {
             transform: translateY(0);
           }
         }
+        @media (prefers-reduced-motion: reduce) {
+          [style*="fadeInUp"],
+          [style*="scaleIn"],
+          [style*="drawIcon"] {
+            animation: none !important;
+          }
+        }
       `}</style>
     </div>
   );
