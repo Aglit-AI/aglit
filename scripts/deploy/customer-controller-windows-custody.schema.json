@@ -97,6 +97,7 @@
         "operation": {
           "enum": [
             "file",
+            "scheduler-installation",
             "protect-private-directory",
             "private-child-file",
             "create-directory",
@@ -151,6 +152,10 @@
         }
       },
       "allOf": [
+        {
+          "if": { "properties": { "operation": { "const": "scheduler-installation" } } },
+          "then": { "properties": { "private": { "const": true }, "maximum": { "const": 65536 } } }
+        },
         {
           "if": {
             "properties": {

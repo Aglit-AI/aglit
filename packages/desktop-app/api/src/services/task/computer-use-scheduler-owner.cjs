@@ -60,11 +60,9 @@ async function inspect(profile,executable,pid=process.pid){
  if(fs.existsSync(path.join(root,'uninstalling.json')))throw Error('Computer Use is uninstalling');
  const dirs=[directory(root),directory(profile)],file=path.join(root,'installation.json');let bytes,stamp;
  if(process.platform==='win32'){
-  const custody=require('../../../../../../scripts/deploy/pipeline-windows-private.cjs');
-  await custody.admitPrivateDirectoryAsync(root);
-  await custody.admitPrivateDirectoryAsync(profile);
+  const custody=require('../../../../../../scripts/deploy/customer-controller-windows-custody.cjs');
   stamp=fileStamp(fs.lstatSync(file));
-  bytes=await custody.heldPrivateBytesAsync(file,65536);
+  bytes=await custody.readSchedulerInstallation(profile);
  }
  else {const before=fs.lstatSync(file);if(!before.isFile()||before.isSymbolicLink()||before.uid!==process.getuid()||before.nlink!==1||before.mode&0o077||before.size>65536)throw Error('Private installed selection required');const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);try{const held=fs.fstatSync(fd);if(held.ino!==before.ino||held.dev!==before.dev)throw Error('Installed selection changed');bytes=fs.readFileSync(fd);const after=fs.fstatSync(fd),named=fs.lstatSync(file);if(after.ino!==named.ino||after.dev!==named.dev||after.mtimeMs!==before.mtimeMs||after.ctimeMs!==before.ctimeMs)throw Error('Installed selection changed');stamp=fileStamp(after);}finally{fs.closeSync(fd);}}
  const selected=JSON.parse(bytes);
