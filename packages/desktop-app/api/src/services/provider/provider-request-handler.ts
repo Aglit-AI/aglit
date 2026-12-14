@@ -3238,6 +3238,21 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           const stillQueued = internalDispatch && !followUpDelivery && handlerFailureDetail !== null &&
             !terminalPolicyFailure && !lastProviderErrorMessage && !handoffBlockedReply &&
             pendingUserMessageService?.hasPending(actualSessionId) === true;
+          if (stillQueued) {
+            // Space these relaunches like a provider refusal (30 s, 2 min, 5 min, then every
+            // 15 min). The note alone left the launch itself repeating every 30 seconds.
+            try {
+              const queued = await storageManager.taskRuntime<Array<{ id: string }>>(
+                'follow-up.list', { sessionId: actualSessionId });
+              for (const record of queued) {
+                await storageManager.taskRuntime('follow-up.refused', { id: record.id, retryAfterMs: 0 });
+              }
+            } catch (error) {
+              delayWriteFailed = true;
+              console.warn('[ProviderInvocationRouter] Could not save the retry deadline:', {
+                sessionId: actualSessionId, reason: error instanceof Error ? error.message : String(error) });
+            }
+          }
           const nextStep = delayWriteFailed ? 'Aglit could not confirm the retry time. Check the queued message before resending.'
             : deferred || stillQueued ? 'Your message is still queued. Aglit will retry automatically.'
             : 'Nothing was changed. Send your message again to retry.';
