@@ -144,7 +144,7 @@ function control(configPath, action, fields = {}, sdkRequest, readTimeoutMs) {
       : process.platform === 'win32' && ['application-prepare','application-activate','application-status','application-accept'].includes(action) ? 5 * 60000
       : ['permissions','enroll-team','enable'].includes(action) ? 5 * 60000
       : ['models-list','configure','models-setup','models-test','models-login'].includes(action) ? 120000 : 30000;
-    const timeout = setTimeout(() => {
+    const onTimeout = () => {
       const phase = authenticated ? 'waiting for the reply' : 'waiting for the Desktop handshake';
       const guidance = authenticated ? ' Its outcome may be uncertain. Check aglit status before retrying.' : '';
       const error = Error('Native command timed out (' + action + ', ' + phase + ').' + guidance);
@@ -155,7 +155,8 @@ function control(configPath, action, fields = {}, sdkRequest, readTimeoutMs) {
       if (action === 'pipelines-cli-acceptance' && authenticated)
         error.authenticatedPublicationReadTimeout = true;
       finish(error);
-    }, timeoutMs);
+    };
+    let timeout = setTimeout(onTimeout, timeoutMs);
     const finish = (error, result) => {
       if (settled) return;
       settled = true; clearTimeout(timeout); socket.destroy();
@@ -181,6 +182,13 @@ function control(configPath, action, fields = {}, sdkRequest, readTimeoutMs) {
           // Local permission setup is user-paced and can be cancelled in its guide.
           // Keep the handshake bounded without timing out an authenticated grant.
           if (action === 'permissions' || sdkRequest?.path.endsWith('/tools/execute')) clearTimeout(timeout);
+          // A task continuation can wait for a provider's 30s first event after
+          // admission. Keep the handshake deadline and allow the delivery or
+          // refusal receipt to arrive on this same connection. Never replay.
+          if (action === 'sdk-request' && sdkRequest?.method === 'POST' && sdkRequest.path.endsWith('/pending-message')) {
+            clearTimeout(timeout);
+            timeout = setTimeout(onTimeout, 75_000);
+          }
           socket.write(JSON.stringify({ id, request: sdkRequest ?? { method: 'POST', path: '/computer-use/control', body: { action, ...fields } } }) + '\n');
         } else {
           if (response.id !== id) return finish(Error('Native response identity differs'));
