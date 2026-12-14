@@ -446,12 +446,12 @@ tmux new-session -d -s "$SESSION_NAME" -c "$PROJECT_ROOT"
 # Keep session alive when detached so `Ctrl+B d` works as documented.
 tmux set-option -t "$SESSION_NAME" destroy-unattached off
 
-# A long-lived tmux server may retain the packaged managed app's LaunchAgent
-# environment. Never pass those lifecycle flags into ordinary local Electron dev;
-# managed-runtime emulation is explicitly opt-in via AGLIT_DEV_MANAGED_RUNTIME=1.
+# A long-lived tmux server may retain a packaged app's LaunchAgent environment.
+# Never pass those lifecycle flags into ordinary local Electron dev; packaged
+# runtime emulation is explicitly opt-in via AGLIT_DEV_MANAGED_RUNTIME=1.
 if [[ "${AGLIT_DEV_MANAGED_RUNTIME:-0}" != "1" ]]; then
   for env_name in \
-    AGLIT_MANAGED_DEVICE AGLIT_MANAGED_START_HIDDEN AGLIT_MANAGED_CREATE_LOCAL_WINDOW \
+    AGLIT_MANAGED_CREATE_LOCAL_WINDOW \
     AGLIT_MANAGED_KEEP_RENDERER_HOT_WHEN_HIDDEN AGLIT_SKIP_LOCAL_WINDOW \
     AGLIT_SUPERVISED_GENERATION AGLIT_RUNTIME_SUPERVISOR \
     AGLIT_RUNTIME_MODE AGLIT_RUNTIME_ROOT AGLIT_RUNTIME_CHANNEL \
@@ -470,8 +470,7 @@ fi
 # ports and collide with the managed app.
 for env_name in \
   SERVER_PORT AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN REMOTE_ACCESS_SERVER_PORT REMOTE_CHAT_PORT REMOTE_WEBHOOK_PORT \
-  ELECTRON_BRIDGE_PORT MODEL_PROXY_PORT VITE_REMOTE_ACCESS_SERVER_PORT \
-  AGLIT_MANAGED_REQUIRE_TWO_FACTOR; do
+  ELECTRON_BRIDGE_PORT MODEL_PROXY_PORT VITE_REMOTE_ACCESS_SERVER_PORT; do
   if [[ -z "${!env_name+x}" ]]; then
     tmux set-environment -gu "$env_name" 2>/dev/null || true
     continue

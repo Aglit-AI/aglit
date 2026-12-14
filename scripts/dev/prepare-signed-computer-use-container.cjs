@@ -47,7 +47,7 @@ async function signContainer(app){
  }finally{for(const [key,old]of Object.entries(previous)){if(old.present)process.env[key]=old.value;else delete process.env[key];}}
 }
 async function refreshSignedContainerIcon(){
- if(process.env.AGLIT_MANAGED_DEVICE==='1'||process.env.AGLIT_LOCAL_GUEST==='1'||process.env.SKIP_CODE_SIGNING||process.env.CSC_NAME==='-')throw Error('Original-host company signed Dev container required');
+ if(process.env.AGLIT_LOCAL_GUEST==='1'||process.env.SKIP_CODE_SIGNING||process.env.CSC_NAME==='-')throw Error('Original-host company signed Dev container required');
  const app=containerPath();verifyContainer(app);assertNotInUse(app);
  const icon=path.join(sourceRoot,'assets/icons/icon-dev.icns'),target=path.join(app,'Contents/Resources/icon.icns');
  const missing=missingUsageDescriptions(app);
@@ -61,7 +61,7 @@ async function refreshSignedContainerIcon(){
  }finally{fs.rmSync(backup,{recursive:true,force:true});fs.rmdirSync(lock);}
 }
 async function prepareSignedContainer(){
- if(process.platform!=='darwin'||process.arch!=='arm64'||process.env.AGLIT_MANAGED_DEVICE==='1'||process.env.AGLIT_LOCAL_GUEST==='1'||process.env.SKIP_CODE_SIGNING||process.env.CSC_NAME==='-')throw Error('Original-host company signed Dev container required');
+ if(process.platform!=='darwin'||process.arch!=='arm64'||process.env.AGLIT_LOCAL_GUEST==='1'||process.env.SKIP_CODE_SIGNING||process.env.CSC_NAME==='-')throw Error('Original-host company signed Dev container required');
  const electronPackage=require.resolve('electron/package.json',{paths:[sourceRoot]});
  if(JSON.parse(fs.readFileSync(electronPackage)).version!==reviewed.version)throw Error('Reviewed installed Electron version required');
  const original=path.join(path.dirname(electronPackage),'dist/Electron.app');
