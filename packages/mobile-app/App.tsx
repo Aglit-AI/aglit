@@ -3532,9 +3532,19 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     return {
       ...mobileEmployeeComputers,
       async notificationDevices() {
-        const { employees } = await mobileEmployeeComputers.listRemote!();
-        const allowed = current();
-        return employees.filter(employee => allowed.has(employee.id)).map(({ id, name }) => ({ id, name }));
+        // The authenticated read updates its ref before React commits the new
+        // catalog. Never cache the intersection with the previous render.
+        await loadMobileRosterRef.current();
+        if (AppState.currentState !== 'active' || remoteEmployeeAccountRef.current !== remoteEmployeeAccount ||
+            getNativeEmployeeContext().scopeId !== nativeAccountScopeId)
+          throw Object.assign(new Error('Notification account unavailable'), { status: 403 });
+        const devices = readRemoteDevices(remoteEmployeeAccount);
+        const catalog = notificationCatalogRef.current;
+        const enabled = devices?.filter(device => device.enabled !== false);
+        if (!enabled || catalog.accountId !== remoteEmployeeAccount ||
+            enabled.length !== catalog.deviceIds.size || enabled.some(device => !catalog.deviceIds.has(device.deviceId)))
+          throw Object.assign(new Error('Notification roster is refreshing'), { status: 503 });
+        return enabled.map(device => ({ id: device.deviceId, name: device.deviceName }));
       },
       async notificationAction(input: unknown) {
         const deviceId = (input as { deviceId?: unknown })?.deviceId;
@@ -3548,7 +3558,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         return result;
       },
     };
-  }, [mobileEmployeeComputers, remoteEmployeeAccount, nativeAccountScopeId, getNativeEmployeeContext]);
+  }, [mobileEmployeeComputers, remoteEmployeeAccount, nativeAccountScopeId, getNativeEmployeeContext, readRemoteDevices]);
   const { handleWebViewMessage } = useMobileChatWebViewBridge({
     onNativeDeviceRead,
     chatWebViewRef,
