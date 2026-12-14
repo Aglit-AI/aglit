@@ -134,7 +134,13 @@ export async function teamManagementBrowser(management: typeof managementCompone
     return label;
   });
   const counts = (team: Team) => team.members.filter(member => member.status === 'accepted').length + ' collaborators · ' + team.agents.length + ' employees';
-  const ownerText = (team: Team) => { const owner = team.members.find(member => member.isOwner); return owner ? 'Owner: ' + (owner.isSelf ? 'You' : owner.email) : ''; };
+  const ownerText = (team: Team) => {
+    const accepted = team.members.filter(member => member.status === 'accepted');
+    const owner = accepted.find(member => member.isOwner);
+    if (owner) return 'Owner: ' + owner.email + (owner.isSelf ? ' (you)' : '');
+    const admins = accepted.filter(member => member.role === 'team_admin').map(member => member.email);
+    return admins.length ? 'Admin: ' + admins.join(', ') : '';
+  };
   // "Confirm it's you": a computer-shared session (agents use it too) proves the person with
   // a passkey, and this browser gets its own human session. No passkey: provider sign-in.
   const decode = (value: string) => Uint8Array.from(atob(value.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
@@ -693,7 +699,17 @@ export async function teamManagementBrowser(management: typeof managementCompone
           append(name, manage);
         }
         const countLabel = el('small', counts(team));
-        append(copy, name, ownerLine(team, 'team-list-owner'), countLabel);
+        const computers = team.agents.map(agent => agent.name.trim() || agent.deviceId);
+        const rosterLabel = el('small', computers.length ? 'Computers: ' + computers.join(', ') : 'No computers listed');
+        rosterLabel.style.overflowWrap = 'anywhere';
+        append(copy, name, ownerLine(team, 'team-list-owner'), rosterLabel);
+        if (snapshot.teams.some(other => other.teamId !== team.teamId &&
+          other.teamName.trim().toLowerCase() === team.teamName.trim().toLowerCase())) {
+          const identifier = el('small', 'Team ID: ' + team.teamId);
+          identifier.style.overflowWrap = 'anywhere';
+          append(copy, identifier);
+        }
+        append(copy, countLabel);
         const arrow = el('span', '›'); arrow.className = 'team-list-arrow'; arrow.setAttribute('aria-hidden', 'true');
         append(summary, copy, arrow);
         const content = el('div'); content.className = 'team-personal-content';
@@ -713,7 +729,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
         };
         append(details, summary, content);
         append(list, details);
-        rows.push({ node: details, text: (team.teamName + ' ' + team.agents.map(agent => agent.name).join(' ') + ' ' + team.members.map(member => member.email).join(' ')).toLowerCase() });
+        rows.push({ node: details, text: (team.teamName + ' ' + team.teamId + ' ' + computers.join(' ') + ' ' + team.members.map(member => member.email).join(' ')).toLowerCase() });
       }
       const controls = el('div'), noMatches = el('p', 'No matching teams.');
       append(root, list, controls, noMatches);
