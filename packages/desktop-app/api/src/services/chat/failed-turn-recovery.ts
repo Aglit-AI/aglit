@@ -119,6 +119,8 @@ export function recoverFailedTurn(options: RecoveryOptions): 'retry' | 'hint' | 
   return 'hint';
 }
 
+export const DESKTOP_UPDATE_INTERRUPTION = 'A desktop update interrupted this turn';
+
 /** The provider may be acquired after a restart or another queued user input. */
 export function isPublishedFailedTurnRetryCurrent(intent: FollowUpIntent): boolean {
   const retry = intent.failedTurnRetry;
@@ -148,8 +150,11 @@ export async function publishFailedTurnRetry(
     if (last?.metadata?.clientMessageId !== messageId || last.sequence !== latest) return false;
   }
   if (mailbox.hasPending(sessionId) && !mailbox.hasPending(sessionId, messageId)) return false;
+  const cause = failure.message === `Provider invocation failed: ${DESKTOP_UPDATE_INTERRUPTION}`
+    ? DESKTOP_UPDATE_INTERRUPTION
+    : `Your last turn failed with a temporary model error (${failure.message.replace(/\s+/g, ' ').slice(0, 240)})`;
   const content =
-    `Hint: Your last turn failed with a temporary model error (${failure.message.replace(/\s+/g, ' ').slice(0, 240)}). ` +
+    `Hint: ${cause}. ` +
     `This is automatic retry ${retry.attempt} of ${RETRY_BACKOFF_MS.length}. Continue the task from where it stopped; ` +
     'do not repeat steps that already finished.';
   const metadata = {

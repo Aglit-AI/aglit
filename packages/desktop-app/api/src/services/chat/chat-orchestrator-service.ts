@@ -132,7 +132,7 @@ import {
 
 import { canQueuePendingTodoFollowUp, queuePendingTodoFollowUp, readPendingTodoFollowUpState } from './pending-todo-follow-up';
 import type { PendingTodo } from './pending-todo-follow-up';
-import { recoverFailedTurn } from './failed-turn-recovery';
+import { DESKTOP_UPDATE_INTERRUPTION, recoverFailedTurn } from './failed-turn-recovery';
 import { readClarificationWaitState, writeClarificationWaitState } from './clarification-wait-state';
 import { ProviderDispatchResourceGuard } from './provider-dispatch-resource-guard';
 type AutomaticProviderOwnership = {
@@ -5788,7 +5788,9 @@ configEnv.OPENAI_MODEL = requestedModel;
 
     let nativeTurnCompletedAt: number | null = null;
     const describeExit = (code: number | null, signal: NodeJS.Signals | null) =>
-      signal ? `Terminated by signal: ${signal}` : code === null ? 'Exited without a status' : `Exited with code: ${code}`;
+      signal === 'SIGKILL' && this.providerProcessManager.requestedUpdateStop(handle.pid)
+        ? DESKTOP_UPDATE_INTERRUPTION
+        : signal ? `Terminated by signal: ${signal}` : code === null ? 'Exited without a status' : `Exited with code: ${code}`;
     // After the failed owner is released: retry transient model failures with backoff,
     // otherwise send the rate-limited pending-todo hint. Never for sub-invocations.
     const recoverAfterFailedTurn = (unexpectedExit?: { since: number; reason: string }) => {
