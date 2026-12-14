@@ -1568,6 +1568,12 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     current: () => Boolean(mobileComputerAccount) && computerScope.current === mobileComputerAccount,
     send: script => chatWebViewRef.current?.injectJavaScript(script),
   }) : null, [localComputers.computers, mobileEmployeeComputers, computerToken, mobileComputerAccount]);
+  // Public, identity-free bitmask: which gate keeps the phone's employee out of the Console.
+  const miniComputerState = (remoteAuthBootstrapReady ? 1 : 0) | (hasSession ? 2 : 0) | (userEmail ? 4 : 0) |
+    (shouldShowNativeLogin ? 8 : 0) | (mobileComputerAccount ? 16 : 0) |
+    (mobileComputerAccount === DEVICE_LOCAL_COMPUTER_SCOPE ? 32 : 0) | (localComputers.computers ? 64 : 0) |
+    (mobileEmployeeComputers ? 128 : 0) | (computerDocument ? 256 : 0) | (localComputers.error ? 512 : 0);
+  useEffect(() => { markMobileStartup('mini-computer-state', { code: miniComputerState }); }, [miniComputerState]);
   // The Console document reaches this phone's own employee as one more device.
   // Unused until the Console addresses a request to the phone's device id.
   const localDeviceScope = useMemo(() => ({ account: isSwitchingAccount ? null : mobileComputerAccount }),

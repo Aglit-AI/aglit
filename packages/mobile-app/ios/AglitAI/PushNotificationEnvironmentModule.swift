@@ -13,7 +13,7 @@ private let mobileStartupStages: Set<String> = [
   "native-replacement-source-ready", "native-replacement-navigation-timeout",
   "document-script", "dom-content-loaded", "main-module-evaluated", "main-render-task-completed",
   "loading-interface", "loading-interface-finished", "restoring-account",
-  "restoring-account-finished", "preparing-device-verification", "mini-computer-composer-mounted",
+  "restoring-account-finished", "preparing-device-verification", "mini-computer-composer-mounted", "mini-computer-state",
   "first-usable-screen", "saved-chat-composer-mounted", "web-account-read", "web-device-roster",
   "web-account-handoff", "web-browser-session", "web-device-session", "web-chat-read",
   "web-foreground-chat-read", "web-foreground-chat-channel-ready", "web-foreground-chat-channel-fallback",
