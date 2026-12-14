@@ -879,6 +879,14 @@ function createDevicePipelineService(options = {}) {
     return safePublicPipeline(value);
   }
   const attemptDirectory=(run,attempt)=>path.join(stateRoot,'commands',run.pipelineId,run.id,attempt.id);
+  // A runner can report a command as not started while its output is already
+  // arriving. Every Windows build was cancelled mid-build by the next merge, so
+  // Windows had no Staging update for eight hours (Eglit, 2026-12-14).
+  const attemptHasOutput=(run,attempt)=>{
+    // An unreadable log (too large, mid-write) still means the command is producing output.
+    try{const log=read(path.join(attemptDirectory(run,attempt),'log.json'),null);return Array.isArray(log?.chunks)&&log.chunks.length>0;}
+    catch{return true;}
+  };
   // A cancelled local step: its supervisor stops it if it can (device-pipeline-command.cjs).
   const requestLocalCommandStop=(run,attempt)=>{
     try{fs.writeFileSync(path.join(attemptDirectory(run,attempt),'cancel-request.json'),JSON.stringify({version:1,requestedAt:now()}),{mode:0o600,flag:'wx'});}
@@ -1447,7 +1455,7 @@ function createDevicePipelineService(options = {}) {
       // them (Eglit, 2026-12-13). Such a step is cancelled like an unstarted one.
       const last=command?.attempts.at(-1);
       const queuedOnRunner=command?.status==='running'&&last?.status==='running'&&last.execution?.kind==='command'&&
-        last.runnerExecutionStarted===false&&last.closureConfirmed!==true&&!run.cancelRequestedAt;
+        last.runnerExecutionStarted===false&&!attemptHasOutput(run,last)&&last.closureConfirmed!==true&&!run.cancelRequestedAt;
       if((command?.status!=='pending'||command.attempts.length)&&!queuedOnRunner||command.cancelRequestedAt||isRunPromoted(run,node.key)||
         run.nodes.some(item=>item.needs.includes(node.key)&&isRunPromoted(run,item.key))||
         command.retainedRetryAttemptId||isRepairActive(command.repair))continue;
