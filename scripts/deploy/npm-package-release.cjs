@@ -73,6 +73,7 @@ const packumentUrl = () => registry + '@aglit-ai%2fcli?readback=' + Date.now();
 const privacy = require('./release-privacy-policy.cjs');
 function need(value, code) { if (!value) throw Object.assign(Error(code), {code}); }
 function run(program, args, options = {}) {
+  const label = ['git', 'npm'].includes(program) ? program + ' ' + args[0] : path.basename(String(program));
   if (program === 'npm' && process.platform === 'win32') {
     args = [require('./npm-publishing-client.cjs').entry(path.join(root, 'packages/cli')), ...args];
     program = process.execPath;
@@ -84,6 +85,14 @@ function run(program, args, options = {}) {
   if (result.status !== 0 && ['python', 'python3'].includes(program) && args[0] === path.join(__dirname, 'scan-npm-release.py')) {
     const reason = /^npm release privacy rejected: ([a-z-]{1,80})\s*$/.exec(result.stderr || '')?.[1];
     need(false, reason ? 'RELEASE_PRIVACY_' + reason.toUpperCase().replaceAll('-', '_') : 'RELEASE_PRIVACY_INSPECTION_FAILED');
+  }
+  if (result.error || result.signal || result.status !== 0) {
+    // Name the command. The bare code hid a git object the checkout had not fetched.
+    // Only local git commands report their own words: network ones can print the remote address.
+    const local = /^git (show|rev-parse|rev-list|ls-tree|ls-files|status|cat-file)$/.test(label);
+    console.error(JSON.stringify({releaseCommandFailed: {command: label, status: result.status ?? null,
+      signal: result.signal ?? null, error: result.error?.code ?? null,
+      ...(local ? {detail: String(result.stderr || '').split('\n')[0].slice(0, 200)} : {})}}));
   }
   need(!result.error && !result.signal && result.status === 0, 'RELEASE_COMMAND_FAILED');
   return result.stdout;
@@ -483,6 +492,10 @@ async function main() {
     // checkout edits are preserved and cannot enter the publication.
     const remote = run('git', ['ls-remote', 'origin', 'refs/heads/dev-swarm'], {cwd: root}).split(/\s/)[0];
     need(/^[a-f0-9]{40}$/.test(remote), 'RELEASE_STAGING_PUSHED_SOURCE_REQUIRED');
+    // This checkout was fetched when its run started. A push to dev-swarm since then names a
+    // commit it does not hold, and every read of the tooling below failed (2026-12-13, 22:55).
+    if (spawnSync('git', ['cat-file', '-e', remote + '^{commit}'], {cwd: root, stdio: 'ignore'}).status !== 0)
+      run('git', ['fetch', '--quiet', '--no-tags', 'origin', 'refs/heads/dev-swarm'], {cwd: root});
     stagingSourceSelection = require('./npm-desktop-runtime-release.cjs').stagingSelection(revision);
     stagingSourceSelection.assertUnchanged();
     for (const name of ['npm-package-release.cjs', 'scan-npm-release.py', 'release-privacy-policy.cjs', 'npm-runtime-readiness.cjs', 'npm-runtime-contract.cjs', 'npm-publishing-client.cjs', 'npm-desktop-runtime-release.cjs', 'package-release-version.cjs']) {
