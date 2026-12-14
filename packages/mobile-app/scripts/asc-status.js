@@ -90,13 +90,14 @@ function readPrivateKey(keyPath) {
 }
 
 function createJwt({ issuerId, keyId, privateKey }) {
-  const now = Math.floor(Date.now() / 1000);
+  // Match the deployment client’s allowance for App Store Connect clock skew.
+  const issuedAt = Math.floor(Date.now() / 1000) - 30;
   const header = { alg: 'ES256', kid: keyId, typ: 'JWT' };
   const payload = {
     iss: issuerId,
-    exp: now + 20 * 60,
+    exp: issuedAt + 20 * 60,
     aud: 'appstoreconnect-v1',
-    iat: now,
+    iat: issuedAt,
   };
   const unsigned = `${base64UrlEncode(JSON.stringify(header))}.${base64UrlEncode(
     JSON.stringify(payload)
