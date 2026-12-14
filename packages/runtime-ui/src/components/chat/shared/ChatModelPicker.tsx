@@ -263,18 +263,23 @@ function ChatModelFieldsContent({ value, defaults, disabled, forReassignment, on
     useModelProxy: !account.id.startsWith('local:phone-oauth:'),
     available: account.available && data?.proxyingEnabled === true,
   })));
-  const directOptions = data?.accounts === undefined && data?.settings?.useModelProxy === false
+  // A computer served by one managed connection (a guest on its team's account pool) returns that
+  // connection and its models without an account list. Those models were offered nowhere, so the
+  // picker said "No models available" and chats were sent without the account they run on.
+  const managedConnectionId = data?.accounts === undefined && data?.settings?.useModelProxy === true &&
+    data.proxyingEnabled === true ? data.settings.connectionId || undefined : undefined;
+  const directOptions = data?.accounts === undefined && (data?.settings?.useModelProxy === false || managedConnectionId)
     ? (data.catalog?.models ?? []).map(model => ({
         key: modelKey(model.provider, model.id),
         provider: model.provider as Provider,
         model: model.id,
         label: model.name || model.id,
-        accountName: 'Connected account',
-        accountId: '',
+        accountName: managedConnectionId ? 'Account Pool' : 'Connected account',
+        accountId: managedConnectionId ?? '',
         aliases: undefined,
         local: true,
-        pool: false,
-        useModelProxy: false,
+        pool: Boolean(managedConnectionId),
+        useModelProxy: Boolean(managedConnectionId),
         available: true,
       }))
     : [];
