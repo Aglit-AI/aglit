@@ -10,6 +10,7 @@
 @interface RCT_EXTERN_MODULE(SharedKeychainModule, NSObject)
 
 RCT_EXTERN__BLOCKING_SYNCHRONOUS_METHOD(signSessionEd25519:(NSString *)encoded message:(NSString *)message)
+RCT_EXTERN__BLOCKING_SYNCHRONOUS_METHOD(openSessionGCM:(NSArray *)key nonce:(NSString *)nonce ciphertext:(NSString *)ciphertext)
 RCT_EXTERN__BLOCKING_SYNCHRONOUS_METHOD(sessionPublicKeyP256:(NSString *)encoded)
 RCT_EXTERN__BLOCKING_SYNCHRONOUS_METHOD(deriveSessionP256:(NSString *)encoded peer:(NSString *)peer)
 
