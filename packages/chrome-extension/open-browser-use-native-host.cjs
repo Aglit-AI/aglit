@@ -29,7 +29,7 @@ function privateDirectory(root) {
     process.platform!=='win32' && (stat.uid!==process.getuid() || (stat.mode & 0o077)))
     throw Error('Private original browser transport directory required');
 }
-function privateRead(file) {
+function privateRead(file,parseJson=true) {
   const before=fs.lstatSync(file);
   if(process.platform==='win32')windowsCall('verify-file',file);
   if(!before.isFile() || before.isSymbolicLink() || before.nlink!==1 || before.size>16384 ||
@@ -39,7 +39,8 @@ function privateRead(file) {
   try {
     const current=fs.fstatSync(fd);
     if(current.ino!==before.ino || current.dev!==before.dev || current.size!==before.size) throw Error('Browser transport changed');
-    return JSON.parse(fs.readFileSync(fd,'utf8'));
+    const text=fs.readFileSync(fd,'utf8');
+    return parseJson ? JSON.parse(text) : text;
   }finally{fs.closeSync(fd);}
 }
 function frame(message) {
@@ -182,6 +183,43 @@ async function resolveConnection(userData) {
     throw Error('Original private browser socket is unavailable');
   return {socketPath:value.socketPath,token:value.token,extensionId:value.extensionId,browser:{...value.browser,pid:value.browserPid}};
 }
+// Chrome can outlive several Desktop updates. Once the registered launcher
+// moves, let Chrome reconnect through it instead of pinning a retired app.
+// Never interrupt a browser client or run the launcher ourselves.
+function watchMacLauncher(root,userData,extensionId,clients) {
+  if(process.platform!=='darwin')return;
+  const wrapper=path.join(root,'native-host');
+  const quote=value=>"'"+value.replace(/'/g,"'\"'\"'")+"'";
+  const suffix="/open-browser-use-native-host.cjs' "+quote(userData)+' '+quote(extensionId)+' "$@"\n';
+  const read=()=>privateRead(wrapper,false);
+  let timer, changed=false;
+  function checkWhenIdle(){
+    if(!changed || clients.size)return;
+    clearTimeout(timer);
+    timer=setTimeout(()=>{
+      if(clients.size)return;
+      if(process.stdout.writableLength){process.stdout.once('drain',checkWhenIdle);return;}
+      try{
+        const next=read();
+        if(next.startsWith('#!/bin/sh\nexport ELECTRON_RUN_AS_NODE=1\nexec ') &&
+           next.endsWith(suffix) && !next.includes(quote(__filename)))process.exit(0);
+      }catch{/* Keep serving if a registration is missing or in transition. */}
+    },2000);
+    timer.unref();
+  }
+  try{
+    // Only follow the same profile and extension that started this process.
+    const original=read();
+    if(!original.includes(quote(__filename)) || !original.endsWith(suffix))return;
+    const watcher=fs.watch(root,{persistent:false},(_,name)=>{
+      if(name && name!=='native-host')return;
+      changed=true;
+      checkWhenIdle();
+    });
+    watcher.on('error',()=>watcher.close());
+    return checkWhenIdle;
+  }catch{/* Launcher observation is optional. */}
+}
 async function main() {
   const userData=process.argv[2], expectedExtensionId=process.argv[3];
   const origin=process.argv.slice(4).find(arg=>/^chrome-extension:\/\/[a-p]{32}\/$/.test(arg));
@@ -198,6 +236,7 @@ async function main() {
   const token=crypto.randomBytes(32).toString('hex'), connectionPath=path.join(root,'connection.json');
   let current, sequence=0;
   const pending=new Map(), sessions=new Map(), clients=new Set();
+  const checkLauncher=watchMacLauncher(root,userData,expectedExtensionId,clients);
   const server=net.createServer(socket=>{
     if(clients.size>=16)return socket.destroy();
     clients.add(socket);
@@ -237,6 +276,7 @@ async function main() {
           params:{session_id:session,turn_id:session}}));}catch{}
       }
       for(const [id,request] of pending)if(request.socket===socket)pending.delete(id);
+      if(!clients.size)checkLauncher?.();
     });
     socket.on('error',()=>{});
   });
