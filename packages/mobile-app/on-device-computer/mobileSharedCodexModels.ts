@@ -113,11 +113,17 @@ export function createMobileSharedCodexModels(
       await request(deviceId, 'responses', { ...body, team_id: teamId, connection_id: connectionId, stream: true },
         signal, false, teamId, receive);
     },
-    async teamPools(signal?: AbortSignal) {
+    async teamPools(signal?: AbortSignal, requestedPool?: string) {
       const captured = getContext();
       if (!captured.accountId || signal?.aborted) return [];
-      const computers = roster().filter((row): row is Employee & { teamId: string } =>
+      const enrolled = roster().filter((row): row is Employee & { teamId: string } =>
         Boolean(row.teamId && captured.deviceIds.includes(row.id))).slice(0, 64);
+      const teams = requestedPool ? [...new Set(enrolled.map(row => row.teamId))] : [];
+      const ids = await Promise.all(teams.map(poolId));
+      const requestedTeam = requestedPool ? teams[ids.indexOf(requestedPool)] : undefined;
+      const computers = requestedPool ? enrolled.filter(row => row.teamId === requestedTeam) : enrolled;
+      if (signal?.aborted || getContext().scopeId !== captured.scopeId || getContext().accountId !== captured.accountId)
+        return [];
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 12000);
       const abort = () => controller.abort();
@@ -168,7 +174,7 @@ export function createMobileSharedCodexModels(
       if (!/^local:team-pool:[a-f0-9]{32}$/.test(connectionId) || !validId(body.model, 128) ||
           !validId(sessionId, 256)) throw new Error('Invalid team pool selection');
       const scoped = getContext();
-      const pools = await api.teamPools(signal);
+      const pools = await api.teamPools(signal, connectionId);
       const ids = await Promise.all(pools.map(pool => poolId(pool.teamId)));
       const pool = pools[ids.indexOf(connectionId)];
       if (!pool || signal.aborted) throw new Error('Model Account Pool unavailable');
