@@ -27,18 +27,41 @@ function destination(): 'desktop' | 'web' | undefined {
   }
 }
 
+/** Browsers report a ResizeObserver delivery deferred by one frame as a window error. Nothing failed. */
+export function isResizeObserverNotice(message: unknown): boolean {
+  return typeof message === 'string' && message.startsWith('ResizeObserver loop');
+}
+
+// Keep only bounded locations in app bundles. Error messages and stack headers
+// may include user content, credentials, URLs, or local paths.
+function errorFrames(error: unknown, limit: number): string[] {
+  const frames: string[] = [];
+  const stack = error instanceof Error ? error.stack?.slice(0, 4096) ?? '' : '';
+  for (const match of stack.matchAll(/((?:https?:\/\/|file:\/\/)[^\s()]+):(\d+):(\d+)/g)) {
+    const location = frame(match[1], match[2], match[3]);
+    if (location && frames.length < limit) frames.push(location);
+  }
+  return frames;
+}
+
+/**
+ * Where the app called into the code that threw. A library such as React throws
+ * from its own bundle, so its leading frames say nothing about the caller.
+ */
+export function rendererErrorCallSite(error: unknown): string | undefined {
+  const frames = errorFrames(error, 40);
+  if (!frames.length) return;
+  const file = (location: string) => location.slice(0, location.indexOf(':'));
+  const caller = frames.findIndex(location => file(location) !== file(frames[0]));
+  return frames.slice(Math.max(caller, 0), Math.max(caller, 0) + 4).join(' < ').slice(0, 100);
+}
+
 export function reportRendererError(kind: ErrorKind, error: unknown, fallbackFrame?: string): void {
   const target = destination();
   if (!target || fingerprints.size >= 20) return;
   const exception = error instanceof Error ? error : undefined;
   if (exception?.name === 'AbortError') return;
-  // Keep only bounded locations in app bundles. Error messages and stack headers
-  // may include user content, credentials, URLs, or local paths.
-  const frames: string[] = [];
-  for (const match of (exception?.stack?.slice(0, 4096) ?? '').matchAll(/((?:https?:\/\/|file:\/\/)[^\s()]+):(\d+):(\d+)/g)) {
-    const location = frame(match[1], match[2], match[3]);
-    if (location && frames.length < 8) frames.push(location);
-  }
+  const frames = errorFrames(error, 8);
   if (!frames.length && fallbackFrame) frames.push(fallbackFrame);
   if (!frames.length) return;
 
