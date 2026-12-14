@@ -8,7 +8,8 @@ import { prepareSelectedUserModelConnection, hasUserModelConnectionBroker, resol
 import { currentModelOwner, userModelConnections } from './user-model-connections';
 import { selectedConsumerVoiceConnection } from './consumer-voice-connections';
 import { isNativeCodexConnection } from './native-codex-connection';
-import { readCustomerModelCatalog } from './customer-model-catalog';
+import { hasCustomerModelCatalog, guestManagedPoolServesModel, readCustomerModelCatalog } from './customer-model-catalog';
+import { AGLIT_ACCOUNT_POOL_CONNECTION_ID, aglitAccountPoolConnections } from './aglit-account-pool-connection';
 import { validateModelOperation } from '../../routers/model-connections-router';
 
 export async function readAgentModelCatalog(storageManager: FileStorageManager,employeeId:string,options:{useModelProxy?:boolean;connectionId?:string|null;localOnly?:boolean},assertCurrent:()=>Promise<unknown>) {
@@ -25,9 +26,19 @@ export async function readAgentModelCatalog(storageManager: FileStorageManager,e
   let voiceConnectionId: string | null = null;
   let selectedConnectionId: string | null = typeof query.connectionId === 'string'
     ? query.connectionId : settings?.chatEndpointId || null;
-  let catalog = hasUserModelConnectionBroker() ? null : await readCustomerModelCatalog();
+  const managedGuest = hasCustomerModelCatalog() && process.env.AGLIT_LOCAL_GUEST === '1';
+  const [managedPool] = managedGuest && (!selectedConnectionId || selectedConnectionId === AGLIT_ACCOUNT_POOL_CONNECTION_ID)
+    ? await aglitAccountPoolConnections({ userDataPath: storageManager.userDataPath, assertOwner: assertCurrent })
+    : [];
+  const poolModels = managedPool?.models.map(({ id, name, provider }) => ({ id, name, provider }));
+  let catalog = poolModels?.length
+    ? { models: poolModels, defaultModel: poolModels.find(model => model.id === settings?.chatModel)?.id ?? poolModels[0].id }
+    : hasUserModelConnectionBroker() ? null : await readCustomerModelCatalog(selectedConnectionId ?? undefined);
   proxyingEnabled = Boolean(catalog);
-  if (hasUserModelConnectionBroker()) {
+  if (poolModels?.length) {
+    selectedConnectionId = AGLIT_ACCOUNT_POOL_CONNECTION_ID;
+    useModelProxy = true;
+  } else if (hasUserModelConnectionBroker()) {
     const snapshot = await (await userModelConnections(storageManager)).snapshot(undefined, undefined, { localOnly: options.localOnly });
     proxyingEnabled = snapshot.proxying_enabled;
     accounts = snapshot.connections;
@@ -61,18 +72,23 @@ export async function saveAgentModelSelection(storageManager:FileStorageManager,
   const saved = agent.providerSettings;
   const requestedConnection = input.connectionId === null ? undefined : input.connectionId ?? (saved?.chatProvider === input.provider ? saved?.chatEndpointId : undefined);
   await prepareSelectedUserModelConnection(storageManager);
-  const connectionId=hasUserModelConnectionBroker()?await resolveUserModelConnectionId(storageManager,input.provider,true,requestedConnection):undefined;
-  const catalog = await readCustomerModelCatalog(connectionId);
+  const managedPool = hasCustomerModelCatalog() && process.env.AGLIT_LOCAL_GUEST === '1'
+    && requestedConnection === AGLIT_ACCOUNT_POOL_CONNECTION_ID;
+  if (managedPool && !await guestManagedPoolServesModel(storageManager, input.provider, input.model))
+    throw Error('Selected model is unavailable for the enrolled team');
+  const connectionId = managedPool ? AGLIT_ACCOUNT_POOL_CONNECTION_ID
+    : hasUserModelConnectionBroker() ? await resolveUserModelConnectionId(storageManager,input.provider,true,requestedConnection) : undefined;
+  const catalog = managedPool ? null : await readCustomerModelCatalog(connectionId);
   if (catalog && !catalog.models.some(model => model.id === input.model && model.provider === input.provider))
     throw Error('Selected account model unavailable');
-  if (!catalog && nativeScope) throw Error('Connected account model required');
+  if (!catalog && nativeScope && !managedPool) throw Error('Connected account model required');
   await assertCurrent();
-  const connection = connectionId
+  const connection = connectionId && !managedPool
     ? (await (await userModelConnections(storageManager)).snapshot(input.model, { connectionId, provider: input.provider }))
         .connections.find(value => value.id === connectionId)
     : undefined;
   const selection = { chatProvider: input.provider, chatModel: input.model,
-    useModelProxy: connection ? !isNativeCodexConnection(connection, input.model) : false,
+    useModelProxy: managedPool || (connection ? !isNativeCodexConnection(connection, input.model) : false),
     chatEndpointId: connectionId ?? requestedConnection ?? '' };
   await employeeManagementService.updateAgent(employeeId, {
     providerSettings: { ...agent.providerSettings, ...selection },
