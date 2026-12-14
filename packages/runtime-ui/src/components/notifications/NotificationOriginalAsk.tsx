@@ -93,7 +93,7 @@ async function readChatAsk(scope: OriginScope, signal: AbortSignal, getChat: Rea
     const response = await getChat(sessionId, employeeId, {
       includeMessages: true, includeToolExecutions: false, messageLimit: 50, messageOffset, messageCursor,
       historyHandoffId, compactHistory: historyHandoffId ? true : undefined,
-    }, deviceId, { signal, revalidateAuthorization: true, notificationRead: !historyHandoffId, timeoutMs: 10_000 });
+    }, deviceId, { signal, revalidateAuthorization: true, notificationRead: true, timeoutMs: 10_000 });
     const conversation = resolveRuntimeChatConversation(response);
     if (response.success === false || !conversation?.sessionContext || conversation.id !== sessionId || conversation.employeeId !== employeeId ||
         !customerHostChatDeviceMatches(deviceId, conversation.sessionContext.deviceId, conversation.employeeId) ||
