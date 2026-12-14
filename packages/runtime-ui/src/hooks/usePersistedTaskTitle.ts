@@ -124,6 +124,9 @@ const usePersistedTaskPresentationQuery = ({
     queryKey,
     enabled: canRead && isVisible,
     staleTime: 30_000,
+    // Consumers read only these fields. The result is spread below, which would otherwise
+    // subscribe every chat header to each background refresh starting and finishing.
+    notifyOnChangeProps: ['data', 'error', 'isLoading', 'isPending'],
     refetchInterval: false,
     refetchIntervalInBackground: false,
     retry: identity.remote ? false : 1,
