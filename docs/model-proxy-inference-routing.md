@@ -123,8 +123,9 @@ pool, with the pool's membership, selection, stickiness and failover.
   stored on the requesting computer. While no current sign-in is found, the host's
   Claude connection is not shareable: it is left out of the catalog other computers
   receive and requests for it are refused.
-- **Bounds.** Request body: 32 MB (answered 413). The host runs at most 8 shared Claude
-  requests at once (answered 429; Claude Code retries). One request lasts at most five
+- **Bounds.** Request body: 32 MB (answered 413). The host sets no limit on
+  simultaneous shared Claude requests; Anthropic's own limits apply and its 429 is passed
+  through and logged on the host. One request lasts at most five
   minutes, the existing bound of the device channel. When Claude Code stops or the chat
   is cancelled, the loopback request closes, the channel request aborts and the host
   aborts the Anthropic call. The host re-checks publication every second and aborts on
