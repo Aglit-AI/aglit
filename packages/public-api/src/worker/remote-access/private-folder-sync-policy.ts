@@ -17,7 +17,8 @@ export async function permitsSignedPeerRequest(
   // Every refusal here reaches the computer as a bare 403 device_forbidden. Say which check
   // refused it: on 2026-12-14 a teammate's grant renewal stayed refused with nothing to read.
   const deny = (reason: string): false => {
-    console.log('[remote-auth] Signed peer request denied', { reason, source: computerId, target: targetId, path: url.pathname });
+    // One line of JSON: the packaged server forwards only single-string marker lines.
+    console.log('[remote-auth] Signed peer request denied ' + JSON.stringify({ reason, source: computerId, target: targetId, path: url.pathname }));
     return false;
   };
   const bootstrap = url.pathname === '/remote-access/api/auth';
