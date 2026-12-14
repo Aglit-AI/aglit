@@ -2240,11 +2240,15 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
   const composerAttachmentKey = useAttachmentStorageKey(composerAttachmentSessionId, effectiveRemoteDeviceId);
   const pendingDraftAttachmentKey = useAttachmentStorageKey(PENDING_NEW_CHAT_SESSION_KEY, effectiveRemoteDeviceId);
   const requestedProjectEmployeeId = installedLaunchEmployeeId || sessionLaunchEmployeeId || employeeId;
-  // Project arguments must use the same admitted device owner as their transport,
-  // not the template that can be present while New Chat is bootstrapping.
+  // The local phone skips desktop employee discovery. Bind Projects to
+  // the phone only while both identities still match its native bridge.
+  const localProjectOwner = isProjectsSurface && !nativePeer && isMobileNativeRuntimeView()
+    ? (effectiveRemoteDeviceId && effectiveRemoteDeviceId === mobileNativeRuntimeDeviceId() &&
+        nativeAgent && nativeAgent.id === mobileNativeRuntimeEmployeeId() ? nativeAgent.id : null)
+    : installedLocalEmployeeId;
   const projectEmployeeId = isRemoteScopedRoute && !remoteScopeAuthReady ? null
     : isProjectsSurface || requestedProjectEmployeeId === ROOT_EMPLOYEE_ID
-      ? (isRemoteScopedRoute ? deviceDesktopEmployeeId : installedLocalEmployeeId)
+      ? (isRemoteScopedRoute ? deviceDesktopEmployeeId : localProjectOwner)
       : requestedProjectEmployeeId;
   const projectDeviceId = isProjectsSurface ? effectiveRemoteDeviceId : selectedLiveStreamDeviceId;
   const newChatProjectScope = JSON.stringify([submissionAccount, effectiveRemoteDeviceId ?? 'local', projectEmployeeId, isProjectsSurface ? projectEmployeeId : selectedEmployee.id]);
