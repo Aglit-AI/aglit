@@ -18,22 +18,28 @@ export function useRemoteRouteBootstrapState(routeKey: string) {
   }
   const setIsInitializing = useCallback((initializing: boolean) => {
     const routeKey = currentRouteKey.current;
-    setState(current => ({
-      routeKey,
-      pending: false,
-      initializing,
-      error: current.routeKey === routeKey ? current.error : null,
-    }));
+    // Callers repeat this on every connection check. An identical object would still
+    // redraw the whole page (every open chat card, about every two seconds).
+    setState(current => current.routeKey === routeKey && !current.pending && current.initializing === initializing
+      ? current
+      : {
+          routeKey,
+          pending: false,
+          initializing,
+          error: current.routeKey === routeKey ? current.error : null,
+        });
   }, []);
   const setError = useCallback((action: SetStateAction<string | null>) => {
     const routeKey = currentRouteKey.current;
     setState(current => {
       const error = current.routeKey === routeKey ? current.error : null;
+      const nextError = typeof action === 'function' ? action(error) : action;
+      if (current.routeKey === routeKey && !current.pending && current.error === nextError) return current;
       return {
         routeKey,
         pending: false,
         initializing: current.routeKey === routeKey ? current.initializing : true,
-        error: typeof action === 'function' ? action(error) : action,
+        error: nextError,
       };
     });
   }, []);
