@@ -247,7 +247,13 @@ export async function requestPrivateDevice(deps: {
       held.challenge = undefined;
       held.challengeExpiresAt = undefined;
     }
-    const refusalKey = enrollmentRefusalKey(deps.endpoint.device_id, signingPublicKey);
+    // A peer-issued renewal and a certificate issued by the destination can
+    // use the same signing key. Only the latter gets its own retry window,
+    // matching the receiver's revocation check. Never log the certificate.
+    const key = enrollmentRefusalKey(deps.endpoint.device_id, signingPublicKey);
+    const refusalKey = enrollment?.issuerDeviceId === deps.endpoint.device_id
+      ? createHash('sha256').update(enrollment.signature).digest('hex') + ':' + key
+      : key;
     if (enrollment && !authentication && !options?.foreground && isEnrollmentRefused(refusalKey))
       throw Error('Private device authentication denied (HTTP 401: enrollment_pairing_required) key ' +
         refusalKey.slice(refusalKey.lastIndexOf(':') + 1) + '; not retried for 10 minutes');
