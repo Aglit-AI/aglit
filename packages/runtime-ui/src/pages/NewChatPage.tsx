@@ -2240,20 +2240,25 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
   const composerAttachmentKey = useAttachmentStorageKey(composerAttachmentSessionId, effectiveRemoteDeviceId);
   const pendingDraftAttachmentKey = useAttachmentStorageKey(PENDING_NEW_CHAT_SESSION_KEY, effectiveRemoteDeviceId);
   const requestedProjectEmployeeId = installedLaunchEmployeeId || sessionLaunchEmployeeId || employeeId;
-  // The local phone skips desktop employee discovery. Bind Projects to
-  // the phone only while both identities still match its native bridge.
-  const localProjectOwner = isProjectsSurface && !nativePeer && isMobileNativeRuntimeView()
-    ? (effectiveRemoteDeviceId && effectiveRemoteDeviceId === mobileNativeRuntimeDeviceId() &&
-        nativeAgent && nativeAgent.id === mobileNativeRuntimeEmployeeId() ? nativeAgent.id : null)
-    : installedLocalEmployeeId;
+  // The composer and Projects must use the same admitted phone identity.
+  // A template or a restored route can precede the actual native employee.
+  const localPhone = !nativePeer && useLocalDesktopTransport && isMobileNativeRuntimeView();
+  const phoneOwner = localPhone && effectiveRemoteDeviceId && effectiveRemoteDeviceId === mobileNativeRuntimeDeviceId() &&
+    nativeAgent && nativeAgent.id === mobileNativeRuntimeEmployeeId() ? nativeAgent.id : null;
   const projectEmployeeId = isRemoteScopedRoute && !remoteScopeAuthReady ? null
+    : localPhone ? phoneOwner
     : isProjectsSurface || requestedProjectEmployeeId === ROOT_EMPLOYEE_ID
-      ? (isRemoteScopedRoute ? deviceDesktopEmployeeId : localProjectOwner)
+      ? (isRemoteScopedRoute ? deviceDesktopEmployeeId : installedLocalEmployeeId)
       : requestedProjectEmployeeId;
-  const projectDeviceId = isProjectsSurface ? effectiveRemoteDeviceId : selectedLiveStreamDeviceId;
+  const projectDeviceId = isProjectsSurface || localPhone ? effectiveRemoteDeviceId : selectedLiveStreamDeviceId;
   const newChatProjectScope = JSON.stringify([submissionAccount, effectiveRemoteDeviceId ?? 'local', projectEmployeeId, isProjectsSurface ? projectEmployeeId : selectedEmployee.id]);
   const projectScopeKey = isProjectsSurface ? `code:${newChatProjectScope}` : newChatProjectScope;
-  const [selectedProjectDirectory, selectProjectDirectory, registeredProjects, projectPreferenceError, projectDirectoryLabel, clearDraftProject, registeredProjectId, registeredProjectSource, projectIdToRemember] = useNewChatProjectDirectory(projectScopeKey, {employeeId: projectEmployeeId, deviceId: projectDeviceId, teamId: selectedEmployee.teamId || undefined, reviewOnly: isProjectsSurface});
+  const [selectedProjectDirectory, selectProjectDirectory, registeredProjects, projectPreferenceError, projectDirectoryLabel, clearDraftProject, registeredProjectId, registeredProjectSource, projectIdToRemember] = useNewChatProjectDirectory(projectScopeKey, {
+    // A restored chat uses its saved workspace. Avoid probing every paired
+    // computer for a hidden composer unless the user opens Projects.
+    employeeId: localPhone && concreteRouteSessionId && !isProjectsSurface ? null : projectEmployeeId,
+    deviceId: projectDeviceId, teamId: selectedEmployee.teamId || undefined, reviewOnly: isProjectsSurface,
+  });
   const projectOncallKey = `aglit.project-oncall.v2:${JSON.stringify([submissionAccount ?? getRemoteUserEmail(), registeredProjectId ?? selectedProjectDirectory])}`;
   const projectTargetKey = JSON.stringify([projectOncallKey, projectEmployeeId, projectDeviceId, selectedEmployee.teamId, selectedProjectDirectory,
     registeredProjectSource?.device_id, registeredProjectSource?.employee_id]);
@@ -2565,7 +2570,10 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
   // including the web employee chat route (/chats?employeeId=...). 6ca3b89bb3 had
   // skipped that feed on the empty composer, which left New Chat with no desktop
   // at all; Allen asked for it back (2026-11-29).
-  const allowAutomaticDesktopPreview = true;
+  // Streaming the phone's own desktop back into its WebView keeps a
+  // capture, encoder and renderer running even underneath the project picker.
+  const directPhoneDesktop = phoneOwner && !isRemoteLaunchedDesktopView ? mobileNativeRuntimeBridge() : null;
+  const allowAutomaticDesktopPreview = !directPhoneDesktop?.openComputer;
   const embeddedLiveStream = React.useMemo(
     () =>
       (isRemoteScopedRoute ? desktopLiveStream : null) ??
@@ -5160,8 +5168,10 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
       !fullscreenLiveStreamId &&
       !isMobileEmbeddedNewChat
   );
+  const showPhoneDesktopLauncher = Boolean(directPhoneDesktop?.openComputer && !rightChatPanelOpen &&
+    !participantPrimaryStream && !fullscreenLiveStreamId && !employeeConnectionPending && !companionPaneVisible);
   const hasVisibleStreamSurface =
-    showVmStreamStage && Boolean(hasPrimaryStreamStageSurface || participantPrimaryStream) && !showConversationTextOnly;
+    showVmStreamStage && Boolean(hasPrimaryStreamStageSurface || participantPrimaryStream || showPhoneDesktopLauncher) && !showConversationTextOnly;
   // Collapsed chats still leave a row of bars along the bottom that the composer must clear.
   const windowedChatsPresent = useWebChatDockStore(state => state.chats.length > 0);
   // Collapsed (minimized) windowed chats leave the stream free, so only expanded ones count.
@@ -5567,6 +5577,19 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                   </div>
                 )}
                 <div className={`h-full min-h-0 w-full ${employeeConnectionPending ? 'invisible pointer-events-none' : ''}`} inert={employeeConnectionPending}>
+                  {showPhoneDesktopLauncher ? (
+                    <button type="button"
+                      className="flex h-full w-full flex-col items-center justify-center gap-3 text-white focus-visible:outline focus-visible:-outline-offset-4"
+                      style={{ background: 'linear-gradient(135deg, #17384e, #295977 58%, #17384e)' }}
+                      onClick={() => {
+                        if (mobileNativeRuntimeBridge() !== directPhoneDesktop || mobileNativeRuntimeEmployeeId() !== phoneOwner ||
+                            mobileNativeRuntimeDeviceId() !== effectiveRemoteDeviceId || !directPhoneDesktop?.openComputer) return;
+                        void directPhoneDesktop.openComputer().catch(() => showError('Could not open this phone’s desktop.'));
+                      }}>
+                      <Monitor className="h-9 w-9" aria-hidden="true" />
+                      <span className="rounded-full bg-black/35 px-4 py-2 text-sm font-medium">Open Mini Computer</span>
+                    </button>
+                  ) : (
                   <AssignedDeviceSelectorHostContext.Provider value={deviceSelectorHost}>
                     <NewChatFocusedStreamStage
                       avatarMonitorActive={Boolean(avatarMonitorTarget)}
@@ -5644,6 +5667,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                       }}
                     />
                   </AssignedDeviceSelectorHostContext.Provider>
+                  )}
                 </div>
                 {showStreamChatWorkspaceActions && !employeeConnectionPending ? (
                   <StreamChatWorkspaceActions
@@ -5702,7 +5726,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                           localTransport={useLocalDesktopTransport} onSelect={chatDesktopParticipants.setSelectedId} />
                       ) : undefined}
                       key={projectScopeKey}
-                      employeeId={installedLaunchEmployeeId || sessionLaunchEmployeeId || employeeId}
+                      employeeId={localPhone ? projectEmployeeId ?? '' : requestedProjectEmployeeId}
                       deviceId={effectiveRemoteDeviceId ?? undefined}
                       teamId={selectedEmployee.teamId || undefined}
                       teamName={selectedEmployee.label}

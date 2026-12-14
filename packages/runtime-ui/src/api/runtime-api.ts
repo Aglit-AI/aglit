@@ -2171,7 +2171,11 @@ const makeRequest = async <T>(
     if (!response.ok) {
       const failure = await response.json().catch(() => null);
       const detail = typeof failure?.error === 'string' && failure.error.length <= 1000 ? failure.error.trim() : '';
-      throw Object.assign(new Error('Native runtime request failed (' + response.status + ')' + (detail ? ': ' + detail : '')), { status: response.status });
+      // Identify the refused operation without exposing a path, session or payload.
+      const route = new URL(path, 'https://native-runtime.invalid').pathname.replace(/^\/(?:remote-access\/)?api\//, '/');
+      const operation = matchPrivateTerminalRoute(method.toUpperCase(), route)?.operationId;
+      const label = operation ? 'Mini Computer · ' + operation : 'Mini Computer request';
+      throw Object.assign(new Error(label + ' failed (' + response.status + ')' + (detail ? ': ' + detail : '')), { status: response.status });
     }
     return response.status === 204 ? undefined as T : response.json() as Promise<T>;
   }
