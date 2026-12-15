@@ -3101,7 +3101,15 @@ export class RuntimeGenerationSupervisor {
         }).finally(() => { this.activeHealthMonitorInFlight = false; });
         return;
       }
-      if (!active || active.status === 'starting') return;
+      if (!active) {
+        // A failed replacement has no relay or SDK socket left to trigger recovery.
+        // Only revive a previously serving app, never bootstrap an idle supervisor.
+        if (this.options.autostartGeneration !== false && this.state.lastPromotedGeneration) {
+          this.maybeRecoverMissingActiveGeneration('background health monitor');
+        }
+        return;
+      }
+      if (active.status === 'starting') return;
       const activePid = active.pid;
       this.activeHealthMonitorInFlight = true;
       void this.checkGenerationHealth(active, {
@@ -4631,7 +4639,7 @@ export class RuntimeGenerationSupervisor {
 
   private async ensureActiveGeneration(
     reason: string,
-    options: { resetRestartLimiter?: boolean } = {}
+    options: { resetRestartLimiter?: boolean; automatic?: boolean } = {}
   ): Promise<void> {
     if (this.isClosing || this.ordinaryQuitReserved() || this.getActiveGeneration() || this.promotionInFlightGenerationId) {
       return;
@@ -4643,6 +4651,11 @@ export class RuntimeGenerationSupervisor {
       return this.activeRecoveryPromise;
     }
     if (await this.startInitialDesktopSetup()) return;
+
+    // Setup can yield to another request, a release handoff or an explicit quit.
+    if (this.activeRecoveryPromise) return this.activeRecoveryPromise;
+    if (this.getActiveGeneration() || this.recoverySuspended()) return;
+    if (options.automatic && !this.recordActiveRestartAttempt()) return;
 
     if (options.resetRestartLimiter) {
       this.activeRestartAttempts = [];
@@ -4775,8 +4788,15 @@ export class RuntimeGenerationSupervisor {
     return isRuntimeExecutionReady(health);
   }
 
+  private recoverySuspended(): boolean {
+    return this.isClosing || this.isStandby || this.stateWritesFrozen || this.ordinaryQuitReserved() ||
+      Boolean(this.promotionInFlightGenerationId) || controllerAdoptions.has(this) ||
+      updateRetirements.has(this) || generationSpawnsInFlight.has(this) || initialDesktopSetups.has(this);
+  }
+
   private maybeRecoverMissingActiveGeneration(reason: string): void {
-    if (initialStartupSupervisors.has(this) || this.isClosing || this.ordinaryQuitReserved() || this.getActiveGeneration() || this.activeRecoveryPromise || this.promotionInFlightGenerationId) {
+    if (initialStartupSupervisors.has(this) || this.recoverySuspended() ||
+        this.getActiveGeneration() || this.activeRecoveryPromise) {
       return;
     }
     if (this.repairMissingActiveGeneration(reason)) {
@@ -4785,7 +4805,10 @@ export class RuntimeGenerationSupervisor {
     if (now() - this.lastMissingActiveRecoveryAt < MISSING_ACTIVE_RECOVERY_RETRY_MS) {
       return;
     }
-    void this.ensureActiveGeneration(reason);
+    this.lastMissingActiveRecoveryAt = now();
+    void this.ensureActiveGeneration(reason, { automatic: true }).catch(error => {
+      console.warn('[DeploySupervisor] Missing runtime recovery failed:', error);
+    });
   }
 
   private shouldRecoverActiveGenerationAfterHealthFailure(
@@ -4917,6 +4940,10 @@ export class RuntimeGenerationSupervisor {
     // restores task scheduling and request routing atomically. The previous process is labeled
     // draining only for the bounded swap grace so already-proxied sockets can finish.
     const healthyFallback = await this.selectHealthyFallbackGeneration(failedGeneration.id, 'both');
+    if (this.activeRecoveryPromise) return this.activeRecoveryPromise;
+    if (this.recoverySuspended()) return;
+    const selected = this.getActiveGeneration();
+    if (selected && selected !== failedGeneration) return;
     if (healthyFallback && this.state.activeGenerationId === failedGeneration.id) {
       console.warn(
         `[DeploySupervisor] Active generation ${failedGeneration.id} ${reason}; promoting healthy fallback ${healthyFallback.id}`
@@ -5581,8 +5608,13 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     }
     generation.status = 'failed';
     generation.stoppedAt = now();
-    generation.lastError =
-      generation.lastError || 'Generation did not become execution-ready before timeout';
+    // The exit handler runs during termination and replaces lastError with the
+    // child's exit code. Keep the actual readiness failure for the recovery log.
+    const health = generation.lastHealth;
+    const failure = 'Generation readiness timed out after ' + timeoutMs + 'ms' +
+      ' (main=' + health?.mainOk + ', remote=' + health?.remoteOk +
+      ', process=' + (health?.processStartup?.state ?? 'unknown') + ')';
+    generation.lastError = failure;
     const child = this.children.get(id);
     if(generation.developmentEntryPath){
       if(child&&child.exitCode===null&&child.signalCode===null)await terminateProcessTree(child.pid);
@@ -5590,8 +5622,9 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       await terminateProcessTree(child?.pid || generation.pid);
       this.children.delete(id);
     }
+    generation.lastError = failure;
     this.persistState();
-    throw new Error(generation.lastError);
+    throw new Error(failure);
   }
 
   private failGeneration(id: string, error: unknown): RuntimeGeneration | null {
