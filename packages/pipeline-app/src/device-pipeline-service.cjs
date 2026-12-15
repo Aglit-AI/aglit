@@ -1442,6 +1442,11 @@ function createDevicePipelineService(options = {}) {
     const position=openRunIds(value).indexOf(run.id);
     const newer=openRunIds(value).slice(0,Math.max(0,position)).map(id=>{try{return getRunRecord(value.id,id);}catch{return null;}})
       .filter(item=>item&&!item.deployment);
+    // Once a run has started, its ungated stages finish: newer commits queue behind
+    // it and only the newest runs next. Cancelling started runs for every merge kept
+    // the iOS lane (about 40 minutes on Brian) from ever reaching TestFlight on
+    // 2026-12-14. Runs that never started still close for the newer commit.
+    const started=run.commands.some(item=>item.attempts.length>0);
     for(const node of run.nodes){
       if(run.deployment?.stage===node.key)continue;
       const command=run.commands.find(item=>item.id===node.key);
@@ -1466,6 +1471,7 @@ function createDevicePipelineService(options = {}) {
         return theirs.status==='pending'&&plan.needs.every(key=>other.commands.find(item=>item.id===key)?.status==='succeeded');
       });
       if(!reached)continue;
+      if(started&&(value.gates[node.key]??node.enabledByDefault)!==false&&node.manualApproval!==true)continue;
       if(queuedOnRunner){
         command.cancelRequestedAt=now();
         command.cancelRequestedBy={kind:'unknown',via:'latest-wins',at:command.cancelRequestedAt};
