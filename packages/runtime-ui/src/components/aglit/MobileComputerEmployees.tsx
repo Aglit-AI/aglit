@@ -5,8 +5,16 @@ import { resolveEmployeeDesktopPreview } from './EmployeeStreamThumbnail';
 import { getMobileComputersBridge, parseMobileRemoteEmployeeSelection, type MobileComputerPage, type MobileComputersBridge, type MobileRemoteEmployee } from '../../../../host-setup-shared/src/contracts/mobile-computers';
 import { ComputerEmployeeOptions, type ComputerEmployeeOption, type ComputerEmployeeSource } from './ComputerEmployeeOptions';
 
-const remoteOptions = new WeakMap<MobileComputersBridge, ComputerEmployeeOption[]>();
-const localOptions = new WeakMap<MobileComputersBridge, ComputerEmployeeOption[]>();
+// The phone reinstalls its bridge (a new object) when an employee is selected. Keying the last
+// lists by that object showed an empty list without thumbnails after each switch, so they are kept
+// per signed-in phone instead: its This Phone employee belongs to one account.
+const lastOptions = { key: undefined as string | undefined, local: undefined as ComputerEmployeeOption[] | undefined, remote: undefined as ComputerEmployeeOption[] | undefined };
+const cachedOptions = (bridge: MobileComputersBridge, kind: 'local' | 'remote', value?: ComputerEmployeeOption[]) => {
+  const key = bridge.initialLocalEmployee?.id ?? '';
+  if (lastOptions.key !== key) Object.assign(lastOptions, { key, local: undefined, remote: undefined });
+  if (value) lastOptions[kind] = value;
+  return lastOptions[kind];
+};
 
 function validateLocalPage(page: MobileComputerPage) {
   if (!page || Object.keys(page).some(key => !['computers', 'nextCursor'].includes(key)) || !Array.isArray(page.computers) || page.computers.length > 100 ||
@@ -51,12 +59,12 @@ export function MobileComputerEmployees({ onClose, includeRemote = true, showLoc
       label: 'This Phone',
       single: true,
       backgroundRefresh: true,
-      initialComputers: localOptions.get(bridge) ?? (initial ? [{ id: initial.id, name: initial.name }] : []),
+      initialComputers: cachedOptions(bridge, 'local') ?? (initial ? [{ id: initial.id, name: initial.name }] : []),
       async list() {
         const page = validateLocalPage(await bridge.list());
         const only = page.computers.find(computer => computer.canSelect !== false) ?? page.computers[0];
         const computers = only ? [{ ...only, canDelete: false, name: only.id === 'legacy' && only.name === 'This phone' ? 'Lucas' : only.name }] : [];
-        localOptions.set(bridge, computers);
+        cachedOptions(bridge, 'local', computers);
         return { computers };
       },
       ...(showLocalManagement && bridge.create && !bridge.listOther ? { create: () => bridge.create!() } : {}),
@@ -79,14 +87,14 @@ export function MobileComputerEmployees({ onClose, includeRemote = true, showLoc
       label: 'Computers',
       grouped: true,
       backgroundRefresh: true,
-      initialComputers: remoteOptions.get(bridge),
+      initialComputers: cachedOptions(bridge, 'remote'),
       async list() {
         const page = await bridge.listRemote!({ includeConnectionWarnings: true });
         if (!page || !Array.isArray(page.employees) || page.employees.length > 1000) throw new Error('Remote employee list unavailable');
         const employees = page.employees.map(readRemoteEmployee).filter(employee => employee !== null);
         if (page.employees.length && !employees.length) throw new Error('Remote employee list unavailable');
         const computers = employees.map(employee => ({ id: employee.id, hostDeviceId: employee.id, name: employee.name, group: employee.team, connectionWarning: employee.connectionWarning && employeeConnectionWarnings[employee.connectionWarning], canDelete: Boolean(bridge.removeRemote), desktopPreview: resolveEmployeeDesktopPreview({ deviceId: employee.id, deviceName: employee.name, lastDesktopFrameUrl: employee.lastDesktopFrameUrl, lastDesktopFrameUpdatedAt: employee.lastDesktopFrameUpdatedAt }).src ?? undefined, platform: employee.platform }));
-        remoteOptions.set(bridge, computers);
+        cachedOptions(bridge, 'remote', computers);
         return { computers };
       },
       removalKind: 'registration',

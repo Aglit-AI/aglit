@@ -82,11 +82,12 @@ export function ComputerEmployeeOptions({ source, onClose, inventory }: { source
   return <section aria-label={source.label} className="space-y-1">
     {!source.grouped && <h3 className="px-3 pb-1 pt-3 text-xs font-semibold text-[var(--aglit-color-secondary)]">{source.label}</h3>}
     {!source.backgroundRefresh && busy && !computers.length && <p role="status" className="px-3 py-2 text-xs text-[var(--aglit-color-secondary)]">Loading employees…</p>}
-    {Array.from(computers.reduce((groups, computer) => {
+    {/* Employees are listed by name, and teams by name, everywhere this list appears. */}
+    {Array.from([...computers].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true })).reduce((groups, computer) => {
       const label = source.grouped ? computer.group || 'Other computers' : '';
       groups.set(label, [...(groups.get(label) || []), computer]);
       return groups;
-    }, new Map<string, ComputerEmployeeOption[]>())).map(([label, options]) => <div key={label}>
+    }, new Map<string, ComputerEmployeeOption[]>())).sort(([a], [b]) => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true })).map(([label, options]) => <div key={label}>
     {label && <h3 className="px-3 pb-1 pt-3 text-xs font-semibold text-[var(--aglit-color-secondary)]">{label}</h3>}
     {options.map(computer => <div key={computer.id} className="group flex items-center gap-2 rounded-xl px-3 py-2 hover:bg-[var(--aglit-color-raised)]">
       <button type="button" disabled={busy || computer.canSelect === false} onClick={() => void act(computer.id)} className="flex min-h-12 min-w-0 flex-1 items-center gap-3 text-left text-sm font-semibold text-[var(--aglit-color-text)] disabled:opacity-50">
