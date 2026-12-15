@@ -44,8 +44,4 @@ export function installerCommand(platform: 'windows' | 'mac', stagingRelease = s
 }
 
 const platform = typeof navigator !== 'undefined' && /Windows/i.test(navigator.userAgent) ? 'windows' : 'mac';
-/** The visitor's own system, or Mac when it is neither (a phone or tablet). */
-export const CLI_INSTALL_PLATFORM: 'windows' | 'mac' = platform;
-/** A deployment that sets its own command has one command for every system. */
-export const CLI_INSTALL_HAS_PLATFORMS = !(installOverride && !stagingOverride);
-export const CLI_INSTALL_COMMAND = CLI_INSTALL_HAS_PLATFORMS ? installerCommand(platform) : installOverride;
+export const CLI_INSTALL_COMMAND = installOverride && !stagingOverride ? installOverride : installerCommand(platform);

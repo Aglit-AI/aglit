@@ -40,7 +40,7 @@ import './HomeAppearance.css';
 import aglitWordmark from '../../../runtime-ui/src/components/aglit/aglit-wordmark.svg?inline';
 import { cliSetup, homeMarketing, webMarketingHeadline } from '../content/marketingSeo';
 import { HomeSectionDepth } from './HomeSectionDepth';
-import { HomeHeroInstallCommand, HomeHeroNavigation, HomeNextSection } from '../components/HomeHeroActions';
+import { HomeHeroInstallCommand, HomeHeroNavigation, HomeLaunchFilm, HomeNextSection } from '../components/HomeHeroActions';
 import {
   APP_CHAT_BASE_URL,
   API_BASE_URL,
@@ -1849,6 +1849,8 @@ function MarketingHomePage() {
           </div>
           <HomeNextSection id="example-workflow" label="Process Supervision" className="home-hero-next" />
         </section>
+
+        <HomeLaunchFilm />
 
         <Suspense fallback={null}><HomeProductTour onRequestDemo={() => openRequestDemoFlow('demo')} /></Suspense>
 

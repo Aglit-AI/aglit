@@ -9,7 +9,6 @@
   grid-template:
     "brand navigation" auto
     "copy copy" 1fr
-    "film film" auto
     "terrain terrain" auto
     / minmax(0, 1fr) max-content;
   width: min(100%, var(--aglit-header-max-width));
@@ -158,16 +157,6 @@
   cursor: pointer;
 }
 
-.home-hero-command .home-hero-command-os {
-  grid-auto-flow: column;
-  gap: 6px;
-  margin-left: -7px;
-  padding: 0 8px;
-  font-size: 13px;
-  font-weight: 600;
-  white-space: nowrap;
-}
-
 .home-hero-command button:hover { background: #303640; }
 
 .home-hero-command button:focus-visible,
@@ -297,7 +286,6 @@
       "brand" auto
       "copy" 1fr
       "navigation" auto
-      "film" auto
       "terrain" auto / minmax(0, 1fr);
     min-height: min(47rem, 100svh);
   }
@@ -356,17 +344,13 @@
 
 @media(max-width:767px){.home-hero-next{bottom:calc(76px + env(safe-area-inset-bottom))}}
 
-.home-hero-film {
-  position: relative;
-  z-index: 1;
-  grid-area: film;
-  width: min(100%, 52rem);
-  justify-self: center;
+.home-launch-film {
+  width: min(100% - 2rem, 64rem);
+  margin: clamp(28px, 6svh, 72px) auto clamp(20px, 4svh, 48px);
   overflow: hidden;
   border: 1px solid #292c34;
-  border-radius: 14px;
+  border-radius: 16px;
   background: #000;
   box-shadow: 0 24px 70px rgb(0 0 0 / 28%);
 }
-.home-hero-film iframe { display: block; width: 100%; aspect-ratio: 16 / 9; border: 0; }
-@media (max-width: 680px) { .home-hero-film { width: min(100%, 29rem); border-radius: 12px; } }
+.home-launch-film iframe { display: block; width: 100%; aspect-ratio: 16 / 9; border: 0; }
