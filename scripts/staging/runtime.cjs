@@ -513,6 +513,8 @@ async function start(directory,state=path.join(os.homedir(),'.aglit-ai/staging')
     res.writeHead(200,{'content-type':'application/json','cache-control':'no-store'});res.end(req.method==='HEAD'?undefined:JSON.stringify(body));return;
    }
    const file=resolveStaticFile(artifact,pathname,req);
+   // expo-updates reads a manifest without expo-protocol-version as the retired legacy format and ignores it.
+   if(file&&/^assets\/mobile-updates\/(?:ios|android)\/manifest\.json$/.test(file)){res.setHeader('expo-protocol-version','0');res.setHeader('expo-sfv-version','0');}
    if(file){await sendAsset(req,res,file);return;}
    if(sendRetained&&await sendRetained(req,res,pathname))return;
    if(recycling||stopping){res.writeHead(503,{'cache-control':'no-store','retry-after':'5'});res.end('Staging server restarting');return;}
