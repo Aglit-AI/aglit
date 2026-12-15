@@ -4,6 +4,10 @@ import { isLocalWebAppHost } from '../config';
 const GA_MEASUREMENT_ID = 'GT-KV6X9CD6';
 const GA_SCRIPT_ID = 'aglit-ga-script';
 const CONSENT_STORAGE_KEY = 'aglit_analytics_consent';
+/** Fired on window after the analytics choice changes, so every control shows the same state. */
+export const CONSENT_CHANGE_EVENT = 'aglit:analytics-consent-change';
+/** Storage key for the saved choice; other tabs see changes through the storage event. */
+export const CONSENT_STORAGE_KEY_NAME = CONSENT_STORAGE_KEY;
 const ANONYMOUS_ID_STORAGE_KEY = 'aglit_analytics_anonymous_id';
 const USER_ID_STORAGE_KEY = 'aglit_analytics_user_id';
 const ANONYMOUS_ID_COOKIE_KEY = 'aglit_analytics_anonymous_id';
@@ -596,6 +600,11 @@ export const setConsentStatus = (status: 'granted' | 'denied'): void => {
   // A browser privacy signal always wins over a stored or clicked choice.
   const effective = hasBrowserPrivacySignal() ? 'denied' : status;
   writeStorageValue(CONSENT_STORAGE_KEY, effective);
+  try {
+    window.dispatchEvent(new CustomEvent(CONSENT_CHANGE_EVENT, { detail: effective }));
+  } catch {
+    // Older browsers without CustomEvent still save the choice.
+  }
 
   if (effective === 'denied') {
     window.gtag?.('consent', 'update', {

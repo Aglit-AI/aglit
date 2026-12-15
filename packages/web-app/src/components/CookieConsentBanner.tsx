@@ -2,7 +2,13 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import { useTypedTranslation } from '../i18n';
-import { type ConsentStatus, getConsentStatus, setConsentStatus } from '../utils/analytics';
+import {
+  CONSENT_CHANGE_EVENT,
+  CONSENT_STORAGE_KEY_NAME,
+  type ConsentStatus,
+  getConsentStatus,
+  setConsentStatus,
+} from '../utils/analytics';
 
 const isEmbeddedMobileRoute = (): boolean => {
   if (typeof window === 'undefined') {
@@ -46,6 +52,23 @@ export function CookieConsentBanner() {
     if (currentStatus === 'pending') {
       setVisible(true);
     }
+    // A choice made elsewhere (Your Privacy Choices, another tab) closes the banner.
+    const sync = () => {
+      const next = getConsentStatus();
+      setStatus(next);
+      if (next !== 'pending') {
+        setVisible(false);
+      }
+    };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === null || event.key === CONSENT_STORAGE_KEY_NAME) sync();
+    };
+    window.addEventListener(CONSENT_CHANGE_EVENT, sync);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener(CONSENT_CHANGE_EVENT, sync);
+      window.removeEventListener('storage', onStorage);
+    };
   }, []);
 
   const handleAccept = () => {

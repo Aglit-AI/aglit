@@ -3,6 +3,8 @@ import { Link, useLocation } from 'react-router-dom';
 
 import { useTypedTranslation } from '../i18n';
 import {
+  CONSENT_CHANGE_EVENT,
+  CONSENT_STORAGE_KEY_NAME,
   getConsentStatus,
   hasBrowserPrivacySignal,
   setConsentStatus,
@@ -17,6 +19,20 @@ function PrivacyChoices(): React.JSX.Element {
   const { t } = useTypedTranslation();
   const [status, setStatus] = useState<ConsentStatus>(() => getConsentStatus());
   const signal = hasBrowserPrivacySignal();
+
+  // Stay in step with the cookie banner and other tabs.
+  useEffect(() => {
+    const sync = () => setStatus(getConsentStatus());
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === null || event.key === CONSENT_STORAGE_KEY_NAME) sync();
+    };
+    window.addEventListener(CONSENT_CHANGE_EVENT, sync);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener(CONSENT_CHANGE_EVENT, sync);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
 
   const choose = (next: 'granted' | 'denied') => {
     setConsentStatus(next);
