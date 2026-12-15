@@ -2135,6 +2135,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
     // computer for a hidden composer unless the user opens Projects.
     employeeId: localPhone && concreteRouteSessionId && !isProjectsSurface ? null : projectEmployeeId,
     deviceId: projectDeviceId, teamId: selectedEmployee.teamId || undefined, reviewOnly: isProjectsSurface,
+    displayKey: JSON.stringify([submissionAccount, effectiveRemoteDeviceId ?? 'local', selectedEmployee.id, isProjectsSurface]),
   });
   const projectOncallKey = `aglit.project-oncall.v2:${JSON.stringify([submissionAccount ?? getRemoteUserEmail(), registeredProjectId ?? selectedProjectDirectory])}`;
   const projectTargetKey = JSON.stringify([projectOncallKey, projectEmployeeId, projectDeviceId, selectedEmployee.teamId, selectedProjectDirectory,

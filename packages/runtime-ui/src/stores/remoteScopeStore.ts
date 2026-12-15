@@ -113,6 +113,11 @@ const readInitialRouteScope = (): {
 
 const initialRouteScope = readInitialRouteScope();
 
+// Each computer's last authenticated context for this account. Switching back to an
+// employee restores it at once, so its cached models, stream frame and lists show
+// while the new connection authenticates. Cleared with the account cache epoch.
+const contextByDevice = new Map<string, RemoteResolvedContext>();
+
 export const useRemoteScopeStore = create<RemoteScopeState>(set => ({
   cacheEpoch: 0,
   deviceId: initialRouteScope.deviceId,
@@ -133,9 +138,9 @@ export const useRemoteScopeStore = create<RemoteScopeState>(set => ({
         deviceId,
         // Readiness belongs to the old device until this device authenticates.
         authReady: false,
-        // A context without scope fields is not portable between employees. Wait for
-        // the new scope's authenticated response instead of retaining its old agent.
-        activeContext: null,
+        // A context without scope fields is not portable between employees. Restore
+        // only this device's own last context; otherwise wait for its response.
+        activeContext: (deviceId && contextByDevice.get(deviceId)) || null,
       };
     }),
   setRuntime: runtime =>
@@ -183,6 +188,8 @@ export const useRemoteScopeStore = create<RemoteScopeState>(set => ({
       }
       const nextContext = normalized;
       appliedContext = nextContext;
+      const contextDeviceId = nextContext?.deviceId?.trim() || deviceId;
+      if (nextContext && contextDeviceId && nextContext.authenticatedEmail) contextByDevice.set(contextDeviceId, nextContext);
       if (
         current.deviceId === deviceId &&
         areContextsEqual(current.activeContext, nextContext)
@@ -209,6 +216,7 @@ export const useRemoteScopeStore = create<RemoteScopeState>(set => ({
     });
   },
   bumpCacheEpoch: () => {
+    contextByDevice.clear();
     set(current => ({
       ...current,
       cacheEpoch: current.cacheEpoch + 1,

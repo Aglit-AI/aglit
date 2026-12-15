@@ -456,10 +456,10 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     onWheel,
   ]);
   const basePreservedFrameKey = buildPreservedWebRtcFrameKey(stream.sessionId, stream.streamId);
-  const preservedFrameKey =
-    mediaScopeKey && (deviceFrameKey || basePreservedFrameKey)
-      ? deviceFrameKey ?? JSON.stringify([mediaScopeKey, basePreservedFrameKey])
-      : null;
+  // A device frame key is already scoped to account, device and cache epoch, so the
+  // last frame shows during an employee switch while the new connection authenticates.
+  const preservedFrameKey = deviceFrameKey ??
+    (mediaScopeKey && basePreservedFrameKey ? JSON.stringify([mediaScopeKey, basePreservedFrameKey]) : null);
   const preservedFrameKeyRef = useRef(preservedFrameKey);
   const videoFrameKeyRef = useRef(preservedFrameKey);
   preservedFrameKeyRef.current = preservedFrameKey;

@@ -797,7 +797,15 @@ export function useMobileChatWebViewBridge(props: any) {
             : null;
         const targetRemoteDeviceId =
           requestedRemoteDeviceId ?? resolveTargetDeviceId(mountedChatTarget, activeRemoteDeviceId);
-        if (!nativeSessionScopeRef?.current?.accountId || targetRemoteDeviceId !== nativeSessionScopeRef.current.deviceId) return;
+        // An employee switch posts this request before native re-renders its scope.
+        // Wait briefly for the scope to catch up instead of leaving the page waiting out its timeout.
+        for (let waited = 0; targetRemoteDeviceId && nativeSessionScopeRef?.current?.deviceId !== targetRemoteDeviceId && waited < 5000; waited += 50) {
+          await new Promise(resolve => setTimeout(resolve, 50));
+        }
+        if (!nativeSessionScopeRef?.current?.accountId || targetRemoteDeviceId !== nativeSessionScopeRef.current.deviceId) {
+          console.warn('[mobile-remote-session] Session material request skipped', { requestedDeviceId: targetRemoteDeviceId, scopedDeviceId: nativeSessionScopeRef?.current?.deviceId ?? null });
+          return;
+        }
         let deviceRemoteSession =
           targetRemoteDeviceId && runtime.remoteSessionByDeviceRef?.current
             ? runtime.remoteSessionByDeviceRef.current[targetRemoteDeviceId]

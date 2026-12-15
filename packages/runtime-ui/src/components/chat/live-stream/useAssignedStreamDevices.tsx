@@ -22,6 +22,18 @@ import { RemoteRequestGate } from '../../../utils/remoteRequestGate';
 import { isDeviceScopedRemoteDesktopStream } from '../remoteDesktopSessionIds';
 
 const inventoryRequests = new RemoteRequestGate();
+type StreamDeviceInventory = {
+  scopeKey: string;
+  devices: RegisteredDeviceDescriptor[];
+  participants: RuntimeApi.ChatDesktopParticipant[];
+  ownerEmployeeId?: string;
+  primaryLaptopDeviceId?: string;
+};
+// Last inventory per account, session, employee and computer. Switching back to an
+// employee shows its devices at once while the refresh runs.
+const inventoryCache = new Map<string, StreamDeviceInventory>();
+const emptyInventory = (scopeKey: string): StreamDeviceInventory =>
+  inventoryCache.get(scopeKey) ?? { scopeKey, devices: [], participants: [] };
 
 /** Backend-resolved device owner, independent of the conversation's agent. */
 export function useDeviceDesktopEmployeeId(scope: {
@@ -62,13 +74,7 @@ export function useAssignedStreamDevices(scope: {
   const scopeKey = JSON.stringify([identity.key, sessionId, employeeId, deviceId]);
   const refreshInventory = useRef<(() => void) | null>(null);
   useDeviceChanges('stream-devices', () => refreshInventory.current?.(), { enabled, deviceId });
-  const [inventory, setInventory] = useState<{
-    scopeKey: string;
-    devices: RegisteredDeviceDescriptor[];
-    participants: RuntimeApi.ChatDesktopParticipant[];
-    ownerEmployeeId?: string;
-    primaryLaptopDeviceId?: string;
-  }>({ scopeKey, devices: [], participants: [] });
+  const [inventory, setInventory] = useState<StreamDeviceInventory>(() => emptyInventory(scopeKey));
   // A scope change renders before effects run. Never render the previous
   // employee's metadata during that interval.
   const registeredComputers = useRemoteBootstrapStore(state => state.remoteHeaderDevices);
@@ -100,7 +106,7 @@ export function useAssignedStreamDevices(scope: {
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     setInventory(current =>
-      current.scopeKey === scopeKey ? current : { scopeKey, devices: [], participants: [] }
+      current.scopeKey === scopeKey ? current : emptyInventory(scopeKey)
     );
     setSelection(current =>
       current.scopeKey === scopeKey && (!initialDeviceId || current.deviceId === initialDeviceId)
@@ -172,13 +178,17 @@ export function useAssignedStreamDevices(scope: {
           }
         );
         if (controller.signal.aborted) return;
-        setInventory({
+        const next: StreamDeviceInventory = {
           scopeKey,
           devices: result.devices,
           participants: result.participants ?? [],
           ownerEmployeeId: result.assignment?.employeeId ?? employeeId,
           primaryLaptopDeviceId: result.assignment?.primaryLaptopDeviceId,
-        });
+        };
+        inventoryCache.delete(scopeKey);
+        inventoryCache.set(scopeKey, next);
+        if (inventoryCache.size > 32) inventoryCache.delete(inventoryCache.keys().next().value as string);
+        setInventory(next);
         setError(null);
       } catch {
         if (!controller.signal.aborted) setError('Assigned devices are unavailable');
