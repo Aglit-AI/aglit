@@ -3702,7 +3702,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       const sourceModel = providerSource === 'request' ? requestBodyModel :
         providerSource === 'session' ? sessionConfigModel :
           providerSource === 'agent' ? agentModel : systemDefaultModel;
+      const prepareConnectionsAt = performance.now();
       await prepareSelectedUserModelConnection(storageManager);
+      const connectionsPreparedAt = performance.now();
       // Persisted system-selected models are dispatched as sessions, but retain
       // the device's model connection unless the chat explicitly overrides it.
       const useSystemConnectionSettings = sessionModelConnectionSource === 'device' ||
@@ -3788,6 +3790,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           unregisterProviderInvocation(registryStreamId);
         }
       }
+      const accountSelectedAt = performance.now();
       const directCodexConnectionId = selectedConnection?.routing_connection_id ?? selectedConnection?.id;
       const localCodexSelection = configuredCodexModel &&
         (selectedConnection?.routing_connection_id ?? directCodexConnectionId)?.startsWith('local:') &&
@@ -3800,6 +3803,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         connectionId: directCodexConnectionId,
         sourceConnectionId: selectedConnection?.source_connection_id,
       });
+      const catalogResolvedAt = performance.now();
       if (catalogSelection) {
         // The harness that runs the turn: Codex, or Claude Code for its own connection.
         effectiveProviderForAgent = catalogSelection.provider;
@@ -3903,6 +3907,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       let selectedModelForSession = effectiveModelForAgent;
       let selectedProviderTransport: 'local' | undefined;
 
+      const prepareTransportAt = performance.now();
       // Shared model connections own credentials and account selection. The
       // Codex harness talks only to the native broker; the old public inference
       // gateway and browser bearer-token forwarding are not model transports.
@@ -3947,6 +3952,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         }
       }
 
+      const transportPreparedAt = performance.now();
       // PREWARM MODE: Use minimal context for fast greeting generation
       // This reduces UPL from ~60s to ~5s by skipping expensive operations
       let memoryText: string | null = null;
@@ -4481,6 +4487,14 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         provider: effectiveProviderForAgent,
         model: effectiveModelForAgent,
         elapsedMs: Math.round(performance.now() - requestReceivedAt),
+        // Consecutive spans, including account waits. Avoid extra writes on the startup path.
+        beforeConnectionsMs: Math.round(prepareConnectionsAt - requestReceivedAt),
+        prepareConnectionsMs: Math.round(connectionsPreparedAt - prepareConnectionsAt),
+        selectAccountMs: Math.round(accountSelectedAt - connectionsPreparedAt),
+        resolveCatalogMs: Math.round(catalogResolvedAt - accountSelectedAt),
+        prepareSessionSettingsMs: Math.round(prepareTransportAt - catalogResolvedAt),
+        prepareTransportMs: Math.round(transportPreparedAt - prepareTransportAt),
+        prepareContextAndPromptMs: Math.round(performance.now() - transportPreparedAt),
         promptChars: invocationPromptForAttempt.length,
         hasOpenStreams: openStreams.length > 0,
       });
