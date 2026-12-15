@@ -80,6 +80,11 @@ async function prepare({reuseOnly=false}={}){
    'import.meta.env.VITE_PUBLIC_CHAT_BASE_URL':JSON.stringify(ORIGIN),'import.meta.env.VITE_APP_HOST':JSON.stringify(ORIGIN),'import.meta.env.VITE_DOMAIN_NAME':JSON.stringify('staging.aglit.ai'),'import.meta.env.VITE_APP_SCHEME':JSON.stringify('aglit-ai-staging'),'import.meta.env.VITE_GOOGLE_WEB_CLIENT_ID':JSON.stringify(registration.googleLoginWebClientId),'import.meta.env.VITE_APPLE_CLIENT_ID':JSON.stringify(registration.appleClientId)}}));
   const copy=spawnSync(process.execPath,[path.join(root,'packages/public-api/scripts/copy-chat-dist.cjs')],{cwd:root,stdio:'inherit',env:{...process.env,AGLIT_SKIP_DESKTOP_CHAT_BUILD:'1',AGLIT_REMOTE_ACCESS_SOURCE_DIST_DIR:renderer,AGLIT_REMOTE_ACCESS_DIST_DIR:path.join(artifact,'assets')}});
   if(copy.status!==0)throw Error('Staging renderer asset preparation failed');
+  // Phone JavaScript updates (expo-updates) are served from this website at /mobile-updates/.
+  // A failed or skipped export never blocks the website: phones keep the JavaScript they have.
+  const mobileUpdate=spawnSync(process.execPath,[path.join(root,'packages/mobile-app/scripts/export-web-update.cjs'),'--out',path.join(artifact,'assets','mobile-updates')],
+   {cwd:root,stdio:'inherit',env:process.env,timeout:20*60*1000});
+  if(mobileUpdate.status!==0)console.warn('[mobile-update] Staging phone update export did not complete; continuing without it');
   // Browser sessions return to the Console alias after OAuth on the registered account origin.
   const website=path.join(root,'packages/web-app');
   const consoleOrigin='https://console.'+new URL(registration.origin).hostname;
@@ -95,7 +100,7 @@ async function prepare({reuseOnly=false}={}){
   verifyWebsiteEnvironment(fs.readFileSync(path.join(artifact,'website/web-environment.js'),'utf8'),ORIGIN);
   for(const name of ['http-front.cjs','console-routes.generated.cjs'])fs.copyFileSync(path.join(server,'src',name),path.join(artifact,name));
   for(const name of [
-   'runtime.cjs','output-equivalence.cjs','install.cjs','transfer-custody.cjs','open-orange-package-lock.json',
+   'runtime.cjs','output-equivalence.cjs','install.cjs','transfer-custody.cjs','host-services.cjs','open-orange-package-lock.json',
    'cutover-journal.cjs',
   ])fs.copyFileSync(path.join(__dirname,name),path.join(artifact,name));
   fs.copyFileSync(path.join(root,'packages/cli/src/server-open-orange.cjs'),path.join(artifact,'open-orange.cjs'));
