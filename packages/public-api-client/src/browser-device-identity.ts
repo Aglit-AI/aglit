@@ -396,7 +396,8 @@ export async function verifyRemoteBootstrapIdentity(
     // Store only after PAKE, the session/key binding and identity signature pass.
     if (!stored) localStorage.setItem(scopeKey, fingerprint);
     await rememberClientEnrollment(payload.clientEnrollment, expected, fingerprint, pairing.binding.clientInstanceId);
-    return { verifiedIdentityFingerprint: fingerprint, identityVerifiedByUser: !stored };
+    // The code exchange above is the user's confirmation of this exact computer.
+    return { verifiedIdentityFingerprint: fingerprint, identityVerifiedByUser: true };
   }
   if (enrolledFingerprint) {
     if (stored && stored !== enrolledFingerprint)

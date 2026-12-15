@@ -186,6 +186,12 @@ export function createMobileDeviceIdentityVerifier(
           signingPublicKey: input.expected.clientSigningPublicKey, encryptionPublicKey: input.expected.clientEncryptionPublicKey,
         }) : null;
         const registeredFingerprint = input.registeredDeviceFingerprint;
+        // A saved pin that the account's signed enrollment or inventory contradicts means the
+        // computer was re-enrolled with a new key. Never accept it silently: send the user
+        // through pairing on the computer itself, which replaces the pin once they confirm.
+        const anchor = enrollmentFingerprint ?? registeredFingerprint ?? null;
+        if (input.identityVerifiedByUser !== true && existingPin && anchor && anchor !== existingPin)
+          throw Object.assign(new Error('Device identity changed'), { code: 'MOBILE_DEVICE_IDENTITY_CHANGED' });
         const candidate =
           (input.identityVerifiedByUser === true
             ? normalizeDeviceFingerprint(input.verifiedIdentityFingerprint ?? '')
@@ -226,3 +232,8 @@ export function createMobileDeviceIdentityVerifier(
 }
 
 export const verifyMobileDeviceIdentity = createMobileDeviceIdentityVerifier(SecureStore);
+
+/** Forget a removed computer's saved identity so a re-enrolled computer can pair again. */
+export async function forgetMobileDeviceIdentity(accountId: string, deviceId: string): Promise<void> {
+  await mutateIdentityPin(() => SecureStore.deleteItemAsync(mobileDeviceIdentityStorageKey(accountId, deviceId)));
+}
