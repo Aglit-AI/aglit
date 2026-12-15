@@ -1,22 +1,24 @@
+import {VoiceRoom, type VoiceEvent} from './voiceRoom';
 export type StreamPoint = { x: number; y: number };
 export type StreamViewer = { id: string; email: string | null; point: StreamPoint | null };
 export type StreamStroke = { id: string; viewerId: string; points: StreamPoint[] };
 export type StreamCollaborationState = {
   type: 'streamCollaboration'; selfId: string; ownerId: string | null;
-  distinctViewerCount?: number;
+  distinctViewerCount?: number; roomVoice?: boolean;
   viewers: StreamViewer[]; strokes: StreamStroke[];
 };
 /** Sent by older hosts to the viewer that lost control. Viewers keep watching when they get it. */
 export type StreamControlRevoked = {
   type: 'inputControlRevoked'; protocolVersion: 2; viewerSessionId: string; takenByEmail?: string; sentAt: number;
 };
-type Member = StreamViewer & { send(value: StreamCollaborationState | StreamControlRevoked): void; seenAt: number };
+type Member = StreamViewer & { send(value: StreamCollaborationState | VoiceEvent | StreamControlRevoked): void; seenAt: number };
 const point = (value: unknown): value is StreamPoint => Boolean(value && typeof value === 'object' &&
   ['x', 'y'].every(key => { const n = (value as Record<string, unknown>)[key];
     return typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= 1; }));
 
 /** One host-owned room per capture target. Identity comes from admitted signaling. */
 export class StreamCollaborationRoom {
+  private voice = new VoiceRoom();
   private members = new Map<string, Member>();
   // Count receive-only peers locally. Only participants share their identities with the room.
   private watchers = new Map<string, string | null>();
@@ -32,6 +34,7 @@ export class StreamCollaborationRoom {
     this.broadcast();
   }
   leave(id: string) {
+    this.voice.leave(id);
     if (!this.watchers.delete(id) && !this.members.delete(id)) return;
     this.strokes = this.strokes.filter(stroke => stroke.viewerId !== id);
     if (this.ownerId === id) this.ownerId = this.members.keys().next().value ?? null;
@@ -46,9 +49,15 @@ export class StreamCollaborationRoom {
     }
     if (changed) this.broadcast();
   }
-  receive(id: string, packet: Record<string, unknown>): boolean {
+  receive(id: string, packet: Record<string, unknown>, chatScope?: string): boolean {
     const member = this.members.get(id);
     if (!member) return true;
+    if (typeof packet.type === 'string' && packet.type.startsWith('room')) {
+      if (chatScope) this.voice.receive(id, chatScope, packet, event => {
+        try { member.send(event); } catch { /* Closing peer */ }
+      });
+      return true;
+    }
     if (!['streamPresence', 'streamAnnotate', 'streamClear', 'takeControl'].includes(String(packet.type))) return false;
     member.seenAt = Date.now();
     if (packet.type === 'takeControl') {
@@ -79,7 +88,7 @@ export class StreamCollaborationRoom {
     const identities = new Set(viewers.map(viewer => viewer.email ?? viewer.id));
     for (const [id, email] of this.watchers) identities.add(email ?? id);
     for (const member of this.members.values()) {
-      try { member.send({ type: 'streamCollaboration', selfId: member.id, ownerId: this.ownerId,
+      try { member.send({ type: 'streamCollaboration', roomVoice: true, selfId: member.id, ownerId: this.ownerId,
         distinctViewerCount: identities.size, viewers, strokes: this.strokes }); }
       catch { /* A closing peer must not interrupt the other viewers. */ }
     }
