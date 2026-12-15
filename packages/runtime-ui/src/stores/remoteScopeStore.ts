@@ -28,7 +28,7 @@ type RemoteScopeState = {
   }) => void;
   setAuthReady: (authReady: boolean) => void;
   applyContext: (payload: unknown) => RemoteResolvedContext | null;
-  clearContext: (forget?: boolean) => void;
+  clearContext: () => void;
   bumpCacheEpoch: () => void;
 };
 
@@ -210,19 +210,14 @@ export const useRemoteScopeStore = create<RemoteScopeState>(set => ({
     });
     return appliedContext;
   },
-  clearContext: (forget = false) => {
-    if (forget) contextByDevice.clear();
+  clearContext: () => {
     set(current => {
-      // Switching employees clears the context while the route changes. The
-      // selected device's own remembered context (same account; account changes
-      // clear it through the cache epoch) stays shown until its refresh lands.
-      const restored = (current.deviceId && contextByDevice.get(current.deviceId)) || null;
-      if (current.activeContext === restored) {
+      if (current.activeContext === null) {
         return current;
       }
       return {
         ...current,
-        activeContext: restored,
+        activeContext: null,
       };
     });
   },
