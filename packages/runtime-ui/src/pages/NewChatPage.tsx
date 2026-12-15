@@ -65,8 +65,6 @@ import { matchRemoteRoute } from '@/config/remote-route-paths';
 import { useActiveSessionsStream } from '@/hooks/useActiveSessionsStream';
 import { useDocumentVisibility } from '@/hooks/useDocumentVisibility';
 import { useIntervalRotation } from '@/hooks/useIntervalRotation';
-import { useTaskEmployeeDirectory } from '@/hooks/useTaskEmployeeDirectory';
-import { type Task as UITask, useTasks } from '@/hooks/useTasks';
 import { MYRA_PERSONALIZATION_EMPLOYEE_ID } from '@/personalization/personalization-tasks';
 import { useAgentConfigStore } from '@/stores/agentConfigStore';
 import { resolveTaskChatReturn, useTaskChatReturnStore } from '@/stores/taskChatReturnStore';
@@ -95,7 +93,7 @@ import {
   REMOTE_ROUTE_PATTERNS,
   normalizeExamplePhraseList,
 } from '@aglit-ai/types';
-import { AlertTriangle, FolderGit2, ListTodo, Loader2, Mail, Monitor, RefreshCw, X } from 'lucide-react';
+import { AlertTriangle, FolderGit2, ListTodo, Loader2, Monitor, RefreshCw, X } from 'lucide-react';
 import { CHAT_COMPANION_PAGE_LABELS, useChatCompanionPageStore } from '@/stores/chatCompanionPageStore';
 
 import { NativeRuntimeAgentContext } from '../components/setup/CustomerHostAgentContext';
@@ -881,81 +879,6 @@ const NEW_CHAT_PANEL_DEFAULT_WIDTH_PX = 380;
 const NEW_CHAT_PANEL_MIN_WIDTH_PX = 320;
 const NEW_CHAT_PANEL_MAX_WIDTH_PX = 720;
 
-const toEmailLocalPart = (value: string): string =>
-  value
-    .trim()
-    .toLowerCase()
-    .replace(/['’]/g, '')
-    .replace(/[^a-z0-9]+/g, '.')
-    .replace(/^\.+|\.+$/g, '')
-    .replace(/\.+/g, '.');
-
-const getTaskSequenceEmployeeId = (task: UITask): string | null => {
-  const sequenceTool = task.sequence?.tool;
-  const employeeId = sequenceTool?.config?.employeeId;
-  return typeof employeeId === 'string' && employeeId.trim().length > 0 ? employeeId.trim() : null;
-};
-
-const getTaskAssociatedEmployeeId = (task: UITask): string | null => {
-  return getTaskSequenceEmployeeId(task);
-};
-
-const toBaseEmployeeId = (employeeId: string): string => {
-  const trimmed = employeeId.trim();
-  const atIndex = trimmed.lastIndexOf('@');
-  if (atIndex <= 0 || atIndex === trimmed.length - 1) {
-    return trimmed;
-  }
-  return trimmed.slice(0, atIndex);
-};
-
-const matchesTaskEmployeeId = (selectedEmployeeId: string, taskEmployeeId: string): boolean => {
-  const normalizedSelectedEmployeeId = selectedEmployeeId.trim();
-  const normalizedTaskEmployeeId = taskEmployeeId.trim();
-  if (!normalizedSelectedEmployeeId || !normalizedTaskEmployeeId) {
-    return false;
-  }
-  if (normalizedSelectedEmployeeId === normalizedTaskEmployeeId) {
-    return true;
-  }
-  return toBaseEmployeeId(normalizedSelectedEmployeeId) === toBaseEmployeeId(normalizedTaskEmployeeId);
-};
-
-const collectEmailTriggerMailboxes = (
-  task: UITask,
-  selectedEmployeeId: string,
-  selectedAgentName: string
-): string[] => {
-  if (task.systemTaskKey === 'default-email-router') {
-    return [];
-  }
-  const taskEmployeeId = getTaskAssociatedEmployeeId(task);
-  if (taskEmployeeId && !matchesTaskEmployeeId(selectedEmployeeId, taskEmployeeId)) {
-    return [];
-  }
-  const triggers = Array.isArray(task.trigger) ? task.trigger : [];
-  const agentLocalPart = toEmailLocalPart(selectedAgentName);
-  return triggers
-    .flatMap(trigger => {
-      if (!trigger || typeof trigger !== 'object' || trigger.type !== 'email') {
-        return [];
-      }
-      const mailbox =
-        typeof trigger.mailbox === 'string' && trigger.mailbox.trim().length > 0
-          ? trigger.mailbox.trim()
-          : null;
-      const fallbackTo =
-        typeof trigger.to === 'string' && trigger.to.trim().length > 0 ? trigger.to.trim() : null;
-      return mailbox ? [mailbox] : fallbackTo ? [fallbackTo] : [];
-    })
-    .filter(Boolean)
-    .sort((left, right) => {
-      const leftMatchesAgent = left.toLowerCase().startsWith(`${agentLocalPart}@`);
-      const rightMatchesAgent = right.toLowerCase().startsWith(`${agentLocalPart}@`);
-      return Number(rightMatchesAgent) - Number(leftMatchesAgent);
-    });
-};
-
 type EmployeeAssistantOption = {
   id: string;
   name?: string;
@@ -1271,7 +1194,6 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
     selectedEmployee,
     isRemoteScopedPage,
     deviceId: taskRouteDeviceId,
-    primaryEmployeeId: taskRouteEmployeeId,
   } = useRemoteEmployeeSelection();
   const effectiveRemoteDeviceId = nativePeer?.deviceId ?? (nativeAgent ? (isMobileNativeRuntimeView() ? mobileNativeRuntimeDeviceId() : `agent:${nativeAgent.id}`) : resolveSelectedRemoteDesktopDeviceId({
     headerDeviceId: remoteHeaderSelectedDeviceId,
@@ -1666,29 +1588,6 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
   // Keep chat lifecycle updates connected in background tabs. Desktop capture
   // is visibility-gated separately and does not need a background viewer.
   useActiveSessionsStream(!isRemoteScopedRoute || remoteScopedAgentReady);
-  const taskDirectory = useTaskEmployeeDirectory(
-    {
-      deviceId: taskRouteDeviceId || '',
-      employeeId: taskRouteEmployeeId || '',
-    },
-    isRemoteScopedRoute &&
-      Boolean(taskRouteDeviceId && taskRouteEmployeeId)
-  );
-  const shouldLoadTasks =
-    !isRemoteScopedRoute ||
-    (Boolean(taskRouteDeviceId && taskRouteEmployeeId) &&
-      taskDirectory.ready);
-  // Only the email-trigger hint reads these tasks: the first page of recently active
-  // tasks is enough. An unpaginated read walked every task in 20-row requests each
-  // time this page opened (about 75 sequential task.list calls on Agle's Staging).
-  const tasksQuery = useTasks({
-    enabled: shouldLoadTasks,
-    paginate: true,
-    employeeId: isRemoteScopedRoute ? taskDirectory.collectionScope.employeeId : sessionLaunchEmployeeId,
-    deviceId: isRemoteScopedRoute ? taskDirectory.collectionScope.deviceId : null,
-    dateField: 'activity',
-  });
-  const tasks = tasksQuery.data ?? [];
   // Deterministic remote shell precedence after the top-level auth boundary:
   // concrete chat route > route-scoped recovery/loading > new-chat workspace shell.
   // A concrete session id is immutable routing context, so asynchronous workspace
@@ -1872,19 +1771,6 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
     }
     return `Message ${agentDisplayName}`;
   }, [agentDisplayName, rotatingComposerExamplePhrase]);
-  const scopedTasks = React.useMemo(() => tasks.filter(task => task.isSystemTask !== true), [tasks]);
-  const emailTriggerMailboxes = React.useMemo(
-    () =>
-      Array.from(
-        new Set(
-          scopedTasks
-            .flatMap(task => collectEmailTriggerMailboxes(task, employeeId, agentDisplayName))
-            .map(value => value.trim())
-        )
-      ),
-    [agentDisplayName, employeeId, scopedTasks]
-  );
-  const emailTriggerHint = emailTriggerMailboxes.length > 0;
   const demoDeviceHint = isDemoComputer === true;
   const [mobileEmbedRevision, setMobileEmbedRevision] = React.useState(0);
   React.useEffect(() => {
@@ -5695,21 +5581,12 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                   </button>
                 ) : null}
 
-                {demoDeviceHint || emailTriggerHint ? (
+                {demoDeviceHint ? (
                   <div className="absolute left-4 top-4 z-20 flex items-center gap-2">
                     {demoDeviceHint ? (
                       <span className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-amber-200 bg-white/70 text-amber-600 shadow-sm backdrop-blur">
                         <AlertTriangle className="h-3.5 w-3.5" />
                       </span>
-                    ) : null}
-                    {emailTriggerHint ? (
-                      <a
-                        href={`mailto:${emailTriggerMailboxes[0]}`}
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-neutral-200 bg-white/70 text-neutral-700 shadow-sm backdrop-blur transition hover:bg-white"
-                        aria-label={`Email ${agentDisplayName}`}
-                      >
-                        <Mail className="h-3.5 w-3.5" />
-                      </a>
                     ) : null}
                   </div>
                 ) : null}
