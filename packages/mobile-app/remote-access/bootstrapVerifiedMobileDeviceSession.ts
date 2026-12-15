@@ -304,8 +304,9 @@ export async function bootstrapVerifiedMobileDeviceSession(
       },
     });
     assertCurrent();
-  } catch {
+  } catch (error) {
     assertCurrent();
+    console.warn('[mobile-device-session] Device identity verification failed', deviceId, error instanceof Error ? error.message : String(error));
     throw sessionError('Device identity verification failed', 403);
   }
 
