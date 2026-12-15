@@ -97,7 +97,9 @@ export async function openProjectShare(storage: FileStorageManager, groupId: str
         if (!transient) throw error;
         // A failed inventory refresh has not answered whether the device is
         // still enrolled. Retry once and require a fresh answer before admission.
-        return service.account.snapshot(true);
+        // Failed builds are evicted. Join the retry for this account instead
+        // of forcing a separate catalog rebuild for every open mount.
+        return service.account.snapshot();
       });
       const record = await service.engine.registeredFolder(initial.record.employeeId, initial.record.folder.id);
       const current = await admittedSource({ registry, record });
