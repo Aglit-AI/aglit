@@ -85,6 +85,14 @@ async function prepare({reuseOnly=false}={}){
   const mobileUpdate=spawnSync(process.execPath,[path.join(root,'packages/mobile-app/scripts/export-web-update.cjs'),'--out',path.join(artifact,'assets','mobile-updates')],
    {cwd:root,stdio:'inherit',env:process.env,timeout:20*60*1000});
   if(mobileUpdate.status!==0)console.warn('[mobile-update] Staging phone update export did not complete; continuing without it');
+  // expo-updates downloads only absolute asset URLs, and the Staging runtime serves this file as-is.
+  for(const platform of ['ios','android']){
+   const manifestFile=path.join(artifact,'assets','mobile-updates',platform,'manifest.json');
+   if(!fs.existsSync(manifestFile))continue;
+   const manifest=JSON.parse(fs.readFileSync(manifestFile,'utf8'));
+   for(const asset of [manifest.launchAsset,...(manifest.assets||[])])asset.url=new URL(asset.url,ORIGIN).href;
+   fs.writeFileSync(manifestFile,JSON.stringify(manifest)+'\n');
+  }
   // Browser sessions return to the Console alias after OAuth on the registered account origin.
   const website=path.join(root,'packages/web-app');
   const consoleOrigin='https://console.'+new URL(registration.origin).hostname;
