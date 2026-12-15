@@ -1,5 +1,6 @@
 import type { FirebaseAnalyticsTypes } from '@react-native-firebase/analytics';
 import { Platform } from 'react-native';
+import * as SecureStore from 'expo-secure-store';
 import {
   getAnalytics,
   logEvent as logFirebaseAnalyticsEvent,
@@ -12,12 +13,69 @@ export type MobileAnalyticsParams = Record<string, MobileAnalyticsParamValue>;
 
 const EVENT_NAME_MAX_LENGTH = 40;
 const PARAM_NAME_MAX_LENGTH = 40;
-const STRING_VALUE_MAX_LENGTH = 100;
+// The native app may receive events from an older Console. Accept known categories
+// and counters only, even if the sender predates diagnostic redaction.
+const analyticsCategories = new Map<string, Set<string>>([
+  ['mobile_platform', new Set(['android', 'ios'])],
+  ['analytics_platform', new Set(['android', 'ios', 'web', 'desktop'])],
+  ['analytics_source', new Set(['webview'])],
+  ['source', new Set(['remote_surface', 'chat_webview'])],
+  ['surface', new Set(['mobile_email_ineligible'])],
+  ['step', new Set(['computer_list'])],
+  ['status', new Set(['success', 'error'])],
+  ['provider', new Set(['apple', 'email', 'facebook', 'google', 'x'])],
+  ['provider_name', new Set(['openai', 'codex', 'anthropic', 'claude', 'gemini', 'google', 'xai', 'grok'])],
+  ['error_type', new Set(['provider_error', 'provider_quota_exceeded'])],
+  ['error_class', new Set(['quota', 'rate_limit', 'timeout', 'auth', 'permission', 'not_found',
+    'cancelled', 'network', 'invalid_request', 'server', 'other'])],
+  ['reason', new Set(['in_progress', 'internal_error', 'missing_facebook_app_id', 'not_available',
+    'play_services_unavailable', 'developer_error', 'service_invalid', 'unsupported_platform', 'unknown'])],
+]);
+const analyticsCounters = new Set([
+  'success', 'signed_in', 'has_session', 'granted', 'draftlength', 'error_status',
+  'duration_ms', 'message_count', 'session_duration_ms', 'is_mobile_embed',
+]);
 
 const RESERVED_PARAM_PREFIXES = ['firebase_', 'google_', 'ga_'];
 
 let analyticsModulePromise: Promise<FirebaseAnalyticsTypes.Module | null> | null = null;
 let analyticsInitDone = false;
+
+/**
+ * Analytics is optional and off until the person turns it on. Firebase collection is also
+ * disabled in the native build (firebase.json), so nothing is sent at install or launch.
+ */
+const ANALYTICS_CONSENT_KEY = 'aglit_analytics_consent';
+export type MobileAnalyticsConsent = 'granted' | 'denied' | 'pending';
+let consentState: MobileAnalyticsConsent | null = null;
+
+export const getMobileAnalyticsConsent = async (): Promise<MobileAnalyticsConsent> => {
+  if (consentState) return consentState;
+  try {
+    const stored = await SecureStore.getItemAsync(ANALYTICS_CONSENT_KEY);
+    consentState ??= stored === 'granted' || stored === 'denied' ? stored : 'pending';
+  } catch {
+    consentState ??= 'pending';
+  }
+  return consentState;
+};
+
+/** Records the person's choice and switches Firebase collection to match it immediately. */
+export const setMobileAnalyticsConsent = async (granted: boolean): Promise<void> => {
+  consentState = granted ? 'granted' : 'denied';
+  try {
+    await SecureStore.setItemAsync(ANALYTICS_CONSENT_KEY, consentState);
+  } catch (error) {
+    console.warn('[analytics] Failed to save analytics choice', error);
+  }
+  const analytics = await getAnalyticsModule();
+  if (!analytics) return;
+  try {
+    await setAnalyticsCollectionEnabled(analytics as any, granted);
+  } catch (error) {
+    console.warn('[analytics] Failed to update Firebase analytics collection', error);
+  }
+};
 
 const sanitizeName = (raw: string, fallback: string, maxLength: number): string => {
   const normalized = raw
@@ -42,43 +100,27 @@ const sanitizeParamName = (raw: string): string => {
   return base;
 };
 
-const sanitizeParamValue = (value: MobileAnalyticsParamValue): string | number | undefined => {
-  if (value === null || value === undefined) {
-    return undefined;
-  }
-
-  if (typeof value === 'boolean') {
-    return value ? 1 : 0;
-  }
-
-  if (typeof value === 'number') {
-    if (!Number.isFinite(value)) {
-      return undefined;
-    }
-    return value;
-  }
-
+const sanitizeParamValue = (key: string, value: MobileAnalyticsParamValue): string | number | undefined => {
   if (typeof value === 'string') {
-    const trimmed = value.trim();
-    if (!trimmed) {
-      return undefined;
-    }
-    return trimmed.slice(0, STRING_VALUE_MAX_LENGTH);
+    if (key === 'app_version' && /^\d{1,6}(?:\.\d{1,6}){1,3}$/.test(value)) return value;
+    return analyticsCategories.get(key)?.has(value) ? value : undefined;
   }
-
-  return undefined;
+  if (!analyticsCounters.has(key)) return undefined;
+  if (typeof value === 'boolean') return value ? 1 : 0;
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 };
 
 const normalizeParams = (params: MobileAnalyticsParams): FirebaseAnalyticsTypes.EventParams => {
   const normalizedEntries: Array<[string, string | number]> = [];
 
   for (const [rawKey, rawValue] of Object.entries(params)) {
-    const value = sanitizeParamValue(rawValue);
+    const key = sanitizeParamName(rawKey);
+    const value = sanitizeParamValue(key, rawValue);
     if (value === undefined) {
       continue;
     }
 
-    normalizedEntries.push([sanitizeParamName(rawKey), value]);
+    normalizedEntries.push([key, value]);
   }
 
   return Object.fromEntries(normalizedEntries);
@@ -131,10 +173,14 @@ export const initMobileAnalytics = async (defaults: MobileAnalyticsParams = {}):
 
   analyticsInitDone = true;
 
+  const granted = (await getMobileAnalyticsConsent()) === 'granted';
   try {
-    await setAnalyticsCollectionEnabled(analytics as any, true);
+    await setAnalyticsCollectionEnabled(analytics as any, granted);
   } catch (error) {
-    console.warn('[analytics] Failed to enable Firebase analytics collection', error);
+    console.warn('[analytics] Failed to set Firebase analytics collection', error);
+  }
+  if (!granted) {
+    return;
   }
 
   try {
@@ -154,8 +200,12 @@ export const trackMobileEvent = async (
   eventName: string,
   params: MobileAnalyticsParams = {}
 ): Promise<void> => {
+  if ((await getMobileAnalyticsConsent()) !== 'granted') {
+    return;
+  }
   const analytics = await getAnalyticsModule();
-  if (!analytics) {
+  // Consent may have changed while Firebase was loading.
+  if (!analytics || consentState !== 'granted') {
     return;
   }
 
