@@ -7,6 +7,7 @@ const {manifestAt,privateJson,privateBytes,ORIGIN,digest,
  stagingServerRuntime,installedOpenOrange,OPEN_ORANGE_VERSION,requireOpenOrangeNode,descendants,
  SLOTS,SLOT_PORTS,ALIAS_PORT,slotLabel,upstreamsPath,slotStateDirectory,drainingMarker,writePrivateAtomic,archiveReleaseAssets}=require('./runtime.cjs');
 const {readSharedEngine}=require('./open-orange.cjs');
+const services=require('./host-services.cjs');
 const state=path.join(os.homedir(),'.aglit-ai/staging');
 const ingressLabel='ai.aglit.staging.tls-gateway';
 const ingressDrainFile=path.join(state,'ingress-maintenance');
@@ -17,48 +18,16 @@ const ingressRuntime=path.join(state,'ingress');
 const gatewayFile=path.join(os.homedir(),'.aglit-ai/development/private-dev-access/gateway.json');
 const upstreamsFile=upstreamsPath(state);
 const legacyLabel='ai.aglit.staging.api';
-const agentPlistPath=label=>path.join(os.homedir(),'Library/LaunchAgents',label+'.plist');
+const agentPlistPath=label=>services.definitionPath(label);
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const xml=value=>String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
 function run(args){return execFileSync('/bin/launchctl',args,{stdio:'pipe',timeout:15000});}
 
-function agentIsLoaded(domain, label) {
- try {
-  run(['print', domain+'/'+label]);
-  return true;
- } catch(error) {
-  if (error.status === 113) return false;
-  throw error;
- }
-}
-
-async function unloadAgent(domain,label,{timeoutMs=12000,closed=()=>true}={}) {
- run(['bootout',domain+'/'+label]);
- // bootout can return while launchd is still waiting for the old process.
- // The label remains reserved until launchd removes the original job.
- const deadline=Date.now()+timeoutMs;
- while (agentIsLoaded(domain,label)||!closed()) {
-  if (Date.now() >= deadline) throw Error('Staging service removal not confirmed: '+label);
-  await new Promise(resolve=>setTimeout(resolve,200));
- }
-}
-
-function atomicAgentPlist(file, contents) {
- const temporary=file+'.'+process.pid+'.next';
- const fd=fs.openSync(temporary,'wx',0o600);
- try {
-  try {
-   fs.writeFileSync(fd,contents);
-   fs.fsyncSync(fd);
-  } finally {
-   fs.closeSync(fd);
-  }
-  execFileSync('/usr/bin/plutil', ['-lint', temporary], {stdio:'pipe', timeout:5000});
-  fs.renameSync(temporary, file);
- } finally {
-  if (fs.existsSync(temporary)) fs.unlinkSync(temporary);
- }
-}
+// launchd (macOS) or systemd user units (Linux); see host-services.cjs.
+function agentIsLoaded(_domain, label) {return services.isLoaded(label);}
+async function unloadAgent(_domain,label,options={}) {return services.unload(label,options);}
+function atomicAgentPlist(file, contents) {services.writeDefinition(file,contents);}
+function startAgent(label){services.start(label);}
 
 
 function apiAgentPlist(arguments_) {
@@ -132,6 +101,7 @@ function apiPortsClosed() {
  return true;
 }
 function apiRelease({domain,label,plist,current,lock}) {
+ if(!services.darwin)throw Error('The single-service --api-only Staging mode requires macOS; Linux hosts use release slots');
  let disk=null;
  try{
   const s=fs.lstatSync(plist);
@@ -198,15 +168,14 @@ function apiRelease({domain,label,plist,current,lock}) {
 }
 
 function ingressRelease({domain, cli, configFile, lock, install, environment, force=false}) {
- const plist=path.join(os.homedir(), 'Library/LaunchAgents', ingressLabel+'.plist');
+ const plist=agentPlistPath(ingressLabel);
  let previous=null;
  try {
   const stat=fs.lstatSync(plist);
   if (!stat.isFile() || stat.nlink !== 1 || stat.uid !== process.getuid() ||
       stat.mode & 0o077 || fs.realpathSync(plist) !== plist)
    throw Error('Original owner-only Staging ingress service required');
-  const label=execFileSync('/usr/libexec/PlistBuddy', ['-c', 'Print :Label', plist],
-    {encoding:'utf8', timeout:5000}).trim();
+  const label=services.definitionLabel(plist);
   if (label !== ingressLabel) throw Error('Original Staging ingress label differs');
   previous=fs.readFileSync(plist);
  } catch(error) {
@@ -232,7 +201,8 @@ function ingressRelease({domain, cli, configFile, lock, install, environment, fo
  if (previous) fs.writeFileSync(path.join(lock,'ingress.previous.plist'), previous, {mode:0o600, flag:'wx'});
  const programArgs=[process.execPath,...ingressArgs]
   .map(value=>'<string>'+xml(value)+'</string>').join('');
- const contents=`<?xml version="1.0" encoding="UTF-8"?>
+ const contents=!services.darwin?services.unit(ingressLabel,{args:[process.execPath,...ingressArgs],restart:'always',runAtLoad:true,
+  stdout:path.join(state,'ingress.log'),stderr:path.join(state,'ingress-error.log')}):`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>Label</key><string>${ingressLabel}</string>
@@ -253,7 +223,7 @@ function ingressRelease({domain, cli, configFile, lock, install, environment, fo
    changed=true;
    if (wasLoaded) await unloadAgent(domain,ingressLabel);
    atomicAgentPlist(plist,contents);
-   run(['bootstrap',domain,plist]);
+   startAgent(ingressLabel);
    // Keep the new copy and the one the previous configuration names for rollback.
    const keep=new Set([path.basename(stableCli)]);
    for (const match of (previous?.toString('utf8')??'').matchAll(/cli-[0-9a-f]{64}\.cjs/g)) keep.add(match[0]);
@@ -267,8 +237,8 @@ function ingressRelease({domain, cli, configFile, lock, install, environment, fo
    if (!changed) return;
    if (agentIsLoaded(domain,ingressLabel)) await unloadAgent(domain,ingressLabel);
    if (previous) atomicAgentPlist(plist,previous);
-   else if (fs.existsSync(plist)) fs.unlinkSync(plist);
-   if (wasLoaded) run(['bootstrap',domain,plist]);
+   else services.removeDefinition(plist);
+   if (wasLoaded) startAgent(ingressLabel);
   },
  };
 }
@@ -331,6 +301,8 @@ async function completeWhenReady(port,sourceSha,artifactSha256,complete,serverRu
 // itself once idle; see runtime.cjs.
 function slotPlist(slot, runAtLoad) {
  const release=path.join(state,'releases',slot);
+ if(!services.darwin)return services.unit(slotLabel(slot),{args:[process.execPath,path.join(release,'runtime.cjs'),release,'--blue-green'],
+  restart:'on-failure',runAtLoad,exitTimeoutSeconds:15,stdout:path.join(state,'api.log'),stderr:path.join(state,'api-error.log')});
  const programArgs=[process.execPath,path.join(release,'runtime.cjs'),release,'--blue-green']
   .map(value=>'<string>'+xml(value)+'</string>').join('');
  // KeepAlive restarts a slot that fails; a slot that retires itself exits 0 and stays down.
@@ -342,11 +314,7 @@ function slotPlist(slot, runAtLoad) {
   '<key>StandardErrorPath</key><string>'+xml(path.join(state,'api-error.log'))+'</string></dict></plist>';
 }
 // undefined: not loaded; null: loaded without a running process; otherwise its pid.
-function agentPid(domain,label){
- if(!agentIsLoaded(domain,label))return undefined;
- const match=/^\tpid = ([1-9]\d*)$/m.exec(run(['print',domain+'/'+label]).toString('utf8'));
- return match?Number(match[1]):null;
-}
+function agentPid(_domain,label){return services.pid(label);}
 function poolText(enabled){
  return JSON.stringify({version:1,clients:SLOTS.map(id=>({id,enabled:enabled.includes(id),origin:'http://127.0.0.1:'+SLOT_PORTS[id].front}))});
 }
@@ -412,10 +380,7 @@ async function waitForSlotPorts(slot){
 }
 async function unloadSlot(domain,slot){
  const label=slotLabel(slot),{front,server}=SLOT_PORTS[slot];
- const portsClosed=()=>[front,server].every(port=>{
-  try{return !execFileSync('/usr/sbin/lsof',['-nP','-a','-iTCP:'+port,'-sTCP:LISTEN','-t'],{encoding:'utf8',timeout:5000}).trim();}
-  catch(error){if(error.status===1)return true;if(error.code==="ETIMEDOUT")return false;throw error;}
- });
+ const portsClosed=()=>[front,server].every(port=>services.portClosed(port));
  if(agentIsLoaded(domain,label))await unloadAgent(domain,label,{timeoutMs:30000,closed:portsClosed});
 }
 // The slot for this release: never the serving one (or the legacy release in use).
@@ -480,7 +445,7 @@ async function activateSlot({domain,gateway,pooled,pool,serving,slot,previous,ne
  try{
   atomicAgentPlist(plist,slotPlist(slot,true));
   await waitForSlotPorts(slot);
-  run(['bootstrap',domain,plist]);started=true;
+  startAgent(label);started=true;
   if(!await slotReady(SLOT_PORTS[slot].front,artifact.sourceSha,artifactSha256,serverRuntime))
    throw Error('Staging candidate slot '+slot+' did not become ready');
   if(pooled){
@@ -520,7 +485,7 @@ async function activateSlot({domain,gateway,pooled,pool,serving,slot,previous,ne
    if(switched&&previous)switchSlot(current,next,previous);
    else if(switched)fs.unlinkSync(current);
    if(started)await unloadSlot(domain,slot);
-   fs.rmSync(plist,{force:true});
+   services.removeDefinition(plist);
   }catch{failures.push('candidate slot');}
   if(previous&&!failures.length){
    try{
@@ -546,7 +511,7 @@ async function activateSlot({domain,gateway,pooled,pool,serving,slot,previous,ne
  if(legacyLoaded){
   try{
    await unloadAgent(domain,legacyLabel,{timeoutMs:30000});
-   fs.rmSync(agentPlistPath(legacyLabel),{force:true});
+   services.removeDefinition(agentPlistPath(legacyLabel));
   }catch(error){console.warn('Could not retire the single Staging API service: '+error.message);}
  }
  if(!await waitForLocalPort(artifact.sourceSha,artifactSha256))
@@ -566,14 +531,13 @@ function movableUpload(intake,slots,artifact){
   const s=fs.lstatSync(path.join(__dirname,name));
   if(!s.isFile()||s.dev!==device||s.uid!==process.getuid()||s.nlink!==1||(s.mode&0o022))return false;
  }
- const handles=spawnSync('/usr/sbin/lsof',['-nP','-t','+D',__dirname],{encoding:'utf8',timeout:5000});
+ const handles=services.openHandles(__dirname);
  return !handles.error&&handles.status===1&&!handles.stdout&&!handles.stderr;
 }
 
 async function install(){
- if(process.platform!=='darwin')throw Error('Original macOS staging host required');
  const host=privateJson(path.join(state,'host.json'));
- const uuid=execFileSync('/usr/sbin/ioreg',['-rd1','-c','IOPlatformExpertDevice'],{encoding:'utf8'}).match(/"IOPlatformUUID" = "([A-F0-9-]+)"/)?.[1];
+ const uuid=services.hardwareUuid();
  if(host.hardwareUuid!==uuid)throw Error('Staging target original hardware identity differs');
  // A future migration transaction owns this fence. A routine rollout must
  // neither replace the gateway nor infer that the old writer may resume.
@@ -594,7 +558,7 @@ async function install(){
  fs.mkdirSync(slots,{recursive:true,mode:0o700});
  // Choose the slot before claiming custody: a refusal here leaves no transfer to recover.
  const previous=fs.existsSync(current)?fs.realpathSync(current):null;
- const domain=`gui/${process.getuid()}`;
+ const domain=services.domain();
  const gateway=apiOnly?null:privateJson(gatewayFile);
  if(gateway&&gateway.stagingPort!==host.port)throw Error('Staging ingress target differs from the original renderer port');
  if(gateway&&gateway.upstreamsFile!==undefined&&gateway.upstreamsFile!==upstreamsFile)throw Error('Staging ingress admits a different upstream pool');
@@ -625,7 +589,7 @@ async function install(){
  fs.writeFileSync(path.join(lock,'owner.json'),JSON.stringify({version:1,sourceSha:artifact.sourceSha,artifactSha256:uploadDigest,transferOwner:args[0],createdAt:new Date().toISOString(),slot:nextSlot}),{mode:0o600});
  const installRoot=path.join(state,'server-install-'+nextSlot);
  if (agentIsLoaded(domain,ingressLabel) &&
-     run(['print',domain+'/'+ingressLabel]).includes(installRoot+path.sep))
+     services.describe(ingressLabel).includes(installRoot+path.sep))
   throw Error('The expected inactive server slot is still owned by Staging ingress');
  if(!apiOnly){
   if(retiring){
@@ -712,7 +676,7 @@ async function install(){
  else{
  // --api-only: this host is one client of a remote shared ingress that drained it first.
  const ingress=null;
- const label='ai.aglit.staging.api',plist=path.join(os.homedir(),'Library/LaunchAgents',label+'.plist');
+ const label='ai.aglit.staging.api',plist=agentPlistPath(label);
  const api=apiRelease({domain,label,plist,current,lock});
  let slotChanged=false;
  try {

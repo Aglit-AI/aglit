@@ -16,7 +16,7 @@ function writePrivate(file,value){
  const next=file+'.next-'+process.pid;fs.writeFileSync(next,JSON.stringify(value,null,2)+'\n',{flag:'wx',mode:0o600});fs.renameSync(next,file);
 }
 async function listen(keyFile,state){
- if(process.platform!=='darwin'||!path.isAbsolute(state)||!state.startsWith(path.join(os.homedir(),'.aglit-ai')+path.sep)||fs.realpathSync(state)!==state)throw Error('Original private macOS listener state required');
+ if(!['darwin','linux'].includes(process.platform)||!path.isAbsolute(state)||!state.startsWith(path.join(os.homedir(),'.aglit-ai')+path.sep)||fs.realpathSync(state)!==state)throw Error('Original private listener state required');
  const directory=fs.lstatSync(state);if(!directory.isDirectory()||directory.isSymbolicLink()||directory.uid!==process.getuid()||directory.mode&0o077)throw Error('Owned private listener state required');
  const settings=privateFile(keyFile);
  if(settings.accountId!=='acct_1UXTCQLqXkUkNp42'||settings.mode!=='test'||typeof settings.secretKey!=='string'||!/^(?:sk_test_|rk_test_)/.test(settings.secretKey))throw Error('Explicit original Stripe test account required');
