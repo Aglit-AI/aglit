@@ -2981,7 +2981,15 @@ const resolveGoogleLoginOauthCredentials = (
   ].filter(candidate => candidate.clientId && candidate.clientSecret);
 
   const normalizedRequestedClientId = requestedClientId?.trim();
-  const normalizedRequestedSource = requestedSource?.trim();
+  // Desktop uses the tools client for monitored Gmail when there is no dedicated
+  // Gmail app. Keep the same exact client ID check for exchange and refresh.
+  const source = requestedSource?.trim();
+  const normalizedRequestedSource =
+    source === 'gmail_send' &&
+    !env.GOOGLE_GMAIL_SEND_CLIENT_ID?.trim() &&
+    !env.GOOGLE_GMAIL_SEND_CLIENT_SECRET?.trim()
+      ? 'workspace_full_access'
+      : source;
   const sourceScopedCandidates =
     normalizedRequestedSource === 'login_explicit' ||
     normalizedRequestedSource === 'workspace_full_access' ||
@@ -6745,7 +6753,9 @@ app.get('/me/devices', requireAuth, async c => {
     }
     const waitStartedAt = performance.now();
     const { body, timing } = await entry[view];
-    if (includePeerRoutes) c.header('Cache-Control', 'no-store');
+    // Never cacheable: Chrome's HTTP cache lock otherwise stalls a repeat of this URL
+    // for 20 s behind any still-open request for it, and the Console waits on this list.
+    c.header('Cache-Control', 'no-store');
     c.header('Server-Timing', `${timing}, employee_wait;dur=${Math.round(performance.now() - waitStartedAt)}`);
     return c.json(body);
   } catch (error) {

@@ -776,6 +776,7 @@ type NewTaskDraft = {
   timezone: string;
   frequency: NewTaskFrequency;
   cronExpression: string;
+  teamSendersOnly: boolean;
   emailMailbox: string;
   emailFrom: string;
   emailTo: string;
@@ -876,6 +877,7 @@ const buildInitialNewTaskDraft = (
     timezone: defaultStart.timezone,
     frequency: 'daily',
     cronExpression: '',
+    teamSendersOnly: true,
     emailMailbox: '',
     emailFrom: '',
     emailTo: '',
@@ -905,12 +907,14 @@ const buildNewTaskTrigger = (draft: NewTaskDraft): TaskTrigger[] => {
     return [
       {
         type: 'email',
+        provider: 'gmail',
         mailbox: draft.emailMailbox.trim() || 'default',
         from: draft.emailFrom.trim() || undefined,
         to: draft.emailTo.trim() || undefined,
         subjectIncludes: draft.emailSubjectIncludes.trim() || undefined,
-        allowPolicy: 'matched',
-      } as unknown as TaskTrigger,
+        allowPolicy: draft.teamSendersOnly ? 'team_members' : 'match_only',
+        onDenied: { action: 'ignore' },
+      },
     ];
   }
   if (draft.triggerMode === 'webhook') {
@@ -1537,6 +1541,18 @@ export const NewTaskDialog = React.memo(function NewTaskDialog({
                       className="h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10"
                       disabled={creating}
                     />
+                  </label>
+                  <label className="flex items-center gap-2 text-sm sm:col-span-2">
+                    <input
+                      type="checkbox"
+                      checked={draft.teamSendersOnly}
+                      disabled={creating}
+                      onChange={event => {
+                        const teamSendersOnly = event.currentTarget.checked;
+                        setDraft(current => ({ ...current, teamSendersOnly }));
+                      }}
+                    />
+                    Only accept matching email from team members
                   </label>
                 </div>
               ) : null}
@@ -3729,6 +3745,17 @@ export const TasksPage = React.memo(function TasksPage({ active = true, showWork
                   </button>
                 ))}
               </nav>
+              <button
+                type="button"
+                aria-label="New task"
+                title="New task"
+                disabled={!employeeDirectory.mutationsReady || !remoteScopedAgentReady}
+                onClick={() => setNewTaskDialogOpen(true)}
+                className="inline-flex h-9 items-center gap-1 rounded-lg border border-neutral-200 bg-white px-2 text-sm font-medium text-neutral-900 hover:bg-neutral-50 disabled:opacity-50 sm:h-10"
+              >
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                <span className="hidden sm:inline">New task</span>
+              </button>
               <div className="ml-auto">
                 <ChatWorkspaceControls employeeId={taskEmployeeId} deviceId={taskDeviceId}
                   onAskOncall={() => { void handleAskOncall(); }} askingOncall={askOncallBusy} />

@@ -223,19 +223,47 @@ function writeRegistration(userData, file, node, extension, existingOnly = false
 // (a demo VM after an update) the worker can stay stopped, and with it the
 // native host. Loading the extension's own page starts the worker, which then
 // reconnects. Only the extension already registered for this profile is opened.
+// Chrome's own install records, then its standard install folders.
+function resolveWindowsChrome() {
+  for (const hive of ['HKCU', 'HKLM']) {
+    try {
+      const output = execFileSync('reg.exe', ['query', hive + '\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\chrome.exe', '/ve'],
+        {encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'ignore']});
+      const found = output.match(/REG_SZ\s+([^\r\n]+)/)?.[1].trim().replace(/^"|"$/g, '');
+      if (found && path.isAbsolute(found) && fs.existsSync(found)) return found;
+    } catch {}
+  }
+  for (const base of [process.env.PROGRAMFILES, process.env['PROGRAMFILES(X86)'], process.env.LOCALAPPDATA]) {
+    const candidate = base && path.join(base, 'Google', 'Chrome', 'Application', 'chrome.exe');
+    if (candidate && fs.existsSync(candidate)) return candidate;
+  }
+  throw Error('Google Chrome is not installed');
+}
 function wakeRegisteredExtension(userData) {
-  if (process.platform !== 'darwin') return Promise.resolve(false);
-  const file = nativeManifest('chrome');
+  if (!['darwin', 'win32'].includes(process.platform)) return Promise.resolve(false);
+  let file;
+  try { file = nativeManifest('chrome'); } catch { return Promise.resolve(false); }
   if (!fs.existsSync(file)) return Promise.resolve(false);
   const existing = read(file);
-  const wrapper = path.join(fs.realpathSync(userData), 'open-browser-use', 'native-host');
+  const wrapper = path.join(fs.realpathSync(userData), 'open-browser-use', process.platform === 'win32' ? 'native-host.cmd' : 'native-host');
   const origins = Array.isArray(existing.allowed_origins) ? existing.allowed_origins : [];
   const match = origins.length === 1 && /^chrome-extension:\/\/([a-p]{32})\/$/.exec(origins[0]);
-  if (existing.name !== HOST || existing.path !== wrapper || !match) return Promise.resolve(false);
+  const samePath = process.platform === 'win32' ? String(existing.path).toLowerCase() === wrapper.toLowerCase() : existing.path === wrapper;
+  if (existing.name !== HOST || !samePath || !match) return Promise.resolve(false);
+  const page = 'chrome-extension://' + match[1] + '/popup.html';
+  if (process.platform === 'win32') {
+    const chrome = resolveWindowsChrome();
+    // A running Chrome takes the page and this launcher exits; a closed one stays open.
+    return new Promise((resolve, reject) => {
+      const child = require('node:child_process').spawn(chrome, [page], {detached: true, stdio: 'ignore', windowsHide: false});
+      child.once('error', reject);
+      child.once('spawn', () => { child.unref(); resolve(true); });
+    });
+  }
   const bundle = require('./open-browser-use-native-host.cjs').resolveMacChromeBundle();
   return new Promise((resolve, reject) => {
     // -g keeps Chrome behind the person's current app.
-    execFile('/usr/bin/open', ['-g', '-a', bundle, 'chrome-extension://' + match[1] + '/popup.html'],
+    execFile('/usr/bin/open', ['-g', '-a', bundle, page],
       {timeout: 10000}, error => error ? reject(error) : resolve(true));
   });
 }

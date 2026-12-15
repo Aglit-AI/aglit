@@ -651,7 +651,6 @@ export class WindowsDesktopAutomation implements IDesktopAutomation {
 
   private shouldSkipRobot(): boolean {
     return (
-      process.env.AGLIT_MANAGED_DEVICE === '1' ||
       process.env.AGLIT_SUPERVISED_GENERATION === '1' ||
       process.env.AGLIT_DISABLE_ROBOTJS === '1'
     );

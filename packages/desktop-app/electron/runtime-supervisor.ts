@@ -183,11 +183,7 @@ app
       app.dock?.hide();
     }
 
-    const managedDeviceId = (
-      process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID ||
-      process.env.AGLIT_MANAGED_DEVICE_ID ||
-      ''
-    ).trim();
+    const managedDeviceId = (process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID || '').trim();
     let supervisor: RuntimeGenerationSupervisor | null = null;
     const persistentPublisherLifecycle = managedDeviceId && isProviderMediaFanoutEnabled()
       ? (() => {

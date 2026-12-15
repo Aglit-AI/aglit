@@ -13,9 +13,9 @@ Automatic task and employee-report wakes may have no request-scoped model token.
 2. If desktop fallback is forbidden, return no token immediately.
 3. Explicit `AGLIT_PUBLIC_API_ACCESS_TOKEN` bearer token.
 4. Existing desktop user OAuth, refreshed through `UserOAuthRouter` when needed.
-5. Only in an unmanaged non-production runtime without a remote device ID: mint a local-development token using the actual local worker signing secret and local user identity.
+5. Only in a non-production runtime without a remote device ID: mint a local-development token using the actual local worker signing secret and local user identity.
 
-Managed device identity keys authenticate devices. They are not the worker HMAC signing secret and cannot mint model-proxy bearer tokens. The resolver never reads `codex-proxy-secrets.env`, including the path selected by `AGLIT_CODEX_SIGNED_PROXY_ENV_FILE`. A managed runtime must not reinterpret `AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY` as worker signing material. Either `AGLIT_MANAGED_DEVICE=1` or a configured remote device ID blocks the local-development signer.
+Device identity keys authenticate devices. They are not the worker HMAC signing secret and cannot mint model-proxy bearer tokens. The resolver never reads `codex-proxy-secrets.env`, including the path selected by `AGLIT_CODEX_SIGNED_PROXY_ENV_FILE`. A device runtime must not reinterpret `AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY` as worker signing material. A configured remote device ID blocks the local-development signer.
 
 ```mermaid
 flowchart TD

@@ -44,7 +44,7 @@ export class NativeExecutionAdmission {
     return this.epoch;
   }
   async isCustomerGuestSafe(): Promise<boolean> {
-    if (process.env.AGLIT_LOCAL_GUEST !== '1' || this.hasManagedClaims() || this.hasRemotePublishing()) {
+    if (process.env.AGLIT_LOCAL_GUEST !== '1' || this.hasDeviceIdentityClaim() || this.hasRemotePublishing()) {
       this.guestSafetyUntil = 0;
       return false;
     }
@@ -56,7 +56,7 @@ export class NativeExecutionAdmission {
       this.guestSafetyUntil = Date.now() + 5000;
     }).catch(() => { this.guestSafetyUntil = 0; }).finally(() => { this.guestSafetyPending = undefined; });
     await this.guestSafetyPending;
-    return process.env.AGLIT_LOCAL_GUEST === '1' && !this.hasManagedClaims() && !this.hasRemotePublishing() &&
+    return process.env.AGLIT_LOCAL_GUEST === '1' && !this.hasDeviceIdentityClaim() && !this.hasRemotePublishing() &&
       Date.now() < this.guestSafetyUntil;
   }
   admitLocalExecution(): Promise<void> {
@@ -77,15 +77,14 @@ export class NativeExecutionAdmission {
         fs.realpathSync(root) !== root) throw new NativeExecutionAdmissionError();
     return JSON.stringify([root, stat.dev, stat.ino, stat.uid]);
   }
-  private hasManagedClaims(): boolean {
-    return process.env.AGLIT_MANAGED_DEVICE === '1' || !!process.env.AGLIT_MANAGED_DEVICE_ID ||
-      !!process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID;
+  private hasDeviceIdentityClaim(): boolean {
+    return !!process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID;
   }
   private hasRemotePublishing(): boolean {
     return ['1', 'true', 'yes', 'on'].includes((process.env.AGLIT_LOCAL_GUEST_REMOTE_PUBLISHING_ENABLED || '').trim().toLowerCase());
   }
   private customerIsolationStamp(): { profile: string; owner: NonNullable<ReturnType<typeof readCustomerGuestLocalOwner>> } {
-    if (process.env.AGLIT_LOCAL_GUEST !== '1' || this.hasManagedClaims()) throw new NativeExecutionAdmissionError();
+    if (process.env.AGLIT_LOCAL_GUEST !== '1' || this.hasDeviceIdentityClaim()) throw new NativeExecutionAdmissionError();
     const profile = this.profileStamp();
     const owner = readCustomerGuestLocalOwner(this.storage.userDataPath);
     if (!owner || this.profileStamp() !== profile) throw new NativeExecutionAdmissionError();
@@ -196,7 +195,7 @@ export class NativeExecutionAdmission {
     if (isCustomerVmOnlyHost()) throw new NativeExecutionAdmissionError();
     // Current enrolled-device authority selects the native proof, never an old
     // VM preference. A claimed managed identity only requires stricter proof.
-    const managedNative = this.hasManagedClaims();
+    const managedNative = this.hasDeviceIdentityClaim();
     const needsNativeProof = process.env.AGLIT_LOCAL_GUEST === '1' || managedNative;
     const profile = needsNativeProof ? this.profileStamp() : this.storage.userDataPath;
     let signature = profile;

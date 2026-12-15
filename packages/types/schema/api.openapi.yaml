@@ -6591,12 +6591,12 @@ components:
           description: Optional recipient email filter.
         allowedFromEmailPatterns:
           type: array
-          description: Optional sender email allowlist patterns. Supports exact emails and wildcard domain patterns like "*@company.com".
+          description: Optional sender email allowlist patterns. Supports exact emails and domains; write a domain with a leading "@" or "*@".
           items:
             type: string
         allowedToEmailPatterns:
           type: array
-          description: Optional recipient email allowlist patterns. Supports exact emails and wildcard domain patterns like "*@company.com".
+          description: Optional recipient email allowlist patterns. Supports exact emails and domains; write a domain with a leading "@" or "*@".
           items:
             type: string
         subjectIncludes:
@@ -6607,9 +6607,9 @@ components:
           description: Optional raw Gmail search query appended to the generated filters.
         allowPolicy:
           type: string
-          enum: [match_only, registered_company, registered_company_or_allowed_sender]
+          enum: [match_only, team_members, registered_company, registered_company_or_allowed_sender]
           default: match_only
-          description: Optional post-match access policy for sender eligibility.
+          description: Optional post-match access policy for sender eligibility. team_members allows accepted members of this computer's team, or only its owner when it has no team.
         onDenied:
           type: object
           additionalProperties: false

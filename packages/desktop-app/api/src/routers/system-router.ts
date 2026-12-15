@@ -35,7 +35,6 @@ import {
 } from '../services/core/terminal/terminal-automation-service';
 import {
   getDeviceInfo,
-  getManagedRemoteAccessDeviceOverrides,
   RateLimitError,
   RegistrationError,
   RemoteAccessService,
@@ -2481,32 +2480,16 @@ export function createSystemRouter(
   const getRemoteUserAccessStatusHandler = createTypedHandler<'/system/remote-user-access', 'get'>(
     async (_req, res) => {
       try {
-        const managedOverrides = getManagedRemoteAccessDeviceOverrides();
         const identityService = container.resolve<RemoteAccessService>('RemoteAccessService');
         await identityService.getAppPublicKey();
         const identityStorage = deps?.storageManager || container.resolve<FileStorageManager>('FileStorageManager');
         const identity = await readRemoteDeviceIdentity(identityStorage.userDataPath);
         const deviceIdentityFingerprint = identity.fingerprint;
         const registeredDeviceId = await identityService.getRegisteredDeviceId();
-        if (managedOverrides.deviceId) {
-          const employee = await container.resolve<{ getInstalledEmployee(): Promise<{ name: string }> }>('EmployeeManagementService').getInstalledEmployee();
-          const deviceInfo = getDeviceInfo(employee.name);
-          res.json({
-            success: true,
-            status: {
-              enabled: true,
-              tunnelUrl: `https://${managedOverrides.deviceId}-api.aglit.ai`,
-              deviceId: registeredDeviceId,
-              deviceName: deviceInfo.deviceName,
-              deviceIdentityFingerprint,
-            },
-          });
-          return;
-        }
 
         const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
         const status = await Promise.race([
-          remoteAccessService.getUserRemoteAccessInfo({ repairManagedTunnel: false }),
+          remoteAccessService.getUserRemoteAccessInfo(),
           new Promise<{ enabled: boolean; tunnelUrl: string | null }>(resolve => {
             setTimeout(() => resolve({ enabled: true, tunnelUrl: null }), 2500);
           }),
@@ -4131,13 +4114,8 @@ export function createSystemRouter(
         typeof body.videoTrackName === 'string' ? body.videoTrackName.trim() : '';
       const leaseExpiresAt =
         typeof body.leaseExpiresAt === 'string' ? body.leaseExpiresAt.trim() : '';
-      const localDeviceId = process.env.AGLIT_MANAGED_DEVICE_ID?.trim();
       if (!deviceId || !streamId || !realtimeSessionId || !videoTrackName || !leaseExpiresAt) {
         res.status(400).json({ success: false, error: 'invalid_presence' });
-        return;
-      }
-      if (localDeviceId && localDeviceId !== deviceId) {
-        res.status(403).json({ success: false, error: 'device_mismatch' });
         return;
       }
       rememberPublisherPresence({
@@ -4163,15 +4141,12 @@ export function createSystemRouter(
       const { listLivePublisherPresence } =
         await import('../services/remote/publisher-presence-store');
       const streamId = typeof req.query.streamId === 'string' ? req.query.streamId : undefined;
-      const localDeviceId = process.env.AGLIT_MANAGED_DEVICE_ID?.trim();
       if (req.accepts('text/event-stream') && req.headers.accept?.includes('text/event-stream')) {
         const { streamPublisherPresence } = await import('../services/remote/publisher-presence-stream');
-        streamPublisherPresence(res, streamId, localDeviceId);
+        streamPublisherPresence(res, streamId);
         return;
       }
-      const publishers = listLivePublisherPresence(streamId).filter(
-        record => !localDeviceId || record.deviceId === localDeviceId
-      );
+      const publishers = listLivePublisherPresence(streamId);
       res.json({ publishers });
     },
   });

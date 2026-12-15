@@ -6,6 +6,49 @@ const sha=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
 const uuid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/,hex=/^[a-f0-9]{64}$/;
 const need=(value,message='Staging transfer custody differs')=>{if(!value)throw Error(message);};
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+// Self-contained: deploy.cjs inlines this file on the Staging host, so these helpers
+// may not require sibling modules. macOS reads the board UUID; Linux (including
+// WSL2) reads the install's systemd machine id, shown in the same uppercase UUID form.
+function hostHardwareUuid(){
+ const child=require('node:child_process');
+ if(process.platform==='darwin')return child.execFileSync('/usr/sbin/ioreg',['-rd1','-c','IOPlatformExpertDevice'],{encoding:'utf8',timeout:10000}).match(/"IOPlatformUUID"\s*=\s*"([A-F0-9-]+)"/)?.[1];
+ if(process.platform==='linux'){
+  const id=fs.readFileSync('/etc/machine-id','utf8').trim().toUpperCase();
+  if(!/^[A-F0-9]{32}$/.test(id))throw Error('Linux Staging host requires a systemd machine id');
+  return [id.slice(0,8),id.slice(8,12),id.slice(12,16),id.slice(16,20),id.slice(20)].join('-');
+ }
+ throw Error('Staging host requires macOS or Linux');
+}
+const userHome=()=>require('node:os').homedir();
+// True when the named Staging service is not loaded (launchd) or not active (systemd).
+function stagingServiceAbsent(label){
+ const child=require('node:child_process');
+ if(process.platform==='darwin'){
+  const service=child.spawnSync('/bin/launchctl',['print','gui/'+process.getuid()+'/'+label],{encoding:'utf8',timeout:5000});
+  return !service.error&&service.status===113&&service.stderr.includes('Could not find service "'+label+'"');
+ }
+ const service=child.spawnSync('/usr/bin/systemctl',['--user','show','-p','ActiveState','--value',label+'.service'],
+  {encoding:'utf8',timeout:5000,env:{...process.env,XDG_RUNTIME_DIR:process.env.XDG_RUNTIME_DIR||'/run/user/'+process.getuid()}});
+ return !service.error&&service.status===0&&['inactive','failed'].includes(service.stdout.trim());
+}
+// The Staging TLS gateway's service definition file and its {label, programArguments}.
+function ingressDefinitionFile(){
+ return process.platform==='darwin'
+  ?path.join(userHome(),'Library/LaunchAgents/ai.aglit.staging.tls-gateway.plist')
+  :path.join(userHome(),'.config/systemd/user/ai.aglit.staging.tls-gateway.service');
+}
+function readIngressDefinition(file){
+ if(process.platform==='darwin'){
+  const service=JSON.parse(require('node:child_process').execFileSync('/usr/bin/plutil',['-convert','json','-o','-',file],{encoding:'utf8'}));
+  return {label:service.Label,programArguments:service.ProgramArguments};
+ }
+ const text=fs.readFileSync(file,'utf8');
+ const label=[...text.matchAll(/^Description=(.*)$/gm)],exec=[...text.matchAll(/^ExecStart=(.*)$/gm)];
+ if(label.length!==1||exec.length!==1)return {label:null,programArguments:null};
+ const args=[],pattern=/"((?:[^"\\]|\\.)*)"/g;let match;
+ while((match=pattern.exec(exec[0][1])))args.push(match[1].replace(/\\(.)/g,'$1').replaceAll('$$','$').replaceAll('%%','%'));
+ return {label:label[0][1],programArguments:args};
+}
 const stagingCli='node ../cli/bin/aglit.cjs server deploy staging --apply';
 function canonical(file){
  need(path.isAbsolute(file));for(let p=file;;p=path.dirname(p)){
@@ -155,7 +198,19 @@ function candidateReplacementProof(state,previous,next){
   sourceAttemptId:attempt.id,receiptId:e.receiptId,completedAt:attempt.completedAt}};
 }
 function createCustody({hardwareUuid,processIdentity}={}){
- hardwareUuid??=()=>require('node:child_process').execFileSync('/usr/sbin/ioreg',['-rd1','-c','IOPlatformExpertDevice'],{encoding:'utf8'}).match(/"IOPlatformUUID" = "([A-F0-9-]+)"/)?.[1];
+ hardwareUuid??=hostHardwareUuid;
+ // Linux ps converts start ticks into wall time using the current boot time.
+ // On WSL that conversion can change while the same installer is running.
+ if(!processIdentity&&process.platform==='linux')processIdentity=()=>{
+  const boot=fs.readFileSync('/proc/sys/kernel/random/boot_id','utf8').trim();
+  const stat=fs.readFileSync('/proc/self/stat','utf8');
+  // After the parenthesized command, field 3 is state and field 22 is starttime.
+  const end=stat.lastIndexOf(')');
+  const ticks=stat.slice(end+1).trim().split(/\s+/)[19];
+  need(uuid.test(boot)&&stat.startsWith(process.pid+' (')&&end>0&&/^[0-9]+$/.test(ticks),
+   'Linux Staging installer identity unavailable');
+  return {pid:process.pid,birth:boot+':'+ticks};
+ };
  processIdentity??=()=>({pid:process.pid,birth:require('node:child_process').execFileSync('/bin/ps',['-p',String(process.pid),'-o','lstart='],{encoding:'utf8'}).trim()});
  function host(state){directory(state);need(read(path.join(state,'host.json')).value.hardwareUuid===hardwareUuid(),'Original staging hardware identity differs');}
  function identity(state){host(state);return {hardwareUuid:hardwareUuid()};}
@@ -392,11 +447,10 @@ function createCustody({hardwareUuid,processIdentity}={}){
   need(owner.slot===undefined||releaseSlots.includes(owner.slot)&&owner.slot!==path.basename(live),'Original rolled-back candidate slot differs');
   if(owner.slot!==undefined){
    const label='ai.aglit.staging.api.'+owner.slot;
-   const service=require('node:child_process').spawnSync('/bin/launchctl',['print','gui/'+process.getuid()+'/'+label],{encoding:'utf8',timeout:5000});
-   need(!service.error&&service.status===113&&service.stderr.includes('Could not find service "'+label+'"'),'Failed Staging candidate slot must be unloaded');
+   need(stagingServiceAbsent(label),'Failed Staging candidate slot must be unloaded');
   }
   const previous=path.join(lease,'ingress.previous.plist');
-  const plist=path.join(require('node:os').homedir(),'Library/LaunchAgents/ai.aglit.staging.tls-gateway.plist');
+  const plist=ingressDefinitionFile();
   const early=!fs.existsSync(previous);
   let earlyRuntime;
   for(const file of early?[plist]:[previous,plist]){
@@ -427,10 +481,7 @@ function createCustody({hardwareUuid,processIdentity}={}){
     need(failed.serverRuntime===earlyRuntime&&failed.sourceSha===candidate.value.sourceSha&&
       failed.artifactSha256===candidate.sha256&&hex.test(prior.sharedEngineSha256)&&
       failed.sharedEngineSha256===prior.sharedEngineSha256,'Original OpenOrange installation receipts required');
-    const domain='gui/'+process.getuid(), label='ai.aglit.staging.api.'+inactive;
-    const service=require('node:child_process').spawnSync('/bin/launchctl',['print',domain+'/'+label],{encoding:'utf8',timeout:5000});
-    need(!service.error&&service.status===113&&service.stderr.includes('Could not find service "'+label+'"'),
-      'Failed OpenOrange slot must be unloaded');
+    need(stagingServiceAbsent('ai.aglit.staging.api.'+inactive),'Failed OpenOrange slot must be unloaded');
    }else{
     const candidate=read(path.join(state,'releases',inactive,'manifest.json'),{publishedManifest:true});
     need(candidate.value.sourceSha===saved.value.sourceSha&&candidate.sha256===saved.value.artifactSha256,
@@ -444,9 +495,9 @@ function createCustody({hardwareUuid,processIdentity}={}){
    const cli=earlyRuntime==='open-orange'&&/^[0-9a-f]{64}$/.test(prior.packageFiles['dist/cli.cjs'])
     ?path.join(state,'ingress','cli-'+prior.packageFiles['dist/cli.cjs']+'.cjs')
     :path.join(ingressInstall,'node_modules/@aglit-ai/server/dist/cli.cjs');
-   const service=JSON.parse(require('node:child_process').execFileSync('/usr/bin/plutil',['-convert','json','-o','-',plist],{encoding:'utf8'}));
+   const service=readIngressDefinition(plist);
    const args=[process.execPath,cli,'ingress','--config',path.join(require('node:os').homedir(),'.aglit-ai/development/private-dev-access/gateway.json'),'--drain-file',path.join(state,'ingress-maintenance')];
-   need(service.Label==='ai.aglit.staging.tls-gateway'&&same(service.ProgramArguments,args)&&
+   need(service.label==='ai.aglit.staging.tls-gateway'&&same(service.programArguments,args)&&
      sha(fs.readFileSync(cli))===prior.packageFiles['dist/cli.cjs'],'Original packaged Staging ingress required');
   }else need(fs.readFileSync(previous).equals(fs.readFileSync(plist)),'Previous ingress configuration must be restored');
   const probe=require('node:child_process').execFileSync('/usr/bin/curl',['--fail','--silent','--max-time','6','https://staging.aglit.ai/__aglit_staging_revision'],{encoding:'utf8',maxBuffer:8192,timeout:8000});
@@ -505,4 +556,4 @@ function createCustody({hardwareUuid,processIdentity}={}){
  }
  return {identity,inspect,pending,reserve,claim,candidate,assertInstaller,claimCutoverRecovery,abortUpload,complete,completeCutover,recover,recoverCandidate,installed};
 }
-module.exports={createCustody,currentProducer,nativeProducer,requireReplacement,candidateReplacementProof,sha};
+module.exports={createCustody,currentProducer,nativeProducer,requireReplacement,candidateReplacementProof,sha,hostHardwareUuid,stagingServiceAbsent,ingressDefinitionFile,readIngressDefinition};

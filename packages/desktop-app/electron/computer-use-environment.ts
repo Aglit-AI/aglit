@@ -37,9 +37,8 @@ if (!process.argv.includes('--aglit-mini-computer-cli') && (requested || install
   if (identity && (process.env.NODE_ENV === 'development' || process.env.AGLIT_SUPERVISED_GENERATION === '1'))
     throw new Error('Scoped Computer Use requires its installed production-mode bootstrap');
   if (fs.existsSync(path.join(root, 'uninstalling.json'))) throw new Error('Computer Use is uninstalling');
-  if (['AGLIT_MANAGED_DEVICE', 'AGLIT_MANAGED_RUNTIME', 'AGLIT_LOCAL_GUEST'].some(key => process.env[key] === '1') ||
-      process.env.AGLIT_MANAGED_DEVICE_ID || process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID)
-    throw new Error('Computer Use cannot adopt a managed guest identity');
+  if (process.env.AGLIT_LOCAL_GUEST === '1' || process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID)
+    throw new Error('Computer Use cannot adopt a guest or launch-supplied identity');
   const rootStat = fs.lstatSync(root);
   if (!rootStat.isDirectory() || rootStat.isSymbolicLink() || !same(fs.realpathSync(root), root) ||
       process.platform !== 'win32' && (rootStat.uid !== process.getuid?.() || rootStat.mode & 0o077))

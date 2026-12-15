@@ -190,7 +190,6 @@ const devEnvPath = [...binDirs, existingPath].join(path.delimiter);
 const devEnv = { ...process.env, PATH: devEnvPath, Path: devEnvPath, NODE_ENV: 'development' };
 delete devEnv.AGLIT_SUPERVISED_GENERATION;
 delete devEnv.AGLIT_DEPLOY_GENERATION_ID;
-delete devEnv.AGLIT_MANAGED_GENERATION_NICE;
 devEnv.SERVER_PORT = String(DEV_SERVER_PORT);
 devEnv.PORT = String(DEV_SERVER_PORT);
 devEnv.REMOTE_ACCESS_SERVER_PORT = String(DEV_REMOTE_ACCESS_PORT);

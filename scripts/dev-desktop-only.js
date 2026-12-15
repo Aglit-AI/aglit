@@ -17,7 +17,6 @@ const devEnv = { ...process.env };
 devEnv.AGLIT_DEV_USE_PACKAGED_USER_DATA ||= '0';
 delete devEnv.AGLIT_SUPERVISED_GENERATION;
 delete devEnv.AGLIT_DEPLOY_GENERATION_ID;
-delete devEnv.AGLIT_MANAGED_GENERATION_NICE;
 
 // Keep desktop-only dev outside both the packaged supervisor port (49118) and
 // its managed generation pool (49217 + n*20). These must be assigned before
@@ -94,8 +93,6 @@ if (!configuredPublicModelProxyUrl || configuredPublicProxyIsUnstartedLocalWorke
     const prodSettings = JSON.parse(fs.readFileSync(prodSettingsPath, 'utf8'))?.settings || {};
     const deviceId = String(prodSettings.remoteAccessDeviceId || '').trim();
     if (prodSettings.runInVirtualMachine === true && deviceId) {
-      devEnv.AGLIT_MANAGED_DEVICE = '1';
-      devEnv.AGLIT_MANAGED_DEVICE_ID = deviceId;
       devEnv.AGLIT_REMOTE_ACCESS_DEVICE_ID = deviceId;
       const deviceName = String(prodSettings.remoteAccessDeviceName || '').trim();
       if (deviceName) devEnv.AGLIT_REMOTE_ACCESS_DEVICE_NAME = deviceName;

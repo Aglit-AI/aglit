@@ -18,15 +18,6 @@ export function getDeviceInfo(employeeName: string): { deviceName: string } {
   return { deviceName: employeeName.trim() };
 }
 
-export function getManagedRemoteAccessDeviceOverrides(): {
-  deviceId?: string;
-} {
-  const deviceId = process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() || '';
-  return {
-    ...(deviceId ? { deviceId } : {}),
-  };
-}
-
 export type RegisteredDevicePlatform = 'mac' | 'win' | 'linux';
 
 export type RegisteredDeviceSpecs = {

@@ -8,7 +8,6 @@ function configurePackagedHostEnvironment(configuration, env = process.env) {
   const forbidden = [
     'AGLIT_USER_DATA_PATH',
     'AGLIT_API_SDK_IPC_CONFIG_PATH',
-    'AGLIT_MANAGED_DEVICE_ID',
     'AGLIT_REMOTE_ACCESS_DEVICE_ID',
     'AGLIT_DEPLOY_GENERATION_ID',
     'AGLIT_RUNTIME_SUPERVISOR_MAIN_PORT',
@@ -28,8 +27,6 @@ function configurePackagedHostEnvironment(configuration, env = process.env) {
   if (
     forbidden.some(key => Boolean(env[key])) ||
     [
-      'AGLIT_MANAGED_DEVICE',
-      'AGLIT_MANAGED_RUNTIME',
       'AGLIT_LOCAL_GUEST',
       'AGLIT_REMOTE_ACCESS_ENABLED',
       'AGLIT_REMOTE_TUNNELS_ENABLED',

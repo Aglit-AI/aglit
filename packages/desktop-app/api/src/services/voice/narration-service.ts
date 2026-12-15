@@ -27,6 +27,32 @@ async function localTake(text: string, outputPath: string, signal: AbortSignal) 
   return { provider: 'local', voice: 'system-default', durationMs: wavDuration(wav) };
 }
 
+const STREAMING_SIZE = 0xffffffff;
+
+// Cartesia streams WAV before it knows the length, so the RIFF and data sizes arrive as
+// 0xFFFFFFFF placeholders. Once the whole body is read, write the real sizes so the saved
+// take is a normal WAV and the strict checks below still apply. Other input is unchanged.
+function finalizeStreamingWav(wav: Buffer): Buffer {
+  if (wav.length < 44 || wav.toString('ascii', 0, 4) !== 'RIFF' || wav.toString('ascii', 8, 12) !== 'WAVE' ||
+      wav.readUInt32LE(4) !== STREAMING_SIZE) return wav;
+  const fixed = Buffer.from(wav);
+  for (let i = 12; i + 8 <= fixed.length;) {
+    const name = fixed.toString('ascii', i, i + 4);
+    const length = fixed.readUInt32LE(i + 4);
+    if (name === 'data') {
+      if (length === STREAMING_SIZE || i + 8 + length > fixed.length) {
+        const actual = fixed.length - i - 8;
+        fixed.writeUInt32LE(actual - (actual % 2), i + 4);
+      }
+      fixed.writeUInt32LE(fixed.length - 8, 4);
+      return fixed;
+    }
+    if (length === STREAMING_SIZE) break;
+    i += 8 + length + (length % 2);
+  }
+  throw new NarrationError('Narration returned a streamed WAV without audio data.');
+}
+
 function wavDuration(wav: Buffer, expectedRate?: number) {
   if (wav.length < 44 || wav.toString('ascii', 0, 4) !== 'RIFF' ||
       wav.toString('ascii', 8, 12) !== 'WAVE' ||
@@ -92,7 +118,7 @@ export async function narrate(args: Record<string, unknown>, options: TakeOption
         ? 'Cartesia returned cached or unverifiable audio. No take saved.'
         : 'Signed Cartesia request failed (HTTP ' + response.status + '). No fallback was used.');
     }
-    const wav = Buffer.from(await response.arrayBuffer());
+    const wav = finalizeStreamingWav(Buffer.from(await response.arrayBuffer()));
     signal.throwIfAborted();
     const durationMs = wavDuration(wav, 44100);
     const responseId = response.headers.get('cartesia-request-id') ?? response.headers.get('request-id');

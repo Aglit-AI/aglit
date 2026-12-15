@@ -452,11 +452,6 @@ export function NotificationAttentionDialog({
         </p>}
         {selected && attention.length > 1 && <NotificationPager index={selectedIndex} total={attention.length}
           disabled={Boolean(busy || sendingReply || invitationBusy)} onNavigate={navigateRequest} />}
-        <p className="px-4 text-center text-xs text-[var(--aglit-color-secondary)]">
-          <a href="/tasks" className="font-medium underline" onClick={close}>
-            View the whole team&apos;s Tasks board
-          </a>
-        </p>
       </> : undefined}
       footerClassName="flex shrink-0 flex-col items-stretch !pb-[calc(0.75rem+var(--aglit-native-safe-area-bottom,env(safe-area-inset-bottom)))] pt-3 [&>span]:self-center [&>p]:self-center">
       <DialogTabs compact scrollPanel panelHeader={tab === 'attention' && <div ref={setCardHeader} className="shrink-0 px-4 empty:hidden" />} label="Notifications" value={tab} onChange={value => {

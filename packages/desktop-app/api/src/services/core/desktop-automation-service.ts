@@ -657,13 +657,6 @@ export class DesktopService {
     if (this.disposedForHmr || this.deviceThumbnailCaptureHandle) {
       return;
     }
-    if (process.platform === 'win32' && process.env.AGLIT_MANAGED_DEVICE === '1') {
-      verboseLog(
-        '[DesktopService] Skipping managed Windows device thumbnail loop; WebRTC desktop stream capture remains available.'
-      );
-      return;
-    }
-
     const capture = () => {
       void this.captureLatestDeviceDesktopThumbnail();
     };

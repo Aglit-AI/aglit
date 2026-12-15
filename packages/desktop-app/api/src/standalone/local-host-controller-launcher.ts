@@ -143,8 +143,6 @@ export class ApprovedHostControllerLauncher implements HostControllerLauncher {
           GOOGLE_LOGIN_CLIENT_ID: config.googleLoginClientId,
           AGLIT_PUBLIC_API_URL: config.publicApiOrigin,
           AGLIT_ISOLATED_HOST_RENDERER_DIRECTORY: renderer,
-          AGLIT_MANAGED_DEVICE: '0',
-          AGLIT_MANAGED_RUNTIME: '0',
           AGLIT_LOCAL_GUEST: '0',
           AGLIT_REMOTE_ACCESS_ENABLED: '0',
           AGLIT_REMOTE_TUNNELS_ENABLED: '0',

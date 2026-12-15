@@ -49,11 +49,9 @@ const parseEarlyBoolEnv = (value: string | undefined, defaultValue = false): boo
 };
 
 export const shouldPreserveRestartResourcesOnAppRestart = (): boolean => {
-  const managedDefault =
-    process.env.AGLIT_MANAGED_DEVICE === '1' || process.env.AGLIT_SUPERVISED_GENERATION === '1';
   return parseEarlyBoolEnv(
     process.env.AGLIT_PRESERVE_RESTART_RESOURCES_ON_APP_RESTART,
-    managedDefault
+    process.env.AGLIT_SUPERVISED_GENERATION === '1'
   );
 };
 

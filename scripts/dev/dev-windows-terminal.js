@@ -306,12 +306,10 @@ function isolateWindowsDevEnvironment(env, appData) {
   for (const name of [
     'AGLIT_DEPLOY_GENERATION_ID',
     'AGLIT_REMOTE_ACCESS_DEVICE_ID',
-    'AGLIT_MANAGED_DEVICE_ID',
   ]) {
     delete env[name];
   }
   env.AGLIT_IS_PACKAGED = '0';
-  env.AGLIT_MANAGED_DEVICE = '0';
   env.AGLIT_RUNTIME_MODE = 'development';
 }
 

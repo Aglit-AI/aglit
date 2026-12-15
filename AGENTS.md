@@ -58,6 +58,12 @@ durable facts go in [docs/agent-guidance/memories.md](docs/agent-guidance/memori
 - **Check logs before asking the user.** Trace the failure in the relevant device and service logs. Don’t ask someone to identify a screen, repeat an action or send an error you can find there.
 - Ask the user only for a real decision, approval or human-only action; otherwise do the
   authorized, reversible work yourself.
+- **Use Aglit for device work, not side channels.** To see or act on a team computer, use Aglit:
+  an Aglit chat on that computer or the Console's live desktop (Claude in Chrome on Allen's Mac is
+  signed in to the Staging Console). Answer chat questions and approvals there yourself. Don't open
+  macOS Screen Sharing or VNC, and don't hand Allen a click (an account pick, a consent button, a
+  pending question) when Aglit can do it. An agent that asks again after Allen has answered is a
+  bug: answer in the Console and fix the cause.
 
 ## Devices (standing assignments)
 
@@ -69,15 +75,16 @@ Verify identity and original host before acting — see
 | --- | --- | --- |
 | Agle | Allen's interactive Mac (`Agle-2.local`): coordination, canonical source (`/Users/allen/Projects/monorepo`), shared QA iPhone | `allen@TAILNET_IP` (`agle.tailnet.ts.net`; host key changed 2026-11-18 — verify before re-trusting); guest VM user `admin` |
 | Allen's MacBook Air | Allen's laptop (`Allens-Air`); has its own checkout that merges from Agle. **Not Agle.** | local |
-| Brian | iOS/TestFlight builds & signing; Android emulator QA on request | `allen@aglit.ai` |
+| Brian | Mac Desktop/CLI, SDK and iOS/TestFlight builds & signing (Mac lane moved from Miki 2026-12-14) | `allen@aglit.ai` |
 | Mike | **Staging pipeline controller** (since 2026-11-24); Mac + Android/Google Play builds, Mac Store, model proxy | `allen@aglit.ai` |
-| Miki | Mac installer canary (device `9ebc83c5d85d7b0e`) | `allen@aglit.ai` |
+| Miki | Mac installer canary and Production demo VM host; no Pipeline builds (Production computer `9ebc83c5d85d7b0e`, CLI install replaced the managed app) | `allen@aglit.ai` |
 | Joe | Windows Demo Host, installer canary and default Windows release runner (device `ac89116073c26299`) | `allen@aglit.ai` (key on Agle only; OS host `DESKTOP-JH9TKFV`; no Python) |
 | Eglit | Windows dev + native Pipeline builds (device `ecc0ab8810cb1ebf`) | `allen@aglit.ai` (key on Agle only; OS host `DESKTOP-M7SSBMQ`) |
 | Iris | Managed Windows host for existing workloads | `allen@aglit.ai` |
 | Milly | Managed Mac; runs the Staging web/API | `allen@aglit.ai` (key on Agle only) |
 
-Default release runners: **Joe** (Windows), **Mike** (Mac, Android), **Brian** (iOS).
+Default release runners: **Joe** (Windows), **Mike** (Android, Web, API), **Brian** (Mac Desktop, iOS).
+Production demo VM hosts (Miki, Milly, Eglit, Joe) take no new build steps.
 SSH addresses verified 2026-11-23 from Agle; Windows hosts need PowerShell, not `python3`. Fill in “—” when confirmed; record the source in memories.
 
 ## Pipelines in one paragraph

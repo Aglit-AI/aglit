@@ -30,8 +30,6 @@ export function resolveCustomerGuestNativePluginAssets(): string | undefined {
   if (process.env.AGLIT_LOCAL_GUEST !== '1') return undefined;
   const owner = readCustomerGuestLocalOwner();
   if (!owner) throw new Error('Fresh native guest ownership required for plugin assets');
-  if (process.env.AGLIT_MANAGED_DEVICE === '1' || process.env.AGLIT_MANAGED_RUNTIME === '1' ||
-      process.env.AGLIT_MANAGED_DEVICE_ID) throw new Error('Customer plugin assets cannot use managed device scope');
   const kernelHome = os.userInfo().homedir;
   if (path.resolve(kernelHome).toLowerCase() !== path.resolve(os.homedir()).toLowerCase())
     throw new Error('Native guest home differs from kernel user profile');

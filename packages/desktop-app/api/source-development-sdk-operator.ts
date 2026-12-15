@@ -6,9 +6,7 @@ import type { Request } from 'express';
 let sourceProfile: { path: string; configPath: string; dev: number; ino: number } | undefined;
 
 const enrolledRuntime = (): boolean =>
-  process.env.AGLIT_LOCAL_GUEST === '1' || process.env.AGLIT_MANAGED_DEVICE === '1' ||
-  process.env.AGLIT_MANAGED_RUNTIME === '1' || !!process.env.AGLIT_MANAGED_DEVICE_ID ||
-  process.env.AGLIT_DEV_SIGNED_CUSTOMER_CONTAINER === '1';
+  process.env.AGLIT_LOCAL_GUEST === '1' || process.env.AGLIT_DEV_SIGNED_CUSTOMER_CONTAINER === '1';
 
 /** Only the actual standalone source entry can enable its local operator scope.
  * An environment flag or request-supplied identity cannot enable it.

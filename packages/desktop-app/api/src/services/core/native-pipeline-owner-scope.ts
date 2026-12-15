@@ -51,7 +51,7 @@ async function boundedJson(response: globalThis.Response) {
 type SharedOwnerInventory = { scope: string; settled: boolean; value: Promise<[any, any]> };
 let sharedOwnerInventory: SharedOwnerInventory | undefined;
 export async function resolveOwnerPipelineEndpoints(storage: FileStorageManager, deviceIds: string[]) {
-  if (!process.argv.includes('--computer-use') || process.env.AGLIT_MANAGED_DEVICE === '1' || process.env.AGLIT_LOCAL_GUEST === '1')
+  if (!process.argv.includes('--computer-use') || process.env.AGLIT_LOCAL_GUEST === '1')
     throw Error('Native pipeline owner scope requires personal Computer Use');
   const owner = await currentModelOwner(storage), client = createDesktopPublicApiClient();
   const request = async (url: string) => {

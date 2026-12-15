@@ -610,6 +610,8 @@ const isIdempotentRemoteBootstrapProxyRequest = (req: http.IncomingMessage): boo
   return (method === 'GET' || method === 'HEAD') && isRemoteBootstrapProxyRequest(req);
 };
 const TERMINAL_GENERATION_RETENTION = 0;
+const RUNTIME_RELEASE_RETENTION = 3;
+const RUNTIME_RELEASE_MIN_AGE_MS = 60 * 60 * 1000;
 const CLOUDFLARE_TUNNEL_MONITOR_INTERVAL_MS = 10_000;
 const CLOUDFLARE_TUNNEL_REGISTRATION_RETRY_MS = 5 * 60_000;
 const CLOUDFLARE_TUNNEL_PUBLIC_HEALTH_TIMEOUT_MS = 2_500;
@@ -806,100 +808,10 @@ const isAglitRuntimeSupervisorCommand = (command: string): boolean => {
   return normalized.includes('aglit') && normalized.includes('--aglit-runtime-supervisor');
 };
 
-const readManagedLaunchAgentEnvValue = (key: string): string | null => {
-  if (process.platform !== 'darwin' || !/^[A-Z0-9_]+$/.test(key)) {
-    return null;
-  }
-  const plistPath = path.join(
-    os.homedir(),
-    'Library',
-    'LaunchAgents',
-    'ai.aglit.desktop.managed.plist'
-  );
-  if (!fs.existsSync(plistPath)) {
-    return null;
-  }
-  const result = spawnSync(
-    '/usr/libexec/PlistBuddy',
-    ['-c', `Print :EnvironmentVariables:${key}`, plistPath],
-    {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-    }
-  );
-  if (result.status !== 0) {
-    return null;
-  }
-  const value = result.stdout.trim();
-  return value.length > 0 ? value : null;
-};
-
-const getManagedLaunchEnvValue = (...keys: string[]): string | null => {
-  for (const key of keys) {
-    const value = (process.env[key] || '').trim();
-    if (value) {
-      return value;
-    }
-  }
-  // An isolated source session must not adopt the employee app's LaunchAgent.
-  // Explicit key-bound development assignments above keep their normal checks.
-  if (process.env.AGLIT_RUNTIME_MODE === 'development') return null;
-  for (const key of keys) {
-    const value = readManagedLaunchAgentEnvValue(key);
-    if (value) {
-      return value;
-    }
-  }
-  return null;
-};
-
-const isManagedRuntimeSupervisor = (): boolean =>
-  readBoolEnv('AGLIT_MANAGED_DEVICE') ||
-  !!getManagedLaunchEnvValue('AGLIT_MANAGED_DEVICE_ID', 'AGLIT_REMOTE_ACCESS_DEVICE_ID');
-
-const getManagedGenerationNiceValue = (): number | null => {
-  if (
-    process.platform !== 'darwin' ||
-    !isManagedRuntimeSupervisor() ||
-    !fs.existsSync('/usr/bin/nice')
-  ) {
-    return null;
-  }
-  const rawValue = (
-    readManagedLaunchAgentEnvValue('AGLIT_MANAGED_GENERATION_NICE') ||
-    process.env.AGLIT_MANAGED_GENERATION_NICE ||
-    ''
-  ).trim();
-  if (!rawValue) {
-    return null;
-  }
-  const parsed = Number.parseInt(rawValue, 10);
-  return Number.isFinite(parsed) ? parsed : null;
-};
-
-const hasTaskPolicy = (): boolean =>
-  process.platform === 'darwin' && fs.existsSync('/usr/sbin/taskpolicy');
-
-const buildManagedGenerationLaunchCommand = (
-  executablePath: string,
-  args: string[],
-  niceValue: number | null
-): { command: string; args: string[] } => {
-  const executableArgs = args.slice(1);
-  if (process.platform === 'win32' || niceValue === null || niceValue <= 0) {
-    return { command: executablePath, args: executableArgs };
-  }
-  if (hasTaskPolicy()) {
-    return {
-      command: '/usr/sbin/taskpolicy',
-      args: ['-b', '/usr/bin/nice', '-n', String(niceValue), executablePath, ...executableArgs],
-    };
-  }
-  return {
-    command: '/usr/bin/nice',
-    args: ['-n', String(niceValue), executablePath, ...executableArgs],
-  };
-};
+// A device id supplied at launch (AGLIT_REMOTE_ACCESS_DEVICE_ID) marks a runtime
+// whose identity is bound by its launcher rather than chosen by the signed-in user.
+const hasLaunchDeviceIdentity = (): boolean =>
+  !!(process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID || '').trim();
 
 const readProcessList = async (): Promise<
   Array<{ pid: number; ppid: number; command: string; commandLine?: string; createdAt?: string; executablePath?: string }>
@@ -1876,13 +1788,8 @@ const copyPathRecursive = async (sourcePath: string, destinationPath: string): P
   }
 };
 
-const getManagedRemoteAccessDeviceId = (): string | null => {
-  return getManagedLaunchEnvValue(
-    'AGLIT_REMOTE_ACCESS_DEVICE_ID',
-    'AGLIT_MANAGED_DEVICE_ID',
-    'MANAGED_DEVICE_ID'
-  );
-};
+const getManagedRemoteAccessDeviceId = (): string | null =>
+  (process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID || '').trim() || null;
 
 const getFallbackDeviceId = (): string =>
   crypto
@@ -3896,6 +3803,44 @@ export class RuntimeGenerationSupervisor {
       }
       delete this.state.generations[generation.id];
     }
+    this.pruneRuntimeReleases();
+  }
+
+  // Every signed update stages a ~150 MB release directory; nothing removed them, so busy
+  // Staging hosts accumulated tens of GB. Keep releases a generation or worker lease still
+  // references, the newest few for rollback, and anything staged within the last hour.
+  private pruneRuntimeReleases(): void {
+    const directory = path.join(PathManager.getUserDataPath(), 'deploy', 'runtime-releases');
+    let entries: { root: string; mtimeMs: number }[];
+    try {
+      entries = fs.readdirSync(directory, { withFileTypes: true })
+        .filter(entry => entry.isDirectory() && /^[a-f0-9]{64}$/.test(entry.name))
+        .map(entry => {
+          const root = path.join(directory, entry.name);
+          return { root, mtimeMs: fs.statSync(root).mtimeMs };
+        })
+        .sort((a, b) => b.mtimeMs - a.mtimeMs);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
+        console.warn('[DeploySupervisor] Runtime release retention could not list releases:', error);
+      return;
+    }
+    const resolve = (root: string) => { try { return fs.realpathSync(root); } catch { return path.resolve(root); } };
+    const referenced = new Set<string>();
+    for (const generation of Object.values(this.state.generations))
+      if (generation.runtimeReleasePath) referenced.add(resolve(generation.runtimeReleasePath));
+    for (const lease of this.getCustomerWorkerLeases().values())
+      if (lease.root) referenced.add(resolve(lease.root));
+    const cutoff = Date.now() - RUNTIME_RELEASE_MIN_AGE_MS;
+    for (const entry of entries.slice(RUNTIME_RELEASE_RETENTION)) {
+      if (entry.mtimeMs > cutoff || referenced.has(resolve(entry.root))) continue;
+      try {
+        fs.rmSync(entry.root, { recursive: true, force: true });
+        console.info(`[DeploySupervisor] Removed unreferenced runtime release ${path.basename(entry.root)}`);
+      } catch (error) {
+        console.warn(`[DeploySupervisor] Could not remove runtime release ${path.basename(entry.root)}:`, error);
+      }
+    }
   }
 
   private isGenerationEligibleForLiveRollback(generation: RuntimeGeneration): boolean {
@@ -4141,10 +4086,9 @@ export class RuntimeGenerationSupervisor {
     // application bootstrap is split from the stream host.
     args.push('--js-flags=--max-old-space-size=4096');
     if(windowsSource)args.push('--aglit-windows-source-session='+windowsSource.admission.sourceSessionId,'--aglit-development-generation='+windowsSource.generation);
-    const managedRuntime = !developmentEntryPath && isManagedRuntimeSupervisor();
+    const managedRuntime = !developmentEntryPath && hasLaunchDeviceIdentity();
     const managedDeviceId = getManagedRemoteAccessDeviceId();
-    const niceValue = getManagedGenerationNiceValue();
-    const launchCommand = buildManagedGenerationLaunchCommand(executablePath, args, niceValue);
+    const launchCommand = { command: executablePath, args: args.slice(1) };
     const managedWebRtcFanoutEnv = [
       'AGLIT_WEBRTC_MEDIA_FANOUT',
       'AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL',
@@ -4180,7 +4124,7 @@ export class RuntimeGenerationSupervisor {
       child = spawn(launchCommand.command, launchCommand.args, {
       // SW_HIDE suppresses the first native ShowWindow call, including an
       // ordinary Windows Desktop setup window. Electron owns its UI visibility.
-      windowsHide: process.platform !== 'win32' || isManagedRuntimeSupervisor() || Boolean(this.options.customerGuestServiceFactory),
+      windowsHide: process.platform !== 'win32' || hasLaunchDeviceIdentity() || Boolean(this.options.customerGuestServiceFactory),
       cwd: path.dirname(executablePath),
       env: {
         ...generationEnvironment,
@@ -4208,21 +4152,8 @@ export class RuntimeGenerationSupervisor {
                 ? path.join(productionRuntime.root, 'dist-electron/desktop-app/build-info.json') : undefined,
             }),
         AGLIT_SUPERVISED_GENERATION: '1',
-        ...(managedRuntime
-          ? {
-              AGLIT_MANAGED_DEVICE: process.env.AGLIT_MANAGED_DEVICE || '1',
-              ...(managedDeviceId
-                ? {
-                    AGLIT_REMOTE_ACCESS_DEVICE_ID: managedDeviceId,
-                    AGLIT_MANAGED_DEVICE_ID: managedDeviceId,
-                  }
-                : {}),
-              ...(process.env.AGLIT_MANAGED_REQUIRE_TWO_FACTOR != null
-                ? {
-                    AGLIT_MANAGED_REQUIRE_TWO_FACTOR: process.env.AGLIT_MANAGED_REQUIRE_TWO_FACTOR,
-                  }
-                : {}),
-            }
+        ...(managedRuntime && managedDeviceId
+          ? { AGLIT_REMOTE_ACCESS_DEVICE_ID: managedDeviceId }
           : {}),
         ...managedWebRtcFanoutEnv,
         // A packaged candidate remains inside its controller's local transport
@@ -4540,7 +4471,7 @@ export class RuntimeGenerationSupervisor {
 
   private async startInitialDesktopSetup(): Promise<boolean> {
     if (this.options.developmentEntryPath ||
-        isManagedRuntimeSupervisor() || !['darwin', 'win32'].includes(process.platform)) return false;
+        hasLaunchDeviceIdentity() || !['darwin', 'win32'].includes(process.platform)) return false;
     const customer = Boolean(this.options.customerGuestServiceFactory);
     const owner = customer ? readCustomerGuestLocalOwner(PathManager.getUserDataPath()) : undefined;
     if (customer && (process.platform !== 'darwin' || owner?.kind !== 'customer-local-guest-owner-v1')) return false;
@@ -5551,7 +5482,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     // A configured original source guest rotates or reconnects API code under
     // retained native custody, including after its prior process closed. Tool,
     // provider and capture readiness remain separately observable.
-    if(nativeSource&&!isManagedRuntimeSupervisor()&&this.getCustomerGuestService()){
+    if(nativeSource&&!hasLaunchDeviceIdentity()&&this.getCustomerGuestService()){
       const owner=readCustomerGuestLocalOwner(PathManager.getUserDataPath());
       const configuration=await this.storageManager.get('customer-local-guest-configuration-v1','agent');
       if(!owner||configuration&&!matchesCustomerGuestLocalConfigurationReceipt(configuration,owner)||
@@ -5588,7 +5519,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           health?.localGuestSafe!==true||health.mainGenerationId!==id||health.remoteGenerationId!==id)
           throw Error('Original development API handoff changed');
         warmSource.assertCurrent();
-      }else if (isManagedRuntimeSupervisor() || this.getCustomerGuestService()) {
+      }else if (hasLaunchDeviceIdentity() || this.getCustomerGuestService()) {
         await this.verifyCandidateMcp(id, undefined, 'candidate');
         await this.verifyDesktopCaptureReadyBeforePromotion(id, previous?.id ?? null);
       }
@@ -6106,7 +6037,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       }
       if (!employeeId) {
         await assertTargetGeneration();
-        if (!customerGuest && !isManagedRuntimeSupervisor()) {
+        if (!customerGuest && !hasLaunchDeviceIdentity()) {
           // An ordinary signed desktop has no employee assignment or sealed guest
           // enrollment. Ask its authenticated backend for the real default agent;
           // an ID or mutable local record is not an authorization grant.
@@ -6722,7 +6653,6 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         localPort: this.stableRemotePort,
         runtimeMode: 'production',
         isPackaged: process.env.AGLIT_IS_PACKAGED === '1',
-        managedDevice: process.env.AGLIT_MANAGED_DEVICE === '1',
         runtimeInstanceId: `supervisor-${process.pid}`,
         ...(process.env.AGLIT_APP_VERSION ? { appVersion: process.env.AGLIT_APP_VERSION } : {}),
       },
@@ -7028,7 +6958,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
   private async handleOrdinaryQuit(req: http.IncomingMessage, res: http.ServerResponse, url: URL): Promise<void> {
     if (this.isStandby || this.options.developmentEntryPath || this.options.customerGuestServiceFactory ||
         this.stateWritesFrozen || process.env.NODE_ENV === 'development' ||
-        isManagedRuntimeSupervisor() || readBoolEnv('AGLIT_LOCAL_GUEST') || readBoolEnv('AGLIT_CUSTOMER_VM_ONLY_HOST') ||
+        hasLaunchDeviceIdentity() || readBoolEnv('AGLIT_LOCAL_GUEST') || readBoolEnv('AGLIT_CUSTOMER_VM_ONLY_HOST') ||
         !process.versions.electron || require('electron').app?.isPackaged !== true) {
       jsonResponse(res, 403, { success: false, error: 'ordinary_quit_owner_required' }); return;
     }
@@ -7101,7 +7031,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
    */
   private async handleUpdateRetirement(req: http.IncomingMessage, res: http.ServerResponse, url: URL): Promise<void> {
     if (this.isStandby || this.options.developmentEntryPath || !this.options.customerGuestServiceFactory ||
-        this.stateWritesFrozen || isManagedRuntimeSupervisor() || !process.versions.electron) {
+        this.stateWritesFrozen || hasLaunchDeviceIdentity() || !process.versions.electron) {
       jsonResponse(res, 403, { success: false, error: 'update_retirement_owner_required' }); return;
     }
     let body: Record<string, unknown>;
@@ -7230,7 +7160,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
             g.status === 'draining' && !isPidAlive(g.pid) ||
             ['stopped','failed'].includes(g.status) && (isPidAlive(g.pid) || g.retirementPending === true)));
       jsonResponse(res, 200, {
-        deviceId: (process.env.AGLIT_MANAGED_DEVICE_ID || process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID || '').trim(),
+        deviceId: (process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID || '').trim(),
         observedAt: now(), supervisorPid: process.pid, activeGenerationId: this.state.activeGenerationId,
         deploymentOperationState: deploymentActive ? 'active' : 'idle',
         operationState: (controlMutationCounts.get(this) || 0) > 0 || this.isClosing ||
@@ -7318,11 +7248,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         return;
       }
       const requestedDeviceId = String(body.deviceId).trim();
-      const managedDeviceId = (
-        process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID ||
-        process.env.AGLIT_MANAGED_DEVICE_ID ||
-        ''
-      ).trim();
+      const managedDeviceId = (process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID || '').trim();
       if (managedDeviceId && requestedDeviceId !== managedDeviceId) {
         console.warn(
           '[DeploySupervisor] Rejecting persistent publisher orchestration for a different managed device',
@@ -8524,7 +8450,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     if (
       this.options.developmentEntryPath ||
       process.platform !== 'darwin' ||
-      !isManagedRuntimeSupervisor()
+      !hasLaunchDeviceIdentity()
     ) {
       return 0;
     }
@@ -9002,7 +8928,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       'deploy', 'publisher-source-scope'
     );
     const scope = stored?.version === 1 ? parsePersistentPublisherOrchestrationRequest(stored.scope) : null;
-    const managedDeviceId = (process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID || process.env.AGLIT_MANAGED_DEVICE_ID || '').trim();
+    const managedDeviceId = (process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID || '').trim();
     if (!scope || scope.deviceId !== managedDeviceId || !managedDeviceId ||
         scope.viewerSessionId !== undefined || scope.forceRestart !== undefined ||
         !lifecycle.authorizeSourceScope || !lifecycle.restoreSourceScope) {

@@ -10,9 +10,7 @@ const accessTokens = createExpiringCredentialCache<CustomerDevelopmentCodexAuthT
 
 /** Explicit source-development account routing, never a failed-proxy fallback. */
 export function usesCustomerDevelopmentCodexAccount(): boolean {
-  if (process.env.NODE_ENV !== 'development' || process.env.AGLIT_LOCAL_GUEST !== '1' ||
-      process.env.AGLIT_MANAGED_DEVICE === '1' || process.env.AGLIT_MANAGED_RUNTIME === '1' ||
-      process.env.AGLIT_MANAGED_DEVICE_ID) return false;
+  if (process.env.NODE_ENV !== 'development' || process.env.AGLIT_LOCAL_GUEST !== '1') return false;
   const owner = readCustomerGuestLocalOwner();
   if (owner?.kind !== 'customer-local-guest-owner-v1') return false;
   const profile = path.join(os.userInfo().homedir, 'Library/Application Support/Aglit Customer Guest/profile');

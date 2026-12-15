@@ -127,9 +127,7 @@ export class PathManager {
     const enabled = (value: string | undefined) => value === '1' || value === 'true';
     // Customer-host account reuse is an owner-authorized native setup action.
     // Ordinary path discovery must not inspect or seed the physical user's accounts.
-    const managed = ['AGLIT_MANAGED_DEVICE', 'AGLIT_MANAGED_RUNTIME', 'AGLIT_LOCAL_GUEST', 'AGLIT_CUSTOMER_VM_ONLY_HOST']
-      .some(key => enabled(process.env[key])) ||
-      Boolean(process.env.AGLIT_MANAGED_DEVICE_ID?.trim());
+    const managed = ['AGLIT_LOCAL_GUEST', 'AGLIT_CUSTOMER_VM_ONLY_HOST'].some(key => enabled(process.env[key]));
     return discoverProviderHomes({
       userHome: os.homedir(), appRuntimeRoot: this.getUserDataPath(),
       platform: process.platform, env: process.env, managed,

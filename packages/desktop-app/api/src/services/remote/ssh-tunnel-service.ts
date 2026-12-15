@@ -71,7 +71,7 @@ export class SshTunnelService {
     }, 1000); timer.unref();
   }
   private async owner() {
-    if (!process.argv.includes('--computer-use') || process.env.AGLIT_MANAGED_DEVICE === '1' || process.env.AGLIT_LOCAL_GUEST === '1')
+    if (!process.argv.includes('--computer-use') || process.env.AGLIT_LOCAL_GUEST === '1')
       throw Error('SSH requires a personal Computer Use installation');
     return currentModelOwner(this.storage);
   }

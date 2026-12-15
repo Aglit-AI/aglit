@@ -205,6 +205,9 @@ function configurationEvidence(state,original,receipt){
  return {ingress,unchanged};
 }
 async function observeRetained(state){
+ // Retained-output evidence reads launchd registrations and macOS process records. On a
+ // Linux host the deploy treats this refusal like any other: it installs normally.
+ if(process.platform!=='darwin')throw Error('Retained Staging output evidence requires macOS; deploying normally');
  privateDirectory(state);
  const directory=fs.realpathSync(path.join(state,'current')),slot=path.basename(directory);
  need(['a','b'].includes(slot)&&path.dirname(directory)===path.join(state,'releases'),

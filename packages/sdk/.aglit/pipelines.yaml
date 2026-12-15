@@ -4,7 +4,7 @@ stages:
   - id: build
     name: Build standalone package
     command: pnpm run build
-    employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
+    employeeId: 39469cef-b153-4de8-8975-ef881ec5c4ee
   - id: production
     manualApproval: true
     name: Publish npm
@@ -12,4 +12,4 @@ stages:
     metadata:
       - label: npm
         url: https://www.npmjs.com/package/@aglit-ai/sdk
-    employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
+    employeeId: 39469cef-b153-4de8-8975-ef881ec5c4ee

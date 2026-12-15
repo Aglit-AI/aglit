@@ -396,8 +396,6 @@ export class FileTool implements FileToolInterface {
     return (
       context?.isRemoteSession === true ||
       process.env.AGLIT_DISABLE_REMOTE_IDE_OPENING === '1' ||
-      process.env.AGLIT_MANAGED_DEVICE === '1' ||
-      process.env.AGLIT_MANAGED_RUNTIME === '1' ||
       process.env.AGLIT_SUPERVISED_GENERATION === '1'
     );
   }

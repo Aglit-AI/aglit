@@ -8,11 +8,8 @@ import { readNativePhysicalHost } from '../services/user/local-host-hardware';
 export function assertUnmanagedHostShellEnvironment(): void {
   if (
     process.env.NODE_ENV !== 'development' ||
-    ['AGLIT_MANAGED_DEVICE', 'AGLIT_MANAGED_RUNTIME', 'AGLIT_LOCAL_GUEST'].some(
-      k => Boolean(process.env[k]) && process.env[k] !== '0'
-    ) ||
+    (Boolean(process.env.AGLIT_LOCAL_GUEST) && process.env.AGLIT_LOCAL_GUEST !== '0') ||
     [
-      'AGLIT_MANAGED_DEVICE_ID',
       'AGLIT_REMOTE_ACCESS_DEVICE_ID',
       'AGLIT_DEPLOY_GENERATION_ID',
       'AGLIT_RUNTIME_SUPERVISOR_MAIN_PORT',

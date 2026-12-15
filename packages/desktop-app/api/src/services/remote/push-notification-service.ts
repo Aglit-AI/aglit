@@ -376,8 +376,7 @@ export function resolveNotificationRemoteDeviceId(
     return explicit;
   }
   const configured =
-    readNotificationString(process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID) ||
-    readNotificationString(process.env.AGLIT_MANAGED_DEVICE_ID);
+    readNotificationString(process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID);
   if (configured) {
     return configured;
   }
@@ -548,9 +547,7 @@ export class PushNotificationService {
   }
 
   public canUseManagedDeviceIdentity(): boolean {
-    const deviceId =
-      process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() ||
-      process.env.AGLIT_MANAGED_DEVICE_ID?.trim();
+    const deviceId = process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim();
     if (!deviceId) return false;
     return fs.existsSync(this.storageManager.getFullFilePath(['app-rsa-key.pem']));
   }

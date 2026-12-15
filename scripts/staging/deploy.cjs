@@ -423,7 +423,9 @@ async function deployClient({selected,receiver,serverRuntime},artifact,gateway){
      throw Error('The original detached Staging install is unconfirmed; inspect the receiver install log.');
    }else{
     const [exe,argv]=targetCommand(selected,quote(selected.nodeBinary)+' '+install+' '+quote(owner)+' '+quote(bindingHash)+mode);
-    command(exe,argv,'inherit',180000);
+    // npm alone has a ten-minute budget. Leave time for the audited package
+    // comparison, auth probe and service cutover before closing the transport.
+    command(exe,argv,'inherit',15*60*1000);
    }
   }catch(error){
    if(selected.mode!=='aglit-ssh'||error.exitCode!==255||!await confirmInstallAfterDisconnect(selected,binding,bindingHash,serverRuntime,Boolean(gateway)))throw error;

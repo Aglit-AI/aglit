@@ -375,13 +375,39 @@ function verifyRuntime(executable, release, options) {
 // Migration changes software ownership, never the enrolled device or account.
 // Only the selected environment's original, stopped profile may move atomically.
 async function existingProfileMigration(requested) {
-  if (!requested) return null;
-  if (!environment.identity || miniComputer || development) throw Error('Profile migration requires an explicit dev or staging installation');
+  const productionMac = process.platform === 'darwin' && environment.name === 'production' && !miniComputer && !development;
+  if (!requested && !productionMac) return null;
+  if (requested && (!environment.identity || miniComputer || development)) throw Error('Profile migration requires an explicit dev or staging installation');
   const base = process.platform === 'darwin' ? path.join(os.homedir(), 'Library/Application Support') :
     process.platform === 'win32' ? process.env.APPDATA || path.join(os.homedir(), 'AppData/Roaming') : path.join(os.homedir(), '.config');
-  const source = path.join(base, environment.profileName);
+  // Production's CLI profile is named "profile", but the original app
+  // stored its device settings, SQLite database and RSA key together here.
+  const source = path.join(base, productionMac ? 'Aglit AI' : environment.profileName);
+  if (productionMac && !fs.lstatSync(source, {throwIfNoEntry:false})) return null;
   canonical(source);
   const before = fs.lstatSync(source);
+  let checkKey = () => {};
+  if (productionMac) {
+    const key = path.join(source, 'app-rsa-key.pem');
+    const stat = fs.lstatSync(key, {throwIfNoEntry:false});
+    if (!stat) return null;
+    canonical(key);
+    if (!stat.isFile() || stat.nlink !== 1 || stat.uid !== process.getuid() ||
+        stat.mode & 0o077 || stat.size > 65536)
+      throw Error('Original private Production key required');
+    const keyBytes = fs.readFileSync(key);
+    const identity = crypto.createPrivateKey(keyBytes);
+    checkKey = () => {
+      canonical(key);
+      const current = fs.lstatSync(key);
+      if (current.dev !== stat.dev || current.ino !== stat.ino || current.ctimeMs !== stat.ctimeMs ||
+          !fs.readFileSync(key).equals(keyBytes)) throw Error('Production device key changed during installation');
+    };
+    if (identity.asymmetricKeyType !== 'rsa' || (identity.asymmetricKeyDetails?.modulusLength ?? 0) < 2048)
+      throw Error('Original Production RSA identity required');
+    if (!fs.existsSync(path.join(source, 'system-settings.json')) && !fs.existsSync(path.join(source, 'storage-v2.sqlite')))
+      throw Error('Original Production device settings required');
+  }
   if (!before.isDirectory() || process.platform !== 'win32' && (before.uid !== process.getuid() || before.mode & 0o077))
     throw Error('Original private environment profile required');
   if (process.platform === 'win32') {
@@ -390,7 +416,7 @@ async function existingProfileMigration(requested) {
   }
   if (fs.existsSync(profile)) throw Error('The CLI profile already exists; both original profiles were preserved');
   const assertStopped = async () => {
-    const names = [environment.productName, 'Aglit (' + (environment.name === 'dev' ? 'Dev' : 'Staging') + ')'];
+    const names = productionMac ? ['Aglit AI', 'Aglit Computer Use', 'Aglit'] : [environment.productName, 'Aglit (' + (environment.name === 'dev' ? 'Dev' : 'Staging') + ')'];
     if (process.platform === 'darwin') {
       const commands = run('/bin/ps', ['-axo', 'command=']).split('\n');
       if (commands.some(command => names.some(name => command.includes('/' + name + '.app/Contents/MacOS/' + name))))
@@ -416,7 +442,7 @@ async function existingProfileMigration(requested) {
     }
   };
   await assertStopped();
-  const origin = environment.identity.appOrigin;
+  const origin = environment.identity?.appOrigin || 'https://console.aglit.ai';
   const enrollmentFile = path.join(base, 'Aglit Computer Use', 'native-devices', crypto.createHash('sha256').update(origin).digest('hex') + '.json');
   const readEnrollment = () => {
     let stat;
@@ -452,7 +478,7 @@ async function existingProfileMigration(requested) {
   const unchanged = () => {canonical(source);const stat=fs.lstatSync(source);if(stat.dev!==before.dev||stat.ino!==before.ino||settingsHash()!==digest)throw Error('Original environment profile changed; migration stopped');};
   return {source, settingsSha256:digest,
     async commit() {
-      unchanged(); await assertStopped(); unchanged();
+      unchanged(); await assertStopped(); unchanged(); checkKey();
       if (fs.existsSync(profile) || readEnrollment() !== enrollment) throw Error('Profile or native enrollment changed during migration');
       fs.renameSync(source, profile); moved = true;
       const stat = fs.lstatSync(profile);
@@ -625,7 +651,7 @@ function start({watchStartup = true, preparedRuntime, onTiming = () => {}} = {})
   const launchArguments = miniComputer ? ['--aglit-mini-computer-cli'] : ['--computer-use'];
   if (miniComputer) Object.assign(env, {
     AGLIT_LOCAL_GUEST: '1', AGLIT_LOCAL_GUEST_REMOTE_PUBLISHING_ENABLED: '1',
-    AGLIT_REMOTE_ACCESS_ENABLED: '1', AGLIT_MANAGED_DEVICE: '0', AGLIT_MANAGED_RUNTIME: '0',
+    AGLIT_REMOTE_ACCESS_ENABLED: '1',
     AGLIT_RUNTIME_MODE: 'production', NODE_ENV: 'production', SERVER_PORT: '49117',
     AGLIT_SDK_IPC_DIR: path.join(profile, 'ipc'),
     AGLIT_SDK_IPC_CONFIG_PATH: path.join(profile, 'ipc/sdk-ipc.json'),

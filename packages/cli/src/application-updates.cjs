@@ -5,6 +5,27 @@ const crypto = require('node:crypto');
 const installation = require('./installation.cjs');
 const { control } = require('./control.cjs');
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+const ARCHIVE_RETENTION = 2, ARCHIVE_MIN_AGE_MS = 60 * 60 * 1000;
+
+// Each update leaves a ~60 MB archive here and nothing removed them. No activation is
+// pending at this point, so keep the current archive plus the newest few for diagnosis.
+function pruneApplicationArchives(directory, current) {
+  let archives;
+  try {
+    archives = fs.readdirSync(directory).filter(name => /^[a-f0-9]{64}\.runtime\.gz$/.test(name))
+      .map(name => path.join(directory, name)).filter(file => file !== current)
+      .map(file => ({ file, mtimeMs: fs.statSync(file).mtimeMs })).sort((a, b) => b.mtimeMs - a.mtimeMs);
+  } catch (error) {
+    console.warn(`Application archive retention skipped: ${error.message}`);
+    return;
+  }
+  const cutoff = Date.now() - ARCHIVE_MIN_AGE_MS;
+  for (const { file, mtimeMs } of archives.slice(ARCHIVE_RETENTION)) {
+    if (mtimeMs > cutoff) continue;
+    try { fs.unlinkSync(file); }
+    catch (error) { if (error.code !== 'ENOENT') console.warn(`Could not remove old application archive ${path.basename(file)}: ${error.message}`); }
+  }
+}
 
 async function applyApplication(archive) {
   if (process.platform !== 'darwin' && !(process.platform === 'win32' && process.arch === 'x64' &&
@@ -54,6 +75,7 @@ async function activateApplication(archive) {
   const file = path.join(directory, hash + '.runtime.gz');
   try { fs.writeFileSync(file, bytes, { flag: 'wx', mode: 0o600 }); }
   catch (error) { if (error.code !== 'EEXIST') throw error; }
+  pruneApplicationArchives(directory, file);
   const prepared = await control(config, 'application-prepare', { archive_sha256: hash });
   if (!prepared.prepared || !/^[a-f0-9]{40}$/.test(prepared.source || '')) throw Error('Application preparation was not acknowledged');
   const expectedSource = process.platform === 'win32' ? process.env.AGLIT_PIPELINE_SOURCE_COMMIT : undefined;

@@ -29,7 +29,7 @@ export function createLocalModelConnectionsRouter(storage: FileStorageManager) {
       const service = await preparedService();
       const settings = container.resolve(SystemSettingsService);
       const config = await settings.getSettings();
-      const access = await container.resolve<RemoteAccessService>('RemoteAccessService').getUserRemoteAccessInfo({repairManagedTunnel:false});
+      const access = await container.resolve<RemoteAccessService>('RemoteAccessService').getUserRemoteAccessInfo();
       res.json({ snapshot: await service.snapshot(), anywhere_access: {
         enabled: config.enableAnywhereAccess === true,
         connected: config.enableAnywhereAccess === true && access.enabled && Boolean(access.tunnelUrl),

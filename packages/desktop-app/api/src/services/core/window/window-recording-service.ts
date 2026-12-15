@@ -2735,13 +2735,6 @@ export class WindowRecordingService {
       return;
     }
 
-    if (process.env.AGLIT_MANAGED_DEVICE === '1') {
-      console.log(
-        'Managed macOS runtime uses pregranted ScreenCaptureKit helper permissions; skipping interactive Screen Recording permission UI.'
-      );
-      return;
-    }
-
     // Prevent multiple simultaneous requests
     if (this.screenPermissionRequestPending) {
       return;

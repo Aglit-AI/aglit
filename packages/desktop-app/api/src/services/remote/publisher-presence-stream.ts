@@ -4,8 +4,7 @@ import { listLivePublisherPresence, subscribePublisherPresence } from './publish
 /** The existing authenticated GET boundary also owns discovery subscriptions. */
 export const streamPublisherPresence = (
   res: Response,
-  streamId?: string,
-  localDeviceId?: string
+  streamId?: string
 ): void => {
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-store');
@@ -14,9 +13,7 @@ export const streamPublisherPresence = (
   let closed = false;
   const send = () => {
     if (closed) return;
-    const publishers = listLivePublisherPresence(streamId).filter(
-      (record) => !localDeviceId || record.deviceId === localDeviceId
-    );
+    const publishers = listLivePublisherPresence(streamId);
     if (!res.write(`event: snapshot\ndata: ${JSON.stringify({ publishers })}\n\n`)) close();
   };
   const unsubscribe = subscribePublisherPresence(send);

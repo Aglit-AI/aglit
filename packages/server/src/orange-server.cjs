@@ -110,7 +110,26 @@ async function startOrange({ packageDirectory, state, manifest, bindings, notifi
     const allowedBindings = new Set(manifest.kv);
     const signalingMarker = '[WebRTC signaling] Authorization refused ';
     const bootstrapDeniedMarker = '[remote-auth] Device bootstrap denied ';
+    const peerDeniedMarker = '[remote-auth] Signed peer request denied ';
+    const peerPaths = new Set(['/remote-access/api/auth', '/remote-access/api/folder-sync/catalog',
+      '/remote-access/api/models/provider-accounts/sync', '/remote-access/api/ssh/stream',
+      '/remote-access/api/ssh/open', '/remote-access/api/ssh/close']);
     output.on('line', line => {
+      if (bindings.ENVIRONMENT === 'staging' && line.startsWith(peerDeniedMarker)) {
+        if (line.length > 1024) return;
+        try {
+          const {reason, source, target, path: route} = JSON.parse(line.slice(peerDeniedMarker.length));
+          const device = /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/;
+          // An error reason carries an exception message. Forward only that it was an error.
+          const named = typeof reason !== 'string' ? null : reason.startsWith('error: ') ? 'error' :
+            /^[a-z_]{1,48}(?: source=\d{1,3} target=\d{1,3})?$/.test(reason) ? reason : null;
+          if (named && typeof source === 'string' && device.test(source) && typeof target === 'string' &&
+              device.test(target) && peerPaths.has(route)) {
+            console.warn(peerDeniedMarker + JSON.stringify({reason: named, source, target, path: route}));
+          }
+        } catch { return; }
+        return;
+      }
       if (bindings.ENVIRONMENT === 'staging' && line.startsWith(bootstrapDeniedMarker)) {
         const reason = line.slice(bootstrapDeniedMarker.length);
         if (reason === 'computer_scope' || reason === 'device_access' || reason === 'device_record') {

@@ -39,7 +39,7 @@ class NativeRuntimeClosureUnconfirmed extends Error {
 /** Runtime composition and actual guest hardware select VM permission policy, never tool input. */
 async function usesVmNativePermissionPolicy(): Promise<boolean> {
   const customerGuest = process.env.AGLIT_LOCAL_GUEST === '1';
-  if (!customerGuest && process.env.AGLIT_MANAGED_DEVICE !== '1') return false;
+  if (!customerGuest) return false;
   const probe = process.platform === 'darwin'
     ? { command: '/usr/sbin/sysctl', args: ['-n', 'hw.model'] }
     : process.platform === 'win32' && customerGuest
@@ -98,8 +98,8 @@ let managedCaptureConsentQueue: Promise<void> = Promise.resolve();
 let customerCaptureConsentRuntime: ReturnType<typeof createNativeCaptureConsentRuntime> | undefined;
 
 function watchManagedCaptureConsent(): CaptureConsentWatch | undefined {
-  if (process.platform !== 'darwin' || !(process.env.AGLIT_MANAGED_DEVICE === '1' ||
-      process.env.AGLIT_LOCAL_GUEST === '1' && readCustomerGuestLocalOwner()?.kind === 'customer-local-guest-owner-v1')) return;
+  if (process.platform !== 'darwin' || process.env.AGLIT_LOCAL_GUEST !== '1' ||
+      readCustomerGuestLocalOwner()?.kind !== 'customer-local-guest-owner-v1') return;
   const helper = '/Library/Application Support/Aglit AI/managed/native-capture-consent.py';
   // Installing this protected helper is the managed bootstrap's explicit opt-in.
   // A caller-controlled environment path or device ID must never enable it.

@@ -1231,10 +1231,7 @@ const truthyEnv = value =>
       .toLowerCase()
   );
 const managedRemoteVmMode =
-  truthyEnv(process.env.AGLIT_MANAGED_DEVICE) ||
-  truthyEnv(process.env.AGLIT_MANAGED_DEVICE_ID) ||
   truthyEnv(process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID) ||
-  String(process.env.AGLIT_MANAGED_DEVICE_ID || '').trim().length > 1 ||
   String(process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID || '').trim().length > 1;
 const allowManagedNativeMobile = truthyEnv(process.env.AGLIT_MANAGED_MOBILE_NATIVE);
 

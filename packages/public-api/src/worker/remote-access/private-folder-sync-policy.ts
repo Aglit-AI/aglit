@@ -30,14 +30,24 @@ export async function permitsSignedPeerRequest(
   const providerSync = url.pathname === '/remote-access/api/models/provider-accounts/sync';
   if (providerSync && (request.headers.get('x-aglit-encrypted') !== '1' ||
       request.headers.get('content-type') !== 'application/json' || request.headers.has('upgrade'))) return deny('provider_sync_shape');
+  // Employee handoffs: a computer lists a peer's employees, runs an employee tool
+  // there, or exchanges a task reassignment. Each is signed by the enrolled computer
+  // and end-to-end encrypted; the destination still authenticates the employee.
+  const agentList = url.pathname === '/remote-access/api/agents';
+  const agentToolEmployee = /^\/remote-access\/api\/agents\/([^/]+)\/tools\/execute$/.exec(url.pathname)?.[1];
+  const reassignment = url.pathname === '/remote-access/api/models/task-reassignments';
+  const employeeRoute = agentList || Boolean(agentToolEmployee) || reassignment;
   const stream = url.pathname === '/remote-access/api/ssh/stream';
   const tunnel = stream || url.pathname === '/remote-access/api/ssh/open' || url.pathname === '/remote-access/api/ssh/close';
-  if ((!bootstrap && !catalog && !providerSync && !tunnel) || request.method !== (stream ? 'GET' : 'POST') ||
+  if ((!bootstrap && !catalog && !providerSync && !tunnel && !employeeRoute) ||
+      request.method !== (stream || agentList ? 'GET' : 'POST') ||
       stream !== (request.headers.get('upgrade')?.toLowerCase() === 'websocket') ||
       query.get('deviceId') !== targetId || (tunnel && query.get('projectOnly') !== '1') ||
       (bootstrap && request.headers.get('x-aglit-bootstrap-version') !== '2')) return deny('route_or_method');
-  const keys = ['deviceId', ...(tunnel ? ['projectOnly'] : []), ...(stream ? ['tunnel_id', '_v', '_nonce', '_ts', '_sig'] : [])];
+  const keys = ['deviceId', ...(tunnel ? ['projectOnly'] : []), ...(agentToolEmployee ? ['employeeId'] : []),
+    ...(stream ? ['tunnel_id', '_v', '_nonce', '_ts', '_sig'] : [])];
   if ([...query.keys()].length !== keys.length || keys.some(key => !query.get(key))) return deny('query_shape');
+  if (agentToolEmployee && decodeURIComponent(agentToolEmployee) !== query.get('employeeId')) return deny('employee_mismatch');
 
   try {
     if (!permitsPrivateSshTransport(env, targetId)) return deny('private_transport');
@@ -51,10 +61,11 @@ export async function permitsSignedPeerRequest(
     requestProofExpiry(timestamp);
     const [source, target] = await enrolledComputerIdentities(env, [computerId, targetId], { requireEnabled: true });
     // The signing computer always belongs to this session's account. Its destination may be a
-    // teammate's computer only for the team model grant exchange: the sealed bootstrap and the
-    // encrypted provider sync. Projects, catalogs and tunnels stay within one account. The
+    // teammate's computer only for the team model grant exchange (the sealed bootstrap and the
+    // encrypted provider sync) and employee handoffs (Allen, 2026-12-14). Projects, catalogs
+    // and tunnels stay within one account. The
     // destination still decides enrollment, team membership and which accounts it grants.
-    const teammate = Boolean(source && target && target.ownerUserId !== ownerId && (bootstrap || providerSync));
+    const teammate = Boolean(source && target && target.ownerUserId !== ownerId && (bootstrap || providerSync || employeeRoute));
     if (!source) return deny('source_not_enrolled');
     if (!target) return deny('target_not_enrolled');
     if (source.ownerUserId !== ownerId) return deny('source_other_account');
@@ -63,7 +74,9 @@ export async function permitsSignedPeerRequest(
     if (!await currentSharedDeviceTeam(env, source, target, teammate, reason => { teamRefusal = reason; }))
       return deny(teamRefusal);
     let body = {};
-    if (!stream) {
+    if (agentList) {
+      if (request.body) return deny('body_unexpected');
+    } else if (!stream) {
       const reader = request.clone().body?.getReader();
       if (!reader) return deny('body_missing');
       const chunks: Uint8Array[] = [];
@@ -72,7 +85,7 @@ export async function permitsSignedPeerRequest(
         for (;;) {
           const { done, value } = await reader.read();
           if (done) break;
-          if ((size += value.byteLength) > 128 * 1024) return deny('body_too_large');
+          if ((size += value.byteLength) > (employeeRoute ? 1024 : 128) * 1024) return deny('body_too_large');
           chunks.push(value);
         }
       } finally { void reader.cancel().catch(() => {}); }

@@ -84,7 +84,7 @@ Linux demo devices. If WebRTC needs relay traversal, pass TURN/ICE settings to
 the app with `AGLIT_LINUX_APP_ENV_FILE` rather than switching the guest onto a
 broader host/LAN network.
 
-## 3. Push the Linux build and run a managed smoke check
+## 3. Push the Linux build and run a smoke check
 
 Set `AGLIT_LINUX_APP_PATH` to the packaged Linux AppImage you want to validate,
 then run:
@@ -93,7 +93,7 @@ then run:
 AGLIT_LINUX_APP_PATH=release/Aglit.AI-0.4.376.AppImage scripts/vm/linux/run-e2e-smoke.sh
 ```
 
-The script copies the build into the VM, configures the managed Linux runtime
+The script copies the build into the VM, configures the Linux runtime
 profile, launches the app under the guest desktop session, and waits for both
 the local desktop API health endpoint and the remote-access health endpoint.
 If the runtime needs private launch-time settings such as managed WebRTC ICE
@@ -103,16 +103,6 @@ the file:
 ```
 AGLIT_LINUX_APP_ENV_FILE=/path/to/linux-managed-env.sh \
 AGLIT_LINUX_APP_PATH=release/Aglit.AI-0.4.376.AppImage \
-scripts/vm/linux/run-e2e-smoke.sh
-```
-
-For a managed demo-device check, also pass the seeded identity:
-
-```
-AGLIT_LINUX_APP_PATH=release/Aglit.AI-0.4.376.AppImage \
-AGLIT_MANAGED_DEVICE_ID=17c125cde5b5f413 \
-AGLIT_MANAGED_DEVICE_NAME="Demo Linux" \
-AGLIT_MANAGED_PRIVATE_KEY_PATH="packages/managed-devices/secrets/identities/17c125cde5b5f413/app-rsa-key.pem" \
 scripts/vm/linux/run-e2e-smoke.sh
 ```
 

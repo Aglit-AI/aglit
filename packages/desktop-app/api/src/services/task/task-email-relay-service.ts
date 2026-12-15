@@ -249,6 +249,7 @@ type ToolApprovalEmailOptions = {
 
 type EmailTriggerAllowPolicy =
   | 'match_only'
+  | 'team_members'
   | 'registered_company'
   | 'registered_company_or_allowed_sender';
 
@@ -257,14 +258,14 @@ type DeniedTemplateId = 'request_access_v1' | 'request_access_v2' | 'request_acc
 type EmailAccessPolicyResult =
   | {
       allowed: true;
-      reason: 'matched' | 'registered_company' | 'allowed_sender_override';
+      reason: 'matched' | 'team_member' | 'registered_company' | 'allowed_sender_override';
       companyDomain?: string | null;
       companyId?: string | null;
       companyName?: string | null;
     }
   | {
       allowed: false;
-      reason: 'invalid_sender' | 'unregistered_company';
+      reason: 'invalid_sender' | 'not_team_member' | 'unregistered_company';
       companyDomain?: string | null;
       companyId?: string | null;
       companyName?: string | null;
@@ -397,11 +398,14 @@ function matchesEmailPattern(email: string, pattern: string): boolean {
   if (EMAIL_ADDRESS_PATTERN.test(normalizedPattern)) {
     return normalizedEmail === normalizedPattern;
   }
-  if (/^\*@[a-z0-9.-]+\.[a-z]{2,}$/i.test(normalizedPattern)) {
-    const domain = normalizedPattern.slice(2);
-    return normalizedEmail.endsWith(`@${domain}`);
-  }
-  return false;
+  const domain = getEmailPatternDomain(normalizedPattern);
+  return domain ? normalizedEmail.endsWith(`@${domain}`) : false;
+}
+
+// Domain entries are written with a leading "@" (the team whitelist form) or "*@".
+function getEmailPatternDomain(pattern: string): string | null {
+  const match = /^\*?@([a-z0-9.-]+\.[a-z]{2,})$/i.exec(pattern.trim().toLowerCase());
+  return match ? match[1] : null;
 }
 
 function matchesAnyEmailPattern(emails: string[], patterns: string[]): boolean {
@@ -422,18 +426,26 @@ function getExactEmailPatterns(patterns: string[]): string[] {
 }
 
 function buildGmailFromSearchTerm(allowedFromEmailPatterns: unknown): string | null {
-  const exactSenders = getExactEmailPatterns(normalizeEmailPatternList(allowedFromEmailPatterns));
-  if (exactSenders.length === 0) {
+  const patterns = normalizeEmailPatternList(allowedFromEmailPatterns);
+  // Gmail's from: also accepts a bare domain; matchesInboundEmailTrigger re-checks each sender exactly.
+  const senders = Array.from(
+    new Set([
+      ...getExactEmailPatterns(patterns),
+      ...patterns.map(getEmailPatternDomain).filter((domain): domain is string => Boolean(domain)),
+    ])
+  );
+  if (senders.length === 0) {
     return null;
   }
-  if (exactSenders.length === 1) {
-    return `from:${exactSenders[0]}`;
+  if (senders.length === 1) {
+    return `from:${senders[0]}`;
   }
-  return `{${exactSenders.map(sender => `from:${sender}`).join(' ')}}`;
+  return `{${senders.map(sender => `from:${sender}`).join(' ')}}`;
 }
 
 function normalizeEmailTriggerAllowPolicy(value: unknown): EmailTriggerAllowPolicy {
   if (
+    value === 'team_members' ||
     value === 'registered_company' ||
     value === 'registered_company_or_allowed_sender' ||
     value === 'match_only'
@@ -2255,14 +2267,14 @@ export class TaskEmailRelayService {
       return { allowed: false, reason: 'invalid_sender', companyDomain: null };
     }
 
-    // Managed mailboxes honor the canonical signed device/team policy before sender patterns.
-    if (process.env.AGLIT_MANAGED_DEVICE === '1') {
+    const allowPolicy = normalizeEmailTriggerAllowPolicy(trigger.allowPolicy);
+    if (allowPolicy === 'team_members') {
+      // Accepted members of this computer's team; the computer's owner when it has no team.
       const allowed = await checkTeamEmailAccess(this.storageManager, normalizedFromEmail);
       return allowed
-        ? { allowed: true, reason: 'allowed_sender_override', companyDomain: getEmailDomain(normalizedFromEmail) }
-        : { allowed: false, reason: 'unregistered_company', companyDomain: getEmailDomain(normalizedFromEmail) };
+        ? { allowed: true, reason: 'team_member', companyDomain: getEmailDomain(normalizedFromEmail) }
+        : { allowed: false, reason: 'not_team_member', companyDomain: getEmailDomain(normalizedFromEmail) };
     }
-    const allowPolicy = normalizeEmailTriggerAllowPolicy(trigger.allowPolicy);
     if (allowPolicy === 'match_only') {
       return {
         allowed: true,

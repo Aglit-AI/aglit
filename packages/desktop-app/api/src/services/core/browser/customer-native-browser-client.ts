@@ -42,8 +42,7 @@ async function boundedPrivateJson(response: Response) {
  * private connection and actual current guest SDK session independently. */
 async function windowsPrivateBroker(profile: string, sessionId: string, signal: AbortSignal) {
   const owner = readCustomerGuestLocalOwner();
-  if (!owner || owner.kind !== 'customer-windows-local-guest-owner-v1' || !session.test(sessionId) || signal.aborted ||
-      ['AGLIT_MANAGED_DEVICE', 'AGLIT_MANAGED_RUNTIME'].some(k => process.env[k] === '1') || process.env.AGLIT_MANAGED_DEVICE_ID)
+  if (!owner || owner.kind !== 'customer-windows-local-guest-owner-v1' || !session.test(sessionId) || signal.aborted)
     throw new Error('Original native Windows guest required');
   const custody = new CustomerWindowsInferenceCustody(profile, owner);
   const privateJson = (file: string) => { const bytes = custody.read(file, 16384); try { return JSON.parse(bytes.toString('utf8')); }
@@ -197,9 +196,7 @@ export async function resolveCustomerNativeBrowserClient(deps: {
     });
   }
   const expected = path.join(os.homedir(), 'Library/Application Support/Aglit Customer Guest/profile');
-  if (process.platform !== 'darwin' || process.env.AGLIT_LOCAL_GUEST !== '1' ||
-      ['AGLIT_MANAGED_DEVICE', 'AGLIT_MANAGED_RUNTIME'].some(key => process.env[key] === '1') ||
-      process.env.AGLIT_MANAGED_DEVICE_ID || deps.profile !== expected || !session.test(deps.sessionId) ||
+  if (process.platform !== 'darwin' || process.env.AGLIT_LOCAL_GUEST !== '1' || deps.profile !== expected || !session.test(deps.sessionId) ||
       !/^VirtualMac/.test(execFileSync('/usr/sbin/sysctl', ['-n', 'hw.model'], { encoding: 'utf8', timeout: 2000 }).trim()))
     throw new Error('Verified local customer guest browser client required');
   const read = (): PrivateConnection => {
