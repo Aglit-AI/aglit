@@ -80,6 +80,12 @@ export function requestDeferredCodexProviderRelease(sessionId: string, employeeI
 
 const pendingNativeVoiceOffers = new Map<string, { employeeId: string; callId: string; abort: AbortController }>();
 
+export function hasPendingVoiceOffer(sessionId: string, employeeId: string): boolean {
+  const offer = pendingNativeVoiceOffers.get(sessionId);
+  return offer?.employeeId === employeeId && !offer.abort.signal.aborted;
+}
+
+
 /** Only the tool's current admitted native owner can lend its account transport. */
 export async function synthesizeOwnedCodexSpeech(options: {
   sessionId: string; employeeId: string; text: string; voice: string; signal: AbortSignal;
@@ -264,7 +270,10 @@ export async function answerOwnedCodexVoice(options: {
     throw error;
   } finally {
     options.signal?.removeEventListener('abort', cancel);
-    if (pendingNativeVoiceOffers.get(options.sessionId) === pending) pendingNativeVoiceOffers.delete(options.sessionId);
+    if (pendingNativeVoiceOffers.get(options.sessionId) === pending) {
+      pendingNativeVoiceOffers.delete(options.sessionId);
+      activeNativeConversations.get(options.sessionId)?.releaseVoiceOwner();
+    }
   }
 }
 
