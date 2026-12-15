@@ -34,13 +34,14 @@ export function NewChatWorkspace({
         } ${remoteDisplay ? 'is-remote-launched-desktop' : ''}`}
       >
         {header}
-        <main
-          className={`relative min-h-0 flex-1 ${
+        <div
+          className={`aglit-workspace-content relative min-h-0 flex-1 ${
             remoteDisplay || fullscreen ? 'p-0' : 'pb-0 pt-1.5 sm:pt-2'
           }`}
         >
+          <h1 className="sr-only">{projects ? 'Projects' : 'New chat'}</h1>
           {children}
-        </main>
+        </div>
       </div>
       {dialogs}
     </div>

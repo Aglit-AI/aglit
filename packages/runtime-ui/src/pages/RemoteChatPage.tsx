@@ -6698,7 +6698,7 @@ function ResolvedRemoteChatPage({
         onSuccess={handleLoginSuccess}
       />
       {hasMainContent ? (
-        <main
+        <div
           className="flex flex-1 min-h-0 max-h-full flex-col overflow-hidden"
           onClickCapture={event => {
             if (compactDockChat && !(event.target as HTMLElement).closest('button')) {
@@ -6706,6 +6706,7 @@ function ResolvedRemoteChatPage({
             }
           }}
         >
+          {!embeddedPanel && <h1 className="sr-only">Chat</h1>}
           <ChatDialog
             key={remoteChatDialogKey}
             isOpen={true}
@@ -6801,7 +6802,7 @@ function ResolvedRemoteChatPage({
             voiceInputModeOverride="voice"
             allowAppCapture={true}
           />
-        </main>
+        </div>
       ) : showBootstrapLoading ? (
         bootstrapLoading === 'conversation' ? (
           <div className="flex min-h-0 flex-1 flex-col">

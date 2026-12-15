@@ -4391,6 +4391,29 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     }
     return buildAssistantMessageKey(latestRenderedAssistantMessage);
   }, [latestRenderedAssistantMessage]);
+
+  // Keep streamed tokens and historical messages out of the live region.
+  const conversationId = session.id || sessionId;
+  const lastReply = useRef({ conversationId, since: Date.now(), key: latestRenderedAssistantKey });
+  const [announcement, setAnnouncement] = useState('');
+  useEffect(() => {
+    const previous = lastReply.current;
+    if (previous.conversationId !== conversationId || !hasAssistantAfterLastUser) {
+      lastReply.current = { conversationId, since: previous.conversationId === conversationId ? previous.since : Date.now(), key: latestRenderedAssistantKey };
+      setAnnouncement('');
+      return;
+    }
+    if (!latestRenderedAssistantMessage || !latestRenderedAssistantKey ||
+        !isAssistantFinalMessage(latestRenderedAssistantMessage as SessionMessage)) return;
+    if (previous.key === latestRenderedAssistantKey) return;
+    previous.key = latestRenderedAssistantKey;
+    const time = toTimestampValue(latestRenderedAssistantMessage.timestamp);
+    if (time != null && time < previous.since) return;
+    const text = resolveContentText(latestRenderedAssistantMessage.content).trim();
+    if (text && isDialogOpen !== false) setAnnouncement(`${derivedAgentName}: ${text}`);
+  }, [conversationId, derivedAgentName, hasAssistantAfterLastUser, isDialogOpen,
+    latestRenderedAssistantKey, latestRenderedAssistantMessage]);
+
   useEffect(() => {
     if (!latestRenderedAssistantMessage || !latestRenderedAssistantKey) {
       return;
@@ -4650,9 +4673,9 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   return (
     <Fragment>
     <div className="relative flex min-h-0 w-full min-w-0 flex-1 flex-col">
-      {/* One short polite announcement per reply instead of re-reading streamed text (WCAG 4.1.3). */}
+      {/* Announce reply status and final text once each (WCAG 4.1.3). */}
       <span className="sr-only" role="status" aria-live="polite">
-        {streamingPreviewVisible ? `${derivedAgentName} is replying` : ''}
+        {streamingPreviewVisible ? `${derivedAgentName} is replying` : announcement}
       </span>
       <div
         ref={attachScrollContainer}
