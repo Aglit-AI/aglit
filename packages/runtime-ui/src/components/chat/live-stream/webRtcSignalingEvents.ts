@@ -2,6 +2,7 @@ import { buildRuntimeApiPath, RuntimeApiEndpoint } from '@aglit-ai/types';
 import { isCustomerHostGuestView } from '../../../api/customer-host-transport';
 import { fetchNativeRuntimeStream, getRuntimeAPI } from '../../../api/runtime-api';
 import { useNativeWorkspaceStore } from '../../../stores/nativeWorkspaceStore';
+import { reportHandledError } from '../../../utils/handledErrors';
 
 type SignalEvent = { type: string; timestamp: number; payload?: unknown };
 type SignalingBatch = { events: SignalEvent[] };
@@ -9,6 +10,7 @@ type SignalingBatch = { events: SignalEvent[] };
 async function requireSignalingResponse(response: Response): Promise<void> {
   if (response.ok) return;
   await response.body?.cancel().catch(() => {});
+  reportHandledError('desktop_stream', 'WebRTC signaling stream unavailable', { status: response.status });
   throw Object.assign(new Error('WebRTC signaling stream unavailable'), { status: response.status });
 }
 

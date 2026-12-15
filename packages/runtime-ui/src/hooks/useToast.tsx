@@ -2,6 +2,8 @@ import { useMemo } from 'react';
 
 import { create } from 'zustand';
 
+import { reportHandledError } from '../utils/handledErrors';
+
 export interface Toast {
   id: string;
   message: string;
@@ -19,6 +21,7 @@ export const useToastStore = create<ToastState>(set => ({
   toasts: [],
   addToast: (message: string, type: 'success' | 'error' | 'info' = 'success', duration = 8000) => {
     const id = Math.random().toString(36).substring(7);
+    if (type === 'error') reportHandledError('toast', message);
     set(state => ({
       toasts: [...state.toasts, { id, message, type, duration }],
     }));

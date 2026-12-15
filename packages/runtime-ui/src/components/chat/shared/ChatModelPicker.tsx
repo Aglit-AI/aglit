@@ -18,6 +18,7 @@ import { navigateWithinApp } from '../../../utils/appNavigation';
 import { EXPAND_DEVICE_DESKTOP_EVENT } from '../../../utils/deviceViewLaunchIntent';
 import { AgentSettingsDeviceContext } from '../../settings/agent-settings-action';
 import { retryTransientModuleLoad } from '../../../config/stale-chunk-recovery';
+import { reportHandledError } from '../../../utils/handledErrors';
 import { reportMobileWebViewRenderError } from '../../../utils/mobileWebViewRenderError';
 
 const loadAgentModelsSettings = () => retryTransientModuleLoad(() => import('../../settings/AgentModelSettingsPanel'))
@@ -191,6 +192,7 @@ function useChatModelCatalog({ employeeId, deviceId, connectForCatalog }: ChatMo
       // Say why the catalog failed; a bare "could not load" cannot be acted on.
       const reason = (failure instanceof Error ? failure.message : String(failure)).trim().slice(0, 300);
       console.error('[ChatModelPicker] Model catalog read failed', { employeeId, deviceId, nativeMobile, reason });
+      reportHandledError('model_picker', reason, { employee: nativeMobile ? 'phone' : 'computer' });
       if (active) setCatalog(previous => ({ ...(previous?.scope === scope ? previous : chatModelCatalogCache.get(scope)), scope, failed: true, reason }));
     });
     return () => { active = false; };
