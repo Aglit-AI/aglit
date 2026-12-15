@@ -69,13 +69,31 @@ type MeasurementChannel = {
   measure: (pid: number) => Promise<string>;
 };
 let channel: MeasurementChannel | undefined;
+function measureWindowsChildOnce(helper: string, pid: number): Promise<string> {
+  return processQuery(helper, ['measure-image', String(pid)], { SystemRoot: process.env.SystemRoot }, 15_000);
+}
 function measureWindowsChild(helper: string, pid: number): Promise<string> {
-  const env = { SystemRoot: process.env.SystemRoot };
-  const once = (requestPid: number) => processQuery(helper, ['measure-image', String(requestPid)], env, 15_000);
-  if (channel?.busy) return once(pid);
+  if (channel?.busy) return measureWindowsChildOnce(helper, pid);
   if (channel?.helper === helper) return channel.measure(pid);
+  return openMeasurementChannel(helper).measure(pid);
+}
+
+// Overlap only helper startup with Codex setup. No PID or image evidence
+// is supplied until the normal post-spawn measurement resolves the helper again.
+export function prepareWindowsChildMeasurement(): void {
+  if (process.platform !== 'win32' || channel) return;
+  try {
+    const helper = resolveWindowsProcessHelper(PathManager.getCanonicalRuntimeRootOrThrow());
+    if (helper) openMeasurementChannel(helper);
+  } catch {
+    // Speculation is optional. The binding path still requires the bundled helper.
+  }
+}
+
+function openMeasurementChannel(helper: string): MeasurementChannel {
   channel?.close();
 
+  const env = { SystemRoot: process.env.SystemRoot };
   const child = spawn(helper, ['measure-images'], {
     env, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'],
   });
@@ -114,7 +132,7 @@ function measureWindowsChild(helper: string, pid: number): Promise<string> {
     if (code === 2 && pending && !output) {
       const request = pending;
       pending = undefined;
-      once(request.pid).then(request.resolve, request.reject);
+      measureWindowsChildOnce(helper, request.pid).then(request.resolve, request.reject);
     }
     close();
   });
@@ -137,7 +155,10 @@ function measureWindowsChild(helper: string, pid: number): Promise<string> {
   for (const stream of [child.stdin, child.stdout]) {
     if ('unref' in stream && typeof stream.unref === 'function') stream.unref();
   }
-  return current.measure(pid);
+  // Preparation can be abandoned or a resident process reused.
+  timer = setTimeout(close, 15_000);
+  timer.unref();
+  return current;
 }
 async function windowsChildFacts(pid: number, measure: true): Promise<MeasuredWindowsImage>;
 async function windowsChildFacts(pid: number): Promise<WindowsImage>;

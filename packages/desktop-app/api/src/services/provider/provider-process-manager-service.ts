@@ -2,6 +2,7 @@ import { singleton } from 'tsyringe';
 import { trackChatResource } from '../core/chat-resource-registry';
 import { reserveCodexHistoryHomeForLaunch } from '@aglit-ai/runtime-api/provider/codex-history-custody';
 import fs from 'fs';
+import { prepareWindowsChildMeasurement } from './codex-pending-mcp-ownership';
 import { createCodexNativeGuard } from './codex-native-hooks';
 import { resumeClaudeCodeAdmission, stopClaudeCodeInvocationsForUpdate } from './claude-code-invocation';
 import { PathManager } from '../../utils/path-manager';
@@ -175,6 +176,7 @@ export class ProviderProcessManagerService {
     if (provider !== 'codex' || !options.codexNative) throw new Error('Only native Codex invocations are supported');
 
     if (options.codexNative) {
+      prepareWindowsChildMeasurement();
       const { createCodexRuntimeTools } = await import('./codex-runtime-tools');
       // Each wait before the process exists is timed: a slow start used to show as one opaque gap.
       const timed = async <T>(stage: string, work: () => Promise<T>): Promise<T> => {
