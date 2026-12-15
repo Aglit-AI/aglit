@@ -35,6 +35,22 @@ import {
   shouldRecoverMobileWebViewHydration,
 } from '../utils/mobileWebViewRuntimeRecovery';
 
+// The name itself becomes a Firebase dimension. Never use arbitrary WebView text here.
+const mobileConsoleEvents = new Set([
+  'page_view', 'tool_execution', 'browser_visited', 'provider_error', 'chat_session_start',
+  'chat_session_end', 'message_sent', 'chat_respond_to_user', 'agent_usage', 'feature_usage',
+  'mcp_server', 'remote_access', 'app_handled_error', 'app_unhandled_error',
+  'app_unhandled_rejection', 'chat_attachment_failed', 'chat_attachment_preview_opened',
+  'chat_attachment_removed', 'chat_attachment_selected', 'chat_created',
+  'chat_header_approval_mode_changed', 'chat_input_lag_detected', 'chat_provider_chip_clicked',
+  'chat_queue_dialog_closed', 'chat_queue_dialog_opened', 'chat_quota_notice_clicked',
+  'chat_settings_opened', 'chat_sketch_attach_clicked', 'chat_sketch_attach_failed',
+  'chat_sketch_attach_succeeded', 'chat_speak_button_clicked', 'chat_stop_button_clicked',
+  'chat_title_edit_started', 'chat_title_save_clicked', 'chat_title_save_failed',
+  'chat_title_save_succeeded', 'chat_window_close_clicked', 'download_click',
+  'remote_chat_email_login_prompt_shown', 'session_provider_settings_changed',
+]);
+
 const MOBILE_COMPOSER_DRAFT_STORAGE_PREFIX = 'aglit_mobile_composer_draft_';
 
 type MobileComposerDraftWriteState = {
@@ -680,19 +696,13 @@ export function useMobileChatWebViewBridge(props: any) {
       }
 
       if (parsed.type === 'analyticsEvent') {
-        const eventName =
-          typeof parsed.eventName === 'string' ? parsed.eventName : 'unknown_analytics_event';
+        const eventName = parsed.eventName;
+        if (typeof eventName !== 'string' || !mobileConsoleEvents.has(eventName)) return;
         const params =
           parsed.params && typeof parsed.params === 'object'
             ? parsed.params
             : ({} as Record<string, unknown>);
-        const timestamp = typeof parsed.timestamp === 'number' ? parsed.timestamp : Date.now();
-        logAppEvent(eventName, {
-          analytics_source: 'webview',
-          webview_event_ts: timestamp,
-          ...params,
-        });
-        console.log('[WebViewAnalytics]', eventName, { timestamp, ...params });
+        logAppEvent(eventName, { ...params, analytics_source: 'webview' });
         return;
       }
 
@@ -1024,10 +1034,8 @@ export function useMobileChatWebViewBridge(props: any) {
           respond(result);
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
-          console.warn('[mobile voice] Native transport start failed', error);
-          logAppEvent('mobile_voice_native_transport_failed', {
-            error: message,
-          });
+          console.warn('[mobile voice] Native transport start failed');
+          logAppEvent('mobile_voice_native_transport_failed');
           respond(null, message);
         }
         return;
