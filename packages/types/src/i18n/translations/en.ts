@@ -5582,7 +5582,7 @@ export const en = {
                 agentActivities: 'Agent activities, commands, and results',
                 browserData: 'Browser data and automation logs',
                 ipAddresses:
-                  'IP addresses and approximate location when you sign in, approve a device, or use remote access, kept for account security and shown only to you and your workspace administrators',
+                  'A shortened IP address when you sign in, approve a device, or use remote access. We keep only the network part (for example 203.0.113.0/24), which shows an approximate location but not your exact connection. It is kept for account security and shown only to you and your workspace administrators',
                 payments: 'Billing details, which are handled by our payment processor; we do not store full card numbers',
                 errorReports: 'Error reports and diagnostic information',
               },
@@ -5603,9 +5603,9 @@ export const en = {
               intro: 'We share data only with trusted partners when necessary:',
               items: {
                 modelProviders:
-                  'AI model providers you choose or connect (for example Anthropic, OpenAI, Google, and xAI), which receive the prompts, files, and screen content an agent sends them to complete your task',
+                  'AI model providers you choose or connect: Anthropic (Claude), OpenAI (ChatGPT, Codex, and the OpenAI API), Google (Gemini), xAI (Grok), and Cartesia (voice). They receive the prompts, attachments, files, screenshots, and screen content an agent sends them to complete your task. When you connect your own account with a provider, that provider\'s terms and privacy policy, including how long it keeps data and whether it uses data to train its models, apply to that account; review and adjust those settings with the provider. Models that run locally on your own device do not send this content to a provider',
                 vendors:
-                  'Service providers that run our service on our behalf, including Cloudflare (hosting, networking, and storage), Google (website analytics, only with your consent), Stripe (payments), and voice and email delivery providers',
+                  'Service providers that run our service on our behalf, including Cloudflare (hosting, networking, and storage), Google (website and app analytics, only with your consent), Stripe (payments), and voice and email delivery providers',
                 lawEnforcement: 'Law enforcement or regulators when legally required',
                 consent: 'Other parties with your explicit consent',
               },
@@ -5615,7 +5615,7 @@ export const en = {
             analytics: {
               title: '4. Analytics & Cookies',
               intro:
-                'With your consent, we use Google Analytics 4 (Google tag / gtag.js) to understand how visitors use our website. Our apps also send product usage events to our own analytics service to improve the product.',
+                'With your consent, we use Google Analytics 4 (Google tag / gtag.js) to understand how visitors use our website. Our apps also send limited product usage events, described below, to improve the product.',
               googleTitle: 'Google Analytics',
               googleBody:
                 'Google Analytics collects page views, engagement metrics, click interactions, scroll depth, section visibility, country/city level location, device type, browser, operating system, and referral sources. Google signals and ad personalization are turned off, and we do not use Google Analytics data for advertising.',
@@ -5639,7 +5639,7 @@ export const en = {
                 'Analytics is off by default on our website. No analytics scripts load and no analytics cookies are set until you opt in through our cookie banner or the controls below. Google consent mode defaults to denied.',
               desktopLabel: 'Desktop App & Managed Device Software:',
               desktopBody:
-                'If you download and install the Aglit AI desktop application, or if we operate Aglit AI software as part of a managed service for a customer-owned device, we may collect usage analytics and diagnostic information to operate, secure, support, and improve the product. App analytics respect browser privacy signals and, in regions that require consent, stay off until you opt in.',
+                'If you download and install the Aglit AI desktop application, or if we operate Aglit AI software as part of a managed service for a customer-owned device, we may collect usage analytics and diagnostic information to operate, secure, support, and improve the product. App analytics respect browser privacy signals and, in regions that require consent, stay off until you opt in. App analytics events do not include chat content, the websites an agent visits, page addresses, or the text of error messages; errors are reported only as a general category such as timeout or quota. Our mobile app uses Google Firebase Analytics, which stays off unless you turn it on.',
               preferencesBody:
                 'You can change your website choice at any time in Your Privacy Choices below. For the desktop app or managed device deployments, you can disable analytics where settings permit or contact us to discuss available controls.',
             },
@@ -5687,7 +5687,7 @@ export const en = {
             },
             retention: {
               title: '8. Data Retention',
-              body: 'We retain data only for as long as necessary to provide the service, comply with legal obligations, or resolve disputes. Our network request logs do not record your IP address, and sign-in abuse protections that use it expire within minutes. Security records of sign-ins and approved devices are kept to protect your account. You can request deletion of your account data at any time.',
+              body: 'We retain data only for as long as necessary to provide the service, comply with legal obligations, or resolve disputes. Our network request logs do not record your IP address, and sign-in abuse protections that use it expire within minutes. Security records of sign-ins and approved devices are kept to protect your account and store only the shortened IP address described above; records of an active sign-in session are removed after that session expires. Our model request logs keep only an error type, not the content of provider error messages. You can request deletion of your account data at any time.',
             },
             changes: {
               title: '9. Changes to this Policy',
