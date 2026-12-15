@@ -200,14 +200,34 @@ export class CodexNativeConversation {
     });
   }
 
-  async start(): Promise<void> {
+  async start(windowsStartup?: {
+    bind: () => Promise<void>;
+    isLive: () => boolean;
+    resumeOutput: () => void;
+  }): Promise<void> {
     if (this.stopped) return;
     try {
-      this.persistPendingMcpCalls();
-      const initialized = await this.request('initialize', {
+      const initialize = () => this.request('initialize', {
         clientInfo: { name: 'aglit_native_conversation', version: '1' },
         capabilities: { experimentalApi: true },
       });
+      let initialized;
+      if (windowsStartup) {
+        // Only the static hello can overlap Windows image measurement. Its
+        // elapsed time includes the pipe wait, so these timings overlap.
+        [initialized] = await Promise.all([
+          initialize(),
+          windowsStartup.bind().then(() => {
+            if (this.stopped || !windowsStartup.isLive()) throw new Error('Native child closed during startup');
+            this.persistPendingMcpCalls();
+            windowsStartup.resumeOutput();
+          }),
+        ]);
+        if (this.stopped || !windowsStartup.isLive()) return;
+      } else {
+        this.persistPendingMcpCalls();
+        initialized = await initialize();
+      }
       // Windows 0.177.3 supports application context and batch writes.
       // Keep the existing Mac lifetime until resumed turns reliably finish.
       const version = typeof initialized?.userAgent === 'string' && initialized.userAgent.length <= 1024

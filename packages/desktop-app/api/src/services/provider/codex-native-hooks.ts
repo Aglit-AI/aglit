@@ -26,16 +26,18 @@ export function createCodexNativeGuard(
   const readScript = path.join(env.CODEX_HOME_DIR || home, 'hooks', CODEX_NATIVE_READ_HOOK_FILENAME);
   if (!fs.existsSync(script) || (read && !fs.existsSync(readScript)))
     throw new Error('Codex command guard script is missing');
+  // Resolving a spaced path starts cmd.exe synchronously on Windows.
+  // Use the same executable spelling for all hooks in this manifest only.
+  const nodePath = PathManager.getShortPath(nodeExecutable);
   const node = (file: string) =>
-    '"' + PathManager.getShortPath(nodeExecutable) + '" "' + PathManager.getShortPath(file) + '"';
+    '"' + nodePath + '" "' + PathManager.getShortPath(file) + '"';
   return {
     manifestPath: path.join(home, 'hooks.json'),
     command: node(script),
     ...(read ? { readCommand: node(readScript) } : {}),
-    stopGuard: createCodexPendingMcpGuard(home, nodeExecutable),
+    stopGuard: createCodexPendingMcpGuard(home, nodePath),
     lifecycleDirectory: codexLifecycleDirectory(env),
-    lifecycleCommand: '"' + PathManager.getShortPath(nodeExecutable) + '" "' +
-      PathManager.getShortPath(path.join(home, CODEX_LIFECYCLE_HOOK_FILENAME)) + '"',
+    lifecycleCommand: node(path.join(home, CODEX_LIFECYCLE_HOOK_FILENAME)),
   };
 }
 

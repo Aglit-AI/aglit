@@ -35,7 +35,7 @@ const STOP_SCRIPT = [
 
 export function createCodexPendingMcpGuard(
   home: string,
-  nodeExecutable: string
+  resolvedNodePath: string
 ): CodexPendingMcpGuard {
   const statePath = path.join(home, 'pending-native-mcp.json');
   const scriptPath = path.join(home, 'pending-native-mcp-stop.cjs');
@@ -44,8 +44,8 @@ export function createCodexPendingMcpGuard(
   fs.writeFileSync(scriptPath, STOP_SCRIPT);
   return {
     statePath,
-    command: [nodeExecutable, scriptPath, statePath]
-      .map(value => '"' + PathManager.getShortPath(value) + '"')
+    command: [resolvedNodePath, PathManager.getShortPath(scriptPath), PathManager.getShortPath(statePath)]
+      .map(value => '"' + value + '"')
       .join(' '),
   };
 }
