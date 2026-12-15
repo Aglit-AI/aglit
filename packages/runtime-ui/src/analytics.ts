@@ -290,10 +290,14 @@ class AnalyticsService {
       payload.os_family = os === 'darwin' ? 'macos' : os === 'win32' ? 'windows' : 'linux';
       if (os === 'linux') return; // The kernel release is not a distribution version.
       try {
-        const major = bridge.getOsMajorVersion?.();
-        if (typeof major === 'number' && Number.isInteger(major) && major > 0 && major <= 99) {
-          // Windows 10 and 11 both report NT 10. Never infer the marketing release.
-          payload.os_major = os === 'win32' ? 'nt_' + major : String(major);
+        const release = bridge.getOsReleaseFamily?.();
+        const major = release?.major;
+        if (typeof major !== 'number' || !Number.isInteger(major) || major < 1 || major > 99) return;
+        payload.os_major = os === 'win32' ? 'nt_' + major : 'mac_' + major;
+        if (os === 'win32' && major === 10) {
+          // This is a build family, not a marketing edition. Server releases can overlap.
+          if (release?.nt10BuildFamily === '22000_plus') payload.os_major = 'nt_10_22000_plus';
+          else if (release?.nt10BuildFamily === 'pre_22000') payload.os_major = 'nt_10_pre_22000';
         }
       } catch {
         // Older or unavailable native bridges leave the version unknown.
