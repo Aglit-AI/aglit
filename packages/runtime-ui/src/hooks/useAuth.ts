@@ -53,16 +53,22 @@ interface AuthState {
   setIsAuthResolved: (isAuthResolved: boolean) => void;
 }
 
+let lastAccountEmail: string | null = null;
 const useAuthStore = create<AuthState>(set => ({
   user: null,
   isSigningIn: false,
   isAuthResolved: false,
   setUser: user =>
-    set(current => {
+    set(() => {
       setRemoteUserEmail(user?.email ?? null);
-      if (current.user?.email && current.user.email.toLowerCase() !== user?.email?.toLowerCase()) {
+      // A failed account read (for example a 401 while the phone switches employees
+      // and its device session is renewed) is not an account change. Reset account
+      // caches only when a different account appears; explicit sign-out resets them itself.
+      const email = user?.email?.trim().toLowerCase() || null;
+      if (email && lastAccountEmail && email !== lastAccountEmail) {
         useRemoteScopeStore.getState().bumpCacheEpoch();
       }
+      if (email) lastAccountEmail = email;
       return { user };
     }),
   setIsSigningIn: isSigningIn => set({ isSigningIn }),
