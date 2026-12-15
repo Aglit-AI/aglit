@@ -334,8 +334,12 @@ export const spawnCodexNativeInvocation = (initialOptions: CodexNativeInvocation
     turn.error(error);
     terminate();
   });
+  // Node can resume paused pipes when the child exits. Discard unbound output
+  // in that case and when draining a cancelled Windows launch.
+  let outputAdmitted = process.platform !== 'win32';
   nativeStdout.setEncoding('utf8');
   nativeStdout.on('data', chunk => {
+    if (!outputAdmitted) return;
     stdoutChars += chunk.length;
     buffer += chunk;
     let index: number;
@@ -388,6 +392,25 @@ export const spawnCodexNativeInvocation = (initialOptions: CodexNativeInvocation
   child.once('spawn', () => {
     void (async () => {
       const originalChildIsLive = () => !closed && child.exitCode === null && child.signalCode === null;
+      if (process.platform === 'win32') {
+        const pid = child.pid;
+        if (!originalChildIsLive()) return;
+        if (!pid) throw new Error('Missing Windows native child process');
+        // Buffer at the pipe, with backpressure. No native event, tool call or
+        // account request can be handled before the normal ownership checks.
+        nativeStdout.pause();
+        try {
+          await conversation.start({
+            bind: () => conversation.bindNativeChild(pid, nativeCommand.command, originalChildIsLive),
+            isLive: originalChildIsLive,
+            resumeOutput: () => { outputAdmitted = true; nativeStdout.resume(); },
+          });
+        } finally {
+          // Also drain a failed or cancelled launch so the child can close.
+          if (nativeStdout.isPaused()) nativeStdout.resume();
+        }
+        return;
+      }
       if (child.pid) await conversation.bindNativeChild(child.pid, nativeCommand.command, originalChildIsLive);
       // No input is submitted after the original process exited, even before stdio close.
       if (originalChildIsLive()) await conversation.start();
