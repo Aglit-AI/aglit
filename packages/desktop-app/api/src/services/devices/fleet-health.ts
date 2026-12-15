@@ -150,6 +150,23 @@ async function localTaskStats(): Promise<{ tasks: FleetDevice['tasks']; employee
   return { tasks: { running, queued }, employees };
 }
 
+// Peers stop waiting after six seconds. A cold seven-day report can take
+// much longer. Return current device state while the shared benchmark read
+// finishes for the next poll. Never substitute cached identity or permissions.
+async function optionalReport<T>(report: Promise<T>): Promise<T | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      report,
+      new Promise<undefined>(resolve => {
+        timer = setTimeout(() => resolve(undefined), PEER_TIMEOUT_MS / 4);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function readLocalFleetHealth(storage: FileStorageManager, context: ToolExecutionContext, name?: string) {
   const employeeId = context.employeeId;
   const deviceId = getLocalSessionDeviceId();
@@ -170,8 +187,8 @@ async function readLocalFleetHealth(storage: FileStorageManager, context: ToolEx
     container.resolve(SystemSettingsService).getSettings().catch(() => undefined),
     customerPhoneScope(storage, employeeId).catch(() => null),
     signedInAccounts(storage),
-    localTaskStats().catch(() => undefined),
-    readModelBenchmarks(storage, Date.now() - EMPLOYEE_WINDOW_MS).catch(error => {
+    optionalReport(localTaskStats()).catch(() => undefined),
+    optionalReport(readModelBenchmarks(storage, Date.now() - EMPLOYEE_WINDOW_MS)).catch(error => {
       console.warn('[FleetHealth] Model benchmarks unavailable', error);
       return undefined;
     }),
@@ -201,7 +218,7 @@ async function readLocalFleetHealth(storage: FileStorageManager, context: ToolEx
     availability: device.availability === 'online' || device.availability === 'offline' ? device.availability : 'unknown',
     issues: device.availability === 'offline' ? ['offline'] : [],
   }));
-  return { devices: [row, ...peripherals], partial: !scope || catalog.catalogStatus === 'unavailable' ||
+  return { devices: [row, ...peripherals], partial: !scope || !taskStats || !benchmarks || catalog.catalogStatus === 'unavailable' ||
     (catalog.catalogStatus === 'available' && catalog.incomplete) };
 }
 

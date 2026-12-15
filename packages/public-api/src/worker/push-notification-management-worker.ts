@@ -91,7 +91,6 @@ type PushDeviceEntry = {
 
 const NOTIFICATION_RECIPIENT_EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/i;
 const PUSH_NOTIFICATION_PREFERENCES_PREFIX = 'push-preferences:';
-const PUSH_DELIVERY_HEARTBEAT_MS = 5 * 60_000;
 const PRIVATE_PUSH_TITLE = 'Aglit AI';
 const PRIVATE_PUSH_BODY = 'Open Aglit to view this notification.';
 const PRIVATE_PUSH_ID = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/;
@@ -1495,21 +1494,9 @@ export const createPushNotificationManagementWorker = (
           }
         );
       };
+      // Delivery times belong in the audit. Writing the registration snapshot
+      // after a send can undo a token refresh or restore a revoked device.
       const persistedLatestRecipients = new Map<string, Promise<void>>();
-      const persistDeliveryHeartbeat = async (deviceKey: string, device: RegisteredPushDevice) => {
-        const now = Date.now();
-        const previous = Date.parse(device.lastNotificationAt ?? '');
-        // Exact delivery times live in audit history. This diagnostic timestamp
-        // does not authorize delivery or select/expire a device.
-        if (
-          Number.isFinite(previous) &&
-          now >= previous &&
-          now - previous < PUSH_DELIVERY_HEARTBEAT_MS
-        )
-          return;
-        device.lastNotificationAt = new Date(now).toISOString();
-        await env.PUSH_DEVICES.put(deviceKey, JSON.stringify(device));
-      };
       const persistLatestNotificationOnce = async (
         recipientUserId: string,
         payload: PushNotificationPayload
@@ -1639,7 +1626,6 @@ export const createPushNotificationManagementWorker = (
 
           if (result.success) {
             await persistLatestNotificationOnce(recipientUserId, payloadForDevice);
-            await persistDeliveryHeartbeat(deviceKey, device);
           } else {
             if (shouldExpireAPNsDevice(result)) {
               device.status = 'expired';
@@ -1661,7 +1647,6 @@ export const createPushNotificationManagementWorker = (
           const result = await deps.sendFcmNotification(c.env, device.pushToken, payloadForDevice);
           if (result.success) {
             await persistLatestNotificationOnce(recipientUserId, payloadForDevice);
-            await persistDeliveryHeartbeat(deviceKey, device);
           } else {
             if (result.statusCode === 404) {
               device.status = 'expired';
@@ -1688,13 +1673,9 @@ export const createPushNotificationManagementWorker = (
             payloadForDevice,
             device.webPushKeys ?? null
           );
-          if (result.success) {
-            await persistDeliveryHeartbeat(deviceKey, device);
-          } else {
-            if (result.statusCode === 404 || result.statusCode === 410) {
-              device.status = 'expired';
-              await env.PUSH_DEVICES.put(deviceKey, JSON.stringify(device));
-            }
+          if (!result.success && (result.statusCode === 404 || result.statusCode === 410)) {
+            device.status = 'expired';
+            await env.PUSH_DEVICES.put(deviceKey, JSON.stringify(device));
           }
 
           return result.success ? { deviceId, success: true } : { deviceId, success: false, error: result.error };
