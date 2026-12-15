@@ -1,8 +1,9 @@
-import { ChevronDown } from 'lucide-react';
+import { ChevronDown, Users } from 'lucide-react';
 import { useId, useLayoutEffect, useRef, useState, type RefObject, type SyntheticEvent } from 'react';
 
 type StreamViewerListProps = {
   count: number;
+  control?: string | null;
   emails: string[];
   self?: string | null;
   owner?: string | null;
@@ -27,13 +28,16 @@ function ViewerInitial({ email }: { email: string }) {
 
 const keepLocal = (event: SyntheticEvent) => event.stopPropagation();
 
-export function StreamViewerList({ count, emails, self, owner, compact, surface }: StreamViewerListProps) {
+export function StreamViewerList({ count, control, emails, self, owner, compact, surface }: StreamViewerListProps) {
   const id = useId();
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
-  const [placement, setPlacement] = useState({ above: false, width: 300, height: 240 });
-  const unknown = Math.max(0, count - emails.length);
+  const [placement, setPlacement] = useState({ above: false, width: 300, height: 240, shift: 0 });
+  // A connection total can include reconnects and private receive-only peers.
+  // Only a complete roster can be presented as an exact count of people.
+  const shared = count > emails.length;
+  const label = shared ? 'Screen shared' : `${emails.length} viewing`;
 
   useLayoutEffect(() => {
     const container = surface.current;
@@ -51,9 +55,11 @@ export function StreamViewerList({ count, emails, self, owner, compact, surface 
         left += el.offsetLeft;
       }
       const below = container.clientHeight - top - pill.offsetHeight;
+      const width = Math.max(0, Math.min(300, container.clientWidth - 16));
       setPlacement({
         above: top > below,
-        width: Math.min(300, 2 * Math.min(left, container.clientWidth - left) - 16),
+        width,
+        shift: Math.max(8 + width / 2 - left, Math.min(0, container.clientWidth - 8 - width / 2 - left)),
         height: Math.min(240, Math.max(top, below) - 16),
       });
     };
@@ -105,7 +111,7 @@ export function StreamViewerList({ count, emails, self, owner, compact, surface 
       <button
         ref={trigger}
         type="button"
-        aria-label={`${count} people viewing this desktop`}
+        aria-label={shared ? 'Screen shared. Show viewers' : `${emails.length} people viewing this desktop`}
         aria-expanded={open}
         aria-controls={open ? id : undefined}
         className="-my-1 inline-flex min-h-[30px] cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full font-semibold tabular-nums hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-white"
@@ -114,14 +120,14 @@ export function StreamViewerList({ count, emails, self, owner, compact, surface 
           setOpen(value => !value);
         }}
       >
-        {emails.length > 0 && (
+        {emails.length > 0 ? (
           <span className="flex -space-x-1">
             {emails.slice(0, compact ? 2 : 3).map(email => (
               <ViewerInitial key={email} email={email} />
             ))}
           </span>
-        )}
-        <span role="status" aria-atomic="true">{count}{compact ? '' : ' viewing'}</span>
+        ) : <Users aria-hidden="true" size={16} />}
+        <span role="status" aria-atomic="true">{compact ? (shared ? 'Shared' : emails.length) : label}</span>
         <ChevronDown size={13} aria-hidden="true" className={open ? 'rotate-180' : undefined} />
       </button>
       {open ? (
@@ -129,9 +135,14 @@ export function StreamViewerList({ count, emails, self, owner, compact, surface 
           id={id}
           aria-label="Viewing this desktop"
           tabIndex={0}
-          style={{ width: placement.width, maxHeight: placement.height }}
+          style={{ width: placement.width, maxHeight: placement.height, marginLeft: placement.shift }}
           className={`absolute left-1/2 -translate-x-1/2 touch-pan-y overflow-y-auto overscroll-contain rounded-xl border border-[var(--aglit-color-media-border)] bg-[var(--aglit-color-media-surface)] p-1 text-left shadow-xl ${placement.above ? 'bottom-full mb-2' : 'top-full mt-2'}`}
         >
+          {(control || shared) && (
+            <li className="px-2 py-1.5 text-xs font-medium">
+              {control || 'Screen sharing is active'}
+            </li>
+          )}
           {emails.map(email => (
             <li key={email} className="flex items-center gap-2 px-2 py-1.5">
               <ViewerInitial email={email} />
@@ -143,11 +154,6 @@ export function StreamViewerList({ count, emails, self, owner, compact, surface 
               ) : null}
             </li>
           ))}
-          {unknown > 0 ? (
-            <li className="flex items-center gap-2 px-2 py-1.5">
-              {unknown === 1 ? 'Unidentified viewer' : `${unknown} unidentified viewers`}
-            </li>
-          ) : null}
         </ul>
       ) : null}
     </div>

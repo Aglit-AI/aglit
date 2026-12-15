@@ -25,6 +25,7 @@ import {
 import { createPortal } from 'react-dom';
 import { AssignedDeviceSelectorHostContext } from './AssignedDeviceSelectorHostContext';
 import { StreamAmbientBackdrop } from './StreamAmbientBackdrop';
+import { useViewerBarSpace } from './useViewerBarSpace';
 import { StreamViewerList } from './StreamViewerList';
 
 import type { LiveStream, VisualFrame } from '@aglit-ai/types';
@@ -2109,12 +2110,17 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   );
   const showDesktopControl = isFullscreenLike || showEmbeddedDesktopControl;
   const showDesktopControlStatus = showDesktopControl || (streamType === 'desktop' && !isPreview);
-  const compactDesktopControl = mobileClient || (viewportSize?.width ?? 640) < 640;
+  const barSpace = useViewerBarSpace(interactiveContainerRef,
+    streamType === 'desktop' && !isPreview && !isFullscreenLike && !mobileClient,
+    desktopControlBanner.showTakeControl && onTakeDesktopControl ? 240 : 144);
+  const barWidth = barSpace?.width ?? viewportSize?.width ?? 640;
+  const compactDesktopControl = mobileClient || barWidth < 580;
   const showViewerCount = showDesktopControlStatus && desktopControlBanner.viewerCount > 1;
   const desktopControlStatusText = compactDesktopControl
     ? desktopControlBanner.compactWarning ?? (showViewerCount ? null : desktopControlBanner.warning)
     : desktopControlBanner.warning;
-  const desktopControlStatus = showDesktopControlStatus ? desktopControlStatusText : null;
+  const hideControlDetail = showViewerCount && barWidth < 440;
+  const desktopControlStatus = showDesktopControlStatus && !hideControlDetail ? desktopControlStatusText : null;
   // A web window too narrow for embedded input still offers the button; there it
   // opens the stream in full screen, where input works, and takes control.
   const takeControlOpensFullscreen = !showDesktopControl && streamType === 'desktop' && !isPreview && !mobileClient;
@@ -2439,7 +2445,9 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                 ? resolveDesktopControlBannerTopClassName(mobileClient, isFullscreenLike)
                 : 'top-4'
             }`}
-            style={phoneBottomBanner
+            style={barSpace && showDesktopControlBanner
+              ? { top: barSpace.top, left: barSpace.left, right: barSpace.right, bottom: 'auto' }
+              : phoneBottomBanner
               // Above the bottom dock and its Back / Annotate row in full screen; above the
               // composer and pickers inline.
               ? { bottom: isFullscreenLike ? `calc(${PHONE_STREAM_SAFE_AREA_BOTTOM} + 6.5rem)` : inlineActionsBottom }
@@ -2490,7 +2498,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
               {showDesktopControlCard ? (
                 <div
                   className={`aglit-stream-status-pill relative flex min-w-0 max-w-full items-center justify-center rounded-2xl border px-3 py-1.5 shadow-lg backdrop-blur-sm ${
-                    compactDesktopControl ? 'gap-2' : 'flex-wrap gap-x-3 gap-y-1'
+                    compactDesktopControl ? 'flex-wrap gap-x-2 gap-y-1' : 'flex-wrap gap-x-3 gap-y-1'
                   }`}
                 >
                   {showViewerCount ? (
@@ -2499,7 +2507,8 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                       emails={desktopControlBanner.viewerEmails}
                       self={desktopInputControl?.viewerEmail}
                       owner={desktopInputControl?.ownerEmail}
-                      compact={compactDesktopControl && showTakeDesktopControl}
+                      compact={compactDesktopControl}
+                      control={hideControlDetail ? desktopControlBanner.compactWarning ?? desktopControlBanner.warning : null}
                       surface={interactiveContainerRef}
                     />
                   ) : null}
