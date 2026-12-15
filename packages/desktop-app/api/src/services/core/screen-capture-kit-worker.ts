@@ -7,7 +7,7 @@ import { promisify } from 'util';
 import sharp from 'sharp';
 
 import { PathManager } from '../../utils/path-manager';
-import { verifyScreenControlExecutableAsync } from './screen-control-native';
+import { verifyScreenControlExecutable } from './screen-control-native';
 import {validateSystemAudioStart,validateSystemAudioRead,validateSystemAudioResponse,
   type SystemAudioStartRequest,type SystemAudioReadRequest,type SystemAudioReadResult} from './screen-control-audio-protocol';
 export type {SystemAudioStartRequest,SystemAudioReadRequest,SystemAudioReadResult} from './screen-control-audio-protocol';
@@ -613,7 +613,7 @@ export class ScreenCaptureKitWorker {
     const start: Promise<void> = (async () => {
       await this.killOrphanHelpers();
       const startMs = Date.now();
-      const helperPath = await verifyScreenControlExecutableAsync(this.resolveHelperPath());
+      const helperPath = await verifyScreenControlExecutable(this.resolveHelperPath());
       if (!isCurrentStart() || this.isDisposing) {
         throw new Error('Screen capture helper start cancelled');
       }
