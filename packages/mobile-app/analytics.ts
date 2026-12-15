@@ -1,5 +1,6 @@
 import type { FirebaseAnalyticsTypes } from '@react-native-firebase/analytics';
 import { Platform } from 'react-native';
+import * as SecureStore from 'expo-secure-store';
 import {
   getAnalytics,
   logEvent as logFirebaseAnalyticsEvent,
@@ -18,6 +19,42 @@ const RESERVED_PARAM_PREFIXES = ['firebase_', 'google_', 'ga_'];
 
 let analyticsModulePromise: Promise<FirebaseAnalyticsTypes.Module | null> | null = null;
 let analyticsInitDone = false;
+
+/**
+ * Analytics is optional and off until the person turns it on. Firebase collection is also
+ * disabled in the native build (firebase.json), so nothing is sent at install or launch.
+ */
+const ANALYTICS_CONSENT_KEY = 'aglit_analytics_consent';
+export type MobileAnalyticsConsent = 'granted' | 'denied' | 'pending';
+let consentState: MobileAnalyticsConsent | null = null;
+
+export const getMobileAnalyticsConsent = async (): Promise<MobileAnalyticsConsent> => {
+  if (consentState) return consentState;
+  try {
+    const stored = await SecureStore.getItemAsync(ANALYTICS_CONSENT_KEY);
+    consentState = stored === 'granted' || stored === 'denied' ? stored : 'pending';
+  } catch {
+    consentState = 'pending';
+  }
+  return consentState;
+};
+
+/** Records the person's choice and switches Firebase collection to match it immediately. */
+export const setMobileAnalyticsConsent = async (granted: boolean): Promise<void> => {
+  consentState = granted ? 'granted' : 'denied';
+  try {
+    await SecureStore.setItemAsync(ANALYTICS_CONSENT_KEY, consentState);
+  } catch (error) {
+    console.warn('[analytics] Failed to save analytics choice', error);
+  }
+  const analytics = await getAnalyticsModule();
+  if (!analytics) return;
+  try {
+    await setAnalyticsCollectionEnabled(analytics as any, granted);
+  } catch (error) {
+    console.warn('[analytics] Failed to update Firebase analytics collection', error);
+  }
+};
 
 const sanitizeName = (raw: string, fallback: string, maxLength: number): string => {
   const normalized = raw
@@ -131,10 +168,14 @@ export const initMobileAnalytics = async (defaults: MobileAnalyticsParams = {}):
 
   analyticsInitDone = true;
 
+  const granted = (await getMobileAnalyticsConsent()) === 'granted';
   try {
-    await setAnalyticsCollectionEnabled(analytics as any, true);
+    await setAnalyticsCollectionEnabled(analytics as any, granted);
   } catch (error) {
-    console.warn('[analytics] Failed to enable Firebase analytics collection', error);
+    console.warn('[analytics] Failed to set Firebase analytics collection', error);
+  }
+  if (!granted) {
+    return;
   }
 
   try {
@@ -154,6 +195,9 @@ export const trackMobileEvent = async (
   eventName: string,
   params: MobileAnalyticsParams = {}
 ): Promise<void> => {
+  if ((await getMobileAnalyticsConsent()) !== 'granted') {
+    return;
+  }
   const analytics = await getAnalyticsModule();
   if (!analytics) {
     return;
