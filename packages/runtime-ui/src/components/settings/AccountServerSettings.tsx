@@ -16,7 +16,7 @@ export function AccountServerSettings(props: Props = {}) {
  }, [mobile, customMobileOrigin, props.loginOnly, props.onCustomChange]);
  if (mobile && !props.loginOnly) return <section aria-label="Account server" className="rounded-xl border border-neutral-200 bg-white p-4 text-neutral-900">
   <h3 className="text-sm font-semibold">Account server</h3>
-  {(window as any).__AGLIT_PHONE_ACCOUNT_SETTINGS__ === true ? <button type="button" className="mt-2 min-h-11 rounded-lg border px-3 text-sm" onClick={() => (window as any).ReactNativeWebView?.postMessage(JSON.stringify({type:'mobileOpenAccountSettings'}))}>Change server or sign out</button> : <p className="mt-1 text-xs text-neutral-600">To change the server, sign out and choose Account server on the app’s sign-in screen.</p>}
+  {(window as any).__AGLIT_PHONE_ACCOUNT_SETTINGS__ === true ? <button type="button" className="mt-2 min-h-11 rounded-lg border px-3 text-sm" onClick={() => (window as any).ReactNativeWebView?.postMessage(JSON.stringify({type:'mobileOpenAccountSettings'}))}>Manage account and privacy</button> : <p className="mt-1 text-xs text-neutral-600">To change the server, sign out and choose Account server on the app’s sign-in screen.</p>}
  </section>;
  return <AccountServerConnection {...props} />;
 }

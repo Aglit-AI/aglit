@@ -85,7 +85,11 @@ export function HomeHeroNavigation({ consoleHref, consolePending, onConsoleInten
         onPointerDown={onConsoleIntent}
         onFocus={onConsoleIntent}
         onClick={event => {
-          if (!onConsoleClick || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+          if (consolePending) return;
+          if (!onConsoleClick || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+            trackEvent('remote_access_click', { surface: onConsoleClick ? 'marketing_nav' : 'download_nav' });
+            return;
+          }
           event.preventDefault();
           onConsoleClick();
         }}

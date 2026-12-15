@@ -7,6 +7,7 @@ import { MOBILE_ACCOUNT_SERVER_RETURN_TO_LOGIN_KEY, mobileAccountServerAllowsLoo
 import { DEFAULT_ACCOUNT_SERVER_ORIGIN } from '../../config/mobileRuntimeConfig';
 import { MOBILE_PINNED_APP_ORIGIN } from '../../config/mobileAppIdentity';
 import { mobileAccountServerController } from '../../on-device-computer/accountServer';
+import { MobileAnalyticsChoice } from './MobileAnalyticsChoice';
 import { useDevicePalette } from '../../styles/devicePalette';
 
 export function MobileAccountServerSetup({ onSaved, onDismiss, signOut }: {
@@ -76,7 +77,7 @@ export function MobileAccountServerSetup({ onSaved, onDismiss, signOut }: {
   return (
     <>
       {!onDismiss && <Pressable accessibilityRole="button" onPress={show} style={{ padding: 14, alignSelf: 'center' }}>
-        <Text style={{ fontSize: 13, fontWeight: '600', color: palette.link }}>Account server</Text>
+        <Text style={{ fontSize: 13, fontWeight: '600', color: palette.link }}>Account server and privacy</Text>
       </Pressable>}
       <Modal visible={open} animationType="slide" presentationStyle="pageSheet" onRequestClose={close}>
         <ScrollView
@@ -86,10 +87,10 @@ export function MobileAccountServerSetup({ onSaved, onDismiss, signOut }: {
         >
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
             <Pressable accessibilityRole="button" disabled={busy} onPress={close} style={{ minHeight: 44, justifyContent: 'center' }}>
-              <Text style={{ color: palette.link }}>Cancel</Text>
+              <Text style={{ color: palette.link }}>Close</Text>
             </Pressable>
-            <Text accessibilityRole="header" style={{ fontSize: 17, fontWeight: '700', color: palette.text }}>
-              Account server
+            <Text accessibilityRole="header" style={{ flexShrink: 1, textAlign: 'center', fontSize: 17, fontWeight: '700', color: palette.text }}>
+              Account settings
             </Text>
             <Pressable accessibilityRole="button" disabled={busy} onPress={() => void save()} style={{ minHeight: 44, justifyContent: 'center' }}>
               <Text style={{ color: palette.link, opacity: busy ? 0.5 : 1 }}>{busy ? 'Saving…' : signOut ? 'Sign out and switch' : 'Save'}</Text>
@@ -114,6 +115,7 @@ export function MobileAccountServerSetup({ onSaved, onDismiss, signOut }: {
           />
           {error ? <Text accessibilityRole="alert" style={{ color: palette.danger }}>{error}</Text> : null}
           <Text style={{ color: palette.secondary, fontSize: 12 }}>Leave blank to use the app’s default server: {DEFAULT_ACCOUNT_SERVER_ORIGIN}.</Text>
+          {open && <MobileAnalyticsChoice disabled={busy} onSavingChange={setBusy} />}
           {signOut && <Pressable accessibilityRole="button" disabled={busy} onPress={async () => {
             setBusy(true);
             try { if (await signOut()) onDismiss?.(); } finally { setBusy(false); }

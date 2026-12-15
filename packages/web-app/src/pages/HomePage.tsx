@@ -1500,6 +1500,10 @@ function MarketingHomePage() {
     if (consolePendingRef.current) return;
     const authenticated = Boolean(user || isAuthenticated);
     const appEntryUrl = new URL(getAppEntryUrl());
+    trackEvent('remote_access_click', {
+      surface: 'marketing_nav',
+      authenticated,
+    });
     const pathBasedConsole = new URL(APP_ORIGIN).pathname !== '/';
     if (pathBasedConsole && (authenticated || appEntryUrl.origin !== window.location.origin)) {
       consolePendingRef.current = true;
@@ -1507,10 +1511,6 @@ function MarketingHomePage() {
       window.location.assign(appEntryUrl.href);
       return;
     }
-    trackEvent('remote_access_click', {
-      surface: 'marketing_nav',
-      authenticated,
-    });
     if (!authenticated) {
       setPendingPostLoginRedirect(normalizeConfiguredPostLoginRedirect(appEntryUrl.href));
       openMarketingLoginDialog();

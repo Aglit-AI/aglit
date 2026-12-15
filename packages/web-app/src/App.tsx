@@ -5,7 +5,7 @@ import { NativeAppLinkHandoff } from '../../runtime-ui/src/components/NativeAppL
 import { nativeAppRouteLink } from '../../runtime-ui/src/utils/nativeAppLinks';
 import { useState } from 'react';
 import {getCustomerLocalSetupBridge} from '../../host-setup-shared/src/ui/customerSetupBridge';
-import { type ComponentProps, Suspense, lazy, useEffect, useMemo } from 'react';
+import { type ComponentProps, Suspense, lazy, useEffect, useMemo, useRef } from 'react';
 import { Route, BrowserRouter as Router, Routes, useLocation } from 'react-router-dom';
 import { matchRemoteBrowserRoute, parseTeamInvitationUrl, REMOTE_ROUTE_PATTERNS } from '@aglit-ai/types';
 
@@ -18,7 +18,13 @@ import { useTypedTranslation } from './i18n';
 import { DownloadPage } from './pages/DownloadPage';
 import { HomePage } from './pages/HomePage';
 import AppWelcomePage from './pages/AppWelcomePage';
-import { initAnalytics, trackPageView } from './utils/analytics';
+import {
+  CONSENT_CHANGE_EVENT,
+  CONSENT_STORAGE_KEY_NAME,
+  getConsentStatus,
+  initAnalytics,
+  trackPageView,
+} from './utils/analytics';
 import { resolveAppHostUnknownRouteRecoveryPath } from './utils/appRouteRecovery';
 import {
   buildAlternateLanguageLinks,
@@ -197,12 +203,30 @@ function UnknownRouteRecovery() {
 function AnalyticsListener() {
   const location = useLocation();
 
+  const [consent, setConsent] = useState(getConsentStatus);
+  const lastView = useRef<string | null>(null);
+
   useEffect(() => {
-    if (!initAnalytics()) {
-      return;
-    }
-    trackPageView(`${location.pathname}${location.search}`);
-  }, [location]);
+    const sync = () => setConsent(getConsentStatus());
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === CONSENT_STORAGE_KEY_NAME || event.key === null) sync();
+    };
+    window.addEventListener(CONSENT_CHANGE_EVENT, sync);
+    window.addEventListener('storage', onStorage);
+    sync();
+    return () => {
+      window.removeEventListener(CONSENT_CHANGE_EVENT, sync);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
+
+  useEffect(() => {
+    // A first grant can arrive after navigation. Count only the current view,
+    // once even when React replays effects or consent changes again.
+    if (!initAnalytics() || lastView.current === location.key) return;
+    lastView.current = location.key;
+    trackPageView(location.pathname);
+  }, [consent, location]);
 
   return null;
 }
