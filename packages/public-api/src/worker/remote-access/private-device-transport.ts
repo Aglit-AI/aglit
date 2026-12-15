@@ -144,9 +144,23 @@ async function fetchSelfHostedWebSocket(request: Request): Promise<Response> {
   server.accept?.();
   const upstream = new runtime.WebSocket(url.toString(), {protocols, headers});
   upstream.binaryType = 'arraybuffer';
-  const closeCode = (code?: number) => code && code >= 1000 && code < 5000 && code !== 1005 && code !== 1006 ? code : 1011;
   const closeBoth = (code?: number, reason?: string) => {
-    for (const socket of [server, upstream]) if (socket.readyState < 2) try { socket.close(closeCode(code), reason?.slice(0, 120)); } catch { /* closed */ }
+    const detail = reason && new TextEncoder().encode(reason).byteLength <= 123 ? reason : '';
+    // The pair accepts server codes, but the native outbound WebSocket rejects
+    // 1011 (including our timeout path) before closing. Omit the status there
+    // when a peer disconnect cannot be represented by a client close frame.
+    if (upstream.readyState < 2) {
+      if (code === 1000 || (code !== undefined && code >= 3000 && code <= 4999)) {
+        upstream.close(code, detail);
+      } else {
+        upstream.close();
+      }
+    }
+    if (server.readyState < 2) {
+      const valid = code !== undefined && code >= 1000 && code <= 4999 &&
+        ![1004, 1005, 1006, 1015].includes(code);
+      server.close(valid ? code : 1011, detail);
+    }
   };
   server.addEventListener('message', event => { if (upstream.readyState === 1) upstream.send(event.data); });
   upstream.addEventListener('message', event => { if (server.readyState === 1) server.send(event.data); });
