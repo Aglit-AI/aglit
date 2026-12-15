@@ -7,7 +7,7 @@ import { promisify } from 'util';
 import sharp from 'sharp';
 
 import { PathManager } from '../../utils/path-manager';
-import { verifyScreenControlExecutable } from './screen-control-native';
+import { verifyScreenControlExecutableAsync } from './screen-control-native';
 import {validateSystemAudioStart,validateSystemAudioRead,validateSystemAudioResponse,
   type SystemAudioStartRequest,type SystemAudioReadRequest,type SystemAudioReadResult} from './screen-control-audio-protocol';
 export type {SystemAudioStartRequest,SystemAudioReadRequest,SystemAudioReadResult} from './screen-control-audio-protocol';
@@ -609,12 +609,16 @@ export class ScreenCaptureKitWorker {
       return this.startPromise;
     }
 
-    this.startPromise = (async () => {
+    const isCurrentStart = (): boolean => this.startPromise === start;
+    const start: Promise<void> = (async () => {
       await this.killOrphanHelpers();
+      const startMs = Date.now();
+      const helperPath = await verifyScreenControlExecutableAsync(this.resolveHelperPath());
+      if (!isCurrentStart() || this.isDisposing) {
+        throw new Error('Screen capture helper start cancelled');
+      }
       await new Promise<void>((resolve, reject) => {
         try {
-          const startMs = Date.now();
-          const helperPath = verifyScreenControlExecutable(this.resolveHelperPath());
           const resolveElapsed = Date.now() - startMs;
           if (resolveElapsed > 50) {
             console.warn(`⏱️ [ScreenCaptureKitWorker] resolveHelperPath took ${resolveElapsed}ms`);
@@ -737,10 +741,10 @@ export class ScreenCaptureKitWorker {
         }
       });
     })().finally(() => {
-      this.startPromise = null;
+      if (isCurrentStart()) this.startPromise = null;
     });
-
-    return this.startPromise;
+    this.startPromise = start;
+    return start;
   }
 
   private async handleHelperLine(line: string): Promise<void> {
