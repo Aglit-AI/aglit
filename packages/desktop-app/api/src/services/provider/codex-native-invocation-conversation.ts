@@ -207,12 +207,13 @@ export class CodexNativeConversation {
         clientInfo: { name: 'aglit_native_conversation', version: '1' },
         capabilities: { experimentalApi: true },
       });
-      // Match only validated protocol versions. Desktop 0.177.3 accepts
-      // application additionalContext entries and a single config/batchWrite.
+      // Windows 0.177.3 supports application context and batch writes.
+      // Keep the existing Mac lifetime until resumed turns reliably finish.
       const version = typeof initialized?.userAgent === 'string' && initialized.userAgent.length <= 1024
         ? /^[A-Za-z0-9._-]+\/(\d+\.\d+\.\d+)(?:\s|$)/.exec(initialized.userAgent)?.[1] : undefined;
-      this.batchConfigSupported = version === '0.177.3';
-      this.ambientContextSupported = this.batchConfigSupported ||
+      const windowsDesktop = process.platform === 'win32' && version === '0.177.3';
+      this.batchConfigSupported = windowsDesktop;
+      this.ambientContextSupported = windowsDesktop ||
         ['0.155.0', '0.155.1', '0.159.2', '0.166.0'].includes(version ?? '');
       this.options.write({ method: 'initialized', params: {} });
       if (this.options.resident && !this.ambientContextSupported) {
