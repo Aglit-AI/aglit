@@ -199,6 +199,18 @@ function candidateReplacementProof(state,previous,next){
 }
 function createCustody({hardwareUuid,processIdentity}={}){
  hardwareUuid??=hostHardwareUuid;
+ // Linux ps converts start ticks into wall time using the current boot time.
+ // On WSL that conversion can change while the same installer is running.
+ if(!processIdentity&&process.platform==='linux')processIdentity=()=>{
+  const boot=fs.readFileSync('/proc/sys/kernel/random/boot_id','utf8').trim();
+  const stat=fs.readFileSync('/proc/self/stat','utf8');
+  // After the parenthesized command, field 3 is state and field 22 is starttime.
+  const end=stat.lastIndexOf(')');
+  const ticks=stat.slice(end+1).trim().split(/\s+/)[19];
+  need(uuid.test(boot)&&stat.startsWith(process.pid+' (')&&end>0&&/^[0-9]+$/.test(ticks),
+   'Linux Staging installer identity unavailable');
+  return {pid:process.pid,birth:boot+':'+ticks};
+ };
  processIdentity??=()=>({pid:process.pid,birth:require('node:child_process').execFileSync('/bin/ps',['-p',String(process.pid),'-o','lstart='],{encoding:'utf8'}).trim()});
  function host(state){directory(state);need(read(path.join(state,'host.json')).value.hardwareUuid===hardwareUuid(),'Original staging hardware identity differs');}
  function identity(state){host(state);return {hardwareUuid:hardwareUuid()};}
