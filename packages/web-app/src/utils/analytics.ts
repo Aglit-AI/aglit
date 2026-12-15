@@ -1,9 +1,14 @@
 import { analyticsPage } from '../../../shared-ui/src/utils/analyticsPage';
+import { takeInstallerReport } from './installerReport';
 import { isLocalWebAppHost } from '../config';
 
 const GA_MEASUREMENT_ID = 'GT-KV6X9CD6';
 const GA_SCRIPT_ID = 'aglit-ga-script';
 const CONSENT_STORAGE_KEY = 'aglit_analytics_consent';
+/** Fired on window after the analytics choice changes, so every control shows the same state. */
+export const CONSENT_CHANGE_EVENT = 'aglit:analytics-consent-change';
+/** Storage key for the saved choice; other tabs see changes through the storage event. */
+export const CONSENT_STORAGE_KEY_NAME = CONSENT_STORAGE_KEY;
 const ANONYMOUS_ID_STORAGE_KEY = 'aglit_analytics_anonymous_id';
 const USER_ID_STORAGE_KEY = 'aglit_analytics_user_id';
 const ANONYMOUS_ID_COOKIE_KEY = 'aglit_analytics_anonymous_id';
@@ -163,10 +168,33 @@ const normalizeUserId = (userId: string | null | undefined): string | null => {
     return null;
   }
   const trimmed = userId.trim();
-  return trimmed.length > 0 && trimmed.length <= 128 ? trimmed : null;
+  // Only pseudonymous identifiers: never an email address or other contact detail.
+  return trimmed.length > 0 && trimmed.length <= 128 && /^[A-Za-z0-9_-]+$/.test(trimmed)
+    ? trimmed
+    : null;
+};
+
+/**
+ * True when the browser sends Global Privacy Control or Do Not Track. Treated as
+ * an opt-out of analytics and of any sale or sharing of personal information.
+ */
+export const hasBrowserPrivacySignal = (): boolean => {
+  if (typeof navigator === 'undefined') {
+    return false;
+  }
+  const nav = navigator as Navigator & { globalPrivacyControl?: boolean; msDoNotTrack?: string };
+  if (nav.globalPrivacyControl === true) {
+    return true;
+  }
+  const dnt =
+    nav.doNotTrack ??
+    nav.msDoNotTrack ??
+    (typeof window !== 'undefined' ? (window as Window & { doNotTrack?: string }).doNotTrack : undefined);
+  return dnt === '1' || dnt === 'yes';
 };
 
 let analyticsLoaded = false;
+let setupReport = takeInstallerReport();
 let identityHydrated = false;
 let anonymousIdCache: string | null = null;
 let currentUserId: string | null = null;
@@ -201,12 +229,14 @@ const getCurrentPath = (): string => {
   if (typeof window === 'undefined') {
     return '/';
   }
-  return `${window.location.pathname || '/'}${window.location.search || ''}`;
+  // Query strings can carry tokens, emails or invite codes; never send them.
+  return window.location.pathname || '/';
 };
 
 // Only pass known public campaigns to GA. Never forward arbitrary URL values,
 // private task names or full page URLs when configuring the initial visit.
 const publicCampaigns = [
+  ...['aglit', 'local', 'team', 'remote'].map(name => ['instagram', 'dm', name]),
   ['producthunt', 'referral', 'multiplayer'],
   ['github', 'organic', 'plugin_setup'],
   ['github', 'referral', 'plugin_shared_project'],
@@ -244,14 +274,18 @@ const hydrateIdentityState = () => {
   if (identityHydrated || typeof window === 'undefined') {
     return;
   }
+  if (getConsentStatus() !== 'granted') return;
   currentUserId = normalizeUserId(readStorageValue(USER_ID_STORAGE_KEY));
   identityHydrated = true;
 };
 
 const getAnonymousAnalyticsIdInternal = (): string => {
-  if (anonymousIdCache) {
-    return anonymousIdCache;
+  if (getConsentStatus() !== 'granted') {
+    // No persistent identifier (cookie, storage or link parameter) without consent.
+    return '';
   }
+
+  if (anonymousIdCache) return anonymousIdCache;
 
   let queryValue: string | null = null;
   if (typeof window !== 'undefined') {
@@ -271,7 +305,7 @@ const getAnonymousAnalyticsIdInternal = (): string => {
 };
 
 const applyIdentityToAnalytics = (initial = false) => {
-  if (!analyticsLoaded || typeof window === 'undefined') {
+  if (!canTrack() || typeof window === 'undefined') {
     return;
   }
 
@@ -410,10 +444,14 @@ const handleClickTracking = (event: MouseEvent) => {
   );
   const explicitEventName = toCompactText(target.dataset.analyticsEvent);
   const explicitLabel = toCompactText(target.dataset.analyticsLabel);
+  // In the signed-in Console, visible text can be chat, task or file names, so
+  // only explicit labels are sent there.
+  const isConsole = typeof window !== 'undefined' && isLocalWebAppHost(window.location.hostname);
   const textLabel =
     explicitLabel ||
-    toCompactText(target.getAttribute('aria-label')) ||
-    toCompactText(target.textContent);
+    (isConsole
+      ? undefined
+      : toCompactText(target.getAttribute('aria-label')) || toCompactText(target.textContent));
   const classNames = Array.from(target.classList).slice(0, 4).join(' ') || undefined;
 
   const clickPayload: AnalyticsParams = {
@@ -428,7 +466,7 @@ const handleClickTracking = (event: MouseEvent) => {
 
   if (target instanceof HTMLAnchorElement) {
     const parsed = parseUrl(target.href);
-    clickPayload.link_url = parsed?.toString() || target.href;
+    clickPayload.link_url = parsed ? `${parsed.origin}${parsed.pathname}` : undefined;
     clickPayload.target_domain = parsed?.hostname;
     clickPayload.target_path = parsed?.pathname;
     clickPayload.is_cross_domain = parsed ? isCrossDomainUrl(parsed) : undefined;
@@ -469,7 +507,9 @@ const withDomainContext = (params: AnalyticsParams = {}): Record<string, Analyti
   if (typeof window !== 'undefined') {
     base.current_domain = window.location.hostname || 'unknown';
   }
-  base.anonymous_id = anonymousId;
+  if (anonymousId) {
+    base.anonymous_id = anonymousId;
+  }
   base.auth_state = currentUserId ? 'authenticated' : 'anonymous';
   base.user_id_present = Boolean(currentUserId);
 
@@ -492,7 +532,10 @@ export const getConsentStatus = (): ConsentStatus => {
   if (typeof window === 'undefined') {
     return 'pending';
   }
-  const stored = localStorage.getItem(CONSENT_STORAGE_KEY);
+  if (hasBrowserPrivacySignal()) {
+    return 'denied';
+  }
+  const stored = readStorageValue(CONSENT_STORAGE_KEY);
   if (stored === 'granted' || stored === 'denied') {
     return stored;
   }
@@ -523,13 +566,16 @@ const loadGoogleAnalytics = (): void => {
       window.dataLayer!.push(arguments);
     };
 
-  // Tracking is only initialized after explicit consent.
+  // Consent mode starts with everything denied; analytics storage is granted
+  // only because the user explicitly accepted. Ads signals stay denied.
   window.gtag('consent', 'default', {
-    analytics_storage: 'granted',
+    analytics_storage: 'denied',
     ad_storage: 'denied',
     ad_user_data: 'denied',
     ad_personalization: 'denied',
   });
+  window.gtag('consent', 'update', { analytics_storage: 'granted' });
+  window.gtag('set', { allow_google_signals: false, allow_ad_personalization_signals: false });
 
   if (!document.getElementById(GA_SCRIPT_ID)) {
     const script = document.createElement('script');
@@ -542,9 +588,40 @@ const loadGoogleAnalytics = (): void => {
   window.gtag('js', new Date());
   analyticsLoaded = true;
   applyIdentityToAnalytics(true);
+  const report = setupReport;
+  setupReport = undefined;
+  if (report && /^\/download\/?$/.test(window.location.pathname)) {
+    trackEvent(report.event, report.params);
+  }
   startAutoTracking();
   registerPageContext();
 };
+
+const clearAnalyticsIdentity = () => {
+  if (getConsentStatus() === 'denied') setupReport = undefined;
+  currentUserId = null;
+  identityHydrated = false;
+  removeStorageValue(USER_ID_STORAGE_KEY);
+  window.gtag?.('consent', 'update', {
+    analytics_storage: 'denied',
+    ad_storage: 'denied',
+    ad_user_data: 'denied',
+    ad_personalization: 'denied',
+  });
+  analyticsLoaded = false;
+  anonymousIdCache = null;
+  removeStorageValue(ANONYMOUS_ID_STORAGE_KEY);
+  writeCookieValue(ANONYMOUS_ID_COOKIE_KEY, '', 0);
+};
+
+// A refusal in another tab also invalidates this tab's cached identifiers.
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', event => {
+    if ((event.key === CONSENT_STORAGE_KEY || event.key === null) && getConsentStatus() !== 'granted') {
+      clearAnalyticsIdentity();
+    }
+  });
+}
 
 /**
  * Save consent status to localStorage and load analytics if granted
@@ -553,15 +630,18 @@ export const setConsentStatus = (status: 'granted' | 'denied'): void => {
   if (typeof window === 'undefined') {
     return;
   }
-  localStorage.setItem(CONSENT_STORAGE_KEY, status);
+  // A browser privacy signal always wins over a stored or clicked choice.
+  const effective = hasBrowserPrivacySignal() ? 'denied' : status;
+  writeStorageValue(CONSENT_STORAGE_KEY, effective);
+  try {
+    window.dispatchEvent(new CustomEvent(CONSENT_CHANGE_EVENT, { detail: effective }));
+  } catch {
+    // Older browsers without CustomEvent still save the choice.
+  }
 
-  if (status === 'denied') {
-    window.gtag?.('consent', 'update', {
-      analytics_storage: 'denied',
-      ad_storage: 'denied',
-      ad_user_data: 'denied',
-      ad_personalization: 'denied',
-    });
+  if (effective === 'denied') {
+    setupReport = undefined;
+    clearAnalyticsIdentity();
     return;
   }
 
@@ -597,6 +677,7 @@ export const initAnalytics = (): boolean => {
   // Only load if consent was previously granted
   const consentStatus = getConsentStatus();
   if (consentStatus !== 'granted') {
+    clearAnalyticsIdentity();
     return false;
   }
 
@@ -612,6 +693,7 @@ export const getAnonymousAnalyticsId = (): string => {
 
 export const setAnalyticsUserIdentity = (userId: string | null | undefined): void => {
   hydrateIdentityState();
+  if (getConsentStatus() !== 'granted') return;
   const previousUserId = currentUserId;
   currentUserId = normalizeUserId(userId);
 
@@ -694,7 +776,9 @@ export const buildTrackedExternalUrl = (
   }
   parsed.searchParams.set('aglit_ref_domain', sourceDomain);
   parsed.searchParams.set('aglit_ref_path', window.location.pathname || '/');
-  parsed.searchParams.set('aglit_anonymous_id', anonymousId);
+  if (anonymousId) {
+    parsed.searchParams.set('aglit_anonymous_id', anonymousId);
+  }
 
   return parsed.toString();
 };
@@ -703,9 +787,9 @@ export const trackLinkClick = (action: string, rawUrl: string, params?: Analytic
   const parsed = parseUrl(rawUrl);
   trackEvent(action, {
     ...params,
-    link_url: parsed?.toString() || rawUrl,
+    link_url: parsed ? `${parsed.origin}${parsed.pathname}` : undefined,
     target_domain: parsed?.hostname,
-    target_path: parsed ? `${parsed.pathname}${parsed.search}` : undefined,
+    target_path: parsed?.pathname,
     is_cross_domain: parsed ? isCrossDomainUrl(parsed) : undefined,
   });
 };

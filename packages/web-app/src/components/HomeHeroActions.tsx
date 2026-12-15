@@ -5,20 +5,27 @@ import androidPlatformIcon from '../assets/android-platform.svg?inline';
 import { CustomerDownloadButton } from './CustomerDownloadButton';
 import { CUSTOMER_STORE_LINKS, DESKTOP_SETUP_URL, useCustomerDownload } from '../hooks/useCustomerDownload';
 import { downloadMarketing } from '../content/marketingSeo';
-import { CLI_INSTALL_COMMAND } from '../publicWebEnvironment';
+import { CLI_INSTALL_COMMAND, installerCommand } from '../publicWebEnvironment';
+import { trackEvent } from '../utils/analytics';
 
 export function HomeHeroInstallCommand({ command = CLI_INSTALL_COMMAND, analyticsLabel }: {
   command?: string;
   analyticsLabel?: string;
 }) {
   const [copyStatus, setCopyStatus] = useState('Copy install command');
+  // Classify the displayed command, including manual OS switches and custom builds.
+  const platform = command === installerCommand('windows') ? 'windows'
+    : command === installerCommand('mac') ? 'mac' : 'other';
   const copyCommand = async () => {
     try {
       await navigator.clipboard.writeText(command);
-      setCopyStatus('Copied');
     } catch {
       setCopyStatus('Could not copy. Select the command to copy it.');
+      trackEvent(`command_copy_failure_${platform}`);
+      return;
     }
+    setCopyStatus('Copied');
+    trackEvent(`command_copy_success_${platform}`);
   };
   return (
     <div className="home-hero-command">
@@ -26,7 +33,14 @@ export function HomeHeroInstallCommand({ command = CLI_INSTALL_COMMAND, analytic
       <div className="home-hero-command-scroll" tabIndex={0} role="region" aria-label="Install command, scroll horizontally to read">
         <code>{command}</code>
       </div>
-      <button type="button" data-analytics-label={analyticsLabel} onClick={() => { void copyCommand(); }} aria-label={copyStatus} title={copyStatus}>
+      <button
+        type="button"
+        data-analytics-event={`command_copy_attempt_${platform}`}
+        data-analytics-label={analyticsLabel ?? 'Copy install command'}
+        onClick={() => { void copyCommand(); }}
+        aria-label={copyStatus}
+        title={copyStatus}
+      >
         {copyStatus === 'Copied' ? <Check size={18} aria-hidden="true" /> : <Copy size={18} aria-hidden="true" />}
       </button>
       <span className="sr-only" role="status">{copyStatus === 'Copy install command' ? '' : copyStatus}</span>

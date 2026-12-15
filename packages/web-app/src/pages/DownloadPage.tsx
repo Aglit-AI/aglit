@@ -59,6 +59,21 @@ export function DownloadPage() {
           <h1 className="text-2xl font-semibold tracking-tight"><Link to="/">Aglit AI</Link></h1>
           <HomeHeroNavigation consoleHref={APP_CHAT_BASE_URL || APP_ORIGIN} />
         </header>
+        <section className="mt-8 rounded-xl border border-current/15 p-5 text-left" aria-labelledby="setup-requirements">
+          <h2 id="setup-requirements" className="text-lg font-semibold">Before you install</h2>
+          <p className="mt-2 leading-6">
+            Use an Apple silicon Mac with macOS 12 or later, or an x64 PC with Windows 10 or later.
+            On Windows, open PowerShell as your regular user. Administrator windows cannot run setup.
+          </p>
+          <details className="mt-2">
+            <summary className="cursor-pointer py-3 font-semibold">Setup stopped or sign-in timed out?</summary>
+            <p className="leading-6">
+              If the command installed, use the resume command shown in your terminal.
+              Otherwise, check your connection and disk space, then run the installer again.
+              If verification failed, stop and share only the bracketed error code with support.
+            </p>
+          </details>
+        </section>
         <SetupInstructions />
       </div>
     </main>

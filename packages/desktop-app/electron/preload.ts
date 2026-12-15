@@ -322,6 +322,23 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // Platform info for platform-specific UI adjustments (e.g., title bar, drag regions)
   platform: process.platform,
   ...((process.platform === 'darwin' || process.platform === 'win32') && process.isMainFrame ? {
+    // Keep full native product versions and build numbers out of the renderer.
+    getOsReleaseFamily: () => {
+      try {
+        const match = /^([1-9]\d?)\.\d+(?:\.(\d+)(?:\.\d+)?)?$/.exec(process.getSystemVersion());
+        if (!match) return null;
+        const major = Number(match[1]);
+        if (process.platform === 'win32' && major === 10) {
+          const build = Number(match[2]);
+          if (Number.isSafeInteger(build) && build > 0) {
+            return { major, nt10BuildFamily: build >= 22000 ? '22000_plus' : 'pre_22000' };
+          }
+        }
+        return { major };
+      } catch {
+        return null;
+      }
+    },
     desktopVm: Object.freeze({
       available: () => ipcRenderer.invoke('desktop-vm:available') as Promise<boolean>,
       control: (request: unknown) => ipcRenderer.invoke('desktop-vm:control', request),

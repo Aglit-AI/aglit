@@ -12,6 +12,50 @@ const MOBILE_ANALYTICS_PLATFORMS = new Set(['ios', 'android']);
 const ANALYTICS_FORWARD_EVENT = 'aglit-analytics-event';
 const DESKTOP_ANALYTICS_BASE_URL = 'https://desktop.aglit.ai';
 const UNKNOWN_TELEMETRY_VALUE = 'unknown';
+/** Same key the website cookie banner writes, so one choice covers the Console on that origin. */
+const ANALYTICS_CONSENT_STORAGE_KEY = 'aglit_analytics_consent';
+/** Values that are code-defined or random pseudonymous ids; every other string is redacted. */
+const GA4_UNREDACTED_KEYS = new Set([
+  'analytics_platform', 'analytics_surface', 'desktop_app_version_id', 'send_to',
+  'page_title', 'page_path', 'page_location', 'page_referrer', 'route',
+  'employee_id', 'session_id', 'chat_session_id', 'tool_execution_id',
+]);
+
+type AnalyticsConsent = 'granted' | 'denied' | 'pending';
+
+const readStoredConsent = (): AnalyticsConsent => {
+  try {
+    const value = window.localStorage?.getItem(ANALYTICS_CONSENT_STORAGE_KEY);
+    return value === 'granted' || value === 'denied' ? value : 'pending';
+  } catch {
+    return 'pending';
+  }
+};
+
+/** Global Privacy Control or Do Not Track: treated as a refusal everywhere, with no prompt. */
+export const browserPrivacySignalOptOut = (): boolean => {
+  if (typeof navigator === 'undefined') return false;
+  const nav = navigator as Navigator & { globalPrivacyControl?: boolean; msDoNotTrack?: string };
+  const win = typeof window === 'undefined' ? undefined : (window as Window & { doNotTrack?: string });
+  return nav.globalPrivacyControl === true ||
+    [nav.doNotTrack, nav.msDoNotTrack, win?.doNotTrack].some(value => value === '1' || value === 'yes');
+};
+
+/**
+ * Best-effort check for people whose law requires opt-in consent before analytics (EEA, UK,
+ * Switzerland). The app has no IP geolocation, so the device time zone stands in; anyone it
+ * flags gets no analytics until they opt in.
+ */
+const isOptInConsentRegion = (): boolean => {
+  try {
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+    return /^Europe\//.test(zone) ||
+      ['Atlantic/Reykjavik', 'Atlantic/Canary', 'Atlantic/Madeira', 'Atlantic/Azores',
+        'Atlantic/Faroe', 'Arctic/Longyearbyen', 'Asia/Nicosia', 'Asia/Famagusta'].includes(zone);
+  } catch {
+    return true;
+  }
+};
 
 const isAnalyticsDebugLoggingEnabled = (): boolean => {
   if (typeof window === 'undefined') {
@@ -77,6 +121,32 @@ function redactProviderErrorText(text: string | undefined): string {
     .trim();
 }
 
+/** Codes such as rate_limit_exceeded or ECONNRESET; anything looser is dropped. */
+function strictErrorCode(code: string | undefined): string | undefined {
+  const value = code?.trim();
+  return value && /^[A-Za-z0-9_.:-]{1,60}$/.test(value) && !/\d{5,}/.test(value) ? value : undefined;
+}
+
+/**
+ * A fixed error class for analytics. Error text is never sent: it can quote prompts,
+ * file names, account names or other people's data.
+ */
+export function analyticsErrorClass(text: string | undefined): string | undefined {
+  if (!text) return undefined;
+  const t = text.toLowerCase();
+  if (/quota|insufficient|billing|credit/.test(t)) return 'quota';
+  if (/rate.?limit|too many requests|\b429\b/.test(t)) return 'rate_limit';
+  if (/timed? ?out|timeout|deadline/.test(t)) return 'timeout';
+  if (/unauthori[sz]ed|unauthenticated|sign.?in|log.?in|token|\b401\b|credential/.test(t)) return 'auth';
+  if (/forbidden|permission|denied|not allowed|\b403\b/.test(t)) return 'permission';
+  if (/not found|\b404\b|enoent|no such/.test(t)) return 'not_found';
+  if (/cancel|abort|interrupt/.test(t)) return 'cancelled';
+  if (/network|econn|enotfound|socket|fetch failed|offline|dns/.test(t)) return 'network';
+  if (/invalid|malformed|bad request|\b400\b|validation|schema/.test(t)) return 'invalid_request';
+  if (/overload|unavailable|internal|\b5\d\d\b/.test(t)) return 'server';
+  return 'other';
+}
+
 class AnalyticsService {
   private baseUrl = DESKTOP_ANALYTICS_BASE_URL;
   private isEnabled = true;
@@ -87,7 +157,6 @@ class AnalyticsService {
   private page = analyticsPage(typeof window === 'undefined' ? '/' : window.location.pathname);
   private readonly isDev = Boolean(import.meta.env?.DEV);
   private readonly gaSessionId = Math.floor(Date.now() / 1000);
-  private readonly desktopOs = this.resolveDesktopOs();
   private desktopAppVersionId = UNKNOWN_TELEMETRY_VALUE;
   private desktopAppVersionLookupStarted = false;
 
@@ -105,7 +174,7 @@ class AnalyticsService {
       this.resetInvalidGaSessionState();
     }
     if (this.isEnabled && this.isGoogleAnalyticsEnabled) {
-      this.ensureGtag();
+      if (this.isPrivacyAllowed()) this.ensureGtag();
     }
   }
 
@@ -113,8 +182,23 @@ class AnalyticsService {
     if (typeof window === 'undefined') {
       return false;
     }
-    // Always enable analytics in desktop UI across dev and prod.
     return true;
+  }
+
+  /**
+   * Whether this person allows analytics right now. Checked on every send, so a later consent
+   * change applies without reload. Browser surfaces (the Console in a browser) need an explicit
+   * opt-in from the cookie banner. The installed apps are opt-out, except where local law needs
+   * opt-in. Privacy signals and a stored refusal always win.
+   */
+  private isPrivacyAllowed(): boolean {
+    if (typeof window === 'undefined') return false;
+    if (browserPrivacySignalOptOut()) return false;
+    const consent = readStoredConsent();
+    if (consent === 'denied') return false;
+    if (consent === 'granted') return true;
+    if (this.resolveAnalyticsSurface() === 'web_app') return false;
+    return !isOptInConsentRegion();
   }
 
   private shouldEnableGoogleAnalytics() {
@@ -186,24 +270,51 @@ class AnalyticsService {
     return fallback;
   }
 
-  private resolveDesktopOs(): string {
-    if (typeof window === 'undefined') {
-      return UNKNOWN_TELEMETRY_VALUE;
+  private addOsDimensions(payload: AnalyticsPayload, platform: AnalyticsPlatform): void {
+    // Event callers cannot supply their own values, even when analytics defaults to opt-out.
+    delete payload.desktop_os;
+    delete payload.os_family;
+    delete payload.os_major;
+    if (readStoredConsent() !== 'granted' || browserPrivacySignalOptOut()) return;
+
+    payload.os_major = UNKNOWN_TELEMETRY_VALUE;
+    if (platform === 'ios' || platform === 'android') {
+      payload.os_family = platform;
+      return;
     }
 
-    const electronPlatform = (window as any).electronAPI?.platform;
-    if (typeof electronPlatform === 'string' && electronPlatform.trim().length > 0) {
-      return this.normalizeTelemetryValue(electronPlatform.toLowerCase());
+    const bridge = window.electronAPI;
+    const os = bridge?.platform;
+    if (os === 'darwin' || os === 'win32' || os === 'linux') {
+      payload.desktop_os = os;
+      payload.os_family = os === 'darwin' ? 'macos' : os === 'win32' ? 'windows' : 'linux';
+      if (os === 'linux') return; // The kernel release is not a distribution version.
+      try {
+        const release = bridge.getOsReleaseFamily?.();
+        const major = release?.major;
+        if (typeof major !== 'number' || !Number.isInteger(major) || major < 1 || major > 99) return;
+        payload.os_major = os === 'win32' ? 'nt_' + major : 'mac_' + major;
+        if (os === 'win32' && major === 10) {
+          // This is a build family, not a marketing edition. Server releases can overlap.
+          if (release?.nt10BuildFamily === '22000_plus') payload.os_major = 'nt_10_22000_plus';
+          else if (release?.nt10BuildFamily === 'pre_22000') payload.os_major = 'nt_10_pre_22000';
+        }
+      } catch {
+        // Older or unavailable native bridges leave the version unknown.
+      }
+      return;
     }
 
-    const uaDataPlatform = (navigator as any)?.userAgentData?.platform;
-    if (typeof uaDataPlatform === 'string' && uaDataPlatform.trim().length > 0) {
-      return this.normalizeTelemetryValue(uaDataPlatform.toLowerCase());
-    }
-
-    return this.normalizeTelemetryValue(
-      (navigator.platform || navigator.userAgent || '').toLowerCase()
-    );
+    // Browser versions can be frozen or reduced. Use only a coarse family.
+    const nav = navigator as Navigator & { userAgentData?: { platform?: string } };
+    const hint = nav.userAgentData?.platform || nav.userAgent || nav.platform || '';
+    if (/android/i.test(hint)) payload.os_family = 'android';
+    else if (/iphone|ipad|ipod|\bios\b/i.test(hint)) payload.os_family = 'ios';
+    else if (/cros|chrome os/i.test(hint)) payload.os_family = 'chromeos';
+    else if (/windows|win32|win64/i.test(hint)) payload.os_family = 'windows';
+    else if (/mac/i.test(hint)) payload.os_family = 'macos';
+    else if (/linux/i.test(hint)) payload.os_family = 'linux';
+    else payload.os_family = UNKNOWN_TELEMETRY_VALUE;
   }
 
   private ensureDesktopAppVersion() {
@@ -302,7 +413,7 @@ class AnalyticsService {
   }
 
   private ensureGtag() {
-    if (!this.isEnabled || !this.isGoogleAnalyticsEnabled) {
+    if (!this.isEnabled || !this.isGoogleAnalyticsEnabled || !this.isPrivacyAllowed()) {
       return;
     }
 
@@ -321,6 +432,16 @@ class AnalyticsService {
       function gtag() {
         window.dataLayer!.push(arguments);
       };
+
+    if (!this.gtagJsInitialized) {
+      // Consent mode: everything starts denied. Analytics alone is granted because
+      // isPrivacyAllowed already passed; advertising signals stay denied.
+      window.gtag('consent', 'default', {
+        analytics_storage: 'denied', ad_storage: 'denied',
+        ad_user_data: 'denied', ad_personalization: 'denied',
+      });
+      window.gtag('consent', 'update', { analytics_storage: 'granted' });
+    }
 
     const expectedScriptSrc = `https://www.googletagmanager.com/gtag/js?id=${measurementId}`;
     const existingScript = document.getElementById(GA_SCRIPT_ID) as HTMLScriptElement | null;
@@ -358,6 +479,8 @@ class AnalyticsService {
       // Force GA collection host root so downstream path composition stays valid
       // even if external tag settings previously pointed at a /g/collect path.
       transport_url: 'https://www.google-analytics.com',
+      allow_google_signals: false,
+      allow_ad_personalization_signals: false,
     };
 
     if (!this.gtagJsInitialized) {
@@ -431,7 +554,7 @@ class AnalyticsService {
   }
 
   private sendToCloudflare(event: AnalyticsEvent) {
-    if (!this.isEnabled || !this.isCloudflareAnalyticsEnabled) {
+    if (!this.isEnabled || !this.isCloudflareAnalyticsEnabled || !this.isPrivacyAllowed()) {
       return;
     }
     try {
@@ -454,7 +577,7 @@ class AnalyticsService {
   }
 
   private sendToGtag(eventName: string, params?: Record<string, any>) {
-    if (!this.isEnabled || !this.isGoogleAnalyticsEnabled) {
+    if (!this.isEnabled || !this.isGoogleAnalyticsEnabled || !this.isPrivacyAllowed()) {
       return;
     }
     this.ensureGtag();
@@ -466,7 +589,6 @@ class AnalyticsService {
       analytics_platform: platform,
       analytics_surface: surface,
       is_mobile_embed: MOBILE_ANALYTICS_PLATFORMS.has(platform) ? 1 : 0,
-      desktop_os: this.desktopOs,
       desktop_app_version_id: this.desktopAppVersionId,
       // Force valid GA4 session controls to avoid silent drops from invalid sid values.
       session_id: this.gaSessionId,
@@ -478,6 +600,7 @@ class AnalyticsService {
       page_referrer: this.baseUrl,
       ...(params?.route !== undefined ? { route: this.page.page_path } : {}),
     });
+    this.addOsDimensions(payload, platform);
     if (sendToId) {
       payload.send_to = sendToId;
     }
@@ -538,6 +661,24 @@ class AnalyticsService {
 
   private sanitizeForGa4(payload: AnalyticsPayload): AnalyticsPayload {
     const sanitized: AnalyticsPayload = { ...payload };
+
+    // Apply before both GA and native forwarding. Error messages and stack
+    // locations may contain arbitrary customer content even after redaction.
+    for (const key of ['message', 'error_message', 'error_text', 'filename', 'call_site', 'stack']) {
+      const value = sanitized[key];
+      if (typeof value === 'string' && ['message', 'error_message', 'error_text'].includes(key)) {
+        sanitized.error_class ??= analyticsErrorClass(value);
+      }
+      delete sanitized[key];
+    }
+
+    // Free text can carry emails, URLs with tokens, file paths, names or chat content.
+    for (const [key, value] of Object.entries(sanitized)) {
+      if (typeof value !== 'string' || GA4_UNREDACTED_KEYS.has(key)) continue;
+      const redacted = redactProviderErrorText(value).slice(0, 100);
+      if (redacted) sanitized[key] = redacted;
+      else delete sanitized[key];
+    }
 
     // GA4 treats session_id as reserved session control (sid) and expects a numeric value.
     // We use UUIDs for app sessions, so remap to a custom param to avoid silent drops.
@@ -653,11 +794,11 @@ class AnalyticsService {
       type: 'event',
       name: eventName,
       timestamp: Date.now(),
-      url: window.aglit_location?.href || `${this.baseUrl}/home`,
-      ...data,
+      // Origin only: in-app routes can carry chat, task or file identifiers.
+      url: this.baseUrl,
     };
 
-    if (this.isCloudflareAnalyticsEnabled) {
+    if (this.isCloudflareAnalyticsEnabled && this.isPrivacyAllowed()) {
       try {
         const customEvent = new CustomEvent('cf-analytics-event', {
           detail: event,
@@ -709,7 +850,7 @@ class AnalyticsService {
       tool_execution_id: options?.toolExecutionId,
       requires_approval: options?.requiresApproval ? 1 : 0,
       is_error: options?.isError ? 1 : 0,
-      error_message: options?.errorMessage?.slice(0, 100),
+      error_class: analyticsErrorClass(options?.errorMessage),
     });
   }
 
@@ -740,22 +881,18 @@ class AnalyticsService {
 
     const hostname = parsed.hostname.toLowerCase();
     const domain = hostname.startsWith('www.') ? hostname.slice(4) : hostname;
-    const path = (parsed.pathname || '/').slice(0, 180);
     const scheme = parsed.protocol.replace(':', '').toLowerCase();
     const isLocalhost =
       hostname === 'localhost' ||
       hostname === '127.0.0.1' ||
       hostname === '::1' ||
       hostname.endsWith('.local');
-    const normalizedUrl = `${parsed.origin}${path}`.slice(0, 240);
 
+    // No domain or path: the sites an agent visits can reveal a person's accounts, health,
+    // finances or employer. Only the scheme and whether it was a local address are counted.
+    void domain;
     this.sendToGtag('browser_visited', {
-      website_domain: domain.slice(0, 120),
-      website_host: hostname.slice(0, 120),
-      website_origin: parsed.origin.slice(0, 180),
-      website_path: path,
       website_scheme: scheme.slice(0, 20),
-      visited_url: normalizedUrl,
       is_localhost: isLocalhost ? 1 : 0,
       tool_id: options.toolId?.slice(0, 120),
       tool_execution_id: options.toolExecutionId,
@@ -789,16 +926,14 @@ class AnalyticsService {
     if (!this.isEnabled) return;
 
     const category = errorType === 'provider_quota_exceeded' ? errorType : 'provider_error';
-    const errorText = redactProviderErrorText(options?.message || options?.detail || options?.errorReason);
+    const errorClass = analyticsErrorClass(options?.message || options?.detail || options?.errorReason);
     this.sendToGtag('provider_error', {
       error_type: category,
       provider_name: provider.slice(0, 40),
       model_name: options?.model?.slice(0, 60),
       error_status: options?.errorStatus,
-      error_code: redactProviderErrorText(options?.errorCode).slice(0, 100) || undefined,
-      error_message: errorText.slice(0, 100) || undefined,
-      error_message_2: errorText.slice(100, 200) || undefined,
-      error_message_3: errorText.slice(200, 300) || undefined,
+      error_code: strictErrorCode(options?.errorCode),
+      error_class: errorClass,
     });
 
     if (isAnalyticsDebugLoggingEnabled()) {
@@ -894,7 +1029,7 @@ class AnalyticsService {
       session_id: options.sessionId,
       tool_execution_id: options.toolExecutionId?.slice(0, 120),
       duration_ms: options.durationMs,
-      error_message: options.errorMessage?.slice(0, 100),
+      error_class: analyticsErrorClass(options.errorMessage),
     });
   }
 
@@ -915,7 +1050,6 @@ class AnalyticsService {
 
     this.sendToGtag('agent_usage', {
       employee_id: options.employeeId,
-      agent_name: options.agentName,
       provider_name: options.provider,
       model_name: options.model,
       action: options.action,
@@ -969,10 +1103,9 @@ class AnalyticsService {
 
     this.sendToGtag('mcp_server', {
       action,
-      server_name: options?.serverName,
       tool_count: options?.toolCount,
       employee_id: options?.employeeId,
-      error_message: options?.errorMessage?.slice(0, 100),
+      error_class: analyticsErrorClass(options?.errorMessage),
     });
   }
 
@@ -994,7 +1127,7 @@ class AnalyticsService {
       action,
       tunnel_provider: options?.tunnelProvider,
       employee_id: options?.employeeId,
-      error_message: options?.errorMessage?.slice(0, 100),
+      error_class: analyticsErrorClass(options?.errorMessage),
     });
   }
 

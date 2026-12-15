@@ -55,7 +55,7 @@ async function finishUninstall(receipt) {
   throw Error('Runtime has not exited; local files preserved. Retry aglit uninstall after it quits.');
 }
 
-async function main() {
+async function main(setup) {
   if (parsedArguments.serverArguments) {
     if (installation.miniComputer) throw Error('Use the separate Aglit CLI to manage a server.');
     process.exitCode = await require('../src/server.cjs').runServer(
@@ -219,6 +219,7 @@ async function main() {
     ui.finish('Automatic updates'); return;
   }
   if (command === 'install') {
+    if (!installation.miniComputer && !values.build) setup.stage = 'DESKTOP';
     const receipt = await ui.step('Download and verify Desktop', () => installation.install(values.channel, values['accept-unsigned-windows'] === true, interactive ? ui.unsignedWindows : undefined, values['migrate-existing-profile'] === true, values.build));
     if (installation.environment.name === 'staging') await require('../src/staging-host-recovery.cjs').recoverStagingHost();
     updates.initialize(values.channel);
@@ -249,13 +250,17 @@ async function main() {
   if (command === 'init') {
     if (!installed()) {
       if (installation.miniComputer) throw Error('Initialize this VM on its physical computer before running guest setup.');
+      setup.stage = 'TERMINAL';
       if (!interactive && !name) throw Error('Open a terminal and run aglit init for guided setup. For unattended setup, provide --name.');
       // Desktop cannot start from an Administrator window. Say so before the
       // download instead of after it; unattended installs keep their own path.
+      setup.stage = 'ELEVATED';
       if (interactive && installation.isElevatedWindows())
         throw Error('This is an Administrator window. Close it, open PowerShell without "Run as administrator", and run the install command again.');
+      setup.stage = 'DESKTOP';
       await ui.step('Download and verify Desktop', () => installation.install(values.channel, values['accept-unsigned-windows'] === true, interactive ? ui.unsignedWindows : undefined));
     }
+    if (!installation.miniComputer) setup.stage = 'START';
   }
   if (!installed()) throw Error('Run aglit init to install and register this computer first.');
   const installedRuntime = installation.readInstallation();
@@ -475,14 +480,17 @@ async function main() {
       if (state.teamRegistrationVersion !== 1)
         throw Error('Update the VM runtime before setting up its account and team.');
     } else {
+      setup.stage = 'VERSION';
       assertSetupRuntime(state);
     }
     const { selectSetupAccountServer, setupAccount } = require('../src/setup-account.cjs');
+    if (setup.stage) setup.stage = 'SERVER';
     const server = await selectSetupAccountServer(control, ui, state, {
       interactive, origin: values.server, providerId: values['auth-provider'],
       offerSetupMode: installation.environment.name === 'production' && !installation.miniComputer &&
         !values.account && !values['anywhere-access'],
     });
+    if (setup.stage) setup.stage = 'SIGNIN';
     state = await setupAccount(control, ui, server.state, {
       interactive, expectedEmail: values.account, accountServer: server.accountServer, providerId: values['auth-provider'],
       accountChoice: server.accountChoice,
@@ -492,11 +500,14 @@ async function main() {
     // later with "account session expired", though nobody had ever signed in. Say so now.
     if (!state.email && !installation.miniComputer)
       throw Error('This computer is not signed in to Aglit. Open a terminal and run aglit init to sign in, or rerun with --account EMAIL to sign in through this computer\'s browser.');
+    if (setup.stage) setup.stage = 'ACCESS';
     const requestedAnywhereAccess = Boolean(state.email) &&
       (values['anywhere-access'] === true || state.enabled === true || interactive && await ui.anywhereAccess());
     if (requestedAnywhereAccess && !installation.miniComputer) await requestSetupPermissions();
-    if (requestedAnywhereAccess)
+    if (requestedAnywhereAccess) {
+      if (setup.stage) setup.stage = 'ACCESS';
       state = await require('../src/setup-readiness.cjs').completeAnywhereAccess(control, ui, state, {interactive});
+    }
     if (installation.miniComputer) {
       const connected = Boolean(state.email && state.enabled === true && state.connected === true && state.deviceId);
       const registrationTeam = connected && !values['keep-team']
@@ -525,6 +536,7 @@ async function main() {
     const accessPending = requestedAnywhereAccess && !useAnywhereAccess;
     const pendingAccess = accessPending ? { requiresLocalApproval: state.requiresLocalApproval === true,
       setup: state.setup } : undefined;
+    setup.stage = 'SETTINGS';
     if (!values.name && interactive) name = await ui.name(state.name || os.hostname());
     name ||= state.name;
     if (!name) throw Error('Open a terminal and run aglit init for guided setup. For unattended setup, provide --name.');
@@ -533,24 +545,32 @@ async function main() {
     const setupControl = (action, fields) => action === 'models-list'
       ? ui.step('Look for connected model accounts', () => require('../src/control.cjs').control(configPath, action, fields, undefined, 15_000))
       : control(action, fields);
+    setup.stage = 'MODEL';
     const selected = await require('../src/model-connections.cjs').chooseModelConnection(setupControl, { provider: values.provider, question: modelQuestion, allowDeferred: true, localOnly: !useAnywhereAccess, ...(interactive ? { selectChoice: ui.modelConnection } : {}) });
     for (const warning of selected?.view.warnings || []) ui.info(warning);
+    setup.stage = 'SETTINGS';
     await ui.step('Save computer settings', () => control('configure', { name,
       ...(selected?.connectionId ? { model_connection_id: selected.connectionId,
         ...(selected.modelId ? {model_id:selected.modelId,provider:selected.provider} : {}) } : !selected.unavailable && values.provider && values.provider !== 'auto' ? { provider: values.provider } : {}) }));
     if (!requestedAnywhereAccess) await requestSetupPermissions();
+    setup.stage = 'VERIFY';
     state = await control('status');
     if (!installation.development) updates.rememberStatus(state);
     if (useAnywhereAccess && (typeof state.deviceId !== 'string' || !state.deviceId)) throw Error('Registration returned no device ID. Check aglit status before retrying.');
+    setup.stage = 'TEAM';
     const registrationTeam = useAnywhereAccess && !values['keep-team']
       ? await require('../src/setup-team.cjs').confirmSetupTeam(control, ui, state, interactive) : undefined;
+    setup.stage = 'SSH';
     const ssh = useAnywhereAccess ? await require('../src/ssh.cjs').setupSsh(control, ui) : undefined;
+    setup.stage = 'BROWSER';
     const browser = await require('../src/browser-setup.cjs').setupOptionalBrowser(control, ui, interactive, {environment: installation.development ? 'dev' : installation.environment.name});
+    setup.stage = 'VERIFY';
     state = await require('../src/setup-readiness.cjs').verifySetup(setupControl, {
       name, connectionId: selected.connectionId, anywhereAccess: useAnywhereAccess,
       deferModelCheck: selected.unavailable === true, allowUnavailableDiscovery: true, localOnly: !useAnywhereAccess,
     });
     if (pendingAccess) {
+      require('../src/runtime-download.cjs').reportInstallIssue('ACCESS');
       state.setup = { ...state.setup, ...pendingAccess.setup };
       if (pendingAccess.requiresLocalApproval) state.requiresLocalApproval = true;
       if (values['anywhere-access']) process.exitCode = 1;
@@ -568,6 +588,7 @@ async function main() {
   }
 
   async function requestSetupPermissions() {
+    setup.stage = 'PERMISSIONS';
     if (process.platform === 'darwin') {
       if (state.permissionStepsVersion !== 1) throw Error('Update the Aglit runtime before guided permission setup.');
       ui.permissions();
@@ -602,16 +623,22 @@ async function main() {
   ui.finish('Done');
 }
 
-function run() { return Promise.resolve().then(() => {
-  require('../src/windows-command-shims.cjs').repairWindowsCommandShims();
-  return main();
-}).catch(error => {
-  // A capacity wait (75) already printed its waiting frame; adding a line after
-  // it would hide the wait from Pipelines, which requires the frame to be last.
-  if (!error.cancelled && error.exitCode !== 75) process.stderr.write(`aglit: ${error.message}\n`);
-  // 75 (EX_TEMPFAIL) is a capacity wait from a release recipe; Pipelines
-  // treats it as waiting and retries. Every other failure stays 1.
-  process.exitCode = error.cancelled ? 130 : error.exitCode === 75 ? 75 : 1;
-}); }
+function run() {
+  const setup = {};
+  return Promise.resolve().then(() => {
+    require('../src/windows-command-shims.cjs').repairWindowsCommandShims();
+    return main(setup);
+  }).catch(error => {
+    // A capacity wait (75) already printed its waiting frame; adding a line after
+    // it would hide the wait from Pipelines, which requires the frame to be last.
+    if (!error.cancelled && error.exitCode !== 75) {
+      if (setup.stage) require('../src/runtime-download.cjs').reportInstallIssue(setup.stage, error);
+      else process.stderr.write(`aglit: ${error.message}\n`);
+    }
+    // 75 (EX_TEMPFAIL) is a capacity wait from a release recipe; Pipelines
+    // treats it as waiting and retries. Every other failure stays 1.
+    process.exitCode = error.cancelled ? 130 : error.exitCode === 75 ? 75 : 1;
+  });
+}
 module.exports = {assertSetupRuntime, run};
 if (require.main === module) run();
