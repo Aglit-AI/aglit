@@ -1,3 +1,4 @@
+import { readRecentSessionTimelineEntries } from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 import { FOLLOW_UP_CONTINUATION_PROMPT } from './native-mailbox-continuation';
 import { container } from 'tsyringe';
 import { FileStorageManager } from '../core/file-storage-manager';
@@ -26,6 +27,35 @@ import {
 } from './chat-orchestrator-service';
 
 const REMOVED_PROJECT_WAKE_MS = 24 * 60 * 60 * 1000;
+
+// A saved thread can outlive the local rollout. After the native reader has
+// rejected this input, wait for the original history instead of starting a
+// provider every sweep. A new user message must still get its own first attempt.
+function waitingForNativeHistory(sessionPath: string, acceptedAt: number): boolean {
+  const config = readSessionConfig(sessionPath) as {
+    nativeCodexHistory?: { originalCodexHome?: string; rolloutPath?: string; threadId?: string };
+  } | null;
+  const binding = config?.nativeCodexHistory;
+  const home = path.join(sessionPath, '.codex-home', '.codex');
+  if (binding?.originalCodexHome !== home || typeof binding.rolloutPath !== 'string' ||
+      !binding.threadId || binding.threadId !== readCodexNativeSessionId(sessionPath)) return false;
+  const relative = path.relative(path.join(home, 'sessions'), binding.rolloutPath);
+  if (!relative || relative.startsWith('..') || path.isAbsolute(relative) ||
+      !path.basename(relative).endsWith(`-${binding.threadId}.jsonl`)) return false;
+  try {
+    fs.statSync(binding.rolloutPath);
+    return false;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return false;
+  }
+  const last = readRecentSessionTimelineEntries(sessionPath, {
+    roles: ['user', 'assistant'], limit: 1,
+  })[0];
+  return last?.role === 'assistant' && !!last.metadata &&
+    'persistedProviderFailure' in last.metadata && last.metadata.persistedProviderFailure === true &&
+    typeof last.content === 'string' && last.content.includes('Native import verification rejected') &&
+    new Date(last.timestamp).getTime() >= acceptedAt;
+}
 
 export function getFollowUpDispatcher(): FollowUpDispatcher {
   const mailbox = container.resolve(PendingUserMessageService);
@@ -171,6 +201,14 @@ export function getFollowUpDispatcher(): FollowUpDispatcher {
         readSessionConfig(intent.sessionPath)?.pausedByUser !== true &&
         !container.resolve(PausedToolService).listPendingApprovalSessionIds().includes(intent.sessionId);
       if (!canContinue()) return false;
+      if (waitingForNativeHistory(intent.sessionPath, acceptedAt)) {
+        // Only defer this wake. Keep the original message, receipt and thread
+        // binding intact, including across restarts and desktop updates.
+        await container.resolve<FileStorageManager>('StorageManager').taskRuntime('follow-up.refused', {
+          id: JSON.stringify([intent.sessionId, intent.messageId]), retryAfterMs: 5 * 60_000,
+        });
+        return false;
+      }
       // Canonical request handling resolves provider/model and enforces native writer ownership.
       // No mailbox consumption or copied provider-selection ladder at the sending boundary.
       // This continuation is deliberately unlogged, so the request handler does not classify
