@@ -636,6 +636,16 @@ class AnalyticsService {
   private sanitizeForGa4(payload: AnalyticsPayload): AnalyticsPayload {
     const sanitized: AnalyticsPayload = { ...payload };
 
+    // Apply before both GA and native forwarding. Error messages and stack
+    // locations may contain arbitrary customer content even after redaction.
+    for (const key of ['message', 'error_message', 'error_text', 'filename', 'call_site', 'stack']) {
+      const value = sanitized[key];
+      if (typeof value === 'string' && ['message', 'error_message', 'error_text'].includes(key)) {
+        sanitized.error_class ??= analyticsErrorClass(value);
+      }
+      delete sanitized[key];
+    }
+
     // Free text can carry emails, URLs with tokens, file paths, names or chat content.
     for (const [key, value] of Object.entries(sanitized)) {
       if (typeof value !== 'string' || GA4_UNREDACTED_KEYS.has(key)) continue;

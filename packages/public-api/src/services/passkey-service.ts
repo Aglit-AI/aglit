@@ -32,7 +32,9 @@ export type SessionObservation = SessionActivity & { createdAt: string; expiresA
  * sign-in list; not enough to identify a household or device.
  */
 export function truncateIpAddress(value: string | null | undefined): string | undefined {
-  const ip = value?.trim();
+  // Observations pass through ingress, persistence and listing. Recompute
+  // the prefix each time, including for records already stored as CIDR.
+  const ip = value?.trim().replace(/\/(?:24|48)$/, '');
   if (!ip || ip.length > 45) return undefined;
   const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.\d{1,3}$/.exec(ip.replace(/^::ffff:/i, ''));
   if (v4) return `${v4[1]}.${v4[2]}.${v4[3]}.0/24`;

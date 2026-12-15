@@ -1574,13 +1574,10 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     (mobileComputerAccount === DEVICE_LOCAL_COMPUTER_SCOPE ? 32 : 0) | (localComputers.computers ? 64 : 0) |
     (mobileEmployeeComputers ? 128 : 0) | (computerDocument ? 256 : 0) | (localComputers.error ? 512 : 0);
   useEffect(() => { markMobileStartup('mini-computer-state', { code: miniComputerState }); }, [miniComputerState]);
-  // Release logs are redacted; send the reason This Phone is missing to Google Analytics
-  // (no ids or emails) so the failure is visible without a USB log capture.
+  // Count failures without forwarding the server response or device details.
   useEffect(() => {
     if (!localComputers.error) return;
-    const message = localComputers.error.replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[email]')
-      .replace(/\b[0-9a-f]{8}-[0-9a-f-]{27}\b/gi, '[id]').slice(0, 240);
-    void trackMobileEvent('mini_computer_error', { step: 'computer_list', message, signed_in: hasSession });
+    void trackMobileEvent('mini_computer_error', { step: 'computer_list', signed_in: hasSession });
   }, [localComputers.error, hasSession]);
   // The Console document reaches this phone's own employee as one more device.
   // Unused until the Console addresses a request to the phone's device id.
