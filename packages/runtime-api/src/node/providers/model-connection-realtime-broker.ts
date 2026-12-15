@@ -74,7 +74,16 @@ export function createModelConnectionRealtimeBroker(deps: {
       let reserved = false, response: Response | undefined;
       const stop = () => abort.abort();
       res.once('close', stop); deps.signal.addEventListener('abort', stop, { once: true });
-      const deadline = setTimeout(() => { stop(); req.destroy(); }, 30_000);
+      // A consumed IncomingMessage can already be destroyed while account
+      // resolution is pending. End the response independently of that work.
+      const deadline = setTimeout(() => {
+        stop();
+        if (!req.complete) { req.destroy(); return; }
+        if (!res.headersSent && !res.destroyed) {
+          res.writeHead(504, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Native voice connection timed out' }));
+        }
+      }, 30_000);
       try {
         if (closed || !deps.authenticate(req)) { res.writeHead(401); res.end(); return true; }
         if (req.method !== 'POST' || !allowedQuery(url) || calls.size + starting >= 8 ||
@@ -132,16 +141,20 @@ export function createModelConnectionRealtimeBroker(deps: {
           } catch (error) { closeCall(id); throw error; }
           finally { abort.signal.removeEventListener('abort', cancelOffer); }
         }
-        await live(account);
-        const providerHeaders = await account.headers();
+        // Both operations validate team membership. Starting together lets
+        // them share the in-flight roster read without caching authorization.
+        mark('validate');
+        const [providerHeaders] = await Promise.all([account.headers(), live(account)]);
+        abort.signal.throwIfAborted();
         mark('provider');
         response = await fetch(openAiRealtimeCallUrl(url.search), {
           method: 'POST', redirect: 'error', signal: abort.signal,
           headers: { ...headers(req), ...providerHeaders, 'content-type': 'application/json' },
           body: JSON.stringify(body),
         });
-        await live(account);
         mark('response');
+        await live(account);
+        abort.signal.throwIfAborted();
         if (!response.ok) {
           const reader = response.body?.getReader();
           let details = '';
@@ -193,6 +206,7 @@ export function createModelConnectionRealtimeBroker(deps: {
           size += value.value.length; if (size > 65536) throw Error('Invalid native answer'); answer.push(value.value); }
         } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
         await live(account);
+        abort.signal.throwIfAborted();
         const sdp = Buffer.concat(answer).toString('utf8'); if (!sdp.startsWith('v=0')) throw Error('Invalid native answer');
         calls.set(id, { account, connectionId, timer: setTimeout(() => closeCall(id), 20000) });
         res.writeHead(response.status, { 'content-type': 'application/sdp', location: '/v1/realtime/calls/' + id });
@@ -202,6 +216,7 @@ export function createModelConnectionRealtimeBroker(deps: {
         console.warn('[VoiceOfferFailed]', { phase, elapsedMs: Date.now() - began, aborted: abort.signal.aborted });
         const code = (error as { code?: unknown })?.code;
         const nativeCode = typeof code === 'string' && /^NATIVE_VOICE_(?:ACCOUNT_UNAVAILABLE|PEER_UNAVAILABLE|PROVIDER_(?:UNAVAILABLE|REQUEST_FAILED|CONNECTION_FAILED|TIMEOUT|HTTP_[0-9]{3}))$/.test(code) ? code : undefined;
+        if (res.writableEnded || res.destroyed) return true;
         if (!res.headersSent) { res.writeHead(503, { 'content-type': 'application/json' });
           res.end(JSON.stringify({ error: 'Original native voice account unavailable', ...(nativeCode ? { code: nativeCode } : {}) })); }
         else res.destroy();
@@ -228,7 +243,10 @@ export function createModelConnectionRealtimeBroker(deps: {
         // against the exact account route admitted by the authenticated offer.
         const current = await deps.account(req, call.connectionId);
         if (current.namespace !== call.account.namespace) throw Error('Native voice account changed');
-        await live(call.account);
+        const [providerHeaders] = await Promise.all([
+          call.translated ? undefined : call.account.headers(), live(call.account),
+        ]);
+        // The call may have expired during the final account check.
         if (calls.get(id) !== call || call.native || call.upstream || socket.destroyed)
           throw Error('Original native call changed');
         if (call.translated) {
@@ -245,7 +263,7 @@ export function createModelConnectionRealtimeBroker(deps: {
         }
         const upstreamUrl = openAiSidebandUrl(id, url.search, Boolean(match));
         const upstream = call.upstream = new WebSocket(upstreamUrl, {
-          headers: { ...headers(req), ...await call.account.headers() },
+          headers: { ...headers(req), ...providerHeaders },
           handshakeTimeout: 10000, maxPayload: 1024 * 1024, perMessageDeflate: false,
         });
         const pending: Array<{ data: RawData; binary: boolean }> = []; let queued = 0;
