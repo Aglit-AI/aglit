@@ -8,11 +8,12 @@
 //   WindowsProcessHelper identity <pid>
 //   WindowsProcessHelper image <pid>                 (live executable path and full creation ticks)
 //   WindowsProcessHelper measure-image <pid>         (live identity and full executable SHA-256)
+//   WindowsProcessHelper measure-images            (one PID per line, returns PID + tab + JSON)
 //   WindowsProcessHelper ancestry <fromPid> <toPid>   (fromPid, its parent, ... up to toPid; at most 16)
 //   WindowsProcessHelper replace-json               (durable JSON replacement request on stdin)
 //   WindowsProcessHelper list                        (every process except this helper)
 //
-// Output is one JSON value on stdout. Exit 0 on success, 2 for bad arguments,
+// Single requests output one JSON value on stdout. Exit 0 on success, 2 for bad arguments,
 // 3 when an ancestry chain cannot be proven, 1 for any other failure.
 using System.ComponentModel;
 using System.Globalization;
@@ -45,6 +46,18 @@ internal static class Program
                 Console.Out.Write(LiveImage(imagePid, args[0] == "measure-image"));
                 return 0;
             }
+            if (args.Length == 1 && args[0] == "measure-images")
+            {
+                Console.OutputEncoding = new UTF8Encoding(false);
+                using var pin = new PinnedExecutable();
+                while (Console.ReadLine() is string request)
+                {
+                    if (!TryPid(request, out var requestedPid)) return 2;
+                    Console.WriteLine(request + "\t" + LiveImage(requestedPid, true, pin));
+                    Console.Out.Flush();
+                }
+                return 0;
+            }
             if (args.Length == 3 && args[0] == "ancestry" && TryPid(args[1], out var from) && TryPid(args[2], out var to))
             {
                 var rows = Ancestry(from, to);
@@ -63,7 +76,7 @@ internal static class Program
                 Console.Out.Write("[" + string.Join(",", List().Select(Json)) + "]");
                 return 0;
             }
-            Console.Error.WriteLine("usage: identity <pid> | image <pid> | measure-image <pid> | ancestry <fromPid> <toPid> | list | replace-json");
+            Console.Error.WriteLine("usage: identity <pid> | image <pid> | measure-image <pid> | measure-images | ancestry <fromPid> <toPid> | list | replace-json");
             return 2;
         }
         catch (Exception error)
@@ -116,7 +129,53 @@ internal static class Program
         }
     }
 
-    private static string LiveImage(uint pid, bool measure)
+    // Only the digest can be shared. Keep an uninterrupted deny-write/delete
+    // handle from the original full read until the last reuse, never a path cache.
+    private sealed class PinnedExecutable : IDisposable
+    {
+        private FileStream? held;
+        private string? digest;
+
+        private static bool CanPin(FileStream file, string image)
+        {
+            // Restrict reuse to the ordinary local NTFS Codex installation.
+            // Reject redirected paths, network drives and alternate data streams.
+            if (!string.Equals(Path.GetFileName(image), "codex.exe", StringComparison.OrdinalIgnoreCase) ||
+                image.Length < 4 || image[1] != ':' || image.IndexOf(':', 2) >= 0)
+                return false;
+            var final = new StringBuilder(4096);
+            var length = GetFinalPathNameByHandleW(file.SafeFileHandle, final, (uint)final.Capacity, 0);
+            if (length == 0 || length >= final.Capacity || final.ToString() != @"\\?\" + image)
+                return false;
+            var drive = new DriveInfo(image.Substring(0, 3));
+            return drive.DriveType == DriveType.Fixed && drive.DriveFormat == "NTFS";
+        }
+
+        public string Measure(FileStream file, string image)
+        {
+            var eligible = CanPin(file, image);
+            if (eligible && held != null && held.Name == image && held.Length == file.Length &&
+                FileIdentity(held.SafeFileHandle).Equals(FileIdentity(file.SafeFileHandle)))
+                return digest!;
+
+            held?.Dispose();
+            held = null;
+            var sha = Convert.ToHexString(SHA256.HashData(file)).ToLowerInvariant();
+            if (!eligible) return sha;
+            held = File.Open(image, FileMode.Open, FileAccess.Read, FileShare.Read);
+            if (!FileIdentity(held.SafeFileHandle).Equals(FileIdentity(file.SafeFileHandle)))
+                throw new IOException("Native executable path changed while pinning");
+            digest = sha;
+            return sha;
+        }
+
+        public void Dispose() => held?.Dispose();
+    }
+
+    [DllImport("kernel32.dll", ExactSpelling = true, CharSet = CharSet.Unicode)]
+    private static extern uint GetFinalPathNameByHandleW(SafeFileHandle file, StringBuilder path, uint length, uint flags);
+
+    private static string LiveImage(uint pid, bool measure, PinnedExecutable? pin = null)
     {
         var handle = OpenProcess(ProcessQueryLimitedInformation | Synchronize, false, pid);
         if (handle == IntPtr.Zero)
@@ -145,7 +204,7 @@ internal static class Program
             Span<byte> magic = stackalloc byte[4];
             file.ReadExactly(magic);
             file.Position = 0;
-            var sha = Convert.ToHexString(SHA256.HashData(file)).ToLowerInvariant();
+            var sha = pin?.Measure(file, image) ?? Convert.ToHexString(SHA256.HashData(file)).ToLowerInvariant();
             if (WaitForSingleObject(handle, 0) != waitTimeout ||
                 !String.Equals(ImagePath(handle), image, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("Native process image changed");
