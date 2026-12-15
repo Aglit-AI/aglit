@@ -15,6 +15,7 @@ import { EmployeeManagementService } from '../agent/employee-management-service'
 import { ToolsProviderService } from '../tool/tools-provider-service';
 import { ComputerMetricsService } from '../core/computer-metrics-service';
 import { attachResourcePressureHint } from '../tool/resource-pressure-hint';
+import { readOverloadDelegation } from '../devices/teammate-capacity-hint';
 import { appendMcpControlMessages } from '../../standalone/mcp-tool-business-output';
 import { DurableTaskRuntimeStore } from '../../runtime/desktop-task-runtime';
 import { BaseRouter } from '../../utils/base-router';
@@ -154,7 +155,8 @@ export async function createCodexRuntimeTools(employeeId: string, sessionId: str
         const result: CallToolResult = response.result;
         if (name === 'p1_chat' && args.action === 'queue_message') return result;
         const withHint = attachResourcePressureHint(result, `${employeeId}:${sessionId}`, () =>
-          container.resolve(ComputerMetricsService).getMetrics()
+          container.resolve(ComputerMetricsService).getMetrics(), undefined,
+          metrics => readOverloadDelegation(employeeId, sessionId, metrics)
         );
         return withHint === result
           ? result
