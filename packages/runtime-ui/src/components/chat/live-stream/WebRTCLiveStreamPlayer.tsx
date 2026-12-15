@@ -1170,7 +1170,13 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     video.addEventListener('loadeddata', measureDecodedFrame);
     video.addEventListener('canplay', measureDecodedFrame);
     video.addEventListener('playing', measure);
-    video.addEventListener('timeupdate', measureDecodedFrame);
+    // Playback progress is only a fallback for first-frame readiness. Once
+    // decoded, media events and ResizeObserver already cover changes.
+    const onProgress = () => {
+      if (decodedVideoSourceRef.current !== webRtcRemoteStream || video.paused ||
+          isDesktopPlaceholderFrame(streamType, video)) measureDecodedFrame();
+    };
+    video.addEventListener('timeupdate', onProgress);
 
     let observer: ResizeObserver | null = null;
     if (typeof ResizeObserver !== 'undefined') {
@@ -1201,7 +1207,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       video.removeEventListener('loadeddata', measureDecodedFrame);
       video.removeEventListener('canplay', measureDecodedFrame);
       video.removeEventListener('playing', measure);
-      video.removeEventListener('timeupdate', measureDecodedFrame);
+      video.removeEventListener('timeupdate', onProgress);
       observer?.disconnect();
     };
   }, [
@@ -2594,7 +2600,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
               : undefined
           }
         >
-          {streamType === 'desktop' && !mobileClient && !isPreview ? <StreamAmbientBackdrop /> : null}
+          {streamType === 'desktop' && !mobileClient && !isPreview ? <StreamAmbientBackdrop video={webRtcVideoElement} source={renderableVideoSource} /> : null}
           {webRtcAudioWarnings?.length ? (
             <div
               role="status"

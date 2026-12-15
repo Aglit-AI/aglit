@@ -1,7 +1,6 @@
 import { useEffect, useRef } from 'react';
 
 const AMBIENT_WIDTH = 160;
-const AMBIENT_REDRAW_MS = 700;
 /** Share of the frame, measured from each edge, that is stretched into the space beside it. */
 const EDGE_SAMPLE = 0.012;
 const EDGE_FRINGE = 3;
@@ -17,22 +16,25 @@ const FADE_STOPS = [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1].map(t => 
  * Fills the letterbox space around a contained stream by extending the stream's own
  * edge pixels outwards (softened with a blur) and fading them into the surrounding
  * light or dark background, so the frame runs into its surroundings instead of sitting
- * in a flat band. It redraws a small canvas a little more than once
- * a second, so it costs almost nothing. Place it as the first child of the positioned
- * element that also contains the stream surface and its <video>.
+ * in a flat band. Sample once per stream or geometry change. Copying a live
+ * video into even a small canvas repeatedly forces frame conversion and paint.
  */
-export function StreamAmbientBackdrop() {
+export function StreamAmbientBackdrop({ video, source }: {
+  video: HTMLVideoElement | null;
+  source: MediaStream | null;
+}) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   useEffect(() => {
     const canvas = canvasRef.current;
     const host = canvas?.parentElement;
     const context = canvas?.getContext('2d');
     if (!canvas || !host || !context) return undefined;
+    delete canvas.dataset.ready;
+    const surface = host.querySelector<HTMLElement>('[data-testid="webrtc-live-stream-surface"]');
+    if (!video || !source || !surface) return;
     const draw = () => {
       if (document.visibilityState === 'hidden') return;
-      const video = host.querySelector<HTMLVideoElement>('video[data-testid="webrtc-live-stream-video"]');
-      const surface = host.querySelector<HTMLElement>('[data-testid="webrtc-live-stream-surface"]');
-      if (!video || !surface || video.readyState < 2 || !video.videoWidth || !video.videoHeight) return;
+      if (video.srcObject !== source || video.readyState < 2 || video.videoWidth <= 2 || !video.videoHeight) return;
       const area = canvas.getBoundingClientRect();
       const frame = surface.getBoundingClientRect();
       const visible = host.getBoundingClientRect();
@@ -91,31 +93,37 @@ export function StreamAmbientBackdrop() {
         context.drawImage(video, x, y, w, h);
         canvas.dataset.ready = 'true';
       } catch {
-        // A frame that cannot be drawn yet is skipped; the next tick retries.
+        // A frame that cannot be drawn yet is skipped; the next media or geometry event retries.
       }
     };
-    draw();
-    const timer = window.setInterval(draw, AMBIENT_REDRAW_MS);
-    // While the frame slides (for example to the top when a windowed chat opens), follow it
-    // every animation frame so the extended edges stay attached to it.
-    let followUntil = 0;
-    let followFrame = 0;
-    const follow = () => {
-      draw();
-      followFrame = performance.now() < followUntil ? window.requestAnimationFrame(follow) : 0;
+    let frameId = 0;
+    const schedule = () => {
+      if (document.hidden || frameId) return;
+      frameId = window.requestAnimationFrame(() => {
+        frameId = 0;
+        draw();
+      });
     };
     const onTransition = (event: TransitionEvent) => {
-      if (event.propertyName !== 'transform') return;
-      followUntil = performance.now() + 450;
-      if (!followFrame) followFrame = window.requestAnimationFrame(follow);
+      if (event.target === surface && event.propertyName === 'transform') schedule();
     };
-    host.addEventListener('transitionrun', onTransition);
+    const resize = new ResizeObserver(schedule);
+    resize.observe(host);
+    resize.observe(surface);
+    video.addEventListener('playing', schedule);
+    video.addEventListener('resize', schedule);
+    document.addEventListener('visibilitychange', schedule);
+    surface.addEventListener('transitionend', onTransition);
+    schedule();
     return () => {
-      window.clearInterval(timer);
-      window.cancelAnimationFrame(followFrame);
-      host.removeEventListener('transitionrun', onTransition);
+      resize.disconnect();
+      window.cancelAnimationFrame(frameId);
+      video.removeEventListener('playing', schedule);
+      video.removeEventListener('resize', schedule);
+      document.removeEventListener('visibilitychange', schedule);
+      surface.removeEventListener('transitionend', onTransition);
     };
-  }, []);
+  }, [video, source]);
   return (
     <canvas
       ref={canvasRef}

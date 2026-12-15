@@ -27,11 +27,8 @@ type UseWebRtcViewerStateOptions = {
   registeredDeviceId?: string | null;
 };
 
-// A hidden browser tab (another tab, a minimized window, or a window macOS reports
-// as fully covered) keeps its stream for 30 minutes, so glancing at other work
-// never drops the desktop. A 30 s grace turned every such glance into a teardown
-// and reconnect. Surfaces concealed by the layout release sooner. The shared
-// visibility helper honors browser automation and native lifecycle.
+// Keep a short reconnect grace in the web Console. General automation
+// activity can keep queries awake, but only a capture needs a hidden video.
 const HIDDEN_VIEWER_GRACE_MS = 30 * 60 * 1_000;
 const HIDDEN_CONSOLE_VIEWER_GRACE_MS = 10_000;
 const CONCEALED_SURFACE_GRACE_MS = 30_000;
@@ -56,6 +53,7 @@ export const useWebRtcViewerState = ({
     // A viewer first mounted in a background tab or concealed layout slot has
     // no established peer to keep warm. Avoid creating one just to tear it
     // down after the hidden-viewer grace period.
+    if (!isNativeMobileViewer() && isRemoteBrowserContext() && document.hidden) return false;
     return surfaceVisible && !isNativeViewerHidden() && readDocumentVisibility();
   });
   const [restartNonce, setRestartNonce] = useState(0);
@@ -169,7 +167,7 @@ export const useWebRtcViewerState = ({
     const readViewerVisibility = () =>
       typeof (window as any).__AGLIT_MOBILE_APP_STATE__ === 'string'
         ? !isNativeViewerHidden()
-        : readDocumentVisibility();
+        : isConsole ? !document.hidden : readDocumentVisibility();
     const updateActiveState = () => {
       const mobileState = (window as any).__AGLIT_MOBILE_APP_STATE__;
       const visible = readViewerVisibility();
@@ -196,7 +194,13 @@ export const useWebRtcViewerState = ({
       const originalStream = originalVideo?.srcObject;
       const originalFrames = originalVideo?.getVideoPlaybackQuality().totalVideoFrames ?? 0;
       const deadline = performance.now() + 2_000;
+      // A capture can arrive after the previous grace expired. Wake this
+      // viewer and restart its bounded grace even if the tab remains hidden.
+      clearTimeout(hiddenTimer);
+      hiddenTimer = undefined;
+      setWebRtcClientActive(true);
       window.dispatchEvent(new Event(BROWSER_AUTOMATION_ACTIVITY_EVENT));
+      updateActiveState();
       waitUntil(new Promise<void>(resolve => {
         const check = () => {
           const video = webRtcVideoRef.current;
