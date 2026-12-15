@@ -6,8 +6,10 @@ No installed package metadata, filename, or node_modules prefix is evidence.
 """
 import base64
 import hashlib
+import http.client
 import json
 import re
+import socket
 import sys
 import tarfile
 import tempfile
@@ -62,6 +64,34 @@ def package_member(name):
     if not re.fullmatch(PACKAGE, package):
         return None
     return package, '/'.join(parts[at + count:])
+
+
+def connect_registry(address, timeout, source_address=None):
+    host, port = address
+    if host == 'registry.npmjs.org':
+        # macOS can return a dozen unreachable IPv6 addresses before IPv4.
+        # Give IPv4 one short attempt, keeping the normal resolver as fallback.
+        try:
+            ipv4 = socket.gethostbyname(host), port
+            connection = socket.create_connection(ipv4, min(3, timeout), source_address)
+        except OSError:
+            pass
+        else:
+            connection.settimeout(timeout)
+            return connection
+    return socket.create_connection(address, timeout, source_address)
+
+
+class RegistryConnection(http.client.HTTPSConnection):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # Preserve the original hostname for SNI and certificate verification.
+        self._create_connection = connect_registry
+
+
+class RegistryHandler(urllib.request.HTTPSHandler):
+    def https_open(self, request):
+        return self.do_open(RegistryConnection, request)
 
 
 class RegistryOnly(urllib.request.HTTPRedirectHandler):
@@ -177,7 +207,10 @@ class Provenance:
         # Other platforms retain their existing 25-minute proof deadline.
         # Every SRI, archive, entry, byte and exact-member check still applies.
         self.deadline = time.monotonic() + (3300 if sys.platform == 'win32' else 1500)
-        self.opener = urllib.request.build_opener(RegistryOnly())
+        handlers = [RegistryOnly()]
+        if sys.platform == 'darwin':
+            handlers.append(RegistryHandler())
+        self.opener = urllib.request.build_opener(*handlers)
 
     def _inventory(self, package, version):
         try:
