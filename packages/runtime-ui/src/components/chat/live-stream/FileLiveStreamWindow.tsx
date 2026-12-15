@@ -1615,6 +1615,9 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
 
               return (
                 <div
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.currentTarget.click(); } }}
                   key={`${frame.timestamp}-${idx}`}
                   onClick={() => {
                     setSelectedFrameIndex(idx);
@@ -1669,6 +1672,9 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
 
             {/* "Latest" card - on the right */}
             <div
+              role="button"
+              tabIndex={0}
+              onKeyDown={e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.currentTarget.click(); } }}
               onClick={e => {
                 e.stopPropagation();
                 setSelectedFrameIndex(-1);
