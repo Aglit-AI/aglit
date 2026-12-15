@@ -90,7 +90,7 @@ export function CookieConsentBanner() {
   return (
     <div className="aglit-cookie-consent-banner fixed inset-x-0 bottom-0 z-50 flex justify-center px-3 pb-3 pt-6 sm:px-4 sm:pb-4">
       <div aria-hidden="true" className="pointer-events-none fixed inset-0 -z-10 bg-black/20" />
-      <div className="aglit-cookie-consent-card w-full max-w-3xl rounded-2xl border border-black/10 bg-white/95 p-5 text-black shadow-[0_28px_84px_-38px_rgba(0,0,0,0.52)] backdrop-blur sm:p-6">
+      <div className="aglit-cookie-consent-card max-h-[75dvh] overflow-y-auto w-full max-w-3xl rounded-2xl border border-black/10 bg-white/95 p-4 text-black shadow-[0_28px_84px_-38px_rgba(0,0,0,0.52)] backdrop-blur sm:p-6">
         <div className="text-left">
           <h3 className="text-lg font-semibold text-black sm:text-xl">
             {t('webApp.cookieConsent.title')}
@@ -105,16 +105,16 @@ export function CookieConsentBanner() {
             {t('webApp.cookieConsent.learnMore')}
           </Link>
         </div>
-        <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:justify-end">
+        <div className="mt-4 flex flex-wrap justify-end gap-3">
           <button
             onClick={handleDecline}
-            className="aglit-cookie-consent-decline rounded-full border border-black/15 bg-white px-6 py-2.5 text-sm font-medium text-black transition-colors hover:border-black/35 hover:bg-neutral-50 sm:px-8"
+            className="aglit-cookie-consent-decline rounded-full border border-black/15 bg-white px-5 py-2.5 text-sm font-medium text-black transition-colors hover:border-black/35 hover:bg-neutral-50 sm:px-8"
           >
             {t('webApp.cookieConsent.decline')}
           </button>
           <button
             onClick={handleAccept}
-            className="aglit-cookie-consent-accept rounded-full border border-black bg-black px-6 py-2.5 text-sm font-medium text-white transition-colors hover:bg-neutral-800 sm:px-8"
+            className="aglit-cookie-consent-accept rounded-full border border-black bg-black px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-neutral-800 sm:px-8"
           >
             {t('webApp.cookieConsent.accept')}
           </button>

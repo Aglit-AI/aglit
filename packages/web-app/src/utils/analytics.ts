@@ -272,18 +272,18 @@ const hydrateIdentityState = () => {
   if (identityHydrated || typeof window === 'undefined') {
     return;
   }
+  if (getConsentStatus() !== 'granted') return;
   currentUserId = normalizeUserId(readStorageValue(USER_ID_STORAGE_KEY));
   identityHydrated = true;
 };
 
 const getAnonymousAnalyticsIdInternal = (): string => {
-  if (anonymousIdCache) {
-    return anonymousIdCache;
-  }
   if (getConsentStatus() !== 'granted') {
     // No persistent identifier (cookie, storage or link parameter) without consent.
     return '';
   }
+
+  if (anonymousIdCache) return anonymousIdCache;
 
   let queryValue: string | null = null;
   if (typeof window !== 'undefined') {
@@ -303,7 +303,7 @@ const getAnonymousAnalyticsIdInternal = (): string => {
 };
 
 const applyIdentityToAnalytics = (initial = false) => {
-  if (!analyticsLoaded || typeof window === 'undefined') {
+  if (!canTrack() || typeof window === 'undefined') {
     return;
   }
 
@@ -590,6 +590,31 @@ const loadGoogleAnalytics = (): void => {
   registerPageContext();
 };
 
+const clearAnalyticsIdentity = () => {
+  currentUserId = null;
+  identityHydrated = false;
+  removeStorageValue(USER_ID_STORAGE_KEY);
+  window.gtag?.('consent', 'update', {
+    analytics_storage: 'denied',
+    ad_storage: 'denied',
+    ad_user_data: 'denied',
+    ad_personalization: 'denied',
+  });
+  analyticsLoaded = false;
+  anonymousIdCache = null;
+  removeStorageValue(ANONYMOUS_ID_STORAGE_KEY);
+  writeCookieValue(ANONYMOUS_ID_COOKIE_KEY, '', 0);
+};
+
+// A refusal in another tab also invalidates this tab's cached identifiers.
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', event => {
+    if ((event.key === CONSENT_STORAGE_KEY || event.key === null) && getConsentStatus() !== 'granted') {
+      clearAnalyticsIdentity();
+    }
+  });
+}
+
 /**
  * Save consent status to localStorage and load analytics if granted
  */
@@ -607,16 +632,7 @@ export const setConsentStatus = (status: 'granted' | 'denied'): void => {
   }
 
   if (effective === 'denied') {
-    window.gtag?.('consent', 'update', {
-      analytics_storage: 'denied',
-      ad_storage: 'denied',
-      ad_user_data: 'denied',
-      ad_personalization: 'denied',
-    });
-    analyticsLoaded = false;
-    anonymousIdCache = null;
-    removeStorageValue(ANONYMOUS_ID_STORAGE_KEY);
-    writeCookieValue(ANONYMOUS_ID_COOKIE_KEY, '', 0);
+    clearAnalyticsIdentity();
     return;
   }
 
@@ -652,6 +668,7 @@ export const initAnalytics = (): boolean => {
   // Only load if consent was previously granted
   const consentStatus = getConsentStatus();
   if (consentStatus !== 'granted') {
+    clearAnalyticsIdentity();
     return false;
   }
 
@@ -667,6 +684,7 @@ export const getAnonymousAnalyticsId = (): string => {
 
 export const setAnalyticsUserIdentity = (userId: string | null | undefined): void => {
   hydrateIdentityState();
+  if (getConsentStatus() !== 'granted') return;
   const previousUserId = currentUserId;
   currentUserId = normalizeUserId(userId);
 
