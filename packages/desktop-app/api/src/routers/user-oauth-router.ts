@@ -8,7 +8,7 @@ import {requireLocalSdkHttpAuthorization} from '../middleware/local-sdk-http-aut
 import { getAppBaseUrl, getPublicApiBaseUrl } from '../config/remote-config';
 import { SuccessTemplates } from '@aglit-ai/types';
 import { createDesktopOAuthState } from '../../../../host-setup-shared/src/contracts/desktop-oauth-callback.cjs';
-import type { PublicApiRouteInput } from '@aglit-ai/public-api-client';
+import type { PublicApiRouteInput, PublicApiRouteOutput } from '@aglit-ai/public-api-client';
 import type { components as PublicApiComponents } from '@aglit-ai/types/generated/public-api-types';
 type PublicOAuthResponse = PublicApiComponents['schemas']['PublicApiCreateUserWithOAuthResponse'];
 type PublicRefreshResponse = PublicApiComponents['schemas']['PublicApiRefreshTokenResponse'] & { access_token?: string; expires_in?: number; sessionExpiresAt?: string };
@@ -197,12 +197,19 @@ const createPkcePair = (): { verifier: string; challenge: string } => {
   return { verifier, challenge };
 };
 
+type MailboxOwner = { key: string; sessionId: string; token: string };
+type MailboxGrant = Omit<PublicApiRouteOutput<'/users/me/oauth/google/mailbox'>, 'expiresIn'> & {
+  expiresAt: number;
+  sessionId: string;
+};
+
 interface OAuthRequestSession {
   state: string;
   redirectUrl?: string;
   createdAt: Date;
   provider?: 'google' | 'facebook' | 'x' | 'microsoft' | 'apple';
   oauthRedirectUri?: string;
+  mailbox?: { owner: string; sessionId: string; email?: string };
   requestedScopes?: string[];
   codeVerifier?: string;
   oauthTokenSecret?: string;
@@ -214,6 +221,7 @@ interface StoredOAuthRequestSession {
   createdAt: string;
   provider?: 'google' | 'facebook' | 'x' | 'microsoft' | 'apple';
   oauthRedirectUri?: string;
+  mailbox?: { owner: string; sessionId: string; email?: string };
   requestedScopes?: string[];
   codeVerifier?: string;
   oauthTokenSecret?: string;
@@ -863,6 +871,7 @@ export class UserOAuthRouter {
       codeVerifier: session.codeVerifier,
       oauthTokenSecret: session.oauthTokenSecret,
       oauthRedirectUri: session.oauthRedirectUri,
+      mailbox: session.mailbox,
     };
     await this.saveRequestSessionsToStorage(stored);
   }
@@ -893,6 +902,7 @@ export class UserOAuthRouter {
       codeVerifier: entry.codeVerifier,
       oauthTokenSecret: entry.oauthTokenSecret,
       oauthRedirectUri: entry.oauthRedirectUri,
+      mailbox: entry.mailbox,
     };
     const age = Date.now() - session.createdAt.getTime();
     if (!Number.isFinite(age) || age < 0 || age > 15 * 60_000) {
@@ -1201,6 +1211,12 @@ export class UserOAuthRouter {
         provider: 'google',
         oauthRedirectUri: UserOAuthRouter.DEFAULT_REDIRECT_URI,
       };
+      if (UserOAuthRouter.resolveGoogleOAuthClientConfig(requestedScopes).credentialSource === 'gmail_send') {
+        const owner = await UserOAuthRouter.mailboxOwner(this.storageManager);
+        if (!owner) return res.status(401).json({ error: 'Sign in to Aglit before connecting Gmail.' });
+        session.mailbox = { owner: owner.key, sessionId: owner.sessionId,
+          email: typeof req.query.email === 'string' ? normalizeGoogleSessionEmail(req.query.email) || undefined : undefined };
+      }
       await this.storeOAuthRequestSession(session);
 
       // Clean up old sessions (> 2 hours in development, 1 hour in production)
@@ -1219,6 +1235,65 @@ export class UserOAuthRouter {
     }
   }
 
+  // Mailbox credentials are not login sessions. Keep them out of userSessions
+  // and select them only for Gmail operations by the same account and server.
+  private static async mailboxOwner(storage: FileStorageManager) {
+    const app = await currentApplicationAuthorization(storage);
+    if (!app || !app.session.user.id) return null;
+    const key = createHash('sha256').update(JSON.stringify([app.origin, app.session.user.id])).digest('hex');
+    return { key: 'gmail-' + key, sessionId: app.session.sessionId, token: app.token };
+  }
+
+  private static async exchangeMailbox(
+    storage: FileStorageManager,
+    owner: MailboxOwner,
+    input: PublicApiRouteInput<'/users/me/oauth/google/mailbox'>,
+    required: string[],
+    previous?: MailboxGrant
+  ): Promise<MailboxGrant> {
+    const response = await createDesktopPublicApiClient().request('/users/me/oauth/google/mailbox', input, {
+      headers: createBearerAuthHeaders(owner.token), signal: createAbortTimeoutSignal(20_000),
+    });
+    if (!response.ok) throw Error('Gmail authorization failed (' + response.status + ')');
+    const data = await response.json() as PublicApiRouteOutput<'/users/me/oauth/google/mailbox'>;
+    const email = normalizeGoogleSessionEmail(data.email);
+    if (!email || !data.accessToken || !(data.expiresIn > 0) ||
+        (input.email && email !== normalizeGoogleSessionEmail(input.email)) ||
+        !hasAllScopes(data.scopes, required)) throw Error('Invalid Gmail authorization');
+    const current = await UserOAuthRouter.mailboxOwner(storage);
+    if (current?.key !== owner.key || current.sessionId !== owner.sessionId) throw Error('Account changed');
+    const grants = await storage.get<MailboxGrant[]>(OAuthStorageHelper.STORAGE_KEY, owner.key) ?? [];
+    const grant: MailboxGrant = {
+      email, accessToken: data.accessToken, refreshToken: data.refreshToken ?? previous?.refreshToken,
+      expiresAt: Date.now() + data.expiresIn * 1000, scopes: normalizeScopeList(data.scopes),
+      sessionId: previous?.sessionId ?? randomBytes(32).toString('base64url'),
+    };
+    await storage.put(OAuthStorageHelper.STORAGE_KEY, owner.key, [grant, ...grants.filter(g => g.email !== email)]);
+    return grant;
+  }
+
+  private static async connectedMailboxes(storage: FileStorageManager, scopes: string[], email?: string) {
+    if (!scopes.length || !scopes.every(scope => GOOGLE_MONITORED_MAILBOX_SCOPES.includes(scope))) return [];
+    const owner = await UserOAuthRouter.mailboxOwner(storage);
+    if (!owner) return [];
+    const grants = await storage.get<MailboxGrant[]>(OAuthStorageHelper.STORAGE_KEY, owner.key) ?? [];
+    const ready: MailboxGrant[] = [];
+    for (const stored of grants) {
+      if ((email && stored.email !== email) || !hasAllScopes(stored.scopes, scopes)) continue;
+      let grant = stored;
+      if (grant.expiresAt < Date.now() + 60_000 && grant.refreshToken) {
+        try {
+          grant = await UserOAuthRouter.exchangeMailbox(storage, owner, {
+            oauthClientId: UserOAuthRouter.getGoogleGmailSendClientId(),
+            refreshToken: grant.refreshToken, email: grant.email,
+          }, scopes, grant);
+        } catch { continue; }
+      }
+      if (grant.expiresAt > Date.now() && hasAllScopes(grant.scopes, scopes)) ready.push(grant);
+    }
+    return ready;
+  }
+
   private async getGoogleMailboxStatus(req: Request, res: Response) {
     try {
       // The OAuth callback may persist through a different router instance.
@@ -1229,11 +1304,19 @@ export class UserOAuthRouter {
       );
       const preferredEmail =
         typeof req.query.email === 'string' ? normalizeGoogleSessionEmail(req.query.email) : '';
+      const [mailbox] = await UserOAuthRouter.connectedMailboxes(this.storageManager, requiredScopes, preferredEmail);
+      if (mailbox) {
+        const verified = await verifyGoogleTokenScopes(mailbox.accessToken);
+        const grantedScopes = verified.ok ? verified.scopes : [];
+        const missingScopes = requiredScopes.filter(scope => !hasAllScopes(grantedScopes, [scope]));
+        return res.json({ provider: 'google', connected: true, ready: !missingScopes.length,
+          email: mailbox.email, grantedScopes, requiredScopes, missingScopes });
+      }
       const session = this.unifiedStorage
         ? this.getMostRecentGoogleSession(this.unifiedStorage, requiredScopes, preferredEmail)
         : null;
 
-      if (!session) {
+      if (!session || (preferredEmail && normalizeGoogleSessionEmail(session.user.email) !== preferredEmail)) {
         return res.json({
           provider: 'google',
           connected: false,
@@ -1379,6 +1462,23 @@ export class UserOAuthRouter {
       }
 
       const requestedScopes = session.requestedScopes ?? GOOGLE_LOGIN_SCOPES;
+      if (session.mailbox || googleClientConfig.credentialSource === 'gmail_send') {
+        await this.removeOAuthRequestSession(state);
+        const owner = await UserOAuthRouter.mailboxOwner(this.storageManager);
+        if (!owner || session.mailbox?.owner !== owner.key || session.mailbox.sessionId !== owner.sessionId ||
+            googleClientConfig.credentialSource !== 'gmail_send' || typeof code !== 'string') {
+          return res.status(403).json({ error: 'Restart Gmail connection with the original Aglit account.' });
+        }
+        try {
+          await UserOAuthRouter.exchangeMailbox(this.storageManager, owner, {
+            oauthClientId: googleClientConfig.clientId, authorizationCode: code,
+            redirectUri: session.oauthRedirectUri, email: session.mailbox.email,
+          }, requestedScopes.filter(scope => GOOGLE_MONITORED_MAILBOX_SCOPES.includes(scope)));
+        } catch {
+          return res.status(502).json({ error: 'Gmail could not be connected. Please reconnect the mailbox.' });
+        }
+        return res.type('html').send(SuccessTemplates.oauth(code, state));
+      }
       const connectGoogleWorkspace = !scopesMatchExactly(requestedScopes, GOOGLE_LOGIN_SCOPES);
       const requestPayload = {
         provider: 'google',
@@ -3423,6 +3523,8 @@ export class UserOAuthRouter {
       }
 
       const normalizedEmail = normalizeGoogleSessionEmail(onlyEmail);
+      if (onlyEmail !== undefined && !normalizedEmail) throw Error('Mailbox address required');
+      const mailboxes = await UserOAuthRouter.connectedMailboxes(storageManager, normalizedRequiredScopes, normalizedEmail);
       const candidates = Object.values(unifiedStorage.userSessions)
         .filter(session => normalizePublicApiRefreshProvider(session.user.provider) === 'google' &&
           !session.tokens.accessToken.startsWith('aglit-session-v1.'))
@@ -3452,7 +3554,7 @@ export class UserOAuthRouter {
           );
         });
 
-      if (candidates.length === 0) {
+      if (candidates.length === 0 && !mailboxes.length) {
         return {
           ok: false,
           reason: 'google_oauth_required',
@@ -3468,8 +3570,8 @@ export class UserOAuthRouter {
         scopes: string[];
         email: string;
         sessionId: string;
-      }> = [];
-      const seenEmails = new Set<string>();
+      }> = mailboxes.map(({ accessToken, scopes, email, sessionId }) => ({ accessToken, scopes, email, sessionId }));
+      const seenEmails = new Set(mailboxes.map(mailbox => mailbox.email));
 
       for (const candidateSession of candidates) {
         const normalizedEmail = normalizeGoogleSessionEmail(candidateSession.user.email);
