@@ -4,6 +4,7 @@ import { registeredAppWindow } from '../services/devices/app-device-surfaces';
 import type { BaseRouter } from '../utils/base-router';
 import { Response, Router, RequestHandler } from 'express';
 import { once } from 'node:events';
+import { randomUUID } from 'node:crypto';
 import { RegisteredIphoneAdapter } from '../services/tool/first-party-providers/iphone/tools/registered-iphone-adapter';
 import { AndroidTool } from '../services/tool/first-party-providers/android/tools/android-tool';
 import { RegisteredDeviceVideoMetadata } from '../services/devices/registered-device-video-metadata';
@@ -106,24 +107,31 @@ export const buildRemoteDesktopWebRtcRoutePath = (
   return normalizedPrefix ? `${normalizedPrefix}${normalizedSuffix}` : normalizedSuffix;
 };
 
-const waitForWebRtcHostReady = async (webrtcSessionId: string): Promise<boolean> =>
-  new Promise<boolean>(resolve => {
+const waitForWebRtcHostReady = async (webrtcSessionId: string, hostAttemptId: string): Promise<boolean | null> =>
+  new Promise<boolean | null>(resolve => {
     const pendingMap =
       (globalThis as any).pendingWebrtcHostReady ||
       ((globalThis as any).pendingWebrtcHostReady = new Map());
+    const previous = pendingMap.get(webrtcSessionId);
+    if (previous) {
+      clearTimeout(previous.timer);
+      previous.resolve(false);
+    }
     const timer = setTimeout(() => {
+      if (pendingMap.get(webrtcSessionId)?.hostAttemptId !== hostAttemptId) return;
       pendingMap.delete(webrtcSessionId);
-      resolve(false);
+      // Only an expired waiter is a timeout. The host explicitly reports false on startup failure.
+      resolve(null);
     }, WEBRTC_HOST_READY_TIMEOUT_MS);
-    pendingMap.set(webrtcSessionId, { resolve, timer });
+    pendingMap.set(webrtcSessionId, { resolve, timer, hostAttemptId });
   });
 
 const peekWebRtcHostReady = async (
-  hostReadyPromise: Promise<boolean>,
+  hostReadyPromise: Promise<boolean | null>,
   timeoutMs = WEBRTC_HOST_READY_FAST_ACK_TIMEOUT_MS,
 ): Promise<boolean> =>
   Promise.race([
-    hostReadyPromise,
+    hostReadyPromise.then(ready => ready === true),
     new Promise<boolean>(resolve => {
       setTimeout(() => resolve(false), timeoutMs);
     }),
@@ -848,11 +856,13 @@ export function addRemoteDesktopWebRtcRoutes(
           watchOnly
         );
         const sessionIceServers = session.iceServers ?? getRemoteDesktopWebRtcIceServers();
-        const hostReadyPromise = waitForWebRtcHostReady(session.sessionId);
+        const hostAttemptId = randomUUID();
+        const hostReadyPromise = waitForWebRtcHostReady(session.sessionId, hostAttemptId);
         emitEventToSession(hostContext.chatSessionId, {
           type: 'remote_desktop_webrtc_request',
           sessionId: hostContext.chatSessionId,
           data: {
+            hostAttemptId,
             streamId: hostContext.streamId,
             webrtcSessionId: session.sessionId,
             viewerEmail: session.viewerEmail,
@@ -882,6 +892,7 @@ export function addRemoteDesktopWebRtcRoutes(
           timestamp: new Date().toISOString(),
         });
         emitRemoteDesktopWebRtcRequest({
+          hostAttemptId,
           viewerEmail: session.viewerEmail,
           employeeId: hostContext.employeeId,
           streamId: hostContext.streamId,
@@ -910,7 +921,7 @@ export function addRemoteDesktopWebRtcRoutes(
         });
 
         hostReadyPromise.then(hostReady => {
-          if (!hostReady) {
+          if (hostReady === null) {
             console.warn(`⚠️ [${logPrefix}] Device WebRTC host readiness timed out`, {
               chatSessionId: hostContext.chatSessionId,
               employeeId: hostContext.employeeId,
@@ -1041,11 +1052,13 @@ export function addRemoteDesktopWebRtcRoutes(
           watchOnly
         );
         const sessionIceServers = session.iceServers ?? getRemoteDesktopWebRtcIceServers();
-        const hostReadyPromise = waitForWebRtcHostReady(session.sessionId);
+        const hostAttemptId = randomUUID();
+        const hostReadyPromise = waitForWebRtcHostReady(session.sessionId, hostAttemptId);
         emitEventToSession(chatSessionId, {
           type: 'remote_desktop_webrtc_request',
           sessionId: chatSessionId,
           data: {
+            hostAttemptId,
             streamId,
             webrtcSessionId: session.sessionId,
             chatSessionId,
@@ -1074,6 +1087,7 @@ export function addRemoteDesktopWebRtcRoutes(
           timestamp: new Date().toISOString(),
         });
         emitRemoteDesktopWebRtcRequest({
+          hostAttemptId,
           ...(requestEmployeeId ? { employeeId: requestEmployeeId } : {}),
           streamId,
           webrtcSessionId: session.sessionId,
@@ -1100,7 +1114,7 @@ export function addRemoteDesktopWebRtcRoutes(
           ...(fanout ? { fanoutOnly: true } : {}),
         });
         hostReadyPromise.then(hostReady => {
-          if (!hostReady) {
+          if (hostReady === null) {
             console.warn(`⚠️ [${logPrefix}] WebRTC session create host readiness timed out`, {
               chatSessionId,
               employeeId: requestEmployeeId,
