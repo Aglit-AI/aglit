@@ -274,11 +274,11 @@ function hostCensus(servicePid,childPid,limitMb){
  const foreign=rows.filter(r=>r.uid===uid&&!service.has(r.pid)&&!STAGING_HOST_ALLOWED.some(p=>p.test(r.args)));
  const devWorkloads=foreign.filter(r=>DEV_WORKLOAD.test(r.args));
  const heavy=foreign.filter(r=>r.rssMb>=HEAVY_FOREIGN_MB);
+ const services=require('./host-services.cjs');
  let devAgents=[];
- try{devAgents=execFileSync('/bin/launchctl',['list'],{encoding:'utf8',timeout:5000}).split('\n').map(l=>l.trim().split(/\s+/)).filter(c=>c.length===3&&c[0]!=='-'&&DEV_AGENT.test(c[2])).map(c=>c[2]);}catch{}
+ try{devAgents=services.runningLabels(DEV_AGENT);}catch{}
  let swapUsedMb=0,swapTotalMb=0,memoryFreePercent=null;
- try{const s=execFileSync('/usr/sbin/sysctl',['-n','vm.swapusage'],{encoding:'utf8',timeout:5000});swapTotalMb=Math.round(+(s.match(/total = ([\d.]+)M/)||[])[1]||0);swapUsedMb=Math.round(+(s.match(/used = ([\d.]+)M/)||[])[1]||0);}catch{}
- try{memoryFreePercent=Number(execFileSync('/usr/sbin/sysctl',['-n','kern.memorystatus_level'],{encoding:'utf8',timeout:5000}).trim());}catch{}
+ try{({swapUsedMb,swapTotalMb,memoryFreePercent}=services.memory());}catch{}
  const serverRssMb=childPid?treeRssMb(rows,childPid):0;
  const foreignRssMb=foreign.reduce((sum,r)=>sum+r.rssMb,0);
  const reasons=[];
@@ -309,14 +309,14 @@ function requireOpenOrangeNode(version=process.versions.node){
  return version;
 }
 async function start(directory,state=path.join(os.homedir(),'.aglit-ai/staging'),{blueGreen=false}={}){
- if(process.platform!=='darwin')throw Error('Initial staging host requires its original macOS launchd session');
+ if(!['darwin','linux'].includes(process.platform))throw Error('Staging host requires macOS (launchd) or Linux (systemd)');
  directory=fs.realpathSync(directory);state=path.resolve(state);
  const s=fs.lstatSync(state);
  if(!s.isDirectory()||s.isSymbolicLink()||s.uid!==process.getuid()||(s.mode&0o077)||fs.realpathSync(state)!==state)throw Error('Owner-only staging state required');
  const serverRuntime=stagingServerRuntime(state);
  if(serverRuntime==='open-orange')requireOpenOrangeNode();
  const host=privateJson(path.join(state,'host.json'));
- const uuid=execFileSync('/usr/sbin/ioreg',['-rd1','-c','IOPlatformExpertDevice'],{encoding:'utf8',timeout:10000}).match(/"IOPlatformUUID"\s*=\s*"([A-F0-9-]+)"/)?.[1];
+ const uuid=require('./host-services.cjs').hardwareUuid();
  if(host.version!==1||host.hardwareUuid!==uuid||host.port!==ALIAS_PORT)throw Error('Original staging host and front loopback port required');
  const artifact=manifestAt(directory),artifactSha256=digest(path.join(directory,'manifest.json'));
  const slot=path.basename(directory);
@@ -513,6 +513,8 @@ async function start(directory,state=path.join(os.homedir(),'.aglit-ai/staging')
     res.writeHead(200,{'content-type':'application/json','cache-control':'no-store'});res.end(req.method==='HEAD'?undefined:JSON.stringify(body));return;
    }
    const file=resolveStaticFile(artifact,pathname,req);
+   // expo-updates reads a manifest without expo-protocol-version as the retired legacy format and ignores it.
+   if(file&&/^assets\/mobile-updates\/(?:ios|android)\/manifest\.json$/.test(file)){res.setHeader('expo-protocol-version','0');res.setHeader('expo-sfv-version','0');}
    if(file){await sendAsset(req,res,file);return;}
    if(sendRetained&&await sendRetained(req,res,pathname))return;
    if(recycling||stopping){res.writeHead(503,{'cache-control':'no-store','retry-after':'5'});res.end('Staging server restarting');return;}
