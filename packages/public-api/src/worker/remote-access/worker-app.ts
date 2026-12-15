@@ -2695,7 +2695,10 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   const env = getRemoteEnv(c);
   const earlyNormalizedPathname = context.inputs.pathname;
   const establishedSessionProbe = c.req.method === 'GET' && earlyNormalizedPathname === `${REMOTE_API_PREFIX}/auth/session`;
-  const probeCallerSignal = establishedSessionProbe ? c.req.raw.signal : undefined;
+  const isEventStreamRequest = (c.req.header('accept') ?? '').toLowerCase().includes('text/event-stream');
+  // Stop abandoned reads even if the viewer leaves before the device sends headers.
+  const readCallerSignal = establishedSessionProbe || (c.req.method === 'GET' && isEventStreamRequest)
+    ? c.req.raw.signal : undefined;
   const earlyAllowViteDev =
     url.hostname === 'localhost' || url.hostname === '127.0.0.1' || url.hostname === '::1';
   const respondWithMissingRemoteAsset = (): Response => {
@@ -3447,7 +3450,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       let upstreamDeadlineExceeded = false;
       const executeFetch = async (overrideTargetUrl?: string): Promise<Response> => {
         fetchFailure = undefined;
-        probeCallerSignal?.throwIfAborted();
+        readCallerSignal?.throwIfAborted();
         const requestBuildStartedAt = Date.now();
         const request =
           overrideTargetUrl && overrideTargetUrl !== targetUrl
@@ -3484,13 +3487,11 @@ const handleChatRequest = async (c: HonoRequestContext) => {
               : hasScopedAccessContext
                 ? 15_000
                 : 30_000);
-        probeCallerSignal?.throwIfAborted();
+        readCallerSignal?.throwIfAborted();
         const abortController = new AbortController();
         const timeoutId = setTimeout(() => abortController.abort(), upstreamTimeoutMs);
-        // The WebView can retry an established-session read with a fresh
-        // signature. Stop the previous upstream read when its caller leaves.
-        const signal = probeCallerSignal
-          ? AbortSignal.any([probeCallerSignal, abortController.signal])
+        const signal = readCallerSignal
+          ? AbortSignal.any([readCallerSignal, abortController.signal])
           : abortController.signal;
         const fetchOptions = isEventStream
           ? { cf: { cacheEverything: false }, signal }
@@ -3515,7 +3516,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
             });
           return response;
         } catch (error) {
-          if (probeCallerSignal?.aborted) throw error;
+          if (readCallerSignal?.aborted) throw error;
           if (abortController.signal.aborted) upstreamDeadlineExceeded = true;
           fetchFailure = {
             error,
@@ -3549,10 +3550,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
           clearTimeout(timeoutId);
         }
       };
-
-      const isEventStreamRequest = (c.req.header('accept') ?? '')
-        .toLowerCase()
-        .includes('text/event-stream');
 
       const retryDelays = localDevRemoteProxyBaseUrl || !canRetryRequest ? [] : [0];
       let response: Response | null = null;
@@ -3772,54 +3769,55 @@ const handleChatRequest = async (c: HonoRequestContext) => {
 
         if (responseBody) {
           const reader = responseBody.getReader();
-          let cancelled = false;
-          let settled = false;
+          const caller = c.req.raw.signal;
+          let finished = false;
+          let onDisconnect: () => void;
+          const finish = () => {
+            finished = true;
+            caller.removeEventListener('abort', onDisconnect);
+          };
+          const cancel = async (reason: unknown) => {
+            if (finished) return;
+            finish();
+            try {
+              await reader.cancel(reason);
+            } catch {
+              // The device fetch may already have aborted with the viewer.
+            } finally {
+              reader.releaseLock();
+            }
+          };
           responseBody = new ReadableStream<Uint8Array>({
             start(controller) {
-              const close = () => {
-                if (settled) return;
-                settled = true;
-                try {
-                  controller.close();
-                } catch {
-                  // The browser may cancel between read completion and close.
-                }
+              onDisconnect = () => {
+                if (finished) return;
+                void cancel(caller.reason);
+                controller.close();
               };
-              const pump = async () => {
-                while (!cancelled) {
-                  try {
-                    const { value, done } = await reader.read();
-                    if (done) {
-                      close();
-                      return;
-                    }
-                    if (value) controller.enqueue(value);
-                  } catch (error) {
-                    if (!cancelled && (error as { name?: unknown })?.name !== 'AbortError') {
-                      console.warn('[RemoteChatProxy] SSE upstream closed unexpectedly', error);
-                    }
-                    close();
-                    return;
-                  }
+              if (caller.aborted) onDisconnect();
+              else caller.addEventListener('abort', onDisconnect, { once: true });
+            },
+            // Read only when the viewer has capacity. A stalled viewer must
+            // never cause an unbounded queue of encrypted device events.
+            async pull(controller) {
+              try {
+                const { value, done } = await reader.read();
+                if (finished) return;
+                if (!done) {
+                  controller.enqueue(value);
+                  return;
                 }
-                close();
-              };
-              void pump();
-            },
-            async cancel(reason) {
-              cancelled = true;
-              settled = true;
-              try {
-                await reader.cancel(reason);
-              } catch {
-                // Browser disconnects are normal SSE lifecycle, including during worker reload.
+              } catch (error) {
+                if (finished) return;
+                if ((error as { name?: unknown })?.name !== 'AbortError') {
+                  console.warn('[RemoteChatProxy] SSE upstream closed unexpectedly', error);
+                }
               }
-              try {
-                reader.releaseLock();
-              } catch {
-                // Ignore a reader that was already released by the runtime.
-              }
+              finish();
+              reader.releaseLock();
+              controller.close();
             },
+            cancel,
           });
         }
       }
@@ -3870,7 +3868,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         headers: mutableHeaders,
       });
     } catch (error) {
-      if (probeCallerSignal?.aborted) return new Response(null, { status: 499 });
+      if (readCallerSignal?.aborted) return new Response(null, { status: 499 });
       if (isFetchNetworkError(error) || isRetryableRemoteProxyFetchError(error) || error instanceof TunnelRefreshRequiredError) {
         const updating = await announcedDesktopUpdateAfterFailure();
         if (updating) return updating;
