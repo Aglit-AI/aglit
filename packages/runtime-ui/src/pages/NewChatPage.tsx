@@ -1674,29 +1674,19 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
     isRemoteScopedRoute &&
       Boolean(taskRouteDeviceId && taskRouteEmployeeId)
   );
-  const taskWeekRange = React.useMemo(() => {
-    const start = new Date();
-    start.setHours(0, 0, 0, 0);
-    start.setDate(start.getDate() - start.getDay());
-    const end = new Date(start);
-    end.setDate(end.getDate() + 7);
-    return { start: start.toISOString(), end: end.toISOString() };
-  }, []);
   const shouldLoadTasks =
     !isRemoteScopedRoute ||
     (Boolean(taskRouteDeviceId && taskRouteEmployeeId) &&
       taskDirectory.ready);
+  // Only the email-trigger hint reads these tasks: the first page of recently active
+  // tasks is enough. An unpaginated read walked every task in 20-row requests each
+  // time this page opened (about 75 sequential task.list calls on Agle's Staging).
   const tasksQuery = useTasks({
     enabled: shouldLoadTasks,
+    paginate: true,
     employeeId: isRemoteScopedRoute ? taskDirectory.collectionScope.employeeId : sessionLaunchEmployeeId,
     deviceId: isRemoteScopedRoute ? taskDirectory.collectionScope.deviceId : null,
-    ...(isRemoteScopedRoute
-      ? {
-          rangeStart: taskWeekRange.start,
-          rangeEnd: taskWeekRange.end,
-          dateField: 'activity' as const,
-        }
-      : {}),
+    dateField: 'activity',
   });
   const tasks = tasksQuery.data ?? [];
   // Deterministic remote shell precedence after the top-level auth boundary:
