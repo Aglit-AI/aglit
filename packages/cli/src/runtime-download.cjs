@@ -421,10 +421,65 @@ function refreshBootstrapShims() {
   return refreshed;
 }
 
+// The standalone installer runs before Desktop consent or analytics exists.
+// Keep this local. Only constant stage names and allowlisted outcomes reach stderr.
+function reportInstallIssue(stage, error) {
+  const platform = process.platform === 'win32' ? 'WIN' : process.platform === 'darwin' ? 'MAC' : 'OTHER';
+  const hints = {
+    PLATFORM: 'Use an Apple silicon Mac or Windows x64 PC and the official install command.',
+    RELEASE: 'Check access to registry.npmjs.org and retry the installer later.',
+    FOLDER: 'Check free disk space and write access to your user folder, then rerun the installer.',
+    PACKAGE: 'Check your connection and free disk space, then retry the official installer.',
+    LAUNCHER: 'Check write access to your user folder and rerun the installer.',
+    HANDOFF: 'Reopen a regular terminal and rerun the installer.',
+    TERMINAL: 'Run init in a terminal for guided setup or provide --name for unattended setup.',
+    ELEVATED: 'Close this Administrator window and rerun setup in a non-administrator PowerShell.',
+    DESKTOP: 'Check your connection and free disk space, then retry setup.',
+    START: 'Check Desktop with the status command, then retry setup in a regular terminal.',
+    VERSION: 'Update Desktop and the CLI before retrying setup.',
+    SERVER: 'Check the account server and sign-in provider, then retry setup.',
+    SIGNIN: 'Retry setup interactively and complete sign-in with the intended account.',
+    ACCESS: 'Check Anywhere Access and any pending local approvals, then resume setup.',
+    PERMISSIONS: 'Review screen capture and control permissions in system settings, then resume setup.',
+    SETTINGS: 'Check your computer name and sign-in, then retry setup.',
+    MODEL: 'Check connected accounts with the models list command or defer model setup.',
+    TEAM: 'Check your team membership and retry setup.',
+    SSH: 'Check Anywhere Access and SSH status before retrying setup.',
+    BROWSER: 'Check Chrome and the browser extension, then retry browser setup.',
+    VERIFY: 'Check Desktop status and permissions, then resume setup.',
+  };
+  let outcome = 'FAILED', hint = hints[stage];
+  if (error === undefined) outcome = 'PENDING';
+  else if (error.code === 'ENOSPC') {
+    outcome = 'DISK'; hint = 'Free disk space and retry.';
+  } else if (['EACCES', 'EPERM'].includes(error.code)) {
+    outcome = 'DENIED'; hint = 'Check folder permissions and retry as your regular user.';
+  } else if (error.name === 'TimeoutError' || error.code === 'ETIMEDOUT' || error.message === 'Sign-in timed out. Run aglit init to resume.') {
+    outcome = 'TIMEOUT';
+  } else if (error.message === 'fetch failed' || error.message === 'terminated') {
+    outcome = 'NETWORK'; hint = 'Check your network connection and retry.';
+  } else if (/^(No published verified Desktop runtime|A required verified Desktop runtime part is not published|The Aglit CLI npm release |No npm-free Aglit |Published npm CLI has no runtime)/.test(error.message)) {
+    outcome = 'UNAVAILABLE'; hint = 'No compatible release is available. Retry later using the official installer.';
+  } else if (error.message?.startsWith('Existing unowned installation directory preserved:')) {
+    outcome = 'CONFLICT'; hint = 'An existing installation folder was preserved. Contact support before moving or deleting it.';
+  } else if (error.message === 'Quit the original environment app normally before migration; active work was preserved') {
+    outcome = 'BUSY'; hint = 'Save your work, quit the existing Aglit app normally and retry setup.';
+  } else if (['Bundled dependency integrity differs', 'npm package identity differs',
+      'npm archive integrity differs', 'Runtime npm integrity differs', 'Runtime part checksum differs', 'Runtime archive checksum differs', 'Untrusted npm archive'].includes(error.message)) {
+    outcome = 'INTEGRITY'; hint = 'Package verification failed. Stop and report the code. Do not bypass verification.';
+  } else if (error.message?.startsWith('This verified Windows release is unsigned.')) {
+    outcome = 'UNSIGNED'; hint = 'Windows release approval is required. Use interactive setup to review the prompt or wait for a signed release.';
+  }
+  process.stderr.write('aglit: [AGLIT-' + platform + '-' + stage + '-' + outcome + '] ' + hint + ' If reporting, share only the bracketed code.\n');
+}
+
+// One bootstrap per standalone process. Keep the installer entry marker intact.
+let bootstrapStage = 'PLATFORM';
 async function bootstrapCli(root, environment) {
   need(['production', 'staging'].includes(environment) &&
     (process.platform === 'darwin' && process.arch === 'arm64' ||
      process.platform === 'win32' && process.arch === 'x64'), 'Aglit requires an Apple silicon Mac or a Windows x64 PC');
+  bootstrapStage = 'RELEASE';
   const tag = environment === 'staging' ? 'staging' : 'latest';
   const endpoint = 'https://registry.npmjs.org/@aglit-ai%2fcli/';
   const versions = [tag, tag + '-' + process.platform + '-' + process.arch];
@@ -444,15 +499,18 @@ async function bootstrapCli(root, environment) {
     (value.bin?.[command] === 'bin/aglit.cjs' || environment === 'staging' && value.bin?.aglit === 'bin/aglit.cjs') &&
     value.os?.includes(process.platform) && value.cpu?.includes(process.arch)).sort((a, b) => versionOrder(b, a))[0];
   need(release, 'No npm-free Aglit ' + tag + ' release is published for this computer yet');
+  bootstrapStage = 'FOLDER';
   const directory = fs.mkdtempSync(path.join(root, 'cli-'));
   const target = path.join(directory, 'package');
   try {
+    bootstrapStage = 'PACKAGE';
     const identity = await extractRegistryPackage(release, target);
     unpackVendors(target, identity);
   } catch (error) {
     fs.rmSync(directory, {recursive: true, force: true});
     throw error;
   }
+  bootstrapStage = 'LAUNCHER';
   const entry = path.join(target, 'bin/aglit.cjs');
   const nativeBase = process.platform === 'darwin' ? path.join(os.homedir(), 'Library/Application Support') :
     process.env.APPDATA || path.join(os.homedir(), 'AppData/Roaming');
@@ -466,13 +524,15 @@ async function bootstrapCli(root, environment) {
   fs.writeFileSync(pending, source, {flag: 'wx', mode: 0o600});
   try { fs.renameSync(pending, launcher); }
   finally { if (fs.existsSync(pending)) fs.unlinkSync(pending); }
+  bootstrapStage = 'HANDOFF';
   const result = require('node:child_process').spawnSync(process.execPath, [entry, 'init', '--channel', tag], {stdio: 'inherit', windowsHide: true,
     env: {...process.env, AGLIT_CLI_ENVIRONMENT: environment}});
+  if (result.error) reportInstallIssue(bootstrapStage, result.error);
   process.exitCode = result.status ?? 1;
 }
 
-Object.assign(module.exports, {registryArchive, stageRegistryPackages, isPlatformProductionCli, bootstrapShimSource, refreshBootstrapShims});
+Object.assign(module.exports, {reportInstallIssue, registryArchive, stageRegistryPackages, isPlatformProductionCli, bootstrapShimSource, refreshBootstrapShims});
 if (require.main === module) bootstrapCli(process.argv[2], process.argv[3]).catch(error => {
-  process.stderr.write(error.message + '\n');
+  reportInstallIssue(bootstrapStage, error);
   process.exitCode = 1;
 });
