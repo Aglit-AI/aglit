@@ -51,7 +51,6 @@ export function MobileComputerEmployees({ onClose, includeRemote = true, showLoc
   onClose(): void; includeRemote?: boolean; showLocalManagement?: boolean; inventory?: EmployeeDeviceInventoryState;
 }) {
   const bridge = useMobileEmployeeRuntime();
-  const [managing, setManaging] = useState(false);
   const sources = useMemo<ComputerEmployeeSource[]>(() => {
     if (!bridge) return [];
     const initial = bridge.initialLocalEmployee;
@@ -67,22 +66,13 @@ export function MobileComputerEmployees({ onClose, includeRemote = true, showLoc
         cachedOptions(bridge, 'local', computers);
         return { computers };
       },
-      ...(showLocalManagement && bridge.create && !bridge.listOther ? { create: () => bridge.create!() } : {}),
       // The in-Console device transport can answer API reads, but it cannot
       // present the phone desktop. Select the saved computer by its own ID so
       // native can restore its workspace and terminal, including after restart.
       select: id => bridge.select({ id }),
       ...(showLocalManagement && bridge.edit ? { edit: (id: string) => bridge.edit!({ id }) } : {}),
     };
-    const other: ComputerEmployeeSource[] = showLocalManagement && bridge.listOther ? [{
-      label: 'Other phone employees',
-      async list(cursor) { return validateLocalPage(await bridge.listOther!(cursor ? { cursor } : undefined)); },
-      select: id => bridge.select({ id }),
-      ...(bridge.create ? { create: () => bridge.create!() } : {}),
-      ...(bridge.edit ? { edit: (id: string) => bridge.edit!({ id }) } : {}),
-      ...(bridge.delete ? { delete: (id: string) => bridge.delete!({ id }) } : {}),
-    }] : [];
-    if (!includeRemote || !bridge.listRemote || !bridge.selectRemote) return [local, ...other];
+    if (!includeRemote || !bridge.listRemote || !bridge.selectRemote) return [local];
     const remote: ComputerEmployeeSource = {
       label: 'Computers',
       grouped: true,
@@ -102,12 +92,10 @@ export function MobileComputerEmployees({ onClose, includeRemote = true, showLoc
       select: id => bridge.selectRemote!({ id }),
       ...(bridge.editRemote ? { edit: (id: string) => bridge.editRemote!({ id }) } : {}),
     };
-    return [local, ...other, remote];
+    return [local, remote];
   }, [bridge, includeRemote, showLocalManagement]);
-  return <>{sources.map(source => source.label === 'Other phone employees' ? <div key={source.label}>
-    <button type="button" aria-expanded={managing} className="min-h-11 px-3 text-xs underline" onClick={() => setManaging(value => !value)}>Manage phone employees</button>
-    {managing && <ComputerEmployeeOptions source={source} onClose={onClose} />}
-  </div> : <ComputerEmployeeOptions key={source.label} source={source} inventory={inventory} onClose={onClose} />)}</>;
+  // One employee per phone: This Phone, then the account's computers.
+  return <>{sources.map(source => <ComputerEmployeeOptions key={source.label} source={source} inventory={inventory} onClose={onClose} />)}</>;
 }
 
 export function MobileEmployeeLoginFooter({ onClose }: { onClose(): void }) {

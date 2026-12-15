@@ -4082,10 +4082,10 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         authorized={Boolean(mobileComputerAccount && localComputers.active && localComputers.computers)}
         onDiagnostic={reportNativeComputerDiagnostic} onRuntime={publishLocalDeviceRuntime} editRequest={localComputers.editRequest}
         browserLink={localComputers.browserLink} onBrowserLinkHandled={localComputers.consumeBrowserLink}
-        computerRef={mountedComputer} computers={phoneComputers} readVerifiedAsset={readVerifiedAsset} restoreRoute={localComputers.restoredCreationRoute}
+        computerRef={mountedComputer} computers={phoneComputers} readVerifiedAsset={readVerifiedAsset}
         onNamed={localComputers.renamed} onSignIn={shouldShowNativeLogin ? () => { void localComputers.prepareSignIn().then(() => setNativeAccountRequested(true)).catch(() => {}); } : undefined}
         sourceUrl={`${NATIVE_RUNTIME_UI_HOST_URL.replace(/\/+$/, '')}/setup/local-employee?client=mobile`}
-        onClose={localComputers.close} onCancelSetup={localComputers.cancelCreation} /></BrowserAccount.Provider>
+        onClose={localComputers.close} /></BrowserAccount.Provider>
     </View>}
     {invitationVisible && pendingInvitation.teamId && <View style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, zIndex: 2, backgroundColor: palette.canvas }}>
       <MobileTeamInvitationPage key={pendingInvitation.teamId} teamId={pendingInvitation.teamId}
