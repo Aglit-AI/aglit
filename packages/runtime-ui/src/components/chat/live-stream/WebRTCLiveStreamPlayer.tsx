@@ -975,7 +975,16 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   const preserveOnUnmountRef = useRef<() => void>(() => undefined);
   preserveOnUnmountRef.current = () => {
     const video = webRtcVideoRef.current ?? webRtcVideoElement;
-    if (video?.srcObject) preserveCurrentVideoFrame(video);
+    if (!video?.srcObject) return;
+    try {
+      preserveCurrentVideoFrame(video);
+    } finally {
+      // A handoff can keep the peer alive. Stop playback on the outgoing element.
+      mediaPlaySequenceRef.current += 1;
+      video.muted = true;
+      video.pause();
+      video.srcObject = null;
+    }
   };
   useLayoutEffect(() => () => preserveOnUnmountRef.current(), []);
 

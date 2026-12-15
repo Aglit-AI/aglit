@@ -959,20 +959,13 @@ export const useWebRtcLiveStreamViewer = ({
       const shouldParkDirectPeer = directPeer && !options?.terminateRemoteSession &&
         webRtcConnectedRef.current && isDirectDesktopPeerHealthy(directPeer) &&
         document.visibilityState === 'visible' && readDocumentVisibility() &&
-        !viewerMicrophoneStreamRef.current &&
+        !viewerMicrophoneStreamRef.current && !captureSpeakerAudio &&
         (stopReason === 'viewer-unmount' || stopReason === 'viewer-target-cleared' ||
           stopReason === 'viewer-target-changed' || stopReason === 'viewer-inactive');
-      const shouldParkHealthyViewer =
-        (stopReason === 'viewer-unmount' || stopReason === 'viewer-target-cleared' || stopReason === 'viewer-inactive') &&
-        options?.terminateRemoteSession !== true &&
-        (streamType === 'desktop' || webRtcResolvedChatSessionIdRef.current?.startsWith('stream-only-') === true) &&
-        viewerMicrophoneStreamRef.current === null && !captureSpeakerAudio &&
-        Boolean(getRemoteUserEmail()) &&
-        handoffKey?.startsWith(`${getRemoteUserEmail()}:`) === true &&
-        typeof document !== 'undefined' && document.visibilityState === 'visible' &&
-        cloudflareRealtimeViewer?.canParkForEmployeeSwitch === true;
+      // A parked relay still receives media. Only keep explicit same-desktop handoffs.
       const shouldHandoffCloudflareRealtimeViewer =
         stopReason === 'viewer-unmount' &&
+        !options?.terminateRemoteSession &&
         cloudflareRealtimeViewer !== null &&
         handoffKey !== null &&
         consumeCloudflareRealtimeViewerHandoffRequest(handoffKey);
@@ -1057,12 +1050,13 @@ export const useWebRtcLiveStreamViewer = ({
         parkDirectDesktopPeer(directPeer);
         recordViewerDebugStep('direct-desktop-standby-requested');
       } else if (cloudflareRealtimeViewer) {
-        if ((shouldHandoffCloudflareRealtimeViewer || shouldParkHealthyViewer) && handoffKey) {
+        if (shouldHandoffCloudflareRealtimeViewer && handoffKey) {
           recordViewerDebugStep('cloudflare-realtime-viewer-handoff-parked', {
             realtimeSessionId: nextSessionId,
           });
-          parkCloudflareRealtimeViewer(handoffKey, cloudflareRealtimeViewer, shouldParkHealthyViewer);
+          parkCloudflareRealtimeViewer(handoffKey, cloudflareRealtimeViewer);
         } else {
+          cloudflareRealtimeViewer.detachEventHandlers();
           viewerReleaseRef.current.add(() => cloudflareRealtimeViewer.close(true));
         }
       } else {
@@ -1148,7 +1142,7 @@ export const useWebRtcLiveStreamViewer = ({
           }
         }, releaseKey);
       }
-      if (!shouldHandoffCloudflareRealtimeViewer && !shouldParkHealthyViewer && !shouldParkDirectPeer) {
+      if (!shouldHandoffCloudflareRealtimeViewer && !shouldParkDirectPeer) {
         try {
           webRtcPeerRef.current?.close();
         } catch {
