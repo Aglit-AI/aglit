@@ -4517,10 +4517,7 @@ export class RemoteAccessService extends EventEmitter {
         const modulusLength = keyDetails?.modulusLength ?? 0;
 
         if (!modulusLength || modulusLength < 2048) {
-          this.log(
-            `⚠️ [RSA] Existing app-level key is ${modulusLength || 'unknown'} bits (<2048). Regenerating.`
-          );
-          fs.unlinkSync(keyPath);
+          throw new Error(`Existing app-level key is ${modulusLength || 'unknown'} bits (<2048)`);
         } else {
           const publicKey = crypto
             .createPublicKey(keyObject)
@@ -4539,8 +4536,12 @@ export class RemoteAccessService extends EventEmitter {
           return keypair;
         }
       } catch (error) {
-        this.log(`⚠️ [RSA] Failed to load existing app-level key, generating new one: ${error}`);
-        // Fall through to generate new key
+        // Never replace an existing identity key: a new key under the same device ID breaks every
+        // phone and browser that pinned the old one. Remove this computer and enroll it again instead.
+        const message = error instanceof Error ? error.message : String(error);
+        this.log(`❌ [RSA] Existing app-level identity key is damaged (${message}); remove this computer and enroll it again`);
+        throw Object.assign(new Error(`This computer's identity key is damaged: ${message}. Remove it and enroll it again.`),
+          { code: 'device_identity_key_damaged' });
       }
     }
 

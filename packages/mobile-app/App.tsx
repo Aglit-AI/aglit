@@ -170,7 +170,7 @@ import { mobileAppStyles as styles } from './styles/mobileAppStyles';
 import { useDevicePalette } from './styles/devicePalette';
 import type { ActiveChatTarget } from './types/mobileApp';
 import { injectSafeMobileJavaScript } from './utils/mobileInjectedJavaScript';
-import { readMobilePairedDevices, verifyMobileDeviceIdentity } from './utils/mobileDeviceIdentity';
+import { forgetMobileDeviceIdentity, readMobilePairedDevices, verifyMobileDeviceIdentity } from './utils/mobileDeviceIdentity';
 import { resolveMobileLaunchTarget, serializeMobileReopenTarget, serializePhoneReopenTarget, type PhoneReopenTarget } from './utils/mobileReopenTarget';
 import {
   isSessionHandoffDocument,
@@ -1549,6 +1549,15 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         if (!tool) throw new Error('Employee removal unavailable');
         await tool.removeRegistration(id);
         if (nativeEmployeeToolRef.current !== tool || remoteEmployeeAccountRef.current !== remoteEmployeeAccount) throw new Error('Employee account changed');
+        // Forget the removed computer's identity and session so it can enroll again, even with the same device ID.
+        await forgetMobileDeviceIdentity(remoteEmployeeAccount, id);
+        if (remoteSessionByDeviceRef.current[id]) {
+          const next = { ...remoteSessionByDeviceRef.current };
+          delete next[id];
+          await SecureStore.setItemAsync(REMOTE_SESSION_MAP_STORAGE_KEY, JSON.stringify(next));
+          persistRemoteSessionMap(next);
+        }
+        if (nativeVerificationRequiredRef.current.delete(id)) setNativeVerificationRevision(value => value + 1);
         const devices = await loadMobileRosterRef.current(true);
         if (!devices || roster().some(device => device.deviceId === id)) throw new Error('Employee removal could not be verified');
       },
@@ -3378,7 +3387,8 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         nativeEmployeeSessions.current.add(session);
         persistRemoteSessionMap({ ...remoteSessionByDeviceRef.current, [deviceId]: session });
       } catch (error) {
-        if ((error as { code?: string })?.code === 'MOBILE_DEVICE_SESSION_KEY_MISMATCH') {
+        // A changed computer identity needs the same re-verification as changed client keys.
+        if (['MOBILE_DEVICE_SESSION_KEY_MISMATCH', 'MOBILE_DEVICE_IDENTITY_CHANGED'].includes((error as { code?: string })?.code ?? '')) {
           assertCurrent();
           if (remoteSessionByDeviceRef.current[deviceId] === old) {
             const next = { ...remoteSessionByDeviceRef.current };

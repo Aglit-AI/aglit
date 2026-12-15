@@ -307,6 +307,8 @@ export async function bootstrapVerifiedMobileDeviceSession(
   } catch (error) {
     assertCurrent();
     console.warn('[mobile-device-session] Device identity verification failed', deviceId, error instanceof Error ? error.message : String(error));
+    if ((error as { code?: string } | null)?.code === 'MOBILE_DEVICE_IDENTITY_CHANGED')
+      throw Object.assign(sessionError('Device pairing required', 403), { code: 'MOBILE_DEVICE_IDENTITY_CHANGED' });
     throw sessionError('Device identity verification failed', 403);
   }
 
