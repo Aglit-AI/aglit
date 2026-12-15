@@ -9,7 +9,10 @@ import { readDocumentVisibility } from '../../../hooks/useDocumentVisibility';
 import { useRemoteScopeStore } from '../../../stores/remoteScopeStore';
 
 export const DIRECT_DESKTOP_STANDBY_CHANNEL = 'aglit-desktop-standby-v1';
-export const DIRECT_DESKTOP_STANDBY_MS = 25_000;
+// A parked peer has stopped capture on the computer, so it only holds an idle
+// connection. Keep it long enough to cover switching employees and coming back.
+export const DIRECT_DESKTOP_STANDBY_MS = 120_000;
+const MAX_PARKED_DIRECT_PEERS = 3;
 
 type StandbyAction = 'park' | 'resume';
 
@@ -126,7 +129,7 @@ export function parkDirectDesktopPeer(connection: DirectDesktopStandbyPeer): voi
   closeParkedPeer(key);
   // During a return, the outgoing peer can finish parking before the incoming
   // one is claimed. Allow both to be capture-free until that claim.
-  if (parked.size >= 2) closeParkedPeer(parked.keys().next().value!);
+  if (parked.size >= MAX_PARKED_DIRECT_PEERS) closeParkedPeer(parked.keys().next().value!);
   const pending = sendDirectDesktopStandbyAction(connection.channel, 'park');
   parked.set(key, {
     connection,
@@ -150,7 +153,7 @@ export function parkDirectDesktopPeer(connection: DirectDesktopStandbyPeer): voi
 export async function takeDirectDesktopPeer(key: string): Promise<DirectDesktopStandbyPeer | null> {
   const entry = parked.get(key);
   if (!entry) {
-    if (parked.size > 1) closeParkedPeer(parked.keys().next().value!);
+    if (parked.size >= MAX_PARKED_DIRECT_PEERS) closeParkedPeer(parked.keys().next().value!);
     return null;
   }
   if (!await entry.parked || parked.get(key) !== entry) return null;
