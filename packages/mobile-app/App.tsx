@@ -4010,6 +4010,12 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
           }
         }}
       />
+      {/* The Console lists This Phone only after its computer registry opens. When it fails,
+          say why on the phone instead of silently leaving the employee out. */}
+      {hasSession && localComputers.error && <View pointerEvents="box-none" style={{ position: 'absolute', left: 12, right: 12, bottom: 96, padding: 12, borderRadius: 12, backgroundColor: 'rgba(30,30,30,0.96)', gap: 8 }}>
+        <Text accessibilityRole="alert" style={{ color: '#ffffff' }}>This phone's Mini Computer is unavailable: {localComputers.error}</Text>
+        <Pressable accessibilityRole="button" onPress={localComputers.retry}><Text style={shellLink}>Retry</Text></Pressable>
+      </View>}
     </LinearGradient>
     </MobileSubscriptionGate>
   );
