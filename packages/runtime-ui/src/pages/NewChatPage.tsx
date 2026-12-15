@@ -4864,6 +4864,17 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
       desktopPlatform: selectedDesktopParticipant.platform,
     } as LiveStream;
   }, [desktopStageTarget, selectedDesktopParticipant, selectedEmployeeDesktop, participantBaseStream]);
+  // A device-only lease carries no chat identity. Use the chat-scoped
+  // WebRTC endpoint for the open conversation's own desktop, so the host
+  // can authorize both peers in that conversation before relaying Voice.
+  const desktopChatSessionId =
+    isRemoteScopedRoute && !isAuditChatRoute && !avatarMonitorTarget &&
+    activeChatSessionId && activeChatEmployeeId && isDesktopLiveStream(participantPrimaryStream) &&
+    !focusedEmployeeDesktop && !desktopStageTarget &&
+    (!participantPrimaryStream?.employeeId || participantPrimaryStream.employeeId === activeChatEmployeeId) &&
+    (!primaryStreamDeviceId || primaryStreamDeviceId === runtimeDeviceId)
+      ? activeChatSessionId
+      : null;
   const embeddedLiveStreamExpanded = isSelectedStreamExpanded({
     selectedStreamId: fullscreenLiveStreamId,
     liveStreamId: desktopStageTarget?.stream.streamId ?? expandedLiveStream?.streamId,
@@ -5488,6 +5499,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                         (isDeviceScopedDesktop ? deviceDesktopEmployeeId : employeeId)
                       }
                       streamControlSessionId={
+                        desktopChatSessionId ??
                         desktopStageTarget?.sessionId ??
                         focusedEmployeeDesktop?.sessionId ??
                         (isDeviceScopedDesktop
