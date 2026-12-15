@@ -113,6 +113,8 @@ async function startEngine({ directory, engineBinary, publicEndpoint, signal }) 
       if (fs.existsSync(configFile)) privateText(configFile);
       fs.renameSync(next, configFile);
     } finally { try { fs.unlinkSync(next); } catch (error) { if (error.code !== 'ENOENT') throw error; } }
+    // 1/16 of memory, between 128 MiB and 1 GiB.
+    const engineCacheBytes = Math.min(1024 ** 3, Math.max(128 * 1024 ** 2, 2 ** Math.floor(Math.log2(require('node:os').totalmem() / 16))));
     child = spawn(engineBinary, ['--config', configFile], {
       cwd: directory, stdio: 'ignore', env: {
         HOME: directory, PATH: '/usr/bin:/bin', DO_NOT_TRACK: '1',
@@ -126,6 +128,11 @@ async function startEngine({ directory, engineBinary, publicEndpoint, signal }) 
         RIVET__STORAGE__AUTO_PROVISION_PARTITIONS: '1',
         RIVET__STORAGE__BALANCING__ENABLED: 'false',
         RIVET__STORAGE__COLD_STORE__DISK_CACHE_BYTES: '0',
+        // The 4 MiB default index/filter cache misses on almost every read once the store holds
+        // a few GB, and each miss re-reads a whole ~19 MB SST (Staging: 46 MB/s, 2 CPUs, 4-15 s
+        // device lists). Size both caches from this machine's memory.
+        RIVET__STORAGE__COLD_STORE__BLOCK_CACHE_BYTES: String(engineCacheBytes),
+        RIVET__STORAGE__COLD_STORE__META_CACHE_BYTES: String(engineCacheBytes / 4),
         RIVET__STORAGE__WRITE_TO_COLD_AFTER_MS: '5000',
         RIVET__STORAGE__STOP_TIMEOUT_MS: '6000', RIVET__STORAGE__STOP_TEARDOWN_MS: '2000',
         RIVET__RUNTIME__WORKER_SHUTDOWN_DURATION: '1',
