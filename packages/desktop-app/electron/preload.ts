@@ -322,6 +322,15 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // Platform info for platform-specific UI adjustments (e.g., title bar, drag regions)
   platform: process.platform,
   ...((process.platform === 'darwin' || process.platform === 'win32') && process.isMainFrame ? {
+    // Keep full native product versions and build numbers out of the renderer.
+    getOsMajorVersion: (): number | null => {
+      try {
+        const match = /^([1-9]\d?)(?:\.\d+){1,3}$/.exec(process.getSystemVersion());
+        return match ? Number(match[1]) : null;
+      } catch {
+        return null;
+      }
+    },
     desktopVm: Object.freeze({
       available: () => ipcRenderer.invoke('desktop-vm:available') as Promise<boolean>,
       control: (request: unknown) => ipcRenderer.invoke('desktop-vm:control', request),

@@ -9,6 +9,7 @@ interface ElectronAPI {
   readonly runtimeApiBaseUrl?: string;
   nativeChatRead?: NativeChatReadBridge;
   platform?: string;
+  getOsMajorVersion?: () => number | null;
   invoke?: (channel: string, ...args: any[]) => Promise<any>;
   getDesktopCaptureSourceForStream?: (args: {
     streamId?: string;

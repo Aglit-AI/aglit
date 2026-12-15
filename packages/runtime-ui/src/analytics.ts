@@ -16,7 +16,7 @@ const UNKNOWN_TELEMETRY_VALUE = 'unknown';
 const ANALYTICS_CONSENT_STORAGE_KEY = 'aglit_analytics_consent';
 /** Values that are code-defined or random pseudonymous ids; every other string is redacted. */
 const GA4_UNREDACTED_KEYS = new Set([
-  'analytics_platform', 'analytics_surface', 'desktop_os', 'desktop_app_version_id', 'send_to',
+  'analytics_platform', 'analytics_surface', 'desktop_app_version_id', 'send_to',
   'page_title', 'page_path', 'page_location', 'page_referrer', 'route',
   'employee_id', 'session_id', 'chat_session_id', 'tool_execution_id',
 ]);
@@ -157,7 +157,6 @@ class AnalyticsService {
   private page = analyticsPage(typeof window === 'undefined' ? '/' : window.location.pathname);
   private readonly isDev = Boolean(import.meta.env?.DEV);
   private readonly gaSessionId = Math.floor(Date.now() / 1000);
-  private readonly desktopOs = this.resolveDesktopOs();
   private desktopAppVersionId = UNKNOWN_TELEMETRY_VALUE;
   private desktopAppVersionLookupStarted = false;
 
@@ -271,24 +270,47 @@ class AnalyticsService {
     return fallback;
   }
 
-  private resolveDesktopOs(): string {
-    if (typeof window === 'undefined') {
-      return UNKNOWN_TELEMETRY_VALUE;
+  private addOsDimensions(payload: AnalyticsPayload, platform: AnalyticsPlatform): void {
+    // Event callers cannot supply their own values, even when analytics defaults to opt-out.
+    delete payload.desktop_os;
+    delete payload.os_family;
+    delete payload.os_major;
+    if (readStoredConsent() !== 'granted' || browserPrivacySignalOptOut()) return;
+
+    payload.os_major = UNKNOWN_TELEMETRY_VALUE;
+    if (platform === 'ios' || platform === 'android') {
+      payload.os_family = platform;
+      return;
     }
 
-    const electronPlatform = (window as any).electronAPI?.platform;
-    if (typeof electronPlatform === 'string' && electronPlatform.trim().length > 0) {
-      return this.normalizeTelemetryValue(electronPlatform.toLowerCase());
+    const bridge = window.electronAPI;
+    const os = bridge?.platform;
+    if (os === 'darwin' || os === 'win32' || os === 'linux') {
+      payload.desktop_os = os;
+      payload.os_family = os === 'darwin' ? 'macos' : os === 'win32' ? 'windows' : 'linux';
+      if (os === 'linux') return; // The kernel release is not a distribution version.
+      try {
+        const major = bridge.getOsMajorVersion?.();
+        if (typeof major === 'number' && Number.isInteger(major) && major > 0 && major <= 99) {
+          // Windows 10 and 11 both report NT 10. Never infer the marketing release.
+          payload.os_major = os === 'win32' ? 'nt_' + major : String(major);
+        }
+      } catch {
+        // Older or unavailable native bridges leave the version unknown.
+      }
+      return;
     }
 
-    const uaDataPlatform = (navigator as any)?.userAgentData?.platform;
-    if (typeof uaDataPlatform === 'string' && uaDataPlatform.trim().length > 0) {
-      return this.normalizeTelemetryValue(uaDataPlatform.toLowerCase());
-    }
-
-    return this.normalizeTelemetryValue(
-      (navigator.platform || navigator.userAgent || '').toLowerCase()
-    );
+    // Browser versions can be frozen or reduced. Use only a coarse family.
+    const nav = navigator as Navigator & { userAgentData?: { platform?: string } };
+    const hint = nav.userAgentData?.platform || nav.userAgent || nav.platform || '';
+    if (/android/i.test(hint)) payload.os_family = 'android';
+    else if (/iphone|ipad|ipod|\bios\b/i.test(hint)) payload.os_family = 'ios';
+    else if (/cros|chrome os/i.test(hint)) payload.os_family = 'chromeos';
+    else if (/windows|win32|win64/i.test(hint)) payload.os_family = 'windows';
+    else if (/mac/i.test(hint)) payload.os_family = 'macos';
+    else if (/linux/i.test(hint)) payload.os_family = 'linux';
+    else payload.os_family = UNKNOWN_TELEMETRY_VALUE;
   }
 
   private ensureDesktopAppVersion() {
@@ -563,7 +585,6 @@ class AnalyticsService {
       analytics_platform: platform,
       analytics_surface: surface,
       is_mobile_embed: MOBILE_ANALYTICS_PLATFORMS.has(platform) ? 1 : 0,
-      desktop_os: this.desktopOs,
       desktop_app_version_id: this.desktopAppVersionId,
       // Force valid GA4 session controls to avoid silent drops from invalid sid values.
       session_id: this.gaSessionId,
@@ -575,6 +596,7 @@ class AnalyticsService {
       page_referrer: this.baseUrl,
       ...(params?.route !== undefined ? { route: this.page.page_path } : {}),
     });
+    this.addOsDimensions(payload, platform);
     if (sendToId) {
       payload.send_to = sendToId;
     }
