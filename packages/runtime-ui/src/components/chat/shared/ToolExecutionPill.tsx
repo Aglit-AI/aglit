@@ -1,7 +1,7 @@
 import React, { memo } from 'react';
 
 import type { SessionPausedAction, ToolExecutionRecord } from '@aglit-ai/types';
-import { AlertCircle, Clock, Hourglass, Loader2 } from 'lucide-react';
+import { AlertCircle, Clock, Hourglass } from 'lucide-react';
 
 import { WaitPillLabel, isWaitPreviewExecution } from '../text/WaitPreviewBadge';
 import { isComposerDeliveryExecution } from '../timelineModel';
@@ -171,7 +171,7 @@ export const ToolExecutionPill = memo(function ToolExecutionPill({
       ) : visualState?.timedOut ? (
         <Clock size={12} className="text-[var(--aglit-color-warning)]" aria-hidden="true" />
       ) : showLoadingState ? (
-        <Loader2 size={12} className="animate-spin text-[var(--aglit-color-warning)]" aria-hidden="true" />
+        <Hourglass size={12} className="text-[var(--aglit-color-warning)]" aria-hidden="true" />
       ) : null}
     </>
   );
