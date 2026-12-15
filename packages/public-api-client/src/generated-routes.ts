@@ -738,6 +738,22 @@ export interface GeneratedPublicApiRoutes {
   "saved": boolean;
 };
   };
+  '/users/me/oauth/google/mailbox': {
+    input: {
+  "oauthClientId": string;
+  "authorizationCode"?: string;
+  "redirectUri"?: string;
+  "refreshToken"?: string;
+  "email"?: string;
+};
+    output: {
+  "email": string;
+  "accessToken": string;
+  "refreshToken"?: string;
+  "expiresIn": number;
+  "scopes": string[];
+};
+  };
   '/users/me/opened-chats': {
     input: {} | {
   "chats": components['schemas']['PublicApiOpenedChat'][];
@@ -2131,6 +2147,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     target: 'api',
     responseKind: 'json',
     requestBodyKeys: ["projectId","projectName"],
+  },
+  '/users/me/oauth/google/mailbox': {
+    pathTemplate: '/users/me/oauth/google/mailbox',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: ["oauthClientId","authorizationCode","redirectUri","refreshToken","email"],
   },
   '/users/me/opened-chats': {
     pathTemplate: '/users/me/opened-chats',

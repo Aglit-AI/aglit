@@ -4388,6 +4388,41 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/GenericObject'
+  /api/users/me/oauth/google/mailbox:
+    post:
+      operationId: post_api_users_me_oauth_google_mailbox
+      summary: Connect or refresh a Gmail mailbox for the signed-in user
+      description: Exchanges a Google code or refresh grant without creating an Aglit account or session.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [oauthClientId]
+              properties:
+                oauthClientId: { type: string }
+                authorizationCode: { type: string }
+                redirectUri: { type: string }
+                refreshToken: { type: string }
+                email: { type: string }
+      responses:
+        '200':
+          description: Google mailbox authorization for local storage
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [email, accessToken, expiresIn, scopes]
+                properties:
+                  email: { type: string }
+                  accessToken: { type: string }
+                  refreshToken: { type: string }
+                  expiresIn: { type: number }
+                  scopes:
+                    type: array
+                    items: { type: string }
   /api/users/oauth/meta/exchange:
     post:
       operationId: post_api_users_oauth_meta_exchange

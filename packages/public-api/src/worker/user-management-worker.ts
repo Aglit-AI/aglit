@@ -3217,6 +3217,51 @@ const sanitizeTelemetryLog = (log: unknown): TelemetryLogInput | null => {
   };
 };
 
+// A mailbox is a Google integration owned by the signed-in Aglit user.
+// Never provision the mailbox as a user or issue an Aglit session for it.
+app.post('/me/oauth/google/mailbox', requireAuth, async c => {
+  const context = c.get('authContext');
+  if (context?.source !== 'session' || context.isImpersonating) {
+    return c.json({ error: 'Account session required' }, 403);
+  }
+  c.header('Cache-Control', 'no-store');
+  const body = await c.req.json<Record<string, unknown>>().catch(() => null);
+  if (!body || typeof body !== 'object' || Array.isArray(body) ||
+      Object.keys(body).some(key => !['oauthClientId', 'authorizationCode', 'redirectUri', 'refreshToken', 'email'].includes(key)) ||
+      Object.values(body).some(value => typeof value !== 'string' || !value.trim()) ||
+      typeof body.oauthClientId !== 'string') {
+    return c.json({ error: 'Invalid mailbox request' }, 400);
+  }
+  const { authorizationCode, redirectUri, refreshToken, email } = body;
+  const credentials = resolveGoogleLoginOauthCredentials(c.env, body.oauthClientId, 'gmail_send');
+  if (!credentials) return c.json({ error: 'Gmail client unavailable' }, 503);
+  const auth = c.get('authService');
+  try {
+    const exchange = typeof authorizationCode === 'string' && typeof redirectUri === 'string' &&
+      isAllowedOauthRedirectUri(redirectUri, c.env) && refreshToken === undefined;
+    const refresh = typeof refreshToken === 'string' && typeof email === 'string' &&
+      authorizationCode === undefined && redirectUri === undefined;
+    if (!exchange && !refresh) return c.json({ error: 'Invalid mailbox grant' }, 400);
+    const grant = exchange
+      ? await auth.exchangeCodeForToken(authorizationCode, credentials.clientId, credentials.clientSecret, redirectUri)
+      : await auth.refreshAccessToken(refreshToken as string, credentials.clientId, credentials.clientSecret);
+    if (!grant?.accessToken) return c.json({ error: 'Google authorization failed' }, 401);
+    const identity = 'userInfo' in grant ? grant.userInfo : await auth.verifyGoogleApiAccessToken(grant.accessToken);
+    const address = identity?.verified_email === true && normalizeEmailAddress(identity.email);
+    if (!address || (typeof email === 'string' && normalizeEmailAddress(email) !== address)) {
+      return c.json({ error: 'Mailbox identity mismatch' }, 403);
+    }
+    const scopes = grant.scopes ?? [];
+    if (!scopes.includes('https://www.googleapis.com/auth/gmail.send')) {
+      return c.json({ error: 'Gmail access was not granted' }, 403);
+    }
+    return c.json({ email: address, accessToken: grant.accessToken, refreshToken: grant.refreshToken,
+      expiresIn: grant.expiresIn ?? 3600, scopes });
+  } catch {
+    return c.json({ error: 'Gmail authorization unavailable' }, 502);
+  }
+});
+
 // POST /oauth/meta/exchange - Exchange Meta/Facebook OAuth code for Graph token (server-side)
 app.post('/oauth/meta/exchange', async c => {
   try {
