@@ -186,7 +186,13 @@ export const useRemoteScopeStore = create<RemoteScopeState>(set => ({
       if (!isContextCompatibleWithScope(normalized, nextScope)) {
         return current;
       }
-      const nextContext = normalized;
+      // A failed or partial auth response carries no account. It must not erase this
+      // device's remembered context; sign-out clears it through the cache epoch.
+      const remembered = deviceId ? contextByDevice.get(deviceId) : undefined;
+      const nextContext = remembered && !normalized?.authenticatedEmail
+        ? { ...remembered, ...Object.fromEntries(Object.entries(normalized ?? {}).filter(([, value]) => value !== undefined)),
+          authenticatedEmail: remembered.authenticatedEmail }
+        : normalized;
       appliedContext = nextContext;
       const contextDeviceId = nextContext?.deviceId?.trim() || deviceId;
       if (nextContext && contextDeviceId && nextContext.authenticatedEmail) contextByDevice.set(contextDeviceId, nextContext);
