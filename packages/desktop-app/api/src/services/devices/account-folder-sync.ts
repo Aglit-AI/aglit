@@ -78,7 +78,13 @@ function canonicalFolderSource(scope:FolderSyncScope,folder:Folder,group:Group,e
 /** Account metadata selects membership; file bytes use only sealed device transport. */
 export class AccountFolderSync {
   error?:string;
-  private cache?:{owner:string;session:string;at:number;registry:Registry};
+  private cache?:{owner:string;session:string;device:string;at:number;registry:Registry};
+  private pendingSnapshot?: {owner:string;session:string;device:string;read:Promise<Registry>};
+
+  private invalidateSnapshot() {
+    this.cache = undefined;
+    this.pendingSnapshot = undefined;
+  }
   // Last verified catalog from each enrolled peer. Persisted per owner so a restart,
   // sleep or network change does not forget followed projects until every source
   // answers again; each entry stays bound to the source's identity fingerprint and
@@ -164,7 +170,7 @@ export class AccountFolderSync {
   }
   /** Tells this account's computers to re-read catalogs. The notice carries no data. */
   private async announceChange(){
-    this.cache=undefined;
+    this.invalidateSnapshot();
     try{
       const owner=await currentModelOwner(this.storage);
       const response=await fetch(new URL('/api/users/me/folder-sync/changed',getPublicApiBaseUrl()),{method:'POST',
@@ -176,8 +182,32 @@ export class AccountFolderSync {
    * from this computer's registrations and the catalogs its enrolled computers sealed to it. */
   async snapshot(force=false):Promise<Registry>{
     const owner=await currentModelOwner(this.storage);
-    if(!force&&this.cache?.owner===owner.ownerId&&this.cache.session===owner.sessionId&&Date.now()-this.cache.at<15000)return this.cache.registry;
-    const device=getLocalSessionDeviceId(),identity=await readRemoteDeviceIdentity(this.storage.userDataPath);
+    const device = getLocalSessionDeviceId();
+    const scope = {owner:owner.ownerId, session:owner.sessionId, device};
+    const matches = (value: typeof scope) => value.owner === scope.owner &&
+      value.session === scope.session && value.device === device;
+    if (!force && this.cache && matches(this.cache) && Date.now()-this.cache.at < 15000)
+      return this.cache.registry;
+
+    // Each mount rechecks authorization every second. After an expiry, share
+    // the inventory build, not the per-mount source, key or policy decision.
+    const pending = this.pendingSnapshot;
+    if (!force && pending && matches(pending)) return pending.read;
+    this.invalidateSnapshot();
+    const entry = {...scope, read:this.buildSnapshot(scope.owner, scope.session, device)};
+    this.pendingSnapshot = entry;
+    try {
+      const registry = await entry.read;
+      // A newer forced read or an invalidation owns the next cache entry.
+      if (this.pendingSnapshot === entry) this.cache = {...scope, at:Date.now(), registry};
+      return registry;
+    } finally {
+      if (this.pendingSnapshot === entry) this.pendingSnapshot = undefined;
+    }
+  }
+
+  private async buildSnapshot(ownerId:string, sessionId:string, device:string):Promise<Registry>{
+    const identity=await readRemoteDeviceIdentity(this.storage.userDataPath);
     const roster=await readEnrolledAccountDevices(this.storage, undefined, { view: 'enrollment' });
     // Same rule the account service applied: only computers enrolled by this account.
     // Another member's computer in a shared team never sees or vouches for projects.
@@ -191,7 +221,7 @@ export class AccountFolderSync {
     }
     if(!devices.some(d=>d.device_id===device&&d.identity_fingerprint===identity.fingerprint))throw Error('Original enrolled account computer required');
     const enrolled=new Map(devices.map(d=>[d.device_id,d.identity_fingerprint]));
-    await this.loadPeers(owner.ownerId);
+    await this.loadPeers(ownerId);
     const groups=new Map<string,Group>();
     // Two computers can hold one project id (a copy left by the replication era).
     // One computer's removal must not delete the project the other still shares.
@@ -201,7 +231,7 @@ export class AccountFolderSync {
       groups.set(group.id,group);
     };
     for(const [peer,known] of this.peers){
-      if(known.owner!==owner.ownerId||!enrolled.has(peer))continue;
+      if(known.owner!==ownerId||!enrolled.has(peer))continue;
       // A computer vouches only for projects whose original source it is.
       for(const group of known.groups)if(group.source.device_id===peer&&group.source.identity_fingerprint===enrolled.get(peer))put(group);
     }
@@ -209,8 +239,8 @@ export class AccountFolderSync {
     const registry:Registry={groups:[...groups.values()],devices,
       teams:[...teams].map(([team_id,device_ids])=>({team_id,device_ids}))};
     const current=await currentModelOwner(this.storage);
-    if(current.ownerId!==owner.ownerId||current.sessionId!==owner.sessionId)throw Error('Synchronization account changed');
-    this.cache={owner:owner.ownerId,session:owner.sessionId,at:Date.now(),registry};return registry;
+    if(current.ownerId!==ownerId||current.sessionId!==sessionId||getLocalSessionDeviceId()!==device)throw Error('Synchronization account changed');
+    return registry;
   }
   /** Reads each online enrolled computer's catalog over the encrypted private device
    * channel. Returns the computers that answered; their catalogs are authoritative. */
@@ -255,7 +285,7 @@ export class AccountFolderSync {
     await Promise.all([worker(),worker(),worker(),worker()]);
     for(const id of [...this.peers.keys()])if(!registry.devices.some(d=>d.device_id===id))this.peers.delete(id);
     await this.savePeers(owner.ownerId);
-    this.cache=undefined;
+    this.invalidateSnapshot();
     return answered;
   }
   /** Served to an enrolled computer of this account over the encrypted device channel:
@@ -657,7 +687,7 @@ export class AccountFolderSync {
         clearInterval(grantRenewal);
         grantRenewal = undefined;
         startFallback();
-        this.cache = undefined;
+        this.invalidateSnapshot();
         refreshFolders();
         if (scope !== undefined) refreshProviders();
         scope = notice.scope;
