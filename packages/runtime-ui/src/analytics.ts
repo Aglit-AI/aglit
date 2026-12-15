@@ -121,6 +121,32 @@ function redactProviderErrorText(text: string | undefined): string {
     .trim();
 }
 
+/** Codes such as rate_limit_exceeded or ECONNRESET; anything looser is dropped. */
+function strictErrorCode(code: string | undefined): string | undefined {
+  const value = code?.trim();
+  return value && /^[A-Za-z0-9_.:-]{1,60}$/.test(value) && !/\d{5,}/.test(value) ? value : undefined;
+}
+
+/**
+ * A fixed error class for analytics. Error text is never sent: it can quote prompts,
+ * file names, account names or other people's data.
+ */
+export function analyticsErrorClass(text: string | undefined): string | undefined {
+  if (!text) return undefined;
+  const t = text.toLowerCase();
+  if (/quota|insufficient|billing|credit/.test(t)) return 'quota';
+  if (/rate.?limit|too many requests|\b429\b/.test(t)) return 'rate_limit';
+  if (/timed? ?out|timeout|deadline/.test(t)) return 'timeout';
+  if (/unauthori[sz]ed|unauthenticated|sign.?in|log.?in|token|\b401\b|credential/.test(t)) return 'auth';
+  if (/forbidden|permission|denied|not allowed|\b403\b/.test(t)) return 'permission';
+  if (/not found|\b404\b|enoent|no such/.test(t)) return 'not_found';
+  if (/cancel|abort|interrupt/.test(t)) return 'cancelled';
+  if (/network|econn|enotfound|socket|fetch failed|offline|dns/.test(t)) return 'network';
+  if (/invalid|malformed|bad request|\b400\b|validation|schema/.test(t)) return 'invalid_request';
+  if (/overload|unavailable|internal|\b5\d\d\b/.test(t)) return 'server';
+  return 'other';
+}
+
 class AnalyticsService {
   private baseUrl = DESKTOP_ANALYTICS_BASE_URL;
   private isEnabled = true;
@@ -732,7 +758,8 @@ class AnalyticsService {
       type: 'event',
       name: eventName,
       timestamp: Date.now(),
-      url: window.aglit_location?.href || `${this.baseUrl}/home`,
+      // Origin only: in-app routes can carry chat, task or file identifiers.
+      url: this.baseUrl,
     };
 
     if (this.isCloudflareAnalyticsEnabled && this.isPrivacyAllowed()) {
@@ -787,7 +814,7 @@ class AnalyticsService {
       tool_execution_id: options?.toolExecutionId,
       requires_approval: options?.requiresApproval ? 1 : 0,
       is_error: options?.isError ? 1 : 0,
-      error_message: options?.errorMessage?.slice(0, 100),
+      error_class: analyticsErrorClass(options?.errorMessage),
     });
   }
 
@@ -825,9 +852,10 @@ class AnalyticsService {
       hostname === '::1' ||
       hostname.endsWith('.local');
 
-    // Domain only: paths of sites the agent visits can name people, documents or accounts.
+    // No domain or path: the sites an agent visits can reveal a person's accounts, health,
+    // finances or employer. Only the scheme and whether it was a local address are counted.
+    void domain;
     this.sendToGtag('browser_visited', {
-      website_domain: isLocalhost ? 'localhost' : domain.slice(0, 120),
       website_scheme: scheme.slice(0, 20),
       is_localhost: isLocalhost ? 1 : 0,
       tool_id: options.toolId?.slice(0, 120),
@@ -862,16 +890,14 @@ class AnalyticsService {
     if (!this.isEnabled) return;
 
     const category = errorType === 'provider_quota_exceeded' ? errorType : 'provider_error';
-    const errorText = redactProviderErrorText(options?.message || options?.detail || options?.errorReason);
+    const errorClass = analyticsErrorClass(options?.message || options?.detail || options?.errorReason);
     this.sendToGtag('provider_error', {
       error_type: category,
       provider_name: provider.slice(0, 40),
       model_name: options?.model?.slice(0, 60),
       error_status: options?.errorStatus,
-      error_code: redactProviderErrorText(options?.errorCode).slice(0, 100) || undefined,
-      error_message: errorText.slice(0, 100) || undefined,
-      error_message_2: errorText.slice(100, 200) || undefined,
-      error_message_3: errorText.slice(200, 300) || undefined,
+      error_code: strictErrorCode(options?.errorCode),
+      error_class: errorClass,
     });
 
     if (isAnalyticsDebugLoggingEnabled()) {
@@ -967,7 +993,7 @@ class AnalyticsService {
       session_id: options.sessionId,
       tool_execution_id: options.toolExecutionId?.slice(0, 120),
       duration_ms: options.durationMs,
-      error_message: options.errorMessage?.slice(0, 100),
+      error_class: analyticsErrorClass(options.errorMessage),
     });
   }
 
@@ -1043,7 +1069,7 @@ class AnalyticsService {
       action,
       tool_count: options?.toolCount,
       employee_id: options?.employeeId,
-      error_message: options?.errorMessage?.slice(0, 100),
+      error_class: analyticsErrorClass(options?.errorMessage),
     });
   }
 
@@ -1065,7 +1091,7 @@ class AnalyticsService {
       action,
       tunnel_provider: options?.tunnelProvider,
       employee_id: options?.employeeId,
-      error_message: options?.errorMessage?.slice(0, 100),
+      error_class: analyticsErrorClass(options?.errorMessage),
     });
   }
 
