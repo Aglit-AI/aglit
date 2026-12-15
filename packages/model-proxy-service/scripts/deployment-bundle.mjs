@@ -12,7 +12,7 @@ function policyPackage(root) {
   } }) + '\n';
 }
 
-function builtFiles(root) {
+function builtFiles(root, outputRoot = root) {
   const files = {};
   const collect = (directory, prefix) => {
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
@@ -22,9 +22,9 @@ function builtFiles(root) {
       else throw new Error('Built model runtime must contain only regular files.');
     }
   };
-  collect(join(root, 'packages/model-proxy-service/dist/src'), 'src');
-  collect(join(root, 'packages/host-setup-shared/dist/native'), 'shared-native');
-  collect(join(root, 'packages/host-setup-shared/dist/contracts'), 'shared-built-contracts');
+  collect(join(outputRoot, 'packages/model-proxy-service/dist/src'), 'src');
+  collect(join(outputRoot, 'packages/host-setup-shared/dist/native'), 'shared-native');
+  collect(join(outputRoot, 'packages/host-setup-shared/dist/contracts'), 'shared-built-contracts');
   for (const name of sharedContractFiles)
     files['shared-contracts/' + name] = createHash('sha256').update(readFileSync(join(root, 'packages/host-setup-shared/src/contracts', name))).digest('hex');
   for (const name of policyFiles)
@@ -38,9 +38,9 @@ export function writeBuildManifest(root, sourceCommit) {
   writeFileSync(join(root, 'packages/model-proxy-service/dist/build-source.json'), JSON.stringify({ sourceCommit, files }) + '\n');
 }
 
-export function verifyBuildManifest(root, sourceCommit) {
-  const manifest = JSON.parse(readFileSync(join(root, 'packages/model-proxy-service/dist/build-source.json'), 'utf8'));
-  const files = builtFiles(root);
+export function verifyBuildManifest(root, sourceCommit, outputRoot = root) {
+  const manifest = JSON.parse(readFileSync(join(outputRoot, 'packages/model-proxy-service/dist/build-source.json'), 'utf8'));
+  const files = builtFiles(root, outputRoot);
   if (!sourceCommit || manifest.sourceCommit !== sourceCommit ||
       Object.keys(files).length !== Object.keys(manifest.files || {}).length ||
       Object.entries(files).some(([name, hash]) => manifest.files[name] !== hash)) {

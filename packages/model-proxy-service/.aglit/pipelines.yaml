@@ -1,6 +1,6 @@
 version: 1
 name: Agle model proxy
-# Agle builds the service and its shared runtime on the physical host.
+# Brian builds the service and shared runtime. Agle pulls the compiled outputs over SSH.
 # Include the model pool reader in public-api and the repository build inputs.
 # Unrelated Desktop and web changes should not start another model build.
 watch:
@@ -28,7 +28,7 @@ stages:
   - id: build
     name: Build source-bound model service
     command: pnpm run build
-    employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
+    employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
   - id: staging
     name: Verify Agle release admission
     command: pnpm run deploy:check-agle

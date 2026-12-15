@@ -1,4 +1,5 @@
 // Agle's Production tunnel terminates at a loopback listener on this physical host.
+import { importBuild } from './build-handoff.mjs';
 import { execFileSync } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import { homedir } from 'node:os';
@@ -23,6 +24,9 @@ if (homedir() !== '/Users/allen' || execFileSync('/usr/sbin/scutil', ['--get', '
     waiting = true;
     await delay(15_000);
   }
+}
+if (process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT) {
+  importBuild(fileURLToPath(new URL('../../../', import.meta.url)));
 }
 const env = { ...process.env, MODEL_PROXY_DEPLOY_HOST: '127.0.0.1', MODEL_PROXY_DEPLOY_USER: 'allen',
   MODEL_PROXY_DEPLOY_SERVICE_DIR: '/Users/allen/aglit-model-proxy-service' };
