@@ -1,4 +1,5 @@
 import { analyticsPage } from '../../../shared-ui/src/utils/analyticsPage';
+import { takeInstallerReport } from './installerReport';
 import { isLocalWebAppHost } from '../config';
 
 const GA_MEASUREMENT_ID = 'GT-KV6X9CD6';
@@ -193,6 +194,7 @@ export const hasBrowserPrivacySignal = (): boolean => {
 };
 
 let analyticsLoaded = false;
+let setupReport = takeInstallerReport();
 let identityHydrated = false;
 let anonymousIdCache: string | null = null;
 let currentUserId: string | null = null;
@@ -586,11 +588,17 @@ const loadGoogleAnalytics = (): void => {
   window.gtag('js', new Date());
   analyticsLoaded = true;
   applyIdentityToAnalytics(true);
+  const report = setupReport;
+  setupReport = undefined;
+  if (report && /^\/download\/?$/.test(window.location.pathname)) {
+    trackEvent(report.event, report.params);
+  }
   startAutoTracking();
   registerPageContext();
 };
 
 const clearAnalyticsIdentity = () => {
+  if (getConsentStatus() === 'denied') setupReport = undefined;
   currentUserId = null;
   identityHydrated = false;
   removeStorageValue(USER_ID_STORAGE_KEY);
@@ -632,6 +640,7 @@ export const setConsentStatus = (status: 'granted' | 'denied'): void => {
   }
 
   if (effective === 'denied') {
+    setupReport = undefined;
     clearAnalyticsIdentity();
     return;
   }

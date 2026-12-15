@@ -421,8 +421,27 @@ function refreshBootstrapShims() {
   return refreshed;
 }
 
-// The standalone installer runs before Desktop consent or analytics exists.
-// Keep this local. Only constant stage names and allowlisted outcomes reach stderr.
+// No network calls or browser launches from the installer. Only fixed categories
+// go into the optional link. The website applies its own analytics consent.
+function setupReportPlatform() {
+  const family = {darwin: 'macos', win32: 'windows', linux: 'linux'}[process.platform] || 'other';
+  let major = 'unknown';
+  try {
+    const [version, , build] = os.release().split('.').map(Number);
+    if (family === 'windows' && version === 10 && build > 0) {
+      major = build >= 22000 ? 'nt_10_22000_plus' : 'nt_10_pre_22000';
+    } else if (family === 'windows' && version > 0 && version < 100) major = 'nt_' + version;
+    else if (family === 'linux' && version > 0 && version < 100) major = 'kernel_' + version;
+    else if (family === 'macos') {
+      const product = require('node:child_process').execFileSync('/usr/bin/sw_vers', ['-productVersion'],
+        {encoding: 'utf8', timeout: 1000, stdio: ['ignore', 'pipe', 'ignore']}).split('.')[0];
+      if (/^[1-9]\d?$/.test(product)) major = 'mac_' + product;
+    }
+  } catch { /* Reporting must not replace the original setup error. */ }
+  const arch = process.arch === 'ia32' ? 'x86' : ['arm64', 'x64'].includes(process.arch) ? process.arch : 'other';
+  return [family, major, arch].join('.');
+}
+
 function reportInstallIssue(stage, error) {
   const platform = process.platform === 'win32' ? 'WIN' : process.platform === 'darwin' ? 'MAC' : 'OTHER';
   const hints = {
@@ -448,6 +467,7 @@ function reportInstallIssue(stage, error) {
     BROWSER: 'Check Chrome and the browser extension, then retry browser setup.',
     VERIFY: 'Check Desktop status and permissions, then resume setup.',
   };
+  if (!Object.hasOwn(hints, stage)) return;
   let outcome = 'FAILED', hint = hints[stage];
   if (error === undefined) outcome = 'PENDING';
   else if (error.code === 'ENOSPC') {
@@ -470,7 +490,18 @@ function reportInstallIssue(stage, error) {
   } else if (error.message?.startsWith('This verified Windows release is unsigned.')) {
     outcome = 'UNSIGNED'; hint = 'Windows release approval is required. Use interactive setup to review the prompt or wait for a signed release.';
   }
-  process.stderr.write('aglit: [AGLIT-' + platform + '-' + stage + '-' + outcome + '] ' + hint + ' If reporting, share only the bracketed code.\n');
+  if (stage === 'PLATFORM') {
+    if (!['darwin', 'win32'].includes(process.platform)) outcome = 'UNSUPPORTED_OS';
+    else if (process.arch !== (process.platform === 'darwin' ? 'arm64' : 'x64')) outcome = 'UNSUPPORTED_ARCH';
+  }
+  process.stderr.write('aglit: [AGLIT-' + platform + '-' + stage + '-' + outcome + '] ' + hint + '\n');
+  if (process.stderr.isTTY) {
+    const channel = require.main === module ? process.argv[3] : process.env.AGLIT_CLI_ENVIRONMENT;
+    if (channel === 'dev') return;
+    const site = channel === 'staging' ? 'https://staging.aglit.ai' : 'https://aglit.ai';
+    process.stderr.write('Optional setup help (shares code, OS version and CPU type with Google Analytics only if you allow analytics):\n' +
+      site + '/download/#setup=' + setupReportPlatform() + '.' + stage + '.' + outcome + '\n');
+  }
 }
 
 // One bootstrap per standalone process. Keep the installer entry marker intact.
