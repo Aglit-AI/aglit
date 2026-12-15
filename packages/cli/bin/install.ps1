@@ -3,6 +3,8 @@ param([ValidateSet('production', 'staging')][string]$Channel = 'production')
 & {
     param([string]$Channel)
     $ErrorActionPreference = 'Stop'
+    # Windows PowerShell 5.1 repaints progress for each download buffer.
+    $ProgressPreference = 'SilentlyContinue'
     $architecture = $env:PROCESSOR_ARCHITEW6432
     if (!$architecture) { $architecture = $env:PROCESSOR_ARCHITECTURE }
     if ($architecture -ne 'AMD64') { throw 'Aglit Computer Use currently requires Windows x64.' }
@@ -50,8 +52,10 @@ param([ValidateSet('production', 'staging')][string]$Channel = 'production')
             throw 'Aglit could not install the command. Check your connection and run the installer again.'
         } else {
             $cmd = Join-Path $work "$command.cmd"
-            [IO.File]::WriteAllText($cmd, "@echo off" + [Environment]::NewLine +
-                ('"{0}" "{1}" %*' -f $node.Replace('%', '%%'), $launcher.Replace('%', '%%')) + [Environment]::NewLine)
+            # cmd.exe reads batch files in the console code page. Keep the file
+            # ASCII and let cmd expand the profile directory at run time.
+            $line = '"%~dp0..\{0}\node-{1}.exe" "%~dp0..\{0}\{2}.cjs" %*' -f $Channel, $version, $command
+            [IO.File]::WriteAllLines($cmd, [string[]]@('@echo off', 'setlocal DisableDelayedExpansion', $line), [Text.Encoding]::ASCII)
             Move-Item -LiteralPath $cmd -Destination (Join-Path $bin "$command.cmd") -Force
             $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
             if (($userPath -split ';') -notcontains $bin) {
