@@ -6,6 +6,10 @@ const { spawn } = require('node:child_process');
 const { once } = require('node:events');
 const { setTimeout: delay } = require('node:timers/promises');
 const EJECT_TIMEOUT_MS = 15_000;
+// The managed login has two 30 s Expect prompts. Its final wait can still
+// hang after either timeout or a dropped tunnel (Milly, December 8-14).
+const MANAGED_LOGIN_TIMEOUT_MS = 75_000;
+const LOGIN_STOP_GRACE_MS = 3_000;
 // SMB logins tried over one live SSH forward before the worker opens a new tunnel,
 // and how long a mount must hold before its drop counts as a fresh failure.
 const SAME_TUNNEL_MOUNTS = 3;
@@ -183,9 +187,32 @@ async function mountProject(args, port, share, user, secretFile, reuseDirectory)
       // Keep mount_smbfs's last words: a bare exit status hides auth, protocol and encryption failures.
       let mountError = '';
       mount.stderr.on('data', chunk => { mountError = (mountError + chunk).slice(-400); process.stderr.write(chunk); });
-      const mountDone = once(mount, 'close');
-      const result = await Promise.race([mountDone, closed.then(() => { mount?.kill(); return mountDone; })]);
-      mount = undefined;
+      const login = mount;
+      let forceStop;
+      const stopLogin = () => {
+        if (forceStop || login.exitCode !== null || login.signalCode !== null) return;
+        login.kill('SIGTERM');
+        // Expect can ignore SIGTERM while waiting for mount_smbfs. Target
+        // only this attempt, never a later retry or the worker process group.
+        forceStop = setTimeout(() => {
+          if (login.exitCode === null && login.signalCode === null) login.kill('SIGKILL');
+        }, LOGIN_STOP_GRACE_MS);
+        forceStop.unref();
+      };
+      const mountDone = once(login, 'close');
+      ssh.once('close', stopLogin);
+      if (!forwardUp()) stopLogin();
+      // Interactive mounts may wait for user input. Bound only unattended logins.
+      const deadline = password ? setTimeout(stopLogin, MANAGED_LOGIN_TIMEOUT_MS) : undefined;
+      let result;
+      try {
+        result = await mountDone;
+      } finally {
+        clearTimeout(deadline);
+        clearTimeout(forceStop);
+        ssh.removeListener('close', stopLogin);
+        mount = undefined;
+      }
       if (result[0] !== 0) {
         const detail = mountError.trim().split('\n').pop().replace(/\/\/\S*@\S*/g, '<share>').slice(0, 160);
         const error = Error('macOS could not mount the encrypted SMB share' + (detail ? ': ' + detail : ''));
