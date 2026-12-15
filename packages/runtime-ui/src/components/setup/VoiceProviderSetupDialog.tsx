@@ -828,6 +828,10 @@ function TTSSettings({
               <div className="space-y-2">
                 {registeredEndpoints.map(endpoint => (
                   <div
+                    role="button"
+                    tabIndex={0}
+                    aria-pressed={selectedEndpointId === endpoint.id}
+                    onKeyDown={e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.currentTarget.click(); } }}
                     key={endpoint.id}
                     className={`
                       flex items-center justify-between p-3 rounded-lg border transition-all cursor-pointer
@@ -997,6 +1001,10 @@ function STTSettings({
               <div className="space-y-2">
                 {registeredEndpoints.map(endpoint => (
                   <div
+                    role="button"
+                    tabIndex={0}
+                    aria-pressed={selectedEndpointId === endpoint.id}
+                    onKeyDown={e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.currentTarget.click(); } }}
                     key={endpoint.id}
                     className={`
                       flex items-center justify-between p-3 rounded-lg border transition-all cursor-pointer
