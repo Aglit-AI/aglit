@@ -33,7 +33,7 @@ export class ChatRoomVoice {
       try {
         const agent = this.agent = new OAuthRealtimeVoice(event => {
           if (this.stopped) return;
-          if (event.type === 'ready') this.room?.ready();
+          if (event.type === 'ready' && this.agent?.callId) this.room?.ready(this.agent.callId);
           this.emit(event);
         }, this.settings, this.scope, this.room.media);
         await agent.start();
@@ -67,10 +67,10 @@ function connectRoom(channel: RTCDataChannel, leadCall: () => void,
   let timeout: ReturnType<typeof setTimeout> | undefined;
   const lost = () => { if (!closed) fail(); };
   const visibility = () => { if (document.hidden) lost(); };
-  const send = (type:string, pcm?:string) => {
+  const send = (type:string, pcm?:string, callId?:string) => {
     if (channel.readyState !== 'open') return lost();
     if (pcm && channel.bufferedAmount > 32768) return;
-    try { channel.send(JSON.stringify({type,pcm})); } catch { lost(); }
+    try { channel.send(JSON.stringify({type,pcm,callId})); } catch { lost(); }
   };
   // Only human tracks feed Voice. Its remote track plays locally through the
   // existing adapter and is forwarded to the other members exactly once.
@@ -163,5 +163,5 @@ function connectRoom(channel: RTCDataChannel, leadCall: () => void,
     if (!closed) emit({ type: 'error', message: cause instanceof Error ? cause.message : 'Unable to open microphone.' });
   });
   return {stop, media:{input:mix.stream,receive:(s:MediaStream)=>publish(s,false)},
-    ready:()=>send('roomReady')};
+    ready:(callId:string)=>send('roomReady', undefined, callId)};
 }
