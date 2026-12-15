@@ -623,6 +623,9 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
 
               return (
                 <div
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.currentTarget.click(); } }}
                   key={`${frame.timestamp}-${idx}`}
                   onClick={() => setCurrentFrameIndex(idx)}
                   className={`flex-shrink-0 cursor-pointer transition-all rounded-md border ${

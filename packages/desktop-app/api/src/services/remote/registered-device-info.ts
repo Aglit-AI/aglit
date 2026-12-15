@@ -290,12 +290,20 @@ const resolveRootStoragePath = (): string => {
   return '/';
 };
 
-export async function getDetailedDeviceInfo(employeeName: string): Promise<{
+function demoComputerName(): string {
+  switch (process.platform) {
+    case 'darwin': return 'MacBook Pro';
+    case 'win32': return 'Windows 11';
+    default: return 'Linux PC';
+  }
+}
+
+export async function getDetailedDeviceInfo(employeeName: string, isDemoComputer = false): Promise<{
   deviceName: string;
   platform: RegisteredDevicePlatform;
   specs: RegisteredDeviceSpecs;
 }> {
-  const baseInfo = getDeviceInfo(employeeName);
+  const baseInfo = getDeviceInfo(isDemoComputer ? demoComputerName() : employeeName);
   let storageGb: number | undefined;
   let storageFreeGb: number | undefined;
 

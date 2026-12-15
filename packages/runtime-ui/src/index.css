@@ -5322,7 +5322,7 @@ html[data-aglit-mobile-layout='true'].aglit-mobile-webview-embed .aglit-new-chat
     padding-top: 0 !important;
   }
 
-  html.aglit-mobile-webview-embed .aglit-new-chat-main-shell > main {
+  html.aglit-mobile-webview-embed .aglit-new-chat-main-shell > .aglit-workspace-content {
     padding-top: 0 !important;
   }
 
@@ -5495,7 +5495,7 @@ html[data-aglit-native-runtime='mobile']:not([data-aglit-mobile-stream-fullscree
   overflow: hidden !important;
 }
 html[data-aglit-native-runtime='mobile']:not([data-aglit-mobile-stream-fullscreen='true'])
-  .aglit-new-chat-main-shell > main {
+  .aglit-new-chat-main-shell > .aglit-workspace-content {
   min-height: 0 !important;
   overflow: hidden !important;
 }

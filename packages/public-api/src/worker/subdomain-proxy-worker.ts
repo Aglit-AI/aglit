@@ -679,20 +679,31 @@ app.all('*', async c => {
       logEvent(c, 'RETIRED_SUBDOMAIN_REDIRECT', {
         hostname,
         subdomainHash: retiredSubdomain,
-        redirectUrl,
+        // Log the destination without its query, which can carry tokens.
+        redirectPath: url.pathname,
       });
       return Response.redirect(redirectUrl, 301);
     }
   }
 
+  // Privacy: never log the client IP, the query string (tokens, emails, invite
+  // codes) or the full referring URL. The referrer is reduced to its origin.
+  const rawReferer = c.req.header('referer');
+  let refererOrigin: string | undefined;
+  if (rawReferer) {
+    try {
+      refererOrigin = new URL(rawReferer).origin;
+    } catch {
+      refererOrigin = undefined;
+    }
+  }
   logEvent(c, 'REQUEST_START', {
     hostname,
     path: url.pathname,
-    query: url.search,
+    hasQuery: url.search.length > 1,
     method: c.req.method,
     userAgent: c.req.header('user-agent'),
-    referer: c.req.header('referer'),
-    ip: c.req.header('cf-connecting-ip'),
+    refererOrigin,
   });
 
   if (

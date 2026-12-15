@@ -358,8 +358,9 @@ export const RemoteFileEditorPage = memo(function RemoteFileEditorPage({
             value={content}
             onChange={event => setContent(event.target.value)}
             spellCheck={false}
-            className="min-h-0 flex-1 resize-none overflow-auto border-0 bg-slate-950 p-4 font-mono text-[13px] leading-6 text-slate-100 outline-none placeholder:text-slate-600"
+            className="min-h-0 flex-1 resize-none overflow-auto border-0 bg-slate-950 p-4 font-mono text-[13px] leading-6 text-slate-100 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-400 placeholder:text-slate-600"
             placeholder="Open a text file to read or edit it."
+            aria-label="File contents"
           />
         </main>
       </div>

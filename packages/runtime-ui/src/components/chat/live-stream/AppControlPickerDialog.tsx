@@ -679,6 +679,9 @@ export const AppControlPickerDialog = memo(function AppControlPickerDialog({
                   className="overflow-hidden rounded-lg border border-slate-700/60 bg-slate-800/40"
                 >
                   <div
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.currentTarget.click(); } }}
                     className="flex cursor-pointer items-center gap-3 px-4 py-3 transition-colors hover:bg-slate-700/40"
                     onClick={() => toggleExpand(app.appId)}
                     aria-expanded={isExpanded}

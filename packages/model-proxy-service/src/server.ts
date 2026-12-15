@@ -1321,6 +1321,21 @@ const recordUsageFromPayload = (metrics: ResponseMetrics, payload: unknown): voi
   }
 };
 
+/** A short machine token such as invalid_request_error, or undefined. Never free text. */
+const logSafeErrorToken = (value: unknown): string | undefined =>
+  typeof value === 'string' && /^[A-Za-z0-9_.:-]{1,60}$/.test(value) ? value : undefined;
+
+/** The provider's error type or code from a JSON error body, without its message. */
+const upstreamErrorType = (body: string): string | undefined => {
+  try {
+    const parsed = JSON.parse(body.trim().slice(0, 200_000)) as Record<string, any>;
+    const error = parsed?.error && typeof parsed.error === 'object' ? parsed.error : parsed;
+    return logSafeErrorToken(error?.type) ?? logSafeErrorToken(error?.code) ?? logSafeErrorToken(error?.status);
+  } catch {
+    return undefined;
+  }
+};
+
 const parseSseBlock = (metrics: ResponseMetrics, block: string): void => {
   const dataLines = block
     .split(/\r?\n/)
@@ -5294,9 +5309,13 @@ const handleProxyRequest = async (
       responseId: responseMetrics.responseId,
       responseCompleted: responseMetrics.responseCompleted || undefined,
       sseEventCount: responseMetrics.sseEventCount || undefined,
-      responseError: responseMetrics.responseError ?? undefined,
-      responseErrorSample:
-        res.statusCode >= 400 ? responseMetrics.textSample.slice(0, 1_000) : undefined,
+      // Error code and type only. Provider error bodies and messages can quote the prompt,
+      // attachments or account details, and this record also carries account ids.
+      responseError: responseMetrics.responseError
+        ? { code: logSafeErrorToken(responseMetrics.responseError.code) ?? null }
+        : undefined,
+      responseErrorType:
+        res.statusCode >= 400 ? upstreamErrorType(responseMetrics.textSample) : undefined,
       usage: responseMetrics.usage,
       upstreamAttempts: attemptMetrics.upstreamAttempts || undefined,
       codexHomeAttempts: attemptMetrics.codexHomeAttempts || undefined,

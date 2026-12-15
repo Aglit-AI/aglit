@@ -43,7 +43,7 @@ these bindings each session; do not substitute a stale renderer's environment.
 
 ## Selecting a development path
 
-Agle is for source authoring and physical-device QA. Run Pipeline builds formerly assigned to Agle on Miki. Do not install or use iOS simulators or Android emulators on Agle.
+Agle is for source authoring and physical-device QA. Run targeted compile checks on the working device in its synced project. Never SSH into Agle to run full type checks, builds or dependency installs. If sync is unavailable, repair the mount. Use the registered package runners for builds. Brian compiles the model proxy and Agle verifies its outputs. Keep Miki free for the demo VM. Do not install or use iOS simulators or Android emulators on Agle.
 
 Lucas is a retired historical target, not an available development device. Do not
 reuse its old Console URLs, employee IDs or offline registrations for validation.

@@ -5577,9 +5577,13 @@ export const en = {
                 'We collect the data necessary to operate, secure, support, and improve Aglit AI, including managed services provided on customer-owned devices:',
               items: {
                 usageData: 'Usage data and interactions with AI agents',
+                accountData: 'Account details such as your name, email address, and workspace membership',
                 systemInfo: 'System information and performance metrics',
                 agentActivities: 'Agent activities, commands, and results',
                 browserData: 'Browser data and automation logs',
+                ipAddresses:
+                  'A shortened IP address when you sign in, approve a device, or use remote access. We keep only the network part (for example 203.0.113.0/24), which shows an approximate location but not your exact connection. It is kept for account security and shown only to you and your workspace administrators',
+                payments: 'Billing details, which are handled by our payment processor; we do not store full card numbers',
                 errorReports: 'Error reports and diagnostic information',
               },
             },
@@ -5598,19 +5602,23 @@ export const en = {
               title: '3. Data Sharing',
               intro: 'We share data only with trusted partners when necessary:',
               items: {
-                modelProviders: 'AI model providers who process agent workloads',
-                vendors: 'Vetted service vendors that support our operations',
+                modelProviders:
+                  'AI model providers you choose or connect: Anthropic (Claude), OpenAI (ChatGPT, Codex, and the OpenAI API), Google (Gemini), xAI (Grok), and Cartesia (voice). They receive the prompts, attachments, files, screenshots, and screen content an agent sends them to complete your task. When you connect your own account with a provider, that provider\'s terms and privacy policy, including how long it keeps data and whether it uses data to train its models, apply to that account; review and adjust those settings with the provider. Models that run locally on your own device do not send this content to a provider',
+                vendors:
+                  'Service providers that run our service on our behalf, including Cloudflare (hosting, networking, and storage), Google (website and app analytics, only with your consent), Stripe (payments), and voice and email delivery providers',
                 lawEnforcement: 'Law enforcement or regulators when legally required',
                 consent: 'Other parties with your explicit consent',
               },
+              noSale:
+                'We do not sell your personal information, and we do not share it for cross-context behavioral (targeted) advertising.',
             },
             analytics: {
               title: '4. Analytics & Cookies',
               intro:
-                'We use Google Analytics 4 (Google tag / gtag.js) to understand how visitors interact with our website and improve product experience.',
+                'With your consent, we use Google Analytics 4 (Google tag / gtag.js) to understand how visitors use our website. Our apps also send limited product usage events, described below, to improve the product.',
               googleTitle: 'Google Analytics',
               googleBody:
-                'Google Analytics collects page views, engagement metrics, click interactions, scroll depth, section visibility, country/city level location, device type, browser, operating system, and referral sources. We use first-party identifiers to measure sessions and product usage.',
+                'Google Analytics collects page views, engagement metrics, click interactions, scroll depth, section visibility, country/city level location, device type, browser, operating system, and referral sources. Google signals and ad personalization are turned off, and we do not use Google Analytics data for advertising.',
               learnMorePrefix: 'For more information, visit',
               googlePolicy: "Google's Privacy Policy",
               learnMoreMiddle: '. You can opt out using the',
@@ -5618,21 +5626,40 @@ export const en = {
               learnMoreSuffix: '.',
               identityHandlingLabel: 'Identity handling:',
               identityHandlingBody:
-                'Before login, we assign a pseudonymous anonymous identifier. After login, we associate analytics events with your authenticated user identifier and keep the anonymous identifier for attribution continuity.',
+                'Only after you opt in, we assign a random pseudonymous identifier. After you sign in, analytics events may carry your internal account identifier, never your name or email address. Analytics events do not include chat content, file paths, or full page addresses with query parameters. If you opt out, the identifier is deleted.',
+              signalsLabel: 'Browser privacy signals:',
+              signalsBody:
+                'We treat Global Privacy Control and Do Not Track as a request to opt out. When your browser sends either signal, analytics stays off and we do not ask you about cookies.',
+              replayLabel: 'Session replay:',
+              replayBody:
+                'We do not use session replay tools that record how you move, click, or type on our website or apps.',
               yourConsentLabel: 'Your Consent:',
               websiteLabel: 'Website:',
               websiteBody:
-                'Analytics is disabled by default on our website. We only enable tracking after you explicitly opt in via our cookie consent dialog in compliance with GDPR.',
+                'Analytics is off by default on our website. No analytics scripts load and no analytics cookies are set until you opt in through our cookie banner or the controls below. Google consent mode defaults to denied.',
               desktopLabel: 'Desktop App & Managed Device Software:',
               desktopBody:
-                'If you download and install the Aglit AI desktop application, or if we operate Aglit AI software as part of a managed service for a customer-owned device, we may collect usage analytics and diagnostic information to operate, secure, support, and improve the product.',
+                'If you download and install the Aglit AI desktop application, or if we operate Aglit AI software as part of a managed service for a customer-owned device, we may collect usage analytics and diagnostic information to operate, secure, support, and improve the product. App analytics respect browser privacy signals and, in regions that require consent, stay off until you opt in. App analytics events do not include chat content, the websites an agent visits, page addresses, or the text of error messages; errors are reported only as a general category such as timeout or quota. Our mobile app uses Google Firebase Analytics, which stays off unless you turn it on.',
               preferencesBody:
-                "You can change your website preference at any time by clearing your browser's local storage. For the desktop app or managed device deployments, you can disable analytics where settings permit or contact us to discuss available controls.",
+                'You can change your website choice at any time in Your Privacy Choices below. For the desktop app or managed device deployments, you can disable analytics where settings permit or contact us to discuss available controls.',
+            },
+            choices: {
+              title: '5. Your Privacy Choices',
+              body: 'Choose whether this browser may use website analytics cookies. Your choice is saved in this browser only.',
+              statusGranted: 'Current choice: website analytics is on.',
+              statusDenied: 'Current choice: website analytics is off.',
+              statusPending: 'Current choice: none yet. Website analytics stays off until you opt in.',
+              statusSignal:
+                'Your browser is sending a Global Privacy Control or Do Not Track signal, so website analytics is off.',
+              optOut: 'Turn analytics off',
+              optIn: 'Allow analytics',
+              noSale:
+                'We do not sell or share personal information for targeted advertising, so there is nothing further to opt out of. California residents can contact us to confirm this or to make any other request.',
             },
             rights: {
-              title: '5. Your Choices & Rights',
+              title: '6. Your Rights',
               intro:
-                'Under GDPR and similar privacy regulations, you have specific rights regarding your personal data:',
+                'Depending on where you live, including under the GDPR, the UK GDPR, and California law, you have rights regarding your personal data:',
               items: {
                 accessLabel: 'Right to Access:',
                 accessBody: 'Request a copy of the personal data we hold about you',
@@ -5649,25 +5676,25 @@ export const en = {
                   'Object to processing of your data for certain purposes, including AI model training',
                 withdrawLabel: 'Right to Withdraw Consent:',
                 withdrawBody:
-                  "Withdraw your consent for analytics tracking at any time by clearing your browser's local storage",
+                  'Withdraw your consent for analytics at any time in Your Privacy Choices above or by turning on Global Privacy Control',
               },
               contactPrefix: 'To exercise any of these rights, contact us at',
               contactSuffix: '. We will respond to your request within 30 days.',
             },
             security: {
-              title: '6. Data Security',
+              title: '7. Data Security',
               body: 'We employ industry-standard security controls, encryption, and monitoring. No system is infallible, and we encourage you to keep your devices secure and credentials private.',
             },
             retention: {
-              title: '7. Data Retention',
-              body: 'We retain data only for as long as necessary to provide the service, comply with legal obligations, or resolve disputes. You can request deletion of your account data at any time.',
+              title: '8. Data Retention',
+              body: 'We retain data only for as long as necessary to provide the service, comply with legal obligations, or resolve disputes. Our network request logs do not record your IP address, and sign-in abuse protections that use it expire within minutes. Security records of sign-ins and approved devices are kept to protect your account and store only the shortened IP address described above; records of an active sign-in session are removed after that session expires. Our model request logs keep only an error type, not the content of provider error messages. You can request deletion of your account data at any time.',
             },
             changes: {
-              title: '8. Changes to this Policy',
+              title: '9. Changes to this Policy',
               body: 'We may update this policy to reflect product changes or regulatory requirements. We will post updates on this page and revise the Last Updated date above.',
             },
             contact: {
-              title: '9. Contact Us',
+              title: '10. Contact Us',
               prefix: 'Have questions or requests? Reach our team at',
               suffix: '.',
             },

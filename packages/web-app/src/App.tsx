@@ -39,6 +39,9 @@ const BlogPostPage = lazy(() =>
 const BlogTopicPage = lazy(() =>
   import('./pages/BlogTopicPage').then(module => ({ default: module.BlogTopicPage }))
 );
+const AccessibilityStatementPage = lazy(() =>
+  import('./pages/AccessibilityStatementPage').then(module => ({ default: module.AccessibilityStatementPage }))
+);
 const PrivacyPolicyPage = lazy(() =>
   import('./pages/PrivacyPolicyPage').then(module => ({ default: module.PrivacyPolicyPage }))
 );
@@ -526,6 +529,7 @@ function App() {
               }
             />
             <Route path="/privacy" element={<PrivacyPolicyPage />} />
+            <Route path="/accessibility" element={<AccessibilityStatementPage />} />
             <Route path="/docs" element={<DocsPage />} />
             <Route path="/terms" element={<TermsOfServicePage />} />
             <Route path="*" element={<UnknownRouteRecovery />} />

@@ -1,6 +1,6 @@
 import { useTypedTranslation } from '@/i18n';
 
-import { memo, useEffect } from 'react';
+import { memo, useEffect, useState } from 'react';
 
 import { AlertTriangle, X } from 'lucide-react';
 
@@ -18,30 +18,42 @@ const ErrorToast = memo(function ErrorToast({
   duration = 5000,
 }: ErrorToastProps) {
   const { t } = useTypedTranslation();
+  // Hovering or focusing the toast pauses auto-dismiss so it can be read (WCAG 2.2.1).
+  const [paused, setPaused] = useState(false);
 
   useEffect(() => {
-    if (autoClose) {
+    if (autoClose && !paused) {
       const timer = setTimeout(() => {
         onClose();
       }, duration);
       return () => clearTimeout(timer);
     }
-  }, [autoClose, duration, onClose]);
+  }, [autoClose, duration, onClose, paused]);
 
   return (
     <div
       data-aglit-toast="true"
+      role="alert"
+      onMouseEnter={() => setPaused(true)}
+      onMouseLeave={() => setPaused(false)}
+      onFocus={() => setPaused(true)}
+      onBlur={() => setPaused(false)}
       className="min-w-80 max-w-md rounded-lg border border-[var(--aglit-color-border)] bg-black p-4 text-white shadow-[0_20px_48px_rgba(0,0,0,0.45)]"
       style={{ backgroundColor: '#000000', color: '#ffffff' }}
     >
       <div className="flex items-start gap-3">
-        <AlertTriangle className="mt-0.5 h-5 w-5 flex-shrink-0 text-white" />
+        <AlertTriangle aria-hidden="true" className="mt-0.5 h-5 w-5 flex-shrink-0 text-white" />
         <div className="flex-1 min-w-0">
           <p className="break-words text-sm font-medium text-white">{t('chat.consoleError')}</p>
           <p className="mt-1 break-words font-mono text-sm text-white/75">{message}</p>
         </div>
-        <button onClick={onClose} className="flex-shrink-0 text-white/70 hover:text-white">
-          <X className="h-4 w-4" />
+        <button
+          type="button"
+          onClick={onClose}
+          className="-m-1 inline-flex min-h-6 min-w-6 flex-shrink-0 items-center justify-center rounded p-1 text-white/70 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+          aria-label={t('common.toast.closeNotification')}
+        >
+          <X aria-hidden="true" className="h-4 w-4" />
         </button>
       </div>
     </div>

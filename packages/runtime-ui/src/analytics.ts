@@ -41,22 +41,6 @@ export const browserPrivacySignalOptOut = (): boolean => {
     [nav.doNotTrack, nav.msDoNotTrack, win?.doNotTrack].some(value => value === '1' || value === 'yes');
 };
 
-/**
- * Best-effort check for people whose law requires opt-in consent before analytics (EEA, UK,
- * Switzerland). The app has no IP geolocation, so the device time zone stands in; anyone it
- * flags gets no analytics until they opt in.
- */
-const isOptInConsentRegion = (): boolean => {
-  try {
-    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
-    return /^Europe\//.test(zone) ||
-      ['Atlantic/Reykjavik', 'Atlantic/Canary', 'Atlantic/Madeira', 'Atlantic/Azores',
-        'Atlantic/Faroe', 'Arctic/Longyearbyen', 'Asia/Nicosia', 'Asia/Famagusta'].includes(zone);
-  } catch {
-    return true;
-  }
-};
-
 const isAnalyticsDebugLoggingEnabled = (): boolean => {
   if (typeof window === 'undefined') {
     return false;
@@ -185,20 +169,9 @@ class AnalyticsService {
     return true;
   }
 
-  /**
-   * Whether this person allows analytics right now. Checked on every send, so a later consent
-   * change applies without reload. Browser surfaces (the Console in a browser) need an explicit
-   * opt-in from the cookie banner. The installed apps are opt-out, except where local law needs
-   * opt-in. Privacy signals and a stored refusal always win.
-   */
+  // Check every send, including in installed apps. Missing or inaccessible consent stays off.
   private isPrivacyAllowed(): boolean {
-    if (typeof window === 'undefined') return false;
-    if (browserPrivacySignalOptOut()) return false;
-    const consent = readStoredConsent();
-    if (consent === 'denied') return false;
-    if (consent === 'granted') return true;
-    if (this.resolveAnalyticsSurface() === 'web_app') return false;
-    return !isOptInConsentRegion();
+    return typeof window !== 'undefined' && !browserPrivacySignalOptOut() && readStoredConsent() === 'granted';
   }
 
   private shouldEnableGoogleAnalytics() {
@@ -275,7 +248,7 @@ class AnalyticsService {
     delete payload.desktop_os;
     delete payload.os_family;
     delete payload.os_major;
-    if (readStoredConsent() !== 'granted' || browserPrivacySignalOptOut()) return;
+    if (!this.isPrivacyAllowed()) return;
 
     payload.os_major = UNKNOWN_TELEMETRY_VALUE;
     if (platform === 'ios' || platform === 'android') {

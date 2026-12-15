@@ -318,11 +318,16 @@ async function resolveEmployeeDevice(call, configPath, target) {
 async function managementCommand(configPath, control, command, argument, values, question) {
   validate(command,argument,values);
   if (command.startsWith('access-')) return control(command === 'access-status' ? 'status' : command.slice(7));
-  if (command === 'devices-list' && !values.employee) return control('devices-list');
+  // Keep the roster as the source of enrolled targets. Guest metadata never creates a target.
+  const roster = command === 'devices-list' && !values.employee ? await control('devices-list') : null;
   // Explicitly reuse the CLI's authenticated native SDK transport. No fallback,
   // arbitrary endpoint selection, credential output, or mutation replay.
   const request = input => require('./control.cjs').control(configPath,'sdk-request',{},input);
-  const directory = await request({method:'GET',path:'/agents'});
+  const directory = await request({method:'GET',path:'/agents'}).catch(error => {
+    if (roster) return null;
+    throw error;
+  });
+  if (!directory && roster) return roster;
   const employee = id(directory.installedEmployeeId,'installed employee');
   if (command.startsWith('passwords-')) return require('./passwords.cjs').passwordsCommand({request,employee,command,values});
   let sessionId = values['source-session'];
@@ -331,6 +336,15 @@ async function managementCommand(configPath, control, command, argument, values,
   if (sessionId === undefined && command.startsWith('pipelines-') && process.env.AGLIT_EMPLOYEE_ID === employee &&
       /^[A-Za-z0-9-]{8,128}$/.test(process.env.AGLIT_SESSION_ID || '')) sessionId = process.env.AGLIT_SESSION_ID;
   const call = (name,args,risk) => callInstalledTool(request,employee,'CLI '+command.replaceAll('-',' '),name,args,risk,sessionId);
+  if (roster) {
+    const inventory = await call('p1_employee',{action:'list_devices'}).catch(() => null);
+    const owners = new Map((inventory?.employees ?? []).map(owner => [owner.device_id, owner]));
+    return {...roster, devices: roster.devices.map(row => {
+      const owner = owners.get(row.device_id);
+      if (!owner?.hostName || owner.employee_id !== row.employee_id) return row;
+      return {...row, hostName:owner.hostName, hostEnvironment:owner.hostEnvironment, guests:owner.guests};
+    })};
+  }
   if (command === 'chats-wait' && values.any) {
     let employees = [...new Set([].concat(values.employee ?? employee))];
     if (values['all-employees']) {
@@ -776,9 +790,13 @@ function format(command,value) {
       .map(row => [row.employee_id,row.name,row.device_id || 'unassigned'].map(clean).join('\t'))];
   } else if (command === 'devices-list') {
     const rows = value.devices ?? (value.employees ?? []).flatMap(employee =>
-      employee.devices.map(device => ({device_id:device.deviceId, employee_id:employee.employee_id, name:device.displayName})));
-    lines = ['DEVICE ID\tEMPLOYEE ID\tNAME', ...rows.map(row =>
-      [row.device_id,row.employee_id,row.name || row.employee_name].map(clean).join('\t'))];
+      employee.devices.map(device => ({device_id:device.deviceId, employee_id:employee.employee_id, name:device.displayName,
+        ...(device.deviceId === employee.device_id ? {hostEnvironment:employee.hostEnvironment, guests:employee.guests} : {})})));
+    lines = ['DEVICE ID\tEMPLOYEE ID\tNAME\tDESKTOP ENVIRONMENT', ...rows.flatMap(row => [
+      [row.device_id,row.employee_id,row.name || row.employee_name,row.hostEnvironment].map(clean).join('\t').trimEnd(),
+      ...(row.guests ?? []).map(vm => '  '+[vm.environment,vm.name,vm.id,'on',row.device_id,'managed by',vm.managedBy,
+        vm.sshAlias ? '(vm ssh '+clean(vm.sshAlias)+' --device '+clean(row.device_id)+')' : '(discovery only)'].map(clean).join(' ')),
+    ])];
   } else if (command === 'tasks-list') lines = ['TASK\tSTATUS\tEMPLOYEE\tNAME',...(value.tasks || []).map(row =>
     [row.ticketId || row.ticket_id || row.id || row.task_id,row.status,row.employee_name || row.employee_id || 'local',row.name].map(clean).join('\t'))];
   else if (command === 'tasks-get') {

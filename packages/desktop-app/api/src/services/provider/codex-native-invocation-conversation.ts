@@ -42,6 +42,7 @@ export class CodexNativeConversation {
   );
   private developmentAccountId: string | null = null;
   private ambientContextSupported = false;
+  private batchConfigSupported = false;
   private goalSnapshot: CodexGoalSnapshot | null | undefined;
   private coldFallback = false;
   private startupObservedAt = performance.now();
@@ -206,8 +207,14 @@ export class CodexNativeConversation {
         clientInfo: { name: 'aglit_native_conversation', version: '1' },
         capabilities: { experimentalApi: true },
       });
-      this.ambientContextSupported = typeof initialized?.userAgent === 'string' && initialized.userAgent.length <= 1024 &&
-        /^[A-Za-z0-9._-]+\/(?:0\.155\.0|0\.155\.1|0\.159\.2|0\.166\.0)(?:\s|$)/.test(initialized.userAgent);
+      // Windows 0.177.3 supports application context and batch writes.
+      // Keep the existing Mac lifetime until resumed turns reliably finish.
+      const version = typeof initialized?.userAgent === 'string' && initialized.userAgent.length <= 1024
+        ? /^[A-Za-z0-9._-]+\/(\d+\.\d+\.\d+)(?:\s|$)/.exec(initialized.userAgent)?.[1] : undefined;
+      const windowsDesktop = process.platform === 'win32' && version === '0.177.3';
+      this.batchConfigSupported = windowsDesktop;
+      this.ambientContextSupported = windowsDesktop ||
+        ['0.155.0', '0.155.1', '0.159.2', '0.166.0'].includes(version ?? '');
       this.options.write({ method: 'initialized', params: {} });
       if (this.options.resident && !this.ambientContextSupported) {
         // Compatibility qualifies the optimization, never the user's model access.
@@ -506,7 +513,7 @@ export class CodexNativeConversation {
   }
 
   private async prepareGuard(): Promise<void> {
-    return nativeTurnEventMethods.prepareGuard.call(this as unknown as NativeTurnEventMethodsContext);
+    return nativeTurnEventMethods.prepareGuard.call(this as unknown as NativeTurnEventMethodsContext, this.batchConfigSupported);
   }
 
   private confirmUserItem(item: any, pending?: PendingUserMessageEntry): void {

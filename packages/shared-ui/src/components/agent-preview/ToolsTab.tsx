@@ -113,6 +113,9 @@ export function ToolsTab({
                 const specialIcon = getSpecialSystemIcon(toolId);
                 return (
                   <div
+                    role={onToolClick ? 'button' : undefined}
+                    tabIndex={onToolClick ? 0 : undefined}
+                    onKeyDown={onToolClick ? e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onToolClick(toolId); } } : undefined}
                     key={toolId}
                     className={`rounded-lg border border-slate-700/50 bg-slate-800/30 p-3 hover:border-slate-600 hover:bg-slate-800/50 transition-colors ${onToolClick ? 'cursor-pointer' : ''}`}
                     onClick={() => onToolClick?.(toolId)}

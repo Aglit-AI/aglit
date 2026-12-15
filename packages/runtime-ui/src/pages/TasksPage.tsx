@@ -3661,7 +3661,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true, showWork
                   <Search className="h-4 w-4" aria-hidden="true" />
                 )}
               </button>
-              <label className="hidden h-10 min-w-[220px] items-center gap-2 rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-900 shadow-sm focus-within:ring-2 focus-within:ring-neutral-900/10 lg:inline-flex">
+              <label className="hidden h-10 min-w-[220px] items-center gap-2 rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-900 shadow-sm focus-within:ring-2 focus-within:ring-neutral-900 lg:inline-flex">
                 <Search className="h-4 w-4 text-neutral-500" aria-hidden="true" />
                 <input
                   value={taskSearch}
@@ -3684,7 +3684,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true, showWork
               </button>
               <FleetHealthButton deviceId={taskDeviceId ?? undefined} />
               {mobileTaskSearchOpen ? (
-                <label className="order-10 inline-flex h-9 w-full min-w-0 items-center gap-2 rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-900 shadow-sm focus-within:ring-2 focus-within:ring-neutral-900/10 lg:hidden">
+                <label className="order-10 inline-flex h-9 w-full min-w-0 items-center gap-2 rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-900 shadow-sm focus-within:ring-2 focus-within:ring-neutral-900 lg:hidden">
                   <Search className="h-4 w-4 shrink-0 text-neutral-500" aria-hidden="true" />
                   <input
                     value={taskSearch}

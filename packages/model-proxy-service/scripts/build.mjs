@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { execFileSync } from 'node:child_process';
+import { exportBuild } from './build-handoff.mjs';
 import { build } from 'esbuild';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -23,3 +24,4 @@ if (git(['rev-parse', 'HEAD']) !== source || git(['status', '--porcelain', '--un
   throw new Error('Model source changed during compilation.');
 }
 writeBuildManifest(root, source);
+if (process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT) exportBuild(root);

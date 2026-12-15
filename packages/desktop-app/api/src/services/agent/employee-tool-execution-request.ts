@@ -699,6 +699,42 @@ export async function executeEmployeeTool(this: ToolExecutionRequestContext, req
         requiresApproval = false;
       }
 
+      // Approval in intelligent mode comes from the agent's own risk score. A chat
+      // call that changes something but forgot the score used to park the chat on a
+      // human approval nobody needed (Milly, 2026-12-14: two file edits in her own
+      // chat folder). Send it back to the agent to score instead. Actions that are
+      // always sensitive, the execute_tools wrapper and non-chat callers keep the
+      // old behaviour.
+      if (
+        requiresApproval &&
+        normalizedToolRiskScore === null &&
+        toolApprovalMode === 'intelligent' &&
+        Boolean(requestSessionId) &&
+        intelligentPolicyRequiresApproval !== true &&
+        !forceDesktopApprovalsForExecuteTools
+      ) {
+        console.warn('[EmployeeManagementService] Tool call rejected: missing x_aglit_ai_risk_score', {
+          toolName,
+          operation: operation ?? null,
+          employeeId,
+          sessionId: requestSessionId,
+        });
+        res.status(400).json({
+          jsonrpc: '2.0',
+          id: req.body.id || null,
+          error: {
+            code: -32602,
+            message: 'x_aglit_ai_risk_score is required for this call',
+            data: {
+              requiredParameter: 'x_aglit_ai_risk_score',
+              instructions:
+                `Call the tool again with x_aglit_ai_risk_score set to an integer from 0 to 100. Scores of ${HIGH_RISK_SCORE} or above also need x_aglit_ai_approval_request and wait for a person; lower scores run without approval.`,
+            },
+          },
+        });
+        return;
+      }
+
       // Prefer sessionPath from _meta if provided (e.g., from MCP stdio server)
       // as it contains the correct path for dev/prod environments.
       // Fall back to building from requestSessionId using storageManager.

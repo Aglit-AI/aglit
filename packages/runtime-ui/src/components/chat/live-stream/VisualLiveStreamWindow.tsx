@@ -1971,6 +1971,9 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
 
               return (
                 <div
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.currentTarget.click(); } }}
                   key={`${frameAssetPath ?? frame.timestamp}-${idx}`}
                   onClick={() => {
                     setCurrentFrameIndex(idx);

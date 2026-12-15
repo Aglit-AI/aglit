@@ -1,3 +1,4 @@
+import { isConsoleViewerRequest, requestReference } from '../utils/remoteSignInDeviceLabel';
 import { deviceFetch } from '../api/device-channel';
 import { isHistoryTransportFailure, readHistoryWithRecovery } from '../components/chat/dialog/historyRecovery';
 import { chatReadReconnectDelay, shouldRevokeChatRead } from '../utils/restoredChatRead';
@@ -716,6 +717,7 @@ const readInjectedEmployeeId = (): string | null => {
 
 const buildDefaultDeviceLabel = (): string => {
   if (detectMobileEmbed()) return 'Aglit Mobile';
+  if (isConsoleViewerRequest()) return 'Console viewer';
   if (typeof navigator === 'undefined') {
     return 'Remote Device';
   }
@@ -6539,6 +6541,9 @@ function ResolvedRemoteChatPage({
           </div>
 
           <form className="space-y-6" onSubmit={handleSubmitTwoFactor}>
+            {twoFactorChallenge?.challengeId && isConsoleViewerRequest() && (
+              <p className="text-sm">Match request <strong>{requestReference(twoFactorChallenge.challengeId)}</strong> on the computer.</p>
+            )}
             <OneTimeCodeField
               inputId={twoFactorCodeInputId}
               label={t('security.twoFactor.sixDigitCode')}
@@ -6693,7 +6698,7 @@ function ResolvedRemoteChatPage({
         onSuccess={handleLoginSuccess}
       />
       {hasMainContent ? (
-        <main
+        <div
           className="flex flex-1 min-h-0 max-h-full flex-col overflow-hidden"
           onClickCapture={event => {
             if (compactDockChat && !(event.target as HTMLElement).closest('button')) {
@@ -6701,6 +6706,7 @@ function ResolvedRemoteChatPage({
             }
           }}
         >
+          {!embeddedPanel && <h1 className="sr-only">Chat</h1>}
           <ChatDialog
             key={remoteChatDialogKey}
             isOpen={true}
@@ -6796,7 +6802,7 @@ function ResolvedRemoteChatPage({
             voiceInputModeOverride="voice"
             allowAppCapture={true}
           />
-        </main>
+        </div>
       ) : showBootstrapLoading ? (
         bootstrapLoading === 'conversation' ? (
           <div className="flex min-h-0 flex-1 flex-col">

@@ -1,6 +1,6 @@
 import { ACCOUNT_PASSKEY_RP_ID, ACCOUNT_PASSKEY_WEB_ORIGINS } from '@aglit-ai/types';
 import { createAuthorizationService } from '../services/authorization-service';
-import type { SessionObservation } from '../services/passkey-service';
+import { truncateIpAddress, type SessionObservation } from '../services/passkey-service';
 import { publishSessionPolicy, readKnownAccountSessionValidity, registerAccountSession } from '../services/session-authority';
 import type { DurableObjectState } from '@cloudflare/workers-types';
 import {
@@ -75,7 +75,8 @@ export class PasskeyState {
       if (!previous || previous.expiresAt !== expiresAt || previous.generation !== body.generation ||
           Date.now() - Date.parse(previous.lastActivityAt) >= SESSION_ACTIVITY_INTERVAL) {
         await this.ctx.storage.put<ObservedSession>(key, {
-          ...previous, ...observation, sessionId: body.sessionId, generation: body.generation,
+          ...previous, ...observation, ipAddress: truncateIpAddress(observation.ipAddress),
+          sessionId: body.sessionId, generation: body.generation,
           createdAt: previous?.createdAt ?? observation.createdAt,
           expiresAt, lastActivityAt: new Date().toISOString(),
         });
@@ -115,7 +116,8 @@ export class PasskeyState {
           continue;
         }
         const { generation: _generation, ...details } = record;
-        sessions.push({ ...details, current: !teamAdmin && record.sessionId === body.sessionId });
+        // Records written before truncation are shortened on the way out.
+        sessions.push({ ...details, ipAddress: truncateIpAddress(details.ipAddress), current: !teamAdmin && record.sessionId === body.sessionId });
       }
       for (let offset = 0; offset < expired.length; offset += 100) {
         await this.ctx.storage.delete(expired.slice(offset, offset + 100));

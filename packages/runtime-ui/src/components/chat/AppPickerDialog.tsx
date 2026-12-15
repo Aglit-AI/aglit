@@ -161,6 +161,10 @@ export const AppPickerDialog = memo(function AppPickerDialog({
                 >
                   {/* App header - always clickable to expand */}
                   <div
+                    role="button"
+                    tabIndex={0}
+                    aria-expanded={isExpanded}
+                    onKeyDown={e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.currentTarget.click(); } }}
                     className="flex items-center gap-3 px-4 py-3 cursor-pointer hover:bg-slate-700/40 transition-colors"
                     onClick={() => toggleExpand(app.appId)}
                   >

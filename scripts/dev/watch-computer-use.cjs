@@ -702,9 +702,46 @@ const gitWatcher=ownsGitCheckout&&!values.once
 gitWatcher?.on('all',publishSourceRevision);
 gitWatcher?.on('error',error=>log('Source revision watcher error: '+error.message));
 if(ownsGitCheckout)publishSourceRevision();
-watcher.on('all',(event,file)=>{if(!['add','change','unlink'].includes(event))return;if(running){changedDuringBuild.add(file);return;}if(!affectsGeneration(file)){if(isPrerequisiteOnly(file))return;log('Unused source; keeping running app: '+path.relative(source,file));return;}if(!workingTreeFailed&&unchanged(file))return;if(!nativeReloadRequested){log('Explicit native reload required; running app preserved: '+path.relative(source,file));return;}log(event+' '+path.relative(source,file));pendingFiles.add(file);pending=true;scheduleRebuild();});
+function sourceChanged(event,file){
+ if(!['add','change','unlink','commit'].includes(event))return;
+ if(running){changedDuringBuild.add(file);return;}
+ if(!affectsGeneration(file)){
+  if(event!=='commit'&&!isPrerequisiteOnly(file))log('Unused source; keeping running app: '+path.relative(source,file));
+  return;
+ }
+ if(!workingTreeFailed&&unchanged(file))return;
+ if(!nativeReloadRequested){log('Explicit native reload required; running app preserved: '+path.relative(source,file));return;}
+ log(event+' '+path.relative(source,file));
+ pendingFiles.add(file);pending=true;scheduleRebuild();
+}
+watcher.on('all',sourceChanged);
+// A macOS FSEvents daemon restart can leave both subscriptions open but silent.
+// Track HEAD independently of the shared marker, which other writers may advance.
+// Compare only committed paths and keep the normal HMR and native approval gates.
+let revisionTimer;
+if(ownsGitCheckout&&followNativeChanges){
+ const git=args=>execFileSync('git',args,{cwd:source,encoding:'utf8',timeout:5000,
+  maxBuffer:8*1024*1024,stdio:['ignore','pipe','pipe']});
+ let checked;
+ function reconcile(){
+  if(closing||running)return;
+  try{
+   const head=git(['rev-parse','--verify','HEAD^{commit}']).trim();
+   if(head===checked)return;
+   if(checked){
+    const files=git(['diff','--no-ext-diff','--no-renames','--name-only','-z',checked,head,'--',...roots]);
+    for(const relative of files.split('\0'))if(relative)sourceChanged('commit',path.join(source,relative));
+    publishDevelopmentSourceRevision(source);
+    log('Checked committed source '+head.slice(0,10));
+   }
+   checked=head;
+  }catch(error){log('Commit check failed; retrying: '+error.message);}
+ }
+ reconcile();
+ revisionTimer=setInterval(reconcile,30000);
+}
 watcher.on('error',e=>log('Watch error: '+e.message));
-async function stopObserving(){closing=true;clearTimeout(timer);await Promise.all([watcher.close(),gitWatcher?.close()]);launcher?.unref();log('Watcher stopped; running app preserved');}
+async function stopObserving(){closing=true;clearInterval(revisionTimer);clearTimeout(timer);await Promise.all([watcher.close(),gitWatcher?.close()]);launcher?.unref();log('Watcher stopped; running app preserved');}
 for(const signal of ['SIGTERM','SIGINT'])process.on(signal,stopObserving);
 // The project page's "Rebuild Dev" asks for a fresh attempt of both trees.
 if(!values.once)process.on('SIGUSR2',()=>{if(closing)return;failedCommittedSource=null;nativeReloadRequested=true;pending=true;manualRebuildPending=true;log('Rebuild requested');if(!running)scheduleRebuild();});

@@ -264,10 +264,17 @@ android {
     }
 }
 
+def bouncyCastleVersion = "1.86"
 configurations.configureEach {
     // We do not use Advertising ID. Exclude this transitive dependency so AD_ID
     // is not declared in the merged manifest, which blocks Play submission.
     exclude group: "com.google.android.gms", module: "play-services-ads-identifier"
+
+    // Expo Updates pulls in a second provider via bcutil-jdk15to18.
+    // Keep its utilities on the same provider family as JSch.
+    resolutionStrategy.dependencySubstitution {
+        substitute module("org.bouncycastle:bcutil-jdk15to18") using module("org.bouncycastle:bcutil-jdk18on:${bouncyCastleVersion}")
+    }
 }
 
 def debugKeystoreFile = file('debug.keystore')
@@ -298,7 +305,7 @@ tasks.matching { task ->
 
 dependencies {
     implementation("com.github.mwiede:jsch:2.28.8")
-    implementation("org.bouncycastle:bcprov-jdk18on:1.86")
+    implementation("org.bouncycastle:bcprov-jdk18on:${bouncyCastleVersion}")
     // The version of react-native is set by the React Native Gradle Plugin
     implementation("com.facebook.react:react-android")
     implementation("androidx.security:security-crypto:1.1.0-alpha06")

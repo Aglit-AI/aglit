@@ -17,14 +17,13 @@ const SubscriptionSuccessPage: React.FC = () => {
   const { t } = useTypedTranslation();
   const [searchParams] = useSearchParams();
   const plan = searchParams.get('plan') || 'Premium';
-  const stripeSessionId = searchParams.get('stripeSessionID') || undefined;
   const isUpgrade = searchParams.get('upgrade') === 'true';
   const isSeatTopUp = searchParams.get('seatTopUp') === 'true';
 
   useEffect(() => {
     trackEvent('subscription_checkout_success', {
-      plan,
-      stripe_session_id: stripeSessionId,
+      // Only report known plan categories. Keep checkout identifiers and free text out of GA.
+      plan: /^(pro|premium|team|enterprise)$/i.test(plan) ? plan.toLowerCase() : 'other',
       is_upgrade: isUpgrade ? 1 : 0,
       is_seat_top_up: isSeatTopUp ? 1 : 0,
     });
@@ -42,19 +41,7 @@ const SubscriptionSuccessPage: React.FC = () => {
         }
       }, 1000);
     }
-
-    // Auto-close window after 5 seconds
-    const interval = setInterval(() => {
-      try {
-        window.close();
-      } catch {
-        // Ignore close errors
-      }
-    }, 5000);
-
-    // Cleanup interval on unmount
-    return () => clearInterval(interval);
-  }, [isSeatTopUp, isUpgrade, plan, stripeSessionId]);
+  }, [isSeatTopUp, isUpgrade, plan]);
 
   const handleClose = () => {
     try {
@@ -62,11 +49,6 @@ const SubscriptionSuccessPage: React.FC = () => {
     } catch {
       // Ignore close errors
     }
-  };
-
-  // Handle click anywhere to close
-  const handleClick = () => {
-    handleClose();
   };
 
   // Handle ESC key to close
@@ -83,14 +65,13 @@ const SubscriptionSuccessPage: React.FC = () => {
 
   return (
     <div
-      className="min-h-screen flex items-center justify-center m-0 p-0 cursor-pointer"
+      className="min-h-screen flex flex-col items-center justify-center m-0 p-0"
       style={{
         fontFamily:
           "'Sora', 'Manrope', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen', 'Ubuntu', 'Cantarell', sans-serif",
         background: 'linear-gradient(180deg, #0b172a 0%, #101f38 55%, #0a1629 100%)',
         color: '#fafafa',
       }}
-      onClick={handleClick}
     >
       <div
         className="text-center max-w-sm w-11/12 p-12 rounded-3xl"
@@ -184,7 +165,22 @@ const SubscriptionSuccessPage: React.FC = () => {
             transform: translateY(0);
           }
         }
+        @media (prefers-reduced-motion: reduce) {
+          [style*="fadeInUp"],
+          [style*="scaleIn"],
+          [style*="drawIcon"] {
+            animation: none !important;
+          }
+        }
       `}</style>
+      <button
+        type="button"
+        onClick={handleClose}
+        className="mt-6 inline-flex min-h-[44px] items-center justify-center rounded-full px-6 text-base font-semibold text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-300 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900"
+        style={{ background: '#2563eb' }}
+      >
+        {t('common.action.close')}
+      </button>
     </div>
   );
 };

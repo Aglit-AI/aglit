@@ -458,6 +458,7 @@ export const Dialog = memo(function Dialog({
               compactFullscreen ? 'compact-fullscreen' : mobileSheet ? 'mobile-sheet' : 'modal'
             }
             role="dialog"
+            aria-label={typeof title === 'string' ? title : undefined}
             tabIndex={-1}
             data-appearance-surface={!mobileSheet && variant === 'chromeless' ? undefined : 'dialog'}
             aria-modal={!allowBackgroundInteraction}

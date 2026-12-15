@@ -1,3 +1,4 @@
+import { hostInventory } from '../computers/host-inventory';
 import { container } from 'tsyringe';
 import { FileStorageManager } from '../core/file-storage-manager';
 import type { ToolExecutionContext } from '../tool/tool-provider-types';
@@ -20,6 +21,7 @@ export async function employeeDeviceSettings(args: Record<string, unknown>, cont
   if (args.action === 'list_devices')
     return {success:true, action:args.action, employees:[{
       employee_id:local.scope.employeeId, device_id:local.scope.primaryLaptopDeviceId,
+      ...await hostInventory(local.scope.primaryLaptopDeviceId),
       devices:getAgentAssignedDevices(local.scope,local.assignments,local.registry),
     }]};
   if (args.action === 'list_device_interfaces')
@@ -41,5 +43,6 @@ export async function employeeDeviceSettings(args: Record<string, unknown>, cont
         ? await detachAgentDevice(storage, local.scope, local.loadAssignments,
           args.device_id as string, local.registry)
         : (() => { throw Error('Unknown device action'); })();
-  return { success: true, action: args.action, inventory };
+  return { success: true, action: args.action, inventory: args.action === 'discover_devices'
+    ? { ...inventory, ...await hostInventory(local.scope.primaryLaptopDeviceId), hostDeviceId: local.scope.primaryLaptopDeviceId } : inventory };
 }

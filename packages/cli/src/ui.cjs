@@ -33,7 +33,15 @@ function documentationHelp(section, { optional = false } = {}) {
 
 const clean = value => String(value ?? '').replace(/[\x00-\x1f\x7f-\x9f]/g, '');
 function teamsFromRoles(value) {
-  return (value?.teams || []).map(team => ({ id: team.teamId, name: team.teamName, roles: [team.canManage ? 'Administrator' : 'Member'] }));
+  return (value?.teams || []).map(team => {
+    const accepted = (team.members || []).filter(member => member.status === 'accepted');
+    return {
+      id: team.teamId, name: team.teamName, roles: [team.canManage ? 'Administrator' : 'Member'],
+      owner: accepted.find(member => member.isOwner)?.email,
+      admins: accepted.filter(member => member.role === 'team_admin').map(member => member.email),
+      computers: (team.agents || []).map(agent => agent.name?.trim() || agent.deviceId),
+    };
+  });
 }
 function browserStatus(value) {
   if (value.connected === true) return 'connected';
@@ -91,7 +99,10 @@ async function createUi(interactive, prompts) {
       p.note(teams.length ? teams.map(team => {
         const name = clean(team.name) || clean(team.id);
         const id = name === clean(team.id) ? '' : ` (${clean(team.id)})`;
-        return `${name}${id}  ${team.roles.map(clean).join(', ')}`;
+        const contact = team.owner ? 'Owner: ' + clean(team.owner) :
+          team.admins.length ? 'Admin: ' + team.admins.map(clean).join(', ') : '';
+        const computers = team.computers.length ? 'Computers: ' + team.computers.map(clean).join(', ') : 'No computers listed';
+        return [`${name}${id}  ${team.roles.map(clean).join(', ')}`, contact, computers].filter(Boolean).join('\n  ');
       }).join('\n') : 'No team memberships.', 'Your teams');
       return teams;
     },

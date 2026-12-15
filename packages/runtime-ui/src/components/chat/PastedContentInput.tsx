@@ -472,7 +472,8 @@ export const PastedContentInput = memo(function PastedContentInput({
       </style>
       <div
         ref={containerRef}
-        aria-label={ariaLabel}
+        aria-label={ariaLabel || "Message"}
+        aria-placeholder={placeholder || undefined}
         contentEditable={!disabled}
         role="textbox"
         aria-multiline="true"

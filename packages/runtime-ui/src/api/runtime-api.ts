@@ -1,3 +1,4 @@
+import { remoteSignInDeviceLabelHeaders } from '../utils/remoteSignInDeviceLabel';
 import { deviceFetch } from './device-channel';
 import { desktopUpdateDelay, desktopUpdateError } from '../utils/desktopUpdate';
 import { logRemoteAuthDiagnostic } from '@aglit-ai/public-api-client/browser-device-identity';
@@ -1726,7 +1727,7 @@ const repairRemoteSessionAuth = async (
       headers['X-Aglit-Runtime-Session-Id'] = runtimeSessionId;
     }
     if (deviceId) {
-      headers['X-Aglit-Device-Label'] = `remote-device:${deviceId}`;
+      headers['X-Aglit-Device-Label'] = remoteSignInDeviceLabelHeaders()['X-Aglit-Device-Label'] ?? `remote-device:${deviceId}`;
     }
 
     const result = await requireRuntimePublicApiSecurity().authenticateAndCommitBootstrap({

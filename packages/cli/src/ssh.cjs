@@ -82,7 +82,7 @@ async function sshCommand(control, command, values, question, input, authenticat
     args.push('-N', '-T', '-o', 'ExitOnForwardFailure=yes', '-L', `127.0.0.1:${port}:127.0.0.1:${projectId ? projectMount.port : 445}`);
   } else {
     args.push('-o', 'ClearAllForwardings=yes');
-    if (process.stdin.isTTY && !values.command) args.push('-t');
+    if (process.stdin.isTTY && (!values.command || values.tty)) args.push('-t');
   }
   args.push(connection.username + '@' + connection.host);
   if (values.command) args.push(values.command);

@@ -1076,7 +1076,11 @@ export class RemoteAccessService extends EventEmitter {
   }
   private async getRegisteredDeviceInfo(): Promise<RegisteredRemoteAccessDeviceInfo> {
     const { deviceId, employeeName } = await this.getRegisteredDeviceIdentity();
-    const info = await getDetailedDeviceInfo(this.getDevelopmentEmployeeName() ?? employeeName ?? os.hostname().replace(/\.local$/, ''));
+    const settings = await this.resolveSystemSettingsService();
+    const info = await getDetailedDeviceInfo(
+      this.getDevelopmentEmployeeName() ?? employeeName ?? os.hostname().replace(/\.local$/, ''),
+      await settings?.isDemoComputer()
+    );
     return {
       ...info,
       deviceId,
