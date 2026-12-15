@@ -362,3 +362,5 @@ tasks.configureEach { task ->
 
 // Multi-release JVM OSGi manifests are not Android runtime resources.
 android.packagingOptions.resources.excludes += ["META-INF/versions/**/OSGI-INF/MANIFEST.MF"]
+// bcprov and bcutil both ship this notice. Preserve notices from every dependency.
+android.packagingOptions.resources.merges += ["META-INF/LICENSE.md"]
