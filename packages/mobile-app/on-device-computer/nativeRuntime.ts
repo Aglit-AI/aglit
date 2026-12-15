@@ -20,7 +20,7 @@ type RuntimeOptions = {
   accountNamespace?: string;
   tasks?: NativeTaskStore;
   employeeTool?: import('./employeeTool').MobileEmployeeTool;
-  computer?: { providerStatus(): Promise<boolean>; pendingProjects(): Promise<Array<{name:string;path:string}>>; promotePendingProject(path:string,groupId:string,assertCurrent?:()=>void): Promise<void>; prepareProjectImport(source: string): Promise<(target: string, assertCurrent?: () => void) => Promise<void>>; projectDirectories(teamId?: string, includeHidden?: boolean, onIncomplete?: () => void): Promise<Array<{id:string;name:string;path:string;enabled:boolean}>>; state(): unknown; desktopState(): unknown; executeTool(input: ExecuteOnDeviceComputerToolInput, signal?: AbortSignal): Promise<OnDeviceComputerToolResult> };
+  computer?: { providerStatus(): Promise<boolean>; modelSettings(): { useModelProxy: boolean; connectionId: string | null }; pendingProjects(): Promise<Array<{name:string;path:string}>>; promotePendingProject(path:string,groupId:string,assertCurrent?:()=>void): Promise<void>; prepareProjectImport(source: string): Promise<(target: string, assertCurrent?: () => void) => Promise<void>>; projectDirectories(teamId?: string, includeHidden?: boolean, onIncomplete?: () => void): Promise<Array<{id:string;name:string;path:string;enabled:boolean}>>; state(): unknown; desktopState(): unknown; executeTool(input: ExecuteOnDeviceComputerToolInput, signal?: AbortSignal): Promise<OnDeviceComputerToolResult> };
   projectsChanged?(): void;
   updateMemory?(input: { name: string; text: string; expectedText: string }): Promise<void>;
   memories?(): Promise<import('@aglit-ai/types').RuntimeApi.GetAgentCodexMemoriesOutput>;
@@ -199,7 +199,11 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
       : undefined;
     assertCurrent();
     const duplicate = typeof clientMessageId === 'string' && sessions.hasAcceptedMessage(sessionId, clientMessageId, message, attachments);
-    if (!duplicate && options.computer && !options.state().provider_connected && !sessions.chatProviderSettings(sessionId)?.chatEndpointId) {
+    // Account Pool and shared-account defaults are authorized when the turn dispatches (streamPool),
+    // which names the real failure. Re-reading every team computer's catalog here blocked sends
+    // with "The selected model connection is unavailable" whenever discovery was slow.
+    if (!duplicate && options.computer && !options.state().provider_connected && !sessions.chatProviderSettings(sessionId)?.chatEndpointId &&
+        !options.computer.modelSettings().useModelProxy) {
       // The UI opens before account discovery. Join the startup check or
       // refresh a failed connection on explicit send, never on a timer.
       const settings = JSON.stringify(sessions.chatProviderSettings(sessionId));
