@@ -40,7 +40,7 @@ import './HomeAppearance.css';
 import aglitWordmark from '../../../runtime-ui/src/components/aglit/aglit-wordmark.svg?inline';
 import { cliSetup, homeMarketing, webMarketingHeadline } from '../content/marketingSeo';
 import { HomeSectionDepth } from './HomeSectionDepth';
-import { HomeHeroInstallCommand, HomeHeroNavigation, HomeNextSection } from '../components/HomeHeroActions';
+import { HomeHeroInstallCommand, HomeHeroNavigation, HomeLaunchFilm, HomeNextSection } from '../components/HomeHeroActions';
 import {
   APP_CHAT_BASE_URL,
   API_BASE_URL,
@@ -1769,14 +1769,6 @@ function MarketingHomePage() {
 
   return (
     <div className="home-page home-redesign safe-area-container relative flex min-h-screen flex-col overflow-x-hidden bg-white text-black">
-      {!isSignInPage && (
-        <a
-          href="#main-content"
-          className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[1000] focus:rounded-lg focus:bg-black focus:px-4 focus:py-3 focus:text-sm focus:font-semibold focus:text-white focus:outline focus:outline-2 focus:outline-offset-2 focus:outline-black"
-        >
-          Skip to main content
-        </a>
-      )}
       {!isSignInPage && <HomeSectionDepth />}
       <div className={isSignInPage ? 'hidden' : 'home-ambient'} aria-hidden="true">
         <div className="home-ambient-grid" />
@@ -1802,7 +1794,7 @@ function MarketingHomePage() {
         </section>
       )}
 
-      {!isSignInPage && <main id="main-content" tabIndex={-1} className="home-main outline-none relative z-10 flex flex-1 flex-col items-center px-4 pb-24 pt-24 sm:px-6 sm:pt-28">
+      {!isSignInPage && <main className="home-main relative z-10 flex flex-1 flex-col items-center px-4 pb-24 pt-24 sm:px-6 sm:pt-28">
         {checkSignOut && !authLoading && (user || authCheckUnavailable || endingSession || signOutReturn === 'pending') ? (
           <section aria-label="Sign out" className="mb-4 flex max-w-lg flex-col items-center gap-3 rounded-xl border border-black/15 bg-white p-4 text-center text-sm">
             {signOutReturn === 'pending' ? <p role="status">Team device revocation is pending or could not be confirmed.</p> : null}
@@ -1857,6 +1849,8 @@ function MarketingHomePage() {
           </div>
           <HomeNextSection id="example-workflow" label="Process Supervision" className="home-hero-next" />
         </section>
+
+        <HomeLaunchFilm />
 
         <Suspense fallback={null}><HomeProductTour onRequestDemo={() => openRequestDemoFlow('demo')} /></Suspense>
 
