@@ -337,6 +337,43 @@ const prioritizeFallbackTools = (sortedTools: ToolExecutionRecord[]): ToolExecut
  * Builds timeline items from session data.
  * Currently only message items are rendered; tool executions show as pills within messages.
  */
+// Module scope: buildTimelineItems and the reply announcement both read message text.
+const resolveContentText = (content: unknown, depth = 0): string => {
+  if (depth > 4 || content == null) {
+    return '';
+  }
+  if (typeof content === 'string') {
+    return content;
+  }
+  if (Array.isArray(content)) {
+    return content
+      .map(item => resolveContentText(item, depth + 1))
+      .filter(Boolean)
+      .join('\n');
+  }
+  if (typeof content === 'object') {
+    const record = content as Record<string, unknown>;
+    const directText =
+      typeof record.text === 'string'
+        ? record.text
+        : typeof record.value === 'string'
+          ? record.value
+          : typeof record.output_text === 'string'
+            ? record.output_text
+            : typeof record.outputText === 'string'
+              ? record.outputText
+              : '';
+    if (directText) {
+      return directText;
+    }
+    const nestedContent = resolveContentText(record.content, depth + 1);
+    if (nestedContent) {
+      return nestedContent;
+    }
+    return resolveContentText(record.parts, depth + 1);
+  }
+  return '';
+};
 export function buildTimelineItems(
   session: SessionConversation | null,
   options?: {
@@ -471,42 +508,6 @@ export function buildTimelineItems(
       return false;
     }
     return toolTimestamp < firstUserMessageTimestamp;
-  };
-  const resolveContentText = (content: unknown, depth = 0): string => {
-    if (depth > 4 || content == null) {
-      return '';
-    }
-    if (typeof content === 'string') {
-      return content;
-    }
-    if (Array.isArray(content)) {
-      return content
-        .map(item => resolveContentText(item, depth + 1))
-        .filter(Boolean)
-        .join('\n');
-    }
-    if (typeof content === 'object') {
-      const record = content as Record<string, unknown>;
-      const directText =
-        typeof record.text === 'string'
-          ? record.text
-          : typeof record.value === 'string'
-            ? record.value
-            : typeof record.output_text === 'string'
-              ? record.output_text
-              : typeof record.outputText === 'string'
-                ? record.outputText
-                : '';
-      if (directText) {
-        return directText;
-      }
-      const nestedContent = resolveContentText(record.content, depth + 1);
-      if (nestedContent) {
-        return nestedContent;
-      }
-      return resolveContentText(record.parts, depth + 1);
-    }
-    return '';
   };
   const stripNamespaceMarkers = (text: string): string => {
     if (!text || !text.includes('${')) return text;

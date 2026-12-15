@@ -464,7 +464,15 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
       return;
     }
     if (record(value) && value.type === 'webViewRuntimeError' && typeof value.message === 'string') {
-      setStartupError('The Aglit screen encountered an error. Try loading it again.');
+      // window 'error' events also arrive here, including opaque cross-origin "Script error."
+      // reports from a page that keeps working. Only a React render failure (it carries a
+      // component stack) or an error before the document is ready replaces the screen.
+      const opaque = /^script error\.?$/i.test(value.message.trim()) && typeof value.stack !== 'string';
+      if (typeof value.componentStack !== 'string' && (state.document || opaque)) {
+        console.warn('[mini-computer] Shared UI runtime error', String(value.message).slice(0, 600));
+        return;
+      }
+      setStartupError('The Aglit screen encountered an error. Try loading it again.\n\n' + value.message.slice(0, 300) + (typeof value.componentStack === 'string' ? '\n' + value.componentStack.trim().split('\n').slice(0, 3).join('\n') : ''));
       console.error('[mini-computer] Shared UI render failed', {
         message: value.message.slice(0, 2400),
         errorName: typeof value.errorName === 'string' ? value.errorName.slice(0, 128) : null,
