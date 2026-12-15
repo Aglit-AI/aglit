@@ -171,10 +171,27 @@ export async function requestPrivateDevice(deps: {
   const recovery = sourceGrant ? undefined : viewerRecovery;
   const chosen = recovery ?? approved;
   const savedNative = chosen ? null : await deps.nativePairing?.(owner.ownerId);
-  const native = savedNative && savedNative.certificate.issuerDeviceId === deps.endpoint.device_id &&
-    savedNative.certificate.signingPublicKey === deviceIdentity.publicKey &&
-    savedNative.certificate.account === owner.email.trim().toLowerCase() &&
-    savedNative.certificate.expiresAt > Date.now() ? savedNative : undefined;
+  const matchesDevice = (certificate: RemoteClientEnrollment) =>
+    certificate.issuerDeviceId === deps.endpoint.device_id &&
+    certificate.signingPublicKey === deviceIdentity.publicKey &&
+    certificate.account === owner.email.trim().toLowerCase() &&
+    certificate.expiresAt > Date.now();
+  let native = savedNative && matchesDevice(savedNative.certificate) ? savedNative : undefined;
+  // A team approval can be issued directly to this computer's registered key.
+  // Keep the native session slot shared with the project stream. Never substitute
+  // the viewer's signing key, or start pairing to recover a background request.
+  if (!native && deps.nativeDeviceOnly &&
+      (operation === 'listFolderSyncCatalog' || operation === 'openSshTunnel' || operation === 'closeSshTunnel')) {
+    const grant = await deps.approvedClient?.(owner.ownerId);
+    if (grant && matchesDevice(grant.certificate) &&
+        grant.certificate.clientInstanceId === grant.identity.clientInstanceId) {
+      const key = createPrivateKey(grant.identity.encryptionPrivateKey);
+      const publicKey = createPublicKey(key).export({ type: 'spki', format: 'der' }).toString('base64');
+      const jwk = key.export({ format: 'jwk' });
+      if (publicKey === grant.certificate.encryptionPublicKey && jwk.crv === 'P-256' && jwk.d)
+        native = { certificate: grant.certificate, encryptionPrivateKey: Buffer.from(jwk.d, 'base64url').toString('hex') };
+    }
+  }
   // Reuse one session when both paths sign with the enrolled device key. A second
   // bootstrap with new encryption keys would revoke the first session.
   // Keep the paired viewer (including any SSH stream) on its own session.
