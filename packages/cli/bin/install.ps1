@@ -8,6 +8,10 @@ param([ValidateSet('production', 'staging')][string]$Channel = 'production')
     $architecture = $env:PROCESSOR_ARCHITEW6432
     if (!$architecture) { $architecture = $env:PROCESSOR_ARCHITECTURE }
     if ($architecture -ne 'AMD64') { throw 'Aglit Computer Use currently requires Windows x64.' }
+    $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
+    if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        throw 'Open PowerShell without "Run as administrator" and run the install command again.'
+    }
     Write-Host 'Installing Aglit for this PC. Keep PowerShell open while setup downloads.'
     $root = Join-Path $env:LOCALAPPDATA "Aglit CLI\$Channel"
     $bin = Join-Path $env:LOCALAPPDATA 'Aglit CLI\bin'
