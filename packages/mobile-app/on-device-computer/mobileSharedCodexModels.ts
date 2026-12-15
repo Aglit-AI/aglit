@@ -143,31 +143,33 @@ export function createMobileSharedCodexModels(
       if (signal?.aborted || getContext().scopeId !== captured.scopeId || getContext().accountId !== captured.accountId)
         return [];
       const controller = new AbortController();
-      // Each computer checks team membership with the account server before it answers, which can
-      // take up to ~15 s; ask every computer at once and allow that before giving up on the pool.
+      // Ask every computer at once; each gets 10 s (below), so the whole discovery stays near that.
       const timer = setTimeout(() => controller.abort(), 30000);
       const abort = () => controller.abort();
       signal?.addEventListener('abort', abort, { once: true });
       const results: TeamPoolMember[] = [];
       let next = 0;
-      let settle: ReturnType<typeof setTimeout> | undefined;
       const discover = async () => {
         while (!controller.signal.aborted && next < computers.length) {
           const { id: deviceId, teamId } = computers[next++];
           try {
-            const accounts = await teamPoolAccounts(deviceId, teamId, controller.signal);
-            if (accounts.length) {
-              results.push({ deviceId, teamId, accounts });
-              // Pool hosts answer within seconds; stop waiting on offline computers soon after one does.
-              settle ??= setTimeout(() => controller.abort(), 3000);
-            }
+            // Pool members live on several computers: give each up to 10 s so an offline one cannot hold
+            // up the rest, and read once more if this computer's session was refreshed mid-request.
+            const member = new AbortController();
+            const stop = () => member.abort();
+            const memberTimer = setTimeout(stop, 10000);
+            controller.signal.addEventListener('abort', stop, { once: true });
+            const accounts = await teamPoolAccounts(deviceId, teamId, member.signal).catch(error =>
+              /native_asset_scope_changed/.test(error instanceof Error ? error.message : String(error))
+                ? teamPoolAccounts(deviceId, teamId, member.signal) : Promise.reject(error))
+              .finally(() => { clearTimeout(memberTimer); controller.signal.removeEventListener('abort', stop); });
+            if (accounts.length) results.push({ deviceId, teamId, accounts });
           } catch (error) { console.warn('[mobile-pool] Team computer did not answer', deviceId, error instanceof Error ? error.message : String(error)); continue; }
         }
       };
       try { await Promise.all(computers.map(() => discover())); }
       finally {
         clearTimeout(timer);
-        if (settle) clearTimeout(settle);
         signal?.removeEventListener('abort', abort);
       }
       const current = getContext();
