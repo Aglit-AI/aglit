@@ -55,7 +55,9 @@ export function MobileProviderAccountSettings({ employeeId, startWithLocalAccoun
     if (!agent.success || !settings?.chatProvider) throw new Error('Couldn’t load model settings.');
     if (!alive.current) return;
     setSaved({ provider: settings.chatProvider, model: settings.chatModel ?? null, useModelProxy: settings.useModelProxy });
-    if (startWithLocalAccounts) {
+    // Adding accounts starts on this phone's accounts, unless the saved source is shared: then show
+    // the saved pool or connection, which stays one choice away from local accounts.
+    if (startWithLocalAccounts && !settings.useModelProxy) {
       await loadLocal(mobileOAuthProviders.find(provider => provider === settings.chatProvider));
       return;
     }
