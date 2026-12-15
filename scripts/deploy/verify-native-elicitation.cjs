@@ -421,6 +421,10 @@ async function proof(platform,env,stdout,error=false) {
  await check('customer Mac guest hardware enables policy',async()=>{demand(await proof('darwin',{AGLIT_LOCAL_GUEST:'1'},'VirtualMac2,1\\n'),'customer-mac');demand(probeCalls.length===1,'one-probe');});
  await check('customer Windows virtual guests enable policy',async()=>{demand(await proof('win32',{AGLIT_LOCAL_GUEST:'1',SystemRoot:'C:\\\\Windows'},'VirtualBox\\r\\n'),'customer-windows');demand(await proof('win32',{AGLIT_LOCAL_GUEST:'1'},'Hyper-V'),'customer-hyperv');});
  await check('physical Mac with guest flag does not enable policy',async()=>{demand(!await proof('darwin',{AGLIT_LOCAL_GUEST:'1'},'MacBookPro18,3'),'physical-mac');});
+ await check('disabled guest mode rejects virtual hardware on both platforms',async()=>{
+  demand(!await proof('darwin',{AGLIT_LOCAL_GUEST:'0'},'VirtualMac2,1')&&probeCalls.length===0,'disabled-mac-guest');
+  demand(!await proof('win32',{AGLIT_LOCAL_GUEST:'0'},'Hyper-V')&&probeCalls.length===0,'disabled-windows-guest');
+ });
  await check('VM hardware without runtime composition does not enable policy',async()=>{demand(!await proof('darwin',{},'VirtualMac2,1')&&probeCalls.length===0,'uncomposed-vm');});
  await check('physical Windows and Hyper-V host do not enable policy',async()=>{demand(!await proof('win32',{AGLIT_LOCAL_GUEST:'1'},'Precision 5860'),'physical-windows');demand(!await proof('win32',{AGLIT_LOCAL_GUEST:'1'},'Virtual Machine'),'unverified-windows-model');demand(!await proof('win32',{},'Virtual Machine')&&probeCalls.length===0,'uncomposed-windows');});
  await check('unknown or failed hardware proof does not enable policy',async()=>{demand(!await proof('darwin',{AGLIT_LOCAL_GUEST:'1'},'VirtualMac-not-a-model'),'unknown-model');demand(!await proof('darwin',{AGLIT_LOCAL_GUEST:'1'},'VirtualMac2,1',true),'failed-proof');demand(!await proof('linux',{AGLIT_LOCAL_GUEST:'1'},'VirtualBox')&&probeCalls.length===0,'unsupported-platform');});
