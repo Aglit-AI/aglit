@@ -60,21 +60,47 @@ export const getMobileAnalyticsConsent = async (): Promise<MobileAnalyticsConsen
   return consentState;
 };
 
-/** Records the person's choice and switches Firebase collection to match it immediately. */
-export const setMobileAnalyticsConsent = async (granted: boolean): Promise<void> => {
-  consentState = granted ? 'granted' : 'denied';
-  try {
-    await SecureStore.setItemAsync(ANALYTICS_CONSENT_KEY, consentState);
-  } catch (error) {
-    console.warn('[analytics] Failed to save analytics choice', error);
-  }
-  const analytics = await getAnalyticsModule();
-  if (!analytics) return;
-  try {
-    await setAnalyticsCollectionEnabled(analytics as any, granted);
-  } catch (error) {
-    console.warn('[analytics] Failed to update Firebase analytics collection', error);
-  }
+// Serialize startup and preference changes so a late Firebase response cannot undo a refusal.
+let collectionUpdate = Promise.resolve();
+let consentRevision = 0;
+const updateCollection = (operation: () => Promise<void>): Promise<void> => {
+  const update = collectionUpdate.then(operation);
+  collectionUpdate = update.catch(() => undefined);
+  return update;
+};
+
+const turnOff = async (): Promise<void> => {
+  consentState = 'denied';
+  const results = await Promise.allSettled([
+    SecureStore.setItemAsync(ANALYTICS_CONSENT_KEY, 'denied').catch(() =>
+      SecureStore.deleteItemAsync(ANALYTICS_CONSENT_KEY)
+    ),
+    getAnalyticsModule().then(analytics => {
+      if (!analytics) throw Error('Analytics unavailable');
+      return setAnalyticsCollectionEnabled(analytics as any, false);
+    }),
+  ]);
+  if (results.some(result => result.status === 'rejected')) throw Error('Analytics update failed');
+};
+
+export const setMobileAnalyticsConsent = (granted: boolean): Promise<void> => {
+  const revision = ++consentRevision;
+  // Pause app events immediately, including while a previous update is finishing.
+  consentState = 'denied';
+  return updateCollection(async () => {
+    if (!granted) return turnOff();
+    try {
+      const analytics = await getAnalyticsModule();
+      if (!analytics) throw Error('Analytics unavailable');
+      await SecureStore.setItemAsync(ANALYTICS_CONSENT_KEY, 'granted');
+      if (revision !== consentRevision) return;
+      await setAnalyticsCollectionEnabled(analytics as any, true);
+      if (revision === consentRevision) consentState = 'granted';
+    } catch {
+      await turnOff();
+      throw Error('Analytics update failed');
+    }
+  });
 };
 
 const sanitizeName = (raw: string, fallback: string, maxLength: number): string => {
@@ -136,7 +162,7 @@ const getAnalyticsModule = async (): Promise<FirebaseAnalyticsTypes.Module | nul
       .then(async () => {
         try {
           return getAnalytics() as FirebaseAnalyticsTypes.Module;
-        } catch (modularError) {
+        } catch {
           const mod = require('@react-native-firebase/analytics') as {
             default?: (() => FirebaseAnalyticsTypes.Module) | undefined;
           };
@@ -145,15 +171,12 @@ const getAnalyticsModule = async (): Promise<FirebaseAnalyticsTypes.Module | nul
             console.warn('[analytics] Firebase analytics factory is unavailable');
             return null;
           }
-          console.warn(
-            '[analytics] Falling back to namespaced Firebase analytics instance',
-            modularError
-          );
+          console.warn('[analytics] Falling back to namespaced Firebase analytics instance');
           return factory();
         }
       })
-      .catch(error => {
-        console.warn('[analytics] Failed to load Firebase analytics module', error);
+      .catch(() => {
+        console.warn('[analytics] Failed to load Firebase analytics module');
         return null;
       });
   }
@@ -173,13 +196,17 @@ export const initMobileAnalytics = async (defaults: MobileAnalyticsParams = {}):
 
   analyticsInitDone = true;
 
-  const granted = (await getMobileAnalyticsConsent()) === 'granted';
   try {
-    await setAnalyticsCollectionEnabled(analytics as any, granted);
-  } catch (error) {
-    console.warn('[analytics] Failed to set Firebase analytics collection', error);
+    await updateCollection(async () => {
+      const granted = (await getMobileAnalyticsConsent()) === 'granted';
+      await setAnalyticsCollectionEnabled(analytics as any, granted);
+    });
+  } catch {
+    consentState = 'denied';
+    console.warn('[analytics] Failed to set Firebase analytics collection');
+    return;
   }
-  if (!granted) {
+  if (consentState !== 'granted') {
     return;
   }
 
@@ -191,8 +218,8 @@ export const initMobileAnalytics = async (defaults: MobileAnalyticsParams = {}):
         ...defaults,
       })
     );
-  } catch (error) {
-    console.warn('[analytics] Failed to set Firebase default event parameters', error);
+  } catch {
+    console.warn('[analytics] Failed to set Firebase default event parameters');
   }
 };
 
@@ -218,7 +245,7 @@ export const trackMobileEvent = async (
         ...params,
       })
     );
-  } catch (error) {
-    console.warn('[analytics] Failed to log Firebase event', eventName, error);
+  } catch {
+    console.warn('[analytics] Failed to log Firebase event');
   }
 };
