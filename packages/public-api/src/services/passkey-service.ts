@@ -26,6 +26,25 @@ export type SessionActivity = {
   ipAddress?: string;
 };
 export type SessionObservation = SessionActivity & { createdAt: string; expiresAt: string };
+
+/**
+ * Network prefix only (IPv4 /24, IPv6 /48). Enough to recognize "same network" in the
+ * sign-in list; not enough to identify a household or device.
+ */
+export function truncateIpAddress(value: string | null | undefined): string | undefined {
+  const ip = value?.trim();
+  if (!ip || ip.length > 45) return undefined;
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.\d{1,3}$/.exec(ip.replace(/^::ffff:/i, ''));
+  if (v4) return `${v4[1]}.${v4[2]}.${v4[3]}.0/24`;
+  if (!/^[\da-f:]+$/i.test(ip) || (ip.match(/::/g)?.length ?? 0) > 1) return undefined;
+  const [head, tail] = ip.split('::');
+  const headGroups = head ? head.split(':') : [];
+  const tailGroups = tail === undefined ? [] : tail ? tail.split(':') : [];
+  const groups = tail === undefined ? headGroups
+    : [...headGroups, ...Array(Math.max(0, 8 - headGroups.length - tailGroups.length)).fill('0'), ...tailGroups];
+  if (groups.length !== 8 || groups.some(group => !/^[\da-f]{1,4}$/i.test(group))) return undefined;
+  return `${groups.slice(0, 3).map(group => group.toLowerCase().replace(/^0+(?=.)/, '')).join(':')}::/48`;
+}
 export type ObservedAccountSession = SessionObservation & { sessionId: string; lastActivityAt: string; current: boolean };
 export type AccountPasskeyPolicy = {
   enabled: boolean;

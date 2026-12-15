@@ -5,7 +5,7 @@ import type { NativeBuiltinContext } from '../auth/native-builtin-context';
 import { accountAuthProviders, AuthProviderError, type AccountAuthIdentity } from '../auth/provider-spi';
 import { deploymentPolicy, secureAuthUrl, selfHostedIdentityProvisioningAllowed, type DeploymentEnv } from '../auth/deployment';
 import { confirmHumanSession, gatePasskeyLogin, handlePasskeyPublic, handlePasskeyAccount } from './passkey-routes';
-import { accountPasskeyPolicy, accountSessionCutoff, listActiveAccountSessions, revokeOtherAccountSessions, updateAccountOAuthRefreshBinding, type SessionActivity } from '../services/passkey-service';
+import { accountPasskeyPolicy, accountSessionCutoff, listActiveAccountSessions, revokeOtherAccountSessions, truncateIpAddress, updateAccountOAuthRefreshBinding, type SessionActivity } from '../services/passkey-service';
 import { summarizeClientEdgeLocation } from './remote-access/client-edge-location';
 import { EmailLoginError, requestEmailLoginChallengeCode, verifyEmailLoginChallengeCode, normalizeEmailAddress, isValidEmailLoginCode } from './email-login-shared';
 import { enrolledComputerIdentities, enrolledComputerIdentity, isProjectPhoneDeviceId } from './computer-identity';
@@ -2246,7 +2246,8 @@ function accountSessionActivity(request: Request): SessionActivity {
     platform,
     deviceName: app === 'Console/web' ? deviceName : undefined,
     approximateLocation: summarizeClientEdgeLocation(request),
-    ipAddress: ipAddress && /^[\da-f:.]{3,45}$/i.test(ipAddress) ? ipAddress : undefined,
+    // Network prefix only; the full address is never stored with the session.
+    ipAddress: truncateIpAddress(ipAddress),
   };
 }
 
