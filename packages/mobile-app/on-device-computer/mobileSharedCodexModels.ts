@@ -96,6 +96,7 @@ export function createMobileSharedCodexModels(
   const digest = (value: string) => Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, value);
   const poolId = async (teamId: string) => 'local:team-pool:' + (await digest(teamId)).slice(0, 32);
   const routes = new Map<string, AccountRef>();
+  const poolDiscoveries = new Map<string, { at: number; result: Promise<TeamPool[]> }>();
   const rememberRoute = (key: string, ref: AccountRef) => {
     routes.set(key, ref);
     if (routes.size > 2048) {
@@ -113,7 +114,24 @@ export function createMobileSharedCodexModels(
       await request(deviceId, 'responses', { ...body, team_id: teamId, connection_id: connectionId, stream: true },
         signal, false, teamId, receive);
     },
-    async teamPools(signal?: AbortSignal, requestedPool?: string) {
+    // Every model list and pool selection asks for the pools. Share one discovery per account for a
+    // minute so a picker does not wait on offline team computers each time it opens.
+    async teamPools(signal?: AbortSignal, requestedPool?: string): Promise<TeamPool[]> {
+      const scope = getContext();
+      const key = JSON.stringify([scope.accountId, scope.scopeId, scope.deviceIds, requestedPool ?? '']);
+      const cached = poolDiscoveries.get(key);
+      if (cached && Date.now() - cached.at < 60_000) {
+        const pools = await cached.result;
+        if (pools.length || Date.now() - cached.at < 5_000) return pools;
+      }
+      const result = api.discoverTeamPools(undefined, requestedPool);
+      poolDiscoveries.set(key, { at: Date.now(), result });
+      void result.catch(() => { if (poolDiscoveries.get(key)?.result === result) poolDiscoveries.delete(key); });
+      if (poolDiscoveries.size > 16) poolDiscoveries.delete(poolDiscoveries.keys().next().value!);
+      if (!signal) return result;
+      return Promise.race([result, new Promise<TeamPool[]>(resolve => signal.addEventListener('abort', () => resolve([]), { once: true }))]);
+    },
+    async discoverTeamPools(signal?: AbortSignal, requestedPool?: string) {
       const captured = getContext();
       if (!captured.accountId || signal?.aborted) return [];
       const enrolled = roster().filter((row): row is Employee & { teamId: string } =>
@@ -132,18 +150,24 @@ export function createMobileSharedCodexModels(
       signal?.addEventListener('abort', abort, { once: true });
       const results: TeamPoolMember[] = [];
       let next = 0;
+      let settle: ReturnType<typeof setTimeout> | undefined;
       const discover = async () => {
         while (!controller.signal.aborted && next < computers.length) {
           const { id: deviceId, teamId } = computers[next++];
           try {
             const accounts = await teamPoolAccounts(deviceId, teamId, controller.signal);
-            if (accounts.length) results.push({ deviceId, teamId, accounts });
+            if (accounts.length) {
+              results.push({ deviceId, teamId, accounts });
+              // Pool hosts answer within seconds; stop waiting on offline computers soon after one does.
+              settle ??= setTimeout(() => controller.abort(), 3000);
+            }
           } catch (error) { console.warn('[mobile-pool] Team computer did not answer', deviceId, error instanceof Error ? error.message : String(error)); continue; }
         }
       };
       try { await Promise.all(computers.map(() => discover())); }
       finally {
         clearTimeout(timer);
+        if (settle) clearTimeout(settle);
         signal?.removeEventListener('abort', abort);
       }
       const current = getContext();
