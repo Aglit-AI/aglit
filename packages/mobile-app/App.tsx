@@ -3315,6 +3315,9 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     await mobileEmployeeComputers.selectRemote({ id: deviceId });
   };
   const nativeEmployeeSessions = useRef(new WeakSet<object>());
+  // Session setup for one computer runs one at a time. Two features asking at once each made a new
+  // session, replacing the one the other's request was using, which then failed native_asset_scope_changed.
+  const nativeEmployeeSessionSetups = useRef(new Map<string, Promise<unknown>>());
   const nativeEmployeeTool = useMemo(() => remoteEmployeeAccount ? createMobileEmployeeTool(
     getNativeEmployeeContext,
     () => {
@@ -3325,6 +3328,8 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         registrationType: device.registrationType, shared: device.shared }));
     },
     async (deviceId, signal, interactive = true, forceRefresh = false) => {
+      for (let pending; (pending = nativeEmployeeSessionSetups.current.get(deviceId));) await pending.catch(() => undefined);
+      const setup = (async () => {
       if (signal?.aborted) throw new Error('Employee action stopped');
       const captured = getNativeEmployeeContext();
       const assertCurrent = () => {
@@ -3405,6 +3410,10 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         }
         throw error;
       } finally { clearTimeout(timer); signal?.removeEventListener('abort', abort); }
+      })();
+      nativeEmployeeSessionSetups.current.set(deviceId, setup);
+      try { await setup; }
+      finally { if (nativeEmployeeSessionSetups.current.get(deviceId) === setup) nativeEmployeeSessionSetups.current.delete(deviceId); }
     }
   ) : undefined, [remoteEmployeeAccount, getNativeEmployeeContext, persistRemoteSessionMap, readRemoteDevices]);
   nativeEmployeeToolRef.current = nativeEmployeeTool;
