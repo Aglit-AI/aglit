@@ -84,6 +84,27 @@ export function splitSavedSkillRecipes(text: string): Array<{ title: string; bod
   return recipes;
 }
 
+// Only a directory we just created can skip per-file comparisons. Never
+// descend into a previously generated link, including an old actions link.
+async function prepareSkillDirectory(directory: string, needed: boolean): Promise<boolean> {
+  if (needed) {
+    try {
+      await fs.mkdir(directory, { mode: 0o700 });
+      return true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    }
+  }
+  const old = await fs.lstat(directory).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENOENT') throw error;
+    return null;
+  });
+  if (old?.isDirectory() && !old.isSymbolicLink()) return false;
+  if (old) await fs.rm(directory, { force: true });
+  if (needed) await fs.mkdir(directory, { mode: 0o700 });
+  return true;
+}
+
 /** Derived, session-local Codex packages. The existing skill service remains authoritative. */
 export async function materializeCodexAgentSkills({
   employeeId,
@@ -142,34 +163,39 @@ export async function materializeCodexAgentSkills({
     );
   }
   await fs.mkdir(codexSkillsDirectory, { recursive: true, mode: 0o700 });
-  for (const [name, files] of packages) {
+  const writePackage = async (name: string, files: Map<string, string>) => {
     const directory = path.join(codexSkillsDirectory, name);
-    // Never follow an old generated-directory symlink into another skill store.
-    const old = await fs.lstat(directory).catch(() => null);
-    if (old?.isSymbolicLink() || (old && !old.isDirectory()))
-      await fs.rm(directory, { force: true });
+    const fresh = await prepareSkillDirectory(directory, true);
     const actionsPath = path.join(directory, 'actions');
-    const actionsStat = await fs.lstat(actionsPath).catch(() => null);
-    if (actionsStat?.isSymbolicLink() || (actionsStat && !actionsStat.isDirectory()))
-      await fs.rm(actionsPath, { force: true });
+    const hasActions = files.size > 1; // Every package has one SKILL.md.
+    const freshActions = (fresh && !hasActions) || await prepareSkillDirectory(actionsPath, hasActions);
     for (const [relative, content] of files) {
       const destination = path.join(directory, relative);
-      await fs.mkdir(path.dirname(destination), { recursive: true, mode: 0o700 });
-      const current = await fs.lstat(destination).catch(() => null);
-      if (
-        !current?.isSymbolicLink() &&
-        (await fs.readFile(destination, 'utf8').catch(() => null)) === content
-      )
-        continue;
+      const newDirectory = relative === 'SKILL.md' ? fresh : freshActions;
+      if (!newDirectory) {
+        const current = await fs.lstat(destination).catch(() => null);
+        if (current?.isFile() && !current.isSymbolicLink() &&
+            (await fs.readFile(destination, 'utf8').catch(() => null)) === content) continue;
+      }
       const temporary = `${destination}.${randomUUID()}.tmp`;
-      await fs.writeFile(temporary, content, { mode: 0o600 });
+      await fs.writeFile(temporary, content, { mode: 0o600, flag: 'wx' });
       await fs.rename(temporary, destination);
     }
-    for (const entry of await fs.readdir(actionsPath).catch(() => [] as string[])) {
-      if (!files.has(`actions/${entry}`))
-        await fs.rm(path.join(actionsPath, entry), { recursive: true, force: true });
+    if (!freshActions) {
+      for (const entry of await fs.readdir(actionsPath)) {
+        if (!files.has(`actions/${entry}`))
+          await fs.rm(path.join(actionsPath, entry), { recursive: true, force: true });
+      }
     }
-  }
+  };
+  // Windows file opens dominate cold startup. Overlap independent packages,
+  // but bound file activity and drain all writers before releasing the session.
+  const pending = packages.entries();
+  const worker = async () => {
+    for (const [name, files] of pending) await writePackage(name, files);
+  };
+  const results = await Promise.allSettled(Array.from({ length: Math.min(4, packages.size) }, worker));
+  for (const result of results) if (result.status === 'rejected') throw result.reason;
   // Deletion/unassignment takes effect on resume as well as on fresh child sessions.
   for (const entry of await fs.readdir(codexSkillsDirectory)) {
     if (entry.startsWith('aglit-cuj-') || (entry.startsWith(PREFIX) && !packages.has(entry))) {

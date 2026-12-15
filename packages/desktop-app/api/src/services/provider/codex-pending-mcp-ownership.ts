@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { createHash, randomUUID } from 'crypto';
-import { execFile } from 'child_process';
+import { execFile, spawn } from 'child_process';
 import { resolveWindowsProcessHelper } from '@aglit-ai/runtime-api/node/approvals/native-mcp-durable-json';
 import { PathManager } from '../../utils/path-manager';
 
@@ -60,13 +60,92 @@ function processQuery(command: string, args: string[], env: NodeJS.ProcessEnv = 
 }
 type WindowsImage = { start: string; path: string };
 type MeasuredWindowsImage = WindowsImage & { sha256: string; magic: string };
+// Keep at most one helper and one locked executable between adjacent turns.
+// A concurrent request must never consume another child's measurement.
+type MeasurementChannel = {
+  helper: string;
+  busy: boolean;
+  close: () => void;
+  measure: (pid: number) => Promise<string>;
+};
+let channel: MeasurementChannel | undefined;
+function measureWindowsChild(helper: string, pid: number): Promise<string> {
+  const env = { SystemRoot: process.env.SystemRoot };
+  const once = (requestPid: number) => processQuery(helper, ['measure-image', String(requestPid)], env, 15_000);
+  if (channel?.busy) return once(pid);
+  if (channel?.helper === helper) return channel.measure(pid);
+  channel?.close();
+
+  const child = spawn(helper, ['measure-images'], {
+    env, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'],
+  });
+  let timer: NodeJS.Timeout;
+  let pending: { pid: number; prefix: string; resolve: (value: string) => void; reject: (error: Error) => void } | undefined;
+  let output = '';
+  function close() {
+    if (channel !== current) return;
+    channel = undefined;
+    clearTimeout(timer);
+    child.stdin.destroy();
+    child.stdout.destroy();
+    if (child.exitCode === null) child.kill();
+    pending?.reject(new Error('Windows process measurement unavailable'));
+    pending = undefined;
+  }
+  const current: MeasurementChannel = {
+    helper, busy: false, close,
+    measure(requestPid) {
+      clearTimeout(timer);
+      current.busy = true;
+      return new Promise<string>((resolve, reject) => {
+        pending = { pid: requestPid, prefix: String(requestPid) + '\t', resolve, reject };
+        timer = setTimeout(close, 15_000);
+        child.stdin.write(String(requestPid) + '\n');
+      });
+    },
+  };
+  channel = current;
+  child.on('error', close);
+  // An unsupported helper may close stdin before its exit code arrives.
+  child.stdin.on('error', () => { child.stdin.destroy(); });
+  child.stdout.on('error', close);
+  child.once('close', code => {
+    // An older bundled helper reports an unsupported verb with exit code 2.
+    if (code === 2 && pending && !output) {
+      const request = pending;
+      pending = undefined;
+      once(request.pid).then(request.resolve, request.reject);
+    }
+    close();
+  });
+  child.stdout.setEncoding('utf8');
+  child.stdout.on('data', (chunk: string) => {
+    output += chunk;
+    if (!pending || Buffer.byteLength(output) > 8192) return close();
+    if (!output.includes('\n')) return;
+    if (!output.startsWith(pending.prefix) || output.indexOf('\n') !== output.length - 1) return close();
+    clearTimeout(timer);
+    pending.resolve(output.slice(pending.prefix.length).trim());
+    pending = undefined;
+    output = '';
+    current.busy = false;
+    timer = setTimeout(close, 120_000);
+    timer.unref();
+  });
+  // Idle pipes must not keep the desktop API alive. EOF also releases the pin.
+  child.unref();
+  for (const stream of [child.stdin, child.stdout]) {
+    if ('unref' in stream && typeof stream.unref === 'function') stream.unref();
+  }
+  return current.measure(pid);
+}
 async function windowsChildFacts(pid: number, measure: true): Promise<MeasuredWindowsImage>;
 async function windowsChildFacts(pid: number): Promise<WindowsImage>;
 async function windowsChildFacts(pid: number, measure = false): Promise<WindowsImage | MeasuredWindowsImage> {
   const helper = resolveWindowsProcessHelper(PathManager.getCanonicalRuntimeRootOrThrow());
   if (!helper) throw new Error('Bundled Windows process helper required');
-  const text = await processQuery(helper, [measure ? 'measure-image' : 'image', String(pid)],
-    { SystemRoot: process.env.SystemRoot }, measure ? 15_000 : 3_000);
+  const text = measure ? await measureWindowsChild(helper, pid)
+    : await processQuery(helper, ['image', String(pid)], { SystemRoot: process.env.SystemRoot });
   const facts: unknown = JSON.parse(text);
   exact(facts, measure ? ['start', 'path', 'sha256', 'magic'] : ['start', 'path']);
   if (typeof facts.start !== 'string' || !/^[0-9]{1,24}$/.test(facts.start) ||
@@ -132,8 +211,8 @@ export async function captureNativeMcpChildBinding(pid: number, command: string)
     const selected = await fs.promises.realpath(command);
     const equal = windows ? executablePath.toLowerCase() === selected.toLowerCase() : executablePath === selected;
     if (!equal) return null;
-    // The Windows helper already verified the held process and executable on
-    // both sides of the full digest. POSIX keeps its existing repeated OS checks.
+    // Windows verifies the live process and held image for each request, even
+    // when reusing the digest. POSIX keeps its existing repeated OS checks.
     if (!windows && await captureNativeMcpChildStart(pid) !== processStartIdentity) return null;
     const fingerprint = windows ?? await fingerprintNativeMcpExecutable(executablePath);
     if (!windows) {
