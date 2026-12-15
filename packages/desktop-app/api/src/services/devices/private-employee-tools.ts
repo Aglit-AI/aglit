@@ -8,6 +8,7 @@ import { requestPrivateDevice } from '../provider/remote-model-connection-client
 import { privateAccountDeviceChannel } from '../remote/private-account-device-channel';
 import { readEnrolledAccountDevices, type EnrolledAccountDevice } from '../remote/personal-device-enrollment';
 import { currentEnrollmentTeam } from '../remote/team-enrollment-trust';
+import { readRemoteDeviceFingerprint } from '../remote/remote-device-identity';
 import type { EnrollmentTeam } from '../remote/remote-client-enrollment';
 import { omitToolExecutionEnvelope } from '../tool/tool-input-schema-validation';
 import { resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
@@ -68,11 +69,27 @@ async function refusal(response: Response, receiver?: string) {
 }
 async function request(storage: FileStorageManager, device: Device, employeeId: string | undefined,
   operation: 'listAgents' | 'executeAgentTool', body: unknown, signal?: AbortSignal, team?: EnrollmentTeam | null,
-  receiver?: string, employeeSource = false) {
+  receiver?: string, employeeSource = false, localHealthRead = false) {
   if (typeof device.publicKeyFingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(device.publicKeyFingerprint))
     throw Error('Registered device identity fingerprint is unavailable');
   const channel = privateEmployeeChannel(storage, device, employeeId, team);
-  const response = await requestPrivateDevice(channel, operation, body, signal, undefined, { employeeSource });
+  // A computer-scoped relay requires the enrolled computer's signature. A
+  // saved viewer grant belongs to a different client, even on the same Mac/PC.
+  // Limit native selection to inventory and local fleet health reads.
+  let nativeDeviceOnly = false;
+  if (operation === 'listAgents' || localHealthRead) {
+    const localId = getLocalSessionDeviceId();
+    const approved = team === undefined ? await currentEnrollmentTeam(storage, localId, 'required') : team;
+    const local = approved?.computers.find(entry => entry.deviceId === localId);
+    const peer = approved?.computers.find(entry => entry.deviceId === device.deviceId);
+    if (local && peer && localId !== device.deviceId) {
+      if (employeeDeviceFingerprint(peer.publicKey) !== device.publicKeyFingerprint ||
+          employeeDeviceFingerprint(local.publicKey) !== await readRemoteDeviceFingerprint(storage.userDataPath))
+        throw Error('The approved employee computer identity changed');
+      nativeDeviceOnly = true;
+    }
+  }
+  const response = await requestPrivateDevice({ ...channel, nativeDeviceOnly }, operation, body, signal, undefined, { employeeSource });
   if (!response.ok) throw await refusal(response, receiver);
   const value: unknown = await response.json();
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('Invalid private employee response');
@@ -283,7 +300,8 @@ export async function executePrivateEmployeeTool(storage: FileStorageManager, em
       ...(continuationAuthor ? { _meta: continuationAuthor } : {}),
       params: { name, arguments: forwarded },
     }, context.abortSignal, team, employee.name,
-    Boolean(delegatedCreate || delegatedCancel || delegatedApproval || continuationAuthor));
+    Boolean(delegatedCreate || delegatedCancel || delegatedApproval || continuationAuthor),
+    name === 'p1_employee' && args.action === 'fleet_health' && args.local_only === true);
   if (reply.error) throw Error(typeof reply.error.message === 'string' ? reply.error.message : 'Private employee tool failed');
   const result = reply.result ?? reply;
   if (!Array.isArray(result.content)) throw Error('Invalid private employee tool response');
