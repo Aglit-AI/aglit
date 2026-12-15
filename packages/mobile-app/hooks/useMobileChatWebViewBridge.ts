@@ -89,7 +89,7 @@ const persistMobileComposerDraft = async (
     state.writePromise = (async () => {
       let persistedDraft: string | null = null;
       while (persistedDraft !== state.draft) {
-        const nextDraft = state.draft;
+        const nextDraft: string = state.draft;
         if (nextDraft) {
           await SecureStore.setItemAsync(
             storageKey,
@@ -764,7 +764,7 @@ export function useMobileChatWebViewBridge(props: any) {
           const stored = raw
             ? (JSON.parse(raw) as { draftScopeKey?: unknown; draft?: unknown })
             : null;
-          if (stored?.draftScopeKey === draftScopeKey && typeof stored.draft === 'string') {
+          if (stored && stored.draftScopeKey === draftScopeKey && typeof stored.draft === 'string') {
             draft = stored.draft;
           }
         } catch {
