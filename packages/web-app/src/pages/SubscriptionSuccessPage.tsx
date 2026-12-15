@@ -42,18 +42,6 @@ const SubscriptionSuccessPage: React.FC = () => {
         }
       }, 1000);
     }
-
-    // Auto-close window after 5 seconds
-    const interval = setInterval(() => {
-      try {
-        window.close();
-      } catch {
-        // Ignore close errors
-      }
-    }, 5000);
-
-    // Cleanup interval on unmount
-    return () => clearInterval(interval);
   }, [isSeatTopUp, isUpgrade, plan, stripeSessionId]);
 
   const handleClose = () => {
@@ -62,11 +50,6 @@ const SubscriptionSuccessPage: React.FC = () => {
     } catch {
       // Ignore close errors
     }
-  };
-
-  // Handle click anywhere to close
-  const handleClick = () => {
-    handleClose();
   };
 
   // Handle ESC key to close
@@ -83,14 +66,13 @@ const SubscriptionSuccessPage: React.FC = () => {
 
   return (
     <div
-      className="min-h-screen flex items-center justify-center m-0 p-0 cursor-pointer"
+      className="min-h-screen flex flex-col items-center justify-center m-0 p-0"
       style={{
         fontFamily:
           "'Sora', 'Manrope', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen', 'Ubuntu', 'Cantarell', sans-serif",
         background: 'linear-gradient(180deg, #0b172a 0%, #101f38 55%, #0a1629 100%)',
         color: '#fafafa',
       }}
-      onClick={handleClick}
     >
       <div
         className="text-center max-w-sm w-11/12 p-12 rounded-3xl"
@@ -192,6 +174,14 @@ const SubscriptionSuccessPage: React.FC = () => {
           }
         }
       `}</style>
+      <button
+        type="button"
+        onClick={handleClose}
+        className="mt-6 inline-flex min-h-[44px] items-center justify-center rounded-full px-6 text-base font-semibold text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-300 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900"
+        style={{ background: '#2563eb' }}
+      >
+        {t('common.action.close')}
+      </button>
     </div>
   );
 };
