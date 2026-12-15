@@ -125,7 +125,9 @@ export function createMobileSharedCodexModels(
       if (signal?.aborted || getContext().scopeId !== captured.scopeId || getContext().accountId !== captured.accountId)
         return [];
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 12000);
+      // Each computer checks team membership with the account server before it answers, which can
+      // take up to ~15 s; ask every computer at once and allow that before giving up on the pool.
+      const timer = setTimeout(() => controller.abort(), 30000);
       const abort = () => controller.abort();
       signal?.addEventListener('abort', abort, { once: true });
       const results: TeamPoolMember[] = [];
@@ -136,10 +138,10 @@ export function createMobileSharedCodexModels(
           try {
             const accounts = await teamPoolAccounts(deviceId, teamId, controller.signal);
             if (accounts.length) results.push({ deviceId, teamId, accounts });
-          } catch { continue; }
+          } catch (error) { console.warn('[mobile-pool] Team computer did not answer', deviceId, error instanceof Error ? error.message : String(error)); continue; }
         }
       };
-      try { await Promise.all([discover(), discover(), discover(), discover()]); }
+      try { await Promise.all(computers.map(() => discover())); }
       finally {
         clearTimeout(timer);
         signal?.removeEventListener('abort', abort);
@@ -237,7 +239,9 @@ export function createMobileSharedCodexModels(
       const rows: Array<{ id: string; name: string; kind: 'remote'; device_id: string; available: boolean;
         models: Array<{ id: string; name: string; provider: 'codex' }> } | undefined> = new Array(employees.length);
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 12000);
+      // Each computer checks team membership with the account server before it answers, which can
+      // take up to ~15 s; ask every computer at once and allow that before giving up on the pool.
+      const timer = setTimeout(() => controller.abort(), 30000);
       let next = 0;
       const discover = async () => {
         while (!controller.signal.aborted && next < employees.length) {
@@ -252,7 +256,7 @@ export function createMobileSharedCodexModels(
           } catch { /* Failed or revoked discovery cannot fabricate a model connection. */ }
         }
       };
-      try { await Promise.all([discover(), discover(), discover(), discover()]); }
+      try { await Promise.all(employees.map(() => discover())); }
       finally { clearTimeout(timer); }
       const current = getContext();
       if (current.accountId !== captured.accountId || current.scopeId !== captured.scopeId)
