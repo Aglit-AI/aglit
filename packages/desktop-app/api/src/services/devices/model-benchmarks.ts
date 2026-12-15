@@ -186,16 +186,6 @@ async function computeModelBenchmarks(storage: FileStorageManager, since: number
     container.resolve(EmployeeManagementService).getAllAgents(true).catch(() => []),
   ]);
   const id = (row: Key) => `${row.employeeId}\u0000${row.sessionId}`;
-  const group = <T extends Key>(list: T[]) => {
-    const byId = new Map<string, T[]>();
-    for (const row of list) byId.set(id(row), [...byId.get(id(row)) ?? [], row]);
-    return byId;
-  };
-  const events = group(rows.events), usage = group(rows.usage), toolRows = group(rows.tools ?? []);
-  const toolTotals = new Map<ModelBenchmark, Map<string, { tool: string; action?: string; calls: number; failures: number }>>();
-  const time = new Map(rows.time.map(row => [id(row), row] as const));
-  const stuck = new Map(rows.stuck.map(row => [row.sessionId, row.count] as const));
-  const sessions = rows.sessions.slice(-MAX_SESSIONS);
   const indexSessions = <T extends Key>(items: T[]) => {
     const bySession = new Map<string, T[]>();
     for (const item of items) {
@@ -206,6 +196,11 @@ async function computeModelBenchmarks(storage: FileStorageManager, since: number
     }
     return bySession;
   };
+  const events = indexSessions(rows.events), usage = indexSessions(rows.usage), toolRows = indexSessions(rows.tools ?? []);
+  const toolTotals = new Map<ModelBenchmark, Map<string, { tool: string; action?: string; calls: number; failures: number }>>();
+  const time = new Map(rows.time.map(row => [id(row), row] as const));
+  const stuck = new Map(rows.stuck.map(row => [row.sessionId, row.count] as const));
+  const sessions = rows.sessions.slice(-MAX_SESSIONS);
   const turnWindows = indexSessions(rows.turnWindows ?? []);
   const questionEvents = indexSessions(rows.questionEvents ?? []);
   const sessionEvidence = await mapLimit(sessions, TIMELINE_PROJECTION_CONCURRENCY, async session => {
