@@ -629,16 +629,16 @@ const listActivePushDevices = async (
       continue;
     }
     const deviceIds: string[] = JSON.parse(existingDevices);
-    for (const deviceId of deviceIds) {
-      const deviceData = await pushDevices.get(
-        `${deps.pushDevicePrefix}${normalizedUserId}:${deviceId}`
-      );
-      if (!deviceData) {
-        continue;
-      }
-      const device = JSON.parse(deviceData) as RegisteredPushDevice;
-      if (device.status === 'active') {
-        entries.push({ userId: normalizedUserId, device });
+    // Both discovery and send share the desktop's delivery deadline.
+    // Bound concurrent storage reads and keep registration order stable.
+    for (let start = 0; start < deviceIds.length; start += 4) {
+      const records = await Promise.all(deviceIds.slice(start, start + 4).map(deviceId =>
+        pushDevices.get(`${deps.pushDevicePrefix}${normalizedUserId}:${deviceId}`)
+      ));
+      for (const deviceData of records) {
+        if (!deviceData) continue;
+        const device = JSON.parse(deviceData) as RegisteredPushDevice;
+        if (device.status === 'active') entries.push({ userId: normalizedUserId, device });
       }
     }
   }
@@ -1465,18 +1465,19 @@ export const createPushNotificationManagementWorker = (
           }
         }
       }
-      const preferenceCache = new Map<string, PushNotificationPreferences>();
-      const getPreferences = async (recipientUserId: string) => {
-        const cached = preferenceCache.get(recipientUserId);
-        if (cached) return cached;
-        const stored = await env.PUSH_DEVICES.get(
-          `${PUSH_NOTIFICATION_PREFERENCES_PREFIX}${recipientUserId}`
-        );
-        const preferences = normalizePushNotificationPreferences(
-          stored ? JSON.parse(stored) : null
-        );
-        preferenceCache.set(recipientUserId, preferences);
-        return preferences;
+      // A single signed source applies to every encrypted envelope. Resolve
+      // its preference role once, after the audience and payload checks.
+      const preferenceSource = assignedSource ?? await resolveVerifiedNotificationSource(c.env, verifiedDeviceId)
+        .catch(() => undefined);
+      const preferenceCache = new Map<string, Promise<PushNotificationPreferences>>();
+      const getPreferences = (recipientUserId: string) => {
+        let pending = preferenceCache.get(recipientUserId);
+        if (!pending) {
+          pending = env.PUSH_DEVICES.get(`${PUSH_NOTIFICATION_PREFERENCES_PREFIX}${recipientUserId}`)
+            .then(stored => normalizePushNotificationPreferences(stored ? JSON.parse(stored) : null));
+          preferenceCache.set(recipientUserId, pending);
+        }
+        return pending;
       };
 
       const apnsDeliveryDecisions = resolveAPNsDeliveryDecisions(deviceEntries);
@@ -1494,7 +1495,7 @@ export const createPushNotificationManagementWorker = (
           }
         );
       };
-      const persistedLatestRecipients = new Set<string>();
+      const persistedLatestRecipients = new Map<string, Promise<void>>();
       const persistDeliveryHeartbeat = async (deviceKey: string, device: RegisteredPushDevice) => {
         const now = Date.now();
         const previous = Date.parse(device.lastNotificationAt ?? '');
@@ -1513,15 +1514,14 @@ export const createPushNotificationManagementWorker = (
         recipientUserId: string,
         payload: PushNotificationPayload
       ) => {
-        if (persistedLatestRecipients.has(recipientUserId)) {
-          return;
+        let pending = persistedLatestRecipients.get(recipientUserId);
+        if (!pending) {
+          pending = persistLatestNotification(recipientUserId, payload).catch(error => {
+            console.warn('⚠️ [Push] Failed to persist latest notification audit record:', error);
+          });
+          persistedLatestRecipients.set(recipientUserId, pending);
         }
-        persistedLatestRecipients.add(recipientUserId);
-        try {
-          await persistLatestNotification(recipientUserId, payload);
-        } catch (error) {
-          console.warn('⚠️ [Push] Failed to persist latest notification audit record:', error);
-        }
+        await pending;
       };
 
       const logDeliveryAudit = (
@@ -1554,48 +1554,45 @@ export const createPushNotificationManagementWorker = (
           })
         );
       };
-      for (const { userId: recipientUserId, device } of deviceEntries) {
+      const deliver = async ({ userId: recipientUserId, device }: PushDeviceEntry): Promise<typeof results[number]> => {
         const deviceId = device.deviceId;
         const deviceKey = `${deps.pushDevicePrefix}${recipientUserId}:${deviceId}`;
 
         const payloadForDevice = perDevicePayloadMap.get(deviceId) ?? body.payload;
         if (!payloadForDevice) {
-          results.push({
+          return {
             deviceId,
             success: false,
             selected: false,
             reason: 'missing_per_device_payload',
             error: 'No encrypted notification payload was supplied for this target',
-          });
-          continue;
+          };
         }
         const preferences = await getPreferences(recipientUserId);
         const preferenceCategory = resolvePushPreferenceCategory(payloadForDevice);
         // Team roles enrich preferences; personal computers can host multiple
         // local agents without a team assignment. Recipient authorization above
         // still validates any cross-account agent assignment.
-        const source = await resolveVerifiedNotificationSource(c.env, verifiedDeviceId)
-          .catch(() => undefined);
         const disabled =
-          disabledNotificationPreference(preferences, source, payloadForDevice.type) ??
+          disabledNotificationPreference(preferences, preferenceSource, payloadForDevice.type) ??
           (!preferences[preferenceCategory] ? preferenceCategory : undefined);
         if (disabled) {
           const reason = `preference_disabled:${disabled}`;
-          results.push({
+          const suppressed = {
             deviceId,
             success: true,
             suppressed: true,
             selected: false,
             reason,
-          });
+          };
           logDeliveryAudit(recipientUserId, device, payloadForDevice, 'suppressed', reason);
-          continue;
+          return suppressed;
         }
 
         if (device.platform === 'ios' && device.service === 'apns') {
           const deliveryDecision = apnsDeliveryDecisions.get(deviceId);
           if (!deliveryDecision?.selected) {
-            results.push({
+            const suppressed = {
               deviceId,
               success: true,
               suppressed: true,
@@ -1603,7 +1600,7 @@ export const createPushNotificationManagementWorker = (
               reason: 'duplicate_installation',
               selectedDeviceId: deliveryDecision?.selectedDeviceId,
               identitySources: deliveryDecision?.identitySources,
-            });
+            };
             logDeliveryAudit(
               recipientUserId,
               device,
@@ -1612,7 +1609,7 @@ export const createPushNotificationManagementWorker = (
               'duplicate_installation',
               deliveryDecision
             );
-            continue;
+            return suppressed;
           }
           logDeliveryAudit(
             recipientUserId,
@@ -1624,12 +1621,11 @@ export const createPushNotificationManagementWorker = (
           );
 
           if (!hasApnsConfig) {
-            results.push({
+            return {
               deviceId,
               success: false,
               error: 'APNs not configured on server',
-            });
-            continue;
+            };
           }
 
           const cleanToken = device.pushToken.replace(/[<>\s]/g, '');
@@ -1642,54 +1638,46 @@ export const createPushNotificationManagementWorker = (
           );
 
           if (result.success) {
-            successCount += 1;
-            results.push({ deviceId, success: true });
             await persistLatestNotificationOnce(recipientUserId, payloadForDevice);
             await persistDeliveryHeartbeat(deviceKey, device);
           } else {
-            results.push({ deviceId, success: false, error: result.error });
             if (shouldExpireAPNsDevice(result)) {
               device.status = 'expired';
               await env.PUSH_DEVICES.put(deviceKey, JSON.stringify(device));
             }
           }
-          continue;
+          return result.success ? { deviceId, success: true } : { deviceId, success: false, error: result.error };
         }
 
         if (device.platform === 'android' && device.service === 'fcm') {
           if (!hasFcmConfig) {
-            results.push({
+            return {
               deviceId,
               success: false,
               error: 'FCM not configured on server',
-            });
-            continue;
+            };
           }
 
           const result = await deps.sendFcmNotification(c.env, device.pushToken, payloadForDevice);
           if (result.success) {
-            successCount += 1;
-            results.push({ deviceId, success: true });
             await persistLatestNotificationOnce(recipientUserId, payloadForDevice);
             await persistDeliveryHeartbeat(deviceKey, device);
           } else {
-            results.push({ deviceId, success: false, error: result.error });
             if (result.statusCode === 404) {
               device.status = 'expired';
               await env.PUSH_DEVICES.put(deviceKey, JSON.stringify(device));
             }
           }
-          continue;
+          return result.success ? { deviceId, success: true } : { deviceId, success: false, error: result.error };
         }
 
         if (device.platform === 'web' && device.service === 'webpush') {
           if (!hasWebPushConfig) {
-            results.push({
+            return {
               deviceId,
               success: false,
               error: 'Web Push not configured on server',
-            });
-            continue;
+            };
           }
 
           await persistLatestNotificationOnce(recipientUserId, payloadForDevice);
@@ -1701,17 +1689,33 @@ export const createPushNotificationManagementWorker = (
             device.webPushKeys ?? null
           );
           if (result.success) {
-            successCount += 1;
-            results.push({ deviceId, success: true });
             await persistDeliveryHeartbeat(deviceKey, device);
           } else {
-            results.push({ deviceId, success: false, error: result.error });
             if (result.statusCode === 404 || result.statusCode === 410) {
               device.status = 'expired';
               await env.PUSH_DEVICES.put(deviceKey, JSON.stringify(device));
             }
           }
+
+          return result.success ? { deviceId, success: true } : { deviceId, success: false, error: result.error };
         }
+        return { deviceId, success: false, error: 'Unsupported notification service' };
+      };
+
+      // One slow gateway must not delay starting delivery to the other
+      // installations. Keep the audit in request order and never resend.
+      for (let offset = 0; offset < deviceEntries.length; offset += 4) {
+        const batch = deviceEntries.slice(offset, offset + 4);
+        const attempts = await Promise.allSettled(batch.map(deliver));
+        attempts.forEach((attempt, index) => {
+          if (attempt.status === 'rejected') {
+            console.warn('[Push] Device delivery could not be confirmed', batch[index].device.service);
+            results.push({ deviceId: batch[index].device.deviceId, success: false, error: 'Delivery could not be confirmed' });
+          } else {
+            if (attempt.value.success && !attempt.value.suppressed) successCount += 1;
+            results.push(attempt.value);
+          }
+        });
       }
 
       await Promise.all(
