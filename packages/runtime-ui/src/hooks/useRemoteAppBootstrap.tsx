@@ -1636,7 +1636,18 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
           device.employeeId === lastEmployeeId && device.enabled !== false && device.isHealthy !== false
         ) : [];
         const preferredDevice = selectFirstOnlineDevice(preferredDevices);
-        const target = preferredDevice ?? selectFirstOnlineDevice(orderedUserDevices);
+        const fallback = preferredDevice ?? selectFirstOnlineDevice(orderedUserDevices);
+        // A new demo visitor should land on a healthy Mac from the same team.
+        // Explicit links and the last usable selection still take precedence.
+        const team = fallback?.employeeTeam;
+        const demoMac = !preferredDevice && team?.id &&
+          (fallback?.isDemoComputer === true || team.name.trim().toLowerCase() === 'demo team')
+          ? orderedUserDevices.find(device =>
+              device.employeeTeam?.id === team.id && device.platform === 'mac' &&
+              device.enabled !== false && device.isHealthy === true && !device.accountSignedOutAt
+            )
+          : undefined;
+        const target = demoMac ?? fallback;
         if (!target) return 'no-employee';
         setRemoteHeaderSelectedDeviceId(target.deviceId);
         replaceRoute({
