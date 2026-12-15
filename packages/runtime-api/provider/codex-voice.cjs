@@ -34,7 +34,9 @@ function createCodexVoiceGateway(rpc, ready, supportedVoices, thread) {
       let generation;
       let stage = 'native_thread';
       const startedAt = Date.now();
+      const milestones = {};
       const timing = name => {
+        milestones[name] = Date.now() - startedAt;
         try { thread?.onTiming?.(name, Date.now() - startedAt); }
         catch { /* Timing observation cannot change negotiation. */ }
       };
@@ -127,7 +129,7 @@ function createCodexVoiceGateway(rpc, ready, supportedVoices, thread) {
           : /401|403|unauthori[sz]ed|forbidden/i.test(message) ? 'authorization'
           : /cancel|abort/i.test(message) ? 'cancelled'
           : /timed? out|too long/i.test(message) ? 'timeout' : 'native_error';
-        console.warn('[CodexVoice]', { stage, category,
+        console.warn('[CodexVoice]', { stage, category, milestones,
           ...(typeof error?.code === 'number' ? { code: error.code } : {}),
           ...(status ? { status: Number(status) } : {}), elapsedMs: Date.now() - startedAt });
         if (call.threadId) await stopThread(call.threadId, generation);

@@ -63,6 +63,13 @@ export function createModelConnectionRealtimeBroker(deps: {
       catch { res.writeHead(400); res.end(); return true; }
       const routed = /^\/connections\/([^/]+)\/backend-api\/codex\/realtime\/calls$/.exec(url.pathname);
       if (!routed && url.pathname !== '/backend-api/codex/realtime/calls') return false;
+      const began = Date.now();
+      // Closed phase names only. Never include headers, account identity or SDP.
+      let phase = 'receive';
+      const mark = (next: string) => {
+        phase = next;
+        console.info('[VoiceOfferTiming]', { phase, elapsedMs: Date.now() - began });
+      };
       const abort = new AbortController();
       let reserved = false, response: Response | undefined;
       const stop = () => abort.abort();
@@ -89,10 +96,12 @@ export function createModelConnectionRealtimeBroker(deps: {
         }
         const connectionId = routed ? decodeURIComponent(routed[1]) : undefined;
         if (connectionId && !/^[A-Za-z0-9._:-]{1,200}$/.test(connectionId)) throw Error('Invalid model connection');
+        mark('account');
         const acquisitionStarted = Date.now();
         const account = await deps.account(req, connectionId);
         if (process.env.AGLIT_DEV_COMPUTER_USE_ROOT)
           process.stderr.write('[native-voice] ' + JSON.stringify({ event: 'account-acquired', provider: account.provider, elapsedMs: Date.now() - acquisitionStarted }) + '\n');
+        mark('acquired');
         abort.signal.throwIfAborted();
         if (account.provider && account.provider !== 'codex') {
           const id = randomUUID(), lifetime = new AbortController();
@@ -124,12 +133,15 @@ export function createModelConnectionRealtimeBroker(deps: {
           finally { abort.signal.removeEventListener('abort', cancelOffer); }
         }
         await live(account);
+        const providerHeaders = await account.headers();
+        mark('provider');
         response = await fetch(openAiRealtimeCallUrl(url.search), {
           method: 'POST', redirect: 'error', signal: abort.signal,
-          headers: { ...headers(req), ...await account.headers(), 'content-type': 'application/json' },
+          headers: { ...headers(req), ...providerHeaders, 'content-type': 'application/json' },
           body: JSON.stringify(body),
         });
         await live(account);
+        mark('response');
         if (!response.ok) {
           const reader = response.body?.getReader();
           let details = '';
@@ -185,7 +197,9 @@ export function createModelConnectionRealtimeBroker(deps: {
         calls.set(id, { account, connectionId, timer: setTimeout(() => closeCall(id), 20000) });
         res.writeHead(response.status, { 'content-type': 'application/sdp', location: '/v1/realtime/calls/' + id });
         res.end(sdp);
+        mark('answered');
       } catch (error) {
+        console.warn('[VoiceOfferFailed]', { phase, elapsedMs: Date.now() - began, aborted: abort.signal.aborted });
         const code = (error as { code?: unknown })?.code;
         const nativeCode = typeof code === 'string' && /^NATIVE_VOICE_(?:ACCOUNT_UNAVAILABLE|PEER_UNAVAILABLE|PROVIDER_(?:UNAVAILABLE|REQUEST_FAILED|CONNECTION_FAILED|TIMEOUT|HTTP_[0-9]{3}))$/.test(code) ? code : undefined;
         if (!res.headersSent) { res.writeHead(503, { 'content-type': 'application/json' });
