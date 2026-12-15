@@ -2980,7 +2980,15 @@ const resolveGoogleLoginOauthCredentials = (
   ].filter(candidate => candidate.clientId && candidate.clientSecret);
 
   const normalizedRequestedClientId = requestedClientId?.trim();
-  const normalizedRequestedSource = requestedSource?.trim();
+  // Desktop uses the tools client for monitored Gmail when there is no dedicated
+  // Gmail app. Keep the same exact client ID check for exchange and refresh.
+  const source = requestedSource?.trim();
+  const normalizedRequestedSource =
+    source === 'gmail_send' &&
+    !env.GOOGLE_GMAIL_SEND_CLIENT_ID?.trim() &&
+    !env.GOOGLE_GMAIL_SEND_CLIENT_SECRET?.trim()
+      ? 'workspace_full_access'
+      : source;
   const sourceScopedCandidates =
     normalizedRequestedSource === 'login_explicit' ||
     normalizedRequestedSource === 'workspace_full_access' ||
