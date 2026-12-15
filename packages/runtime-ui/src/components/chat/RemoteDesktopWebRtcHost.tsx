@@ -4008,7 +4008,9 @@ export function RemoteDesktopWebRtcHostProvider({
             }
             const collaborationRoom = collaborationRoomsRef.current.get(collaborationTargetKey(request));
             if (parsed && typeof parsed === 'object' && collaborationRoom?.receive(
-              request.webrtcSessionId, parsed as Record<string, unknown>)) return;
+              request.webrtcSessionId, parsed as Record<string, unknown>,
+              request.chatSessionId && request.employeeId
+                ? JSON.stringify([request.employeeId, request.chatSessionId]) : undefined)) return;
             if (!isWebRtcInputMessage(parsed)) {
               console.warn(
                 '[RemoteDesktopWebRtcHost] Ignoring invalid input data channel message',

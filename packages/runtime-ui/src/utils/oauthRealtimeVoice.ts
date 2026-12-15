@@ -22,7 +22,8 @@ export class OAuthRealtimeVoice extends RealtimeVoiceSession {
   constructor(
     emit: (event: RealtimeVoiceEvent) => void,
     settings?: Pick<ProviderModelSettings, 'chatProvider' | 'voiceGender' | 'realtimeVoice' | 'ttsVoice'> | null,
-    scope?: CodexVoiceScope
+    scope?: CodexVoiceScope,
+    room?: { input: MediaStream; receive: (stream: MediaStream) => void }
   ) {
     // Settings come from the authorized employee read; invalid preferences fail before capture.
     const { voice } = selectProviderRealtimeVoice(settings);
@@ -39,6 +40,7 @@ export class OAuthRealtimeVoice extends RealtimeVoiceSession {
     super(emit, {
       nativeConversation: Boolean(scope),
       capture: async constraints => {
+        if (room) return room.input;
         reportDevVoice('microphone-request');
         try {
           const stream = await captureVoiceMicrophone(constraints);
@@ -66,6 +68,7 @@ export class OAuthRealtimeVoice extends RealtimeVoiceSession {
           },
           setStream: stream => {
             output.srcObject = stream as MediaStream | null;
+            if (stream) room?.receive(stream as MediaStream);
           },
           play: () => output.play(),
           pause: () => output.pause(),

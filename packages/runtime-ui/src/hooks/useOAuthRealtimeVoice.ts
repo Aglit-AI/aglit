@@ -16,6 +16,7 @@ let stopActiveBrowserVoice: (() => void) | null = null;
 
 export type UseOAuthRealtimeVoiceOptions = UseVoiceServiceOptions & {
   runtimeDeviceId?: string | null;
+  roomMedia?: () => { input: MediaStream; receive(stream: MediaStream): void };
   /** Validated chat-local cosmetic selection; applied on the next call only. */
   realtimeVoiceOverride?: string;
   /** Settings from the authorized employee record rendered by the chat. */
@@ -166,7 +167,7 @@ export function useOAuthRealtimeVoice(
       setRecordingState('connecting');
       scope.current = `${callbacks.current.employeeId}:${sessionId}`;
       useVoiceServiceStore.getState().setActiveAgent(callbacks.current.employeeId, sessionId);
-      const nativeBridge = window.__AGLIT_NATIVE_REALTIME_VOICE__;
+      const nativeBridge = starting.roomMedia ? undefined : window.__AGLIT_NATIVE_REALTIME_VOICE__;
       const observed = new Set<string>();
       const receive = (event: import('@aglit-ai/types').RealtimeVoiceEvent) => {
         if (call.current !== next) return;
@@ -218,7 +219,7 @@ export function useOAuthRealtimeVoice(
       const next = prepared?.call ?? (nativeBridge
         ? new MobileNativeRealtimeVoice(receive, nativeBridge)
         : new OAuthRealtimeVoice(receive, voiceSettings, { employeeId: starting.employeeId, sessionId,
-            runtimeDeviceId: starting.runtimeDeviceId }));
+            runtimeDeviceId: starting.runtimeDeviceId }, starting.roomMedia?.()));
       call.current = next;
       try {
         if (prepared) {

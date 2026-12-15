@@ -42,6 +42,7 @@ import { WebRTCLiveStreamPlayer } from './WebRTCLiveStreamPlayer';
 import { FullscreenDeviceSelector } from './FullscreenDeviceSelector';
 import { StreamCollaborationOverlay, useStreamCollaboration } from './StreamCollaborationOverlay';
 import { observeNativeDesktopPreview, useNativeDesktopPreviewKey } from './nativeDesktopPreviewFrame';
+import {VoiceRoomControl} from './VoiceRoomControl';
 import { WebRtcLiveStreamHeaderControls } from './WebRtcLiveStreamHeaderControls';
 import { useDesktopWebAuthnViewer } from './useDesktopWebAuthnViewer';
 import {
@@ -1620,9 +1621,15 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
               updateDeviceViewSelection(nextDeviceId, { deviceId, employeeId });
             }} />
         ) : undefined}
-        collaborationOverlay={<StreamCollaborationOverlay state={collaboration.state} send={collaboration.send} drawing={collaboration.drawing}
+        collaborationOverlay={<>
+          {webRtcConnected && !isPreview && collaboration.state?.roomVoice && employeeId && inputSessionId &&
+            !inputSessionId.startsWith('stream-only-') &&
+            <VoiceRoomControl key={JSON.stringify([collaboration.state.selfId,employeeId,inputSessionId,deviceId])}
+              sessionId={inputSessionId} employeeId={employeeId} runtimeDeviceId={deviceId} transport={webRtcInputReliableChannelRef.current} />}
+          <StreamCollaborationOverlay state={collaboration.state} send={collaboration.send} drawing={collaboration.drawing}
           onStopDrawing={() => collaboration.setDrawing(false)}
-          surface={interactiveContainerRef} video={webRtcVideoRef} />}
+          surface={interactiveContainerRef} video={webRtcVideoRef} />
+        </>}
         variant={variant}
         showControls={showControls || selectedPeripheral}
         stream={selectedMediaEvent}

@@ -106,7 +106,7 @@ function createCodexVoiceGateway(rpc, ready, supportedVoices, thread) {
             outputModality: 'audio', voice: codexVoiceWireName(input.voice), version: 'v3',
             clientManagedHandoffs: false,
             initialItems: [{ role: 'developer', text:
-              'You are connected to this same Codex chat and its computer tools. Delegate requests to use the browser, apps, files or terminal to the backing Codex agent in this thread. Report completed actions only from its actual tool results; retain its existing permissions and approvals.' +
+              'You are connected to this same Codex chat and its computer tools. Delegate requests to use the browser, apps, files or terminal to the backing Codex agent in this thread. When people refer to the current screen or ask for visual feedback, immediately delegate a fresh view of the shared desktop to the backing agent and use that observation for your spoken answer. Never guess what is visible. Several people may be speaking together. Address their points together and keep replies brief. Report completed actions only from its actual tool results; retain its existing permissions and approvals.' +
               (thread.voiceInstructions ? '\n' + thread.voiceInstructions : '') }, ...context],
           }).then(() => timing('voice-start-ack')),
         ]);
