@@ -207,11 +207,12 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
       // The UI opens before account discovery. Join the startup check or
       // refresh a failed connection on explicit send, never on a timer.
       const settings = JSON.stringify(sessions.chatProviderSettings(sessionId));
-      const connected = await options.computer.providerStatus().catch(() => false);
+      // A failed check never refuses the message: the turn dispatches on the selected account and
+      // reports that provider's own error, so a stale or slow check cannot block a working account.
+      await options.computer.providerStatus().catch(() => false);
       assertCurrent();
       if (stop !== stopEpoch || settings !== JSON.stringify(sessions.chatProviderSettings(sessionId)))
         throw Error('Chat changed before sending. Review your message and try again.');
-      if (!connected) throw Error('The selected model connection is unavailable. Check the account in Chat settings.');
     }
     if (!duplicate) sessions.assertCanRun(sessionId, message);
     return { sessionId, message, clientMessageId: clientMessageId as string | undefined, duplicate, attachments };
@@ -479,8 +480,11 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
                 const { engine: selection, poolProvider } = readMobileChatModelSelection({ provider: settings.chatProvider, model: settings.chatModel,
                   useModelProxy: settings.useModelProxy, connectionId: settings.useModelProxy === true ? settings.chatEndpointId || null : null });
                 if (!options.modelCatalog || (!selection.useModelProxy && !readMobileLocalAccountId(selection.provider, settings.chatEndpointId))) throw Error('Choose an available account for this chat');
-                const catalog = await options.modelCatalog(selection.useModelProxy, settings.chatEndpointId);
-                if (!catalog.accounts.some(account => account.available && account.id === settings.chatEndpointId &&
+                // Pool and shared accounts are discovered live from other computers and are checked
+                // again when the turn dispatches; a slow discovery must not reject the selection.
+                const catalog = await options.modelCatalog(selection.useModelProxy, settings.chatEndpointId)
+                  .catch(error => { if (selection.useModelProxy) return { accounts: [] }; throw error; });
+                if (!selection.useModelProxy && !catalog.accounts.some(account => account.available && account.id === settings.chatEndpointId &&
                     account.models.some(model => model.provider === (poolProvider ?? selection.provider) && model.id === selection.model)))
                   throw Error('Selected account model unavailable');
                 Object.assign(next, { chatProvider: poolProvider ?? selection.provider, chatModel: selection.model,
