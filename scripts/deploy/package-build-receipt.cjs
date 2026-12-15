@@ -107,7 +107,9 @@ function pendingSelectorBudget(sourceRoot,platform,environment,options={}) {
     if (process.platform !== 'win32') return files.unchanged(file, held);
     if (assertions.has(file)) verifyAssertions();
     assertions.set(file, held);
-    if (assertions.size >= 16) verifyAssertions();
+    // Each batch starts PowerShell and compiles the ACL helper. Keep 128
+    // receipts and markers per pass, half the native limit of 256 held files.
+    if (assertions.size >= 128) verifyAssertions();
   };
   for(const name of entries){
     need(Date.now()<deadline,'Desktop selector inventory deadline reached; preserve pending candidates');
