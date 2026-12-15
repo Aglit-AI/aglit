@@ -610,6 +610,8 @@ const isIdempotentRemoteBootstrapProxyRequest = (req: http.IncomingMessage): boo
   return (method === 'GET' || method === 'HEAD') && isRemoteBootstrapProxyRequest(req);
 };
 const TERMINAL_GENERATION_RETENTION = 0;
+const RUNTIME_RELEASE_RETENTION = 3;
+const RUNTIME_RELEASE_MIN_AGE_MS = 60 * 60 * 1000;
 const CLOUDFLARE_TUNNEL_MONITOR_INTERVAL_MS = 10_000;
 const CLOUDFLARE_TUNNEL_REGISTRATION_RETRY_MS = 5 * 60_000;
 const CLOUDFLARE_TUNNEL_PUBLIC_HEALTH_TIMEOUT_MS = 2_500;
@@ -3800,6 +3802,44 @@ export class RuntimeGenerationSupervisor {
         continue;
       }
       delete this.state.generations[generation.id];
+    }
+    this.pruneRuntimeReleases();
+  }
+
+  // Every signed update stages a ~150 MB release directory; nothing removed them, so busy
+  // Staging hosts accumulated tens of GB. Keep releases a generation or worker lease still
+  // references, the newest few for rollback, and anything staged within the last hour.
+  private pruneRuntimeReleases(): void {
+    const directory = path.join(PathManager.getUserDataPath(), 'deploy', 'runtime-releases');
+    let entries: { root: string; mtimeMs: number }[];
+    try {
+      entries = fs.readdirSync(directory, { withFileTypes: true })
+        .filter(entry => entry.isDirectory() && /^[a-f0-9]{64}$/.test(entry.name))
+        .map(entry => {
+          const root = path.join(directory, entry.name);
+          return { root, mtimeMs: fs.statSync(root).mtimeMs };
+        })
+        .sort((a, b) => b.mtimeMs - a.mtimeMs);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
+        console.warn('[DeploySupervisor] Runtime release retention could not list releases:', error);
+      return;
+    }
+    const resolve = (root: string) => { try { return fs.realpathSync(root); } catch { return path.resolve(root); } };
+    const referenced = new Set<string>();
+    for (const generation of Object.values(this.state.generations))
+      if (generation.runtimeReleasePath) referenced.add(resolve(generation.runtimeReleasePath));
+    for (const lease of this.getCustomerWorkerLeases().values())
+      if (lease.root) referenced.add(resolve(lease.root));
+    const cutoff = Date.now() - RUNTIME_RELEASE_MIN_AGE_MS;
+    for (const entry of entries.slice(RUNTIME_RELEASE_RETENTION)) {
+      if (entry.mtimeMs > cutoff || referenced.has(resolve(entry.root))) continue;
+      try {
+        fs.rmSync(entry.root, { recursive: true, force: true });
+        console.info(`[DeploySupervisor] Removed unreferenced runtime release ${path.basename(entry.root)}`);
+      } catch (error) {
+        console.warn(`[DeploySupervisor] Could not remove runtime release ${path.basename(entry.root)}:`, error);
+      }
     }
   }
 
