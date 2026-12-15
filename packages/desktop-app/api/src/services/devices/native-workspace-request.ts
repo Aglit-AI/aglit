@@ -16,7 +16,12 @@ async function nativeRoster(storage: FileStorageManager) {
   const scope = JSON.stringify([owner.ownerId, owner.sessionId, owner.email]);
   const held = nativeRosters.get(storage);
   if (held?.scope === scope && held.expiresAt > Date.now()) return held.pending;
-  const entry = { scope, expiresAt: Date.now() + 15000, pending: readEnrolledAccountDevices(storage) };
+  // Input and signaling need team membership and enrolled keys. Avoid waiting
+  // for every computer's telemetry, sign-out state and relay presence here.
+  const entry = {
+    scope, expiresAt: Date.now() + 15000,
+    pending: readEnrolledAccountDevices(storage, undefined, { view: 'enrollment' }),
+  };
   nativeRosters.set(storage, entry);
   try { const devices = await entry.pending; entry.expiresAt = Date.now() + 15000; return devices; }
   catch (error) { if (nativeRosters.get(storage) === entry) nativeRosters.delete(storage); throw error; }
