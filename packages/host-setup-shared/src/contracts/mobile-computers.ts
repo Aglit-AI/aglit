@@ -6,10 +6,7 @@ export interface MobileComputersBridge {
   initialLocalEmployee?: Readonly<Pick<MobileComputerPage['computers'][number], 'id' | 'name'>>;
   /** App-owned, account-bound disk adapter for the shared synchronization engine. */
   syncStorage?(input: unknown): Promise<unknown>;
-  create?(): Promise<void>;
-  delete?(input: { id: string }): Promise<void>;
   list(input?: { cursor?: string }): Promise<MobileComputerPage>;
-  listOther?(input?: { cursor?: string }): Promise<MobileComputerPage>;
   /** Return to the native account sign-in screen; grants no remote access. */
   signIn?(): Promise<void>;
   /** Verified computers in the active account, scoped to this document installation. */

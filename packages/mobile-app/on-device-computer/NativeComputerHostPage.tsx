@@ -24,18 +24,18 @@ import { beginEmployeeOpenTiming, markEmployeeOpen } from './mobileStartupTiming
 type Host = Awaited<ReturnType<typeof openLocalHost>>;
 
 /** Native host shell. Chat, history and tool presentation belong to the shared product App. */
-type Props = { browserLink?: MobileBrowserLinkRequest; onBrowserLinkHandled?(id: number): void; authorized?: boolean; active?: boolean; employeeTool?: import('./employeeTool').MobileEmployeeTool; editRequest?: number; sourceUrl: string; onClose(): void; onCancelSetup?(): void; onSignIn?(): void; computerRef?: LocalComputerRef; computers?: MobileComputersBridge; readVerifiedAsset?: NativeRuntimeWebViewProps['readVerifiedAsset']; onNamed?(name: string): Promise<void>; onDiagnostic?(event: NativeRuntimeDiagnostic): void;
+type Props = { browserLink?: MobileBrowserLinkRequest; onBrowserLinkHandled?(id: number): void; authorized?: boolean; active?: boolean; employeeTool?: import('./employeeTool').MobileEmployeeTool; editRequest?: number; sourceUrl: string; onClose(): void; onSignIn?(): void; computerRef?: LocalComputerRef; computers?: MobileComputersBridge; readVerifiedAsset?: NativeRuntimeWebViewProps['readVerifiedAsset']; onNamed?(name: string): Promise<void>; onDiagnostic?(event: NativeRuntimeDiagnostic): void;
   /** Publishes the open on-device runtime (null when closed) for the Console's local device endpoint. */
   onRuntime?(runtime: Host['bridge'] | null): void };
 
-export function NativeComputerHostPage(props: Props & { restoreRoute?: string }) {
+export function NativeComputerHostPage(props: Props) {
   const [reviewTerms, setReviewTerms] = useState(false);
-  return <MobileComputerTermsGate review={reviewTerms} onContinue={() => setReviewTerms(false)} onSignIn={props.onSignIn} onClose={props.onClose} onCancel={props.onCancelSetup}>
+  return <MobileComputerTermsGate review={reviewTerms} onContinue={() => setReviewTerms(false)} onSignIn={props.onSignIn} onClose={props.onClose}>
     <ReadyNativeComputerHostPage {...props} active={props.active !== false && !reviewTerms} onReviewTerms={() => setReviewTerms(true)} />
   </MobileComputerTermsGate>;
 }
 
-function ReadyNativeComputerHostPage({ browserLink, onBrowserLinkHandled, authorized = true, active = true, editRequest = 0, sourceUrl, restoreRoute, onClose, onCancelSetup, onSignIn, onDiagnostic, computerRef, computers, readVerifiedAsset, onNamed, employeeTool, onReviewTerms, onRuntime }: Props & { restoreRoute?: string; onReviewTerms(): void }) {
+function ReadyNativeComputerHostPage({ browserLink, onBrowserLinkHandled, authorized = true, active = true, editRequest = 0, sourceUrl, onClose, onSignIn, onDiagnostic, computerRef, computers, readVerifiedAsset, onNamed, employeeTool, onReviewTerms, onRuntime }: Props & { onReviewTerms(): void }) {
   const palette = useDevicePalette();
   const s = useComputerStyles();
   // Android draws edge to edge: reserve the measured navigation-bar region and move the
@@ -186,8 +186,7 @@ function ReadyNativeComputerHostPage({ browserLink, onBrowserLinkHandled, author
         cancelled() {
           linuxPreviewDiagnostic('setup-cancelled');
           if (cancelled) return;
-          if (onCancelSetup) onCancelSetup();
-          else if (value.computer.state().configured) onClose();
+          if (value.computer.state().configured) onClose();
           else onReviewTerms();
         },
       });
@@ -264,10 +263,8 @@ function ReadyNativeComputerHostPage({ browserLink, onBrowserLinkHandled, author
     return () => { cancelled = true; clearTimeout(timer); clearInterval(interval); };
   }, [host, runtimeReady, computerRef, active, desktop]);
   const showDesktop = desktop && !localApproval;
-  const restoredRoute = restoreRoute && new URL(restoreRoute).origin === new URL(sourceUrl).origin ? restoreRoute : undefined;
   const back = () => {
-    if (onCancelSetup) onCancelSetup();
-    else if (editRequest || configured || error) onClose();
+    if (editRequest || configured || error) onClose();
     else onReviewTerms();
   };
   return <View onLayout={event => { const height = event.nativeEvent.layout.height; setFrameHeight(previous => previous === height ? previous : height); }} pointerEvents={host && !runtimeReady ? 'none' : 'auto'} accessibilityElementsHidden={Boolean(host && !runtimeReady)} style={[s.root, host && !runtimeReady && { opacity: 0 }, { backgroundColor: showDesktop ? '#143448' : fullscreen ? '#000' : palette.canvas }]}>
@@ -302,7 +299,7 @@ function ReadyNativeComputerHostPage({ browserLink, onBrowserLinkHandled, author
       </View>}
       {/* Preserve the chat viewport as well as its document while the desktop is open. */}
       {<View collapsable={false} style={[s.flex, { backgroundColor: palette.canvas }, showDesktop && { opacity: 0 }]} pointerEvents={showDesktop ? 'none' : 'auto'} accessibilityElementsHidden={showDesktop} importantForAccessibility={showDesktop ? 'no-hide-descendants' : 'auto'}>
-        {opening && <NativeRuntimeWebView authorized={chatAuthorized} onSignIn={onSignIn} agentSettingsRequest={runtimeReady && configured ? editRequest : 0} onClose={back} active={active && runtimeReady && !showDesktop && !localApproval} onFullscreenChange={setFullscreen} onViewerDiagnostic={onDiagnostic ? stage => onDiagnostic({ operationId: 'viewer', status: 0, error: stage }) : undefined} onDocumentReset={() => { void host?.releaseViewers(); }} nativeRuntime={opening.deferred.bridge} computers={computers} readVerifiedAsset={readVerifiedAsset} onProjectSyncRequested={host?.subscribeProjectSync} onGetMemorySharing={chatAuthorized ? async () => (await opening.host).computer.nativeMemorySharingState() : undefined} onPrepareMemorySharing={chatAuthorized ? async enabled => (await opening.host).computer.prepareNativeMemorySharing(enabled) : undefined} sourceUrl={sourceUrl} routeUrl={taskRoute ?? restoredRoute} onOpenComputer={() => { if (!host || !runtimeReady) throw new Error('This computer is still opening'); if (!host.computer.state().configured) throw new Error('Finish setup first'); Keyboard.dismiss(); setDesktop(true); }} />}
+        {opening && <NativeRuntimeWebView authorized={chatAuthorized} onSignIn={onSignIn} agentSettingsRequest={runtimeReady && configured ? editRequest : 0} onClose={back} active={active && runtimeReady && !showDesktop && !localApproval} onFullscreenChange={setFullscreen} onViewerDiagnostic={onDiagnostic ? stage => onDiagnostic({ operationId: 'viewer', status: 0, error: stage }) : undefined} onDocumentReset={() => { void host?.releaseViewers(); }} nativeRuntime={opening.deferred.bridge} computers={computers} readVerifiedAsset={readVerifiedAsset} onProjectSyncRequested={host?.subscribeProjectSync} onGetMemorySharing={chatAuthorized ? async () => (await opening.host).computer.nativeMemorySharingState() : undefined} onPrepareMemorySharing={chatAuthorized ? async enabled => (await opening.host).computer.prepareNativeMemorySharing(enabled) : undefined} sourceUrl={sourceUrl} routeUrl={taskRoute ?? undefined} onOpenComputer={() => { if (!host || !runtimeReady) throw new Error('This computer is still opening'); if (!host.computer.state().configured) throw new Error('Finish setup first'); Keyboard.dismiss(); setDesktop(true); }} />}
       </View>}
       {host && localApproval && <View style={[StyleSheet.absoluteFill, { backgroundColor: palette.canvas }]}>
         <Pressable accessibilityRole="button" style={s.link}
