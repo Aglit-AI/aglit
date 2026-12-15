@@ -77,7 +77,7 @@ Verify identity and original host before acting — see
 | Allen's MacBook Air | Allen's laptop (`Allens-Air`); has its own checkout that merges from Agle. **Not Agle.** | local |
 | Brian | Mac Desktop/CLI, SDK and iOS/TestFlight builds & signing (Mac lane moved from Miki 2026-12-14) | `allen@aglit.ai` |
 | Mike | **Staging pipeline controller** (since 2026-11-24); Mac + Android/Google Play builds, Mac Store, model proxy | `allen@aglit.ai` |
-| Miki | Mac installer canary and Production demo VM host; no Pipeline builds (Production computer `a6b1dccd-ebf8-4ee8-a2e6-6bdfa7edc3da`, CLI install; the old managed id `9ebc83c5d85d7b0e` was retired 2026-12-14) | `allen@aglit.ai` |
+| Miki | Mac installer canary and Production demo VM host; no Pipeline builds (Production computer `9ebc83c5d85d7b0e`, CLI install replaced the managed app) | `allen@aglit.ai` |
 | Joe | Windows Demo Host, installer canary and default Windows release runner (device `ac89116073c26299`) | `allen@aglit.ai` (key on Agle only; OS host `DESKTOP-JH9TKFV`; no Python) |
 | Eglit | Windows dev + native Pipeline builds (device `ecc0ab8810cb1ebf`) | `allen@aglit.ai` (key on Agle only; OS host `DESKTOP-M7SSBMQ`) |
 | Iris | Managed Windows host for existing workloads | `allen@aglit.ai` |

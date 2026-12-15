@@ -11,7 +11,7 @@ Use the same durable workflow task through processing, installation and test wai
 Do not create another chat, replace the candidate, replay an uncertain install,
 reset permissions/accounts, or modify product code to manufacture a passing test.
 
-Miki (`a6b1dccd-ebf8-4ee8-a2e6-6bdfa7edc3da`, original `miki.tailnet.ts.net`) and Joe
+Miki (`9ebc83c5d85d7b0e`, Production CLI replaced the managed app, original `miki.tailnet.ts.net`) and Joe
 (`ac89116073c26299`, original `joe.tailnet.ts.net`) are the only installer
 canaries. Miki uses the submitted TestFlight Host, Joe the released Windows
 installer and supported updater. Preserve their original hosts, VMs, accounts,
