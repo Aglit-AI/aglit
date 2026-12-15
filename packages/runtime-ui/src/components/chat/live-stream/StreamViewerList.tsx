@@ -12,15 +12,15 @@ type StreamViewerListProps = {
 
 const colors = ['#7051c5', '#087f78', '#bf4b64', '#3365bd', '#a75a20', '#466c39'];
 
-function ViewerInitial({ email }: { email?: string }) {
-  const hash = Array.from(email ?? '').reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 0);
+function ViewerInitial({ email }: { email: string }) {
+  const hash = Array.from(email).reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 0);
   return (
     <span
       aria-hidden="true"
       className="inline-flex size-[22px] shrink-0 items-center justify-center rounded-full border border-[var(--aglit-color-media-surface)] text-[11px] font-bold leading-none text-white"
-      style={{ backgroundColor: email ? colors[hash % colors.length] : '#526175' }}
+      style={{ backgroundColor: colors[hash % colors.length] }}
     >
-      {email ? Array.from(email)[0].toUpperCase() : '?'}
+      {Array.from(email)[0]?.toUpperCase()}
     </span>
   );
 }
@@ -114,11 +114,13 @@ export function StreamViewerList({ count, emails, self, owner, compact, surface 
           setOpen(value => !value);
         }}
       >
-        <span className="flex -space-x-1">
-          {Array.from({ length: Math.min(count, compact ? 2 : 3) }, (_, i) => (
-            <ViewerInitial key={emails[i] ?? i} email={emails[i]} />
-          ))}
-        </span>
+        {emails.length > 0 && (
+          <span className="flex -space-x-1">
+            {emails.slice(0, compact ? 2 : 3).map(email => (
+              <ViewerInitial key={email} email={email} />
+            ))}
+          </span>
+        )}
         <span role="status" aria-atomic="true">{count}{compact ? '' : ' viewing'}</span>
         <ChevronDown size={13} aria-hidden="true" className={open ? 'rotate-180' : undefined} />
       </button>
@@ -143,7 +145,6 @@ export function StreamViewerList({ count, emails, self, owner, compact, surface 
           ))}
           {unknown > 0 ? (
             <li className="flex items-center gap-2 px-2 py-1.5">
-              <ViewerInitial />
               {unknown === 1 ? 'Unidentified viewer' : `${unknown} unidentified viewers`}
             </li>
           ) : null}
