@@ -63,7 +63,7 @@ export function AccessibilityStatementPage(): React.JSX.Element {
           <section className="space-y-4">
             <h2 className={sectionTitle}>What we support</h2>
             <ul className="ml-4 list-disc space-y-2 text-[var(--aglit-color-secondary)]">
-              <li>Keyboard navigation with a visible focus indicator, and a skip link on our home page.</li>
+              <li>Keyboard navigation with a visible focus indicator.</li>
               <li>Labels for buttons, links and form fields so screen readers can announce them.</li>
               <li>Spoken announcements for pop-up notifications and errors.</li>
               <li>Reduced animation when your device asks for reduced motion.</li>

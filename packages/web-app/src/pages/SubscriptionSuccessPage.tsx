@@ -17,14 +17,13 @@ const SubscriptionSuccessPage: React.FC = () => {
   const { t } = useTypedTranslation();
   const [searchParams] = useSearchParams();
   const plan = searchParams.get('plan') || 'Premium';
-  const stripeSessionId = searchParams.get('stripeSessionID') || undefined;
   const isUpgrade = searchParams.get('upgrade') === 'true';
   const isSeatTopUp = searchParams.get('seatTopUp') === 'true';
 
   useEffect(() => {
     trackEvent('subscription_checkout_success', {
-      plan,
-      stripe_session_id: stripeSessionId,
+      // Only report known plan categories. Keep checkout identifiers and free text out of GA.
+      plan: /^(pro|premium|team|enterprise)$/i.test(plan) ? plan.toLowerCase() : 'other',
       is_upgrade: isUpgrade ? 1 : 0,
       is_seat_top_up: isSeatTopUp ? 1 : 0,
     });
@@ -42,7 +41,7 @@ const SubscriptionSuccessPage: React.FC = () => {
         }
       }, 1000);
     }
-  }, [isSeatTopUp, isUpgrade, plan, stripeSessionId]);
+  }, [isSeatTopUp, isUpgrade, plan]);
 
   const handleClose = () => {
     try {
