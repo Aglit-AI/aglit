@@ -192,7 +192,11 @@ export async function openLocalComputerRegistry(nativeAccountId: string) {
   }
   if (nativeAccountId !== DEVICE_LOCAL_COMPUTER_SCOPE) for (const id of await guestClaimIds()) {
     const claim = await readGuestComputerClaim(id);
-    if (claim?.ownerNamespace === namespace && claim.issuer === nativeComputerIssuer() && await read(prefix + id + '_deleted') !== 'yes') await installClaimAlias(claim);
+    if (claim?.ownerNamespace !== namespace || claim.issuer !== nativeComputerIssuer() || await read(prefix + id + '_deleted') === 'yes') continue;
+    // One stale claim (its device-local files are gone) must not take down the whole list:
+    // skip that employee and keep the phone's other employees available.
+    try { await installClaimAlias(claim); }
+    catch (error) { console.warn('[computer-registry] Skipped phone employee claim', id, error instanceof Error ? error.message : String(error)); }
   }
   await serial(namespace, async () => {
     const ids = await storedIds(true);
