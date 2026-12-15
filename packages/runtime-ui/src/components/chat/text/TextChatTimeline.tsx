@@ -337,6 +337,43 @@ const prioritizeFallbackTools = (sortedTools: ToolExecutionRecord[]): ToolExecut
  * Builds timeline items from session data.
  * Currently only message items are rendered; tool executions show as pills within messages.
  */
+// Module scope: buildTimelineItems and the reply announcement both read message text.
+const resolveContentText = (content: unknown, depth = 0): string => {
+  if (depth > 4 || content == null) {
+    return '';
+  }
+  if (typeof content === 'string') {
+    return content;
+  }
+  if (Array.isArray(content)) {
+    return content
+      .map(item => resolveContentText(item, depth + 1))
+      .filter(Boolean)
+      .join('\n');
+  }
+  if (typeof content === 'object') {
+    const record = content as Record<string, unknown>;
+    const directText =
+      typeof record.text === 'string'
+        ? record.text
+        : typeof record.value === 'string'
+          ? record.value
+          : typeof record.output_text === 'string'
+            ? record.output_text
+            : typeof record.outputText === 'string'
+              ? record.outputText
+              : '';
+    if (directText) {
+      return directText;
+    }
+    const nestedContent = resolveContentText(record.content, depth + 1);
+    if (nestedContent) {
+      return nestedContent;
+    }
+    return resolveContentText(record.parts, depth + 1);
+  }
+  return '';
+};
 export function buildTimelineItems(
   session: SessionConversation | null,
   options?: {
@@ -471,42 +508,6 @@ export function buildTimelineItems(
       return false;
     }
     return toolTimestamp < firstUserMessageTimestamp;
-  };
-  const resolveContentText = (content: unknown, depth = 0): string => {
-    if (depth > 4 || content == null) {
-      return '';
-    }
-    if (typeof content === 'string') {
-      return content;
-    }
-    if (Array.isArray(content)) {
-      return content
-        .map(item => resolveContentText(item, depth + 1))
-        .filter(Boolean)
-        .join('\n');
-    }
-    if (typeof content === 'object') {
-      const record = content as Record<string, unknown>;
-      const directText =
-        typeof record.text === 'string'
-          ? record.text
-          : typeof record.value === 'string'
-            ? record.value
-            : typeof record.output_text === 'string'
-              ? record.output_text
-              : typeof record.outputText === 'string'
-                ? record.outputText
-                : '';
-      if (directText) {
-        return directText;
-      }
-      const nestedContent = resolveContentText(record.content, depth + 1);
-      if (nestedContent) {
-        return nestedContent;
-      }
-      return resolveContentText(record.parts, depth + 1);
-    }
-    return '';
   };
   const stripNamespaceMarkers = (text: string): string => {
     if (!text || !text.includes('${')) return text;
@@ -4391,29 +4392,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     }
     return buildAssistantMessageKey(latestRenderedAssistantMessage);
   }, [latestRenderedAssistantMessage]);
-
-  // Keep streamed tokens and historical messages out of the live region.
-  const conversationId = session.id || sessionId;
-  const lastReply = useRef({ conversationId, since: Date.now(), key: latestRenderedAssistantKey });
-  const [announcement, setAnnouncement] = useState('');
-  useEffect(() => {
-    const previous = lastReply.current;
-    if (previous.conversationId !== conversationId || !hasAssistantAfterLastUser) {
-      lastReply.current = { conversationId, since: previous.conversationId === conversationId ? previous.since : Date.now(), key: latestRenderedAssistantKey };
-      setAnnouncement('');
-      return;
-    }
-    if (!latestRenderedAssistantMessage || !latestRenderedAssistantKey ||
-        !isAssistantFinalMessage(latestRenderedAssistantMessage as SessionMessage)) return;
-    if (previous.key === latestRenderedAssistantKey) return;
-    previous.key = latestRenderedAssistantKey;
-    const time = toTimestampValue(latestRenderedAssistantMessage.timestamp);
-    if (time != null && time < previous.since) return;
-    const text = resolveContentText(latestRenderedAssistantMessage.content).trim();
-    if (text && isDialogOpen !== false) setAnnouncement(`${derivedAgentName}: ${text}`);
-  }, [conversationId, derivedAgentName, hasAssistantAfterLastUser, isDialogOpen,
-    latestRenderedAssistantKey, latestRenderedAssistantMessage]);
-
   useEffect(() => {
     if (!latestRenderedAssistantMessage || !latestRenderedAssistantKey) {
       return;
@@ -4650,7 +4628,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const streamingTextElement = streamingPreviewVisible ? (
     <div className="pb-2 last:pb-0">
       <div className={`flex justify-start ${timelineMessagePaddingClass}`}>
-        <ChatCard kind="thought" className={getChatCardBubbleClass('thought')} aria-busy="true">
+        <ChatCard kind="thought" className={getChatCardBubbleClass('thought')} aria-live="polite">
           <div className="relative z-10">
             <div data-message-sender-row="" className="mb-2 flex items-center gap-2 text-xs uppercase tracking-wide text-neutral-500">
               <ChatParticipantAvatar name={derivedAgentName} compact />
@@ -4673,10 +4651,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   return (
     <Fragment>
     <div className="relative flex min-h-0 w-full min-w-0 flex-1 flex-col">
-      {/* Announce reply status and final text once each (WCAG 4.1.3). */}
-      <span className="sr-only" role="status" aria-live="polite">
-        {streamingPreviewVisible ? `${derivedAgentName} is replying` : announcement}
-      </span>
       <div
         ref={attachScrollContainer}
         tabIndex={-1}
