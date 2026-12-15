@@ -1656,6 +1656,8 @@ export class PushNotificationService {
             try {
               let deviceSensitivePayload = deliverySensitivePayload;
               let encryptedImageUrl: string | null = null;
+              let pendingImage: StoredEncryptedNotificationAsset | undefined;
+              let pendingImageBytes = 0;
               if (resolvedLocalImageSource) {
                 const originalImageUrl =
                   typeof deliverySensitivePayload.imageUrl === 'string'
@@ -1680,12 +1682,10 @@ export class PushNotificationService {
                       relayEncryptedAssetsBytes + blobBytes <=
                         ENCRYPTED_NOTIFICATION_RELAY_REQUEST_MAX_BYTES
                     ) {
-                      relayEncryptedAssets.push({
-                        assetId: storedAsset.assetId,
-                        token: storedAsset.token,
-                        blob: storedAsset.payload,
-                      });
-                      relayEncryptedAssetsBytes += blobBytes;
+                      // The relay rejects the entire batch for an unreferenced image.
+                      // Commit the blob only once this recipient's final alert fits.
+                      pendingImage = storedAsset;
+                      pendingImageBytes = blobBytes;
                     } else {
                       console.warn(
                         '[PushNotificationService] Encrypted image exceeds relay size budget; using device capability'
@@ -1786,9 +1786,27 @@ export class PushNotificationService {
                   // additional saved proof reference will not fit.
                   nativePayload = encryptSmaller(128, false, false);
                 }
+                if (encryptedImageUrl && Buffer.byteLength(JSON.stringify(nativePayload), 'utf8') > 3800) {
+                  // A preview is optional. Keep the authenticated text and chat
+                  // route when the two copies of the image URL would lose the alert.
+                  delete sanitizedPayload.imageUrl;
+                  deviceSensitivePayload = { ...deviceSensitivePayload };
+                  for (const key of ['imageUrl', 'proofImageUrl', 'approvalImage', 'thumbnailUrl']) {
+                    delete deviceSensitivePayload[key];
+                  }
+                  nativePayload = encryptSmaller(128, false, false);
+                }
               }
               if (Buffer.byteLength(JSON.stringify(nativePayload), 'utf8') > 3800) {
                 throw new Error('Signed notification exceeds native provider size budget');
+              }
+              if (pendingImage && nativePayload.imageUrl) {
+                relayEncryptedAssets.push({
+                  assetId: pendingImage.assetId,
+                  token: pendingImage.token,
+                  blob: pendingImage.payload,
+                });
+                relayEncryptedAssetsBytes += pendingImageBytes;
               }
               return [{ deviceId: device.deviceId, payload: nativePayload }];
             } catch (error) {
