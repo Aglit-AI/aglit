@@ -3219,7 +3219,7 @@ const sanitizeTelemetryLog = (log: unknown): TelemetryLogInput | null => {
 
 // A mailbox is a Google integration owned by the signed-in Aglit user.
 // Never provision the mailbox as a user or issue an Aglit session for it.
-app.post('/me/oauth/google/mailbox', requireAuth, async c => {
+userManagementApiOnlyApp.post('/me/oauth/google/mailbox', requireAuth, async c => {
   const context = c.get('authContext');
   if (context?.source !== 'session' || context.isImpersonating) {
     return c.json({ error: 'Account session required' }, 403);
