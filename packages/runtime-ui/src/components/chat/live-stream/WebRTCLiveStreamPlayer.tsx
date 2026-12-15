@@ -970,6 +970,15 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     setRenderableVideoSource(null);
   }, [webRtcRemoteStream]);
 
+  // An employee switch remounts this player. Keep its last frame for the switch back,
+  // before the media element leaves the document.
+  const preserveOnUnmountRef = useRef<() => void>(() => undefined);
+  preserveOnUnmountRef.current = () => {
+    const video = webRtcVideoRef.current ?? webRtcVideoElement;
+    if (video?.srcObject) preserveCurrentVideoFrame(video);
+  };
+  useLayoutEffect(() => () => preserveOnUnmountRef.current(), []);
+
   useEffect(() => {
     if (webRtcConnected && !webRtcBootstrapping) {
       return;
