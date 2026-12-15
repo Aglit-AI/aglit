@@ -35,6 +35,12 @@ export const fetchDeviceScopedMedia = async (
     const nativeDeviceId = getNativeRemoteDeviceId();
     const localDeviceId = mobileNativeRuntimeDeviceId();
     if (deviceId === nativeDeviceId || deviceId === localDeviceId) return null;
+    // With a phone employee selected, the phone's own runtime reads other computers' desktop
+    // previews over their verified sessions. The notification read channel is not installed in
+    // that view, so trying it first refused every remote thumbnail in the employee list.
+    if (isMobileNativeRuntimeView() && isDeviceLatestFrameRequest(path)) {
+      return privateNativeRuntimeResponse('GET', desktopPreviewPath(target), undefined, { signal });
+    }
     if (hasNativeNotificationAttention()) {
       return imageResponse(await requestNativeDeviceAssetRead({ deviceId, path: desktopPreviewPath(target), signal }));
     }

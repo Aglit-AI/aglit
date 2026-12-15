@@ -339,15 +339,8 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
       }, new Map<string, { id: string; label: string; options: typeof visibleEmployeeOptions }>())
       .values()
   )
-    .sort((a, b) => a.label.localeCompare(b.label))
-    .map(section => ({
-      ...section,
-      options: [...section.options].sort(
-        (a, b) =>
-          Number(b.device.employeeTeam?.role === 'Manager') -
-          Number(a.device.employeeTeam?.role === 'Manager')
-      ),
-    }));
+    // Options are already sorted by name; each team keeps that order.
+    .sort((a, b) => a.label.localeCompare(b.label));
   const exactFlattenedSelectedOption = visibleEmployeeOptions.find(
     option => option.device.deviceId === selectedDevice?.deviceId
   );
