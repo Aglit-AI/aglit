@@ -683,13 +683,31 @@ async function install(){
  const installed=path.join(installRoot,'node_modules/@aglit-ai/server');
  if(fs.realpathSync(installed)!==installed||JSON.parse(fs.readFileSync(path.join(installed,'package.json'),'utf8')).name!=='@aglit-ai/server')throw Error('Actual installed server package required');
  const members=execFileSync('/usr/bin/tar',['-tzf',path.join(next,'server.tgz')],{encoding:'utf8',maxBuffer:1024*1024}).trim().split('\n');
+ // GNU tar decompresses the entire archive for each named extraction. Hash
+ // the regular members in one pass and cross-check the independent tar listing.
+ const inventory=process.platform==='linux'?JSON.parse(execFileSync('/usr/bin/python3',
+  ['-I','-c',String.raw`import hashlib, json, sys, tarfile
+inventory = {}
+with tarfile.open(sys.argv[1], "r|gz", bufsize=256 * 1024) as archive:
+    for member in archive:
+        if (not member.isfile() or member.issparse() or member.name in inventory
+                or not 0 <= member.size <= 128 * 1024 * 1024):
+            raise ValueError("Expected unique regular package members")
+        digest = hashlib.sha256()
+        with archive.extractfile(member) as stream:
+            for chunk in iter(lambda: stream.read(256 * 1024), b""):
+                digest.update(chunk)
+        inventory[member.name] = digest.hexdigest()
+print(json.dumps(inventory))`,path.join(next,'server.tgz')],
+  {encoding:'utf8',maxBuffer:4*1024*1024,timeout:120000})):null;
+ if(inventory&&Object.keys(inventory).length!==members.length)throw Error('Package inventory count differs');
  const packageFiles={};
  for(const member of members){
   if(!member.startsWith('package/')||member.split('/').some(part=>!part||part==='.'||part==='..'))throw Error('Audited regular package member required');
   const relative=member.slice('package/'.length);if(packageFiles[relative])throw Error('Duplicate package member');
   const file=path.join(installed,relative),stat=fs.lstatSync(file);
   if(!stat.isFile()||stat.isSymbolicLink()||fs.realpathSync(file)!==file)throw Error('Original regular installed package file required');
-  const expected=require('node:crypto').createHash('sha256').update(execFileSync('/usr/bin/tar',['-xOzf',path.join(next,'server.tgz'),member],{maxBuffer:128*1024*1024})).digest('hex');
+  const expected=inventory?inventory[member]:require('node:crypto').createHash('sha256').update(execFileSync('/usr/bin/tar',['-xOzf',path.join(next,'server.tgz'),member],{maxBuffer:128*1024*1024})).digest('hex');
   if(digest(file)!==expected)throw Error('Installed server bytes differ from audited archive');packageFiles[relative]=expected;
  }
  const classification=JSON.parse(fs.readFileSync(path.join(installed,'dist/build-classification.json'),'utf8'));
