@@ -124,6 +124,20 @@ function certificateOnlyPem(bytes) {
   } catch { return false; }
 }
 
+// expo-updates 29.0.20 ships android/src/main/certificates/expo-root.pem.
+// Pin the entire public file. Any change, including appended data, requires review.
+function isExpoRootCertificate(entry) {
+  if (entry.entryName !== 'assets/expo-root.pem' && entry.entryName !== 'base/assets/expo-root.pem') {
+    return false;
+  }
+  if (entry.header?.size !== 1310) return false;
+  const bytes = entry.getData();
+  return bytes.length === entry.header.size &&
+    crypto.createHash('sha256').update(bytes).digest('hex') ===
+      '901e7b0da287ca154fc09d982d37769b09ee291255b239265b5b0a8b75165baa' &&
+    certificateOnlyPem(bytes);
+}
+
 function publicNativeRuntimeProofs(entries) {
   const names = new Set([
     'assets/NativeComputer/usr/etc/tls/cert.pem',
@@ -181,7 +195,8 @@ function scanZip(zipPath) {
     }
 
     const proof = publicProofs[entryName];
-    const publicCertificate = proof?.role === 'certificate-bundle' && certificateOnlyPem(entry.getData());
+    const publicCertificate = isExpoRootCertificate(entry) ||
+      (proof?.role === 'certificate-bundle' && certificateOnlyPem(entry.getData()));
     const ext = path.extname(base).toLowerCase();
     if (FORBIDDEN_EXTENSIONS.has(ext) && !publicCertificate) {
       // Allow the standard embedded provisioning profile inside iOS IPAs.

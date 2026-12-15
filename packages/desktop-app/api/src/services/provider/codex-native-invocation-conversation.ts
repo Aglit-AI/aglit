@@ -29,7 +29,7 @@ import {
   readCustomerDevelopmentCodexAuthTokens,
   usesCustomerDevelopmentCodexAccount,
 } from './customer-development-codex-account';
-import { activeNativeConversations } from './codex-native-invocation-ownership';
+import { activeNativeConversations, hasPendingVoiceOffer } from './codex-native-invocation-ownership';
 import type { CodexNativeInput, NativeUserMailbox, NativeStartupDiagnostics, ActiveCustomerNativeCatalog } from './codex-native-invocation-ownership';
 import { nativeTurnEventMethods, type NativeTurnEventMethodsContext } from './codex-native-invocation-turn-events';
 
@@ -45,6 +45,7 @@ export class CodexNativeConversation {
   private batchConfigSupported = false;
   private goalSnapshot: CodexGoalSnapshot | null | undefined;
   private coldFallback = false;
+  private voiceOnlyOwner = false;
   private startupObservedAt = performance.now();
     private readonly rpc = new ProviderRpc(message => this.options.write(message));
   private threadId: string | null = null;
@@ -218,7 +219,12 @@ export class CodexNativeConversation {
       this.options.write({ method: 'initialized', params: {} });
       if (this.options.resident && !this.ambientContextSupported) {
         // Compatibility qualifies the optimization, never the user's model access.
-        this.options.resident = false;
+        // macOS 0.177.3 cannot safely reattach text turns. Keep only the
+        // admitted empty Voice invocation alive, using cold instructions.
+        this.voiceOnlyOwner = process.platform === 'darwin' && version === '0.177.3' &&
+          !this.options.input.prompt && !this.options.input.imagePath &&
+          hasPendingVoiceOffer(this.options.sessionId, this.options.employeeId);
+        this.options.resident = this.voiceOnlyOwner;
         this.coldFallback = true;
         this.options.input = {...this.options.input, ambientContext: undefined,
           developerInstructions: this.options.input.coldDeveloperInstructions ?? this.options.input.developerInstructions};
@@ -340,7 +346,7 @@ export class CodexNativeConversation {
       !this.pendingMcpCalls.size && !this.nativeQuestions.size && this.rpc.pendingCount === 0;
   }
 
-  canRetain(): boolean { return !this.closing && this.isResidentIdle(); }
+  canRetain(): boolean { return !this.voiceOnlyOwner && !this.closing && this.isResidentIdle(); }
 
   private emit(event: Record<string, any>): void {
     if (!this.voiceTurn) {
@@ -608,12 +614,26 @@ export class CodexNativeConversation {
     }
   }
 
+  releaseVoiceOwner(): void {
+    if (!this.voiceOnlyOwner || this.voiceLease || this.stopped) return;
+    this.providerReleaseRequested = true;
+    if (this.idle) this.releaseAtTurnBoundary();
+  }
+
   async stopVoice(employeeId: string, callId: string): Promise<void> {
     if (this.options.employeeId !== employeeId) throw new Error('Original native voice owner required');
     if (this.voiceCallId !== callId) return;
     clearInterval(this.voiceAuthorityTimer); this.voiceAuthorityTimer = undefined;
-    await this.voice?.gateway.stop(callId);
-    if (this.voiceCallId === callId) { this.voiceLease = false; this.voiceCallId = undefined; this.voiceTranscript = undefined; }
+    try {
+      await this.voice?.gateway.stop(callId);
+    } finally {
+      if (this.voiceCallId === callId) {
+        this.voiceLease = false;
+        this.voiceCallId = undefined;
+        this.voiceTranscript = undefined;
+        this.releaseVoiceOwner();
+      }
+    }
   }
 
   requestProviderRelease(employeeId: string, pid: number): void {
@@ -694,6 +714,11 @@ export class CodexNativeConversation {
       if (this.options.resident) {
         this.idle = true;
         this.stopWatchingNativeChanges();
+        if (this.voiceOnlyOwner && !this.voiceLease &&
+            !hasPendingVoiceOffer(this.options.sessionId, this.options.employeeId)) {
+          this.releaseVoiceOwner();
+          return;
+        }
       } else this.stop();
       if (this.voiceTurn) {
         this.voiceTurn = false;
