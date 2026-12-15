@@ -8,9 +8,11 @@ signature tail normally. No Codex binary, package hook or native tool is execute
 """
 import base64
 import hashlib
+import http.client
 import json
 from pathlib import Path
 import re
+import socket
 import struct
 import tarfile
 import tempfile
@@ -192,6 +194,34 @@ def _native_source(stream, row):
     return tail
 
 
+def connect_registry(address, timeout, source_address=None):
+    host, port = address
+    if host == 'registry.npmjs.org':
+        # macOS can return a dozen unreachable IPv6 addresses before IPv4.
+        # Give IPv4 one short attempt, keeping the normal resolver as fallback.
+        try:
+            ipv4 = socket.gethostbyname(host), port
+            connection = socket.create_connection(ipv4, min(3, timeout), source_address)
+        except OSError:
+            pass
+        else:
+            connection.settimeout(timeout)
+            return connection
+    return socket.create_connection(address, timeout, source_address)
+
+
+class RegistryConnection(http.client.HTTPSConnection):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # Preserve the original hostname for SNI and certificate verification.
+        self._create_connection = connect_registry
+
+
+class RegistryHandler(urllib.request.HTTPSHandler):
+    def https_open(self, request):
+        return self.do_open(RegistryConnection, request)
+
+
 def _artifact(source, inspect):
     # URLs and complete bytes are fixed by the hash-pinned closed schema, and
     # their SHA512 must also match the actual trusted release lock above.
@@ -199,7 +229,8 @@ def _artifact(source, inspect):
     with tempfile.TemporaryFile() as saved:
         count, digest, integrity = 0, hashlib.sha256(), hashlib.sha512()
         request = urllib.request.Request(source['url'], headers={'User-Agent': 'aglit-public-codex-inspector'})
-        with urllib.request.urlopen(request, timeout=30) as response:
+        opener = urllib.request.build_opener(RegistryHandler())
+        with opener.open(request, timeout=30) as response:
             _need(response.geturl() == source['url'])
             while True:
                 body = response.read(1024**2)

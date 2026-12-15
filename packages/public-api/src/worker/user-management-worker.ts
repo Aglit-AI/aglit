@@ -6640,7 +6640,9 @@ const listAccountDevices = async (
   ]);
   const now = Date.now();
   // Only an offline enrolled computer can have reported that its account session ended.
-  const accountSignedOut = await Promise.all(registrations.map((registration, index) => {
+  // Both lookups depend on the same presence snapshot. A slow offline peer
+  // should not delay starting the relay check for every computer at login.
+  const signOutChecks = Promise.all(registrations.map((registration, index) => {
     const identity = identities[index];
     const device = mergeDeviceTelemetry(registration, [telemetry.get(registration.deviceId)]);
     if (!identity || isRemoteDeviceHealthy(device, now)) return undefined;
@@ -6650,11 +6652,12 @@ const listAccountDevices = async (
   // A computer on the shared relay is reachable while its Desktop holds the relay
   // socket, even when its last presence write is old (Desktops before the relay
   // heartbeat wrote presence only when their relay started).
-  const relayLive = await Promise.all(registrations.map((registration, index) => {
+  const relayChecks = Promise.all(registrations.map((registration, index) => {
     const device = mergeDeviceTelemetry(registration, [telemetry.get(registration.deviceId)]);
     if (!identities[index] || isRemoteDeviceHealthy(device, now)) return false;
     return hostedRelayDesktopConnected(c.env as HostedRelayBindings, registration.deviceId).catch(() => false);
   }));
+  const [accountSignedOut, relayLive] = await Promise.all([signOutChecks, relayChecks]);
   const devices = registrations.map((registration, index) => {
     const device = mergeDeviceTelemetry(registration, [telemetry.get(registration.deviceId)]);
     const employee = projectEmployee(device);
