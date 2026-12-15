@@ -282,7 +282,9 @@ export class AccountFolderSync {
       }
     };
     if(!peers.length)console.warn('[account-folder-sync] no online enrolled peers',{registryDevices:registry.devices.length,roster:roster.length,online:online.size});
-    await Promise.all([worker(),worker(),worker(),worker()]);
+    // Background discovery runs on every computer. Limit simultaneous relay
+    // calls per source without queuing a foreground check behind discovery.
+    await Promise.all([worker(),worker()]);
     for(const id of [...this.peers.keys()])if(!registry.devices.some(d=>d.device_id===id))this.peers.delete(id);
     await this.savePeers(owner.ownerId);
     this.invalidateSnapshot();
@@ -617,15 +619,25 @@ export class AccountFolderSync {
     let fallback: ReturnType<typeof setInterval> | undefined;
     let grantRenewal: ReturnType<typeof setInterval> | undefined;
     let driveWatch: FSWatcher | undefined;
-    const retryTimers = new Set<ReturnType<typeof setTimeout>>();
+    const refreshTimers = new Set<ReturnType<typeof setTimeout>>();
     const coalesce = (refresh: () => Promise<unknown>) => {
       let running = false;
       let pending = false;
       let failures = 0;
-      let retry: ReturnType<typeof setTimeout> | undefined;
+      let scheduled: ReturnType<typeof setTimeout> | undefined;
+      const defer = (delay: number) => {
+        if (stopped || scheduled) return;
+        scheduled = setTimeout(() => {
+          refreshTimers.delete(scheduled!);
+          scheduled = undefined;
+          request();
+        }, delay);
+        refreshTimers.add(scheduled);
+        scheduled.unref();
+      };
       const request = () => {
         if (stopped) return;
-        if (retry) { clearTimeout(retry); retryTimers.delete(retry); retry = undefined; }
+        if (scheduled) { clearTimeout(scheduled); refreshTimers.delete(scheduled); scheduled = undefined; }
         pending = true;
         if (running) return;
         running = true;
@@ -649,25 +661,24 @@ export class AccountFolderSync {
               }
               failures = Math.min(failures + 1, 5);
               // A revision invalidates a read; it does not acknowledge a failed read.
-              if (!stopped) {
-                retry = setTimeout(() => {
-                  retryTimers.delete(retry!);
-                  retry = undefined;
-                  request();
-                }, Math.min(ACCOUNT_FALLBACK_MS, RETRY_BASE_MS * 2 ** (failures - 1)) + Math.floor(Math.random() * 5_000));
-                retryTimers.add(retry);
-                retry.unref();
-              }
+              defer(Math.min(ACCOUNT_FALLBACK_MS, RETRY_BASE_MS * 2 ** (failures - 1)) + Math.floor(Math.random() * 5_000));
               break;
             }
           }
           running = false;
         })();
       };
-      return request;
+      // Stream rotation sends the same ready frame to the entire fleet. Keep
+      // one repair read for missed peers, spread across a minute. An active
+      // read or retry already covers it. New revisions still run immediately.
+      const reconnect = () => {
+        if (!running) defer(5_000 + Math.floor(Math.random() * 60_000));
+      };
+      return { request, reconnect };
     };
-    const refreshFolders = coalesce(() => this.reconcile());
-    const refreshProviders = coalesce(() => this.syncProviderCatalogs(emptyProviderLeases));
+    const { request: refreshFolders, reconnect: recheckFolders } = coalesce(() => this.reconcile());
+    const { request: refreshProviders, reconnect: recheckProviders } =
+      coalesce(() => this.syncProviderCatalogs(emptyProviderLeases));
     const startFallback = () => {
       if (fallback) return;
       fallback = setInterval(() => {
@@ -702,19 +713,28 @@ export class AccountFolderSync {
         }
         devicesRevision = notice.revision.revision;
       }
-      if (notice.revision?.topic === 'folders' &&
-          (foldersRevision !== notice.revision.revision || notice.revision.phase === 'ready')) {
-        foldersRevision = notice.revision.revision;
-        refreshFolders();
-        clearTimeout(convergenceTimer);
-        convergenceTimer = setTimeout(refreshFolders, 65_000 + Math.random() * 5_000);
-        convergenceTimer.unref();
+      if (notice.revision?.topic === 'folders') {
+        if (foldersRevision !== notice.revision.revision) {
+          foldersRevision = notice.revision.revision;
+          refreshFolders();
+          clearTimeout(convergenceTimer);
+          convergenceTimer = setTimeout(() => {
+            convergenceTimer = undefined;
+            refreshFolders();
+          }, 65_000 + Math.random() * 5_000);
+          convergenceTimer.unref();
+        } else if (notice.revision.phase === 'ready' && !convergenceTimer) {
+          recheckFolders();
+        }
       }
-      if (notice.revision?.topic === 'providers' &&
-          (providersRevision !== notice.revision.revision || notice.revision.phase === 'ready')) {
-        if (providersRevision !== notice.revision.revision) emptyProviderLeases = new Map();
-        providersRevision = notice.revision.revision;
-        refreshProviders();
+      if (notice.revision?.topic === 'providers') {
+        if (providersRevision !== notice.revision.revision) {
+          emptyProviderLeases = new Map();
+          providersRevision = notice.revision.revision;
+          refreshProviders();
+        } else if (notice.revision.phase === 'ready') {
+          recheckProviders();
+        }
         if (!grantRenewal) {
           grantRenewal = setInterval(refreshProviders, 5 * 60_000 + Math.floor(Math.random() * 20_000));
           grantRenewal.unref();
@@ -728,8 +748,8 @@ export class AccountFolderSync {
     this.stopSync = () => {
       stopped = true;
       unsubscribe();
-      for (const timer of retryTimers) clearTimeout(timer);
-      retryTimers.clear();
+      for (const timer of refreshTimers) clearTimeout(timer);
+      refreshTimers.clear();
       clearInterval(fallback);
       clearInterval(grantRenewal);
       clearTimeout(discoveryTimer);
