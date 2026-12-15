@@ -62,7 +62,10 @@ const readProjects = (scope: string): string[] => {
   } catch { const selected = readSelectedProject(scope); return selected ? [selected] : []; }
 };
 export type SharedProject = {id: string; name: string; path: string; enabled: boolean; hidden?: boolean; kind?: string; requires_mount?: boolean; mountedPath?: string; source_device_id?: string; source_employee_id?: string};
-type ProjectContext = {employeeId?: string | null; deviceId?: string | null; teamId?: string; reviewOnly?: boolean};
+type ProjectContext = {employeeId?: string | null; deviceId?: string | null; teamId?: string; reviewOnly?: boolean; displayKey?: string};
+// The project last shown per account, computer and employee. An employee switch shows it
+// while the new connection authenticates instead of "Select project". Display only.
+const shownProjectByDisplayKey = new Map<string, string>();
 const sharedProjects = (data: unknown): SharedProject[] | null => {
   if (!data || typeof data !== 'object' || !('team_projects' in data) || !Array.isArray(data.team_projects)) return null;
   return data.team_projects.filter((value): value is SharedProject => !!value && typeof value.id === 'string' && typeof value.name === 'string' &&
@@ -423,7 +426,16 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
     setFailure({scope, error: ''});
     setRefresh(value => value + 1);
   }, [scope, identity, reviewOnly]);
-  const label = selection.scope === scope ? selection.label : undefined;
+  const currentLabel = selection.scope === scope ? selection.label : undefined;
+  const displayKey = context?.displayKey;
+  const settled = selection.scope === scope && Boolean(employeeId);
+  const shownLabel = currentLabel ?? (path ? projectName(path) : undefined);
+  useEffect(() => {
+    if (!displayKey || !settled) return;
+    if (shownLabel) shownProjectByDisplayKey.set(displayKey, shownLabel);
+    else shownProjectByDisplayKey.delete(displayKey);
+  }, [displayKey, settled, shownLabel]);
+  const label = currentLabel ?? (!settled && !path && displayKey ? shownProjectByDisplayKey.get(displayKey) : undefined);
   const project = path && catalog.current.scope === scope ? catalog.current.projects.find(project => project.enabled &&
     (pathKey(project.path) === pathKey(path) || project.mountedPath === path)) : undefined;
   const source = project?.source_device_id && project.source_employee_id
