@@ -30,7 +30,7 @@ export async function screenControlPermissionStatus(request?: 'screen-recording'
   if (!helper) return undefined;
   try {
     const command = request === 'screen-recording' ? 'request-screen-recording' : request === 'accessibility' ? 'request-accessibility' : 'permission-status';
-    const executable = verifyScreenControlExecutable(helper);
+    const executable = await verifyScreenControlExecutable(helper);
     const { stdout } = await runHelper(executable, ['--capture-connect', command], {
       timeout: request ? 120000 : 15000,
       maxBuffer: 65536,

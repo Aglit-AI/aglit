@@ -222,7 +222,20 @@ const startWorker = (): Promise<void> => {
     return workerStartPromise;
   }
 
-  const helperPath = verifyScreenControlExecutable(resolveWorkerPath());
+  const start: Promise<void> = verifyScreenControlExecutable(resolveWorkerPath())
+    .then(helperPath => {
+      if (workerStartPromise !== start) throw new Error('Input helper start cancelled');
+      return spawnInputWorker(helperPath);
+    })
+    .catch(error => {
+      if (workerStartPromise === start) workerStartPromise = null;
+      throw error;
+    });
+  workerStartPromise = start;
+  return start;
+};
+
+const spawnInputWorker = (helperPath: string): Promise<void> => {
   const logDir = PathManager.getHelperLogDirectory();
   try {
     fs.mkdirSync(logDir, { recursive: true });
@@ -249,7 +262,7 @@ const startWorker = (): Promise<void> => {
     worker.stdin.setDefaultEncoding('utf8');
   }
 
-  workerStartPromise = new Promise<void>((resolve, reject) => {
+  const ready = new Promise<void>((resolve, reject) => {
     const startupTimer = setTimeout(() => {
       const error = new Error(
         `macOS input helper did not start within ${MAC_INPUT_WORKER_START_TIMEOUT_MS}ms`
@@ -301,7 +314,7 @@ const startWorker = (): Promise<void> => {
     }
   });
 
-  return workerStartPromise;
+  return ready;
 };
 
 export const prewarmMacWebRtcInputWorker = (): void => {

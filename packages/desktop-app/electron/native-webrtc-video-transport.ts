@@ -127,7 +127,7 @@ function shareCapture(child: ReturnType<typeof startCapture>) {
 }
 
 /** Only the original Electron host and its current RTC target can read frames. */
-export function createNativeWebRtcVideoTransport(resolveExecutable: () => string, beforeCapture?: () => void) {
+export function createNativeWebRtcVideoTransport(resolveExecutable: () => string | Promise<string>, beforeCapture?: () => void) {
   const sources = new Map<string, ReturnType<typeof shareCapture>>();
   const captures = new Map<string, {
     sender: IpcMainInvokeEvent['sender'];
@@ -154,12 +154,19 @@ export function createNativeWebRtcVideoTransport(resolveExecutable: () => string
       const sourceKey = JSON.stringify([target, payload.appId ?? null, ownerProcessId ?? null]);
       let source = sources.get(sourceKey);
       if (!source || source.ended) {
-        if ([...sources.values()].filter(value => !value.ended).length >= 4)
-          throw Error('Screen Control can run up to four video captures at once');
-        // A new capture process is what macOS may ask about; viewers joining it never prompt.
-        beforeCapture?.();
-        source = shareCapture(startCapture(resolveExecutable(), target));
-        sources.set(sourceKey, source);
+        const executable = await resolveExecutable();
+        // Another viewer may have opened this source or lost access during verification.
+        if (assertAuthorized() !== ownerProcessId) throw Error('Capture owner changed during verification');
+        if (captures.size >= 64) throw Error('Screen Control video viewer capacity reached');
+        source = sources.get(sourceKey);
+        if (!source || source.ended) {
+          if ([...sources.values()].filter(value => !value.ended).length >= 4)
+            throw Error('Screen Control can run up to four video captures at once');
+          // A new capture process is what macOS may ask about; viewers joining it never prompt.
+          beforeCapture?.();
+          source = shareCapture(startCapture(executable, target));
+          sources.set(sourceKey, source);
+        }
       }
       const shared = source;
       const sender = event.sender;

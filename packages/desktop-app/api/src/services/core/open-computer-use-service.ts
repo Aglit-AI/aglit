@@ -107,7 +107,7 @@ export async function resolveOpenComputerUseAssets():Promise<{root:string;repl:s
     throw Error('Open Computer Use runtime differs from pinned published file: '+file);
   }
   if(process.platform==='darwin'){
-    executable=verifyScreenControlExecutable(PathManager.getScreenCaptureHelperPath());
+    executable=await verifyScreenControlExecutable(PathManager.getScreenCaptureHelperPath());
   }
   fs.accessSync(executable,process.platform==='win32'?fs.constants.R_OK:fs.constants.X_OK);
   return {root,repl,executable};
