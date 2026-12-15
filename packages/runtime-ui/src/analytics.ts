@@ -283,14 +283,21 @@ class AnalyticsService {
       return;
     }
 
-    const bridge = window.electronAPI;
+    // The browser build only declares invoke. Desktop OS details are optional
+    // capabilities of the main-frame preload, including for older clients.
+    const bridge = (window as Window & {
+      electronAPI?: {
+        platform?: unknown;
+        getOsReleaseFamily?: () => { major: unknown; nt10BuildFamily?: unknown } | null;
+      };
+    }).electronAPI;
     const os = bridge?.platform;
     if (os === 'darwin' || os === 'win32' || os === 'linux') {
       payload.desktop_os = os;
       payload.os_family = os === 'darwin' ? 'macos' : os === 'win32' ? 'windows' : 'linux';
       if (os === 'linux') return; // The kernel release is not a distribution version.
       try {
-        const release = bridge.getOsReleaseFamily?.();
+        const release = bridge?.getOsReleaseFamily?.();
         const major = release?.major;
         if (typeof major !== 'number' || !Number.isInteger(major) || major < 1 || major > 99) return;
         payload.os_major = os === 'win32' ? 'nt_' + major : 'mac_' + major;
