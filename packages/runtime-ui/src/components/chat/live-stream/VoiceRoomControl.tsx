@@ -85,13 +85,18 @@ function connectRoom(channel:RTCDataChannel, leadCall:()=>void,
   channel.addEventListener('close',lost);
   channel.addEventListener('message',listen);
   void (async()=>{
+    // A browser may defer resume indefinitely without a trusted gesture.
+    // Keep the microphone and the join UI bounded even in that case.
+    timeout=setTimeout(lost,25000);
     const opening = context.resume();
+    void opening.catch(lost);
     mic = await captureVoiceMicrophone({audio:{echoCancellation:true,noiseSuppression:true,channelCount:1}});
     if (closed) { mic.getTracks().forEach(t=>t.stop()); return; }
     await opening;
     if (closed) return;
     mic.getAudioTracks()[0].onended=lost;
     publish(mic,true);
+    clearTimeout(timeout);
     timeout=setTimeout(lost,5000);
     send('roomJoin');
   })().catch(lost);

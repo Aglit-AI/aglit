@@ -67,7 +67,7 @@ export function createModelConnectionRealtimeBroker(deps: {
       let reserved = false, response: Response | undefined;
       const stop = () => abort.abort();
       res.once('close', stop); deps.signal.addEventListener('abort', stop, { once: true });
-      const deadline = setTimeout(() => { stop(); req.destroy(); }, 20000);
+      const deadline = setTimeout(() => { stop(); req.destroy(); }, 30_000);
       try {
         if (closed || !deps.authenticate(req)) { res.writeHead(401); res.end(); return true; }
         if (req.method !== 'POST' || !allowedQuery(url) || calls.size + starting >= 8 ||
@@ -97,7 +97,7 @@ export function createModelConnectionRealtimeBroker(deps: {
         if (account.provider && account.provider !== 'codex') {
           const id = randomUUID(), lifetime = new AbortController();
           const call: Call = { account, connectionId, abort: lifetime, pending: [], pendingBytes: 0,
-            timer: setTimeout(() => closeCall(id), 20000) };
+            timer: setTimeout(() => closeCall(id), 30_000) };
           calls.set(id, call);
           const cancelOffer = () => closeCall(id);
           abort.signal.addEventListener('abort', cancelOffer, { once: true });

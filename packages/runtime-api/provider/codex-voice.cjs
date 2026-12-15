@@ -19,12 +19,17 @@ function createCodexVoiceGateway(rpc, ready, supportedVoices, thread) {
       if (closed || !ready()) throw new Error('Open your connected computer before starting Voice.');
       if (rpc.provider !== 'codex') throw new Error('The selected provider has no connected speech endpoint. Codex Voice currently requires a ChatGPT account.');
       if (active) throw new Error('A voice call is already starting or active.');
+      // The SDP and the RPC acknowledgement can arrive in either order.
+      // Cancellation and the deadline must still work after the SDP resolves.
       let rejectAnswer;
+      let rejectStart;
+      const interrupted = new Promise((_, reject) => { rejectStart = reject; });
+      void interrupted.catch(() => {});
       let resolveAnswer;
       const answer = new Promise((resolve, reject) => { resolveAnswer = resolve; rejectAnswer = reject; });
       // Cancellation may happen while thread/start is still in flight.
       void answer.catch(() => {});
-      const call = { id: input.callId, threadId: undefined, cancel: () => rejectAnswer(new Error('Voice start was cancelled.')) };
+      const call = { id: input.callId, threadId: undefined, cancel: () => rejectStart(new Error('Voice start was cancelled.')) };
       active = call;
       let generation;
       let stage = 'native_thread';
@@ -45,15 +50,16 @@ function createCodexVoiceGateway(rpc, ready, supportedVoices, thread) {
             resolveAnswer({ sdp });
           }
         } else if (message.method === 'thread/realtime/error' || message.method === 'thread/realtime/closed') {
-          rejectAnswer(new Error(message.params.message || 'Codex voice disconnected.'));
+          rejectStart(new Error(message.params.message || 'Codex voice disconnected.'));
         }
       });
-      const timer = setTimeout(() => rejectAnswer(new Error('Codex voice took too long to connect. Please try again.')), 20000);
+      // Allow the broker's 30s offer and a short sideband setup within the browser's 60s budget.
+      const timer = setTimeout(() => rejectStart(new Error('Codex voice took too long to connect. Please try again.')), 35_000);
       try {
         generation = rpc.generation;
         call.generation = generation;
         if (!thread || typeof thread.getThreadId !== 'function') throw new Error('Open the native chat before starting Voice.');
-        call.threadId = await thread.getThreadId();
+        call.threadId = await Promise.race([thread.getThreadId(), interrupted]);
         if (typeof call.threadId !== 'string' || !call.threadId) throw new Error('Native chat is not ready for Voice.');
         if (!current()) throw new Error('Voice start was cancelled.');
         stage = 'native_history';
@@ -76,7 +82,7 @@ function createCodexVoiceGateway(rpc, ready, supportedVoices, thread) {
                 throw new Error('Native conversation history is unavailable for Voice.');
               return result.thread.turns.slice(-20);
             }),
-          answer,
+          interrupted,
         ]);
         if (!current()) throw new Error('Voice start was cancelled.');
         const context = [];
@@ -99,7 +105,7 @@ function createCodexVoiceGateway(rpc, ready, supportedVoices, thread) {
         timing('voice-start-submit');
         // AVAS requires the quicksilver=v2 header emitted by native realtime v3.
         // The phone's pinned client supports this protocol; WebRTC's v1 default does not.
-        await Promise.all([
+        const started = Promise.all([
           answer,
           rpc.request('thread/realtime/start', {
             threadId: call.threadId, transport: { type: 'webrtc', sdp: input.sdp },
@@ -110,6 +116,7 @@ function createCodexVoiceGateway(rpc, ready, supportedVoices, thread) {
               (thread.voiceInstructions ? '\n' + thread.voiceInstructions : '') }, ...context],
           }).then(() => timing('voice-start-ack')),
         ]);
+        await Promise.race([started, interrupted]);
         if (!current()) throw new Error('Voice start was cancelled.');
         return await answer;
       } catch (error) {
