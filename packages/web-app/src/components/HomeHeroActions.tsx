@@ -61,6 +61,8 @@ export function DownloadPlatformLinks() {
   );
 }
 
+const LAUNCH_FILM_ID = 'xOWqwPNnVz4';
+
 export function HomeHeroNavigation({ consoleHref, consolePending, onConsoleIntent, onConsoleClick }: {
   consoleHref: string;
   consolePending?: boolean;
@@ -68,6 +70,7 @@ export function HomeHeroNavigation({ consoleHref, consolePending, onConsoleInten
   onConsoleClick?: () => void;
 }) {
   return (
+    <>
     <div className="home-hero-navigation">
       <a href="/docs/" className="home-hero-action-button">
         <BookOpen size={16} aria-hidden="true" />
@@ -94,6 +97,16 @@ export function HomeHeroNavigation({ consoleHref, consolePending, onConsoleInten
         {consolePending ? 'Opening Console…' : 'Console'}
       </a>
     </div>
+    <div className="home-hero-film">
+      <iframe
+        src={`https://www.youtube-nocookie.com/embed/${LAUNCH_FILM_ID}?rel=0`}
+        title="Aglit: One control plane for every device"
+        loading="lazy"
+        allow="encrypted-media; picture-in-picture; fullscreen"
+        allowFullScreen
+      />
+    </div>
+    </>
   );
 }
 

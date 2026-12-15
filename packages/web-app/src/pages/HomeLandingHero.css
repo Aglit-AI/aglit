@@ -9,6 +9,7 @@
   grid-template:
     "brand navigation" auto
     "copy copy" 1fr
+    "film film" auto
     "terrain terrain" auto
     / minmax(0, 1fr) max-content;
   width: min(100%, var(--aglit-header-max-width));
@@ -296,6 +297,7 @@
       "brand" auto
       "copy" 1fr
       "navigation" auto
+      "film" auto
       "terrain" auto / minmax(0, 1fr);
     min-height: min(47rem, 100svh);
   }
@@ -353,3 +355,18 @@
 @media(prefers-reduced-motion:reduce){.home-next-section{transition:none}}
 
 @media(max-width:767px){.home-hero-next{bottom:calc(76px + env(safe-area-inset-bottom))}}
+
+.home-hero-film {
+  position: relative;
+  z-index: 1;
+  grid-area: film;
+  width: min(100%, 52rem);
+  justify-self: center;
+  overflow: hidden;
+  border: 1px solid #292c34;
+  border-radius: 14px;
+  background: #000;
+  box-shadow: 0 24px 70px rgb(0 0 0 / 28%);
+}
+.home-hero-film iframe { display: block; width: 100%; aspect-ratio: 16 / 9; border: 0; }
+@media (max-width: 680px) { .home-hero-film { width: min(100%, 29rem); border-radius: 12px; } }
