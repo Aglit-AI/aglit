@@ -70,6 +70,7 @@ import { WEB_AUTHN_CHANNEL_LABEL } from '../../../../desktop-app/shared/auth/des
 import { attachDesktopWebAuthnHost } from './desktopWebAuthnHost';
 
 type RemoteDesktopWebRtcRequest = {
+  hostAttemptId?: string;
   viewerEmail?: string;
   registeredDeviceId?: string;
   primaryLaptopDeviceId?: string;
@@ -711,11 +712,13 @@ const waitForNativeCaptureProgress = async (
     | ((handle: number) => void)
     | undefined;
 
+  let wakeProbe: (() => void) | undefined;
   const markFrame = () => {
     if (stopped) {
       return;
     }
     frameCount += 1;
+    if (frameCount >= 2) wakeProbe?.();
     if (typeof requestVideoFrameCallback === 'function') {
       callbackId = requestVideoFrameCallback.call(video, markFrame);
     }
@@ -725,8 +728,9 @@ const waitForNativeCaptureProgress = async (
     if (typeof requestVideoFrameCallback === 'function') {
       callbackId = requestVideoFrameCallback.call(video, markFrame);
     }
-    await video.play().catch(() => undefined);
+    // Playback may wait indefinitely for its first frame. Include it in the probe deadline.
     const startedAt = Date.now();
+    void video.play().catch(() => undefined);
     const initialTime = video.currentTime || 0;
     while (Date.now() - startedAt < timeoutMs) {
       const hasDimensions = video.videoWidth > 0 && video.videoHeight > 0;
@@ -740,7 +744,16 @@ const waitForNativeCaptureProgress = async (
           height: video.videoHeight || 0,
         };
       }
-      await new Promise(resolve => window.setTimeout(resolve, 100));
+      // Wake immediately on frame progress. Keep polling for engines without frame callbacks.
+      await new Promise<void>(resolve => {
+        const finish = () => {
+          window.clearTimeout(timer);
+          wakeProbe = undefined;
+          resolve();
+        };
+        const timer = window.setTimeout(finish, Math.min(100, timeoutMs - (Date.now() - startedAt)));
+        wakeProbe = finish;
+      });
     }
     return {
       ok: false,
@@ -2899,6 +2912,12 @@ export function RemoteDesktopWebRtcHostProvider({
             let captureStage: DesktopCaptureObservationStage = 'target';
             try {
               let getDisplayMediaStartedAt = 0;
+              // Keep the original Windows capture alive through a slow cold start.
+              // Leave time for the progress probe and peer setup before host readiness expires.
+              const captureTimeoutMs = /win/i.test(navigator.platform) &&
+                (request.streamType ?? 'desktop') === 'desktop'
+                ? Math.max(1, 24_000 - (Date.now() - hostStartRequestedAt))
+                : DESKTOP_WEBRTC_DISPLAY_MEDIA_TIMEOUT_MS;
               displayStream = await acquireDesktopDisplayMedia(
                 JSON.stringify([captureKey, activeEmployeeId, currentSessionId,
                   /win/i.test(navigator.platform) ? null : request.webrtcSessionId]),
@@ -2924,8 +2943,8 @@ export function RemoteDesktopWebRtcHostProvider({
                     );
                   });
                 },
-                DESKTOP_WEBRTC_DISPLAY_MEDIA_TIMEOUT_MS,
-                `Timed out waiting for display media capture after ${DESKTOP_WEBRTC_DISPLAY_MEDIA_TIMEOUT_MS}ms`
+                captureTimeoutMs,
+                `Timed out waiting for display media capture after ${captureTimeoutMs}ms`
               );
               const [displayMediaTrack] = displayStream.getVideoTracks();
               // A reconnect may receive the earlier same-target native request;
@@ -4754,6 +4773,15 @@ export function RemoteDesktopWebRtcHostProvider({
         return true;
       } catch (error) {
         startingHostSessionIdsRef.current.delete(request.webrtcSessionId);
+        // This startup attempt is over even if native capture is still pending.
+        // Clear only its readiness waiter, without marking the renderer ready.
+        if (request.hostAttemptId) {
+          void getElectronInvoke()?.('remote-desktop:webrtc-host-ready', {
+            webrtcSessionId: request.webrtcSessionId,
+            hostAttemptId: request.hostAttemptId,
+            success: false,
+          }).catch(() => {});
+        }
         if (activeHostsRef.current.get(request.webrtcSessionId)?.token === hostToken) {
           cleanupHostConnection(request.webrtcSessionId);
         } else {

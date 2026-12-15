@@ -6905,7 +6905,7 @@ const registerAppLevelIpcHandlers = () => {
     'remote-desktop:webrtc-host-ready',
     async (
       _event: IpcMainInvokeEvent,
-      payload?: { webrtcSessionId?: string; success?: boolean }
+      payload?: { webrtcSessionId?: string; success?: boolean; hostAttemptId?: string }
     ) => {
       const webrtcSessionId =
         typeof payload?.webrtcSessionId === 'string' ? payload.webrtcSessionId.trim() : '';
@@ -6914,7 +6914,8 @@ const registerAppLevelIpcHandlers = () => {
       if (webrtcSessionId) {
         const pendingMap = (globalThis as any).pendingWebrtcHostReady;
         const p = pendingMap?.get(webrtcSessionId);
-        if (p) {
+        // A delayed failure must never clear a replacement waiter for the same session.
+        if (p && (success || (payload?.hostAttemptId && payload.hostAttemptId === p.hostAttemptId))) {
           clearTimeout(p.timer);
           pendingMap.delete(webrtcSessionId);
           p.resolve(success);
