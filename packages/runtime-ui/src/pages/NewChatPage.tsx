@@ -5267,6 +5267,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
 
   return (
     <NewChatWorkspace
+      hasConversation={Boolean(activeChatSessionId)}
       remoteDesktop={isRemoteLaunchedDesktopView}
       remoteDisplay={Boolean(vmDisplayVisible && isRemoteLaunchedDesktopView)}
       fullscreen={Boolean(fullscreenLiveStreamId)}

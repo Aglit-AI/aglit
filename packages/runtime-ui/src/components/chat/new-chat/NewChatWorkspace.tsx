@@ -9,11 +9,12 @@ type WorkspaceProps = {
   remoteDisplay?: boolean;
   fullscreen?: boolean;
   projects?: boolean;
+  hasConversation?: boolean;
   usesWindowsDragRegions?: boolean;
 };
 
 export function NewChatWorkspace({
-  header, children, overlay, dialogs, remoteDesktop, remoteDisplay, fullscreen, projects, usesWindowsDragRegions,
+  header, children, overlay, dialogs, remoteDesktop, remoteDisplay, fullscreen, projects, hasConversation, usesWindowsDragRegions,
 }: WorkspaceProps) {
   const themeSurfaceClassName =
     "before:absolute before:inset-0 before:bg-[radial-gradient(circle_at_top_right,rgba(23,23,23,0.05),transparent_34%),radial-gradient(circle_at_bottom_left,rgba(115,115,115,0.08),transparent_28%)] before:content-['']";
@@ -39,7 +40,7 @@ export function NewChatWorkspace({
             remoteDisplay || fullscreen ? 'p-0' : 'pb-0 pt-1.5 sm:pt-2'
           }`}
         >
-          <h1 className="sr-only">{projects ? 'Projects' : 'New chat'}</h1>
+          <h1 className="sr-only">{projects ? 'Projects' : hasConversation ? 'Chat' : 'New chat'}</h1>
           {children}
         </div>
       </div>
