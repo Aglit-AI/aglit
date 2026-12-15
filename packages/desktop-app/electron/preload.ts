@@ -364,6 +364,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   // Generic IPC invoke method for UnifiedAPIService
   invoke: invokeElectronApi,
+  onVoiceFrameRequest(callback: (request: unknown) => void) {
+    const listener = (_event: unknown, request: unknown) => callback(request);
+    ipcRenderer.on('remote-desktop:voice-frames', listener);
+    return () => ipcRenderer.removeListener('remote-desktop:voice-frames', listener);
+  },
   nativeChatRead: Object.freeze({
     scope: () => ipcRenderer.sendSync('native-chat-read:scope'),
     read: (request: { path: string }) => ipcRenderer.invoke('native-chat-read:read', request),

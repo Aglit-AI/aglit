@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { ChatRoomVoice } from '../utils/chatRoomVoice';
+import { findVoiceDesktop } from '../utils/voiceDesktop';
 import { OAuthRealtimeVoice } from '../utils/oauthRealtimeVoice';
 import { MobileNativeRealtimeVoice } from '../utils/mobileNativeRealtimeVoice';
 import type { PreparedMobileVoice } from '../utils/mobileVoiceLaunch';
@@ -16,7 +18,6 @@ let stopActiveBrowserVoice: (() => void) | null = null;
 
 export type UseOAuthRealtimeVoiceOptions = UseVoiceServiceOptions & {
   runtimeDeviceId?: string | null;
-  roomMedia?: () => { input: MediaStream; receive(stream: MediaStream): void };
   /** Validated chat-local cosmetic selection; applied on the next call only. */
   realtimeVoiceOverride?: string;
   /** Settings from the authorized employee record rendered by the chat. */
@@ -34,13 +35,14 @@ export type UseOAuthRealtimeVoiceOptions = UseVoiceServiceOptions & {
 /** Retains chat controls while replacing its Cartesia/PCM path with OAuth WebRTC. */
 export function useOAuthRealtimeVoice(
   options: UseOAuthRealtimeVoiceOptions
-): UseVoiceServiceResult & {
+): Omit<UseVoiceServiceResult, 'startRecording'> & {
+  startRecording: (overrideSessionId?: string, joinSharedDesktop?: boolean) => Promise<void>;
   speakText: (text: string) => void;
   outputAudioLevel: number | null;
 } {
   const callbacks = useRef(options);
   callbacks.current = options;
-  const call = useRef<OAuthRealtimeVoice | MobileNativeRealtimeVoice | null>(null);
+  const call = useRef<ChatRoomVoice | OAuthRealtimeVoice | MobileNativeRealtimeVoice | null>(null);
   const [recordingState, setRecordingState] =
     useState<UseVoiceServiceResult['recordingState']>('idle');
   const [error, setError] = useState<string | null>(null);
@@ -92,7 +94,7 @@ export function useOAuthRealtimeVoice(
     setSpeaking(false);
   }, []);
   const startRecording = useCallback(
-    async (overrideSessionId?: string) => {
+    async (overrideSessionId?: string, joinSharedDesktop = false) => {
       if (callbacks.current.disabled || call.current || resolvingPreference.current) return;
       const privateWindow = window as unknown as { aglitNativeRuntime?: { voice?: unknown }; __AGLIT_NATIVE_VOICE_HOST_REVISION__?: number };
       reportDevVoice('start', { nativeRuntime: Boolean(privateWindow.aglitNativeRuntime),
@@ -167,7 +169,7 @@ export function useOAuthRealtimeVoice(
       setRecordingState('connecting');
       scope.current = `${callbacks.current.employeeId}:${sessionId}`;
       useVoiceServiceStore.getState().setActiveAgent(callbacks.current.employeeId, sessionId);
-      const nativeBridge = starting.roomMedia ? undefined : window.__AGLIT_NATIVE_REALTIME_VOICE__;
+      const nativeBridge = window.__AGLIT_NATIVE_REALTIME_VOICE__;
       const observed = new Set<string>();
       const receive = (event: import('@aglit-ai/types').RealtimeVoiceEvent) => {
         if (call.current !== next) return;
@@ -216,10 +218,14 @@ export function useOAuthRealtimeVoice(
             break;
         }
       };
+      const target = { employeeId: starting.employeeId, sessionId, runtimeDeviceId: starting.runtimeDeviceId };
+      const desktop = joinSharedDesktop && !nativeBridge && !prepared &&
+        findVoiceDesktop(target.employeeId, sessionId, target.runtimeDeviceId);
       const next = prepared?.call ?? (nativeBridge
         ? new MobileNativeRealtimeVoice(receive, nativeBridge)
-        : new OAuthRealtimeVoice(receive, voiceSettings, { employeeId: starting.employeeId, sessionId,
-            runtimeDeviceId: starting.runtimeDeviceId }, starting.roomMedia?.()));
+        : desktop
+          ? new ChatRoomVoice(desktop, receive, voiceSettings, target)
+          : new OAuthRealtimeVoice(receive, voiceSettings, target));
       call.current = next;
       try {
         if (prepared) {

@@ -40,6 +40,9 @@ export class StreamCollaborationRoom {
     if (this.ownerId === id) this.ownerId = this.members.keys().next().value ?? null;
     this.broadcast();
   }
+  sharesVoiceScreen(id: string, scope: string, callId: string) {
+    return this.members.has(id) && this.voice.sharesScreen(id, scope, callId);
+  }
   hasControl(id: string) { return this.members.has(id) && this.ownerId === id; }
   get empty() { return this.members.size === 0 && this.watchers.size === 0; }
   expireCursors(now = Date.now()) {

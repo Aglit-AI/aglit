@@ -8,7 +8,11 @@ type Peer = { scope: string; send(event: VoiceEvent): void };
 // assistant audio. The host binds each sender to its admitted chat and target.
 export class VoiceRoom {
   private peers = new Map<string, Peer>();
-  private connected = new Set<string>();
+  private connected = new Map<string, string>();
+
+  sharesScreen(id: string, scope: string, callId: string) {
+    return this.connected.get(id) === callId && this.group(scope)[0]?.[0] === id;
+  }
 
   private group(scope: string) {
     return [...this.peers].filter(([, peer]) => peer.scope === scope);
@@ -37,7 +41,8 @@ export class VoiceRoom {
     if (this.peers.get(id)?.scope !== scope) return;
     const lead = group[0]?.[0] === id;
     if (packet.type === 'roomReady' && lead) {
-      this.connected.add(id);
+      this.connected.set(id, typeof packet.callId === 'string' && /^[a-zA-Z0-9-]{1,80}$/.test(packet.callId)
+        ? packet.callId : '');
       this.update(scope);
       return;
     }

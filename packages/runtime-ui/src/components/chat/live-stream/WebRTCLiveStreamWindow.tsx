@@ -40,6 +40,7 @@ import {
 import { PREVIEW_FOOTER_HEIGHT } from './LiveStreamWindowFooter';
 import { WebRTCLiveStreamPlayer } from './WebRTCLiveStreamPlayer';
 import { FullscreenDeviceSelector } from './FullscreenDeviceSelector';
+import { registerVoiceDesktop } from '../../../utils/voiceDesktop';
 import { StreamCollaborationOverlay, useStreamCollaboration } from './StreamCollaborationOverlay';
 import { observeNativeDesktopPreview, useNativeDesktopPreviewKey } from './nativeDesktopPreviewFrame';
 import { WebRtcLiveStreamHeaderControls } from './WebRtcLiveStreamHeaderControls';
@@ -711,6 +712,17 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
   });
   const takeDesktopInputControlRef = useRef<(() => void) | null>(null);
   const collaboration = useStreamCollaboration(webRtcInputReliableChannelRef.current, webRtcConnected, setDesktopInputControl);
+  const voiceChannel = webRtcInputReliableChannelRef.current;
+  useEffect(() => {
+    if (streamType !== 'desktop' || !webRtcConnected || !collaboration.state?.roomVoice ||
+        !voiceChannel || !('addEventListener' in voiceChannel) || !webRtcRemoteStream ||
+        !employeeId || !inputSessionId || inputSessionId.startsWith('stream-only-')) return;
+    return registerVoiceDesktop({
+      employeeId, sessionId: inputSessionId, deviceId,
+      channel: voiceChannel as RTCDataChannel, stream: webRtcRemoteStream,
+    });
+  }, [streamType, webRtcConnected, collaboration.state?.roomVoice, collaboration.state?.selfId,
+    voiceChannel, webRtcRemoteStream, employeeId, inputSessionId, deviceId]);
   const collaborationConnected = Boolean(collaboration.state);
   const sendCollaborationPacket = collaboration.send;
   useEffect(() => {

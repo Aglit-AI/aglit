@@ -79,6 +79,7 @@ import {
   dispatchWebRtcInput,
   type WebRtcInputMessage,
 } from '../api/src/services/core/desktop/remote-desktop-webrtc-input-dispatch';
+import { registerVoiceScreen } from '../api/src/services/provider/voice-screen';
 import { assertNativeWebRtcFrameTarget } from './native-webrtc-frame-target';
 import { createNativeWebRtcAudioTransport } from './native-webrtc-audio-transport';
 import { createNativeWebRtcVideoTransport } from './native-webrtc-video-transport';
@@ -6964,6 +6965,31 @@ const registerAppLevelIpcHandlers = () => {
       return { success: true };
     }
   );
+
+  registerVoiceScreen(({ callId, employeeId, sessionId }) => new Promise(resolve => {
+    const requestId = randomUUID();
+    const reply = 'remote-desktop:voice-frames:' + requestId;
+    const finish = (frames: string[]) => {
+      clearTimeout(deadline);
+      ipcMain.removeListener(reply, receive);
+      resolve(frames);
+    };
+    const receive = (event: Electron.IpcMainEvent, id: string, frames: unknown) => {
+      if (!isOriginalCaptureHostFrame(event.sender, event.senderFrame) || typeof id !== 'string' ||
+          !Array.isArray(frames) || frames.length < 1 || frames.length > 2 ||
+          !frames.every(frame => typeof frame === 'string' && frame.length <= 400000 &&
+            frame.startsWith('data:image/jpeg;base64,/9j/') && /^[A-Za-z0-9+/]+={0,2}$/.test(frame.slice(23)))) return;
+      const session = container.resolve(RemoteDesktopWebRtcService).getSession(id);
+      if (session?.chatSessionId === sessionId && session.employeeId === employeeId) finish(frames);
+    };
+    const deadline = setTimeout(() => finish([]), 1800);
+    ipcMain.on(reply, receive);
+    for (const host of [remoteDesktopHostWindow, managedDesktopHostWindow]) {
+      const sender = host?.isDestroyed() === false ? host.webContents : undefined;
+      if (sender && isOriginalCaptureHostFrame(sender, sender.mainFrame))
+        sender.send('remote-desktop:voice-frames', { requestId, sessionId, employeeId, callId });
+    }
+  }));
 
   ipcMain.removeHandler('remote-desktop:webrtc-peer-state');
   ipcMain.handle(

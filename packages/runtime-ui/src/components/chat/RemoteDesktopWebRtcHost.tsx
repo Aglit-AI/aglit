@@ -1,3 +1,4 @@
+import { readVoiceScreen } from './voiceScreen';
 import { DesktopCaptureRegistry, withOwnedDesktopCaptureTimeout, type SharedDesktopCapture } from './remoteDesktopCaptureOwnership';
 import { acquireDesktopDisplayMedia, DesktopDisplayMediaPendingError, isDesktopDisplayMediaAcquisitionPending } from './desktopDisplayMediaAcquisition';
 import { requireDirectWebRtcMedia } from '../../../../desktop-app/shared/remote-media/remote-media-transport-policy';
@@ -1720,6 +1721,28 @@ export function RemoteDesktopWebRtcHostProvider({
   }, []);
   const collaborationTargetKey = (request: RemoteDesktopWebRtcRequest) =>
     buildWebRtcCaptureTargetKey({ ...request, captureSpeakerAudio: false, sendViewerMicrophoneAudio: false });
+  useEffect(() => {
+    const bridge = (window as any).electronAPI;
+    return bridge?.onVoiceFrameRequest?.(({ requestId, sessionId, employeeId, callId }: {
+      requestId: string; sessionId: string; employeeId: string; callId: string;
+    }) => {
+      const scope = JSON.stringify([employeeId, sessionId]);
+      for (const [id, host] of activeHostsRef.current) {
+        const request = host.request;
+        if (request.employeeId !== employeeId || request.chatSessionId !== sessionId ||
+            request.streamType !== 'desktop') continue;
+        const stream = host.mediaStream;
+        const current = () => activeHostsRef.current.get(id) === host && host.mediaStream === stream &&
+          host.peer.connectionState === 'connected' &&
+          collaborationRoomsRef.current.get(collaborationTargetKey(request))?.sharesVoiceScreen(id, scope, callId) === true;
+        if (!current()) continue;
+        void readVoiceScreen(stream, current).then(frames => {
+          if (frames.length && current()) bridge.send('remote-desktop:voice-frames:' + requestId, id, frames);
+        }).catch(() => { /* A closing stream has no frame to offer. */ });
+        break;
+      }
+    });
+  }, []);
   const captureRegistryRef = useRef(new DesktopCaptureRegistry());
   const sharedCapturesRef = useRef(captureRegistryRef.current.entries);
   const sharedCaptureIdleTimersRef = useRef<Map<string, number>>(new Map());

@@ -40,7 +40,7 @@ export type UseChatVoiceControlsParams = {
   isVoiceMode: boolean;
   setIsVoiceMode: Dispatch<SetStateAction<boolean>>;
   recordingState: VoiceRecordingState;
-  startRecording: (overrideSessionId?: string) => Promise<void>;
+  startRecording: (overrideSessionId?: string, joinSharedDesktop?: boolean) => Promise<void>;
   stopRecording: () => Promise<null>;
   setIdle: () => void;
 
@@ -99,7 +99,7 @@ export const useChatVoiceControls = ({
   setIsMicMuted,
 }: UseChatVoiceControlsParams) => {
   const voiceRequestGeneration = useRef(0);
-  const startVoiceSession = useCallback(async () => {
+  const startVoiceSession = useCallback(async (joinSharedDesktop = false) => {
     if (recordingState !== 'idle' && recordingState !== 'error') {
       return;
     }
@@ -142,7 +142,7 @@ export const useChatVoiceControls = ({
         voiceTranscriptionTimerRef.current = null;
       }
       {
-        await startRecording(ensuredSessionId);
+        await startRecording(ensuredSessionId, joinSharedDesktop);
       }
     } catch (error) {
       console.error('❌ Failed to start live chat:', error);
@@ -211,7 +211,7 @@ export const useChatVoiceControls = ({
   useEffect(() => {
     if (!voiceSessionId) return;
     if (voiceCommand === 'start') {
-      void startVoiceSession();
+      void startVoiceSession(true);
       clearVoiceCommand(voiceSessionId);
     } else if (voiceCommand === 'stop') {
       void stopVoiceSession();
@@ -297,7 +297,7 @@ export const useChatVoiceControls = ({
     if (isMicMuted || recordingState === 'idle') {
       try {
         setIsMicMuted(false);
-        await startRecording();
+        await startRecording(undefined, true);
       } catch (error) {
         console.error('Failed to resume recording:', error);
       }

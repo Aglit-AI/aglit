@@ -5375,7 +5375,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       const sessionVoiceMode = currentSession?.sessionContext?.voiceMode;
       if (mode === 'voice') {
         setIsVoiceMode(true);
-      } else if (sessionVoiceMode === true) {
+      // A saved chat preference is not this browser's microphone consent.
+      } else if (sessionVoiceMode === true && isPrivateNativeRuntimeView()) {
         setIsVoiceMode(true);
       } else if (sessionVoiceMode === false) {
         setIsVoiceMode(false);
@@ -5418,6 +5419,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     const isLeavingVoiceMode = wasAvatarMode && !isVoiceMode;
 
     if (isEnteringVoiceMode) {
+      // The explicit Voice action owns its pending session and room join.
+      if (voiceModeTransitioningRef.current) return;
       if (mobileVoiceLaunch) {
         reportDevVoice('new-chat-launch-reused');
       }
