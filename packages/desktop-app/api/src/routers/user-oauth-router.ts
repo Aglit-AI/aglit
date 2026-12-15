@@ -704,9 +704,25 @@ export class UserOAuthRouter {
     );
   }
 
-  private async ensureUnifiedStorageLoaded(): Promise<void> {
-    if (!this.unifiedStorage) {
-      await this.loadUnifiedStorage();
+  // Browser success must mean the same session is visible to Desktop status.
+  // Start from disk because another router or a background renewal may have written since startup.
+  private async saveBrowserSignIn(session: UserOAuthSession): Promise<void> {
+    const key = OAuthStorageHelper.STORAGE_KEY;
+    try {
+      const stored = await this.storageManager.get<UnifiedOAuthStorage>(key, 'sessions');
+      const next = OAuthStorageHelper.addSession(stored ?? OAuthStorageHelper.createEmptyStorage(), session);
+      await this.storageManager.put(key, 'sessions', next);
+      if (process.argv.includes('--computer-use')) {
+        const current = await currentApplicationAuthorization(this.storageManager);
+        if (current?.session.sessionId !== session.sessionId || !current.session.user.email) {
+          throw new Error('Sign-in unavailable to Desktop');
+        }
+      }
+      this.unifiedStorage = next;
+    } catch {
+      // Never let a stale in-memory login mask a failed write or readback.
+      this.unifiedStorage = null;
+      throw new Error('Desktop could not confirm local sign-in. Retry setup on this computer.');
     }
   }
 
@@ -799,8 +815,8 @@ export class UserOAuthRouter {
       // Skip automatic cleanup on startup - only cleanup when refresh tokens fail
       this.unifiedStorage = storage;
     } catch {
-      this.unifiedStorage = OAuthStorageHelper.createEmptyStorage();
-      await this.persistUnifiedStorage();
+      // A read failure is not evidence that the account store is empty.
+      this.unifiedStorage = null;
     }
   }
 
@@ -1542,16 +1558,7 @@ export class UserOAuthRouter {
         },
       });
 
-      await this.ensureUnifiedStorageLoaded();
-      if (!this.unifiedStorage) {
-        return res.status(500).json({
-          error: 'Authentication failed',
-          message: 'Failed to initialize OAuth session storage',
-        });
-      }
-
-      this.unifiedStorage = OAuthStorageHelper.addSession(this.unifiedStorage, userSession);
-      await this.persistUnifiedStorage();
+      await this.saveBrowserSignIn(userSession);
 
       // Clean up OAuth session
       await this.removeOAuthRequestSession(state as string);
@@ -1679,10 +1686,7 @@ export class UserOAuthRouter {
         },
       };
 
-      if (this.unifiedStorage) {
-        this.unifiedStorage = OAuthStorageHelper.addSession(this.unifiedStorage, userSession);
-        await this.persistUnifiedStorage();
-      }
+      await this.saveBrowserSignIn(userSession);
 
       await this.removeOAuthRequestSession(state as string);
 
@@ -1864,10 +1868,7 @@ export class UserOAuthRouter {
         },
       };
 
-      if (this.unifiedStorage) {
-        this.unifiedStorage = OAuthStorageHelper.addSession(this.unifiedStorage, userSession);
-        await this.persistUnifiedStorage();
-      }
+      await this.saveBrowserSignIn(userSession);
 
       await this.removeOAuthRequestSession(state as string);
 
@@ -2035,10 +2036,7 @@ export class UserOAuthRouter {
         },
       };
 
-      if (this.unifiedStorage) {
-        this.unifiedStorage = OAuthStorageHelper.addSession(this.unifiedStorage, userSession);
-        await this.persistUnifiedStorage();
-      }
+      await this.saveBrowserSignIn(userSession);
 
       await this.removeOAuthRequestSession(oauthToken as string);
 
@@ -2177,11 +2175,6 @@ export class UserOAuthRouter {
         return res.status(500).json({ error: 'Invalid response from authentication server' });
       }
 
-      // Store the user session locally
-      if (!this.unifiedStorage) {
-        await this.loadUnifiedStorage();
-      }
-
       const userSession: UserOAuthSession = {
         sessionId: data.sessionId,
         user: {
@@ -2211,10 +2204,7 @@ export class UserOAuthRouter {
         },
       };
 
-      if (this.unifiedStorage) {
-        this.unifiedStorage.userSessions[data.sessionId] = userSession;
-        await this.persistUnifiedStorage();
-      }
+      await this.saveBrowserSignIn(userSession);
 
       // Set session cookie
       res.cookie('session_id', data.sessionId, {
