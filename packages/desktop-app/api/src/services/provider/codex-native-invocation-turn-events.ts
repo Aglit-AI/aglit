@@ -213,7 +213,7 @@ export const nativeTurnEventMethods = {
     });
   },
 
-  async prepareGuard(this: NativeTurnEventMethodsContext): Promise<void> {
+  async prepareGuard(this: NativeTurnEventMethodsContext, batchConfig: boolean): Promise<void> {
     const guard = this.options.guard;
     if (!guard) throw new Error('Aglit runtime approval guard is required before enabling Codex tools');
     const sourcePath = fs.realpathSync(guard.manifestPath);
@@ -266,14 +266,22 @@ export const nativeTurnEventMethods = {
     };
     const hooks = await inspect();
     // Trust only this exact, runtime-generated guard, never every discovered hook.
-    for (const hook of hooks) {
-      if (hook.trustStatus !== 'trusted' && hook.trustStatus !== 'managed') {
-        const written = await this.request('config/value/write', {
-          keyPath: 'hooks.state.' + JSON.stringify(hook.key) + '.trusted_hash',
-          value: hook.currentHash,
-          mergeStrategy: 'replace',
-          filePath: path.join(path.dirname(sourcePath), 'config.toml'),
-        });
+    const edits = hooks
+      .filter(hook => hook.trustStatus !== 'trusted' && hook.trustStatus !== 'managed')
+      .map(hook => ({
+        keyPath: 'hooks.state.' + JSON.stringify(hook.key) + '.trusted_hash',
+        value: hook.currentHash,
+        mergeStrategy: 'replace',
+      }));
+    const filePath = path.join(path.dirname(sourcePath), 'config.toml');
+    // Avoid parsing and rewriting the same configuration once per hook.
+    // Both paths still require an exact success and a fresh inventory below.
+    if (batchConfig && edits.length > 1) {
+      const written = await this.request('config/batchWrite', { filePath, edits });
+      if (written.status !== 'ok') throw new Error('Cannot trust the Codex command guard');
+    } else {
+      for (const edit of edits) {
+        const written = await this.request('config/value/write', { filePath, ...edit });
         if (written.status !== 'ok') throw new Error('Cannot trust the Codex command guard');
       }
     }
