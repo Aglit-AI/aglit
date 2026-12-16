@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 // Relative imports: the web app compiles this file and does not map the '@/' alias.
-import { SecureImage } from '../shared/SecureMedia';
+import { prefetchSavedDevicePreview, SecureImage } from '../shared/SecureMedia';
 import { useImageObjectUrl } from '../shared/imageObjectUrl';
 import { useDocumentVisibility } from '../../hooks/useDocumentVisibility';
 import { useRemoteScopeStore } from '../../stores/remoteScopeStore';
@@ -116,6 +116,31 @@ function rememberPaintedFrame(key:string, src:string) {
     bytes-=lastPaintedFrames.get(oldest)!.length;
     lastPaintedFrames.delete(oldest);
   }
+}
+
+// Seed the same scoped frame used on reopen, before the first visibility callback.
+export function useWarmEmployeePreview(src: string | null) {
+  const epoch = useRemoteScopeStore(state => state.cacheEpoch);
+  const identity = src && isDeviceLatestFrameRequest(src) ? devicePreviewIdentity(src) : null;
+  useEffect(() => {
+    if (!identity) return;
+    const key = JSON.stringify([epoch, identity]);
+    if (lastPaintedFrames.has(key)) return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void prefetchSavedDevicePreview(appendEmployeePreviewRefreshParam(identity))
+        .then(frame => {
+          if (!cancelled && frame && !lastPaintedFrames.has(key)) rememberPaintedFrame(key, frame);
+        })
+        .catch(() => {
+          // The open picker can retry through SecureImage.
+        });
+    }, 750);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [epoch, identity]);
 }
 
 type EmployeeStreamThumbnailProps = {
