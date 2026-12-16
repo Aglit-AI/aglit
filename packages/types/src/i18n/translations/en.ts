@@ -2618,6 +2618,8 @@ export const en = {
         review: 'Review',
         loadingOlderHistory: 'Loading older history...',
         loadOlderHistory: 'Load older history',
+        loadingOlderTools: 'Loading earlier tool activity…',
+        loadOlderTools: 'Load earlier tool activity',
         jumpToLatest: 'Jump to latest',
       },
       deleteDialog: {

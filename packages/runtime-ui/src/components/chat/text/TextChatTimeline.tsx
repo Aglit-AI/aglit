@@ -1819,6 +1819,7 @@ interface TextChatTimelineProps {
   localUserMessagePending?: boolean;
   isChatActiveOverride?: boolean;
   hasOlderHistory?: boolean;
+  onlyOlderTools?: boolean;
   loadingOlderHistory?: boolean;
   olderHistoryLoadFailed?: boolean;
   olderHistoryUnavailable?: string | null;
@@ -2242,6 +2243,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   localUserMessagePending,
   isChatActiveOverride,
   hasOlderHistory,
+  onlyOlderTools = false,
   loadingOlderHistory,
   olderHistoryLoadFailed = false,
   olderHistoryUnavailable,
@@ -2540,10 +2542,11 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         includeHiddenMessages: effectiveShowHiddenMessages,
         hidePrewarmGreeting: shouldHidePrewarmGreeting,
         todos,
-        hasOlderHistory: effectiveHasOlderHistory,
+        hasOlderHistory: effectiveHasOlderHistory && !onlyOlderTools,
       }),
     [
       effectiveHasOlderHistory,
+      onlyOlderTools,
       effectiveShowHiddenMessages,
       shouldHidePrewarmGreeting,
       timelineSession.id,
@@ -4080,12 +4083,16 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   // fire repeatedly, so failed retries are spaced out.
   const failedOlderHistoryRetryAtRef = useRef(0);
   const requestOlderHistoryAtStart = useCallback(() => {
+    // Tool pages can fill activity groups far below the first message. They
+    // leave the boundary visible, so auto-loading here drains the whole log.
+    // Still reveal loaded rows and let the button request another tool page.
+    if (onlyOlderTools && rowWindowStartRef.current === 0) return;
     if (olderHistoryLoadFailed && rowWindowStartRef.current === 0) {
       if (Date.now() - failedOlderHistoryRetryAtRef.current < OLDER_HISTORY_FAILED_RETRY_SPACING_MS) return;
       failedOlderHistoryRetryAtRef.current = Date.now();
     }
     void handleLoadOlderHistory();
-  }, [handleLoadOlderHistory, olderHistoryLoadFailed]);
+  }, [handleLoadOlderHistory, olderHistoryLoadFailed, onlyOlderTools]);
   const requestOlderHistoryRef = useRef(requestOlderHistoryAtStart);
   requestOlderHistoryRef.current = requestOlderHistoryAtStart;
   useEffect(() => {
@@ -4116,7 +4123,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   // key, so nothing visible moves. Mount-all mode (a restored mid-history
   // position) keeps the anchored on-demand load instead.
   useEffect(() => {
-    if (!effectiveHasOlderHistory || effectiveLoadingOlderHistory || olderHistoryLoadFailed ||
+    if (onlyOlderTools || !effectiveHasOlderHistory || effectiveLoadingOlderHistory || olderHistoryLoadFailed ||
         !canRequestOlderHistory || !displayItems.length || rowWindowStart >= TIMELINE_ROW_WINDOW) return;
     const timer = window.setTimeout(() => {
       if (document.visibilityState === 'hidden' || !initialViewportReadyRef.current ||
@@ -4132,7 +4139,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       });
     }, TIMELINE_OLDER_HISTORY_PREFETCH_DELAY_MS);
     return () => window.clearTimeout(timer);
-  }, [effectiveHasOlderHistory, effectiveLoadingOlderHistory, olderHistoryLoadFailed, canRequestOlderHistory,
+  }, [onlyOlderTools, effectiveHasOlderHistory, effectiveLoadingOlderHistory, olderHistoryLoadFailed, canRequestOlderHistory,
     displayItems.length, rowWindowStart, onLoadOlderHistory, requestTextTimelineLoadOlderHistory, sessionId]);
 
   const handleStreamPreviewOpen = useCallback(
@@ -4756,12 +4763,14 @@ export const TextChatTimeline = memo(function TextChatTimeline({
                 className="px-2 py-1 text-xs text-slate-400 transition hover:text-slate-200 hover:underline focus-visible:underline disabled:cursor-wait disabled:opacity-70"
               >
                 {effectiveLoadingOlderHistory
-                  ? olderHistoryReconnectingTo ? `Reconnecting to ${olderHistoryReconnectingTo}…` : t('chat.timeline.loadingOlderHistory')
+                  ? olderHistoryReconnectingTo
+                    ? `Reconnecting to ${olderHistoryReconnectingTo}…`
+                    : onlyOlderTools ? t('chat.timeline.loadingOlderTools') : t('chat.timeline.loadingOlderHistory')
                   : olderHistoryLoadFailed
                     ? olderHistoryUnavailable
                       ? `Couldn't reach ${olderHistoryUnavailable} for earlier messages. Retry`
                       : `${t('common.error.loadFailed')} ${t('common.action.retry')}`
-                    : t('chat.timeline.loadOlderHistory')}
+                    : onlyOlderTools ? t('chat.timeline.loadOlderTools') : t('chat.timeline.loadOlderHistory')}
               </button>
               {olderHistoryLoadFailed && !effectiveLoadingOlderHistory && olderHistoryUnavailable && onSkipOlderHistory ? (
                 <button type="button" onClick={onSkipOlderHistory}

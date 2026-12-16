@@ -7128,6 +7128,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         showExampleChipsInEmptyState
         compactSizing={useUniversalWindowedSizing}
         hasOlderHistory={hasOlderHistory || handoffHistory.hasOlder}
+        onlyOlderTools={
+          activeHistoryState?.hasOlderToolExecutions === true &&
+          !activeHistoryState.hasOlderMessages && !handoffHistory.hasOlder
+        }
         // This chat's own older pages come first; the previous owner's history
         // drives the header only once they are exhausted, so one state shows.
         loadingOlderHistory={hasOlderHistory
