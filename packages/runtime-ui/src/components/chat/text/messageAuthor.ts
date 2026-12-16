@@ -106,6 +106,9 @@ export const resolveMessageSenderLabel = ({
     const name = agentName?.trim();
     return name || 'Assistant';
   }
+  // A mixed realtime transcript identifies the channel, not the speaker.
+  // Never attribute the whole room to the owner of its audio connection.
+  if (source === 'native_voice_transcript') return 'Voice chat';
   if (source === 'tool_rejection_reason') return 'Approval decision';
   if (source === 'agent_tool_withdrawal') return 'Agent';
   if (source === 'user_tool_execution') return 'User';
