@@ -63,11 +63,29 @@ at the root of the upstream source with `git apply`. The SHA-256 of
 The synthetic adapter adds 1920×1080 as the preferred mode and keeps both
 older modes. A 32-bit frame occupies 8,294,400 bytes of the 8 MiB framebuffer.
 
-Use the x64 MSVC environment with Rust 1.95.0, CMake, Perl, protoc 36.2 and
-`OPENSSL_NO_ASM=1`. Build the engine with
-`cargo build --locked -p openvmm --no-default-features --features virt_whp,net_consomme,tpm --profile light --config profile.light.debug=0`.
-Qualify the resulting executable before updating the reviewed Windows engine
-pin and the runner's native inputs. Follow the [signed Desktop procedure](../operations/windows-artifact-signing.md#include-openvmm-in-standalone-desktop).
+Use the x64 MSVC environment with Rust 1.95.0, its matching `llvm-nm` and
+`llvm-objcopy` on PATH, CMake 3.31.8, Perl, protoc 36.2 and `OPENSSL_NO_ASM=1`.
+Use a private target directory with a neutral path outside the user profile
+(or a session-local drive mapping to that directory). OpenSSL embeds the
+target path. Remap the user profile in a local Cargo configuration file,
+substituting the actual profile path for the example below.
+
+```toml
+[target.'cfg(windows)']
+rustflags = ['--remap-path-prefix=C:\Users\builder=/build']
+```
+
+Run `cargo build --locked --config <local-config.toml> -p openvmm --no-default-features --features virt_whp,net_consomme,tpm --profile light --config profile.light.debug=0`.
+Check the executable for local paths, confirm its CLI options and record its
+size and SHA-256 before signing.
+
+Qualify the executable before updating `desktopEngine` in
+[the Windows pins](../../packages/desktop-app/scripts/windows-openvmm-pins.cjs).
+Place the approved unsigned bytes as `openvmm-desktop-<sha256>.exe` beside the
+runner's `windows-openvmm-assets.json`. Keep the original Host descriptor,
+engine and signing inputs intact. The Desktop build verifies both inputs and
+bundles only the Desktop engine as `windows-openvmm/openvmm.exe`. Follow the
+[signed Desktop procedure](../operations/windows-artifact-signing.md#include-openvmm-in-standalone-desktop).
 
 The unattended answer applies only to new installations. On an existing VM,
 check that the guest offers 1920×1080 after a cold start with the signed engine.

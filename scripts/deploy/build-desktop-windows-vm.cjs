@@ -45,11 +45,23 @@ async function build({ source, output, selector, expected }) {
   const inputPath = row => path.join(path.dirname(descriptorFile), row.path);
   await admission.verify();
 
+  // The enrolled Host inputs stay immutable. Require the exact Desktop
+  // engine next to their descriptor, independently of the Host executable.
+  const engine = upstream.desktopEngine;
+  const verifyEngine = () => {
+    const [proof] = custody.admitWindowsArtifactFiles([inputPath(engine)]);
+    if (proof.bytes !== engine.bytes || proof.sha256 !== engine.sha256)
+      throw Error('Pinned Desktop OpenVMM engine required');
+  };
+  verifyEngine();
+  const sources = Object.fromEntries(Object.keys(upstream.files).map(name =>
+    [name, inputPath(name === 'engine' ? engine : descriptor.files[name])]));
+
   custody.createPrivateWindowsChild(path.dirname(output), output);
   const openVmmRoot = path.join(output, 'native');
   const { files } = require(path.join(desktop, 'scripts/build-windows-openvmm-assets.cjs')).buildWindowsOpenVmmAssets({
     root: repo, output: openVmmRoot, sourceCommit: source,
-    sources: Object.fromEntries(Object.keys(upstream.files).map(name => [name, inputPath(descriptor.files[name])])),
+    sources,
     notices: inputPath(descriptor.files.notices),
   });
   const aclRoot = path.join(output, 'acl');
@@ -85,6 +97,7 @@ async function build({ source, output, selector, expected }) {
   }
   frozen(source);
   await admission.verify();
+  verifyEngine();
   custody.writePrivateWindowsFile(path.join(output, manifestName), Buffer.from(JSON.stringify({
     kind: 'aglit-desktop-windows-vm-v1', sourceCommit: source, files: pins,
   }) + '\n'));
