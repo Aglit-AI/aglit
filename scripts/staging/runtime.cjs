@@ -24,8 +24,10 @@ const slotStateDirectory=(state,slot)=>path.join(state,'server-slots',slot);
 const drainingMarker=(state,slot)=>path.join(slotStateDirectory(state,slot),'draining');
 // A draining slot exits once it carried nothing for IDLE_RETIRE_MS (but not before
 // DRAIN_SETTLE_MS, so requests the gateway assigned just before the switch arrive),
-// or after MAX_DRAIN_MS however busy it is.
-const DRAIN_SETTLE_MS=10000,IDLE_RETIRE_MS=5000,MAX_DRAIN_MS=12*3600000;
+// or after MAX_DRAIN_MS however busy it is. A draining slot still runs its whole
+// server, so one long-lived stream held a retired slot for hours and kept two
+// servers busy on the Staging host. Ten minutes covers a deploy; clients reconnect.
+const DRAIN_SETTLE_MS=10000,IDLE_RETIRE_MS=5000,MAX_DRAIN_MS=10*60000;
 function stagingServerRuntime(state){
  const directory=path.join(state,'server');
  if(['kv','r2','do'].some(name=>fs.existsSync(path.join(directory,name))))throw Error('Migrate legacy Staging storage before starting OpenOrange');
