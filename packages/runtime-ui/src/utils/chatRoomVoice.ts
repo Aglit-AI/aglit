@@ -13,6 +13,7 @@ export class ChatRoomVoice {
   private room?: ReturnType<typeof connectRoom>;
   private agent?: OAuthRealtimeVoice;
   private stopped = false;
+  private retry?: ReturnType<typeof setTimeout>;
 
   constructor(
     private desktop: Desktop,
@@ -28,18 +29,47 @@ export class ChatRoomVoice {
   async start(deviceId?: string) {
     if (this.stopped || this.desktop.signal.aborted) throw new Error('Shared desktop disconnected.');
     this.desktop.signal.addEventListener('abort', this.lost, { once: true });
+    let retried = false;
     const lead = async () => {
-      if (this.stopped || !this.room || this.agent) return;
+      if (this.stopped || !this.room || this.agent || this.retry !== undefined) return;
+      const room = this.room;
+      let connected = false;
+      let attempt: OAuthRealtimeVoice | undefined;
+      const failed = (message: string, timeout: boolean) => {
+        if (this.stopped || this.agent !== attempt) return;
+        this.agent = undefined;
+        attempt?.stop();
+        // Retry only a timed-out handshake, never an admitted conversation,
+        // a user cancellation, an authorization failure or a rate limit.
+        if (!connected && timeout && !retried && !this.desktop.signal.aborted) {
+          retried = true;
+          this.retry = setTimeout(() => {
+            this.retry = undefined;
+            void lead();
+          }, 1250);
+          return;
+        }
+        this.emit({ type: 'error', message });
+      };
       try {
-        const agent = this.agent = new OAuthRealtimeVoice(event => {
-          if (this.stopped) return;
-          if (event.type === 'ready' && this.agent?.callId) this.room?.ready(this.agent.callId);
+        attempt = new OAuthRealtimeVoice(event => {
+          if (this.stopped || !attempt || this.agent !== attempt) return;
+          if (event.type === 'error') {
+            failed(event.message, event.message === 'Voice took too long to connect. Please try again.');
+            return;
+          }
+          if (event.type === 'ready' && attempt.callId) {
+            connected = true;
+            room.ready(attempt.callId);
+          }
           this.emit(event);
-        }, this.settings, this.scope, this.room.media);
-        await agent.start();
+        }, this.settings, this.scope, room.media);
+        this.agent = attempt;
+        await attempt.start();
       } catch (cause) {
-        if (!this.stopped) this.emit({ type: 'error',
-          message: cause instanceof Error ? cause.message : 'Unable to start Voice.' });
+        const timeout = (cause as { body?: { category?: string } } | null)?.body?.category === 'timeout';
+        failed(timeout ? 'Voice timed out. Tap Voice to reconnect.' :
+          cause instanceof Error ? cause.message : 'Unable to start Voice.', timeout);
       }
     };
     this.room = connectRoom(this.desktop.channel, lead, this.emit, this.lost, deviceId);
@@ -50,6 +80,7 @@ export class ChatRoomVoice {
   stop() {
     if (this.stopped) return;
     this.stopped = true;
+    clearTimeout(this.retry);
     this.desktop.signal.removeEventListener('abort', this.lost);
     this.agent?.stop();
     this.room?.stop();
@@ -99,7 +130,17 @@ function connectRoom(channel: RTCDataChannel, leadCall: () => void,
     let data: VoiceEvent;
     try { data = JSON.parse(event.data); } catch { return; }
     if (data?.type === 'roomState') {
-      clearTimeout(timeout);
+      // An acknowledged join only establishes membership. Wait for the
+      // elected caller to finish negotiation, including its one retry.
+      // Presence updates must not extend this deadline indefinitely.
+      if (!joined || data.ready || data.lead || ready) {
+        clearTimeout(timeout);
+        if (!data.lead && !data.ready) {
+          timeout = setTimeout(() => {
+            if (!closed && !ready && !lead) emit({ type: 'error', message: 'Voice timed out. Tap Voice to reconnect.' });
+          }, 130_000);
+        }
+      }
       joined = true;
       if (!data.lead && data.ready && !ready) emit({ type: 'ready' });
       ready = data.ready;
@@ -162,6 +203,10 @@ function connectRoom(channel: RTCDataChannel, leadCall: () => void,
   })().catch(cause => {
     if (!closed) emit({ type: 'error', message: cause instanceof Error ? cause.message : 'Unable to open microphone.' });
   });
-  return {stop, media:{input:mix.stream,receive:(s:MediaStream)=>publish(s,false)},
+  return {stop, media:{
+      // Each attempt owns its tracks. A failed peer stops them during
+      // teardown, but the room keeps the original mix for a fresh peer.
+      get input() { return mix.stream.clone(); },
+      receive:(s:MediaStream)=>publish(s,false)},
     ready:(callId:string)=>send('roomReady', undefined, callId)};
 }
