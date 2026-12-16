@@ -20,8 +20,10 @@ const publishRefresh = () => {
 const subscribeRefresh = (subscriber: () => void) => {
   subscribers.add(subscriber);
   if (refreshTimer === null) {
-    // Resume with a fresh frame after the last viewer was hidden or unmounted.
-    publishRefresh();
+    // Reopening the picker inside one interval can reuse the same authenticated read.
+    if (Date.now() - Number(refreshVersion) >= EMPLOYEE_PREVIEW_REFRESH_INTERVAL_MS) {
+      publishRefresh();
+    }
     refreshTimer = setInterval(publishRefresh, EMPLOYEE_PREVIEW_REFRESH_INTERVAL_MS);
   }
   return () => {
@@ -45,14 +47,17 @@ export function useEmployeePreviewRefresh(enabled: boolean): string {
   return useSyncExternalStore(subscribe, readRefreshVersion, readRefreshVersion);
 }
 
-export function appendEmployeePreviewRefreshParam(src: string, version: string): string {
+export function appendEmployeePreviewRefreshParam(src: string, version = refreshVersion): string {
   if (!isDeviceLatestFrameRequest(src)) return src;
   try {
     const url = new URL(
       src,
       typeof window !== 'undefined' ? window.location.origin : 'http://aglit.local'
     );
-    url.searchParams.set('employeePreviewRefresh', version);
+    // Roster URLs can omit captureMode, which makes the desktop start a live capture.
+    // Use the saved frame and refresh SecureImage's cache once per shared preview tick.
+    url.searchParams.set('captureMode', 'cached');
+    url.searchParams.set('devicePreviewVersion', version);
     return /^https?:\/\//i.test(src) ? url.toString() : `${url.pathname}${url.search}${url.hash}`;
   } catch {
     return src;
