@@ -24,7 +24,10 @@ import { NativeUserHistory } from './codex-native-user-history';
 import { taskSessionLifecycle } from '../task/task-session-lifecycle';
 import { setTimeout as delay } from 'node:timers/promises';
 import { codexRuntimeApprovalConfig } from '@aglit-ai/runtime-api/provider/approval-policy';
-import { isNativeMailboxContinuation } from '../chat/native-mailbox-continuation';
+import {
+  FOLLOW_UP_CONTINUATION_PROMPT,
+  isNativeMailboxContinuation,
+} from '../chat/native-mailbox-continuation';
 import {
   readCustomerDevelopmentCodexAuthTokens,
   usesCustomerDevelopmentCodexAccount,
@@ -326,7 +329,8 @@ export class CodexNativeConversation {
       }
       const goalState = await initialGoal;
       if (this.goalSnapshot === undefined) this.goalSnapshot = readCodexGoalSnapshot(goalState?.goal, threadId);
-      await this.startInputTurn(resumed, Boolean(this.options.nativeAccount));
+      const freshThread = !resumed && !response.thread.forkedFromId && !response.thread.turns?.length;
+      await this.startInputTurn(resumed, Boolean(this.options.nativeAccount), freshThread);
     } catch (error) {
       this.fail(error);
     }
@@ -476,21 +480,31 @@ export class CodexNativeConversation {
     this.developmentAccountId = tokens.chatgptAccountId;
   }
 
-  private async startInputTurn(resumed: boolean, accountAlreadyInstalled = false): Promise<void> {
+  private async startInputTurn(
+    resumed: boolean,
+    accountAlreadyInstalled = false,
+    freshThread = false
+  ): Promise<void> {
     await import('./codex-idle-memory').then(({ cancelIdleCodexMemory }) => cancelIdleCodexMemory(this.options.historyHome));
       await this.options.beforeTurnSubmission?.();
       if (this.options.nativeAccount && !accountAlreadyInstalled) await this.installAccountTokens();
       if (this.stopped || this.options.resident && !this.nativeChildIsLive?.()) throw new Error('Original native owner closed before turn admission');
+      // The dispatcher can wake a brand-new thread with the same internal
+      // continuation as a resume. Starting a model turn for that placeholder
+      // would send the actual first message as a steer, sometimes seconds later.
+      const { prompt, clientUserMessageId } = this.options.input;
+      const mailboxWake = resumed
+        ? isNativeMailboxContinuation(prompt)
+        : freshThread && prompt === FOLLOW_UP_CONTINUATION_PROMPT && clientUserMessageId == null;
       if (
-        resumed &&
-        isNativeMailboxContinuation(this.options.input.prompt) &&
+        mailboxWake &&
         !this.options.input.imagePath &&
         this.options.mailbox.peekNativeUserEntries(this.options.sessionId).length
       ) {
-        // The resumed prompt is a continuation trigger. Let the oldest pending
-        // request start inference instead of racing a generic continuation turn.
         // Reuse the durable before-send boundary and exact confirmation protocol.
-        await this.deliverFollowUps();
+        await nativeTurnEventMethods.deliverFollowUps.call(
+          this as unknown as NativeTurnEventMethodsContext, freshThread
+        );
         if (this.stopped) return;
         if (!this.turnId) throw new Error('Pending native user input did not start a turn');
       } else if (this.options.input.prompt || this.options.input.imagePath) {
