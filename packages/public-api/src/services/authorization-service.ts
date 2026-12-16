@@ -1787,23 +1787,33 @@ export class AuthorizationService {
       if (holdable) holdChannelSession(environment, sessionId, signedSession);
       return signedSession;
     }
-    if (await this.timeSessionRead('revocation', () => this.handoffParentRevoked(signedSession))) {
+    const observation = this.passkeyEnv && !options.allowUnverifiedPasskey && this.sessionActivity ? {
+      ...this.sessionActivity, createdAt: signedSession.createdAt, expiresAt: signedSession.expiresAt,
+    } : undefined;
+    const readPolicy = options.readPasskeyPolicy;
+    const env = this.passkeyEnv;
+    const policyRead = () => this.timeSessionRead('passkeyPolicy', () => readPolicy
+      ? readPolicy(signedSession)
+      : accountPasskeyPolicy(env!, signedSession.email, signedSession, observation));
+    // The revocation and passkey-policy reads are independent; run them together unless the
+    // policy read also records activity, which must wait until the session is known current.
+    // Results are applied in the original order either way.
+    const settled = <T>(read: Promise<T>) => read.then(value => ({ value }), (error: unknown) => ({ error, value: undefined as T }));
+    const outcome = <T>(read: { value: T; error?: unknown }): T => {
+      if ('error' in read) throw read.error;
+      return read.value;
+    };
+    const early = env && !observation ? settled(policyRead()) : undefined;
+    const [parent, own] = await Promise.all([
+      settled(this.timeSessionRead('revocation', () => this.handoffParentRevoked(signedSession))),
+      settled(this.timeSessionRead('revocation', () => this.sessionIsRevoked(signedSession.sessionId, options))),
+    ]);
+    if (outcome(parent) || outcome(own)) {
       evictSessionValidation(this.sessions, signedSession.sessionId);
       return null;
     }
-    if (await this.timeSessionRead('revocation', () => this.sessionIsRevoked(signedSession.sessionId, options))) {
-      evictSessionValidation(this.sessions, signedSession.sessionId);
-      return null;
-    }
-    if (this.passkeyEnv) {
-      const observation = !options.allowUnverifiedPasskey && this.sessionActivity ? {
-        ...this.sessionActivity, createdAt: signedSession.createdAt, expiresAt: signedSession.expiresAt,
-      } : undefined;
-      const env = this.passkeyEnv;
-      const readPolicy = options.readPasskeyPolicy;
-      const policy = await this.timeSessionRead('passkeyPolicy', () => readPolicy
-        ? readPolicy(signedSession)
-        : accountPasskeyPolicy(env, signedSession.email, signedSession, observation));
+    if (env) {
+      const policy = outcome(await (early ?? settled(policyRead())));
       if (policy.sessionValid === false || policy.sessionAllowed === false ||
           (!options.allowUnverifiedPasskey && !policy.allowed)) return null;
     }
@@ -1814,6 +1824,7 @@ export class AuthorizationService {
     );
     if (cachedSigned) {
       logAuthorizationKvMetric('isolate');
+      if (holdable) holdChannelSession(environment, sessionId, signedSession);
       return signedSession;
     }
     cacheSessionValidation(this.sessions, signedSession);
