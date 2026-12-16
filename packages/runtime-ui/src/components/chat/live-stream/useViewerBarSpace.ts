@@ -7,7 +7,7 @@ const neighbors = [
 
 // The chat can occupy most of a wide window. Measure the actual free strip
 // inside the video pane, including controls rendered by its parent.
-export function useViewerBarSpace(surface: RefObject<HTMLDivElement | null>, enabled: boolean, minimum: number) {
+export function useViewerBarSpace(surface: RefObject<HTMLDivElement | null>, enabled: boolean) {
   const [space, setSpace] = useState<{ left: number; right: number; top: number; width: number }>();
   useLayoutEffect(() => {
     const el = surface.current;
@@ -18,21 +18,34 @@ export function useViewerBarSpace(surface: RefObject<HTMLDivElement | null>, ena
       const rect = el.getBoundingClientRect();
       if (!rect.width || !el.clientWidth) return;
       const scale = el.clientWidth / rect.width;
-      let left = 8, right = 8, below = 8;
+      const occupied: [number, number][] = [];
+      let below = 8;
       for (const button of stage.querySelectorAll<HTMLElement>(neighbors)) {
         const box = button.getBoundingClientRect();
         if (!box.width || box.bottom <= rect.top || box.top >= rect.top + 48 / scale ||
             box.right <= rect.left || box.left >= rect.right) continue;
-        if (box.left - rect.left < rect.right - box.right)
-          left = Math.max(left, Math.ceil((box.right - rect.left) * scale) + 6);
-        else right = Math.max(right, Math.ceil((rect.right - box.left) * scale) + 6);
+        occupied.push([Math.min(el.clientWidth - 8, Math.floor((box.left - rect.left) * scale) - 6),
+          Math.ceil((box.right - rect.left) * scale) + 6]);
         below = Math.max(below, Math.ceil((box.bottom - rect.top) * scale) + 6);
       }
-      let top = 8;
-      if (el.clientWidth - left - right < minimum) {
-        top = below;
-        left = right = 8;
+      // Chat actions and fullscreen may move to the same edge. Keep the
+      // widest contiguous gap even as the splitter moves across the midpoint.
+      let left = 8, end = 8, cursor = 8, top = 8;
+      occupied.push([el.clientWidth - 8, el.clientWidth]);
+      for (const [start, stop] of occupied.sort(([a], [b]) => a - b)) {
+        if (start - cursor > end - left) {
+          left = cursor;
+          end = start;
+        }
+        cursor = Math.max(cursor, stop);
       }
+      // A single viewer-menu button is the last inline size.
+      if (end - left < 36) {
+        top = below;
+        left = 8;
+        end = el.clientWidth - 8;
+      }
+      const right = el.clientWidth - end;
       const width = el.clientWidth - left - right;
       setSpace(old => old && old.width === width && old.left === left && old.right === right && old.top === top ? old : { left, right, top, width });
     };
@@ -50,6 +63,6 @@ export function useViewerBarSpace(surface: RefObject<HTMLDivElement | null>, ena
     });
     children.observe(stage, { childList: true, subtree: true });
     return () => { resize.disconnect(); children.disconnect(); };
-  }, [surface, enabled, minimum]);
+  }, [surface, enabled]);
   return enabled ? space : undefined;
 }
