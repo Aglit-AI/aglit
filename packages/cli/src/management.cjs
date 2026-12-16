@@ -169,10 +169,13 @@ async function callInstalledTool(request, employee, reason, name, args, risk = 1
     _meta:{source:'user',stream:false,sessionId,conversationSessionId:sessionId}}}),requestId);
 }
 
+// A run reported "interrupted" still owns its turn but has no live provider: update
+// recovery or the task runtime relaunches it. Treat it as final only if it stays that way.
+const INTERRUPTED_GRACE_MS = 120_000, INTERRUPTED_RECHECK_MS = 5_000;
 async function waitForChat(configPath, request, employeeId, sessionId, timeout) {
   const signal = AbortSignal.timeout(timeout * 1000);
   const call = args => callInstalledTool(input => request({...input,signal}),employeeId,'Read chat execution status','p1_chat',args);
-  let executionStatus;
+  let executionStatus, interruptedSince = null;
   const result = outcome => ({sessionId,employeeId,executionStatus:executionStatus ?? 'unknown',outcome});
   async function readStatus() {
     const {summaries} = await call({action:'list',employee_id:employeeId,limit:100});
@@ -183,21 +186,33 @@ async function waitForChat(configPath, request, employeeId, sessionId, timeout) 
       if (conversation?.id !== sessionId) throw Error('The runtime did not return the selected chat.');
       executionStatus = conversation.executionStatus ?? conversation.sessionContext?.executionStatus;
     }
+    if (executionStatus === 'interrupted') {
+      interruptedSince ??= Date.now();
+      return Date.now() - interruptedSince >= INTERRUPTED_GRACE_MS ? result('blocked_or_failed') : undefined;
+    }
+    interruptedSince = null;
     if (['completed','finished'].includes(executionStatus)) return result('finished');
-    if (['blocked','failed','interrupted','unfinished'].includes(executionStatus)) return result('blocked_or_failed');
+    if (['blocked','failed','unfinished'].includes(executionStatus)) return result('blocked_or_failed');
     if (!['running','queued','resuming'].includes(executionStatus)) throw Error('The runtime did not provide a recognized chat execution status.');
   }
   const refreshEvents = new Set(['connected','session_activity','session_finalized','session_stop','session_provider_released',
     'message_stream_end','history_refresh','approval_required','session_paused','error']);
-  try {
-    const response = await require('./control.cjs').control(configPath,'chat-events',{sessionId,employeeId,signal});
+  // Returns a final result, or throws when the stream ends or the runtime goes away.
+  async function follow(connection, armRecheck) {
+    const response = await require('./control.cjs').control(configPath,'chat-events',{sessionId,employeeId,signal:connection});
     if (!response.ok || !response.headers.get('content-type')?.startsWith('text/event-stream')) {
       await response.body?.cancel();
       throw Error('Chat event stream unavailable (HTTP '+response.status+').');
     }
+    reconnect.connected();
     const decoder = new TextDecoder();
     const maxFrame = 2 * 1024 * 1024;
     let buffer = '', skipping = false;
+    const check = async () => {
+      const terminal = await readStatus();
+      if (!terminal && interruptedSince !== null) armRecheck();
+      return terminal;
+    };
     for await (const chunk of response.body) {
       buffer += decoder.decode(chunk,{stream:true});
       let boundary;
@@ -207,7 +222,7 @@ async function waitForChat(configPath, request, employeeId, sessionId, timeout) 
           // then read the authenticated execution status in case it changed.
           buffer = buffer.slice(boundary.index + boundary[0].length);
           skipping = false;
-          const terminal = await readStatus();
+          const terminal = await check();
           if (terminal) return terminal;
           continue;
         }
@@ -217,7 +232,7 @@ async function waitForChat(configPath, request, employeeId, sessionId, timeout) 
         if (!data) continue;
         const event = JSON.parse(data);
         if (!refreshEvents.has(event.type)) continue;
-        const terminal = await readStatus();
+        const terminal = await check();
         if (terminal) return terminal;
       }
       if (skipping || buffer.length > maxFrame) {
@@ -225,9 +240,31 @@ async function waitForChat(configPath, request, employeeId, sessionId, timeout) 
         buffer = buffer.slice(-3); // Preserve a CRLF boundary split across chunks.
       }
     }
-    const terminal = await readStatus();
-    if (terminal) return terminal;
     throw Error('Chat event stream disconnected before the chat stopped.');
+  }
+  const reconnect = require('./wait-reconnect.cjs').reconnectPolicy(signal);
+  try {
+    for (;;) {
+      // Each connection starts with a status read, which also catches a chat that
+      // stopped while the runtime was restarting. While the chat is interrupted, end
+      // the connection every few seconds to read its status again.
+      const recheck = new AbortController();
+      let timer;
+      const armRecheck = () => { timer ??= setTimeout(() => recheck.abort(), INTERRUPTED_RECHECK_MS); };
+      try {
+        const terminal = await readStatus();
+        if (terminal) return terminal;
+        if (interruptedSince !== null) armRecheck();
+        const final = await follow(AbortSignal.any([signal, recheck.signal]), armRecheck);
+        if (final) return final;
+      } catch (error) {
+        if (signal.aborted) return result('timeout');
+        if (!recheck.signal.aborted) await reconnect.after(error);
+      } finally {
+        clearTimeout(timer);
+        recheck.abort();
+      }
+    }
   } catch (error) {
     if (signal.aborted) return result('timeout');
     throw error;

@@ -17,6 +17,8 @@ files.push('src/runtime-preparation.cjs', 'src/update-timing.cjs');
 files.push('src/access-codes.cjs');
 // management.cjs runs `chats wait --any` through this module (e40f660221).
 files.push('src/chat-attention-wait.cjs');
+// Both chat waits reconnect through a Desktop update with this module.
+files.push('src/wait-reconnect.cjs');
 // management.cjs forwards `chats send` to another computer through this module.
 files.push('src/forwarded-chat-message.cjs');
 // management.cjs runs `aglit passwords` through this module.
@@ -36,7 +38,7 @@ const vendorFile = 'src/npm-vendors.json';
 files.push(...installers, 'LICENSE');
 // Only these historical closed inventories are supported: the original CLI,
  // the scoped startup owner, and that owner plus the native Codex helper pair.
-const featureFiles=new Set(['src/startup.cjs','src/native-codex.cjs','src/native-codex-harness.cjs','src/software-retention.cjs','src/staging-host-recovery.cjs','src/devices.cjs','src/screen-control.cjs','src/screen-control-identity.cjs','src/management.cjs','src/passwords.cjs','src/vm.cjs','src/setup-team.cjs','src/setup-repair.cjs','src/access-codes.cjs','src/chat-attention-wait.cjs',...serverFiles,...optionalServerFiles,consoleRoutes,...smbProjectFiles,...linuxVmFiles,...installers,'LICENSE']);
+const featureFiles=new Set(['src/startup.cjs','src/native-codex.cjs','src/native-codex-harness.cjs','src/software-retention.cjs','src/staging-host-recovery.cjs','src/devices.cjs','src/screen-control.cjs','src/screen-control-identity.cjs','src/management.cjs','src/passwords.cjs','src/vm.cjs','src/setup-team.cjs','src/setup-repair.cjs','src/access-codes.cjs','src/chat-attention-wait.cjs','src/wait-reconnect.cjs',...serverFiles,...optionalServerFiles,consoleRoutes,...smbProjectFiles,...linuxVmFiles,...installers,'LICENSE']);
 function sourceFiles(revision, bootstrap = false){
  const source=path.join(root,'packages/cli');
  let present,modes;

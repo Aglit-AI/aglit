@@ -53,6 +53,8 @@ MEMBER_COHORTS += (MEMBER_COHORTS[-1] | {'package/src/forwarded-chat-message.cjs
 MEMBER_COHORTS += (MEMBER_COHORTS[-1] | {'package/src/windows-command-shims.cjs'},)
 MEMBER_COHORTS += (MEMBER_COHORTS[-1] | {'package/src/linux-vm.py', 'package/src/linux-build.sh',
                                        'package/src/linux-prepare.sh'},)
+# management.cjs and chat-attention-wait.cjs require the wait reconnect policy from this release on.
+MEMBER_COHORTS += (MEMBER_COHORTS[-1] | {'package/src/wait-reconnect.cjs'},)
 # installation.cjs requires src/startup-watchdog.cjs from this release on.
 MEMBER_COHORTS += tuple(members | {'package/src/startup-watchdog.cjs'} for members in MEMBER_COHORTS)
 # updates.cjs requires runtime preparation and update timing from this release on.

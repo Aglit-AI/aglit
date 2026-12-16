@@ -1,12 +1,13 @@
 'use strict';
 
 // Consume the device's existing execution and todo-attention feeds. No polling.
-async function follow(configPath, attention, signal, visit) {
+async function follow(configPath, attention, signal, visit, opened = () => {}) {
   const response = await require('./control.cjs').control(configPath, 'chat-inventory-events', {attention, signal});
   if (!response.ok || !response.headers.get('content-type')?.startsWith('text/event-stream')) {
     await response.body?.cancel();
     throw Error('Chat inventory stream unavailable (HTTP '+response.status+').');
   }
+  opened();
   const reader = response.body.getReader(), decoder = new TextDecoder();
   let buffer = '';
   try {
@@ -34,8 +35,25 @@ async function follow(configPath, attention, signal, visit) {
 }
 
 async function waitForAnyChat(configPath, request, employeeId, timeout, callInstalledTool) {
-  const controller = new AbortController(), {signal} = controller;
-  let timer, initialAttention;
+  // Reconnect when an update restarts the runtime; each connection re-reads the full
+  // inventory, so attention raised during the restart is still found.
+  const deadline = AbortSignal.timeout(timeout * 1000);
+  const reconnect = require('./wait-reconnect.cjs').reconnectPolicy(deadline);
+  while (!deadline.aborted) {
+    try {
+      const found = await watchAnyChat(configPath, request, employeeId, deadline, callInstalledTool, reconnect.connected);
+      if (found) return found;
+    } catch (error) {
+      if (deadline.aborted) break;
+      await reconnect.after(error);
+    }
+  }
+  return {outcome:'timeout'};
+}
+
+async function watchAnyChat(configPath, request, employeeId, deadline, callInstalledTool, opened) {
+  const controller = new AbortController(), signal = AbortSignal.any([deadline, controller.signal]);
+  let initialAttention;
   let initialReady;
   const initialInventory = new Promise(resolve => { initialReady = resolve; });
   const call = args => callInstalledTool(input => request({...input,signal}), employeeId,
@@ -71,7 +89,7 @@ async function waitForAnyChat(configPath, request, employeeId, timeout, callInst
       } else if (frame.type === 'session_event' && frame.employeeId === employeeId && refresh.test(frame.event?.type ?? '')) {
         return waiting(frame.sessionId);
       }
-    });
+    }, opened);
     const todos = follow(configPath,true,signal,async frame => {
       if (frame.type === 'error' || frame.todoAttentionIncomplete)
         throw Error(frame.error || 'Stopped-chat todo inventory is unavailable.');
@@ -85,12 +103,12 @@ async function waitForAnyChat(configPath, request, employeeId, timeout, callInst
         return result(row,'stopped',row.lastReply || row.openTodos?.map(item => item.content).join('\n') ||
           'Stopped with '+row.openTodoCount+' open todos.');
       }
-    });
-    return await Promise.race([execution,todos,new Promise(resolve => {
-      timer = setTimeout(() => resolve({outcome:'timeout'}),timeout * 1000);
-    })]);
+    }, opened);
+    // The losing stream rejects once it is aborted below; that is not a failure.
+    execution.catch(() => {});
+    todos.catch(() => {});
+    return await Promise.race([execution,todos]);
   } finally {
-    clearTimeout(timer);
     controller.abort();
   }
 }
