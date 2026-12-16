@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ChatRoomVoice } from '../utils/chatRoomVoice';
+import { ChatRoomVoice, type ChatRoomVoiceEvent } from '../utils/chatRoomVoice';
 import { findVoiceDesktop } from '../utils/voiceDesktop';
 import { OAuthRealtimeVoice } from '../utils/oauthRealtimeVoice';
 import { MobileNativeRealtimeVoice } from '../utils/mobileNativeRealtimeVoice';
@@ -171,7 +171,7 @@ export function useOAuthRealtimeVoice(
       useVoiceServiceStore.getState().setActiveAgent(callbacks.current.employeeId, sessionId);
       const nativeBridge = window.__AGLIT_NATIVE_REALTIME_VOICE__;
       const observed = new Set<string>();
-      const receive = (event: import('@aglit-ai/types').RealtimeVoiceEvent) => {
+      const receive = (event: ChatRoomVoiceEvent) => {
         if (call.current !== next) return;
         if (['ready', 'partial', 'request', 'error'].includes(event.type) && !observed.has(event.type)) {
           observed.add(event.type);
@@ -180,6 +180,12 @@ export function useOAuthRealtimeVoice(
             : { provider: voiceSettings.chatProvider ?? 'codex', voice });
         }
         switch (event.type) {
+          case 'reconnecting':
+            setRecordingState('connecting');
+            setSpeaking(false);
+            setOutputAudioLevel(null);
+            outputLevelSeen.current = false;
+            break;
           case 'ready':
             setRecordingState('recording');
             if (next instanceof MobileNativeRealtimeVoice) callbacks.current.onNativeVoiceReady?.();
@@ -275,7 +281,8 @@ export function useOAuthRealtimeVoice(
     const nativeFailed = (event: Event) => {
       const detail = (event as CustomEvent).detail;
       const owned = call.current;
-      if (!(owned instanceof OAuthRealtimeVoice) || !owned.callId || detail?.callId !== owned.callId ||
+      if (!(owned instanceof OAuthRealtimeVoice || owned instanceof ChatRoomVoice) ||
+          !owned.callId || detail?.callId !== owned.callId ||
           scope.current !== `${callbacks.current.employeeId}:${detail?.sessionId}`) return;
       const message = typeof detail.message === 'string' ? detail.message : 'Native voice disconnected.';
       reportDevVoice('native-call-failed', { message });

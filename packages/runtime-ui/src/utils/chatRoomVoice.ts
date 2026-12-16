@@ -5,6 +5,7 @@ import type { CodexVoiceScope } from './codexVoiceTransport';
 import { OAuthRealtimeVoice } from './oauthRealtimeVoice';
 import type { findVoiceDesktop } from './voiceDesktop';
 
+export type ChatRoomVoiceEvent = RealtimeVoiceEvent | { type: 'reconnecting' };
 type Desktop = NonNullable<ReturnType<typeof findVoiceDesktop>>;
 
 /** One browser microphone per participant. The elected member owns the
@@ -12,12 +13,18 @@ type Desktop = NonNullable<ReturnType<typeof findVoiceDesktop>>;
 export class ChatRoomVoice {
   private room?: ReturnType<typeof connectRoom>;
   private agent?: OAuthRealtimeVoice;
+  // Only expose a negotiated call. Before ready, the offer owns timeout
+  // recovery and a late close from a discarded attempt must not end its retry.
+  private activeCallId: string | null = null;
+
+  get callId() { return this.activeCallId; }
+
   private stopped = false;
   private retry?: ReturnType<typeof setTimeout>;
 
   constructor(
     private desktop: Desktop,
-    private emit: (event: RealtimeVoiceEvent) => void,
+    private emit: (event: ChatRoomVoiceEvent) => void,
     private settings: ProviderModelSettings,
     private scope: CodexVoiceScope
   ) {}
@@ -60,6 +67,7 @@ export class ChatRoomVoice {
           }
           if (event.type === 'ready' && attempt.callId) {
             connected = true;
+            this.activeCallId = attempt.callId;
             room.ready(attempt.callId);
           }
           this.emit(event);
@@ -80,6 +88,7 @@ export class ChatRoomVoice {
   stop() {
     if (this.stopped) return;
     this.stopped = true;
+    this.activeCallId = null;
     clearTimeout(this.retry);
     this.desktop.signal.removeEventListener('abort', this.lost);
     this.agent?.stop();
@@ -88,7 +97,7 @@ export class ChatRoomVoice {
 }
 
 function connectRoom(channel: RTCDataChannel, leadCall: () => void,
-  emit: (event: RealtimeVoiceEvent) => void, fail: () => void, deviceId?: string) {
+  emit: (event: ChatRoomVoiceEvent) => void, fail: () => void, deviceId?: string) {
   const context = new AudioContext({sampleRate:16000});
   const mix = context.createMediaStreamDestination();
   const cursor = new Map<string,number>();
@@ -141,6 +150,9 @@ function connectRoom(channel: RTCDataChannel, leadCall: () => void,
           }, 130_000);
         }
       }
+      // The microphone survives a leader change, but the agent does not.
+      // This also applies to the member promoted to start the next call.
+      if (ready && !data.ready) emit({ type: 'reconnecting' });
       joined = true;
       if (!data.lead && data.ready && !ready) emit({ type: 'ready' });
       ready = data.ready;
