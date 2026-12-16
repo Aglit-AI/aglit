@@ -2866,7 +2866,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       }
 
       try {
-        if (!window.confirm('I am at least 13, meet the local minimum age (16 where required in the EU), and have parental permission if below the age of majority. I agree to https://aglit.ai/terms/ and acknowledge https://aglit.ai/privacy/.')) throw new Error('Sign-in cancelled before accepting the Terms.');
         const payload = await publicApiClient.invoke('/users/create-with-oauth', {
           signupDeclaration: 'age-and-terms-2026-12-14',
           provider: 'google',

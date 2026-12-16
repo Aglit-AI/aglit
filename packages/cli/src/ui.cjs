@@ -138,10 +138,7 @@ async function createUi(interactive, prompts) {
       placeholder: 'https://aglit.example.com',
       validate: value => !value?.trim() || value.length > 2048 ? 'Enter the company server HTTPS origin.' : undefined,
     })),
-    confirmAglitTerms: () => answer(p.confirm({
-      message: 'I am at least 13, meet the local minimum age (16 where required in the EU), and have parental permission if below the age of majority. I agree to https://aglit.ai/terms/ and acknowledge https://aglit.ai/privacy/. Confirm?',
-      initialValue: false,
-    })),
+    termsNotice: () => p.log.info('By continuing, you agree to the Terms of Service (https://aglit.ai/terms/) and acknowledge the Privacy Policy (https://aglit.ai/privacy/). You must be 13 or older.'),
     confirmAccountServerChange: () => answer(p.confirm({
       message: 'Change servers? This signs out and removes this computer’s current Anywhere Access registration.',
       initialValue: false,

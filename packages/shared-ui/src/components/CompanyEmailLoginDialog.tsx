@@ -102,7 +102,6 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog<TPa
   companyLogoSrc = null,
   companyName,
 }: CompanyEmailLoginDialogProps<TPayload>) {
-  const [affirmed, setAffirmed] = useState(false);
   const [validating, setValidating] = useState(false);
   const [requestingCode, setRequestingCode] = useState(false);
   const [codeSent, setCodeSent] = useState(false);
@@ -133,7 +132,6 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog<TPa
       return;
     }
     wasOpenRef.current = false;
-    setAffirmed(false);
     attemptRef.current += 1;
     setRequestingCode(false);
     setValidating(false);
@@ -150,7 +148,6 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog<TPa
         return { ok: false, message: 'Email is required.' };
       }
 
-      if (!affirmed) return { ok: false, message: 'Confirm your age and agreement before continuing.' };
       setRequestingCode(true);
       setError(null);
       const attempt = ++attemptRef.current;
@@ -181,7 +178,7 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog<TPa
         if (attempt === attemptRef.current) setRequestingCode(false);
       }
     },
-    [affirmed, onGoogleSignIn, onRequestCode]
+    [onGoogleSignIn, onRequestCode]
   );
 
   const verifyCode = useCallback(
@@ -198,7 +195,6 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog<TPa
         };
       }
 
-      if (!affirmed) return { ok: false, message: 'Confirm your age and agreement before continuing.' };
       setValidating(true);
       setError(null);
       const attempt = ++attemptRef.current;
@@ -223,7 +219,7 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog<TPa
         if (attempt === attemptRef.current) setValidating(false);
       }
     },
-    [affirmed, onSuccess, onVerifyCode]
+    [onSuccess, onVerifyCode]
   );
 
   const handleSubmit = useCallback(
@@ -279,17 +275,12 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog<TPa
       <form onSubmit={handleSubmit} className={`space-y-4 ${contentClassName}`.trim()}>
         {emailPromptText && <p className="text-sm leading-relaxed text-black/65">{emailPromptText}</p>}
 
-        <div lang="en" className="space-y-2 text-sm text-black">
+        <p lang="en" className="text-xs leading-relaxed text-black/60">
+          By continuing, you agree to the{' '}
           <a className="underline" href="https://aglit.ai/terms/" target="_blank" rel="noopener noreferrer">Terms of Service</a>
-          {' and '}
-          <a className="underline" href="https://aglit.ai/privacy/" target="_blank" rel="noopener noreferrer">Privacy Policy</a>
-          <label className="flex items-start gap-2">
-            <input type="checkbox" required checked={affirmed} disabled={validating || requestingCode}
-              onChange={event => setAffirmed(event.target.checked)} className="mt-1 shrink-0" />
-            I am at least 13 and meet the local minimum age (16 where required in the EU).
-            I have parental permission if below the age of majority, agree to the Terms and acknowledge the Privacy Policy.
-          </label>
-        </div>
+          {' '}and acknowledge the{' '}
+          <a className="underline" href="https://aglit.ai/privacy/" target="_blank" rel="noopener noreferrer">Privacy Policy</a>. You must be 13 or older.
+        </p>
         {error ? (
           <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3">
             <div className="flex items-center gap-2 text-red-700">
@@ -310,7 +301,7 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog<TPa
                 autoComplete="email"
                 placeholder={emailPlaceholder}
                 value={email}
-                onChange={event => { setEmail(event.target.value); setAffirmed(false); setCodeSent(false); setVerificationCode(''); }}
+                onChange={event => { setEmail(event.target.value); setCodeSent(false); setVerificationCode(''); }}
                 onKeyDown={handleEmailKeyDown}
                 className="min-w-0 flex-1 rounded-lg border border-black/15 bg-white px-3 py-2 text-sm text-black placeholder-black/35 focus:border-black/35 focus:outline-none focus:ring-2 focus:ring-black/10"
                 autoFocus

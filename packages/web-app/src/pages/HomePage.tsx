@@ -94,8 +94,8 @@ const isManagementReturn = (value: string) => {
 };
 const REMOTE_LAUNCHED_QUERY_PARAM = 'remoteLaunched';
 const ALLOWED_LOCAL_POST_LOGIN_HOSTNAMES = LOCAL_DEV_APP_HOSTNAME ? [LOCAL_DEV_APP_HOSTNAME] : [];
+// The sign-in dialog shows the Terms notice; continuing records the declaration.
 function confirmSignupTerms() {
-  if (!window.confirm('I am at least 13, meet the local minimum age (16 where required in the EU), and have parental permission if below the age of majority. I agree to https://aglit.ai/terms/ and acknowledge https://aglit.ai/privacy/.')) throw new Error('Sign-in cancelled before accepting the Terms.');
   return 'age-and-terms-2026-12-14';
 }
 
@@ -2018,6 +2018,7 @@ function MarketingHomePage() {
                     </button>
                     ) : null}
                   </Fragment>)}
+                  <p className="text-xs leading-relaxed text-black/60">By continuing, you agree to the <a className="underline" href="https://aglit.ai/terms/" target="_blank" rel="noopener noreferrer">Terms of Service</a> and acknowledge the <a className="underline" href="https://aglit.ai/privacy/" target="_blank" rel="noopener noreferrer">Privacy Policy</a>. You must be 13 or older.</p>
                   {loginAuthError && <p role="alert" className="text-sm text-rose-300">{loginAuthError}</p>}
                 </div>
               </>

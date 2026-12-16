@@ -245,6 +245,9 @@ export function MobileUnauthenticatedHero({
             </Fragment>)}
           </View>
 
+          <Text style={[styles.footerCopyright, { textAlign: 'center', marginBottom: 8 }]} testID="mobile-login-terms-notice">
+            By continuing, you agree to the Terms of Service and acknowledge the Privacy Policy. You must be 13 or older.
+          </Text>
           <View style={styles.legalRow}>
             <TouchableOpacity
               onPress={onOpenTerms}

@@ -91,9 +91,10 @@ export class UserInformationService {
       firstName,
       lastName,
       createdAt: now,
-      // Keep the receipt on the account so creation and deletion cover it in one write.
+      // Clients that show the sign-up Terms notice send the declaration; keep the
+      // receipt on the account so creation and deletion cover it in one write.
       ...(signupDeclaration === 'age-and-terms-2026-12-14' ? {
-        signupAcceptance: { termsVersion: '2026-12-14', ageAffirmed: true, acceptedAt: now },
+        signupAcceptance: { termsVersion: '2026-12-14', acceptedAt: now },
       } : {}),
       accountTrialPolicy: NEW_ACCOUNT_TRIAL_POLICY,
       updatedAt: now,

@@ -3518,9 +3518,6 @@ app.post('/auth/email/verify-code', async c => {
     let user = await userService.getUserByEmail(normalizedEmail);
     if (user?.provider === 'oidc') return c.json({error:'explicit_account_link_required'},409);
     if (!user) {
-      if (requestBody.signupDeclaration !== 'age-and-terms-2026-12-14') {
-        return c.json({ error: 'signup_declaration_required', message: 'Confirm your age and the current Terms in the latest Aglit app to create an account.' }, 400);
-      }
       const names = deriveEmailLoginNames(normalizedEmail);
       const createResult = await userService.createUser(
         {
@@ -3532,7 +3529,7 @@ app.post('/auth/email/verify-code', async c => {
         'email' as User['provider'],
         `email_${crypto.randomUUID()}`,
         true,
-        requestBody.signupDeclaration
+        requestBody.signupDeclaration === 'age-and-terms-2026-12-14' ? 'age-and-terms-2026-12-14' : undefined
       );
       user = createResult.user;
       sendServerFunnelEvent(c, 'sign_up', { method: 'email', on_computer: Boolean(requestBody.computerId) });
@@ -4316,9 +4313,6 @@ app.post('/create-with-oauth', async c => {
     if (user?.provider === 'oidc') return c.json({error:'explicit_account_link_required'},409);
 
     if (!user) {
-      if (requestBody.signupDeclaration !== 'age-and-terms-2026-12-14') {
-        return c.json({ error: 'signup_declaration_required', message: 'Confirm your age and the current Terms in the latest Aglit app to create an account.' }, 400);
-      }
       // Create new user
       infoLog(`🔍 [Hono] Creating new user with externalId=${userId}, provider=${provider}`);
       const createResult = await userService.createUser(
@@ -4331,7 +4325,7 @@ app.post('/create-with-oauth', async c => {
         provider,
         userId,
         authenticated.emailVerified === true,
-        requestBody.signupDeclaration
+        requestBody.signupDeclaration === 'age-and-terms-2026-12-14' ? 'age-and-terms-2026-12-14' : undefined
       );
       user = createResult.user;
       sendServerFunnelEvent(c, 'sign_up', { method: String(provider), on_computer: Boolean(c.env.__aglitNativeBuiltin?.computerId ?? requestBody.computerId) });
