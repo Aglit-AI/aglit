@@ -137,8 +137,14 @@ export class ModelConnectionService {
     const assertVoicePreference = async () => { if ((await this.deps.nativeVoiceConnection?.() ?? null) !== voicePreference) throw unavailable(); };
     const state = await this.state();
     const requested = connectionId ?? state.preferred_connection_id;
-    const local = await this.local(requested?.startsWith('local:') ? requested : undefined);
-    const pool = local.find(value => value.id === requested && value.acquireNativeVoice);
+    // An explicitly selected team pool resolves its own local members. Avoid
+    // probing unrelated providers on the realtime connection deadline.
+    const teamOnly = requested?.startsWith('local:team-pool:') && this.deps.teamPool !== undefined;
+    if (teamOnly) await this.deps.assertOwner();
+    const selectedPool = teamOnly ? await this.deps.teamPool?.(requested ?? undefined) : undefined;
+    if (teamOnly) await this.deps.assertOwner();
+    const resolved = teamOnly ? undefined : await this.local(requested?.startsWith('local:') ? requested : undefined);
+    const pool = (resolved ?? [selectedPool]).find(value => value?.id === requested && value?.acquireNativeVoice);
     if (pool?.available && pool.native_voice === true) {
       const account = await pool.acquireNativeVoice!();
       const assertSelection = async () => {
@@ -155,6 +161,8 @@ export class ModelConnectionService {
         headers: async () => { await assertSelection(); return account.headers(); },
       };
     }
+    // Preserve local rotation when the selected pool cannot provide Voice.
+    const local = resolved ?? await this.readLocalAccounts();
     if (requested?.startsWith('account:')) {
       const account = flattenModelConnections(local.map(value => this.accountView(value))).find(value => value.id === requested);
       if (!account?.available || !account.routing_connection_id) throw unavailable();
