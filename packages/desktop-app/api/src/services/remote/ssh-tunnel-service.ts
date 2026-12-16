@@ -1,6 +1,6 @@
 import { startWindowsProject } from '../devices/windows-project-transport';
 import { openProjectShare } from '../devices/project-smb-session';
-import { personalDeviceEnrollmentTeam } from './personal-device-enrollment';
+import { personalDeviceEnrollmentTeam, readEnrolledAccountDevices } from './personal-device-enrollment';
 import { privateAccountDeviceChannel } from './private-account-device-channel';
 import { trustedSshFingerprint } from './ssh-peer-identity';
 import { promises as fs } from 'node:fs';
@@ -103,45 +103,24 @@ export class SshTunnelService {
     if (!devices.has(deviceId)) throw Error('SSH personal device registration revoked');
   }
   private async readRegisteredDevices(owner: Awaited<ReturnType<typeof currentModelOwner>>) {
-    const client = createDesktopPublicApiClient();
-    const assertOwner = async () => {
-      const current = await this.owner();
-      if (current.ownerId !== owner.ownerId || current.sessionId !== owner.sessionId || current.email !== owner.email) throw Error('SSH account changed');
-      return current;
-    };
-    const readInventory = async (token: string, allowRetry: boolean) => {
-      // Live tunnels re-read this every few seconds. On a loaded computer a 5s
-      // limit timed out twice and tore down working project mounts (Mike, 2026-11-24).
-      const signal = AbortSignal.timeout(15000);
-      try {
-        const response = await fetch(client.resolveUrl('/users/me/devices', { view: 'enrollment' }), {
-          headers: createBearerAuthHeaders(token), redirect: 'error', cache: 'no-store', signal,
-        });
-        if (!response.ok) {
-          await response.body?.cancel().catch(() => undefined);
-          if (allowRetry && RETRYABLE_REGISTRATION_STATUSES.has(response.status)) return undefined;
-          throw Error(`SSH owner registration unavailable (HTTP ${response.status})`);
-        }
-        const reader = response.body?.getReader(); if (!reader) throw Error('SSH registration response missing');
-        const chunks: Uint8Array[] = []; let size = 0;
-        try { for (;;) { const next = await reader.read(); if (next.done) break;
-          size += next.value.byteLength; if (size > 4 * 1024 * 1024) throw Error('SSH registration response too large'); chunks.push(next.value); }
-        } finally { await reader.cancel().catch(() => undefined); reader.releaseLock(); }
-        return JSON.parse(Buffer.concat(chunks).toString('utf8')) as { devices?: any[] } | null;
-      } catch (error) {
-        if (!signal.aborted || (error !== signal.reason && !(error instanceof DOMException && error.name === 'AbortError'))) throw error;
-        if (allowRetry) return undefined;
-        throw Error('SSH owner registration timed out', { cause: error });
-      }
-    };
-    // A slow registration read must not replay any SSH bytes or admit a stale owner.
-    const initial = await readInventory(owner.token, true);
-    const data = initial === undefined ? await readInventory((await assertOwner()).token, false) : initial;
-    await assertOwner();
-    if (!Array.isArray(data?.devices)) throw Error('Invalid SSH registration inventory');
-    return new Set<string>(data.devices.filter(device =>
-      typeof device?.deviceId === 'string' && device.owned === true &&
-      device.enabled !== false && !device.localOnly).map(device => device.deviceId));
+    // Share this computer's account roster read (single-flight, owner-checked before
+    // and after) instead of a second cache of the same URL: each live tunnel re-read
+    // it every 5 s on its own, a large share of the Staging device-list load.
+    const read = (refreshOnce: boolean) =>
+      readEnrolledAccountDevices(this.storage, undefined, { view: 'enrollment', refreshOnce });
+    let devices: Awaited<ReturnType<typeof readEnrolledAccountDevices>>;
+    try { devices = await read(false); }
+    catch (error) {
+      // A slow or transiently failing read is retried once; any other status refuses.
+      const status = (error as { status?: number }).status;
+      if (status !== undefined && !RETRYABLE_REGISTRATION_STATUSES.has(status))
+        throw Error(`SSH owner registration unavailable (HTTP ${status})`);
+      devices = await read(true);
+    }
+    const current = await this.owner();
+    if (current.ownerId !== owner.ownerId || current.sessionId !== owner.sessionId || current.email !== owner.email) throw Error('SSH account changed');
+    // The shared read already drops disabled and local-only computers.
+    return new Set<string>(devices.filter(device => device.owned === true).map(device => device.deviceId));
   }
   async status() {
     const owner = await this.owner();

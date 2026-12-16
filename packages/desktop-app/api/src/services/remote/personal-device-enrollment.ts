@@ -18,7 +18,7 @@ export type EnrolledAccountDevice = {
 
 
 type RosterOwner = Awaited<ReturnType<typeof currentModelOwner>>;
-type PendingRoster = { scope: string; devices: Promise<EnrolledAccountDevice[]>; expiresAt: number };
+type PendingRoster = { scope: string; devices: Promise<EnrolledAccountDevice[]>; expiresAt: number; completedAt?: number };
 // Model sync, employee tools and folder transfers read this roster for every
 // private-device channel step, which put each computer at 1-3 Public API reads
 // a second. A completed read is reused for 5 s; a removed or disabled computer
@@ -26,6 +26,10 @@ type PendingRoster = { scope: string; devices: Promise<EnrolledAccountDevice[]>;
 // invalidateAccountDeviceRoster always force a new read, and failures are
 // never reused.
 const ROSTER_REUSE_MS = 5_000;
+// Several checks force a refresh at once (health monitor, team admission, a key
+// mismatch retry). A read that finished this recently already answers them; the
+// server shares one roster snapshot per account for 30 s anyway.
+const FORCED_REFRESH_REUSE_MS = 2_000;
 type DeviceRosterView = 'full' | 'enrollment';
 const pendingRosters = new Map<DeviceRosterView, PendingRoster>();
 const rosterUrl = (view: DeviceRosterView) =>
@@ -45,7 +49,8 @@ async function fetchEnrolledAccountDevices(
   await assertRosterScope(storage, scope, view);
   const response = await fetch(url, {
     headers: createBearerAuthHeaders(owner.token), redirect: 'error', cache: 'no-store',
-    signal: AbortSignal.timeout(10000),
+    // SSH project tunnels share this read; 10 s tore down mounts on a loaded computer.
+    signal: AbortSignal.timeout(15000),
   });
   if (!response.ok) {
     await response.body?.cancel();
@@ -81,14 +86,15 @@ export async function readEnrolledAccountDevices(storage: FileStorageManager, si
   const url = rosterUrl(view), scope = rosterScope(storage, owner, url);
   const pendingRoster = pendingRosters.get(view);
   let entry = pendingRoster?.scope === scope && pendingRoster.expiresAt > Date.now() &&
-    !(options.refreshOnce && pendingRoster.expiresAt !== Number.POSITIVE_INFINITY) ? pendingRoster : undefined;
+    !(options.refreshOnce && pendingRoster.expiresAt !== Number.POSITIVE_INFINITY &&
+      Date.now() - (pendingRoster.completedAt ?? 0) >= FORCED_REFRESH_REUSE_MS) ? pendingRoster : undefined;
   if (!entry) {
     const devices = fetchEnrolledAccountDevices(storage, owner, url, scope, view);
     entry = { scope, devices, expiresAt: Number.POSITIVE_INFINITY };
     pendingRosters.set(view, entry);
     const admitted = entry;
     // Reuse starts when the read completes; a failed read leaves at once.
-    void devices.then(() => { admitted.expiresAt = Date.now() + ROSTER_REUSE_MS; },
+    void devices.then(() => { admitted.completedAt = Date.now(); admitted.expiresAt = Date.now() + ROSTER_REUSE_MS; },
       () => { if (pendingRosters.get(view) === admitted) pendingRosters.delete(view); });
   }
   const devices = await abortable(entry.devices, signal);
