@@ -56,7 +56,7 @@ async function main() {
         AGLIT_DEVICE_TRANSPORT:'private', AGLIT_DEVICE_TRANSPORT_PROVIDER:'tailscale',
         AGLIT_AUTH_BUILTIN_PROVIDERS:'google,apple',GOOGLE_LOGIN_CLIENT_ID:'replay.apps.googleusercontent.com',
         GOOGLE_LOGIN_CLIENT_SECRET:'disposable-replay',APPLE_CLIENT_ID:'invalid.example.replay',
-        AGLIT_BILLING_PROVIDER:'disabled',AGLIT_DATADOG_LOGS_ENABLED:'0',AGLIT_DATADOG_METRICS_ENABLED:'0'}};
+        AGLIT_BILLING_PROVIDER:'disabled'}};
     await fs.writeFile(path.join(directory,'worker.json'),JSON.stringify(config),{mode:0o600});
     child = spawn(process.execPath,[cli,'dev','-c','worker.json','--ip','127.0.0.1','--port','0','--json'],{
       cwd:directory, env:{HOME:directory,PATH:process.env.PATH,DO_NOT_TRACK:'1'},stdio:['ignore','pipe','inherit']});

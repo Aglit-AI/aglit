@@ -342,7 +342,40 @@ function reportUnavailable(label: string, error: unknown) {
 }
 
 type ImportedCodexAccount = { home: string; id: string; name: string; accountId: string; email?: string };
-let current: { ownerId: string; sessionId: string; signature: string; lifetime: AbortController } | undefined;
+let current: { ownerId: string; sessionId: string; signature: string; lifetime: AbortController; nativeAccountKey?: string } | undefined;
+
+// A routing hint only. The broker still validates the fresh account and catalog.
+export function matchesOriginalCodexAccount(ownerId: string, sessionId: string, id: string) {
+  return !!current?.nativeAccountKey && !current.lifetime.signal.aborted &&
+    current.ownerId === ownerId && current.sessionId === sessionId && id === 'account:' + current.nativeAccountKey;
+}
+async function localModelRegistration(storage: FileStorageManager, ownerId: string) {
+  const imported = await readImportedCodexAccounts(storage, ownerId);
+  const antigravityCommand = process.platform === 'win32'
+    ? path.join(os.homedir(), '.local', 'bin', 'agy.exe')
+    : path.join(os.homedir(), '.local', 'bin', 'agy');
+  const antigravityExecutable = fs.lstatSync(antigravityCommand, { throwIfNoEntry: false });
+  const hasAntigravity = !(process as NodeJS.Process & { mas?: boolean }).mas &&
+    antigravityExecutable?.isFile() === true &&
+    (process.getuid === undefined || antigravityExecutable.uid === process.getuid());
+  const signature = JSON.stringify([imported, hasAntigravity]);
+  return { imported, hasAntigravity, signature, antigravityCommand };
+}
+
+// Reuse registration only. Dispatch still resolves the current account, model,
+// entitlement and quota and reads the credential through the normal broker.
+export async function hasCurrentCodexRegistration(storage: FileStorageManager): Promise<boolean> {
+  const mounted = current;
+  if (!mounted || mounted.lifetime.signal.aborted) return false;
+  const { currentModelOwner } = await import('../api/src/services/provider/user-model-connections');
+  const owner = await currentModelOwner(storage);
+  if (mounted.ownerId !== owner.ownerId || mounted.sessionId !== owner.sessionId) return false;
+  const registration = await storage.get<{ userId: string }>('computer-use', 'registration-owner');
+  if (registration && registration.userId !== owner.ownerId) throw Error('Original Computer Use owner required');
+  const { signature } = await localModelRegistration(storage, owner.ownerId);
+  return current === mounted && !mounted.lifetime.signal.aborted && mounted.signature === signature;
+}
+
 export async function prepareComputerUseModelConnections(storage: FileStorageManager) {
   const { currentModelOwner } = await import('../api/src/services/provider/user-model-connections');
   const owner = await currentModelOwner(storage);
@@ -355,15 +388,7 @@ export async function prepareComputerUseModelConnections(storage: FileStorageMan
     import('./computer-use-oauth-accounts').then(module => module.prepareComputerUseOAuthConnections(storage))
       .catch(error => console.warn('[ComputerUseOAuth] Accounts unavailable:', error instanceof Error ? error.message : error)),
   ]);
-  const imported = await readImportedCodexAccounts(storage, owner.ownerId);
-  const antigravityCommand = process.platform === 'win32'
-    ? path.join(os.homedir(), '.local', 'bin', 'agy.exe')
-    : path.join(os.homedir(), '.local', 'bin', 'agy');
-  const antigravityExecutable = fs.lstatSync(antigravityCommand, { throwIfNoEntry: false });
-  const hasAntigravity = !(process as NodeJS.Process & { mas?: boolean }).mas &&
-    antigravityExecutable?.isFile() === true &&
-    (process.getuid === undefined || antigravityExecutable.uid === process.getuid());
-  const signature = JSON.stringify([imported, hasAntigravity]);
+  const { imported, hasAntigravity, signature, antigravityCommand } = await localModelRegistration(storage, owner.ownerId);
   if (current?.ownerId === owner.ownerId && current.sessionId === owner.sessionId && current.signature === signature) return;
   current?.lifetime.abort(); const lifetime = new AbortController();
   const assertOwner = async () => {
@@ -376,7 +401,11 @@ export async function prepareComputerUseModelConnections(storage: FileStorageMan
     antigravityConnection({ command: antigravityCommand, assertOwner, lifetime: lifetime.signal }),
     lifetime.signal);
   mountLocalModelConnection(owner.ownerId,'local:codex',async(codexModel)=> {
-    try { const connection = await localCodexModelConnection(owner.ownerId,assertOwner,undefined,lifetime.signal,codexModel); if(connection)return connection; }
+    try {
+      const connection = await localCodexModelConnection(owner.ownerId, assertOwner, undefined, lifetime.signal, codexModel);
+      if (current?.lifetime === lifetime) current.nativeAccountKey = connection?.account_key;
+      if (connection) return connection;
+    }
     catch (error) { reportUnavailable('Codex local:codex', error); await assertOwner(); }
     return {credentialInfo:await codexCredentialInfo(PathManager.getProviderHomes().codex.configDir,assertOwner),id:'local:codex',name:'Local Codex account',kind:'local',available:false,models:[],dispatch:async()=>{throw Error('Local Codex account unavailable')}};
   },lifetime.signal);

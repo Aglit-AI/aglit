@@ -137,7 +137,8 @@ export async function receiveTaskReassignment(storage: FileStorageManager, body:
       await resolveProject();
       // Provider admission remains canonical at activation; a full provider pool
       // queues this task rather than starting a duplicate provider.
-      return { ...reply('ready'), model_settings_supported: true, text_history_supported: true, chunked_stage_supported: true };
+      return { ...reply('ready'), model_settings_supported: true, text_history_supported: true,
+        chunked_stage_supported: true, claude_conversation_supported: true };
     }
     if (body.operation === 'status') return reply(saved?.status === 'activated' ? 'activated' :
       saved?.status === 'staged' || saved?.status === 'activating' ? 'staged' :
@@ -226,10 +227,13 @@ export async function receiveTaskReassignment(storage: FileStorageManager, body:
       const snapshot = JSON.parse(gunzipSync(compressed, { maxOutputLength: 160 * 1024 * 1024 }).toString('utf8')) as {
         version: 1; requestId: string; task: Task; sourceEmployeeId: string; sourceSessionId: string;
         reason: string; history: CodexHistorySnapshot | null; todos: { items?: unknown[] } | null;
+        importedClaudeConversation?: true;
         reassignmentHistory?: unknown; project?: unknown; useModelProxy?: unknown;
         modelSettings?: { chatModel?: unknown; reasoningEffort?: unknown };
       };
       const modelSettings = readReassignmentModel(snapshot.modelSettings?.chatModel, snapshot.modelSettings?.reasoningEffort);
+      const fromClaude = snapshot.importedClaudeConversation === true;
+      if (fromClaude && !snapshot.history) throw fail('Missing Claude conversation');
       if (snapshot.version !== 1 || snapshot.requestId !== body.request_id || snapshot.task?.id !== body.task_id ||
           snapshot.task.kind === 'project' || snapshot.task.isSystemTask || snapshot.task.status === 'completed' ||
           snapshot.task.sequence?.tool?.config?.toolId !== 'p1_chat' ||
@@ -278,9 +282,9 @@ export async function receiveTaskReassignment(storage: FileStorageManager, body:
           sessionId: snapshot.sourceSessionId, requestId: body.request_id },
         taskReassignmentHistory: reassignmentHistory,
         // Carry the routing preference only. The receiver resolves its own authorized model connection.
-        ...(typeof snapshot.useModelProxy === 'boolean' || modelSettings ? {
+        ...(typeof snapshot.useModelProxy === 'boolean' || modelSettings || fromClaude ? {
           providerSettings: { ...(typeof snapshot.useModelProxy === 'boolean' ? { useModelProxy: snapshot.useModelProxy } : {}),
-            ...(modelSettings ? { chatProvider: 'codex' as const, ...modelSettings } : {}) },
+            ...(modelSettings || fromClaude ? { chatProvider: 'codex' as const, ...modelSettings } : {}) },
         } : {}),
         ...(workingDirectory ? {
           project: workingDirectory, workingDirectory, workingDirectorySource: 'user', reassignedProject: project,
@@ -321,6 +325,12 @@ export async function receiveTaskReassignment(storage: FileStorageManager, body:
         const sequence = structuredClone(sourceTask.sequence);
         sequence.tool.config.employeeId = employee.id;
         const args = sequence.tool.config.arguments ?? {};
+        if (fromClaude) {
+          // Resume the imported fork on a local connection, never a source Claude session.
+          delete args.chat_model;
+          delete args.chat_provider;
+          delete args.model_connection_id;
+        }
         if (modelSettings?.chatModel) args.chat_model = modelSettings.chatModel;
         if (modelSettings?.reasoningEffort) args.reasoning_effort = modelSettings.reasoningEffort;
         for (const field of ['employee_id', 'employeeId']) if (field in args) args[field] = employee.id;

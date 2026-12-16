@@ -258,9 +258,10 @@ export function useAuth(): UseAuthResult {
           return;
         }
 
+        if (!window.confirm('I am at least 13, meet the local minimum age (16 where required in the EU), and have parental permission if below the age of majority. I agree to https://aglit.ai/terms/ and acknowledge https://aglit.ai/privacy/.')) return;
         const response = await callAuthApi<{ authUrl?: string }>({
           method: 'GET',
-          path: `/oauth/${provider}/auth-url`,
+          path: `/oauth/${provider}/auth-url?signupDeclaration=age-and-terms-2026-12-14`,
         });
 
         if (!response.authUrl) {

@@ -442,25 +442,41 @@ export class PausedToolService {
     return true;
   }
 
+  compareRequestOrder(left: PendingApprovalEntry, right: PendingApprovalEntry): number {
+    const leftEnded = left.pausedType !== 'manual' && !this.hasExecutionOwner(left.id);
+    const rightEnded = right.pausedType !== 'manual' && !this.hasExecutionOwner(right.id);
+    return Number(leftEnded) - Number(rightEnded) ||
+      Date.parse(left.requestedAt) - Date.parse(right.requestedAt);
+  }
+
+  // Project the same request on session updates and history reads. A restored
+  // tool has no waiter and must never hide a live request. Keep it for rejection.
+  private firstSessionRequest(sessionId: string): PendingApprovalEntry | null {
+    const finalized = this.bindings.wasSessionFinalized(sessionId);
+    let first: PendingApprovalEntry | null = null;
+    for (const entry of this.pendingApprovals.values()) {
+      if (entry.sessionId !== sessionId || entry.status !== 'pending') continue;
+      const manual = entry.pausedType === 'manual';
+      if (finalized && !manual) continue;
+      if (entry.userInputRequest && !this.hasExecutionOwner(entry.id)) continue;
+      if (!first || this.compareRequestOrder(entry, first) < 0) first = entry;
+    }
+    return first;
+  }
+
   private syncSessionPendingApproval(sessionId?: string): void {
     if (!sessionId) {
       return;
     }
     this.pruneFinalizedSessionApprovals(sessionId);
-    // Requests in one chat are decided in request order: the oldest pending one is the
-    // chat's paused action, and the next follows it once it is decided.
-    const latestPendingEntry =
-      Array.from(this.pendingApprovals.values())
-        .filter(entry => entry.sessionId === sessionId && entry.status === 'pending' && (!entry.userInputRequest || this.hasExecutionOwner(entry.id)))
-        .sort((left, right) => Date.parse(left.requestedAt) - Date.parse(right.requestedAt))[0] ??
-      null;
-    const hasPending = latestPendingEntry !== null;
+    const selected = this.firstSessionRequest(sessionId);
+    const hasPending = selected !== null;
     this.bindings.setSessionPendingApproval(sessionId, hasPending, {
-      pausedAction: latestPendingEntry ? this.toSessionPausedAction(latestPendingEntry) : null,
-      employeeId: latestPendingEntry?.employeeId ?? null,
-      startTime: latestPendingEntry ? Date.parse(latestPendingEntry.requestedAt) : undefined,
-      lastActivity: latestPendingEntry ? Date.parse(latestPendingEntry.requestedAt) : undefined,
-      title: latestPendingEntry?.presentation?.displayName ?? latestPendingEntry?.toolName ?? null,
+      pausedAction: selected ? this.toSessionPausedAction(selected) : null,
+      employeeId: selected?.employeeId ?? null,
+      startTime: selected ? Date.parse(selected.requestedAt) : undefined,
+      lastActivity: selected ? Date.parse(selected.requestedAt) : undefined,
+      title: selected?.presentation?.displayName ?? selected?.toolName ?? null,
     });
   }
 
@@ -1863,6 +1879,7 @@ export class PausedToolService {
       !this.findExactIdToolUseResolution(entry.id, entry.sessionId)?.terminal &&
       (!entry.sessionId || !this.bindings.wasSessionFinalized(entry.sessionId) || entry.pausedType === 'manual') &&
       (!entry.userInputRequest || this.hasExecutionOwner(entry.id)))
+      .sort((left, right) => this.compareRequestOrder(left, right))
       .map(entry => this.toSessionPausedAction(entry));
   }
 
@@ -1871,7 +1888,7 @@ export class PausedToolService {
       // Restored tool approvals still block admission and must remain visible for resolution.
       // Visibility does not recreate an execution owner or an RPC waiter.
       .filter(entry => entry.pausedType !== 'manual' && !entry.userInputRequest)
-      .sort((left, right) => Date.parse(left.requestedAt) - Date.parse(right.requestedAt))
+      .sort((left, right) => this.compareRequestOrder(left, right))
       .map(entry => this.toSessionPausedAction(entry));
   }
 
@@ -1882,17 +1899,8 @@ export class PausedToolService {
     this.pruneLegacyRespondToUserWaits(sessionId);
     this.pruneResolvedDuplicateSessionApprovals(sessionId);
     this.pruneFinalizedSessionApprovals(sessionId);
-    const latestPendingEntry =
-      Array.from(this.pendingApprovals.values())
-        .filter(
-          entry =>
-            entry.sessionId === sessionId &&
-            entry.status === 'pending' && (!entry.userInputRequest || this.hasExecutionOwner(entry.id)) &&
-            (!this.bindings.wasSessionFinalized(sessionId) || entry.pausedType === 'manual')
-        )
-        .sort((left, right) => Date.parse(right.requestedAt) - Date.parse(left.requestedAt))[0] ??
-      null;
-    return latestPendingEntry ? this.toSessionPausedAction(latestPendingEntry) : null;
+    const selected = this.firstSessionRequest(sessionId);
+    return selected ? this.toSessionPausedAction(selected) : null;
   }
 
   /** Debug: list all pending approvals regardless of session */

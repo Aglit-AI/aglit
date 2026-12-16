@@ -1,5 +1,5 @@
 import { createHash, createPrivateKey, createPublicKey, diffieHellman, generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
-import { shell } from 'electron';
+import { dialog, shell } from 'electron';
 import { container } from 'tsyringe';
 import { openRemoteBootstrapEnvelope } from '@aglit-ai/crypto/remote-bootstrap-envelope';
 import { decryptRemoteSessionPayload } from '@aglit-ai/crypto/remote-session-crypto';
@@ -169,10 +169,21 @@ export function createComputerAccountControl(deps: {
           if (!provider) throw new Error('Choose a company sign-in provider in Account Management or run aglit init --auth-provider ID');
           return controller.run({action:'sign_in_account_server',provider_id:provider.id});
         }
+        // The local CLI protocol carries credentials, not evidence of consent.
+        // Only the interactive account owner can affirm in this runtime.
+        const signupDeclaration = 'age-and-terms-2026-12-14';
+        if (input.provider_id !== 'email' || input.code) {
+          const choice = await dialog.showMessageBox({
+            type: 'question', title: 'Aglit sign-in', message: 'Confirm your age and agreement',
+            detail: 'I am at least 13, meet the local minimum age (16 where required in the EU), and have parental permission if below the age of majority. I agree to https://aglit.ai/terms/ and acknowledge https://aglit.ai/privacy/.',
+            buttons: ['Cancel', 'Agree and continue'], defaultId: 0, cancelId: 0,
+          });
+          if (choice.response !== 1) throw Error('Sign-in cancelled.');
+        }
         if (input.provider_id === 'email') {
           // One-time code sent to the address; the code is typed by the person, never stored here.
           const { localEmailSignIn } = await import('../api/src/services/user/account-server-service');
-          const result = await localEmailSignIn(storage, { email: input.email, ...(input.code ? { code: input.code } : {}) });
+          const result = await localEmailSignIn(storage, { email: input.email, ...(input.code ? { code: input.code, signupDeclaration } : {}) });
           if (!result.available) throw Error('Email sign-in is unavailable for this account server');
           if (!result.ok) throw Error(result.message || (input.code ? 'That code did not work' : 'The sign-in code could not be sent'));
           return input.code ? status() : { codeSent: true };
@@ -181,7 +192,7 @@ export function createComputerAccountControl(deps: {
         if (!BROWSER_PROVIDERS.includes(provider)) throw Error('Choose Google, Apple, Microsoft or email sign-in');
         // The provider page opens in this computer's own browser, so its callback
         // returns to this runtime; for a VM that is the VM's desktop, shown in its viewer.
-        const result = await local('GET', `/oauth/${provider}/auth-url`) as { authUrl?: string };
+        const result = await local('GET', `/oauth/${provider}/auth-url?signupDeclaration=${signupDeclaration}`) as { authUrl?: string };
         const url = new URL(result.authUrl || '');
         const hosts: Record<string, string> = { google: 'accounts.google.com', apple: 'appleid.apple.com', microsoft: 'login.microsoftonline.com' };
         if (url.protocol !== 'https:' || url.hostname !== hosts[provider]) throw new Error('Unexpected sign-in URL');

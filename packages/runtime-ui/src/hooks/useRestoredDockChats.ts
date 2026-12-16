@@ -14,6 +14,7 @@ import { initialDockChatIndexes } from '../components/chat/multi-chat/webChatDoc
 import { IdentitySingleFlight } from '../components/chat/multi-chat/identitySingleFlight';
 import { INITIAL_CHAT_HISTORY_READ } from '../constants/sessionHistoryPagination';
 import { useSessionConversationStore } from '../stores/sessionConversationStore';
+import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import {
   REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT,
   REMOTE_SESSION_TOKEN_STORAGE_KEY,
@@ -27,7 +28,7 @@ import { readDocumentVisibility, useDocumentVisibility } from './useDocumentVisi
 const SAVED_CHAT_READ_CONCURRENCY = 3;
 
 /** Why a saved chat's content is not showing. The card itself always stays open. */
-export type SavedDockChatStatus = 'offline' | 'no-access' | 'deleted' | 'unavailable';
+export type SavedDockChatStatus = 'offline' | 'no-access' | 'other-computer' | 'deleted' | 'unavailable';
 type SavedDockChatStatuses = { account: string | null; byKey: Record<string, SavedDockChatStatus> };
 
 function waitForRestoreRetry(signal: AbortSignal, delayMs: number): Promise<void> {
@@ -63,6 +64,9 @@ export function useRestoredDockChatState(
     keys: [],
   });
   const [statuses, setStatuses] = useState<SavedDockChatStatuses>({ account: null, byKey: {} });
+  const selectedDeviceId = useRemoteScopeStore(state => state.deviceId);
+  const statusesRef = useRef(statuses);
+  statusesRef.current = statuses;
   const [refreshEpoch, setRefreshEpoch] = useState(0);
   const [retryRevision, setRetryRevision] = useState(0);
   const [restoreReads] = useState(() => new IdentitySingleFlight());
@@ -170,6 +174,14 @@ export function useRestoredDockChatState(
       checked.current = { account: accountScopeKey, epoch: refreshEpoch, keys: new Set() };
     }
     const checkedKeys = checked.current.keys;
+    // Selecting the computer permits a fresh scoped read, never a cached grant.
+    if (selectedDeviceId && statusesRef.current.account === accountScopeKey) {
+      for (const chat of savedChats) {
+        if (chat.deviceId !== selectedDeviceId) continue;
+        const key = miniChatIdentityKey(chat);
+        if (statusesRef.current.byKey[key] === 'other-computer') checkedKeys.delete(key);
+      }
+    }
     // Closing a window ends that check's lifetime. Reopening the same identity
     // must authorize it again, even before the next focus/credential epoch.
     for (const key of checkedKeys) {
@@ -403,7 +415,10 @@ export function useRestoredDockChatState(
             const attempt = retryCounts.get(key) ?? (silentReconnect ? 1 : 0);
             const delayMs = chatReadReconnectDelay(error, attempt);
             // The card stays either way; it shows why its content is missing.
-            setStatus(key, deleted ? 'deleted' : denied ? 'no-access'
+            const status = (error as { status?: number } | null)?.status;
+            const otherComputer = chat.deviceId && chat.deviceId !== selectedDeviceId &&
+              (status === 401 || status === 403);
+            setStatus(key, deleted ? 'deleted' : denied ? (otherComputer ? 'other-computer' : 'no-access')
               : delayMs !== null ? 'offline' : keys.has(key) ? null : 'unavailable');
             if (delayMs !== null) {
               retryCounts.set(key, attempt + 1);
@@ -459,7 +474,7 @@ export function useRestoredDockChatState(
       if (generation.current === requestGeneration) restorationInFlight.current = false;
       controller.abort();
     };
-  }, [accountScopeKey, savedIdentityKey, refreshEpoch, retryRevision, restoreReads, layoutRestoring, isDocumentVisible]);
+  }, [accountScopeKey, savedIdentityKey, refreshEpoch, retryRevision, restoreReads, layoutRestoring, isDocumentVisible, selectedDeviceId]);
 
   return {
     // Retry the authenticated reads; cached layout never grants access to content.

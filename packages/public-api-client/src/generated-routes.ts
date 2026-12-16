@@ -708,6 +708,10 @@ export interface GeneratedPublicApiRoutes {
   "success": boolean;
 };
   };
+  '/users/me/export': {
+    input: {};
+    output: components['schemas']['GenericObject'];
+  };
   '/users/me/folder-sync/changed': {
     input: {};
     output: unknown;
@@ -958,10 +962,6 @@ export interface GeneratedPublicApiRoutes {
     input: components['schemas']['PublicApiRefreshTokenRequest'];
     output: components['schemas']['PublicApiRefreshTokenResponse'];
   };
-  '/users/telemetry': {
-    input: {};
-    output: components['schemas']['GenericObject'];
-  };
   '/auth/email/demo-eligibility': {
     input: components['schemas']['PublicApiEmailRequest'];
     output: components['schemas']['PublicApiEmailDemoEligibilityResponse'];
@@ -1126,6 +1126,10 @@ export interface GeneratedPublicApiRoutes {
     input: {
   "deviceId": string;
 };
+    output: components['schemas']['GenericObject'];
+  };
+  '/me/export': {
+    input: {};
     output: components['schemas']['GenericObject'];
   };
   '/me/folder-sync/changed': {
@@ -2058,7 +2062,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["POST"],
     target: 'api',
     responseKind: 'json',
-    requestBodyKeys: ["computerId","connectGoogleWorkspace","provider","authorizationCode","accessToken","loginIdentityToken","redirectUri","oauthClientId","oauthCredentialSource","identityToken","firstName","lastName","oauthToken","oauthVerifier","oauthTokenSecret","codeVerifier"],
+    requestBodyKeys: ["signupDeclaration","computerId","connectGoogleWorkspace","provider","authorizationCode","accessToken","loginIdentityToken","redirectUri","oauthClientId","oauthCredentialSource","identityToken","firstName","lastName","oauthToken","oauthVerifier","oauthTokenSecret","codeVerifier"],
   },
   '/users/me': {
     pathTemplate: '/users/me',
@@ -2115,6 +2119,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     target: 'api',
     responseKind: 'json',
     requestBodyKeys: ["attachedDevices","platform","specs","runtimeStatus"],
+  },
+  '/users/me/export': {
+    pathTemplate: '/users/me/export',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: null,
   },
   '/users/me/folder-sync/changed': {
     pathTemplate: '/users/me/folder-sync/changed',
@@ -2372,14 +2384,6 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     responseKind: 'json',
     requestBodyKeys: ["refreshToken","provider","userEmail","oauthClientId","oauthCredentialSource"],
   },
-  '/users/telemetry': {
-    pathTemplate: '/users/telemetry',
-    method: 'POST',
-    methods: ["POST"],
-    target: 'api',
-    responseKind: 'json',
-    requestBodyKeys: null,
-  },
   '/auth/email/demo-eligibility': {
     pathTemplate: '/auth/email/demo-eligibility',
     method: 'POST',
@@ -2402,7 +2406,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["POST"],
     target: 'root',
     responseKind: 'json',
-    requestBodyKeys: ["computerId","email","code"],
+    requestBodyKeys: ["signupDeclaration","computerId","email","code"],
   },
   '/auth/native/browser-session': {
     pathTemplate: '/auth/native/browser-session',
@@ -2528,6 +2532,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     pathTemplate: '/me/devices/:deviceId',
     method: 'DELETE',
     methods: ["DELETE"],
+    target: 'root',
+    responseKind: 'json',
+    requestBodyKeys: null,
+  },
+  '/me/export': {
+    pathTemplate: '/me/export',
+    method: 'GET',
+    methods: ["GET"],
     target: 'root',
     responseKind: 'json',
     requestBodyKeys: null,

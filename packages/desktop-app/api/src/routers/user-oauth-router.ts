@@ -204,6 +204,7 @@ type MailboxGrant = Omit<PublicApiRouteOutput<'/users/me/oauth/google/mailbox'>,
 };
 
 interface OAuthRequestSession {
+  signupDeclaration?: string;
   state: string;
   redirectUrl?: string;
   createdAt: Date;
@@ -216,6 +217,7 @@ interface OAuthRequestSession {
 }
 
 interface StoredOAuthRequestSession {
+  signupDeclaration?: string;
   state: string;
   redirectUrl?: string;
   createdAt: string;
@@ -886,6 +888,7 @@ export class UserOAuthRouter {
       requestedScopes: session.requestedScopes,
       codeVerifier: session.codeVerifier,
       oauthTokenSecret: session.oauthTokenSecret,
+      signupDeclaration: session.signupDeclaration,
       oauthRedirectUri: session.oauthRedirectUri,
       mailbox: session.mailbox,
     };
@@ -917,6 +920,7 @@ export class UserOAuthRouter {
       requestedScopes: entry.requestedScopes,
       codeVerifier: entry.codeVerifier,
       oauthTokenSecret: entry.oauthTokenSecret,
+      signupDeclaration: entry.signupDeclaration,
       oauthRedirectUri: entry.oauthRedirectUri,
       mailbox: entry.mailbox,
     };
@@ -1222,6 +1226,7 @@ export class UserOAuthRouter {
       const session: OAuthRequestSession = {
         state,
         redirectUrl,
+        signupDeclaration: req.query.signupDeclaration === 'age-and-terms-2026-12-14' ? 'age-and-terms-2026-12-14' : undefined,
         createdAt: new Date(),
         requestedScopes,
         provider: 'google',
@@ -1497,6 +1502,7 @@ export class UserOAuthRouter {
       }
       const connectGoogleWorkspace = !scopesMatchExactly(requestedScopes, GOOGLE_LOGIN_SCOPES);
       const requestPayload = {
+        signupDeclaration: session.signupDeclaration,
         provider: 'google',
         computerId: await accountLoginComputerId(),
         connectGoogleWorkspace,
@@ -1582,6 +1588,7 @@ export class UserOAuthRouter {
       const session: OAuthRequestSession = {
         state,
         redirectUrl,
+        signupDeclaration: req.query.signupDeclaration === 'age-and-terms-2026-12-14' ? 'age-and-terms-2026-12-14' : undefined,
         createdAt: new Date(),
         provider: 'facebook',
       };
@@ -1621,6 +1628,7 @@ export class UserOAuthRouter {
       }
 
       const requestPayload = {
+        signupDeclaration: session.signupDeclaration,
         provider: 'facebook',
         computerId: await accountLoginComputerId(),
         authorizationCode: code as string,
@@ -1752,6 +1760,7 @@ export class UserOAuthRouter {
       const session: OAuthRequestSession = {
         state,
         redirectUrl,
+        signupDeclaration: req.query.signupDeclaration === 'age-and-terms-2026-12-14' ? 'age-and-terms-2026-12-14' : undefined,
         createdAt: new Date(),
         provider: 'microsoft',
         codeVerifier: pkcePair.verifier,
@@ -1806,6 +1815,7 @@ export class UserOAuthRouter {
       const workerResponse = await createDesktopPublicApiClient().request(
         '/users/create-with-oauth',
         {
+          signupDeclaration: session.signupDeclaration,
           provider: 'microsoft',
           computerId: await accountLoginComputerId(),
           authorizationCode: code as string,
@@ -1908,6 +1918,7 @@ export class UserOAuthRouter {
       const session: OAuthRequestSession = {
         state: oauthToken,
         redirectUrl,
+        signupDeclaration: req.query.signupDeclaration === 'age-and-terms-2026-12-14' ? 'age-and-terms-2026-12-14' : undefined,
         createdAt: new Date(),
         provider: 'x',
         oauthTokenSecret,
@@ -1971,6 +1982,7 @@ export class UserOAuthRouter {
       const workerResponse = await createDesktopPublicApiClient().request(
         '/users/create-with-oauth',
         {
+          signupDeclaration: session.signupDeclaration,
           provider: 'x',
           computerId: await accountLoginComputerId(),
           oauthToken: oauthToken as string,
@@ -2070,6 +2082,7 @@ export class UserOAuthRouter {
       const session: OAuthRequestSession = {
         state,
         redirectUrl,
+        signupDeclaration: req.query.signupDeclaration === 'age-and-terms-2026-12-14' ? 'age-and-terms-2026-12-14' : undefined,
         createdAt: new Date(),
         provider: 'apple',
       };
@@ -2152,6 +2165,7 @@ export class UserOAuthRouter {
 
       // Call the Cloudflare Worker API to validate the token and get/create the user
       const response = await createDesktopPublicApiClient().request('/users/create-with-oauth', {
+        signupDeclaration: session.signupDeclaration,
         provider: 'apple',
         computerId: await accountLoginComputerId(),
         identityToken: idToken,
@@ -3135,7 +3149,7 @@ export class UserOAuthRouter {
         { reason: 'desktop-app-request' },
         {
           headers: createBearerAuthHeaders(accessToken),
-          signal: AbortSignal.timeout(15000),
+          signal: AbortSignal.timeout(90000),
         }
       );
 
@@ -3149,6 +3163,9 @@ export class UserOAuthRouter {
         }
       }
 
+      if (remoteResponse.ok && parsedBody?.success !== true) {
+        return res.status(502).json({ error: 'Account deletion was not confirmed.' });
+      }
       if (!remoteResponse.ok) {
         return res.status(remoteResponse.status).json(
           parsedBody || {
@@ -3168,13 +3185,7 @@ export class UserOAuthRouter {
 
       res.clearCookie('session_id');
 
-      return res.json(
-        parsedBody || {
-          success: true,
-          message:
-            'Your account has been deleted. Published agent configs were removed and any active subscription will continue until the end of the current billing period.',
-        }
-      );
+      return res.json(parsedBody);
     } catch (error) {
       console.error('❌ [UserOAuth] Account deletion failed:', error);
       return res.status(500).json({

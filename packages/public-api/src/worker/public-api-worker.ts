@@ -81,8 +81,6 @@ import {
   applyRemoteAccessApiRoutes,
   type RemoteAccessApiVariables,
 } from './remote-access-api-worker';
-import type { DatadogLogsEnv } from '../core/datadog-logs';
-import type { DatadogMetricsEnv } from '../core/datadog-metrics';
 import { createRequestObservabilityMiddleware } from './middleware/request-observability';
 import { getGmailSendFromEmail, hasGmailSendCredentials, sendGmailRawMessage } from './gmail-send-service';
 import {
@@ -101,7 +99,7 @@ import {
 } from './remote-access/hosted-relay-routing';
 import { readAccountSession, type SessionAuthorityEnv } from '../services/session-authority';
 
-interface Env extends DatadogMetricsEnv, DatadogLogsEnv, PipelineEnv, MobileBillingEnv, DeploymentEnv, SessionAuthorityEnv, HostedRelayBindings {
+interface Env extends PipelineEnv, MobileBillingEnv, DeploymentEnv, SessionAuthorityEnv, HostedRelayBindings {
   SITES_STATE?: DurableObjectNamespace;
   VM_RESTART_STATE?: DurableObjectNamespace;
   USER_OPENED_CHATS?: KVNamespace;
@@ -735,7 +733,7 @@ app.use('*', async (c, next) => {
     c.header('Cache-Control','private, no-store');
     if(c.req.header('Origin')!==url.origin)return c.json({error:'Same-origin sign-in required'},403);
     const body=await c.req.json().catch(()=>null) as Record<string,unknown>|null;
-    const keys=url.pathname.endsWith('/verify-code')?['email','code',...(body?.computerId === undefined ? [] : ['computerId'])]:['email'];
+    const keys=url.pathname.endsWith('/verify-code')?['email','code',...(body?.computerId === undefined ? [] : ['computerId']),...(body?.signupDeclaration === undefined ? [] : ['signupDeclaration'])]:['email'];
     if(!body||Array.isArray(body)||Object.keys(body).length!==keys.length||keys.some(key=>typeof body[key]!=='string')||Object.keys(body).some(key=>!keys.includes(key)))return c.json({error:'Invalid sign-in inputs'},400);
     return next();
   }

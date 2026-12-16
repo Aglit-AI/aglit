@@ -147,10 +147,6 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend, o
           <strong>{row.waitingForResource === 'pipeline' ? 'Waiting for pipeline access.' : 'Waiting for a shared resource.'}</strong>{' '}
           The scheduler checks availability automatically. You can leave this task queued.
         </p>
-      ) : row.stopReason === 'reminder' ? (
-        <p className="mb-3 text-sm leading-5">
-          No automatic recheck is scheduled. Once the blocker clears, choose Continue Task or send an update.
-        </p>
       ) : null}
       {latestReply && agentName && <ChatMessageSender role="assistant" name={agentName} />}
       {latestReply ? <MarkdownRenderer content={latestReply} /> : <p>No agent message available.</p>}

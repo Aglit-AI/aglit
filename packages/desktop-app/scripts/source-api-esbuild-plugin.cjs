@@ -67,7 +67,7 @@ function sourceApiBanner() {
     require('node:module').createRequire(path.join(moduleRoot, 'package.json'))('tsx/esm/api').register({
       tsconfig: process.env.TSX_TSCONFIG_PATH
     });
-    require(path.join(moduleRoot, 'scripts/dev/native-source-module-loader.cjs')).installNativeSourceModuleLoader(root, { nativeResolve: nativeSourceResolve, moduleRoot });
+    require(path.join(moduleRoot, 'scripts/dev/native-source-module-loader.cjs')).installNativeSourceModuleLoader(root, { nativeResolve: nativeSourceResolve, moduleRoot, outputDirectory: __dirname });
     for (const extension of ['.py', '.ps1', '.sh']) require.extensions[extension] = (module, file) => {
       module.exports = fs.readFileSync(file, 'utf8');
     };
@@ -75,7 +75,7 @@ function sourceApiBanner() {
 }
 // External source modules execute through the native loader, so they do not
 // appear in the sealed bundle's input list. Record their compiler graph too.
-async function recordSourceApiInputs(esbuild, result, packageDir, external) {
+async function recordSourceApiInputs(esbuild, result, packageDir, external, outputDirectory) {
   if (!process.env.AGLIT_DEV_SOURCE_INPUTS_FILE) return;
   const sourceRoot = path.resolve(packageDir, '../..');
   const entries = [...new Set(Object.values(result.metafile.outputs).flatMap(output =>
@@ -105,5 +105,13 @@ async function recordSourceApiInputs(esbuild, result, packageDir, external) {
     plugins: [graphEntry], treeShaking: false, logLevel: 'silent'};
   const graph = await esbuild.build(options);
   require('../../../scripts/dev/development-source-inputs.cjs').recordDevelopmentInputs(graph, options);
+  if (process.platform === 'win32' && outputDirectory) {
+    try {
+      const {prepareSourceTransforms} = require('../../../scripts/dev/native-source-module-loader.cjs');
+      await prepareSourceTransforms(Object.keys(graph.metafile.inputs), sourceRoot, outputDirectory);
+    } catch {
+      console.warn('[native-source] Using on-demand transforms for this generation');
+    }
+  }
 }
 module.exports = {sourceApiPlugin, sourceApiBanner, sourceModuleRootExpression, recordSourceApiInputs};

@@ -3558,6 +3558,21 @@ paths:
           description: Invalid profile fields or unknown properties; no user data is written.
         '401':
           description: Authentication required
+  /api/users/me/export:
+    get:
+      operationId: get_api_users_me_export
+      summary: Download the signed-in person's account profile and signup receipt
+      responses:
+        '200':
+          description: Private account export, excluding credentials and team data
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        '401':
+          description: Authentication required
+        '403':
+          description: A personal session is required
   /api/users/me/delete-account:
     post:
       operationId: post_api_users_me_delete_account
@@ -4509,18 +4524,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PublicApiRefreshTokenResponse'
-  /api/users/telemetry:
-    post:
-      operationId: post_api_users_telemetry
-      summary: POST /api/users/telemetry
-      description: Schema entry for POST /api/users/telemetry.
-      responses:
-        '200':
-          description: Success
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/GenericObject'
   /auth/apple/callback:
     post:
       operationId: post_auth_apple_callback
@@ -4674,6 +4677,21 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/GenericObject'
+  /me/export:
+    get:
+      operationId: get_me_export
+      summary: Download the signed-in person's account profile and signup receipt
+      responses:
+        '200':
+          description: Private account export, excluding credentials and team data
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        '401':
+          description: Authentication required
+        '403':
+          description: A personal session is required
   /me/delete-account:
     post:
       operationId: post_me_delete_account
@@ -5152,18 +5170,6 @@ paths:
                   verificationUrl: { type: string, format: uri }
                   ticket: { type: string, description: One-time completion secret retained only by the originating app. }
                   expiresIn: { type: integer, enum: [300, 600] }
-        '200':
-          description: Success
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/GenericObject'
-  /telemetry:
-    post:
-      operationId: post_telemetry
-      summary: POST /telemetry
-      description: Schema entry for POST /telemetry.
-      responses:
         '200':
           description: Success
           content:
@@ -8272,6 +8278,9 @@ components:
         - email
         - code
       properties:
+        signupDeclaration:
+          type: string
+          description: Versioned age and Terms affirmation for creating an account.
         computerId:
           type: string
           pattern: '^[a-z0-9][a-z0-9-]{0,127}$'
@@ -8473,6 +8482,9 @@ components:
       required:
         - provider
       properties:
+        signupDeclaration:
+          type: string
+          description: Versioned age and Terms affirmation for creating an account.
         computerId:
           type: string
           pattern: '^[a-z0-9][a-z0-9-]{0,127}$'
@@ -8506,6 +8518,9 @@ components:
         - provider
         - identityToken
       properties:
+        signupDeclaration:
+          type: string
+          description: Versioned age and Terms affirmation for creating an account.
         computerId:
           type: string
           pattern: '^[a-z0-9][a-z0-9-]{0,127}$'
@@ -8531,6 +8546,9 @@ components:
         - authorizationCode
         - redirectUri
       properties:
+        signupDeclaration:
+          type: string
+          description: Versioned age and Terms affirmation for creating an account.
         computerId:
           type: string
           pattern: '^[a-z0-9][a-z0-9-]{0,127}$'
@@ -8551,6 +8569,9 @@ components:
         - oauthVerifier
         - oauthTokenSecret
       properties:
+        signupDeclaration:
+          type: string
+          description: Versioned age and Terms affirmation for creating an account.
         computerId:
           type: string
           pattern: '^[a-z0-9][a-z0-9-]{0,127}$'
@@ -8573,6 +8594,9 @@ components:
         - redirectUri
         - codeVerifier
       properties:
+        signupDeclaration:
+          type: string
+          description: Versioned age and Terms affirmation for creating an account.
         computerId:
           type: string
           pattern: '^[a-z0-9][a-z0-9-]{0,127}$'
@@ -8594,6 +8618,9 @@ components:
         - authorizationCode
         - redirectUri
       properties:
+        signupDeclaration:
+          type: string
+          description: Versioned age and Terms affirmation for creating an account.
         computerId:
           type: string
           pattern: '^[a-z0-9][a-z0-9-]{0,127}$'

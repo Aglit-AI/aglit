@@ -1119,7 +1119,15 @@ async function main() {
     const bundleName = typeof bundle?.name === 'string' ? bundle.name : '';
     const archiveName = typeof bundle?.archive === 'string' ? bundle.archive : '';
     const assetName = typeof bundle?.asset === 'string' ? bundle.asset : archiveName;
+    // Windows Dev model accounts use the pinned, profile-owned interpreter
+    // in model-python-venvs (see getVenvPythonPath and ensureModelPythonRuntime).
+    // Unpacking a second copy under python-venvs on every launch competes
+    // with the first chat. Keep explicit extraction and custom destinations.
+    const redundantModelBundle = process.platform === 'win32' && bundleName === 'litellm' &&
+      getRuntimeChannel() === 'dev' && process.env.AGLIT_FORCE_VENV_REEXTRACT !== '1' &&
+      path.resolve(destPath) === path.resolve(getUserDataPath(), 'python-venvs', 'dev', 'win32');
     if (
+      redundantModelBundle ||
       DISABLED_STARTUP_VENV_NAMES.has(bundleName) ||
       DISABLED_STARTUP_VENV_ARCHIVES.has(archiveName) ||
       DISABLED_STARTUP_VENV_ARCHIVES.has(assetName)

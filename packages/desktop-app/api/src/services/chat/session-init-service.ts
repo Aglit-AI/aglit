@@ -312,11 +312,13 @@ export async function initializeAgentSession(
     let admittedConnectionSettings: Pick<NonNullable<SessionContext['providerSettings']>, 'useModelProxy' | 'chatEndpointId'> | undefined;
     if (useDeviceModelConnection && explicitModel) {
       try {
-        await prepareSelectedUserModelConnection(storageManager);
+        const deviceSettings = systemSettings?.providerSettings;
+        const useModelProxy = deviceSettings?.useModelProxy ?? true;
+        const endpointId = deviceSettings?.chatEndpointId;
+        const nativeCodex = provider && normalizedProvider === 'codex' && useModelProxy &&
+          (!endpointId || /^(?:account:[a-f0-9]{64}|local:codex(?::[a-f0-9]{24})?)$/.test(endpointId));
+        await prepareSelectedUserModelConnection(storageManager, nativeCodex ? 'codex' : undefined);
         if (hasUserModelConnectionBroker()) {
-          const deviceSettings = systemSettings?.providerSettings;
-          const useModelProxy = deviceSettings?.useModelProxy ?? true;
-          const endpointId = deviceSettings?.chatEndpointId;
           const discovery = await discoverExplicitModelRoute(storageManager, {
             model: explicitModel, provider: provider ? normalizedProvider : undefined, useModelProxy, endpointId,
           });

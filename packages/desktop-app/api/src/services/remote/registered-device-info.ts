@@ -303,7 +303,6 @@ export async function getDetailedDeviceInfo(employeeName: string, isDemoComputer
   platform: RegisteredDevicePlatform;
   specs: RegisteredDeviceSpecs;
 }> {
-  const baseInfo = getDeviceInfo(isDemoComputer ? demoComputerName() : employeeName);
   let storageGb: number | undefined;
   let storageFreeGb: number | undefined;
 
@@ -334,7 +333,7 @@ export async function getDetailedDeviceInfo(employeeName: string, isDemoComputer
     modelSpecs.cpuModel ?? sanitizeRegisteredDeviceModelText(cpuModel) ?? undefined;
 
   return {
-    ...baseInfo,
+    ...getDeviceInfo(isDemoComputer ? demoComputerName() : employeeName),
     platform: toRegisteredDevicePlatform(),
     specs: {
       ...modelSpecs,

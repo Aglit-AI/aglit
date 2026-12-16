@@ -2,8 +2,7 @@
 
 Desktop API tool execution carries `sessionId`, `taskId`, `employeeId`, and `userId`
 through AsyncLocalStorage. Console capture, the shared logger, and the MCP-safe
-logger emit a single `[Context: {...}]` JSON prefix. Datadog receives the same
-fields as searchable attributes. The task ID comes from the session's canonical
+logger emit a single `[Context: {...}]` JSON prefix. The task ID comes from the session's canonical
 binding; the user ID comes from the authenticated request principal when present.
 Missing IDs stay absent; requester email, claimed roles, and tool arguments are
 not substitutes for the authenticated user. These fields never grant access.
@@ -27,8 +26,7 @@ IDs match exactly and combined filters use AND. Filters apply before the returne
 line limit. Unscoped legacy logs remain visible without context filters and are
 excluded when an ID is requested. Old `[Session: ...]` MCP prefixes still support
 session filtering. Context filters affect reads only; errors from other tasks
-continue to be recorded. Datadog queries use attributes such as `@taskId:<id>`,
-`@employeeId:<id>`, and `@userId:<id>`.
+continue to be recorded.
 
 For new internal async boundaries, use `runWithLoggingContext(context, callback)`.
 Nested scopes inherit existing fields; empty strings explicitly clear fields.

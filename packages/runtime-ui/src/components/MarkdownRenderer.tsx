@@ -40,7 +40,12 @@ import { FilePreviewSurface } from './chat/shared/FilePreviewSurface';
 import { navigateEmployeeChatLink } from './employeeChatLinkNavigation';
 import { LocalFileLink, parseLocalFileLink } from './LocalFileLink';
 import { cn } from './layouts/typography';
-import { getSessionMediaIdentity, getSessionMediaLinkKind, isSessionImageLink } from './markdownMediaIdentity';
+import {
+  getSessionMediaIdentity,
+  getSessionMediaLinkKind,
+  isSessionImageLink,
+  normalizeMarkdownSessionUri,
+} from './markdownMediaIdentity';
 import { ExpandableSecureImage, ExpandableSecureVideo } from './shared/ExpandableSecureMedia';
 import { isAnySessionAssetUri, SecureAudio } from './shared/SecureMedia';
 
@@ -608,7 +613,7 @@ const extractNodeText = (node: any): string => {
  * Format: {scheme}://session/sessions/{sessionId}/{path}
  * Output: /session-assets/sessions/{sessionId}/{path}
  *
- * Handles both aglit-ai:// and aglit-ai-dev:// schemes.
+ * Accepts session asset links from any Aglit environment.
  */
 const resolveImageSrc = (src: string | undefined): string | undefined => {
   if (!src || src.trim() === '') return undefined;
@@ -624,6 +629,15 @@ const resolveImageSrc = (src: string | undefined): string | undefined => {
 const baseComponents: Components = {
   // Custom image component to handle session asset URLs
   img: ({ src, alt, title, className, style: rawStyle, ...props }) => {
+    // Bare session URIs are preprocessed into image syntax, including recordings.
+    const mediaKind = getSessionMediaLinkKind(src);
+    if (src && mediaKind) {
+      return (
+        <SessionMediaLink href={src} kind={mediaKind} className={className}>
+          {alt || getSessionAssetName(src)}
+        </SessionMediaLink>
+      );
+    }
     const resolvedSrc = resolveImageSrc(src);
     if (!resolvedSrc) {
       return null;
@@ -962,10 +976,10 @@ const MarkdownRendererInner = ({
     return [rehypeHighlight, rehypeSlug];
   }, []);
 
-  // Custom URL transform that allows aglit-ai:// and aglit-ai-dev:// schemes
-  // ReactMarkdown v9+ strips unknown protocols by default
+  // ReactMarkdown filters custom protocols before invoking the media components.
   const urlTransform = useCallback((url: string): string => {
-    // Allow our custom session asset schemes
+    if (isAnySessionAssetUri(url)) return normalizeMarkdownSessionUri(url);
+    // Preserve existing non-media deep links without enabling arbitrary Staging actions.
     if (url.startsWith('aglit-ai://') || url.startsWith('aglit-ai-dev://')) {
       return url;
     }

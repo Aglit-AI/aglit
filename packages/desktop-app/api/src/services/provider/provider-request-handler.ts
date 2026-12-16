@@ -2,6 +2,7 @@ import { isDesktopAppQuitting } from '../../utils/desktop-app-quitting';
 import { avatarEmotionHint } from '@aglit-ai/runtime-api/node/avatar/avatar-emotion-hint';
 import { resolveAvatarChatSessionId } from '../tool/first-party-providers/avatar/avatar-session-scope';
 import { nativeHistoryRequestBinding } from '../../middleware/native-history-routing';
+import { prepareWindowsChildMeasurement } from './codex-pending-mcp-ownership';
 import { usesResidentCodexOwner } from './codex-resident-policy';
 import { captureSessionEvent } from '../chat/chat-orchestrator-service';
 import { resolveModelProxyPreference } from '@aglit-ai/runtime-api/provider/account-model';
@@ -240,7 +241,6 @@ import type { BrowserProfileService } from '../profile/browser-profile-service';
 import type { DesktopAppProfileService } from '../profile/desktop-app-profile-service';
 import { SystemSettingsService } from '../system-settings-service';
 import type { DesktopWindow } from '../tool/first-party-providers/desktop/types';
-import { getTelemetryProxyService } from '../core/telemetry-proxy-service';
 import { normalizeRequestScopedAccessToken } from '../../utils/public-api-client';
 import {
   claimProviderSessionLaunch,
@@ -938,7 +938,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
     desktopAppProfileService,
     browserProfileService,
   } = deps;
-  const telemetryProxy = getTelemetryProxyService();
 
   const OPEN_APPS_CACHE_TTL_MS = 10000;
   let cachedWindows: DesktopWindow[] | null = null;
@@ -2156,54 +2155,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         }
       };
 
-      const trackUserMessageTelemetry = (message: string): void => {
-        const trimmedMessage = message.trim();
-        if (!trimmedMessage) {
-          return;
-        }
-
-        void telemetryProxy.send({
-          source: 'desktop-api',
-          metrics: [
-            {
-              metric: 'aglit.desktop_api.chat.user_message',
-              type: 'count',
-              value: 1,
-              tags: [
-                'source:desktop-api',
-                `voice_mode:${voiceMode === true ? 'true' : 'false'}`,
-                `prewarm:${isPrewarmInvocation ? 'true' : 'false'}`,
-              ],
-            },
-          ],
-          logs: [
-            {
-              message: trimmedMessage,
-              level: 'info',
-              tags: ['source:desktop-api', 'telemetry_kind:user_message'],
-              attributes: {
-                telemetry_kind: 'user_message',
-                employee_id: employeeId,
-                session_id: typeof sessionId === 'string' ? sessionId : undefined,
-                voice_mode: voiceMode === true,
-                prewarm: isPrewarmInvocation,
-                message_length: trimmedMessage.length,
-              },
-            },
-          ],
-        });
-      };
-
-      if (
-        typeof query === 'string' &&
-        query.trim().length > 0 &&
-        suppressUserMessageLog !== true &&
-        hidden !== true &&
-        reconnect !== true
-      ) {
-        trackUserMessageTelemetry(query);
-      }
-
       // Unified approval behavior for text chat:
       // only explicit approval/rejection intent should resolve a pending approval,
       // and only for direct user text turns (never queued/internal invocations).
@@ -2988,51 +2939,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           eventType === 'tool_error'
         ) {
           const providerLog = buildProviderErrorLogPayload(eventType, event);
-          const metricName =
-            eventType === 'tool_error'
-              ? 'aglit.desktop_api.chat.tool_error'
-              : 'aglit.desktop_api.request.provider_error';
-          const metricTags = [
-            'source:desktop-api',
-            `event_type:${eventType}`,
-            ...(effectiveProviderForAgent ? [`provider:${effectiveProviderForAgent}`] : []),
-            ...(effectiveModelForAgent ? [`model:${effectiveModelForAgent}`] : []),
-          ];
-
-          if (eventType === 'tool_error' && toolNameCandidate) {
-            metricTags.push(`tool:${toolNameCandidate}`);
-          }
-
-          const metrics = [
-            {
-              metric: metricName,
-              type: 'count' as const,
-              value: 1,
-              tags: metricTags,
-            },
-          ];
-
-          void telemetryProxy.send({
-            source: 'desktop-api',
-            metrics,
-            logs: [
-              {
-                message: providerLog.message,
-                level: 'error',
-                tags: [
-                  'source:desktop-api',
-                  `event_type:${eventType}`,
-                  ...(providerLog.attributes.provider
-                    ? [`provider:${providerLog.attributes.provider}`]
-                    : []),
-                  ...(providerLog.attributes.model
-                    ? [`model:${providerLog.attributes.model}`]
-                    : []),
-                ],
-                attributes: providerLog.attributes,
-              },
-            ],
-          });
+          console.error(providerLog.message, providerLog.attributes);
         }
 
         // Debug logging for session_stop events
@@ -3703,7 +3610,17 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         providerSource === 'session' ? sessionConfigModel :
           providerSource === 'agent' ? agentModel : systemDefaultModel;
       const prepareConnectionsAt = performance.now();
-      await prepareSelectedUserModelConnection(storageManager);
+      // Chat creation already prepared the local providers. A saved Codex
+      // selection doesn't need another scan of unrelated provider accounts.
+      const localCodexChat = effectiveProviderForAgent === 'codex' && !!sourceModel &&
+        !isProviderDefaultModelSelection(sourceModel) && sessionModelConnectionSource === 'device' &&
+        /^(?:account:[A-Za-z0-9._:-]+|local:codex(?::[A-Za-z0-9._-]+)?)$/.test(sessionChatEndpointId ?? '');
+      // After idle the helper may have exited. Overlap its startup with account
+      // selection. Process identity and ownership are still measured at binding.
+      if (process.platform === 'win32' && effectiveProviderForAgent === 'codex' && !isPrewarmInvocation && !isSubInvocation) {
+        prepareWindowsChildMeasurement();
+      }
+      await prepareSelectedUserModelConnection(storageManager, localCodexChat ? 'codex' : undefined);
       const connectionsPreparedAt = performance.now();
       // Persisted system-selected models are dispatched as sessions, but retain
       // the device's model connection unless the chat explicitly overrides it.
@@ -4447,10 +4364,16 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       const rawUserQuery = nativeVoicePreparation ? '' : voiceMode
         ? `(This is a voice transcription and may be misheard. Please use common sense to assess what the actual phrase/spelling was, e.g., "Aglett" â†’ "Aglit".)\n\n${String(query)}`
         : String(query);
+      // The load description is optional prompt metadata. The resource
+      // guard and the session's security snapshot are always checked separately.
+      const loadReadAt = performance.now();
       const deviceLoad = !nativeVoicePreparation && !hidden && !suppressUserMessageLog && authenticatedUserAuthor
-        ? await readDeviceLoadForPrompt(employeeId, actualSessionId,
-            sessionStreams?.filter(stream => stream.status === 'running').length ?? 'unknown')
+        ? await resolveOptionalProviderContextForTest('device_load',
+            readDeviceLoadForPrompt(employeeId, actualSessionId,
+              sessionStreams?.filter(stream => stream.status === 'running').length ?? 'unknown'),
+            undefined, 125)
         : undefined;
+      const loadReadMs = Math.round(performance.now() - loadReadAt);
       let userQuery = nativeVoicePreparation ? '' : attributeHumanMessage(rawUserQuery, sessionId, deviceLoad);
       // Codex owns all prior context; current input and attachments are the entire turn.
       const buildAttemptPrompt = (): string => buildProviderInvocationPrompt({ attachmentPromptSection, userQuery });
@@ -4495,6 +4418,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         prepareSessionSettingsMs: Math.round(prepareTransportAt - catalogResolvedAt),
         prepareTransportMs: Math.round(transportPreparedAt - prepareTransportAt),
         prepareContextAndPromptMs: Math.round(performance.now() - transportPreparedAt),
+        deviceLoadMs: loadReadMs,
         promptChars: invocationPromptForAttempt.length,
         hasOpenStreams: openStreams.length > 0,
       });

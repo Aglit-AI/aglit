@@ -19,6 +19,7 @@ import path from 'path';
 import type { ProviderIdentifier, ProviderInvocationHandle, ProviderInvocationRequest } from '../chat/chat-orchestrator-service';
 
 interface SpawnInvocationOptions {
+  restoreColdResumeConfig?: () => void;
   provider: ProviderIdentifier;
   command: string;
   args: string[];
@@ -46,6 +47,7 @@ interface SpawnInvocationOptions {
 interface ResidentCodexOwner {
   employeeId: string; fingerprint: string; handle: CodexNativeInvocationHandle;
   adopting?: boolean; retiring?: Promise<void>; threadId?: string;
+  startedNewThread: boolean;
 }
 
 @singleton()
@@ -55,6 +57,15 @@ export class ProviderProcessManagerService {
   private stoppingForUpdate = false;
   // Resident turns can have a new handle for the same native process.
   private readonly updateStops = new Set<number>();
+
+  // This only chooses the configuration to prepare. Admission still checks
+  // the entire fingerprint, original thread and current authorization below.
+  hasResidentDynamicTools(home: string, employeeId: string, threadId?: string | null): boolean {
+    if (!threadId) return false;
+    const owner = this.residentCodex.get(path.resolve(home));
+    return !!owner && owner.startedNewThread && !owner.retiring && !owner.adopting &&
+      owner.employeeId === employeeId && owner.threadId === threadId && owner.handle.canRetainNative();
+  }
 
   requestedUpdateStop(pid: number | undefined): boolean {
     return pid !== undefined && this.updateStops.has(pid);
@@ -208,36 +219,40 @@ export class ProviderProcessManagerService {
       // A fresh caller resolves this tuple before the original per-chat process is selected.
       const home = env.CODEX_HOME;
       if (!home) throw new Error('Resident Codex requires its original scoped home');
-      const digest = createHash('sha256');
-      digest.update(JSON.stringify({command, args, cwd, employeeId: options.codexNative.employeeId,
-        sessionId: options.codexNative.sessionId, taskRunIdentity: nativeOptions.tools.nativeTaskBinding, guard: nativeOptions.guard,
-        tools: nativeOptions.tools.definitions,
-        developerInstructions: options.codexNative.input.developerInstructions,
-        env: Object.entries(nativeOptions.env).sort(([a], [b]) => a.localeCompare(b))}));
-      for (const name of ['config.toml', 'hooks.json', 'native-plugin.json', 'mcp-only-guard.cjs',
-        'native-lifecycle.cjs', 'pending-native-mcp-stop.cjs', 'hooks/native-read-guard.cjs']) {
-        const file = path.join(home, name); digest.update(name);
-        try {
-          const before = fs.lstatSync(file);
-          const identity = (value: fs.Stats) => [value.dev, value.ino, value.size, value.nlink, value.mtimeMs, value.ctimeMs].join(':');
-          if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1 || before.size > 4 * 1024 * 1024 ||
-              fs.realpathSync(file).toLowerCase() !== path.resolve(file).toLowerCase())
-            throw new Error('Original resident configuration required');
-          const descriptor = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
-          let content: Buffer;
+      const fingerprintForLaunch = () => {
+        const digest = createHash('sha256');
+        digest.update(JSON.stringify({command, args, cwd, employeeId: options.codexNative.employeeId,
+          sessionId: options.codexNative.sessionId, taskRunIdentity: nativeOptions.tools.nativeTaskBinding, guard: nativeOptions.guard,
+          tools: nativeOptions.tools.definitions,
+          developerInstructions: options.codexNative.input.developerInstructions,
+          env: Object.entries(nativeOptions.env).sort(([a], [b]) => a.localeCompare(b))}));
+        for (const name of ['config.toml', 'hooks.json', 'native-plugin.json', 'mcp-only-guard.cjs',
+          'native-lifecycle.cjs', 'pending-native-mcp-stop.cjs', 'hooks/native-read-guard.cjs']) {
+          const file = path.join(home, name); digest.update(name);
           try {
-            const held = fs.fstatSync(descriptor); content = fs.readFileSync(descriptor);
-            if (identity(before) !== identity(held) || identity(fs.fstatSync(descriptor)) !== identity(held) ||
-                identity(fs.lstatSync(file)) !== identity(held) || content.length !== held.size)
-              throw new Error('Resident configuration changed during admission');
-          } finally { fs.closeSync(descriptor); }
-          digest.update(content);
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || name === 'config.toml') throw error;
-          digest.update('absent');
+            const before = fs.lstatSync(file);
+            const identity = (value: fs.Stats) => [value.dev, value.ino, value.size, value.nlink, value.mtimeMs, value.ctimeMs].join(':');
+            if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1 || before.size > 4 * 1024 * 1024 ||
+                fs.realpathSync(file).toLowerCase() !== path.resolve(file).toLowerCase())
+              throw new Error('Original resident configuration required');
+            const descriptor = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
+            let content: Buffer;
+            try {
+              const held = fs.fstatSync(descriptor); content = fs.readFileSync(descriptor);
+              if (identity(before) !== identity(held) || identity(fs.fstatSync(descriptor)) !== identity(held) ||
+                  identity(fs.lstatSync(file)) !== identity(held) || content.length !== held.size)
+                throw new Error('Resident configuration changed during admission');
+            } finally { fs.closeSync(descriptor); }
+            digest.update(content);
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || name === 'config.toml') throw error;
+            digest.update('absent');
+          }
         }
-      }
-      const key = path.resolve(home), fingerprint = digest.digest('hex');
+        return digest.digest('hex');
+      };
+      const key = path.resolve(home);
+      let fingerprint = fingerprintForLaunch();
       let previous = this.residentCodex.get(key);
       if (previous?.retiring) { const retiring = previous.retiring; await timed('previous-process-close', () => retiring); previous = this.residentCodex.get(key); }
       if (previous) previous.adopting = true;
@@ -276,6 +291,12 @@ export class ProviderProcessManagerService {
           await timed('previous-process-close', () => this.retireResident(key, stale));
         }
       } finally { if (previous) previous.adopting = false; }
+      // The original process may have exited or failed the full comparison.
+      // A fresh thread/resume needs its MCP server and its own fingerprint.
+      if (options.restoreColdResumeConfig) {
+        options.restoreColdResumeConfig();
+        fingerprint = fingerprintForLaunch();
+      }
       let nativePid: number | undefined;
       const onHistoryBinding = nativeOptions.onHistoryBinding;
       nativeOptions.onHistoryBinding = async (threadId, rolloutPath) => {
@@ -291,7 +312,10 @@ export class ProviderProcessManagerService {
       try { handle = this.spawnNative(nativeOptions); }
       catch (error) { release(); throw error; }
       nativePid = handle.pid;
-      this.residentCodex.set(key, {employeeId: options.codexNative.employeeId, fingerprint, handle});
+      this.residentCodex.set(key, {
+        employeeId: options.codexNative.employeeId, fingerprint, handle,
+        startedNewThread: !options.codexNative.input.resumeSessionId,
+      });
 
       return handle;
     }

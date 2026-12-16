@@ -346,22 +346,6 @@ export type PublicApiSubscriptionReceiptsResponse = {
   [key: string]: unknown;
 };
 
-export type PublicApiTelemetryRequest = {
-  source: string;
-  metrics?: Array<{
-    metric: string;
-    type: 'count' | 'gauge' | 'rate' | 'distribution';
-    value: number;
-    tags?: string[];
-  }>;
-  logs?: Array<{
-    message: string;
-    level?: 'info' | 'warn' | 'error';
-    tags?: string[];
-    attributes?: Record<string, unknown>;
-  }>;
-};
-
 export type PublicApiTelemetryResponse = {
   success?: boolean;
   message?: string;
@@ -418,7 +402,8 @@ export type PublicApiRoutes = GeneratedPublicApiRoutes;
 
 export type PublicApiRoutePath = keyof PublicApiRoutes;
 type SchemaPublicApiClientRoutePath = PublicApiRoutePath;
-export type PublicApiRouteInput<Path extends PublicApiRoutePath> = PublicApiRoutes[Path]['input'];
+export type PublicApiRouteInput<Path extends PublicApiRoutePath> = PublicApiRoutes[Path]['input'] &
+  (Path extends '/auth/email/verify-code' | '/users/create-with-oauth' ? { signupDeclaration?: string } : unknown);
 export type PublicApiRouteOutput<Path extends PublicApiRoutePath> = PublicApiRoutes[Path]['output'];
 
 type RouteSpec<Path extends PublicApiRoutePath> = {
@@ -616,6 +601,7 @@ const routeSpecOverrides: RouteSpecOverrides = {
     buildJsonBody: (input: PublicApiRouteInput<'/auth/email/verify-code'>) => ({
       email: input.email,
       code: input.code,
+      ...(input.signupDeclaration ? { signupDeclaration: input.signupDeclaration } : {}),
     }),
   },
   '/demo-requests': {
@@ -704,9 +690,6 @@ const routeSpecOverrides: RouteSpecOverrides = {
   },
   '/users/oauth/meta/exchange': {
     buildJsonBody: input => input as PublicApiMetaExchangeInput,
-  },
-  '/users/telemetry': {
-    buildJsonBody: input => input as PublicApiTelemetryRequest,
   },
   '/companies/members': {
     buildQuery: input => {

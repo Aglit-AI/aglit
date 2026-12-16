@@ -2419,20 +2419,25 @@ html[data-aglit-mobile-layout='false'] .aglit-new-chat-stream-stage
   width: 1rem;
   height: 1rem;
 }
-/* The expand button sits in the top left corner at every width, also when the composer
- * overlays the stream; the chat actions take the top right corner it used to share. */
+/* Keep the standalone and mobile expand button at the top left. */
 .aglit-new-chat-stream-stage [data-testid='webrtc-live-stream-expand-button'] {
   top: 0.5rem !important;
   bottom: auto !important;
   left: 0.5rem !important;
   right: auto !important;
 }
-.aglit-new-chat-stream-stage [data-testid='stream-chat-workspace-actions'] {
-  right: 0.5rem;
-  max-width: calc(100% - 3.5rem);
+/* Leave the same 0.375rem gap as the chat actions around the 2rem expand button. */
+html[data-aglit-mobile-layout='false'] .aglit-new-chat-stream-stage:has([data-testid='stream-chat-workspace-actions'])
+  [data-aglit-stream-type='desktop'] [data-testid='webrtc-live-stream-expand-button'] {
+  left: auto !important;
+  right: 0.5rem !important;
 }
-/* The control pill shares the top row with the expand button and the chat actions:
- * same top edge, same 2rem height, centred between them. */
+html[data-aglit-mobile-layout='false'] .aglit-new-chat-stream-stage:has(
+  [data-aglit-stream-type='desktop'] [data-testid='webrtc-live-stream-expand-button']
+) [data-testid='stream-chat-workspace-actions'] {
+  right: calc(0.5rem + 2rem + 0.375rem);
+}
+/* Align the centred control pill with the top row. */
 .aglit-new-chat-stream-stage:has([data-testid='stream-chat-workspace-actions'])
   [data-testid='webrtc-live-stream-status-banner'] {
   top: 0.5rem;

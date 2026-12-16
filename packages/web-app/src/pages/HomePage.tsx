@@ -94,6 +94,11 @@ const isManagementReturn = (value: string) => {
 };
 const REMOTE_LAUNCHED_QUERY_PARAM = 'remoteLaunched';
 const ALLOWED_LOCAL_POST_LOGIN_HOSTNAMES = LOCAL_DEV_APP_HOSTNAME ? [LOCAL_DEV_APP_HOSTNAME] : [];
+function confirmSignupTerms() {
+  if (!window.confirm('I am at least 13, meet the local minimum age (16 where required in the EU), and have parental permission if below the age of majority. I agree to https://aglit.ai/terms/ and acknowledge https://aglit.ai/privacy/.')) throw new Error('Sign-in cancelled before accepting the Terms.');
+  return 'age-and-terms-2026-12-14';
+}
+
 const normalizeConfiguredPostLoginRedirect = (value: string | null | undefined): string | null =>
   normalizePostLoginRedirect(value, ALLOWED_LOCAL_POST_LOGIN_HOSTNAMES);
 const isLocalWebHost = (hostname: string): boolean => isLocalWebDevHost(hostname);
@@ -948,6 +953,7 @@ function MarketingHomePage() {
           const data: PublicApiCreateUserWithOAuthResponse = await webPublicApiClient.invoke(
             '/users/create-with-oauth',
             {
+              signupDeclaration: confirmSignupTerms(),
               provider: 'apple',
               identityToken: appleIdToken,
               authorizationCode: appleCode || undefined,
@@ -1073,6 +1079,7 @@ function MarketingHomePage() {
           const data: PublicApiCreateUserWithOAuthResponse = await webPublicApiClient.invoke(
             '/users/create-with-oauth',
             {
+              signupDeclaration: confirmSignupTerms(),
               provider: 'x',
               oauthToken,
               oauthVerifier,
@@ -1175,11 +1182,13 @@ function MarketingHomePage() {
           const redirectUri = getOAuthRedirectUri();
           const data: PublicApiCreateUserWithOAuthResponse = isFacebookWebFlow
             ? await webPublicApiClient.invoke('/users/create-with-oauth', {
+                signupDeclaration: confirmSignupTerms(),
                 provider: 'facebook',
                 authorizationCode: code,
                 redirectUri,
               })
             : await webPublicApiClient.invoke('/users/create-with-oauth', {
+                signupDeclaration: confirmSignupTerms(),
                 provider: 'google',
                 authorizationCode: code,
                 redirectUri,
@@ -1261,6 +1270,18 @@ function MarketingHomePage() {
     }
     if (isSignInPage) navigate('/', { replace: true });
   }, [closeLoginDialog, isInvitationLogin, isSignInPage, navigate]);
+
+  const loginModalRef = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = loginModalRef.current;
+    if (!isLoginDialogOpen || !dialog) return;
+    const opener = document.activeElement;
+    dialog.showModal();
+    return () => {
+      dialog.close();
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+    };
+  }, [isLoginDialogOpen]);
 
   const openMarketingLoginDialog = useCallback(() => {
     trackEvent('login_click', {
@@ -1711,6 +1732,7 @@ function MarketingHomePage() {
       try {
         const data = await webPublicApiClient.invoke('/auth/email/verify-code', {
           email: normalizedEmail,
+          signupDeclaration: 'age-and-terms-2026-12-14',
           code: normalizedCode,
         });
 
@@ -1881,7 +1903,16 @@ function MarketingHomePage() {
       </main>}
 
       {isLoginDialogOpen && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/45 p-4 backdrop-blur-sm">
+        <dialog
+          ref={loginModalRef}
+          aria-label={isLoginDialogEmailMode ? 'Email sign-in' : 'Sign in or sign up'}
+          aria-modal="true"
+          onCancel={event => {
+            event.preventDefault();
+            cancelLoginDialog();
+          }}
+          className="fixed inset-0 m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-[400px] overflow-y-auto rounded-2xl border-0 bg-transparent p-0 backdrop:bg-black/45 backdrop:backdrop-blur-sm"
+        >
           <div className="aglit-auth-surface w-full max-w-[400px] overflow-hidden rounded-2xl border border-black/10 bg-white shadow-[0_28px_84px_-38px_rgba(0,0,0,0.52)]">
             {isLoginDialogEmailMode ? (
               <CompanyEmailLoginDialog
@@ -1992,7 +2023,7 @@ function MarketingHomePage() {
               </>
             )}
           </div>
-        </div>
+        </dialog>
       )}
 
       {isDemoModalOpen && (

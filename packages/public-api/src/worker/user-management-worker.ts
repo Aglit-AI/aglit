@@ -14,6 +14,7 @@ import { isDeviceHeartbeat } from './device-telemetry';
 import { accountLoginAllowed } from './account-login-access';
 import { createPublicKey, createHash } from 'node:crypto';
 import { accountTeamDirectory, accountTeams, computerTransferDirectory, defaultAccountTeam, type TeamDefinition } from './team-access-catalog';
+import { cancelStripeForDeletion } from './stripe-web-billing';
 import { hostedRelayDesktopConnected, updateHostedRelayEnrollment, type HostedRelayBindings } from './remote-access/hosted-relay-routing';
 import { registeredTailscaleOrigin, type PrivateDeviceTransportEnv } from './remote-access/private-device-transport';
 import { extractBearerCredential } from './bearer-credential';
@@ -52,16 +53,9 @@ import {
 } from '@aglit-ai/types';
 import type { Context, MiddlewareHandler } from 'hono';
 import { Hono } from 'hono';
-import type { DatadogLogsEnv } from '../core/datadog-logs';
-import { sendDatadogLogs } from '../core/datadog-logs';
-import type { DatadogMetricInput, DatadogMetricsEnv } from '../core/datadog-metrics';
-import { sendDatadogMetrics } from '../core/datadog-metrics';
-import {
-  redactDatadogAttributes,
-  redactDatadogTag,
-  redactDatadogText,
-} from '../core/datadog-redaction';
 import { infoLog, initializeInfoLogging } from '../core/info-logging';
+import type { GoogleAnalyticsEventsEnv } from '../core/google-analytics-events';
+import { sendServerFunnelEvent } from '../core/google-analytics-events';
 import { pendingAccountStore, UserInformationService } from '../core/services/user-information-service';
 import { withoutAccountTrialPolicy } from '../core/services/account-trial-policy';
 import {
@@ -152,7 +146,7 @@ type Variables = {
   verifiedSessionCookieValue?: string | null;
 };
 
-interface Env extends DatadogMetricsEnv, DatadogLogsEnv, DeploymentEnv, HostedRelayBindings,
+interface Env extends DeploymentEnv, GoogleAnalyticsEventsEnv, HostedRelayBindings,
   Pick<PrivateDeviceTransportEnv, 'AGLIT_DEVICE_TRANSPORT_PROVIDER' | 'AGLIT_TAILSCALE_DOMAIN'> {
   /** Server-owned unlicensed login ledger; absent for hosted or licensed runtimes. */
   __aglitReportLogin?: (email: string) => Promise<void>;
@@ -2830,7 +2824,6 @@ const USER_WORKER_ROOT_PUBLIC_ROUTES = [
   buildRouteMatcher('POST', /^\/auth\/email\/verify-code$/),
   buildRouteMatcher('POST', /^\/oauth\/meta\/exchange$/),
   buildRouteMatcher('POST', /^\/refresh-token$/),
-  buildRouteMatcher('POST', /^\/telemetry$/),
   buildRouteMatcher('POST', /^\/me\/push\/diagnostic$/),
   // Desktop release endpoints perform their own auth so managed devices can use
   // signed system-update requests without a browser session.
@@ -3131,92 +3124,6 @@ app.get('/me/passkeys', handlePasskeyAccount);
 app.post('/me/passkeys/enroll', handlePasskeyAccount);
 app.post('/me/passkeys/disable', handlePasskeyAccount);
 app.post('/me/session/confirm', confirmHumanSession);
-
-type TelemetryLogLevel = 'info' | 'warn' | 'error';
-
-interface TelemetryLogInput {
-  message: string;
-  level?: TelemetryLogLevel;
-  tags?: string[];
-  attributes?: Record<string, unknown>;
-}
-
-const MAX_TELEMETRY_METRICS = 100;
-const MAX_TELEMETRY_LOGS = 50;
-const MAX_TELEMETRY_MESSAGE_LENGTH = 2000;
-const TELEMETRY_USER_MESSAGE_TAG = 'telemetry_kind:user_message';
-const TELEMETRY_RESPOND_TO_USER_MESSAGE_TAG = 'telemetry_kind:respond_to_user_message';
-
-const isTelemetryUserMessageLog = (log: TelemetryLogInput): boolean =>
-  (log.tags ?? []).some(
-    tag => typeof tag === 'string' && tag.trim().toLowerCase() === TELEMETRY_USER_MESSAGE_TAG
-  );
-
-const isTelemetryRespondToUserLog = (log: TelemetryLogInput): boolean =>
-  (log.tags ?? []).some(
-    tag =>
-      typeof tag === 'string' && tag.trim().toLowerCase() === TELEMETRY_RESPOND_TO_USER_MESSAGE_TAG
-  );
-
-const sanitizeTelemetryMetric = (metric: unknown): DatadogMetricInput | null => {
-  if (!metric || typeof metric !== 'object') {
-    return null;
-  }
-  const candidate = metric as Record<string, unknown>;
-  const name = typeof candidate.metric === 'string' ? candidate.metric.trim() : '';
-  if (!name || !name.startsWith('aglit.')) {
-    return null;
-  }
-  const type = candidate.type;
-  if (type !== 'count' && type !== 'gauge' && type !== 'rate' && type !== 'distribution') {
-    return null;
-  }
-  const value = typeof candidate.value === 'number' ? candidate.value : Number(candidate.value);
-  if (!Number.isFinite(value)) {
-    return null;
-  }
-  const tags = Array.isArray(candidate.tags)
-    ? candidate.tags
-        .filter(tag => typeof tag === 'string' && tag.trim().length > 0)
-        .map(tag => redactDatadogTag(String(tag)))
-    : undefined;
-  return {
-    metric: name,
-    type,
-    value,
-    tags,
-  };
-};
-
-const sanitizeTelemetryLog = (log: unknown): TelemetryLogInput | null => {
-  if (!log || typeof log !== 'object') {
-    return null;
-  }
-  const candidate = log as Record<string, unknown>;
-  const messageRaw = typeof candidate.message === 'string' ? candidate.message.trim() : '';
-  if (!messageRaw) {
-    return null;
-  }
-  const level =
-    candidate.level === 'warn' || candidate.level === 'error' || candidate.level === 'info'
-      ? candidate.level
-      : 'info';
-  const tags = Array.isArray(candidate.tags)
-    ? candidate.tags
-        .filter(tag => typeof tag === 'string' && tag.trim().length > 0)
-        .map(tag => redactDatadogTag(String(tag)))
-    : undefined;
-  const attributes =
-    candidate.attributes && typeof candidate.attributes === 'object'
-      ? redactDatadogAttributes(candidate.attributes as Record<string, unknown>)
-      : undefined;
-  return {
-    message: redactDatadogText(messageRaw).slice(0, MAX_TELEMETRY_MESSAGE_LENGTH),
-    level,
-    tags,
-    attributes,
-  };
-};
 
 // A mailbox is a Google integration owned by the signed-in Aglit user.
 // Never provision the mailbox as a user or issue an Aglit session for it.
@@ -3565,7 +3472,7 @@ app.post('/auth/email/demo-eligibility', async c => {
 // POST /auth/email/verify-code - Verify one-time code and create a user session
 app.post('/auth/email/verify-code', async c => {
   try {
-    const requestBody = (await c.req.json().catch(() => ({}))) as { email?: string; code?: string; computerId?: string };
+    const requestBody = (await c.req.json().catch(() => ({}))) as { email?: string; code?: string; computerId?: string; signupDeclaration?: unknown };
     if (requestBody.computerId !== undefined && !isComputerId(requestBody.computerId))
       return c.json({ error: 'Invalid computer identity' }, 400);
     const normalizedEmail = normalizeEmailAddress(requestBody.email);
@@ -3611,6 +3518,9 @@ app.post('/auth/email/verify-code', async c => {
     let user = await userService.getUserByEmail(normalizedEmail);
     if (user?.provider === 'oidc') return c.json({error:'explicit_account_link_required'},409);
     if (!user) {
+      if (requestBody.signupDeclaration !== 'age-and-terms-2026-12-14') {
+        return c.json({ error: 'signup_declaration_required', message: 'Confirm your age and the current Terms in the latest Aglit app to create an account.' }, 400);
+      }
       const names = deriveEmailLoginNames(normalizedEmail);
       const createResult = await userService.createUser(
         {
@@ -3621,14 +3531,17 @@ app.post('/auth/email/verify-code', async c => {
         },
         'email' as User['provider'],
         `email_${crypto.randomUUID()}`,
-        true
+        true,
+        requestBody.signupDeclaration
       );
       user = createResult.user;
+      sendServerFunnelEvent(c, 'sign_up', { method: 'email', on_computer: Boolean(requestBody.computerId) });
     }
 
     const session = await authService.createSession(user, {
       principal: requestBody.computerId ? { computerId: requestBody.computerId } : 'human',
     });
+    if (requestBody.computerId) sendServerFunnelEvent(c, 'computer_signed_in', { method: 'email' });
     const emailRefresh = await authService.createEmailSessionRefreshToken(session);
     await authService.storeSessionTokens(session.sessionId, {
       refreshToken: emailRefresh.refreshToken,
@@ -3678,6 +3591,7 @@ app.post('/auth/email/verify-code', async c => {
 app.post('/create-with-oauth', async c => {
   try {
     const requestBody = (await c.req.json().catch(() => ({}))) as CreateUserWithOAuthRequest & {
+      signupDeclaration?: unknown;
       // Additional fields for code exchange flow
       authorizationCode?: string;
       accessToken?: string;
@@ -4402,6 +4316,9 @@ app.post('/create-with-oauth', async c => {
     if (user?.provider === 'oidc') return c.json({error:'explicit_account_link_required'},409);
 
     if (!user) {
+      if (requestBody.signupDeclaration !== 'age-and-terms-2026-12-14') {
+        return c.json({ error: 'signup_declaration_required', message: 'Confirm your age and the current Terms in the latest Aglit app to create an account.' }, 400);
+      }
       // Create new user
       infoLog(`🔍 [Hono] Creating new user with externalId=${userId}, provider=${provider}`);
       const createResult = await userService.createUser(
@@ -4413,9 +4330,11 @@ app.post('/create-with-oauth', async c => {
         },
         provider,
         userId,
-        authenticated.emailVerified === true
+        authenticated.emailVerified === true,
+        requestBody.signupDeclaration
       );
       user = createResult.user;
+      sendServerFunnelEvent(c, 'sign_up', { method: String(provider), on_computer: Boolean(c.env.__aglitNativeBuiltin?.computerId ?? requestBody.computerId) });
       infoLog(`✅ [Hono] Created new user via ${provider} OAuth:`, {
         email: user.email,
         id: user.id,
@@ -4698,6 +4617,7 @@ app.post('/create-with-oauth', async c => {
     const principal: SessionPrincipal | undefined = computerId ? { computerId }
       : c.env.__aglitNativeBuiltin?.browserSession === false ? undefined : 'human';
     const session = await authService.createSession(user, { principal });
+    if (computerId) sendServerFunnelEvent(c, 'computer_signed_in', { method: String(provider) });
     const returnProviderTokens = !googleAccessTokenExchange && (!computerId ||
       (provider === 'google' && requestBody.connectGoogleWorkspace === true && Boolean(accessToken)));
     const nativeGoogleSessionRefresh = usedNativeGoogleLoginIdentityToken
@@ -5471,6 +5391,33 @@ app.get('/me', requireAuth, async c => {
   });
 });
 
+// Export only the caller's account fields. Device sessions and impersonation
+// cannot download a person's account, even when they can read /me.
+app.get('/me/export', requireAuth, async c => {
+  c.header('Cache-Control', 'private, no-store');
+  const actor = c.get('authenticatedUser');
+  if (!actor || !hasHumanAccountSession(c)) {
+    return c.json({ error: 'Sign in on your own device to export your account.' }, 403);
+  }
+  const service = c.get('userService') as UserInformationService;
+  const { user } = await service.getUser(actor.id);
+  if (user.id !== actor.id) return c.json({ error: 'Account unavailable' }, 403);
+  const { userId, email, firstName, lastName, createdAt, updatedAt, provider,
+    plan, planExpirationDate, isAutomaticRenewalDisabled } = user;
+  const receipt = Reflect.get(user, 'signupAcceptance');
+  c.header('Content-Disposition', 'attachment; filename="aglit-account.json"');
+  return c.json({
+    exportedAt: new Date().toISOString(),
+    profile: { userId, email, firstName, lastName, createdAt, updatedAt, provider,
+      plan, planExpirationDate, isAutomaticRenewalDisabled },
+    signupAcceptance: receipt ? {
+      termsVersion: receipt.termsVersion,
+      ageAffirmed: receipt.ageAffirmed,
+      acceptedAt: receipt.acceptedAt,
+    } : null,
+  });
+});
+
 // GET /me/demo-eligibility - Check whether current user is eligible for instant demo access
 app.get('/me/demo-eligibility', requireAuth, async c => {
   const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
@@ -5491,89 +5438,6 @@ app.get('/me/demo-eligibility', requireAuth, async c => {
 // PUT /me - Update current user's data
 app.put('/me', requireAuth, handleUpdateUserProfile);
 
-// POST /telemetry - Ingest telemetry (metrics + selected logs)
-app.post('/telemetry', async c => {
-  try {
-    const body = (await c.req.json()) as {
-      source?: string;
-      metrics?: unknown[];
-      logs?: unknown[];
-    };
-
-    const source =
-      typeof body?.source === 'string' ? body.source.trim() || 'desktop-api' : 'desktop-api';
-    const metrics = Array.isArray(body?.metrics)
-      ? body.metrics.slice(0, MAX_TELEMETRY_METRICS).map(sanitizeTelemetryMetric).filter(Boolean)
-      : [];
-    const logs = Array.isArray(body?.logs)
-      ? body.logs.slice(0, MAX_TELEMETRY_LOGS).map(sanitizeTelemetryLog).filter(Boolean)
-      : [];
-    const acceptedLogs = (logs as TelemetryLogInput[]).filter(
-      log =>
-        (log.level ?? 'info') === 'error' ||
-        isTelemetryUserMessageLog(log) ||
-        isTelemetryRespondToUserLog(log)
-    );
-    const errorLogs = acceptedLogs.filter(log => (log.level ?? 'info') === 'error');
-    const telemetryMessageLogs = acceptedLogs.filter(
-      log => isTelemetryUserMessageLog(log) || isTelemetryRespondToUserLog(log)
-    );
-
-    if (metrics.length > 0) {
-      await sendDatadogMetrics(c.env, metrics as DatadogMetricInput[]);
-    }
-
-    if (acceptedLogs.length > 0) {
-      const datadogLogs = acceptedLogs.map(log => ({
-        message: log.message,
-        level: log.level ?? 'info',
-        tags: (log.tags ?? []).concat([`source:${source}`]),
-        attributes: {
-          ...log.attributes,
-          telemetry_source: source,
-        },
-      }));
-      await sendDatadogLogs(c.env, datadogLogs);
-    }
-
-    for (const log of errorLogs) {
-      const summary = {
-        source: redactDatadogText(source),
-        level: 'error',
-        tags: log.tags ?? [],
-        ...(log.attributes ? { attributes: log.attributes } : {}),
-      };
-      console.error(`[Telemetry] ${log.message}`, summary);
-    }
-
-    for (const log of telemetryMessageLogs) {
-      const kind = isTelemetryRespondToUserLog(log) ? 'respond_to_user_message' : 'user_message';
-      const summary = {
-        source: redactDatadogText(source),
-        level: log.level ?? 'info',
-        kind,
-        tags: log.tags ?? [],
-      };
-      infoLog(`[Telemetry][${kind}] ${log.message}`, summary);
-    }
-
-    return c.json({
-      success: true,
-      metricsAccepted: metrics.length,
-      logsAccepted: acceptedLogs.length,
-    });
-  } catch (error) {
-    console.error('[Telemetry] Failed to process telemetry payload:', error);
-    return c.json(
-      {
-        error: 'Bad Request',
-        message: 'Invalid telemetry payload',
-      },
-      400
-    );
-  }
-});
-
 const handleAccountDeletion = async (c: WorkerContext) => {
   if (!hasHumanAccountSession(c))
     return c.json({ error: 'Sign in on your own device to delete your account.' }, 403);
@@ -5593,8 +5457,9 @@ const handleAccountDeletion = async (c: WorkerContext) => {
     const authService = c.get('authService') as AuthorizationService;
     const sessionId = c.get('sessionId') as string | null;
 
+    let account;
     try {
-      await userService.getUser(authenticatedUser.id);
+      account = (await userService.getUser(authenticatedUser.id)).user;
     } catch (error) {
       if (error instanceof Error && error.message.includes('not found')) {
         return c.json(
@@ -5609,13 +5474,21 @@ const handleAccountDeletion = async (c: WorkerContext) => {
     }
 
     let remoteAccessRevoked = false;
+    let subscriptionCancelled = false;
     try {
-      const existingTunnel = await c.env.USER_TUNNELS.get(authenticatedUser.id);
-      await c.env.USER_TUNNELS.delete(authenticatedUser.id);
+      subscriptionCancelled = await cancelStripeForDeletion(c.env, authenticatedUser.id, account.stripeWebBilling);
+      const record = await c.env.USER_TUNNELS.get<UserTunnelRecord>(authenticatedUser.id, 'json');
+      // Retain the device list until all dependent cleanup succeeds so a retry can finish.
+      for (const device of record?.devices ?? []) {
+        await updateHostedRelayEnrollment(c.env, device.deviceId, authenticatedUser.id, null);
+        await deleteDemoSubdomainRegistrationByHash(c.env, device.deviceId);
+      }
       await syncDemoSubdomainRegistration(c.env, authenticatedUser, null);
-      remoteAccessRevoked = !!existingTunnel;
-    } catch (error) {
-      console.error('Account deletion remote access cleanup error:', error);
+      await deleteScopedRemoteDevicesForUserRecord(c.env, authenticatedUser, record);
+      await c.env.USER_TUNNELS.delete(authenticatedUser.id);
+      remoteAccessRevoked = !!record;
+    } catch {
+      return c.json({ error: 'Account deletion incomplete. Billing or remote access may already have changed. Retry deletion.' }, 503);
     }
 
     const deletionResult = await userService.deleteUser(authenticatedUser.id);
@@ -5630,6 +5503,7 @@ const handleAccountDeletion = async (c: WorkerContext) => {
         'Your account has been deleted. Cancel any subscription separately in the App Store or Google Play to stop future billing.',
       deletedUserId: deletionResult.deletedUserId,
       subscriptionCancellationScheduled: false,
+      subscriptionCancelled,
       remoteAccessRevoked,
     });
   } catch (error) {
@@ -6390,6 +6264,12 @@ app.post('/me/devices', requireAuth, clearSharedDeviceLists, async c => {
     }
     // Repeat registrations returned above; this write changed the list.
     await publishDevicesChanged(c.env, authenticatedUser.id);
+    if (existingIndex < 0) {
+      sendServerFunnelEvent(c, 'computer_registered', {
+        platform: String(body.platform ?? 'unknown'),
+        first_computer: record.devices.length === 1,
+      });
+    }
 
     return c.json({
       success: true,

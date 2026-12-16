@@ -5,7 +5,7 @@ import aglitLicense from '../../../../LICENSE?raw';
 
 import { useTypedTranslation } from '../i18n';
 
-const termsVersion = '2026-11-17';
+const termsVersion = '2026-12-14';
 
 export function TermsOfServicePage(): React.JSX.Element {
   const { t } = useTypedTranslation();
@@ -52,6 +52,16 @@ export function TermsOfServicePage(): React.JSX.Element {
               {t('webApp.legal.terms.sections.acceptance.title')}
             </h2>
             <p className="text-[var(--aglit-color-secondary)]">{t('webApp.legal.terms.sections.acceptance.body')}</p>
+            <p lang="en" className="text-[var(--aglit-color-secondary)]">
+              Aglit is not directed to children. You must be at least 13 and meet the minimum age
+              required where you live, including 16 where required in the EU. If you are under the
+              age of majority, you must have permission from a parent or legal guardian.
+            </p>
+            <p lang="en" className="text-[var(--aglit-color-secondary)]">
+              To report an underage account, request its deletion or request a copy of your data,
+              email <a className="underline" href="mailto:legal@aglit.ai">legal@aglit.ai</a>.
+              Identify the account and your request. Do not send passwords, dates of birth or identity documents.
+            </p>
           </section>
 
           {(['license', 'billing', 'automation'] as const).map(section => (
@@ -60,6 +70,16 @@ export function TermsOfServicePage(): React.JSX.Element {
                 {t(`webApp.legal.terms.sections.${section}.title`)}
               </h2>
               <p className="text-[var(--aglit-color-secondary)]">{t(`webApp.legal.terms.sections.${section}.body`)}</p>
+              {section === 'automation' && (
+                <p lang="en" className="text-[var(--aglit-color-secondary)]">
+                  When directing an agent to use a third-party site or app, follow its terms and
+                  automation rules. Use only accounts and data you have permission to access.
+                  Do not use agents to bypass access controls, impersonate others, send spam
+                  or collect personal information unlawfully. Review actions that make purchases,
+                  send messages or change another person’s data before authorizing them.
+                  References to third-party products do not imply endorsement.
+                </p>
+              )}
               {section === 'license' && (
                 <details>
                   <summary className="cursor-pointer font-semibold">
@@ -158,14 +178,16 @@ export function TermsOfServicePage(): React.JSX.Element {
             <h2 className="text-2xl font-semibold text-[var(--aglit-color-text)]">
               {t('webApp.legal.terms.sections.dataUsage.title')}
             </h2>
-            <p className="text-[var(--aglit-color-secondary)]">{t('webApp.legal.terms.sections.dataUsage.intro')}</p>
-            <ul className="ml-4 list-disc space-y-2 text-[var(--aglit-color-secondary)]">
-              <li>{t('webApp.legal.terms.sections.dataUsage.items.anonymizedData')}</li>
-              <li>{t('webApp.legal.terms.sections.dataUsage.items.patterns')}</li>
-              <li>{t('webApp.legal.terms.sections.dataUsage.items.conversationProcessing')}</li>
-            </ul>
-            <p className="mt-4 text-[var(--aglit-color-secondary)]">
-              {t('webApp.legal.terms.sections.dataUsage.optOut')}
+            <p lang="en" className="text-[var(--aglit-color-secondary)]">
+              When you use a model provider, the service sends it the instructions and context
+              needed to process your request. The provider’s terms and the settings of the account
+              used for the request can affect retention and training. Check those settings before
+              sharing sensitive information.
+            </p>
+            <p lang="en" className="text-[var(--aglit-color-secondary)]">
+              For questions about data use or to object to processing, contact{' '}
+              <a className="underline" href="mailto:legal@aglit.ai">legal@aglit.ai</a>.
+              A request to Aglit does not change settings on a separate provider account.
             </p>
           </section>
 

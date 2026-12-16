@@ -166,12 +166,14 @@ function classifyChatHydrationFailure(error: unknown): ChatHydrationFailureReaso
   }
 }
 
+const OTHER_COMPUTER_MESSAGE = 'This chat is on another computer. Select its employee to open it.';
+
 function chatHydrationFailureDescription(failure: ChatHydrationFailure | null, scopeKey: string, otherComputer = false): string | undefined {
   if (!failure || failure.scopeKey !== scopeKey) return undefined;
   // A chat on a computer that is not selected loads over its own connection, which this
   // browser may not be verified for. That is not a lost sign-in or a revoked chat.
   if (otherComputer && (failure.reason === 'http-401' || failure.reason === 'http-403'))
-    return 'This chat is on another computer. Select its employee to open it.';
+    return OTHER_COMPUTER_MESSAGE;
   const explanations: Record<ChatHydrationFailureReason, string> = {
     'http-401': 'Sign in again to access this chat.',
     'http-403': 'Access to this chat was denied.',
@@ -195,6 +197,7 @@ function chatHydrationFailureDescription(failure: ChatHydrationFailure | null, s
 const SAVED_CHAT_STATUS_MESSAGES: Record<SavedDockChatStatus, string> = {
   offline: 'Device offline. Reconnecting…',
   'no-access': 'You no longer have access to this chat.',
+  'other-computer': OTHER_COMPUTER_MESSAGE,
   deleted: 'This chat was deleted.',
   unavailable: 'Couldn’t open this saved chat.',
 };

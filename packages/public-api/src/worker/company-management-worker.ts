@@ -33,8 +33,6 @@ import type { TeamAccessEnv } from './team-access-state';
 import type { GmailSendEnv } from './gmail-send-service';
 import { createDefaultDenyAuthMiddleware } from './middleware/default-deny-auth-policy';
 
-import type { DatadogLogsEnv } from '../core/datadog-logs';
-import type { DatadogMetricsEnv } from '../core/datadog-metrics';
 import type { KVNamespace } from '@cloudflare/workers-types';
 
 type ProposalStatus = 'pending' | 'approved' | 'rejected';
@@ -57,7 +55,7 @@ type Variables = {
   authContext?: AuthContext;
 };
 
-interface Env extends DatadogMetricsEnv, DatadogLogsEnv, TeamAccessEnv, GmailSendEnv {
+interface Env extends TeamAccessEnv, GmailSendEnv {
   USER_REGISTRY: KVNamespace;
   EMAIL_TO_USER_ID: KVNamespace;
   USER_SESSIONS: KVNamespace;

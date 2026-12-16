@@ -26,6 +26,9 @@ import {
 } from '../chat/chat-orchestrator-service';
 import { currentModelOwner } from '../provider/user-model-connections';
 import { prepareNativeSessionHistory } from '../provider/codex-session-history';
+import { readClaudeSessionId } from '../provider/claude-code-invocation';
+import { exportClaudeConversation } from './task-reassignment-claude';
+import { replaceJsonFileDurably } from '@aglit-ai/runtime-api/node/approvals/native-mcp-durable-json';
 import { requestPrivateDevice } from '../provider/remote-model-connection-client';
 import { privateAccountDeviceChannel } from '../remote/private-account-device-channel';
 import { wakeHeldHandoffMessages } from './task-handoff-message-forward';
@@ -167,6 +170,16 @@ const returnedRequestPath = (root: string, requestId: string) => {
 };
 /** The UI matches this text to start the next attempt under a new request id. */
 export const RETURNED_REQUEST_MESSAGE = 'This reassignment returned to the original chat. Reassign again to start a new transfer.';
+function returnedReason(file: string, taskId: string): string {
+  // Older versions left an empty marker. Never disclose another task's failure.
+  try {
+    const stat = fs.lstatSync(file);
+    if (!stat.isFile() || !stat.size || stat.size > 4096 || fs.realpathSync(file) !== file) return '';
+    const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (saved.taskId === taskId && typeof saved.reason === 'string') return saved.reason + ' ';
+  } catch { /* A missing detail must not make the request reusable. */ }
+  return '';
+}
 export async function reassignEmployeeTask(args: Record<string, unknown>, context?: ToolExecutionContext & { [explicitTaskReassignment]?: boolean }) {
   if (!context?.employeeId || !context.sessionId || context.employeeTaskDelegation)
     throw Error('An original employee session is required for task reassignment');
@@ -203,8 +216,8 @@ export async function reassignEmployeeTask(args: Record<string, unknown>, contex
       void advanceTaskReassignment(storage, previous).catch(() => undefined);
       return receipt(previous);
     }
-    if (fs.existsSync(returnedRequestPath(storage.userDataPath, args.request_id as string)))
-      throw Error(RETURNED_REQUEST_MESSAGE);
+    const returned = returnedRequestPath(storage.userDataPath, args.request_id as string);
+    if (fs.existsSync(returned)) throw Error(returnedReason(returned, task.id) + RETURNED_REQUEST_MESSAGE);
     if (task.kind === 'project' || task.status === 'completed' || task.isSystemTask ||
         task.sequence?.tool?.config?.toolId !== 'p1_chat')
       throw Error('Only unfinished employee chat tasks can be reassigned');
@@ -228,10 +241,11 @@ export async function reassignEmployeeTask(args: Record<string, unknown>, contex
         candidate.chatSessionId === sourceSessionId))
       throw Error('Another unfinished task shares this chat; preserve its owner before reassigning');
     await assertNoPendingApprovals(sourceSessionId, context.employeeId);
-    const native = await prepareNativeSessionHistory(storage, context.employeeId, sourceSessionId);
-    if (!native.binding)
-      throw Error('This task needs persisted Codex history before it can be reassigned without losing its conversation.');
     const sourcePath = resolveSessionPath(storage, { employeeId: context.employeeId, sessionId: sourceSessionId });
+    const claudeSessionId = readClaudeSessionId(sourcePath);
+    const native = claudeSessionId ? undefined : await prepareNativeSessionHistory(storage, context.employeeId, sourceSessionId);
+    if (claudeSessionId) exportClaudeConversation(sourcePath, claudeSessionId, true);
+    else if (!native?.binding) throw Error('Save the original Codex or Claude conversation before reassigning this task.');
     // A chat with a real project folder never hands off without its synced project:
     // this throws before the destination is contacted or the source is paused.
     const project = await requireReassignmentProject(storage, context.employeeId, sourcePath);
@@ -244,17 +258,21 @@ export async function reassignEmployeeTask(args: Record<string, unknown>, contex
       destinationName: matches[0].name,
       fingerprint: matches[0].fingerprint, reason: args.reason as string, status: 'pending',
       originalStatus: task.status, originalWaitingReason: task.waitingReason ?? undefined,
+      ...(claudeSessionId ? { claudeSessionId } : {}),
       startedAt: Date.now(), updatedAt: Date.now(), ...(project ? { project } : {}),
       ...(modelSettings ? { modelSettings } : {}) };
     // Unsupported/old/offline destinations fail before touching the source.
     const ready = await exchange(storage, value, 'preflight');
     if (ready.status !== 'ready') throw Error('Destination is not ready for reassignment');
+    if (claudeSessionId && ready.claude_conversation_supported !== true)
+      throw Error('Update the receiving computer before moving a Claude conversation. The task is still here.');
     if (modelSettings && ready.model_settings_supported !== true)
       throw Error('The destination does not support reassignment with model and effort overrides.');
     if (ready.text_history_supported === true) value.historyText = true;
     if (ready.chunked_stage_supported === true) value.chunkedStage = true;
     await assertSource(storage, value);
-    await checkCodexHistoryTransfer(native.scope, native.binding);
+    if (native?.binding) await checkCodexHistoryTransfer(native.scope, native.binding);
+    await assertNoPendingApprovals(sourceSessionId, context.employeeId);
     // Persist the fence before pausing, so another direct chat or scheduler launch
     // cannot race the transfer. A restart recovers this same durable intent.
     await saveState(storage, value);
@@ -328,10 +346,15 @@ export function advanceTaskReassignment(storage: FileStorageManager, value: Task
           if (current.snapshotSha256 && digest(bytes) !== current.snapshotSha256) throw Error('Immutable task snapshot changed');
         } else {
           if (current.snapshotSha256) throw Error('Persisted immutable task snapshot is unavailable');
-        const native = await prepareNativeSessionHistory(storage, current.sourceEmployeeId, current.sourceSessionId);
-        if (!native.binding) throw Error('Original persisted Codex history is unavailable; source remains preserved.');
-        const history = await exportCodexHistory(native.scope, native.binding, { text: current.historyText === true });
         const source = resolveSessionPath(storage, { employeeId: current.sourceEmployeeId, sessionId: current.sourceSessionId });
+        let history;
+        if (current.claudeSessionId) {
+          history = exportClaudeConversation(source, current.claudeSessionId, current.historyText === true);
+        } else {
+          const native = await prepareNativeSessionHistory(storage, current.sourceEmployeeId, current.sourceSessionId);
+          if (!native.binding) throw Error('Original persisted Codex history is unavailable; source remains preserved.');
+          history = await exportCodexHistory(native.scope, native.binding, { text: current.historyText === true });
+        }
         let todos: unknown = null;
         const todoPath = path.join(source, 'todo-list.json');
         try {
@@ -350,6 +373,7 @@ export function advanceTaskReassignment(storage: FileStorageManager, value: Task
         bytes = gzipSync(Buffer.from(JSON.stringify({ version: 1, requestId: current.requestId,
           task: { ...task, status: handedStatus }, sourceEmployeeId: current.sourceEmployeeId,
           sourceSessionId: current.sourceSessionId, reason: current.reason, history, todos,
+          ...(current.claudeSessionId ? { importedClaudeConversation: true } : {}),
           ...(current.project ? { project: current.project } : {}),
           reassignmentHistory: [...earlierHandoffs, taskReassignmentActivity(current, Date.now(), readReassignmentSourceModel(source))],
           ...(sourceConfig.useModelProxy === undefined ? {} : { useModelProxy: sourceConfig.useModelProxy }),
@@ -358,7 +382,7 @@ export function advanceTaskReassignment(storage: FileStorageManager, value: Task
         const limit = current.chunkedStage ? MAX_CHUNKED_SNAPSHOT_BYTES : SINGLE_STAGE_BYTES;
         if (bytes.length > limit) throw Error('Full task history (' + Math.round(bytes.length / 1048576) +
           ' MiB compressed) exceeds the ' + limit / 1048576 + ' MiB transfer size' + (current.chunkedStage ? '' :
-          '; the destination runs an older app that cannot accept large histories') + '; source remains fenced and preserved');
+          '. Update the receiving app to accept larger histories') + '. Continue in the original chat.');
         const descriptor = fs.openSync(snapshotFile, 'wx', 0o600);
         try { fs.writeFileSync(descriptor, bytes); fs.fsyncSync(descriptor); } finally { fs.closeSync(descriptor); }
         }
@@ -698,7 +722,10 @@ async function returnTaskReassignmentToSource(storage: FileStorageManager, value
   // The receiver may still hold this request's staged copy or native fork (its abandon can be
   // lost while it restarts). Retire the id so a retry starts a new transfer instead of reusing it.
   fs.mkdirSync(returnedRequestsDirectory(storage.userDataPath), { recursive: true, mode: 0o700 });
-  fs.writeFileSync(returnedRequestPath(storage.userDataPath, value.requestId), '', { mode: 0o600 });
+  await replaceJsonFileDurably(returnedRequestPath(storage.userDataPath, value.requestId), JSON.stringify({
+    taskId: value.taskId,
+    ...(value.error && !value.resumeRunId ? { reason: describeReassignmentFailure(Error(value.error)) } : {}),
+  }));
   fs.rmSync(file + '.snapshot.gz', { force: true });
   fs.rmSync(file, { force: true });
   wakeHeldHandoffMessages(value.sourceSessionId);

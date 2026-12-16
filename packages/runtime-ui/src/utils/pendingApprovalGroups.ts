@@ -41,7 +41,12 @@ export function pendingApprovalItems(
     )
       continue;
     const item = { ...target, title: target.title?.trim() || conversation.title?.trim(), approval };
-    unique.set(approvalItemKey(item), item);
+    const key = approvalItemKey(item);
+    // A stale pausedAction must never re-enable an ended execution.
+    if (!unique.get(key)?.approval.executionDisconnected) unique.set(key, item);
   }
-  return [...unique.values()];
+  return [...unique.values()].sort((a, b) =>
+    Number(Boolean(a.approval.executionDisconnected)) - Number(Boolean(b.approval.executionDisconnected)) ||
+    new Date(a.approval.createdAt).getTime() - new Date(b.approval.createdAt).getTime()
+  );
 }

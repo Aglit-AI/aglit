@@ -390,7 +390,7 @@ async function build() {
       logLevel: 'info',
       external: externalModules,
     });
-    if (sourceApi) await require('./source-api-esbuild-plugin.cjs').recordSourceApiInputs(esbuild, mainBuild, packageDir, externalModules);
+    if (sourceApi) await require('./source-api-esbuild-plugin.cjs').recordSourceApiInputs(esbuild, mainBuild, packageDir, externalModules, controlPlaneOnly ? undefined : tempOutDir);
     // Only source-profile main shares the identity module initialized by its
     // external source API. Controllers, workers and sealed releases stay bundled.
     const mutableRuntimeImports = Object.entries(mainBuild.metafile.outputs).flatMap(([file, output]) =>

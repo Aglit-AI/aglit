@@ -60,8 +60,7 @@ const packageRoot=path.join(root,'packages/public-api');
 const template=parse(fs.readFileSync(path.join(packageRoot,'wrangler.toml'),'utf8'));
 const appVariables={...source.environment,AGLIT_APP_ORIGIN:origin.origin,DOMAIN_NAME:origin.hostname,
  ENVIRONMENT:origin.protocol==='http:'?'development':'production',AGLIT_DEVICE_TRANSPORT:'public',
- ...(source.deviceApiOrigin?{AGLIT_DEVICE_API_ORIGIN:source.deviceApiOrigin}:{}),
- AGLIT_DATADOG_LOGS_ENABLED:'0',AGLIT_DATADOG_METRICS_ENABLED:'0'};
+ ...(source.deviceApiOrigin?{AGLIT_DEVICE_API_ORIGIN:source.deviceApiOrigin}:{})};
 require('tsx/cjs');
 const {validateDeploymentEnvironment}=require('../../packages/public-api/src/auth/deployment.ts');
 const missing=validateDeploymentEnvironment({...appVariables,...supplied,...keys});

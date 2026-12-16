@@ -3795,6 +3795,30 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       }
   }, [invitationClient, clearAuthState, userEmail, buildAuthHeaders]);
 
+  const deleteMobileAccount = async () => {
+    const account = userEmail?.trim().toLowerCase();
+    if (!account || nativeSessionScopeRef.current.accountId !== account) return false;
+    const confirmed = await new Promise<boolean>(resolve => Alert.alert(
+      'Delete ' + account + '?',
+      'This permanently deletes your Aglit account and cancels Aglit web billing immediately. Cancel App Store or Google Play subscriptions separately. Local files may remain on your devices.',
+      [{ text: 'Keep account', style: 'cancel', onPress: () => resolve(false) },
+       { text: 'Delete account', style: 'destructive', onPress: () => resolve(true) }],
+      { cancelable: true, onDismiss: () => resolve(false) }
+    ));
+    if (!confirmed || accountSwitchInFlightRef.current || nativeSessionScopeRef.current.accountId !== account) return false;
+    accountSwitchInFlightRef.current = true;
+    try {
+      const result = await invitationClient.invoke('/users/me/delete-account', {});
+      if (result?.success !== true) throw Error('Deletion not confirmed');
+      if (nativeSessionScopeRef.current.accountId === account) {
+        await clearAuthState(undefined, { explicitSignOut: true });
+        setIsPublicLoginRequired(true);
+        setNativeAccountRequested(true);
+      }
+      return true;
+    } finally { accountSwitchInFlightRef.current = false; }
+  };
+
   const continueFromInvitation = async (invitation: PublicApiSchema.components['schemas']['PublicApiTeamInvitation']) => {
     if (invitation.conversation) {
       const open = openInvitationConversationRef.current;
@@ -3881,6 +3905,10 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
               }} style={{ alignSelf: 'flex-start', paddingHorizontal: 0, paddingVertical: 12 }}>
                 <Text style={[shellLink, { fontSize: 16, fontWeight: '600' }]}>‹ Back</Text>
               </Pressable>}
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 16 }}>
+                <Pressable accessibilityRole="link" onPress={() => openLegalDocument(MOBILE_TERMS_URL)}><Text style={shellLink}>Terms of Service</Text></Pressable>
+                <Pressable accessibilityRole="link" onPress={() => openLegalDocument(MOBILE_PRIVACY_URL)}><Text style={shellLink}>Privacy Policy</Text></Pressable>
+              </View>
               <MobileLoginPage onViewPlans={() => setShowSignedOutPlans(true)} />
             </ScrollView>
           </SafeAreaView>
@@ -4063,7 +4091,8 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   // Native auth/crypto handlers still reject stale account scopes.
   return <View style={{ flex: 1 }}>
     {accountServerSheetOpen && <MobileAccountServerSetup onDismiss={() => setAccountServerSheetOpen(false)}
-      onSaved={() => setNativeAccountRequested(true)} signOut={hasSession ? handleReturnToSignIn : undefined} />}
+      onSaved={() => setNativeAccountRequested(true)} signOut={hasSession ? handleReturnToSignIn : undefined}
+      deleteAccount={hasSession && userEmail ? deleteMobileAccount : undefined} />}
     {hasSession && !isSwitchingAccount && mobileSignInChallenge &&
       mobileSignInChallenge.userEmail === userEmail?.trim().toLowerCase() &&
       <MobileSignInCodeDialog key={mobileSignInChallenge.challengeId}

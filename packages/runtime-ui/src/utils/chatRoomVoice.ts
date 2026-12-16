@@ -37,31 +37,33 @@ export class ChatRoomVoice {
     if (this.stopped || this.desktop.signal.aborted) throw new Error('Shared desktop disconnected.');
     this.desktop.signal.addEventListener('abort', this.lost, { once: true });
     let retried = false, recoveredTransport = false;
-    const lead = async () => {
+    const lead = async (handoff = false, ownerRetries = 0) => {
       if (this.stopped || !this.room || this.agent || this.retry !== undefined) return;
       const room = this.room;
       let connected = false;
       let attempt: OAuthRealtimeVoice | undefined;
-      const failed = (message: string, reason?: 'timeout' | 'transport') => {
+      const failed = (message: string, reason?: 'timeout' | 'transport' | 'not_ready') => {
         if (this.stopped || this.agent !== attempt) return;
         this.agent = undefined;
         const previous = this.activeCallId;
         this.activeCallId = null;
         attempt?.stop();
-        // Re-negotiate only a failed media transport in the same admitted
-        // room. No replay of speech, provider errors or cancelled requests.
+        // Leaving the room and releasing the native owner travel over
+        // separate channels. A promoted viewer can reach the desktop
+        // before the departing caller's process finishes closing.
+        const waitingForOwner = handoff && !connected && reason === 'not_ready' && ownerRetries < 2;
         const recover = connected && reason === 'transport' && !recoveredTransport && previous;
-        if (!this.desktop.signal.aborted && (recover || (!connected && reason === 'timeout' && !retried))) {
+        if (!this.desktop.signal.aborted && (waitingForOwner || recover || (!connected && reason === 'timeout' && !retried))) {
           if (recover) {
             recoveredTransport = true;
             this.emit({ type: 'reconnecting' });
             room.reconnecting(recover);
-          } else retried = true;
+          } else if (!waitingForOwner) retried = true;
           if (this.stopped) return;
           this.retry = setTimeout(() => {
             this.retry = undefined;
-            void lead();
-          }, 1250);
+            void lead(handoff && !connected, ownerRetries + Number(waitingForOwner));
+          }, waitingForOwner ? 2000 * (ownerRetries + 1) : 1250);
           return;
         }
         this.emit({ type: 'error', message });
@@ -83,12 +85,20 @@ export class ChatRoomVoice {
         this.agent = attempt;
         await attempt.start();
       } catch (cause) {
-        const timeout = (cause as { body?: { category?: string } } | null)?.body?.category === 'timeout';
+        const category = (cause as { body?: { category?: string } } | null)?.body?.category;
+        const timeout = category === 'timeout';
         failed(timeout ? 'Voice timed out. Tap Voice to reconnect.' :
-          cause instanceof Error ? cause.message : 'Unable to start Voice.', timeout ? 'timeout' : undefined);
+          cause instanceof Error ? cause.message : 'Unable to start Voice.', timeout ? 'timeout' : category === 'not_ready' ? 'not_ready' : undefined);
       }
     };
-    this.room = connectRoom(this.desktop.channel, lead, this.emit, this.lost, deviceId);
+    this.room = connectRoom(this.desktop.channel, handoff => {
+      if (!handoff) return void lead();
+      // Let the previous call release its lease before the first new offer.
+      this.retry = setTimeout(() => {
+        this.retry = undefined;
+        void lead(true);
+      }, 1250);
+    }, this.emit, this.lost, deviceId);
   }
 
   speak(text: string) { this.agent?.speak(text); }
@@ -104,7 +114,7 @@ export class ChatRoomVoice {
   }
 }
 
-function connectRoom(channel: RTCDataChannel, leadCall: () => void,
+function connectRoom(channel: RTCDataChannel, leadCall: (handoff: boolean) => void,
   emit: (event: ChatRoomVoiceEvent) => void, fail: () => void, deviceId?: string) {
   const context = new AudioContext({sampleRate:16000});
   const mix = context.createMediaStreamDestination();
@@ -161,12 +171,13 @@ function connectRoom(channel: RTCDataChannel, leadCall: () => void,
       // The microphone survives a leader change, but the agent does not.
       // This also applies to the member promoted to start the next call.
       if (ready && !data.ready) emit({ type: 'reconnecting' });
+      const promoted = joined && !lead && data.lead;
       joined = true;
       if (!data.lead && data.ready && !ready) emit({ type: 'ready' });
       ready = data.ready;
       if (data.lead && !lead) {
         lead=true;
-        leadCall();
+        leadCall(promoted);
       }
     } else if (joined && (data?.type === 'roomAudio' || data?.type === 'roomAgent')) {
       const samples = new Int16Array(Uint8Array.from(atob(data.pcm), c=>c.charCodeAt(0)).buffer);

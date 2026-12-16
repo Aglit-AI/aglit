@@ -1366,7 +1366,10 @@ function getRuntimeModelsArchiveMapping() {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-runtime-models-'));
   const archivePath = path.join(tempRoot, archiveName);
   const tarExecutable = resolveTarExecutable();
-  const result = spawnSync(tarExecutable, ['-czf', archivePath, '-C', sourceDir, '.'], {
+  // These bundled VRMs prohibit redistribution. Exclude both from either source directory.
+  const result = spawnSync(tarExecutable, [
+    '-czf', archivePath, '--exclude=aglit.vrm', '--exclude=aglit-original.vrm', '-C', sourceDir, '.',
+  ], {
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
     env: process.env,

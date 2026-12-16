@@ -1,4 +1,4 @@
-import { CLAUDE_POOL_UNAVAILABLE, CLAUDE_SHARED_MESSAGE_PREFIX, sharedClaudeFailureText } from '../claude-shared-proxy';
+import { CLAUDE_POOL_UNAVAILABLE, CLAUDE_SHARED_MESSAGE_PREFIX, CLAUDE_SHARED_SIGN_IN_REQUIRED, sharedClaudeFailureText } from '../claude-shared-proxy';
 import type {
   AdapterInvocationContext,
   CommandSpec,
@@ -93,12 +93,16 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     if (!failure) return;
     const detail = failure.length > 1800 ? `${failure.slice(0, 1800)}…` : failure;
     const limited = LIMIT.test(detail);
+    // Keep the unacknowledged input on the existing refusal backoff. Relaunching
+    // this CLI on every recovery sweep cannot renew the owner's Aglit sign-in.
+    const needsSignIn = detail === CLAUDE_SHARED_MESSAGE_PREFIX + CLAUDE_SHARED_SIGN_IN_REQUIRED;
     return {
       providerEvent: {
         type: limited ? 'provider_quota_exceeded' : 'provider_error',
         message: `⚠️ **Claude Code ${limited ? 'reached a limit' : 'could not finish the turn'}**\n\n${detail}`,
         details: { error: detail,
-          ...(detail === CLAUDE_SHARED_MESSAGE_PREFIX + CLAUDE_POOL_UNAVAILABLE ? { code: 'model_account_wait' } : {}),
+          ...(needsSignIn ? { code: 'model_account_wait', retryAfterMs: 5 * 60_000 }
+            : detail === CLAUDE_SHARED_MESSAGE_PREFIX + CLAUDE_POOL_UNAVAILABLE ? { code: 'model_account_wait' } : {}),
           metadata: { provider: 'claude',
           providerEventType: limited ? 'provider_quota_exceeded' : 'provider_error' } },
       },

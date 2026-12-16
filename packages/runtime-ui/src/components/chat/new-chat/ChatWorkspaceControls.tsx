@@ -12,10 +12,10 @@ const DESKTOP_ONLY_CLASS = '[html[data-aglit-mobile-layout=true]_&]:hidden';
 
 /**
  * The one place that decides which chat workspace buttons a page shows: Chat,
- * Collapse/Expand Chats and Ask Oncall, in that order, with the same icons everywhere:
+ * Collapse/Expand Chats and Ask Oncall, with the same icons everywhere:
  * white buttons on the Tasks and Projects pages, dark ones over a desktop stream.
  * - Chat shows unless the page hides it (`showChat`; the new chat page has its own composer).
- * - Collapse/Expand Chats shows only while windowed chats exist.
+ * - Collapse/Expand Chats shows only while windowed chats exist and sits beside fullscreen on streams.
  * - Ask Oncall shows only when the page passes `onAskOncall` (Tasks and Projects).
  */
 export function ChatWorkspaceControls({
@@ -52,7 +52,7 @@ export function ChatWorkspaceControls({
         </button>
       ) : null}
       {hasChats ? (
-        <button type="button" onClick={toggleChatBodies} className={`${buttonClass} ${DESKTOP_ONLY_CLASS}`}
+        <button type="button" onClick={toggleChatBodies} className={`${buttonClass} ${DESKTOP_ONLY_CLASS} ${dark ? 'order-last' : ''}`}
           title={toggleLabel} aria-label={toggleLabel}>
           {anyExpanded
             ? <ChevronsDownUp className={iconClass} aria-hidden="true" />

@@ -4,6 +4,16 @@ const SESSION_VIDEO_LINK_PATTERN = /\.(?:m4v|mov|mp4|ogv|webm)(?:[?#]|$)/i;
 const SESSION_AUDIO_LINK_PATTERN = /\.(?:aac|flac|m4a|mp3|oga|ogg|wav)(?:[?#]|$)/i;
 const SESSION_IMAGE_LINK_PATTERN = /\.(?:avif|gif|jpe?g|png|webp)(?:[?#]|$)/i;
 
+// Transcript links can contain the storage hierarchy. The secure asset router
+// expects the employee and session IDs directly after /session-assets/.
+export const normalizeMarkdownSessionUri = (uri: string): string => {
+  const scheme = SESSION_ASSET_SCHEME_PATTERN.exec(uri)?.[0];
+  if (!scheme) return uri;
+  const tail = uri.slice(scheme.length);
+  const scoped = tail.replace(/^agents\/([\w-]+)\/sessions\/([\w-]+)\/(?=.)/, '$1/$2/');
+  return scoped === tail ? uri : `/session-assets/${scoped}`;
+};
+
 // A link to a session image asset renders as the image itself, so agents'
 // "[Screenshot](/session-assets/...png)" links show what they saw.
 export const isSessionImageLink = (href: string | undefined): boolean =>
@@ -12,7 +22,7 @@ export const isSessionImageLink = (href: string | undefined): boolean =>
   SESSION_IMAGE_LINK_PATTERN.test(href!);
 
 export const getSessionMediaIdentity = (href: string): string => {
-  const trimmed = href.trim();
+  const trimmed = normalizeMarkdownSessionUri(href.trim());
   const schemeTail = trimmed.replace(SESSION_ASSET_SCHEME_PATTERN, '');
   if (schemeTail !== trimmed) {
     return `/session-assets/${schemeTail.split(/[?#]/, 1)[0]}`;

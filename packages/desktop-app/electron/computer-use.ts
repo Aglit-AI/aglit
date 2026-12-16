@@ -7,7 +7,7 @@ import { PROVIDER_DEFAULT_MODEL_SELECTION } from '@aglit-ai/types';
 import { loginComputerUseCopilot, computerUseCopilotLoginState, restoreComputerUseCopilot, restoreComputerUseCopilotAccounts } from './computer-use-copilot';
 import { app, shell, systemPreferences } from 'electron';
 import { readRemoteDeviceIdentity } from '../api/src/services/remote/remote-device-identity';
-import { prepareComputerUseModelConnections, importComputerUseCodexAccount } from './computer-use-model-connection';
+import { hasCurrentCodexRegistration, matchesOriginalCodexAccount, prepareComputerUseModelConnections, importComputerUseCodexAccount } from './computer-use-model-connection';
 import { currentModelOwner, userModelConnections } from '../api/src/services/provider/user-model-connections';
 import { mountComputerUseHistoryOwner } from '../api/src/services/provider/computer-use-history-owner';
 import { prepareUserModelConnectionBroker, registerUserModelConnectionPreparation } from '../api/src/services/provider/model-connection-broker';
@@ -296,7 +296,8 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
 
   app.once('before-quit', () => { void sshTunnels(storage).stop(); });
 
-  registerUserModelConnectionPreparation(async () => {
+  registerUserModelConnectionPreparation(async hint => {
+    if (hint === 'codex' && await hasCurrentCodexRegistration(storage)) return;
     await prepareComputerUseModelConnections(storage);
     await restoreComputerUseCopilotAccounts(storage);
     const owner = await currentModelOwner(storage);
@@ -304,7 +305,7 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
     const selected = saved.preferred_connection_id;
     if (selected?.startsWith('local:copilot:'))
       await restoreComputerUseCopilot(storage);
-  });
+  }, matchesOriginalCodexAccount);
   const modelService = async () => { await prepareComputerUseModelConnections(storage); await restoreComputerUseCopilotAccounts(storage); return userModelConnections(storage); };
   const setupModel = async (connectionId: string, provider?: string, modelId?: string) => {
     await account();

@@ -10,10 +10,11 @@ import { mobileAccountServerController } from '../../on-device-computer/accountS
 import { MobileAnalyticsChoice } from './MobileAnalyticsChoice';
 import { useDevicePalette } from '../../styles/devicePalette';
 
-export function MobileAccountServerSetup({ onSaved, onDismiss, signOut }: {
+export function MobileAccountServerSetup({ onSaved, onDismiss, signOut, deleteAccount }: {
   onSaved: () => void;
   onDismiss?: () => void;
   signOut?: () => Promise<boolean>;
+  deleteAccount?: () => Promise<boolean>;
 }) {
   const palette = useDevicePalette();
   const [open, setOpen] = useState(Boolean(onDismiss));
@@ -116,6 +117,17 @@ export function MobileAccountServerSetup({ onSaved, onDismiss, signOut }: {
           {error ? <Text accessibilityRole="alert" style={{ color: palette.danger }}>{error}</Text> : null}
           <Text style={{ color: palette.secondary, fontSize: 12 }}>Leave blank to use the app’s default server: {DEFAULT_ACCOUNT_SERVER_ORIGIN}.</Text>
           {open && <MobileAnalyticsChoice disabled={busy} onSavingChange={setBusy} />}
+          {deleteAccount && <Pressable accessibilityRole="button" disabled={busy} onPress={async () => {
+            setBusy(true);
+            setError('');
+            try {
+              if (await deleteAccount()) onDismiss?.();
+            } catch {
+              setError('Deletion could not be confirmed. Check your account and billing before retrying.');
+            } finally { setBusy(false); }
+          }} style={{ paddingVertical: 14 }}>
+            <Text style={{ color: palette.danger }}>Delete account</Text>
+          </Pressable>}
           {signOut && <Pressable accessibilityRole="button" disabled={busy} onPress={async () => {
             setBusy(true);
             try { if (await signOut()) onDismiss?.(); } finally { setBusy(false); }

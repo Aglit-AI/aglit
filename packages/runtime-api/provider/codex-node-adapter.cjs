@@ -733,7 +733,7 @@ enabled = true
                     throw new Error('Prepare the authorized customer native browser runtime before writing its config');
                 computerUsePluginConfig = prepared.config;
             }
-            const nativeHistoryMcpConfig = params.nativeHistoryModelProvider ? `
+            const nativeHistoryMcpConfig = params.nativeHistoryModelProvider && !params.reuseResidentDynamicTools ? `
 [mcp_servers.aglit]
 # The authenticated Aglit SDK owns action approvals; avoid a second native prompt.
 default_tools_approval_mode = "approve"
@@ -804,7 +804,7 @@ ${modelConnectionConfig}${nativeHistoryMcpConfig}`;
             const codexConfigDir = params.env?.CODEX_XDG_CONFIG_DIR?.trim().length
                 ? params.env.CODEX_XDG_CONFIG_DIR
                 : PathManager.getCodexXdgConfigDir();
-            const configContent = this.buildConfig({
+            const configParams = {
                 shareCodexHistoryIndex: params.shareCodexHistoryIndex,
                 nativeHistoryModelProvider: params.nativeHistoryModelProvider,
                 nativeHistoryModelBaseUrl: params.nativeHistoryModelBaseUrl,
@@ -814,9 +814,21 @@ ${modelConnectionConfig}${nativeHistoryMcpConfig}`;
                 commandPath: params.mcpStandalonePath,
                 projectPath: params.sessionPath,
                 env: { ...params.env, CODEX_HOME: params.env?.CODEX_HOME || codexConfigDir },
-            });
-            ensureFileWithContent(path.join(codexHome, 'config.toml'), configContent);
-            ensureFileWithContent(path.join(codexConfigDir, 'config.toml'), configContent);
+            };
+            const writeConfig = content => {
+                ensureFileWithContent(path.join(codexHome, 'config.toml'), content);
+                ensureFileWithContent(path.join(codexConfigDir, 'config.toml'), content);
+            };
+            // Resolve both layouts before the one-shot plugin preparation is consumed.
+            // A fallback rewrites only these two configs, never reinitializes the plugin.
+            const coldConfig = this.buildConfig(configParams);
+            if (params.onColdResumeConfig && params.nativeHistoryModelProvider) {
+                const liveConfig = this.buildConfig({ ...configParams, reuseResidentDynamicTools: true });
+                params.onColdResumeConfig(() => writeConfig(coldConfig));
+                writeConfig(liveConfig);
+            } else {
+                writeConfig(coldConfig);
+            }
             ensureFileWithContent(path.join(params.env?.CODEX_HOME || codexConfigDir, 'mcp-only-guard.cjs'), CODEX_MCP_ONLY_GUARD);
             const hookHome = params.env?.CODEX_HOME || codexConfigDir;
             writeCodexLifecycleHook({ ...params.env, CODEX_HOME: hookHome });

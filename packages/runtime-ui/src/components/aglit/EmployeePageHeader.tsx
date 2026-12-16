@@ -77,6 +77,14 @@ export function EmployeePageHeader({
     && !isElectronDesktopContext() && !detectMobileEmbed();
   const chatsMenuRef = useRef<HTMLButtonElement | null>(null);
   const moreMenuRef = useRef<HTMLButtonElement | null>(null);
+  const settingsFromMenu = useRef(false);
+  const settingsOpen = useSettingsStore(state => state.isOpen);
+  React.useEffect(() => {
+    if (settingsOpen || !settingsFromMenu.current) return;
+    settingsFromMenu.current = false;
+    // The menu item no longer exists after the settings sheet closes.
+    if (document.activeElement === document.body) moreMenuRef.current?.focus({ preventScroll: true });
+  }, [settingsOpen]);
   const [moreOpen, setMoreOpen] = useState(false);
   const chatSearchRef = useRef<HTMLDivElement | null>(null);
   const chatSearchTimer = useRef<number | undefined>(undefined);
@@ -317,6 +325,7 @@ export function EmployeePageHeader({
               onClick={() => {
                 setMoreOpen(false);
                 item.run();
+                settingsFromMenu.current = useSettingsStore.getState().isOpen;
               }} />
           ))}
         </div>

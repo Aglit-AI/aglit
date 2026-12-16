@@ -1,5 +1,38 @@
 # Reusable email templates
 
+## Outbound mail limits
+
+These layouts are for requested service messages. A template does not determine
+whether the message is promotional. Do not use these senders for marketing.
+
+**Blocked for marketing - physical postal address: [REQUIRED: verified Aglit AI, Inc. mailing address].**
+This placeholder is documentation only. Never render it in an email.
+
+Before enabling promotional delivery, require a real postal address, a visible
+unsubscribe link, an HTTPS List-Unsubscribe URL and a List-Unsubscribe-Post
+header with the value List-Unsubscribe=One-Click. Authenticate the headers with
+DKIM. Accept an idempotent one-click POST without a login, persist suppression
+immediately and check it before every promotional delivery, including retries.
+A GET from a link scanner must not change preferences.
+
+## Service mail inventory
+
+The product uses Gmail for these transactional messages. Keep each message limited to the event that triggered it.
+
+| Trigger | Content and source | Recipient |
+| --- | --- | --- |
+| Email sign-in request | Login code from `email-login-shared.ts` | Address entered for sign-in |
+| Team administrator invites a member | Current and legacy invitations from `team-welcome-email.ts` | Invited member |
+| Demo or access request | Internal summary from `public-api-worker.ts` | Configured request inbox |
+| Task update or reply | Task HTML and plain text from `task-email-relay-service.ts` | Requested notification recipient or inbound thread |
+| Android pipeline failure | Failure alert from `android-pipeline-failure-email.ts` | Owner who enabled alerts |
+
+The standup layout is a template, not a mailing list. Messages composed by users
+through their own Gmail or Microsoft 365 accounts are separate from product mail.
+No promotional campaign is authorized through these senders.
+
+## Template use
+
 The shared task, invitation and reply layout lives in `aglit-task-update.html`.
 Its fragment slots are filled only by the shared `renderAglitTaskEmail` renderer,
 which owns Markdown rendering, escaped labels, links and branding. The asset is

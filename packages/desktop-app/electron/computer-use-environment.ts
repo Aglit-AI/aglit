@@ -110,10 +110,10 @@ if (!process.argv.includes('--aglit-mini-computer-cli') && (requested || install
     REMOTE_WEBHOOK_PORT: String(ports[3]), ELECTRON_BRIDGE_PORT: String(ports[4]),
   });
   if (identity) scopedComputerUseRoot = root;
-  // A Windows logon task can start the whole interactive runtime at
+  // A Windows logon task or Dev watcher can start the interactive runtime at
   // BelowNormal. Restore the default before the API, VM or provider inherits
   // that priority. Leave explicit resource limits and background jobs alone.
-  if (packaged && !development && process.platform === 'win32' && process.type === 'browser' &&
+  if ((packaged || development) && process.platform === 'win32' && process.type === 'browser' &&
       process.env.AGLIT_LOW_RESOURCE_ACTIVE !== '1') {
     try {
       if (os.getPriority() === os.constants.priority.PRIORITY_BELOW_NORMAL) {

@@ -353,7 +353,6 @@ function sourceInspectionInput(source,platform,environment,signedWindowsDesktop)
   const paths=[
     'packages/desktop-app/api/src/services/tool/shared/tool-git.ts',
     'packages/desktop-app/api/src/remote-access-server.ts',
-    'packages/desktop-app/api/src/services/core/telemetry-proxy-service.ts',
     'packages/desktop-app/electron/main.ts',
     'packages/types/schema/api.openapi.yaml',
     'packages/types/schema/runtime-api.openapi.yaml',

@@ -468,6 +468,12 @@ if (process.env.AGLIT_GITHUB_RELEASE === '1' && process.env.AGLIT_GITHUB_RELEASE
 config.extraResources = [...(config.extraResources || []), {
   from: path.resolve(__dirname, '../runtime-api/python/requirements.txt'),
   to: 'model-python-requirements.txt',
+}, ...['electron', 'react'].map(name => ({
+  from: require.resolve(name + '/package.json').replace(/package\.json$/, 'LICENSE'),
+  to: 'licenses/' + name + '/LICENSE',
+})), {
+  from: path.join(path.dirname(require.resolve('electron/package.json')), 'dist', 'LICENSES.chromium.html'),
+  to: 'licenses/electron/LICENSES.chromium.html',
 }];
 
 if (!shouldBundleDistModels) {

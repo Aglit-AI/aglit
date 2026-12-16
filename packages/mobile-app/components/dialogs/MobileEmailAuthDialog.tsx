@@ -91,10 +91,10 @@ export function MobileEmailAuthDialog({
       ? 'Verify your email'
       : 'Email';
   const subtitle = isEmailIneligible
-    ? 'Your company is not enabled yet.'
+    ? 'Email sign-in is unavailable for this address.'
     : isEmailCodeSent
       ? 'Enter the 6-digit code we emailed you.'
-      : 'Enter your corporate email to receive a one-time sign-in code.';
+      : 'Enter your email to receive a one-time sign-in code.';
 
   return (
     <MobileAppModal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
@@ -131,7 +131,7 @@ export function MobileEmailAuthDialog({
               keyboardShouldPersistTaps="handled"
             >
               <View style={styles.twoFactorInputGroup}>
-                <Text style={styles.twoFactorLabelBlue}>WORK EMAIL</Text>
+                <Text style={styles.twoFactorLabelBlue}>Email</Text>
                 <TextInput
                   style={styles.twoFactorDeviceInput}
                   value={emailAddress}
@@ -144,7 +144,7 @@ export function MobileEmailAuthDialog({
                   autoCorrect={false}
                   autoFocus={!isEmailCodeSent}
                   editable={!isSigningIn}
-                  accessibilityLabel="Work email"
+                  accessibilityLabel="Email"
                   testID="mobile-email-auth-email-input"
                   returnKeyType="send"
                   onSubmitEditing={() => {
