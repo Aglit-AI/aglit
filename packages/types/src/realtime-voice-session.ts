@@ -111,7 +111,7 @@ export type RealtimeVoiceEvent =
   | { type: 'speaking'; active: boolean }
   | { type: 'level'; value: number }
   | { type: 'output-level'; value: number }
-  | { type: 'error'; message: string };
+  | { type: 'error'; message: string; reason?: 'transport' | 'timeout' };
 
 /** OAuth call protocol shared by browser and native audio adapters. */
 export class RealtimeVoiceSession {
@@ -170,7 +170,7 @@ export class RealtimeVoiceSession {
       // A saved native chat may need its original provider owner resumed first.
       // Keep capture permission separate and allow that bounded cold startup.
       this.readyTimeout = setTimeout(
-        () => this.fail('Voice took too long to connect. Please try again.'),
+        () => this.fail('Voice took too long to connect. Please try again.', 'timeout'),
         this.environment.nativeConversation ? 60_000 : 20_000
       );
       const peer = this.environment.createPeer();
@@ -197,7 +197,7 @@ export class RealtimeVoiceSession {
           timing('peer-connected');
         }
         if (peer.connectionState === 'failed')
-          this.fail('Voice connection was lost. Tap Speak to reconnect.');
+          this.fail('Voice connection was lost. Tap Speak to reconnect.', 'transport');
       };
       const channel = peer.createDataChannel('oai-events');
       this.channel = channel;
@@ -214,7 +214,7 @@ export class RealtimeVoiceSession {
         }
       };
       channel.onclose = () => {
-        if (!this.stopped) this.fail('Voice disconnected. Tap Speak to reconnect.');
+        if (!this.stopped) this.fail('Voice disconnected. Tap Speak to reconnect.', 'transport');
       };
       const offer = await peer.createOffer();
       if (this.stopped) return;
@@ -385,10 +385,10 @@ export class RealtimeVoiceSession {
     );
   }
 
-  private fail(message: string): void {
+  private fail(message: string, reason?: 'transport' | 'timeout'): void {
     if (this.stopped) return;
     this.stop();
-    this.emit({ type: 'error', message });
+    this.emit({ type: 'error', message, reason });
   }
 
   stop(): void {

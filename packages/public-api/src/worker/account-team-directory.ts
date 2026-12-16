@@ -194,8 +194,16 @@ export class AccountTeamDirectory {
     const read = (query: string, ...args: string[]) => [...sql.exec<{ definition: string }>(query, ...args)]
       .map(row => JSON.parse(row.definition) as TeamDefinition);
     switch (operation.action) {
+      case 'get_default': {
+        const { actor } = operation;
+        if (!actor.userId || !actor.email) throw Error('Verified computer registration required');
+        // One read snapshot for the mapping and its owned team. A device
+        // listing should not queue a write transaction just to read the default.
+        return read(`SELECT definition FROM account_teams WHERE owner_user_id = ?
+          AND team_id = COALESCE((SELECT team_id FROM account_personal_teams WHERE owner_user_id = ?), ?)`,
+          actor.userId, actor.userId, personalTeamId(actor.userId));
+      }
       case 'login_personal':
-      case 'get_default':
       case 'register_personal':
       case 'migrate_personal': {
         const { actor } = operation;
@@ -213,7 +221,6 @@ export class AccountTeamDirectory {
               ? read('SELECT definition FROM account_teams WHERE owner_user_id = ?', actor.userId)
                 .find(team => team.teamName.trim().toLowerCase() === PERSONAL_TEAM_NAME.toLowerCase())
               : undefined);
-          if (operation.action === 'get_default') return existing ? [existing] : [];
           if (!existing && operation.action !== 'login_personal') {
             if (migrating) return [];
             throw Error('Sign in again to provision your default team');

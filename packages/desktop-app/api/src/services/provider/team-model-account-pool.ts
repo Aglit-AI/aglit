@@ -372,10 +372,19 @@ async function resolveTeamPoolConnection(deps: TeamPoolConnectionDependencies, n
       return cache.confirmed.snapshot;
     }
     const pending = cache.pending ??= (async () => {
-      if ((await currentEnrollmentTeam(storage, deviceId, 'required'))?.teamId !== teamId)
-        throw Error('Model Account Pool enrollment changed');
-      const snapshot = await readTeamAccountPool(deps.readOwnerToken ? await deps.readOwnerToken() : owner.token, teamId);
+      // These reads use independent device and account authorization. Never
+      // publish a pool before both finish, even if the account read wins.
+      const [roster, pool] = await Promise.allSettled([
+        currentEnrollmentTeam(storage, deviceId, 'required'),
+        (async () => readTeamAccountPool(deps.readOwnerToken ? await deps.readOwnerToken() : owner.token, teamId))(),
+      ]);
+      if (roster.status === 'rejected') throw roster.reason;
+      if (roster.value?.teamId !== teamId) throw Error('Model Account Pool enrollment changed');
+      if (pool.status === 'rejected') throw pool.reason;
+      const snapshot = pool.value;
       await assertOwner();
+      if (confirmedPools.get(storage) !== cache || getLocalSessionDeviceId() !== deviceId)
+        throw Error('Model Account Pool enrollment changed');
       cache.retry = undefined;
       return cache.confirmed = { snapshot, confirmedAt: Date.now() };
     })();

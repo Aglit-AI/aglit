@@ -36,20 +36,28 @@ export class ChatRoomVoice {
   async start(deviceId?: string) {
     if (this.stopped || this.desktop.signal.aborted) throw new Error('Shared desktop disconnected.');
     this.desktop.signal.addEventListener('abort', this.lost, { once: true });
-    let retried = false;
+    let retried = false, recoveredTransport = false;
     const lead = async () => {
       if (this.stopped || !this.room || this.agent || this.retry !== undefined) return;
       const room = this.room;
       let connected = false;
       let attempt: OAuthRealtimeVoice | undefined;
-      const failed = (message: string, timeout: boolean) => {
+      const failed = (message: string, reason?: 'timeout' | 'transport') => {
         if (this.stopped || this.agent !== attempt) return;
         this.agent = undefined;
+        const previous = this.activeCallId;
+        this.activeCallId = null;
         attempt?.stop();
-        // Retry only a timed-out handshake, never an admitted conversation,
-        // a user cancellation, an authorization failure or a rate limit.
-        if (!connected && timeout && !retried && !this.desktop.signal.aborted) {
-          retried = true;
+        // Re-negotiate only a failed media transport in the same admitted
+        // room. No replay of speech, provider errors or cancelled requests.
+        const recover = connected && reason === 'transport' && !recoveredTransport && previous;
+        if (!this.desktop.signal.aborted && (recover || (!connected && reason === 'timeout' && !retried))) {
+          if (recover) {
+            recoveredTransport = true;
+            this.emit({ type: 'reconnecting' });
+            room.reconnecting(recover);
+          } else retried = true;
+          if (this.stopped) return;
           this.retry = setTimeout(() => {
             this.retry = undefined;
             void lead();
@@ -62,7 +70,7 @@ export class ChatRoomVoice {
         attempt = new OAuthRealtimeVoice(event => {
           if (this.stopped || !attempt || this.agent !== attempt) return;
           if (event.type === 'error') {
-            failed(event.message, event.message === 'Voice took too long to connect. Please try again.');
+            failed(event.message, event.reason);
             return;
           }
           if (event.type === 'ready' && attempt.callId) {
@@ -77,7 +85,7 @@ export class ChatRoomVoice {
       } catch (cause) {
         const timeout = (cause as { body?: { category?: string } } | null)?.body?.category === 'timeout';
         failed(timeout ? 'Voice timed out. Tap Voice to reconnect.' :
-          cause instanceof Error ? cause.message : 'Unable to start Voice.', timeout);
+          cause instanceof Error ? cause.message : 'Unable to start Voice.', timeout ? 'timeout' : undefined);
       }
     };
     this.room = connectRoom(this.desktop.channel, lead, this.emit, this.lost, deviceId);
@@ -220,5 +228,6 @@ function connectRoom(channel: RTCDataChannel, leadCall: () => void,
       // teardown, but the room keeps the original mix for a fresh peer.
       get input() { return mix.stream.clone(); },
       receive:(s:MediaStream)=>publish(s,false)},
+    reconnecting:(callId:string)=>send('roomReconnecting', undefined, callId),
     ready:(callId:string)=>send('roomReady', undefined, callId)};
 }

@@ -905,10 +905,14 @@ export class TeamAccessState {
   constructor(private readonly ctx: DurableObjectState) {}
   async accountPool(team: TeamDefinition, operation: TeamAccountPoolOperation) {
     return this.ctx.storage.transaction(async transaction => {
-      const policy = await transaction.get<TeamPolicy>('policy') ?? initialTeamPolicy(team);
-      const { canManage } = applyTeamOperation(policy, team, { action: 'view', email: operation.email }) as TeamPolicyView;
       const key = 'model-account-pool:v1';
-      const settings = await transaction.get<TeamAccountPoolSettings>(key) ?? { revision: 0, accounts: [] };
+      const [savedPolicy, savedPool] = await Promise.all([
+        transaction.get<TeamPolicy>('policy'),
+        transaction.get<TeamAccountPoolSettings>(key),
+      ]);
+      const policy = savedPolicy ?? initialTeamPolicy(team);
+      const { canManage } = applyTeamOperation(policy, team, { action: 'view', email: operation.email }) as TeamPolicyView;
+      const settings = savedPool ?? { revision: 0, accounts: [] };
       const roster = new Set(team.deviceIds);
       const accounts = settings.accounts.filter(account => roster.has(account.deviceId));
       const current = { revision: settings.revision, accounts, canManage };
