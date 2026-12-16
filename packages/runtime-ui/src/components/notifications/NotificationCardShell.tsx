@@ -11,6 +11,7 @@ import { HoverScrollTitle } from '../chat/shared/HoverScrollTitle';
 import { LiquidGlass } from '../glass/LiquidGlass';
 import type { ChatScope } from './ChatScreenStage';
 import { useNotificationTodo } from './ChatTodoButton';
+import type { NotificationPreview } from '../approvalOversightModel';
 import { NotificationOriginalAsk } from './NotificationOriginalAsk';
 import { TodoChecklistButton } from '../chat/shared/TodoChecklistButton';
 
@@ -72,14 +73,14 @@ function NotificationTime({ at, loading }: { at?: string; loading?: boolean }) {
 
 /** Every card: time, then status, then identity, with the to-do button at the end of that line. */
 export function NotificationCardHeader({ title, status, at, scope, identity, error, attributes }: {
-  title: ReactNode; status: string; at?: string; scope?: ChatScope & { employeeName?: string; taskId?: string }; identity?: string; error?: string; attributes?: Record<string, string | number | undefined>;
+  title: ReactNode; status: string; at?: string; scope?: ChatScope & NotificationPreview & { taskId?: string }; identity?: string; error?: string; attributes?: Record<string, string | number | undefined>;
 }) {
   const queryIdentity = useTaskQueryIdentity(scope?.deviceId);
   const remoteNativeChat = isNativeRemoteSessionContext() && scope?.deviceId !== getNativeRemoteDeviceId();
   const canLoadChat = !remoteNativeChat || hasNativeNotificationDeviceActions();
   const chat = useQuery({
     queryKey: ['notification-header', queryIdentity.key, scope?.deviceId, scope?.employeeId, scope?.sessionId],
-    enabled: Boolean(scope) && queryIdentity.ready && canLoadChat, staleTime: 60_000, retry: false,
+    enabled: Boolean(scope) && !(scope?.employeeName && scope.model && scope.effort && validTime(at)) && queryIdentity.ready && canLoadChat, staleTime: 60_000, retry: false,
     queryFn: async ({ signal }) => {
       const { deviceId, employeeId, sessionId } = scope!;
       const response = remoteNativeChat
@@ -94,8 +95,8 @@ export function NotificationCardHeader({ title, status, at, scope, identity, err
     },
   });
   const context = chat.data?.sessionContext;
-  const model = context?.providerSettings?.chatModel;
-  const effort = context?.reasoningEffortOverride ?? context?.providerSettings?.reasoningEffort;
+  const model = scope?.model ?? context?.providerSettings?.chatModel;
+  const effort = scope?.effort ?? context?.reasoningEffortOverride ?? context?.providerSettings?.reasoningEffort;
   const effortLabel = effort === 'xhigh' ? 'Extra high' : effort && effort.charAt(0).toUpperCase() + effort.slice(1);
   const employee = scope?.employeeName?.trim() || chat.data?.agentName?.trim();
   const time = validTime(at) ?? validTime(chat.data?.lastActivity) ?? validTime(chat.data?.startTime);

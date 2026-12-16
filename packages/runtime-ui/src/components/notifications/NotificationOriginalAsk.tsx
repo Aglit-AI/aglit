@@ -13,7 +13,9 @@ import { ChatMessageSender, isDesktopRestartNotice, resolveMessageContentText, t
 import { hasAttributionHeader, readableToolMessage } from '../chat/tool-previews/readable-tool-summary';
 import type { ChatScope } from './ChatScreenStage';
 
-type AskScope = ChatScope & { taskId?: string };
+import type { NotificationPreview } from '../approvalOversightModel';
+
+type AskScope = ChatScope & NotificationPreview & { taskId?: string };
 type HistoricalScope = ChatScope & { historyHandoffId: string };
 type OriginScope = AskScope & { creation?: { taskId: string; before: number }; historyHandoffId?: string };
 type ReadChat = typeof runtimeAPI.instance.getChat;
@@ -278,9 +280,14 @@ export function useNotificationOriginalAsk(scope: AskScope) {
   const identity = useTaskQueryIdentity(deviceId);
   const client = useQueryClient();
   type Result = Awaited<ReturnType<typeof readOriginalAsk>> & { misses: number; retryDelay?: number };
-  return useQuery<Result>({
+  const text = identity.ready && scope.firstMessage && scope.requester
+    ? stripPastedTags(readMessageText(scope.firstMessage)).trim().replace(/\s+/g, ' ') : '';
+  const preview: Result | undefined = text && !hasAttributionHeader(text) && !isDesktopRestartNotice({ role: 'user', content: text }) && scope.requester
+    ? { message: { text, sender: scope.requester }, agentName: scope.employeeName, unavailable: false, misses: 0 }
+    : undefined;
+  const query = useQuery<Result>({
     queryKey: ['notification-original-message', identity.key, deviceId, employeeId, sessionId, taskId],
-    enabled: identity.ready && Boolean(deviceId && employeeId && sessionId),
+    enabled: !preview && identity.ready && Boolean(deviceId && employeeId && sessionId),
     // Cross-device reads can time out while a peer or relay is cold. Keep an
     // unavailable result as data (agentName is still useful), but treat it as
     // stale and read again shortly instead of caching the failure for a minute.
@@ -297,6 +304,7 @@ export function useNotificationOriginalAsk(scope: AskScope) {
       return { ...ask, misses, retryDelay: misses > 0 && misses < 3 ? 2_000 * misses : undefined };
     },
   });
+  return preview ? { data: preview, isError: false, isPending: false, isFetching: false } : query;
 }
 
 export function NotificationOriginalAsk({ scope }: { scope: AskScope }) {
