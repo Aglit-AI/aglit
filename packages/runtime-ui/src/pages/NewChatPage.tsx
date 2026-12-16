@@ -299,15 +299,15 @@ const getDesktopAutostartFailureRetryDelay = (failureCount: number): number =>
     Math.min(Math.max(0, failureCount - 1), DESKTOP_AUTOSTART_FAILURE_RETRY_DELAYS_MS.length - 1)
   ];
 
-const getCurrentPathChatSessionId = (): string | null => {
-  if (typeof window === 'undefined') {
-    return null;
-  }
-  const pathname = window.location.pathname || '';
-  const route = matchRemoteRoute(pathname);
-  const localChatPathMatch = /^\/chats\/([^/]+)\/?$/.exec(pathname);
-  const encodedSessionId =
-    route.page === 'chat' && route.sessionId ? route.sessionId : localChatPathMatch?.[1];
+const resolveChatSessionId = (storedSessionId: string | null): string | null => {
+  if (typeof window === 'undefined') return storedSessionId;
+  const { pathname, search } = window.location;
+  const route = matchRemoteRoute(pathname, search);
+  // On /chats the query owns the selection, including an absent sessionId.
+  // The store can still describe the previous employee during navigation.
+  if (route.routeId === 'employeeChat') return route.sessionId?.trim() || null;
+  if (storedSessionId) return storedSessionId;
+  const encodedSessionId = /^\/chats\/([^/]+)\/?$/.exec(pathname)?.[1];
   if (!encodedSessionId) {
     return null;
   }
@@ -1440,14 +1440,10 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
           .find(id => id && id !== ROOT_EMPLOYEE_ID) || ''
       : selectedAssistant?.id || selectedAssistantId || primaryAssistantId || ROOT_EMPLOYEE_ID);
   const employeeId = themedEmployeeId;
-  const activeRouteSessionId = React.useMemo(() => {
-    if (routeView !== 'chat' || !routeSessionId) {
-      return null;
-    }
-    const trimmed = routeSessionId.trim();
-    return trimmed.length > 0 ? trimmed : null;
-  }, [routeSessionId, routeView]);
-  const concreteRouteSessionId = activeRouteSessionId ?? getCurrentPathChatSessionId();
+  const activeRouteSessionId = resolveChatSessionId(
+    routeView === 'chat' ? routeSessionId?.trim() || null : null
+  );
+  const concreteRouteSessionId = activeRouteSessionId;
   React.useEffect(() => {
     writeDevNewChatDebug({
       activeRouteSessionId,
