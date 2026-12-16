@@ -1791,6 +1791,18 @@ export class TaskExecutionService {
     );
   }
 
+  /**
+   * Run a pass now that something outside the scheduler has changed whether this process may own
+   * the lease. The installed Computer Use ownership proof mounts after the scheduler has started,
+   * so the Initial pass is refused and, without this, chats interrupted by an update waited for the
+   * next poll (30 s) before their task run resumed.
+   */
+  requestSchedulerPass(reason: string): void {
+    if (this.disposed || !this.taskTruthMaintenanceTimer) return;
+    appendTaskSchedulerDebugLog('pass.requested', { reason });
+    this.scheduler.requestPass();
+  }
+
   private async claimDurableRun(runId: string, ownerId: string, leaseMs: number) {
     if (ownerId !== this.leaseOwnerId ||
         !(await this.tryOwnSchedulerLease('Claim', { runRecovery: false }))) return null;

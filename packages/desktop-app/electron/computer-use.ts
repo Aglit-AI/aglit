@@ -125,6 +125,9 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
     try {
       const releaseSchedulerOwner = await require('../api/src/services/task/computer-use-scheduler-owner.cjs').mount(profile);
       app.once('before-quit', releaseSchedulerOwner);
+      // The scheduler's Initial pass ran before this proof existed and was refused. Retry now so
+      // task chats interrupted by an update resume right after it is accepted.
+      container.resolve(TaskExecutionService).requestSchedulerPass('computer_use_scheduler_owner_mounted');
     } catch (error) {
       if (process.platform !== 'win32' || !(error instanceof Error) ||
           error.message !== 'Native Windows build custody unavailable (EPERM)') throw error;
