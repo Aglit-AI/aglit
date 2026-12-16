@@ -438,7 +438,10 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     return () => row.removeEventListener('wheel', onWheel);
   }, [showSuggestedFollowUps, suggestedFollowUpsContainer]);
   const composerRunActive = Boolean(onAbort) || activeSessionHasRun || isStreaming;
-  const shouldShowSpeakAction = !composerRunActive && shouldShowComposerVoiceAction({ voiceAvailable, hasTextDraft: hasContent, hasPendingAttachments: hasAttachment });
+  // Another participant starting Voice marks the shared chat busy. Keep
+  // Voice available beside Stop without taking over the task action.
+  const canOfferVoice = shouldShowComposerVoiceAction({ voiceAvailable, hasTextDraft: hasContent, hasPendingAttachments: hasAttachment });
+  const shouldShowSpeakAction = !composerRunActive && canOfferVoice;
   // An existing call must stay cancellable even if the account catalog refreshes,
   // a model turn starts, or a draft changes while Voice is connecting.
   const keepVoiceAction = isVoiceActive && !composerRunActive && !hasContent && !hasAttachment;
@@ -851,7 +854,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
                 onClick={openChecklist}
               />
             )}
-            {(isVoiceActive || shouldShowSpeakAction) && voiceModeButton}
+            {(isVoiceActive || canOfferVoice) && voiceModeButton}
 
             {/* Stop button or Send button */}
             {primaryActionMode === 'stop' ? (
