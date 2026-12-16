@@ -153,9 +153,84 @@ function lockRoot(root, deadline) {
   files.exclusiveDirectory(lock); const ownerFile = path.join(lock, 'owner.json'); files.exclusive(ownerFile, json({ kind: 'aglit-ios-upload-scratch-lock-v1', pid: process.pid })); const original = files.read(ownerFile), identity = dirIdent(stat(lock));
   return () => { files.unchanged(ownerFile, original); need(same(dirIdent(stat(lock)), identity) && fs.readdirSync(lock).join(',') === 'owner.json', 'scratch-admission-lock-changed'); fs.unlinkSync(ownerFile); fs.rmdirSync(lock); files.syncDirectory(root); };
 }
-function validateRecord(root, capsule, record, device, analyzerOnly) {
+// The Apple client can log transient 500s, retry internally, then report a
+// successful delivery. Keep the original terminal record. A separate, closed
+// TestFlight receipt must bind the delivery and processing to this exact scope.
+function processedUpload(receiptId, root) {
+  need(UUID.test(receiptId), 'invalid-testflight-receipt');
+  const external = path.join(os.homedir(), 'Library/Application Support/Aglit Computer Use (Staging)/Aglit AI (Staging)/pipelines/external');
+  const receipt = readBounded(path.join(external, 'receipts', receiptId + '.json'), 1024 ** 2);
+  const r = JSON.parse(receipt.bytes), attempt = path.basename(r.attemptDirectory);
+  need(r.id === receiptId && r.kind === 'command' && r.nodeKey === 'ios/testflight' &&
+    r.packageName === '@aglit-ai/mobile-app' && r.status === 'succeeded' && r.exitCode === 0 &&
+    r.executionStarted === true && r.closureConfirmed === true && UUID.test(attempt) &&
+    r.attemptDirectory === path.join(external, 'commands', receiptId, attempt) &&
+    r.verified?.targetDeviceId === r.targetDeviceId && r.verified?.sourceDeviceId === r.sourceDeviceId &&
+    r.targetDeviceId && r.sourceDeviceId, 'testflight-execution-not-confirmed');
+  const log = readBounded(path.join(r.attemptDirectory, 'log.json'), 1024 ** 2);
+  const { complete, truncated, chunks } = JSON.parse(log.bytes);
+  need(complete === true && truncated === false && Array.isArray(chunks) &&
+    chunks.every((c, i) => c.sequence === i + 1 && typeof c.text === 'string'), 'incomplete-upload-log');
+  const lines = chunks.map(c => c.text.trim());
+  const one = pattern => {
+    const matches = lines.flatMap((line, index) => {
+      const match = line.match(pattern);
+      return match ? [{ index, match }] : [];
+    });
+    need(matches.length === 1, 'ambiguous-apple-delivery');
+    return matches[0];
+  };
+  const success = one(/^UPLOAD SUCCEEDED with no errors$/);
+  const delivery = one(/^Delivery UUID: ([a-f0-9-]{36})$/i);
+  const evidence = one(/Upload scratch cleanup preserved: upload-not-verified; original evidence: (.+)$/);
+  const processed = one(/Found processed iOS build ([\d.]+) \((\d+)\)$/);
+  const finished = one(/iOS deployment complete! Version ([\d.]+) \(build (\d+)\)$/);
+  const id = path.basename(path.dirname(evidence.match[1]));
+  need(UUID.test(id) && evidence.match[1] === path.join(root, id, 'operation.json') &&
+    UUID.test(delivery.match[1].toLowerCase()) && success.index < delivery.index &&
+    delivery.index < evidence.index && evidence.index < processed.index && processed.index < finished.index &&
+    processed.match[1] === finished.match[1] && processed.match[2] === finished.match[2] &&
+    !lines.some(line => /required agreement|ERROR:\s+\[altool\.|UPLOAD FAILED/i.test(line)) &&
+    !lines.slice(success.index).some(line => /\bERROR\s*:/i.test(line)), 'unconfirmed-apple-processing');
+  return { id, source: r.sourceCommit, startedAt: r.startedAt, completedAt: r.completedAt,
+    receiptId, receiptSha256: receipt.sha256, logSha256: log.sha256, delivery: delivery.match[1],
+    version: processed.match[1], build: processed.match[2] };
+}
+function verifyProcessedTerminal(record, proof) {
+  const t = record.uploadTerminal;
+  need(proof.id === record.id && proof.source === record.source.revision &&
+    ['upload-failed', 'cleaning', 'cleanup-deferred'].includes(record.state) &&
+    t?.semanticSuccess === false && t.status === 0 && !t.error && t.signal === null &&
+    Number.isSafeInteger(t.childPid) && t.childPid > 0 && hash(json(t)) === record.uploadTerminalSha256 &&
+    Date.parse(proof.startedAt) <= Date.parse(record.createdAt) &&
+    Date.parse(record.createdAt) <= Date.parse(t.observedAt) &&
+    Date.parse(t.observedAt) <= Date.parse(proof.completedAt) &&
+    (!record.appleProcessing || same(record.appleProcessing, proof)), 'unmatched-testflight-terminal');
+}
+function inspectTestFlight(receiptId, collect) {
+  need(process.platform === 'darwin', 'native-mac-required');
+  const root = path.join(os.homedir(), '.aglit-ai/pipelines/release-artifacts/.ios-upload-scratch');
+  const deadline = Date.now() + 45000;
+  files.directory(root, true);
+  const release = lockRoot(root, deadline);
+  try {
+    const usage = inspectRoot(root, deadline);
+    const proof = processedUpload(receiptId, root), capsule = path.join(root, proof.id);
+    const record = JSON.parse(files.read(path.join(capsule, 'operation.json')).bytes);
+    const device = machine(os.homedir(), deadline);
+    validateRecord(root, capsule, record, device, false, proof);
+    need(same(dirIdent(stat(record.work)), record.workIdentity), 'original-scratch-directory-changed');
+    nativeClosed(record.work, record.owner, record.uploadTerminal.childPid, false, deadline);
+    const result = collect ? reconcileCapsule(root, capsule, device, false, deadline, false, proof)
+      : { disposition: 'verified', entries: inventory(record.work, deadline).length };
+    return { ...result, id: proof.id, version: proof.version, build: proof.build,
+      pendingBefore: usage.pending, pendingAfter: inspectRoot(root, deadline).pending };
+  } finally { release(); }
+}
+function validateRecord(root, capsule, record, device, analyzerOnly, proof) {
   need(record?.kind === 'aglit-ios-upload-scratch-v1' && record.version === 1 && UUID.test(record.id) && capsule === path.join(root, record.id) && record.work === path.join(capsule, 'work') && same(record.device, device) && record.workIdentity && record.owner?.uid === device.uid && Number.isSafeInteger(record.owner.pid) && record.owner.pid > 0 && typeof record.owner.birth === 'string' && record.owner.birth.length < 128 && /^[a-f0-9]{40}$/.test(record.source?.revision) && /^[a-f0-9]{64}$/.test(record.helperSha256), 'original-scratch-custody-unavailable');
-  if (analyzerOnly) need(expiredAnalyzer(record), 'preserve-unverified-staging-cache');
+  if (proof) verifyProcessedTerminal(record, proof);
+  else if (analyzerOnly) need(expiredAnalyzer(record), 'preserve-unverified-staging-cache');
   else need(record.uploadTerminal?.semanticSuccess === true && record.uploadTerminal.status === 0 && record.uploadTerminal.error === false && record.uploadTerminal.signal === null && Number.isSafeInteger(record.uploadTerminal.childPid) && record.uploadTerminal.childPid > 0 && hash(json(record.uploadTerminal)) === record.uploadTerminalSha256, 'original-upload-success-unavailable');
 }
 function validPlan(plan, record) {
@@ -168,11 +243,11 @@ function validPlan(plan, record) {
   }
   need(bytes <= LIMIT.payloadBytes && map.get('')?.type === 'directory' && same(map.get('').identity, record.workIdentity), 'original-scratch-intent-unavailable'); return map;
 }
-function reconcileCapsule(root, capsule, device, allowOwner, deadline, analyzerOnly = false) {
+function reconcileCapsule(root, capsule, device, allowOwner, deadline, analyzerOnly = false, proof) {
   const file = path.join(capsule, 'operation.json'); let expected = files.read(file), record = JSON.parse(expected.bytes), deleted = 0;
   const update = fields => { const next = updateOperation(capsule, record, expected, fields); record = next.record; expected = next.expected; };
   try {
-    validateRecord(root, capsule, record, device, analyzerOnly); files.directory(capsule, true);
+    validateRecord(root, capsule, record, device, analyzerOnly, proof); files.directory(capsule, true);
     const allowed = /^(?:operation\.json|delete-intent\.json|completion\.json|work|deletion-[a-f0-9-]{36}\.jsonl)$/;
     const entries = fs.readdirSync(capsule); need(entries.every(name => allowed.test(name)) && entries.filter(name => name.startsWith('deletion-')).length < 8, 'unknown-scratch-capsule-entry');
     if (!absent(record.work)) need(same(dirIdent(stat(record.work)), record.workIdentity), 'original-scratch-directory-changed');
@@ -188,7 +263,7 @@ function reconcileCapsule(root, capsule, device, allowOwner, deadline, analyzerO
     if (analyzerOnly) verifyAnalyzer(intent.entries, record);
     const current = inventory(record.work, deadline);
     for (const entry of current) { const original = plan.get(entry.relative); need(original && original.type === entry.type && same(original.identity, entry.identity) && (entry.type === 'directory' || original.sha256 === entry.sha256), 'scratch-intent-tree-changed'); }
-    update({ state: 'cleaning', deletePlanSha256: planSha256 });
+    update({ state: 'cleaning', deletePlanSha256: planSha256, ...(proof ? { appleProcessing: proof } : {}) });
     nativeClosed(record.work, record.owner, record.uploadTerminal.childPid, allowOwner, deadline);
     const journal = path.join(capsule, `deletion-${crypto.randomUUID()}.jsonl`), fd = fs.openSync(journal, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600);
     files.syncDirectory(capsule);
@@ -303,6 +378,10 @@ async function prepareUploadScratch({ sourceRoot }) {
 }
 module.exports = { prepareUploadScratch, collectUploadScratch, checkStagingUploadCapacity };
 if(require.main===module){
-  if(process.argv.length!==3||process.argv[2]!=='--collect'){console.error('Exact original scratch collection required');process.exitCode=2;}
+  if (process.argv.length === 4 && ['--inspect-testflight', '--collect-testflight'].includes(process.argv[2])) {
+    const result = inspectTestFlight(process.argv[3], process.argv[2] === '--collect-testflight');
+    console.log(JSON.stringify(result));
+    if (result.disposition === 'deferred') process.exitCode = 1;
+  } else if(process.argv.length!==3||process.argv[2]!=='--collect'){console.error('Exact original scratch collection required');process.exitCode=2;}
   else console.log(JSON.stringify(collectUploadScratch()));
 }

@@ -49,6 +49,17 @@ file timestamps inside that operation. The audit record retains the failure.
 Interrupted uploads, ambiguous zero exits and other payloads stay put.
 Allocation repeats the capacity checks. Existing upload journals are unchanged.
 
+If altool reported a transient error before a successful delivery, inspect the
+original closed TestFlight command on its Mac with
+`node scripts/deploy/ios-upload-scratch.cjs --inspect-testflight RECEIPT_UUID`.
+Use `--collect-testflight` with that same receipt only after verification.
+The helper requires a single successful delivery and exact scratch reference
+in the complete log, matching processed and finished build numbers, the
+original source and time range, and an intact zero-exit terminal record.
+It keeps that terminal record and the receipt and log digests alongside the
+delivery ID. Existing native closure and journal checks still apply. No
+upload, publication, or change to the capacity limits occurs.
+
 Cleanup requires the child PID to be absent, complete bounded
 native process and `lsof` cwd/open/mapped-file inventories, no remaining relevant
 altool/Transporter process and unchanged device/work ownership. It freezes a full

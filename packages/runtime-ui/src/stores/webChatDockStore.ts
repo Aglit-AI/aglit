@@ -210,14 +210,10 @@ const uniqueDockChats = (chats: MiniChatDescriptor[]): MiniChatDescriptor[] => {
     if (taskKey) seenTasks.add(taskKey);
     return !duplicate;
   });
-  // Dock entries are presentation state, not conversation history. Keep the
-  // newest windows while leaving older sessions available through Recent Chats.
-  // Unsaved attention pop-ups go first: they must never push out a chat the
-  // person opened, which would also drop it from the saved layout.
+  // Limit automatic pop-ups without closing windows the person opened.
   let excess = unique.length - MAX_OPEN_DOCK_CHATS;
   if (excess <= 0) return unique;
-  const kept = unique.filter(chat => !(chat.openReason === 'attention' && excess-- > 0));
-  return kept.slice(-MAX_OPEN_DOCK_CHATS);
+  return unique.filter(chat => !(chat.openReason === 'attention' && excess-- > 0));
 };
 
 const mergeOpenedDockChat = (
@@ -438,7 +434,6 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
     // Only an unsaved attention pop-up is automatic; saved cards were opened by the person.
     if (!existing || existing.openReason !== 'attention') return state;
     const chats = state.chats.filter(candidate => !sameChat(candidate, chat));
-    persistChats(chats, state.accountScopeKey);
     return { chats };
   }),
   replaceSavedChats: candidates =>
@@ -638,7 +633,7 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
         minimized: existing?.minimized ?? normalized.minimized === true,
       };
       const chats = mergeOpenedDockChat(state.chats, next);
-      persistChats(chats, state.accountScopeKey);
+      // Automatic cards are tab-local. Do not broadcast a stale layout.
       outcome = 'opened';
       return {
         chats,
@@ -779,7 +774,7 @@ if (typeof window !== 'undefined') {
       // own hydration; adopting another tab's values re-runs that hydration, which
       // writes back and ping-pongs storage between tabs indefinitely. A mounted chat
       // also keeps its openReason so a handoff is never downgraded.
-      return current
+      return current && current.openReason !== "attention"
         ? { ...current, minimized: chat.minimized, retainMinimizedBody: chat.minimized ? current.retainMinimizedBody : undefined, returnView: chat.returnView }
         : chat;
     });
