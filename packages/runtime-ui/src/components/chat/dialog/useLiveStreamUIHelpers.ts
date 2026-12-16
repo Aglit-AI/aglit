@@ -346,13 +346,13 @@ export type CollapsedPreviewClickAction =
   | 'none';
 
 export function shouldOpenCollapsedPreviewHistory(stream: LiveStream): boolean {
+  if (isTerminalStream(stream)) return false;
   if (stream.targetAvailability === 'unavailable') return true;
   // Capture completion does not mean a browser tab or app window has closed.
   // Exact target activation still enforces the original session's ownership.
   return (
     (stream.status === 'ended' || stream.status === 'error') &&
     resolveCollapsedPreviewClickAction(stream) !== 'focus-target' &&
-    resolveCollapsedPreviewClickAction(stream) !== 'open-terminal-dialog' &&
     resolveCollapsedPreviewClickAction(stream) !== 'open-desktop-fullscreen'
   );
 }
@@ -407,17 +407,21 @@ export function getVisibleCollapsedStreams({
   orderedStreams: LiveStream[];
   includeDesktopStream?: boolean;
 }): LiveStream[] {
-  const renderableStreams = orderedStreams.filter(stream => {
+  const seenUrlKeys = new Set<string>();
+  let seenTerminal = false;
+  return orderedStreams.filter(stream => {
     if (!canRenderInLiveStreamSurface(stream)) {
       return false;
     }
     if (!includeDesktopStream && isDesktopStream(stream) && !stream.registeredDeviceId) {
       return false;
     }
-    return true;
-  });
-  const seenUrlKeys = new Set<string>();
-  const dedupedStreams = renderableStreams.filter(stream => {
+    // Newest first. Older terminals remain available in the dialog tabs.
+    if (isTerminalStream(stream)) {
+      if (seenTerminal) return false;
+      seenTerminal = true;
+      return true;
+    }
     if (isDesktopStream(stream) || stream.captureTransport === 'native-screenshot-frames') {
       return true;
     }
@@ -434,7 +438,6 @@ export function getVisibleCollapsedStreams({
     seenUrlKeys.add(key);
     return true;
   });
-  return dedupedStreams;
 }
 
 export function shouldAllowPublicSidebarStreamPane({

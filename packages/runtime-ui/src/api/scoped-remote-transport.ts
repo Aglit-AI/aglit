@@ -657,13 +657,19 @@ async function requestScopedRemote<T>(
       return requestScopedRemote<T>(scope, path, method, body, options, true, transientRetry);
     }
   }
-  if (response.status === 403 && diskId) {
+  const invalidateForbiddenConnection = () => {
+    if (response.status !== 403 || !diskId) return;
     if (sessions.get(key) === pending) {
       sessions.delete(key);
       if (runtimeSessionId) revokeWarmChatRead(`email:${account}`, scope.deviceId, runtimeSessionId);
     }
     void deleteScopedConnectionCache(diskId);
-  }
+  };
+  // A device can reject an individual PTY while the chat remains readable.
+  // Only distinguish that denial after verifying the device response.
+  const terminalForbidden = response.status === 403 && !options?.protectedChatRead &&
+    /\/terminal\/sessions\/[^/]+\/(?:stream|resize|input)\/?$/.test(pathname);
+  if (!terminalForbidden) invalidateForbiddenConnection();
   let decoded: Response;
   try {
     decoded = await decodeRemoteHttpResponse(response, {
@@ -672,7 +678,12 @@ async function requestScopedRemote<T>(
       isEnvelope: isRemoteSessionEncryptedPayload,
       decrypt: envelope => { assertAccount(); return decryptRemoteSessionPayload(session.aesKey, envelope); },
     });
+    if (terminalForbidden) {
+      const denial = await decoded.clone().json().catch(() => null);
+      if (denial?.error !== 'terminal_scope_denied') invalidateForbiddenConnection();
+    }
   } catch (error) {
+    if (terminalForbidden) invalidateForbiddenConnection();
     assertAccount();
     if (!canRepairRemoteChannelRead(method, error, authRecoveryAttempted)) throw error;
     if (sessions.get(key) === pending) {

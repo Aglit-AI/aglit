@@ -6,7 +6,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { InferToolOutput, LiveStream, ToolInput, TypedToolId } from '@aglit-ai/types';
 
 import type { ExecuteToolOptions, ToolExecutionResult } from '../../../hooks/useToolsAPI';
-import { isTerminalStream, useLiveStreamStore } from '../../../stores/liveStreamStore';
+import { getLatestTerminalText, isTerminalStream, useLiveStreamStore } from '../../../stores/liveStreamStore';
 import {
   setPreferredRemoteChatSurface,
   setPreferredRemoteChatTerminalSession,
@@ -18,6 +18,7 @@ import {
 } from '../../terminal/TerminalSessionHeader';
 import { useStandaloneTerminalStream } from '../../terminal/useStandaloneTerminalStream';
 import { TerminalStreamView } from '../live-stream/LazyTerminalStreamView';
+import { hasVisibleTerminalText, loadTerminalContent } from '../live-stream/terminalLiveStreamUtils';
 import { readTerminalSnapshot } from '../live-stream/terminalSnapshotCache';
 import { useTerminalStream } from '../live-stream/useTerminalStream';
 import { ChatSurfaceDialog } from './ChatSurfaceDialog';
@@ -105,6 +106,7 @@ const disambiguateTerminalLabels = (sessions: TerminalSessionOption[]): Terminal
 type TerminalPtySurfaceProps = {
   title: string;
   launchTerminal: () => Promise<TerminalSessionDescriptor>;
+  snapshotPath?: string | null;
   selectedSession: TerminalSessionDescriptor | null;
   onSessionChange: (session: TerminalSessionDescriptor | null) => void;
   onLaunchError?: (error: Error) => void;
@@ -117,6 +119,7 @@ const TerminalPtySurface = memo(function TerminalPtySurface({
   title,
   launchTerminal,
   selectedSession,
+  snapshotPath,
   onSessionChange,
   onLaunchError,
   metadata,
@@ -201,10 +204,25 @@ const TerminalPtySurface = memo(function TerminalPtySurface({
   });
   const terminalState = isStandalone ? standaloneState : regularState;
   // Show the text the card already loaded until the PTY stream delivers its own.
-  const savedSnapshot =
+  const cachedSnapshot =
     session && !terminalState.content && !terminalState.lastChunk
       ? readTerminalSnapshot(session.sessionId, session.streamId)
       : null;
+
+  // A saved frame can outlive the PTY, including for tabs without a thumbnail.
+  const [frame, setFrame] = useState<{ path: string; text: string } | null>(null);
+  const needsFrame = terminalState.status !== 'running' && !cachedSnapshot &&
+    !terminalState.content && !terminalState.lastChunk;
+  useEffect(() => {
+    if (!needsFrame || !snapshotPath) return;
+    let cancelled = false;
+    void loadTerminalContent(snapshotPath).then(text => {
+      if (!cancelled && hasVisibleTerminalText(text)) setFrame({ path: snapshotPath, text });
+    });
+    return () => { cancelled = true; };
+  }, [needsFrame, snapshotPath]);
+  const savedSnapshot = cachedSnapshot ??
+    (needsFrame && frame && frame.path === snapshotPath ? frame.text : null);
 
   return (
     <div className="flex h-full min-h-0 w-full flex-1 flex-col bg-[#1f1f1f]">
@@ -338,6 +356,11 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
   const selectedTerminalSessionKey = terminalDescriptorKey(selectedTerminalSession);
   const fallbackTerminalSession =
     selectedTerminalSession ?? terminalSessions[0]?.descriptor ?? null;
+  const selectedStream = fallbackTerminalSession && [...liveTerminalStreams, ...availableTerminalStreams].find(
+    stream => stream.streamId === fallbackTerminalSession.streamId &&
+      (stream.sessionId || terminalSessionTargetId) === fallbackTerminalSession.sessionId
+  );
+  const snapshotPath = selectedStream ? getLatestTerminalText(selectedStream) : null;
   const selectedTerminalSelectionKey =
     selectedTerminalSessionKey ??
     terminalDescriptorKey(terminalSessions[0]?.descriptor ?? null) ??
@@ -508,7 +531,8 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
         <div className="flex h-full min-h-0 flex-col">
           {terminalHeader}
           <TerminalPtySurface
-            key={`remote-terminal-${terminalLaunchKey}`}
+            key={`remote-terminal-${terminalLaunchKey}-${selectedTerminalSelectionKey}`}
+            snapshotPath={snapshotPath}
             launchTerminal={launchTerminal}
             selectedSession={fallbackTerminalSession}
             onSessionChange={handleTerminalSessionChange}
@@ -535,7 +559,8 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
         ) : null}
         <div className="min-h-0 min-w-0 flex-1">
           <TerminalPtySurface
-            key={`remote-terminal-${terminalLaunchKey}`}
+            key={`remote-terminal-${terminalLaunchKey}-${selectedTerminalSelectionKey}`}
+            snapshotPath={snapshotPath}
             launchTerminal={launchTerminal}
             selectedSession={fallbackTerminalSession}
             onSessionChange={handleTerminalSessionChange}

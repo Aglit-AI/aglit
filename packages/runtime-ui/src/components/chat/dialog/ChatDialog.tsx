@@ -107,8 +107,6 @@ import {
 import { TaskAdmissionBanner } from '../TaskAdmissionBanner';
 import { TaskTriggerSettingsCard } from '../TaskTriggerSettingsCard';
 import { CollapsedStreamPreview } from '../live-stream/CollapsedStreamPreview';
-import { groupTerminalLiveStreams } from '../live-stream/groupTerminalLiveStreams';
-import { TerminalsGroupTile } from '../live-stream/TerminalsGroupTile';
 import { StreamPreviewTray } from '../live-stream/StreamPreviewTray';
 import { resolveEmployeeDesktopPreview } from '../../aglit/EmployeeStreamThumbnail';
 import { LiveStreamWindow } from '../live-stream/LiveStreamWindow';
@@ -7305,45 +7303,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             }
           >
             <StreamPreviewTray>
-                {groupTerminalLiveStreams(visibleCollapsedStreams).map(item => {
-                  if (item.kind === 'terminals') {
-                    // Several terminals share one tile; it opens a picker of this chat's terminals.
-                    const latest = item.latest;
-                    const groupSessionId = latest.sessionId ?? sessionIdForStreams ?? null;
-                    if (!groupSessionId) return null;
-                    const liveTargetIsLatest =
-                      !isVoiceMode &&
-                      latest.streamId === livePublicPaneStream?.streamId &&
-                      !suppressPublicStreamPaneResolved &&
-                      !isPersistentLiveStreamExpanded;
-                    return (
-                      <TerminalsGroupTile
-                        key={`${groupSessionId}:terminals`}
-                        sessionId={groupSessionId}
-                        streams={item.streams}
-                        platform={null}
-                        deviceId={effectiveRemoteDeviceId}
-                        previewImageSrc={null}
-                        emphasized={useUniversalWindowedSizing && !isMiniChatDialog}
-                        selectedStreamId={livePublicPaneStream?.streamId ?? null}
-                        allowLiveWebRtcPreview={
-                          !isVoiceMode &&
-                          !isPublicLayout &&
-                          !suppressPublicStreamPaneResolved &&
-                          !isPersistentLiveStreamExpanded
-                        }
-                        liveSurfaceTargetRef={liveTargetIsLatest ? setCollapsedLiveStreamTarget : undefined}
-                        onSelect={stream =>
-                          handleCollapsedPreviewExpand(stream.sessionId ?? groupSessionId, stream)
-                        }
-                        onOpenAudit={stream => {
-                          thumbnailOpenRequest.current += 1;
-                          setActivityDialogStream(stream);
-                        }}
-                      />
-                    );
-                  }
-                  const stream = item.stream;
+                {visibleCollapsedStreams.map(stream => {
                   const previewSessionId = stream.sessionId ?? sessionIdForStreams ?? null;
                   if (!previewSessionId) return null;
                   return (

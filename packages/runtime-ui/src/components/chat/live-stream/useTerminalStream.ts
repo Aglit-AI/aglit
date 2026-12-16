@@ -472,9 +472,10 @@ export function useTerminalStream({
             : null;
 
           if (!response.ok || !response.body) {
-            if (response.status === 404) {
+            // Retrying a denied or missing terminal makes the viewer flash.
+            if (response.status === 403 || response.status === 404) {
               receivedTerminalEnd = true;
-              setStatus('ended');
+              if (!cancelled) setStatus(response.status === 403 ? 'error' : 'ended');
               return;
             }
             throw new Error(`SSE connection failed (${response.status})`);
