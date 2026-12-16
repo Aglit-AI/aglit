@@ -28,7 +28,7 @@ type RemoteScopeState = {
   }) => void;
   setAuthReady: (authReady: boolean) => void;
   applyContext: (payload: unknown) => RemoteResolvedContext | null;
-  clearContext: (forget?: boolean) => void;
+  clearContext: () => void;
   bumpCacheEpoch: () => void;
 };
 
@@ -113,11 +113,6 @@ const readInitialRouteScope = (): {
 
 const initialRouteScope = readInitialRouteScope();
 
-// Each computer's last authenticated context for this account. Switching back to an
-// employee restores it at once, so its cached models, stream frame and lists show
-// while the new connection authenticates. Cleared with the account cache epoch.
-const contextByDevice = new Map<string, RemoteResolvedContext>();
-
 export const useRemoteScopeStore = create<RemoteScopeState>(set => ({
   cacheEpoch: 0,
   deviceId: initialRouteScope.deviceId,
@@ -138,9 +133,9 @@ export const useRemoteScopeStore = create<RemoteScopeState>(set => ({
         deviceId,
         // Readiness belongs to the old device until this device authenticates.
         authReady: false,
-        // A context without scope fields is not portable between employees. Restore
-        // only this device's own last context; otherwise wait for its response.
-        activeContext: (deviceId && contextByDevice.get(deviceId)) || null,
+        // A context without scope fields is not portable between employees. Wait for
+        // the new scope's authenticated response instead of retaining its old agent.
+        activeContext: null,
       };
     }),
   setRuntime: runtime =>
@@ -186,16 +181,8 @@ export const useRemoteScopeStore = create<RemoteScopeState>(set => ({
       if (!isContextCompatibleWithScope(normalized, nextScope)) {
         return current;
       }
-      // A failed or partial auth response carries no account. It must not erase this
-      // device's remembered context; sign-out clears it through the cache epoch.
-      const remembered = deviceId ? contextByDevice.get(deviceId) : undefined;
-      const nextContext = remembered && !normalized?.authenticatedEmail
-        ? { ...remembered, ...Object.fromEntries(Object.entries(normalized ?? {}).filter(([, value]) => value !== undefined)),
-          authenticatedEmail: remembered.authenticatedEmail }
-        : normalized;
+      const nextContext = normalized;
       appliedContext = nextContext;
-      const contextDeviceId = nextContext?.deviceId?.trim() || deviceId;
-      if (nextContext && contextDeviceId && nextContext.authenticatedEmail) contextByDevice.set(contextDeviceId, nextContext);
       if (
         current.deviceId === deviceId &&
         areContextsEqual(current.activeContext, nextContext)
@@ -210,24 +197,18 @@ export const useRemoteScopeStore = create<RemoteScopeState>(set => ({
     });
     return appliedContext;
   },
-  clearContext: (forget = false) => {
-    if (forget) contextByDevice.clear();
+  clearContext: () => {
     set(current => {
-      // Switching employees clears the context while the route changes. The
-      // selected device's own remembered context (same account; account changes
-      // clear it through the cache epoch) stays shown until its refresh lands.
-      const restored = (current.deviceId && contextByDevice.get(current.deviceId)) || null;
-      if (current.activeContext === restored) {
+      if (current.activeContext === null) {
         return current;
       }
       return {
         ...current,
-        activeContext: restored,
+        activeContext: null,
       };
     });
   },
   bumpCacheEpoch: () => {
-    contextByDevice.clear();
     set(current => ({
       ...current,
       cacheEpoch: current.cacheEpoch + 1,

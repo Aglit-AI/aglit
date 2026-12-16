@@ -88,7 +88,7 @@ export async function logoutRemoteAuthSession(params: {
     clearPublicRuntimeApiKey();
     const remoteScope = useRemoteScopeStore.getState();
     remoteScope.setAuthReady(false);
-    remoteScope.clearContext(true);
+    remoteScope.clearContext();
 
     if (typeof window === 'undefined') {
       return { enrollmentPending, signedOut: true };
