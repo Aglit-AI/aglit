@@ -513,7 +513,7 @@ export class CodexNativeConversation {
         // Empty-input Voice preparation opens the original thread, then parks
         // its registered owner without submitting a fictitious native turn.
         this.pendingTurnCompletion = true;
-        await this.completeTurn();
+        await this.completeTurn(true);
         return;
       }
       this.watchNativeChanges();
@@ -670,7 +670,7 @@ export class CodexNativeConversation {
     this.options.finish(false, true);
     return true;
   }
-  private async completeTurn(): Promise<void> {
+  private async completeTurn(voicePreparation = false): Promise<void> {
     if (this.releaseAtTurnBoundary()) return;
     if (
       this.stopped ||
@@ -730,7 +730,7 @@ export class CodexNativeConversation {
             codexHome: this.options.historyHome!, modelProvider: this.options.input.nativeModelProvider, template: this.options.memoryTemplate! }))
           .catch(() => {});
       }
-      this.emit({ type: 'turn.completed', usage: this.usage });
+      this.emit({ type: 'turn.completed', usage: this.usage, ...(voicePreparation && !completedTurnId ? { voicePreparation: true } : {}) });
       if (this.options.resident) {
         this.idle = true;
         this.stopWatchingNativeChanges();
