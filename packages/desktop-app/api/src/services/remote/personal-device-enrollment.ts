@@ -3,6 +3,7 @@ import type { FileStorageManager } from '../core/file-storage-manager';
 import { currentModelOwner } from '../provider/user-model-connections';
 import { createDesktopPublicApiClient, createBearerAuthHeaders } from '../../utils/public-api-client';
 import { readRemoteDeviceIdentity } from './remote-device-identity';
+import { followAccountRevisions } from './account-notification-revisions';
 import type { EnrollmentTeam } from './remote-client-enrollment';
 
 export type EnrolledAccountDevice = {
@@ -20,12 +21,14 @@ export type EnrolledAccountDevice = {
 type RosterOwner = Awaited<ReturnType<typeof currentModelOwner>>;
 type PendingRoster = { scope: string; devices: Promise<EnrolledAccountDevice[]>; expiresAt: number; completedAt?: number };
 // Model sync, employee tools and folder transfers read this roster for every
-// private-device channel step, which put each computer at 1-3 Public API reads
-// a second. A completed read is reused for 5 s; a removed or disabled computer
-// may stay listed that long (accepted by Allen, 2026-11-23). refreshOnce and
-// invalidateAccountDeviceRoster always force a new read, and failures are
-// never reused.
-const ROSTER_REUSE_MS = 5_000;
+// private-device channel step. It is read once and kept until it changes: the
+// account notice stream (devices_changed, a reconnect's devices_ready, a new
+// account session) drops it at once. The server does not notify for every team
+// change, so a completed read is also refetched after ROSTER_REUSE_MS (Allen,
+// 2026-12-16: stale until refresh; was 5 s polling, the largest Staging load).
+// refreshOnce and invalidateAccountDeviceRoster force a new read, and failures
+// are never reused.
+const ROSTER_REUSE_MS = 60_000;
 // Several checks force a refresh at once (health monitor, team admission, a key
 // mismatch retry). A read that finished this recently already answers them; the
 // server shares one roster snapshot per account for 30 s anyway.
@@ -69,6 +72,16 @@ export function invalidateAccountDeviceRoster(): void {
   pendingRosters.clear();
 }
 
+const rosterFollowers = new WeakSet<FileStorageManager>();
+function followRosterChanges(storage: FileStorageManager): void {
+  if (rosterFollowers.has(storage)) return;
+  rosterFollowers.add(storage);
+  // Shares this computer's one account event stream (folder sync already follows it).
+  followAccountRevisions(storage, notice => {
+    if (!notice.revision || notice.revision.topic === 'devices') invalidateAccountDeviceRoster();
+  });
+}
+
 function abortable<T>(value: Promise<T>, signal?: AbortSignal): Promise<T> {
   if (!signal) return value;
   if (signal.aborted) return Promise.reject(signal.reason);
@@ -82,6 +95,7 @@ function abortable<T>(value: Promise<T>, signal?: AbortSignal): Promise<T> {
 export async function readEnrolledAccountDevices(storage: FileStorageManager, signal?: AbortSignal,
   options: { refreshOnce?: boolean; view?: DeviceRosterView } = {}): Promise<EnrolledAccountDevice[]> {
   const owner = await currentModelOwner(storage);
+  followRosterChanges(storage);
   const view = options.view ?? 'full';
   const url = rosterUrl(view), scope = rosterScope(storage, owner, url);
   const pendingRoster = pendingRosters.get(view);
