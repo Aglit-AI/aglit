@@ -133,10 +133,12 @@ export const useChatTodo = ({
   queuedTodoRefreshInflight,
 }: UseChatTodoParams) => {
   const refreshQueuedMessages = useCallback(
-    async (targetSessionId?: string, options?: { force?: boolean; afterMutation?: boolean }) => {
+    async (targetSessionId?: string, options?: { force?: boolean; afterMutation?: boolean; onOpen?: boolean }) => {
       const activeSessionId =
         targetSessionId ?? sessionIdRef.current ?? sessionId ?? currentSession?.id ?? null;
-      const effectiveEmployeeId = currentSession?.employeeId ?? employeeId ?? null;
+      // The route ref changes before the previous conversation is detached.
+      const effectiveEmployeeId =
+        currentSession?.id === activeSessionId ? currentSession?.employeeId ?? employeeId : employeeId;
       if (!activeSessionId) {
         setQueuedMessages([]);
         setQueuedPendingCount(0);
@@ -173,17 +175,13 @@ export const useChatTodo = ({
         }
       }
       const cachedSnapshot = queuedTodoRefreshCache.get(refreshKey);
-      if (
-        forceRefresh &&
-        cachedSnapshot &&
-        Date.now() - cachedSnapshot.fetchedAt < QUEUED_TODO_FORCE_REFRESH_COOLDOWN_MS
-      ) {
+      if (cachedSnapshot) {
+        // Restore this chat on remount while revalidating an older snapshot.
         updateFromResult(cachedSnapshot.items, cachedSnapshot.pendingCount);
-        return;
-      }
-      if (cachedSnapshot && Date.now() - cachedSnapshot.fetchedAt < QUEUED_TODO_REFRESH_CACHE_MS) {
-        updateFromResult(cachedSnapshot.items, cachedSnapshot.pendingCount);
-        return;
+        const maxAge = forceRefresh
+          ? QUEUED_TODO_FORCE_REFRESH_COOLDOWN_MS
+          : QUEUED_TODO_REFRESH_CACHE_MS;
+        if (!options?.onOpen && Date.now() - cachedSnapshot.fetchedAt < maxAge) return;
       }
 
       try {
@@ -200,7 +198,7 @@ export const useChatTodo = ({
               userInitiated: true,
               persistExecution: false,
             });
-            if (!result.success || !result.data) {
+            if (!result.success || result.isError || !result.data) {
               return null;
             }
 

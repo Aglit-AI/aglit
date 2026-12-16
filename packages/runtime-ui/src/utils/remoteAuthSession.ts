@@ -1,4 +1,4 @@
-import { createPublicApiClient } from '@aglit-ai/public-api-client';
+import { createPublicApiClient, type PublicApiUserResponse } from '@aglit-ai/public-api-client';
 import { forgetSignedOutBrowserEnrollment, hasRemoteClientEnrollment } from '@aglit-ai/public-api-client/browser-device-identity';
 import { isNativeRemoteSessionContext } from '@aglit-ai/public-api-client/browser-native-bootstrap';
 import { runtimeAPI } from '../api/runtime-api';
@@ -8,6 +8,7 @@ import {
   clearPublicChatAuthSessionId,
   clearPublicChatSessionOwnerToken,
   clearPublicRuntimeApiKey,
+  clearSignedOutBrowserSessions,
   getRemotePublicApiAuthHeaders,
   getRemoteDeviceId,
   getRemoteSessionClientId,
@@ -20,13 +21,15 @@ import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 export async function logoutRemoteAuthSession(params: {
   sessionId?: string | null;
   includeUserOauth?: boolean;
-}): Promise<{ enrollmentPending: boolean; signedOut: boolean }> {
+  homeOrigin?: string;
+}): Promise<{ enrollmentPending: boolean; signedOut: boolean; revocationUnconfirmed?: boolean; cleanupFailed?: boolean }> {
   invalidateRemoteDeviceInventory();
   clearPendingDeviceApproval();
   let enrollmentPending = false;
-  const endSecuritySignOut = typeof window !== 'undefined' && getRemoteUserEmail()
-    ? runtimeAPI.beginSecuritySignOut()
-    : null;
+  let revocationUnconfirmed = false;
+  let cleanupFailed = false;
+  let browserScope: { account: string; clientInstanceId: string } | undefined;
+  let endSecuritySignOut: (() => void) | undefined;
   try {
     if (typeof window !== 'undefined') {
       const account = getRemoteUserEmail()?.trim().toLowerCase();
@@ -36,11 +39,20 @@ export async function logoutRemoteAuthSession(params: {
       if (account) {
         const clientInstanceId = getRemoteSessionClientId();
         const assertScope = runtimeAPI.captureSecurityScope();
-        if (deviceId && (getRemoteSessionToken() || hasRemoteClientEnrollment(deviceId, account))) {
+        const enrolled = Boolean(deviceId && hasRemoteClientEnrollment(deviceId, account));
+        // Revocation needs an established encrypted session. Restore the existing
+        // enrollment before the sign-out guard closes the bootstrap path.
+        if (!native && enrolled && !getRemoteSessionToken()) {
+          await runtimeAPI.repairSecurityBinding('missing_session').catch(() => false);
+          try { assertScope(); }
+          catch { return { enrollmentPending, signedOut: false }; }
+        }
+        endSecuritySignOut = runtimeAPI.beginSecuritySignOut();
+        if (deviceId && (getRemoteSessionToken() || enrolled)) {
           try {
             enrollmentPending = (await runtimeAPI.revokeSecurityEnrollment(deviceId)).teamDeliveryPending;
           } catch {
-            enrollmentPending = true;
+            revocationUnconfirmed = enrollmentPending = true;
           }
         }
         // Never clear a different account or device if the selected scope changed
@@ -50,11 +62,12 @@ export async function logoutRemoteAuthSession(params: {
         try {
           await runtimeAPI.clearSignedOutSecurityCredentials();
         } catch {
-          enrollmentPending = true;
+          cleanupFailed = enrollmentPending = true;
         }
         if (!native) {
+          browserScope = { account, clientInstanceId };
           try { await forgetSignedOutBrowserEnrollment(account, clientInstanceId); }
-          catch { enrollmentPending = true; }
+          catch { cleanupFailed = enrollmentPending = true; }
         }
       }
       // Device approval may replace the reported auth transport while the browser
@@ -72,6 +85,21 @@ export async function logoutRemoteAuthSession(params: {
       } catch {
         // Local sign-out still finishes if the first-factor endpoint is offline.
       }
+      // The homepage can have a separate host-only session. Use only its
+      // own cookies and never sign out another account on the return page.
+      if (!native && account && params.homeOrigin && params.homeOrigin !== window.location.origin) {
+        const home = createPublicApiClient({ baseUrl: params.homeOrigin, credentials: 'include' });
+        try {
+          const signal = AbortSignal.timeout(8000);
+          const { user } = await home.invoke('/users/me', {}, { signal }) as PublicApiUserResponse;
+          if (user?.email?.trim().toLowerCase() === account &&
+              getRemoteUserEmail()?.trim().toLowerCase() === account) {
+            await home.invoke('/users/me/logout', {}, { signal });
+          }
+        } catch {
+          // The homepage independently verifies the result and offers retry.
+        }
+      }
       const currentAccount = getRemoteUserEmail()?.trim().toLowerCase();
       if (currentAccount && currentAccount !== account) return { enrollmentPending, signedOut: false };
     }
@@ -86,6 +114,10 @@ export async function logoutRemoteAuthSession(params: {
     }
     clearPublicChatAuthSessionId();
     clearPublicRuntimeApiKey();
+    if (browserScope) {
+      try { clearSignedOutBrowserSessions(browserScope.account, browserScope.clientInstanceId); }
+      catch { cleanupFailed = enrollmentPending = true; }
+    }
     const remoteScope = useRemoteScopeStore.getState();
     remoteScope.setAuthReady(false);
     remoteScope.clearContext();
@@ -108,7 +140,7 @@ export async function logoutRemoteAuthSession(params: {
     } catch {
       // Native sign-out notification is best effort after the web logout.
     }
-    return { enrollmentPending, signedOut: true };
+    return { enrollmentPending, signedOut: true, revocationUnconfirmed, cleanupFailed };
   } finally {
     endSecuritySignOut?.();
   }

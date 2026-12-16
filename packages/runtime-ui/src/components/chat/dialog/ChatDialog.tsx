@@ -7514,7 +7514,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               trackChatInteraction('chat_queue_dialog_opened', {
                 source: 'chat_input',
               });
-              void refreshQueuedMessages();
+              void refreshQueuedMessages(undefined, { onOpen: true });
             },
             queueing,
             queuedMessages,

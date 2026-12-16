@@ -157,7 +157,11 @@ export async function requestPrivateDevice(deps: {
   if (currentScope !== scope) { clients.clear(); currentScope = scope; }
   // A grant is sealed to this computer. For same-owner peers use its enrolled
   // key for both bootstrap and sync, retaining normal pairing and refusal checks.
-  if (operation === 'syncProviderAccountFolder' && await deps.isOwnedPeer?.())
+  // A viewer recovery grant can be issued by the receiving computer itself.
+  // It cannot prove the sender of a handoff. Use the same enrolled device
+  // channel for the whole exchange, including preflight and return trips.
+  if ((operation === 'syncProviderAccountFolder' || operation === 'exchangeTaskReassignment') &&
+      await deps.isOwnedPeer?.())
     deps = { ...deps, nativeDeviceOnly: true };
   const { approved, recovery: viewerRecovery } = await privateDeviceClientGrant(deps, owner.ownerId);
   // A viewer recovery certificate issued by the destination cannot identify
@@ -181,7 +185,8 @@ export async function requestPrivateDevice(deps: {
   // Keep the native session slot shared with the project stream. Never substitute
   // the viewer's signing key, or start pairing to recover a background request.
   if (!native && deps.nativeDeviceOnly &&
-      (operation === 'listFolderSyncCatalog' || operation === 'openSshTunnel' || operation === 'closeSshTunnel')) {
+      (operation === 'listFolderSyncCatalog' || operation === 'openSshTunnel' || operation === 'closeSshTunnel' ||
+       operation === 'exchangeTaskReassignment')) {
     const grant = await deps.approvedClient?.(owner.ownerId);
     if (grant && matchesDevice(grant.certificate) &&
         grant.certificate.clientInstanceId === grant.identity.clientInstanceId) {

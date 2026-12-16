@@ -987,6 +987,51 @@ export const setRemoteUserEmail = (email: string | null | undefined): void => {
   }
 };
 
+// Explicit browser logout covers every device used by this client. Empty
+// scoped values tell other open tabs to discard their in-memory copies.
+export function clearSignedOutBrowserSessions(account: string, clientInstanceId: string): void {
+  if (typeof window === 'undefined' || isNativeRemoteSessionContext()) return;
+  const storage = window.localStorage;
+  const names = [REMOTE_SESSION_TOKEN_STORAGE_KEY, REMOTE_SESSION_ID_STORAGE_KEY,
+    REMOTE_SESSION_BINDING_STORAGE_KEY];
+  for (let i = storage.length - 1; i >= 0; i--) {
+    const key = storage.key(i);
+    if (!key) continue;
+    const name = names.find(candidate => key.startsWith(candidate + '.scope.v2.'));
+    if (!name) continue;
+    let scope: unknown;
+    try { scope = JSON.parse(decodeURIComponent(key.slice((name + '.scope.v2.').length))); }
+    catch { continue; }
+    if (Array.isArray(scope) && scope.length === 3 && scope[0] === account &&
+        scope[2] === clientInstanceId) storage.setItem(key, '');
+  }
+
+  if (readDesktopWebClient()?.clientInstanceId === clientInstanceId) {
+    window.sessionStorage.removeItem('aglit.desktopWeb.client.v1');
+  }
+  const storedAccount = storage.getItem(REMOTE_USER_EMAIL_STORAGE_KEY)?.trim().toLowerCase();
+  const storedClient = storage.getItem(REMOTE_SESSION_CLIENT_ID_STORAGE_KEY);
+  if (storedAccount === account) {
+    let legacyClient: unknown;
+    try { legacyClient = JSON.parse(storage.getItem(REMOTE_SESSION_BINDING_STORAGE_KEY) || 'null')?.clientInstanceId; }
+    catch { /* Ignore malformed legacy records. */ }
+    if (legacyClient === clientInstanceId) storage.removeItem(REMOTE_SESSION_BINDING_STORAGE_KEY);
+    if (storedClient === clientInstanceId) {
+      storage.removeItem(REMOTE_SESSION_TOKEN_STORAGE_KEY);
+      storage.removeItem(REMOTE_SESSION_ID_STORAGE_KEY);
+      storage.removeItem(REMOTE_SESSION_CLIENT_ID_STORAGE_KEY);
+    }
+    if (!storedClient || storedClient === clientInstanceId) storage.removeItem(REMOTE_USER_EMAIL_STORAGE_KEY);
+  }
+  const target = window as any;
+  if (getRemoteUserEmail() && getRemoteUserEmail() !== account) return;
+  if (target.__AGLIT_REMOTE_CLIENT_ID__ === clientInstanceId) delete target.__AGLIT_REMOTE_CLIENT_ID__;
+  delete target.__AGLIT_REMOTE_SESSION_TOKEN__;
+  delete target.__AGLIT_REMOTE_SESSION_ID__;
+  target.__AGLIT_REMOTE_USER_EMAIL__ = null;
+  notifyRemoteSessionCredentialsChanged(REMOTE_USER_EMAIL_STORAGE_KEY);
+}
+
 export const clearRemoteUserEmail = (): void => {
   setRemoteUserEmail(null);
 };

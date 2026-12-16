@@ -436,7 +436,8 @@ function MarketingHomePage() {
   const navigate = useNavigate();
   const { pathname, search } = useLocation();
   const loginRequested = new URLSearchParams(search).get('login') === '1';
-  const signOutReturn = new URLSearchParams(search).get('finishSignOut');
+  const signOutParams = new URLSearchParams(search);
+  const signOutReturn = signOutParams.get('finishSignOut');
   const checkSignOut = pathname === '/' && !loginRequested && (signOutReturn === '1' || signOutReturn === 'pending');
   const [endingSession, setEndingSession] = useState(false);
   const [isMobileApp, setIsMobileApp] = useState(false);
@@ -1819,7 +1820,15 @@ function MarketingHomePage() {
       {!isSignInPage && <main className="home-main relative z-10 flex flex-1 flex-col items-center px-4 pb-24 pt-24 sm:px-6 sm:pt-28">
         {checkSignOut && !authLoading && (user || authCheckUnavailable || endingSession || signOutReturn === 'pending') ? (
           <section aria-label="Sign out" className="mb-4 flex max-w-lg flex-col items-center gap-3 rounded-xl border border-black/15 bg-white p-4 text-center text-sm">
-            {signOutReturn === 'pending' ? <p role="status">Team device revocation is pending or could not be confirmed.</p> : null}
+            {signOutReturn === 'pending' && signOutParams.get('cleanup') === 'failed' ? (
+              <p role="status">Aglit couldn’t confirm removal of this browser’s local credentials.</p>
+            ) : null}
+            {signOutReturn === 'pending' && signOutParams.get('revocation') === 'unconfirmed' ? (
+              <p role="status">Aglit couldn’t confirm that the team revoked this browser’s access.</p>
+            ) : null}
+            {signOutReturn === 'pending' && !signOutParams.has('cleanup') && !signOutParams.has('revocation') ? (
+              <p role="status">Some team devices haven’t confirmed revocation yet.</p>
+            ) : null}
             {user || authCheckUnavailable || endingSession ? (
               <>
                 <p className="break-all" role="status">

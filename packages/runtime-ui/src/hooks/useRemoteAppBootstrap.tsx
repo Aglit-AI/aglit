@@ -2032,6 +2032,23 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       void verifyAccount();
     }
 
+    // A relay can return a bare 401 after sign-out. Offer the normal approval
+    // flow only for a computer in the verified account's current roster.
+    const needsBrowserApproval = async (email: string | null): Promise<boolean> => {
+      if (!email || !effectiveDeviceId || !isHostedConsole || isMobileEmbed ||
+          isNativeRemoteSessionContext() || !canPromptForRemoteLogin) return false;
+      const roster = rosterForAccount(email);
+      if (!roster) return false;
+      const [inventory, signing, encryption] = await Promise.all([
+        roster.request.catch(() => null),
+        runtimeAPI.hasSecuritySigningKey().catch(() => false),
+        runtimeAPI.hasSecurityEncryptionKey().catch(() => false),
+      ]);
+      return (!signing || !encryption) && rosterForAccount(email) === roster &&
+        Boolean(inventory?.devices.some(device => device.deviceId === effectiveDeviceId &&
+          device.enabled !== false && device.localOnly !== true));
+    };
+
     authCheckInFlightScopeRef.current = authScopeKey;
     setAuthResponseDiagnostic(null);
     const noteAuthResponse = (result: RemoteSurfaceAuthResult | null | undefined) => {
@@ -2578,7 +2595,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         return;
       }
 
-      // Only the explicit server flag for 2FA challenge. Setup reasons trigger repair in lower layers.
+      // Explicit challenges take precedence over missing-key recovery.
       const requiresTwoFactor = payload?.requiresTwoFactor === true;
       const requiresEmail = payload?.requiresEmail === true;
 
@@ -2614,6 +2631,8 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
 
       if (status === 401) {
         const accountEmail = await verifyAccount();
+        const prompt = !requiresEmail && (requiresTwoFactor ||
+          ((!payload?.reason || payload.reason === 'unknown') && await needsBrowserApproval(accountEmail)));
         if (!isCurrentAuthCheck() || recheckIfBindingWasReplaced()) return;
         // This denial belongs to the selected connection. Retain other devices'
         // dock scopes until the public account changes or a chat read revokes access.
@@ -2625,9 +2644,9 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         // An employee URL is a concrete destination. Leaving initialization set
         // keeps the shell on the loading mark after auth is missing.
         const canShowLogin = canPromptForRemoteLogin || Boolean(effectiveDeviceId);
-        setShowLoginDialog(canShowLogin && !requiresTwoFactor && !accountEmail);
-        if (accountEmail && !requiresTwoFactor) setError('This computer did not authorize the connection.');
-        setShowTwoFactorPage(canShowLogin && requiresTwoFactor && !requiresEmail);
+        setShowLoginDialog(canShowLogin && !prompt && (!accountEmail || requiresEmail));
+        if (accountEmail && !prompt && !requiresEmail) setError('This computer did not authorize the connection.');
+        setShowTwoFactorPage(canShowLogin && prompt);
         setIsAuthenticated(false);
         setRemoteRuntimeAuthReady(false);
         setIsInitializing(false);
@@ -2677,6 +2696,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       if (isAuthenticationRequiredError(authError)) {
         // A selected device's denial is not a public account logout.
         const accountEmail = await verifyAccount();
+        const prompt = await needsBrowserApproval(accountEmail);
         if (!isCurrentAuthCheck()) return;
         // This denial belongs to the selected connection. Retain other devices'
         // dock scopes until the public account changes or a chat read revokes access.
@@ -2686,8 +2706,8 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         setIsAuthenticated(false);
         setRemoteRuntimeAuthReady(false);
         setShowLoginDialog(canPromptForRemoteLogin && !accountEmail);
-        setShowTwoFactorPage(false);
-        setError(accountEmail ? 'This computer did not authorize the connection.' : null);
+        setShowTwoFactorPage(prompt);
+        setError(accountEmail && !prompt ? 'This computer did not authorize the connection.' : null);
         return;
       }
       if (isRemoteClientUpdateRequired(authError)) {
@@ -3163,7 +3183,11 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   );
 
   const handleAccountLogout = useCallback(async () => {
-    const { enrollmentPending, signedOut } = await logoutRemoteAuthSession({
+    const returnHome = !isMobileEmbed && !isNativeRemoteSessionContext() &&
+      isBrowserHostedAppHostname(window.location.hostname) && !isStandaloneServer();
+    const home = returnHome ? new URL('/', buildRemoteWorkspaceHomepageLoginUrl(window.location.href)) : null;
+    const { enrollmentPending, signedOut, revocationUnconfirmed, cleanupFailed } = await logoutRemoteAuthSession({
+      homeOrigin: home?.origin,
       sessionId: requestedSessionId,
       includeUserOauth: authenticatedAccountUsesUserOauth,
     });
@@ -3175,14 +3199,13 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     setError(enrollmentPending ? 'Signed out here. Team device revocation is pending or could not be confirmed.' : null);
     // A login redirect can silently restore the home site's separate session.
     // Never send a return route or account data on an explicit browser sign-out.
-    const returnHome = !isMobileEmbed && !isNativeRemoteSessionContext() &&
-      isBrowserHostedAppHostname(window.location.hostname) && !isStandaloneServer();
     setShowLoginDialog(!returnHome);
     setShowTwoFactorPage(false);
     invalidateRemoteUserDeviceListCache();
     useRemoteScopeStore.getState().bumpCacheEpoch();
-    if (returnHome) {
-      const home = new URL('/', buildRemoteWorkspaceHomepageLoginUrl(window.location.href));
+    if (home) {
+      if (cleanupFailed) home.searchParams.set('cleanup', 'failed');
+      if (revocationUnconfirmed) home.searchParams.set('revocation', 'unconfirmed');
       home.searchParams.set('finishSignOut', enrollmentPending ? 'pending' : '1');
       window.location.replace(home.href);
     }
