@@ -1,6 +1,37 @@
 'use strict';
 
-// Callback-owned state. Recovery reads one scoped row, never a chat transcript.
+// Run inside a single transaction. Recheck ownership and live usage after reading the log.
+function insertRecoveredUsage(database, { taskId, employeeId, sessionId, rows }) {
+  if (!Array.isArray(rows) || !rows.length) return 0;
+  // A stale provider callback can postdate a completed task. Only allow its
+  // earlier, archived requests, never the current turn or another active run.
+  const lastSample = rows.reduce((latest, row) => Math.max(latest, row.recordedAt), 0);
+  const eligible = database.prepare(`SELECT 1 FROM task_discovery_index_v3 AS task
+    WHERE task.id = ? AND task.employee_id = ? AND task.chat_session_id = ?
+      AND task.status IN ('completed', 'cancelled', 'paused', 'ready_for_review')
+      AND NOT EXISTS (SELECT 1 FROM chat_session_lifecycle
+        WHERE employee_id = task.employee_id AND session_id = task.chat_session_id
+          AND state IN ('running','awaiting_input')
+          AND NOT (task.status = 'completed' AND state = 'running' AND source = 'provider'
+            AND updated_at < ? AND updated_at > task.updated_at AND task.updated_at >= ?))
+      AND NOT EXISTS (SELECT 1 FROM task_runtime_runs
+        WHERE task_id = task.id AND state IN ('starting','running'))
+      AND NOT EXISTS (SELECT 1 FROM chat_session_model_usage
+        WHERE employee_id = task.employee_id AND session_id = task.chat_session_id)
+      AND NOT EXISTS (SELECT 1 FROM task_runtime_runs r JOIN chat_session_model_usage u
+        ON u.run_id = r.id WHERE r.task_id = task.id)`).get(
+      taskId, employeeId, sessionId, Date.now() - 72 * 60 * 60 * 1000, lastSample
+    );
+  if (!eligible) return 0;
+  const insert = database.prepare(`INSERT INTO chat_session_model_usage
+    (employee_id,session_id,thread_id,turn_id,cumulative_tokens,model,input_tokens,
+     output_tokens,cached_input_tokens) VALUES (?,?,?,?,?,?,?,?,?)`);
+  for (const row of rows) {
+    insert.run(employeeId, sessionId, row.threadId, row.turnId, row.cumulativeTokens,
+      row.model, row.inputTokens, row.outputTokens, row.cachedInputTokens);
+  }
+  return rows.length;
+}
 module.exports = function createSessionLifecycle(database, runTransaction = fn => database.transaction(fn)) {
   database.exec(`
     CREATE TABLE IF NOT EXISTS chat_session_lifecycle (
@@ -181,11 +212,16 @@ module.exports = function createSessionLifecycle(database, runTransaction = fn =
         WHERE turn.employee_id = work.employee_id AND turn.session_id = work.session_id
           AND turn.state IN ('running', 'awaiting_input'))
     ORDER BY work.activity_at DESC, work.session_id DESC LIMIT ?`);
-  const modelUsageColumns = `model, SUM(input_tokens) AS inputTokens, SUM(output_tokens) AS outputTokens,
+  // Tier is determined per request, before adding tokens across a session.
+  // Keep actual charges separate from requests needing a rate estimate.
+  const usageGroups = 'model, longContext, (provider_cost_usd IS NULL)';
+  const modelUsageColumns = `model,
+    CASE WHEN model IN ('grok-4.5','grok-4.6','grok-4.7') AND input_tokens > 200000
+      THEN 1 ELSE 0 END AS longContext, SUM(input_tokens) AS inputTokens, SUM(output_tokens) AS outputTokens,
     SUM(cached_input_tokens) AS cachedInputTokens,
     CASE WHEN COUNT(provider_cost_usd) = COUNT(*) THEN SUM(provider_cost_usd) END AS providerCostUsd`;
   const modelUsageBySession = database.prepare(`SELECT ${modelUsageColumns} FROM chat_session_model_usage
-    WHERE employee_id = ? AND session_id = ? GROUP BY model`);
+    WHERE employee_id = ? AND session_id = ? GROUP BY ${usageGroups}`);
   const putModelUsageSql = `INSERT OR IGNORE INTO chat_session_model_usage
     (employee_id, session_id, thread_id, turn_id, cumulative_tokens, run_id, model,
      input_tokens, output_tokens, cached_input_tokens, provider_cost_usd)
@@ -283,7 +319,7 @@ module.exports = function createSessionLifecycle(database, runTransaction = fn =
         GROUP BY events.employee_id, events.session_id, events.kind`),
       usage: database.prepare(`SELECT usage.employee_id AS employeeId, usage.session_id AS sessionId, ${modelUsageColumns}
         FROM chat_session_model_usage AS usage JOIN (${benchmarkSessions}) AS active USING (employee_id, session_id)
-        GROUP BY usage.employee_id, usage.session_id, model`),
+        GROUP BY usage.employee_id, usage.session_id, ${usageGroups}`),
       time: database.prepare(`SELECT turns.employee_id AS employeeId, turns.session_id AS sessionId,
         COUNT(*) AS timedTurns, SUM(MAX(0, turns.ended_at - turns.started_at - turns.waiting_ms)) AS workingMs,
         -- A reply that takes longer than an hour means nobody was there; count at most an hour of waiting per turn.
@@ -408,7 +444,7 @@ module.exports = function createSessionLifecycle(database, runTransaction = fn =
           CROSS JOIN chat_session_model_usage AS usage
             ON usage.employee_id = selected.employee_id AND usage.session_id = selected.session_id
           WHERE +usage.run_id IS NULL
-      ) SELECT task_id AS taskId, ${modelUsageColumns} FROM task_usage GROUP BY task_id, model`);
+      ) SELECT task_id AS taskId, ${modelUsageColumns} FROM task_usage GROUP BY task_id, ${usageGroups}`);
       return modelUsageByTasks.all(JSON.stringify(action === 'session.lifecycle.taskModelUsage'
         ? [{ taskId: input.taskId, ...input.chat }] : input.tasks));
     }
@@ -454,7 +490,7 @@ module.exports = function createSessionLifecycle(database, runTransaction = fn =
     }
     if (action === 'session.lifecycle.runModelUsage') {
       modelUsageByRun ??= database.prepare(`SELECT ${modelUsageColumns} FROM chat_session_model_usage
-        WHERE run_id = ? GROUP BY model`);
+        WHERE run_id = ? GROUP BY ${usageGroups}`);
       return modelUsageByRun.all(input.runId);
     }
     if (action === 'session.lifecycle.benchmarkRows') return readBenchmarkRows(input);
@@ -546,6 +582,9 @@ module.exports = function createSessionLifecycle(database, runTransaction = fn =
       return recordToolUsage(input);
     }
     if (action === 'session.lifecycle.sessionModelUsage') return modelUsageBySession.all(employeeId, sessionId);
+    if (action === 'session.lifecycle.recoverModelUsage') {
+      return runTransaction(() => insertRecoveredUsage(database, input))();
+    }
     if (action === 'session.lifecycle.modelUsage') {
       putModelUsage ??= database.prepare(putModelUsageSql);
       return putModelUsage.run({ ...input, providerCostUsd: input.providerCostUsd ?? null }).changes > 0;
@@ -610,3 +649,5 @@ module.exports = function createSessionLifecycle(database, runTransaction = fn =
     })();
   };
 };
+
+module.exports.insertRecoveredUsage = insertRecoveredUsage;
