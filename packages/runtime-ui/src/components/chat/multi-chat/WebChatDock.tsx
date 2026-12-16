@@ -166,7 +166,8 @@ function classifyChatHydrationFailure(error: unknown): ChatHydrationFailureReaso
   }
 }
 
-const OTHER_COMPUTER_MESSAGE = 'This chat is on another computer. Select its employee to open it.';
+const OTHER_COMPUTER_MESSAGE = 'This chat is on another computer.';
+const OPEN_ON_ITS_COMPUTER_LABEL = 'Open chat';
 
 function chatHydrationFailureDescription(failure: ChatHydrationFailure | null, scopeKey: string, otherComputer = false): string | undefined {
   if (!failure || failure.scopeKey !== scopeKey) return undefined;
@@ -725,6 +726,22 @@ const MiniChat = memo(function MiniChat({
     };
   }, [chat, conversation, linkedTaskId, persistedTaskTitle]);
 
+  // A chat on a computer that is not selected can refuse this browser's read. Opening it
+  // selects its computer and employee, where the read is authorized. A chat the person just
+  // opened goes there by itself; a restored one offers the same action instead.
+  const refusedOnOtherComputer = !onSelectedComputer && hydrationError === chatReadScopeKey &&
+    hydrationFailure?.scopeKey === chatReadScopeKey &&
+    (hydrationFailure.reason === 'http-401' || hydrationFailure.reason === 'http-403');
+  const openOnItsComputer = useCallback(() => onExpand(renderedChat), [onExpand, renderedChat]);
+  const openedOnItsComputer = useRef<string | null>(null);
+  useEffect(() => {
+    if (!refusedOnOtherComputer || chat.openReason !== 'explicit' ||
+        openedOnItsComputer.current === chatReadScopeKey) return;
+    openedOnItsComputer.current = chatReadScopeKey;
+    console.info('[WebChatDock] Opening chat on its computer', { deviceId: chat.deviceId, sessionId: chat.sessionId });
+    openOnItsComputer();
+  }, [refusedOnOtherComputer, chat.openReason, chat.deviceId, chat.sessionId, chatReadScopeKey, openOnItsComputer]);
+
   const agentConfigOverride = useMemo(() => {
     if (!chat.examplePhrases?.length) {
       return undefined;
@@ -849,9 +866,9 @@ const MiniChat = memo(function MiniChat({
             title={chatHydrationFailureDescription(hydrationFailure, chatReadScopeKey, !onSelectedComputer)}
             aria-description={chatHydrationFailureDescription(hydrationFailure, chatReadScopeKey, !onSelectedComputer)}
             aria-label={chatHydrationFailureDescription(hydrationFailure, chatReadScopeKey, !onSelectedComputer)
-              ? `${chatHydrationFailureDescription(hydrationFailure, chatReadScopeKey, !onSelectedComputer)} Retry loading chat.` : undefined}
-            onClick={retryHistory}>
-            Couldn't refresh this chat. Retry
+              ? `${chatHydrationFailureDescription(hydrationFailure, chatReadScopeKey, !onSelectedComputer)} ${refusedOnOtherComputer ? 'Open chat on its computer.' : 'Retry loading chat.'}` : undefined}
+            onClick={refusedOnOtherComputer ? openOnItsComputer : retryHistory}>
+            {refusedOnOtherComputer ? 'This chat is on another computer. Open chat' : "Couldn't refresh this chat. Retry"}
           </button>
         ) : null}
         {shouldRenderChatBody && hasRenderableConversation ? (
@@ -900,8 +917,8 @@ const MiniChat = memo(function MiniChat({
               ? chatHydrationFailureDescription(hydrationFailure, chatReadScopeKey, !onSelectedComputer) ?? "Couldn't load this chat."
               : undefined}
             monitor={isRuntimeInRange}
-            onRetry={retryHistory}
-            retryLabel="Retry loading chat"
+            onRetry={refusedOnOtherComputer ? openOnItsComputer : retryHistory}
+            retryLabel={refusedOnOtherComputer ? OPEN_ON_ITS_COMPUTER_LABEL : 'Retry loading chat'}
             ids={{ deviceId: chat.deviceId, employeeId: renderedChat.employeeId, sessionId: chat.sessionId }}
             className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 overflow-hidden p-5 text-center text-sm text-neutral-600"
           />
@@ -1188,8 +1205,9 @@ export function WebChatDock({
                   <LoadState
                     what="dock-saved-chat"
                     error={loadingSaved ? undefined : SAVED_CHAT_STATUS_MESSAGES[savedStatus ?? 'unavailable']}
-                    onRetry={savedStatus === 'deleted' || savedStatus === 'no-access' ? undefined : onRetryRestore}
-                    retryLabel="Retry opening saved chats"
+                    onRetry={savedStatus === 'deleted' || savedStatus === 'no-access' ? undefined
+                      : savedStatus === 'other-computer' ? () => onExpand(chat) : onRetryRestore}
+                    retryLabel={savedStatus === 'other-computer' ? OPEN_ON_ITS_COMPUTER_LABEL : 'Retry opening saved chats'}
                     className="flex flex-1 flex-col items-center justify-center gap-3 p-5 text-center"
                   />
                 )}
