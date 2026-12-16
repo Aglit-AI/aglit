@@ -292,8 +292,11 @@ const EmployeeSettingsDialogContent = memo(function EmployeeSettingsDialogConten
     return () => { current = false; };
   }, [isOpen, settingsReady, activeTab, usesCodexMemories, employeeId, skillsScope, loadAttempt, requestMemory]);
 
+  // A remote Skills read must wait for this employee's settings handshake.
+  // Otherwise a denial before pairing can stay visible after confirmation.
+  const skillsReady = settingsIdentity.ready && (!targetDeviceId || settingsReady);
   useEffect(() => {
-    if (!isOpen || !settingsIdentity.ready || activeTab !== 'skills') return;
+    if (!isOpen || !skillsReady || activeTab !== 'skills') return;
     let current = true;
     setLoadedSkillsScope(null);
     setSkillsError(null);
@@ -303,7 +306,7 @@ const EmployeeSettingsDialogContent = memo(function EmployeeSettingsDialogConten
       setSkills(value.skills); setLoadedSkillsScope(skillsScope);
     }).catch(() => { if (current) { setSkillsError('Skills are unavailable.'); setLoadedSkillsScope(skillsScope); } });
     return () => { current = false; };
-  }, [isOpen, settingsIdentity.ready, activeTab, employeeId, skillsScope, targetDeviceId, skillsAttempt]);
+  }, [isOpen, skillsReady, activeTab, employeeId, skillsScope, targetDeviceId, skillsAttempt]);
 
   // --- Learnings editing handlers ---
 
@@ -520,10 +523,11 @@ const EmployeeSettingsDialogContent = memo(function EmployeeSettingsDialogConten
   ];
 
   const tabs = allTabs;
-  const sectionLoadsIndependently = activeTab === 'memory' || activeTab === 'skills' || activeTab === 'hints' || activeTab === 'passwords';
+  const sectionLoadsIndependently = activeTab === 'memory' || activeTab === 'hints' ||
+    activeTab === 'passwords' || (activeTab === 'skills' && !targetDeviceId);
 
   const renderSkillsTab = () => {
-    if (!settingsIdentity.ready || loadedSkillsScope !== skillsScope) {
+    if (!skillsReady || loadedSkillsScope !== skillsScope) {
       return (
         <p role="status" className="py-8 text-center text-xs text-neutral-600">
           Loading skills...
@@ -635,7 +639,7 @@ const EmployeeSettingsDialogContent = memo(function EmployeeSettingsDialogConten
         {/* Overall Memories */}
         {hasOverallMemory && (
           <div className="rounded-lg border border-[var(--aglit-color-border)] bg-[var(--aglit-color-raised)] overflow-hidden">
-            <div className="px-3 py-2 border-b border-neutral-200/50 bg-neutral-100/30 flex items-center justify-between">
+            <div className="px-3 py-2 border-b border-neutral-200/50 bg-[var(--aglit-color-surface)] flex items-center justify-between">
               <span className="text-[11px] font-semibold text-neutral-700 uppercase tracking-wide">
                 General Learnings
               </span>
@@ -667,7 +671,7 @@ const EmployeeSettingsDialogContent = memo(function EmployeeSettingsDialogConten
                     value={overallEditText}
                     onChange={e => setOverallEditText(e.target.value)}
                     rows={4}
-                    className="w-full rounded-md border border-neutral-200/70 bg-neutral-50/60 px-2.5 py-1.5 text-xs text-neutral-950 focus:border-sky-400/60 focus:outline-none focus:ring-1 focus:ring-sky-500/50 resize-none"
+                    className="w-full rounded-md border border-[var(--aglit-color-border)] bg-[var(--aglit-color-raised)] px-2.5 py-1.5 text-xs text-neutral-950 focus:border-sky-400/60 focus:outline-none focus:ring-1 focus:ring-sky-500/50 resize-none"
                   />
                   <div className="flex items-center gap-2 justify-end">
                     <button
@@ -706,7 +710,7 @@ const EmployeeSettingsDialogContent = memo(function EmployeeSettingsDialogConten
         {/* App Memories */}
         {hasAppMemories && (
           <div className="rounded-lg border border-[var(--aglit-color-border)] bg-[var(--aglit-color-raised)] overflow-hidden">
-            <div className="px-3 py-2 border-b border-neutral-200/50 bg-neutral-100/30">
+            <div className="px-3 py-2 border-b border-neutral-200/50 bg-[var(--aglit-color-surface)]">
               <span className="text-[11px] font-semibold text-neutral-700 uppercase tracking-wide">
                 App Learnings
               </span>
@@ -728,7 +732,7 @@ const EmployeeSettingsDialogContent = memo(function EmployeeSettingsDialogConten
                       return (
                         <li
                           key={memory.id}
-                          className="rounded-md border border-neutral-200/50 bg-neutral-50/40 p-2"
+                          className="rounded-md border border-[var(--aglit-color-border)] bg-[var(--aglit-color-surface)] p-2"
                         >
                           {isEditing ? (
                             <div className="space-y-2">
@@ -736,7 +740,7 @@ const EmployeeSettingsDialogContent = memo(function EmployeeSettingsDialogConten
                                 value={memoryEditContent}
                                 onChange={e => setMemoryEditContent(e.target.value)}
                                 rows={2}
-                                className="w-full rounded-md border border-neutral-200/70 bg-neutral-50/60 px-2.5 py-1.5 text-xs text-neutral-950 focus:border-sky-400/60 focus:outline-none focus:ring-1 focus:ring-sky-500/50 resize-none"
+                                className="w-full rounded-md border border-[var(--aglit-color-border)] bg-[var(--aglit-color-raised)] px-2.5 py-1.5 text-xs text-neutral-950 focus:border-sky-400/60 focus:outline-none focus:ring-1 focus:ring-sky-500/50 resize-none"
                               />
                               <div className="flex items-center gap-2 justify-end">
                                 <button
@@ -794,7 +798,7 @@ const EmployeeSettingsDialogContent = memo(function EmployeeSettingsDialogConten
         {/* Website Memories */}
         {hasWebsiteMemories && (
           <div className="rounded-lg border border-[var(--aglit-color-border)] bg-[var(--aglit-color-raised)] overflow-hidden">
-            <div className="px-3 py-2 border-b border-neutral-200/50 bg-neutral-100/30">
+            <div className="px-3 py-2 border-b border-neutral-200/50 bg-[var(--aglit-color-surface)]">
               <span className="text-[11px] font-semibold text-neutral-700 uppercase tracking-wide">
                 Website Learnings
               </span>
@@ -816,7 +820,7 @@ const EmployeeSettingsDialogContent = memo(function EmployeeSettingsDialogConten
                       return (
                         <li
                           key={memory.id}
-                          className="rounded-md border border-neutral-200/50 bg-neutral-50/40 p-2"
+                          className="rounded-md border border-[var(--aglit-color-border)] bg-[var(--aglit-color-surface)] p-2"
                         >
                           {isEditing ? (
                             <div className="space-y-2">
@@ -824,7 +828,7 @@ const EmployeeSettingsDialogContent = memo(function EmployeeSettingsDialogConten
                                 value={memoryEditContent}
                                 onChange={e => setMemoryEditContent(e.target.value)}
                                 rows={2}
-                                className="w-full rounded-md border border-neutral-200/70 bg-neutral-50/60 px-2.5 py-1.5 text-xs text-neutral-950 focus:border-sky-400/60 focus:outline-none focus:ring-1 focus:ring-sky-500/50 resize-none"
+                                className="w-full rounded-md border border-[var(--aglit-color-border)] bg-[var(--aglit-color-raised)] px-2.5 py-1.5 text-xs text-neutral-950 focus:border-sky-400/60 focus:outline-none focus:ring-1 focus:ring-sky-500/50 resize-none"
                               />
                               <div className="flex items-center gap-2 justify-end">
                                 <button
@@ -929,7 +933,7 @@ const EmployeeSettingsDialogContent = memo(function EmployeeSettingsDialogConten
                   </p>
                 </div>
               </div>
-              <div className="border-t border-neutral-100 bg-neutral-50/60 px-4 py-3 sm:px-5">
+              <div className="border-t border-[var(--aglit-color-border)] bg-[var(--aglit-color-raised)] px-4 py-3 sm:px-5">
                 <EquipmentRestartButton device={device} />
                 <div className="space-y-2 text-[11px] text-neutral-600">
                   {specs.map(spec => (
@@ -1014,7 +1018,7 @@ const EmployeeSettingsDialogContent = memo(function EmployeeSettingsDialogConten
           </div>
         </div>
 
-        <div className="min-w-0 space-y-2">
+        <div className="min-w-0 space-y-2 [&_[role=alert]]:text-[var(--aglit-color-danger)]">
           {settingsReady && error && (
             <div className="rounded-lg border border-[var(--aglit-color-danger)] bg-[var(--aglit-color-surface)] px-3 py-2 text-xs text-[var(--aglit-color-danger)]">
               {error}
@@ -1030,7 +1034,7 @@ const EmployeeSettingsDialogContent = memo(function EmployeeSettingsDialogConten
                 <p>Enter the six-digit code shown on {agentDisplayName}’s computer.</p>
                 <OneTimeCodeField inputId="employee-settings-code" label="Security code" value={code}
                   onChange={value => setCode(value.replace(/\D/g, ''))}
-                  resendLabel="New code" resendPendingLabel="Requesting code…"
+                  resendLabel="Retry pairing" resendPendingLabel="Retrying…"
                   onResend={() => {
                     pairing.submit(null);
                     pairOnRetry.current = true;
