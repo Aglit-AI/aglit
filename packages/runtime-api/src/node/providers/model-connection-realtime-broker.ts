@@ -155,9 +155,13 @@ export function createModelConnectionRealtimeBroker(deps: {
           body: JSON.stringify(body),
         });
         mark('response');
-        await live(account);
         abort.signal.throwIfAborted();
+        // A successful answer stays private until the final live check below.
+        // Reading the bounded body between two serial roster lookups was
+        // exhausting the offer deadline even after a successful response.
         if (!response.ok) {
+          await live(account);
+          abort.signal.throwIfAborted();
           const reader = response.body?.getReader();
           let details = '';
           try { if (reader) for (;;) { const value = await reader.read(); if (value.done) break;
@@ -207,6 +211,7 @@ export function createModelConnectionRealtimeBroker(deps: {
         try { for (;;) { const value = await reader.read(); if (value.done) break;
           size += value.value.length; if (size > 65536) throw Error('Invalid native answer'); answer.push(value.value); }
         } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
+        mark('answer-validation');
         await live(account);
         abort.signal.throwIfAborted();
         const sdp = Buffer.concat(answer).toString('utf8'); if (!sdp.startsWith('v=0')) throw Error('Invalid native answer');
