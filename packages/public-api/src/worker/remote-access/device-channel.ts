@@ -126,9 +126,19 @@ export function openDeviceChannel(
   socket.accept();
   const inFlight = new Map<number, AbortController>();
   let open = true;
+  const shutdown = () => {
+    open = false;
+    for (const controller of inFlight.values()) controller.abort();
+    inFlight.clear();
+  };
   const send = (message: unknown) => {
     if (!open) return;
-    try { socket.send(JSON.stringify(message)); } catch { open = false; }
+    try {
+      socket.send(JSON.stringify(message));
+    } catch {
+      shutdown();
+      try { socket.close(1000, 'Device channel send failed'); } catch { /* Already closed. */ }
+    }
   };
 
   const run = async (message: RequestMessage) => {
@@ -157,6 +167,12 @@ export function openDeviceChannel(
       } as RequestInit);
       carryClientEdgeLocation(upgrade, request);
       const response = await dispatch(request);
+      // An abort during dispatch predates the reader's abort listener. Dispose
+      // even when the device ignored cancellation and returned a body late.
+      if (controller.signal.aborted) {
+        void response.body?.cancel().catch(() => {});
+        return;
+      }
       const responseHeaders: [string, string][] = [];
       // Cookies cannot cross the socket; credentials they carry stay on the HTTP handshake.
       response.headers.forEach((value, name) => {
@@ -166,15 +182,27 @@ export function openDeviceChannel(
         headers: responseHeaders });
       if (response.body && !NULL_BODY_STATUSES.has(response.status)) {
         const reader = response.body.getReader();
-        controller.signal.addEventListener('abort', () => { void reader.cancel().catch(() => {}); });
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done || !open || controller.signal.aborted) break;
-          for (let offset = 0; offset < value.byteLength; offset += CHUNK_BYTES)
-            send({ t: 'chunk', id: message.id, data: toBase64(value.subarray(offset, offset + CHUNK_BYTES)) });
+        const cancel = () => { void reader.cancel().catch(() => {}); };
+        // Sending the headers may itself have closed the channel.
+        if (controller.signal.aborted) cancel();
+        else controller.signal.addEventListener('abort', cancel, { once: true });
+        let complete = false;
+        try {
+          while (!controller.signal.aborted) {
+            const { done, value } = await reader.read();
+            if (done) { complete = true; break; }
+            for (let offset = 0; offset < value.byteLength; offset += CHUNK_BYTES) {
+              if (controller.signal.aborted) return;
+              send({ t: 'chunk', id: message.id, data: toBase64(value.subarray(offset, offset + CHUNK_BYTES)) });
+            }
+          }
+        } finally {
+          controller.signal.removeEventListener('abort', cancel);
+          if (!complete && !controller.signal.aborted) cancel();
+          reader.releaseLock();
         }
       }
-      send({ t: 'end', id: message.id });
+      if (!controller.signal.aborted) send({ t: 'end', id: message.id });
     } catch (error) {
       if (!controller.signal.aborted) {
         const status = (error as { status?: number } | null)?.status;
@@ -187,8 +215,9 @@ export function openDeviceChannel(
   };
 
   socket.addEventListener('message', event => {
+    if (!open) return;
     const message = parseMessage(event.data);
-    if (!message) { open = false; socket.close(1008, 'Invalid channel message'); return; }
+    if (!message) { shutdown(); socket.close(1008, 'Invalid channel message'); return; }
     if (message.t === 'cancel') { inFlight.get(message.id)?.abort(); return; }
     if (inFlight.has(message.id)) return;
     if (inFlight.size >= MAX_IN_FLIGHT) {
@@ -197,11 +226,6 @@ export function openDeviceChannel(
     }
     void run(message);
   });
-  const shutdown = () => {
-    open = false;
-    for (const controller of inFlight.values()) controller.abort();
-    inFlight.clear();
-  };
   socket.addEventListener('close', shutdown);
   socket.addEventListener('error', shutdown);
 
