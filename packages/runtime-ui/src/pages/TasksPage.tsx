@@ -2234,6 +2234,10 @@ export const TasksPage = React.memo(function TasksPage({ active = true, showWork
   const taskDeviceId = employeeDirectory.collectionScope.deviceId || routeTaskDeviceId;
   const taskEmployeeId = employeeDirectory.collectionScope.employeeId || routeTaskEmployeeId;
   const employeeSelectionKey = JSON.stringify([taskDeviceId, employeeScopeId, taskEmployeeId]);
+  // The selected employee's chats live on its own computer. Reading every computer
+  // with this employee id only drew 404s elsewhere, and on the phone those reads held
+  // the shared native queue until other employees' task lists timed out.
+  const taskEmployeeChatScope = taskDeviceId ? { employeeScope: { deviceId: taskDeviceId } } : {};
   const employeeSelection = useTasksSurfaceStore(state => state.employeeSelection);
   const setEmployeeSelection = useTasksSurfaceStore(state => state.setEmployeeSelection);
   const userPickedEmployeeRef = React.useRef(false);
@@ -2689,6 +2693,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true, showWork
       taskSessionHistoryLoadKeyRef.current = requestKey;
       void loadRecentConversations(TASK_SESSION_HISTORY_LIMIT, taskEmployeeId, 0, {
         force: taskSummaries.length === 0,
+        ...taskEmployeeChatScope,
       }).catch(error => {
         taskSessionHistoryLoadKeyRef.current = null;
         console.warn('[TasksPage] Failed to load task chat session summaries:', error);
@@ -2822,6 +2827,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true, showWork
       taskStreamingRefreshLastKeyRef.current = taskStreamingRefreshKey;
       void loadRecentConversations(TASK_SESSION_HISTORY_LIMIT, taskEmployeeId, 0, {
         force: true,
+        ...taskEmployeeChatScope,
       }).catch(error => {
         console.warn(
           '[TasksPage] Failed to refresh task session summaries after stream update:',
@@ -3021,6 +3027,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true, showWork
       taskEmployeeId && sessionHistoryMatchesCollection
         ? loadRecentConversations(TASK_SESSION_HISTORY_LIMIT, taskEmployeeId, 0, {
             force: true,
+            ...taskEmployeeChatScope,
           })
         : Promise.resolve({ success: true }),
     ]);
