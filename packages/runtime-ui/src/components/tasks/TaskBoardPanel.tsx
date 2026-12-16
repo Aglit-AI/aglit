@@ -761,15 +761,15 @@ function TaskColumnTotals({ items }: { items: P1ChatConversationSummary[] }) {
     if (typeof cost === 'number' && Number.isFinite(cost) && cost >= 0) {
       estimatedCost += cost;
       hasCost = true;
-    } else if (usage) {
+    } else {
       costComplete = false;
     }
   }
-  if (!isModelCostVisible() || !hasCost || !costComplete) return null;
+  if (!isModelCostVisible() || !hasCost) return null;
   return (
-    <span className="flex items-center gap-1 text-xs font-normal tabular-nums text-neutral-500" title="Estimated model cost (USD)">
+    <span className="flex items-center gap-1 text-xs font-normal tabular-nums text-neutral-500" title={costComplete ? "Estimated model cost (USD)" : "Estimated cost for tasks with recorded prices (USD)"}>
       <Database className="size-3" aria-hidden="true" />
-      <span className="sr-only">Estimated model cost: </span>{formatUsageCost(estimatedCost)}
+      <span className="sr-only">Estimated model cost: </span>{formatUsageCost(estimatedCost)}{costComplete ? null : ' (partial)'}
     </span>
   );
 }
@@ -968,9 +968,6 @@ export function TaskBoardPanel({
       items: column.id === pendingMove.destination ? [pendingMove.summary, ...remaining] : remaining,
     };
   }) : derivedColumns;
-  // Badges count the cards in each filtered column, including optimistic
-  // moves. Report partial coverage once for the entire board.
-  const boardStatus = loading ? 'Loading tasks' : !countsReady ? 'Counts include only loaded tasks' : null;
   const visibleColumnIdSet = React.useMemo(
     () => (visibleColumnIds ? new Set(visibleColumnIds.map(getTaskBoardColumnId)) : null),
     [visibleColumnIds]
@@ -1187,10 +1184,10 @@ export function TaskBoardPanel({
           </div>
         </div>
       ) : null}
-      {boardStatus ? (
+      {loading ? (
         <div role="status" className="mb-3 flex min-h-9 shrink-0 items-center gap-2 rounded-lg border border-neutral-200 bg-white/95 px-3 text-xs font-semibold text-neutral-500 shadow-sm backdrop-blur">
-          {loading ? <Loader2 aria-hidden="true" className="h-3.5 w-3.5 animate-spin" /> : null}
-          <span>{boardStatus}</span>
+          <Loader2 aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />
+          <span>Loading tasks</span>
         </div>
       ) : null}
       {isPhone && visibleColumns.length > 0 ? (
