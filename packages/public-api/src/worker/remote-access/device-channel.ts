@@ -8,6 +8,7 @@
  */
 
 import { carryClientEdgeLocation } from './client-edge-location';
+import { createChannelSessionHold, runWithChannelSessionHold } from './channel-session-hold';
 
 export const DEVICE_CHANNEL_PATH = '/remote-access/api/channel';
 export const DEVICE_CHANNEL_PROTOCOL = 'aglit-channel-v1';
@@ -142,6 +143,8 @@ export function openDeviceChannel(
   };
 
   // receivedAt is when the socket delivered the message, so channel_queue shows any wait before work starts.
+  // This socket's proven sign-ins (Staging and Dev only; see channel-session-hold).
+  const sessionHold = createChannelSessionHold();
   const run = async (message: RequestMessage, receivedAt: number) => {
     const startedAt = Date.now();
     const controller = new AbortController();
@@ -168,7 +171,7 @@ export function openDeviceChannel(
         signal: controller.signal,
       } as RequestInit);
       carryClientEdgeLocation(upgrade, request);
-      const response = await dispatch(request);
+      const response = await runWithChannelSessionHold(sessionHold, () => dispatch(request));
       const dispatchedAt = Date.now();
       // An abort during dispatch predates the reader's abort listener. Dispose
       // even when the device ignored cancellation and returned a body late.

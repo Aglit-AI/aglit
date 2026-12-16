@@ -7,6 +7,7 @@ import type { NativeGoogleFailure } from '../auth/native-builtin-context';
 import { createRemoteJWKSet, customFetch, jwtVerify } from 'jose';
 import { accountPasskeyId, accountPasskeyPolicy, accountSessionCutoff, passkeyRequest, type AccountPasskeyPolicy, type PasskeyEnv, type SessionActivity } from './passkey-service';
 import { readAccountSession, revokeAccountSession, type SessionAuthorityEnv } from './session-authority';
+import { forgetChannelSessions, heldChannelSession, holdChannelSession } from '../worker/remote-access/channel-session-hold';
 import type { User } from '@aglit-ai/types';
 import type { KVNamespace } from '@cloudflare/workers-types';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'crypto';
@@ -1741,6 +1742,13 @@ export class AuthorizationService {
     if (!signedSession) {
       return null;
     }
+    // Only the full default check is held, and only within one Staging/Dev channel socket.
+    const environment = this.passkeyEnv?.ENVIRONMENT;
+    const holdable = !options.allowUnverifiedPasskey && !options.readPasskeyPolicy;
+    if (holdable) {
+      const held = heldChannelSession<AuthSession>(environment, sessionId);
+      if (held) return { ...held };
+    }
     const authority = this.passkeyEnv?.SESSION_AUTHORITY;
     if (authority) {
       // These fresh reads are independent: run them together, where each used to wait for
@@ -1771,6 +1779,7 @@ export class AuthorizationService {
         return null;
       }
       if (!options.allowUnverifiedPasskey) await this.observeSession(signedSession);
+      if (holdable) holdChannelSession(environment, sessionId, signedSession);
       return signedSession;
     }
     if (await this.timeSessionRead('revocation', () => this.handoffParentRevoked(signedSession))) {
@@ -1803,6 +1812,7 @@ export class AuthorizationService {
       return signedSession;
     }
     cacheSessionValidation(this.sessions, signedSession);
+    if (holdable) holdChannelSession(environment, sessionId, signedSession);
     return signedSession;
   }
 
@@ -1889,6 +1899,7 @@ export class AuthorizationService {
     try {
       const canonicalSessionId = this.canonicalSessionId(sessionId);
       evictSessionValidation(this.sessions, canonicalSessionId);
+      forgetChannelSessions();
       if (this.passkeyEnv?.SESSION_AUTHORITY) {
         await revokeAccountSession(this.passkeyEnv.SESSION_AUTHORITY, canonicalSessionId);
         // Complete the existing legacy revoke/cache path too; older workers
