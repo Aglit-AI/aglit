@@ -1,4 +1,8 @@
+import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
+import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { container } from 'tsyringe';
+import { PathManager } from '../../utils/path-manager';
+import { recoverCodexUsage } from './recover-codex-usage';
 import type { FileStorageManager } from '../core/file-storage-manager';
 
 export type TaskSessionLifecycle = {
@@ -55,10 +59,18 @@ export function recordSessionModelUsage(input: {
 export type ModelUsageRow = {
   model: string | null; inputTokens: number; outputTokens: number; cachedInputTokens: number | null;
   providerCostUsd?: number | null;
+  longContext?: number;
 };
 
 // Standard USD per million [input, cached input, output]. https://developers.openai.com/api/docs/pricing/
 export const USD_PER_MILLION_TOKENS: ReadonlyMap<string, readonly [number, number, number]> = new Map([
+  // https://docs.x.ai/developers/models/grok-4.7 (and 4.5, 4.6)
+  ['grok-4.5', [2, 0.30, 6]],
+  ['grok-4.6', [2, 0.50, 6]],
+  ['grok-4.7', [2, 0.50, 6]],
+  // https://platform.claude.com/docs/en/about-claude/pricing
+  // Only a fallback for historical events without a provider charge.
+  ['claude-opus-5-5', [4, 0.20, 20]],
   ['gpt-6.3-astra', [8, 0.40, 40]],
   ['gpt-6.2-astra', [8, 0.40, 40]],
   ['gpt-6.2-sol', [2, 0.10, 10]],
@@ -103,7 +115,7 @@ export function summarizeModelUsage(rows: ModelUsageRow[]) {
     inputTokens += row.inputTokens;
     outputTokens += row.outputTokens;
     if (row.cachedInputTokens !== null) cachedInputTokens = (cachedInputTokens ?? 0) + row.cachedInputTokens;
-    if (row.model) models.push(row.model);
+    if (row.model && !models.includes(row.model)) models.push(row.model);
     if (row.providerCostUsd != null) {
       estimatedCostUsd += row.providerCostUsd;
       continue;
@@ -114,7 +126,9 @@ export function summarizeModelUsage(rows: ModelUsageRow[]) {
       continue;
     }
     const cached = Math.min(row.inputTokens, row.cachedInputTokens ?? 0);
-    estimatedCostUsd += ((row.inputTokens - cached) * rates[0] + cached * rates[1] + row.outputTokens * rates[2]) / 1_000_000;
+    const multiplier = row.longContext ? 2 : 1;
+    estimatedCostUsd += multiplier *
+      ((row.inputTokens - cached) * rates[0] + cached * rates[1] + row.outputTokens * rates[2]) / 1_000_000;
   }
   return { inputTokens, outputTokens, cachedInputTokens, estimatedCostUsd: costEstimateComplete ? estimatedCostUsd : null, models };
 }
@@ -137,6 +151,48 @@ export async function readTaskListCardFacts(tasks: TaskUsageSource[], scope?: {
     incidentSeverities: [...(highSeverity ? ['high'] : []), ...(lowSeverity ? ['low'] : [])],
   }]));
 }
+const checked = new Map<string, number>();
+const pending = new Map<string, Required<TaskUsageSource>>();
+let draining = false;
+
+// Serialize disk reads outside the storage worker and never block board pagination.
+function scheduleMissingUsage(tasks: TaskUsageSource[], grouped: Map<string, ModelUsageRow[]>) {
+  const now = Date.now();
+  for (const { taskId, employeeId, sessionId } of tasks) {
+    if (!employeeId || !sessionId || grouped.has(taskId) || pending.size >= 2048) continue;
+    const key = JSON.stringify([taskId, employeeId, sessionId]);
+    if ((checked.get(key) ?? 0) > now) continue;
+    pending.set(key, { taskId, employeeId, sessionId });
+  }
+  if (draining || !pending.size) return;
+  draining = true;
+  void drainMissingUsage().catch(error => console.warn('[Task usage] Recovery failed', error))
+    .finally(() => { draining = false; });
+}
+
+async function drainMissingUsage() {
+  const deviceId = getLocalSessionDeviceId();
+  if (!deviceId) return;
+  const storage = container.resolve<FileStorageManager>('StorageManager');
+  for (const [key, chat] of pending) {
+    pending.delete(key);
+    checked.set(key, Date.now() + 3_600_000);
+    if (checked.size > 4096) checked.delete(checked.keys().next().value!);
+    try {
+      const directory = employeeStoragePath(PathManager.getUserDataPath(), chat.employeeId, 'sessions', chat.sessionId);
+      const rows = await recoverCodexUsage(directory, chat, deviceId);
+      if (rows.length) {
+        await storage.taskRuntime('session.lifecycle.recoverModelUsage', { ...chat, rows });
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        console.warn('[Task usage] Cannot recover task', chat.taskId, (error as Error).name);
+      }
+    }
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+}
+
 export async function readTaskListModelUsage(tasks: TaskUsageSource[]) {
   const grouped = new Map<string, ModelUsageRow[]>();
   if (tasks.length) {
@@ -149,6 +205,7 @@ export async function readTaskListModelUsage(tasks: TaskUsageSource[]) {
       else grouped.set(row.taskId, [row]);
     }
   }
+  scheduleMissingUsage(tasks, grouped);
   return new Map(Array.from(grouped, ([taskId, rows]) => [taskId, summarizeModelUsage(rows)] as const));
 }
 

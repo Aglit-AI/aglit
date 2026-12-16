@@ -6,7 +6,7 @@ import { projectApprovalOversight } from '../services/task/approval-oversight-pr
 
 type Scope = NonNullable<RemoteAccessRequest['authorizedApprovalOversight']>;
 const HELD_APPROVAL_MESSAGE = 'This task or chat is on hold. Open the original chat to review it.';
-const DISCONNECTED_APPROVAL_MESSAGE = 'This tool call ended. Open the original chat to reject the old request and ask for a new one.';
+const DISCONNECTED_APPROVAL_MESSAGE = 'This tool call ended. No action is needed.';
 export interface OversightSnapshot {
   context: RuntimeApi.ApprovalOversightContext;
   actions: SessionPausedAction[];
@@ -50,9 +50,6 @@ export function createApprovalOversightHandlers(deps: {
         const canApprove = !snapshot.hold;
         const items = projectApprovalOversight(snapshot.context, snapshot.actions, {
           eligibility: action => {
-            if (action.executionDisconnected) {
-              return { canApprove: false, denialReason: denialReason ?? DISCONNECTED_APPROVAL_MESSAGE };
-            }
             return {
               canApprove,
               canBatchApprove:

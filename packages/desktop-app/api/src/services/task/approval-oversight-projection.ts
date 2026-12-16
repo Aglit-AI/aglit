@@ -55,6 +55,8 @@ export function projectApprovalOversight(
       if (typeof action.message !== 'string' || !action.message.trim()) continue;
       items.push({ ...base, kind: 'clarification', question: action.message });
     } else if (action.type === 'tool' || action.type === 'permission') {
+      // A retained request without a waiting tool has no decision to make.
+      if (action.executionDisconnected) continue;
       const eligibility = policy.eligibility(action);
       items.push({
         ...base,

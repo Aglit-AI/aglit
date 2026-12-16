@@ -45,8 +45,10 @@ export function pendingApprovalItems(
     // A stale pausedAction must never re-enable an ended execution.
     if (!unique.get(key)?.approval.executionDisconnected) unique.set(key, item);
   }
-  return [...unique.values()].sort((a, b) =>
-    Number(Boolean(a.approval.executionDisconnected)) - Number(Boolean(b.approval.executionDisconnected)) ||
+  // Filter after deduplication so a stale pausedAction cannot revive an ended tool.
+  return [...unique.values()].filter(({ approval }) =>
+    approval.type === 'manual' || !approval.executionDisconnected
+  ).sort((a, b) =>
     new Date(a.approval.createdAt).getTime() - new Date(b.approval.createdAt).getTime()
   );
 }

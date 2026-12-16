@@ -1,5 +1,5 @@
 export const disconnectedApprovalMessage =
-  'The tool stopped waiting for approval. Reject this request to close it. Check the chat for a result before retrying.';
+  'This request has ended. No action is needed.';
 
 // Older devices return this message without a disconnected flag on the pending
 // request. It is still pending, so it must not be treated as already resolved.

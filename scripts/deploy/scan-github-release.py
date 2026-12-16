@@ -146,12 +146,16 @@ WINDOWS_ICON_SOURCE_BLOB = None
 TRAY_SOURCE_BLOB = None
 PUBLIC_BYTE_RANGES = {}
 PORTABLE_GIT_PROVENANCE = None
-OWNED_SOURCE_PATHS = (
+OWNED_OCCURRENCE_PATHS = (
     'packages/desktop-app/api/src/services/tool/shared/tool-git.ts',
     'packages/desktop-app/api/src/remote-access-server.ts',
     'packages/desktop-app/electron/main.ts',
+)
+ROUTE_SCHEMA_PATHS = (
     'packages/types/schema/api.openapi.yaml',
     'packages/types/schema/public-api.openapi.yaml',
+)
+OWNED_SOURCE_PATHS = OWNED_OCCURRENCE_PATHS + ROUTE_SCHEMA_PATHS + (
     'packages/desktop-app/api/src/middleware/remote-api-access-security-middleware.ts',
     'packages/desktop-app/api/src/services/chat/invitation-email-sender.ts',
     'packages/desktop-app/api/src/services/core/auto-updater-service.ts',
@@ -511,17 +515,17 @@ def configure_source(source, lock_bytes=None, owned_blobs=None, builder_patch=No
                 pathlib.Path(__file__).with_name('public_owned_source_occurrences.py'))
             module = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(module)
-            owned_provenance = module.Provenance(source, {name: owned_blobs[name] for name in OWNED_SOURCE_PATHS[:4]})
+            owned_provenance = module.Provenance(source, {name: owned_blobs[name] for name in OWNED_OCCURRENCE_PATHS})
         except Exception:
             raise Rejected('source-blob-proof') from None
     route_provenance = None
-    if owned_blobs is not None and all(name in owned_blobs for name in OWNED_SOURCE_PATHS[4:6]):
+    if owned_blobs is not None and all(name in owned_blobs for name in ROUTE_SCHEMA_PATHS):
         try:
             spec = importlib.util.spec_from_file_location('release_public_api_routes',
                 pathlib.Path(__file__).with_name('public_api_route_provenance.py'))
             module = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(module)
-            route_provenance = module.Provenance(source, {name: owned_blobs[name] for name in OWNED_SOURCE_PATHS[4:6]})
+            route_provenance = module.Provenance(source, {name: owned_blobs[name] for name in ROUTE_SCHEMA_PATHS})
         except Exception:
             raise Rejected('source-api-route-proof') from None
     technical_provenance = None
