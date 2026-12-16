@@ -3,6 +3,7 @@ import type { RegisteredDeviceDescriptor } from '@aglit-ai/types/device-registra
 import { p1_employeeTools } from '../generated/tool-client';
 import { nativeWorkspaceAvailable } from '../api/native-workspace-transport';
 import { useNativeWorkspaceStore } from '../stores/nativeWorkspaceStore';
+import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { usePageStore } from '../stores/pageStore';
 
 type Computer = { deviceId: string; employeeId: string; name: string; local: boolean; devices: RegisteredDeviceDescriptor[] };
@@ -42,6 +43,17 @@ export function useNativeWorkspaceEmployees() {
   function select(deviceId: string) {
     const computer = computers.find(device => device.deviceId === deviceId);
     if (!computer) return false;
+    const current = useNativeWorkspaceStore.getState().selected;
+    const switching = computer.local ? Boolean(current) : current?.deviceId !== computer.deviceId;
+    const route = useRemoteRouteStore.getState();
+    if (switching && route.view === 'chat') {
+      // Clear the old session before changing transports. Native peers use
+      // the local shell and own their device scope outside the browser URL.
+      route.pushRoute({
+        view: 'new-chat', sessionId: null, sessionInitEmployeeId: null,
+        deviceId: null, employeeId: computer.employeeId, mode: 'text',
+      });
+    }
     // Discovery already authenticated the device and its employee. Profile
     // settings can load while the selected desktop opens.
     useNativeWorkspaceStore.getState().select(computer.local ? null : {

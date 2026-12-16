@@ -59,11 +59,30 @@ export function minimizeExpandedChatForStream(): void {
 export function watchExpandedChatNavigation(): () => void {
   return useRemoteRouteStore.subscribe((route, previous) => {
     if (previous.view !== 'chat' || route.view === 'chat' || !previous.sessionId) return;
-    const chat = expandedChat;
+    // Back can arrive before the full-page chat has mounted. Match the
+    // outgoing route by owner as well as session, even during that interval.
+    const matchesPrevious = (item: MiniChatDescriptor) =>
+      item.sessionId === previous.sessionId &&
+      (!previous.employeeId || item.employeeId === previous.employeeId) &&
+      (!previous.deviceId || item.deviceId === previous.deviceId);
+    const chat = expandedChat && matchesPrevious(expandedChat) ? expandedChat : null;
     const explicitLeave = explicitLeaveSessionId === previous.sessionId;
     explicitLeaveSessionId = null;
-    if (!chat || explicitLeave || chat.sessionId !== previous.sessionId) return;
+    if (explicitLeave) return;
     if (typeof window === 'undefined' || !isFloatingChatViewport(window)) return;
+    // An employee switch should leave the destination workspace clear. Only
+    // collapse an existing card, without recreating a closed or linked chat.
+    const outgoing = chat ?? (previous.employeeId && previous.deviceId
+      ? useWebChatDockStore.getState().chats.find(matchesPrevious)
+      : null);
+    if (outgoing && route.view === 'new-chat' && (
+      (route.employeeId && route.employeeId !== outgoing.employeeId) ||
+      (route.deviceId && route.deviceId !== outgoing.deviceId)
+    )) {
+      useWebChatDockStore.getState().updateChat(outgoing, { minimized: true });
+      return;
+    }
+    if (!chat) return;
     useWebChatDockStore.getState().openChat(
       { ...chat, returnView: route.view === 'tasks' ? 'tasks' : 'new-chat' },
       { highlight: true }
