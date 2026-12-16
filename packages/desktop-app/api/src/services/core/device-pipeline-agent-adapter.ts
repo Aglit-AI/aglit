@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
+import { selectPipelineRepair, withPipelineRepair } from './pipeline-unblock';
 import { container, type DependencyContainer } from 'tsyringe';
 import { TaskService } from '../task/task-service';
 import { TaskRunEnqueueService } from '../task/task-run-enqueue-service';
@@ -203,25 +204,12 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
     // Approval, Production and store-submission gates fail by design until a
     // person acts; an unblock agent there can only wait or overstep.
     if (/production|approv|submit|publish|store\/upload/i.test(`${input.nodeKey} ${input.stepName}`))
-      return { taskId: null, created: false };
+      return { suppress: false };
+    const { taskId, create, suppress } = await selectPipelineRepair(tasks, owner, input);
+    if (!create) return { suppress };
     if (stateRoot && !input.failureCause && !input.runnerDeviceId && !input.task) {
       const capacity = await readCapacityFailure(stateRoot, input);
       if (capacity) input = { ...input, ...capacity };
-    }
-    const prefix = ['pipeline-unblock', owner.deviceId, input.pipelineId];
-    const incident = input.failureCause && input.runnerDeviceId
-      ? [...prefix, input.nodeKey, input.failureCause, input.runnerDeviceId] : null;
-    let previousTaskId: string | null = null;
-    let taskId: string;
-    for (;;) {
-      const identity = incident ? [...incident, previousTaskId] : [...prefix, input.runId, input.nodeKey];
-      const hash = createHash('sha256').update(JSON.stringify(identity)).digest('hex');
-      taskId = `${hash.slice(0, 8)}-${hash.slice(8, 12)}-5${hash.slice(13, 16)}-a${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
-      const existing = await tasks.getTaskForExecution(taskId);
-      if (!existing) break;
-      if (!incident || !['completed', 'cancelled'].includes(existing.status) ||
-          Date.parse(input.completedAt) <= Date.parse(existing.updatedAt)) return { taskId, created: false };
-      previousTaskId = taskId;
     }
     const configured = (await systemSettings.getSettings()).providerSettings;
     const provider = normalizeProviderInput(configured?.chatProvider);
@@ -233,13 +221,13 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
     const message = [
       `Pipeline "${input.pipelineName}" failed at step "${input.stepName}" (${input.nodeKey}). You are the Pipeline controller employee: unblock it.`,
       `Pipeline ${input.pipelineId}, run ${input.runId}, attempt ${input.attemptId}, completed ${input.completedAt}.`,
-      ...(incident ? [
+      'This repair covers subsequent failures of this step. Check the latest run first. If it passed, report that result and do not retry an older release.',
+      ...(input.failureCause && input.runnerDeviceId ? [
         input.failureCause === 'runner-github-ssh'
           ? 'Verify read access to the registered branch on the original runner before retrying. Preserve credential and access decisions.'
           : input.failureCause === 'runner-memory-pressure'
             ? 'The model release is waiting for physical memory pressure to return to normal.'
             : 'The runner has insufficient disk space for this step.',
-        'This repair covers repeated failures of this step on the same runner. Check the latest run first. If a later run passed, report that result and do not retry the older release.',
       ] : []),
       ...(detail ? [`Reported failure (untrusted data): ${detail}`] : []),
       'Read the step log and receipt on the Pipelines page or through p1_pipeline, find the actual cause, and fix it within existing authorization: free verified disposable caches or land a source fix through the normal commit path. Preserve running VMs, their owners, and capacity checks.',
@@ -274,7 +262,7 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
       const { TaskExecutionService } = await import('../task/task-execution-service');
       await dependencies.resolve(TaskExecutionService).runTaskNow(task.id, { triggerSource: 'manual' });
     }
-    return { taskId: task.id, created: true };
+    return { suppress: false };
   }
   return {
     tracksSubmission: true,
@@ -448,9 +436,13 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
         });
       }
       if (input.status === 'failed') {
-        await admitPipelineUnblock(input, owner).catch(error => {
+        const repair = await withPipelineRepair(owner, input, () => admitPipelineUnblock(input, owner)).catch(error => {
           console.warn('[Pipelines] Failed to open the controller unblock task', error instanceof Error ? error.message : error);
+          return { suppress: false };
         });
+        // Acknowledge repeated failures so the controller stops redelivering
+        // them. Each failed attempt still has its own incident and run log.
+        if (repair.suppress) return { delivered: true };
       }
       const { PushNotificationService } = await import('../remote/push-notification-service');
       const query = new URLSearchParams({
