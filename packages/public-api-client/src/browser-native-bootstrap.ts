@@ -158,9 +158,11 @@ async function requestNativeDeviceRead(
     fields.operation === 'listApprovals');
   // Keep explicit actions and visible cards ahead of bulk reads, preserving FIFO
   // within each tier. Never replay a decision or send on a busy bridge.
+  // A task list is the visible Tasks page and its caller gives up after 12 s, queue
+  // time included, so it runs with the inventory reads, ahead of background history.
   const priority = visibleRead || fields.type === 'nativeDeviceTaskCancel' || (notification &&
     ['answerQuestion', 'decideApproval', 'sendMessage', 'completeTask'].includes(String(fields.operation)))
-    ? 0 : inventoryRead ? 1 : 2;
+    ? 0 : inventoryRead || fields.type === 'nativeDeviceTaskList' ? 1 : 2;
   const deadline = Date.now() + 20000;
   if (nativeDeviceReadQueue.length >= 64) throw Object.assign(new Error('Native device reads busy'), { status: 429 });
   await new Promise<void>((resolve, reject) => {

@@ -3571,6 +3571,21 @@ export const TasksPage = React.memo(function TasksPage({ active = true, showWork
   const taskLoadErrorNames = [...new Set(
     taskLoadErrors.map(({ scope }) => scope?.agentName || 'Workspace')
   )];
+  // Name why each read failed. Phone logs are redacted, so this line is the only
+  // place a person (or an agent reading a screenshot) can tell a timeout from a refusal.
+  const taskLoadErrorReasons = [...new Set(taskLoadErrors.map(({ error }) => {
+    const status = (error as { status?: unknown } | null)?.status;
+    const message = error instanceof Error ? error.message.trim().slice(0, 80) : '';
+    return [typeof status === 'number' ? `HTTP ${status}` : '', message].filter(Boolean).join(' ');
+  }).filter(Boolean))].slice(0, 3);
+  React.useEffect(() => {
+    for (const { scope, error } of taskLoadErrors) {
+      console.warn('[TasksPage] Task list read failed', {
+        deviceId: scope?.deviceId, employeeId: scope?.employeeId,
+        status: (error as { status?: unknown } | null)?.status, error,
+      });
+    }
+  }, [taskLoadErrors.length, taskLoadErrorNames.join('|'), taskLoadErrorReasons.join('|')]);
 
   return (
     <div className="aglit-new-chat-surface aglit-tasks-surface relative flex h-full min-h-full flex-col overflow-hidden text-neutral-950">
@@ -3638,6 +3653,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true, showWork
             >
               <span className="min-w-0 break-words">
                 Tasks could not be loaded for {taskLoadErrorNames.join(', ')}.
+                {taskLoadErrorReasons.length ? ` (${taskLoadErrorReasons.join('; ')})` : ''}
               </span>
               <button
                 type="button"
