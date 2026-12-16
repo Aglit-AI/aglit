@@ -137,6 +137,19 @@ export async function resolveUserModelConnection(storage: FileStorageManager, pr
   const selected = candidates.find(value => value.id === selection.connection_id);
   if (requiredId && !selected) throw unavailableAccount(
     endpointId ? 'Selected model account is unavailable' : 'Preferred model account is unavailable for this provider', requiredId);
+  if (!selected && preferRequestedModel && !connectionId && provider === 'codex' &&
+      configuredModel && isTeamPoolConnectionId(preferredId)) {
+    // Broad discovery can miss a pool during catalog renewal. Resolve the saved
+    // pool through its normal model-specific grants before asking for setup.
+    const scoped = await service.snapshot(configuredModel,
+      { connectionId: preferredId, provider, configuredCodexModel: true });
+    if (scoped.preferred_connection_id !== preferredId) throw Error('Model account changed');
+    const routes = scoped.connections.filter(value => serves(value, preferredId) && eligible(value));
+    const retry = selectModelConnection(routes, preferredId, configuredModel);
+    const route = routes.find(value => value.id === retry.connection_id);
+    if (route && retry.status === 'selected') return route;
+    throw Error('Preferred model account is unavailable for this provider');
+  }
   if (!selected) throw Error('Connect a '+provider+' account to use its models');
   return selected;
 }

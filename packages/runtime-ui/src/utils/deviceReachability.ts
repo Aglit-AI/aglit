@@ -68,6 +68,13 @@ export function noteDeviceResponse(deviceId: string | null | undefined, status: 
   if (reachableAt.delete(key)) announce();
 }
 
+/** Give a recovering device up to one backoff interval to finish a slow read.
+ * Successful traffic clears the entry. Old failures do not extend future reads. */
+export function recentDeviceBackoffMs(deviceId: string | null | undefined): number {
+  const entry = deviceId && state.get(normalize(deviceId));
+  return entry && Date.now() - entry.until < 60_000 ? entry.cooldown : 0;
+}
+
 /** Milliseconds until the device should be contacted again, or 0. */
 export function deviceCooldownRemaining(deviceId: string | null | undefined): number {
   if (!deviceId) return 0;

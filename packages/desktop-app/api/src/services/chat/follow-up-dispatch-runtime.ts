@@ -223,6 +223,7 @@ export function getFollowUpDispatcher(): FollowUpDispatcher {
         employeeId: intent.employeeId,
         sessionId: intent.sessionId,
         query: FOLLOW_UP_CONTINUATION_PROMPT,
+        followUpDispatchMessageId: intent.verifiedInput ? undefined : intent.messageId,
         suppressUserMessageLog: true,
         recordUserMessage: false,
         isSubInvocation: false,

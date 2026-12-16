@@ -1296,14 +1296,8 @@ export const useWebRtcLiveStreamViewer = ({
       ...(deviceId ? { deviceId } : {}),
       ...(targetEmployeeId ? { employeeId: targetEmployeeId } : {}),
     };
-    const clearStaleStartupLock = (): void => {
-      if (instanceToken !== webRtcInstanceTokenRef.current) {
-        if (!webRtcPeerRef.current && !webRtcSessionIdRef.current) {
-          webRtcStartingRef.current = false;
-          setWebRtcBootstrapping(false);
-        }
-      }
-    };
+    // stopWebRtcViewer releases the starter when it invalidates the instance.
+    // An old completion must never clear the lock held by its replacement.
     const scheduleSoftReconnect = (
       reason: string,
       delayMs = WEBRTC_TRANSIENT_STARTUP_RETRY_MS,
@@ -1751,10 +1745,7 @@ export const useWebRtcLiveStreamViewer = ({
           ? MOBILE_WEBRTC_CREATE_SESSION_TIMEOUT_MS
           : WEBRTC_CREATE_SESSION_TIMEOUT_MS
       );
-      if (instanceToken !== webRtcInstanceTokenRef.current) {
-        clearStaleStartupLock();
-        return;
-      }
+      if (instanceToken !== webRtcInstanceTokenRef.current) return;
       const webrtcSessionId =
         typeof createBody?.sessionId === 'string' ? createBody.sessionId : null;
       if (!webrtcSessionId) {
@@ -1785,10 +1776,7 @@ export const useWebRtcLiveStreamViewer = ({
       const iceServers = tailnetOnly ? [] : normalizeWebRtcIceServers(signaledIceServers);
       const cloudTurnServers = !tailnetOnly && normalizedStreamType === 'desktop'
         ? await cloudTurnServersPromise : [];
-      if (instanceToken !== webRtcInstanceTokenRef.current) {
-        clearStaleStartupLock();
-        return;
-      }
+      if (instanceToken !== webRtcInstanceTokenRef.current) return;
       // Host relays reach only the host network; account relays reach NAT-isolated hosts too.
       const turnServers = !tailnetOnly && normalizedStreamType === 'desktop'
         ? [...normalizeWebRtcViewerTurnServers(signaledIceServers), ...cloudTurnServers] : [];
@@ -2725,10 +2713,7 @@ export const useWebRtcLiveStreamViewer = ({
           webrtcSessionId,
           hasOfferSdp: Boolean(enhancedOffer.sdp),
         });
-        if (!isUsablePeerConnection(peer)) {
-          clearStaleStartupLock();
-          return;
-        }
+        if (!isUsablePeerConnection(peer)) return;
         logWebRtcViewerDebug('[WebRTCLiveStreamWindow] Setting local WebRTC offer', {
           sessionId,
           streamId,
@@ -2749,10 +2734,7 @@ export const useWebRtcLiveStreamViewer = ({
           webrtcSessionId,
           hasLocalDescription: Boolean(peer.localDescription?.sdp),
         });
-        if (!isUsablePeerConnection(peer)) {
-          clearStaleStartupLock();
-          return;
-        }
+        if (!isUsablePeerConnection(peer)) return;
         recordViewerDebugStep('after-local-description-ready-for-offer', {
           webrtcSessionId,
           iceGatheringState: peer.iceGatheringState,
@@ -2773,10 +2755,7 @@ export const useWebRtcLiveStreamViewer = ({
           iceGatheringState: peer.iceGatheringState,
           hasLocalDescription: Boolean(peer.localDescription?.sdp),
         });
-        if (!isUsablePeerConnection(peer)) {
-          clearStaleStartupLock();
-          return;
-        }
+        if (!isUsablePeerConnection(peer)) return;
         const localOffer = peer.localDescription;
         const localOfferSdp = enhanceScreenContentOfferSdp(
           localOffer?.sdp ?? enhancedOffer.sdp ?? '',
@@ -2833,8 +2812,11 @@ export const useWebRtcLiveStreamViewer = ({
           recordViewerDebugStep('after-offer-submit', { webrtcSessionId });
         } catch (error) {
           if (!isCurrentWebRtcInstance(instanceToken, peer)) return;
+          // An answer applied on this peer proves the offer reached the host,
+          // even if the HTTP acknowledgement stalled while ICE was connecting.
+          const answered = peer.currentRemoteDescription?.type === 'answer';
           if (!isMobileRecoverableOfferSubmitTimeout(error) &&
-              !(webRtcConnectedRef.current && isWebRtcRequestTimeoutError(error))) {
+              !((answered || webRtcConnectedRef.current) && isWebRtcRequestTimeoutError(error))) {
             throw error;
           }
           console.warn(
@@ -3450,6 +3432,9 @@ export const useWebRtcLiveStreamViewer = ({
       const returnedFromBackground =
         reason === 'visibilitychange' || reason === 'pageshow' || reason === 'focus';
       const disconnectedAfterBackground = returnedFromBackground && transientDisconnectedViewer;
+      // A previous failure notice stays visible while an automatic retry runs.
+      // Focus must not cancel that retry and start another negotiation.
+      if (webRtcStartingRef.current && !brokenViewer && !disconnectedAfterBackground) return;
       const shouldRebuild = shouldRebuildWebRtcViewerOnForeground({
         missingViewer,
         brokenViewer,

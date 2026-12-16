@@ -11,6 +11,7 @@ import {
 } from '@aglit-ai/public-api-client/browser-native-bootstrap';
 
 import { runtimeAPI } from '../api/runtime-api';
+import { getRemoteDeviceId } from '../config/api';
 import { requestScopedRemoteRaw } from '../api/scoped-remote-request';
 import type { ActiveSession } from './internal/sseSubscriptionManager';
 import { oversightKey, type OpenTodoChat, type ReviewChat, type OversightItem } from '../components/approvalOversightModel';
@@ -640,16 +641,41 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
     // Only old peers without the projection need periodic inventory reconciliation.
     const legacyDevices = new Set<string>();
     const streamingDevices = nativeAttention ? deviceScopes.filter(device => device.deviceId === phoneDeviceId) : deviceScopes;
-    const awaitingFirstFrame = new Set(streamingDevices.map(device => device.deviceId));
-    const fallback = setTimeout(() => {
-      for (const deviceId of awaitingFirstFrame) scheduleRefresh(deviceId, 0);
-      awaitingFirstFrame.clear();
-    }, SNAPSHOT_WAIT_MS);
+    // A cold Console used to authenticate the whole fleet alongside the selected
+    // desktop. Limit simultaneous feed opens, never the live subscriptions.
+    const selected = phoneDeviceId ?? getRemoteDeviceId();
+    const pendingFeeds = [...streamingDevices].sort((a, b) =>
+      Number(b.deviceId === selected) - Number(a.deviceId === selected)
+    );
+    const fallbackTimers = new Set<ReturnType<typeof setTimeout>>();
     const reconcile = setInterval(() => {
       for (const deviceId of legacyDevices) scheduleRefresh(deviceId, 0);
     }, LEGACY_ATTENTION_RECONCILE_MS);
-    for (const { deviceId, employeeId } of streamingDevices) void (async () => {
+    const openNext = async (): Promise<void> => {
+      if (signal.aborted) return;
+      const device = pendingFeeds.shift();
+      if (!device) return;
+      const { deviceId, employeeId } = device;
       const frameKey = JSON.stringify([inventoryScope, deviceId]);
+      let opening = true;
+      const release = () => {
+        if (!opening) return;
+        opening = false;
+        void openNext();
+      };
+      // A slow peer gets its own fallback deadline, starting at admission.
+      // It cannot hold the remaining roster behind a long auth timeout.
+      const fallback = setTimeout(() => {
+        fallbackTimers.delete(fallback);
+        release();
+        if (!signal.aborted) scheduleRefresh(deviceId, 0);
+      }, SNAPSHOT_WAIT_MS);
+      fallbackTimers.add(fallback);
+      const cancelFallback = () => {
+        if (!fallbackTimers.delete(fallback)) return false;
+        clearTimeout(fallback);
+        return true;
+      };
       // A computer without the follow stream answers once and closes; use its plain
       // active-chat stream from then on instead of reconnecting for snapshots.
       let follows = true;
@@ -659,9 +685,10 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
         let sawFrame = false;
         try {
           const response = await notificationStream(deviceId, signal, follows ? 'follow' : 'changes');
+          release();
           await followActiveSessions(response, signal, (sessions, frame) => {
             if (signal.aborted) return;
-            awaitingFirstFrame.delete(deviceId);
+            cancelFallback();
             failures = 0;
             if (follows && !sawFrame && frame.follow !== true) {
               follows = false;
@@ -726,7 +753,8 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
         }
         if (signal.aborted) return;
         const lostFeed = connectedFrames.current.delete(frameKey);
-        if (awaitingFirstFrame.delete(deviceId) || lostFeed) scheduleRefresh(deviceId, 0, true);
+        release();
+        if (cancelFallback() || lostFeed) scheduleRefresh(deviceId, 0, true);
         // Reconnect promptly after a normal close; back off while a computer is unreachable.
         const delayMs = Math.max(deviceCooldownRemaining(deviceId),
           failures ? Math.min(30_000, 1_000 * 2 ** Math.min(failures, 5)) : 1_000);
@@ -740,11 +768,13 @@ export function useNotificationActionCount(devices: readonly NotificationDevice[
           signal.addEventListener('abort', finish, { once: true });
         });
       }
-    })();
+    };
+    void openNext();
+    void openNext();
     return () => {
       controller.abort();
       for (const { deviceId } of streamingDevices) connectedFrames.current.delete(JSON.stringify([inventoryScope, deviceId]));
-      clearTimeout(fallback);
+      for (const timer of fallbackTimers) clearTimeout(timer);
       clearInterval(reconcile);
     };
   }, [live, paused, enabled, inventoryScope, nativeAttention, phoneDeviceId, scope, scheduleRefresh]);
