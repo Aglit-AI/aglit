@@ -94,6 +94,7 @@ import {
   WEBRTC_INPUT_VOLATILE_CHANNEL_LABEL,
   WEBRTC_HOST_CURSOR_CHANNEL_LABEL,
   isWebRtcHostCursorMessage,
+  isWebRtcHostCursorShape,
   type WebRtcHostCursorMessage,
 } from './webRtcLiveStreamShared';
 import { getContainedMediaContentRect, getMediaObjectPositionAlignment } from './mediaContentRect';
@@ -484,9 +485,10 @@ const createViewerPeerConnectionConfiguration = (
 
 const mapHostCursorToVideoOverlay = (
   message: WebRtcHostCursorMessage,
-  video: HTMLVideoElement | null
+  video: HTMLVideoElement | null,
+  surface: HTMLDivElement | null
 ): { x: number; y: number } | null => {
-  if (!video || video.videoWidth <= 0 || video.videoHeight <= 0) {
+  if (!surface || !video || video.videoWidth <= 0 || video.videoHeight <= 0) {
     return null;
   }
   const rect = video.getBoundingClientRect();
@@ -514,12 +516,13 @@ const mapHostCursorToVideoOverlay = (
     bounds && bounds.height > 0
       ? (message.y - bounds.y) / bounds.height
       : message.y / video.videoHeight;
-  if (!Number.isFinite(sourceX) || !Number.isFinite(sourceY)) {
-    return null;
-  }
+  if (!Number.isFinite(sourceX) || !Number.isFinite(sourceY) ||
+      sourceX < 0 || sourceX >= 1 || sourceY < 0 || sourceY >= 1) return null;
+  // The absolute overlay is a child of the input surface, not the video.
+  const origin = surface.getBoundingClientRect();
   return {
-    x: contentRect.left - rect.left + Math.min(Math.max(sourceX, 0), 1) * contentRect.width,
-    y: contentRect.top - rect.top + Math.min(Math.max(sourceY, 0), 1) * contentRect.height,
+    x: contentRect.left - origin.left + sourceX * contentRect.width,
+    y: contentRect.top - origin.top + sourceY * contentRect.height,
   };
 };
 
@@ -714,6 +717,7 @@ export const useWebRtcLiveStreamViewer = ({
   setDesktopInputControl,
   takeDesktopInputControlRef,
   desktopControlTakenOver = false,
+  cursorSurfaceRef,
   setRemoteCursorOverlay,
   onHostDisplayBounds,
   setWebRtcRemoteStream,
@@ -1009,6 +1013,7 @@ export const useWebRtcLiveStreamViewer = ({
         });
       }
       webRtcInstanceTokenRef.current += 1;
+      setRemoteCursorOverlay?.(previous => previous.visible ? { ...previous, visible: false } : previous);
       viewerStartupRequestRef.current?.abort();
       viewerStartupRequestRef.current = null;
       viewerSignalSubscriptionRef.current?.abort();
@@ -1163,6 +1168,7 @@ export const useWebRtcLiveStreamViewer = ({
     },
     [
       setDesktopInputControl,
+      setRemoteCursorOverlay,
       onInputSessionBinding,
       isVmDisplayVisible,
       captureSpeakerAudio,
@@ -1283,6 +1289,24 @@ export const useWebRtcLiveStreamViewer = ({
     });
     stopWebRtcViewer({ reason: 'replace-viewer-before-start' });
     const instanceToken = webRtcInstanceTokenRef.current;
+    const clearHostCursor = () => {
+      if (instanceToken !== webRtcInstanceTokenRef.current) return;
+      setRemoteCursorOverlay?.(previous => previous.visible ? { ...previous, visible: false } : previous);
+    };
+    const receiveHostCursor = (cursor: unknown) => {
+      if (instanceToken !== webRtcInstanceTokenRef.current || !isWebRtcHostCursorMessage(cursor)) return;
+      onHostDisplayBounds?.(cursor.displayBounds ?? null);
+      if (!setRemoteCursorOverlay) return;
+      const mapped = mapHostCursorToVideoOverlay(cursor, webRtcVideoRef.current, cursorSurfaceRef.current);
+      if (!mapped) return clearHostCursor();
+      const cursorShape = isWebRtcHostCursorShape(cursor.cursorShape) ? cursor.cursorShape : 'default';
+      const videoCursorFree = cursor.videoCursorFree === true;
+      setRemoteCursorOverlay(previous => {
+        if (previous.visible && previous.x === mapped.x && previous.y === mapped.y &&
+            previous.cursorShape === cursorShape && previous.videoCursorFree === videoCursorFree) return previous;
+        return { ...previous, visible: true, ...mapped, cursorShape, videoCursorFree, source: 'host' };
+      });
+    };
     webRtcStartingRef.current = true;
     setWebRtcBootstrapping(true);
     setWebRtcUnavailableMessage(
@@ -1445,25 +1469,7 @@ export const useWebRtcLiveStreamViewer = ({
               });
             }
           },
-          onCursor: cursor => {
-            if (!isWebRtcHostCursorMessage(cursor)) {
-              return;
-            }
-            onHostDisplayBounds?.(cursor.displayBounds ?? null);
-            const mapped = mapHostCursorToVideoOverlay(cursor, webRtcVideoRef.current);
-            if (!mapped || !setRemoteCursorOverlay) {
-              return;
-            }
-            setRemoteCursorOverlay(previous => ({
-              visible: true,
-              x: mapped.x,
-              y: mapped.y,
-              pressed: previous.pressed,
-              pulseKey: previous.pulseKey,
-              cursorShape: cursor.cursorShape ?? 'default',
-              source: 'host',
-            }));
-          },
+          onCursor: receiveHostCursor,
           onPeer: peer => {
             if (instanceToken === webRtcInstanceTokenRef.current) {
               webRtcPeerRef.current = peer;
@@ -1947,26 +1953,10 @@ export const useWebRtcLiveStreamViewer = ({
           } catch {
             return;
           }
-          if (!isWebRtcHostCursorMessage(parsed)) {
-            return;
-          }
-          onHostDisplayBounds?.(parsed.displayBounds ?? null);
-          const mapped = mapHostCursorToVideoOverlay(parsed, webRtcVideoRef.current);
-          if (!mapped || !setRemoteCursorOverlay) {
-            return;
-          }
-          setRemoteCursorOverlay(previous => ({
-            visible: true,
-            x: mapped.x,
-            y: mapped.y,
-            pressed: previous.pressed,
-            pulseKey: previous.pulseKey,
-            cursorShape: parsed.cursorShape ?? 'default',
-            source: 'host',
-          }));
+          receiveHostCursor(parsed);
         };
         const clearRemoteCursor = () => {
-          setRemoteCursorOverlay?.(previous => ({ ...previous, visible: false }));
+          if (isCurrentWebRtcInstance(instanceToken, peer)) clearHostCursor();
         };
         channel.onclose = clearRemoteCursor;
         channel.onerror = clearRemoteCursor;
@@ -3336,6 +3326,7 @@ export const useWebRtcLiveStreamViewer = ({
     canUseCloudflareRealtimePublicAuth,
     sessionId,
     setRestartNonce,
+    cursorSurfaceRef,
     onHostDisplayBounds,
     onInputSessionBinding,
     setRemoteCursorOverlay,

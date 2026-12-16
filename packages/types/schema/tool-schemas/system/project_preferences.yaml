@@ -9,6 +9,7 @@ $defs:
       team_id: {type: string, maxLength: 200}
       team_only: {type: boolean, description: Limit get_team_projects to registrations for the explicitly selected team.}
       project_id: {type: string, format: uuid, description: 'Stable registered project ID for opening a shared project, removal, local source adoption, or review on its original source computer.'}
+      request_pairing: {type: boolean, const: true, description: 'Only the computer owner can request a security code on explicit selection of a registered project after its source requires pairing. Omit on automatic retries and when submitting a code.'}
       challenge_id: {type: string, format: uuid, description: 'Security challenge returned when opening a shared project needs its source computer to confirm this computer again.'}
       code: {type: string, pattern: '^[0-9]{4,12}$', description: 'Security code the source computer shows for challenge_id (aglit access codes on that computer).'}
       path: {type: string, minLength: 1, maxLength: 4096, description: 'Absolute project directory on this employee computer. Initialization creates missing directories and enables account sync.'}

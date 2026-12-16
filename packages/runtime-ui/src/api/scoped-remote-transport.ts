@@ -215,7 +215,8 @@ async function authenticate(
   account: string,
   runtimeSessionId: string | undefined,
   mode: AuthenticationMode,
-  allowRosterRefresh = true
+  allowRosterRefresh = true,
+  requestPairingCode = dependencies.requestDevicePairingCode
 ): Promise<Session> {
   if (isNativeRemoteSessionContext()) throw Object.assign(new Error('This app version cannot open this device request.'), { status: 426 });
   if (dependencies.canAuthenticateDevice && !dependencies.canAuthenticateDevice(scope.deviceId))
@@ -227,7 +228,7 @@ async function authenticate(
   };
   assertAccount();
   const enrollmentOnly = mode !== 'interactive';
-  const canPromptForPairing = !enrollmentOnly && Boolean(dependencies.requestDevicePairingCode);
+  const canPromptForPairing = !enrollmentOnly && Boolean(requestPairingCode);
   if (!canPromptForPairing && pairingRequired(account, scope.deviceId)) throw pairingRequiredError();
   const sharedClientId = getRemoteSessionClientId();
   const identityScope = JSON.stringify([account, scope.deviceId]);
@@ -369,11 +370,11 @@ async function authenticate(
     payload = await request(authBody);
   }
   if (payload?.requiresTwoFactor === true && payload.challenge?.challengeId) {
-    if (enrollmentOnly || !dependencies.requestDevicePairingCode) {
+    if (enrollmentOnly || !requestPairingCode) {
       notePairingRequired(account, scope.deviceId, true);
       throw pairingRequiredError();
     }
-    const code = await dependencies.requestDevicePairingCode(scope.deviceId);
+    const code = await requestPairingCode(scope.deviceId);
     assertAccount();
     if (!code) throw Object.assign(new Error('Computer pairing cancelled. Refresh to connect.'), { status: 401 });
     if (!/^\d{6}$/.test(code)) throw new Error('Enter the six-digit code shown on the target computer.');
@@ -450,6 +451,8 @@ async function requestScopedRemote<T>(
     cache?: RequestCache;
     keepalive?: boolean;
     rawResponse?: boolean;
+    // Only an explicit foreground action can supply a challenge handler.
+    requestPairingCode?: ScopedRemoteTransportDependencies['requestDevicePairingCode'];
     enrollmentOnly?: boolean;
     cachedDevicePreview?: boolean;
     protectedChatRead?: { sessionId: string; employeeId: string | null;
@@ -518,7 +521,9 @@ async function requestScopedRemote<T>(
       if (passive && denial && denial.epoch === authorizationEpoch && Date.now() < denial.until) {
         throw denial.error;
       }
-      const session = await authenticate(scope, account, connectionSessionId, mode).catch(error => {
+      const session = await authenticate(
+        scope, account, connectionSessionId, mode, true, options?.requestPairingCode
+      ).catch(error => {
         if (passive && sessionAccount === account && getAuthorizationEpoch() === authorizationEpoch &&
             (error?.status === 401 || error?.status === 403)) {
           passiveDenials.set(interactiveKey, { epoch: authorizationEpoch, until: Date.now() + 30_000, error });

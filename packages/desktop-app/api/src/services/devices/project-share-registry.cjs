@@ -230,11 +230,11 @@ class ProjectShareRegistry {
   }
   async appliedProjectPath(record) {
     const current=await this.shared(record.scope,record.folder.id);
-    if(JSON.stringify(current.folder)!==JSON.stringify(record.folder))return null;
-    if (this.usesProjectShare(current)) {
-      return current.folder.role === 'share' ? current.folder.path : this.mounts.open(current);
-    }
-    return null;
+    if(current.scope.deviceId!==record.scope.deviceId||!isDeepStrictEqual(current.folder,record.folder))return null;
+    // Opening the registered local path does not require support for hosting SMB.
+    if(current.folder.role==='share' && current.folder.account_group_id)
+      return typeof current.folder.path==='string' && path.isAbsolute(current.folder.path) ? current.folder.path : null;
+    return this.usesProjectShare(current) ? this.mounts.open(current) : null;
   }
   async shared(scope,folderId) {
     await this.authorize(scope);

@@ -1,3 +1,5 @@
+import installerCommands from './installerCommands.json';
+
 type PublicWebKey =
   | 'VITE_DOMAIN_NAME' | 'VITE_APP_HOST' | 'VITE_PUBLIC_API_BASE_URL'
   | 'VITE_PUBLIC_CHAT_BASE_URL' | 'VITE_OAUTH_CALLBACK_ORIGIN' | 'VITE_GOOGLE_WEB_CLIENT_ID' | 'VITE_APPLE_CLIENT_ID'
@@ -33,14 +35,19 @@ const stagingOverride = /^npm install -g @aglit-ai\/cli@staging$/.test(installOv
 const staging = stagingOverride || publicWebSetting('VITE_DOMAIN_NAME') === 'staging.aglit.ai' ||
   (typeof window !== 'undefined' && window.location.hostname === 'staging.aglit.ai');
 
+/** The one install command per platform and channel; Aglit Setup downloads embed the same strings. */
 export function installerCommand(platform: 'windows' | 'mac', stagingRelease = staging): string {
-  const stem = stagingRelease ? 'https://staging.aglit.ai/install' : 'https://aglit.ai/install';
-  if (platform === 'windows') {
-    return stagingRelease
-      ? `& ([scriptblock]::Create((irm -UseBasicParsing ${stem}.ps1))) staging`
-      : `irm -UseBasicParsing ${stem}.ps1 | iex`;
-  }
-  return `curl -fsSL ${stem}.sh | sh${stagingRelease ? ' -s -- staging' : ''}`;
+  return installerCommands[platform][stagingRelease ? 'staging' : 'production'];
+}
+
+/**
+ * Aglit Setup: a signed Mac app (in a DMG) or Windows program that opens Terminal or
+ * PowerShell and runs installerCommand(platform). Built by packages/setup-launcher.
+ * Only offered while the page shows that same command (not on custom installs).
+ */
+export function setupDownloadUrl(platform: 'windows' | 'mac', stagingRelease = staging): string | null {
+  if (installOverride && !stagingOverride) return null;
+  return `/downloads/Aglit-Setup${stagingRelease ? '-Staging' : ''}.${platform === 'mac' ? 'dmg' : 'exe'}`;
 }
 
 const platform = typeof navigator !== 'undefined' && /Windows/i.test(navigator.userAgent) ? 'windows' : 'mac';

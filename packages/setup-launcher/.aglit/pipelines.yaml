@@ -1,0 +1,23 @@
+version: 1
+name: Aglit Setup downloads
+description: Build, sign and notarize the "Download for Mac/Windows" setup programs. They open Terminal or PowerShell and run the aglit.ai install command; they are not a second installer.
+# Rebuild only when the launcher or the install commands change.
+watch:
+  - /packages/setup-launcher
+  - /packages/web-app/src/installerCommands.json
+stages:
+  - parallel:
+      mac:
+        # Brian holds the Desktop Developer ID signing context and notary credential.
+        - id: setup-mac
+          name: Mac (sign + notarize)
+          command: node scripts/build-mac.cjs
+          workingDirectory: packages/setup-launcher
+          employeeId: 39469cef-b153-4de8-8975-ef881ec5c4ee
+      windows:
+        # Eglit signs Windows Desktop builds with Azure Artifact Signing.
+        - id: setup-windows
+          name: Windows (sign)
+          command: node scripts/build-windows.cjs
+          workingDirectory: packages/setup-launcher
+          employeeId: d942cdcb-a4d8-4ecd-bfa7-c55106a6bc18

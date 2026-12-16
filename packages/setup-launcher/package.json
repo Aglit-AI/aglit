@@ -1,0 +1,10 @@
+{
+  "name": "@aglit-ai/setup-launcher",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Aglit Setup: opens Terminal or PowerShell and runs the aglit.ai install command",
+  "scripts": {
+    "build:mac": "node scripts/build-mac.cjs",
+    "build:windows": "node scripts/build-windows.cjs"
+  }
+}

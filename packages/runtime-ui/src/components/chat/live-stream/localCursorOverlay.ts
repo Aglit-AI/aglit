@@ -4,12 +4,10 @@ export const shouldRenderLocalCursorOverlay = (
   cursorOverlay: LocalCursorOverlayState | undefined,
   isInteractive: boolean
 ): boolean => {
-  if (
-    !isInteractive || !cursorOverlay?.visible ||
-    cursorOverlay.source === 'host' || cursorOverlay.nativeCursor
-  ) {
-    return false;
-  }
+  if (!isInteractive || !cursorOverlay?.visible || cursorOverlay.nativeCursor) return false;
+  // The local pointer takes precedence in the player. Only draw the host
+  // position when the capture explicitly excludes it, including at (0, 0).
+  if (cursorOverlay.source === 'host') return cursorOverlay.videoCursorFree === true;
   const hasSyntheticCursorPosition =
     cursorOverlay.pressed ||
     (typeof cursorOverlay.x === 'number' && cursorOverlay.x !== 0) ||

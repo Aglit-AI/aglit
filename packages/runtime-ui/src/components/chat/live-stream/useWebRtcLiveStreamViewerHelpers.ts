@@ -75,6 +75,7 @@ export type UseWebRtcLiveStreamViewerOptions = {
   takeDesktopInputControlRef?: React.MutableRefObject<(() => void) | null>;
   /** The viewer was booted by Take control; its stop must end the remote session. */
   desktopControlTakenOver?: boolean;
+  cursorSurfaceRef: React.RefObject<HTMLDivElement | null>;
   setRemoteCursorOverlay?: React.Dispatch<React.SetStateAction<LocalCursorOverlayState>>;
   onHostDisplayBounds?: (bounds: WebRtcHostCursorMessage['displayBounds']) => void;
   webRtcRemoteStream?: MediaStream | null;

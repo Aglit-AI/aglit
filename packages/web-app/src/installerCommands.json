@@ -1,0 +1,10 @@
+{
+  "mac": {
+    "production": "curl -fsSL https://aglit.ai/install.sh | sh",
+    "staging": "curl -fsSL https://staging.aglit.ai/install.sh | sh -s -- staging"
+  },
+  "windows": {
+    "production": "irm -UseBasicParsing https://aglit.ai/install.ps1 | iex",
+    "staging": "& ([scriptblock]::Create((irm -UseBasicParsing https://staging.aglit.ai/install.ps1))) staging"
+  }
+}

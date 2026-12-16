@@ -10,7 +10,16 @@ import type { FolderSyncRecord } from './project-share-registry.cjs';
 type Authentication = { challenge_id: string; code: string };
 type Mount = { ready: Promise<string>; directory?: string; volume?: number; closeWindows?: () => void; record: FolderSyncRecord };
 type ChallengePhase = 'catalog' | 'transport';
-type Challenge = { message: string; challengeId?: string; consoleUrl?: string; phase?: ChallengePhase; until: number };
+type Challenge = { message: string; requiresPairing?: boolean; challengeId?: string; consoleUrl?: string; phase?: ChallengePhase; until: number };
+
+export const projectPairingMessage = 'The project source must confirm this computer. Select the project to request a security code.';
+export function needsProjectPairing(error: unknown): boolean {
+  return (error as {code?: unknown})?.code === 'MODEL_AUTHENTICATION_REQUIRED' ||
+    error instanceof Error && (
+      error.message.startsWith('Private device authentication denied (HTTP 401: enrollment_pairing_required)') ||
+      error.message === 'Private device request unauthorized (enrollment_pairing_required); reconnect the endpoint'
+    );
+}
 
 // A mapped drive can retain its root metadata while its SMB tunnel is down.
 export async function canReadProjectDirectory(directory: string): Promise<boolean> {
@@ -61,6 +70,14 @@ export class ProjectSmbMounts {
       ? this.fixedDirectory(record) : undefined;
     return { directory: this.mounts.get(key)?.directory, mountPoint,
       failure: failure && failure.until > Date.now() ? failure : undefined };
+  }
+  // Catalog confirmation used the same enrolled device and source as this
+  // Windows share. Keep backoff for every other type of mount failure.
+  sourceConfirmed(record: FolderSyncRecord) {
+    const key = this.key(record);
+    if (!this.failures.get(key)?.requiresPairing) return;
+    this.failures.delete(key);
+    this.failureCounts.delete(key);
   }
   // An unmounted share leaves an empty folder at the same path. Only wait
   // for an already supervised share, never open one on behalf of a file read.
@@ -113,7 +130,9 @@ export class ProjectSmbMounts {
           existing.volume = own;
           return directory;
         }
-        if (this.mounts.get(key) !== existing || waited >= 30_000) break;
+        // Only the Mac worker remounts in place. A Windows worker owns a single
+        // mapping and must be replaced if the drive disappears or changes volume.
+        if (existing.closeWindows || this.mounts.get(key) !== existing || waited >= 30_000) break;
         await new Promise(resolve => setTimeout(resolve, 1000));
       }
       if (this.mounts.get(key) !== existing) return this.open(record, authentication, foreground);
@@ -129,7 +148,7 @@ export class ProjectSmbMounts {
     if (authentication && authentication.challenge_id !== failure?.challengeId) throw Error('Project confirmation expired');
     this.failures.delete(key);
     if (process.platform === 'win32') {
-      const ready = Promise.resolve().then(async () => {
+      const pending = Promise.resolve().then(async () => {
         const {sshTunnels} = await import('../remote/ssh-tunnel-service');
         // Keep each project on the same drive letter across reconnects and app restarts.
         const driveFile = this.fixedDirectory(record) + '.drive';
@@ -152,22 +171,41 @@ export class ProjectSmbMounts {
         catch (error) { volume.close(); throw error; }
         return volume.directory;
       });
-      const mount: Mount = {ready,record};
-      this.mounts.set(key,mount);
-      try { return await ready; }
-      catch (error) {
-        if (this.mounts.get(key) === mount) this.mounts.delete(key);
+      // A foreground open can join a background attempt. Publish the same
+      // sanitized result to every waiter and count this failure only once.
+      const ready: Promise<string> = pending.catch(async (error: unknown): Promise<never> => {
         const {RemoteModelAuthenticationRequired} = await import('../provider/remote-model-connection-client');
         // A closed volume can already have a successor. Never delay that new mount.
-        if (this.mounts.has(key)) throw error;
-        if (error instanceof RemoteModelAuthenticationRequired) {
-          const message = 'Enter the Remote Access code in project Sync settings.';
-          this.rememberFailure(key, { message, challengeId: error.challengeId, consoleUrl: error.consoleUrl }, true);
+        const current = this.mounts.get(key);
+        const remember = !current || current === mount;
+        if (current === mount) this.mounts.delete(key);
+        const challenge = error instanceof RemoteModelAuthenticationRequired ? error : undefined;
+        if (needsProjectPairing(error)) {
+          const message = projectPairingMessage;
+          if (remember) this.rememberFailure(key, { message, requiresPairing: true,
+            challengeId: challenge?.challengeId, consoleUrl: challenge?.consoleUrl }, Boolean(challenge));
           throw Error(message);
         }
-        this.rememberFailure(key, { message: 'Project volume is unavailable. Open the project to retry.' });
-        throw error;
-      }
+        // The project picker reads this cached message on later opens. Never
+        // expose a raw transport error, which can contain machine-specific data.
+        const reason = error instanceof Error ? error.message : '';
+        let message = 'Project volume is unavailable. Open the project to retry.';
+        if (reason === 'Project source identity changed' || reason === 'Project owner or enrollment changed')
+          message = 'Check that this computer and the project source are enrolled in the same account and team.';
+        else if (reason === 'Project source declined the SMB connection')
+          message = 'The source computer declined the share. Check the original project folder and sharing settings.';
+        else if (reason === 'Windows SMB mapping timed out' || reason === 'Windows project connection timed out')
+          message = 'The Windows project connection timed out. Check the source computer and retry.';
+        else if (reason === 'Opening this project requires the Windows SMB client with alternate TCP port support (Windows 11 24H2 or later).' ||
+            reason === 'No drive letter is available for the Windows project share' ||
+            /^Windows could not connect the encrypted project share( \(Windows error (\d{1,6}|0x[A-F0-9]{8})\))?$/.test(reason))
+          message = reason;
+        if (remember) this.rememberFailure(key, { message });
+        throw Error(message, { cause: error });
+      });
+      const mount: Mount = { ready, record };
+      this.mounts.set(key, mount);
+      return ready;
     }
     // One fixed folder per profile and project, kept across reconnects and app restarts.
     const directory = this.fixedDirectory(record);

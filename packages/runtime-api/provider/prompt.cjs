@@ -48,7 +48,12 @@ function projectNativeUserMessage(text) {
   return { content: text };
 }
 
+// A project remount precedes both the attachment list and sender context.
+// Remove only the provider's complete notice from the display copy.
+const PROJECT_REMOUNT_NOTICE = /^SYNCED PROJECT MOVED:\nThe synced project was reopened at [^\r\n]+\.\nUse the new path for every command and file, including paths remembered from earlier in this chat\.(?:\n\n|$)/;
+
 function unwrapNativeUserMessage(text) {
+  text = text.replace(PROJECT_REMOUNT_NOTICE, '');
   // The invocation composer prepends attachments before attribution. Strip only
   // its exact envelope, never arbitrary user paragraphs mentioning attachments.
   if (text.startsWith(ATTACHMENT_PREFIX)) {
@@ -96,6 +101,7 @@ function visibleUserMessage(text) {
 function visibleNativeUserPreview(text) {
   if (typeof text !== 'string' || isNativeMailboxContinuation(text)) return '';
   const visible = visibleUserMessage(text);
+  if (/^SYNCED PROJECT MOVED:\s+The synced project was reopened at /.test(visible)) return '';
   return visible.startsWith('ATTACHMENT CONTEXT:') || visible.startsWith(ATTRIBUTION_PREFIX.trimEnd()) ? '' : visible;
 }
 

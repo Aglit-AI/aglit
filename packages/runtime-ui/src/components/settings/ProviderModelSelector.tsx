@@ -38,11 +38,16 @@ export function ProviderModelSelector({ employeeId, provider, model, onChange, c
   const visible = useDocumentVisibility();
   const settingsDeviceId = useAgentSettingsDeviceId();
   const modelProxyAction = (args: Parameters<typeof executeModelProxyAction>[0]) => executeModelProxyAction(args,settingsDeviceId,employeeId);
-  const [addingApiKey, setAddingApiKey] = useState(false);
-  const canAddApiKey = Boolean(apiKeyControls || showAccountControls && !isMobileNativeRuntimeView());
   const settingsOpen = useSettingsStore(state => state.isOpen);
   const routeDeviceId = useRemoteScopeStore(state => state.deviceId), epoch = useRemoteScopeStore(state => state.cacheEpoch);
   const deviceId = settingsDeviceId ?? routeDeviceId;
+  // The account editor writes to the routed computer. A settings dialog can
+  // target a different one, even while the user stays in the original chat.
+  const canAddApiKey = deviceId === routeDeviceId &&
+    Boolean(apiKeyControls || showAccountControls && !isMobileNativeRuntimeView());
+  const keyEditorScope = JSON.stringify([employeeId, deviceId, epoch, user?.id ?? user?.email ?? null]);
+  const [keyEditor, setKeyEditor] = useState<string | null>(null);
+  const addingApiKey = canAddApiKey && keyEditor === keyEditorScope;
   const [attempt, setAttempt] = useState(0), [failure, setFailure] = useState<string | null>(null);
   // The catalog includes every account. Choosing one is local selection, not
   // another discovery request (which can wait for offline peer computers).
@@ -154,8 +159,8 @@ export function ProviderModelSelector({ employeeId, provider, model, onChange, c
         className={'block w-full rounded-xl border px-3 py-2 text-sm ' + (appearance === 'light' ? 'border-neutral-200 bg-white text-neutral-950' : 'border-slate-600 bg-slate-900 text-slate-100')}
         onChange={event => {
           const id = event.target.value;
-          if (id === '__add_api_key__') { setAddingApiKey(true); return; }
-          setAddingApiKey(false);
+          if (id === '__add_api_key__') { if (canAddApiKey) setKeyEditor(keyEditorScope); return; }
+          setKeyEditor(null);
           const selected = accountOptions.find(value => value.id === id); if (!selected) return;
           const proxy = true;
           onModelProxyChange?.(proxy);
@@ -175,9 +180,9 @@ export function ProviderModelSelector({ employeeId, provider, model, onChange, c
     </label>
     {!addingApiKey && account?.available && account.native_voice === true && account.models.some(value => value.provider === provider) &&
       <p role="status" className={appearance === 'light' ? 'text-xs text-emerald-700' : 'text-xs text-emerald-300'}>Voice supported</p>}
-    {addingApiKey && (apiKeyControls ? apiKeyControls(() => setAddingApiKey(false)) :
+    {addingApiKey && (apiKeyControls ? apiKeyControls(() => setKeyEditor(null)) :
       <AccountApiKeySettings appearance={appearance} provider={provider} model={model} disabled={apiKeyDisabled}
-        onCancel={() => setAddingApiKey(false)} onSaved={() => { setAddingApiKey(false); setAttempt(value => value + 1); }} />)}
+        onCancel={() => setKeyEditor(null)} onSaved={() => { setKeyEditor(null); setAttempt(value => value + 1); }} />)}
     </div>
     </CustomerProviderModelSelection>
     {!loaded && failure !== scope && <p role="status" className="text-xs text-neutral-500">Checking available models…</p>}

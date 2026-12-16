@@ -5697,6 +5697,7 @@ configEnv.OPENAI_MODEL = requestedModel;
           if ([
             'runtime-tools', 'previous-process-close', 'history-home-reserve', 'resident-reattach',
             'native-child-binding', 'initialize', 'thread/start', 'thread/resume', 'thread-ready',
+            'account/login/start', 'hooks/list', 'config/batchWrite', 'config/value/write', 'plugin/install',
             'native-history-binding', 'connector-catalogue',
             'turn-submit', 'turn/start', 'turn-started', 'turn-first-model-text', 'model-retry',
           ].includes(stage) || process.env.NODE_ENV === 'development' && [

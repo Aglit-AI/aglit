@@ -17,6 +17,7 @@ import { currentModelOwner, userModelConnections } from '../provider/user-model-
 import { followAccountRevisions } from '../remote/account-notification-revisions';
 import { readEnrolledAccountDevices } from '../remote/personal-device-enrollment';
 import { readRemoteDeviceIdentity } from '../remote/remote-device-identity';
+import { needsProjectPairing } from './project-smb-mounts';
 import type { ProjectShareRegistry, FolderSyncScope, FolderSyncRecord } from './project-share-registry.cjs';
 
 type Group = RuntimeApi.AccountFolderGroup;
@@ -27,6 +28,7 @@ type Registry = {
 };
 type Folder = RuntimeApi.FolderSyncFolder;
 type ProjectSourceVerification = {
+  checkRecord(record: FolderSyncRecord): void;
   foreground?: boolean;
   authentication?: { challenge_id: string; code: string };
 };
@@ -275,7 +277,7 @@ export class AccountFolderSync {
           if(current.ownerId!==owner.ownerId||current.sessionId!==owner.sessionId)return;
           this.peers.set(peer.device_id,{owner:owner.ownerId,groups,fingerprint:peer.identity_fingerprint,at:Date.now()});answered.add(peer.device_id);
         }catch(error){
-          if (verification?.foreground) throw error;
+          if (verification?.foreground || verification && needsProjectPairing(error)) throw error;
           // An offline or older computer keeps its last known catalog, but say why.
           console.warn('[account-folder-sync] peer catalog unavailable',{peer:peer.device_id,error:error instanceof Error?error.message:String(error)});
         }
@@ -584,18 +586,34 @@ export class AccountFolderSync {
       r.scope.deviceId===scope.deviceId&&r.folder.account_group_id===groupId&&r.folder.enabled);
     let record=await findRecord();
     if(!record)throw Error('Project is not shared with this computer');
+    verification?.checkRecord(record);
     let registry=await this.snapshot();
     let group=registry.groups.find(g=>g.id===groupId);
     // Opening a saved share can race the first catalog refresh after sign-in.
     // Ask only that share's registered source before reporting it unavailable.
-    if ((!group || verification?.authentication) && record.folder.role === 'follow' && record.folder.source) {
-      await this.refreshPeers(registry, record.folder.source.device_id, verification);
+    if ((!group || verification?.foreground) && record.folder.role === 'follow' && record.folder.source) {
+      const source = record.folder.source;
+      if (!registry.devices.some(peer => peer.device_id === source.device_id &&
+          peer.identity_fingerprint === source.identity_fingerprint))
+        throw Error('Project source is no longer enrolled with its original identity.');
+      const answered = await this.refreshPeers(registry, source.device_id, verification);
+      if (verification?.foreground && !answered.has(source.device_id))
+        throw Error('The project source did not confirm this computer. Check the source and try again.');
       const current=await this.localScope();
       if(current.ownerId!==scope.ownerId||current.deviceId!==scope.deviceId||current.employeeId!==scope.employeeId)
         throw Error('Project account changed');
       registry=await this.snapshot();
       group=registry.groups.find(g=>g.id===groupId);
       record=await findRecord();
+      if (record) verification?.checkRecord(record);
+      // Different computers can retain the same project ID. A refreshed
+      // catalog must still refer to the exact share that asked for pairing.
+      const matches = (candidate?: Folder['source']) => candidate?.device_id === source.device_id &&
+        candidate.identity_fingerprint === source.identity_fingerprint &&
+        candidate.employee_id === source.employee_id && candidate.folder_id === source.folder_id;
+      if (record?.folder.role !== 'follow' || !matches(record.folder.source) ||
+          group && (!matches(group.source) || group.team_id !== record.folder.team_id))
+        throw Error('Project source changed. Reopen the project.');
     }
     if(!record||!group?.enabled||group.deleted)throw Error('Project is unavailable from its registered source');
     if(group.team_id&&!registry.teams.some(team=>team.team_id===group.team_id&&team.device_ids.includes(scope.deviceId)))throw Error('Computer is not enrolled in the project team');
