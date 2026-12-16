@@ -81,13 +81,17 @@ function parseCachedEnrollments(account: string, raw: string | null): RemoteClie
 
 export async function forgetSignedOutBrowserEnrollment(account: string, clientInstanceId: string): Promise<void> {
   const normalized = account.trim().toLowerCase();
-  const retained = cachedEnrollments(normalized).filter(item => item.clientInstanceId !== clientInstanceId);
-  if (retained.length) localStorage.setItem(enrollmentKey(normalized), JSON.stringify(retained));
-  else localStorage.removeItem(enrollmentKey(normalized));
-  const preferences = readPairingPreferences(normalized).filter(entry => entry.clientInstanceId !== clientInstanceId);
-  if (preferences.length) localStorage.setItem(pairingPreferencesKey(normalized), JSON.stringify(preferences));
-  else localStorage.removeItem(pairingPreferencesKey(normalized));
-  await deleteBrowserEnrollmentKeys(normalized, clientInstanceId);
+  try {
+    const retained = cachedEnrollments(normalized).filter(item => item.clientInstanceId !== clientInstanceId);
+    if (retained.length) localStorage.setItem(enrollmentKey(normalized), JSON.stringify(retained));
+    else localStorage.removeItem(enrollmentKey(normalized));
+    const preferences = readPairingPreferences(normalized).filter(entry => entry.clientInstanceId !== clientInstanceId);
+    if (preferences.length) localStorage.setItem(pairingPreferencesKey(normalized), JSON.stringify(preferences));
+    else localStorage.removeItem(pairingPreferencesKey(normalized));
+  } finally {
+    // A failed localStorage write must not leave the private keys in IndexedDB.
+    await deleteBrowserEnrollmentKeys(normalized, clientInstanceId);
+  }
 }
 
 export function hasRemoteClientEnrollment(deviceId: string, account: string | null | undefined): boolean {
