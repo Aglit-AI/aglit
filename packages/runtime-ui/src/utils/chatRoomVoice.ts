@@ -106,21 +106,28 @@ export class ChatRoomVoice {
   stop() {
     if (this.stopped) return;
     this.stopped = true;
+    const previous = this.activeCallId;
     this.activeCallId = null;
     clearTimeout(this.retry);
     this.desktop.signal.removeEventListener('abort', this.lost);
-    this.agent?.stop();
-    this.room?.stop();
+    const released = this.agent?.stopAndWait();
+    this.room?.stop(released, previous);
   }
 }
 
+// Flush an earlier leave before reusing this same ordered desktop channel.
+// A late acknowledgement must never evict a newly joined microphone.
+const pendingLeaves = new WeakMap<RTCDataChannel, () => void>();
+
 function connectRoom(channel: RTCDataChannel, leadCall: (handoff: boolean) => void,
   emit: (event: ChatRoomVoiceEvent) => void, fail: () => void, deviceId?: string) {
+  pendingLeaves.get(channel)?.();
   const context = new AudioContext({sampleRate:16000});
   const mix = context.createMediaStreamDestination();
   const cursor = new Map<string,number>();
   const processors: ScriptProcessorNode[] = [];
   let mic: MediaStream | undefined;
+  let participants = 0;
   let joined = false, lead = false, closed = false, ready = false;
   let timeout: ReturnType<typeof setTimeout> | undefined;
   const lost = () => { if (!closed) fail(); };
@@ -157,6 +164,7 @@ function connectRoom(channel: RTCDataChannel, leadCall: (handoff: boolean) => vo
     let data: VoiceEvent;
     try { data = JSON.parse(event.data); } catch { return; }
     if (data?.type === 'roomState') {
+      participants = data.count;
       // An acknowledged join only establishes membership. Wait for the
       // elected caller to finish negotiation, including its one retry.
       // Presence updates must not extend this deadline indefinitely.
@@ -195,7 +203,7 @@ function connectRoom(channel: RTCDataChannel, leadCall: (handoff: boolean) => vo
       cursor.set(key,when+buffer.duration);
     }
   };
-  const stop = () => {
+  const stop = (released?: Promise<unknown>, previous?: string | null) => {
     if (closed) return;
     closed=true;
     clearTimeout(timeout);
@@ -207,7 +215,22 @@ function connectRoom(channel: RTCDataChannel, leadCall: (handoff: boolean) => vo
     mix.stream.getTracks().forEach(track=>track.stop());
     processors.forEach(node=>node.disconnect());
     void context.close();
-    send('roomLeave');
+    // Stop capture immediately. Only the elected peer needs to defer the
+    // membership change while its authenticated native stop is in flight.
+    if (!lead || participants < 2 || !released || channel.readyState !== 'open' || document.hidden) {
+      send('roomLeave');
+      return;
+    }
+    if (previous) send('roomReconnecting', undefined, previous);
+    const leave = () => {
+      if (pendingLeaves.get(channel) !== leave) return;
+      pendingLeaves.delete(channel);
+      clearTimeout(deadline);
+      if (channel.readyState === 'open') send('roomLeave');
+    };
+    const deadline = setTimeout(leave, 6000);
+    pendingLeaves.set(channel, leave);
+    void released.then(leave, leave);
   };
   window.addEventListener('pagehide',lost);
   document.addEventListener('visibilitychange',visibility);
