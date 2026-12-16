@@ -15,7 +15,7 @@ import {
   getRemoteUserEmail,
 } from '../config/api';
 import { buildRemoteDeviceAuthQuery } from './remoteWorkspaceAuthParams';
-import { deviceCooldownRemaining, noteDeviceResponse } from './deviceReachability';
+import { deviceCooldownRemaining, noteDeviceResponse, recentDeviceBackoffMs } from './deviceReachability';
 import { remoteSignInDeviceLabelHeaders } from './remoteSignInDeviceLabel';
 
 export type RemoteSurfaceAuthPayload = {
@@ -277,12 +277,21 @@ export const checkRemoteSurfaceAuth = (
   // requests with the same account, device, client, credential and conversation.
   const key = JSON.stringify([
     browserAccountServerOrigin(), getPublicChatAuthGeneration(), account, clientId, deviceId,
-    headers?.[CONVERSATION_AUTH_HEADER] ?? null, timeoutMs ?? ESTABLISHED_DEVICE_AUTH_TIMEOUT_MS,
+    headers?.[CONVERSATION_AUTH_HEADER] ?? null, timeoutMs ?? null,
   ]);
   const pending = pendingDeviceAuthChecks.get(key);
   if (pending?.sessionToken === sessionToken) return pending.result;
 
-  const result = request().finally(() => {
+  // After a transport failure, a fixed eight-second deadline kept discarding
+  // slow but valid replies, followed by up to fifteen seconds of idle backoff.
+  // Extend only a retried established read. Preserve explicit caller deadlines.
+  const recoveryMs = timeoutMs == null ? recentDeviceBackoffMs(deviceId) : 0;
+  const check = recoveryMs
+    ? requestRemoteSurfaceAuthEndpoint(RuntimeApiEndpoint.CHECK_AUTH, {
+        ...options, timeoutMs: ESTABLISHED_DEVICE_AUTH_TIMEOUT_MS + recoveryMs,
+      })
+    : request();
+  const result = check.finally(() => {
     if (pendingDeviceAuthChecks.get(key)?.result === result) pendingDeviceAuthChecks.delete(key);
   });
   pendingDeviceAuthChecks.set(key, { sessionToken, result });

@@ -36,6 +36,7 @@ export function ApprovalActions({
   useEffect(() => { if (rejecting) input.current?.focus(); else setReason(''); }, [rejecting]);
   const enabled = canDecide && !busy;
   const reasonMissing = requireReason && !reason.trim();
+  const rejectText = executionDisconnected && rejectLabel === 'Reject' ? 'Reject expired request' : rejectLabel;
 
   if (rejecting) return <form className="space-y-2" onSubmit={event => {
     event.preventDefault();
@@ -54,7 +55,7 @@ export function ApprovalActions({
       <button type="button" className={approvalButtonClass} disabled={busy === 'reject'}
         onClick={() => onRejectingChange(false)}>Cancel</button>
       <button type="submit" className={`${approvalButtonClass} ${glassPrimaryClass}`} disabled={!enabled || reasonMissing}>
-        {busy === 'reject' ? 'Rejecting…' : rejectLabel}
+        {busy === 'reject' ? 'Rejecting…' : rejectText}
       </button>
     </div>
   </form>;
@@ -67,7 +68,7 @@ export function ApprovalActions({
       {leading}
       {extra}
       <button type="button" data-testid="tool-approval-reject-button" className={approvalButtonClass}
-        disabled={!enabled} onClick={() => onRejectingChange(true)}>{rejectLabel}</button>
+        disabled={!enabled} onClick={() => onRejectingChange(true)}>{rejectText}</button>
       {!executionDisconnected && <button type="button" data-testid="tool-approval-approve-button" className={`${approvalButtonClass} ${glassPrimaryClass}`}
         disabled={!enabled} onClick={onApprove}>{busy === 'approve' ? 'Approving…' : approveLabel}</button>}
     </div>
