@@ -70,18 +70,35 @@ function readSharedEngine(state, required = false, configurationFile, storage) {
         throw Error('OpenOrange client identity differs from the shared deployment');
     }
   }
+  // A server on the engine's own machine reaches its guard over loopback instead of
+  // through the tailnet route, where every engine call paid for TLS, Tailscale and a
+  // TLS gateway on the same host. The engine launcher writes this owner-only file
+  // beside the token while that engine runs; a stale, foreign or remote engine keeps
+  // the verified HTTPS route. The deployment identity stays the configured endpoint.
+  let runtimeEndpoint = endpoint.href;
+  try {
+    const local = JSON.parse(privateFile(path.join(path.dirname(config.tokenFile), 'local-endpoint.json')));
+    const url = new URL(local?.endpoint);
+    let running = false;
+    if (Number.isInteger(local?.pid) && local.pid > 1) { try { process.kill(local.pid, 0); running = true; } catch {} }
+    if (local?.version === 1 && running && url.protocol === 'http:' && url.hostname === '127.0.0.1' && /^[0-9]+$/.test(url.port) &&
+        url.pathname === '/' && !url.username && !url.password && !url.search && !url.hash)
+      runtimeEndpoint = url.href;
+  } catch { /* No engine on this machine: keep the verified HTTPS route. */ }
   const identity = JSON.stringify({ endpoint: endpoint.href, namespace: config.namespace, pool: config.pool ?? 'default' });
   return {
     sha256: createHash('sha256').update(identity).digest('hex'),
-    environment: { NODE_TLS_REJECT_UNAUTHORIZED: '1', RIVET_ENDPOINT: endpoint.href, RIVET_TOKEN: token, RIVET_NAMESPACE: config.namespace,
+    environment: { NODE_TLS_REJECT_UNAUTHORIZED: '1', RIVET_ENDPOINT: runtimeEndpoint, RIVET_TOKEN: token, RIVET_NAMESPACE: config.namespace,
       ...(config.pool === undefined ? {} : { RIVET_POOL: config.pool }) },
   };
 }
 async function probeSharedEngine(environment) {
   const endpoint = new URL(environment.RIVET_ENDPOINT);
-  if (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password ||
+  // Verified HTTPS, or the engine's own loopback guard on this machine.
+  const loopback = endpoint.protocol === 'http:' && endpoint.hostname === '127.0.0.1';
+  if (endpoint.protocol !== 'https:' && !loopback || endpoint.username || endpoint.password ||
       endpoint.search || endpoint.hash || process.env.NODE_TLS_REJECT_UNAUTHORIZED === '0')
-    throw Error('Shared OpenOrange readiness requires verified HTTPS');
+    throw Error('Shared OpenOrange readiness requires verified HTTPS or its local loopback guard');
   const namespace = environment.RIVET_NAMESPACE;
   const token = environment.RIVET_TOKEN;
   if (!namespace || !token) throw Error('Shared OpenOrange readiness requires a namespace and credential');
@@ -95,7 +112,7 @@ async function probeSharedEngine(environment) {
       await response.body?.cancel();
       return response.status;
     } catch {
-      throw Error('Shared OpenOrange is unreachable over verified HTTPS');
+      throw Error('Shared OpenOrange is unreachable' + (loopback ? ' on its loopback guard' : ' over verified HTTPS'));
     }
   }
   const anonymous = await requestStatus();
