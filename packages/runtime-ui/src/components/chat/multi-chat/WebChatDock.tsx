@@ -1174,7 +1174,7 @@ export function WebChatDock({
             const loadingSaved = restoringSavedChats && !savedStatus;
             return !visibleKeys.has(miniChatIdentityKey(chat)) ? (
               <div
-                key={JSON.stringify([accountScopeKey, chat.windowKey ?? miniChatIdentityKey(chat)])}
+                key={JSON.stringify([accountScopeKey, miniChatIdentityKey(chat)])}
                 data-pending-chat-position="true"
                 data-saved-chat-status={savedStatus ?? (loadingSaved ? 'loading' : 'unavailable')}
                 aria-label={loadingSaved ? "Loading saved chat" : "Saved chat unavailable"}
@@ -1214,7 +1214,7 @@ export function WebChatDock({
               </div>
             ) : (
               <ChatReconnectBoundary
-                key={JSON.stringify([accountScopeKey, chat.windowKey ?? miniChatIdentityKey(chat)])}
+                key={JSON.stringify([accountScopeKey, miniChatIdentityKey(chat)])}
                 fallback={
                   <article
                     aria-label="Loading chat"
