@@ -327,6 +327,11 @@
 #try-aglit{scroll-margin-top:24px}
 .home-try-title{max-width:16ch;font-weight:700;font-size:clamp(33px,5.2vw,67px);letter-spacing:-.055em;line-height:1.02;text-wrap:balance}
 #try-aglit .home-hero-command{margin:0;width:100%;min-width:0}
+/* Aglit Setup download: a quiet text link under the copy-command box. */
+.home-hero-setup-download{margin:10px auto 0;color:var(--aglit-color-secondary,#535d6e);font-size:14px;line-height:1.4}
+.home-hero-setup-download a{color:inherit;text-decoration:underline;text-underline-offset:3px}
+.home-hero-setup-download a:hover{color:var(--aglit-color-text,#111217)}
+#try-aglit .home-hero-setup-download{margin:0}
 .home-footer-spacer{height:calc(57px + env(safe-area-inset-bottom));flex:none}
 .home-page .aglit-home-footer{background:#08090c;color:white;border-color:#ffffff24;padding:8px 0 max(8px,env(safe-area-inset-bottom))}
 .home-page .aglit-home-footer .home-page__footer,.home-page .aglit-home-footer a{color:#e4e7ef}

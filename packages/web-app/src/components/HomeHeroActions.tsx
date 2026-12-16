@@ -5,7 +5,7 @@ import androidPlatformIcon from '../assets/android-platform.svg?inline';
 import { CustomerDownloadButton } from './CustomerDownloadButton';
 import { CUSTOMER_STORE_LINKS, DESKTOP_SETUP_URL, useCustomerDownload } from '../hooks/useCustomerDownload';
 import { downloadMarketing } from '../content/marketingSeo';
-import { CLI_INSTALL_COMMAND, installerCommand } from '../publicWebEnvironment';
+import { CLI_INSTALL_COMMAND, installerCommand, setupDownloadUrl } from '../publicWebEnvironment';
 import { trackEvent } from '../utils/analytics';
 
 export function HomeHeroInstallCommand({ command = CLI_INSTALL_COMMAND, analyticsLabel }: {
@@ -45,6 +45,40 @@ export function HomeHeroInstallCommand({ command = CLI_INSTALL_COMMAND, analytic
       </button>
       <span className="sr-only" role="status">{copyStatus === 'Copy install command' ? '' : copyStatus}</span>
     </div>
+  );
+}
+
+type SetupPlatform = 'mac' | 'windows';
+
+function detectSetupPlatform(): SetupPlatform | null {
+  const agent = navigator.userAgent;
+  if (/iPhone|iPad|iPod|Android/i.test(agent) || (navigator.maxTouchPoints > 1 && navigator.platform === 'MacIntel')) return null;
+  return /Windows/i.test(agent) ? 'windows' : /Macintosh|Mac OS X/i.test(agent) ? 'mac' : null;
+}
+
+/**
+ * Quiet alternative under the copy-command box for people who don't use a terminal:
+ * a signed download that opens Terminal or PowerShell and runs that same command.
+ * Renders nothing on phones, other systems and custom installs.
+ */
+export function SetupDownloadLink({ platform: chosen, surface }: { platform?: SetupPlatform; surface: string }) {
+  const [detected, setDetected] = useState<SetupPlatform | null>(null);
+  useEffect(() => { if (!chosen) setDetected(detectSetupPlatform()); }, [chosen]);
+  const platform = chosen ?? detected;
+  const href = platform ? setupDownloadUrl(platform) : null;
+  if (!platform || !href) return null;
+  return (
+    <p className="home-hero-setup-download">
+      or{' '}
+      <a
+        href={href}
+        download
+        data-analytics-skip="true"
+        onClick={() => trackEvent(`setup_download_click_${platform}`, { surface })}
+      >
+        {platform === 'mac' ? 'download for Mac' : 'download for Windows'}
+      </a>
+    </p>
   );
 }
 

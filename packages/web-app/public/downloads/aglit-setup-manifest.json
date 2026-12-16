@@ -1,0 +1,38 @@
+{
+  "kind": "aglit-setup-downloads-v1",
+  "version": "1.0.0",
+  "files": [
+    {
+      "platform": "mac",
+      "channel": "production",
+      "file": "Aglit-Setup.dmg",
+      "command": "curl -fsSL https://aglit.ai/install.sh | sh",
+      "bytes": 247938,
+      "sha256": "1182e224886047ba368cc34907c51380cfed6d31dd2dcb9c9a44811607d3be44"
+    },
+    {
+      "platform": "mac",
+      "channel": "staging",
+      "file": "Aglit-Setup-Staging.dmg",
+      "command": "curl -fsSL https://staging.aglit.ai/install.sh | sh -s -- staging",
+      "bytes": 277181,
+      "sha256": "7e55d7f85d75267fecb495ee7b5f9da455f6a23b545be3b8968cb5112799dc3e"
+    },
+    {
+      "platform": "windows",
+      "channel": "production",
+      "file": "Aglit-Setup.exe",
+      "command": "irm -UseBasicParsing https://aglit.ai/install.ps1 | iex",
+      "bytes": 47360,
+      "sha256": "03c92b02db758773b80d1f335a281e9d7f031c02b8a374e6b8f294f94b611753"
+    },
+    {
+      "platform": "windows",
+      "channel": "staging",
+      "file": "Aglit-Setup-Staging.exe",
+      "command": "& ([scriptblock]::Create((irm -UseBasicParsing https://staging.aglit.ai/install.ps1))) staging",
+      "bytes": 47360,
+      "sha256": "d95f24b59b5e0ddb3ded3c282893c3a36c8cd7febbbd50167c4ba4a70709b0a3"
+    }
+  ]
+}

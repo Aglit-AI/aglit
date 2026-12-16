@@ -170,6 +170,8 @@ build/
 develop-eggs/
 dist/
 downloads/
+# Signed Aglit Setup downloads served by the website (packages/setup-launcher).
+!packages/web-app/public/downloads/
 eggs/
 .eggs/
 lib/

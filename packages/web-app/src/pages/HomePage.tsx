@@ -40,7 +40,7 @@ import './HomeAppearance.css';
 import aglitWordmark from '../../../runtime-ui/src/components/aglit/aglit-wordmark.svg?inline';
 import { cliSetup, homeMarketing, webMarketingHeadline } from '../content/marketingSeo';
 import { HomeSectionDepth } from './HomeSectionDepth';
-import { HomeHeroInstallCommand, HomeHeroNavigation, HomeLaunchFilm, HomeNextSection } from '../components/HomeHeroActions';
+import { HomeHeroInstallCommand, HomeHeroNavigation, HomeLaunchFilm, HomeNextSection, SetupDownloadLink } from '../components/HomeHeroActions';
 import {
   APP_CHAT_BASE_URL,
   API_BASE_URL,
@@ -1860,6 +1860,7 @@ function MarketingHomePage() {
                 {homeMarketing.description}
               </p>
               <HomeHeroInstallCommand />
+              <SetupDownloadLink surface="home_hero" />
             </div>
             <HomeHeroNavigation
               consoleHref={getAppEntryUrl()}

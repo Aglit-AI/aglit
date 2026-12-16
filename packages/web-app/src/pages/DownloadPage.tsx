@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { HomeHeroInstallCommand, HomeHeroNavigation } from '../components/HomeHeroActions';
+import { HomeHeroInstallCommand, HomeHeroNavigation, SetupDownloadLink } from '../components/HomeHeroActions';
 import { APP_CHAT_BASE_URL, APP_ORIGIN } from '../config';
 import { cliSetup } from '../content/marketingSeo';
 import { CUSTOMER_STORE_LINKS } from '../hooks/useCustomerDownload';
@@ -29,6 +29,7 @@ export function SetupInstructions() {
         <div className="mt-4 grid min-w-0 grid-cols-1 gap-3 [&_code]:w-auto [&_code]:whitespace-pre-wrap [&_code]:[overflow-wrap:anywhere]" aria-live="polite">
           <p>{platform === 'mac' ? cliSetup.mac : cliSetup.windows}</p>
           <HomeHeroInstallCommand key={platform} command={installerCommand(platform)} analyticsLabel={`copy_${platform}_installer`} />
+          <SetupDownloadLink platform={platform} surface="download_page" />
         </div>
         <p className="mt-4 leading-6">
           Choose <strong>Sign in to Aglit</strong> and enable <strong>Anywhere Access</strong>.
