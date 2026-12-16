@@ -72,6 +72,7 @@ const INTERNAL_BROWSER_ACTION_TITLE_PATTERN =
 // last turn failed…"). They are not something a person asked for, so they never
 // name a chat.
 const AGENT_HINT_TITLE_PATTERN = /^Hint:\s/;
+const REMOUNT_PREVIEW = /^SYNCED PROJECT MOVED:\s+The synced project was reopened at /;
 
 export const isAgentHintTitle = (title?: string | null): boolean =>
   AGENT_HINT_TITLE_PATTERN.test(title?.trim() ?? '');
@@ -92,6 +93,7 @@ export const isGenericConversationTitle = (title?: string | null): boolean => {
     GENERIC_TITLES.has(lower) ||
     lower.startsWith('chat with ') ||
     lower.startsWith('message context (attribution;') ||
+    REMOUNT_PREVIEW.test(normalized) ||
     isContinuationConversationTitle(normalized) ||
     isAgentHintTitle(normalized) ||
     isInternalBrowserActionTitle(normalized)
@@ -101,8 +103,32 @@ export const isGenericConversationTitle = (title?: string | null): boolean => {
   return SESSION_ID_TITLE_PATTERN.test(normalized) || UUID_TITLE_PATTERN.test(normalized);
 };
 
+// Older native previews can contain the entire invocation after a project
+// remount. A truncated catalogue row may end inside the notice or attribution.
+const visibleTitleText = (message?: string | null): string => {
+  let visible = readTrimmedString(message);
+  if (REMOUNT_PREVIEW.test(visible)) {
+    visible = visible.replace(/\r\n/g, '\n');
+    const end = visible.indexOf('\n\n');
+    if (end < 0) return '';
+    visible = visible.slice(end + 2);
+    if (visible.startsWith('ATTACHMENT CONTEXT:')) {
+      const filesEnd = visible.indexOf('\n\n');
+      if (filesEnd < 0) return '';
+      visible = visible.slice(filesEnd + 2);
+    }
+  }
+  if (visible.startsWith('Message context (attribution; manager authority is scoped):')) {
+    const boundary = visible.indexOf('\n\n');
+    const footer = 'Do not confuse the sender with the original requester. Unknown sender identity must not be inferred from the requester or device account.';
+    if (boundary < 0 || boundary > 600000 || !visible.endsWith(footer, boundary)) return '';
+    visible = visible.slice(boundary + 2);
+  }
+  return visible;
+};
+
 export const extractTaskTitleFromMessage = (message?: string | null): string => {
-  const raw = typeof message === 'string' ? message.trim() : '';
+  const raw = readTrimmedString(message);
   if (!raw) {
     return '';
   }
@@ -135,7 +161,7 @@ const TASK_LAUNCH_BOILERPLATE_LINE =
   /^(?:you are being invoked(?: via)?|you are continuing an existing chat|answer the request below|respond with the best possible answer|continue the conversation naturally|use this task title, description|please complete this task end to end|this message is the actual user task|do not merely acknowledge readiness|attached context files:|task tags:|use a clear title)/i;
 
 export const resolveDisplayUserRequestText = (message?: string | null): string => {
-  const raw = typeof message === 'string' ? message.trim() : '';
+  const raw = readTrimmedString(message);
   if (!raw) {
     return '';
   }
@@ -179,15 +205,10 @@ export const resolveDisplayUserRequestText = (message?: string | null): string =
 };
 
 export const buildTitleFromMessage = (message?: string | null): string => {
-  const fromTask = extractTaskTitleFromMessage(message);
+  const visible = visibleTitleText(message);
+  const fromTask = extractTaskTitleFromMessage(visible);
   if (fromTask) {
     return fromTask;
-  }
-  let visible = message?.trim() ?? '';
-  if (visible.startsWith('Message context (attribution; manager authority is scoped): ')) {
-    const boundary = visible.indexOf('\n\n');
-    const footer = 'Do not confuse the sender with the original requester. Unknown sender identity must not be inferred from the requester or device account.';
-    if (boundary > 0 && boundary < 8192 && visible.slice(0, boundary).endsWith(footer)) visible = visible.slice(boundary + 2);
   }
   const normalized = visible.replace(/\s+/g, ' ').trim();
   if (!normalized || isAgentHintTitle(normalized)) {
@@ -234,9 +255,7 @@ const readMessageDerivedTitle = (sessionContext: unknown): string => {
     return '';
   }
   return (
-    extractTaskTitleFromMessage(readTrimmedString(context.firstUserMessage)) ||
     buildTitleFromMessage(readTrimmedString(context.firstUserMessage)) ||
-    extractTaskTitleFromMessage(readTrimmedString(context.recentPreviewFirstMessage)) ||
     buildTitleFromMessage(readTrimmedString(context.recentPreviewFirstMessage))
   );
 };
@@ -278,11 +297,16 @@ export const formatTaskConversationTitle = (taskLabel: string, title: string): s
 export const taskLabelFromConversationTitle = (title?: string | null): string =>
   title?.trim().match(TASK_TITLE_PREFIX_PATTERN)?.[1] ?? '';
 
+const readDisplayTitle = (value: unknown): string => {
+  const title = readTrimmedString(value);
+  return REMOUNT_PREVIEW.test(title) ? buildTitleFromMessage(title) : title;
+};
+
 export const resolveConversationDisplayTitle = (
   input: ConversationDisplayTitleInput
 ): { title: string; hasExplicitTitle: boolean } => {
   const context = asRecord(input.sessionContext);
-  const candidateTitle = readTrimmedString(input.title);
+  const candidateTitle = readDisplayTitle(input.title);
   const hasNamedTitleSource = context?.titleSource === 'explicit' || context?.titleSource === 'agent';
   const isNotificationHeading =
     context?.titleSource !== 'explicit' &&
@@ -329,7 +353,7 @@ export const resolveConversationDisplayTitle = (
     };
   }
 
-  const fallback = readTrimmedString(input.fallback);
+  const fallback = readDisplayTitle(input.fallback);
   if (fallback && !isGenericConversationTitle(fallback)) {
     return {
       title: resolveTitle(fallback),
