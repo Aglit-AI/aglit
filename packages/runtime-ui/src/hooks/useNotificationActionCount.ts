@@ -190,6 +190,7 @@ async function readDeviceInventory(
   publishSnapshot?: (rows: DeviceInventory) => void,
 ): Promise<DeviceInventory> {
   const items = new Map<string, OversightItem>();
+  const endedLocalRequests = new Set<string>();
   const openTodoChats = new Map<string, OpenTodoChat>();
   const reviewChats: ReviewChat[] = [];
   const waitingChats: WaitingChat[] = [];
@@ -256,6 +257,10 @@ async function readDeviceInventory(
           incomplete = true;
           continue;
         }
+        if (action.executionDisconnected && action.type !== 'manual') {
+          endedLocalRequests.add(action.id);
+          continue;
+        }
         const context = { id: action.id, sessionId, employeeId, deviceId, taskName: title,
           requestedAt: new Date(action.createdAt).toISOString(),
           chatPath: buildEmployeeChatPath(employeeId, { sessionId, deviceId }) };
@@ -302,7 +307,8 @@ async function readDeviceInventory(
   const readApproval = async (target: PendingTarget) => {
     if (deviceId === mobileNativeRuntimeDeviceId()) {
       for (const row of previous?.items ?? []) {
-        if (targetKey(target) === targetKey(row) && !settled(row) && !items.has(oversightKey(row)))
+        if (!endedLocalRequests.has(row.id) && targetKey(target) === targetKey(row) &&
+            !settled(row) && !items.has(oversightKey(row)))
           items.set(oversightKey(row), row);
       }
       return;
@@ -321,7 +327,13 @@ async function readDeviceInventory(
         incomplete = true;
         return;
       }
-      for (const row of response.items) items.set(oversightKey(row), row);
+      for (const row of response.items) {
+        // Older desktops identify expired tools only by this exact reason.
+        // Other disabled approvals can still be actionable in the original chat.
+        if (row.kind === 'approval' && !row.canApprove &&
+            row.denialReason === 'This tool call ended. Open the original chat to reject the old request and ask for a new one.') continue;
+        items.set(oversightKey(row), row);
+      }
     } catch (error) {
       incomplete = true;
       approvalReadFailed = true;
