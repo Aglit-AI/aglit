@@ -4053,9 +4053,17 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         delegationAgents: delegationAgents.length > 0 ? delegationAgents : null,
         openStreams,
       };
-      // Standalone Desktop retains an owner only for the authenticated,
-      // empty-input Voice preparation. Ordinary text keeps its existing lifetime.
-      const residentOwnerAllowed = usesResidentCodexOwner() || nativeVoicePreparation;
+      // Packaged Windows Desktop was restarting Codex on every text turn.
+      // Use the same single idle owner as the guest for ordinary managed chats.
+      // Imported native history, Voice and the other platforms keep their own
+      // lifetimes. The process manager still requires an exact launch match
+      // and a fresh turn grant before submitting any reattached input.
+      const selectedNativeHistory = nativeHistoryRequestBinding(req, actualSessionId);
+      const windowsDesktopText = process.platform === 'win32' && process.argv.includes('--computer-use') &&
+        effectiveProviderForAgent === 'codex' && voiceMode !== true &&
+        !selectedNativeHistory?.scope.nativeExecution &&
+        !hiddenInvocation && isSubInvocation !== true && !isPrewarmInvocation;
+      const residentOwnerAllowed = usesResidentCodexOwner() || nativeVoicePreparation || windowsDesktopText;
       if (agentConfig && residentOwnerAllowed &&
           !hiddenInvocation && isSubInvocation !== true && !isPrewarmInvocation) {
         const composed = buildCodexPromptComposition(agentConfig, promptOptions);
@@ -4387,7 +4395,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       // provider-native thread id. Recover it from the canonical agent-owned
       // session before dispatch so one Aglit session always resumes one Codex
       // thread across refreshes and exited provider processes.
-      const selectedNativeHistory = nativeHistoryRequestBinding(req, actualSessionId);
       const effectiveCodexResumeSessionId = selectedNativeHistory?.binding.threadId ??
         normalizedCodexResumeSessionId ??
         (effectiveProviderForAgent === 'codex' && hasSessionTimelineEntries(sessionPath)
