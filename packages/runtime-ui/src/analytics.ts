@@ -171,9 +171,21 @@ class AnalyticsService {
     return true;
   }
 
-  // Check every send, including in installed apps. Missing or inaccessible consent stays off.
+  // Check every send. The signed-in product (Console host, desktop and phone apps) always
+  // reports usage; the public website only reports after its cookie banner records consent.
   private isPrivacyAllowed(): boolean {
-    return typeof window !== 'undefined' && !browserPrivacySignalOptOut() && readStoredConsent() === 'granted';
+    if (typeof window === 'undefined') return false;
+    if (this.isConsoleSurface()) return true;
+    return !browserPrivacySignalOptOut() && readStoredConsent() === 'granted';
+  }
+
+  private isConsoleSurface(): boolean {
+    if (this.resolveAnalyticsSurface() !== 'web_app') return true;
+    try {
+      return /^console\./i.test(window.location.hostname);
+    } catch {
+      return false;
+    }
   }
 
   private shouldEnableGoogleAnalytics() {

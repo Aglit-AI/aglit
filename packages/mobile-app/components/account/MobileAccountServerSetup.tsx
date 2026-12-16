@@ -7,7 +7,6 @@ import { MOBILE_ACCOUNT_SERVER_RETURN_TO_LOGIN_KEY, mobileAccountServerAllowsLoo
 import { DEFAULT_ACCOUNT_SERVER_ORIGIN } from '../../config/mobileRuntimeConfig';
 import { MOBILE_PINNED_APP_ORIGIN } from '../../config/mobileAppIdentity';
 import { mobileAccountServerController } from '../../on-device-computer/accountServer';
-import { MobileAnalyticsChoice } from './MobileAnalyticsChoice';
 import { useDevicePalette } from '../../styles/devicePalette';
 
 export function MobileAccountServerSetup({ onSaved, onDismiss, signOut, deleteAccount }: {
@@ -116,7 +115,6 @@ export function MobileAccountServerSetup({ onSaved, onDismiss, signOut, deleteAc
           />
           {error ? <Text accessibilityRole="alert" style={{ color: palette.danger }}>{error}</Text> : null}
           <Text style={{ color: palette.secondary, fontSize: 12 }}>Leave blank to use the app’s default server: {DEFAULT_ACCOUNT_SERVER_ORIGIN}.</Text>
-          {open && <MobileAnalyticsChoice disabled={busy} onSavingChange={setBusy} />}
           {deleteAccount && <Pressable accessibilityRole="button" disabled={busy} onPress={async () => {
             setBusy(true);
             setError('');
