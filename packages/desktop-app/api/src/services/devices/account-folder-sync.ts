@@ -28,7 +28,8 @@ type Registry = {
 };
 type Folder = RuntimeApi.FolderSyncFolder;
 type ProjectSourceVerification = {
-  checkRecord(record: FolderSyncRecord): void;
+  /** Extra caller-specific scope check. The mount-source route has none; the record is already scoped to this owner and device. */
+  checkRecord?(record: FolderSyncRecord): void;
   foreground?: boolean;
   authentication?: { challenge_id: string; code: string };
 };
@@ -586,7 +587,7 @@ export class AccountFolderSync {
       r.scope.deviceId===scope.deviceId&&r.folder.account_group_id===groupId&&r.folder.enabled);
     let record=await findRecord();
     if(!record)throw Error('Project is not shared with this computer');
-    verification?.checkRecord(record);
+    verification?.checkRecord?.(record);
     let registry=await this.snapshot();
     let group=registry.groups.find(g=>g.id===groupId);
     // Opening a saved share can race the first catalog refresh after sign-in.
@@ -605,7 +606,7 @@ export class AccountFolderSync {
       registry=await this.snapshot();
       group=registry.groups.find(g=>g.id===groupId);
       record=await findRecord();
-      if (record) verification?.checkRecord(record);
+      if (record) verification?.checkRecord?.(record);
       // Different computers can retain the same project ID. A refreshed
       // catalog must still refer to the exact share that asked for pairing.
       const matches = (candidate?: Folder['source']) => candidate?.device_id === source.device_id &&
