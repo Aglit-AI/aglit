@@ -130,10 +130,19 @@ function pendingSelectorBudget(sourceRoot,platform,environment,options={}) {
   verifyAssertions();
   if(pending>=maximum&&options.retireSuperseded){
     let current;try{current=sourceHead(sourceRoot,false);}catch{}
-    // Only as many as free one selection, oldest first. Production-scope candidates can be
-    // waiting at the Production gate, so the newest two there are never retired.
+    // Backfills can finish after a newer release. Keep the two most recent
+    // receipts and also protect the highest Production version awaiting promotion.
+    // If none can be retired safely, leave the existing capacity refusal in place.
     candidates.sort((a,b)=>a.modified-b.modified);
     const kept=new Set(environment?[]:candidates.slice(-2));
+    if (!environment && candidates.length) {
+      const latest = candidates.reduce((best, candidate) =>
+        candidate.built.version.localeCompare(best.built.version, 'en', { numeric: true }) > 0
+          ? candidate : best);
+      for (const candidate of candidates) {
+        if (candidate.built.version === latest.built.version) kept.add(candidate);
+      }
+    }
     for(const candidate of candidates){
       if(pending<maximum)break;
       if(!current||kept.has(candidate)||candidate.built.source===current||Date.now()-candidate.modified<SUPERSEDED_MS)continue;
