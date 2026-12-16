@@ -3870,6 +3870,11 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       }
 
       const transportPreparedAt = performance.now();
+      // This read uses the already resolved project and employee, independently
+      // of prompt assembly and session writes. Join it before using the guidance.
+      const projectGitGuidanceRead = projectGitBinding ? import('../devices/task-reassignment-project')
+        .then(({ describeSyncedProjectGitHost }) => describeSyncedProjectGitHost(storageManager, employeeId, projectGitBinding))
+        .catch(() => undefined) : undefined;
       // PREWARM MODE: Use minimal context for fast greeting generation
       // This reduces UPL from ~60s to ~5s by skipping expensive operations
       let memoryText: string | null = null;
@@ -4086,6 +4091,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       }
       endBuildSystemPrompt();
 
+      const sessionSettingsAt = performance.now();
+      let sessionConfigWriteMs = 0;
       // Write or update session-config.json with the resolved provider settings
       // This ensures the UI displays the correct provider that was actually used
       // Skip for hidden mode (ephemeral invocations)
@@ -4130,9 +4137,14 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 : undefined;
 
           const now = new Date().toISOString();
+          // The lifecycle writer strips legacy pause keys. Recreating empty
+          // ones on every follow-up forces a second durable write even when
+          // terminalReason is already clear. Preserve all actual resets.
+          const hasLegacyPause = 'pausedByUser' in existingConfig || 'pauseReason' in existingConfig ||
+            'pausedAt' in existingConfig;
           const updatedConfig: Record<string, any> = {
             ...existingConfig,
-            ...(shouldClearDurablePauseForInvocation({
+            ...(hasLegacyPause && shouldClearDurablePauseForInvocation({
               isExplicitUserFollowUp,
               isSubInvocation,
             })
@@ -4183,7 +4195,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             }
           }
 
+          const writeStartedAt = performance.now();
           await writeSessionConfigFile(sessionConfigPath, updatedConfig);
+          sessionConfigWriteMs = Math.round(performance.now() - writeStartedAt);
           console.log(
             `âœ… [ProviderInvocationRouter] Updated session-config.json with chat=${selectedProviderForSession ?? effectiveProviderForAgent}/${selectedModelForSession ?? effectiveModelForAgent ?? 'not recorded'}`
           );
@@ -4205,9 +4219,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         }
       }
 
-      const projectGitGuidance = projectGitBinding ? await import('../devices/task-reassignment-project')
-        .then(({ describeSyncedProjectGitHost }) => describeSyncedProjectGitHost(storageManager, employeeId, projectGitBinding))
-        .catch(() => undefined) : undefined;
+      const projectGuidanceWaitAt = performance.now();
+      const projectGitGuidance = await projectGitGuidanceRead;
+      const projectGuidanceWaitMs = Math.round(performance.now() - projectGuidanceWaitAt);
       const sessionContextForPrompt = [
         projectGitGuidance,
         typeof sessionContextValue === 'string' ? sessionContextValue.trim() : null,
@@ -4263,6 +4277,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       // Check if conversation history exists
       const hasConversationHistory = hasSessionTimelineEntries(sessionPath);
 
+      const lifecycleAt = performance.now();
       // Clear finalized flag when processing a follow-up message
       // This allows the session to properly finalize the new response
       // IMPORTANT: Don't clear if this is a recovery session, as that would reset the restart counter
@@ -4286,6 +4301,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         );
       }
 
+      const sessionLifecycleMs = Math.round(performance.now() - lifecycleAt);
       const attachmentListSection =
         persistedRequestAttachments.length > 0
           ? [
@@ -4425,6 +4441,11 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         prepareSessionSettingsMs: Math.round(prepareTransportAt - catalogResolvedAt),
         prepareTransportMs: Math.round(transportPreparedAt - prepareTransportAt),
         prepareContextAndPromptMs: Math.round(performance.now() - transportPreparedAt),
+        // Components of prepareContextAndPromptMs, not additional delays.
+        promptAssemblyMs: Math.round(sessionSettingsAt - transportPreparedAt),
+        sessionConfigWriteMs,
+        projectGuidanceWaitMs,
+        sessionLifecycleMs,
         deviceLoadMs: loadReadMs,
         promptChars: invocationPromptForAttempt.length,
         hasOpenStreams: openStreams.length > 0,
