@@ -43,6 +43,23 @@ async function availablePort() {
   return port;
 }
 
+async function reusablePort(port) {
+  if (!Number.isInteger(port) || port < 1024 || port > 65535) return null;
+  const socket = net.createServer();
+  try { await new Promise((resolve, reject) => socket.once('error', reject).listen(port, '127.0.0.1', resolve)); }
+  catch { return null; }
+  await new Promise(resolve => socket.close(() => resolve()));
+  return port;
+}
+
+function writePrivateJson(file, value) {
+  const next = file + '.' + randomUUID();
+  try {
+    fs.writeFileSync(next, JSON.stringify(value) + '\n', { flag: 'wx', mode: 0o600 });
+    fs.renameSync(next, file);
+  } finally { try { fs.unlinkSync(next); } catch (error) { if (error.code !== 'ENOENT') throw error; } }
+}
+
 // A launcher that was killed (for example SIGKILL after a supervisor timeout)
 // cannot remove its lock. Reclaim it only when its recorded owner process no
 // longer exists; a live owner keeps exclusive ownership. The engine's own store
@@ -82,6 +99,7 @@ async function startEngine({ directory, engineBinary, publicEndpoint, signal }) 
   let child, exited, stopPromise;
   async function stop() {
     return stopPromise ??= (async () => {
+      try { fs.unlinkSync(path.join(directory, 'local-endpoint.json')); } catch (error) { if (error.code !== 'ENOENT') throw error; }
       signal?.removeEventListener('abort', aborted);
       if (child && child.exitCode === null && child.signalCode === null) {
         child.kill('SIGTERM');
@@ -98,10 +116,22 @@ async function startEngine({ directory, engineBinary, publicEndpoint, signal }) 
     signal?.throwIfAborted();
     const secret = credentials(directory);
     for (const name of ['log', 'objects']) privateDirectory(path.join(directory, name));
-    const ports = new Set();
-    while (ports.size < 3) ports.add(await availablePort());
+    // Keep the loopback ports across engine restarts, so servers on this machine that
+    // reach the guard directly (local-endpoint.json) still find it after a restart.
+    const portsFile = path.join(directory, 'engine-ports.json');
+    let saved = [];
+    try { const recorded = JSON.parse(privateText(portsFile)); saved = [recorded.guard, recorded.peer, recorded.metrics]; }
+    catch (error) { if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error; }
+    const ports = [];
+    for (const preferred of saved.concat([undefined, undefined, undefined]).slice(0, 3)) {
+      let port = await reusablePort(preferred);
+      while (!port || ports.includes(port)) port = await availablePort();
+      ports.push(port);
+    }
     const [guard, peer, metrics] = ports;
+    writePrivateJson(portsFile, { version: 1, guard, peer, metrics });
     const localEndpoint = 'http://127.0.0.1:' + guard;
+    const localEndpointFile = path.join(directory, 'local-endpoint.json');
     const configFile = path.join(directory, 'engine.json');
     const next = configFile + '.' + randomUUID();
     const config = { topology: { datacenter_label: 1, datacenters: { default: {
@@ -152,7 +182,13 @@ async function startEngine({ directory, engineBinary, publicEndpoint, signal }) 
           headers: { authorization: 'Bearer ' + secret.token }, redirect: 'error', signal: AbortSignal.timeout(15000),
         });
         await response.arrayBuffer();
-        if (response.ok) return { localEndpoint, publicEndpoint: endpoint?.origin ?? localEndpoint, tokenFile: secret.file, stop, closed: exited };
+        if (response.ok) {
+          // Owner-only, beside the token: only a server that already holds this engine's
+          // credential on this machine can use the loopback guard. Remote servers keep
+          // the verified HTTPS route.
+          writePrivateJson(localEndpointFile, { version: 1, endpoint: localEndpoint + '/', pid: child.pid });
+          return { localEndpoint, publicEndpoint: endpoint?.origin ?? localEndpoint, tokenFile: secret.file, stop, closed: exited };
+        }
       } catch { /* The owned engine may still be starting. */ }
       await delay(200, undefined, { signal });
     }
