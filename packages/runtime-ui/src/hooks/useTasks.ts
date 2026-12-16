@@ -15,6 +15,7 @@ import type { P1TaskInput } from '@aglit-ai/types';
 import { mobileNativeRuntimeDeviceId } from '../api/private-native-runtime';
 import { runtimeAPI } from '../api/runtime-api';
 import { requestScopedRemoteJson } from '../api/scoped-remote-request';
+import { isNativeRemoteSessionContext } from '@aglit-ai/public-api-client/browser-native-bootstrap';
 import { getRemoteDeviceId } from '../config/api';
 import { CONSOLE_LIST_PAGE_SIZE } from '../constants/listPagination';
 import { getRemoteRuntime, hasRemoteWorkspaceContext } from '../config/remote-runtime';
@@ -603,6 +604,12 @@ export function useTasks(options?: {
     // schema. The board already filters and sorts the returned rows.
     const phone = mobileNativeRuntimeDeviceId();
     if (phone && scope.deviceId === phone) return undefined;
+    // On the phone, other computers' task lists go through the native-held session,
+    // which serves only the bounded list call: no schema read and no sort, model or
+    // assignee arguments. Asking would fall through to the WebView transport, which
+    // refuses on native ("This app version cannot open this device request") and
+    // failed every computer except the selected one.
+    if (isNativeRemoteSessionContext() && scope.deviceId !== getRemoteDeviceId()) return undefined;
     const key = ['task-list-filters', identity.key, scope.deviceId, scope.employeeId, 'board-v2'];
     const lastAttempt = queryClient.getQueryState(key);
     if (lastAttempt?.error instanceof Error && /\bagent unavailable\b/i.test(lastAttempt.error.message) &&
