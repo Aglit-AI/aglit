@@ -84,12 +84,13 @@ Steps share a lane (one source directory, either the controller checkout or
 a target's package directory) one attempt at a time; a run's later local step
 restores its own commit first.
 
-Queue, then latest wins: a run that has started any step runs all its ungated
-stages to the end; newer commits queue behind it and only the newest runs next
-(Allen, 2026-12-14: merges kept cancelling the iOS build before TestFlight). A run
-that never started closes for the newer commit. Only gated or approval stages of
-an older run close once a newer commit reaches them (`Newer candidate available`),
-and an approved stage is kept.
+Each independent platform finishes its started work through the ungated
+stages, then builds only the latest waiting commit. A Mac or Staging step
+can start while Windows is busy. That step does not reserve a future Windows
+build for the same commit. An iOS build that started still reaches TestFlight.
+Approvals, retries, repairs and explicit deployments keep their original owners.
+Pipelines with shared steps or cross-platform dependencies keep the whole run
+together.
 
 **Stage candidates.** A commit becomes a candidate for a stage when every stage
 before it succeeded (`progressed`) or when a person bypasses the workflow
