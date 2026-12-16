@@ -13,7 +13,7 @@ import {
 
 // The date this policy text last changed. Update it whenever the policy text changes;
 // never derive it from the current date.
-const POLICY_LAST_UPDATED_UTC = Date.UTC(2026, 11, 14);
+const POLICY_LAST_UPDATED_UTC = Date.UTC(2026, 11, 16);
 
 function PrivacyChoices(): React.JSX.Element {
   const { t } = useTypedTranslation();
