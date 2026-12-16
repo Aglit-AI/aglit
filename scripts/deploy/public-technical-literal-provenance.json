@@ -26,18 +26,6 @@
       "matchSha256": "ab5ce17225ea9b05323e1e91f97f91738ba9fafb5cc9b3beb9233f3a70543bb9"
     },
     {
-      "role": "telemetry-template-boundary",
-      "category": "developer-profile",
-      "sourcePath": "packages/desktop-app/api/src/services/core/telemetry-proxy-service.ts",
-      "sourceSnippet": "    const baseUrl = getManagementApiBaseUrl().replace(/\\/+$/, '');\n    return Array.from(new Set([`${baseUrl}/users/telemetry`, `${baseUrl}/telemetry`]));\n  }",
-      "sourceSnippetSha256": "ca2260a286811ed6e8e598e1ccc27a74ad487fee0cd717304f5fdf4869282253",
-      "context": "`${e}/users/telemetry`,`${e}/telemetry`",
-      "contextSha256": "28d8a2ad122d73ab09004f32c4a2a30fa0541e3212bd0ba3e79c3871c337fe8a",
-      "matchOffset": 5,
-      "matchBytes": 24,
-      "matchSha256": "ccbb17dec64ee3f15cbad84ef8baeca00675186d6af5c4d08e2b444a467ea83f"
-    },
-    {
       "role": "startup-log-template-boundary",
       "category": "developer-profile",
       "sourcePath": "packages/desktop-app/electron/main.ts",

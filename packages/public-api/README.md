@@ -299,16 +299,9 @@ The public API uses a single Cloudflare Worker (`aglit-public-api`) that handles
 - RSA signature verification for cryptographic operations
 
 ### Monitoring
-- Datadog metrics and error logs (production only by default)
+- 5xx responses are logged to Workers Logs with the route and error message
 - CORS support for frontend integration
 - Environment-based configuration
-
-#### Datadog Observability
-
-- Request metrics: `aglit.public_api.request.count`, `aglit.public_api.request.latency_ms`, `aglit.public_api.request.error`
-- Error-rate metrics: `aglit.public_api.request.server_error` (5xx), `aglit.public_api.request.client_error` (4xx)
-- Error logs include sanitized error messages (PII/file path/token redaction applied before send)
-- Local dev is disabled by default; production only unless `AGLIT_DATADOG_FORCE_ENABLE=1` is explicitly set for testing
 
 ## Development
 

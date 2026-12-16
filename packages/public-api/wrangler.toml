@@ -54,11 +54,13 @@ AGLIT_DEVICE_TRANSPORT = "private"
 # Retired standalone Mac record: historical purchase refresh only. New Mac purchases share mobile.
 APP_STORE_MAC_APP_ID = "6826745396"
 ENVIRONMENT = "production"
+# Google Analytics "Web App" property: server-side funnel events (sign_up,
+# computer_signed_in, computer_registered). Set the Measurement Protocol API
+# secret with `wrangler secret put GA_MEASUREMENT_PROTOCOL_SECRET`; unset = off.
+GA_MEASUREMENT_ID = "G-EHS95CR4P2"
 # Optional dedicated HMAC key for signed session cookies. If unset, production
 # falls back to AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY. Set with:
 #   wrangler secret put SESSION_HMAC_SECRET
-# Datadog (logs/metrics) - set AGLIT_DATADOG_API_KEY via `wrangler secret put`
-AGLIT_DATADOG_SITE = "us5.datadoghq.com"
 # FCM Push Notification Configuration (Android)
 # Set one of:
 # - FCM_SERVICE_ACCOUNT_JSON (secret) with project_id/client_email/private_key

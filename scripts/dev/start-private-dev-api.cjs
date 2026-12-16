@@ -111,8 +111,6 @@ async function start() {
       GOOGLE_LOGIN_CLIENT_ID: httpConfig.GOOGLE_LOGIN_CLIENT_ID,
       GOOGLE_LOGIN_IOS_CLIENT_ID: httpConfig.GOOGLE_LOGIN_IOS_CLIENT_ID,
       GOOGLE_LOGIN_ANDROID_CLIENT_ID: httpConfig.GOOGLE_LOGIN_ANDROID_CLIENT_ID,
-      AGLIT_DATADOG_LOGS_ENABLED: '0',
-      AGLIT_DATADOG_METRICS_ENABLED: '0',
     },
     dev: {host: origins.appHost},
   };

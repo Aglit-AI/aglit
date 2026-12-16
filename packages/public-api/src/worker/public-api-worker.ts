@@ -81,8 +81,6 @@ import {
   applyRemoteAccessApiRoutes,
   type RemoteAccessApiVariables,
 } from './remote-access-api-worker';
-import type { DatadogLogsEnv } from '../core/datadog-logs';
-import type { DatadogMetricsEnv } from '../core/datadog-metrics';
 import { createRequestObservabilityMiddleware } from './middleware/request-observability';
 import { getGmailSendFromEmail, hasGmailSendCredentials, sendGmailRawMessage } from './gmail-send-service';
 import {
@@ -101,7 +99,7 @@ import {
 } from './remote-access/hosted-relay-routing';
 import { readAccountSession, type SessionAuthorityEnv } from '../services/session-authority';
 
-interface Env extends DatadogMetricsEnv, DatadogLogsEnv, PipelineEnv, MobileBillingEnv, DeploymentEnv, SessionAuthorityEnv, HostedRelayBindings {
+interface Env extends PipelineEnv, MobileBillingEnv, DeploymentEnv, SessionAuthorityEnv, HostedRelayBindings {
   SITES_STATE?: DurableObjectNamespace;
   VM_RESTART_STATE?: DurableObjectNamespace;
   USER_OPENED_CHATS?: KVNamespace;

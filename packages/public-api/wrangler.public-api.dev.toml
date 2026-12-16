@@ -57,10 +57,6 @@ ENVIRONMENT = "production"
 # Optional dedicated HMAC key for signed session cookies. If unset, production
 # falls back to AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY. Set with:
 #   wrangler secret put SESSION_HMAC_SECRET
-# Datadog (logs/metrics) - set AGLIT_DATADOG_API_KEY via `wrangler secret put`
-AGLIT_DATADOG_SITE = "us5.datadoghq.com"
-AGLIT_DATADOG_SERVICE = "aglit-public-api"
-AGLIT_DATADOG_LOGS_ENABLED = "0"
 # FCM Push Notification Configuration (Android)
 # Set one of:
 # - FCM_SERVICE_ACCOUNT_JSON (secret) with project_id/client_email/private_key

@@ -33,18 +33,6 @@
       "matchOffset": 37
     },
     {
-      "role": "telemetry-template-boundary",
-      "category": "developer-profile",
-      "sourcePath": "packages/desktop-app/api/src/services/core/telemetry-proxy-service.ts",
-      "sourceBlobSha256": "cf95490cf5a2dbb0b40bafa257f5d18ca3e3232a7b80b481b78f317cbae9d184",
-      "sourceLine": 61,
-      "matchSha256": "ccbb17dec64ee3f15cbad84ef8baeca00675186d6af5c4d08e2b444a467ea83f",
-      "matchBytes": 24,
-      "context": "`${e}/users/telemetry`,`${e}/telemetry`",
-      "contextSha256": "28d8a2ad122d73ab09004f32c4a2a30fa0541e3212bd0ba3e79c3871c337fe8a",
-      "matchOffset": 5
-    },
-    {
       "role": "startup-log-template-boundary",
       "category": "developer-profile",
       "sourcePath": "packages/desktop-app/electron/main.ts",

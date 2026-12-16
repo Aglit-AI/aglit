@@ -1,4 +1,3 @@
-import { isHostedEnvironmentAppHostname, isProductionAppHostname } from '@aglit-ai/types';
 import { isElectronDesktopContext } from '../config/electron-desktop-context';
 
 type ErrorKind = 'uncaught_exception' | 'unhandled_rejection' | 'render_error';
@@ -18,13 +17,11 @@ function frame(location: string, line: string, column: string): string | undefin
   }
 }
 
-function destination(): 'desktop' | 'web' | undefined {
+// Browser errors reach Google Analytics through the app's analytics service;
+// only the desktop app also writes them to its local log.
+function destination(): 'desktop' | undefined {
   if (import.meta.env.VITE_AGLIT_CLIENT_LOG_LEVEL === 'off') return;
   if (isElectronDesktopContext()) return 'desktop';
-  const { protocol, hostname } = window.location;
-  if (protocol === 'https:' && (isProductionAppHostname(hostname) || isHostedEnvironmentAppHostname(hostname))) {
-    return 'web';
-  }
 }
 
 /** Browsers report a ResizeObserver delivery deferred by one frame as a window error. Nothing failed. */
@@ -71,25 +68,8 @@ export function reportRendererError(kind: ErrorKind, error: unknown, fallbackFra
   if (fingerprints.has(fingerprint)) return;
   fingerprints.add(fingerprint);
 
-  if (target === 'desktop') {
-    void import('electron-log/renderer').then(({ default: log }) => {
-      log.error('[Desktop renderer] ' + kind, { error_type: name, stack });
-    }).catch(() => {});
-    return;
-  }
-
-  void fetch('/api/users/telemetry', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    credentials: 'omit',
-    cache: 'no-store',
-    keepalive: true,
-    body: JSON.stringify({ source: 'console-web', logs: [{
-      level: 'error',
-      message: 'Console renderer ' + kind,
-      tags: ['event:' + kind],
-      attributes: { error_type: name, stack },
-    }] }),
+  void import('electron-log/renderer').then(({ default: log }) => {
+    log.error('[Desktop renderer] ' + kind, { error_type: name, stack });
   }).catch(() => {});
 }
 

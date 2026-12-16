@@ -1,6 +1,5 @@
 import { useEffect } from 'react';
 import { LogBox } from 'react-native';
-import { initMobileDatadog, trackMobileError } from '../datadog';
 import { configureMobileNotificationSetup } from '../notifications/mobileNotificationSetup';
 import { connectPrivateMetroRefresh } from '../voice/privateMetroRefresh';
 // Evaluate language setup before App renders, inside a React refresh boundary.
@@ -11,7 +10,6 @@ type NativeErrorHandler = (error: Error, isFatal?: boolean) => void;
 /** Startup dependencies must end at a component boundary, not index.js. */
 export function MobileRuntimeBootstrap() {
   useEffect(() => {
-    initMobileDatadog();
     configureMobileNotificationSetup();
     const disconnectRefresh = __DEV__ ? connectPrivateMetroRefresh() : undefined;
     if (__DEV__) LogBox.ignoreLogs([
@@ -27,7 +25,6 @@ export function MobileRuntimeBootstrap() {
     const originalHandler = errorUtils?.getGlobalHandler?.();
     const handler: NativeErrorHandler = (error, isFatal) => {
       console.error('Unhandled JS exception', error, `isFatal: ${isFatal}`);
-      void trackMobileError(error, isFatal);
       originalHandler?.(error, isFatal);
     };
     errorUtils?.setGlobalHandler?.(handler);

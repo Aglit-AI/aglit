@@ -958,10 +958,6 @@ export interface GeneratedPublicApiRoutes {
     input: components['schemas']['PublicApiRefreshTokenRequest'];
     output: components['schemas']['PublicApiRefreshTokenResponse'];
   };
-  '/users/telemetry': {
-    input: {};
-    output: components['schemas']['GenericObject'];
-  };
   '/auth/email/demo-eligibility': {
     input: components['schemas']['PublicApiEmailRequest'];
     output: components['schemas']['PublicApiEmailDemoEligibilityResponse'];
@@ -2371,14 +2367,6 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     target: 'api',
     responseKind: 'json',
     requestBodyKeys: ["refreshToken","provider","userEmail","oauthClientId","oauthCredentialSource"],
-  },
-  '/users/telemetry': {
-    pathTemplate: '/users/telemetry',
-    method: 'POST',
-    methods: ["POST"],
-    target: 'api',
-    responseKind: 'json',
-    requestBodyKeys: null,
   },
   '/auth/email/demo-eligibility': {
     pathTemplate: '/auth/email/demo-eligibility',

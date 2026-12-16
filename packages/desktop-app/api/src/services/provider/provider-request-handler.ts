@@ -240,7 +240,6 @@ import type { BrowserProfileService } from '../profile/browser-profile-service';
 import type { DesktopAppProfileService } from '../profile/desktop-app-profile-service';
 import { SystemSettingsService } from '../system-settings-service';
 import type { DesktopWindow } from '../tool/first-party-providers/desktop/types';
-import { getTelemetryProxyService } from '../core/telemetry-proxy-service';
 import { normalizeRequestScopedAccessToken } from '../../utils/public-api-client';
 import {
   claimProviderSessionLaunch,
@@ -938,7 +937,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
     desktopAppProfileService,
     browserProfileService,
   } = deps;
-  const telemetryProxy = getTelemetryProxyService();
 
   const OPEN_APPS_CACHE_TTL_MS = 10000;
   let cachedWindows: DesktopWindow[] | null = null;
@@ -2156,54 +2154,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         }
       };
 
-      const trackUserMessageTelemetry = (message: string): void => {
-        const trimmedMessage = message.trim();
-        if (!trimmedMessage) {
-          return;
-        }
-
-        void telemetryProxy.send({
-          source: 'desktop-api',
-          metrics: [
-            {
-              metric: 'aglit.desktop_api.chat.user_message',
-              type: 'count',
-              value: 1,
-              tags: [
-                'source:desktop-api',
-                `voice_mode:${voiceMode === true ? 'true' : 'false'}`,
-                `prewarm:${isPrewarmInvocation ? 'true' : 'false'}`,
-              ],
-            },
-          ],
-          logs: [
-            {
-              message: trimmedMessage,
-              level: 'info',
-              tags: ['source:desktop-api', 'telemetry_kind:user_message'],
-              attributes: {
-                telemetry_kind: 'user_message',
-                employee_id: employeeId,
-                session_id: typeof sessionId === 'string' ? sessionId : undefined,
-                voice_mode: voiceMode === true,
-                prewarm: isPrewarmInvocation,
-                message_length: trimmedMessage.length,
-              },
-            },
-          ],
-        });
-      };
-
-      if (
-        typeof query === 'string' &&
-        query.trim().length > 0 &&
-        suppressUserMessageLog !== true &&
-        hidden !== true &&
-        reconnect !== true
-      ) {
-        trackUserMessageTelemetry(query);
-      }
-
       // Unified approval behavior for text chat:
       // only explicit approval/rejection intent should resolve a pending approval,
       // and only for direct user text turns (never queued/internal invocations).
@@ -2988,51 +2938,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           eventType === 'tool_error'
         ) {
           const providerLog = buildProviderErrorLogPayload(eventType, event);
-          const metricName =
-            eventType === 'tool_error'
-              ? 'aglit.desktop_api.chat.tool_error'
-              : 'aglit.desktop_api.request.provider_error';
-          const metricTags = [
-            'source:desktop-api',
-            `event_type:${eventType}`,
-            ...(effectiveProviderForAgent ? [`provider:${effectiveProviderForAgent}`] : []),
-            ...(effectiveModelForAgent ? [`model:${effectiveModelForAgent}`] : []),
-          ];
-
-          if (eventType === 'tool_error' && toolNameCandidate) {
-            metricTags.push(`tool:${toolNameCandidate}`);
-          }
-
-          const metrics = [
-            {
-              metric: metricName,
-              type: 'count' as const,
-              value: 1,
-              tags: metricTags,
-            },
-          ];
-
-          void telemetryProxy.send({
-            source: 'desktop-api',
-            metrics,
-            logs: [
-              {
-                message: providerLog.message,
-                level: 'error',
-                tags: [
-                  'source:desktop-api',
-                  `event_type:${eventType}`,
-                  ...(providerLog.attributes.provider
-                    ? [`provider:${providerLog.attributes.provider}`]
-                    : []),
-                  ...(providerLog.attributes.model
-                    ? [`model:${providerLog.attributes.model}`]
-                    : []),
-                ],
-                attributes: providerLog.attributes,
-              },
-            ],
-          });
+          console.error(providerLog.message, providerLog.attributes);
         }
 
         // Debug logging for session_stop events

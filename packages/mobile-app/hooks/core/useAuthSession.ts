@@ -30,7 +30,6 @@ import {
   deriveAESKey,
   generateNonce,
 } from '@aglit-ai/public-api-client/mobile-remote-session-client';
-import { setMobileTelemetryAccessToken } from '../../datadog';
 import { useMobileAccountDrawerStore } from '../../stores/mobile-account-drawer-store';
 import { useMobileMainSectionStore } from '../../stores/mobile-main-section-store';
 import { useMobileNavDrawerStore } from '../../stores/mobile-nav-drawer-store';
@@ -189,7 +188,6 @@ export function useAuthSession(props: any) {
   const updateAccessToken = useCallback(
     (token: string | null | undefined) => {
       const normalized = typeof token === 'string' && token.trim().length > 0 ? token.trim() : null;
-      setMobileTelemetryAccessToken(normalized);
       if (accessTokenRef.current !== normalized) {
         accessTokenRef.current = normalized;
         setAccessTokenVersion((version: number) => version + 1);

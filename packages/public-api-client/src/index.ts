@@ -346,22 +346,6 @@ export type PublicApiSubscriptionReceiptsResponse = {
   [key: string]: unknown;
 };
 
-export type PublicApiTelemetryRequest = {
-  source: string;
-  metrics?: Array<{
-    metric: string;
-    type: 'count' | 'gauge' | 'rate' | 'distribution';
-    value: number;
-    tags?: string[];
-  }>;
-  logs?: Array<{
-    message: string;
-    level?: 'info' | 'warn' | 'error';
-    tags?: string[];
-    attributes?: Record<string, unknown>;
-  }>;
-};
-
 export type PublicApiTelemetryResponse = {
   success?: boolean;
   message?: string;
@@ -704,9 +688,6 @@ const routeSpecOverrides: RouteSpecOverrides = {
   },
   '/users/oauth/meta/exchange': {
     buildJsonBody: input => input as PublicApiMetaExchangeInput,
-  },
-  '/users/telemetry': {
-    buildJsonBody: input => input as PublicApiTelemetryRequest,
   },
   '/companies/members': {
     buildQuery: input => {
