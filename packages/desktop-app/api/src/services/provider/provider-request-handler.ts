@@ -5062,6 +5062,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 // Do not re-apply prewarm hidden flags here: the entry may have already been
                 // claimed/unhidden by an incoming user message while the invocation was starting.
               });
+              // Release mutates this entry before signalling the child. It can be removed
+              // or replaced by a resumed turn before our exit callback runs.
+              const invocationEntry = getProviderInvocationEntry(registryStreamId);
               if (
                 sessionConfigTaskId &&
                 (!sessionConfigTaskRunId || !sessionConfigTaskRunOwnerId)
@@ -5530,17 +5533,31 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                   );
                 }
 
-                // Only show error if:
-                // 1. Process failed (!success)
-                // 2. No provider event payload (adapter didn't provide specific error)
-                // 3. NOT a user-initiated termination (exit code 143 = SIGTERM from stop button)
-                const isUserInitiatedStop = code === 143 && !providerIdleTimeoutTriggered; // SIGTERM (128 + 15)
+                // Node reports a direct SIGTERM with a null exit code. A pause can
+                // interrupt a healthy turn before it saves a final answer. Require
+                // an intentional stop so an unexpected signal still surfaces.
+                let intentionalStop = false;
+                if (kind === 'process' && (signal === 'SIGTERM' || code === 143) &&
+                    !providerIdleTimeoutTriggered && !providerEventPayload &&
+                    !providerErrorWithSpecificMessageObserved && !lastProviderErrorMessage) {
+                  intentionalStop = invocationEntry?.status === 'releasing' ||
+                    invocationEntry?.status === 'released' || invocationEntry?.pausedByUser === true ||
+                    wasSessionUserCancelled(actualSessionId);
+                  // A different runtime generation may own the pause.
+                  if (!intentionalStop && sessionConfigTaskId && sessionConfigTaskRunId) {
+                    const run = await container.resolve(DurableTaskRuntimeStore)
+                      .get(sessionConfigTaskRunId).catch(() => null);
+                    intentionalStop = run?.state === 'paused' && run.taskId === sessionConfigTaskId &&
+                      run.sessionId === actualSessionId;
+                  }
+                }
                 // Match the orchestrator's durable pause. A startup WebSocket diagnostic
                 // can outlive a successful fallback and otherwise become a second, false
                 // "couldn't respond" card when the waiting task releases its process.
                 let repliedBeforeWaitExit = false;
                 const needsFallback = !success && !providerEventPayload &&
-                  !isUserInitiatedStop && !providerErrorWithSpecificMessageObserved;
+                  !(code === 143 && !providerIdleTimeoutTriggered) &&
+                  !intentionalStop && !providerErrorWithSpecificMessageObserved;
                 if (needsFallback && kind === 'process' && effectiveProviderForAgent === 'codex' &&
                     !lastProviderErrorMessage && !providerIdleTimeoutTriggered &&
                     savedFinalAt && sessionConfigTaskId &&
@@ -5593,7 +5610,11 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 }
 
                 // Keep queue acknowledgement tied to the original provider outcome.
-                terminalProviderFailureObserved = (!success && !repliedBeforeWaitExit) || Boolean(providerEventPayload);
+                terminalProviderFailureObserved =
+                  (!success && !intentionalStop && !repliedBeforeWaitExit) || Boolean(providerEventPayload);
+                if (intentionalStop) {
+                  appendSessionProviderDebugLog(sessionPath, 'provider_intentional_stop', { code, signal });
+                }
 
                 if (providerEventPayload) {
                   const emittedProviderEventMessage = providerEventPayload.message;
