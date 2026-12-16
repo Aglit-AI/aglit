@@ -1,4 +1,6 @@
 import { subscribeWarmChatReads, warmChatReadInvalidation, revokeWarmChatRead } from '../../../utils/warmChatRead';
+import { deviceLastReachableAt, subscribeToDeviceReachability } from '../../../utils/deviceReachability';
+import { isHistoryTransportFailure } from '../dialog/historyRecovery';
 import { LoadState } from '../../shared/LoadState';
 import type { SavedDockChatStatus } from '../../../hooks/useRestoredDockChats';
 import { reportLoadFailure } from '../../../utils/failureLog';
@@ -176,7 +178,7 @@ function chatHydrationFailureDescription(failure: ChatHydrationFailure | null, s
   if (otherComputer && (failure.reason === 'http-401' || failure.reason === 'http-403'))
     return OTHER_COMPUTER_MESSAGE;
   const explanations: Record<ChatHydrationFailureReason, string> = {
-    'http-401': 'Sign in again to access this chat.',
+    'http-401': 'Could not verify access to this chat.',
     'http-403': 'Access to this chat was denied.',
     'http-404': 'This chat is unavailable.',
     'http-410': 'This chat is no longer available.',
@@ -465,18 +467,55 @@ const MiniChat = memo(function MiniChat({
     const interrupted = hydrationFailure?.scopeKey === chatReadScopeKey &&
       (hydrationFailure.reason === 'scope-changed' || hydrationFailure.reason === 'native-unavailable' ||
         (hydrationFailure.reason === 'http-404' && deniedHydrationScopeKey !== chatReadScopeKey));
-    if (!resumed || minimized || !isRuntimeInRange || !(hasAuthoritativeConversation || hasWarmHistory || interrupted) ||
+    if (!resumed || historyRetry?.scopeKey === chatReadScopeKey || minimized || !isRuntimeInRange || !(hasAuthoritativeConversation || hasWarmHistory || interrupted) ||
         pendingHistoryRead.current === chatReadScopeKey) return;
     const now = Date.now();
     if (now - lastForegroundRead.current < 5000) return;
     lastForegroundRead.current = now;
     // Reuse the bounded history queue and leave the loaded transcript on screen.
     setHydrationAttempt(attempt => attempt + 1);
-  }, [isDocumentVisible, minimized, isRuntimeInRange, hasAuthoritativeConversation, hasWarmHistory, chatReadScopeKey, hydrationFailure, deniedHydrationScopeKey]);
+  }, [isDocumentVisible, minimized, isRuntimeInRange, hasAuthoritativeConversation, hasWarmHistory, chatReadScopeKey, hydrationFailure, deniedHydrationScopeKey, historyRetry]);
 
+  // A loaded card may have no fetch in flight when connectivity drops. Queue
+  // only a history refresh, leaving the chat and its composer mounted.
   useEffect(() => {
-    if (historyRetry?.scopeKey !== chatReadScopeKey || !canReadHistory || !needsHistoryNow) return;
-    const timer = setTimeout(() => {
+    if (!canReadHistory || !needsHistoryNow || deniedHydrationScopeKey === chatReadScopeKey ||
+        hydrationError === chatReadScopeKey || historyRetry?.scopeKey === chatReadScopeKey) return;
+    const offline = () => {
+      if (pendingHistoryRead.current !== chatReadScopeKey) {
+        setHistoryRetry({ scopeKey: chatReadScopeKey, delayMs: 30_000, reconnect: true });
+      }
+    };
+    window.addEventListener('offline', offline);
+    if (!navigator.onLine) offline();
+    return () => window.removeEventListener('offline', offline);
+  }, [canReadHistory, needsHistoryNow, deniedHydrationScopeKey, hydrationError, chatReadScopeKey, historyRetry]);
+
+  const reconnecting = historyRetry?.scopeKey === chatReadScopeKey && historyRetry.reconnect;
+  const [prolongedScope, setProlongedScope] = useState<string | null>(null);
+  useEffect(() => {
+    if (!reconnecting) {
+      if (reconnectAttemptRef.current?.scopeKey !== chatReadScopeKey) setProlongedScope(null);
+      return;
+    }
+    const timer = setTimeout(() => setProlongedScope(chatReadScopeKey), 20_000);
+    return () => clearTimeout(timer);
+  }, [reconnecting, chatReadScopeKey]);
+  const reconnectPaused = useRef(false);
+  useEffect(() => {
+    if (historyRetry?.scopeKey !== chatReadScopeKey) return;
+    if (!canReadHistory || !needsHistoryNow) {
+      reconnectPaused.current = true;
+      return;
+    }
+    const resume = reconnectPaused.current;
+    reconnectPaused.current = false;
+    let finished = false;
+    const retry = () => {
+      // Probe even when the browser has missed an online event.
+      if (finished || historyAdmission.current?.readScope !== chatReadScopeKey ||
+          pendingHistoryRead.current === chatReadScopeKey) return;
+      finished = true;
       if (historyRetry.reconnect) {
         const previous = reconnectAttemptRef.current;
         reconnectAttemptRef.current = {
@@ -487,9 +526,35 @@ const MiniChat = memo(function MiniChat({
       }
       setHistoryRetry(null);
       setHydrationAttempt(attempt => attempt + 1);
-    }, historyRetry.delayMs);
-    return () => clearTimeout(timer);
-  }, [historyRetry, chatReadScopeKey, canReadHistory, needsHistoryNow, hydrationAttempt]);
+    };
+    let timer = setTimeout(retry, historyRetry.reconnect && !navigator.onLine ? 30_000 : historyRetry.delayMs);
+    if (!historyRetry.reconnect) return () => clearTimeout(timer);
+    let expedited = false;
+    const wake = () => {
+      if (expedited || finished) return;
+      expedited = true;
+      clearTimeout(timer);
+      timer = setTimeout(retry, 150 + Math.random() * 600);
+    };
+    // A healthy device also emits a signal on every successful request.
+    // Only accelerate the first answer after a gap, never each sibling read.
+    let lastAnswer = deviceLastReachableAt(chat.deviceId);
+    const unsubscribe = chat.deviceId && subscribeToDeviceReachability(chat.deviceId, () => {
+      const now = Date.now();
+      if (now - lastAnswer > 5000) wake();
+      lastAnswer = now;
+    });
+    window.addEventListener('online', wake);
+    window.addEventListener('pageshow', wake);
+    if (resume) wake();
+    return () => {
+      finished = true;
+      clearTimeout(timer);
+      if (unsubscribe) unsubscribe();
+      window.removeEventListener('online', wake);
+      window.removeEventListener('pageshow', wake);
+    };
+  }, [historyRetry, chatReadScopeKey, canReadHistory, needsHistoryNow, hydrationAttempt, chat.deviceId]);
 
   useEffect(() => {
     if (deniedHydrationScopeKey === chatReadScopeKey &&
@@ -561,6 +626,7 @@ const MiniChat = memo(function MiniChat({
         store.markConversationHydrated(scopedConversationKey(chat.sessionId, chat));
         launchHistoryScopeRef.current = null;
         reconnectAttemptRef.current = null;
+        setProlongedScope(null);
         setDeniedHydrationScopeKey(null);
         setAuthoritativeHydrationScopeKey(hydrationScopeKey);
         const launchStore = useRemoteNewChatLaunchStore.getState();
@@ -595,7 +661,9 @@ const MiniChat = memo(function MiniChat({
           setDeniedHydrationScopeKey(chatReadScopeKey);
         }
         const previous = reconnectAttemptRef.current;
-        const delayMs = chatReadReconnectDelay(error, previous?.scopeKey === chatReadScopeKey ? previous.count : 0);
+        const count = previous?.scopeKey === chatReadScopeKey ? previous.count : 0;
+        const delayMs = chatReadReconnectDelay(error, count) ??
+          (!denied && isHistoryTransportFailure(error) ? chatReadReconnectDelay({ status: 503 }, count) : null);
         if (delayMs !== null) {
           // Keep this read out of the device queue while the connection recovers.
           setHistoryRetry({ scopeKey: chatReadScopeKey, delayMs, reconnect: true });
@@ -910,7 +978,16 @@ const MiniChat = memo(function MiniChat({
             />
           </div>
         ) : null}
-        {shouldRenderChatBody && !hasRenderableConversation ? (
+        {shouldRenderChatBody && reconnecting ? (
+          <div role="status" data-load-what="dock-reconnect"
+            className="flex items-center justify-center gap-2 py-1 text-xs text-neutral-500">
+            Reconnecting…
+            {prolongedScope === chatReadScopeKey || (reconnectAttemptRef.current?.count ?? 0) >= 3 ? (
+              <button type="button" className="underline" onClick={retryHistory}>Retry now</button>
+            ) : null}
+          </div>
+        ) : null}
+        {shouldRenderChatBody && !hasRenderableConversation && !reconnecting ? (
           <LoadState
             what="dock-chat"
             error={hydrationError === chatReadScopeKey
