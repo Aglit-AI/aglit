@@ -5,7 +5,10 @@ import { useTypedTranslation } from '@/i18n';
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { RuntimeApiEndpoint, type RuntimeApi } from '@aglit-ai/types';
+import {
+  createRuntimeApiClient, RuntimeApiEndpoint, type RuntimeApi,
+  type RuntimeApiEndpointType, type RuntimeApiInput, type RuntimeApiOutput,
+} from '@aglit-ai/types';
 import {
   Bot,
   CheckCircle2,
@@ -26,6 +29,7 @@ import { getRuntimeAPI } from '../../../api/runtime-api';
 import { requestScopedRemoteJson } from '../../../api/scoped-remote-request';
 import { useTaskQueryIdentity } from '../../../hooks/useTaskQueryIdentity';
 import { Dialog } from '../../Dialog';
+import { OneTimeCodeField } from '../../shared/OneTimeCodeField';
 import { AgentDevicesSettings } from '../../settings/AgentDevicesSettings';
 import type { RemoteHeaderDeviceOption } from '../../aglit/RemoteDeviceSelector';
 import { AgentApprovalSettingsPanel } from '../../settings/AgentApprovalSettingsPanel';
@@ -130,6 +134,17 @@ const EmployeeSettingsDialogContent = memo(function EmployeeSettingsDialogConten
     });
     return () => { current = false; };
   }, [isOpen, employeeId]);
+  // Legacy learnings use typed endpoints instead of the settings tool. Bind reads
+  // and edits to the same computer as the dialog, including when another chat is active.
+  const requestMemory = useCallback(<K extends RuntimeApiEndpointType,>(
+    endpoint: K, options: { input: RuntimeApiInput<K>; cache?: RequestCache; transport?: 'http' },
+  ): Promise<RuntimeApiOutput<K>> => {
+    if (!targetDeviceId) return getRuntimeAPI().requestEndpoint(endpoint, options);
+    const { path, method, body } = createRuntimeApiClient({ context: 'remote' }).prepare(endpoint, options.input);
+    return requestScopedRemoteJson<RuntimeApiOutput<K>>(
+      { deviceId: targetDeviceId }, path, method, body, { cache: options.cache }
+    );
+  }, [targetDeviceId]);
   const settingsIdentity = useTaskQueryIdentity(targetDeviceId);
   const skillsScope = JSON.stringify([employeeId, targetDeviceId, settingsIdentity.key, settingsIdentity.ready]);
   const scopeGeneration = useRef({ key: skillsScope, generation: 0 });
@@ -156,6 +171,10 @@ const EmployeeSettingsDialogContent = memo(function EmployeeSettingsDialogConten
   const [memoryEnabled, setMemoryEnabled] = useState(true);
   const [loading, setLoading] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
+  const [needsPairing, setNeedsPairing] = useState(false);
+  const [pairing, setPairing] = useState<{ submit: (code: string | null) => void } | null>(null);
+  const [code, setCode] = useState('');
+  const pairOnRetry = useRef(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -201,17 +220,38 @@ const EmployeeSettingsDialogContent = memo(function EmployeeSettingsDialogConten
   useEffect(() => {
     if (!isOpen || !employeeId || !settingsIdentity.ready) return;
     let cancelled = false;
+    const controller = new AbortController();
+    const allowPairing = pairOnRetry.current;
+    pairOnRetry.current = false;
     const generation = scopeGeneration.current.generation;
     const isCurrent = () => !cancelled && scopeGeneration.current.generation === generation;
     const load = async () => {
       setLoading(true);
+      setNeedsPairing(false);
+      setPairing(null);
+      setCode('');
       setLoadedSettings(null);
       setError(null);
       try {
         const path = `/agents/${encodeURIComponent(employeeId)}`;
-        const options = { cache: 'no-store' as const, signal: AbortSignal.timeout(targetDeviceId ? SCOPED_SETTINGS_READ_TIMEOUT_MS : AGENT_SETTINGS_REMOTE_HYDRATION_TIMEOUT_MS) };
+        const timeoutMs = targetDeviceId ? SCOPED_SETTINGS_READ_TIMEOUT_MS : AGENT_SETTINGS_REMOTE_HYDRATION_TIMEOUT_MS;
+        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(timeoutMs)]);
+        const options = { cache: 'no-store' as const, signal };
+        const requestPairingCode = (deviceId: string) => new Promise<string | null>(resolve => {
+          if (!isCurrent() || signal.aborted || deviceId !== targetDeviceId) return resolve(null);
+          const cancel = () => resolve(null);
+          signal.addEventListener('abort', cancel, { once: true });
+          setPairing({ submit(value) {
+            signal.removeEventListener('abort', cancel);
+            setPairing(null);
+            setCode('');
+            resolve(isCurrent() && !signal.aborted ? value : null);
+          } });
+        });
         const { agent } = await (targetDeviceId
-          ? requestScopedRemoteJson<{ agent?: AgentConfigData }>({ deviceId: targetDeviceId }, path, 'GET', undefined, options)
+          ? requestScopedRemoteJson<{ agent?: AgentConfigData }>({ deviceId: targetDeviceId }, path, 'GET', undefined, {
+              ...options, timeoutMs, requestPairingCode: allowPairing ? requestPairingCode : undefined,
+            })
           : getRuntimeAPI().fetchJson<{ agent?: AgentConfigData }>('GET', path, undefined, options));
         if (!isCurrent()) return;
         if (!agent || agent.id !== employeeId) throw new Error('Agent settings unavailable');
@@ -219,20 +259,29 @@ const EmployeeSettingsDialogContent = memo(function EmployeeSettingsDialogConten
         setMemoryEnabled(agent.memoryEnabled ?? true);
         setLoadedSettings({ key: skillsScope, generation });
       } catch (failure) {
-        if (isCurrent()) setError(failure instanceof Error ? failure.message : 'Couldn’t load agent settings.');
+        if (!isCurrent()) return;
+        const pairingRequired = Boolean(targetDeviceId && (failure as { code?: string })?.code === 'device_pairing_required');
+        setNeedsPairing(pairingRequired || allowPairing);
+        setError(pairingRequired ? 'Pair this computer to view Employee Settings.'
+          : failure instanceof Error ? failure.message : 'Couldn’t load agent settings.');
       } finally {
-        if (isCurrent()) setLoading(false);
+        controller.abort();
+        if (isCurrent()) {
+          setPairing(null);
+          setCode('');
+          setLoading(false);
+        }
       }
     };
     void load();
-    return () => { cancelled = true; };
+    return () => { cancelled = true; controller.abort(); };
   }, [isOpen, employeeId, skillsScope, settingsIdentity.ready, loadAttempt, targetDeviceId]);
 
   useEffect(() => {
     if (!isOpen || !settingsReady || activeTab !== 'memory' || usesCodexMemories || isCustomerHostGuestView()) return;
     let current = true;
     setMemoryLoading(true); setMemoryError('');
-    void withAgentSettingsTimeout(getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.GET_AGENT_MEMORY_OVERVIEW, {
+    void withAgentSettingsTimeout(requestMemory(RuntimeApiEndpoint.GET_AGENT_MEMORY_OVERVIEW, {
       input: { employeeId }, cache: 'no-store',
     }), 'Agent memories').then(value => {
       if (!current) return;
@@ -241,7 +290,7 @@ const EmployeeSettingsDialogContent = memo(function EmployeeSettingsDialogConten
     }).catch(() => { if (current) setMemoryError('Couldn’t load this agent’s local learnings.'); })
       .finally(() => { if (current) setMemoryLoading(false); });
     return () => { current = false; };
-  }, [isOpen, settingsReady, activeTab, usesCodexMemories, employeeId, skillsScope, loadAttempt]);
+  }, [isOpen, settingsReady, activeTab, usesCodexMemories, employeeId, skillsScope, loadAttempt, requestMemory]);
 
   useEffect(() => {
     if (!isOpen || !settingsIdentity.ready || activeTab !== 'skills') return;
@@ -271,7 +320,7 @@ const EmployeeSettingsDialogContent = memo(function EmployeeSettingsDialogConten
     setSaving(true);
     setError(null);
     try {
-      const result = await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.UPDATE_AGENT_OVERALL_MEMORY, {
+      const result = await requestMemory(RuntimeApiEndpoint.UPDATE_AGENT_OVERALL_MEMORY, {
         input: { employeeId, text: overallEditText }, transport: 'http',
       });
       if (!isCurrent()) return;
@@ -298,7 +347,7 @@ const EmployeeSettingsDialogContent = memo(function EmployeeSettingsDialogConten
     } finally {
       if (isCurrent()) setSaving(false);
     }
-  }, [employeeId, overallEditText, isSettingsScopeCurrent, settingsReady]);
+  }, [employeeId, overallEditText, isSettingsScopeCurrent, settingsReady, requestMemory]);
 
   // Delete overall memories
   const handleDeleteOverall = useCallback(async () => {
@@ -307,7 +356,7 @@ const EmployeeSettingsDialogContent = memo(function EmployeeSettingsDialogConten
     setSaving(true);
     setError(null);
     try {
-      const result = await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.DELETE_AGENT_OVERALL_MEMORY, {
+      const result = await requestMemory(RuntimeApiEndpoint.DELETE_AGENT_OVERALL_MEMORY, {
         input: { employeeId }, transport: 'http',
       });
       if (!isCurrent()) return;
@@ -319,7 +368,7 @@ const EmployeeSettingsDialogContent = memo(function EmployeeSettingsDialogConten
     } finally {
       if (isCurrent()) setSaving(false);
     }
-  }, [employeeId, isSettingsScopeCurrent, settingsReady]);
+  }, [employeeId, isSettingsScopeCurrent, settingsReady, requestMemory]);
 
   // Cancel editing overall
   const handleCancelEditOverall = useCallback(() => {
@@ -346,10 +395,10 @@ const EmployeeSettingsDialogContent = memo(function EmployeeSettingsDialogConten
     try {
       const { type, key, memoryId } = editingMemory;
       const result = type === 'app'
-        ? await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.UPDATE_AGENT_APP_MEMORY, {
+        ? await requestMemory(RuntimeApiEndpoint.UPDATE_AGENT_APP_MEMORY, {
             input: { employeeId, appId: key, memoryId, content: memoryEditContent }, transport: 'http',
           })
-        : await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.UPDATE_AGENT_WEBSITE_MEMORY, {
+        : await requestMemory(RuntimeApiEndpoint.UPDATE_AGENT_WEBSITE_MEMORY, {
             input: { employeeId, memoryId, urlKey: key, content: memoryEditContent }, transport: 'http',
           });
       if (!isCurrent()) return;
@@ -384,7 +433,7 @@ const EmployeeSettingsDialogContent = memo(function EmployeeSettingsDialogConten
     } finally {
       if (isCurrent()) setSaving(false);
     }
-  }, [employeeId, editingMemory, memoryEditContent, isSettingsScopeCurrent, settingsReady]);
+  }, [employeeId, editingMemory, memoryEditContent, isSettingsScopeCurrent, settingsReady, requestMemory]);
 
   // Delete a memory
   const handleDeleteMemory = useCallback(
@@ -395,10 +444,10 @@ const EmployeeSettingsDialogContent = memo(function EmployeeSettingsDialogConten
       setError(null);
       try {
         const result = type === 'app'
-          ? await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.DELETE_AGENT_APP_MEMORY, {
+          ? await requestMemory(RuntimeApiEndpoint.DELETE_AGENT_APP_MEMORY, {
               input: { employeeId, appId: key, memoryId }, transport: 'http',
             })
-          : await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.DELETE_AGENT_WEBSITE_MEMORY, {
+          : await requestMemory(RuntimeApiEndpoint.DELETE_AGENT_WEBSITE_MEMORY, {
               input: { employeeId, memoryId, urlKey: key }, transport: 'http',
             });
         if (!isCurrent()) return;
@@ -434,7 +483,7 @@ const EmployeeSettingsDialogContent = memo(function EmployeeSettingsDialogConten
         if (isCurrent()) setSaving(false);
       }
     },
-    [employeeId, isSettingsScopeCurrent, settingsReady]
+    [employeeId, isSettingsScopeCurrent, settingsReady, requestMemory]
   );
 
   // Cancel editing memory
@@ -585,7 +634,7 @@ const EmployeeSettingsDialogContent = memo(function EmployeeSettingsDialogConten
       <div className="space-y-4">
         {/* Overall Memories */}
         {hasOverallMemory && (
-          <div className="rounded-lg border border-neutral-200/70 bg-white/70 overflow-hidden">
+          <div className="rounded-lg border border-[var(--aglit-color-border)] bg-[var(--aglit-color-raised)] overflow-hidden">
             <div className="px-3 py-2 border-b border-neutral-200/50 bg-neutral-100/30 flex items-center justify-between">
               <span className="text-[11px] font-semibold text-neutral-700 uppercase tracking-wide">
                 General Learnings
@@ -656,7 +705,7 @@ const EmployeeSettingsDialogContent = memo(function EmployeeSettingsDialogConten
 
         {/* App Memories */}
         {hasAppMemories && (
-          <div className="rounded-lg border border-neutral-200/70 bg-white/70 overflow-hidden">
+          <div className="rounded-lg border border-[var(--aglit-color-border)] bg-[var(--aglit-color-raised)] overflow-hidden">
             <div className="px-3 py-2 border-b border-neutral-200/50 bg-neutral-100/30">
               <span className="text-[11px] font-semibold text-neutral-700 uppercase tracking-wide">
                 App Learnings
@@ -744,7 +793,7 @@ const EmployeeSettingsDialogContent = memo(function EmployeeSettingsDialogConten
 
         {/* Website Memories */}
         {hasWebsiteMemories && (
-          <div className="rounded-lg border border-neutral-200/70 bg-white/70 overflow-hidden">
+          <div className="rounded-lg border border-[var(--aglit-color-border)] bg-[var(--aglit-color-raised)] overflow-hidden">
             <div className="px-3 py-2 border-b border-neutral-200/50 bg-neutral-100/30">
               <span className="text-[11px] font-semibold text-neutral-700 uppercase tracking-wide">
                 Website Learnings
@@ -918,7 +967,7 @@ const EmployeeSettingsDialogContent = memo(function EmployeeSettingsDialogConten
       title="Employee Settings"
       description={agentDisplayName}
       headerContent={
-        <div className="flex flex-shrink-0 items-center justify-between border-b border-neutral-200 bg-white px-4 py-4 text-neutral-950 sm:px-6 sm:py-5">
+        <div className="flex flex-shrink-0 items-center justify-between border-b border-[var(--aglit-color-border)] bg-[var(--aglit-color-raised)] px-4 py-4 text-[var(--aglit-color-text)] sm:px-6 sm:py-5">
           <div className="flex min-w-0 items-center gap-3">
             <span className="inline-flex h-10 w-10 flex-none items-center justify-center rounded-[12px] border border-neutral-200 bg-neutral-950 text-white">
               <Bot className="h-[18px] w-[18px]" />
@@ -938,11 +987,11 @@ const EmployeeSettingsDialogContent = memo(function EmployeeSettingsDialogConten
       }
       maxWidth="3xl"
       zIndex={100015}
-      contentClassName="bg-white/90 px-2 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] pt-2 sm:px-5 sm:pb-5 sm:pt-5"
+      contentClassName="bg-[var(--aglit-color-surface)] text-[var(--aglit-color-text)] px-2 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] pt-2 sm:px-5 sm:pb-5 sm:pt-5"
     >
       <div className="grid min-h-0 gap-3 text-xs sm:min-h-[460px] sm:grid-cols-[180px_minmax(0,1fr)] sm:gap-4 sm:text-sm">
-        <div className="overflow-x-auto overscroll-x-contain border-b border-neutral-200 pb-1 sm:overflow-visible sm:border-b-0 sm:pb-0">
-          <div className="flex min-w-max snap-x snap-mandatory gap-1 sm:min-w-0 sm:flex-col sm:border-r sm:border-blue-100 sm:pr-3">
+        <div className="overflow-x-auto overscroll-x-contain border-b border-[var(--aglit-color-border)] pb-1 sm:overflow-visible sm:border-b-0 sm:pb-0">
+          <div className="flex min-w-max snap-x snap-mandatory gap-1 sm:min-w-0 sm:flex-col sm:border-r sm:border-[var(--aglit-color-border)] sm:pr-3">
             {tabs.map(tab => {
               const isActive = activeTab === tab.id;
               return (
@@ -953,8 +1002,8 @@ const EmployeeSettingsDialogContent = memo(function EmployeeSettingsDialogConten
                   onClick={() => { setActiveTab(tab.id); setConfirmDelete(false); setDeleteError(''); }}
                   className={`flex min-h-11 snap-start items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2 text-[11px] font-semibold transition-colors sm:min-h-0 sm:rounded-md sm:border-b-0 sm:py-1.5 sm:text-xs ${
                     isActive
-                      ? 'border-blue-600 bg-blue-50 text-blue-800'
-                      : 'border-transparent text-neutral-600 hover:bg-blue-50/70 hover:text-blue-950'
+                      ? 'border-[var(--aglit-color-accent)] bg-[var(--aglit-color-accent-surface)] text-[var(--aglit-color-link)]'
+                      : 'border-transparent text-[var(--aglit-color-secondary)] hover:bg-[var(--aglit-color-raised)] hover:text-[var(--aglit-color-text)]'
                   }`}
                 >
                   {tab.icon}
@@ -967,17 +1016,37 @@ const EmployeeSettingsDialogContent = memo(function EmployeeSettingsDialogConten
 
         <div className="min-w-0 space-y-2">
           {settingsReady && error && (
-            <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+            <div className="rounded-lg border border-[var(--aglit-color-danger)] bg-[var(--aglit-color-surface)] px-3 py-2 text-xs text-[var(--aglit-color-danger)]">
               {error}
             </div>
           )}
 
           <div className="max-h-[calc(100dvh-12rem)] overflow-y-auto overscroll-contain pr-1 sm:max-h-[520px]">
-            {activeTab === 'delete' && onDeleteEmployee ? (
+            {pairing ? (
+              <form className="space-y-4" onSubmit={event => {
+                event.preventDefault();
+                if (/^\d{6}$/.test(code)) pairing.submit(code);
+              }}>
+                <p>Enter the six-digit code shown on {agentDisplayName}’s computer.</p>
+                <OneTimeCodeField inputId="employee-settings-code" label="Security code" value={code}
+                  onChange={value => setCode(value.replace(/\D/g, ''))}
+                  resendLabel="New code" resendPendingLabel="Requesting code…"
+                  onResend={() => {
+                    pairing.submit(null);
+                    pairOnRetry.current = true;
+                    setLoadAttempt(value => value + 1);
+                  }} />
+                <div className="flex gap-3">
+                  <button type="submit" disabled={code.length !== 6}
+                    className="rounded-lg bg-[var(--aglit-color-primary)] px-4 py-2 text-[var(--aglit-color-on-primary)] disabled:opacity-50">Verify</button>
+                  <button type="button" onClick={() => pairing.submit(null)}>Cancel</button>
+                </div>
+              </form>
+            ) : activeTab === 'delete' && onDeleteEmployee ? (
               <section className="space-y-3 rounded-xl border border-red-200 p-4">
                 <h3 className="text-sm font-semibold text-neutral-950">Delete employee</h3>
                 <p className="text-xs leading-5 text-neutral-600">Remove {agentDisplayName} and disconnect its remote access. Chats, files, and saved computer data are kept.</p>
-                {deleteError && <p role="alert" className="text-xs text-red-700">{deleteError}</p>}
+                {deleteError && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">{deleteError}</p>}
                 <div className="flex flex-wrap gap-2">
                   {confirmDelete && <button type="button" disabled={deleting} onClick={() => setConfirmDelete(false)} className="rounded-lg border px-3 py-2">Cancel</button>}
                   <button type="button" disabled={deleting} className="rounded-lg bg-red-700 px-3 py-2 font-semibold text-white disabled:opacity-50"
@@ -990,7 +1059,7 @@ const EmployeeSettingsDialogContent = memo(function EmployeeSettingsDialogConten
                     }}>{deleting ? 'Deleting…' : confirmDelete ? 'Confirm deletion' : 'Delete employee'}</button>
                 </div>
               </section>
-            ) : activeTab === 'virtual-machine' && localVmSettingsAvailable ? localVmControlsOnly ? <CustomerVmControls /> : <CustomerLocalSetupPage embedded /> : activeTab === 'equipment' && isCustomerHostGuestView() ? renderEquipmentTab() : settingsReady || (settingsIdentity.ready && sectionLoadsIndependently) ? (
+            ) : activeTab === 'virtual-machine' && localVmSettingsAvailable ? localVmControlsOnly ? <CustomerVmControls /> : <CustomerLocalSetupPage embedded /> : activeTab === 'equipment' && isCustomerHostGuestView() ? renderEquipmentTab() : settingsReady || (settingsIdentity.ready && sectionLoadsIndependently && !needsPairing) ? (
               <>
             {activeTab === 'name' && <AgentNameSettingsPanel key={skillsScope} employeeId={employeeId} name={agentDisplayName} voiceGender={agentConfig?.providerSettings?.voiceGender} onSaved={(name,voiceGender) => setAgentConfig(value => ({ ...value, name, providerSettings: { ...value?.providerSettings, voiceGender } }))} />}
             {activeTab === 'overview' && <AgentSystemPromptSettingsPanel key={skillsScope} employeeId={employeeId} systemPrompt={agentConfig?.systemPrompt} onSaved={systemPrompt => setAgentConfig(value => ({ ...value, systemPrompt }))} />}
@@ -1005,7 +1074,12 @@ const EmployeeSettingsDialogContent = memo(function EmployeeSettingsDialogConten
             ) : (
               <div className="py-8 text-center text-xs text-neutral-600">
                 <p role={error ? 'alert' : 'status'}>{!settingsIdentity.ready ? 'Sign in to load Employee Settings.' : loading ? 'Loading Employee Settings…' : error || 'Employee Settings are unavailable.'}</p>
-                {settingsIdentity.ready && !loading && <button type="button" className="mt-2 underline" onClick={() => setLoadAttempt(value => value + 1)}>Try again</button>}
+                {settingsIdentity.ready && !loading && (
+                  <button type="button" className="mt-2 underline" onClick={() => {
+                    pairOnRetry.current = needsPairing;
+                    setLoadAttempt(value => value + 1);
+                  }}>{needsPairing ? 'Pair computer' : 'Try again'}</button>
+                )}
               </div>
             )}
           </div>
