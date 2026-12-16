@@ -3231,31 +3231,31 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               console.warn('[ProviderInvocationRouter] Could not save the retry deadline:', error);
             }
           }
-          // A queued message whose launch failed before any provider started (its project
-          // is unavailable, for example) is still in the mailbox, and the dispatcher launches
-          // it again every 30 seconds. Say so and keep a single note: one chat whose project
-          // had been removed collected 3,824 identical notes in a day.
-          const stillQueued = internalDispatch && !followUpDelivery && handlerFailureDetail !== null &&
-            !terminalPolicyFailure && !lastProviderErrorMessage && !handoffBlockedReply &&
-            pendingUserMessageService?.hasPending(actualSessionId) === true;
-          if (stillQueued) {
-            // Space these relaunches like a provider refusal (30 s, 2 min, 5 min, then every
-            // 15 min). The note alone left the launch itself repeating every 30 seconds.
+          // A failed task can share a chat with unrelated pending input. Only a
+          // verified mailbox continuation can defer its own existing dispatch.
+          const dispatchId = internalDispatch && requestBodyTaskRunIdentity === undefined &&
+            suppressUserMessageLog === true && recordUserMessage === false &&
+            query === FOLLOW_UP_CONTINUATION_PROMPT && typeof req.body?.followUpDispatchMessageId === 'string'
+              ? req.body.followUpDispatchMessageId : undefined;
+          let stillQueued = false;
+          if (dispatchId && !followUpDelivery && handlerFailureDetail !== null &&
+              !terminalPolicyFailure && !lastProviderErrorMessage && !handoffBlockedReply &&
+              pendingUserMessageService?.hasPending(actualSessionId, dispatchId)) {
             try {
-              const queued = await storageManager.taskRuntime<Array<{ id: string }>>(
-                'follow-up.list', { sessionId: actualSessionId });
-              for (const record of queued) {
-                await storageManager.taskRuntime('follow-up.refused', { id: record.id, retryAfterMs: 0 });
-              }
+              const scheduled = await storageManager.taskRuntime<boolean>('follow-up.refused', {
+                id: JSON.stringify([actualSessionId, dispatchId]), retryAfterMs: 0,
+              });
+              stillQueued = scheduled === true && pendingUserMessageService.hasPending(actualSessionId, dispatchId);
             } catch (error) {
               delayWriteFailed = true;
               console.warn('[ProviderInvocationRouter] Could not save the retry deadline:', {
                 sessionId: actualSessionId, reason: error instanceof Error ? error.message : String(error) });
             }
           }
-          const nextStep = delayWriteFailed ? 'Aglit could not confirm the retry time. Check the queued message before resending.'
-            : deferred || stillQueued ? 'Your message is still queued. Aglit will retry automatically.'
-            : 'Nothing was changed. Send your message again to retry.';
+          const nextStep = delayWriteFailed ? 'Aglit could not confirm a retry. Check the chat before resending.'
+            : deferred || stillQueued ? 'Aglit scheduled a retry for queued input.'
+            : requestBodyTaskRunIdentity !== undefined ? 'This task attempt stopped. Check the latest task status before retrying.'
+            : 'Check the latest response before sending your message again.';
           const content = handoffBlockedReply ?? `${detail}\n\n${nextStep}`;
           try {
             const previousFailure = internalDispatch && (modelAccountUnavailable || deferred || stillQueued)

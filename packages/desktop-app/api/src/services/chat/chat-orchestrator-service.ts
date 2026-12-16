@@ -4237,6 +4237,8 @@ export interface InvokeSessionOptions {
   requestScopedPublicApiToken?: string | null;
   codexResumeSessionId?: string | null;
   geminiResumeTurnId?: string;
+  /** The mailbox wake being dispatched. Never treat it as a new user turn. */
+  followUpDispatchMessageId?: string;
   /** Durable task ownership supplied by the scheduler for an exact recovery launch. */
   taskRunIdentity?: {
     taskId: string;
@@ -4557,6 +4559,7 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
       geminiResumeTurnId,
 
       taskRunIdentity,
+      ...(options.followUpDispatchMessageId ? { followUpDispatchMessageId: options.followUpDispatchMessageId } : {}),
       imageAttachment: imageAttachment
         ? {
             path: imageAttachment.path,
