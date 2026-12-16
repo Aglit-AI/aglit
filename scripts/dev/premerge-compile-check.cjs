@@ -30,7 +30,7 @@
 //   --also a,b        type-check these packages in addition to the touched ones
 //   --syntax-only     skip the type stage
 //   --all-projects    type-check every project of a touched package (default: only
-//                     projects whose own files changed)
+//                     projects that compile a changed file, directly or by import)
 //   --limit <seconds> per-project time limit (default 240); a project that needs
 //                     longer is reported as not checked and does not fail the run
 //   --work <dir>      scratch directory (default ~/.aglit-ai/premerge-check)
@@ -240,15 +240,23 @@ function added(base, next) {
   }
   return fresh;
 }
-// The files a project names itself (its include/files), read in the candidate
-// tree. A project none of whose own files changed is skipped by default.
+// Whether a project compiles a changed file, read in the candidate tree: one it
+// names itself (include/files) or one its files import. The Electron project
+// reaches api/ services only through imports; checking named files alone
+// skipped it when an api/ signature changed under an Electron caller
+// (7ea2ee36b0 broke every Mac project remount that way). A project that
+// compiles no changed file is skipped by default.
 function ownsChangedFile(tree, project) {
   try {
     const file = path.join(tree, project);
     const config = ts.readConfigFile(file, ts.sys.readFile);
     if (config.error) return true;
-    const names = new Set(ts.parseJsonConfigFileContent(config.config, ts.sys, path.dirname(file)).fileNames.map(name => path.relative(tree, name)));
-    return changed.some(name => names.has(name));
+    const parsed = ts.parseJsonConfigFileContent(config.config, ts.sys, path.dirname(file));
+    const wanted = new Set(changed);
+    if (parsed.fileNames.some(name => wanted.has(path.relative(tree, name)))) return true;
+    // Resolve the import graph only (no type checking): a few seconds per project.
+    const program = ts.createProgram({ rootNames: parsed.fileNames, options: { ...parsed.options, noEmit: true, incremental: false, composite: false } });
+    return program.getSourceFiles().some(source => wanted.has(path.relative(tree, source.fileName)));
   } catch { return true; }
 }
 function prune() {
@@ -271,7 +279,7 @@ function prune() {
     for (const name of selected) {
       const others = [...new Set(changed.map(file => /^packages\/([^/]+)\//.exec(file)?.[1]).filter(other => other && other !== name))];
       for (const project of projects(candidateSha, name)) {
-        if (!options.allProjects && !ownsChangedFile(candidateTree, project)) { say('  - ' + project + ': none of its own files changed (use --all-projects to check it)'); continue; }
+        if (!options.allProjects && !ownsChangedFile(candidateTree, project)) { say('  - ' + project + ': compiles no changed file (use --all-projects to check it)'); continue; }
         const inBase = basePackages.has(name) && projects(baseSha, name).includes(project);
         const key = crypto.createHash('sha256').update([baseSha, project, options.deps, depsHead, ts.version].join('\n')).digest('hex').slice(0, 24);
         const cacheFile = path.join(options.work, 'results', key + '.json');
