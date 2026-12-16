@@ -58,6 +58,15 @@ export function StreamViewerList({ count, control, emails, self, owner, compact,
         top += el.offsetTop;
         left += el.offsetLeft;
       }
+      // A flex toolbar sits beside the video in the DOM. Offset parents
+      // outside the stream are relative to the page, not the video.
+      if (!container.contains(pill)) {
+        const rect = container.getBoundingClientRect();
+        const anchor = pill.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        top = (anchor.top - rect.top) * container.clientHeight / rect.height;
+        left = (anchor.left + anchor.width / 2 - rect.left) * container.clientWidth / rect.width;
+      }
       const below = container.clientHeight - top - pill.offsetHeight;
       const width = Math.max(0, Math.min(300, container.clientWidth - 16));
       setPlacement({

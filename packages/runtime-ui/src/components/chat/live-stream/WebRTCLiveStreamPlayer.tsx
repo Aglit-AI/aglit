@@ -25,7 +25,7 @@ import {
 import { createPortal } from 'react-dom';
 import { AssignedDeviceSelectorHostContext } from './AssignedDeviceSelectorHostContext';
 import { StreamAmbientBackdrop } from './StreamAmbientBackdrop';
-import { useViewerBarSpace } from './useViewerBarSpace';
+import { StreamToolbarContext, useViewerBarSpace } from './useViewerBarSpace';
 import { StreamViewerList } from './StreamViewerList';
 
 import type { LiveStream, VisualFrame } from '@aglit-ai/types';
@@ -2110,9 +2110,13 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   );
   const showDesktopControl = isFullscreenLike || showEmbeddedDesktopControl;
   const showDesktopControlStatus = showDesktopControl || (streamType === 'desktop' && !isPreview);
-  const barSpace = useViewerBarSpace(interactiveContainerRef,
-    streamType === 'desktop' && !isPreview && !isFullscreenLike && !mobileClient);
-  const barWidth = barSpace?.width ?? viewportSize?.width ?? 640;
+  const toolbarHost = useContext(StreamToolbarContext);
+  const toolbar = streamType === 'desktop' && !isPreview && !isFullscreenLike && !mobileClient
+    ? toolbarHost : null;
+  const inToolbar = (content: ReactNode, key: string) =>
+    toolbar ? createPortal(content, toolbar, key) : content;
+  const { setElement: setViewerSlot, width: slotWidth } = useViewerBarSpace();
+  const barWidth = toolbar ? slotWidth ?? 100 : viewportSize?.width ?? 640;
   const compactDesktopControl = mobileClient || barWidth < 580;
   const showViewerCount = showDesktopControlStatus && desktopControlBanner.viewerCount > 1;
   const desktopControlStatusText = compactDesktopControl
@@ -2127,11 +2131,11 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     desktopControlBanner.showTakeControl && onTakeDesktopControl &&
       (showDesktopControl || takeControlOpensFullscreen)
   );
-  const iconControl = Boolean(barSpace && barWidth < 240);
-  const menuControl = Boolean(showViewerCount && showTakeDesktopControl && barSpace && barWidth < 100);
+  const iconControl = Boolean(toolbar && barWidth < 240);
+  const menuControl = Boolean(showViewerCount && showTakeDesktopControl && toolbar && barWidth < 100);
   // Subtract the pill border, padding, gap and active action before
   // deciding how many initials can fit alongside the count.
-  const viewerWidth = barSpace
+  const viewerWidth = toolbar
     ? barWidth - (barWidth < 100 ? 2 : 18) - (showTakeDesktopControl && !menuControl ? (iconControl ? 36 : 110) : 0)
     : undefined;
   const takeDesktopControl = () => {
@@ -2246,7 +2250,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       {webAuthnPanel}
       {showMinimizedActions ? (
         <>
-          <button
+          {inToolbar(<button
             type="button"
             data-dock-action="true"
             data-testid="webrtc-live-stream-more-actions"
@@ -2254,10 +2258,10 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             aria-expanded={minimizedActionsOpen}
             onClick={() => setMinimizedActionsOpen(open => !open)}
             style={inlineBottomActions ? { bottom: inlineActionsBottom } : undefined}
-            className={`aglit-material-dock absolute right-14 ${inlineBottomActions ? '' : 'top-2'} z-[60] flex h-11 w-11 items-center justify-center rounded-lg text-white focus-visible:ring-2 focus-visible:ring-white/80 ${mobileClient ? '' : '[@media(hover:hover)_and_(pointer:fine)]:hidden'}`}
+            className={`aglit-material-dock ${toolbar ? 'pointer-events-auto order-1 shrink-0 !size-8' : inlineBottomActions ? 'absolute right-14' : 'absolute right-14 top-2'} z-[60] flex h-11 w-11 items-center justify-center rounded-lg text-white focus-visible:ring-2 focus-visible:ring-white/80 ${mobileClient ? '' : '[@media(hover:hover)_and_(pointer:fine)]:hidden'}`}
           >
             <Ellipsis size={20} aria-hidden="true" />
-          </button>
+          </button>, 'more')}
           <div
             data-dock-action="true"
             data-testid="webrtc-live-stream-minimized-actions"
@@ -2274,7 +2278,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
           </div>
         </>
       ) : null}
-      {!isPreview && (!floatingDesktopControls || !onToggleFullscreen) && (
+      {!isPreview && (!floatingDesktopControls || !onToggleFullscreen) && inToolbar(
         <button
           type="button"
           onTouchEnd={handleFullscreenButtonEvent}
@@ -2282,7 +2286,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
           onClick={handleFullscreenButtonEvent}
           data-testid="webrtc-live-stream-expand-button"
           style={inlineBottomActions ? { bottom: inlineActionsBottom } : undefined}
-          className={`absolute ${inlineBottomActions ? '' : 'top-2'} right-2 z-[60] flex h-11 w-11 items-center justify-center rounded-lg bg-black/60 text-white hover:bg-black/80 focus:outline-none focus:ring-2 focus:ring-white/50`}
+          className={`${toolbar ? 'pointer-events-auto order-last shrink-0' : inlineBottomActions ? 'absolute right-2' : 'absolute top-2 right-2'} z-[60] flex h-11 w-11 items-center justify-center rounded-lg bg-black/60 text-white hover:bg-black/80 focus:outline-none focus:ring-2 focus:ring-white/50`}
           title={isFullscreenLike && isMobileNativeRuntimeView() ? 'Back' : isFullscreenLike ? 'Exit full screen' : 'Enter full screen'}
           aria-label={isFullscreenLike && isMobileNativeRuntimeView() ? 'Back' : isFullscreenLike ? 'Exit full screen' : 'Enter full screen'}
         >
@@ -2292,7 +2296,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
               <span className="text-[10px]">Back</span>
             </span>
           ) : isFullscreenLike ? <Minimize size={20} /> : <Maximize size={20} />}
-        </button>
+        </button>, 'fullscreen'
       )}
       {deviceSelector && !isFullscreenLike ? (
         deviceSelectorHost ? createPortal(
@@ -2300,10 +2304,10 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             {deviceSelector}
           </div>,
           deviceSelectorHost
-        ) : (
-          <div className="absolute left-3 top-3 z-[60]" data-testid="assigned-device-control">
+        ) : inToolbar(
+          <div className={toolbar ? 'pointer-events-auto order-first min-w-0' : 'absolute left-3 top-3 z-[60]'} data-testid="assigned-device-control">
             {deviceSelector}
-          </div>
+          </div>, 'device'
         )
       ) : null}
       <div
@@ -2431,10 +2435,13 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             }}
           />
         ) : null}
-        {showDesktopControlBanner || (interactionBlocked && !suppressInteractionBlockedNotice) ? (
+        {showDesktopControlBanner || (interactionBlocked && !suppressInteractionBlockedNotice) ? inToolbar(
           <div
+            ref={toolbar ? setViewerSlot : undefined}
             data-testid="webrtc-live-stream-status-banner"
-            className={`pointer-events-none absolute z-40 flex flex-col items-center gap-1 ${
+            className={toolbar
+              ? 'pointer-events-none order-first flex min-w-9 flex-1 flex-col items-start gap-1'
+              : `pointer-events-none absolute z-40 flex flex-col items-center gap-1 ${
               bannerBelowDock
                 ? 'inset-x-4'
                 : inlineBottomActions && showDesktopControlBanner
@@ -2451,9 +2458,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                 ? resolveDesktopControlBannerTopClassName(mobileClient, isFullscreenLike)
                 : 'top-4'
             }`}
-            style={barSpace && showDesktopControlBanner
-              ? { top: barSpace.top, left: barSpace.left, right: barSpace.right, bottom: 'auto' }
-              : phoneBottomBanner
+            style={!toolbar && phoneBottomBanner
               // Above the bottom dock and its Back / Annotate row in full screen; above the
               // composer and pickers inline.
               ? { bottom: isFullscreenLike ? `calc(${PHONE_STREAM_SAFE_AREA_BOTTOM} + 6.5rem)` : inlineActionsBottom }
@@ -2504,7 +2509,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
               {showDesktopControlCard ? (
                 <div
                   className={`aglit-stream-status-pill relative flex min-w-0 max-w-full items-center justify-center rounded-2xl border shadow-lg backdrop-blur-sm ${
-                    barSpace ? (barWidth < 100 ? 'flex-nowrap gap-0 px-0 py-0' : 'flex-nowrap gap-1.5 px-2 py-0') :
+                    toolbar ? (barWidth < 100 ? 'flex-nowrap gap-0 px-0 py-0' : 'flex-nowrap gap-1.5 px-2 py-0') :
                     compactDesktopControl ? 'flex-wrap gap-x-2 gap-y-1 px-3 py-1.5' : 'flex-wrap gap-x-3 gap-y-1 px-3 py-1.5'
                   }`}
                 >
@@ -2590,7 +2595,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             </div>
           </div>
         ) : null}
-          </div>
+          </div>, 'viewers'
         ) : null}
         {collaborationOverlay}
         {shouldRenderSyntheticCursorOverlay && localCursorOverlay ? (

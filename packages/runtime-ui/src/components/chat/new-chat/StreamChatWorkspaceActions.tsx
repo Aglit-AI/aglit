@@ -23,7 +23,7 @@ export function StreamChatWorkspaceActions({
       role="group"
       aria-label="Chat actions"
       data-testid="stream-chat-workspace-actions"
-      className="absolute right-2 top-2 z-[60] flex max-w-[calc(100%-3.5rem)] items-center [html[data-aglit-mobile-layout=true]_&]:hidden"
+      className="pointer-events-auto ml-auto flex shrink-0 items-center empty:hidden"
     >
       <ChatWorkspaceControls employeeId={employeeId} deviceId={deviceId} tone="dark" showChat={showChat}
         onAskOncall={onAskOncall} askingOncall={askingOncall} />
