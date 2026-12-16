@@ -1,7 +1,14 @@
 'use strict';
 // Reviewed local Windows x64 build from Microsoft's locked OpenVMM source.
 // Updating a binary requires qualifying the new bytes before changing this pin.
+const desktopEngineSha256='0677a27af44fd3b724a19844b03d82d866c57a91c778e12721b8d173ea305ca7';
 module.exports=Object.freeze({
+ // Desktop uses the same source with native/openvmm-1080p.patch. Keep the
+ // original Host bundle intact for builds pinned to the older engine.
+ desktopEngine:Object.freeze({
+  path:'openvmm-desktop-'+desktopEngineSha256+'.exe',name:'openvmm.exe',
+  bytes:23730176,sha256:desktopEngineSha256,
+ }),
  engineSourceCommit:'284127421030e1cc7c803183662b4287230e5f13',
  // Reviewed MIT/BSD/OpenSSH distribution notices, including their public
  // contributor contacts. This exact legal text is not developer profile data.

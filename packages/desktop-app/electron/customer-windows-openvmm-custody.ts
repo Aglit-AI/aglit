@@ -177,10 +177,8 @@ export class CustomerWindowsOpenVmmCustody implements CustomerWindowsCustody {
   const password=fs.readFileSync(passwordFile,'utf8').trimEnd(),escape=(v:string)=>v.replace(/[<>&"']/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&apos;'}[c]!));
   let xml=fs.readFileSync(path.join(process.resourcesPath,'customer-windows-unattended.xml'),'utf8');const values:Record<string,string>={IMAGE_INDEX_ELEMENT:'1',HOSTNAME_WITHOUT_DOMAIN_MAX_15:'aglit-'+r.vmId.slice(0,8),USER_LOGIN_ELEMENT:escape(user),USER_PASSWORD_ELEMENT:escape(password)};for(const [k,v] of Object.entries(values))xml=xml.replaceAll('@@VBOX_INSERT_'+k+'@@',v);
   xml=xml.replace(/<CommandLine>[^<]+<\/CommandLine>/,'<CommandLine>cmd.exe /d /c "for %d in (D E F G H I J K L M N O P Q R S T U V W Y Z) do @if exist %d:\\AGLITSSH.PS1 powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File %d:\\AGLITSSH.PS1"</CommandLine>').replace('<ProtectYourPC>1</ProtectYourPC>','<ProtectYourPC>3</ProtectYourPC><HideOnlineAccountScreens>true</HideOnlineAccountScreens><HideWirelessSetupInOOBE>true</HideWirelessSetupInOOBE>');
-  // Use the unsigned engine digest from the verified resource descriptor.
-  // The original engine only advertises 1024x768 and 1280x1024.
-  const legacyDisplay = this.assetHandle!.descriptor.files.engine.sha256 === '0bfbc8e20480860781afbd80b4dc795007f500454f7e3ce678e6640e79ed06e0';
-  const [width, height] = legacyDisplay ? [1280, 1024] : [1920, 1080];
+  // Desktop bundles the 1080p engine. Host still uses the two-mode adapter.
+  const [width, height] = this.desktop ? [1920, 1080] : [1280, 1024];
   const display = `<Display><HorizontalResolution>${width}</HorizontalResolution><VerticalResolution>${height}</VerticalResolution></Display>`;
   xml = xml.replace('</AutoLogon>', '</AutoLogon>' + display);
   if(/@@VBOX_INSERT_/.test(xml))throw Error('Complete original answer template required');

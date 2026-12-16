@@ -125,8 +125,12 @@ Between runs, add `inputs.AGLIT_DESKTOP_WINDOWS_VM_NATIVE_INPUT` to the Desktop
 runner descriptor. Set its `path` to the absolute path of the existing
 `~/.aglit-ai/pipelines/native-inputs/host-app/windows.json` on that same runner
 and `sha256` to the SHA-256 of that file. Desktop reuses the admitted native
-assets there and builds its own helpers. The standalone build takes no Microsoft
-Store package or Partner Center credentials.
+assets there and builds its own helpers. Also stage the
+[Desktop engine](../development/openvmm-local-host.md#windows-desktop-display)
+as `openvmm-desktop-<sha256>.exe` beside the referenced `windows-openvmm-assets.json`.
+The frozen source pins the file size and digest. Preserve the original Host
+engine and its descriptor for older builds. The standalone build takes no
+Microsoft Store package or Partner Center credentials.
 
 The `unsigned-build-only` build carries the pinned OpenVMM payload for
 inspection. A signed build with the expected Aglit Artifact Signing publisher
