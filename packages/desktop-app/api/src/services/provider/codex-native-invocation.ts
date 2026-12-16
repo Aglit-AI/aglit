@@ -277,6 +277,7 @@ export const spawnCodexNativeInvocation = (initialOptions: CodexNativeInvocation
   let buffer = '';
   let stdoutChars = 0, stderrChars = 0, stdoutLines = 0;
   const conversation = new CodexNativeConversation({
+    waitForTurnAccounting: () => turn.settled(),
     sessionId: options.sessionId,
     employeeId: options.employeeId,
     codexHome: typeof nativeCommand.env.CODEX_HOME === 'string' ? nativeCommand.env.CODEX_HOME : undefined,

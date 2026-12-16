@@ -118,6 +118,7 @@ export class CodexNativeConversation {
   private readonly nativeVoiceListeners = new Set<(message: RpcMessage) => void>();
   private voice: ReturnType<typeof createCodexVoiceGateway> | undefined;
   private voiceLease = false;
+  private preparingVoiceOwner = false;
   private voiceCallId: string | undefined;
   private voiceTranscript: ReturnType<typeof createCodexVoiceTranscript> | undefined;
   private voiceTurn = false;
@@ -152,6 +153,7 @@ export class CodexNativeConversation {
       write: (message: RpcMessage) => void;
       emit: (event: Record<string, unknown>) => void;
       finish: (failed: boolean, released?: boolean) => void;
+      waitForTurnAccounting: () => Promise<void>;
       onTurnCompleted?: () => Promise<void>;
       onHistoryBinding?: (threadId: string, rolloutPath?: string) => Promise<void>;
       resident?: boolean;
@@ -294,6 +296,9 @@ export class CodexNativeConversation {
         : undefined;
       if (this.ambientContextSupported && !resumed) this.goalSnapshot ??= null;
       this.reportProtocolTiming('thread-ready', 0);
+      // Publish the original owner immediately to prevent duplicate launches.
+      // Its empty startup turn still has to finish registering the parked process.
+      this.preparingVoiceOwner = Boolean(this.options.resident && !this.options.input.prompt && !this.options.input.imagePath);
       activeNativeConversations.set(this.options.sessionId, this);
       releaseCodexHistoryHomeLaunch(this.options.codexHome);
       this.pendingMcpGeneration?.bindThread(this.threadId!);
@@ -331,6 +336,12 @@ export class CodexNativeConversation {
       if (this.goalSnapshot === undefined) this.goalSnapshot = readCodexGoalSnapshot(goalState?.goal, threadId);
       const freshThread = !resumed && !response.thread.forkedFromId && !response.thread.turns?.length;
       await this.startInputTurn(resumed, Boolean(this.options.nativeAccount), freshThread);
+      if (this.preparingVoiceOwner) {
+        // A Voice lease makes isResidentIdle() false. Taking it while the
+        // completion callbacks run can unregister the still-live process.
+        await this.options.waitForTurnAccounting();
+        this.preparingVoiceOwner = false;
+      }
     } catch (error) {
       this.fail(error);
     }
@@ -600,7 +611,12 @@ export class CodexNativeConversation {
     } finally { this.deviceSpeechActive = false; }
   }
 
+  isPreparingVoiceOwner(): boolean {
+    return this.preparingVoiceOwner && !this.stopped && !this.closing;
+  }
+
   isReadyForVoice(employeeId: string): boolean {
+    if (this.preparingVoiceOwner) return false;
     return this.options.employeeId === employeeId && !this.stopped && !this.closing &&
       Boolean(this.threadId && this.options.resident && this.nativeChild && this.nativeChildIsLive?.());
   }
