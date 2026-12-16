@@ -75,6 +75,8 @@ const immutable = <T>(value: T): T => {
   return value;
 };
 const contexts = new WeakMap<Request, AuthorizedRemoteContext>();
+/** How long this boundary's sign-in and device-access checks took, for Server-Timing. */
+export const remoteBoundaryTiming = new WeakMap<Request, { authenticateMs: number; authorizeMs: number }>();
 export const getAuthorizedRemoteContext = (
   c: Context,
 ): AuthorizedRemoteContext => {
@@ -133,7 +135,9 @@ export const createAuthorizedRemoteMiddleware =
       canonical.pathname = inputs.pathname;
       return c.redirect(canonical.toString(), 302);
     }
+    const authenticateStartedAt = Date.now();
     const principal = await dependencies.authenticate(c, inputs);
+    const authenticatedAt = Date.now();
     if (principal instanceof Response) {
       if (principal.status === 401 && inputs.isDocument) {
         const login = new URL("/", inputs.origin);
@@ -166,6 +170,9 @@ export const createAuthorizedRemoteMiddleware =
       return principal;
     }
     const authorized = await dependencies.authorize(c, inputs, principal);
+    remoteBoundaryTiming.set(c.req.raw, {
+      authenticateMs: authenticatedAt - authenticateStartedAt, authorizeMs: Date.now() - authenticatedAt,
+    });
     if (authorized instanceof Response) {
       const url = new URL(c.req.url);
       // A stale browser selection cannot strand the account's entry page.

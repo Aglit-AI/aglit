@@ -53,7 +53,7 @@ import {
 import { infoLog, initializeInfoLogging } from '../../core/info-logging';
 import { isDeviceViewerAuthorizedByTeam, createRequestTeamAccess, resolveSquadCreationScope } from './team-device-access';
 import { squadCreationProofPayload } from './squad-creation-proof';
-import { createAuthorizedRemoteMiddleware, getAuthorizedRemoteContext, remoteHuman, authorizedRemoteDevice } from './authorized-context';
+import { createAuthorizedRemoteMiddleware, getAuthorizedRemoteContext, remoteHuman, authorizedRemoteDevice, remoteBoundaryTiming } from './authorized-context';
 import { authenticateRemotePrincipal } from './principal-adapter';
 import { allowsRestrictedTeamRoute } from './restricted-team-routes';
 import { REMOTE_PIPELINE_DEVICE_CATALOG_PATH, resolveRemoteRouteInputs } from './request-scope';
@@ -3846,7 +3846,12 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       }
       if (admissionStartedAt !== undefined && admittedAt !== undefined &&
           deviceStartedAt !== undefined && deviceHeadersAt !== undefined) {
+        // The sign-in and device-access checks run before worker_scope starts.
+        const boundary = remoteBoundaryTiming.get(c.req.raw);
         mutableHeaders.append('Server-Timing', [
+          ...(boundary ? [
+            `worker_authenticate;dur=${boundary.authenticateMs}`, `worker_authorize;dur=${boundary.authorizeMs}`,
+          ] : []),
           `worker_scope;dur=${admittedAt - admissionStartedAt}`,
           ...(sessionTiming?.accountAuthMs !== undefined ? [
             `worker_account_auth;dur=${sessionTiming.accountAuthMs}`,
