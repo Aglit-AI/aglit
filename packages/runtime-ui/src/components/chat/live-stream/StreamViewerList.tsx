@@ -8,6 +8,8 @@ type StreamViewerListProps = {
   self?: string | null;
   owner?: string | null;
   compact: boolean;
+  availableWidth?: number;
+  onTakeControl?: () => void;
   surface: RefObject<HTMLDivElement | null>;
 };
 
@@ -28,7 +30,7 @@ function ViewerInitial({ email }: { email: string }) {
 
 const keepLocal = (event: SyntheticEvent) => event.stopPropagation();
 
-export function StreamViewerList({ count, control, emails, self, owner, compact, surface }: StreamViewerListProps) {
+export function StreamViewerList({ count, control, emails, self, owner, compact, availableWidth, onTakeControl, surface }: StreamViewerListProps) {
   const id = useId();
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -37,6 +39,8 @@ export function StreamViewerList({ count, control, emails, self, owner, compact,
   // A connection total can include reconnects and private receive-only peers.
   // Only a complete roster can be presented as an exact count of people.
   const shared = count > emails.length;
+  const tiny = availableWidth !== undefined && availableWidth < (shared ? 124 : 96);
+  const iconOnly = availableWidth !== undefined && availableWidth < 44;
   const label = shared ? 'Screen shared' : `${emails.length} viewing`;
 
   useLayoutEffect(() => {
@@ -75,7 +79,7 @@ export function StreamViewerList({ count, control, emails, self, owner, compact,
       observer.disconnect();
       document.removeEventListener('pointerdown', dismiss, true);
     };
-  }, [open, surface]);
+  }, [open, surface, availableWidth]);
 
   return (
     <div
@@ -112,23 +116,26 @@ export function StreamViewerList({ count, control, emails, self, owner, compact,
         ref={trigger}
         type="button"
         aria-label={shared ? 'Screen shared. Show viewers' : `${emails.length} people viewing this desktop`}
+        title={label}
         aria-expanded={open}
         aria-controls={open ? id : undefined}
-        className="-my-1 inline-flex min-h-[30px] cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full font-semibold tabular-nums hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-white"
+        className="-my-1 inline-flex min-h-[30px] min-w-[32px] justify-center cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full font-semibold tabular-nums hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-white"
         onClick={event => {
           event.currentTarget.focus({ preventScroll: true });
           setOpen(value => !value);
         }}
       >
-        {emails.length > 0 ? (
+        {!tiny && emails.length > 0 ? (
           <span className="flex -space-x-1">
             {emails.slice(0, compact ? 2 : 3).map(email => (
               <ViewerInitial key={email} email={email} />
             ))}
           </span>
         ) : <Users aria-hidden="true" size={16} />}
-        <span role="status" aria-atomic="true">{compact ? (shared ? 'Shared' : emails.length) : label}</span>
-        <ChevronDown size={13} aria-hidden="true" className={open ? 'rotate-180' : undefined} />
+        {!(tiny && shared) && !iconOnly && (
+          <span role="status" aria-atomic="true">{compact ? (shared ? 'Shared' : emails.length) : label}</span>
+        )}
+        {!tiny && <ChevronDown size={13} aria-hidden="true" className={open ? 'rotate-180' : undefined} />}
       </button>
       {open ? (
         <ul
@@ -138,6 +145,14 @@ export function StreamViewerList({ count, control, emails, self, owner, compact,
           style={{ width: placement.width, maxHeight: placement.height, marginLeft: placement.shift }}
           className={`absolute left-1/2 -translate-x-1/2 touch-pan-y overflow-y-auto overscroll-contain rounded-xl border border-[var(--aglit-color-media-border)] bg-[var(--aglit-color-media-surface)] p-1 text-left shadow-xl ${placement.above ? 'bottom-full mb-2' : 'top-full mt-2'}`}
         >
+          {onTakeControl && (
+            <li>
+              <button type="button" className="w-full rounded-lg bg-white/10 px-2 py-2 font-semibold hover:bg-white/20"
+                onClick={() => { setOpen(false); onTakeControl(); }}>
+                Take control
+              </button>
+            </li>
+          )}
           {(control || shared) && (
             <li className="px-2 py-1.5 text-xs font-medium">
               {control || 'Screen sharing is active'}

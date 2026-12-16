@@ -29,7 +29,7 @@ import { useViewerBarSpace } from './useViewerBarSpace';
 import { StreamViewerList } from './StreamViewerList';
 
 import type { LiveStream, VisualFrame } from '@aglit-ai/types';
-import { Ellipsis, GripVertical, Loader2, Maximize, Minimize } from 'lucide-react';
+import { Ellipsis, GripVertical, Loader2, Maximize, Minimize, MousePointer2 } from 'lucide-react';
 
 import { isNativeViewerHidden } from '../../../utils/mobileAppLifecycle';
 import { detectMobileEmbed } from '../../../utils/mobileEmbed';
@@ -2111,8 +2111,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   const showDesktopControl = isFullscreenLike || showEmbeddedDesktopControl;
   const showDesktopControlStatus = showDesktopControl || (streamType === 'desktop' && !isPreview);
   const barSpace = useViewerBarSpace(interactiveContainerRef,
-    streamType === 'desktop' && !isPreview && !isFullscreenLike && !mobileClient,
-    desktopControlBanner.showTakeControl && onTakeDesktopControl ? 240 : 144);
+    streamType === 'desktop' && !isPreview && !isFullscreenLike && !mobileClient);
   const barWidth = barSpace?.width ?? viewportSize?.width ?? 640;
   const compactDesktopControl = mobileClient || barWidth < 580;
   const showViewerCount = showDesktopControlStatus && desktopControlBanner.viewerCount > 1;
@@ -2128,6 +2127,13 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     desktopControlBanner.showTakeControl && onTakeDesktopControl &&
       (showDesktopControl || takeControlOpensFullscreen)
   );
+  const iconControl = Boolean(barSpace && barWidth < 240);
+  const menuControl = Boolean(showViewerCount && showTakeDesktopControl && barSpace && barWidth < 100);
+  // Subtract the pill border, padding, gap and active action before
+  // deciding how many initials can fit alongside the count.
+  const viewerWidth = barSpace
+    ? barWidth - (barWidth < 100 ? 2 : 18) - (showTakeDesktopControl && !menuControl ? (iconControl ? 36 : 110) : 0)
+    : undefined;
   const takeDesktopControl = () => {
     onTakeDesktopControl?.();
     if (takeControlOpensFullscreen) void toggleFullScreen();
@@ -2497,8 +2503,9 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
               ) : null}
               {showDesktopControlCard ? (
                 <div
-                  className={`aglit-stream-status-pill relative flex min-w-0 max-w-full items-center justify-center rounded-2xl border px-3 py-1.5 shadow-lg backdrop-blur-sm ${
-                    compactDesktopControl ? 'flex-wrap gap-x-2 gap-y-1' : 'flex-wrap gap-x-3 gap-y-1'
+                  className={`aglit-stream-status-pill relative flex min-w-0 max-w-full items-center justify-center rounded-2xl border shadow-lg backdrop-blur-sm ${
+                    barSpace ? (barWidth < 100 ? 'flex-nowrap gap-0 px-0 py-0' : 'flex-nowrap gap-1.5 px-2 py-0') :
+                    compactDesktopControl ? 'flex-wrap gap-x-2 gap-y-1 px-3 py-1.5' : 'flex-wrap gap-x-3 gap-y-1 px-3 py-1.5'
                   }`}
                 >
                   {showViewerCount ? (
@@ -2508,6 +2515,8 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                       self={desktopInputControl?.viewerEmail}
                       owner={desktopInputControl?.ownerEmail}
                       compact={compactDesktopControl}
+                      availableWidth={viewerWidth}
+                      onTakeControl={menuControl ? takeDesktopControl : undefined}
                       control={hideControlDetail ? desktopControlBanner.compactWarning ?? desktopControlBanner.warning : null}
                       surface={interactiveContainerRef}
                     />
@@ -2521,10 +2530,12 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                       {desktopControlStatus}
                     </span>
                   ) : null}
-                  {showTakeDesktopControl && onTakeDesktopControl ? (
+                  {showTakeDesktopControl && onTakeDesktopControl && !menuControl ? (
                     <button
                       type="button"
-                      className="pointer-events-auto shrink-0 aglit-stream-action-pill rounded-full border px-2.5 py-0.5 text-[12px] font-semibold transition"
+                      aria-label="Take control"
+                      title="Take control"
+                      className={`pointer-events-auto inline-flex items-center justify-center shrink-0 aglit-stream-action-pill rounded-full border text-[12px] font-semibold transition ${iconControl ? 'size-[30px]' : 'px-2.5 py-0.5'}`}
                       onTouchStartCapture={event => {
                         if ((!mobileClient || isFullscreenLike) &&
                             shouldRequestDesktopControlForActivation({ phase: 'touch-start' })) {
@@ -2564,7 +2575,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                         event.stopPropagation();
                       }}
                     >
-                      Take control
+                      {iconControl ? <MousePointer2 size={16} aria-hidden="true" /> : 'Take control'}
                     </button>
                   ) : null}
                 </div>
