@@ -66,8 +66,10 @@ export function createModelConnectionRealtimeBroker(deps: {
       const began = Date.now();
       // Closed phase names only. Never include headers, account identity or SDP.
       let phase = 'receive';
+      const milestones: Record<string, number> = {};
       const mark = (next: string) => {
         phase = next;
+        milestones[next] = Date.now() - began;
         console.info('[VoiceOfferTiming]', { phase, elapsedMs: Date.now() - began });
       };
       const abort = new AbortController();
@@ -213,7 +215,10 @@ export function createModelConnectionRealtimeBroker(deps: {
         res.end(sdp);
         mark('answered');
       } catch (error) {
-        console.warn('[VoiceOfferFailed]', { phase, elapsedMs: Date.now() - began, aborted: abort.signal.aborted });
+        // Only fixed stage names and durations. Never include account data or SDP.
+        const reason = error instanceof Error && ['AbortError', 'TimeoutError'].includes(error.name)
+          ? error.name : 'unavailable';
+        console.warn('[VoiceOfferFailed]', { phase, milestones, reason, elapsedMs: Date.now() - began, aborted: abort.signal.aborted });
         const code = (error as { code?: unknown })?.code;
         const nativeCode = typeof code === 'string' && /^NATIVE_VOICE_(?:ACCOUNT_UNAVAILABLE|PEER_UNAVAILABLE|PROVIDER_(?:UNAVAILABLE|REQUEST_FAILED|CONNECTION_FAILED|TIMEOUT|HTTP_[0-9]{3}))$/.test(code) ? code : undefined;
         if (res.writableEnded || res.destroyed) return true;
