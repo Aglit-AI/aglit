@@ -1,4 +1,4 @@
-"""Four fixed public source-role occurrences; never a member-wide exemption.
+"""Three fixed public source-role occurrences; never a member-wide exemption.
 
 The scanner must supply immutable bytes of the *selected release's* Git blobs,
 obtained through its existing trusted source/custody boundary. A claimed commit
@@ -11,8 +11,8 @@ compiled context and the exact authored source blob. The caller may classify
 only that interval. All other bytes, encodings and occurrences remain subject
 to the scanner. Member hashes may identify inputs but never exempt a bundle.
 
-The two path-like intervals intentionally include syntax between templates or
-logs. Their complete reviewed context is required; lowercase /users/ paths in
+The path-like interval includes adjacent log syntax. Its complete reviewed
+context is required; lowercase /users/ paths in
 other contexts are not admitted. The email rules cover a synthetic Git author
 and a reserved local fallback only, without changing their auth behavior.
 
@@ -20,8 +20,8 @@ These source-only rules do not establish artifact qualification. New source or
 compiled contexts require an independently reviewed packet change. The two
 bundled dotenv/ws findings need their separate locked public-module proof.
 
-Contexts contain the fixed author object, query-email fallback, endpoint pair
-or adjacent endpoint-log syntax. Unrelated minified aliases outside those
+Contexts contain the fixed author object, query-email fallback, or
+adjacent endpoint-log syntax. Unrelated minified aliases outside those
 structures are excluded; identifiers are never normalized or wildcarded.
 """
 
@@ -31,9 +31,9 @@ import pathlib
 import re
 
 
-_PACKET_SHA256 = 'd39ebc0bd1db50d7c832cff647e809e2a7aacac3bcb24ace3763ab1847aaddd5'
+_PACKET_SHA256 = '9aef0b5db12fcfbb505c5a105773d7968945debf830890315906f8db5a98b24d'
 _ROLES = frozenset(('tool-git-author', 'reserved-websocket-fallback',
-                    'telemetry-template-boundary', 'startup-log-template-boundary'))
+                    'startup-log-template-boundary'))
 _MAX_MEMBER_BYTES = 64 * 1024**2
 _MAX_SOURCE_BYTES = 2 * 1024**2
 
@@ -63,7 +63,8 @@ def _packet():
     if (not _closed(value, ('kind', 'version', 'observationSource',
                            'sourceAlsoVerifiedAt', 'logicalMembers', 'rules'))
             or value['kind'] != 'aglit-public-owned-source-occurrences-v1'
-            or value['version'] != 1 or len(value['rules']) != 4
+            or value['version'] != 1 or type(value['rules']) is not list
+            or len(value['rules']) != len(_ROLES)
             or {r['role'] for r in value['rules']} != _ROLES):
         raise ValueError('Closed fixed source-role packet required')
     for rule in value['rules']:
@@ -99,7 +100,7 @@ def _member_matches(source_path, member, platform):
 class Provenance:
     """Read-only projection from trusted release source to one finding span.
 
-    ``source_blobs`` has only the four fixed source paths, with complete bytes
+    ``source_blobs`` has only the three fixed source paths, with complete bytes
     read from the selected release's immutable Git tree. A changed blob disables
     its rule; a source literal found elsewhere cannot substitute for that blob.
     The scanner must establish commit/blob membership before constructing this.
