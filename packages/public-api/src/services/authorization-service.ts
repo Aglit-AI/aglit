@@ -1741,25 +1741,41 @@ export class AuthorizationService {
     if (!signedSession) {
       return null;
     }
-    if (await this.timeSessionRead('revocation', () => this.handoffParentRevoked(signedSession))) {
-      evictSessionValidation(this.sessions, signedSession.sessionId);
-      return null;
-    }
     const authority = this.passkeyEnv?.SESSION_AUTHORITY;
     if (authority) {
-      const current = await this.timeSessionRead('authority', () =>
-        readAccountSession(authority, signedSession.sessionId));
+      // These fresh reads are independent: run them together, where each used to wait for
+      // the last (about 0.3 s per request on Staging). Results are still applied in the
+      // original order, and a read that fails matters only where the sequence reached it.
+      const settled = (read: Promise<unknown>) => read.then(value => ({ value }), (error: unknown) => ({ error }));
+      const [parent, account, revoked] = await Promise.all([
+        settled(this.timeSessionRead('revocation', () => this.handoffParentRevoked(signedSession))),
+        settled(this.timeSessionRead('authority', () => readAccountSession(authority, signedSession.sessionId))),
+        settled(this.timeSessionRead('revocation', () =>
+          this.isSessionRevoked(signedSession.sessionId, { throwOnUnavailable: true }))),
+      ]);
+      const result = <T>(read: { value?: unknown; error?: unknown }): T => {
+        if ('error' in read) throw read.error;
+        return read.value as T;
+      };
+      if (result<boolean>(parent)) {
+        evictSessionValidation(this.sessions, signedSession.sessionId);
+        return null;
+      }
+      const current = result<Awaited<ReturnType<typeof readAccountSession>>>(account);
       if (!current) return null;
       if (!options.allowUnverifiedPasskey && current.passkey_version &&
           current.passkey_version !== signedSession.passkeyVersion &&
           current.enrolling_session_id !== signedSession.sessionId) return null;
-      if (await this.timeSessionRead('revocation', () =>
-        this.isSessionRevoked(signedSession.sessionId, { throwOnUnavailable: true }))) {
+      if (result<boolean>(revoked)) {
         evictSessionValidation(this.sessions, signedSession.sessionId);
         return null;
       }
       if (!options.allowUnverifiedPasskey) await this.observeSession(signedSession);
       return signedSession;
+    }
+    if (await this.timeSessionRead('revocation', () => this.handoffParentRevoked(signedSession))) {
+      evictSessionValidation(this.sessions, signedSession.sessionId);
+      return null;
     }
     if (await this.timeSessionRead('revocation', () => this.sessionIsRevoked(signedSession.sessionId, options))) {
       evictSessionValidation(this.sessions, signedSession.sessionId);

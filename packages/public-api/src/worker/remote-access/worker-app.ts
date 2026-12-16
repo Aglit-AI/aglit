@@ -1277,6 +1277,10 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
           signedPeer = true;
         }
         if (decisions.has(deviceId)) return decisions.get(deviceId)!;
+        // Every allowed computer needs its record. Read it alongside the ownership and team
+        // checks instead of after them; it is used only once those checks allow the computer.
+        const registration = registeredDevice ? undefined : loadGlobalDeviceRegistrationByDeviceId(env, deviceId);
+        registration?.catch(() => undefined);
         const [owned, identity] = await Promise.all([
           loadOwned(), enrolledComputerIdentity(env, deviceId),
         ]);
@@ -1286,8 +1290,7 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
         const shared = (!sessionComputerId || signedPeer) && !ownerOnlySsh && !ownedDevice && (catalogPolicy ? catalogPolicy.has(deviceId) :
           (await teamAccess.devices([deviceId])).has(deviceId));
         if (!ownedDevice && !shared) { decisions.set(deviceId, false); return false; }
-        const record = registeredDevice ??
-          await loadGlobalDeviceRegistrationByDeviceId(env, deviceId) ?? ownedDevice ?? null;
+        const record = registeredDevice ?? await registration ?? ownedDevice ?? null;
         const device = record ? scopedRemoteDeviceToDeviceRegistration(record) : null;
         const allowed = Boolean(device && device.enabled !== false && !isHiddenHostRuntimeTarget(device));
         if (!allowed) deniedScope = 'device_record';
