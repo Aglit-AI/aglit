@@ -20,7 +20,7 @@ const GA4_UNREDACTED_KEYS = new Set([
   'page_title', 'page_path', 'page_location', 'page_referrer', 'route',
   'employee_id', 'session_id', 'chat_session_id', 'tool_execution_id',
   // Fixed enums from operationsTiming's app_latency event.
-  'aglit_environment', 'latency_operation', 'latency_variant', 'latency_outcome',
+  'aglit_environment', 'latency_operation', 'latency_feature', 'latency_variant', 'latency_outcome',
 ]);
 
 type AnalyticsConsent = 'granted' | 'denied' | 'pending';

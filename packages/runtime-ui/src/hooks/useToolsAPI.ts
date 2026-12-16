@@ -29,6 +29,9 @@ import { maybeRecoverMacOSPermissionFromToolError } from '../utils/desktopPermis
 import { isMissingTaskPresentation } from '../utils/persistedTaskTitle';
 import { shouldUseRemoteRuntimeForToolExecution } from './useToolsAPITransport';
 
+/** Window event carrying one tool call's duration; see utils/operationsTiming.ts. */
+export const TOOL_TIMING_EVENT = 'aglit-tool-timing';
+
 // =============================================================================
 // Tool Execution Types
 // =============================================================================
@@ -214,6 +217,39 @@ interface ToolExecutionResponse<T = unknown> {
  * ```
  */
 export async function executeTool<
+  TToolId extends TypedToolId,
+  const TArgs extends ToolInput<TToolId> = ToolInput<TToolId>,
+>(
+  options: ExecuteToolOptions<TToolId, TArgs>
+): Promise<ToolExecutionResult<InferToolOutput<TToolId, TArgs>>> {
+  const action = (options.args as Record<string, unknown> | undefined)?.action;
+  // The performance reporter is itself a tool call; timing it would feed back into the telemetry.
+  if (action === 'record_operations') return executeToolUntimed(options);
+  const started = typeof performance === 'undefined' ? undefined : performance.now();
+  // Host builds include this file, so announce the timing instead of importing the GA reporter;
+  // the Console's operationsTiming listens for it.
+  const finish = (outcome: 'healthy' | 'unhealthy' | 'network_error' | 'timeout') => {
+    if (started === undefined || typeof window === 'undefined') return;
+    window.dispatchEvent(new CustomEvent(TOOL_TIMING_EVENT, { detail: {
+      toolName: String(options.toolName), action: typeof action === 'string' ? action : undefined,
+      durationMs: performance.now() - started, outcome,
+    } }));
+  };
+  try {
+    const result = await executeToolUntimed(options);
+    finish(result.success ? 'healthy' : 'unhealthy');
+    return result;
+  } catch (error) {
+    const reason = options.signal?.aborted ? options.signal.reason : undefined;
+    // A caller that walked away is not a slow feature; its own timeout is.
+    if (!reason || (reason instanceof DOMException && reason.name === 'TimeoutError')) {
+      finish(reason ? 'timeout' : 'network_error');
+    }
+    throw error;
+  }
+}
+
+async function executeToolUntimed<
   TToolId extends TypedToolId,
   const TArgs extends ToolInput<TToolId> = ToolInput<TToolId>,
 >(

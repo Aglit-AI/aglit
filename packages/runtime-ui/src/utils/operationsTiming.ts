@@ -23,20 +23,60 @@ function aglitEnvironment() {
   if (host === 'aglit.ai' || host.endsWith('.aglit.ai')) return 'production';
   return 'app';
 }
-function reportLatency(operation: Operation, variant: string | undefined, outcome: string,
-  durationMs: number, extra?: Record<string, number>) {
+// latency_feature names what the person was doing (chat_list, chat_send, p1_chat.search...);
+// latency_operation says how it was measured (one request, one tool call, or a whole flow).
+function reportLatency(operation: Operation | 'tool_call', feature: string, variant: string | undefined,
+  outcome: string, durationMs: number, extra?: Record<string, number>) {
   analyticsService.trackEvent('app_latency', {
-    aglit_environment: aglitEnvironment(), latency_operation: operation,
+    aglit_environment: aglitEnvironment(), latency_operation: operation, latency_feature: feature,
     latency_variant: variant ?? 'none', latency_outcome: outcome, duration_ms: durationMs, ...extra,
   });
 }
-// Healthy relay samples are bounded per family; failures keep a short floor so bursts stay small.
-const relayGaSampleTime = new Map<string, number>();
-function relayGaDue(family: string, ok: boolean, now: number) {
-  const key = ok ? family : family + ':failure';
-  if (now - (relayGaSampleTime.get(key) ?? -Infinity) < (ok ? 15_000 : 2000)) return false;
-  relayGaSampleTime.set(key, now);
+// Healthy samples are bounded per feature; failures keep a short floor so bursts stay small.
+const gaSampleTime = new Map<string, number>();
+function gaDue(feature: string, ok: boolean, now: number) {
+  const key = ok ? feature : feature + ':failure';
+  if (now - (gaSampleTime.get(key) ?? -Infinity) < (ok ? 15_000 : 2000)) return false;
+  if (gaSampleTime.size > 500) gaSampleTime.clear();
+  gaSampleTime.set(key, now);
   return true;
+}
+
+/** Names the Console feature behind a device request from its method and path (never its query or ids). */
+export function relayFeature(method: string, path: string): string {
+  const route = path.replace(/^\/remote-access\/api(?=\/)/, '');
+  if (/^\/auth\/session\/?$/.test(route)) return 'connect_device';
+  if (/\/remote-desktop\//.test(route)) {
+    if (/\/offer\/?$/.test(route)) return 'desktop_stream_offer';
+    if (/\/ice(?:\/|$)/.test(route)) return 'desktop_stream_ice';
+    if (method === 'POST' && /\/(?:connect|sessions)\/?$/.test(route)) return 'desktop_stream_connect';
+    return 'desktop_stream';
+  }
+  if (route === '/chats/stream') return 'chat_send';
+  if (route === '/chats/init') return 'chat_create';
+  if (route === '/chats/active') return 'live_updates';
+  if (/^\/chats\/?$/.test(route)) return method === 'GET' ? 'chat_list' : 'chat_create';
+  if (/^\/chats\/[^/]+\/events(?:\/|$)/.test(route)) return 'chat_events';
+  if (/^\/chats\/[^/]+\/?$/.test(route)) return method === 'GET' ? 'chat_open' : 'chat_update';
+  if (route.startsWith('/chats/')) return 'chat_other';
+  if (route.startsWith('/assets/')) return 'assets';
+  const segment = route.split('/')[1]?.replace(/[^a-z0-9_-]/gi, '').slice(0, 30);
+  return segment ? 'other_' + segment : 'other';
+}
+
+// One Console tool call (p1_chat search, p1_employee list...), announced by useToolsAPI's executeTool.
+// Kept as an event so Host builds that include executeTool do not pull in the GA reporter.
+if (typeof window !== 'undefined') {
+  window.addEventListener('aglit-tool-timing', event => {
+    const detail = (event as CustomEvent<{ toolName?: unknown; action?: unknown; durationMs?: unknown; outcome?: unknown }>).detail;
+    const { toolName, action, durationMs, outcome } = detail ?? {};
+    if (typeof toolName !== 'string' || typeof durationMs !== 'number' || !Number.isFinite(durationMs) ||
+        durationMs < 0 || typeof outcome !== 'string' || !visible()) return;
+    const feature = [toolName, typeof action === 'string' ? action : '']
+      .filter(Boolean).join('.').replace(/[^a-z0-9_.-]/gi, '').slice(0, 60);
+    if (!gaDue('tool:' + feature, outcome === 'healthy', performance.now())) return;
+    reportLatency('tool_call', feature, undefined, outcome, Math.min(600_000, Math.round(durationMs)));
+  });
 }
 const queue: Array<{ deviceId: string; epoch: number; completed: number; event: OperationsFeatureEvent }> = [];
 let flushTimer: ReturnType<typeof setTimeout> | undefined;
@@ -105,9 +145,10 @@ function scheduleFlush() {
 const relaySampleTime = new Map<string, number>();
 let relaySampleScope: string | undefined;
 export function recordRelayTiming({
-  path, elapsedMs, result, operationFamily, failure, targetDeviceId,
+  path, method = 'GET', elapsedMs, result, operationFamily, failure, targetDeviceId,
 }: {
   path: string;
+  method?: string;
   elapsedMs: number;
   result?: Response;
   operationFamily?: 'tasks' | 'device_auth' | 'stream_connect' | 'stream_offer';
@@ -130,9 +171,10 @@ export function recordRelayTiming({
   const gatewayMs = phases.size === 4
     ? phases.get('worker_scope')! + phases.get('worker_route')! + phases.get('worker_response')! : undefined;
   const upstreamMs = phases.size === 4 ? phases.get('worker_device_headers')! : undefined;
-  if (Number.isFinite(elapsedMs) && elapsedMs >= 0 && relayGaDue(family, ok, now)) {
+  const feature = relayFeature(method, path);
+  if (Number.isFinite(elapsedMs) && elapsedMs >= 0 && gaDue('relay:' + feature, ok, now)) {
     const roundtripMs = Math.min(600_000, Math.round(elapsedMs));
-    reportLatency('relay_roundtrip', family, outcome, roundtripMs, {
+    reportLatency('relay_roundtrip', feature, family, outcome, roundtripMs, {
       ...(status ? { http_status: status } : {}),
       ...(gatewayMs !== undefined && upstreamMs !== undefined ? {
         gateway_ms: Math.round(gatewayMs), upstream_ms: Math.round(upstreamMs),
@@ -183,7 +225,7 @@ export function startOperationsTiming(operation: Operation, timeoutMs: number, t
     cancel();
     if (!visible()) return;
     const durationMs = Math.min(600_000, Math.round(performance.now() - started));
-    reportLatency(operation, variant, outcome, durationMs);
+    reportLatency(operation, operation, variant, outcome, durationMs);
     if (!recordOnDevice || queue.length >= 128) return;
     queue.push({ deviceId: deviceId!, epoch: cacheEpoch, completed: performance.now(), event: {
       id: crypto.randomUUID(), operation, outcome, variant, duration_ms: durationMs,

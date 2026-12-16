@@ -393,7 +393,7 @@ export async function deviceFetch(input: RequestInfo | URL, init?: RequestInit, 
     }
     // Tool calls include the OpEx reporter itself. Keeping them out here avoids telemetry feedback.
     if (measureRelay) {
-      recordRelayTiming({ path, elapsedMs: performance.now() - start, result: response,
+      recordRelayTiming({ path, method, elapsedMs: performance.now() - start, result: response,
         operationFamily: relayFamily, targetDeviceId: deviceId });
     }
     const retryDelay = deviceId ? readRelayDesktopUpdateDelay(response) : null;
@@ -406,7 +406,7 @@ export async function deviceFetch(input: RequestInfo | URL, init?: RequestInit, 
     const timedOut = (operationFamily === 'tasks' || desktopSignaling || deviceAuth) &&
       signal?.aborted && signal.reason instanceof DOMException && signal.reason.name === 'TimeoutError';
     if (measureRelay && (!signal?.aborted || timedOut)) {
-      recordRelayTiming({ path, elapsedMs: performance.now() - start, operationFamily: relayFamily,
+      recordRelayTiming({ path, method, elapsedMs: performance.now() - start, operationFamily: relayFamily,
         targetDeviceId: deviceId, failure: timedOut ? 'timeout' : undefined });
     }
     throw error;
