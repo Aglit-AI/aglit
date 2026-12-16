@@ -20,7 +20,7 @@ import type { FileStorageManager } from '../core/file-storage-manager';
 import { EmployeeManagementService } from '../agent/employee-management-service';
 import { SystemSettingsService } from '../system-settings-service';
 import { folderSync } from '../devices/folder-sync-service';
-import { canReadProjectDirectory } from '../devices/project-smb-mounts';
+import { canReadProjectDirectory, needsProjectPairing, projectPairingMessage } from '../devices/project-smb-mounts';
 import { currentModelOwner } from './user-model-connections';
 import { currentEnrollmentTeam } from '../remote/team-enrollment-trust';
 import { checkTeamEmailAccess } from '../auth/team-email-access';
@@ -41,7 +41,7 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
   const byProjectId = (reviewAction || feedbackAction || wikiAction || incidentAction || dashboardAction) && args.project_id !== undefined;
   const sha = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value);
   if (!isReviewAction && !wikiAction && !dashboardAction && !['get_team_projects','initialize_project','rename_project','remove_project','rebind_project'].includes(action) || dashboardAction && !byProjectId || typeof employeeId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/.test(employeeId) || typeof teamId !== 'string' || teamId.length > 200 || /[\u0000\r\n]/.test(teamId) ||
-    Object.keys(args).some(k => !(dashboardAction && k === '__userInitiated') && !['action','employee_id','team_id','team_only','path','name','project_id','commit_sha','pull_request','base_sha','file_path','head_line','comment','client_message_id','page','base_branch','integration_branch','stress_every_hours','since_hours','note','dashboard_id','revision','challenge_id','code','x_aglit_ai_tool_reason','x_aglit_ai_risk_score','x_aglit_ai_approval_request','x_aglit_ai_tool_approval_image'].includes(k)) ||
+    Object.keys(args).some(k => !(dashboardAction && k === '__userInitiated') && !['action','employee_id','team_id','team_only','path','name','project_id','commit_sha','pull_request','base_sha','file_path','head_line','comment','client_message_id','page','base_branch','integration_branch','stress_every_hours','since_hours','note','dashboard_id','revision','request_pairing','challenge_id','code','x_aglit_ai_tool_reason','x_aglit_ai_risk_score','x_aglit_ai_approval_request','x_aglit_ai_tool_approval_image'].includes(k)) ||
     (refreshDashboard ? typeof args.dashboard_id !== 'string' || args.dashboard_id.length > 64 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(args.dashboard_id) ||
       typeof args.revision !== 'string' || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(args.revision) : args.dashboard_id !== undefined || args.revision !== undefined) ||
     args.team_only !== undefined && (typeof args.team_only !== 'boolean' || action !== 'get_team_projects' || !teamId || args.project_id !== undefined) ||
@@ -65,6 +65,8 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
     args.project_id !== undefined && !byProjectId && !['remove_project','rebind_project','get_team_projects'].includes(action) ||
     byProjectId && (args.path !== undefined || typeof args.project_id !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(args.project_id)) ||
     action === 'rename_project' && args.name === undefined ||
+    args.request_pairing !== undefined && (args.request_pairing !== true || action !== 'get_team_projects' ||
+      args.project_id === undefined || args.challenge_id !== undefined || args.code !== undefined) ||
     (args.challenge_id !== undefined || args.code !== undefined) && (action !== 'get_team_projects' || args.project_id === undefined ||
       typeof args.challenge_id !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(args.challenge_id) ||
       typeof args.code !== 'string' || !/^[0-9]{4,12}$/.test(args.code)) ||
@@ -107,27 +109,34 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
     // on a blank project picker.
     let memberTeam: string | undefined;
     if (!isOwner) {
-      if (args.challenge_id !== undefined) throw Error('Only the computer owner can confirm this computer with the project source.');
+      if (args.challenge_id !== undefined || args.request_pairing) throw Error('Only the computer owner can confirm this computer with the project source.');
       const team = await currentEnrollmentTeam(storage, deviceId, 'required').catch(() => null);
       if (!team || teamId && team.teamId !== teamId) throw Error('Select a computer enrolled in this team.');
       memberTeam = team.teamId;
     }
     const sync = folderSync(storage);
-    // Opening a project is a user action, so it may ask the source computer to confirm this
-    // computer again (after a sign-out revoked its pairing). The retry carries that code.
+    // Opening a saved selection may be automatic. Ask for a code only on
+    // the owner's explicit retry, and submit it only to that same source.
     if ((typeof args.challenge_id === 'string') !== (typeof args.code === 'string')) throw Error('Send challenge_id and code together');
     const authentication = typeof args.challenge_id === 'string' && typeof args.code === 'string'
       ? {challenge_id: args.challenge_id, code: args.code} : undefined;
-    const {registry, record} = await sync.account.admission(args.project_id, {foreground: true, authentication}).catch((error: unknown) => {
-      if ((error as {code?: unknown})?.code !== 'MODEL_AUTHENTICATION_REQUIRED') throw error;
+    const foreground = isOwner && Boolean(authentication || args.request_pairing);
+    const askOwner = 'Ask the owner of this computer to open the project and confirm it with the source.';
+    const {registry, record} = await sync.account.admission(args.project_id, {
+      foreground, authentication,
+      checkRecord: candidate => {
+        if (candidate.scope.ownerId !== owner.ownerId || candidate.scope.employeeId !== employeeId ||
+            (candidate.folder.team_id && candidate.folder.team_id !== teamId && candidate.folder.team_id !== personalTeam) ||
+            memberTeam && candidate.folder.team_id !== memberTeam) throw Error('Project is outside the selected employee or team');
+      },
+    }).catch((error: unknown) => {
+      if (!needsProjectPairing(error)) throw error;
+      if (!foreground) throw Error(isOwner ? projectPairingMessage : askOwner);
       const challengeId = (error as {challengeId?: unknown}).challengeId;
       throw Error(typeof challengeId === 'string'
         ? `The project source must confirm this computer. Read the code with "aglit access codes" on the source computer, then open the project again with challenge_id ${challengeId} and that code.`
         : 'The project source must confirm this computer. Open the project again to request a security code.');
     });
-    if (record.scope.ownerId !== owner.ownerId || record.scope.employeeId !== employeeId ||
-        (record.folder.team_id && record.folder.team_id !== teamId && record.folder.team_id !== personalTeam) ||
-        memberTeam && record.folder.team_id !== memberTeam) throw Error('Project is outside the selected employee or team');
     // Zero trust: confirm the member's current team access right before the mount opens.
     if (memberTeam && !await checkTeamEmailAccess(storage, String(callerEmail).trim().toLowerCase()).catch(() => false))
       throw Error('Current team access to this computer is required.');
@@ -155,7 +164,14 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
     } else {
       // Restoring a remembered selection also uses this action. Keep automatic
       // retries subject to the per-share backoff and confirmation checks.
-      selected = await sync.mounts.open(record);
+      // Only a successful response from the exact source clears its pairing
+      // refusal. The code was consumed by the catalog, never replay it on SMB.
+      if (foreground) sync.mounts.sourceConfirmed(record);
+      selected = await sync.mounts.open(record).catch((error: unknown) => {
+        if (!isOwner && sync.mounts.status(record).failure?.requiresPairing)
+          throw Error(askOwner);
+        throw error;
+      });
     }
     if (memberTeam && !await checkTeamEmailAccess(storage, String(callerEmail).trim().toLowerCase()).catch(() => false))
       throw Error('Current team access to this computer is required.');

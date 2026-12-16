@@ -10,7 +10,16 @@ import type { FolderSyncRecord } from './project-share-registry.cjs';
 type Authentication = { challenge_id: string; code: string };
 type Mount = { ready: Promise<string>; directory?: string; volume?: number; closeWindows?: () => void; record: FolderSyncRecord };
 type ChallengePhase = 'catalog' | 'transport';
-type Challenge = { message: string; challengeId?: string; consoleUrl?: string; phase?: ChallengePhase; until: number };
+type Challenge = { message: string; requiresPairing?: boolean; challengeId?: string; consoleUrl?: string; phase?: ChallengePhase; until: number };
+
+export const projectPairingMessage = 'The project source must confirm this computer. Select the project to request a security code.';
+export function needsProjectPairing(error: unknown): boolean {
+  return (error as {code?: unknown})?.code === 'MODEL_AUTHENTICATION_REQUIRED' ||
+    error instanceof Error && (
+      error.message.startsWith('Private device authentication denied (HTTP 401: enrollment_pairing_required)') ||
+      error.message === 'Private device request unauthorized (enrollment_pairing_required); reconnect the endpoint'
+    );
+}
 
 // A mapped drive can retain its root metadata while its SMB tunnel is down.
 export async function canReadProjectDirectory(directory: string): Promise<boolean> {
@@ -61,6 +70,14 @@ export class ProjectSmbMounts {
       ? this.fixedDirectory(record) : undefined;
     return { directory: this.mounts.get(key)?.directory, mountPoint,
       failure: failure && failure.until > Date.now() ? failure : undefined };
+  }
+  // Catalog confirmation used the same enrolled device and source as this
+  // Windows share. Keep backoff for every other type of mount failure.
+  sourceConfirmed(record: FolderSyncRecord) {
+    const key = this.key(record);
+    if (!this.failures.get(key)?.requiresPairing) return;
+    this.failures.delete(key);
+    this.failureCounts.delete(key);
   }
   // An unmounted share leaves an empty folder at the same path. Only wait
   // for an already supervised share, never open one on behalf of a file read.
@@ -162,9 +179,11 @@ export class ProjectSmbMounts {
         const current = this.mounts.get(key);
         const remember = !current || current === mount;
         if (current === mount) this.mounts.delete(key);
-        if (error instanceof RemoteModelAuthenticationRequired) {
-          const message = 'Enter the Remote Access code in project Sync settings.';
-          if (remember) this.rememberFailure(key, { message, challengeId: error.challengeId, consoleUrl: error.consoleUrl }, true);
+        const challenge = error instanceof RemoteModelAuthenticationRequired ? error : undefined;
+        if (needsProjectPairing(error)) {
+          const message = projectPairingMessage;
+          if (remember) this.rememberFailure(key, { message, requiresPairing: true,
+            challengeId: challenge?.challengeId, consoleUrl: challenge?.consoleUrl }, Boolean(challenge));
           throw Error(message);
         }
         // The project picker reads this cached message on later opens. Never

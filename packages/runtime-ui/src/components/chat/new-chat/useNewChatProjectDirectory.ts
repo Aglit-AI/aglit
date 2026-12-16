@@ -11,6 +11,7 @@ import { clearProjectConfirmation, projectConfirmationChallenge, setProjectConfi
 
 const key = (scope: string) => `aglit.new-chat.project:${scope}`;
 const lastUsedProjectKey = (account: string) => `aglit.last-used-project:${account}`;
+const PAIRING_REQUIRED = 'The project source must confirm this computer. Select the project to request a security code.';
 const RESTORE_ATTEMPTS = 3, RESTORE_RETRY_MS = 6000, REFUSAL_RETRY_MS = 60_000, CATALOG_PATIENCE_MS = 12_000;
 type LastUsedChoice = { deviceId?: unknown; path?: unknown; byDevice?: Record<string, { path?: unknown; projectId?: unknown }> };
 const readLastUsedChoice = (account: string): LastUsedChoice | null => {
@@ -146,12 +147,20 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
     } catch { /* The current UI choice also works without browser storage. */ }
   }, [scope, reviewOnly]);
 
-  const openShared = useCallback(async (project: SharedProject, version: number, authentication?: {challenge_id: string; code: string}) => {
+  const openShared = useCallback(async (project: SharedProject, version: number, intent?: 'select' | {challenge_id: string; code: string}) => {
     if (!employeeId) return;
-    const result = await p1_systemTools.system({action:'get_team_projects', employee_id:employeeId, project_id:project.id,
-      ...(teamId ? {team_id:teamId} : {}), ...authentication}, 'Open shared project', {
-      employeeId, deviceId, userInitiated:true, source:'user', userHidden:true, persistExecution:false,
-    });
+    const open = (verification?: {request_pairing: true} | {challenge_id: string; code: string}) =>
+      p1_systemTools.system({action:'get_team_projects', employee_id:employeeId, project_id:project.id,
+        ...(teamId ? {team_id:teamId} : {}), ...verification}, 'Open shared project', {
+        employeeId, deviceId, userInitiated:true, source:'user', userHidden:true, persistExecution:false,
+      });
+    let result = await open(intent === 'select' ? undefined : intent);
+    // Saved choices also open automatically. Only an explicit selection may
+    // retry a denied mount through the source's security-code prompt.
+    if (intent === 'select' && !result.success && result.error?.includes(PAIRING_REQUIRED) &&
+        activeIdentity.current === identity && revision.current === version) {
+      result = await open({request_pairing: true});
+    }
     if (activeIdentity.current !== identity || revision.current !== version) return;
     const selected = result.data && typeof result.data === 'object' && 'selected' in result.data && result.data.selected;
     if (!result.success || typeof selected !== 'string' || !selected) throw Error(result.error || 'The shared project is unavailable.');
@@ -302,7 +311,7 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
             if (attempt) await new Promise(resolve => setTimeout(resolve, RESTORE_RETRY_MS * attempt));
             if (!live()) return;
             try { await openShared(project, version); failure = undefined; break; }
-            catch (error) { failure = error; if (projectConfirmationChallenge(error)) break; }
+            catch (error) { failure = error; if (projectConfirmationChallenge(error) || error instanceof Error && error.message.includes(PAIRING_REQUIRED)) break; }
           }
           if (failure) {
             if (live()) {
@@ -406,7 +415,7 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
       setSelection({scope, path:null, label:project.name, projects:readProjects(scope)});
       setFailure({scope, error:''});
       refusedRestores.current.delete(JSON.stringify([identity, project.id]));
-      void openShared(project, version).catch(error => {
+      void openShared(project, version, 'select').catch(error => {
         if (activeIdentity.current === identity && revision.current === version)
           setFailure({scope, error:offerConfirmation(project, error) ?? (error instanceof Error ? error.message : 'The shared project is unavailable.')});
       });
