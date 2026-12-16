@@ -168,11 +168,11 @@ const nativeVoicePreparations = new Map<string, NativeVoicePreparation>();
 async function waitForNativeVoiceOwner(sessionId: string, signal: AbortSignal, timeoutMs = 15_000) {
   const deadline = Date.now() + timeoutMs;
   let owner = activeNativeConversations.get(sessionId);
-  while (!owner && !signal.aborted && Date.now() < deadline) {
+  while ((!owner || owner.isPreparingVoiceOwner()) && !signal.aborted && Date.now() < deadline) {
     await new Promise<void>(resolve => setTimeout(resolve, 100));
     owner = activeNativeConversations.get(sessionId);
   }
-  return signal.aborted ? undefined : owner;
+  return signal.aborted || owner?.isPreparingVoiceOwner() ? undefined : owner;
 }
 
 /** Begin only after the caller verifies a newly created chat's persisted scope. */
@@ -234,7 +234,7 @@ export async function answerOwnedCodexVoice(options: {
     // do not stop or replace a live owner to start a voice call.
     const transitionDeadline = Date.now() + 3_000;
     let current = activeNativeConversations.get(options.sessionId);
-    while (current && !current.isReadyForVoice(options.employeeId) &&
+    while (current && !current.isPreparingVoiceOwner() && !current.isReadyForVoice(options.employeeId) &&
         !pending.abort.signal.aborted && Date.now() < transitionDeadline) {
       await new Promise<void>(resolve => setTimeout(resolve, 100));
       current = activeNativeConversations.get(options.sessionId);
