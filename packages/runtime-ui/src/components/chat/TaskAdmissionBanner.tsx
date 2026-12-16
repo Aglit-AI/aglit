@@ -99,8 +99,11 @@ export function TaskAdmissionBanner({
   useLiveTaskChanges(
     canRead,
     identity.key,
-    // A pending reassignment re-reads on the next task notice instead of every 2.5s.
-    [{ deviceId: deviceId || '', queryKey, minIntervalMs: reassigning ? 0 : 60_000, reconcileOnSubscribe: true }],
+    // A pending reassignment re-reads on a task notice, at most every 15 s. With no
+    // floor, a busy task stream re-read each pending card about every 3 s; five cards
+    // kept about 1.4 cores busy on Agle (p1_task.get ~1 s each), and a transfer stuck
+    // in pending never stopped.
+    [{ deviceId: deviceId || '', queryKey, minIntervalMs: reassigning ? 15_000 : 60_000, reconcileOnSubscribe: true }],
     queryClient
   );
   const query = useQuery({
