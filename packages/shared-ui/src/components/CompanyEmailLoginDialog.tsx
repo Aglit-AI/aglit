@@ -279,7 +279,7 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog<TPa
           By continuing, you agree to the{' '}
           <a className="underline" href="https://aglit.ai/terms/" target="_blank" rel="noopener noreferrer">Terms of Service</a>
           {' '}and acknowledge the{' '}
-          <a className="underline" href="https://aglit.ai/privacy/" target="_blank" rel="noopener noreferrer">Privacy Policy</a>. You must be 13 or older.
+          <a className="underline" href="https://aglit.ai/privacy/" target="_blank" rel="noopener noreferrer">Privacy Policy</a>, including product usage analytics. You must be 13 or older.
         </p>
         {error ? (
           <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3">

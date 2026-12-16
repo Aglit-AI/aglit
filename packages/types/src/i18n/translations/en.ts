@@ -5617,7 +5617,7 @@ export const en = {
             analytics: {
               title: '4. Analytics & Cookies',
               intro:
-                'With your consent, we use Google Analytics 4 (Google tag / gtag.js) to understand how visitors use our website. Our apps also send limited product usage events, described below, to improve the product.',
+                'We use Google Analytics 4 (Google tag / gtag.js). On our website it runs only with your consent. The signed-in Console and our apps always send limited product usage events, described below, to operate and improve the product.',
               googleTitle: 'Google Analytics',
               googleBody:
                 'Google Analytics collects page views, engagement metrics, click interactions, scroll depth, section visibility, country/city level location, device type, browser, operating system, and referral sources. Google signals and ad personalization are turned off, and we do not use Google Analytics data for advertising.',
@@ -5628,10 +5628,10 @@ export const en = {
               learnMoreSuffix: '.',
               identityHandlingLabel: 'Identity handling:',
               identityHandlingBody:
-                'Only after you opt in, we assign a random pseudonymous identifier. After you sign in, analytics events may carry your internal account identifier, never your name or email address. Analytics events do not include chat content, file paths, or full page addresses with query parameters. If you opt out, the identifier is deleted.',
+                'On the website, only after you opt in, we assign a random pseudonymous identifier. After you sign in, analytics events may carry your internal account identifier, never your name or email address. Analytics events do not include chat content, file paths, or full page addresses with query parameters. If you opt out of website analytics, the identifier is deleted.',
               signalsLabel: 'Browser privacy signals:',
               signalsBody:
-                'We treat Global Privacy Control and Do Not Track as a request to opt out. When your browser sends either signal, analytics stays off and we do not ask you about cookies.',
+                'On our website, we treat Global Privacy Control and Do Not Track as a request to opt out: analytics stays off and we do not ask you about cookies. The signed-in Console and our apps report product usage regardless of these signals.',
               replayLabel: 'Session replay:',
               replayBody:
                 'We do not use session replay tools that record how you move, click, or type on our website or apps.',
@@ -5639,11 +5639,11 @@ export const en = {
               websiteLabel: 'Website:',
               websiteBody:
                 'Analytics is off by default on our website. No analytics scripts load and no analytics cookies are set until you opt in through our cookie banner or the controls below. Google consent mode defaults to denied.',
-              desktopLabel: 'Desktop App & Managed Device Software:',
+              desktopLabel: 'Console, Apps & Managed Device Software:',
               desktopBody:
-                'If you download and install the Aglit AI desktop application, or if we operate Aglit AI software as part of a managed service for a customer-owned device, we may collect usage analytics and diagnostic information to operate, secure, support, and improve the product. App analytics respect browser privacy signals and, in regions that require consent, stay off until you opt in. App analytics events do not include chat content, the websites an agent visits, page addresses, or the text of error messages; errors are reported only as a general category such as timeout or quota. Our mobile app uses Google Firebase Analytics, which stays off unless you turn it on.',
+                'When you sign in to the Aglit AI Console, use the desktop or mobile app, or we operate Aglit AI software as part of a managed service for a customer-owned device, we collect product usage analytics and diagnostic information to operate, secure, support, and improve the product. You agree to this when you create an account or continue to sign in, and it applies in every region. App analytics events do not include chat content, the websites an agent visits, page addresses, or the text of error messages; errors are reported only as a general category such as timeout or quota. Our mobile app uses Google Firebase Analytics.',
               preferencesBody:
-                'You can change your website choice at any time in Your Privacy Choices below. For the desktop app or managed device deployments, you can disable analytics where settings permit or contact us to discuss available controls.',
+                'You can change your website choice at any time in Your Privacy Choices below. Console and app analytics are part of using the signed-in product; contact us to discuss available controls.',
             },
             choices: {
               title: '5. Your Privacy Choices',
@@ -5678,7 +5678,7 @@ export const en = {
                   'Object to processing of your data for certain purposes, including AI model training',
                 withdrawLabel: 'Right to Withdraw Consent:',
                 withdrawBody:
-                  'Withdraw your consent for analytics at any time in Your Privacy Choices above or by turning on Global Privacy Control',
+                  'Withdraw your consent for website analytics at any time in Your Privacy Choices above or by turning on Global Privacy Control',
               },
               contactPrefix: 'To exercise any of these rights, contact us at',
               contactSuffix: '. We will respond to your request within 30 days.',

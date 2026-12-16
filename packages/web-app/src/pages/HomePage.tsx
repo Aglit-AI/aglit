@@ -2028,7 +2028,7 @@ function MarketingHomePage() {
                     </button>
                     ) : null}
                   </Fragment>)}
-                  <p className="text-xs leading-relaxed text-black/60">By continuing, you agree to the <a className="underline" href="https://aglit.ai/terms/" target="_blank" rel="noopener noreferrer">Terms of Service</a> and acknowledge the <a className="underline" href="https://aglit.ai/privacy/" target="_blank" rel="noopener noreferrer">Privacy Policy</a>. You must be 13 or older.</p>
+                  <p className="text-xs leading-relaxed text-black/60">By continuing, you agree to the <a className="underline" href="https://aglit.ai/terms/" target="_blank" rel="noopener noreferrer">Terms of Service</a> and acknowledge the <a className="underline" href="https://aglit.ai/privacy/" target="_blank" rel="noopener noreferrer">Privacy Policy</a>, including product usage analytics. You must be 13 or older.</p>
                   {loginAuthError && <p role="alert" className="text-sm text-rose-300">{loginAuthError}</p>}
                 </div>
               </>

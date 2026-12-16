@@ -138,7 +138,7 @@ async function createUi(interactive, prompts) {
       placeholder: 'https://aglit.example.com',
       validate: value => !value?.trim() || value.length > 2048 ? 'Enter the company server HTTPS origin.' : undefined,
     })),
-    termsNotice: () => p.log.info('By continuing, you agree to the Terms of Service (https://aglit.ai/terms/) and acknowledge the Privacy Policy (https://aglit.ai/privacy/). You must be 13 or older.'),
+    termsNotice: () => p.log.info('By continuing, you agree to the Terms of Service (https://aglit.ai/terms/) and acknowledge the Privacy Policy (https://aglit.ai/privacy/), including product usage analytics. You must be 13 or older.'),
     confirmAccountServerChange: () => answer(p.confirm({
       message: 'Change servers? This signs out and removes this computer’s current Anywhere Access registration.',
       initialValue: false,
