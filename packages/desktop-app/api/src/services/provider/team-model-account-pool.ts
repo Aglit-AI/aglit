@@ -563,9 +563,15 @@ async function resolveTeamPoolConnection(deps: TeamPoolConnectionDependencies, n
     async acquireNativeVoice() {
       // Saved membership order is addition order. Remote text transport does not
       // grant native voice access to another computer's account.
-      const pool = await readPool();
+      // Inspect local capabilities while waiting for a fresh roster. Never
+      // acquire a binding from the snapshot or use it if membership changed.
+      const ids = snapshot.accounts.filter(ref => ref.deviceId === deviceId).map(ref => ref.connectionId);
+      const [pool, candidates] = await Promise.all([
+        readPool(), ids.length ? deps.local(ids) : Promise.resolve([]),
+      ]);
       const localRefs = pool.accounts.filter(ref => ref.deviceId === deviceId);
-      const current = await deps.local(localRefs.map(ref => ref.connectionId));
+      const current = localRefs.length === ids.length && localRefs.every((ref, i) => ref.connectionId === ids[i])
+        ? candidates : await deps.local(localRefs.map(ref => ref.connectionId));
       const selected = localRefs.find(ref => current.some(account =>
         account.id === ref.connectionId && nativeVoiceAccountAvailable(account)));
       if (!selected) throw Error('Model Account Pool has no available native voice account');
@@ -574,13 +580,15 @@ async function resolveTeamPoolConnection(deps: TeamPoolConnectionDependencies, n
         if (!(await readPool()).accounts.some(ref => refKey(ref) === refKey(selected)))
           throw Error('Model Account Pool voice membership changed');
       };
-      await assertMembership();
-      await voice.assertCurrent();
+      const validateVoice = async () => {
+        await Promise.all([assertMembership(), voice.assertCurrent()]);
+      };
+      await validateVoice();
       return { ...voice,
         namespace: createHash('sha256').update(JSON.stringify([id, refKey(selected), voice.namespace])).digest('hex'),
         // Both member methods revalidate their own account. Do one fresh
         // membership read per operation, with no cached fallback for Voice.
-        assertCurrent: async () => { await assertMembership(); await voice.assertCurrent(); },
+        assertCurrent: validateVoice,
         headers: async () => { await assertMembership(); return voice.headers(); },
       };
     },
