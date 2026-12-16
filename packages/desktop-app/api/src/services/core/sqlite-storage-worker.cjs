@@ -525,6 +525,13 @@ runSqliteStartup(`
     expires_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS notification_card_previews (
+    employee_id TEXT NOT NULL, session_id TEXT NOT NULL, task_id TEXT NOT NULL,
+    revision TEXT NOT NULL, employee_name TEXT, first_message TEXT, requester TEXT,
+    model TEXT, effort TEXT, reply_json TEXT NOT NULL, saved_at INTEGER NOT NULL,
+    PRIMARY KEY (employee_id, session_id, task_id)
+  );
+  CREATE INDEX IF NOT EXISTS notification_preview_age ON notification_card_previews(saved_at);
   CREATE TABLE IF NOT EXISTS task_runtime_notifications (
     event_key TEXT PRIMARY KEY,
     claimed_at INTEGER NOT NULL
@@ -937,6 +944,28 @@ function executeToolExecutionIndex(action, payload) {
 }
 
 function executeTaskRuntime(action, payload) {
+  if (action === 'notification.preview.read' || action === 'notification.preview.save') {
+    const { employeeId, sessionId, taskId, revision } = payload;
+    const key = [employeeId, sessionId, taskId, revision];
+    const cutoff = Date.now() - 7 * 86400000;
+    if (action === 'notification.preview.read') {
+      const row = database.prepare(`SELECT employee_name, first_message, requester, model, effort, reply_json
+        FROM notification_card_previews WHERE employee_id=? AND session_id=? AND task_id=?
+        AND revision=? AND saved_at>?`).get(...key, cutoff);
+      if (!row) return null;
+      return { ...JSON.parse(row.reply_json), employeeName: row.employee_name ?? undefined,
+        firstMessage: row.first_message ?? undefined, requester: row.requester ?? undefined,
+        model: row.model ?? undefined, effort: row.effort ?? undefined };
+    }
+    const { employeeName, firstMessage, requester, model, effort, ...reply } = payload.detail;
+    database.prepare('DELETE FROM notification_card_previews WHERE saved_at<=?').run(cutoff);
+    database.prepare(`INSERT OR REPLACE INTO notification_card_previews
+      (employee_id, session_id, task_id, revision, employee_name, first_message, requester,
+       model, effort, reply_json, saved_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)`)
+      .run(...key, employeeName ?? null, firstMessage ?? null, requester ?? null,
+        model ?? null, effort ?? null, JSON.stringify(reply), Date.now());
+    return true;
+  }
   if (action.startsWith('tool-execution.')) return executeToolExecutionIndex(action, payload);
   if (action.startsWith('session.lifecycle.')) return executeSessionLifecycle(action, payload);
   if (action.startsWith('chat.project.')) return executeChatProjectIndex(action, payload);
