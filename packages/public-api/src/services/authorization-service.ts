@@ -543,6 +543,8 @@ const sessionActivityRecorded = new WeakMap<KVNamespace, Map<string, number>>();
 const SESSION_ACTIVITY_INTERVAL_MS = 5 * 60_000;
 
 export type SessionValidationTiming = {
+  /** 1 when a Staging/Dev channel socket's session hold answered the check. */
+  held?: number;
   authority?: number;
   revocation?: number;
   passkeyPolicy?: number;
@@ -1747,7 +1749,10 @@ export class AuthorizationService {
     const holdable = !options.allowUnverifiedPasskey && !options.readPasskeyPolicy;
     if (holdable) {
       const held = heldChannelSession<AuthSession>(environment, sessionId);
-      if (held) return { ...held };
+      if (held) {
+        if (this.sessionTiming) this.sessionTiming.held = 1;
+        return { ...held };
+      }
     }
     const authority = this.passkeyEnv?.SESSION_AUTHORITY;
     if (authority) {

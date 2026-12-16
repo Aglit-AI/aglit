@@ -1174,6 +1174,9 @@ const ensureRemoteAuthServices = (c: HonoRequestContext, sessionTiming?: Session
 // confirmed entitlement now holds for 30 s, never past its own expiry; denials
 // and verification failures are never remembered.
 const sessionAuthTiming = new WeakMap<Request, SessionValidationTiming & { startedAt: number; accountAuthMs: number }>();
+// Staging/Dev: the same session-read breakdown for every other remote request, reported
+// without moving worker_scope's start.
+const sessionReadTiming = new WeakMap<Request, SessionValidationTiming>();
 const lastBootstrapScopeWarning = { computer_scope: 0, device_access: 0, device_record: 0 };
 const REMOTE_ENTITLEMENT_HOLD_MS = 30_000;
 const remoteEntitlements = new Map<string, number>();
@@ -1207,7 +1210,10 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
       c.header('Cache-Control', 'no-store');
       return c.json({ authenticated: false, reason: 'encrypted_bootstrap_required' }, 426);
     }
-    ensureRemoteAuthServices(c, timing);
+    const readTiming: SessionValidationTiming | undefined = !timing &&
+      (environment === 'development' || environment === 'staging') ? {} : undefined;
+    if (readTiming) sessionReadTiming.set(c.req.raw, readTiming);
+    ensureRemoteAuthServices(c, timing ?? readTiming);
     if (startedAt === undefined) return authenticateRemotePrincipal(c, inputs);
     const principal = await authenticateRemotePrincipal(c, inputs);
     sessionAuthTiming.set(c.req.raw, { ...timing, startedAt, accountAuthMs: Date.now() - startedAt });
@@ -3851,10 +3857,15 @@ const handleChatRequest = async (c: HonoRequestContext) => {
           deviceStartedAt !== undefined && deviceHeadersAt !== undefined) {
         // The sign-in and device-access checks run before worker_scope starts.
         const boundary = remoteBoundaryTiming.get(c.req.raw);
+        const reads = sessionReadTiming.get(c.req.raw);
         mutableHeaders.append('Server-Timing', [
           ...(boundary ? [
             `worker_authenticate;dur=${boundary.authenticateMs}`, `worker_authorize;dur=${boundary.authorizeMs}`,
           ] : []),
+          ...(reads?.held ? ['worker_session_held;dur=0'] : []),
+          ...(reads?.authority !== undefined ? [`worker_session_authority;dur=${reads.authority}`] : []),
+          ...(reads?.revocation !== undefined ? [`worker_session_revocation;dur=${reads.revocation}`] : []),
+          ...(reads?.passkeyPolicy !== undefined ? [`worker_passkey_policy;dur=${reads.passkeyPolicy}`] : []),
           `worker_scope;dur=${admittedAt - admissionStartedAt}`,
           ...(sessionTiming?.accountAuthMs !== undefined ? [
             `worker_account_auth;dur=${sessionTiming.accountAuthMs}`,
