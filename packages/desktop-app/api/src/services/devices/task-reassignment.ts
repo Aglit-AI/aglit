@@ -23,6 +23,7 @@ import {
   isRequestFromOutsideSession,
   pruneReusedInMemoryProviderPidsForSession,
   releaseProviderInvocationsForSession,
+  setActiveSessionsChangeCallback,
 } from '../chat/chat-orchestrator-service';
 import { currentModelOwner } from '../provider/user-model-connections';
 import { prepareNativeSessionHistory } from '../provider/codex-session-history';
@@ -292,6 +293,37 @@ export async function reassignEmployeeTask(args: Record<string, unknown>, contex
   const work = admit(); admissions.set(key, work);
   try { return await work; } finally { if (admissions.get(key) === work) admissions.delete(key); }
 }
+// The native tool response must be persisted before taking a snapshot. Wake
+// this request when its last writer exits, even if it exits during saveState.
+// The scheduler still handles a crash, a different generation or a missed event.
+function wakeAfterRelease(storage: FileStorageManager, value: TaskReassignment) {
+  const key = storage.userDataPath + ':' + value.taskId;
+  const pending = inFlight.get(key);
+  if (!pending) return;
+  let done = false;
+  const check = () => {
+    if (done || hasProviderInvocationOwnerForSession(value.sourceSessionId)) return;
+    dispose();
+    void pending.then(async () => {
+      const saved: TrackedReassignment | null = readTaskReassignment(storage.userDataPath, value.taskId, true);
+      if (saved?.requestId !== value.requestId || saved.status !== 'pending' ||
+          saved.returning || saved.resumeRunId || saved.failures) return;
+      await advanceTaskReassignment(storage, saved);
+    }).catch(error => console.warn('[TaskReassignment] Release reconciliation failed', describeReassignmentFailure(error)));
+  };
+  const unsubscribe = setActiveSessionsChangeCallback(reason => {
+    if (reason === 'session-end') queueMicrotask(check);
+  });
+  const dispose = () => {
+    done = true;
+    clearTimeout(expiry);
+    unsubscribe();
+  };
+  // Catch a release written by a different runtime that emitted no local event.
+  const expiry = setTimeout(() => { check(); if (!done) dispose(); }, RETRY_BASE_MS);
+  expiry.unref();
+  check();
+}
 export function advanceTaskReassignment(storage: FileStorageManager, value: TaskReassignment): Promise<void> {
   const key = storage.userDataPath + ':' + value.taskId;
   const pending = inFlight.get(key); if (pending) return pending;
@@ -299,7 +331,12 @@ export function advanceTaskReassignment(storage: FileStorageManager, value: Task
     let current: TrackedReassignment | null = readTaskReassignment(storage.userDataPath, value.taskId, true);
     if (!current || current.status === 'completed') return;
     const failedBeforeCommit = !current.returning && current.status !== 'committed' && Boolean(current.failures);
-    if ((current.retryAt ?? 0) > Date.now()) return;
+    // Only a clean wait for source release may finish early. Never bypass
+    // transfer failure backoff, return processing or another request's fence.
+    if (current.requestId !== value.requestId) return;
+    if ((current.retryAt ?? 0) > Date.now() &&
+        (current.status !== 'pending' || current.failures || current.returning || current.resumeRunId ||
+         hasProviderInvocationOwnerForSession(current.sourceSessionId))) return;
     try {
       await assertSource(storage, current);
       if (current.returning || current.resumeRunId || failedBeforeCommit) {
@@ -329,6 +366,7 @@ export function advanceTaskReassignment(storage: FileStorageManager, value: Task
               error: 'Waiting for the original chat to release its running turn before transferring' };
             await saveState(storage, current);
           }
+          wakeAfterRelease(storage, current);
         }
         return;
       }
