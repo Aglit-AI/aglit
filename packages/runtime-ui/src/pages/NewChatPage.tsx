@@ -31,6 +31,7 @@ import { useLiveStreams } from '@/components/chat/dialog/useLiveStreams';
 import { CollapsedStreamPreview, PagePreviewCard } from '@/components/chat/live-stream/CollapsedStreamPreview';
 import { PageStreamSurface } from '@/components/chat/live-stream/PageStream';
 import { LiveStreamWindow } from '@/components/chat/live-stream/LiveStreamWindow';
+import { StreamToolbarContext } from '@/components/chat/live-stream/useViewerBarSpace';
 import { AssignedDeviceSelectorHostContext } from '@/components/chat/live-stream/AssignedDeviceSelectorHostContext';
 import { ComposerDeviceSelector } from '@/components/chat/live-stream/ComposerDeviceSelector';
 import { StreamChatWorkspaceActions } from '@/components/chat/new-chat/StreamChatWorkspaceActions';
@@ -1025,6 +1026,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
 
 const NewChatComposerPage = React.memo(function NewChatComposerPage() {
   const { visible: vmDisplayVisible, setVisible: setVmDisplayVisible } = React.useContext(VmDisplayVisibilityContext);
+  const [streamToolbar, setStreamToolbar] = React.useState<HTMLDivElement | null>(null);
   const [deviceSelectorHost, setDeviceSelectorHost] = React.useState<HTMLDivElement | null>(null);
   React.useEffect(() => {
     // In-app navigation (a stream thumbnail elsewhere) changes the route without a remount.
@@ -5489,6 +5491,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                       </button>
                     </div>
                   ) : (
+                  <StreamToolbarContext.Provider value={streamToolbar}>
                   <AssignedDeviceSelectorHostContext.Provider value={deviceSelectorHost}>
                     <NewChatFocusedStreamStage
                       avatarMonitorActive={Boolean(avatarMonitorTarget)}
@@ -5567,9 +5570,13 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                       }}
                     />
                   </AssignedDeviceSelectorHostContext.Provider>
+                  </StreamToolbarContext.Provider>
                   )}
                 </div>
                 {showStreamChatWorkspaceActions && !employeeConnectionPending ? (
+                  <div ref={setStreamToolbar} data-stream-toolbar=""
+                    className="pointer-events-none absolute inset-x-2 top-2 z-[60] flex flex-wrap items-start justify-end gap-1.5 [html[data-aglit-mobile-layout=true]_&]:hidden"
+                  >
                   <StreamChatWorkspaceActions
                     employeeId={installedLaunchEmployeeId || sessionLaunchEmployeeId || employeeId}
                     deviceId={effectiveRemoteDeviceId ?? null}
@@ -5579,6 +5586,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                     onAskOncall={isProjectsSurface && selectedProjectDirectory ? () => { void openAskOncall(); } : undefined}
                     askingOncall={askOncallBusy}
                   />
+                  </div>
                 ) : null}
                 {participantPrimaryStream ? (
                   <button
