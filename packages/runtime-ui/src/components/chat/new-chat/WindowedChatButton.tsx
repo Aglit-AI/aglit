@@ -21,7 +21,7 @@ export function useOpenWindowedChat(employeeId?: string | null, deviceId?: strin
   const [busy, setBusy] = useState(false);
   const { error: showError } = useToast();
 
-  const openChat = async () => {
+  const openChatFor = async (employeeId?: string | null, deviceId?: string | null, name?: string) => {
     const targetEmployeeId = employeeId?.trim();
     if (!targetEmployeeId || pending.current || !isFloatingChatViewport(window)) return;
     const accountScopeKey = useWebChatDockStore.getState().accountScopeKey;
@@ -52,7 +52,7 @@ export function useOpenWindowedChat(employeeId?: string | null, deviceId?: strin
         employeeId: ownerId,
         deviceId,
         title: '',
-        participants: [{ id: ownerId, name: scopedContext?.resolvedAgentName || agent?.name || 'Assistant' }],
+        participants: [{ id: ownerId, name: name || scopedContext?.resolvedAgentName || agent?.name || 'Assistant' }],
         examplePhrases: configuredExamples.length > 0 ? configuredExamples : normalizeExamplePhraseList(defaultChatExamples),
         returnView,
       }, { highlight: true });
@@ -64,7 +64,7 @@ export function useOpenWindowedChat(employeeId?: string | null, deviceId?: strin
     }
   };
 
-  return { openChat, busy };
+  return { openChat: () => openChatFor(employeeId, deviceId), openChatFor, busy };
 }
 
 export function WindowedChatButton({

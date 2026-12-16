@@ -11,6 +11,7 @@ import { ChatHeaderStar } from '../shared/ChatHeaderStar';
 import { ChatTaskIdPill } from '../shared/ChatTaskIdPill';
 import { HoverScrollTitle } from '../shared/HoverScrollTitle';
 import { TaskHeaderIcon } from '../shared/TaskHeaderIcon';
+import { ChatEmployeePicker } from './ChatEmployeePicker';
 import { ActiveChatIndicator } from './ActiveChatIndicator';
 import { ChatStatusBadge } from '../../shared/ChatStatusBadge';
 import { useChatSettingsStore } from '../dialog/chatSettingsStore';
@@ -130,6 +131,8 @@ export function CompactChatHeader({
                 ) : null}
                 <HoverScrollTitle>{title}</HoverScrollTitle>
               </span>
+            ) : isMini && !ticketLabel && !chat.taskId && !chat.hasExplicitTitle && title === employeeName ? (
+              <ChatEmployeePicker chat={chat} name={employeeName} onSettings={() => openSettings(chat.sessionId)} />
             ) : (
               <button type="button" disabled={!chat.sessionId} onClick={() => openSettings(chat.sessionId)}
                 title="Chat settings"
