@@ -176,10 +176,18 @@ export function requestMiniChatStreamHandoff(chat: MiniChatDescriptor): void {
   requestDesktopStreamHandoff(chat);
 }
 
+function isRoutedChat(chat: MiniChatDescriptor): boolean {
+  const route = useRemoteRouteStore.getState();
+  return route.view === 'chat' && route.sessionId === chat.sessionId &&
+    (!route.employeeId || route.employeeId === chat.employeeId) &&
+    (!route.deviceId || route.deviceId === chat.deviceId);
+}
+
 export async function leaveMiniChatSession(
   chat: MiniChatDescriptor,
   options?: { close?: boolean }
 ): Promise<void> {
+  if (!isRoutedChat(chat)) return;
   // Minimize, Close and Back leave on purpose; don't turn the chat into a window.
   explicitLeaveSessionId = chat.sessionId;
   const route = useRemoteRouteStore.getState();
@@ -189,7 +197,7 @@ export async function leaveMiniChatSession(
     // Fullscreen launches, including Ask Oncall, can have no dock entry to dismiss.
     await useWebChatDockStore.getState().closeChat(chat.sessionId, chat);
     const currentRoute = useRemoteRouteStore.getState();
-    if (currentRoute.sessionId !== chat.sessionId || currentRoute.deviceId !== route.deviceId ||
+    if (!isRoutedChat(chat) || currentRoute.deviceId !== route.deviceId ||
         currentRoute.employeeId !== route.employeeId) return;
   }
   if (companionPage === 'projects' && typeof window !== 'undefined') {
@@ -218,9 +226,8 @@ export function minimizeMiniChatSession(chat: MiniChatDescriptor): void {
 }
 
 export async function closeMiniChat(chat: MiniChatDescriptor): Promise<void> {
-  const currentSessionId = useRemoteRouteStore.getState().sessionId?.trim() || '';
+  const wasRouted = isRoutedChat(chat);
   if (!(await useWebChatDockStore.getState().closeChat(chat.sessionId, chat))) return;
-  if (currentSessionId && currentSessionId === chat.sessionId) {
-    leaveMiniChatSession(chat);
-  }
+  // A handoff or another open can change the active route during dismissal.
+  if (wasRouted) await leaveMiniChatSession(chat);
 }

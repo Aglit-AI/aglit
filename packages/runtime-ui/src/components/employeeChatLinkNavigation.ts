@@ -6,6 +6,7 @@ import { useToastStore } from '../hooks/useToast';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { useWebChatDockStore } from '../stores/webChatDockStore';
 import { resolveChatRouteTarget } from '../utils/chatRouteTarget';
+import { resolveSessionTaskId } from '../utils/persistedTaskTitle';
 import { buildRemoteChatReturnRoute } from '../utils/remoteChatReturnRoute';
 import type { MiniChatDescriptor } from '../stores/webChatDockStore';
 import type { GetChatResponse } from '../api/runtime-api';
@@ -53,22 +54,20 @@ export const openWindowedChat = (chat: MiniChatDescriptor): void => {
   }
 };
 
-// Task links name the task ID in the session slot, while the open card is keyed by
-// its run session. Match either so the existing card is focused in place instead
-// of mounting a second card (and a second desktop stream) for the same task.
+// A task can have several sessions after a handoff. Only an exact session can
+// bypass resolution. A saved task binding may still point at its former owner.
 const findOpenDockChat = (
   deviceId: string | null,
   identifier: string,
   employeeId?: string,
   expectedSessionId?: string
 ): MiniChatDescriptor | undefined =>
-  useWebChatDockStore.getState().chats.find(
-    chat =>
-      (chat.sessionId === identifier || chat.taskId === identifier) &&
-      (!deviceId || chat.deviceId === deviceId) &&
-      (!expectedSessionId || chat.sessionId === expectedSessionId || chat.taskId === identifier) &&
-      (!employeeId || chat.employeeId === employeeId)
-  );
+  deviceId && (!expectedSessionId || expectedSessionId === identifier)
+    ? useWebChatDockStore.getState().chats.find(
+        chat => chat.sessionId === identifier && chat.deviceId === deviceId &&
+          (!employeeId || chat.employeeId === employeeId)
+      )
+    : undefined;
 
 const openLinkedChat = async (
   deviceId: string,
@@ -142,8 +141,7 @@ const openLinkedChat = async (
     useWebChatDockStore.getState().accountScopeKey !== accountScopeKey
   )
     throw new Error('This chat could not be opened with the current account.');
-  const resolvedExisting = findOpenDockChat(target.deviceId, target.sessionId, employeeId) ??
-    (target.sessionId !== sessionId ? findOpenDockChat(target.deviceId, sessionId, employeeId) : undefined);
+  const resolvedExisting = findOpenDockChat(target.deviceId, target.sessionId, employeeId);
   if (resolvedExisting) {
     openWindowedChat(resolvedExisting);
     return;
@@ -152,6 +150,7 @@ const openLinkedChat = async (
     sessionId: target.sessionId,
     deviceId: target.deviceId,
     employeeId,
+    taskId: resolveSessionTaskId(conversation as SessionConversation) || null,
     title: conversation.title,
     participants: [{ id: employeeId, name: 'Assistant' }],
     returnView: useRemoteRouteStore.getState().view === 'tasks' ? 'tasks' : 'new-chat',

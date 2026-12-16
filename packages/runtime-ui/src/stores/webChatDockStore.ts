@@ -32,7 +32,6 @@ export type MiniChatAttentionOpenOutcome = 'opened' | 'duplicate' | 'dismissed' 
 
 export type MiniChatDescriptor = {
   sessionId: string;
-  windowKey?: string;
   employeeId: string;
   title: string;
   participants: MiniChatParticipant[];
@@ -233,7 +232,6 @@ const mergeOpenedDockChat = (
   const merged = existing
     ? {
         ...next,
-        windowKey: existing.windowKey ?? next.windowKey,
         taskId: next.taskId || existing.taskId || null,
         ticketLabel: next.ticketLabel || existing.ticketLabel || null,
       }
@@ -277,8 +275,6 @@ const normalizeChat = (value: unknown): MiniChatDescriptor | null => {
     : [];
   return {
     sessionId,
-    ...(typeof candidate.windowKey === 'string' && candidate.windowKey.length <= 1024
-      ? { windowKey: candidate.windowKey } : {}),
     employeeId,
     title,
     participants:
@@ -674,7 +670,11 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
       // A no-op patch must not rewrite storage: every write is a cross-tab event.
       if (deduplicated.length === state.chats.length &&
           JSON.stringify(deduplicated) === JSON.stringify(state.chats)) return state;
-      persistChats(deduplicated, state.accountScopeKey);
+      // Scrolling mounts cards and refreshes their titles and rosters. A background
+      // tab may still have an older layout, so never publish it for a metadata read.
+      if (patch.minimized !== undefined && target.minimized !== patch.minimized) {
+        persistChats(deduplicated, state.accountScopeKey);
+      }
       return { chats: deduplicated };
     }),
   restoreChatDevice: (account, chat, deviceId) => set(state => {
@@ -688,21 +688,31 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
   replaceChat: (identity, next) =>
     set(state => {
       const previous = resolveChat(state.chats, identity);
+      if (!previous || sameChat(previous, next)) return state;
+      // The old link can be reopened while its destination is already visible.
+      // Keep the destination's position and never minimize an open window when
+      // a delayed forwarding read finishes. Each owner gets its own component.
+      const existing = state.chats.find(chat => chat !== previous && sameDockEntry(chat, next));
       const replacement = normalizeChat({
-        ...next, minimized: previous?.minimized, returnView: previous?.returnView,
-        windowKey: previous?.windowKey ?? (previous ? miniChatIdentityKey(previous) : undefined),
+        ...next,
+        minimized: existing ? Boolean(existing.minimized && previous.minimized) : previous.minimized,
+        returnView: existing?.returnView ?? previous.returnView,
+        ticketLabel: next.ticketLabel ?? existing?.ticketLabel ?? previous.ticketLabel,
         openReason: 'explicit',
       });
-      if (!previous || !replacement?.deviceId || sameChat(previous, replacement)) return state;
+      if (!replacement?.deviceId) return state;
       const chats = uniqueDockChats(state.chats
-        .filter(chat => sameChat(chat, previous) || !sameDockEntry(chat, replacement))
-        .map(chat => sameChat(chat, previous) ? replacement : chat));
+        .filter(chat => !existing || chat !== previous)
+        .map(chat => chat === (existing ?? previous) ? replacement : chat));
       clearChatDismissal(replacement, state.accountScopeKey);
       persistChats(chats, state.accountScopeKey);
-      return { chats,
-        ...(state.chatRevealRequest?.identityKey === miniChatIdentityKey(previous)
-          ? { chatRevealRequest: { ...state.chatRevealRequest, identityKey: miniChatIdentityKey(replacement) } } : {}),
-      };
+      const request = state.chatRevealRequest;
+      const reveal = request
+        ? request.identityKey === miniChatIdentityKey(previous) ||
+          (existing && request.identityKey === miniChatIdentityKey(existing))
+        : existing && previous.openReason === 'explicit' && !previous.minimized;
+      if (!reveal) return { chats };
+      return { chats, chatRevealRequest: { ...request, identityKey: miniChatIdentityKey(replacement) } };
     }),
   closeChat: async (sessionId, descriptor) => {
     const epoch = get().viewedUpdateEpoch;
