@@ -2694,10 +2694,10 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   const url = new URL(context.inputs.canonicalUrl);
   const env = getRemoteEnv(c);
   const earlyNormalizedPathname = context.inputs.pathname;
-  const establishedSessionProbe = c.req.method === 'GET' && earlyNormalizedPathname === `${REMOTE_API_PREFIX}/auth/session`;
   const isEventStreamRequest = (c.req.header('accept') ?? '').toLowerCase().includes('text/event-stream');
-  // Stop abandoned reads even if the viewer leaves before the device sends headers.
-  const readCallerSignal = establishedSessionProbe || (c.req.method === 'GET' && isEventStreamRequest)
+  // A channel can cancel a single device read while the socket stays open.
+  // Keep dispatched writes independent of the viewer's connection lifetime.
+  const readCallerSignal = c.req.method === 'GET' || c.req.method === 'HEAD'
     ? c.req.raw.signal : undefined;
   const earlyAllowViteDev =
     url.hostname === 'localhost' || url.hostname === '127.0.0.1' || url.hostname === '::1';
