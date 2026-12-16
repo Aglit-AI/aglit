@@ -177,11 +177,12 @@ export class CustomerWindowsOpenVmmCustody implements CustomerWindowsCustody {
   const password=fs.readFileSync(passwordFile,'utf8').trimEnd(),escape=(v:string)=>v.replace(/[<>&"']/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&apos;'}[c]!));
   let xml=fs.readFileSync(path.join(process.resourcesPath,'customer-windows-unattended.xml'),'utf8');const values:Record<string,string>={IMAGE_INDEX_ELEMENT:'1',HOSTNAME_WITHOUT_DOMAIN_MAX_15:'aglit-'+r.vmId.slice(0,8),USER_LOGIN_ELEMENT:escape(user),USER_PASSWORD_ELEMENT:escape(password)};for(const [k,v] of Object.entries(values))xml=xml.replaceAll('@@VBOX_INSERT_'+k+'@@',v);
   xml=xml.replace(/<CommandLine>[^<]+<\/CommandLine>/,'<CommandLine>cmd.exe /d /c "for %d in (D E F G H I J K L M N O P Q R S T U V W Y Z) do @if exist %d:\\AGLITSSH.PS1 powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File %d:\\AGLITSSH.PS1"</CommandLine>').replace('<ProtectYourPC>1</ProtectYourPC>','<ProtectYourPC>3</ProtectYourPC><HideOnlineAccountScreens>true</HideOnlineAccountScreens><HideWirelessSetupInOOBE>true</HideWirelessSetupInOOBE>');
-  if (this.desktop) {
-   // The pinned OpenVMM synthetic display advertises 1280×1024 as its largest mode.
-   const display = '<Display><HorizontalResolution>1280</HorizontalResolution><VerticalResolution>1024</VerticalResolution></Display>';
-   xml = xml.replace('</AutoLogon>', '</AutoLogon>' + display);
-  }
+  // Use the unsigned engine digest from the verified resource descriptor.
+  // The original engine only advertises 1024x768 and 1280x1024.
+  const legacyDisplay = this.assetHandle!.descriptor.files.engine.sha256 === '0bfbc8e20480860781afbd80b4dc795007f500454f7e3ce678e6640e79ed06e0';
+  const [width, height] = legacyDisplay ? [1280, 1024] : [1920, 1080];
+  const display = `<Display><HorizontalResolution>${width}</HorizontalResolution><VerticalResolution>${height}</VerticalResolution></Display>`;
+  xml = xml.replace('</AutoLogon>', '</AutoLogon>' + display);
   if(/@@VBOX_INSERT_/.test(xml))throw Error('Complete original answer template required');
   const bootstrap=sshBootstrap.replace("'AllowUsers aglit'","'AllowUsers "+user+"'");const files=[{name:'AUTOUNATTEND.XML',bytes:Buffer.from(xml)},{name:'AGLITSSH.PS1',bytes:Buffer.from(bootstrap)},{name:'SSH.ZIP',bytes:fs.readFileSync(assets.sshArchive)},{name:'CLIENT.PUB',bytes:fs.readFileSync(path.join(this.root,'client.pub'))},{name:'HOSTKEY',bytes:fs.readFileSync(path.join(this.root,'hostkey'))},{name:'HOSTKEY.PUB',bytes:fs.readFileSync(path.join(this.root,'hostkey.pub'))},{name:'VMID.TXT',bytes:Buffer.from(r.vmId)},{name:'RELAY.EXE',bytes:fs.readFileSync(assets.relay)}];
   fs.writeFileSync(path.join(paths.machine,'answer.iso'),answerMedia(files),{flag:'wx',mode:0o600});const hostkey=fs.readFileSync(path.join(this.root,'hostkey.pub'),'utf8').trim().split(/\s+/).slice(0,2).join(' ');fs.writeFileSync(path.join(this.root,'known_hosts'),'[127.0.0.1]:'+s.sshPort+' '+hostkey+'\n',{flag:'wx',mode:0o600});s.prepared=true;s.user=user;this.writeSettings(s);

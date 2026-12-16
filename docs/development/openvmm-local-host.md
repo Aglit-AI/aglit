@@ -53,6 +53,27 @@ The OpenHCL payload supplies firmware and vTPM; the standalone firmware file is
 retained in the evaluated asset manifest. Consult the exact engine's `--help`;
 [OpenVMM's CLI is not a stable compatibility interface](https://openvmm.dev/guide/reference/openvmm/management/cli.html).
 
+## Windows Desktop display
+
+For the Windows x64 native TPM engine, start with the Microsoft revision above
+and apply [the display patch](../../packages/desktop-app/native/openvmm-1080p.patch)
+at the root of the upstream source with `git apply`. The SHA-256 of
+`vm/devices/uidevices/src/video/mod.rs` after patching must be
+`e1675fb7f3ae0bda75952f36af9d08141607ac6d9c11025b9089a95698a74a7d`.
+The synthetic adapter adds 1920×1080 as the preferred mode and keeps both
+older modes. A 32-bit frame occupies 8,294,400 bytes of the 8 MiB framebuffer.
+
+Use the x64 MSVC environment with Rust 1.95.0, CMake, Perl, protoc 36.2 and
+`OPENSSL_NO_ASM=1`. Build the engine with
+`cargo build --locked -p openvmm --no-default-features --features virt_whp,net_consomme,tpm --profile light --config profile.light.debug=0`.
+Qualify the resulting executable before updating the reviewed Windows engine
+pin and the runner's native inputs. Follow the [signed Desktop procedure](../operations/windows-artifact-signing.md#include-openvmm-in-standalone-desktop).
+
+The unattended answer applies only to new installations. On an existing VM,
+check that the guest offers 1920×1080 after a cold start with the signed engine.
+If Windows retained a smaller mode, select 1920×1080 in the interactive session,
+then verify the active and saved modes and the Console stream's native video size.
+
 ## Ownership and lifecycle
 
 Each installation creates a private dynamic VHDX, fixed VHD VMGS container, guest

@@ -1,0 +1,31 @@
+--- a/vm/devices/uidevices/src/video/mod.rs
++++ b/vm/devices/uidevices/src/video/mod.rs
+@@ -580,5 +580,5 @@
+                         .await?;
+                     } else {
+-                        const RESOLUTIONS: &[(u16, u16)] = &[(1024, 768), (1280, 1024)];
++                        const RESOLUTIONS: &[(u16, u16)] = &[(1024, 768), (1280, 1024), (1920, 1080)];
+
+                         let mut packet = Vec::new();
+@@ -587,5 +587,5 @@
+                                 edid_block: protocol::EDID_BLOCK,
+                                 resolution_count: RESOLUTIONS.len().try_into().unwrap(),
+-                                default_resolution_index: 0,
++                                default_resolution_index: 2,
+                                 is_standard: 0,
+                             }
+@@ -935,5 +935,6 @@
+         let (response, rest) =
+             Ref::<_, protocol::SupportedResolutionsResponseMessage>::from_prefix(rest).unwrap();
+-        assert_eq!(response.resolution_count as usize, 2);
++        assert_eq!(response.resolution_count as usize, 3);
++        assert_eq!(response.default_resolution_index, 2);
+         let (screens, tail) = <[protocol::ScreenInfo]>::ref_from_prefix_with_elems(
+             rest,
+@@ -946,4 +947,6 @@
+         assert_eq!(screens[1].width.to_ne(), 1280);
+         assert_eq!(screens[1].height.to_ne(), 1024);
++        assert_eq!(screens[2].width.to_ne(), 1920);
++        assert_eq!(screens[2].height.to_ne(), 1080);
+
+         send_packet(
