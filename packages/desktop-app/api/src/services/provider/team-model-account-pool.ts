@@ -570,16 +570,18 @@ async function resolveTeamPoolConnection(deps: TeamPoolConnectionDependencies, n
         account.id === ref.connectionId && nativeVoiceAccountAvailable(account)));
       if (!selected) throw Error('Model Account Pool has no available native voice account');
       const voice = await deps.acquireNativeVoice(selected.connectionId);
-      const assertCurrent = async () => {
+      const assertMembership = async () => {
         if (!(await readPool()).accounts.some(ref => refKey(ref) === refKey(selected)))
           throw Error('Model Account Pool voice membership changed');
-        await voice.assertCurrent();
       };
-      await assertCurrent();
+      await assertMembership();
+      await voice.assertCurrent();
       return { ...voice,
         namespace: createHash('sha256').update(JSON.stringify([id, refKey(selected), voice.namespace])).digest('hex'),
-        assertCurrent,
-        headers: async () => { await assertCurrent(); return voice.headers(); },
+        // Both member methods revalidate their own account. Do one fresh
+        // membership read per operation, with no cached fallback for Voice.
+        assertCurrent: async () => { await assertMembership(); await voice.assertCurrent(); },
+        headers: async () => { await assertMembership(); return voice.headers(); },
       };
     },
     async dispatch(request, signal) {

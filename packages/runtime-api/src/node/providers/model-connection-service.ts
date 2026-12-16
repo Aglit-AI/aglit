@@ -141,14 +141,19 @@ export class ModelConnectionService {
     const pool = local.find(value => value.id === requested && value.acquireNativeVoice);
     if (pool?.available && pool.native_voice === true) {
       const account = await pool.acquireNativeVoice!();
-      const assertCurrent = async () => {
+      const assertSelection = async () => {
         await this.deps.assertOwner();
         await assertVoicePreference();
         if ((await this.state()).preferred_connection_id !== state.preferred_connection_id) throw unavailable();
-        await account.assertCurrent();
       };
-      await assertCurrent();
-      return { ...account, assertCurrent, headers: async () => { await assertCurrent(); return account.headers(); } };
+      // The pool validates its member at acquisition and again when issuing
+      // headers. Validate the outer selection once at each boundary.
+      await assertSelection();
+      return {
+        ...account,
+        assertCurrent: async () => { await assertSelection(); await account.assertCurrent(); },
+        headers: async () => { await assertSelection(); return account.headers(); },
+      };
     }
     if (requested?.startsWith('account:')) {
       const account = flattenModelConnections(local.map(value => this.accountView(value))).find(value => value.id === requested);
