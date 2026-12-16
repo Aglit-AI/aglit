@@ -9,8 +9,8 @@ updates stay in `install.sh` / `install.ps1` and `aglit init`.
 
 | File | What it does |
 | --- | --- |
-| `Aglit-Setup.dmg` / `Aglit-Setup-Staging.dmg` | Notarized DMG with `Aglit Setup.app` (Apple silicon, macOS 12+). Shows "Set up Aglit", writes a self-deleting `.command` file to `~/Library/Caches/ai.aglit.setup` and opens it with Terminal through Launch Services, so macOS asks for no Automation permission. |
-| `Aglit-Setup.exe` / `Aglit-Setup-Staging.exe` | Signed (Azure Artifact Signing) .NET Framework program, `asInvoker`. Shows "Set up Aglit", then starts `powershell.exe -NoExit -Command <install command>`. Refuses to run elevated, because guided setup refuses administrator terminals. |
+| `Aglit-Setup.dmg` / `Aglit-Setup-Staging.dmg` | Notarized DMG with `Aglit Setup.app` (Apple silicon, macOS 12+). No UI of its own: it writes a self-deleting `.command` file to `~/Library/Caches/ai.aglit.setup`, opens it with Terminal through Launch Services (so macOS asks for no Automation permission) and quits. |
+| `Aglit-Setup.exe` / `Aglit-Setup-Staging.exe` | Signed (Azure Artifact Signing) .NET Framework program, `asInvoker`. No UI of its own: it starts `powershell.exe -NoExit -Command <install command>` and exits. An elevated start gets the installer's own "use a regular window" message. |
 
 The command is baked in at build time (Info.plist / a generated C# constant) and
 covered by the signature. Staging variants run the Staging command.
@@ -33,7 +33,6 @@ The website serves the published copies from `packages/web-app/public/downloads/
 
 Mac: copy a DMG to a test Mac's Downloads with a quarantine flag, open it and
 double-click Aglit Setup. Expect macOS's "downloaded from the Internet" prompt
-naming the disk image, then "Set up Aglit", then Terminal at the installer's
-first question. Windows: copy the exe to Downloads with a `Zone.Identifier`
+naming the disk image, then Terminal at the installer's first question. Windows: copy the exe to Downloads with a `Zone.Identifier`
 stream (ZoneId=3), run it as the regular user and expect PowerShell (not
 Administrator) running the installer.

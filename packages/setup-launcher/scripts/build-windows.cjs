@@ -47,7 +47,7 @@ function compile(variant, work) {
   const result = spawnSync(csc, ['/nologo', '/target:winexe', '/platform:anycpu', '/optimize+',
     `/win32manifest:${path.join(pkg, 'windows', 'app.manifest')}`,
     `/win32icon:${path.join(root, 'assets', 'icons', 'icon.ico')}`,
-    '/reference:System.Windows.Forms.dll', `/out:${out}`,
+    `/out:${out}`,
     path.join(pkg, 'windows', 'AglitSetup.cs'), generated], {encoding: 'utf8', windowsHide: true});
   if (result.error || result.status !== 0) throw Error(`C# compile failed:\n${result.stdout || ''}${result.stderr || ''}`);
   return out;

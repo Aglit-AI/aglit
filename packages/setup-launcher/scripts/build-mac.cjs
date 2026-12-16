@@ -55,6 +55,7 @@ function infoPlist(variant) {
   <key>CFBundleVersion</key><string>${version}</string>
   <key>LSMinimumSystemVersion</key><string>12.0</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>LSUIElement</key><true/>
   <key>AglitInstallerCommand</key><string>${xml(variant.command)}</string>
 </dict>
 </plist>
