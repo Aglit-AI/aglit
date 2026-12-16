@@ -85,7 +85,7 @@ export async function localEmailSignIn(storage: FileStorageManager, input: unkno
   return { available: false, ok: false };
  }
  if (input === null) return { available: true, ok: true };
- const { email, code } = (input ?? {}) as { email?: unknown; code?: unknown };
+ const { email, code, signupDeclaration } = (input ?? {}) as { email?: unknown; code?: unknown; signupDeclaration?: unknown };
  if (typeof email !== 'string' || email.length > 254 ||
      (code !== undefined && (typeof code !== 'string' || !/^\d{6}$/.test(code)))) {
   return { available: true, ok: false, message: 'Enter a valid email and verification code.' };
@@ -96,7 +96,7 @@ export async function localEmailSignIn(storage: FileStorageManager, input: unkno
   method: 'POST', redirect: 'error', signal: AbortSignal.timeout(60_000),
   headers: { 'Content-Type': 'application/json', Origin: origin },
   body: JSON.stringify(code === undefined ? { email: normalizedEmail } :
-    { email: normalizedEmail, code, computerId: await accountLoginComputerId() }),
+    { email: normalizedEmail, code, ...(signupDeclaration === 'age-and-terms-2026-12-14' ? { signupDeclaration } : {}), computerId: await accountLoginComputerId() }),
  });
  const json = await response.json().catch(() => null);
  const fields: Record<string, unknown> = json && typeof json === 'object' ? { ...json } : {};

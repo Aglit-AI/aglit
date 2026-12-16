@@ -31,7 +31,7 @@ import { authenticateRemoteSurface } from '../utils/remoteSurfaceAuthApi';
 const DEFAULT_REMOTE_COMPANY_NAME = 'Aglit AI';
 const DEFAULT_REMOTE_COMPANY_LOGO_SRC = '/logo-icon.png';
 
-type NativeEmailSignIn = (input: { email: string; code?: string } | null) =>
+type NativeEmailSignIn = (input: { email: string; code?: string; signupDeclaration?: string } | null) =>
   Promise<{ available: boolean; ok: boolean; message?: string }>;
 
 interface CompanyEmailLoginDialogProps {
@@ -253,13 +253,14 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
         if (selectedAccountOrigin && browserAccountServerOrigin() !== selectedAccountOrigin) throw Error('Account server changed.');
         const native = nativeEmailSignIn.current;
         if (native) {
-          const result = await native({ email: normalizedEmail, code });
+          const result = await native({ email: normalizedEmail, code, signupDeclaration: 'age-and-terms-2026-12-14' });
           if (!result.available || !result.ok) return { ok: false, message: result.message || 'Native account sign-in failed.' };
           // This establishes the local account only. Normal bootstrap must still
           // verify device access; never manufacture pairing or browser cookies.
           return { ok: true, payload: { authenticated: false, authenticatedEmail: normalizedEmail } };
         }
         const verifyPayload = await publicApiClient.invoke('/auth/email/verify-code', {
+          signupDeclaration: 'age-and-terms-2026-12-14',
           email: normalizedEmail,
           code,
         });

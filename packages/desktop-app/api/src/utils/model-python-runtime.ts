@@ -54,13 +54,11 @@ async function run(executable: string, args: string[], signal: AbortSignal): Pro
 
 async function verifyInstalledRuntime(venv: string, signal: AbortSignal): Promise<void> {
   signal.throwIfAborted();
-  if (process.platform === 'win32') {
-    // Importing LiteLLM in a disposable interpreter made the first worker import it again.
-    await prepareLiteLLMAccountWorker(venv);
-    signal.throwIfAborted();
-    return;
-  }
-  await run(venv, ['-I', '-c', 'import litellm'], signal);
+  // Validate the pinned installation in the serving process on both platforms.
+  // Its isolated environment uses the bundled cost map. A separate bare import
+  // can block on a network fetch and discards all initialized modules.
+  await prepareLiteLLMAccountWorker(venv);
+  signal.throwIfAborted();
 }
 
 async function provision(venv: string): Promise<string> {

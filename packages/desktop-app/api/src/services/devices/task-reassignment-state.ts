@@ -29,6 +29,8 @@ export type TaskReassignment = {
   modelSettings?: ReassignmentModel;
   /** The receiver accepts UTF-8 history text, which gzip compresses better than base64 (~30% smaller measured). */
   historyText?: boolean;
+  /** Local Claude binding pinned before release. Never used as a path on either device. */
+  claudeSessionId?: string;
   /** The receiver accepts the snapshot as verified parts, lifting the single-request 16 MiB bound. */
   chunkedStage?: boolean;
   /** After the cutover the receiver owns the lifecycle. The source record mirrors its

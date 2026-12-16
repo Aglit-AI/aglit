@@ -67,7 +67,8 @@ export class UserInformationService {
     request: CreateUserRequest,
     provider: OAuthProvider,
     externalId: string,
-    emailVerified = false
+    emailVerified = false,
+    signupDeclaration?: 'age-and-terms-2026-12-14'
   ): Promise<CreateUserResponse> {
     const { email, firstName, lastName } = request;
 
@@ -90,6 +91,10 @@ export class UserInformationService {
       firstName,
       lastName,
       createdAt: now,
+      // Keep the receipt on the account so creation and deletion cover it in one write.
+      ...(signupDeclaration === 'age-and-terms-2026-12-14' ? {
+        signupAcceptance: { termsVersion: '2026-12-14', ageAffirmed: true, acceptedAt: now },
+      } : {}),
       accountTrialPolicy: NEW_ACCOUNT_TRIAL_POLICY,
       updatedAt: now,
       provider, // Store the OAuth provider

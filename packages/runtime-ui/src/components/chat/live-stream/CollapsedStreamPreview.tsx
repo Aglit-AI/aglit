@@ -74,6 +74,7 @@ interface CollapsedStreamPreviewProps {
 
 function StreamPreviewInteractiveCard({
   children,
+  accessibleName,
   onExpand,
   onOpenAudit,
   closed,
@@ -82,6 +83,7 @@ function StreamPreviewInteractiveCard({
   hidden = false,
 }: {
   children: ReactNode;
+  accessibleName?: string;
   onExpand: () => void;
   onOpenAudit?: () => void;
   closed?: boolean;
@@ -112,13 +114,14 @@ function StreamPreviewInteractiveCard({
   return (
     <div
       role="button"
+      aria-label={accessibleName}
       aria-hidden={hidden || undefined}
       style={hidden ? { position: 'absolute', visibility: 'hidden', pointerEvents: 'none' } : undefined}
       tabIndex={hidden ? -1 : 0}
       onClick={handleClick}
       onKeyDown={handleKeyDown}
       aria-pressed={selected}
-      className="stream-preview-card group relative flex flex-shrink-0 items-center overflow-hidden rounded-lg transition-all duration-200 focus:outline-none"
+      className="stream-preview-card group relative flex flex-shrink-0 items-center overflow-hidden rounded-lg transition-all duration-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600"
     >
       {children}
       {closed && showAuditAction ? (
@@ -166,7 +169,7 @@ export function PagePreviewCard({
   frameRef?: Ref<HTMLDivElement>;
 }) {
   return (
-    <StreamPreviewInteractiveCard onExpand={onSelect} selected={selected}>
+    <StreamPreviewInteractiveCard accessibleName={label || 'Open preview'} onExpand={onSelect} selected={selected}>
       <StreamPreviewThumbnailFrame
         label={label}
         icon={<CollapsedPreviewIconBox><Icon className="h-full w-full shrink-0 text-slate-100" /></CollapsedPreviewIconBox>}
@@ -612,10 +615,15 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
       />
     ) : null;
 
+  const previewAction = isClosedPreview ? 'Stream ended' : isDesktopPreviewStream ? 'Open desktop' :
+    displayTerminalEntry ? 'Open terminal' : displayEntry && isBrowserPreviewStream(displayEntry)
+      ? 'Open browser preview' : 'Open stream preview';
+  const previewName = previewDisplayName ? `${previewAction}, ${previewDisplayName}` : previewAction;
   if (useLivePreviewSurface && displayEntry) {
     return (
       <>
         <StreamPreviewInteractiveCard
+          accessibleName={previewName}
           onExpand={onExpand}
           onOpenAudit={openAudit}
           closed={isClosedPreview}
@@ -660,6 +668,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   return (
     <>
       <StreamPreviewInteractiveCard
+        accessibleName={previewName}
         onExpand={onExpand}
         onOpenAudit={openAudit}
         closed={isClosedPreview}

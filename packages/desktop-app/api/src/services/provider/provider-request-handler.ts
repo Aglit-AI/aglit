@@ -2,6 +2,7 @@ import { isDesktopAppQuitting } from '../../utils/desktop-app-quitting';
 import { avatarEmotionHint } from '@aglit-ai/runtime-api/node/avatar/avatar-emotion-hint';
 import { resolveAvatarChatSessionId } from '../tool/first-party-providers/avatar/avatar-session-scope';
 import { nativeHistoryRequestBinding } from '../../middleware/native-history-routing';
+import { prepareWindowsChildMeasurement } from './codex-pending-mcp-ownership';
 import { usesResidentCodexOwner } from './codex-resident-policy';
 import { captureSessionEvent } from '../chat/chat-orchestrator-service';
 import { resolveModelProxyPreference } from '@aglit-ai/runtime-api/provider/account-model';
@@ -3609,7 +3610,17 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         providerSource === 'session' ? sessionConfigModel :
           providerSource === 'agent' ? agentModel : systemDefaultModel;
       const prepareConnectionsAt = performance.now();
-      await prepareSelectedUserModelConnection(storageManager);
+      // Chat creation already prepared the local providers. A saved Codex
+      // selection doesn't need another scan of unrelated provider accounts.
+      const localCodexChat = effectiveProviderForAgent === 'codex' && !!sourceModel &&
+        !isProviderDefaultModelSelection(sourceModel) && sessionModelConnectionSource === 'device' &&
+        /^(?:account:[A-Za-z0-9._:-]+|local:codex(?::[A-Za-z0-9._-]+)?)$/.test(sessionChatEndpointId ?? '');
+      // After idle the helper may have exited. Overlap its startup with account
+      // selection. Process identity and ownership are still measured at binding.
+      if (process.platform === 'win32' && effectiveProviderForAgent === 'codex' && !isPrewarmInvocation && !isSubInvocation) {
+        prepareWindowsChildMeasurement();
+      }
+      await prepareSelectedUserModelConnection(storageManager, localCodexChat ? 'codex' : undefined);
       const connectionsPreparedAt = performance.now();
       // Persisted system-selected models are dispatched as sessions, but retain
       // the device's model connection unless the chat explicitly overrides it.
@@ -4353,10 +4364,16 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       const rawUserQuery = nativeVoicePreparation ? '' : voiceMode
         ? `(This is a voice transcription and may be misheard. Please use common sense to assess what the actual phrase/spelling was, e.g., "Aglett" â†’ "Aglit".)\n\n${String(query)}`
         : String(query);
+      // The load description is optional prompt metadata. The resource
+      // guard and the session's security snapshot are always checked separately.
+      const loadReadAt = performance.now();
       const deviceLoad = !nativeVoicePreparation && !hidden && !suppressUserMessageLog && authenticatedUserAuthor
-        ? await readDeviceLoadForPrompt(employeeId, actualSessionId,
-            sessionStreams?.filter(stream => stream.status === 'running').length ?? 'unknown')
+        ? await resolveOptionalProviderContextForTest('device_load',
+            readDeviceLoadForPrompt(employeeId, actualSessionId,
+              sessionStreams?.filter(stream => stream.status === 'running').length ?? 'unknown'),
+            undefined, 125)
         : undefined;
+      const loadReadMs = Math.round(performance.now() - loadReadAt);
       let userQuery = nativeVoicePreparation ? '' : attributeHumanMessage(rawUserQuery, sessionId, deviceLoad);
       // Codex owns all prior context; current input and attachments are the entire turn.
       const buildAttemptPrompt = (): string => buildProviderInvocationPrompt({ attachmentPromptSection, userQuery });
@@ -4401,6 +4418,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         prepareSessionSettingsMs: Math.round(prepareTransportAt - catalogResolvedAt),
         prepareTransportMs: Math.round(transportPreparedAt - prepareTransportAt),
         prepareContextAndPromptMs: Math.round(performance.now() - transportPreparedAt),
+        deviceLoadMs: loadReadMs,
         promptChars: invocationPromptForAttempt.length,
         hasOpenStreams: openStreams.length > 0,
       });

@@ -848,7 +848,7 @@ export const en = {
       deleteAccount: 'Delete Account',
       deleteAccountTitle: 'Delete your account?',
       deleteAccountMessage:
-        'This permanently deletes your Aglit account, removes all published agent configs, and cancels your subscription at the end of the current billing period.',
+        'Permanently delete your Aglit account and immediately cancel Aglit web billing? Cancel App Store or Google Play subscriptions separately.',
       accountDeleted: 'Account Deleted',
       unableToDeleteAccount: 'Unable to Delete Account',
       signInRequired: 'Sign in required',
@@ -944,7 +944,7 @@ export const en = {
       },
       failedLoadBugReports: 'Failed to load bug reports.',
       accountDeletionScheduled:
-        'Your account deletion has been scheduled. Your active subscription will remain until the current billing period ends.',
+        'Account deleted. Cancel any App Store or Google Play subscription separately to stop future charges.',
       accountDeletionFailed: 'Failed to delete account.',
       anywhereAccessUpdateFailed: 'Failed to update Anywhere Access settings.',
       twoFactorUpdateFailed: 'Failed to update two-factor settings.',
@@ -966,7 +966,7 @@ export const en = {
       twoFactorRequired: 'Two-factor required',
       anywhereAccessToggleTooltip: 'Toggle Anywhere Access for this account.',
       deleteAccountDescription:
-        'Permanently delete your account, remove published agents, and cancel your subscription at the end of the current billing period.',
+        'Deleting your account cancels Aglit web billing immediately. Cancel App Store or Google Play subscriptions separately.',
       openAs: 'Open as',
       openAsDescription: 'Choose which mode opens when wake word summon triggers.',
       voiceMode: 'Voice',

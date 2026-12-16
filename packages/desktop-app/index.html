@@ -2,65 +2,6 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <script>
-      (function() {
-        // An installed Dev shell may still be running its embedded bundle.
-        if (location.origin !== 'https://dev.aglit.ai' || !/iPhone.*Aglit-Mobile/i.test(navigator.userAgent) ||
-            window.top !== window.self || window.__AGLIT_MOBILE_STARTUP_MARK__) return;
-        var key = 'aglit-dev-startup-trace';
-        var id = function() { return Math.random().toString(36).slice(2).padEnd(12, '0'); };
-        var documentId = id();
-        var documentStartedAt = Math.round(performance.timeOrigin);
-        var trace;
-        try { trace = JSON.parse(sessionStorage.getItem(key)); } catch (_) {}
-        if (!trace || !/^[a-z0-9]{8,16}$/.test(trace.launch) || !Number.isSafeInteger(trace.startedAt) ||
-            !Number.isSafeInteger(trace.sequence) || trace.sequence < 0 ||
-            documentStartedAt < trace.startedAt || documentStartedAt - trace.startedAt >= 180000) {
-          trace = { launch: id(), startedAt: documentStartedAt, sequence: 0 };
-        }
-        var pending = [];
-        var timer;
-        var usable = false;
-        function flush() {
-          clearTimeout(timer);
-          timer = undefined;
-          if (!pending.length) return;
-          try { sessionStorage.setItem(key, JSON.stringify(trace)); } catch (_) {}
-          fetch('/__aglit_dev_startup_error', {
-            method: 'POST', credentials: 'omit', keepalive: true,
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({kind: 'mobile-startup-trace', source: 'web-only',
-              launch: trace.launch, startedAt: trace.startedAt, events: pending.splice(0, 10)})
-          }).catch(function() {});
-          if (pending.length) timer = setTimeout(flush, 0);
-        }
-        var mark = window.__AGLIT_MOBILE_STARTUP_MARK__ = function(stage, fields) {
-          var webMs = Math.round(performance.now());
-          var atMs = documentStartedAt - trace.startedAt + webMs;
-          if (atMs > 182000 || trace.sequence >= 72) return;
-          var nav = performance.getEntriesByType('navigation')[0];
-          pending.push(Object.assign({}, fields, {
-            stage: stage, atMs: atMs, webMs: webMs, sequence: ++trace.sequence,
-            document: documentId, documentStartedAt: documentStartedAt,
-            ttfbMs: Math.round(nav && nav.responseStart || 0),
-            htmlMs: Math.round(nav && nav.responseEnd || 0), reload: !!(nav && nav.type === 'reload')
-          }));
-          if (stage === 'first-usable-screen') usable = true;
-          if (usable || pending.length === 10) flush();
-          else if (timer === undefined) timer = setTimeout(flush, 4000);
-        };
-        mark('html-script');
-        document.addEventListener('DOMContentLoaded', function() { mark('dom-content-loaded'); }, { once: true });
-        window.addEventListener('pagehide', function() { mark('page-hide'); flush(); }, { once: true });
-        [15000, 30000, 60000, 90000, 120000, 150000, 180000].forEach(function(delay) {
-          var remaining = delay - (documentStartedAt - trace.startedAt);
-          if (remaining <= 0) return;
-          setTimeout(function() {
-            if (!usable) mark(delay === 180000 ? 'startup-deadline' : 'still-loading');
-          }, remaining);
-        });
-      })();
-    </script>
 <!-- aglit-appearance:generated:start -->
 <meta name="theme-color" content="#ffffff" />
 <style id="aglit-appearance-startup">
@@ -256,6 +197,65 @@ html, body { background-color: var(--aglit-color-canvas); color: var(--aglit-col
 </style>
 <script>(function(){var palettes={"light":{"canvas":"#ffffff","surface":"#ffffff","raised":"#f5f5f5","text":"#171717","secondary":"#525252","border":"#d4d4d4","primary":"#171717","onPrimary":"#ffffff","link":"#075985","focus":"#171717","success":"#166534","warning":"#854d0e","danger":"#991b1b","info":"#075985","surfaceGradientStart":"#ffffff","surfaceGradientEnd":"#f9fafc","accent":"#2563eb","onAccent":"#ffffff","accentSurface":"#e8f0fd","accentBorder":"#bdcfee","code":"#f5f5f5","onCode":"#29292e","voice":"#ffffff","onVoice":"#171717","successSurface":"#dcfce7","onSuccess":"#ffffff","mediaSurface":"#242426","mediaText":"#eeeef2","mediaBorder":"#5a5a63"},"dark":{"canvas":"#161617","surface":"#1e1e20","raised":"#28282b","text":"#dcdce1","secondary":"#a8a8b0","border":"#343438","primary":"#d4d4dc","onPrimary":"#1e1e20","link":"#c4d5ed","focus":"#a6bfdc","success":"#86efac","warning":"#fde68a","danger":"#fca5a5","info":"#bac9db","surfaceGradientStart":"#242427","surfaceGradientEnd":"#1e1e20","accent":"#7da7ef","onAccent":"#17243a","accentSurface":"#1f2a3b","accentBorder":"#36486a","code":"#1a1a1c","onCode":"#d6d6de","voice":"#ffffff","onVoice":"#171717","successSurface":"#1b3025","onSuccess":"#123620","mediaSurface":"#242427","mediaText":"#dedee3","mediaBorder":"#45454d"}};var preference='system';try{var saved=localStorage.getItem('aglit:appearance');if(saved==='light'||saved==='dark')preference=saved;}catch(e){}var theme=preference==='system'?(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):preference;var root=document.documentElement;root.classList.toggle('dark',theme==='dark');root.classList.toggle('light',theme==='light');root.style.colorScheme=theme;var themeColor=document.querySelector('meta[name="theme-color"]');if(themeColor)themeColor.setAttribute('content',palettes[theme].canvas);Object.keys(palettes[theme]).forEach(function(role){var color=palettes[theme][role];var name=role.replace(/[A-Z]/g,function(c){return '-'+c.toLowerCase()});root.style.setProperty('--aglit-color-'+name,color);root.style.setProperty('--appearance-'+name,color);root.style.setProperty('--aglit-color-'+name+'-rgb',color.slice(1).match(/../g).map(function(x){return parseInt(x,16)}).join(' '));});})();</script>
 <!-- aglit-appearance:generated:end -->
+    <script>
+      (function() {
+        // An installed Dev shell may still be running its embedded bundle.
+        if (location.origin !== 'https://dev.aglit.ai' || !/iPhone.*Aglit-Mobile/i.test(navigator.userAgent) ||
+            window.top !== window.self || window.__AGLIT_MOBILE_STARTUP_MARK__) return;
+        var key = 'aglit-dev-startup-trace';
+        var id = function() { return Math.random().toString(36).slice(2).padEnd(12, '0'); };
+        var documentId = id();
+        var documentStartedAt = Math.round(performance.timeOrigin);
+        var trace;
+        try { trace = JSON.parse(sessionStorage.getItem(key)); } catch (_) {}
+        if (!trace || !/^[a-z0-9]{8,16}$/.test(trace.launch) || !Number.isSafeInteger(trace.startedAt) ||
+            !Number.isSafeInteger(trace.sequence) || trace.sequence < 0 ||
+            documentStartedAt < trace.startedAt || documentStartedAt - trace.startedAt >= 180000) {
+          trace = { launch: id(), startedAt: documentStartedAt, sequence: 0 };
+        }
+        var pending = [];
+        var timer;
+        var usable = false;
+        function flush() {
+          clearTimeout(timer);
+          timer = undefined;
+          if (!pending.length) return;
+          try { sessionStorage.setItem(key, JSON.stringify(trace)); } catch (_) {}
+          fetch('/__aglit_dev_startup_error', {
+            method: 'POST', credentials: 'omit', keepalive: true,
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({kind: 'mobile-startup-trace', source: 'web-only',
+              launch: trace.launch, startedAt: trace.startedAt, events: pending.splice(0, 10)})
+          }).catch(function() {});
+          if (pending.length) timer = setTimeout(flush, 0);
+        }
+        var mark = window.__AGLIT_MOBILE_STARTUP_MARK__ = function(stage, fields) {
+          var webMs = Math.round(performance.now());
+          var atMs = documentStartedAt - trace.startedAt + webMs;
+          if (atMs > 182000 || trace.sequence >= 72) return;
+          var nav = performance.getEntriesByType('navigation')[0];
+          pending.push(Object.assign({}, fields, {
+            stage: stage, atMs: atMs, webMs: webMs, sequence: ++trace.sequence,
+            document: documentId, documentStartedAt: documentStartedAt,
+            ttfbMs: Math.round(nav && nav.responseStart || 0),
+            htmlMs: Math.round(nav && nav.responseEnd || 0), reload: !!(nav && nav.type === 'reload')
+          }));
+          if (stage === 'first-usable-screen') usable = true;
+          if (usable || pending.length === 10) flush();
+          else if (timer === undefined) timer = setTimeout(flush, 4000);
+        };
+        mark('html-script');
+        document.addEventListener('DOMContentLoaded', function() { mark('dom-content-loaded'); }, { once: true });
+        window.addEventListener('pagehide', function() { mark('page-hide'); flush(); }, { once: true });
+        [15000, 30000, 60000, 90000, 120000, 150000, 180000].forEach(function(delay) {
+          var remaining = delay - (documentStartedAt - trace.startedAt);
+          if (remaining <= 0) return;
+          setTimeout(function() {
+            if (!usable) mark(delay === 180000 ? 'startup-deadline' : 'still-loading');
+          }, remaining);
+        });
+      })();
+    </script>
     <meta
       name="viewport"
       content="width=device-width, initial-scale=1.0, viewport-fit=cover"

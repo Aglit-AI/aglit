@@ -21,10 +21,10 @@ const returnUrl = (env: StripeWebEnv) => `${getAppBaseUrl(env)}/`;
 type Customer = { id: string; metadata?: { aglit_user_id?: string }; email?: string; deleted?: boolean };
 type Subscription = { id: string; status: string; customer: string; metadata?: { aglit_user_id?: string }; items: { data: { price: { id: string }; current_period_end: number }[] } };
 
-async function stripe<T>(env: StripeWebEnv, path: string, body?: URLSearchParams, idempotencyKey?: string): Promise<T> {
+async function stripe<T>(env: StripeWebEnv, path: string, body?: URLSearchParams, idempotencyKey?: string, method = body ? 'POST' : 'GET'): Promise<T> {
   if (!env.STRIPE_WEB_SECRET_KEY || !env.STRIPE_WEB_PRO_PRICE_ID) throw new Error('Stripe checkout is not configured');
   const response = await fetch(`https://api.stripe.com/v1/${path}`, {
-    method: body ? 'POST' : 'GET', body, signal: AbortSignal.timeout(15000),
+    method, body, signal: AbortSignal.timeout(15000),
     headers: { Authorization: `Bearer ${env.STRIPE_WEB_SECRET_KEY}`, 'Stripe-Version': '2025-06-30.basil',
       ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}) },
   });
@@ -91,6 +91,46 @@ export async function stripeWebStatus(env: StripeWebEnv, userId: string, force =
   if (!sameStripeBilling(saved, next)) await users(env).updateUser(userId, { stripeWebBilling: next });
   rememberStripeVerification(userId, next);
   return next;
+}
+
+// Close checkouts before enumerating subscriptions. A retry can safely skip terminal states.
+export async function cancelStripeForDeletion(env: StripeWebEnv, userId: string, billing?: StripeWebBilling | null) {
+  if (!billing) return false;
+  const { customerId } = billing;
+  if (!customerId) throw new Error('Missing billing customer');
+  const customer = await stripe<Customer>(env, 'customers/' + encodeURIComponent(customerId));
+  if (customer.id !== customerId || customer.deleted || customer.metadata?.aglit_user_id !== userId)
+    throw new Error('Billing account mismatch');
+  const query = '?customer=' + encodeURIComponent(customerId) + '&limit=100';
+  type Checkout = { id: string; mode: string; customer: string; client_reference_id: string; status: string };
+  const open = await stripe<{ data: Checkout[]; has_more: boolean }>(env, 'checkout/sessions' + query + '&status=open');
+  if (open.has_more !== false) throw new Error('Too many pending checkouts');
+  for (const session of open.data) {
+    if (session.mode !== 'subscription') continue;
+    if (session.customer !== customerId || session.client_reference_id !== userId)
+      throw new Error('Checkout owner mismatch');
+    const expired = await stripe<Checkout>(env, 'checkout/sessions/' + encodeURIComponent(session.id) + '/expire', new URLSearchParams());
+    if (expired.id !== session.id || expired.status !== 'expired') throw new Error('Checkout still open');
+  }
+  let cursor = '';
+  let cancelled = false;
+  do {
+    const page = await stripe<{ data: Subscription[]; has_more: boolean }>(env,
+      'subscriptions' + query + '&status=all' + cursor);
+    for (const sub of page.data) {
+      if (['canceled', 'incomplete_expired'].includes(sub.status)) continue;
+      if (sub.customer !== customerId || sub.metadata?.aglit_user_id !== userId)
+        throw new Error('Subscription owner mismatch');
+      const result = await stripe<Subscription>(env, 'subscriptions/' + encodeURIComponent(sub.id), undefined, undefined, 'DELETE');
+      if (result.id !== sub.id || result.status !== 'canceled') throw new Error('Subscription still open');
+      cancelled = true;
+    }
+    if (page.has_more === false) break;
+    const last = page.data[page.data.length - 1]?.id;
+    if (!last || typeof page.has_more !== 'boolean') throw new Error('Invalid subscription page');
+    cursor = '&starting_after=' + encodeURIComponent(last);
+  } while (cursor);
+  return cancelled;
 }
 
 export async function stripeWebCheckout(env: StripeWebEnv, userId: string) {

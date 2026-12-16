@@ -53,7 +53,7 @@ export function MobileComputerTermsGate({ children, review = false, onContinue, 
       </View>
         <Pressable accessibilityRole="checkbox" accessibilityLabel="Accept Terms of Service and acknowledge Privacy Policy" accessibilityState={{ checked, disabled: saving }} disabled={saving} onPress={() => setChecked(value => !value)} style={s.checkboxRow}>
           <View style={[s.checkbox, checked && s.checked]}><Text style={s.checkmark}>{checked ? '✓' : ''}</Text></View>
-          <Text style={s.acceptance}>I agree to the Terms of Service and acknowledge the Privacy Policy.</Text>
+          <Text style={s.acceptance}>I am at least 13 and meet the local minimum age (16 where required in the EU). I have parental permission if below the age of majority. I agree to the Terms of Service and acknowledge the Privacy Policy.</Text>
         </Pressable>
       {error ? <Text accessibilityRole="alert" style={s.error}>{error}</Text> : null}
       <Pressable accessibilityRole="button" accessibilityLabel="Agree and continue" disabled={!checked || saving} accessibilityState={{ disabled: !checked || saving }} onPress={() => void agree()} style={[s.continue, (!checked || saving) && s.disabled]}>

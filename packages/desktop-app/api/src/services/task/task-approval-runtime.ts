@@ -105,7 +105,12 @@ export async function handleTaskApprovalAction(
     sessions,
     pending: async (id, scope) => {
       await paused.ensureStorageLoaded();
-      return paused.rehydratePendingApprovalsForSession(id, scope.employeeId);
+      const entries = await paused.rehydratePendingApprovalsForSession(id, scope.employeeId);
+      // Match the chat before the inventory is paginated. Decision lookups
+      // still require the original session and exact execution ID.
+      return args.action === 'list_pending_approvals'
+        ? [...entries].sort((a, b) => paused.compareRequestOrder(a, b))
+        : entries;
     },
     approve: (entry, decisionActor, validate) =>
       management.approvePendingTool(entry.employeeId, entry.id, undefined, {

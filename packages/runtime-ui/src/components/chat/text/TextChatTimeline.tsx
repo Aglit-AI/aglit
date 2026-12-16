@@ -1,4 +1,5 @@
 import { AgentHintCard, toolReminderText } from './AgentHintCard';
+import { ReplyAnnouncement } from './ReplyAnnouncement';
 import { getNativeActionExecutions, groupNativeActionExecutions } from '../shared/nativeActionExecutions';
 import {
   Fragment,
@@ -3557,11 +3558,12 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         tool_name: tool.toolName ?? undefined,
       });
       const hasActivePendingApproval = pendingApproval?.status === 'pending';
+      // Older requests can still be pending after the original call ended.
+      // Never route their details to a different execution's decision buttons.
       const isClickedPendingTool =
-        tool.approvalStatus === 'pending' ||
-        (typeof tool.id === 'string' &&
-          typeof pendingApproval?.id === 'string' &&
-          tool.id === pendingApproval.id);
+        Boolean(tool.id) &&
+        tool.id === pendingApproval?.id &&
+        pendingApproval?.sessionId === session.id;
       if (hasActivePendingApproval && isClickedPendingTool &&
           (typeof tool.sessionId !== 'string' || tool.sessionId === session.id)) {
         setSelectedTool(null);
@@ -3577,6 +3579,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       hydrateToolDetailExecution,
       onReviewPendingApproval,
       pendingApproval?.id,
+      pendingApproval?.sessionId,
       pendingApproval?.status,
       session.id,
       trackTimelineEvent,
@@ -4422,8 +4425,19 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     streamingPreviewVisibleRef.current = streamingPreviewVisible;
   }, [streamingPreviewVisible, trackTimelineEvent]);
 
+  const finalReply = hasAssistantAfterLastUser && !streamingPreviewVisible &&
+    latestRenderedAssistantMessage && isAssistantFinalMessage(latestRenderedAssistantMessage as SessionMessage)
+    ? latestRenderedAssistantMessage : null;
   const userActionCardElement = (
     <>
+      <ReplyAnnouncement
+        sessionId={session.id || sessionId}
+        visible={isDialogOpen !== false}
+        messageKey={latestRenderedAssistantKey}
+        timestamp={finalReply ? toTimestampValue(finalReply.timestamp) : null}
+        finalText={finalReply ? resolveContentText(finalReply.content).trim() : ''}
+        author={derivedAgentName}
+      />
     {pendingNativeInput && pendingNativeRequest && !canReplyToNativeInput(pendingNativeRequest) ? (
         <div className={`mt-2 w-full max-w-md ${timelineMessagePaddingClass}`}>
           <NativeUserInputCard key={pendingNativeInput.id}
@@ -4628,7 +4642,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const streamingTextElement = streamingPreviewVisible ? (
     <div className="pb-2 last:pb-0">
       <div className={`flex justify-start ${timelineMessagePaddingClass}`}>
-        <ChatCard kind="thought" className={getChatCardBubbleClass('thought')} aria-live="polite">
+        <ChatCard kind="thought" className={getChatCardBubbleClass('thought')}>
           <div className="relative z-10">
             <div data-message-sender-row="" className="mb-2 flex items-center gap-2 text-xs uppercase tracking-wide text-neutral-500">
               <ChatParticipantAvatar name={derivedAgentName} compact />

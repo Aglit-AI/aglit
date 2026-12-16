@@ -5590,6 +5590,15 @@ configEnv.OPENAI_MODEL = requestedModel;
       provider,
       configHomeCount: configHomeDirs.size,
     });
+    // Aglit registers dynamic tools on thread/start. Learning the model from
+    // that live thread on turn two must not add a second server to its config.
+    const coldConfigWriters: Array<() => void> = [];
+    const reuseDynamicTools = !!historyProvider && !guestPool && !params.nativeHistoryScope.nativeExecution &&
+      !params.nativeHistoryScope.deviceNative && request.isSubInvocation !== true &&
+      request.retainCodexProcess === true && !!codexHomeOverride &&
+      this.providerProcessManager.hasResidentDynamicTools(
+        codexHomeOverride.codexDir, employeeId, request.codexResumeSessionId
+      );
     for (const homeDir of configHomeDirs) {
       if (!homeDir) {
         continue;
@@ -5597,6 +5606,9 @@ configEnv.OPENAI_MODEL = requestedModel;
       adapter.writeConfigToHost({
         shareCodexHistoryIndex,
         nativeHistoryModelProvider: historyProvider,
+        onColdResumeConfig: reuseDynamicTools
+          ? restore => { coldConfigWriters.push(restore); }
+          : undefined,
         nativeHistoryModelBaseUrl: shareCodexHistoryIndex || historyProvider === 'openai' ? hostEnv.OPENAI_BASE_URL : undefined,
         developerInstructions: request.developerInstructions ?? rawSystemPrompt,
         employeeId,
@@ -5666,6 +5678,9 @@ configEnv.OPENAI_MODEL = requestedModel;
     }
     const handle: ProviderInvocationHandle = await this.providerProcessManager.spawnInvocation({
       provider,
+      restoreColdResumeConfig: coldConfigWriters.length
+        ? () => { for (const write of coldConfigWriters) write(); }
+        : undefined,
       command: commandExecutable,
       args: commandArgs,
       env: hostEnv,

@@ -1,4 +1,5 @@
 import { agentSettingsAction } from '../../settings/agent-settings-action';
+import { pendingApprovalItems } from '../../../utils/pendingApprovalGroups';
 import { withLocalUserMessageIdentity } from './localUserMessage';
 import { AvatarRoom } from '../avatar/AvatarRoom';
 import { defaultStorybookForEmployee } from '@aglit-ai/types';
@@ -140,6 +141,7 @@ import { ChatRenameDialog } from './ChatRenameDialog';
 import { ChatSettingsDialogPortal } from './ChatSettingsDialogPortal';
 import { ChatToolApprovalDialog } from './ChatToolApprovalDialog';
 import { ApprovalCard } from '../../approvals/ApprovalCard';
+import { OtherChatRequests } from '../../approvals/OtherChatRequests';
 import { MobileApprovalResourceIntent } from './MobileApprovalResourceIntent';
 import { DesktopChatHeader } from './DesktopChatHeader';
 import { FilePreviewDialog } from './FilePreviewDialog';
@@ -1383,14 +1385,19 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       return;
     }
 
-    // A restored request has no live paused action. Keep its explicit rejection
-    // available in the owning chat, without reviving historical tool executions.
-    const authoritativeApproval = conversationFromStore.pausedAction ??
-      conversationFromStore.pendingApprovals?.find(action =>
-        action.executionDisconnected && action.status === 'pending' &&
-        action.sessionId === authoritativeSessionId && action.employeeId === conversationFromStore.employeeId &&
-        !wasResolvedApproval(action.id)
-      );
+    // Use the same scoped, live-first order as the list. Manual questions
+    // keep their own input surface and never become approval buttons.
+    const paused = conversationFromStore.pausedAction;
+    const authoritativeApproval = paused?.type === 'manual' ? paused :
+      pendingApprovalItems(conversationFromStore, {
+        sessionId: authoritativeSessionId,
+        employeeId: conversationFromStore.employeeId,
+      }).find(({ approval }) =>
+        isNativeApprovalPausedAction(approval) &&
+        approval.sessionId === authoritativeSessionId &&
+        approval.employeeId === conversationFromStore.employeeId &&
+        !wasResolvedApproval(approval.id)
+      )?.approval;
     if (
       isNativeApprovalPausedAction(authoritativeApproval) &&
       authoritativeApproval.status === 'pending' &&
@@ -1398,6 +1405,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     ) {
       setPendingToolApproval(previous =>
         previous?.id === authoritativeApproval.id &&
+        previous.sessionId === authoritativeSessionId &&
+        previous.employeeId === authoritativeApproval.employeeId &&
         previous.status === authoritativeApproval.status &&
         (!authoritativeApproval.executionDisconnected || previous.executionDisconnected)
           ? previous
@@ -3585,6 +3594,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const pendingApprovalCard = inlineApproval ? (
     <ApprovalCard
       approval={inlineApproval}
+      belowActions={conversationFromStore && conversationFromStore.id === inlineApproval.sessionId &&
+        conversationFromStore.employeeId === inlineApproval.employeeId &&
+        (!effectiveRemoteDeviceId || conversationFromStore.sessionContext?.deviceId === effectiveRemoteDeviceId)
+        ? <OtherChatRequests current={inlineApproval} requests={pendingApprovalItems(conversationFromStore, {
+            sessionId: conversationFromStore.id,
+            employeeId: conversationFromStore.employeeId,
+          }).map(item => item.approval).filter(request => !wasResolvedApproval(request.id))} />
+        : undefined}
       question={approvalRequestText || resolvePendingApprovalRequest(inlineApproval) || 'Approve this action?'}
       preview={approvalPreview}
       canDecide

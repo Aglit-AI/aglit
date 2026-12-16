@@ -97,16 +97,38 @@ function inventory(work, deadline, hashes = true) {
   }
   return rows.sort((a, b) => a.relative.localeCompare(b.relative));
 }
+// Retire only the analyzer's regenerable output after a definitive exit.
+// Preserve ambiguous successes, interrupted commands and their payloads.
+function expiredAnalyzer(r) {
+  const t = r?.uploadTerminal;
+  return ['upload-failed', 'cleaning', 'cleanup-deferred'].includes(r?.state)
+    && r.source?.root === path.join(os.homedir(), '.aglit-ai/pipelines/mobile-app/operator-staging/source')
+    && t?.semanticSuccess === false && t.status === 1 && t.error === false && t.signal === null
+    && Number.isSafeInteger(t.childPid) && t.childPid > 0 && hash(json(t)) === r.uploadTerminalSha256
+    && Date.parse(r.createdAt) <= Date.parse(t.observedAt)
+    && Date.parse(t.observedAt) <= Date.now() - 30 * 86400000;
+}
+function verifyAnalyzer(entries, record) {
+  const file = entries.find(e => e.type === 'file');
+  need(entries.length === 2 && entries.some(e => e.relative === '' && e.type === 'directory')
+    && file && /^DTAppAnalyzerExtractorOutput-[A-F0-9]{8}-(?:[A-F0-9]{4}-){3}[A-F0-9]{12}\.zip$/.test(file.relative)
+    && file.bytes > 0 && file.identity[4] === '1'
+    && [6, 7, 8].every(i => {
+      const ms = Number(BigInt(file.identity[i]) / 1000000n);
+      return ms >= Date.parse(record.createdAt) && ms <= Date.parse(record.uploadTerminal.observedAt);
+    }), 'preserve-unverified-staging-cache');
+}
 function inspectRoot(root, deadline) {
   files.directory(root, true); const capsules = fs.readdirSync(root).filter(name => !['.admission-lock', '.collection-cursor.json'].includes(name));
   need(capsules.length < LIMIT.capsules, 'scratch-capsule-bound');
-  let pending = 0, payloadBytes = 0, auditBytes = 0, entries = 0; const resumable = [];
+  let pending = 0, payloadBytes = 0, auditBytes = 0, entries = 0; const resumable = [], expired = [];
   for (const name of capsules) {
     budget(deadline); need(UUID.test(name), 'unknown-scratch-capsule'); const capsule = path.join(root, name); files.directory(capsule, true);
     let record;
     try { record = JSON.parse(files.read(path.join(capsule, 'operation.json'))?.bytes); } catch { record = null; }
     const work = path.join(capsule, 'work'), isPending = !record || record.state !== 'cleaned' || !absent(work);
     if (isPending) pending++;
+    if (expiredAnalyzer(record)) expired.push(capsule);
     if (record && ['cleaning', 'cleanup-deferred', 'upload-succeeded'].includes(record.state) && record.uploadTerminal?.semanticSuccess === true) resumable.push(capsule);
     const stack = [capsule];
     while (stack.length) {
@@ -118,7 +140,7 @@ function inspectRoot(root, deadline) {
       need(payloadBytes <= LIMIT.pendingBytes && auditBytes <= LIMIT.journalBytes, 'scratch-pending-byte-bound');
     }
   }
-  return { capsules: capsules.length, pending, payloadBytes, auditBytes, resumable };
+  return { capsules: capsules.length, pending, payloadBytes, auditBytes, resumable, expired };
 }
 function lockRoot(root, deadline) {
   const lock = path.join(root, '.admission-lock');
@@ -131,9 +153,10 @@ function lockRoot(root, deadline) {
   files.exclusiveDirectory(lock); const ownerFile = path.join(lock, 'owner.json'); files.exclusive(ownerFile, json({ kind: 'aglit-ios-upload-scratch-lock-v1', pid: process.pid })); const original = files.read(ownerFile), identity = dirIdent(stat(lock));
   return () => { files.unchanged(ownerFile, original); need(same(dirIdent(stat(lock)), identity) && fs.readdirSync(lock).join(',') === 'owner.json', 'scratch-admission-lock-changed'); fs.unlinkSync(ownerFile); fs.rmdirSync(lock); files.syncDirectory(root); };
 }
-function validateRecord(root, capsule, record, device) {
+function validateRecord(root, capsule, record, device, analyzerOnly) {
   need(record?.kind === 'aglit-ios-upload-scratch-v1' && record.version === 1 && UUID.test(record.id) && capsule === path.join(root, record.id) && record.work === path.join(capsule, 'work') && same(record.device, device) && record.workIdentity && record.owner?.uid === device.uid && Number.isSafeInteger(record.owner.pid) && record.owner.pid > 0 && typeof record.owner.birth === 'string' && record.owner.birth.length < 128 && /^[a-f0-9]{40}$/.test(record.source?.revision) && /^[a-f0-9]{64}$/.test(record.helperSha256), 'original-scratch-custody-unavailable');
-  need(record.uploadTerminal?.semanticSuccess === true && record.uploadTerminal.status === 0 && record.uploadTerminal.error === false && record.uploadTerminal.signal === null && Number.isSafeInteger(record.uploadTerminal.childPid) && record.uploadTerminal.childPid > 0 && hash(json(record.uploadTerminal)) === record.uploadTerminalSha256, 'original-upload-success-unavailable');
+  if (analyzerOnly) need(expiredAnalyzer(record), 'preserve-unverified-staging-cache');
+  else need(record.uploadTerminal?.semanticSuccess === true && record.uploadTerminal.status === 0 && record.uploadTerminal.error === false && record.uploadTerminal.signal === null && Number.isSafeInteger(record.uploadTerminal.childPid) && record.uploadTerminal.childPid > 0 && hash(json(record.uploadTerminal)) === record.uploadTerminalSha256, 'original-upload-success-unavailable');
 }
 function validPlan(plan, record) {
   need(plan?.kind === 'aglit-ios-upload-scratch-delete-v1' && plan.version === 1 && plan.id === record.id && plan.uploadTerminalSha256 === record.uploadTerminalSha256 && same(plan.device, record.device) && same(plan.workIdentity, record.workIdentity) && Array.isArray(plan.entries) && plan.entries.length <= LIMIT.entries, 'original-scratch-intent-unavailable');
@@ -145,11 +168,11 @@ function validPlan(plan, record) {
   }
   need(bytes <= LIMIT.payloadBytes && map.get('')?.type === 'directory' && same(map.get('').identity, record.workIdentity), 'original-scratch-intent-unavailable'); return map;
 }
-function reconcileCapsule(root, capsule, device, allowOwner, deadline) {
+function reconcileCapsule(root, capsule, device, allowOwner, deadline, analyzerOnly = false) {
   const file = path.join(capsule, 'operation.json'); let expected = files.read(file), record = JSON.parse(expected.bytes), deleted = 0;
   const update = fields => { const next = updateOperation(capsule, record, expected, fields); record = next.record; expected = next.expected; };
   try {
-    validateRecord(root, capsule, record, device); files.directory(capsule, true);
+    validateRecord(root, capsule, record, device, analyzerOnly); files.directory(capsule, true);
     const allowed = /^(?:operation\.json|delete-intent\.json|completion\.json|work|deletion-[a-f0-9-]{36}\.jsonl)$/;
     const entries = fs.readdirSync(capsule); need(entries.every(name => allowed.test(name)) && entries.filter(name => name.startsWith('deletion-')).length < 8, 'unknown-scratch-capsule-entry');
     if (!absent(record.work)) need(same(dirIdent(stat(record.work)), record.workIdentity), 'original-scratch-directory-changed');
@@ -158,9 +181,11 @@ function reconcileCapsule(root, capsule, device, allowOwner, deadline) {
     if (absent(intentFile)) {
       need(!record.deletePlanSha256 && !absent(record.work), 'original-scratch-intent-unavailable');
       intent = { kind: 'aglit-ios-upload-scratch-delete-v1', version: 1, id: record.id, device, workIdentity: record.workIdentity, uploadTerminalSha256: record.uploadTerminalSha256, entries: inventory(record.work, deadline) };
+      if (analyzerOnly) verifyAnalyzer(intent.entries, record);
       intentBytes = json(intent); need(intentBytes.length <= LIMIT.intentBytes, 'scratch-intent-byte-bound'); files.exclusive(intentFile, intentBytes);
     } else { const original = readBounded(intentFile, LIMIT.intentBytes); intentBytes = original.bytes; intent = JSON.parse(intentBytes); }
     const planSha256 = hash(intentBytes), plan = validPlan(intent, record); need(!record.deletePlanSha256 || record.deletePlanSha256 === planSha256, 'original-scratch-intent-changed');
+    if (analyzerOnly) verifyAnalyzer(intent.entries, record);
     const current = inventory(record.work, deadline);
     for (const entry of current) { const original = plan.get(entry.relative); need(original && original.type === entry.type && same(original.identity, entry.identity) && (entry.type === 'directory' || original.sha256 === entry.sha256), 'scratch-intent-tree-changed'); }
     update({ state: 'cleaning', deletePlanSha256: planSha256 });
@@ -185,7 +210,9 @@ function reconcileCapsule(root, capsule, device, allowOwner, deadline) {
     return { disposition: 'removed', reason: 'original-owned-scratch-closed', evidence: file, deletedEntries: deleted };
   } catch (error) {
     const reason = error.scratchReason || 'scratch-cleanup-unavailable';
-    try { update({ state: 'cleanup-deferred', cleanupReason: reason }); } catch { /* Preserve the original record and intent. */ }
+    if (!analyzerOnly || record.state === 'cleaning') {
+      try { update({ state: 'cleanup-deferred', cleanupReason: reason }); } catch { /* Preserve the original record and intent. */ }
+    }
     return { disposition: 'deferred', reason, evidence: file };
   }
 }
@@ -213,6 +240,26 @@ function collectUploadScratch() {
     return { disposition:rows.some(row=>row.disposition==='removed')?'removed':'deferred',rows,freeBytesBefore,freeBytesAfter:freeBytes(),nativeDescendantClosureVerified:false };
   } catch (error) { return { disposition: 'deferred', reason: error.scratchReason || 'scratch-cleanup-unavailable' }; }
   finally { if (release) release(); }
+}
+// Preflight before the upload journal. Allocation still repeats all checks.
+function checkStagingUploadCapacity() {
+  const home = os.homedir(), root = path.join(home, '.aglit-ai/pipelines/release-artifacts/.ios-upload-scratch');
+  if (absent(root)) return;
+  const deadline = Date.now() + 45000;
+  files.directory(home); files.directory(path.dirname(root)); files.directory(root, true);
+  const release = lockRoot(root, deadline);
+  try {
+    let usage = inspectRoot(root, deadline);
+    const full = () => usage.pending >= LIMIT.pending || usage.payloadBytes >= LIMIT.pendingBytes;
+    if (!full()) return;
+    const success = usage.resumable[0], candidate = success || usage.expired[0];
+    if (candidate) {
+      const result = reconcileCapsule(root, candidate, machine(home, deadline), false, deadline, !success);
+      console.log('Staging scratch preflight', result.disposition, result.reason);
+      usage = inspectRoot(root, deadline);
+    }
+    need(!full(), 'ios-upload-scratch-admission-scratch-pending-capacity');
+  } finally { release(); }
 }
 async function prepareUploadScratch({ sourceRoot }) {
   const deadline = Date.now() + 45000, home = os.homedir(); let release;
@@ -254,7 +301,7 @@ async function prepareUploadScratch({ sourceRoot }) {
   } catch (error) { fail(`ios-upload-scratch-admission-${error.scratchReason || 'unavailable'}`); }
   finally { if (release) release(); }
 }
-module.exports = { prepareUploadScratch, collectUploadScratch };
+module.exports = { prepareUploadScratch, collectUploadScratch, checkStagingUploadCapacity };
 if(require.main===module){
   if(process.argv.length!==3||process.argv[2]!=='--collect'){console.error('Exact original scratch collection required');process.exitCode=2;}
   else console.log(JSON.stringify(collectUploadScratch()));

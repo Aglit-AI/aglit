@@ -114,13 +114,41 @@ export async function holdControllerGenerationFiles(candidate:ControllerCandidat
 
 /** Source Dev uses the same separate scheduler process, but its own profile and
  * compiled worker closure. It cannot adopt installed release state or grants. */
-function developmentRoot(): string {
+// Every controller refresh verifies the original Dev executable. Reading a
+// full Electron binary synchronously blocked chat and desktop events even on
+// an idle device. Bound each chunk and verify the open file and path before
+// accepting the digest. Never reuse a verification across refreshes.
+async function verifyDevelopmentExecutable(executable: string, expected: string): Promise<void> {
+ const file=await fs.promises.open(executable,'r');
+ try {
+  const before=await file.stat({bigint:true});
+  if(!before.isFile())throw Error('Original source development runtime required.');
+  const hash=crypto.createHash('sha256');
+  const chunk=Buffer.allocUnsafe(512*1024);
+  for(;;){
+   const {bytesRead}=await file.read(chunk,0,chunk.length,null);
+   if(!bytesRead)break;
+   hash.update(chunk.subarray(0,bytesRead));
+  }
+  const after=await fs.promises.lstat(executable,{bigint:true});
+  if(!after.isFile()||before.dev!==after.dev||before.ino!==after.ino||
+     before.size!==after.size||before.mtimeNs!==after.mtimeNs||before.ctimeNs!==after.ctimeNs||
+     hash.digest('hex')!==expected)throw Error('Original source development runtime required.');
+ } finally {await file.close();}
+}
+
+async function developmentRoot(): Promise<string> {
  const {app}=require('electron') as typeof import('electron');
  const receipt=require('../../../../shared/computer-use-development.cjs').readComputerUseDevelopment();
  if(!app||app.isPackaged||process.env.NODE_ENV!=='development'||!receipt||
-    fs.realpathSync(process.execPath)!==receipt.executable||
-    crypto.createHash('sha256').update(fs.readFileSync(receipt.executable)).digest('hex')!==receipt.sha256)
+    fs.realpathSync(process.execPath)!==receipt.executable)
   throw Error('Original source development runtime required.');
+ await verifyDevelopmentExecutable(receipt.executable,receipt.sha256);
+ const currentReceipt=require('../../../../shared/computer-use-development.cjs').readComputerUseDevelopment();
+ if(!currentReceipt||currentReceipt.root!==receipt.root||currentReceipt.profile!==receipt.profile||
+    currentReceipt.executable!==receipt.executable||currentReceipt.sha256!==receipt.sha256||
+    fs.realpathSync(process.execPath)!==receipt.executable)
+  throw Error('Original source development runtime changed.');
  // Electron may expose its internal bootstrap as require.main. Only loaded
  // CommonJS ancestry identifies this occurrence; source-app/package.json may
  // already select the next generation while the current parent is still busy.
@@ -206,7 +234,7 @@ async function holdReusedDevelopmentController(candidate:ControllerCandidate,act
 }
 
 export async function holdDevelopmentControllerGenerationFiles(candidate:ControllerCandidate,developmentAuthority?:string,desktopDevStateRoot?:string) {
- const executingRoot=developmentAuthority??developmentRoot(),root=fs.realpathSync(candidate.root);
+ const executingRoot=developmentAuthority??await developmentRoot(),root=fs.realpathSync(candidate.root);
  let selectionCustody: {assertCurrent():void;close():Promise<void>|void}|undefined;
  try {
   if(root!==executingRoot) {
@@ -301,9 +329,10 @@ export async function qualifyResidentControllerCandidate(candidate:ControllerCan
 }
 
 export async function getDevelopmentControllerCandidate():Promise<ControllerCandidate> {
- const root=developmentRoot();
+ const root=await developmentRoot();
  const candidate={root,manifest:validateManifest(boundedJson(path.join(root,'pipeline-controller-manifest.json')))};
- const custody=await holdDevelopmentControllerGenerationFiles(candidate);
+ // No asynchronous boundary separates the verified root and this admission.
+ const custody=await holdDevelopmentControllerGenerationFiles(candidate,root);
  try{verifyManifest(root,candidate.manifest,{nativeCustody:custody});return candidate;}
  finally{await custody.close();}
 }

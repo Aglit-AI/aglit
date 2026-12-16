@@ -289,6 +289,12 @@ html .tour-dialog-phone, html .tour-dialog-proof { background: var(--aglit-color
 .home-page .home-demo-request-surface .text-black { color: var(--aglit-color-text); }
 .home-page .aglit-auth-surface [class*='border-black'] { border-color: var(--aglit-color-border); }
 .home-page .aglit-auth-surface [class*='text-black/'] { color: var(--aglit-color-secondary); }
+.home-page .aglit-auth-surface input[type='email'] { border-color: var(--aglit-color-secondary); }
+.home-page .aglit-auth-surface input::placeholder { color: var(--aglit-color-secondary); opacity: 1; }
+.home-page .aglit-auth-surface :is(input, button, a):focus-visible {
+  outline: 2px solid var(--aglit-color-text);
+  outline-offset: 2px;
+}
 /* The shared auth header paints its own standalone-page background (black
    in dark appearance). Inside this surface it takes the surface color so the
    card reads as one panel instead of a black box on gray. */

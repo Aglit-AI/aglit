@@ -57,7 +57,7 @@ export function buildLegacyTeamWelcomeEmail(
   const teamName = escapeMarkdown(team.teamName);
   const appOrigin = getAppBaseUrl({ ENVIRONMENT: environment?.trim().toLowerCase() });
   const acceptUrl = new URL('/invitations/' + encodeURIComponent(team.teamId), appOrigin).href;
-  const markdown = `${inviter} invited you to join **${teamName}** on Aglit.\n\nSelect **Accept invitation**, then sign in with the email address that received this invitation. You can review the team before accepting. No work starts on a team computer until you accept.\n\nTo access the team, you’ll also need a one-time access code. Ask a team member who has access to one of the team’s devices to share the code displayed there.\n\nQuestions about this invitation? Reply to this email.\n\nGet the Aglit app: [iPhone](https://apps.apple.com/us/app/aglit-ai/id6754395814) or [Android](https://play.google.com/store/apps/details?id=ai.aglit.mobile).`;
+  const markdown = `${inviter} invited you to join **${teamName}** on Aglit.\n\nSelect **Accept invitation**, then sign in with the email address that received this invitation. You can review the team before accepting. No work starts on a team computer until you accept.\n\nTo access the team, you’ll also need a one-time access code. Ask a team member who has access to one of the team’s devices to share the code displayed there.\n\nQuestions about this invitation? Reply to this email.`;
   return formatTeamWelcomeEmail(team, member.email, team.managerEmail, markdown, `\nReply to: ${team.managerEmail}`, {
     agentName: team.teamName,
     subject: `You’re invited to join ${safeName(team.teamName)} on Aglit`,

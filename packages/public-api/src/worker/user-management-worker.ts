@@ -14,6 +14,7 @@ import { isDeviceHeartbeat } from './device-telemetry';
 import { accountLoginAllowed } from './account-login-access';
 import { createPublicKey, createHash } from 'node:crypto';
 import { accountTeamDirectory, accountTeams, computerTransferDirectory, defaultAccountTeam, type TeamDefinition } from './team-access-catalog';
+import { cancelStripeForDeletion } from './stripe-web-billing';
 import { hostedRelayDesktopConnected, updateHostedRelayEnrollment, type HostedRelayBindings } from './remote-access/hosted-relay-routing';
 import { registeredTailscaleOrigin, type PrivateDeviceTransportEnv } from './remote-access/private-device-transport';
 import { extractBearerCredential } from './bearer-credential';
@@ -3471,7 +3472,7 @@ app.post('/auth/email/demo-eligibility', async c => {
 // POST /auth/email/verify-code - Verify one-time code and create a user session
 app.post('/auth/email/verify-code', async c => {
   try {
-    const requestBody = (await c.req.json().catch(() => ({}))) as { email?: string; code?: string; computerId?: string };
+    const requestBody = (await c.req.json().catch(() => ({}))) as { email?: string; code?: string; computerId?: string; signupDeclaration?: unknown };
     if (requestBody.computerId !== undefined && !isComputerId(requestBody.computerId))
       return c.json({ error: 'Invalid computer identity' }, 400);
     const normalizedEmail = normalizeEmailAddress(requestBody.email);
@@ -3517,6 +3518,9 @@ app.post('/auth/email/verify-code', async c => {
     let user = await userService.getUserByEmail(normalizedEmail);
     if (user?.provider === 'oidc') return c.json({error:'explicit_account_link_required'},409);
     if (!user) {
+      if (requestBody.signupDeclaration !== 'age-and-terms-2026-12-14') {
+        return c.json({ error: 'signup_declaration_required', message: 'Confirm your age and the current Terms in the latest Aglit app to create an account.' }, 400);
+      }
       const names = deriveEmailLoginNames(normalizedEmail);
       const createResult = await userService.createUser(
         {
@@ -3527,7 +3531,8 @@ app.post('/auth/email/verify-code', async c => {
         },
         'email' as User['provider'],
         `email_${crypto.randomUUID()}`,
-        true
+        true,
+        requestBody.signupDeclaration
       );
       user = createResult.user;
       sendServerFunnelEvent(c, 'sign_up', { method: 'email', on_computer: Boolean(requestBody.computerId) });
@@ -3586,6 +3591,7 @@ app.post('/auth/email/verify-code', async c => {
 app.post('/create-with-oauth', async c => {
   try {
     const requestBody = (await c.req.json().catch(() => ({}))) as CreateUserWithOAuthRequest & {
+      signupDeclaration?: unknown;
       // Additional fields for code exchange flow
       authorizationCode?: string;
       accessToken?: string;
@@ -4310,6 +4316,9 @@ app.post('/create-with-oauth', async c => {
     if (user?.provider === 'oidc') return c.json({error:'explicit_account_link_required'},409);
 
     if (!user) {
+      if (requestBody.signupDeclaration !== 'age-and-terms-2026-12-14') {
+        return c.json({ error: 'signup_declaration_required', message: 'Confirm your age and the current Terms in the latest Aglit app to create an account.' }, 400);
+      }
       // Create new user
       infoLog(`🔍 [Hono] Creating new user with externalId=${userId}, provider=${provider}`);
       const createResult = await userService.createUser(
@@ -4321,7 +4330,8 @@ app.post('/create-with-oauth', async c => {
         },
         provider,
         userId,
-        authenticated.emailVerified === true
+        authenticated.emailVerified === true,
+        requestBody.signupDeclaration
       );
       user = createResult.user;
       sendServerFunnelEvent(c, 'sign_up', { method: String(provider), on_computer: Boolean(c.env.__aglitNativeBuiltin?.computerId ?? requestBody.computerId) });
@@ -5381,6 +5391,33 @@ app.get('/me', requireAuth, async c => {
   });
 });
 
+// Export only the caller's account fields. Device sessions and impersonation
+// cannot download a person's account, even when they can read /me.
+app.get('/me/export', requireAuth, async c => {
+  c.header('Cache-Control', 'private, no-store');
+  const actor = c.get('authenticatedUser');
+  if (!actor || !hasHumanAccountSession(c)) {
+    return c.json({ error: 'Sign in on your own device to export your account.' }, 403);
+  }
+  const service = c.get('userService') as UserInformationService;
+  const { user } = await service.getUser(actor.id);
+  if (user.id !== actor.id) return c.json({ error: 'Account unavailable' }, 403);
+  const { userId, email, firstName, lastName, createdAt, updatedAt, provider,
+    plan, planExpirationDate, isAutomaticRenewalDisabled } = user;
+  const receipt = Reflect.get(user, 'signupAcceptance');
+  c.header('Content-Disposition', 'attachment; filename="aglit-account.json"');
+  return c.json({
+    exportedAt: new Date().toISOString(),
+    profile: { userId, email, firstName, lastName, createdAt, updatedAt, provider,
+      plan, planExpirationDate, isAutomaticRenewalDisabled },
+    signupAcceptance: receipt ? {
+      termsVersion: receipt.termsVersion,
+      ageAffirmed: receipt.ageAffirmed,
+      acceptedAt: receipt.acceptedAt,
+    } : null,
+  });
+});
+
 // GET /me/demo-eligibility - Check whether current user is eligible for instant demo access
 app.get('/me/demo-eligibility', requireAuth, async c => {
   const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
@@ -5420,8 +5457,9 @@ const handleAccountDeletion = async (c: WorkerContext) => {
     const authService = c.get('authService') as AuthorizationService;
     const sessionId = c.get('sessionId') as string | null;
 
+    let account;
     try {
-      await userService.getUser(authenticatedUser.id);
+      account = (await userService.getUser(authenticatedUser.id)).user;
     } catch (error) {
       if (error instanceof Error && error.message.includes('not found')) {
         return c.json(
@@ -5436,13 +5474,21 @@ const handleAccountDeletion = async (c: WorkerContext) => {
     }
 
     let remoteAccessRevoked = false;
+    let subscriptionCancelled = false;
     try {
-      const existingTunnel = await c.env.USER_TUNNELS.get(authenticatedUser.id);
-      await c.env.USER_TUNNELS.delete(authenticatedUser.id);
+      subscriptionCancelled = await cancelStripeForDeletion(c.env, authenticatedUser.id, account.stripeWebBilling);
+      const record = await c.env.USER_TUNNELS.get<UserTunnelRecord>(authenticatedUser.id, 'json');
+      // Retain the device list until all dependent cleanup succeeds so a retry can finish.
+      for (const device of record?.devices ?? []) {
+        await updateHostedRelayEnrollment(c.env, device.deviceId, authenticatedUser.id, null);
+        await deleteDemoSubdomainRegistrationByHash(c.env, device.deviceId);
+      }
       await syncDemoSubdomainRegistration(c.env, authenticatedUser, null);
-      remoteAccessRevoked = !!existingTunnel;
-    } catch (error) {
-      console.error('Account deletion remote access cleanup error:', error);
+      await deleteScopedRemoteDevicesForUserRecord(c.env, authenticatedUser, record);
+      await c.env.USER_TUNNELS.delete(authenticatedUser.id);
+      remoteAccessRevoked = !!record;
+    } catch {
+      return c.json({ error: 'Account deletion incomplete. Billing or remote access may already have changed. Retry deletion.' }, 503);
     }
 
     const deletionResult = await userService.deleteUser(authenticatedUser.id);
@@ -5457,6 +5503,7 @@ const handleAccountDeletion = async (c: WorkerContext) => {
         'Your account has been deleted. Cancel any subscription separately in the App Store or Google Play to stop future billing.',
       deletedUserId: deletionResult.deletedUserId,
       subscriptionCancellationScheduled: false,
+      subscriptionCancelled,
       remoteAccessRevoked,
     });
   } catch (error) {

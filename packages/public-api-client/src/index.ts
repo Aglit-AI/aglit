@@ -402,7 +402,8 @@ export type PublicApiRoutes = GeneratedPublicApiRoutes;
 
 export type PublicApiRoutePath = keyof PublicApiRoutes;
 type SchemaPublicApiClientRoutePath = PublicApiRoutePath;
-export type PublicApiRouteInput<Path extends PublicApiRoutePath> = PublicApiRoutes[Path]['input'];
+export type PublicApiRouteInput<Path extends PublicApiRoutePath> = PublicApiRoutes[Path]['input'] &
+  (Path extends '/auth/email/verify-code' | '/users/create-with-oauth' ? { signupDeclaration?: string } : unknown);
 export type PublicApiRouteOutput<Path extends PublicApiRoutePath> = PublicApiRoutes[Path]['output'];
 
 type RouteSpec<Path extends PublicApiRoutePath> = {
@@ -600,6 +601,7 @@ const routeSpecOverrides: RouteSpecOverrides = {
     buildJsonBody: (input: PublicApiRouteInput<'/auth/email/verify-code'>) => ({
       email: input.email,
       code: input.code,
+      ...(input.signupDeclaration ? { signupDeclaration: input.signupDeclaration } : {}),
     }),
   },
   '/demo-requests': {

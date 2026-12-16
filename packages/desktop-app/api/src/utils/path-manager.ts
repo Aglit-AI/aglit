@@ -70,6 +70,18 @@ function isUsableNodeBinary(candidatePath: string): boolean {
   }
 }
 
+// Codex resolves the same executable and hook directory while preparing the
+// manifest and again at launch. Windows can reassign a short name when a
+// directory is replaced, so check both names on disk before reusing an alias.
+const windowsShortPaths = new Map<string, string>();
+function resolvesToOriginalPath(original: string, alias: string): boolean {
+  try {
+    return fs.realpathSync.native(original) === fs.realpathSync.native(alias);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * On Windows, convert a path to its 8.3 short format to avoid issues with spaces.
  * This is important when the path will be used by external tools (like provider CLIs)
@@ -86,6 +98,12 @@ function getWindowsShortPath(longPath: string): string {
     return longPath;
   }
 
+  const cached = windowsShortPaths.get(longPath);
+  if (cached) {
+    if (resolvesToOriginalPath(longPath, cached)) return cached;
+    windowsShortPaths.delete(longPath);
+  }
+
   try {
     // Use cmd /c to get the short path via Windows command
     // "for %I in ("path") do @echo %~sI" returns the short path
@@ -97,7 +115,15 @@ function getWindowsShortPath(longPath: string): string {
     });
 
     const shortPath = result.trim();
-    if (shortPath && fs.existsSync(shortPath)) {
+    if (shortPath && resolvesToOriginalPath(longPath, shortPath)) {
+      if (shortPath !== longPath && path.isAbsolute(longPath)) {
+        // Session homes are unique. Bound the number retained by a long-lived app.
+        if (windowsShortPaths.size >= 128) {
+          const oldest = windowsShortPaths.keys().next();
+          if (!oldest.done) windowsShortPaths.delete(oldest.value);
+        }
+        windowsShortPaths.set(longPath, shortPath);
+      }
       verboseLog(
         `[PathManager] Converted long path to short path: "${longPath}" -> "${shortPath}"`
       );

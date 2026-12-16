@@ -153,6 +153,7 @@ async function main(action){
   console.log('Resuming confirmed staging upload without rebuilding or uploading again');
  }else{
   const existing=await client.get('/builds?filter[app]='+appId+'&filter[version]='+receipt.build+'&limit=200');if(!Array.isArray(existing.data)||existing.data.length)throw Error('Staging build collision or unconfirmed inventory');
+  require('../../../scripts/deploy/ios-upload-scratch.cjs').checkStagingUploadCapacity();
   state={phase:'upload-starting',source:context.source,run:context.run,sha256:receipt.sha256};writeNew(journal,state);
   try{await timed('upload',()=>native.uploadToAppStore(receipt.ipa));state.phase='upload-command-succeeded';}catch(e){state.phase='upload-failed-or-uncertain';throw e;}finally{fs.writeFileSync(journal,JSON.stringify(state,null,2),{mode:0o600});}
  }

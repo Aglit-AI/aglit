@@ -21,12 +21,12 @@ rejects altool error markers itself. Its returned environment contains only
 `complete` returns `{ disposition, reason, evidence }`, with `disposition` equal to
 `removed`, `deferred` or `preserved`. Cleanup deferral must not change an otherwise
 verified successful upload into an unresolved upload checkpoint or cause another
-upload. A failed or unverified upload retains its scratch. Admission can fail
+upload. A failed or unverified upload initially retains its scratch. Admission can fail
 before altool starts when identity, source provenance, bounded inventory or
 pending capacity cannot be established.
 
 Each private unpredictable scope is under
-`~/.aglit-ai/release-artifacts/.ios-upload-scratch/<uuid>/work`. Its private audit
+`~/.aglit-ai/pipelines/release-artifacts/.ios-upload-scratch/<uuid>/work`. Its private audit
 capsule is created before child scratch allocation. The record binds the original
 source checkout root and revision, UID, native process occurrence, hardware UUID,
 stable APFS Data volume UUID, helper digest and created directory identity. It
@@ -40,7 +40,16 @@ are preserved. A bound stops further allocation; no evidence is silently pruned.
 The audit count and byte limits are deliberate admission stops, not unlimited
 retention or authority to discard previous records.
 
-After success, cleanup requires the child PID to be absent, complete bounded
+Before creating the upload journal, internal Staging checks capacity under
+the admission lock. At capacity it first tries a successful scope. Only when
+none is available may it reclaim one operator-staging analyzer cache after
+30 days. This requires a recorded exit 1 without a signal or spawn error,
+the original terminal digest and exactly one generated analyzer ZIP with all
+file timestamps inside that operation. The audit record retains the failure.
+Interrupted uploads, ambiguous zero exits and other payloads stay put.
+Allocation repeats the capacity checks. Existing upload journals are unchanged.
+
+Cleanup requires the child PID to be absent, complete bounded
 native process and `lsof` cwd/open/mapped-file inventories, no remaining relevant
 altool/Transporter process and unchanged device/work ownership. It freezes a full
 content-hashed per-file intent before unlinking. Each file is rehashed through a

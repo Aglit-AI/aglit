@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Keyboard, Platform } from 'react-native';
+import { Alert, Keyboard, Platform } from 'react-native';
 import { GoogleSignin, statusCodes } from '@react-native-google-signin/google-signin';
 import * as AppleAuthentication from 'expo-apple-authentication';
 import * as Linking from 'expo-linking';
@@ -168,6 +168,17 @@ const parseGoogleSignInResult = (value: unknown): GoogleSignInResult => {
     isCancelled: signInType === 'cancelled',
   };
 };
+
+async function mobileSignupDeclaration() {
+  const accepted = await new Promise<boolean>(resolve => Alert.alert(
+    'Age and agreement', 'I am at least 13, meet the local minimum age (16 where required in the EU), and have parental permission if below the age of majority. I agree to https://aglit.ai/terms/ and acknowledge https://aglit.ai/privacy/.',
+    [{ text: 'Cancel', style: 'cancel', onPress: () => resolve(false) },
+     { text: 'Agree and continue', onPress: () => resolve(true) }],
+    { cancelable: true, onDismiss: () => resolve(false) }
+  ));
+  if (!accepted) throw new Error('Sign-in cancelled.');
+  return 'age-and-terms-2026-12-14';
+}
 
 export function useMobileAuthSignIn(props: any) {
   const {
@@ -417,6 +428,7 @@ export function useMobileAuthSignIn(props: any) {
       setAuthError(null);
       setIsSigningIn(true);
       const payload = await fetchEmailAuth('/auth/email/verify-code', {
+        signupDeclaration: await mobileSignupDeclaration(),
         email: normalizedEmail,
         code: normalizedCode,
       });
@@ -502,6 +514,7 @@ export function useMobileAuthSignIn(props: any) {
       }
     ) => {
       const oauthRequest: Record<string, unknown> = {
+        signupDeclaration: await mobileSignupDeclaration(),
         provider: 'google',
         authorizationCode,
         oauthClientId: GOOGLE_LOGIN_WEB_CLIENT_ID,
@@ -561,6 +574,7 @@ export function useMobileAuthSignIn(props: any) {
   const finalizeWithGoogleNativeLoginCredential = useCallback(
     async (credentials: GoogleNativeLoginCredential) => {
       const oauthRequest: Record<string, unknown> = {
+        signupDeclaration: await mobileSignupDeclaration(),
         provider: 'google',
         loginIdentityToken: credentials.loginIdentityToken,
       };
@@ -622,6 +636,7 @@ export function useMobileAuthSignIn(props: any) {
   const finalizeWithFacebookAuthorizationCode = useCallback(
     async (authorizationCode: string) => {
       const oauthRequest: Record<string, unknown> = {
+        signupDeclaration: await mobileSignupDeclaration(),
         provider: 'facebook',
         authorizationCode,
         redirectUri: facebookOauthRedirectUri,
@@ -700,6 +715,7 @@ export function useMobileAuthSignIn(props: any) {
       apiBaseUrlOverride?: string;
     }) => {
       const exchangeApiBaseUrl = params.apiBaseUrlOverride?.trim() || apiBaseUrl;
+      const signupDeclaration = await mobileSignupDeclaration();
       const exchangeResponse = await fetchWithRetry(
         resolvePublicApiUrl(
           '/users/create-with-oauth',
@@ -716,6 +732,7 @@ export function useMobileAuthSignIn(props: any) {
           headers: { 'Content-Type': 'application/json', ...buildAuthHeaders() },
           credentials: 'include',
           body: JSON.stringify({
+            signupDeclaration,
             provider: 'x',
             oauthToken: params.oauthToken,
             oauthVerifier: params.oauthVerifier,
@@ -789,6 +806,7 @@ export function useMobileAuthSignIn(props: any) {
       apiBaseUrlOverride?: string;
     }) => {
       const exchangeApiBaseUrl = params.apiBaseUrlOverride?.trim() || apiBaseUrl;
+      const signupDeclaration = await mobileSignupDeclaration();
       const exchangeResponse = await fetchWithRetry(
         resolvePublicApiUrl(
           '/users/create-with-oauth',
@@ -805,6 +823,7 @@ export function useMobileAuthSignIn(props: any) {
           headers: { 'Content-Type': 'application/json', ...buildAuthHeaders() },
           credentials: 'include',
           body: JSON.stringify({
+            signupDeclaration,
             provider: 'x',
             authorizationCode: params.authorizationCode,
             redirectUri: xOauthRedirectUri,
@@ -881,6 +900,7 @@ export function useMobileAuthSignIn(props: any) {
       lastName?: string;
     }) => {
       const oauthRequest: Record<string, unknown> = {
+        signupDeclaration: await mobileSignupDeclaration(),
         provider: 'apple',
         identityToken: params.identityToken,
         authorizationCode: params.authorizationCode,

@@ -102,12 +102,14 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog<TPa
   companyLogoSrc = null,
   companyName,
 }: CompanyEmailLoginDialogProps<TPayload>) {
+  const [affirmed, setAffirmed] = useState(false);
   const [validating, setValidating] = useState(false);
   const [requestingCode, setRequestingCode] = useState(false);
   const [codeSent, setCodeSent] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [email, setEmail] = useState('');
   const [verificationCode, setVerificationCode] = useState('');
+  const emailInputId = useId();
   const verificationCodeInputId = useId();
   const onDialogShownRef = useRef(onDialogShown);
   const wasOpenRef = useRef(false);
@@ -131,6 +133,7 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog<TPa
       return;
     }
     wasOpenRef.current = false;
+    setAffirmed(false);
     attemptRef.current += 1;
     setRequestingCode(false);
     setValidating(false);
@@ -147,6 +150,7 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog<TPa
         return { ok: false, message: 'Email is required.' };
       }
 
+      if (!affirmed) return { ok: false, message: 'Confirm your age and agreement before continuing.' };
       setRequestingCode(true);
       setError(null);
       const attempt = ++attemptRef.current;
@@ -177,7 +181,7 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog<TPa
         if (attempt === attemptRef.current) setRequestingCode(false);
       }
     },
-    [onGoogleSignIn, onRequestCode]
+    [affirmed, onGoogleSignIn, onRequestCode]
   );
 
   const verifyCode = useCallback(
@@ -194,6 +198,7 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog<TPa
         };
       }
 
+      if (!affirmed) return { ok: false, message: 'Confirm your age and agreement before continuing.' };
       setValidating(true);
       setError(null);
       const attempt = ++attemptRef.current;
@@ -218,7 +223,7 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog<TPa
         if (attempt === attemptRef.current) setValidating(false);
       }
     },
-    [onSuccess, onVerifyCode]
+    [affirmed, onSuccess, onVerifyCode]
   );
 
   const handleSubmit = useCallback(
@@ -274,8 +279,19 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog<TPa
       <form onSubmit={handleSubmit} className={`space-y-4 ${contentClassName}`.trim()}>
         {emailPromptText && <p className="text-sm leading-relaxed text-black/65">{emailPromptText}</p>}
 
+        <div lang="en" className="space-y-2 text-sm text-black">
+          <a className="underline" href="https://aglit.ai/terms/" target="_blank" rel="noopener noreferrer">Terms of Service</a>
+          {' and '}
+          <a className="underline" href="https://aglit.ai/privacy/" target="_blank" rel="noopener noreferrer">Privacy Policy</a>
+          <label className="flex items-start gap-2">
+            <input type="checkbox" required checked={affirmed} disabled={validating || requestingCode}
+              onChange={event => setAffirmed(event.target.checked)} className="mt-1 shrink-0" />
+            I am at least 13 and meet the local minimum age (16 where required in the EU).
+            I have parental permission if below the age of majority, agree to the Terms and acknowledge the Privacy Policy.
+          </label>
+        </div>
         {error ? (
-          <div className="rounded-lg border border-red-200 bg-red-50 p-3">
+          <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3">
             <div className="flex items-center gap-2 text-red-700">
               <AlertTriangle size={16} />
               <span className="text-sm font-medium">{error}</span>
@@ -285,13 +301,16 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog<TPa
 
         <div className="space-y-3">
           <div className="space-y-2">
-            <label className="block text-sm font-medium text-black/70">{emailLabel}</label>
+            <label htmlFor={emailInputId} className="block text-sm font-medium text-black/70">{emailLabel}</label>
             <div className="flex flex-col gap-2 sm:flex-row">
               <input
+                id={emailInputId}
                 type="email"
+                required
+                autoComplete="email"
                 placeholder={emailPlaceholder}
                 value={email}
-                onChange={event => setEmail(event.target.value)}
+                onChange={event => { setEmail(event.target.value); setAffirmed(false); setCodeSent(false); setVerificationCode(''); }}
                 onKeyDown={handleEmailKeyDown}
                 className="min-w-0 flex-1 rounded-lg border border-black/15 bg-white px-3 py-2 text-sm text-black placeholder-black/35 focus:border-black/35 focus:outline-none focus:ring-2 focus:ring-black/10"
                 autoFocus

@@ -57,15 +57,40 @@ export type ModelUsageRow = {
   providerCostUsd?: number | null;
 };
 
+// Standard USD per million [input, cached input, output]. https://developers.openai.com/api/docs/pricing/
 export const USD_PER_MILLION_TOKENS: ReadonlyMap<string, readonly [number, number, number]> = new Map([
+  ['gpt-6.3-astra', [8, 0.40, 40]],
+  ['gpt-6.2-astra', [8, 0.40, 40]],
   ['gpt-6.2-sol', [2, 0.10, 10]],
   ['gpt-6.1-sol', [2, 0.10, 10]],
+  ['gpt-6.1-terra', [1, 0.05, 5]],
+  ['gpt-6-astra', [10, 1, 50]],
+  ['gpt-6-sol', [2, 0.20, 10]],
+  ['gpt-6-luna', [0.10, 0.01, 0.50]],
+  ['gpt-5.6-sol', [5, 0.50, 30]],
+  ['gpt-5.6-terra', [2, 0.20, 12]],
+  ['gpt-5.6-luna', [0.20, 0.02, 1.20]],
+  ['gpt-5.5', [5, 0.50, 30]],
   ['gpt-5.4', [2.50, 0.25, 15]],
   ['gpt-5.4-mini', [0.75, 0.075, 4.50]],
   ['gpt-5.4-nano', [0.20, 0.02, 1.25]],
   ['gpt-5.3-codex', [1.75, 0.175, 14]],
   ['gpt-5.2-codex', [1.75, 0.175, 14]],
+  ['gpt-5.2', [1.75, 0.175, 14]],
+  ['gpt-5.1-codex-max', [1.25, 0.125, 10]],
+  ['gpt-5.1-codex', [1.25, 0.125, 10]],
+  ['gpt-5.1-codex-mini', [0.25, 0.025, 2]],
+  ['gpt-5.1', [1.25, 0.125, 10]],
+  ['gpt-4.1', [2, 0.50, 8]],
+  ['gpt-4.1-mini', [0.40, 0.10, 1.60]],
+  ['gpt-4o', [2.50, 1.25, 10]],
+  ['gpt-4o-mini', [0.15, 0.075, 0.60]],
 ]);
+
+function modelRates(model: string) {
+  const id = model.trim().toLowerCase().replace(/^(?:openai|codex)\//, '').replace(/\s+/g, '-');
+  return USD_PER_MILLION_TOKENS.get(id.replace(/-\d{4}-\d{2}-\d{2}$/, ''));
+}
 
 export function summarizeModelUsage(rows: ModelUsageRow[]) {
   let inputTokens = 0;
@@ -83,7 +108,7 @@ export function summarizeModelUsage(rows: ModelUsageRow[]) {
       estimatedCostUsd += row.providerCostUsd;
       continue;
     }
-    const rates = row.model ? USD_PER_MILLION_TOKENS.get(row.model) : undefined;
+    const rates = row.model ? modelRates(row.model) : undefined;
     if (!rates) {
       costEstimateComplete = false;
       continue;

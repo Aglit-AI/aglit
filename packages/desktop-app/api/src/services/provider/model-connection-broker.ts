@@ -12,7 +12,7 @@ import { forwardSharedClaudeRequest, sharedClaudeRoute } from './claude-shared-p
 import { hasSourceDevelopmentModelCatalog } from '../../../source-development-model-catalog';
 import { codexCompactionEvents, codexCompactionHandoff, codexCompactionSummaryRequest, isCodexRemoteCompaction, readCodexCompactionSummary, recoverCodexCompactionInput, restoreCodexCompactionInput } from './codex-compaction-compat';
 
-const state = globalThis as typeof globalThis & { __aglitPrepareUserModelConnections?: () => Promise<void>; __aglitUserModelBrokerPreparationV1?: Promise<void>; __aglitUserModelBrokerV1?: { ownerId: string; sessionId: string; rejectedModels: Map<string, number>; close(): Promise<void> } };
+const state = globalThis as typeof globalThis & { __aglitMatchesOriginalCodex?: (ownerId: string, sessionId: string, id: string) => boolean; __aglitPrepareUserModelConnections?: (hint?: 'codex') => Promise<void>; __aglitUserModelBrokerPreparationV1?: Promise<void>; __aglitUserModelBrokerV1?: { ownerId: string; sessionId: string; rejectedModels: Map<string, number>; close(): Promise<void> } };
 const isTeamPoolConnectionId = (value: unknown): value is string => typeof value === 'string' && /^local:team-pool:[a-f0-9]{32}$/.test(value);
 const poolRouteUnavailable = (connectionId: string) => `Model Account Pool (${connectionId}) has no verified route for the requested model.`;
 const unavailableAccount = (message: string, connectionId?: string) => Object.assign(
@@ -21,14 +21,18 @@ const unavailableAccount = (message: string, connectionId?: string) => Object.as
 );
 export const hasUserModelConnectionBroker = () => Boolean(state.__aglitUserModelBrokerV1);
 /** Installed by native composition; request headers and environment claims cannot create it. */
-export function registerUserModelConnectionPreparation(prepare: () => Promise<void>) {
+export function registerUserModelConnectionPreparation(
+  prepare: (hint?: 'codex') => Promise<void>,
+  matchesOriginal?: typeof state.__aglitMatchesOriginalCodex,
+) {
+  state.__aglitMatchesOriginalCodex = matchesOriginal;
   state.__aglitPrepareUserModelConnections = prepare;
 }
-export async function prepareSelectedUserModelConnection(storage: FileStorageManager) {
+export async function prepareSelectedUserModelConnection(storage: FileStorageManager, hint?: 'codex') {
   // The verified private source entry already owns its loopback catalog binding.
   if (hasSourceDevelopmentModelCatalog()) return;
   if (state.__aglitPrepareUserModelConnections) {
-    await state.__aglitPrepareUserModelConnections();
+    await state.__aglitPrepareUserModelConnections(hint);
     await prepareUserModelConnectionBroker(storage);
   }
 }
@@ -46,9 +50,39 @@ export async function discoverExplicitModelRoute(storage: FileStorageManager, op
   const connectionId = options.useModelProxy && options.endpointId
     ? (/^(?:local|remote|account):/.test(options.endpointId) ? options.endpointId : 'local:custom:' + options.endpointId)
     : undefined;
+  // Check the preferred native account's actual catalog before enumerating
+  // peers. Never pass configuredCodexModel for discovery: that is an execution
+  // hint, not evidence that the account advertises this model.
+  if (options.useModelProxy && options.provider === 'codex' && (!connectionId || connectionId.startsWith('account:'))) {
+    const owner = await currentModelOwner(storage);
+    const preferred = connectionId ?? (await storage.modelConnections<{ preferred_connection_id: string | null }>(
+      'read', { ownerId: owner.ownerId })).preferred_connection_id;
+    if (!connectionId && isTeamPoolConnectionId(preferred)) {
+      const pool = await service.preferredTeamModel(preferred, options.model, options.provider);
+      if (pool) {
+        return { provider: options.provider, availableModels: [...new Set(pool.connections
+          .filter(c => c.id === preferred).flatMap(c => c.models.map(m => m.id)))].sort() } as const;
+      }
+    }
+    // An account key may belong to a different device or imported account.
+    // Never fetch the original CLI's catalog just to discover that mismatch.
+    if (preferred && (/^local:codex(?::[a-f0-9]{24})?$/.test(preferred) ||
+        state.__aglitMatchesOriginalCodex?.(owner.ownerId, owner.sessionId, preferred))) {
+      const localId = preferred.startsWith('account:') ? 'local:codex' : preferred;
+      const native = await service.snapshot(undefined, { connectionId: localId, provider: 'codex' }, { localOnly: true })
+        .catch(async () => { await service.assertCurrentOwner(); return undefined; });
+      const local = native?.connections.find(c => c.id === localId && c.available &&
+        (preferred === localId || (c.account_key && preferred === 'account:' + c.account_key)) &&
+        c.models.some(m => m.provider === 'codex' && m.id === options.model && m.transport === 'provider-credential'));
+      if (local && (connectionId || native?.preferred_connection_id === preferred) &&
+          selectModelConnection([local], localId, options.model).status === 'selected') {
+        return { provider: 'codex', availableModels: local.models.map(m => m.id).sort() } as const;
+      }
+    }
+  }
   // A pool's general catalog can omit models available through a model-specific route.
   const poolModel = isTeamPoolConnectionId(connectionId) ? options.model : undefined;
-  const snapshot = await service.snapshot(poolModel, connectionId ? { connectionId } : undefined,
+  const snapshot = await service.snapshot(poolModel, connectionId ? { connectionId, provider: options.provider } : undefined,
     { localOnly: !options.useModelProxy, preferRequestedModel: true });
   // A saved pool selection is explicit even when setup left the system endpoint
   // unset. Only that connection may use the preference during model discovery.
@@ -56,6 +90,21 @@ export async function discoverExplicitModelRoute(storage: FileStorageManager, op
   const eligible = snapshot.connections.filter(connection => connection.available &&
     (connectionId ? connection.id === connectionId || connection.connection_ids?.includes(connectionId)
       : selectModelConnection([connection], connection.id === preferred ? preferred : null).status === 'selected'));
+  // At startup the advertised catalog can predate the signed-in Codex account.
+  // On a miss, read only the saved on-device account. Do not infer support
+  // from the requested model or switch to an alternative account or pool.
+  if (options.provider === 'codex' && !connectionId && preferred &&
+      (preferred.startsWith('account:') || preferred === 'local:codex' || preferred.startsWith('local:codex:')) &&
+      !eligible.some(c => c.models.some(m => m.provider === 'codex' && m.id === options.model))) {
+    const current = await service.snapshot(undefined, { connectionId: preferred, provider: 'codex' },
+      { localOnly: true });
+    const saved = current.connections.find(c => c.id === preferred && c.available &&
+      c.models.some(m => m.provider === 'codex' && m.id === options.model && m.transport === 'provider-credential'));
+    if (saved && current.preferred_connection_id === preferred &&
+        selectModelConnection([saved], preferred, options.model).status === 'selected') {
+      eligible.push(saved);
+    }
+  }
   const availableModels = [...new Set(eligible.flatMap(connection => connection.models.map(model => model.id)))].sort();
   const providers = [...new Set(eligible.flatMap(connection => connection.models
     .filter(model => model.id === options.model && (!options.provider || model.provider === options.provider))
@@ -199,6 +248,10 @@ async function prepareUserModelConnectionBrokerNow(storage: FileStorageManager) 
     res.once('close',stop); lifetime.signal.addEventListener('abort',stop,{once:true});
     let result: Awaited<ReturnType<typeof service.dispatch>> | undefined;
     let scopedPoolId: string | undefined;
+    const receivedAt = performance.now();
+    let dispatchAt: number | undefined;
+    let headersAt: number | undefined;
+    let firstChunkAt: number | undefined;
     const timer = setInterval(()=>{void assertOwner().catch(stop)},1000);
     try {
       await assertOwner();
@@ -280,7 +333,9 @@ async function prepareUserModelConnectionBrokerNow(storage: FileStorageManager) 
         response = 'reason' in summary ? summary.upstream! : codexCompactionEvents(summary);
       } else {
         const request = {...body,input,...(connectionId ? {connection_id:connectionId} : {})};
+        dispatchAt = performance.now();
         result = await service.dispatch(request, caller.signal);
+        headersAt = performance.now();
         const recovered = await recoverCodexCompactionInput(result.response, input);
         if (recovered && !caller.signal.aborted) {
           await result.response.body?.cancel().catch(() => undefined);
@@ -305,7 +360,9 @@ async function prepareUserModelConnectionBrokerNow(storage: FileStorageManager) 
       res.writeHead(clientStatus,{'content-type':response.headers.get('content-type')??'application/json',
         ...(retryAfter && /^[\x20-\x7e]{1,64}$/.test(retryAfter) ? {'retry-after':retryAfter} : {})});
       if(!response.body)throw Error('Model response missing');
-      for await(const bytes of response.body as any){if(!res.write(bytes))await new Promise<void>((resolve,reject)=>{
+      for await(const bytes of response.body as any){
+        firstChunkAt ??= performance.now();
+        if(!res.write(bytes))await new Promise<void>((resolve,reject)=>{
         const done=()=>{res.off('drain',drain);res.off('close',close)},drain=()=>{done();resolve()},close=()=>{done();reject(Error('Closed'))};res.once('drain',drain);res.once('close',close);
       })}res.end();
     } catch (error) {
@@ -328,16 +385,30 @@ async function prepareUserModelConnectionBrokerNow(storage: FileStorageManager) 
           ? poolRouteUnavailable(scopedPoolId) : undefined;
         // A scoped pool with no eligible route has already exhausted pool resolution.
         // End this turn so the client does not retry the same selection as a transient outage.
-        const status = signInRequired ? 401 : poolFailure ? 422 : 503;
+        // A signed peer was explicitly refused. Replaying this same request as a
+        // transient outage cannot repair its device authorization.
+        const peerRefusal = /^Private device authentication denied \(HTTP 403: (device_forbidden_peer_(?:source_not_enrolled|target_not_enrolled|source_other_account|target_other_account|no_shared_team|signature))\)/.exec(message)?.[1];
+        const status = signInRequired ? 401 : poolFailure || peerRefusal ? 422 : 503;
         res.writeHead(status, headers);
         res.end(JSON.stringify({
           error: signInRequired ? 'Aglit account session expired. Sign in again to use your model accounts.'
             : accountBusy ? 'The Codex account is busy. Please retry.'
+            : peerRefusal ? `Aglit declined this computer's model connection (${peerRefusal}).`
             : poolFailure ?? 'Model connection unavailable',
         }));
       }
     }
-    finally{clearInterval(timer);caller.abort();res.off('close',stop);lifetime.signal.removeEventListener('abort',stop);await result?.release()}
+    finally {
+      clearInterval(timer);caller.abort();res.off('close',stop);lifetime.signal.removeEventListener('abort',stop);
+      if (dispatchAt !== undefined && (process.env.NODE_ENV === 'development' || process.env.AGLIT_DEV_SOURCE_API === '1')) {
+        const ms = (end?: number) => end === undefined ? -1 : Math.round(end - receivedAt);
+        if (headersAt === undefined || ms(headersAt) > 1000 || ms(firstChunkAt) > 2000) {
+          console.warn('[ModelBrokerTiming]', 'team=' + Boolean(scopedPoolId), 'prepareMs=' + ms(dispatchAt),
+            'headersMs=' + ms(headersAt), 'firstChunkMs=' + ms(firstChunkAt), 'totalMs=' + ms(performance.now()));
+        }
+      }
+      await result?.release();
+    }
   });
   server.on('upgrade', (req, socket, head) => {
     // Codex's OpenAI provider probes Responses WebSocket before using HTTP.

@@ -62,6 +62,8 @@ export interface ConfigParams {
   shareCodexHistoryIndex?: boolean;
   /** Backend-admitted original native provider identity; endpoint/auth still belong to the broker. */
   nativeHistoryModelProvider?: string;
+  /** Only for the live Aglit owner that registered this thread's dynamic tools. */
+  reuseResidentDynamicTools?: boolean;
   nativeHistoryModelBaseUrl?: string;
   /** Current runtime instructions delivered through the provider's developer channel. */
   developerInstructions?: string;
@@ -76,6 +78,8 @@ export interface ConfigParams {
 export interface HostConfigParams {
   shareCodexHistoryIndex?: boolean;
   nativeHistoryModelProvider?: string;
+  /** Keep a normal resume config ready if the original live thread cannot be retained. */
+  onColdResumeConfig?: (restore: () => void) => void;
   nativeHistoryModelBaseUrl?: string;
   /** Current runtime instructions delivered through the provider's developer channel. */
   developerInstructions?: string;

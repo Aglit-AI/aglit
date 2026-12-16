@@ -192,13 +192,21 @@ const PROJECT_INSTRUCTIONS_MAX_BYTES = 32 * 1024;
  * `--setting-sources ''` keeps user and project settings out of the run, which also drops the
  * project's CLAUDE.md. Codex reads AGENTS.md itself; give Claude the same standing policies.
  */
-function readProjectInstructions(workingDirectory: string | undefined): string {
+async function readProjectInstructions(workingDirectory: string | undefined): Promise<string> {
   if (!workingDirectory) return '';
   for (const name of PROJECT_INSTRUCTION_FILES) {
     try {
       const file = path.join(workingDirectory, name);
-      if (!fs.statSync(file).isFile()) continue;
-      const text = fs.readFileSync(file, 'utf8').slice(0, PROJECT_INSTRUCTIONS_MAX_BYTES).trim();
+      // The working directory can be a network share. Keep both reads off
+      // the main thread and stop after the original 32K character prefix.
+      if (!(await fs.promises.stat(file)).isFile()) continue;
+      let text = '';
+      const input = fs.createReadStream(file, { encoding: 'utf8', highWaterMark: PROJECT_INSTRUCTIONS_MAX_BYTES });
+      for await (const chunk of input) {
+        text += chunk;
+        if (text.length >= PROJECT_INSTRUCTIONS_MAX_BYTES) break;
+      }
+      text = text.slice(0, PROJECT_INSTRUCTIONS_MAX_BYTES).trim();
       if (text) return `PROJECT INSTRUCTIONS (${name} in the working directory ${workingDirectory}; relative links resolve there):\n\n${text}`;
     } catch {
       // No readable instructions file under this name.
@@ -227,7 +235,7 @@ export async function spawnClaudeCodeInvocation(options: ClaudeCodeInvocationOpt
     args.push('--mcp-config', mcpConfig, '--allowedTools', 'mcp__aglit__*');
   }
   if (options.model && /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(options.model)) args.push('--model', options.model);
-  const systemPrompt = [options.appendSystemPrompt?.trim(), readProjectInstructions(options.workingDirectory)].filter(Boolean).join('\n\n');
+  const systemPrompt = [options.appendSystemPrompt?.trim(), await readProjectInstructions(options.workingDirectory)].filter(Boolean).join('\n\n');
   if (systemPrompt) {
     // A file keeps long instructions out of the argument list.
     const promptFile = path.join(options.sessionPath, 'claude-code-system-prompt.md');
@@ -247,6 +255,7 @@ export async function spawnClaudeCodeInvocation(options: ClaudeCodeInvocationOpt
     env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = '1';
   }
   if (options.mcpServer) env.MCP_TOOL_TIMEOUT = '2147483647';
+  if (stoppingForUpdate) throw new Error('Desktop update is closing provider processes');
   const startedAt = Date.now();
   const child = spawn(cli.command, args, {
     cwd: options.workingDirectory, env,

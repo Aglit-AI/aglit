@@ -33,6 +33,7 @@ export const CLAUDE_SHARED_MAX_REQUEST_BYTES = 32 * 1024 * 1024;
 const RETRY_DELAYS_MS = [1500, 4000];
 /** Every message this module shows in a chat starts with this, so the chat can drop Claude Code's own prefix. */
 export const CLAUDE_SHARED_MESSAGE_PREFIX = 'Shared Claude account: ';
+export const CLAUDE_SHARED_SIGN_IN_REQUIRED = 'your Aglit sign-in on this computer has expired. Sign in again to use shared model accounts.';
 export const CLAUDE_POOL_UNAVAILABLE = 'The account pool is unavailable for this model right now.';
 const ANTHROPIC_ORIGIN = 'https://api.anthropic.com';
 const OAUTH_BETA = 'oauth-2025-04-20';
@@ -290,7 +291,7 @@ export async function forwardSharedClaudeRequest(req: IncomingMessage, res: Serv
       }
       if (!signIn && !pairing && !last) { if (await again()) continue; return; }
       await send(errorResponse(403, 'permission_error',
-        signIn ? 'your Aglit sign-in on this computer has expired. Sign in again to use shared model accounts.'
+        signIn ? CLAUDE_SHARED_SIGN_IN_REQUIRED
         : pairing ? `${await host()} no longer accepts this computer. Connect the two computers again in Aglit, or choose another model account for this chat.`
         : `${await host()} did not answer. ${check}, or choose another model account for this chat.`));
       return;

@@ -1,6 +1,14 @@
-import { useState } from 'react';
-import type { SessionPausedAction } from '@aglit-ai/types';
+import { ReplyAnnouncement } from '../components/chat/text/ReplyAnnouncement';
+import type { SessionConversation, SessionPausedAction } from '@aglit-ai/types';
+import { lazy, Suspense, useState } from 'react';
+import { pendingApprovalItems } from '../utils/pendingApprovalGroups';
+
 import { ApprovalCard } from '../components/approvals/ApprovalCard';
+import { OtherChatRequests } from '../components/approvals/OtherChatRequests';
+
+const Details = lazy(async () => ({
+  default: (await import('../components/chat/ToolDetailDialog')).ToolDetailDialog,
+}));
 
 /* The shared approval card in place in a chat window, on fixed data. */
 const screen = `data:image/svg+xml;utf8,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="800">
@@ -31,7 +39,55 @@ function Message({ from, children }: { from: 'you' | 'employee'; children: strin
   </div>;
 }
 
+// Fixed records only. The preview never sends a decision to a device.
+function MixedRequests() {
+  const [reply, setReply] = useState<number | null>(null);
+  const [detail, setDetail] = useState<SessionPausedAction | null>(null);
+  const sample = (id: string, command: string, time: number): SessionPausedAction => ({
+    ...terminalApproval, id, createdAt: new Date(Date.UTC(2026, 11, 14, 22, 30) + time),
+    tool: { ...terminalApproval.tool!, arguments: { command } },
+    approvalRequest: 'May I run ' + command + '?',
+  });
+  const ended = sample('ended', 'git status', 1000);
+  const live = sample('live', 'git diff --stat', 2000);
+  const items = pendingApprovalItems({
+    id: 'preview', employeeId: 'preview', pausedAction: ended,
+    pendingApprovals: [
+      { ...ended, executionDisconnected: true },
+      { ...live, id: 'unrelated', sessionId: 'another-chat' },
+      new URLSearchParams(window.location.search).get('ended') === 'all'
+        ? { ...live, executionDisconnected: true } : live,
+    ],
+  } as SessionConversation, { sessionId: 'preview', employeeId: 'preview' });
+  const noop = () => undefined;
+  return <main className="mx-auto max-w-lg space-y-4 p-4">
+    <h1 className="text-lg font-semibold">Approval preview</h1>
+    <p className="text-sm">Sample requests only. Decisions are disabled.</p>
+    {items.map(({ approval: request }, index) => <ApprovalCard key={request.id}
+      belowActions={index === 0 ? <OtherChatRequests current={request}
+        requests={items.map(item => item.approval)} /> : undefined}
+      approval={request} question={request.approvalRequest!} canDecide busy={null}
+      onApprove={noop} onReject={noop} onDetails={() => setDetail(request)} />)}
+    <button className="underline" type="button" onClick={() => setReply(Date.now())}>
+      Show sample reply
+    </button>
+    {reply && <p>Preview assistant · Cedar lantern</p>}
+    <ReplyAnnouncement sessionId="preview" visible messageKey={reply ? String(reply) : null}
+      timestamp={reply} finalText={reply ? 'Cedar lantern' : ''} author="Preview assistant" />
+    {detail && <Suspense fallback={<p>Loading details…</p>}>
+      <Details execution={null} pendingApproval={detail} sessionId={detail.sessionId}
+        employeeId={detail.employeeId} approvalRequest={detail.approvalRequest}
+        onClose={() => setDetail(null)} onApprove={noop} onReject={noop} />
+    </Suspense>}
+  </main>;
+}
+
 export default function ApprovalCardPreview() {
+  if (new URLSearchParams(window.location.search).get('case') === 'mixed') return <MixedRequests />;
+  return <SingleRequest />;
+}
+
+function SingleRequest() {
   const [state, setState] = useState<'pending' | 'approved' | 'rejected'>('pending');
   const [busy, setBusy] = useState<'approve' | 'reject' | null>(null);
   const decide = (action: 'approve' | 'reject') => {

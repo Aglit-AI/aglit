@@ -242,16 +242,53 @@ export class ModelConnectionService {
     };
   }
   private async state() { await this.deps.assertOwner(); return this.deps.state('read', { ownerId: this.deps.ownerId }); }
-  private async local(connectionId?: string, codexModel?: string, model?: string) {
+  private async local(connectionId?: string, codexModel?: string, model?: string, scopedProvider?: string) {
     await this.deps.assertOwner();
     const teamOnly = connectionId?.startsWith('local:team-pool:');
+    // A model-specific lookup for one named team pool does not need to
+    // discover every unrelated provider. Unscoped discovery, rotation and broad
+    // catalog reads still resolve all of their candidates.
+    const scoped = !!(teamOnly && model && scopedProvider);
+    const exact = scoped ? await this.deps.teamPool?.(connectionId, model) : undefined;
+    if (exact && exact.id === connectionId && exact.available && (exact.expiresAt ?? Infinity) > Date.now() &&
+        exact.models.some(entry => entry.id === model && entry.provider === scopedProvider)) {
+      await this.deps.assertOwner();
+      return [exact];
+    }
     const readLocal = this.readLocalAccounts(connectionId && !teamOnly ? [connectionId] : undefined, codexModel);
     const [values, teamPool] = await Promise.all([
       !connectionId || teamOnly ? readLocal.catch(async () => { await this.deps.assertOwner(); return []; }) : readLocal,
-      !connectionId || teamOnly ? this.deps.teamPool?.(connectionId, model) : undefined,
+      scoped ? exact : (!connectionId || teamOnly ? this.deps.teamPool?.(connectionId, model) : undefined),
     ]);
     await this.deps.assertOwner();
     return teamPool ? [...values, teamPool] : values;
+  }
+  private async dispatchAccounts(id: string | undefined, model: string) {
+    if (!id?.startsWith('local:team-pool:') || !this.deps.teamPool ||
+        coolingDown(this.deps.ownerId, id, model)) return this.local(id, undefined, model);
+    // Keep both independent grants for failover. Other providers matter only
+    // when the selected pool cannot serve this request or refuses it.
+    await this.deps.assertOwner();
+    const started = performance.now();
+    const [team, managed] = await Promise.all([
+      this.deps.teamPool(id, model),
+      this.readLocalAccounts([managedId]).catch(async () => { await this.deps.assertOwner(); return []; }),
+    ]);
+    await this.deps.assertOwner();
+    const elapsed = Math.round(performance.now() - started);
+    if (elapsed > 500 && (process.env.NODE_ENV === 'development' || process.env.AGLIT_DEV_SOURCE_API === '1'))
+      console.warn('[ModelPoolTiming]', 'resolveMs=' + elapsed);
+    if (team?.id === id && team.available && (team.expiresAt ?? Infinity) > Date.now() &&
+        team.models.some(m => m.id === model) && !coolingDown(this.deps.ownerId, id, model))
+      return [...managed.filter(account => account.id === managedId), team];
+    // A miss already exhausted the scoped lookup's retry budget. Reuse
+    // that result, including an absent pool, when expanding the candidates.
+    const alternatives = await this.readLocalAccounts().catch(async () => {
+      await this.deps.assertOwner();
+      return [];
+    });
+    await this.deps.assertOwner();
+    return team ? [...alternatives, team] : alternatives;
   }
   private async readLocalAccounts(connectionIds?: readonly string[], codexModel?: string, options?: { deviceOnly?: boolean }) {
     await this.deps.assertOwner();
@@ -285,11 +322,27 @@ export class ModelConnectionService {
       ...(connection.native_voice!==undefined?{native_voice:connection.native_voice}:{}),
       models:connection.models.map(model=>({id:model.id,name:model.name,provider:model.provider,transport:localAccountHandling(connection).transport}))};
   }
+  // A preference can be a pool even when the device has no explicit endpoint.
+  // Resolve the named model against current membership, never an inferred model.
+  async preferredTeamModel(id: string, model: string, provider: string): Promise<ModelConnectionSnapshot | undefined> {
+    if (!id.startsWith('local:team-pool:')) return;
+    try {
+      const view = await this.snapshot(model, { connectionId: id, provider });
+      if (view.preferred_connection_id !== id || view.selection.status !== 'selected' ||
+          view.selection.connection_id !== id || !view.connections.some(c => c.id === id && c.available &&
+            c.models.some(m => m.id === model && m.provider === provider))) return;
+      if ((await this.state()).preferred_connection_id === id) return view;
+    } catch { await this.deps.assertOwner(); }
+  }
   async snapshot(model?: string, routing?: { connectionId?: string; provider?: string; configuredCodexModel?: boolean }, options?: { localOnly?: boolean; preferRequestedModel?: boolean }): Promise<ModelConnectionSnapshot> {
     const state = await this.state();
     const explicitConnection = routing?.connectionId;
     const preferRequestedModel = options?.preferRequestedModel && !explicitConnection;
     const savedId = state.preferred_connection_id;
+    if (preferRequestedModel && !options?.localOnly && routing?.provider === 'codex' && model && savedId?.startsWith('local:team-pool:')) {
+      const selected = await this.preferredTeamModel(savedId, model, routing.provider);
+      if (selected) return selected;
+    }
     if (preferRequestedModel && routing?.configuredCodexModel && model &&
         (savedId?.startsWith('account:') || savedId === 'local:codex' || savedId?.startsWith('local:codex:'))) {
       // Resolve the saved native account before discovering alternatives. A
@@ -325,7 +378,8 @@ export class ModelConnectionService {
       if (pool) localViews.push(this.accountView(pool));
     } else {
       const local = requestedRemote ? [] : await this.local(routing && chosen?.startsWith('local:') ? chosen : undefined, codexModel,
-        model ?? (routing && chosen?.startsWith('local:team-pool:') ? '' : undefined));
+        model ?? (routing && chosen?.startsWith('local:team-pool:') ? '' : undefined),
+        explicitConnection ? routing?.provider : undefined);
       localViews = local.map(connection => this.accountView(connection));
     }
     const localAccount = routing && chosen?.startsWith('account:') &&
@@ -537,7 +591,7 @@ export class ModelConnectionService {
     if (chosen?.startsWith('remote:') && chosen.endsWith(':' + createHash('sha256').update('local:aglit-account-pool').digest('hex').slice(0,16))) throw unavailable();
     if (chosen?.startsWith('account:')) return this.dispatch({...body,connection_id:chosen},signal,serving);
     const local = serving ? await this.readLocalAccounts(chosen ? [chosen] : undefined, undefined, { deviceOnly: true })
-      : chosen?.startsWith('remote:') ? [] : await this.local(chosen?.startsWith('local:') ? chosen : undefined, undefined, body.model);
+      : chosen?.startsWith('remote:') ? [] : await this.dispatchAccounts(chosen?.startsWith('local:') ? chosen : undefined, body.model);
     const localCandidates = local.filter(value => (value.expiresAt ?? Infinity) > Date.now());
     const managed = localCandidates.find(value => value.id === managedId && value.available);
     const team = localCandidates.find(value => value.id === managed?.teamPoolId);
