@@ -5,8 +5,7 @@ import { WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
 
 import { CollapsedStreamPreview } from '../components/chat/live-stream/CollapsedStreamPreview';
 import { StreamPreviewTray } from '../components/chat/live-stream/StreamPreviewTray';
-import { TerminalsGroupTile } from '../components/chat/live-stream/TerminalsGroupTile';
-import { groupTerminalLiveStreams } from '../components/chat/live-stream/groupTerminalLiveStreams';
+import { getVisibleCollapsedStreams } from '../components/chat/dialog/useLiveStreamUIHelpers';
 import { scopedConversationKey, useSessionConversationStore } from '../stores/sessionConversationStore';
 
 const SESSION_ID = 'preview-terminal-group';
@@ -81,9 +80,7 @@ useSessionConversationStore.setState(state => ({
 function Strip({ grouped }: { grouped: boolean }) {
   const [selected, setSelected] = useState<string | null>(null);
   const [opened, setOpened] = useState<string | null>(null);
-  const items = grouped
-    ? groupTerminalLiveStreams(STREAMS)
-    : STREAMS.map(entry => ({ kind: 'stream' as const, stream: entry }));
+  const items = grouped ? getVisibleCollapsedStreams({ orderedStreams: STREAMS }) : STREAMS;
   const pick = (entry: LiveStream) => {
     setSelected(entry.streamId);
     setOpened(entry.displayName ?? entry.streamId);
@@ -91,30 +88,19 @@ function Strip({ grouped }: { grouped: boolean }) {
   return (
     <div className="space-y-2">
       <StreamPreviewTray>
-        {items.map(item =>
-          item.kind === 'terminals' ? (
-            <TerminalsGroupTile
-              key="terminals"
-              sessionId={SESSION_ID}
-              streams={item.streams}
-              selectedStreamId={selected}
-              onSelect={pick}
-              allowLiveWebRtcPreview={false}
-            />
-          ) : (
-            <CollapsedStreamPreview
-              key={item.stream.streamId}
-              sessionId={SESSION_ID}
-              streamId={item.stream.streamId}
-              stream={item.stream}
-              displayName={item.stream.displayName}
-              previewImageSrc={FRAME_IMAGES[item.stream.streamId] ?? null}
-              selected={item.stream.streamId === selected}
-              allowLiveWebRtcPreview={false}
-              onExpand={() => pick(item.stream)}
-            />
-          )
-        )}
+        {items.map(item => (
+          <CollapsedStreamPreview
+            key={item.streamId}
+            sessionId={SESSION_ID}
+            streamId={item.streamId}
+            stream={item}
+            displayName={item.displayName}
+            previewImageSrc={FRAME_IMAGES[item.streamId] ?? null}
+            selected={item.streamId === selected}
+            allowLiveWebRtcPreview={false}
+            onExpand={() => pick(item)}
+          />
+        ))}
       </StreamPreviewTray>
       <p className="text-xs text-slate-400" data-testid="opened-stream">
         {opened ? `Opened: ${opened}` : 'Tap a tile. Hover (mouse) or long-press (touch) expands the strip.'}
@@ -142,15 +128,14 @@ export default function TerminalGroupPreview() {
     <main className="min-h-screen bg-slate-950 p-4 text-slate-100 sm:p-8">
       <h1 className="text-lg font-semibold">Live screens strip: Terminals tile</h1>
       <p className="mt-1 max-w-2xl text-sm text-slate-400">
-        A chat with six terminals, one browser and one desktop. Two or more terminals collapse into one Terminals tile
-        that shows the newest terminal and a count; choosing it lists the chat&apos;s terminals.
+        A chat with six terminals, one browser and one desktop. The terminal tile opens the newest session directly.
       </p>
       <section className="mt-6 max-w-3xl space-y-2">
         <h2 className="text-sm font-medium text-slate-300">Before: one tile per terminal</h2>
         <Strip grouped={false} />
       </section>
       <section className="mt-8 max-w-3xl space-y-2">
-        <h2 className="text-sm font-medium text-slate-300">After: grouped Terminals tile</h2>
+        <h2 className="text-sm font-medium text-slate-300">After: newest terminal only</h2>
         <Strip grouped />
       </section>
     </main>
