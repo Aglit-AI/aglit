@@ -61,6 +61,7 @@ function FloatingChatDock({ accountScopeKey }: { accountScopeKey: string | null 
     chat =>
       routeView === 'chat' &&
       chat.sessionId === remoteRouteSessionId &&
+      (!routeEmployeeId || chat.employeeId === routeEmployeeId) &&
       (chat.deviceId === routeDeviceId ||
         (isCustomerHostGuestView() &&
           routeDeviceId === null &&
