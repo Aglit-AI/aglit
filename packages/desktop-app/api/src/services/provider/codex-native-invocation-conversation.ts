@@ -618,10 +618,14 @@ export class CodexNativeConversation {
   isReadyForVoice(employeeId: string): boolean {
     if (this.preparingVoiceOwner) return false;
     return this.options.employeeId === employeeId && !this.stopped && !this.closing &&
-      Boolean(this.threadId && this.options.resident && this.nativeChild && this.nativeChildIsLive?.());
+      Boolean(this.threadId && this.nativeChild && this.nativeChildIsLive?.() &&
+        (this.options.resident || (this.turnId && !this.providerReleaseRequested && !this.completingTurn)));
   }
 
-  async startVoice(employeeId: string, input: { callId: string; sdp: string; voice: string }, assertAuthorized: () => Promise<void>): Promise<{ sdp: string }> {
+  async startVoice(
+    employeeId: string, input: { callId: string; sdp: string; voice: string },
+    assertAuthorized: () => Promise<void>, broker: typeof import('../chat/chat-orchestrator-service')
+  ): Promise<{ sdp: string }> {
     if (!this.isReadyForVoice(employeeId))
       throw new Error('The original native conversation must be ready before starting Voice');
     if (this.voiceLease || this.deviceSpeechActive) throw new Error('Native audio is already active in this chat');
@@ -633,9 +637,11 @@ export class CodexNativeConversation {
       getThreadId: async () => this.threadId!,
       onTiming: (stage, elapsedMs) => this.reportProtocolTiming(stage, elapsedMs),
     });
+    // Desktop text turns normally exit when complete. An authorized Voice
+    // offer can share that exact running turn without launching a second writer.
+    this.voiceBroker = broker;
     this.voiceLease = true; this.voiceCallId = input.callId;
     try {
-      this.voiceBroker = await import('../chat/chat-orchestrator-service');
       if (this.stopped || !this.voiceLease || this.voiceCallId !== input.callId)
         throw new Error('Voice start was cancelled');
       const threadId = this.threadId;
@@ -665,7 +671,17 @@ export class CodexNativeConversation {
   }
 
   releaseVoiceOwner(): void {
-    if (!this.voiceOnlyOwner || this.voiceLease || this.stopped) return;
+    if (this.voiceLease || this.stopped) return;
+    if (!this.options.resident) {
+      // A call ending mid-task must never interrupt that task. If the text
+      // turn already finished under Voice, resume its ordinary exit instead.
+      if (this.idle && !this.turnId && !this.sending && !this.pendingMcpCalls.size && !this.nativeQuestions.size) {
+        this.stop();
+        this.options.finish(false);
+      }
+      return;
+    }
+    if (!this.voiceOnlyOwner) return;
     this.providerReleaseRequested = true;
     if (this.idle) this.releaseAtTurnBoundary();
   }
@@ -761,15 +777,29 @@ export class CodexNativeConversation {
           .catch(() => {});
       }
       this.emit({ type: 'turn.completed', usage: this.usage, ...(voicePreparation && !completedTurnId ? { voicePreparation: true } : {}) });
-      if (this.options.resident) {
-        this.idle = true;
-        this.stopWatchingNativeChanges();
-        if (this.voiceOnlyOwner && !this.voiceLease &&
-            !hasPendingVoiceOffer(this.options.sessionId, this.options.employeeId)) {
-          this.releaseVoiceOwner();
-          return;
+      if (!this.options.resident && !this.voiceLease) {
+        this.stop();
+        this.options.finish(false);
+        return;
+      }
+      this.idle = true;
+      this.stopWatchingNativeChanges();
+      if (!this.options.resident) {
+        // Keep this process only for this call. Never make a standalone
+        // text owner available for a later text reattachment.
+        if (!this.voiceTurn) {
+          this.voiceBroker!.setOwnedNativeVoiceTurnState(
+            this.options.sessionId, this.options.employeeId, this.nativeChild!.childPid, false
+          );
         }
-      } else this.stop();
+        this.voiceTurn = false;
+        return;
+      }
+      if (this.voiceOnlyOwner && !this.voiceLease &&
+          !hasPendingVoiceOffer(this.options.sessionId, this.options.employeeId)) {
+        this.releaseVoiceOwner();
+        return;
+      }
       if (this.voiceTurn) {
         this.voiceTurn = false;
         return;

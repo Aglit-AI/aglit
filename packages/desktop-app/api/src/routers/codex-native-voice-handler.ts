@@ -152,6 +152,7 @@ export function createCodexNativeVoiceHandler(storage: FileStorageManager, stop:
         ['The native chat owner is not ready for Voice', 'native_owner_missing'],
         ['A native voice offer is already pending', 'offer_pending'],
         ['A native voice call is already active in this chat', 'call_active'],
+        ['Native audio is already active in this chat', 'call_active'],
         ['Invalid voice offer', 'invalid_offer'],
         ['Voice start was cancelled', 'start_cancelled'],
         ['Model account pool unavailable', 'model_account_pool_unavailable'],
@@ -168,6 +169,11 @@ export function createCodexNativeVoiceHandler(storage: FileStorageManager, stop:
       const rateLimited = category === 'rate_limited';
       return res.status(rateLimited ? 429 : 409).json({
         error: rateLimited ? 'Codex Voice is temporarily rate limited. Try again shortly.'
+          : reason === 'native_owner_not_ready' || reason === 'native_owner_missing'
+            ? 'The chat is still connecting to Codex. Try Voice again in a moment.'
+          : reason === 'offer_pending' ? 'Voice is already connecting in this chat.'
+          : reason === 'call_active' ? 'This chat already has an active audio session.'
+          : category === 'timeout' ? 'Codex took too long to connect. Try Voice again.'
           : 'Native Codex voice is unavailable for this chat', category,
         ...(process.env.AGLIT_DEV_COMPUTER_USE_ROOT ? { diagnostic: { stage, reason, residentOwner: usesResidentCodexOwner() } } : {}),
         ...(typeof code === 'number' && Number.isSafeInteger(code) ? { nativeCode: code } : {}) });

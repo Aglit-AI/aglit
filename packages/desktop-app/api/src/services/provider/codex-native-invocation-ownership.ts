@@ -256,10 +256,13 @@ export async function answerOwnedCodexVoice(options: {
     owner = await waitForNativeVoiceOwner(options.sessionId, pending.abort.signal, 30_000);
     if (pending.abort.signal.aborted) throw new Error('Voice start was cancelled');
     if (!owner) throw new Error('The native chat owner is not ready for Voice');
+    const broker = await import('../chat/chat-orchestrator-service');
     await options.assertAuthorized();
     if (pending.abort.signal.aborted) throw new Error('Voice start was cancelled');
+    if (activeNativeConversations.get(options.sessionId) !== owner)
+      throw new Error('The original native chat owner changed');
     starting = true;
-    const answer = await owner.startVoice(options.employeeId, options.input, options.assertAuthorized);
+    const answer = await owner.startVoice(options.employeeId, options.input, options.assertAuthorized, broker);
     if (pending.abort.signal.aborted) throw new Error('Voice start was cancelled');
     await options.assertAuthorized();
     if (activeNativeConversations.get(options.sessionId) !== owner)

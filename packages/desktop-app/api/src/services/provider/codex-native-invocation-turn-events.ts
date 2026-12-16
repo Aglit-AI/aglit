@@ -78,6 +78,7 @@ export type NativeTurnEventMethodsContext = {
   voiceBroker: CodexNativeConversation['voiceBroker'];
   voiceCallId: CodexNativeConversation['voiceCallId'];
   voiceLease: CodexNativeConversation['voiceLease'];
+  releaseVoiceOwner: CodexNativeConversation['releaseVoiceOwner'];
   voiceTranscript: CodexNativeConversation['voiceTranscript'];
   voiceTurn: CodexNativeConversation['voiceTurn'];
   waitingForNativeGoal: CodexNativeConversation['waitingForNativeGoal'];
@@ -474,6 +475,7 @@ export const nativeTurnEventMethods = {
       this.voiceLease = false; this.voiceCallId = undefined; this.voiceTranscript = undefined;
       this.voice?.close();
       this.voice = undefined;
+      this.releaseVoiceOwner();
     }
     if (message.id === undefined && message.method === 'mcpServer/startupStatus/updated') {
       // Preserve vendor startup timing without server names, thread IDs or errors.
