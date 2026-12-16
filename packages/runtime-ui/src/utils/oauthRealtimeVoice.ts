@@ -18,7 +18,7 @@ export type { RealtimeVoiceEvent } from '@aglit-ai/types';
 /** Browser adapter. Native calls use the same protocol with native audio and auth adapters. */
 export class OAuthRealtimeVoice extends RealtimeVoiceSession {
   readonly callId: string | null;
-  private stopNativeCall: (() => void) | undefined;
+  private stopNativeCall: (() => Promise<unknown>) | undefined;
   constructor(
     emit: (event: RealtimeVoiceEvent) => void,
     settings?: Pick<ProviderModelSettings, 'chatProvider' | 'voiceGender' | 'realtimeVoice' | 'ttsVoice'> | null,
@@ -30,12 +30,12 @@ export class OAuthRealtimeVoice extends RealtimeVoiceSession {
     const native = (window as unknown as { aglitNativeRuntime?: PrivateNativeRuntimeBridge }).aglitNativeRuntime;
     const callId = native ? crypto.randomUUID() : null;
     const transport = scope && !native ? createCodexVoiceTransport(scope, codexVoiceTransportPreset(voice), runtimeAPI.requestEndpoint) : null;
-    let nativeStopped = false;
+    let stopping: Promise<unknown> | undefined;
     const stopNative = () => {
-      if (nativeStopped) return;
-      nativeStopped = true;
-      if (callId && native?.voice) void native.voice.stop(callId).catch(() => {});
-      void transport?.stop().catch(() => {});
+      stopping ??= (callId && native?.voice
+        ? native.voice.stop(callId)
+        : transport?.stop() ?? Promise.resolve()).catch(() => {});
+      return stopping;
     };
     super(emit, {
       nativeConversation: Boolean(scope),
@@ -103,8 +103,12 @@ export class OAuthRealtimeVoice extends RealtimeVoiceSession {
     this.stopNativeCall = native || transport ? stopNative : undefined;
   }
 
-  override stop(): void {
+  stopAndWait(): Promise<unknown> | undefined {
     super.stop();
-    this.stopNativeCall?.();
+    return this.stopNativeCall?.();
+  }
+
+  override stop(): void {
+    void this.stopAndWait();
   }
 }
