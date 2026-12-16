@@ -727,9 +727,15 @@ async function publishPackage(item, context, token, native, deferReadback = fals
         const closedAttempts = require('./pipeline-publication-source-admission.cjs').assertClosedPublisherAttempts(context.admission);
         console.log(JSON.stringify({phase: 'npm-runtime-immutable-retry', version: item.manifest.version, closedAttempts}));
       }
-    } else files.exclusive(intentFile, intentBytes);
+    }
     if (!previous?.accepted || republish) {
+      // A Mac Desktop update can replace the control connection between parts.
+      // A failed check must not leave an unacknowledged upload on a remote runner.
+      // Reserve the part exclusively before npm starts, even after a reconnect.
+      const deferIntent = context.staging && native === 'mac';
+      if (!previous && !deferIntent) files.exclusive(intentFile, intentBytes);
       context.assert(); unchangedPackage(item);
+      if (!previous && deferIntent) files.exclusive(intentFile, intentBytes);
       fs.appendFileSync(config, '//registry.npmjs.org/:_authToken=' + token + '\n');
       console.log(JSON.stringify({phase: 'npm-runtime-upload', version: item.manifest.version, role: item.role, custodyMs: Date.now()-custodyStarted}));
       // Pinned npm publishes directory bytes with the inspected pack integrity.
