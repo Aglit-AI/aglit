@@ -51,6 +51,8 @@ import {
   reserveAutomaticProviderStart,
   resumePausedSession,
   setSessionAutoApproveTools,
+  setActiveSessionsChangeCallback,
+  hasProviderInvocationOwnerForSession,
   wasSessionUserCancelled,
 } from '../chat/chat-orchestrator-service';
 import {
@@ -1661,6 +1663,9 @@ export class TaskExecutionService {
   private readonly intervalMs: number;
   private readonly scheduler: TaskSchedulerService;
   private releaseImmediateTaskListener?: () => void;
+  private releaseSessionEndListener?: () => void;
+  private readonly endedProviderChecks = new Set<NodeJS.Timeout>();
+  private endedProviderCheckRepeat = false;
   private readonly startupAtMs = Date.now();
   private readonly leaseKey = 'worker:scheduler';
   private readonly leaseOwnerId = `${process.env.AGLIT_DEPLOY_GENERATION_ID?.trim() || 'local'}:${process.pid}`;
@@ -1774,6 +1779,9 @@ export class TaskExecutionService {
       this.immediateTaskRevision += 1;
       this.scheduler.requestPass();
     });
+    this.releaseSessionEndListener = setActiveSessionsChangeCallback(reason => {
+      if (reason === 'session-end') this.scheduleEndedProviderRunCheck();
+    });
     this.scheduler.start();
     this.runTaskProgressCadenceIfIdle('Initial');
     const taskProgressScanIntervalMs = Math.min(
@@ -1800,6 +1808,51 @@ export class TaskExecutionService {
   requestSchedulerPass(reason: string): void {
     if (this.disposed || !this.taskTruthMaintenanceTimer) return;
     appendTaskSchedulerDebugLog('pass.requested', { reason });
+    this.scheduler.requestPass();
+  }
+
+  /**
+   * A task chat's provider ending its turn leaves its durable run `running` until a pass sees
+   * the provider is gone, and summaries report the chat as `interrupted` until then (up to a
+   * full poll; Agle 2026-12-16 EFTO-1751 finished at 22:34:15 and was reconciled at 22:34:59).
+   * Check this scheduler's own provider runs shortly after any turn ends and request the normal
+   * pass, which reconciles the finished turn or requeues a provider that died. The second check
+   * covers a provider process that is still exiting at the first one.
+   */
+  private scheduleEndedProviderRunCheck(): void {
+    if (this.disposed || !this.taskTruthMaintenanceTimer) return;
+    if (this.endedProviderChecks.size) {
+      this.endedProviderCheckRepeat = true;
+      return;
+    }
+    for (const delayMs of [1_000, 5_000]) {
+      const timer = setTimeout(() => {
+        this.endedProviderChecks.delete(timer);
+        void this.requestPassForEndedProviderRuns(delayMs).catch(error => {
+          appendTaskSchedulerDebugLog('ended_provider_check.error', {
+            error: error instanceof Error ? error.message : String(error),
+          });
+        });
+        if (!this.endedProviderChecks.size && this.endedProviderCheckRepeat) {
+          this.endedProviderCheckRepeat = false;
+          this.scheduleEndedProviderRunCheck();
+        }
+      }, delayMs);
+      timer.unref?.();
+      this.endedProviderChecks.add(timer);
+    }
+  }
+
+  private async requestPassForEndedProviderRuns(delayMs: number): Promise<void> {
+    if (this.disposed) return;
+    const runs = await this.durableRuntime.listOwnedProviderRuns(this.leaseOwnerId);
+    const ended = runs.filter(run => run.sessionId && !hasProviderInvocationOwnerForSession(run.sessionId));
+    if (!ended.length || this.disposed) return;
+    appendTaskSchedulerDebugLog('pass.requested', {
+      reason: 'task_provider_turn_ended',
+      delayMs,
+      sessionIds: ended.map(run => run.sessionId),
+    });
     this.scheduler.requestPass();
   }
 
@@ -3574,6 +3627,10 @@ export class TaskExecutionService {
     this.disposed = true;
     this.releaseImmediateTaskListener?.();
     this.releaseImmediateTaskListener = undefined;
+    this.releaseSessionEndListener?.();
+    this.releaseSessionEndListener = undefined;
+    for (const timer of this.endedProviderChecks) clearTimeout(timer);
+    this.endedProviderChecks.clear();
     this.scheduler.stop();
     this.unsubscribePausedWaitChanges?.();
     this.unsubscribePausedWaitChanges = null;
