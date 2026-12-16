@@ -1312,6 +1312,18 @@ async function fetchWithSignedHeaders(
   }
 }
 
+/** Share the visible image's authenticated read, including an in-flight request. */
+export async function prefetchSavedDevicePreview(src: string): Promise<string | undefined> {
+  if (!isDeviceLatestFrameRequest(src)) return;
+  const target = new URL(src, window.location.origin);
+  if (target.origin !== window.location.origin || target.searchParams.get('captureMode') !== 'cached') {
+    return;
+  }
+  const resolved = resolveSecureMediaRequestUrl(src) ?? src;
+  if (!urlNeedsSecureFetch(resolved)) return;
+  return fetchWithSignedHeaders(resolved, { assetId: getAssetCacheKey(resolved) });
+}
+
 /**
  * Convert a Blob to a data URL.
  * Data URLs have better compatibility than blob URLs in iOS WKWebView.

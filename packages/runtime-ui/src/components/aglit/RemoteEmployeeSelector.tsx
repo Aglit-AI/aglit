@@ -38,6 +38,7 @@ import { DesktopPlatformIcon } from '../chat/shared/DesktopPlatformIcon';
 import {
   EmployeeStreamThumbnail,
   resolveEmployeeDesktopPreview,
+  useWarmEmployeePreview,
 } from './EmployeeStreamThumbnail';
 import type { RemoteHeaderDeviceOption } from './RemoteDeviceSelector';
 import {
@@ -320,6 +321,18 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
   // The phone is already listed by the mobile picker, including when another computer is selected.
   const phoneBridge = useMobileEmployeeRuntime();
   const phonePickerDeviceId = phoneBridge ? phoneDeviceId : null;
+
+  // Only the selected computer is already connected. Do not wake the rest of the roster.
+  useWarmEmployeePreview(
+    selectedDevice && !useNativeEmployeeCatalog &&
+      selectedDevice.deviceId !== phonePickerDeviceId &&
+      selectedDevice.deviceId !== mobileNativeRuntimeDeviceId()
+      ? resolveEmployeeDesktopPreview({
+          ...selectedDevice,
+          lastDesktopFrameUrl: devicePreviewSrcs?.[selectedDevice.deviceId] || selectedDevice.lastDesktopFrameUrl,
+        }).src
+      : null
+  );
   const employeeSections = Array.from(
     visibleEmployeeOptions
       .filter(option =>
