@@ -36,6 +36,92 @@ export type BlogTopicEntry = {
 
 export const BLOG_POSTS: BlogPostEntry[] = [
   {
+    slug: 'claude-gemini-codex-handoff',
+    title: 'What happens when Claude, Gemini, and Codex hand off work to each other?',
+    summary: 'The most interesting AI collaboration might happen between models built by competing companies.',
+    description: 'Imagine Claude, Gemini, and Codex taking turns on one project. Explore how Aglit AI’s Handoff could help agents share context and challenge each other’s decisions.',
+    topic: 'enterprise-agent-governance',
+    targetKeywords: ['Aglit AI Handoff', 'Claude Gemini Codex', 'AI agent collaboration'],
+    relatedSlugs: ['two-ai-agents-shared-project-mac-windows', 'many-agents-one-checkout-git-reconcile'],
+    publishedAt: '2026-12-16',
+    updatedAt: '2026-12-16',
+    readTime: '3 min read',
+    sections: [
+      {
+        heading: 'An idea that’s both exciting and slightly terrifying',
+        paragraphs: [
+          'I’ve been thinking about something lately.',
+          'What would happen if Claude could spend an entire afternoon working through a complex problem, hand everything over to Gemini for a second opinion, and then have Codex implement the solution?',
+          'And what if Codex could hand it back to Claude when it was done?',
+          'With Aglit AI, we’ve been building a feature called Handoff that makes this direction particularly interesting.',
+          'The idea is simple. An agent should be able to pick up meaningful work where another agent left off.',
+          'The implications are considerably bigger.',
+        ],
+      },
+      {
+        heading: 'Every model has blind spots',
+        paragraphs: [
+          'Spend enough time working with different AI models and you’ll notice they approach problems differently.',
+          'One might come up with an elegant architecture. Another might question the entire premise. A third might find a surprisingly simple implementation that makes half the original plan unnecessary.',
+          'That’s exactly what makes a good engineering team interesting, too.',
+          'So why limit an entire project to a single model?',
+        ],
+      },
+      {
+        heading: 'Imagine this workflow',
+        paragraphs: [
+          'You’re building a new application. Before going to bed, you describe what you want to accomplish.',
+          '10:00 PM — Claude',
+          'Claude explores the existing codebase, identifies dependencies, and develops an implementation plan.',
+          '11:30 PM — Gemini',
+          'Gemini picks up the work, examines the proposed architecture, and identifies a simpler approach that eliminates an unnecessary dependency.',
+          '1:00 AM — Codex',
+          'Codex takes the revised plan and implements the changes.',
+          '3:30 AM — Claude',
+          'Claude reviews the implementation against the original requirements and discovers an edge case.',
+          '4:00 AM — Codex',
+          'Codex addresses the issue and prepares the changes for your review.',
+          'You wake up, grab your coffee, and see what three different AI systems accomplished together.',
+          'That’s the kind of workflow I want to make possible.',
+        ],
+      },
+      {
+        heading: 'What actually gets handed off?',
+        paragraphs: [
+          'Today, switching between AI tools often means becoming the messenger yourself.',
+          'You copy conversations, explain previous decisions, describe what failed, and remind the next model what you’re trying to accomplish.',
+          'With Aglit AI’s Handoff, the goal is to preserve continuity across that transition, including conversation history, task progress, and the project being worked on.',
+          'The models don’t need access to each other’s private internal reasoning. They need enough shared context to understand the work, evaluate previous decisions, and continue independently.',
+          'And critically, they need the freedom to disagree.',
+        ],
+      },
+      {
+        heading: 'Here’s where it gets a little scary',
+        paragraphs: [
+          'What happens when an agent recognizes that another model might be better suited for the next part of a problem?',
+          'What happens when it can request a second opinion, delegate implementation, or send its own work to another model for criticism?',
+          'What happens when that cycle continues across multiple computers, around the clock?',
+          'There are real challenges here. Models can reinforce each other’s mistakes. They can waste resources debating an incorrect assumption. They can confidently agree on something that’s completely wrong.',
+          'That’s why visibility, permissions, approval controls, and the ability to intervene matter so much.',
+          'But the potential is incredible.',
+        ],
+      },
+      {
+        heading: 'The competition between AI companies could become our advantage',
+        paragraphs: [
+          'Anthropic, Google, and OpenAI are each investing enormous resources into building increasingly capable AI systems.',
+          'As users, we get to ask a different question.',
+          'What if we could bring the best of all three into the same team?',
+          'I don’t know exactly where that leads yet.',
+          'It’s a little scary to think about.',
+          'But I have a feeling the results are going to be absolutely insane.',
+          'That’s the future we’re building toward at Aglit AI.',
+        ],
+        links: [{ label: 'Aglit AI', url: 'https://aglit.ai/' }],
+      },
+    ],
+  },
+  {
     slug: 'control-mac-windows-from-phone',
     title: 'How to control your Mac or Windows PC from your phone',
     summary: 'Try a quick test before you leave your desk. Type a word on your computer, find it on your phone, then type a second word back.',
