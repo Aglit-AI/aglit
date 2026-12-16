@@ -1,7 +1,6 @@
 import fs from 'fs';
 import path from 'path';
 import { randomUUID } from 'crypto';
-import { PathManager } from '../../utils/path-manager';
 import { applyLegacyCancellationOverlay } from './native-mcp-legacy-cancel';
 import { inspectApprovalProjection } from '@aglit-ai/runtime-api/node/approvals/native-mcp-approval-projection';
 import { persistNativeMcpOwner, bindNativeMcpThread, persistNativeMcpClose, type NativeMcpOwner } from './codex-pending-mcp-ownership';
@@ -35,7 +34,8 @@ const STOP_SCRIPT = [
 
 export function createCodexPendingMcpGuard(
   home: string,
-  resolvedNodePath: string
+  resolvedNodePath: string,
+  hookHome: string
 ): CodexPendingMcpGuard {
   const statePath = path.join(home, 'pending-native-mcp.json');
   const scriptPath = path.join(home, 'pending-native-mcp-stop.cjs');
@@ -44,7 +44,10 @@ export function createCodexPendingMcpGuard(
   fs.writeFileSync(scriptPath, STOP_SCRIPT);
   return {
     statePath,
-    command: [resolvedNodePath, PathManager.getShortPath(scriptPath), PathManager.getShortPath(statePath)]
+    // The state file is created after admission. A Windows short alias appears
+    // only then, changing the resident fingerprint and breaking suffix lookups
+    // such as .generations. Always quote the original state path.
+    command: [resolvedNodePath, path.join(hookHome, path.basename(scriptPath)), statePath]
       .map(value => '"' + value + '"')
       .join(' '),
   };
