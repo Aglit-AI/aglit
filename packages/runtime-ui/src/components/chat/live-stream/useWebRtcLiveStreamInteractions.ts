@@ -72,6 +72,7 @@ export type LocalCursorOverlayState = {
   cursorShape: WebRtcHostCursorShape;
   source: 'mouse' | 'touch' | 'trackpad' | 'host';
   nativeCursor?: boolean;
+  videoCursorFree?: boolean;
 };
 
 // Cloudflare Realtime exposes one ordered input DataChannel for both volatile pointer samples and
