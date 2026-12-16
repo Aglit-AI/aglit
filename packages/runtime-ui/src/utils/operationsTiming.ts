@@ -171,6 +171,13 @@ export function recordRelayTiming({
   const gatewayMs = phases.size === 4
     ? phases.get('worker_scope')! + phases.get('worker_route')! + phases.get('worker_response')! : undefined;
   const upstreamMs = phases.size === 4 ? phases.get('worker_device_headers')! : undefined;
+  // Channel requests also report the server's whole share: time waiting for the socket's handler
+  // and the full dispatch, so the rest of the round trip is transport alone.
+  const channel = new Map<string, number>();
+  for (const match of (result?.headers.get('server-timing') ?? '').matchAll(/(channel_queue|channel_dispatch)\s*;\s*dur=([\d.]+)/g)) {
+    channel.set(match[1], Number(match[2]));
+  }
+  const serverMs = channel.size === 2 ? channel.get('channel_queue')! + channel.get('channel_dispatch')! : undefined;
   const feature = relayFeature(method, path);
   if (Number.isFinite(elapsedMs) && elapsedMs >= 0 && gaDue('relay:' + feature, ok, now)) {
     const roundtripMs = Math.min(600_000, Math.round(elapsedMs));
@@ -178,7 +185,16 @@ export function recordRelayTiming({
       ...(status ? { http_status: status } : {}),
       ...(gatewayMs !== undefined && upstreamMs !== undefined ? {
         gateway_ms: Math.round(gatewayMs), upstream_ms: Math.round(upstreamMs),
-        // Browser <-> gateway transport, channel queueing and client work: whatever the gateway did not see.
+      } : {}),
+      ...(serverMs !== undefined ? {
+        channel_queue_ms: Math.round(channel.get('channel_queue')!),
+        // Server time the inner phases miss: middleware before the scope timer, and work after it.
+        ...(gatewayMs !== undefined && upstreamMs !== undefined ? {
+          server_untimed_ms: Math.max(0, Math.round(channel.get('channel_dispatch')! - gatewayMs - upstreamMs)),
+        } : {}),
+        client_network_ms: Math.max(0, Math.round(roundtripMs - serverMs)),
+      } : gatewayMs !== undefined && upstreamMs !== undefined ? {
+        // Without channel timing (HTTP), this also holds any server time the phases miss.
         client_network_ms: Math.max(0, Math.round(roundtripMs - gatewayMs - upstreamMs)),
       } : {}),
     });

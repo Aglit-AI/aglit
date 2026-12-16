@@ -141,7 +141,9 @@ export function openDeviceChannel(
     }
   };
 
-  const run = async (message: RequestMessage) => {
+  // receivedAt is when the socket delivered the message, so channel_queue shows any wait before work starts.
+  const run = async (message: RequestMessage, receivedAt: number) => {
+    const startedAt = Date.now();
     const controller = new AbortController();
     inFlight.set(message.id, controller);
     try {
@@ -167,6 +169,7 @@ export function openDeviceChannel(
       } as RequestInit);
       carryClientEdgeLocation(upgrade, request);
       const response = await dispatch(request);
+      const dispatchedAt = Date.now();
       // An abort during dispatch predates the reader's abort listener. Dispose
       // even when the device ignored cancellation and returned a body late.
       if (controller.signal.aborted) {
@@ -178,6 +181,9 @@ export function openDeviceChannel(
       response.headers.forEach((value, name) => {
         if (name.toLowerCase() !== 'set-cookie') responseHeaders.push([name, value]);
       });
+      // The whole server-side time of a channel request, including middleware no inner phase covers.
+      responseHeaders.push(['server-timing',
+        `channel_queue;dur=${startedAt - receivedAt}, channel_dispatch;dur=${dispatchedAt - startedAt}`]);
       send({ t: 'res', id: message.id, status: response.status, statusText: response.statusText,
         headers: responseHeaders });
       if (response.body && !NULL_BODY_STATUSES.has(response.status)) {
@@ -224,7 +230,7 @@ export function openDeviceChannel(
       send({ t: 'err', id: message.id, status: 429, message: 'Too many concurrent channel requests' });
       return;
     }
-    void run(message);
+    void run(message, Date.now());
   });
   socket.addEventListener('close', shutdown);
   socket.addEventListener('error', shutdown);
