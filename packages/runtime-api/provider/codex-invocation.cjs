@@ -136,6 +136,8 @@ class CodexInvocationRuntime {
             return { handled: true };
         }
         if (event.type === 'turn.completed' && !this.terminalTurnFailure) {
+            // Parking the original thread for Voice does not submit a user turn.
+            if (event.voicePreparation === true) return { handled: true };
             const finalize = () => {
                 const finalMessage = this.finalAssistantMessageText ?? this.lastAssistantMessageText;
                 if (!finalMessage?.trim()) {
