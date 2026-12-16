@@ -169,15 +169,9 @@ const parseGoogleSignInResult = (value: unknown): GoogleSignInResult => {
   };
 };
 
+// The login screen shows the Terms notice; continuing records the declaration.
 async function mobileSignupDeclaration() {
-  const accepted = await new Promise<boolean>(resolve => Alert.alert(
-    'Age and agreement', 'I am at least 13, meet the local minimum age (16 where required in the EU), and have parental permission if below the age of majority. I agree to https://aglit.ai/terms/ and acknowledge https://aglit.ai/privacy/.',
-    [{ text: 'Cancel', style: 'cancel', onPress: () => resolve(false) },
-     { text: 'Agree and continue', onPress: () => resolve(true) }],
-    { cancelable: true, onDismiss: () => resolve(false) }
-  ));
-  if (!accepted) throw new Error('Sign-in cancelled.');
-  return 'age-and-terms-2026-12-14';
+  return 'age-and-terms-2026-12-14' as const;
 }
 
 export function useMobileAuthSignIn(props: any) {

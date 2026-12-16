@@ -84,9 +84,7 @@ async function setupAccount(control, ui, state, {
   // setup without an account still returns as it is for the caller to report.
   if (!state.email && !loginRequested && !interactive) return state;
   if (!state.email) {
-    const needsDeclaration = interactive && !refresh && !accountServer?.custom;
-    if (needsDeclaration && !(await ui.confirmAglitTerms()))
-      throw Object.assign(Error('Setup cancelled before sign-in.'), { cancelled: true });
+    if (interactive && !refresh && !accountServer?.custom) ui.termsNotice();
     if (!providerId && interactive && accountServer?.custom) {
       const { providers } = await ui.step('Find company sign-in options', () =>
         control('account-server', { operation: 'inspect', server_url: accountServer.origin }));
