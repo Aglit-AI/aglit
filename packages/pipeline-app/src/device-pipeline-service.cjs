@@ -591,7 +591,10 @@ function createDevicePipelineService(options = {}) {
     if(open.some(run=>run.sourceCommit===value.sourceCommit&&run.configRevision===value.configRevision&&!run.deployment&&!parked(run)))
       return wait('This commit is already running; a repeated request starts after it');
     const working=open.filter(run=>!parked(run));
-    if(working.length&&!freeLane(value,working))return wait('Waiting for run '+working[0].sourceCommit.slice(0,10)+' to finish; the newest commit starts next');
+    if(working.length&&!freeLane(value,working)){
+      wait('Waiting for run '+working[0].sourceCommit.slice(0,10)+' to finish; the newest commit starts next');
+      return {waitingForLane:true};
+    }
     if(value.legacyNotBefore&&Date.now()<value.legacyNotBefore)return wait('Preserved original package queue backoff');
     if(value.preparationHold)return wait(value.preparationHold);
     const owner=repo(value.repositoryId);
@@ -651,6 +654,30 @@ function createDevicePipelineService(options = {}) {
     const cache=path.join(run.cacheDirectory,'branches',branch);
     return openRuns.isRehearsalBranch(run,branch)?path.join(cache,'rehearsal-runs',run.id):cache;
   }
+  // A platform is waiting until its own first attempt. A newer run can
+  // replace it only if the same entry steps still exist on that platform.
+  // Keep joined workflows, explicit deployments and active owners intact.
+  function waitingPlatforms(value,run){
+    const waiting=new Set();
+    if(run.deployment||run.imported||run.historicalOnly||run.cancelRequestedAt)return waiting;
+    const independent=nodes=>{
+      const branches=new Map(nodes.map(node=>[node.key,node.branch]));
+      return nodes.every(node=>node.branch&&node.needs.every(key=>branches.get(key)===node.branch));
+    };
+    if(!independent(run.nodes)||!independent(value.nodes))return waiting;
+    const branches=new Map(run.nodes.map(node=>[node.key,node.branch]));
+    for(const branch of branches.values())waiting.add(branch);
+    for(const node of run.nodes){
+      if(!node.needs.length&&!value.nodes.some(next=>next.key===node.key&&next.branch===node.branch&&!next.needs.length))
+        waiting.delete(node.branch);
+    }
+    for(const command of run.commands){
+      if(command.attempts.length||command.status!=='pending'||command.cancelRequestedAt||command.retainedRetryAttemptId||
+        isRunPromoted(run,command.id)||isRepairActive(command.repair)||resourceRepair.active(state.resourceBlockages,command.resourceRepair))
+        waiting.delete(branches.get(command.id));
+    }
+    return waiting;
+  }
   // A lane is one source directory. It is held while any open run has an
   // unclosed local attempt there; remote targets serialize their own lanes.
   // A platform lane no working run still holds, when every step of this
@@ -667,7 +694,8 @@ function createDevicePipelineService(options = {}) {
     for(const run of working){
       const branches=openRuns.busyBranches(value,run,{isRunPromoted,isRepairActive});
       if(!branches)return null;
-      for(const branch of branches)busy.add(branch);
+      const waiting=waitingPlatforms(value,run);
+      for(const branch of branches)if(!waiting.has(branch))busy.add(branch);
     }
     return [...lanes].find(branch=>!busy.has(branch))||null;
   }
@@ -1360,11 +1388,11 @@ function createDevicePipelineService(options = {}) {
   }
   // Every open run advances on its own. A run waiting at a later gate never
   // blocks a newer commit from running earlier stages or the same stage.
-  async function advance(value) {
+  async function advance(value,admission) {
     for(const runId of [...openRunIds(value)].reverse()){
       if(!isOpenRun(value,runId))continue;
       const run=getRunRecord(value.id,runId);
-      await advanceRun(value,run);
+      await advanceRun(value,run,admission);
       try{await recordCandidates(value,getRunRecord(value.id,runId));}catch{/* Candidate index is derived; run files keep the evidence. */}
     }
     syncActiveRun(value);
@@ -1375,7 +1403,7 @@ function createDevicePipelineService(options = {}) {
     }
     save();
   }
-  async function advanceRun(value,run) {
+  async function advanceRun(value,run,admission) {
     const beforeReconcile=JSON.stringify(run);
     await reconcile(run);
     settleTimedOutAgents(run);
@@ -1441,11 +1469,10 @@ function createDevicePipelineService(options = {}) {
     // stage's candidate list for an explicit deploy.
     const position=openRunIds(value).indexOf(run.id);
     const newer=openRunIds(value).slice(0,Math.max(0,position)).map(id=>{try{return getRunRecord(value.id,id);}catch{return null;}})
-      .filter(item=>item&&!item.deployment);
-    // Once a run has started, its ungated stages finish: newer commits queue behind
-    // it and only the newest runs next. Cancelling started runs for every merge kept
-    // the iOS lane (about 40 minutes on Brian) from ever reaching TestFlight on
-    // 2026-12-14. Runs that never started still close for the newer commit.
+      .filter(item=>item&&!item.deployment&&!item.cancelRequestedAt);
+    // Finish every started platform through its ungated stages (including
+    // TestFlight). A Mac attempt does not protect a queued Windows build.
+    const waiting=waitingPlatforms(value,run);
     const started=run.commands.some(item=>item.attempts.length>0);
     for(const node of run.nodes){
       if(run.deployment?.stage===node.key)continue;
@@ -1471,7 +1498,7 @@ function createDevicePipelineService(options = {}) {
         return theirs.status==='pending'&&plan.needs.every(key=>other.commands.find(item=>item.id===key)?.status==='succeeded');
       });
       if(!reached)continue;
-      if(started&&(value.gates[node.key]??node.enabledByDefault)!==false&&node.manualApproval!==true)continue;
+      if(started&&!waiting.has(node.branch)&&(value.gates[node.key]??node.enabledByDefault)!==false&&node.manualApproval!==true)continue;
       if(queuedOnRunner){
         command.cancelRequestedAt=now();
         command.cancelRequestedBy={kind:'unknown',via:'latest-wins',at:command.cancelRequestedAt};
@@ -1523,6 +1550,11 @@ function createDevicePipelineService(options = {}) {
       delete command.deferredForNewerAt;
       const holder=node.branch&&!run.deployment?olderLaneHolder(value,run,node):null;
       if(holder){command.waitReason='Waiting for run '+holder.sourceCommit.slice(0,10)+' to close its '+node.branch+' lane';continue;}
+      // Admission runs before reconciliation. If the previous owner just
+      // finished in this tick, let the newest source take the lane next tick.
+      if(admission?.waitingForLane&&waiting.has(node.branch)){
+        command.waitReason='Waiting for the latest commit to take this platform';continue;
+      }
       await launch(run,node,command);
     }
     if(run.commands.every(item=>['succeeded','failed','interrupted','skipped'].includes(item.status)&&!unsettled(item)&&!item.retryAt)){
@@ -1746,7 +1778,8 @@ function createDevicePipelineService(options = {}) {
         try{releaseUnconfirmedClosures(value);}catch(error){value.lastError=String(error.message||error).slice(0,1000);}
         try{
           // Existing native completions must remain observable when preparing a newer source fails.
-          try{await backfillCandidates(value);await admit(value);}finally{await advance(value);}
+          let admission;
+          try{await backfillCandidates(value);admission=await admit(value);}finally{await advance(value,admission);}
         }catch(error){value.lastError=String(error.message||error).slice(0,1000);value.status='attention';save();}
       }
       reclaimSettledCheckouts();
