@@ -20,6 +20,7 @@ import type { FileStorageManager } from '../core/file-storage-manager';
 import { EmployeeManagementService } from '../agent/employee-management-service';
 import { SystemSettingsService } from '../system-settings-service';
 import { folderSync } from '../devices/folder-sync-service';
+import { canReadProjectDirectory } from '../devices/project-smb-mounts';
 import { currentModelOwner } from './user-model-connections';
 import { currentEnrollmentTeam } from '../remote/team-enrollment-trust';
 import { checkTeamEmailAccess } from '../auth/team-email-access';
@@ -117,7 +118,7 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
     if ((typeof args.challenge_id === 'string') !== (typeof args.code === 'string')) throw Error('Send challenge_id and code together');
     const authentication = typeof args.challenge_id === 'string' && typeof args.code === 'string'
       ? {challenge_id: args.challenge_id, code: args.code} : undefined;
-    const {record} = await sync.account.admission(args.project_id, {foreground: true, authentication}).catch((error: unknown) => {
+    const {registry, record} = await sync.account.admission(args.project_id, {foreground: true, authentication}).catch((error: unknown) => {
       if ((error as {code?: unknown})?.code !== 'MODEL_AUTHENTICATION_REQUIRED') throw error;
       const challengeId = (error as {challengeId?: unknown}).challengeId;
       throw Error(typeof challengeId === 'string'
@@ -130,7 +131,34 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
     // Zero trust: confirm the member's current team access right before the mount opens.
     if (memberTeam && !await checkTeamEmailAccess(storage, String(callerEmail).trim().toLowerCase()).catch(() => false))
       throw Error('Current team access to this computer is required.');
-    const selected = await sync.mounts.open(record);
+    let selected: string;
+    if (record.folder.role === 'share') {
+      // The original computer already owns this directory. Only followers mount it.
+      const project = registry.groups.find(group => group.id === args.project_id && group.enabled && !group.deleted);
+      if (!project || project.source.device_id !== deviceId || project.source.employee_id !== employeeId ||
+          project.source.folder_id !== record.folder.id || project.team_id !== record.folder.team_id)
+        throw Error('The registered project source changed. Reopen the project.');
+      const directory = await sync.engine.appliedProjectPath(record).then(async registered => {
+        if (!registered || !isAbsolute(registered)) return null;
+        // The registry stores the resolved source, not the visible Drive alias.
+        // Do not follow a replacement link after the layout has been cached.
+        const canonical = await realpath(registered);
+        if (canonical !== registered) throw Error('The registered project source changed. Reopen the project.');
+        return canonical;
+      }).catch((error: NodeJS.ErrnoException) => {
+        if (['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM', 'ELOOP'].includes(error.code ?? '')) return null;
+        throw error;
+      });
+      if (!directory || !await canReadProjectDirectory(directory))
+        throw Error('The original project folder is missing or unreadable. Check it on the source computer.');
+      selected = directory;
+    } else {
+      // Restoring a remembered selection also uses this action. Keep automatic
+      // retries subject to the per-share backoff and confirmation checks.
+      selected = await sync.mounts.open(record);
+    }
+    if (memberTeam && !await checkTeamEmailAccess(storage, String(callerEmail).trim().toLowerCase()).catch(() => false))
+      throw Error('Current team access to this computer is required.');
     await assertOwner();
     return {action, success:true, selected, project_id:args.project_id, project_name:record.folder.name, projects:[selected]};
   }
