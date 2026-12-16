@@ -25,8 +25,8 @@ export async function selectPipelineRepair(tasks: RepairStore, owner: Owner, ste
   const resolved = (status: string) => status === 'completed' || status === 'cancelled';
   let previous: string | null = null;
   for (;;) {
-    const hash = createHash('sha256').update(JSON.stringify([...prefix, previous])).digest('hex');
-    const taskId = `${hash.slice(0, 8)}-${hash.slice(8, 12)}-5${hash.slice(13, 16)}-a${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
+    const hash: string = createHash('sha256').update(JSON.stringify([...prefix, previous])).digest('hex');
+    const taskId: string = `${hash.slice(0, 8)}-${hash.slice(8, 12)}-5${hash.slice(13, 16)}-a${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
     const existing = await tasks.getTaskForExecution(taskId);
     if (existing) {
       if (!resolved(existing.status) || Date.parse(step.completedAt) <= Date.parse(existing.updatedAt)) {
