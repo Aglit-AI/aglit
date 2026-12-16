@@ -136,7 +136,10 @@ function bindingWrapper(kv: KVNamespace, binding: string): KVNamespace {
 export const requestKvMiddleware = (): MiddlewareHandler => async (c, next) => {
   if (scopes.getStore() && !scopes.getStore()!.closed) return next();
   const sharesDeviceCheckReads =
-    (c.req.method === 'GET' && c.req.path === '/api/users/me/devices') ||
+    // Signed roster reads check the source and each authorized device more
+    // than once. Share only identical transfer checks within this request.
+    (c.req.method === 'GET' && (c.req.path === '/api/users/me/devices' ||
+      /^\/remote-access\/api\/teams\/[A-Za-z0-9._:-]{1,128}\/(membership|removed-members)$/.test(c.req.path))) ||
     // Tunnel registration writes connector metadata and leaves enrollment untouched.
     (c.req.method === 'POST' && c.req.path === '/api/subdomains/register-device') ||
     c.req.path === '/remote-access/api/auth/session' ||

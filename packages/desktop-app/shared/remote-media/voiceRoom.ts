@@ -40,6 +40,14 @@ export class VoiceRoom {
     }
     if (this.peers.get(id)?.scope !== scope) return;
     const lead = group[0]?.[0] === id;
+    if (packet.type === 'roomReconnecting' && lead) {
+      // An obsolete peer cannot clear the replacement call's readiness.
+      if (this.connected.has(id) && this.connected.get(id) === packet.callId) {
+        this.connected.delete(id);
+        this.update(scope);
+      }
+      return;
+    }
     if (packet.type === 'roomReady' && lead) {
       this.connected.set(id, typeof packet.callId === 'string' && /^[a-zA-Z0-9-]{1,80}$/.test(packet.callId)
         ? packet.callId : '');
