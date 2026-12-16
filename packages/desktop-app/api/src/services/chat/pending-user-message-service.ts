@@ -32,9 +32,11 @@ export interface PendingUserMessageEntry {
 export type NativeUserSubmissionBoundary = {
   threadId: string;
   rolloutPath: string;
-  cursor: string;
-  fileIdentity: NativeUserFileIdentity;
-};
+} & (
+  | { cursor: string; fileIdentity: NativeUserFileIdentity; beforeFirstTurn?: never }
+  // A newly allocated thread can create its file only after turn/start.
+  | { cursor: '0'; beforeFirstTurn: true; fileIdentity?: never }
+);
 export type NativeUserDelivery =
   | { state: 'unsubmitted' }
   | { state: 'submitted'; boundary: NativeUserSubmissionBoundary };

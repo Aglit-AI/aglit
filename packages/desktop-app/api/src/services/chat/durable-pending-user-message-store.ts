@@ -9,6 +9,16 @@ import type {
 import { isToolResultOnlyQueuedMessageSource } from './hidden-user-message-projection';
 import { isNativeUserFileIdentity } from './native-user-file-identity';
 
+function validSubmissionBoundary(boundary: NativeUserSubmissionBoundary): boolean {
+  if (typeof boundary?.threadId !== 'string' || !boundary.threadId ||
+      typeof boundary.rolloutPath !== 'string' || !path.isAbsolute(boundary.rolloutPath)) return false;
+  if (boundary.beforeFirstTurn === true)
+    return boundary.cursor === '0' && boundary.fileIdentity === undefined;
+  return boundary.beforeFirstTurn === undefined && typeof boundary.cursor === 'string' &&
+    /^\d+$/.test(boundary.cursor) && Number.isSafeInteger(Number(boundary.cursor)) &&
+    isNativeUserFileIdentity(boundary.fileIdentity);
+}
+
 export const DELIVERED_IDEMPOTENCY_TTL_MS = 10 * 60_000;
 export const normalizePendingMessage = (message: string): string =>
   message.replace(/\s+/g, ' ').trim();
@@ -452,14 +462,7 @@ export class DurablePendingUserMessageStore {
             if (
               receipt?.messageDigest !==
                 crypto.createHash('sha256').update(JSON.stringify(entry.message)).digest('hex') ||
-              typeof boundary?.threadId !== 'string' ||
-              !boundary.threadId ||
-              typeof boundary.rolloutPath !== 'string' ||
-              !path.isAbsolute(boundary.rolloutPath) ||
-              typeof boundary.cursor !== 'string' ||
-              !/^\d+$/.test(boundary.cursor) ||
-              !Number.isSafeInteger(Number(boundary.cursor)) ||
-              !isNativeUserFileIdentity(boundary.fileIdentity)
+              !validSubmissionBoundary(boundary)
             )
               throw new Error('Native user submission integrity check failed');
             return { ...entry, nativeDelivery: { state: 'submitted' as const, boundary } };
@@ -477,8 +480,8 @@ export class DurablePendingUserMessageStore {
     message: string,
     boundary: NativeUserSubmissionBoundary
   ): boolean {
-    if (!isNativeUserFileIdentity(boundary.fileIdentity))
-      throw new Error('Native user submission requires an exact file identity');
+    if (!validSubmissionBoundary(boundary))
+      throw new Error('Native user submission requires a valid history boundary');
     const candidate = this.readQueuedEntries(sessionId).find(
       candidate => this.nativeEntry(candidate).idempotencyKey === key
     );

@@ -319,7 +319,7 @@ export const nativeTurnEventMethods = {
     this.submitted.delete(item.clientId);
   },
 
-  async deliverFollowUps(this: NativeTurnEventMethodsContext): Promise<void> {
+  async deliverFollowUps(this: NativeTurnEventMethodsContext, freshThread = false): Promise<void> {
     if (this.stopped || this.idle || !this.threadId || this.sending || this.completingTurn) return;
     this.sending = true;
     try {
@@ -333,11 +333,21 @@ export const nativeTurnEventMethods = {
           // Persist the exclusive before-send position before the RPC can reach
           // Codex. A crash after native persistence can then recover this window.
           if (!this.rolloutPath) throw new Error('Native thread has no persisted rollout path');
-          const boundary = await (this.options.history ?? nativeUserHistory).capture(
-            this.threadId,
-            this.rolloutPath,
-            () => this.stopped
-          );
+          // thread/start may allocate a path without creating the file until
+          // turn/start. Only the first send on this new, empty thread can use
+          // offset zero. Recovery verifies the assigned thread and path, then
+          // scans the entire history for the exact client ID and message.
+          const first = freshThread && !activeTurnId && !this.submitted.size &&
+            (entry.nativeDelivery?.state === 'unsubmitted' ||
+              (entry.nativeDelivery === undefined && this.reconciled.get(key) === entry.message)) &&
+            !fs.lstatSync(this.rolloutPath, { throwIfNoEntry: false });
+          const boundary: NativeUserSubmissionBoundary = first
+            ? { threadId: this.threadId, rolloutPath: this.rolloutPath, cursor: '0', beforeFirstTurn: true }
+            : await (this.options.history ?? nativeUserHistory).capture(
+                this.threadId,
+                this.rolloutPath,
+                () => this.stopped
+              );
           if (this.turnId !== activeTurnId) continue;
           if (
             !this.options.mailbox.recordNativeUserSubmission(
@@ -351,6 +361,7 @@ export const nativeTurnEventMethods = {
         } else if (entry.nativeDelivery?.state === 'unsubmitted') {
           throw new Error('Native user submission requires durable tracking');
         }
+        freshThread = false;
         this.submitted.set(key, entry.message);
         try {
           const submission = {

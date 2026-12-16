@@ -88,13 +88,15 @@ export const nativeUserHistory: NativeUserHistory = {
     const handle = await fs.promises.open(rolloutPath, 'r');
     try {
       const isFork = verifyThread(handle.fd, threadId);
+      if (boundary?.beforeFirstTurn && isFork)
+        throw new Error('Initial native submission cannot belong to a fork');
       const stat = await handle.stat({ bigint: true });
       if (stat.size > BigInt(Number.MAX_SAFE_INTEGER))
         throw new Error('Native rollout exceeds the supported cursor range');
       const size = Number(stat.size);
       if (
         offset > size ||
-        (boundary && !matchesNativeUserFileIdentity(stat, boundary.fileIdentity))
+        (boundary && !boundary.beforeFirstTurn && !matchesNativeUserFileIdentity(stat, boundary.fileIdentity))
       )
         throw new Error('Native rollout was replaced or truncated');
       const data: Array<{ item: unknown }> = [];
