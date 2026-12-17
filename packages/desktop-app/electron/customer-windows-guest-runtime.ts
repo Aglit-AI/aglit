@@ -30,6 +30,7 @@ import { windowsRecordStorage, type CustomerWindowsStorage } from '../controller
 import fs from 'node:fs';
 import {customerWindowsDefaultGuestCredential,validCustomerWindowsGuestCredential,validCustomerWindowsChosenPassword,type CustomerWindowsGuestUser} from '../controller-support/customer-windows-guest-credential-policy';
 import {customerWindowsGuestProgram} from '../controller-support/customer-windows-guest-program';
+import {customerWindowsGuestClockPolicy} from '../controller-support/customer-windows-guest-clock';
 import {installedCustomerWindowsGuestBaseline,customerWindowsInstallNativeBaseline,customerWindowsInstallDevelopmentBaseline,customerWindowsGuestArchivePath} from '../controller-support/customer-windows-guest-baseline-install';
 import {customerWindowsGuestSignIn,type CustomerWindowsGuestSignInChoice} from '../controller-support/customer-windows-guest-sign-in';
 import path from 'node:path';
@@ -605,7 +606,7 @@ if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false
   const deadline=Date.now()+60*60*1000;
   for(;;){
    signal.throwIfAborted();
-   try{if(existing?.state==='enrolled'&&existing.enrollment){await this.assertEnrolledVm(existing.vmId);return Object.freeze({...existing.enrollment});}return await this.enroll(signal);}
+   try{if(existing?.state==='enrolled'&&existing.enrollment){await this.assertEnrolledVm(existing.vmId);this.syncGuestClock();return Object.freeze({...existing.enrollment});}const enrolled=await this.enroll(signal);this.syncGuestClock();return enrolled;}
    catch(error){signal.throwIfAborted();if(!(error instanceof Error)||error.message!=='Mini computer operation failed; existing machines preserved'||Date.now()>=deadline)throw error;}
    await new Promise<void>((resolve,reject)=>{
     const finish=()=>{signal.removeEventListener('abort',abort);resolve();};
@@ -614,6 +615,15 @@ if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false
     signal.addEventListener('abort',abort,{once:true});if(signal.aborted)abort();
    });
   }
+ }
+ // Every start or resume: a guest restored from a saved state keeps its old
+ // clock until this runs. In the background, so startup never waits on NTP.
+ private syncGuestClock(){
+  void this.run(customerWindowsGuestClockPolicy,{},undefined,60000).then(output=>{
+   const result=JSON.parse(output) as {state?:string;resynced?:boolean;stepSeconds?:number;detail?:string};
+   if(result.state!=='configured'||!result.resynced)console.warn(`[Windows guest clock] Sync incomplete: state=${String(result.state)} resynced=${String(result.resynced)} detail=${String(result.detail??'')}`);
+   else if(Math.abs(result.stepSeconds??0)>=300)console.warn(`[Windows guest clock] Corrected a ${String(result.stepSeconds)} s stale guest clock`);
+  },(error:unknown)=>console.warn(`[Windows guest clock] Sync failed: ${error instanceof Error?error.message:String(error)}`));
  }
  async assertEnrolledVm(vmId:string):Promise<void>{
   const v=await this.load();if(!v||v.state!=='enrolled'||!v.enrollment||vmId!==v.vmId)throw new Error('Actual enrolled Windows VM required');
