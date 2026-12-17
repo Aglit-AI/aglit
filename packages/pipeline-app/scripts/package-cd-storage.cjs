@@ -8,13 +8,17 @@ const { parseWaitingFrame } = require('../../../scripts/deploy/heavy-deploy-leas
 
 function terminalCapacityObserver() {
   const maximum = 128 * 1024, pending = new Map();
-  let frame, invalid = false, footerExit, footers = 0;
+  // lastFrame/linesAfterLastFrame back trailingWaitingFrame below: the last
+  // validated waiting frame and how many non-empty lines followed it.
+  let frame, invalid = false, footerExit, footers = 0, lastFrame, linesAfterLastFrame = 0;
   const line = bytes => {
     if (bytes.at(-1) === 13) bytes = bytes.subarray(0, -1);
     const text = bytes.toString('utf8');
-    if (!Buffer.from(text).equals(bytes)) { invalid = true; return; }
+    if (!Buffer.from(text).equals(bytes)) { invalid = true; if (lastFrame) linesAfterLastFrame++; return; }
     if (!text.trim()) return;
     const parsed = parseWaitingFrame(bytes);
+    if (parsed && parsed.state === 'waiting') { lastFrame = parsed; linesAfterLastFrame = 0; }
+    else if (lastFrame) linesAfterLastFrame++;
     if (parsed) { if (frame) invalid = true; else frame = parsed; return; }
     // These exact pnpm 11/12 native failure trailers may follow a terminal
     // package error. An unrelated later line can never inherit an earlier wait.
@@ -41,6 +45,7 @@ function terminalCapacityObserver() {
       }
       if (newline < 0) break;
       if (!value.overflow) line(value.bytes);
+      else if (lastFrame) linesAfterLastFrame++;
       value = { bytes: Buffer.alloc(0), overflow: false }; offset = newline + 1;
     }
     pending.set(stream, value);
@@ -53,8 +58,19 @@ function terminalCapacityObserver() {
       if (invalid || !frame || signal || ![1, 75].includes(code) || footers && footerExit !== code || code === 1 && footers !== 1) return null;
       return frame;
     },
+    // Call after finish. Exit 75 is the capacity-wait exit code, but the code
+    // alone proves nothing: require the last validated waiting frame near the
+    // end of the output. pnpm prints its ELIFECYCLE trailer (and nested runs,
+    // lease release lines or lane notes may add more) after the frame, so the
+    // frame need not be the literal last line. Exit 1, signals and output
+    // without a frame still fail.
+    trailingWaitingFrame(code, signal) {
+      if (code !== 75 || signal || !lastFrame || linesAfterLastFrame > TRAILING_FRAME_LINE_LIMIT) return null;
+      return lastFrame;
+    },
   };
 }
+const TRAILING_FRAME_LINE_LIMIT = 200;
 
 function configuration(directory, stateDirectory, runnerConfig) {
   // Reuse an existing original-host binding when present; standalone physical
@@ -195,7 +211,7 @@ async function run(command, args, options, config, beforeStart, onOutput, forwar
         else if (spawnFailure) reject(Object.assign(spawnFailure,outcome));
         else if (code === 0) resolve({exitCode:code,signal});
         else {
-          const frame = terminal?.finish(code, signal);
+          const frame = terminal ? terminal.finish(code, signal) || terminal.trailingWaitingFrame(code, signal) : null;
           reject(Object.assign(Error(`Package command exited ${signal || code}`), outcome, frame ? { capacityReason: frame.capacityReason, capacityFrame: true } : {}));
         }
       });

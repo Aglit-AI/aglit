@@ -182,11 +182,7 @@ async function supervise(file) {
         },stoppable?{bind:trigger=>{requestCancel=trigger;}}:undefined);
       finish('succeeded',{exitCode:outcome.exitCode});
     } catch(error) {
-      // A validated terminal heavy-lease waiting frame (exit 1/75, nothing after it)
-      // proves the package refused disk admission before any heavy work: wait and
-      // re-admit instead of recording a failure that consumes automatic retries.
-      const capacityRefusal=error.capacityFrame===true&&error.packageCommandClosed===true&&error.nativeClosureUnconfirmed!==true;
-      let status=error.capacityReason&&(error.packageCommandStarted===false||capacityRefusal)?'waiting':!commandAdmissionStarted||error.packageCommandStarted===false||error.packageCommandClosed===true?'failed':'interrupted';
+      let status=packageFailureStatus(error,commandAdmissionStarted);
       if (androidCustody && error.capacityReason === 'guest-reserve' &&
           error.packageCommandStarted === true && error.packageCommandClosed === true) {
         let disposition = 'unconfirmed';
@@ -225,4 +221,14 @@ async function supervise(file) {
   }
 }
 if (require.main === module) supervise(process.argv[2]).catch(()=>{process.exitCode=1;});
-module.exports = {supervise, recoverStrandedReceipt};
+// A validated heavy-lease waiting frame (package-cd-storage attaches capacityFrame:
+// exit 1/75 with only known trailers, or exit 75 with the frame near the end of
+// the output) proves the package refused disk admission before any heavy work.
+// The receipt then says waiting with executionStarted=false and closure confirmed,
+// so both receipt consumers re-offer the step through their capacity backoff
+// instead of recording a failure that consumes automatic retries.
+function packageFailureStatus(error,commandAdmissionStarted){
+  const capacityRefusal=error.capacityFrame===true&&error.packageCommandClosed===true&&error.nativeClosureUnconfirmed!==true;
+  return error.capacityReason&&(error.packageCommandStarted===false||capacityRefusal)?'waiting':!commandAdmissionStarted||error.packageCommandStarted===false||error.packageCommandClosed===true?'failed':'interrupted';
+}
+module.exports = {supervise, recoverStrandedReceipt, packageFailureStatus};

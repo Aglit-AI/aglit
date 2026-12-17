@@ -11,7 +11,8 @@
     {
       "format": "exact",
       "paths": [
-        "LICENSES.chromium.html"
+        "LICENSES.chromium.html",
+        "resources/licenses/electron/LICENSES.chromium.html"
       ],
       "originalBytes": 20313957,
       "originalSha256": "b911161e6594ec76b872498b423c54406168f2974e0d407a847f7de1e5ff94dd"
