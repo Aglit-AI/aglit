@@ -31,7 +31,10 @@ export function browserExtensionRuntime() {
 }
 
 type Connection = Awaited<ReturnType<typeof sourceHost.resolveConnection>>;
-const BROWSER_WAKE_WAIT_MS = 15_000;
+// On Windows, Chrome can apply a staged Store update before starting the native
+// host. Registration took 49 seconds on a cold start. Wait for the same wake
+// before dispatching the first browser action, without launching Chrome again.
+const BROWSER_WAKE_WAIT_MS = process.platform === 'win32' ? 60_000 : 15_000;
 const BROWSER_WAKE_RETRY_AFTER_MS = 60_000;
 let pendingBrowserWake: Promise<Connection> | undefined;
 let browserWakeFailedAt = 0;
