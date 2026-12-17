@@ -106,7 +106,6 @@ check('recognizes publication commands and excludes destination names and checks
     [{ id: 'upload', command: 'store:mac:upload' }, true],
     [{ id: 'production', command: 'store:mac:release' }, true],
     // desktop-app, public-api, sdk, web-app, chrome-extension
-    [{ id: 'apply', command: 'desktop:staging-application-apply' }, true],
     [{ id: 'staging', shellCommand: 'node ../cli/bin/aglit.cjs server deploy staging --apply' }, true],
     [{ id: 'default', command: 'deploy:production:fresh' }, true],
     [{ id: 'default', command: 'deploy' }, true],

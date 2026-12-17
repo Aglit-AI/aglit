@@ -6,9 +6,6 @@
   "private": true,
   "packageManager": "pnpm@12.6.0",
   "scripts": {
-    "desktop:staging-application": "node packages/desktop-app/scripts/staging-application-lane.cjs build",
-    "desktop:windows-staging-application-local": "node packages/desktop-app/scripts/staging-application-lane.cjs apply-local",
-    "desktop:staging-application-apply": "node packages/desktop-app/scripts/staging-application-lane.cjs apply",
     "release": "node scripts/deploy/release.cjs",
     "sync:windows": "bash scripts/sync/sync-windows.sh",
     "dev": "node scripts/dev/dev.js --preset=default",

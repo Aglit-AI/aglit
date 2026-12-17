@@ -122,7 +122,7 @@ const LANE_NATIVE_ARTIFACT = /(?:^|\/)(?:native|prebuilds?)\/|(?:^|\/)binding\.g
 const LANE_REPLACED_COMMANDS = new Set([
   'build-api.js', 'build-electron-main.js', 'build-mcp-stdio-server.js', 'build-ui-bundle.cjs',
   'development-esbuild-context.cjs', 'source-api-esbuild-plugin.cjs',
-  'build-runtime-release.cjs', 'package-runtime-release.cjs', 'staging-application-lane.cjs',
+  'build-runtime-release.cjs', 'package-runtime-release.cjs',
   'check-max-lines.js', 'validate-di-container.js', 'validate-dist-assets.js', 'validate-electron-main-bundle.js',
   'smoke-electron-native-deps.js', 'smoke-prod-deps.js', 'verify-packaging-startup.js', 'report-bundle-size.js',
   'run-dev.js', 'run-dev-electron.js', 'run-dev-entry.js', 'run-dev-service.js', 'launch-electron.js',

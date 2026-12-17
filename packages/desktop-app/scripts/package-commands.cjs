@@ -322,12 +322,6 @@ async function main() {
     // default, or signed once that input selects Artifact Signing.
     if (platform === 'win' && scopedStagingBuild && !['unsigned-build-only', 'signed'].includes(nativeAdmission?.policy))
       throw Error('Windows Staging build needs the Desktop native input of this runner at ~/.aglit-ai/pipelines/native-inputs/desktop-app/windows.json; the Staging runner writes it with its execution configuration');
-    if (platform === 'win' && scopedStagingBuild) {
-      const publisher = await require('./utils/windows-staging-application.cjs').publisher();
-      delete process.env.AGLIT_RUNTIME_RELEASE_PUBLIC_KEY;
-      if (publisher) process.env.AGLIT_RUNTIME_RELEASE_PUBLIC_KEY = publisher.publicKey;
-      else console.log('Windows Staging native build continues without JavaScript update enrollment: no Windows runtime publisher configured.');
-    }
     const continuous = continuousSource(source);
     if (process.env.AGLIT_STAGING_QUALIFICATION_COMMIT === source && ['refs/heads/dev-swarm', 'refs/heads/master'].includes(process.env.AGLIT_STAGING_QUALIFICATION_REF)) {
       require('../../../scripts/deploy/npm-desktop-runtime-release.cjs').stagingSelection(source).assertUnchanged();
