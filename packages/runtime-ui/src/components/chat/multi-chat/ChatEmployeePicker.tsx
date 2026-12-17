@@ -1,0 +1,95 @@
+import { Check, ChevronDown, Settings } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { useNativeWorkspaceEmployees } from '../../../hooks/useNativeWorkspaceEmployees';
+import { useRemoteBootstrapStore } from '../../../stores/remoteBootstrapStore';
+import type { MiniChatDescriptor } from '../../../stores/webChatDockStore';
+import { getDeviceEmployeeEmployeeId, mergeCanonicalDeviceOptions } from '../../aglit/RemoteEmployeeSelector.model';
+import { useOpenWindowedChat } from '../new-chat/WindowedChatButton';
+
+type Recipient = { employeeId: string; deviceId: string; name: string; team: string };
+
+export function ChatEmployeePicker({ chat, name, onSettings }: {
+  chat: MiniChatDescriptor;
+  name: string;
+  onSettings: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const { openChatFor, busy } = useOpenWindowedChat();
+  return (
+    <div className="min-w-0" onBlur={event => {
+      if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+    }}>
+      <button ref={trigger} type="button" aria-expanded={open} disabled={busy}
+        aria-label={`Choose employee, currently ${name}`} title="Choose employee"
+        className="flex max-w-full items-center gap-1 rounded-md text-sm font-semibold hover:bg-neutral-100"
+        onClick={() => setOpen(!open)}>
+        <span className="truncate">{busy ? 'Opening…' : name}</span>
+        <ChevronDown className="h-4 w-4 shrink-0" aria-hidden="true" />
+      </button>
+      {open && <EmployeeList chat={chat} onSettings={onSettings}
+        onClose={() => { setOpen(false); trigger.current?.focus(); }}
+        onChoose={recipient => void openChatFor(recipient.employeeId, recipient.deviceId, recipient.name)} />}
+    </div>
+  );
+}
+
+function EmployeeList({ chat, onClose, onChoose, onSettings }: {
+  chat: MiniChatDescriptor;
+  onClose: () => void;
+  onChoose: (recipient: Recipient) => void;
+  onSettings: () => void;
+}) {
+  const [query, setQuery] = useState('');
+  const devices = useRemoteBootstrapStore(state => state.remoteHeaderDevices);
+  const workspace = useNativeWorkspaceEmployees();
+  useEffect(() => {
+    const refresh = useRemoteBootstrapStore.getState().onRefreshRemoteHeaderDevices;
+    if (refresh) void Promise.resolve(refresh()).catch(() => {
+      // Keep the last known roster available if a refresh fails.
+    });
+  }, []);
+  const people = new Map<string, Recipient>();
+  for (const device of mergeCanonicalDeviceOptions(devices)) {
+    const employeeId = device.employeeId?.trim() || getDeviceEmployeeEmployeeId(device);
+    if (!employeeId || !device.deviceId || !device.deviceName || people.has(employeeId)) continue;
+    people.set(employeeId, { employeeId, deviceId: device.deviceId, name: device.deviceName,
+      team: device.employeeTeam?.name || 'Personal Team' });
+  }
+  for (const employee of workspace.computers) {
+    if (!people.has(employee.employeeId)) people.set(employee.employeeId, {
+      employeeId: employee.employeeId, deviceId: employee.deviceId, name: employee.name, team: 'Workspace',
+    });
+  }
+  const results = [...people.values()]
+    .filter(person => `${person.name} ${person.team}`.toLowerCase().includes(query.trim().toLowerCase()))
+    .sort((a, b) => a.team.localeCompare(b.team) || a.name.localeCompare(b.name));
+  return (
+    <div role="dialog" aria-label="Choose employee"
+      className="absolute inset-x-2 top-full z-50 rounded-xl border border-neutral-200 bg-white p-2 text-sm text-neutral-900 shadow-xl"
+      onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); onClose(); } }}>
+      <input autoFocus type="search" placeholder="Search employees or teams" aria-label="Search employees or teams"
+        className="mb-1 w-full rounded-lg bg-neutral-100 px-3 py-2" value={query}
+        onChange={event => setQuery(event.target.value)} />
+      <div className="max-h-48 overflow-y-auto overscroll-contain">
+        {results.map(person => {
+          const current = person.employeeId === chat.employeeId;
+          return (
+            <button type="button" key={person.employeeId} aria-current={current}
+              className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left hover:bg-neutral-100"
+              onClick={() => { onClose(); if (!current) onChoose(person); }}>
+              <span className="min-w-0 flex-1 truncate">{person.name}</span>
+              <span className="max-w-[45%] truncate text-xs text-neutral-500">{person.team}</span>
+              {current && <Check className="h-4 w-4" aria-hidden="true" />}
+            </button>
+          );
+        })}
+        {!results.length && <p className="p-3 text-neutral-500">No employees found</p>}
+      </div>
+      <button type="button" onClick={() => { onClose(); onSettings(); }}
+        className="flex w-full items-center gap-2 border-t border-neutral-100 px-3 py-2 hover:bg-neutral-100">
+        <Settings className="h-4 w-4" aria-hidden="true" />Chat settings
+      </button>
+    </div>
+  );
+}

@@ -37,7 +37,7 @@ import {
 } from './scoped-remote-connection-cache';
 
 import { withRemoteReadBackoff } from './remote-read-backoff';
-import { SCOPED_CHAT_SESSION_REJECTED } from '../utils/restoredChatRead';
+import { isTransientUnauthorizedRead, SCOPED_CHAT_SESSION_REJECTED } from '../utils/restoredChatRead';
 import { deviceCooldownRemaining, noteDeviceResponse } from '../utils/deviceReachability';
 import { devFlipRetryableResponse, devFlipRetryDelay, isIdempotentRead, sleepForDevFlipRetry } from './dev-flip-retry';
 
@@ -525,7 +525,7 @@ async function requestScopedRemote<T>(
         scope, account, connectionSessionId, mode, true, options?.requestPairingCode
       ).catch(error => {
         if (passive && sessionAccount === account && getAuthorizationEpoch() === authorizationEpoch &&
-            (error?.status === 401 || error?.status === 403)) {
+            (error?.status === 401 || error?.status === 403) && !isTransientUnauthorizedRead(error)) {
           passiveDenials.set(interactiveKey, { epoch: authorizationEpoch, until: Date.now() + 30_000, error });
           if (passiveDenials.size > 128) passiveDenials.delete(passiveDenials.keys().next().value!);
         }
@@ -643,7 +643,7 @@ async function requestScopedRemote<T>(
       sessions.delete(key);
       // An expired connection is repaired below. Only a final denial revokes
       // this chat; invalidating before a successful repair remounts its transcript.
-      if (authRecoveryAttempted && runtimeSessionId)
+      if (authRecoveryAttempted && runtimeSessionId && !(method === 'GET' && options?.protectedChatRead))
         revokeWarmChatRead(`email:${account}`, scope.deviceId, runtimeSessionId);
     }
     if (diskId) void deleteScopedConnectionCache(diskId);
@@ -700,7 +700,13 @@ async function requestScopedRemote<T>(
   assertAccount();
   if (!decoded.ok) {
     // The signed chat read was rejected after a scoped authentication repair.
-    const sessionRejected = decoded.status === 401 && authRecoveryAttempted && options?.protectedChatRead;
+    // The relay can return a channel setup error with status 401 even after repair.
+    // Classify the verified response before invalidating a mounted conversation.
+    const sessionRejected = decoded.status === 401 && authRecoveryAttempted && options?.protectedChatRead &&
+      !isTransientUnauthorizedRead({ status: decoded.status, body: result });
+    if (sessionRejected && runtimeSessionId && method === 'GET') {
+      revokeWarmChatRead(`email:${account}`, scope.deviceId, runtimeSessionId);
+    }
     throw Object.assign(new Error(result?.message || result?.error || `Request failed (${decoded.status})`), {
       status: decoded.status,
       body: result,
