@@ -940,12 +940,31 @@ function computeEarliestTriggerTime(trigger: TimeBasedTrigger): Date | null {
   }
 }
 
-function getTimeTrigger(triggers: TaskTrigger[] | null | undefined): TimeBasedTrigger | null {
+function getTimeTrigger(
+  triggers: TaskTrigger[] | null | undefined,
+  from: Date = new Date()
+): TimeBasedTrigger | null {
   if (!Array.isArray(triggers)) {
     return null;
   }
-  const match = triggers.find(trigger => trigger.type === 'time');
-  return (match as TimeBasedTrigger) ?? null;
+  const timeTriggers = triggers.filter(
+    (trigger): trigger is TimeBasedTrigger => trigger.type === 'time'
+  );
+  if (timeTriggers.length <= 1) {
+    return timeTriggers[0] ?? null;
+  }
+  // Several times a day (e.g. every three hours) are stored as separate triggers. Callers derive
+  // nextRunAt from the trigger returned here, so returning the first one skipped every later slot.
+  let earliest = timeTriggers[0];
+  let earliestMs = Number.POSITIVE_INFINITY;
+  for (const trigger of timeTriggers) {
+    const nextMs = computeNextRunAt(trigger, from)?.getTime();
+    if (nextMs !== undefined && nextMs < earliestMs) {
+      earliest = trigger;
+      earliestMs = nextMs;
+    }
+  }
+  return earliest;
 }
 
 function getEmailTriggers(
