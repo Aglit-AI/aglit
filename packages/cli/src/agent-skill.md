@@ -11,17 +11,12 @@ Three steps. Do them on each computer the user wants to control.
 
 ## 1. Install
 
-Mac (Apple silicon), in Terminal:
-
 ```sh
-curl -fsSL https://aglit.ai/install.sh | sh
+npm install -g @aglit-ai/cli
 ```
 
-Windows (x64), in PowerShell as the regular user:
-
-```powershell
-irm -UseBasicParsing https://aglit.ai/install.ps1 | iex
-```
+This needs Node.js 22 or later. Without Node.js, the user runs the one-line
+installer for Mac or Windows from https://aglit.ai/docs/ instead.
 
 ## 2. Set up with `aglit`
 
