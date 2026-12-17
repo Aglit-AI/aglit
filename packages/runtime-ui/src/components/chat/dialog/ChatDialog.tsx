@@ -7036,26 +7036,55 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       queuedTodosReviewable,
     } : null, [canShowTaskReview, linkedTaskId, reviewSessionId, reviewEmployeeId, canonicalReviewSessionId,
     persistedTaskMetadata?.status, ratingTaskId, effectiveRemoteDeviceId, queuedTodosReviewable]);
-  const [confirmedReviewRead, setConfirmedReviewRead] = useState<typeof reviewRead>(null);
+  // The conversation a confirmed read belongs to. A re-read after the to-dos change keeps
+  // the card up until it answers, instead of hiding it for the length of a remote read.
+  const reviewReadKey = reviewRead ? JSON.stringify([reviewRead.sessionId, reviewRead.employeeId, reviewRead.deviceId ?? null]) : null;
+  const [confirmedReviewKey, setConfirmedReviewKey] = useState<string | null>(null);
   useEffect(() => {
-    if (!reviewRead) return;
-    let current = true;
+    if (!reviewRead || !reviewReadKey) return;
+    const controller = new AbortController();
     const { sessionId, employeeId, deviceId } = reviewRead;
-    void readFreshReviewTodos({ sessionId, employeeId, deviceId }).then(items => {
-      if (current && hasReviewableTodos(items)) setConfirmedReviewRead(reviewRead);
-    }, () => undefined);
-    return () => { current = false; };
-  }, [reviewRead]);
+    void (async () => {
+      // The assigned computer may be restarting for an update; try again before giving up.
+      for (const delay of [0, 2_000, 5_000, 15_000]) {
+        if (delay) await new Promise(resolve => window.setTimeout(resolve, delay));
+        if (controller.signal.aborted) return;
+        try {
+          const items = await readFreshReviewTodos({ sessionId, employeeId, deviceId, signal: controller.signal });
+          if (controller.signal.aborted) return;
+          const reviewable = hasReviewableTodos(items);
+          setConfirmedReviewKey(current => reviewable ? reviewReadKey : current === reviewReadKey ? null : current);
+          return;
+        } catch (error) {
+          if (controller.signal.aborted) return;
+          console.warn('[ChatDialog] Task review to-do read failed', {
+            taskId: linkedTaskId, sessionId, employeeId, deviceId,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
+    })();
+    return () => controller.abort();
+  }, [reviewRead, reviewReadKey, linkedTaskId]);
+  // The task status comes from a cached read refreshed by device change events. Read it again
+  // when this chat's run ends, so a task that just became ready for review offers Complete.
+  const reviewStatusIdle = canShowTaskReview && Boolean(linkedTaskId);
+  const wasReviewStatusIdle = useRef(reviewStatusIdle);
+  useEffect(() => {
+    const becameIdle = reviewStatusIdle && !wasReviewStatusIdle.current;
+    wasReviewStatusIdle.current = reviewStatusIdle;
+    if (becameIdle && persistedTaskMetadata?.status !== 'ready_for_review') void refreshReviewStatus();
+  }, [reviewStatusIdle, persistedTaskMetadata?.status, refreshReviewStatus]);
   const taskReviewCard = useMemo(() => canShowTaskReview && linkedTaskId && (
     (persistedTaskMetadata?.status === 'ready_for_review' &&
-      (ratingTaskId === linkedTaskId || (reviewRead && confirmedReviewRead === reviewRead))) ||
+      (ratingTaskId === linkedTaskId || (reviewReadKey && confirmedReviewKey === reviewReadKey))) ||
     (persistedTaskMetadata?.status === 'completed' && ratingTaskId === linkedTaskId)
   ) ? (
     <TaskReviewCompletion key={linkedTaskId} verified={ratingTaskId === linkedTaskId} taskId={linkedTaskId} employeeId={employeeId} deviceId={effectiveRemoteDeviceId}
       onVerified={() => { setRatingTaskId(linkedTaskId); void refreshReviewStatus(); }}
       onCompleted={() => { setRatingTaskId(null); void refreshReviewStatus(); }}
       onError={showError} />
-  ) : null, [canShowTaskReview, linkedTaskId, persistedTaskMetadata?.status, ratingTaskId, reviewRead, confirmedReviewRead,
+  ) : null, [canShowTaskReview, linkedTaskId, persistedTaskMetadata?.status, ratingTaskId, reviewReadKey, confirmedReviewKey,
     employeeId, effectiveRemoteDeviceId,
     setRatingTaskId, refreshReviewStatus, showError]);
   const handoffHistory = useHandoffHistory(sessionForTimeline, OLDER_SESSION_HISTORY_PAGE_SIZE, hasOlderHistory);

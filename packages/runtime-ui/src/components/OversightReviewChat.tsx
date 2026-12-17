@@ -93,19 +93,38 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
   };
   const todos = useQuery({
     queryKey: ['notification-review-todos', identity.key, deviceId, employeeId, taskId, sessionId, row.raisedAt],
-    enabled: identity.ready && Boolean(taskId), refetchOnMount: 'always', retry: false,
-    queryFn: ({ signal }) => checkReview(signal),
+    enabled: identity.ready && Boolean(taskId), refetchOnMount: 'always',
+    // A computer restarting for an update drops the read; one retry rides that out.
+    retry: 1, retryDelay: 3_000,
+    queryFn: async ({ signal }) => {
+      try {
+        return await checkReview(signal);
+      } catch (failure) {
+        if (!signal.aborted) {
+          console.warn('[OversightReviewChat] Review check failed', {
+            taskId, sessionId, employeeId, deviceId,
+            error: failure instanceof Error ? failure.message : String(failure),
+          });
+        }
+        throw failure;
+      }
+    },
   });
-  const todoItems = identity.ready && todos.isFetchedAfterMount && !todos.isFetching && !todos.isError ? todos.data : undefined;
+  // Only a read made for this card may dismiss it as no longer in review.
+  const freshTodoItems = identity.ready && todos.isFetchedAfterMount && !todos.isFetching && !todos.isError ? todos.data : undefined;
+  // Keep the last result on screen while it is checked again (returning to the card, window focus,
+  // a failed re-read). Complete and Request changes check the task again before they act.
+  const todoItems = identity.ready ? todos.data : undefined;
   const checklist = (todoItems ?? []).filter(item => !item.type || item.type === 'todo');
   const completed = checklist.filter(item => item.status === 'completed');
   const unfinished = checklist.filter(item => item.status === 'pending' || item.status === 'in_progress');
   const proofs = completionProofs(checklist);
   const reviewable = hasReviewableTodos(checklist);
-  const todosKnown = todoItems !== undefined;
+  const freshReviewable = hasReviewableTodos((freshTodoItems ?? []).filter(item => !item.type || item.type === 'todo'));
+  const todosKnown = freshTodoItems !== undefined;
   useEffect(() => {
-    if (todosKnown && !reviewable && !sending && !completionSaved) onUnavailable?.();
-  }, [todosKnown, reviewable, sending, completionSaved, onUnavailable]);
+    if (todosKnown && !freshReviewable && !sending && !completionSaved) onUnavailable?.();
+  }, [todosKnown, freshReviewable, sending, completionSaved, onUnavailable]);
 
   const busy = sending || reviewMutation.isPending;
   const canDecide = Boolean(taskId && reviewable);
