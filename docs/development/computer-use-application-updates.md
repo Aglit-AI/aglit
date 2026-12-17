@@ -1,6 +1,11 @@
 # Computer Use application updates
 
-The Miki Mac Desktop Pipeline signs and notarizes each native release. Its
+The Desktop and CLI pipeline builds both Staging and Production packages
+for each platform in the Build step. Production promotion uses the retained
+package from that build and still requires approval. The separate per-device
+Staging app workflows have been retired.
+
+The Mac Desktop pipeline signs and notarizes each native release. Its
 Staging and Production builds enroll the reviewed Mac Desktop runtime verification
 key. Existing installations need an enrolled native build before they can use
 signed application updates. The updater stages compatible JavaScript outside
