@@ -105,11 +105,16 @@ const withheldComputers = async (storage: FileStorageManager, requestId: string)
 
 /** Computers this roster approved locally that are no longer in it: those withheld by
  * a membership read, and, for rosters emptied before withholding existed, the roster
- * every member signed at activation. A deviceId with conflicting keys is never offered. */
+ * every member signed at activation and the admissions this computer issued for it.
+ * A deviceId with conflicting keys is never offered. */
 export async function restorableEnrollmentComputers(storage: FileStorageManager, team: ApprovedEnrollmentTeam) {
-  const candidates = [...await withheldComputers(storage, team.requestId),
+  const issued = await storage.get<Array<{ admission?: { teamId?: unknown; requestId?: unknown; computers?: unknown } }>>(
+    'security/team-admission', 'outbox');
+  const candidates: Array<{ deviceId?: unknown; publicKey?: unknown }> = [...await withheldComputers(storage, team.requestId),
     ...(Array.isArray(team.approvals) ? team.approvals : []).flatMap(approval =>
-      approval?.teamRequestId === team.requestId && Array.isArray(approval.computers) ? approval.computers : [])];
+      approval?.teamRequestId === team.requestId && Array.isArray(approval.computers) ? approval.computers : []),
+    ...(Array.isArray(issued) ? issued : []).flatMap(entry => entry?.admission?.teamId === team.teamId &&
+      entry.admission.requestId === team.requestId && Array.isArray(entry.admission.computers) ? entry.admission.computers : [])];
   const keys = new Map<string, Set<string>>();
   for (const computer of candidates) {
     if (typeof computer?.deviceId !== 'string' || typeof computer.publicKey !== 'string') continue;
