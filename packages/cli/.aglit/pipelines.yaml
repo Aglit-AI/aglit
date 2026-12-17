@@ -33,10 +33,10 @@ watch:
   - /.env.example
   - /.env.development.macos
   - /.gitattributes
-# Mac and Windows release independently. Each lane builds its Desktop app,
-# deploys Staging and publishes its own Staging CLI (staging-<platform> tag).
-# After Promote it deploys Desktop production and publishes its own production
-# CLI (latest-<platform> tag). Nothing joins the lanes, so one platform never
+# Mac and Windows release independently. Each lane's Build makes both Desktop
+# identities (staging and production), deploys Staging and publishes its own
+# Staging CLI (staging-<platform> tag). After Promote it deploys the retained
+# production build and publishes its own production CLI (latest-<platform> tag). Nothing joins the lanes, so one platform never
 # waits for or blocks the other. Installs and self-update follow the
 # platform tags (packages/cli/src/runtime-download.cjs, updates.cjs).
 stages:
@@ -45,6 +45,8 @@ stages:
         - id: desktop-cli-build
           name: Build
           # A named Desktop build is required for paired publication approval.
+          # It builds the staging and the production identity; Production
+          # promotes the retained production payload, with no second build.
           command: pnpm run build
           workingDirectory: packages/desktop-app
           employeeId: 39469cef-b153-4de8-8975-ef881ec5c4ee
@@ -69,14 +71,6 @@ stages:
               name: Publish CLI
               command: pnpm run deploy:staging
               employeeId: 39469cef-b153-4de8-8975-ef881ec5c4ee
-        # The Mac Build step makes only the staging identity. This builds the
-        # production identity after Staging reaches Agle; Production promotes
-        # that retained payload.
-        - id: desktop-cli-build-production
-          name: Build production
-          command: pnpm run build:production
-          workingDirectory: packages/desktop-app
-          employeeId: 39469cef-b153-4de8-8975-ef881ec5c4ee
         - id: desktop-cli-production
           name: Production
           command: pnpm run deploy
@@ -137,12 +131,6 @@ stages:
               name: Publish CLI
               command: pnpm run deploy:staging
               employeeId: 39469cef-b153-4de8-8975-ef881ec5c4ee
-        # Keep the second signed package off the Staging publication path.
-        - id: desktop-cli-build-production
-          name: Build production
-          command: pnpm run build:production
-          workingDirectory: packages/desktop-app
-          employeeId: d942cdcb-a4d8-4ecd-bfa7-c55106a6bc18
         - id: desktop-cli-production
           name: Production
           command: pnpm run deploy

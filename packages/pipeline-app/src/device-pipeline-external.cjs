@@ -41,28 +41,6 @@ async function windowsDesktopSpace(packagePath,node,stateRoot) {
   if(!Number.isSafeInteger(free)||free<0)return 'Waiting for Windows Desktop disk inventory';
   if(free<required)return 'Waiting for Windows Desktop '+(build?'build':'inspection')+' space: '+free+' bytes free, '+required+' required including reserve';
 }
-// Desktop's production build may branch off Build (a stage with its own
-// `needs`, packages/cli/.aglit/pipelines.yaml) and run while Staging uploads
-// from the branch checkout. It gets a checkout of its own, shared with the
-// Production deploy that promotes its retained payload, so neither changes the
-// source, build receipts or outputs that Staging reads. A production build that
-// still waits for a publication step keeps the branch checkout as before.
-const PRODUCTION_WORKSPACE='production',SHARED_WORKSPACE='shared';
-function sourceWorkspace(definition,node){
-  const desktop=item=>(item.packageSource??definition.packagePath)==='packages/desktop-app'&&!item.agent&&!item.shellCommand;
-  if(!node?.branch||node.workflow||!desktop(node)||!['build:production','deploy'].includes(node.command))return SHARED_WORKSPACE;
-  const byKey=new Map(definition.nodes.map(item=>[item.key,item]));
-  const ancestors=key=>{const seen=new Set(),walk=next=>{for(const need of byKey.get(next)?.needs||[])if(!seen.has(need)){seen.add(need);walk(need);}};walk(key);return seen;};
-  const builds=definition.nodes.filter(item=>item.branch===node.branch&&!item.workflow&&item.command==='build:production'&&desktop(item));
-  if(builds.length!==1)return SHARED_WORKSPACE;
-  const [build]=builds;
-  if([...ancestors(build.key)].some(key=>/^deploy(?::|$)/.test(byKey.get(key)?.command||'')))return SHARED_WORKSPACE;
-  return node.key===build.key||ancestors(node.key).has(build.key)?PRODUCTION_WORKSPACE:SHARED_WORKSPACE;
-}
-// Before its definition is read, a request is matched by its command alone; a
-// row admitted by an older runner (no recorded workspace) used the branch checkout.
-const rowWorkspace=(row,admitting)=>row.sourceWorkspace??(admitting&&row.kind==='command'&&['build:production','deploy'].includes(row.command)?PRODUCTION_WORKSPACE:SHARED_WORKSPACE);
-const workspaceCache=(cache,branch,workspace)=>!branch?cache:workspace===PRODUCTION_WORKSPACE?path.join(cache,'production',branch):path.join(cache,'branches',branch);
 function desktopBuildPlatform(grant,row){
   if(grant.configPath!=='packages/cli/.aglit/pipelines.yaml'||repositoryIdentity(grant.repositoryUrl)!=='github.com/aglit-ai/monorepo'||
     row.kind!=='command'||row.packagePath!=='packages/desktop-app')return;
@@ -481,14 +459,12 @@ function createExternalNodeService(deps,options){
         const active=readRow(id),activeGrant=authorization(active.authorizationId,true);
         // Desktop and CLI commands in one definition share its mutable checkout.
         // Retain that source even when consecutive steps use different packages.
-        // A production build or deploy with its own checkout retains only that one.
-        const sameDefinition=pipelineDefinitionIdentity(activeGrant.repositoryUrl,activeGrant.configPath)===definitionIdentity;
-        const sharedSource=sameDefinition&&rowWorkspace(active,false)===rowWorkspace(row,true);
+        const sharedSource=pipelineDefinitionIdentity(activeGrant.repositoryUrl,activeGrant.configPath)===definitionIdentity;
         // A newly queued request has not started source preparation. Preserve
         // FIFO order without letting it invalidate the owner already preparing.
         const queued=active.status==='waiting'||active.status==='preparing'&&!active.preparationStartedAt;
         return (active.custodyReleasePending||!queued||index.active.indexOf(id)<index.active.indexOf(row.id))&&
-          (sharedSource||!sameDefinition&&active.packagePath===row.packagePath)&&deps.repositoryIdentity(activeGrant.repositoryUrl)===deps.repositoryIdentity(grant.repositoryUrl);
+          (sharedSource||active.packagePath===row.packagePath)&&deps.repositoryIdentity(activeGrant.repositoryUrl)===deps.repositoryIdentity(grant.repositoryUrl);
       });
       const waitForTarget=()=>{
        const blockingId=retainedTarget();
@@ -531,10 +507,8 @@ function createExternalNodeService(deps,options){
         target.assertBinding(grant);
       }
       if(node.employeeId&&(!options.executionAdapter?.requiresRemote||await options.executionAdapter.requiresRemote({pipelineId:input.pipelineId,node:copy(node),destinationOnly:true})))throw Error('Frozen native employee differs from this registered destination');
-      const workspace=sourceWorkspace(definition,node);
-      if (row.packagePath !== packagePath || row.sourceWorkspace !== workspace) {
+      if (row.packagePath !== packagePath) {
         row.packagePath = packagePath;
-        row.sourceWorkspace = workspace;
         saveRow(row);
         if(waitForTarget())return publicReceipt(row);
       }
@@ -558,7 +532,7 @@ function createExternalNodeService(deps,options){
       if(handle.parentCustodyReference!==undefined){if(typeof handle.parentCustodyReference!=='string'||handle.parentCustodyReference.length>256)throw Error('Invalid retained parent custody reference');row.parentCustodyReference=handle.parentCustodyReference;saveRow(row);}
       held.set(row.id,handle);
       const cache=deps.cacheRoot({id:'external-'+sha(deps.repositoryIdentity(grant.repositoryUrl)+'\0'+definitionIdentity).slice(0,32),config:definition.config,packagePath:path.posix.dirname(path.posix.dirname(definitionIdentity))});
-      const cacheDirectory=workspaceCache(cache,node.branch,workspace);
+      const cacheDirectory=node.branch?path.join(cache,'branches',node.branch):cache;
       const buildDirectory=require('./pipeline-build-source.cjs').buildSourceDirectory(cacheDirectory);
       row.packageName=definition.packageName;
       row.repairContext={pipelineId:row.pipelineId,runId:row.runId,commandId:node.key,sourceCommit:row.sourceCommit,configRevision:row.configRevision,node:copy(node),policy:{enabled:false,notify:false},cwd:path.resolve(buildDirectory,packagePath),cacheDirectory,buildDirectory};saveRow(row);

@@ -211,8 +211,8 @@ async function main() {
           built.version!==packageVersion(root,'desktop-app',source,built.continuous))
           throw Error('Original Desktop source candidate changed; preserve its accepted bytes');
         // Mac Verify deletes the staging payload after its npm readback; the
-        // retained receipt then proves the published bytes. Build production
-        // runs after it and needs only that receipt.
+        // retained receipt then proves the published bytes, so a Build retry
+        // needs only that receipt.
         const published=scope?.environment==='staging'&&deletedAfterPublish(built,'staging');
         if(!published&&JSON.stringify(built.assets)!==JSON.stringify(await receiptCustody.assets(built.directory,built.version,'desktop-app',platform,scope)))
           throw Error('Original Desktop source candidate changed; preserve its accepted bytes');
@@ -255,11 +255,20 @@ async function main() {
       throw Error('Desktop Pipeline build source changed');
     if (process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID !== undefined)
       throw Error('Paired Desktop packaging requires the device Pipeline build lane');
-    // Both lanes publish Staging before building the separate Production identity.
+    // The Build step makes every identity the lane releases (Allen, 2026-12-17:
+    // "the build step should build things needed for staging and prod"): the
+    // staging identity that Staging uploads, then the production identity that
+    // Production promotes after approval. Each is its own child with its own
+    // receipt (.deploy-state/desktop-app-<source>[-staging]-package.json) and
+    // output folder, so Staging never reads production bytes. Both finish before
+    // the Windows staging seal, so nothing writes after it.
     if (receiptCustody.sourceHead(root) !== source) throw Error('Desktop Pipeline build source changed');
-    execFileSync(process.execPath, [__filename, 'build-staging'], {
-      cwd: path.dirname(__dirname), stdio: 'inherit', windowsHide: true,
-    });
+    for (const child of [['build-staging'], ['build', '--channel', 'stable']]) {
+      execFileSync(process.execPath, [__filename, ...child], {
+        cwd: path.dirname(__dirname), stdio: 'inherit', windowsHide: true,
+      });
+      if (receiptCustody.sourceHead(root) !== source) throw Error('Desktop Pipeline build source changed');
+    }
     if (platform === 'win' && process.env.AGLIT_PIPELINE_DESKTOP_RELEASE_SNAPSHOT === '1')
       await sealWindowsBuild(source, 'staging');
     return;
