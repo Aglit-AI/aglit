@@ -23,6 +23,8 @@ files.push('src/wait-reconnect.cjs');
 files.push('src/forwarded-chat-message.cjs');
 // management.cjs runs `aglit passwords` through this module.
 files.push('src/passwords.cjs', 'src/vm.cjs');
+// aglit.cjs and aglit-mini-computer.cjs retire a mini computer that a CLI install replaced.
+files.push('src/superseded-mini-computer.cjs');
 const linuxVmFiles = ['src/linux-vm.py', 'src/linux-build.sh', 'src/linux-prepare.sh'];
 files.push(...linuxVmFiles);
 // ssh.cjs mounts projects through this module, which runs the expect login helper.
