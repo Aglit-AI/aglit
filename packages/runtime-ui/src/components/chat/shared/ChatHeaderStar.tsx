@@ -1,7 +1,7 @@
 import { readChatStarMetadata } from '../../../hooks/chatStarMetadata';
 import { useEffect, useState } from 'react';
 
-import { chatStarIdentity, useChatStars } from '../../../hooks/useChatStars';
+import { chatStarIdentity, findChatStarChoice, useChatStars } from '../../../hooks/useChatStars';
 import { ChatStarButton } from './ChatStarButton';
 
 const NO_SUMMARIES: Parameters<typeof useChatStars>[1] = [];
@@ -27,7 +27,8 @@ export function ChatHeaderStar({
     null
   );
   const key = ref ? chatStarIdentity(ref) : '';
-  const choice = stars.choices.find(choice => chatStarIdentity(choice) === key);
+  const choice = ref ? findChatStarChoice(ref, stars.choices) : undefined;
+  const pendingKey = choice ? chatStarIdentity(choice) : key;
   const hasChoice = Boolean(choice);
   useEffect(() => {
     if (!stars.ready || !deviceId || !sessionId || defaultStarred !== undefined || hasChoice)
@@ -61,7 +62,12 @@ export function ChatHeaderStar({
         inverted={inverted}
         title={title}
         starred={starred}
-        disabled={!stars.ready || !defaultReady || stars.pending.includes(key)}
+        disabled={
+          !stars.ready ||
+          !defaultReady ||
+          stars.pending.includes(key) ||
+          stars.pending.includes(pendingKey)
+        }
         onToggle={() => {
           void stars.setStarred(ref, !starred);
         }}

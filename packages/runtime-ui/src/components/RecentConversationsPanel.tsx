@@ -25,12 +25,13 @@ import {
   Plug,
   Search,
   Sparkles,
-  Star,
 } from 'lucide-react';
 
 import { getRemoteRuntime } from '../config/remote-runtime';
 import {
+  chatStarChatKey,
   chatStarIdentity,
+  findChatStarChoice,
   isChatStarred,
   resolveChatStarRef,
   useChatStars,
@@ -1870,9 +1871,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     employeeId: selectedEmployeeScope.employeeId,
   });
   const starRefFor = (summary: P1ChatConversationSummary) =>
-    resolveChatStarRef(summary, {
-      deviceId: effectiveRemoteDeviceId,
-    });
+    resolveChatStarRef(summary, { deviceId: effectiveRemoteDeviceId }, stars.choices);
   const starredSummaries = React.useMemo(() => {
     if (!stars.ready) return [];
     const entries = [
@@ -1896,16 +1895,14 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         )
       )
         continue;
-      const ref = resolveChatStarRef(summary, {
-        deviceId: effectiveRemoteDeviceId,
-      });
-      if (ref && isChatStarred(summary, ref, stars.choices))
-        unique.set(chatStarIdentity(ref), summary);
+      const ref = resolveChatStarRef(summary, { deviceId: effectiveRemoteDeviceId }, stars.choices);
+      // One entry per chat, even when an older client saved its star under another device.
+      if (ref && isChatStarred(summary, ref, stars.choices) && !unique.has(chatStarChatKey(ref)))
+        unique.set(chatStarChatKey(ref), summary);
     }
-    const changedAt = new Map(stars.choices.map(choice => [chatStarIdentity(choice), choice.changedAt ?? 0]));
     const rank = (summary: P1ChatConversationSummary) => {
-      const ref = resolveChatStarRef(summary, { deviceId: effectiveRemoteDeviceId });
-      return ref ? changedAt.get(chatStarIdentity(ref)) ?? 0 : 0;
+      const ref = resolveChatStarRef(summary, { deviceId: effectiveRemoteDeviceId }, stars.choices);
+      return ref ? findChatStarChoice(ref, stars.choices)?.changedAt ?? 0 : 0;
     };
     return Array.from(unique.values()).sort((left, right) => rank(right) - rank(left));
   }, [
@@ -1926,29 +1923,18 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     summary: P1ChatConversationSummary,
     displayTitle: string,
     overlay = false,
-    indicatorOnly = false
+    starredSection = false
   ) => {
     const ref = starRefFor(summary);
     if (!isRemoteWorkspaceContext || !ref) return null;
     const starred = stars.ready && isChatStarred(summary, ref, stars.choices);
-    // In the Starred section the star only marks the chat; a click there opens
-    // the chat and never unstars it. Unstar from the chat's row or header.
-    if (indicatorOnly) {
-      return (
-        <span
-          aria-hidden="true"
-          className={`pointer-events-none flex shrink-0 text-amber-600 ${overlay ? 'absolute right-0 top-0 z-10 items-start justify-end p-1' : 'h-6 w-6 items-center justify-center'}`}
-        >
-          <span className={overlay ? 'flex h-6 w-6 items-center justify-center rounded-full bg-white/95 shadow-sm' : undefined}>
-            <Star size={14} fill="currentColor" />
-          </span>
-        </span>
-      );
-    }
+    // The Starred section's star is a real toggle: clicking the card opens the
+    // chat, and clicking its star unstars it (same state as the row and header).
     return (
       <ChatStarButton
         title={displayTitle}
         overlay={overlay}
+        compact={starredSection && !overlay}
         starred={starred}
         disabled={!stars.ready || stars.pending.includes(chatStarIdentity(ref))}
         onToggle={() => {
@@ -2511,7 +2497,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       ref &&
       displaySummaries.find(candidate => {
         const candidateRef = starRefFor(candidate.summary);
-        return candidateRef && chatStarIdentity(candidateRef) === chatStarIdentity(ref);
+        return candidateRef && chatStarChatKey(candidateRef) === chatStarChatKey(ref);
       });
     return entry ?? { isActive: isSummaryActive(summary), isSynthetic: false, source: 'history' };
   };

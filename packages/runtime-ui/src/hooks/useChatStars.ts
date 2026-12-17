@@ -23,23 +23,83 @@ type StarRead = {
 };
 export const chatStarIdentity = (ref: Ref): string =>
   JSON.stringify([ref.deviceId, ref.employeeId, ref.sessionId]);
+// A chat is one employee session; its star belongs to the device that owns it.
+export const chatStarChatKey = (ref: Pick<Ref, 'employeeId' | 'sessionId'>): string =>
+  JSON.stringify([ref.employeeId, ref.sessionId]);
+
+const ownChatDeviceId = (summary: P1ChatConversationSummary): string | undefined => {
+  const context = summary.sessionContext as Record<string, unknown> | undefined;
+  const candidates = [context?.deviceId, (summary as { deviceId?: unknown }).deviceId];
+  for (const value of candidates) {
+    if (typeof value === 'string' && value.trim()) return value.trim();
+  }
+  return undefined;
+};
+
+// Every surface (header, Recent row, Starred row) must resolve the same chat to
+// the same star. Use the chat's own device; only when the summary does not say
+// which device owns it, reuse the device of a saved star for this exact chat,
+// and fall back to the selected device last.
 export const resolveChatStarRef = (
   summary: P1ChatConversationSummary,
-  fallback: { deviceId?: string | null }
+  fallback: { deviceId?: string | null },
+  choices?: Choice[]
 ): Ref | null => {
-  const context = summary.sessionContext as Record<string, unknown> | undefined;
-  const deviceId = typeof context?.deviceId === 'string' ? context.deviceId : fallback.deviceId;
-  return deviceId && summary.employeeId && summary.id
-    ? { deviceId, employeeId: summary.employeeId, sessionId: summary.id }
-    : null;
+  if (!summary.employeeId || !summary.id) return null;
+  const chatKey = chatStarChatKey({ employeeId: summary.employeeId, sessionId: summary.id });
+  const deviceId =
+    ownChatDeviceId(summary) ??
+    choices?.find(choice => chatStarChatKey(choice) === chatKey)?.deviceId ??
+    fallback.deviceId;
+  return deviceId ? { deviceId, employeeId: summary.employeeId, sessionId: summary.id } : null;
 };
+
+// Older clients saved some stars under the selected device instead of the chat's
+// own device. Match the exact star first, then any star for the same chat, and
+// let the newest change win so every surface agrees.
+export const findChatStarChoice = (ref: Ref, choices: Choice[]): Choice | undefined => {
+  const identity = chatStarIdentity(ref);
+  const chatKey = chatStarChatKey(ref);
+  let best: Choice | undefined;
+  for (const choice of choices) {
+    if (chatStarChatKey(choice) !== chatKey) continue;
+    if (!best) {
+      best = choice;
+      continue;
+    }
+    const delta = (choice.changedAt ?? 0) - (best.changedAt ?? 0);
+    if (delta > 0 || (delta === 0 && chatStarIdentity(choice) === identity)) best = choice;
+  }
+  return best;
+};
+
+// One slow or offline device must not hold every star surface for 20+ seconds.
+const STAR_READ_TIMEOUT_MS = 8_000;
+function withStarTimeout<T>(promise: Promise<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(
+      () => reject(Object.assign(new Error('Star read timed out'), { status: 408 })),
+      STAR_READ_TIMEOUT_MS
+    );
+    promise.then(
+      value => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      error => {
+        clearTimeout(timer);
+        reject(error);
+      }
+    );
+  });
+}
 export const isChatStarred = (
   summary: P1ChatConversationSummary,
   ref: Ref | null,
   choices: Choice[]
 ): boolean => {
   if (!ref) return false;
-  const choice = choices.find(item => chatStarIdentity(item) === chatStarIdentity(ref));
+  const choice = findChatStarChoice(ref, choices);
   if (choice) return choice.starred;
   return (summary.sessionContext as Record<string, unknown> | undefined)?.defaultStarred === true;
 };
@@ -122,7 +182,7 @@ function readTargetStarChoices(accountKey: string, target: DeviceScope): Promise
     const choices: Choice[] = [];
     let after: string | undefined;
     do {
-      const page = await runtime.listDeviceChatStars({ ...target, after });
+      const page = await withStarTimeout(runtime.listDeviceChatStars({ ...target, after }));
       choices.push(...page.choices);
       if (page.nextCursor === after && after !== undefined) throw new Error('Invalid star cursor');
       after = page.nextCursor;
@@ -240,7 +300,7 @@ function readRemoteStarChoices(accountKey: string, targetKey: string, viewerEmai
             // A viewer of one shared chat may lack employee-wide history access; that
             // chat's own star stays readable through the per-chat check.
             if (!chatId || (error as { status?: unknown } | null)?.status !== 403) throw error;
-            choices = (await runtime.listDeviceChatStars({ ...target, chatId })).choices;
+            choices = (await withStarTimeout(runtime.listDeviceChatStars({ ...target, chatId }))).choices;
           }
           deviceChoices.push(...(chatId ? choices.filter(choice => choice.sessionId === chatId) : choices));
           readable.add(deviceScopeKey(target));
@@ -482,7 +542,7 @@ export function useChatStars(
       new Set(
         summaries.flatMap(summary => {
           const ref = resolveChatStarRef(summary, { deviceId });
-          return ref ? [chatStarIdentity(ref)] : [];
+          return ref ? [chatStarChatKey(ref)] : [];
         })
       ),
     [summaries, deviceId]
@@ -494,7 +554,7 @@ export function useChatStars(
     () =>
       JSON.stringify(
         choices
-          .filter(choice => choice.starred && !summaryIds.has(chatStarIdentity(choice)))
+          .filter(choice => choice.starred && !summaryIds.has(chatStarChatKey(choice)))
           .map(choice => [choice.deviceId, choice.employeeId, choice.sessionId])
           .sort()
       ),
@@ -510,14 +570,16 @@ export function useChatStars(
     void (async () => {
       const loaded: P1ChatConversationSummary[] = [];
       const unavailable = new Set<string>();
-      for (const choice of missing) {
-        if (cancelled) break;
+      // Read starred chats a few at a time instead of one after another; a slow
+      // device times out and retries later instead of blocking the whole row.
+      let next = 0;
+      const readOne = async (choice: Ref) => {
         try {
-          const response = await readChatStarMetadata(choice);
+          const response = await withStarTimeout(readChatStarMetadata(choice));
           const chat = (response.conversation ?? response.chat) as
             | (P1ChatConversation & Partial<P1ChatConversationSummary>)
             | undefined;
-          if (!chat) continue;
+          if (!chat) return;
           loaded.push({
             ...chat,
             id: choice.sessionId,
@@ -533,7 +595,12 @@ export function useChatStars(
         } catch (error) {
           if (canRetainStarSnapshot(error)) unavailable.add(chatStarIdentity(choice));
         }
-      }
+      };
+      await Promise.all(
+        Array.from({ length: Math.min(4, missing.length) }, async () => {
+          while (!cancelled && next < missing.length) await readOne(missing[next++]!);
+        })
+      );
       if (!cancelled && accountRef.current === accountKey) {
         hydrationNeedsRetry.current = unavailable.size > 0;
         setHydration(current => ({
@@ -550,11 +617,13 @@ export function useChatStars(
       cancelled = true;
     };
   }, [missingKey, ready, accountKey, hydrateMissing, hydrationRevision]);
-  const setStarred = useCallback(
-    async (ref: Ref, starred: boolean) => {
-      if (!ready) return;
+  const choicesRef = useRef(choices);
+  choicesRef.current = choices;
+  const saveStar = useCallback(
+    async (ref: Ref, starred: boolean): Promise<boolean> => {
+      if (!ready) return false;
       const key = chatStarIdentity(ref);
-      if (readPendingStars(accountKey).has(key)) return;
+      if (readPendingStars(accountKey).has(key)) return false;
       setPendingStar(accountKey, key, { ...ref, starred, changedAt: Date.now() });
       setError(null);
       try {
@@ -592,13 +661,32 @@ export function useChatStars(
         window.dispatchEvent(
           new CustomEvent(STARS_CHANGED, { detail: { accountKey, choice: response } })
         );
+        return true;
       } catch {
         if (accountRef.current === accountKey) setError('Could not save your star. Try again.');
+        return false;
       } finally {
         setPendingStar(accountKey, key);
       }
     },
     [ready, accountKey, localDeviceId]
+  );
+  const setStarred = useCallback(
+    async (ref: Ref, starred: boolean) => {
+      const saved = await saveStar(ref, starred);
+      if (!saved || starred) return;
+      // Unstarring also clears copies an older client saved under another device,
+      // so the chat cannot linger in Starred after every surface shows it off.
+      const identity = chatStarIdentity(ref);
+      const chatKey = chatStarChatKey(ref);
+      const stale = choicesRef.current.filter(
+        choice => choice.starred && chatStarChatKey(choice) === chatKey && chatStarIdentity(choice) !== identity
+      );
+      for (const { deviceId, employeeId, sessionId } of stale) {
+        await saveStar({ deviceId, employeeId, sessionId }, false);
+      }
+    },
+    [saveStar]
   );
   const loading = enabled && Boolean(accountKey) && loadingAccountKey === accountKey;
   const currentHydration = hydration?.accountKey === accountKey ? hydration : null;
