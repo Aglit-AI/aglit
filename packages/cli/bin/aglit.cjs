@@ -338,6 +338,11 @@ async function main(setup) {
         state.version !== installedRuntime.version))
     throw Error('The original VM runtime is still starting. Check the VM on its physical computer, then retry.');
   if (!installation.development && state.running && ['status', 'ui', 'init'].includes(command)) updates.rememberStatus(state);
+  if (!installation.development && !installation.miniComputer && state.running && ['status', 'ui', 'init'].includes(command)) {
+    // A Host-managed mini computer on this same computer is superseded by this installation.
+    try { await require('../src/superseded-mini-computer.cjs').retireSupersededMiniComputer(installation, state); }
+    catch (error) { process.stderr.write(`aglit: superseded mini computer was not retired: ${error.message}\n`); }
+  }
   if (process.platform === 'win32' && !installation.development && !installation.miniComputer && state.running && ['status', 'ui'].includes(command)) {
     // Once per installed runtime: move the sign-in entry to the signed exe and retarget old shortcuts.
     try { updates.refreshWindowsLaunchers(state); } catch { /* Startup refresh must not block the command. */ }
