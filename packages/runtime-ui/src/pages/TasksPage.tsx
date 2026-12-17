@@ -3552,7 +3552,6 @@ export const TasksPage = React.memo(function TasksPage({ active = true, showWork
   const boardActive = active && currentView === 'tasks' && tasksView === 'board';
   // A scope can publish rows before its last page. An old draft on one computer
   // cannot tell us whether another computer has returned every matching task.
-  const boardLoading = tasksLoading || isFetching || isFetchingNextPage;
   // A background refetch leaves the last complete board on screen. Keep
   // its attention badge until the data becomes partial or the board closes.
   const boardReady = boardActive && !tasksLoading && !isFetchingNextPage && tasksQuery.allScopesLoaded &&
@@ -3665,7 +3664,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true, showWork
             </div>
           ) : null}
           <div className="aglit-tasks-header flex shrink-0 flex-col gap-3 pb-3 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between sm:gap-4 sm:pb-5">
-            <div className="aglit-tasks-actions relative flex w-full min-w-0 flex-wrap items-center gap-2">
+            <div className="aglit-tasks-actions relative flex w-full min-w-0 flex-wrap items-center gap-1 sm:gap-2">
               <button
                 type="button"
                 onClick={() => setMobileTaskSearchOpen(open => !open)}
@@ -3774,12 +3773,12 @@ export const TasksPage = React.memo(function TasksPage({ active = true, showWork
                 title="New task"
                 disabled={!employeeDirectory.mutationsReady || !remoteScopedAgentReady}
                 onClick={() => setNewTaskDialogOpen(true)}
-                className="inline-flex h-9 items-center gap-1 rounded-lg border border-neutral-200 bg-white px-2 text-sm font-medium text-neutral-900 hover:bg-neutral-50 disabled:opacity-50 sm:h-10"
+                className="hidden h-10 items-center gap-1 rounded-lg border border-neutral-200 bg-white px-2 text-sm font-medium text-neutral-900 hover:bg-neutral-50 disabled:opacity-50 sm:inline-flex [html[data-aglit-mobile-layout=true]_&]:hidden"
               >
                 <Plus className="h-4 w-4" aria-hidden="true" />
-                <span className="hidden sm:inline">New task</span>
+                <span>New task</span>
               </button>
-              <div className="ml-auto">
+              <div className="ml-auto max-[365px]:[&_.aglit-stream-chat-workspace-label]:hidden">
                 <ChatWorkspaceControls employeeId={taskEmployeeId} deviceId={taskDeviceId}
                   onAskOncall={() => { void handleAskOncall(); }} askingOncall={askOncallBusy} />
               </div>
@@ -3813,7 +3812,6 @@ export const TasksPage = React.memo(function TasksPage({ active = true, showWork
                   showColumnTotals={boardReady}
                   hydrateConversations={false}
                   visibleColumnIds={visibleTaskColumnIds}
-                  loading={boardLoading}
                   compactCards
                   assigneeNames={assigneeNames}
                   onOpenParentTask={handleOpenParentTask}

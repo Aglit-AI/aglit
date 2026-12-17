@@ -9,7 +9,7 @@ const start = source.indexOf('async open(');
 const end = source.indexOf('\n  private fixedDirectory(', start);
 assert.ok(start >= 0 && end > start);
 const method = source.slice(start, end);
-const compileOpen = new Function('stat', 'path', 'process', 'setTimeout',
+const compileOpen = new Function('stat', 'path', 'process', 'setTimeout', 'canReadProjectDirectory',
   `return ${stripTypeScriptTypes(`({${method}}).open`)};`);
 
 test('a dead Windows drive is discarded before reopening the same registered project', async () => {
@@ -40,10 +40,27 @@ test('opening a healthy Windows drive reuses its existing mapping', async () => 
   const mount = { ready: Promise.resolve('Y:\\'), volume: 1, closeWindows: () => assert.fail('healthy mapping closed') };
   const service = { supports: () => true, key: () => 'project', mounts: new Map([['project', mount]]) };
   const open = compileOpen(async () => ({ dev: 1 }), path.win32, { platform: 'win32' },
-    () => assert.fail('healthy mapping retried'));
+    () => assert.fail('healthy mapping retried'), async directory => {
+      assert.equal(directory, await mount.ready);
+      return true;
+    });
   assert.equal(await open.call(service, record), 'Y:\\');
   assert.equal(service.mounts.get('project'), mount);
 });
+
+test('a missing Mac source reports a safe reason before starting the Windows share',
+  { skip: process.platform !== 'darwin' }, async () => {
+    const { serveProject } = require('./project-smb-host.cjs');
+    const root = path.join(__dirname, require('node:crypto').randomUUID());
+    await assert.rejects(serveProject({
+      root, platform: 'win32', excludes: [], share: 'project', user: 'viewer',
+      password: 'x'.repeat(32),
+    }), error => {
+      assert.equal(error.cause?.code, 'ENOENT');
+      assert.equal(error.message, 'Project source directory missing');
+      return true;
+    });
+  });
 
 const projectResolverSource = readFileSync(path.join(__dirname, 'task-reassignment-project.ts'), 'utf8');
 const resolveProjectStart = projectResolverSource.indexOf('export async function resolveReassignmentProject(');

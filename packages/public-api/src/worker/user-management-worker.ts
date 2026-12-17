@@ -55,7 +55,7 @@ import type { Context, MiddlewareHandler } from 'hono';
 import { Hono } from 'hono';
 import { infoLog, initializeInfoLogging } from '../core/info-logging';
 import type { GoogleAnalyticsEventsEnv } from '../core/google-analytics-events';
-import { sendServerFunnelEvent } from '../core/google-analytics-events';
+import { sendServerFunnelEvent, setupSourceParams } from '../core/google-analytics-events';
 import { pendingAccountStore, UserInformationService } from '../core/services/user-information-service';
 import { withoutAccountTrialPolicy } from '../core/services/account-trial-policy';
 import {
@@ -6262,6 +6262,7 @@ app.post('/me/devices', requireAuth, clearSharedDeviceLists, async c => {
       sendServerFunnelEvent(c, 'computer_registered', {
         platform: String(body.platform ?? 'unknown'),
         first_computer: record.devices.length === 1,
+        ...setupSourceParams(c.req.raw.headers),
       });
     }
 

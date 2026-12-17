@@ -10,7 +10,7 @@ import shutil, stat, subprocess, sys, tempfile, time
 GIB = 1024 ** 3
 # Bump when the policy changes; device-storage-reclaim.cjs reinstalls an older
 # installed copy from Pipeline source so devices never keep a stale collector.
-VERSION = 10
+VERSION = 11
 LABEL = 'ai.aglit.disposable-build-budget'
 STATE = pathlib.Path.home() / 'Library/Application Support/Aglit Storage Budget'
 PROTECTED = {'.git', '.ssh', '.codex', '.claude', 'profiles', 'user-data', 'keychains', 'signing', 'credentials.json', 'auth.json', 'pnpm', 'native-pnpm-store', 'metadata', 'node_modules', 'store'}
@@ -49,10 +49,13 @@ RETENTION = [
     # (Demo team setup). Nothing removed these per-build leftovers:
     # Mac Desktop package payloads. Staging publication deletes its own, but a
     # production-candidate payload (~2.5 GB) stayed after every build whose
-    # production step never ran. Keep the newest three and anything under three
-    # days; receipts, logs and block maps stay beside a payload-retired.json note.
-    ('.aglit-ai/pipelines/artifacts/native-packages/github-build-*/artifacts', 3, 'native-package-payload'),
-    ('.aglit-ai/purgeable-artifacts/native-packages/github-build-*/artifacts', 3, 'native-package-payload'),
+    # production step never ran. Keep the newest two complete packages (the
+    # package-output-retention.md policy) and anything under three days, or under
+    # two hours while the disk is under pressure (Brian, 2026-12-17: four 2.7 GB
+    # packages, all within three days, held every Mac step in a capacity wait for
+    # over an hour). Receipts, logs and block maps stay beside a payload-retired.json note.
+    ('.aglit-ai/pipelines/artifacts/native-packages/github-build-*/artifacts', 2, 'native-package-payload'),
+    ('.aglit-ai/purgeable-artifacts/native-packages/github-build-*/artifacts', 2, 'native-package-payload'),
     # Staged npm runtime parts, one folder per commit (~1.3 GB); the published
     # versions' receipts sit beside them and are not matched.
     ('.aglit-ai/pipelines/staging/npm-runtime-mac-staging/staging-native-*', 5, 'staged-runtime-staging'),
@@ -70,13 +73,18 @@ DAY = 86400
 RETENTION_MIN_AGE = {'broken-reusable-lane': DAY, 'operator-source': DAY, 'android-run-output': DAY,
                      'native-package-payload': 3 * DAY, 'staged-runtime-staging': DAY,
                      'staged-runtime-production': DAY, 'cargo-git-checkout': DAY}
+# Under pressure (a capacity wait's --pressure pass, or below NEAR_FLOOR_BYTES) a
+# superseded package beyond the newest two complete ones only needs the normal
+# two-hour quiet window. Without this, every candidate built in the last three
+# days stays and the capacity wait can never clear.
+PRESSURE_MIN_AGE = {'native-package-payload': 2 * 3600}
 # Families whose folder stays: only entries not matching this name pattern go.
 RETENTION_KEEP_NAMES = {'android-run-output': re.compile(r'\.(?:json|log|env|txt)$'),
                         'native-package-payload': re.compile(r'\.(?:json|ya?ml|log|blockmap)$')}
 # A note left where something was retired: (file relative to the matched folder, reason).
 RETENTION_NOTE = {
     'operator-source': ('../source-retired.json', 'storage budget: operator source checkout unused for a day; logs kept'),
-    'native-package-payload': ('payload-retired.json', 'storage budget: package payload older than three days and not among the newest three; rebuild this commit before promoting it'),
+    'native-package-payload': ('payload-retired.json', 'storage budget: superseded package payload, not among the newest two complete packages; rebuild this commit before promoting it'),
 }
 # After a pass, less free space than this is reported as lowDiskAlarm and written
 # to low-disk-alarm.json. A number of GB in alarm-floor-gb (state folder) overrides it.
@@ -275,7 +283,34 @@ def closed_artifact_job(outputs):
         return identity(after)
     raise Deferred('artifact-job-owner-active')
 
-def candidates(deadline):
+def native_package_state(p):
+    """State of the original package operation that owns a native-packages payload.
+
+    None when the payload has no readable owner record (legacy layout); callers then
+    fall back to plain newest-by-mtime retention for it."""
+    try:
+        root = p.parent
+        owner = root / 'allocation-owner.json'
+        if owner.is_symlink() or owner.stat().st_size > 65536:
+            return None
+        capsule = pathlib.Path(json.loads(owner.read_text())['capsule'])
+        if not root.name.startswith('github-build-') or capsule.name != root.name[len('github-build-'):]:
+            return None
+        operation = capsule / 'operation.json'
+        if operation.is_symlink() or operation.stat().st_size > 1048576:
+            return None
+        value = json.loads(operation.read_text())
+        return value.get('state') if value.get('id') == capsule.name and isinstance(value.get('state'), str) else None
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+def has_installer(p):
+    try:
+        return any(c.is_file() and not c.is_symlink() and c.suffix in ('.zip', '.dmg') for c in p.iterdir())
+    except OSError:
+        return False
+
+def candidates(deadline, pressure=False):
     home = pathlib.Path.home()
     found, retained = [], []
     remaining = [MAX_ENTRIES]
@@ -323,6 +358,7 @@ def candidates(deadline):
     families = {family for _, _, family in RETENTION}
     for (parent, keep), items in groups.items():
         terminal = parent in families
+        complete = 0
         for index, p in enumerate(sorted(set(items), key=lambda v: v.stat().st_mtime, reverse=True)):
             if p in visited:
                 continue
@@ -332,7 +368,20 @@ def candidates(deadline):
                 retained.append({'path': str(p), 'reason': 'upload-outcome-uncertain'})
                 continue
             uploaded = phase == 'internal-testflight-completed' or parent == 'ios-run-archive' and phase in UPLOADED
-            if index < keep and not uploaded:
+            if parent == 'native-package-payload':
+                # Only complete packages count toward the newest two. A build still
+                # running keeps its payload; a failed or partial one does not push
+                # a usable package out of the kept pair.
+                state = native_package_state(p)
+                if state not in (None, 'built', 'build-attention'):
+                    retained.append({'path': str(p), 'reason': 'package-operation-active'})
+                    continue
+                if state != 'build-attention' and has_installer(p):
+                    complete += 1
+                    if complete <= keep:
+                        retained.append({'path': str(p), 'reason': 'newest-release'})
+                        continue
+            elif index < keep and not uploaded:
                 retained.append({'path': str(p), 'reason': 'newest-release'})
                 continue
             try:
@@ -343,7 +392,10 @@ def candidates(deadline):
                     row['artifactJobIdentity'] = artifact_jobs[p]
                 if terminal:
                     row.update(family=parent, terminal=True, **({'uploadPhase': phase} if phase else {}))
-                if time.time() - row['mtime'] < RETENTION_MIN_AGE.get(parent, QUIET_SECONDS) and not uploaded:
+                min_age = RETENTION_MIN_AGE.get(parent, QUIET_SECONDS)
+                if pressure:
+                    min_age = min(min_age, PRESSURE_MIN_AGE.get(parent, min_age))
+                if time.time() - row['mtime'] < min_age and not uploaded:
                     retained.append({'path': str(p), 'reason': 'recent-writer'})
                     continue
                 found.append(row)
@@ -385,7 +437,9 @@ def collect(apply, pressure=False):
         pool_limit = before['totalBytes'] // POOL_VOLUME_DIVISOR
         report = {'version': VERSION, 'pressure': pressure, 'checkedAt': time.time(), 'apply': apply, 'before': before,
                   'poolLimitBytes': pool_limit, 'results': [], 'retained': []}
-        paths, retained = candidates(time.monotonic() + 60)
+        if before['freeBytes'] < NEAR_FLOOR_BYTES:
+            pressure = report['pressure'] = True
+        paths, retained = candidates(time.monotonic() + 60, pressure)
         unpinned = []
         for row in paths:
             if overlaps_source_pin(pathlib.Path(row['path']), pins):
@@ -397,8 +451,6 @@ def collect(apply, pressure=False):
         known = sum(v['bytes'] for v in paths if not v.get('terminal'))
         report['eligibleBytesBefore'] = known
         report['retentionBytesBefore'] = sum(v['bytes'] for v in paths if v.get('terminal'))
-        if before['freeBytes'] < NEAR_FLOOR_BYTES:
-            pressure = report['pressure'] = True
         limit = PRESSURE_REMOVALS if pressure else MAX_REMOVALS
         # Retention (count-bounded terminal outputs) first, oldest first; generic
         # caches only while the volume is below its reserve or over the pool cap.
@@ -420,7 +472,11 @@ def collect(apply, pressure=False):
                     raise Deferred('cache-writer-active')
                 scope = p
                 generated_root = pathlib.Path.home() / '.aglit-ai/pipelines'
-                if generated_root in p.parents:
+                if row.get('family') == 'native-package-payload':
+                    # One package's own github-build-<id> folder: a build or upload
+                    # of the current package must not hold every superseded one.
+                    scope = p.parent
+                elif generated_root in p.parents:
                     scope = generated_root / p.relative_to(generated_root).parts[0]
                 if str(p) in references or str(scope) in references:
                     raise Deferred('active-process-file-or-service')

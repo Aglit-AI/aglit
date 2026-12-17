@@ -16,6 +16,22 @@ export interface GoogleAnalyticsEventsEnv {
 export type ServerFunnelEvent = 'sign_up' | 'computer_signed_in' | 'computer_registered';
 type FunnelParams = Record<string, string | boolean>;
 
+// Who ran `aglit init` on a newly registered computer, so installs that came from
+// LLM recommendations can be counted. Desktop sends these as X-Aglit-Setup-Agent and
+// X-Aglit-Install-Source; anything outside the lists is reported as 'unknown', as are
+// clients that predate the headers.
+const SETUP_AGENTS = new Set(['claude-code', 'codex', 'gemini-cli', 'cursor', 'grok', 'other-agent', 'none']);
+const INSTALL_SOURCES = new Set(['claude-plugin', 'codex-plugin', 'gemini-extension', 'grok-plugin', 'skills-sh', 'website', 'none']);
+
+export function setupSourceParams(headers: { get(name: string): string | null }): { setup_agent: string; install_source: string } {
+  const agent = headers.get('x-aglit-setup-agent')?.trim().toLowerCase() ?? '';
+  const source = headers.get('x-aglit-install-source')?.trim().toLowerCase() ?? '';
+  return {
+    setup_agent: SETUP_AGENTS.has(agent) ? agent : 'unknown',
+    install_source: INSTALL_SOURCES.has(source) ? source : 'unknown',
+  };
+}
+
 interface FunnelContext {
   env: GoogleAnalyticsEventsEnv;
   executionCtx?: { waitUntil(promise: Promise<unknown>): void };

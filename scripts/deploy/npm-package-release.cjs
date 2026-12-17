@@ -29,6 +29,8 @@ files.push('src/superseded-mini-computer.cjs');
 files.push('src/agent-skills.cjs', 'src/agent-skill.md');
 const linuxVmFiles = ['src/linux-vm.py', 'src/linux-build.sh', 'src/linux-prepare.sh'];
 files.push(...linuxVmFiles);
+// aglit.cjs init records whether an AI coding agent ran setup through this module.
+files.push('src/setup-source.cjs');
 // ssh.cjs mounts projects through this module, which runs the expect login helper.
 const smbProjectFiles = ['src/smb-project-mount.cjs', 'src/smb-project-login.exp'];
 files.push(...smbProjectFiles);

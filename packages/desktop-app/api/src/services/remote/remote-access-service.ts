@@ -491,6 +491,21 @@ function accountSessionRejection(body: string): string | null {
   }
 }
 
+// `aglit init` records whether an AI coding agent ran setup (packages/cli/src/setup-source.cjs).
+// Headers, not body keys, so older Public API servers ignore them; the server keeps the allow-list.
+const SETUP_SOURCE_VALUE = /^[a-z][a-z0-9-]{0,31}$/;
+function readSetupSourceHeaders(userDataPath: string): Record<string, string> {
+  try {
+    const record = JSON.parse(fs.readFileSync(path.join(userDataPath, 'setup-source.json'), 'utf8')) as Record<string, unknown>;
+    return {
+      ...(typeof record.setupAgent === 'string' && SETUP_SOURCE_VALUE.test(record.setupAgent) ? { 'X-Aglit-Setup-Agent': record.setupAgent } : {}),
+      ...(typeof record.installSource === 'string' && SETUP_SOURCE_VALUE.test(record.installSource) ? { 'X-Aglit-Install-Source': record.installSource } : {}),
+    };
+  } catch {
+    return {}; // No CLI setup record: Desktop-only or older CLI setup.
+  }
+}
+
 /**
  * RemoteAccessService
  *
@@ -498,6 +513,7 @@ function accountSessionRejection(body: string): string | null {
  * Also manages remote tunnel connectivity for secure MCP connections.
  * Consolidates what was previously split between SubdomainMappingService and RemoteAccessService.
  */
+
 @singleton()
 export class RemoteAccessService extends EventEmitter {
   private readonly debugInstanceId = crypto.randomBytes(6).toString('hex');
@@ -4823,7 +4839,8 @@ export class RemoteAccessService extends EventEmitter {
     endpoint: string,
     payload: any,
     retryCount = 0,
-    method: string = 'POST'
+    method: string = 'POST',
+    extraHeaders: Record<string, string> = {}
   ): Promise<T> {
     const fetch = await getFetch();
     const url = `${this.managementServiceUrl}/${endpoint}`;
@@ -4840,6 +4857,7 @@ export class RemoteAccessService extends EventEmitter {
       'Content-Type': 'application/json',
       'User-Agent': 'aglit-ai-desktop/1.0.0',
       ...(endpoint === 'team/setup' ? { Origin: new URL(url).origin } : {}),
+      ...extraHeaders,
     };
 
     let unifiedStorage: UnifiedOAuthStorage | null = null;
@@ -5003,7 +5021,7 @@ export class RemoteAccessService extends EventEmitter {
           );
           await new Promise(resolve => setTimeout(resolve, totalWait));
 
-          return this.callManagementService<T>(endpoint, payload, retryCount + 1);
+          return this.callManagementService<T>(endpoint, payload, retryCount + 1, method, extraHeaders);
         }
 
         throw new RateLimitError(
@@ -7957,7 +7975,7 @@ export class RemoteAccessService extends EventEmitter {
     try {
       const response = needsRegistration
           ? await this.callManagementService<{ success: boolean; totalDevices?: number }>(
-              'users/me/devices', registrationPayload
+              'users/me/devices', registrationPayload, 0, 'POST', readSetupSourceHeaders(this.storageManager.userDataPath)
             )
           : await this.callManagementService<{ success: boolean }>(
               GENERATED_PUBLIC_API_ROUTE_SPECS['/users/me/devices/:deviceId/heartbeat']

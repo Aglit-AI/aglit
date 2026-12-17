@@ -708,11 +708,37 @@ async function preparePackage(item, context, lost = false) {
   console.log(JSON.stringify({phase:'npm-runtime-package-prepared', version:item.manifest.version, elapsedMs:Date.now()-started, configMs, packMs, scanMs:Date.now()-scanStarted}));
   return {config, options, receipt, republish};
 }
-async function publishPackage(item, context, token, native, deferReadback = false, prepared) {
+// Concurrent part uploads share one custody check instead of each running its
+// own. Every caller still gets a check that starts after it asked: the checks
+// are synchronous (18-34 s per part on the Windows runner, 2026-12-17), so
+// requests made while one runs wait for the next, and no upload starts on an
+// older one. A check waits up to 2 s for uploads finishing at about the same
+// time to ask too; without that each check covered one or two uploads.
+const CUSTODY_GATHER_MS = 2000;
+function sharedCustody(context) {
+  let waiting = [], scheduled = false;
+  return () => new Promise((resolve, reject) => {
+    waiting.push({resolve, reject});
+    if (scheduled) return;
+    scheduled = true;
+    setTimeout(() => {
+      const batch = waiting; waiting = []; scheduled = false;
+      let failure;
+      try { context.assert(); } catch (error) { failure = error; }
+      for (const entry of batch) failure ? entry.reject(failure) : entry.resolve();
+    }, CUSTODY_GATHER_MS);
+  });
+}
+// npm can refuse a write to a package document that another write is saving
+// (E409). Parts of one runtime are versions of one package, so concurrent
+// uploads may meet it. The version was not created: upload the same bytes again.
+const PUBLISH_CONFLICT_RETRIES = 3;
+async function publishPackage(item, context, token, native, deferReadback = false, prepared, custody = () => context.assert()) {
   need(typeof deferReadback === 'boolean', 'NPM_RUNTIME_READBACK_MODE');
+  need(typeof custody === 'function', 'NPM_RUNTIME_CUSTODY_MODE');
   const {existing, config, options, receipt, republish} = prepared ?? await preparePackage(item, context);
   const custodyStarted = Date.now();
-  if (!context.staging || existing) context.assert();
+  if (!context.staging || existing) await custody();
   unchangedPackage(item);
   if (existing) return existing;
   try {
@@ -734,7 +760,7 @@ async function publishPackage(item, context, token, native, deferReadback = fals
       // Reserve the part exclusively before npm starts, even after a reconnect.
       const deferIntent = context.staging && native === 'mac';
       if (!previous && !deferIntent) files.exclusive(intentFile, intentBytes);
-      context.assert(); unchangedPackage(item);
+      await custody(); unchangedPackage(item);
       if (!previous && deferIntent) files.exclusive(intentFile, intentBytes);
       fs.appendFileSync(config, '//registry.npmjs.org/:_authToken=' + token + '\n');
       console.log(JSON.stringify({phase: 'npm-runtime-upload', version: item.manifest.version, role: item.role, custodyMs: Date.now()-custodyStarted}));
@@ -744,7 +770,18 @@ async function publishPackage(item, context, token, native, deferReadback = fals
       // an ambiguous response still requires authoritative registry integrity.
       try {
         const npmStarted = Date.now();
-        const output = await npm.runAsync(packageRoot, ['publish', '.', '--dry-run=false', '--ignore-scripts', '--access', 'public', '--registry=https://registry.npmjs.org/', '--tag', 'runtime-' + contract.platformKey(native) + '-staged', '--logs-max=0', '--json'], options);
+        let output;
+        for (let conflicts = 0; ; conflicts++) {
+          try {
+            output = await npm.runAsync(packageRoot, ['publish', '.', '--dry-run=false', '--ignore-scripts', '--access', 'public', '--registry=https://registry.npmjs.org/', '--tag', 'runtime-' + contract.platformKey(native) + '-staged', '--logs-max=0', '--json'], options);
+            break;
+          } catch (error) {
+            if (error?.code !== 'E409' || conflicts >= PUBLISH_CONFLICT_RETRIES || await registry.manifest(item.manifest.version)) throw error;
+            console.warn(JSON.stringify({phase: 'npm-runtime-publish-conflict', version: item.manifest.version, retry: conflicts + 1}));
+            await new Promise(resolve => setTimeout(resolve, 3000 + Math.floor(Math.random() * 7000)));
+            await custody(); unchangedPackage(item);
+          }
+        }
         // Pinned npm 11.21.1 emits one package-keyed JSON record after its
         // publish promise closes. Bind that acknowledgement to the inspected
         // tarball before retaining an accepted intent; zero exit alone is not it.
@@ -779,7 +816,7 @@ async function publishPackage(item, context, token, native, deferReadback = fals
     }
     const published = {version: item.manifest.version, integrity: receipt.integrity};
     if (!deferReadback) await waitPublishedPackages([published], context, [item.manifest]);
-    if (!context.staging || !deferReadback) context.assert();
+    if (!context.staging || !deferReadback) await custody();
     return published;
   } finally { fs.writeFileSync(config, 'registry=https://registry.npmjs.org/\n', {mode: 0o600}); }
 }
@@ -859,32 +896,69 @@ async function publishOriginal(context, channel) {
   try { return await publishPrepared(context, channel, prepared, token, earlyReadbacks); }
   finally { earlyReadbacks.stop(); }
 }
+// Each part takes about 35 s to upload (custody check, npm publish, receipt),
+// which kept the 19 Windows parts at about 11 min in a row (run 5959c89a,
+// 2026-12-17). Up to four parts upload at once; preparation (pack and scan)
+// stays one ahead of the free upload slots. With four slots one shared custody
+// check covers about four uploads and overlaps the uploads before it (a dry run
+// with Eglit's timings: 214 s for 18 uploads, against 596 s one at a time). The descriptor still waits for
+// every part, and the first failure stops new uploads and lets the started
+// ones close with their receipts before it is raised.
+function publishConcurrency() {
+  const value = process.env.AGLIT_NPM_RUNTIME_PUBLISH_CONCURRENCY;
+  if (value === undefined || value === '') return 4;
+  need(/^[1-4]$/.test(value), 'NPM_RUNTIME_PUBLISH_CONCURRENCY');
+  return Number(value);
+}
 async function publishParts(plan, context, token, earlyReadbacks) {
-  const published = [];
-  const pending = [];
-  let next = 0;
-  const enqueue = () => {
-    const item = plan.packages[next++];
+  const published = new Array(plan.packages.length);
+  const concurrency = publishConcurrency(), custody = sharedCustody(context);
+  const prepared = new Map(), uploads = new Set();
+  let next = 0, failure;
+  const prepare = index => {
     // Observe preparation failures immediately, then surface them in publish order.
-    pending.push(preparePackage(item, context).then(value => ({value}), error => ({error})));
+    if (index < plan.packages.length && !prepared.has(index))
+      prepared.set(index, preparePackage(plan.packages[index], context).then(value => ({value}), error => ({error})));
+  };
+  const upload = async (index, item) => {
+    const result = await prepared.get(index);
+    if (result.error) throw result.error;
+    const accepted = await publishPackage(item, context, token, context.built.platform, true, result.value, custody);
+    published[index] = accepted;
+    // On Windows Production a speculative poll synchronously rechecks the
+    // remote supervisor, blocking the next upload for tens of seconds. Leave
+    // every part for the bounded mandatory readback before qualification.
+    if (context.staging || process.platform !== 'win32') earlyReadbacks.add(accepted, item.manifest);
+  };
+  const settle = async () => {
+    const outcome = await Promise.race(uploads);
+    if (outcome.error) failure ??= outcome.error;
   };
   try {
-    while (next < Math.min(2, plan.packages.length)) enqueue();
-    for (const item of plan.packages) {
-      const result = await pending.shift();
-      if (result.error) throw result.error;
-      if (next < plan.packages.length) enqueue();
-      const accepted = await publishPackage(item, context, token, context.built.platform, true, result.value);
-      published.push(accepted);
-      // On Windows Production a speculative poll synchronously rechecks the
-      // remote supervisor, blocking the next upload for tens of seconds. Leave
-      // every part for the bounded mandatory readback before qualification.
-      if (context.staging || process.platform !== 'win32') earlyReadbacks.add(accepted, item.manifest);
+    // Start the first uploads together so they share their first custody check;
+    // each later check then covers the uploads whose slots freed during the one before.
+    for (let ahead = 0; ahead <= concurrency && ahead < plan.packages.length; ahead++) prepare(ahead);
+    await Promise.all([...prepared.values()].slice(0, concurrency));
+    for (; next < plan.packages.length && !failure; next++) {
+      const item = plan.packages[next];
+      // Parts upload together; the descriptor names every part, so it goes alone after them.
+      const barrier = item.role !== 'part';
+      while (uploads.size && (uploads.size >= concurrency || barrier) && !failure) await settle();
+      if (failure) break;
+      for (let ahead = next; ahead <= next + concurrency && ahead < plan.packages.length; ahead++) prepare(ahead);
+      const running = upload(next, item).then(() => ({}), error => ({error}));
+      const entry = running.then(outcome => { uploads.delete(entry); return outcome; });
+      uploads.add(entry);
+      if (barrier) await settle();
     }
+    while (uploads.size) await settle();
+    if (failure) throw failure;
   } finally {
-    // Never leave preparation children behind when a write or custody check fails.
-    await Promise.all(pending);
+    // Never leave preparation children or uploads behind when a write or custody check fails.
+    await Promise.all(uploads);
+    await Promise.all(prepared.values());
   }
+  need(published.every(Boolean), 'NPM_RUNTIME_PUBLISH_INCOMPLETE');
   return published;
 }
 async function publishPrepared(context, channel, prepared, token, earlyReadbacks) {

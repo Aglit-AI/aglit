@@ -1,5 +1,13 @@
 # Normal Mac package outputs
 
+> **Not wired (2026-12-17).** 9876ad2954 (2026-11-08, "Honor manual-only Pipeline
+> cleanup policy") removed the only `afterBuild` call from `package-build-receipt.cjs`.
+> Nothing runs this collector automatically, so no capsule records `collection-runs/`.
+> Payload retention for `native-packages/github-build-*` is enforced by the storage
+> budget's `native-package-payload` family (newest two complete packages; see
+> `docs/development/disposable-build-storage.md`), which also runs before every
+> Pipeline capacity wait. The protocol below describes the collector if it is re-wired.
+
 Desktop and Host builds reserve their output paths before allocating payloads.
 New Mac builds use the original Pipeline runner configuration's artifact root
 (`artifactDirectory`, then `buildDirectory`, then its state artifact directory),

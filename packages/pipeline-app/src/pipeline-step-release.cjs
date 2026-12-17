@@ -25,7 +25,7 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 
 const KIND = 'pipeline-step-release-v1';
-const PUBLISH_SCRIPT = /^(?:deploy(?::[a-z0-9]+)*|publish(?::[a-z0-9]+)*|staging:update|submission:deploy|store:mac:(?:upload|release)|desktop:staging-application-apply|desktop:windows-staging-application-local)$/;
+const PUBLISH_SCRIPT = /^(?:deploy(?::[a-z0-9]+)*|publish(?::[a-z0-9]+)*|staging:update|submission:deploy|store:mac:(?:upload|release))$/;
 const NON_PUBLISH_SCRIPT = /(?:^|:)(?:build|prepare|verify|check|test|lint|dry-run)(?:$|:)/;
 const PUBLISH_SHELL = new Set([
   'node ../cli/bin/aglit.cjs server deploy staging --apply',
