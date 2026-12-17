@@ -2,7 +2,8 @@ import { signedManagedDeviceRequest } from '@aglit-ai/crypto/managed-device-requ
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { getPublicApiBaseUrl } from '../../config/remote-config';
 import { readRemoteDeviceIdentity } from './remote-device-identity';
-import { approvedEnrollmentTeam, pruneEnrollmentTeam, type ApprovedEnrollmentTeam } from './team-enrollment-state';
+import { approvedEnrollmentTeam, pruneEnrollmentTeam, restorableEnrollmentComputers, restoreEnrollmentComputers,
+  type ApprovedEnrollmentTeam } from './team-enrollment-state';
 
 // This signed read includes the gateway's live team and device authorization.
 const TEAM_MEMBERSHIP_REQUEST_TIMEOUT_MS = 5_000;
@@ -21,7 +22,9 @@ export function reconcileTeamMembership(storage: FileStorageManager, deviceId: s
   const pending = (async () => {
     try {
       const identity = await readRemoteDeviceIdentity(storage.userDataPath);
-      if (!team.computers.some(computer => computer.deviceId === deviceId && computer.publicKey === identity.publicKey)) return;
+      const own = (computer: { deviceId: string; publicKey: string }) => computer.deviceId === deviceId && computer.publicKey === identity.publicKey;
+      // A roster that withheld this computer itself may still recover through the read below.
+      if (!team.computers.some(own) && !(await restorableEnrollmentComputers(storage, team)).some(own)) return;
       const result = await signedManagedDeviceRequest({ baseUrl: getPublicApiBaseUrl(),
         path: `/remote-access/api/teams/${encodeURIComponent(team.teamId)}/membership`, method: 'GET',
         deviceId, privateKey: identity.key.export({ type: 'pkcs8', format: 'pem' }).toString(), timeoutMs: TEAM_MEMBERSHIP_REQUEST_TIMEOUT_MS });
@@ -35,13 +38,17 @@ export function reconcileTeamMembership(storage: FileStorageManager, deviceId: s
         invalidateCachedRoster();
         return fresh ? undefined : await approvedEnrollmentTeam(storage);
       }
-      const reconciled = await pruneEnrollmentTeam(storage, team, result.deviceIds);
+      const restored = await restoreEnrollmentComputers(storage, team, result.deviceIds);
+      const reconciled = await pruneEnrollmentTeam(storage, restored ?? team, result.deviceIds);
       if (reconciled?.computers.length !== team.computers.length) invalidateCachedRoster();
       return reconciled;
     } catch (error) {
       if ((error as { status?: number })?.status === 403) {
+        // The gateway also answers 403 for a request it could not verify (for example a
+        // skewed clock), so the computers are withheld for a later read, not forgotten.
+        console.warn('[TeamEnrollment] Signed membership read denied (403); withholding roster', { teamId: team.teamId });
         invalidateCachedRoster();
-        await pruneEnrollmentTeam(storage, team, []);
+        await pruneEnrollmentTeam(storage, team, [], 'membership_denied');
         return;
       }
       // Keep saved approvals on outages, but require a current roster for authorization.
