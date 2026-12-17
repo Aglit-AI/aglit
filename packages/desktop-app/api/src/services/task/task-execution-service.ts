@@ -287,6 +287,8 @@ const TASK_PROGRESS_NOTIFICATION_FALLBACK_GRACE_MS = 2 * 60_000;
 // and never places a synthetic "continue" message in the pending-user queue.
 const LEGACY_TASK_PROVIDER_RECOVERY_MESSAGE_PREFIX = 'The task provider was interrupted.';
 const TASK_PROGRESS_MESSAGE_PREFIX = 'A scheduled task progress update is due.';
+/** How long a resumed run may take to register its provider turn before an older handoff counts. */
+const RESUMED_HANDOFF_REGISTRATION_GRACE_MS = 2 * 60_000;
 // Token resolution and provider bootstrap can exceed 20 seconds under deploy/build pressure.
 // Keep the claimed owner long enough for a legitimately launched provider to attach, while
 // remaining below the two-minute startup grace used to recover genuinely dead launches.
@@ -8801,6 +8803,21 @@ export class TaskExecutionService {
         ? ({ type: 'final_message' } as const)
         : null;
     if (!terminalReason) return false;
+
+    // A reply resumes the durable run before the new provider turn registers or the session
+    // lifecycle leaves awaiting_input. Seen in that gap, the answered handoff looked current and
+    // maintenance re-paused a working run 100 ms after resuming it, so the chat showed "blocked"
+    // and later triggers treated it as parked. Let a freshly resumed run register first.
+    if (terminalReason.type === 'handoff' && handoff?.timestamp) {
+      const handoffAtMs = Date.parse(handoff.timestamp);
+      if (
+        Number.isFinite(handoffAtMs) &&
+        run.updatedAt > handoffAtMs &&
+        Date.now() - run.updatedAt < RESUMED_HANDOFF_REGISTRATION_GRACE_MS
+      ) {
+        return false;
+      }
+    }
 
     if (terminalReason.type === 'handoff' && terminalReason.action === 'request_clarification') {
       const employeeId = getConfiguredTaskEmployeeId(task);
