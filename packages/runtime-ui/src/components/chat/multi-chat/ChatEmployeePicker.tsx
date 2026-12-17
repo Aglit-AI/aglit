@@ -1,3 +1,4 @@
+import { PERSONAL_TEAM_NAME } from '@aglit-ai/runtime-api/provider/employee-profiles';
 import { Check, ChevronDown, Settings } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useNativeWorkspaceEmployees } from '../../../hooks/useNativeWorkspaceEmployees';
@@ -6,7 +7,7 @@ import type { MiniChatDescriptor } from '../../../stores/webChatDockStore';
 import { getDeviceEmployeeEmployeeId, mergeCanonicalDeviceOptions } from '../../aglit/RemoteEmployeeSelector.model';
 import { useOpenWindowedChat } from '../new-chat/WindowedChatButton';
 
-type Recipient = { employeeId: string; deviceId: string; name: string; team: string };
+type Recipient = { employeeId: string; deviceId: string; name: string; team: string; teamId: string };
 
 export function ChatEmployeePicker({ chat, name, onSettings }: {
   chat: MiniChatDescriptor;
@@ -66,16 +67,26 @@ function EmployeeList({ chat, onClose, onChoose, onSettings }: {
     const employeeId = device.employeeId?.trim() || getDeviceEmployeeEmployeeId(device);
     if (!employeeId || !device.deviceId || !device.deviceName || people.has(employeeId)) continue;
     people.set(employeeId, { employeeId, deviceId: device.deviceId, name: device.deviceName,
-      team: device.employeeTeam?.name || 'Personal Team' });
+      team: device.employeeTeam?.name?.trim() || PERSONAL_TEAM_NAME,
+      teamId: device.employeeTeam?.id || 'personal' });
   }
   for (const employee of workspace.computers) {
-    if (!people.has(employee.employeeId)) people.set(employee.employeeId, {
-      employeeId: employee.employeeId, deviceId: employee.deviceId, name: employee.name, team: 'Workspace',
+    if (people.has(employee.employeeId)) continue;
+    const team = devices.find(device => device.deviceId === employee.deviceId)?.employeeTeam;
+    people.set(employee.employeeId, {
+      employeeId: employee.employeeId, deviceId: employee.deviceId, name: employee.name,
+      team: team?.name?.trim() || PERSONAL_TEAM_NAME, teamId: team?.id || 'personal',
     });
   }
+  const teams = new Map<string, { label: string; members: Recipient[] }>();
   const results = [...people.values()]
     .filter(person => `${person.name} ${person.team}`.toLowerCase().includes(query.trim().toLowerCase()))
     .sort((a, b) => a.team.localeCompare(b.team) || a.name.localeCompare(b.name));
+  for (const person of results) {
+    const group = teams.get(person.teamId);
+    if (group) group.members.push(person);
+    else teams.set(person.teamId, { label: person.team, members: [person] });
+  }
   return (
     <div role="dialog" aria-label="Choose employee"
       className="absolute inset-x-2 top-full z-50 rounded-xl border border-neutral-200 bg-white p-2 text-sm text-neutral-900 shadow-xl"
@@ -84,18 +95,22 @@ function EmployeeList({ chat, onClose, onChoose, onSettings }: {
         className="mb-1 w-full rounded-lg bg-neutral-100 px-3 py-2" value={query}
         onChange={event => setQuery(event.target.value)} />
       <div className="max-h-48 overflow-y-auto overscroll-contain">
-        {results.map(person => {
-          const current = person.employeeId === chat.employeeId;
-          return (
-            <button type="button" key={person.employeeId} aria-current={current}
-              className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left hover:bg-neutral-100"
-              onClick={() => { onClose(); if (!current) onChoose(person); }}>
-              <span className="min-w-0 flex-1 truncate">{person.name}</span>
-              <span className="max-w-[45%] truncate text-xs text-neutral-500">{person.team}</span>
-              {current && <Check className="h-4 w-4" aria-hidden="true" />}
-            </button>
-          );
-        })}
+        {[...teams].map(([id, { label, members }]) => (
+          <section key={id} aria-label={label} className="py-1">
+            <h3 className="px-3 py-1 text-xs font-semibold text-neutral-500">{label}</h3>
+            {members.map(person => {
+              const current = person.employeeId === chat.employeeId;
+              return (
+                <button type="button" key={person.employeeId} aria-current={current}
+                  className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left hover:bg-neutral-100"
+                  onClick={() => { onClose(); if (!current) onChoose(person); }}>
+                  <span className="min-w-0 flex-1 truncate">{person.name}</span>
+                  {current && <Check className="h-4 w-4" aria-hidden="true" />}
+                </button>
+              );
+            })}
+          </section>
+        ))}
         {!results.length && <p className="p-3 text-neutral-500">No employees found</p>}
       </div>
       <button type="button" onClick={() => { onClose(); onSettings(); }}
