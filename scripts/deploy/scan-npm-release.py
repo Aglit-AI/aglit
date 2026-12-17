@@ -63,10 +63,10 @@ MEMBER_COHORTS += tuple(members | {'package/src/runtime-preparation.cjs', 'packa
 MEMBER_COHORTS += tuple(members | {'package/src/superseded-mini-computer.cjs'} for members in MEMBER_COHORTS)
 # aglit.cjs setup installs the coding-agent skill from this release on.
 MEMBER_COHORTS += tuple(members | {'package/src/agent-skills.cjs', 'package/src/agent-skill.md'} for members in MEMBER_COHORTS)
-# aglit.cjs init records whether an AI coding agent ran setup through this module.
-MEMBER_COHORTS += tuple(members | {'package/src/setup-source.cjs'} for members in MEMBER_COHORTS)
 MEMBER_COHORTS += tuple(members | _INSTALLERS for members in MEMBER_COHORTS)
 MEMBER_COHORTS += tuple(members | {'package/LICENSE'} for members in MEMBER_COHORTS)
+# aglit.cjs init records whether an AI coding agent ran setup through this module.
+MEMBER_COHORTS += tuple(members | {'package/src/setup-source.cjs'} for members in MEMBER_COHORTS)
 
 
 def identity(value):
