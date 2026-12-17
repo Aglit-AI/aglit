@@ -710,20 +710,23 @@ async function preparePackage(item, context, lost = false) {
 }
 // Concurrent part uploads share one custody check instead of each running its
 // own. Every caller still gets a check that starts after it asked: the checks
-// are synchronous (about 18 s on the Windows runner, 2026-12-17), so requests
-// made while one runs wait for the next, and no upload starts on an older one.
+// are synchronous (18-34 s per part on the Windows runner, 2026-12-17), so
+// requests made while one runs wait for the next, and no upload starts on an
+// older one. A check waits up to 2 s for uploads finishing at about the same
+// time to ask too; without that each check covered one or two uploads.
+const CUSTODY_GATHER_MS = 2000;
 function sharedCustody(context) {
   let waiting = [], scheduled = false;
   return () => new Promise((resolve, reject) => {
     waiting.push({resolve, reject});
     if (scheduled) return;
     scheduled = true;
-    setImmediate(() => {
+    setTimeout(() => {
       const batch = waiting; waiting = []; scheduled = false;
       let failure;
       try { context.assert(); } catch (error) { failure = error; }
       for (const entry of batch) failure ? entry.reject(failure) : entry.resolve();
-    });
+    }, CUSTODY_GATHER_MS);
   });
 }
 // npm can refuse a write to a package document that another write is saving
@@ -895,13 +898,15 @@ async function publishOriginal(context, channel) {
 }
 // Each part takes about 35 s to upload (custody check, npm publish, receipt),
 // which kept the 19 Windows parts at about 11 min in a row (run 5959c89a,
-// 2026-12-17). Up to three parts upload at once; preparation (pack and scan)
-// stays one ahead of the free upload slots. The descriptor still waits for
+// 2026-12-17). Up to four parts upload at once; preparation (pack and scan)
+// stays one ahead of the free upload slots. With four slots one shared custody
+// check covers about four uploads and overlaps the uploads before it (a dry run
+// with Eglit's timings: 214 s for 18 uploads, against 596 s one at a time). The descriptor still waits for
 // every part, and the first failure stops new uploads and lets the started
 // ones close with their receipts before it is raised.
 function publishConcurrency() {
   const value = process.env.AGLIT_NPM_RUNTIME_PUBLISH_CONCURRENCY;
-  if (value === undefined || value === '') return 3;
+  if (value === undefined || value === '') return 4;
   need(/^[1-4]$/.test(value), 'NPM_RUNTIME_PUBLISH_CONCURRENCY');
   return Number(value);
 }
@@ -930,6 +935,10 @@ async function publishParts(plan, context, token, earlyReadbacks) {
     if (outcome.error) failure ??= outcome.error;
   };
   try {
+    // Start the first uploads together so they share their first custody check;
+    // each later check then covers the uploads whose slots freed during the one before.
+    for (let ahead = 0; ahead <= concurrency && ahead < plan.packages.length; ahead++) prepare(ahead);
+    await Promise.all([...prepared.values()].slice(0, concurrency));
     for (; next < plan.packages.length && !failure; next++) {
       const item = plan.packages[next];
       // Parts upload together; the descriptor names every part, so it goes alone after them.
