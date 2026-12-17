@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { outputDirectory } from './web-output-paths.cjs';
 
-import { BLOG_POSTS, BLOG_TOPICS } from '../src/content/blogPosts.ts';
+import { BLOG_AUTHOR, BLOG_POSTS, BLOG_TOPICS } from '../src/content/blogPosts.ts';
 import { buildHomeStructuredData, cliSetup, docsMarketing, downloadMarketing, homeMarketing, webMarketingHeadline } from '../src/content/marketingSeo.ts';
 
 type JsonLdValue = Record<string, unknown> | Array<Record<string, unknown>>;
@@ -353,6 +353,7 @@ const blogIndexStructuredData: JsonLdValue = {
       blogPost: BLOG_POSTS.map(post => ({
         '@type': 'BlogPosting',
         headline: post.title,
+        author: { '@type': 'Person', name: BLOG_AUTHOR },
         datePublished: post.publishedAt,
         dateModified: post.updatedAt,
         url: `${BLOG_CANONICAL_BASE_URL}${post.slug}/`,
@@ -480,6 +481,7 @@ const blogRoutes: SeoRoute[] = BLOG_POSTS.map(post => {
     ogImage: HOME_OG_IMAGE,
     ogImageAlt: post.title,
     additionalMetaByProperty: {
+      'article:author': BLOG_AUTHOR,
       'article:published_time': post.publishedAt,
       'article:modified_time': post.updatedAt,
     },
@@ -493,10 +495,7 @@ const blogRoutes: SeoRoute[] = BLOG_POSTS.map(post => {
           datePublished: post.publishedAt,
           dateModified: post.updatedAt,
           inLanguage: 'en-US',
-          author: {
-            '@type': 'Organization',
-            name: 'Aglit AI',
-          },
+          author: { '@type': 'Person', name: BLOG_AUTHOR },
           publisher: {
             '@type': 'Organization',
             name: 'Aglit AI Inc.',
@@ -627,12 +626,12 @@ const blogMarkup = (route: SeoRoute): string => {
       ...(section.links ?? []).map(item => `<p>${link(item.url, item.label)}</p>`),
       section.bullets ? `<ul>${section.bullets.map(text => `<li>${escapeHtml(text)}</li>`).join('')}</ul>` : '',
     ].join('')).join('');
-    return `<article>${link('/blog/', 'Aglit Blog')}<h1>${escapeHtml(post.title)}</h1><p>${escapeHtml(post.summary)}</p>${sections}${setup}</article>`;
+    return `<article>${link('/blog/', 'Aglit Blog')}<h1>${escapeHtml(post.title)}</h1><p>By ${escapeHtml(BLOG_AUTHOR)}</p><p>${escapeHtml(post.summary)}</p>${sections}${setup}</article>`;
   }
   const topic = BLOG_TOPICS.find(entry => route.routePath === `/blog/topic/${entry.slug}`);
   const entries = BLOG_POSTS.filter(entry => !topic || entry.topic === topic.slug);
   const posts = entries.map(entry =>
-    `<h2>${link(`/blog/${entry.slug}/`, entry.title)}</h2><p>${escapeHtml(entry.summary)}</p>`
+    `<h2>${link(`/blog/${entry.slug}/`, entry.title)}</h2><p>By ${escapeHtml(BLOG_AUTHOR)}</p><p>${escapeHtml(entry.summary)}</p>`
   ).join('');
   return `<main><h1>${escapeHtml(topic?.title ?? 'Aglit Blog')}</h1>${setup}${posts}</main>`;
 };
@@ -740,13 +739,14 @@ const buildRss = (): string => {
       <link>${escapeXml(link)}</link>
       <guid isPermaLink="true">${escapeXml(link.slice(0, -1))}</guid>
       <description>${escapeXml(post.description)}</description>
+      <dc:creator>${escapeXml(BLOG_AUTHOR)}</dc:creator>
       <pubDate>${new Date(post.publishedAt).toUTCString()}</pubDate>
     </item>`;
     })
     .join('\n');
 
   return `<?xml version="1.0" encoding="UTF-8"?>
-<rss version="2.0">
+<rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/">
   <channel>
     <title>Aglit AI Blog</title>
     <link>${BLOG_CANONICAL_BASE_URL}</link>
