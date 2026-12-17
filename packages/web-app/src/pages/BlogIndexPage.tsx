@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { Link } from 'react-router-dom';
 
-import { BLOG_POSTS } from '../content/blogPosts';
+import { BLOG_AUTHOR, BLOG_POSTS } from '../content/blogPosts';
 import { cliSetup, downloadMarketing } from '../content/marketingSeo';
 import { useTypedTranslation } from '../i18n';
 
@@ -44,6 +44,8 @@ export function BlogIndexPage(): React.JSX.Element {
                 className="rounded-2xl border border-[var(--aglit-color-border)] bg-[var(--aglit-color-surface)] p-6"
               >
                 <div className="mb-2 flex flex-wrap items-center gap-3 text-xs text-[var(--aglit-color-secondary)]">
+                  <span>By {BLOG_AUTHOR}</span>
+                  <span>•</span>
                   <span>{new Date(post.publishedAt).toLocaleDateString(undefined, { timeZone: 'UTC' })}</span>
                   <span>•</span>
                   <span>{post.readTime}</span>
