@@ -136,6 +136,10 @@ const LANE_REPLACED_COMMANDS = new Set([
 ]);
 // Root scripts/ files that native producers reference, followed through their
 // relative requires, at an exact source.
+// The repository-level Mac package builders name some root scripts by their
+// repository path (for example scripts/dev/stage-oauth-proxy.mjs and
+// scripts/dev/low-resource-run.js) instead of a relative require.
+const ROOT_PACKAGE_BUILDERS = ['scripts/deploy/build-github-package.cjs', 'scripts/deploy/pipeline-host-producer.cjs'];
 function nativeProducerRootScripts(repo, source) {
   const { execFileSync } = require('node:child_process');
   const path = require('node:path').posix;
@@ -158,6 +162,17 @@ function nativeProducerRootScripts(repo, source) {
     for (const match of String(command).matchAll(/(?:^|[\s'"=])((?:\.\.\/)+scripts\/[A-Za-z0-9_./-]+)/g)) {
       const target = resolve(manifestPath, match[1]);
       if (!target || !target.startsWith('scripts/')) continue;
+      found.add(target);
+      if (/\.(?:c?js|mjs)$/.test(target)) queue.push(target);
+    }
+  }
+  for (const builder of ROOT_PACKAGE_BUILDERS) {
+    if (!tracked.has(builder)) continue;
+    let text;
+    try { text = git(['show', source + ':' + builder]); } catch { continue; }
+    for (const match of text.matchAll(/['"`](scripts\/[A-Za-z0-9_./-]+)['"`]/g)) {
+      const target = tracked.has(match[1]) ? match[1] : undefined;
+      if (!target) continue;
       found.add(target);
       if (/\.(?:c?js|mjs)$/.test(target)) queue.push(target);
     }
@@ -270,5 +285,27 @@ function stagingLaneNativeInputs({ repo, from, to, baselineRoot }) {
 }
 const stagingApplicationLane = () =>
   process.env.AGLIT_STAGING_APPLICATION_LANE === '1' && process.env.AGLIT_DESKTOP_ENVIRONMENT === 'staging';
+// Root tooling a Mac Desktop package never contains or runs: developer and
+// agent tooling, CI and QA helpers, other platforms (mobile, Windows), site and
+// analytics scripts, migrations and docs. Verified 2026-12-16 against dc2150d945:
+// no shipped Desktop, host or runtime source references these folders; the few
+// files the package build does use (low-resource-run.js, the electron-builder
+// scheduler, stage-oauth-proxy.mjs) are found by nativeProducerRootScripts and
+// stay native. Desktop API modules that bundle scripts/dev code are rebuilt into
+// the replaced JavaScript, so they need an application update, not a package.
+const NON_SHIPPED_ROOT = /^(?:docs\/|\.aglit\/wiki\/|scripts\/(?:dev|staging|analytics|diagnostics|docs|git|git-hooks|managed-tasks|migrations|mobile|pipelines|qa|self-host|seo|windows|workspaces)\/|scripts\/dev-desktop-only\.js$|AGENTS\.md$|nx\.json$)/;
+// Whether a changed file outside packages/ needs a signed native Mac package.
+// Everything not listed above (deploy, install, VM, sync, tools, build, codex,
+// patches, icons, root manifests and lockfile) stays native: it is the package
+// toolchain or ships in the bundle.
+function rootInputNeedsNativePackage(repo, source) {
+  let producers;
+  return file => {
+    if (!NON_SHIPPED_ROOT.test(file)) return true;
+    if (!file.startsWith('scripts/')) return false;
+    producers ??= nativeProducerRootScripts(repo, source);
+    return producers.has(file);
+  };
+}
 module.exports = { changedSourceNeedsNativeRelease, sourceChangesSupportRuntimeRelease, macDesktopReleaseInputs,
-  stagingLaneNativeInputs, stagingApplicationLane };
+  stagingLaneNativeInputs, stagingApplicationLane, rootInputNeedsNativePackage };

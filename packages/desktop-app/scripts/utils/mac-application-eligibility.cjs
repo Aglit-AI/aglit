@@ -5,17 +5,22 @@ const os = require('node:os');
 const path = require('node:path');
 const { createPublicKey, createHash } = require('node:crypto');
 const { spawnSync, execFileSync } = require('node:child_process');
-const { changedSourceNeedsNativeRelease, macDesktopReleaseInputs, stagingLaneNativeInputs, stagingApplicationLane } = require('./runtime-source-compatibility.cjs');
+const { changedSourceNeedsNativeRelease, macDesktopReleaseInputs, stagingLaneNativeInputs, stagingApplicationLane,
+  rootInputNeedsNativePackage } = require('./runtime-source-compatibility.cjs');
 const { readOperatorFile } = require('../../../../scripts/deploy/pipeline-operator-config.cjs');
 
 const buildInfoPath = 'dist-electron/desktop-app/build-info.json';
 const pinnedKeyId = 'aca0642145c9026ddc7be93cecaad7dc02a8f63609a56f8beeaeda13ec551d63';
 
-function needsNativePackage(file) {
-  // Shared branding and builder inputs may change bytes outside the JS archive.
-  if (/^packages\/(?:host-app\/electron|public-api\/company-assets)\//.test(file)) return true;
-  if (file.startsWith('packages/')) return changedSourceNeedsNativeRelease(file);
-  return !(file.startsWith('docs/') || file.startsWith('scripts/staging/') || file === 'AGENTS.md');
+function needsNativePackage(repo, source) {
+  const rootInput = rootInputNeedsNativePackage(repo, source);
+  return file => {
+    // Shared branding and builder inputs may change bytes outside the JS archive.
+    if (/^packages\/(?:host-app\/electron|public-api\/company-assets)\//.test(file)) return true;
+    if (file.startsWith('packages/')) return changedSourceNeedsNativeRelease(file);
+    // Developer, CI and other-platform tooling never ships in the Mac package.
+    return rootInput(file);
+  };
 }
 
 function verifyMacBundle(bundle, environment) {
@@ -55,7 +60,8 @@ function inspectBaseline({repo, source, environment, bundle, installed}) {
       blockers = changed.filter(stagingLaneNativeInputs({repo, from: baseline.gitCommit, to: source, baselineRoot: resources}));
     } else {
       const releaseInput = macDesktopReleaseInputs(repo, source);
-      blockers = changed.filter(file => releaseInput(file) && needsNativePackage(file));
+      const nativeInput = needsNativePackage(repo, source);
+      blockers = changed.filter(file => releaseInput(file) && nativeInput(file));
     }
     if (blockers.length) return native('native-or-unclassified-input-changed', {...baselineFields, changedInputs: blockers.slice(0, 8)});
     const keyPath = path.join(os.homedir(), '.aglit-ai/pipelines/operator-credentials/desktop-runtime-signing.pem');
@@ -91,4 +97,4 @@ function installedMacEligibility(repo, source, environment) {
   }
 }
 
-module.exports = { inspectBaseline, installedMacEligibility };
+module.exports = { inspectBaseline, installedMacEligibility, needsNativePackage };

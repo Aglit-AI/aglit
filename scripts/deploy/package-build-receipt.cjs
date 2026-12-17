@@ -67,12 +67,12 @@ function consumingUpload(built,marker,selectedReceiptSha256) {
 // payload-retired.json, and the selector moves to .deploy-state/retired-selectors.
 // Promoting such a candidate later needs a rebuild of that commit.
 const SUPERSEDED_MS=90*60_000;
-function retireSupersededCandidate(directory,candidate){
+function retireSupersededCandidate(directory,candidate,reason){
   const {file,held,built}=candidate;
   need(/[\\/](?:github-build-|customer-)[^\\/]+(?:[\\/]artifacts)?$/.test(built.directory),'Reserved package output directory required');
   files.unchanged(file,held);
   const retiredAt=new Date().toISOString(),note={kind:'aglit-superseded-candidate-retired-v1',retiredAt,sourceCommit:built.source,version:built.version,
-    selector:path.basename(file),buildReceiptSha256:held.sha256,reason:'All Desktop output selections were pending; this superseded candidate released its selection. Rebuild this commit before promoting it.'};
+    selector:path.basename(file),buildReceiptSha256:held.sha256,reason:reason||'All Desktop output selections were pending; this superseded candidate released its selection. Rebuild this commit before promoting it.'};
   if(fs.existsSync(built.directory)){
     for(const name of fs.readdirSync(built.directory))if(!/\.(?:json|ya?ml|log|blockmap)$/.test(name))fs.rmSync(path.join(built.directory,name),{recursive:true,force:true});
     fs.writeFileSync(path.join(built.directory,'payload-retired.json'),JSON.stringify(note)+'\n',{mode:0o600});
@@ -83,6 +83,18 @@ function retireSupersededCandidate(directory,candidate){
   fs.renameSync(file,path.join(retired,path.basename(file)+'.'+stamp));
   console.warn('Released the output selection of superseded Desktop candidate '+built.source.slice(0,10)+' ('+built.version+'); rebuild it before promoting.');
 }
+// Candidates that can never be published release their selection at once instead
+// of waiting for every slot to fill and for SUPERSEDED_MS:
+// - a selector whose package directory is already gone (nothing to delete; only
+//   the selector moves to retired-selectors);
+// - a Staging candidate older than a Staging package already published from this
+//   computer. Production candidates keep the slot rule (two newest plus the
+//   highest version awaiting promotion). This build's own source is never retired.
+function unpublishableCandidates(candidates,environment,newestPublished,current){
+  if(!current)return [];
+  return candidates.filter(c=>c.built.source!==current&&(c.orphaned||environment?.environment==='staging'&&
+    typeof newestPublished==='string'&&c.built.version.localeCompare(newestPublished,'en',{numeric:true})<0));
+}
 function pendingSelectorBudget(sourceRoot,platform,environment,options={}) {
   const directory=path.join(sourceRoot,'.deploy-state'),suffix=(environment?'-'+environment.environment:'')+'-package.json';
   const maximum=require('./package-output-slots.cjs').MAX,deadline=Date.now()+30000;
@@ -90,7 +102,7 @@ function pendingSelectorBudget(sourceRoot,platform,environment,options={}) {
   const entries=[],inventory=fs.opendirSync(directory);let observed=0;
   try{for(let entry;(entry=inventory.readSync())!==null;){need(++observed<=65536&&Date.now()<deadline,'Bounded Desktop selector inventory required');entries.push(entry.name);}}
   finally{inventory.closeSync();}
-  entries.sort();let pending=0;const candidates=[];
+  entries.sort();let pending=0;const candidates=[];let newestPublished;
   // Windows verifies private-file ACLs in a native helper. Recheck the original
   // reads together so launching that helper per receipt cannot exhaust the lock budget.
   const assertions = new Map();
@@ -125,9 +137,19 @@ function pendingSelectorBudget(sourceRoot,platform,environment,options={}) {
       try{fs.lstatSync(asset);return false;}catch(error){if(error.code!=='ENOENT')throw error;return true;}
     });
     verifyOriginal(file,held);if(marker)verifyOriginal(path.join(built.directory,'uploaded-artifacts-deleted.json'),marker);
-    if(!consumed){pending++;candidates.push({file,held,built,modified:fs.statSync(file).mtimeMs});}
+    if(!consumed){pending++;candidates.push({file,held,built,modified:fs.statSync(file).mtimeMs,orphaned:!fs.existsSync(built.directory)});}
+    else if(!newestPublished||built.version.localeCompare(newestPublished,'en',{numeric:true})>0)newestPublished=built.version;
   }
   verifyAssertions();
+  if(options.retireSuperseded){
+    let current;try{current=sourceHead(sourceRoot,false);}catch{}
+    for(const candidate of unpublishableCandidates(candidates,environment,newestPublished,current)){
+      retireSupersededCandidate(directory,candidate,candidate.orphaned
+        ?'The package directory of this candidate no longer exists, so it can no longer be published. Rebuild this commit before promoting it.'
+        :'A newer Staging package ('+newestPublished+') was already published, so this Staging candidate can no longer be published. Rebuild this commit before promoting it.');
+      candidates.splice(candidates.indexOf(candidate),1);pending--;
+    }
+  }
   if(pending>=maximum&&options.retireSuperseded){
     let current;try{current=sourceHead(sourceRoot,false);}catch{}
     // Backfills can finish after a newer release. Keep the two most recent
@@ -388,4 +410,4 @@ async function begin(options) {
   }
   } catch(error) { try{selectorLock?.close();}catch{/* Preserve the original failure; never infer native custody from cleanup. */}throw error; }
 }
-module.exports = { selectedEnvironment, stateFileFor, isStateFile, stateFile, consumingUpload, pendingSelectorBudget, reserveSelectorBudget, begin, assets, validateBuild, plannedOutputs, assertBuildReservation, sourceHead };
+module.exports = { selectedEnvironment, stateFileFor, isStateFile, stateFile, consumingUpload, pendingSelectorBudget, unpublishableCandidates, reserveSelectorBudget, begin, assets, validateBuild, plannedOutputs, assertBuildReservation, sourceHead };

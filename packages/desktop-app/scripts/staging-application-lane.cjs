@@ -327,6 +327,15 @@ if (!actions[command] || (command === 'apply-detached' ? rest.length !== 2 || !h
 // Deliberate skips exit 0; errors fail this separate pipeline visibly. It blocks
 // nothing: the Desktop and CLI pipeline remains the release of record.
 actions[command]().catch(error => {
+  // A disk-capacity refusal is a wait, not a failure: the heavy lease (or a child
+  // that already printed it) leaves its terminal waiting frame, and Pipelines waits
+  // and resumes only when that frame is the last output and the exit code is 75.
+  // Print nothing after it, exactly as package-commands.cjs does.
+  if (error?.exitCode === 75 || error?.status === 75) {
+    if (error.capacityReason) console.error(JSON.stringify(require('../../../scripts/deploy/heavy-deploy-lease-disk-admission.cjs').frame(error)));
+    process.exitCode = 75;
+    return;
+  }
   log({phase: 'failed', command, error: String(error?.message || error).slice(0, 600)});
   process.exitCode = 1;
 });
