@@ -61,6 +61,8 @@ MEMBER_COHORTS += tuple(members | {'package/src/startup-watchdog.cjs'} for membe
 MEMBER_COHORTS += tuple(members | {'package/src/runtime-preparation.cjs', 'package/src/update-timing.cjs'} for members in MEMBER_COHORTS)
 # aglit.cjs and aglit-mini-computer.cjs retire a mini computer a CLI install replaced.
 MEMBER_COHORTS += tuple(members | {'package/src/superseded-mini-computer.cjs'} for members in MEMBER_COHORTS)
+# aglit.cjs setup installs the coding-agent skill from this release on.
+MEMBER_COHORTS += tuple(members | {'package/src/agent-skills.cjs', 'package/src/agent-skill.md'} for members in MEMBER_COHORTS)
 MEMBER_COHORTS += tuple(members | _INSTALLERS for members in MEMBER_COHORTS)
 MEMBER_COHORTS += tuple(members | {'package/LICENSE'} for members in MEMBER_COHORTS)
 

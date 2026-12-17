@@ -25,6 +25,8 @@ files.push('src/forwarded-chat-message.cjs');
 files.push('src/passwords.cjs', 'src/vm.cjs');
 // aglit.cjs and aglit-mini-computer.cjs retire a mini computer that a CLI install replaced.
 files.push('src/superseded-mini-computer.cjs');
+// aglit.cjs setup installs the coding-agent skill through this module.
+files.push('src/agent-skills.cjs', 'src/agent-skill.md');
 const linuxVmFiles = ['src/linux-vm.py', 'src/linux-build.sh', 'src/linux-prepare.sh'];
 files.push(...linuxVmFiles);
 // ssh.cjs mounts projects through this module, which runs the expect login helper.
@@ -40,7 +42,7 @@ const vendorFile = 'src/npm-vendors.json';
 files.push(...installers, 'LICENSE');
 // Only these historical closed inventories are supported: the original CLI,
  // the scoped startup owner, and that owner plus the native Codex helper pair.
-const featureFiles=new Set(['src/startup.cjs','src/native-codex.cjs','src/native-codex-harness.cjs','src/software-retention.cjs','src/staging-host-recovery.cjs','src/devices.cjs','src/screen-control.cjs','src/screen-control-identity.cjs','src/management.cjs','src/passwords.cjs','src/vm.cjs','src/setup-team.cjs','src/setup-repair.cjs','src/access-codes.cjs','src/chat-attention-wait.cjs','src/wait-reconnect.cjs',...serverFiles,...optionalServerFiles,consoleRoutes,...smbProjectFiles,...linuxVmFiles,...installers,'LICENSE']);
+const featureFiles=new Set(['src/startup.cjs','src/native-codex.cjs','src/native-codex-harness.cjs','src/software-retention.cjs','src/staging-host-recovery.cjs','src/devices.cjs','src/screen-control.cjs','src/screen-control-identity.cjs','src/management.cjs','src/passwords.cjs','src/vm.cjs','src/setup-team.cjs','src/setup-repair.cjs','src/access-codes.cjs','src/chat-attention-wait.cjs','src/wait-reconnect.cjs','src/agent-skills.cjs','src/agent-skill.md',...serverFiles,...optionalServerFiles,consoleRoutes,...smbProjectFiles,...linuxVmFiles,...installers,'LICENSE']);
 function sourceFiles(revision, bootstrap = false){
  const source=path.join(root,'packages/cli');
  let present,modes;

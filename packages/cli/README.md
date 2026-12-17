@@ -104,6 +104,15 @@ Give your agent this prompt:
 Help me set up Aglit on this computer. Read https://aglit.ai/docs/index.md. Run aglit if it is already installed. Otherwise, use the installer for my operating system. Let me handle account sign-in, provider selection, and permission prompts. Leave the Anywhere Access setting as it is unless I ask to change it. When setup is complete, run aglit status --json and summarize what is configured.
 ```
 
+### Use Aglit from your coding agent
+
+Setup adds an Aglit skill for Claude Code and Codex when they are on the
+computer. It teaches them to find your computers, send the same work to many
+of them, wait for results and read them. Restart the agent after setup, then
+ask it, for example, to check the Chrome version on all your computers. Running
+`aglit` again updates the skill. A skill file you wrote yourself is never
+replaced. Other agents can read it at https://aglit.ai/skill.md.
+
 ## Mobile app control
 
 Use the Aglit app for [iPhone and iPad](https://apps.apple.com/app/id6754395814)
