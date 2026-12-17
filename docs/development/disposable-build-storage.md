@@ -76,7 +76,6 @@ Set `AGLIT_STORAGE_RECLAIM=0` to disable the hook on either platform.
 - reusable `external-*/branches/*/builds` sources;
 - `slot-*` iOS build slots;
 - Computer Use `runtimes/` (software retention owns them);
-- Desktop `artifacts/native-packages/github-build-*` (`package-output-retention.cjs` owns them);
 - simulators and their data (never stopped or deleted).
 
 ## Delete after upload (Allen, 2026-11-22)
@@ -99,10 +98,33 @@ should be deleted." The rule is built into the upload step itself through
 | Staging iOS backstop (storage collector v5) | archive: `pipeline-upload.json` reaches `upload-command-succeeded` or later; export/ipa: `internal-testflight-completed` | as above; an uncertain upload (`upload-starting`, `upload-failed-or-uncertain`) always keeps its ipa |
 | Production iOS / Android (`package-commands.cjs`) | not needed: one fixed `release-artifacts/<platform>/current` slot, replaced by every build | kept until the later production-review step uploads it |
 | Staging Android | never: the APK *is* the authorized-sideload distribution | — |
-| Desktop / CLI / Host | not yet: outputs are owned by `package-output-retention.cjs` (follow-up) | — |
+| Desktop / CLI / Host | Staging publication writes `uploaded-artifacts-deleted.json`; otherwise the `native-package-payload` family below | `artifacts/` installers and the expanded App |
 
 A re-run of a Staging iOS step whose payload was deleted after upload reports that it
 is already distributed, instead of looking for the ipa again.
+
+## Mac package payloads (policy version 11, 2026-12-17)
+
+`native-package-payload` covers `~/.aglit-ai/pipelines/artifacts/native-packages/github-build-*/artifacts`
+and the same path under `~/.aglit-ai/purgeable-artifacts`. Each Desktop build writes
+about 2.7 GB there.
+
+- The newest **two complete** packages stay. Complete means the owning operation
+  (`allocation-owner.json` → capsule `operation.json`) is `built` and the folder still
+  holds a `.zip` or `.dmg`. Partial and `build-attention` payloads do not count toward
+  the two. Payloads without an owner record fall back to newest-by-mtime.
+- A payload whose operation is still running (any other state) is kept.
+- Older payloads go after three quiet days. Under pressure (a capacity wait's
+  `--pressure` pass, or below 15 GB free) they go after the normal two-hour quiet window.
+- The open-file/argv check covers only that package's `github-build-<id>` folder, so a
+  build or upload of the current package does not hold the superseded ones.
+- Receipts, logs, `builder-debug.yml` and block maps stay beside `payload-retired.json`.
+
+Why: on 2026-12-17 Brian held four complete packages, all built within three days. The
+v10 rule (newest three, plus anything under three days) kept every one, so all 190
+capacity-wait passes removed nothing and every Mac Desktop/CLI step waited over an hour.
+`package-output-retention.cjs` (the allocation-aware collector) is not wired to any
+build since 9876ad2954 (2026-11-08); this family is the live retention for these payloads.
 
 ## Cache size caps and near-floor cleanup (policy version 4–5)
 
