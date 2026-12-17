@@ -260,7 +260,17 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
     if (source === 'header' && !isEstablishedAuthRead)
       RemoteAccessAssetsServer.setRemoteSessionCookie(res, token, req.get('Host') ?? undefined);
     const encrypted = service.isEncryptedEnvelope(req.body);
-    if (!['GET', 'OPTIONS'].includes(req.method.toUpperCase()) && !encrypted) {
+    const requestMethod = req.method.toUpperCase();
+    // A DELETE with no body has nothing to decrypt; its signature covers method and path.
+    const bodilessDelete = requestMethod === 'DELETE' && req.body === undefined &&
+      !((req as { rawBody?: Buffer }).rawBody?.length);
+    if (!['GET', 'OPTIONS'].includes(requestMethod) && !encrypted && !bodilessDelete) {
+      console.warn('[RemoteAccessAuth] encryption_required', {
+        method: requestMethod, path: req.baseUrl + req.path,
+        contentLength: req.get('content-length') ?? null, transferEncoding: req.get('transfer-encoding') ?? null,
+        rawBodyBytes: (req as { rawBody?: Buffer }).rawBody?.length ?? null,
+        bodyType: req.body === undefined ? 'undefined' : Array.isArray(req.body) ? 'array' : typeof req.body,
+      });
       res.status(400).json({ authenticated: false, reason: 'encryption_required' });
       return;
     }

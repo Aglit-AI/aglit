@@ -2330,7 +2330,10 @@ const makeRequest = async <T>(
 
   let payload: any = body;
   if (payload === null || payload === undefined) {
-    payload = shouldEncryptRemote && isMutatingRequest ? {} : undefined;
+    // A bodiless DELETE stays bodiless: the tunnel can drop a DELETE body in transit,
+    // which failed every stream close (encryption_required and a worker body-hash
+    // mismatch). Its session signature still covers the method and path.
+    payload = shouldEncryptRemote && isMutatingRequest && method.toUpperCase() !== 'DELETE' ? {} : undefined;
   }
 
   const originalPayload = payload;
