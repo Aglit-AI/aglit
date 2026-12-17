@@ -44,6 +44,8 @@ export type MiniChatDescriptor = {
   ticketLabel?: string | null;
   deviceId?: string | null;
   hasExplicitTitle?: boolean;
+  /** A Chat button window that has not started a conversation yet. */
+  isNewWindow?: boolean;
   returnView?: MiniChatReturnView;
   minimized?: boolean;
   retainMinimizedBody?: boolean;
@@ -280,6 +282,7 @@ const normalizeChat = (value: unknown): MiniChatDescriptor | null => {
     ticketLabel: candidate.ticketLabel?.trim() || null,
     deviceId: candidate.deviceId?.trim() || null,
     hasExplicitTitle,
+    isNewWindow: candidate.isNewWindow === true && !taskId && !hasExplicitTitle,
     returnView: resolveReturnView(candidate.returnView),
     minimized: candidate.minimized === true,
     ...(candidate.minimized && candidate.retainMinimizedBody ? { retainMinimizedBody: true } : {}),

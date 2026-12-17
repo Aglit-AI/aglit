@@ -16,10 +16,22 @@ export function ChatEmployeePicker({ chat, name, onSettings }: {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const { openChatFor, busy } = useOpenWindowedChat();
+  const container = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    // A button tap can blur the search field without focusing the button in Safari.
+    const dismissOutside = (event: Event) => {
+      if (event.target instanceof Node && !container.current?.contains(event.target)) setOpen(false);
+    };
+    document.addEventListener('pointerdown', dismissOutside, true);
+    document.addEventListener('focusin', dismissOutside, true);
+    return () => {
+      document.removeEventListener('pointerdown', dismissOutside, true);
+      document.removeEventListener('focusin', dismissOutside, true);
+    };
+  }, [open]);
   return (
-    <div className="min-w-0" onBlur={event => {
-      if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
-    }}>
+    <div ref={container} className="min-w-0">
       <button ref={trigger} type="button" aria-expanded={open} disabled={busy}
         aria-label={`Choose employee, currently ${name}`} title="Choose employee"
         className="flex max-w-full items-center gap-1 rounded-md text-sm font-semibold hover:bg-neutral-100"
@@ -29,7 +41,7 @@ export function ChatEmployeePicker({ chat, name, onSettings }: {
       </button>
       {open && <EmployeeList chat={chat} onSettings={onSettings}
         onClose={() => { setOpen(false); trigger.current?.focus(); }}
-        onChoose={recipient => void openChatFor(recipient.employeeId, recipient.deviceId, recipient.name)} />}
+        onChoose={recipient => void openChatFor(recipient.employeeId, recipient.deviceId, recipient.name, chat)} />}
     </div>
   );
 }

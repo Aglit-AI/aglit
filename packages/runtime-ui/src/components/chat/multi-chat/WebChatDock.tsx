@@ -746,6 +746,7 @@ const MiniChat = memo(function MiniChat({
       employeeId: resolvedEmployeeId,
       title: nextTitle.title,
       hasExplicitTitle: nextTitle.hasExplicitTitle,
+      ...(conversation.messages?.length ? { isNewWindow: false } : {}),
       taskId,
       ticketLabel,
       requestedByEmail:

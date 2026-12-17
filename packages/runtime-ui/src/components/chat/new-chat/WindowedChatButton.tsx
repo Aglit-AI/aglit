@@ -7,7 +7,7 @@ import { useToast } from '../../../hooks/useToast';
 import { useAgentStore } from '../../../stores/agentStore';
 import { useRemoteRouteStore } from '../../../stores/remoteRouteStore';
 import { useRemoteScopeStore } from '../../../stores/remoteScopeStore';
-import { useWebChatDockStore } from '../../../stores/webChatDockStore';
+import { type MiniChatDescriptor, useWebChatDockStore } from '../../../stores/webChatDockStore';
 
 const defaultChatExamples = [
   'What can you help me with?',
@@ -21,7 +21,9 @@ export function useOpenWindowedChat(employeeId?: string | null, deviceId?: strin
   const [busy, setBusy] = useState(false);
   const { error: showError } = useToast();
 
-  const openChatFor = async (employeeId?: string | null, deviceId?: string | null, name?: string) => {
+  const openChatFor = async (employeeId?: string | null, deviceId?: string | null, name?: string,
+    source?: MiniChatDescriptor
+  ) => {
     const targetEmployeeId = employeeId?.trim();
     if (!targetEmployeeId || pending.current || !isFloatingChatViewport(window)) return;
     const accountScopeKey = useWebChatDockStore.getState().accountScopeKey;
@@ -47,15 +49,24 @@ export function useOpenWindowedChat(employeeId?: string | null, deviceId?: strin
         : null;
       const agent = useAgentStore.getState().agents.find(candidate => candidate.id === ownerId);
       const configuredExamples = normalizeExamplePhraseList(scopedContext?.resolvedAgentExamplePhrases ?? agent?.examplePhrases);
-      dock.openChat({
+      if (ownerId !== targetEmployeeId) throw new Error('Could not open the selected employee’s chat.');
+      const next: MiniChatDescriptor = {
         sessionId,
+        isNewWindow: true,
+        openReason: 'explicit',
         employeeId: ownerId,
         deviceId,
         title: '',
         participants: [{ id: ownerId, name: name || scopedContext?.resolvedAgentName || agent?.name || 'Assistant' }],
         examplePhrases: configuredExamples.length > 0 ? configuredExamples : normalizeExamplePhraseList(defaultChatExamples),
         returnView,
-      }, { highlight: true });
+      };
+      // Check again after the request. The original may have been closed or used meanwhile.
+      const original = source && dock.chats.find(chat => chat.sessionId === source.sessionId &&
+        chat.employeeId === source.employeeId && chat.deviceId === source.deviceId);
+      if (source && !original) return;
+      if (original?.isNewWindow) dock.replaceChat(original, next);
+      else dock.openChat(next, { highlight: true });
     } catch (error) {
       showError(error instanceof Error ? error.message : 'Could not open a chat.');
     } finally {

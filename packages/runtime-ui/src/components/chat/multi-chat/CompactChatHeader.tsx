@@ -77,8 +77,8 @@ export function CompactChatHeader({
       : 'text-neutral-600 hover:bg-neutral-100 hover:text-neutral-950 focus-visible:ring-neutral-900/20'
   }`;
   const iconClassName = isMini ? 'h-3.5 w-3.5' : 'h-4 w-4';
-  // Task ID, title and employee name form one control that opens the chat's
-  // existing settings dialog (rename, participants, and the rest).
+  const canChooseEmployee = isMini && !ticketLabel && !chat.taskId && !chat.hasExplicitTitle &&
+    (chat.isNewWindow || title === employeeName);
   const showDetailsHeader = !isMinimizedBar && !showAttention;
 
   return (
@@ -131,8 +131,8 @@ export function CompactChatHeader({
                 ) : null}
                 <HoverScrollTitle>{title}</HoverScrollTitle>
               </span>
-            ) : isMini && !ticketLabel && !chat.taskId && !chat.hasExplicitTitle && title === employeeName ? (
-              <ChatEmployeePicker chat={chat} name={employeeName} onSettings={() => openSettings(chat.sessionId)} />
+            ) : canChooseEmployee ? (
+              <ChatEmployeePicker chat={chat} name={employeeName || 'Choose employee'} onSettings={() => openSettings(chat.sessionId)} />
             ) : (
               <button type="button" disabled={!chat.sessionId} onClick={() => openSettings(chat.sessionId)}
                 title="Chat settings"
