@@ -584,7 +584,14 @@ async function main(setup) {
       ui.info('Model setup deferred. Run aglit models setup when you are ready to choose a model.');
     state = { ...state, ...(ssh ? {ssh} : {}), ...(registrationTeam ? {registrationTeam} : {}), browser, ...(useAnywhereAccess ?
       {employeeUrl: new URL(buildRemoteBrowserRoutePath('deviceHome', {deviceId: state.deviceId}), state.consoleUrl).href} : {}) };
+    // Teach the coding agents on this computer (Claude Code, Codex) to drive Aglit. Never fails setup.
+    let agentSkill;
+    try { agentSkill = require('../src/agent-skills.cjs').installAgentSkill(); } catch (error) {
+      process.stderr.write('Could not add the Aglit skill for coding agents: ' + error.message + '\n');
+    }
+    if (agentSkill?.agents.length) state = { ...state, agentSkill };
     ui.result(state);
+    if (agentSkill?.agents.length) ui.info('Added the Aglit skill for ' + agentSkill.agents.join(' and ') + '. Ask your agent to work on your other computers.');
     if (state.setup.complete) await require('../src/browser-setup.cjs').showSetupNextSteps(control, ui, {
       interactive, connected: useAnywhereAccess, environment: installation.development ? 'dev' : installation.environment.name,
     });
