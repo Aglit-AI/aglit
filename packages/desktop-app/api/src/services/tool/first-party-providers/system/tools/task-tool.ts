@@ -2628,7 +2628,11 @@ this.notifyTaskCreated(
       await this.taskService.attachCanonicalProgress([projectResolver.project(task)], latestRun)
     );
     const execution = detail.latestRunExecution;
-    const pause = pausedRunSummary(detail.latestRunStatus, execution?.state, execution?.reason);
+    const pause = pausedRunSummary(
+      detail.latestRunStatus, execution?.state, execution?.reason,
+      task.chatSessionId && task.chatSessionId === detail.latestRunChatSessionId
+        ? task.reassignment?.status : undefined
+    );
     const outputTask = materializeTaskForOutput({
       ...detail,
       ...(pause ? { latestRunSummary: pause } : {}),
@@ -3341,7 +3345,11 @@ this.notifyTaskCreated(
     const runEmployeeId = extractTaskRunEmployeeId(run) ?? getConfiguredTaskEmployeeId(task);
     const durableRun = await container.resolve(DurableTaskRuntimeStore).get(runId);
     const durable = durableRun?.taskId === task.id ? durableRun : undefined;
-    const pause = pausedRunSummary(run.status, durable?.state, durable?.waitReason);
+    const pause = pausedRunSummary(
+      run.status, durable?.state, durable?.waitReason,
+      run.chatSessionId && run.chatSessionId === task.chatSessionId && durable?.sessionId === run.chatSessionId
+        ? task.reassignment?.status : undefined
+    );
     const staleCancellation = durable?.state === 'cancelled' &&
       (run.status === 'pending' || run.status === 'running');
     const finishedAt = staleCancellation && durable.finishedAt !== null

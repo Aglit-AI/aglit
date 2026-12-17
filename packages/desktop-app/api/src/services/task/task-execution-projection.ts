@@ -3,9 +3,14 @@ import type { DurableTaskExecutionEvidence } from '../../runtime/desktop-task-ru
 
 /** A run can remain historically running while its scheduler has parked it. */
 export function pausedRunSummary(
-  status: string | undefined, state: string | undefined, reason?: string | null
+  status: string | undefined, state: string | undefined, reason?: string | null,
+  transfer?: NonNullable<Task['reassignment']>['status']
 ): string | undefined {
   if (state !== 'paused' || (status !== 'pending' && status !== 'running')) return undefined;
+  // A parked source run says nothing about whether the receiving agent is running.
+  if (transfer === 'completed') return 'This run stopped here after the handoff. Open the task to check the receiving computer.';
+  if (transfer === 'committed') return 'Control moved to the receiving computer. Its start is still unconfirmed.';
+  if (transfer === 'pending' || transfer === 'staged') return 'This run is paused while the handoff is pending.';
   if (reason === 'reply') return 'Execution paused for a reply.';
   return reason?.trim() ? `Execution paused. ${reason.trim()}`.slice(0, 1200) : 'Execution paused.';
 }
