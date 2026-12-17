@@ -16,6 +16,11 @@ export function taskTodoReviewUpdate(
 ): UpdateTaskRequest | null {
   if (task.status === "completed" || task.kind === "project" || task.kind === "chat")
     return null;
+  // A recurring schedule finishes every occurrence's checklist. That ends the occurrence, not the
+  // task: parking it in review disabled the schedule, so later occurrences never ran.
+  if (hasRecurringTimeTrigger(task)) {
+    return task.status === "ready_for_review" ? { status: "active" } : null;
+  }
   const todos = items.filter((item) => !item.type || item.type === "todo");
   const readyForReview = (todos.length > 0 || allowEmptyChecklist) && todos.every(item =>
     item.status === "completed" || item.status === "cancelled"
@@ -29,4 +34,11 @@ export function taskTodoReviewUpdate(
     nextRunAt: null,
     waitingReason: null,
   };
+}
+
+/** A time trigger that repeats (daily, weekly, ...), not a one-time run. */
+export function hasRecurringTimeTrigger(task: Pick<Task, "trigger">): boolean {
+  return Array.isArray(task.trigger) && task.trigger.some(trigger =>
+    trigger.type === "time" && (trigger as { frequency?: unknown }).frequency !== "once"
+  );
 }

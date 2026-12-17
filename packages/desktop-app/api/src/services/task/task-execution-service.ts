@@ -9073,7 +9073,10 @@ export class TaskExecutionService {
       const next = recurring ? computeNextRunAt(timeTrigger, now) : null;
       await this.taskService.updateTask(task.id, {
         nextRunAt: next?.toISOString() ?? null,
-        ...(task.status !== 'completed' && task.status !== 'ready_for_review' && (recurring || retainsEmailTrigger)
+        // A recurring occurrence that finished its checklist sits in review; the next occurrence
+        // still has to run, so only one-time and email-only tasks keep that review status.
+        ...(task.status !== 'completed' &&
+          (recurring || (retainsEmailTrigger && task.status !== 'ready_for_review'))
           ? { status: 'active' as const }
           : {}),
       });
