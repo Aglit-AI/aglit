@@ -93,6 +93,10 @@ _RULES = (
      rb'(?<![A-Za-z0-9_$])reporterEmail:' + _IDENTIFIER + rb'\?\.email\|\|(?P<quote>[`\"\'])(?P<public1>you@example\.com)(?P=quote)'),
     ('spoof-input-example', SOURCE_PATHS[1], b'placeholder="allen@aglit.ai"',
      rb'(?<![A-Za-z0-9_$])placeholder:(?P<quote>[`\"\'])(?P<public1>user@company\.com)(?P=quote)'),
+    ('settings-legal-contact', SOURCE_PATHS[1],
+     b'For other data, email <a className="underline" href="mailto:legal@aglit.ai">legal@aglit.ai</a>.',
+     rb'For other data, email `,\(0,' + _IDENTIFIER + rb'\.jsx\)\(`a`,\{className:`underline`,'
+     rb'href:`mailto:(?P<public1>legal@aglit\.ai)`,children:`(?P<public2>legal@aglit\.ai)`\}\),`\.`'),
     ('operator-domain-hint', SOURCE_PATHS[1], b'<code>@aglit.ai</code>',
      rb'(?<![A-Za-z0-9_$])children:(?P<quote>[`\"\'])(?P<public1>@aglit\.ai)(?P=quote)'),
     ('employee-invite-example-pair', SOURCE_PATHS[2],
