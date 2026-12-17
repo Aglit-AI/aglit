@@ -26,6 +26,9 @@ $defs:
       session_id:
         type: string
         description: Existing session ID or task UUID/full public ticket ID.
+      isMarkdown:
+        type: boolean
+        description: Render message text as Markdown in the user card. Omit for plain text.
       message:
         type: string
         description: Message to queue.

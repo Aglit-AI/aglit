@@ -4378,6 +4378,7 @@ export class TaskExecutionService {
       clientMessageId?: string;
       focus?: boolean;
       author?: TaskContinuationAuthor;
+      isMarkdown?: boolean;
       userMetadata?: TaskContinuationSender['userMetadata'];
     }
   ): Promise<{
@@ -4681,6 +4682,7 @@ export class TaskExecutionService {
           employee_id: employeeId,
           session_id: sessionId,
           message: input.message,
+          ...(input.isMarkdown === true ? { isMarkdown: true } : {}),
           ...(input.clientMessageId ? { client_message_id: input.clientMessageId } : {}),
           // Persist the follow-up even when saturated, without claiming or launching a provider.
           // A follow-up beside a durable wait still needs its own chat turn launched.

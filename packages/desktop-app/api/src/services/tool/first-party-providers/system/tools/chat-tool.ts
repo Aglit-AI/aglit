@@ -933,6 +933,7 @@ export class ChatTool extends ChatInvocationTool {
             metadata: {
               source: continuationAuthor ? 'manager_task_follow_up' : queuedMessageSource,
               ...authorMetadata,
+              ...(args.isMarkdown === true ? { isMarkdown: true } : {}),
               clientMessageId: messageId,
             },
           });
@@ -1681,6 +1682,7 @@ export class ChatTool extends ChatInvocationTool {
           provider: providerForSession,
           source: this.id,
           ...authorMetadata,
+          ...(args.isMarkdown === true ? { isMarkdown: true } : {}),
           ...(args.client_message_id ? { clientMessageId: args.client_message_id } : {}),
           ...getTaskDispatchOriginMetadata(context),
           attachments: attachmentMetadata,
@@ -2060,6 +2062,7 @@ export class ChatTool extends ChatInvocationTool {
         source: this.id,
         excludeFromLLM: false,
         ...authorMetadata,
+        ...(args.isMarkdown === true ? { isMarkdown: true } : {}),
         clientMessageId: deliveryId,
         ...(passiveCoordination ? {} : getTaskDispatchOriginMetadata(context)),
         attachments: attachmentMetadata,

@@ -938,6 +938,7 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
       : message.metadata?.sourceDetail === 'task_handoff_forwarded' ? 'Sent during the hand-off' : null;
   const tools = (message.tools || []) as ToolExecutionRecord[];
   const isAssistantMessage = message.role === 'assistant';
+  const markdownRequested = message.role === 'user' && message.metadata?.isMarkdown === true;
   const isSystemMessage = message.role === 'system';
   const displayTimestamp = isAssistantMessage
     ? resolveAssistantCardTimestamp(item.timestamp, tools, cardKind === 'thought')
@@ -1362,7 +1363,7 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
                       truncatedDisplayText
                     )}
                   </div>
-                ) : isAssistantMessage && hasMarkdown(messageText) && !isThinkingAssistant ? (
+                ) : markdownRequested || (isAssistantMessage && hasMarkdown(messageText) && !isThinkingAssistant) ? (
                   <MarkdownRenderer
                     content={renderedContent}
                     sessionResourceScope={{

@@ -53,7 +53,7 @@ async function linkLaunchedRun(storage: FileStorageManager, reference: EmployeeT
   return { runId: run.id, sessionId: run.chatSessionId };
 }
 
-export type ResumeOriginTask = (task: Task, input: { sessionId: string; message: string;
+export type ResumeOriginTask = (task: Task, input: { sessionId: string; message: string; isMarkdown: boolean;
   author: { kind: 'agent'; id: string; displayName: string } }) => Promise<unknown>;
 
 // The delegate's own closing report, so the manager reads the outcome rather than only "Completed".
@@ -79,6 +79,7 @@ async function resumeOrigin(tasks: Task[], resume: ResumeOriginTask | undefined,
   const report = finalReport(outcome);
   await resume(origin, {
     sessionId: scope.originSessionId,
+    isMarkdown: true,
     author: { kind: 'agent', id: scope.employeeId, displayName: employeeName },
     message: `${employeeName} finished ${ticketId}, the step you handed off.` +
       (report ? `\n\nTheir final report:\n\n${report}` : ' They left no final report; read their run with p1_employee get_run.') +
