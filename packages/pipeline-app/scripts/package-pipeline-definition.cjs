@@ -49,7 +49,7 @@ function parseOne(value, root) {
   }
   let commands = 0, branches = 0;
   const keys = new Set(),candidateCommands=new Set();
-  function command(item, workflow, scope) {
+  function command(item, workflow, scope, terminal = false) {
     const common = ['id', 'name', 'command', 'task', 'acceptance', 'retry', 'workingDirectory', 'employeeId'];
     object(item, workflow ? common : [...common, 'url', 'text', 'metadata', 'workflows', 'enabledByDefault', 'needs', 'manualPromotion', 'manualApproval'], workflow ? 'workflow' : 'stage');
     if (!stepId.test(item.id || '') || Number(Object.hasOwn(item,'command')) + Number(Object.hasOwn(item,'task')) !== 1) throw Error('Pipeline steps require an id and exactly one execution kind');
@@ -92,7 +92,13 @@ function parseOne(value, root) {
     if (item.manualPromotion !== undefined && item.manualApproval !== undefined && item.manualPromotion !== item.manualApproval)
       throw Error('Pipeline manualPromotion and manualApproval must agree during migration');
     const key = scope + '/' + item.id;
-    if(item.needs!==undefined&&(!Array.isArray(item.needs)||!item.needs.length||item.needs.length>32||new Set(item.needs).size!==item.needs.length||item.needs.some(dependency=>typeof dependency!=='string'||!stepId.test(dependency)||!keys.has(scope+'/'+dependency))||item.enabledByDefault!==false||item.workflows?.length))throw Error('Optional terminal stage requires only earlier dependencies in the same branch and an initially disabled gate');
+    // `needs` names earlier steps of the same branch. On the last stage it makes
+    // an optional terminal stage behind a closed gate. Earlier in a sequence it
+    // makes a side stage: it starts once its needs succeed, beside the stages
+    // in between, and the next stage waits for both (Desktop's production build
+    // beside Staging, packages/cli/.aglit/pipelines.yaml).
+    if(item.needs!==undefined&&(!Array.isArray(item.needs)||!item.needs.length||item.needs.length>32||new Set(item.needs).size!==item.needs.length||item.needs.some(dependency=>typeof dependency!=='string'||!stepId.test(dependency)||!keys.has(scope+'/'+dependency))||item.workflows?.length))throw Error('A stage with needs requires only earlier dependencies in the same branch and no workflows');
+    if(item.needs!==undefined&&terminal&&item.enabledByDefault!==false)throw Error('Optional terminal stage requires only earlier dependencies in the same branch and an initially disabled gate');
     if (keys.has(key) || ++commands > 128) throw Error('Duplicate or oversized pipeline command plan');
     keys.add(key);
     if(item.command)candidateCommands.add(key);
@@ -125,7 +131,6 @@ function parseOne(value, root) {
   function sequence(items, scope, depth) {
     if (!Array.isArray(items) || !items.length || items.length > 32 || depth > 8) throw Error('Invalid pipeline sequence');
     for (const [index,item] of items.entries()) {
-      if(item?.needs!==undefined&&index!==items.length-1)throw Error('An optional dependency stage must be last in its sequence');
       if (item && Object.hasOwn(item, 'parallel')) {
         if (root) throw Error('Listed pipelines are straight sequences; add another pipeline instead of parallel');
         object(item, ['parallel'], 'parallel group');
@@ -135,7 +140,7 @@ function parseOne(value, root) {
           if (!id.test(name) || ++branches > 32) throw Error('Invalid pipeline branch');
           sequence(children, scope ? scope + '/' + name : name, depth + 1);
         }
-      } else command(item, false, scope);
+      } else command(item, false, scope, index === items.length - 1);
     }
   }
   sequence(value.stages, root, 0);
