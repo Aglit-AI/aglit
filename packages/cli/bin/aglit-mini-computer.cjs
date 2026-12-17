@@ -36,6 +36,13 @@ else {
     fs.renameSync(file,stateFile);
   };
   (async()=>{
+    // A CLI installation took over this computer; starting here would only fail its identity check.
+    const superseding = require('../src/superseded-mini-computer.cjs').supersedingInstallation();
+    if (superseding) {
+      saveState('failed',{reason:'superseded-by-cli'});
+      process.stderr.write('This mini computer was superseded by the Aglit installation in '+superseding.root+'; it was not started\n');
+      return;
+    }
     const delegated = updates.delegate(__filename);
     if (delegated !== null) { process.exitCode = delegated; return; }
     saveState('installing');

@@ -73,15 +73,74 @@ export function activateEnrollmentTeam(storage: FileStorageManager, deviceId: st
   return activation;
 }
 
-export function pruneEnrollmentTeam(storage: FileStorageManager, expected: ApprovedEnrollmentTeam, deviceIds: string[]) {
+export function pruneEnrollmentTeam(storage: FileStorageManager, expected: ApprovedEnrollmentTeam, deviceIds: string[],
+  reason: 'membership' | 'membership_denied' = 'membership') {
   const operation = (activations.get(storage) ?? Promise.resolve()).catch(() => undefined).then(async () => {
     const current = await approvedEnrollmentTeam(storage);
     if (!current || current.requestId !== expected.requestId) return current;
     const allowed = new Set(deviceIds);
     const computers = current.computers.filter(computer => allowed.has(computer.deviceId));
     if (computers.length === current.computers.length) return current;
+    // Withhold, never forget: a removed computer's locally approved key is kept for
+    // this roster so a later signed membership read that lists it again can restore it.
+    const removed = current.computers.filter(computer => !allowed.has(computer.deviceId));
+    const withheld = await withheldComputers(storage, current.requestId);
+    await storage.put(database, withheldKey, { requestId: current.requestId,
+      computers: [...withheld.filter(computer => !removed.some(peer => peer.deviceId === computer.deviceId)), ...removed] });
     const next = { ...current, computers };
     await storage.put(database, 'current', next);
+    console.warn('[TeamEnrollment] Roster computers withheld', { reason, teamId: current.teamId, requestId: current.requestId,
+      removed: removed.map(computer => computer.deviceId), remaining: computers.length });
+    return next;
+  });
+  activations.set(storage, operation);
+  return operation;
+}
+
+const withheldKey = 'withheld';
+const withheldComputers = async (storage: FileStorageManager, requestId: string) => {
+  const record = await storage.get<{ requestId: string; computers: ApprovedEnrollmentTeam['computers'] }>(database, withheldKey);
+  return record?.requestId === requestId && Array.isArray(record.computers) ? record.computers : [];
+};
+
+/** Computers this roster approved locally that are no longer in it: those withheld by
+ * a membership read, and, for rosters emptied before withholding existed, the roster
+ * every member signed at activation and the admissions this computer issued for it.
+ * A deviceId with conflicting keys is never offered. */
+export async function restorableEnrollmentComputers(storage: FileStorageManager, team: ApprovedEnrollmentTeam) {
+  const issued = await storage.get<Array<{ admission?: { teamId?: unknown; requestId?: unknown; computers?: unknown } }>>(
+    'security/team-admission', 'outbox');
+  const candidates: Array<{ deviceId?: unknown; publicKey?: unknown }> = [...await withheldComputers(storage, team.requestId),
+    ...(Array.isArray(team.approvals) ? team.approvals : []).flatMap(approval =>
+      approval?.teamRequestId === team.requestId && Array.isArray(approval.computers) ? approval.computers : []),
+    ...(Array.isArray(issued) ? issued : []).flatMap(entry => entry?.admission?.teamId === team.teamId &&
+      entry.admission.requestId === team.requestId && Array.isArray(entry.admission.computers) ? entry.admission.computers : [])];
+  const keys = new Map<string, Set<string>>();
+  for (const computer of candidates) {
+    if (typeof computer?.deviceId !== 'string' || typeof computer.publicKey !== 'string') continue;
+    keys.set(computer.deviceId, (keys.get(computer.deviceId) ?? new Set()).add(computer.publicKey));
+  }
+  return [...keys].filter(([deviceId, publicKeys]) => publicKeys.size === 1 &&
+    !team.computers.some(computer => computer.deviceId === deviceId))
+    .map(([deviceId, publicKeys]) => ({ deviceId, publicKey: [...publicKeys][0] }));
+}
+
+/** Server membership still cannot introduce keys: only computers this roster approved
+ * locally, and only those the current signed membership read lists, come back. */
+export function restoreEnrollmentComputers(storage: FileStorageManager, expected: ApprovedEnrollmentTeam, deviceIds: string[]) {
+  const operation = (activations.get(storage) ?? Promise.resolve()).catch(() => undefined).then(async () => {
+    const current = await approvedEnrollmentTeam(storage);
+    if (!current || current.requestId !== expected.requestId) return current;
+    const listed = new Set(deviceIds);
+    const restored = (await restorableEnrollmentComputers(storage, current)).filter(computer => listed.has(computer.deviceId));
+    if (!restored.length || current.computers.length + restored.length > 50) return current;
+    const next = { ...current, computers: [...current.computers, ...restored] };
+    await storage.put(database, 'current', next);
+    const withheld = await withheldComputers(storage, current.requestId);
+    await storage.put(database, withheldKey, { requestId: current.requestId,
+      computers: withheld.filter(computer => !restored.some(peer => peer.deviceId === computer.deviceId)) });
+    console.warn('[TeamEnrollment] Roster computers restored from local approvals', { teamId: current.teamId,
+      requestId: current.requestId, restored: restored.map(computer => computer.deviceId), computers: next.computers.length });
     return next;
   });
   activations.set(storage, operation);

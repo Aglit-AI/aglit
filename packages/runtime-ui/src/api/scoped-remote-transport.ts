@@ -545,7 +545,8 @@ async function requestScopedRemote<T>(
   const readGeneration = warmChatReadInvalidation(`email:${account}`, scope.deviceId, options?.protectedChatRead?.sessionId);
   const session = await waitForScopedRequest(pending, options?.signal);
   assertAccount();
-  const hasBody = method !== 'GET' && method !== 'HEAD';
+  // A bodiless DELETE stays bodiless (see makeRequest in runtime-api.ts).
+  const hasBody = method !== 'GET' && method !== 'HEAD' && !(method.toUpperCase() === 'DELETE' && body == null);
   const payload = hasBody
     ? encryptRemoteSessionPayload(body ?? {}, session.aesKey, length =>
         crypto.getRandomValues(new Uint8Array(length))

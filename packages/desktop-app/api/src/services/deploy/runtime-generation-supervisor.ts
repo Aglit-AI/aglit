@@ -462,6 +462,10 @@ async function prewarmRuntimeBundleForRecovery(appPath: string): Promise<void> {
 }
 const ACTIVE_GENERATION_RESTART_WINDOW_MS = 5 * 60_000;
 const MISSING_ACTIVE_RECOVERY_RETRY_MS = 15_000;
+// A runtime that fails the same way on every start (for example an identity that
+// another installation now owns) must not respawn forever: each consecutive failed
+// automatic recovery doubles the wait, up to one hour. A success resets it.
+const MISSING_ACTIVE_RECOVERY_MAX_BACKOFF_MS = 60 * 60_000;
 const ACTIVE_GENERATION_HEALTH_FAILURE_RECOVERY_THRESHOLD = 3;
 const ACTIVE_GENERATION_PARTIAL_HEALTH_FAILURE_RECOVERY_THRESHOLD = 6;
 const ACTIVE_GENERATION_HEALTH_FAILURE_WINDOW_MS = 5 * 60_000;
@@ -2313,6 +2317,7 @@ export class RuntimeGenerationSupervisor {
   private lastPromoteTimestamp = 0;
   private suppressActiveHealthRecoveryUntil = 0;
   private lastMissingActiveRecoveryAt = 0;
+  private missingActiveRecoveryFailures = 0;
   private isClosing = false;
   private preserveGenerationsOnClose = false;
   private stateWritesFrozen = false;
@@ -4721,11 +4726,19 @@ export class RuntimeGenerationSupervisor {
           error
         );
       });
+      this.missingActiveRecoveryFailures = 0;
       console.warn(
         `[DeploySupervisor] Recovered missing active generation for ${reason}: ${generation.id}`
       );
     })()
       .catch(error => {
+        if (!this.getActiveGeneration()) {
+          this.missingActiveRecoveryFailures += 1;
+          console.warn('[DeploySupervisor] Missing-active recovery failed; backing off', {
+            reason, consecutiveFailures: this.missingActiveRecoveryFailures,
+            nextAttemptInSeconds: Math.round(this.missingActiveRecoveryDelayMs() / 1000),
+          });
+        }
         if (recoveryGenerationId && this.state.activeGenerationId !== recoveryGenerationId) {
           const failedGeneration = this.failGeneration(recoveryGenerationId, error);
           const failedChild = this.children.get(recoveryGenerationId);
@@ -4794,6 +4807,11 @@ export class RuntimeGenerationSupervisor {
       updateRetirements.has(this) || generationSpawnsInFlight.has(this) || initialDesktopSetups.has(this);
   }
 
+  private missingActiveRecoveryDelayMs(): number {
+    return Math.min(MISSING_ACTIVE_RECOVERY_MAX_BACKOFF_MS,
+      MISSING_ACTIVE_RECOVERY_RETRY_MS * 2 ** Math.min(this.missingActiveRecoveryFailures, 20));
+  }
+
   private maybeRecoverMissingActiveGeneration(reason: string): void {
     if (initialStartupSupervisors.has(this) || this.recoverySuspended() ||
         this.getActiveGeneration() || this.activeRecoveryPromise) {
@@ -4802,7 +4820,7 @@ export class RuntimeGenerationSupervisor {
     if (this.repairMissingActiveGeneration(reason)) {
       return;
     }
-    if (now() - this.lastMissingActiveRecoveryAt < MISSING_ACTIVE_RECOVERY_RETRY_MS) {
+    if (now() - this.lastMissingActiveRecoveryAt < this.missingActiveRecoveryDelayMs()) {
       return;
     }
     this.lastMissingActiveRecoveryAt = now();
