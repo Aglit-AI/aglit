@@ -488,6 +488,8 @@ async function main(setup) {
       setup.stage = 'VERSION';
       assertSetupRuntime(state);
     }
+    // Before sign-in, so the computer's first registration can say whether an AI coding agent ran setup.
+    require('../src/setup-source.cjs').recordSetupSource(installation.profile);
     const { selectSetupAccountServer, setupAccount } = require('../src/setup-account.cjs');
     if (setup.stage) setup.stage = 'SERVER';
     const server = await selectSetupAccountServer(control, ui, state, {

@@ -27,6 +27,8 @@ files.push('src/passwords.cjs', 'src/vm.cjs');
 files.push('src/superseded-mini-computer.cjs');
 // aglit.cjs setup installs the coding-agent skill through this module.
 files.push('src/agent-skills.cjs', 'src/agent-skill.md');
+// aglit.cjs init records whether an AI coding agent ran setup through this module.
+files.push('src/setup-source.cjs');
 const linuxVmFiles = ['src/linux-vm.py', 'src/linux-build.sh', 'src/linux-prepare.sh'];
 files.push(...linuxVmFiles);
 // ssh.cjs mounts projects through this module, which runs the expect login helper.
