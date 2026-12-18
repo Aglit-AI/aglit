@@ -44,7 +44,7 @@ export function registerLocalFolderSyncCatalogRoute(storage: FileStorageManager)
   } });
 }
 
-/** Account project definitions are exchanged only between this account's enrolled
+/** Team project definitions are exchanged only between admitted
  * computers, inside the encrypted private device channel. The account service
  * relays ciphertext and keeps no project metadata. Consolidated middleware
  * authenticates and decrypts first and seals every response. */
@@ -64,10 +64,9 @@ export function createFolderSyncCatalogRouter(storage: FileStorageManager) {
       try { validateModelOperation('listFolderSyncCatalog', body); }
       catch { return res.status(400).json({ error: 'Invalid folder catalog request' }); }
       const owner = await currentModelOwner(storage);
-      if (!sameEmail(owner.email, remote.remoteUser.email)) throw Error('Same account required');
       // The session's signing key is the requesting computer's enrolled identity.
       const session = (await container.resolve(RemoteSessionService).validateSessionToken({
-        userEmail: owner.email, sessionToken: token,
+        userEmail: remote.remoteUser.email, sessionToken: token,
       })).session;
       if (!session?.signingPublicKey || session.sessionId !== remote.remoteSession.sessionId ||
           session.signingPublicKey !== remote.remoteSession.signingPublicKey ||
@@ -77,11 +76,13 @@ export function createFolderSyncCatalogRouter(storage: FileStorageManager) {
         key: Buffer.from(session.signingPublicKey, 'base64'), format: 'der', type: 'spki',
       }).export({ type: 'spki', format: 'der' })).digest('hex');
       const peers = (await readEnrolledAccountDevices(storage, undefined, { view: 'enrollment' }))
-        .filter(device => device.owned === true && device.publicKeyFingerprint === fingerprint);
+        .filter(device => device.publicKeyFingerprint === fingerprint);
       keyFingerprint = fingerprint.slice(0, 16);
       if (peers.length !== 1) throw Error('Original enrolled computer required');
       const projectId = body?.version === 2 ? body.project_id as string : undefined;
-      const catalog = await folderSync(storage).account.catalogFor({ deviceId: peers[0].deviceId, fingerprint }, projectId);
+      const catalog = await folderSync(storage).account.catalogFor({
+        deviceId: peers[0].deviceId, fingerprint, sameAccount: sameEmail(owner.email, remote.remoteUser.email),
+      }, projectId);
       const current = await currentModelOwner(storage);
       if (current.ownerId !== owner.ownerId || current.sessionId !== owner.sessionId) throw Error('Account changed');
       res.setHeader('Cache-Control', 'no-store');

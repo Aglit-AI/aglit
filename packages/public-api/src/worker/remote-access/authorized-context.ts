@@ -54,6 +54,7 @@ export type AuthorizedRemoteContext = Readonly<{
   visibleDevices: readonly DeviceRegistration[];
   allowedDeviceIds: readonly string[];
   restrictedTeamRole?: RestrictedTeamRole;
+  signedProjectStreamDeviceId?: string;
 }>;
 export type RemoteContextDependencies = {
   authenticate(

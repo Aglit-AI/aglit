@@ -39,15 +39,7 @@ export async function permitsSignedPeerRequest(
   const employeeRoute = agentList || Boolean(agentToolEmployee) || reassignment;
   const stream = url.pathname === '/remote-access/api/ssh/stream';
   const tunnel = stream || url.pathname === '/remote-access/api/ssh/open' || url.pathname === '/remote-access/api/ssh/close';
-  if ((!bootstrap && !catalog && !providerSync && !tunnel && !employeeRoute) ||
-      request.method !== (stream || agentList ? 'GET' : 'POST') ||
-      stream !== (request.headers.get('upgrade')?.toLowerCase() === 'websocket') ||
-      query.get('deviceId') !== targetId || (tunnel && query.get('projectOnly') !== '1') ||
-      (bootstrap && request.headers.get('x-aglit-bootstrap-version') !== '2')) return deny('route_or_method');
-  const keys = ['deviceId', ...(tunnel ? ['projectOnly'] : []), ...(agentToolEmployee ? ['employeeId'] : []),
-    ...(stream ? ['tunnel_id', '_v', '_nonce', '_ts', '_sig'] : [])];
-  if ([...query.keys()].length !== keys.length || keys.some(key => !query.get(key))) return deny('query_shape');
-  if (agentToolEmployee && decodeURIComponent(agentToolEmployee) !== query.get('employeeId')) return deny('employee_mismatch');
+  const projectTunnel = tunnel && query.getAll('projectOnly').length === 1 && query.get('projectOnly') === '1';
 
   try {
     if (!permitsPrivateSshTransport(env, targetId)) return deny('private_transport');
@@ -60,16 +52,23 @@ export async function permitsSignedPeerRequest(
     if (bootstrap && nonce !== sessionToken) return deny('bootstrap_nonce');
     requestProofExpiry(timestamp);
     const [source, target] = await enrolledComputerIdentities(env, [computerId, targetId], { requireEnabled: true });
-    // The signing computer always belongs to this session's account. Its destination may be a
-    // teammate's computer only for the team model grant exchange (the sealed bootstrap and the
-    // encrypted provider sync) and employee handoffs (Allen, 2026-12-14). Projects, catalogs
-    // and tunnels stay within one account. The
-    // destination still decides enrollment, team membership and which accounts it grants.
-    const teammate = Boolean(source && target && target.ownerUserId !== ownerId && (bootstrap || providerSync || employeeRoute));
     if (!source) return deny('source_not_enrolled');
     if (!target) return deny('target_not_enrolled');
     if (source.ownerUserId !== ownerId) return deny('source_other_account');
+    // Keep cross-account access opt-in even if more same-owner routes are added.
+    // The signature below covers the original path and query, including projectOnly.
+    const teammate = target.ownerUserId !== ownerId &&
+      (bootstrap || providerSync || employeeRoute || catalog || projectTunnel);
     if (target.ownerUserId !== ownerId && !teammate) return deny('target_other_account');
+    if ((!bootstrap && !catalog && !providerSync && !projectTunnel && !employeeRoute) ||
+        request.method !== (stream || agentList ? 'GET' : 'POST') ||
+        stream !== (request.headers.get('upgrade')?.toLowerCase() === 'websocket') ||
+        query.get('deviceId') !== targetId ||
+        (bootstrap && request.headers.get('x-aglit-bootstrap-version') !== '2')) return deny('route_or_method');
+    const keys = ['deviceId', ...(tunnel ? ['projectOnly'] : []), ...(agentToolEmployee ? ['employeeId'] : []),
+      ...(stream ? ['tunnel_id', '_v', '_nonce', '_ts', '_sig'] : [])];
+    if ([...query.keys()].length !== keys.length || keys.some(key => !query.get(key))) return deny('query_shape');
+    if (agentToolEmployee && decodeURIComponent(agentToolEmployee) !== query.get('employeeId')) return deny('employee_mismatch');
     let teamRefusal = 'no_shared_team';
     if (!await currentSharedDeviceTeam(env, source, target, teammate, reason => { teamRefusal = reason; }))
       return deny(teamRefusal);
