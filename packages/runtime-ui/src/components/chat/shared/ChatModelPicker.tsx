@@ -90,10 +90,19 @@ export interface ChatModelPickerProps {
 const modelKey = (provider?: string, model?: string, account?: string) =>
   model ? JSON.stringify([provider, model, account ?? '']) : '';
 
+const isPhoneChat = (employeeId: string, deviceId?: string | null) =>
+  isMobileNativeRuntimeView() && employeeId === mobileNativeRuntimeEmployeeId() &&
+    (!deviceId || deviceId === mobileNativeRuntimeDeviceId());
+
 export async function saveChatModelSelection(employeeId: string, deviceId: string | null | undefined, sessionId: string, selection: ProviderModelSettings) {
+  // Older new-chat drafts can contain effort alone. Desktop merges omitted fields,
+  // while the phone requires both strings to inherit the employee's model.
+  const effortOnly = selection.reasoningEffort && selection.chatModel === undefined &&
+    selection.chatEndpointId === undefined && !isPhoneChat(employeeId, deviceId);
   const result = await p1_chatTools.chat({
     action: 'set_provider_settings', employee_id: employeeId, session_id: sessionId,
-    provider_settings: { chatModel: '', chatEndpointId: '', ...selection },
+    provider_settings: effortOnly ? { reasoningEffort: selection.reasoningEffort }
+      : { chatModel: '', chatEndpointId: '', ...selection },
   }, 'Save chat model settings', { employeeId, deviceId: deviceId ?? undefined });
   if (!result.success || result.isError) throw new Error(result.error || 'Could not save chat model settings.');
   // The tool POST carries this ID in the body, outside path-based invalidation.
@@ -146,8 +155,7 @@ function useChatModelCatalog({ employeeId, deviceId, connectForCatalog }: ChatMo
     if (!canLoad) return;
     if (!attempt && !connectionPending && Date.now() - (chatModelCatalogCache.get(scope)?.refreshedAt ?? 0) < catalogFreshForMs) return;
     let active = true;
-    const nativeMobile = isMobileNativeRuntimeView() && employeeId === mobileNativeRuntimeEmployeeId() &&
-      (!deviceId || deviceId === mobileNativeRuntimeDeviceId());
+    const nativeMobile = isPhoneChat(employeeId, deviceId);
     const read = (localOnly: boolean) => {
       const key = JSON.stringify([scope, localOnly, nativeMobile]);
       let request = chatModelCatalogRequests.get(key);
@@ -218,13 +226,18 @@ function useChatModelCatalog({ employeeId, deviceId, connectForCatalog }: ChatMo
   };
 }
 
+function hasExplicitModel(model?: string | null) {
+  const id = model?.trim();
+  return Boolean(id && !isProviderDefaultModelSelection(id) && !['auto', 'smart-auto', 'system'].includes(id));
+}
+
 function composerModel(
   { value, defaults, forReassignment }: Pick<ChatModelPickerProps, 'value' | 'defaults' | 'forReassignment'>,
   data?: RuntimeApi.GetAgentModelCatalogOutput,
 ) {
   const provider = forReassignment ? 'codex' : value?.chatProvider || data?.settings?.provider || defaults?.chatProvider || DEFAULT_CHAT_PROVIDER;
   const configured = (value?.chatModel || (!forReassignment && (data?.settings?.model || defaults?.chatModel)) || '').trim();
-  if (configured && !isProviderDefaultModelSelection(configured) && !['auto', 'smart-auto', 'system'].includes(configured))
+  if (hasExplicitModel(configured))
     return { provider, model: configured };
   // An automatic selection belongs to the active provider on the employee's account.
   const selected = data?.catalog;
@@ -239,14 +252,20 @@ export function ChatModelFields(props: ChatModelPickerProps) {
   // The phone persists private settings before its history snapshot updates.
   // Keep the acknowledged choice for this open, session-keyed settings panel.
   const [saved, setSaved] = useState<ProviderModelSettings>();
-  const phone = isMobileNativeRuntimeView() && props.employeeId === mobileNativeRuntimeEmployeeId() &&
-    (!props.deviceId || props.deviceId === mobileNativeRuntimeDeviceId());
+  const phone = isPhoneChat(props.employeeId, props.deviceId);
   return <ChatModelFieldsContent {...props} catalog={catalog}
     value={phone && saved ? saved : props.value}
     onChange={async next => {
       await props.onChange(next);
       if (phone) setSaved(next);
     }} />;
+}
+
+// A guest can have one managed account and no account list. Its models and
+// connection must stay together when the open picker freezes the catalog.
+function managedCatalogConnection(data?: RuntimeApi.GetAgentModelCatalogOutput) {
+  return data?.accounts === undefined && data?.settings?.useModelProxy === true &&
+    data.proxyingEnabled === true ? data.settings.connectionId || undefined : undefined;
 }
 
 function ChatModelFieldsContent({ value, defaults, disabled, forReassignment, onChange, catalog, catalogNotice, onAddModels, onSelectionComplete }: ChatModelPickerProps & { catalog: ReturnType<typeof useChatModelCatalog>; catalogNotice?: string; onAddModels?: () => void; onSelectionComplete?: () => void }) {
@@ -269,14 +288,10 @@ function ChatModelFieldsContent({ value, defaults, disabled, forReassignment, on
     useModelProxy: !account.id.startsWith('local:phone-oauth:'),
     available: account.available && data?.proxyingEnabled === true,
   })));
-  // A computer served by one managed connection (a guest on its team's account pool) returns that
-  // connection and its models without an account list. Those models were offered nowhere, so the
-  // picker said "No models available" and chats were sent without the account they run on.
-  const managedConnectionId = data?.accounts === undefined && data?.settings?.useModelProxy === true &&
-    data.proxyingEnabled === true ? data.settings.connectionId || undefined : undefined;
+  const managedConnectionId = managedCatalogConnection(data);
   const directOptions = data?.accounts === undefined && (data?.settings?.useModelProxy === false || managedConnectionId)
-    ? (data.catalog?.models ?? []).map(model => ({
-        key: modelKey(model.provider, model.id),
+    ? (data?.catalog?.models ?? []).map(model => ({
+        key: modelKey(model.provider, model.id, managedConnectionId),
         provider: model.provider as Provider,
         model: model.id,
         label: model.name || model.id,
@@ -312,16 +327,22 @@ function ChatModelFieldsContent({ value, defaults, disabled, forReassignment, on
         ...(selected.provider === provider && value?.reasoningEffort ? { reasoningEffort: value.reasoningEffort } : {}) });
     } else if (!nextKey) void save({});
   };
+  const accounts = options.filter(option => option.available && option.provider === provider && option.model === defaultModel);
+  const selectedAccount = accounts.find(option => option.accountId === (value?.chatEndpointId ?? '') ||
+    (value?.chatEndpointId && option.aliases?.includes(value.chatEndpointId)));
+  const preferred = (choices: typeof options) => choices.find(option => option.local && option.pool) ??
+    choices.find(option => option.pool) ?? choices.find(option => option.local) ?? choices[0];
+  const explicitModel = hasExplicitModel(value?.chatModel);
+  const selectedUnavailable = Boolean((explicitModel && !accounts.length) || (value?.chatEndpointId && !selectedAccount));
+  const preferredAccount = selectedUnavailable ? undefined : selectedAccount ?? preferred(accounts);
+  // An inherited model needs an exact account match before saving effort. Otherwise
+  // the computer can run its catalog default in place of the model shown.
+  const inheritModel = !forReassignment && !explicitModel;
+  const effortDisabled = disabled || saving || (inheritModel && !preferredAccount);
   const selectEffort = (effort: string) => {
+    if (effortDisabled) return;
     const reasoningEffort = normalizeProviderReasoningEffort(effort) ?? undefined;
-    // The picker shows the employee's model as selected before anyone picks one. Saving only
-    // the effort blanks the chat's model, and the computer's catalog default (gpt-6-luna on
-    // Agle's pool) then runs instead of the model shown. Save the shown model with the effort.
-    const shown = !value?.chatModel && !forReassignment && defaultModel
-      ? options.filter(option => option.available && option.provider === provider && option.model === defaultModel)
-      : [];
-    const pinned = shown.find(option => option.local && option.pool) ?? shown.find(option => option.pool) ??
-      shown.find(option => option.local) ?? shown[0];
+    const pinned = inheritModel ? preferredAccount : undefined;
     void save(pinned ? { chatProvider: pinned.provider, chatModel: pinned.model, chatEndpointId: pinned.accountId,
       useModelProxy: pinned.useModelProxy, reasoningEffort } : { ...value, reasoningEffort });
   };
@@ -340,13 +361,7 @@ function ChatModelFieldsContent({ value, defaults, disabled, forReassignment, on
       else models.set(id, [option]);
     }
     const selectedModelKey = currentModelKey;
-    const accounts = models.get(selectedModelKey);
-    const selectedAccount = accounts?.find(option => option.accountId === (value?.chatEndpointId ?? '') ||
-      (value?.chatEndpointId && option.aliases?.includes(value.chatEndpointId)));
-    const poolCount = accounts?.filter(option => option.pool).length;
-    const selectedUnavailable = Boolean(value?.chatModel && !isProviderDefaultModelSelection(value.chatModel) &&
-      (!accounts || (value.chatEndpointId && !selectedAccount)));
-    const preferredAccount = selectedUnavailable ? undefined : selectedAccount ?? accounts?.find(option => option.local && option.pool) ?? accounts?.find(option => option.pool) ?? accounts?.[0];
+    const poolCount = accounts.filter(option => option.pool).length;
     const search = query.trim().toLowerCase();
     const visibleModels = [...models].filter(([, [option]]) => `${option.label} ${option.model} ${providerDisplayLabel(option.provider)}`.toLowerCase().includes(search));
     // One small heading per provider, in first-seen order, so each row needs one line.
@@ -380,10 +395,8 @@ function ChatModelFieldsContent({ value, defaults, disabled, forReassignment, on
             <p className={`px-2 pb-0.5 pt-2 ${uiText.caption} font-medium ${secondaryText}`}>{heading}</p>
             {entries.map(([id, choices]) => <button type="button" key={id} className={rowClass.replace('min-h-9', 'min-h-8').replace('py-1.5', 'py-1')}
               aria-pressed={!selectedUnavailable && selectedModelKey === id} disabled={disabled || saving} onClick={() => {
-                if (selectedModelKey === id && selectedAccount) { onSelectionComplete?.(); return; }
-                const preferred = choices.find(option => option.local && option.pool) ?? choices.find(option => option.pool) ??
-                  choices.find(option => option.local) ?? choices[0];
-                selectModel(preferred.key);
+                if (explicitModel && selectedModelKey === id && selectedAccount) { onSelectionComplete?.(); return; }
+                selectModel((selectedModelKey === id && selectedAccount ? selectedAccount : preferred(choices)).key);
               }}>
               <span className="min-w-0 flex-1 truncate">{choices[0].label}</span>
               <Check size={15} className={`shrink-0 ${!selectedUnavailable && selectedModelKey === id ? '' : 'invisible'}`} aria-hidden="true" />
@@ -399,16 +412,16 @@ function ChatModelFieldsContent({ value, defaults, disabled, forReassignment, on
         <div className="flex gap-0.5 overflow-x-auto whitespace-nowrap">
           {PROVIDER_REASONING_EFFORTS.map(effort => {
             const selected = currentEffort === effort;
-            return <button type="button" key={effort} aria-pressed={selected} disabled={disabled || saving} onClick={() => selectEffort(effort)}
+            return <button type="button" key={effort} aria-pressed={selected} disabled={effortDisabled} onClick={() => selectEffort(effort)}
               className={`min-h-8 shrink-0 rounded-md px-1.5 ${uiText.caption} focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 disabled:opacity-50 ${selected ? 'bg-[var(--aglit-color-raised)] font-medium' : `${secondaryText} hover:bg-[var(--aglit-color-raised)]`}`}>
               {effortLabel(effort)}
             </button>;
           })}
         </div>
       </div> : null}
-      {!forReassignment && accounts?.length ? <details className={`px-3 py-2 ${uiText.caption}`}>
+      {!forReassignment && accounts.length ? <details className={`px-3 py-2 ${uiText.caption}`}>
         <summary className="cursor-pointer text-[var(--aglit-color-secondary)]">Advanced</summary>
-        {!forReassignment && accounts && accounts.length > 0 ? <label className="mt-2 flex items-center gap-2">
+        {!forReassignment && accounts.length > 0 ? <label className="mt-2 flex items-center gap-2">
           <span className={secondaryText}>Account</span>
           <select className={`min-w-0 flex-1 rounded-md border border-[var(--aglit-line-soft)] bg-transparent px-2 py-1 ${uiText.control} text-current`} value={preferredAccount?.key ?? ''}
             disabled={disabled || saving} onChange={event => selectModel(event.target.value)}>
@@ -439,7 +452,7 @@ function ChatModelFieldsContent({ value, defaults, disabled, forReassignment, on
       </select>
     </label>
     {showReasoning ? <label className="block space-y-1 text-xs font-medium">Reasoning effort
-      <select className={selectClass} value={currentEffort ?? ''} disabled={disabled || saving}
+      <select className={selectClass} value={currentEffort ?? ''} disabled={effortDisabled}
         onChange={event => selectEffort(event.target.value)}>
         {!currentEffort && <option value="" disabled hidden>Select effort</option>}
         {PROVIDER_REASONING_EFFORTS.map(effort => <option key={effort} value={effort}>{effortLabel(effort)}</option>)}
@@ -469,7 +482,8 @@ export function ChatModelPicker({ compact = false, inline = false, modelOnly = f
   const pinned = open && openCatalog?.scope === catalog.scope ? openCatalog : undefined;
   const isVisibleProvider = (provider: string) => props.forReassignment ? provider === 'codex' : provider && !['mock', 'aglit'].includes(provider);
   const hasUsableModels = catalog.data?.accounts === undefined
-    ? catalog.data?.settings?.useModelProxy === false && catalog.data.catalog?.models?.some(model => isVisibleProvider(model.provider))
+    ? (catalog.data?.settings?.useModelProxy === false || managedCatalogConnection(catalog.data)) &&
+      catalog.data?.catalog?.models?.some(model => isVisibleProvider(model.provider))
     : catalog.data.proxyingEnabled === true && catalog.data.accounts.some(account =>
       account.available && account.models.some(model => isVisibleProvider(model.provider)));
   if (open && !pinned && catalog.data && hasUsableModels) setOpenCatalog({ scope: catalog.scope, data: catalog.data });
