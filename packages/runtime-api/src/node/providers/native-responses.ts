@@ -4,6 +4,11 @@ import { objectToolParameters } from '../../../provider/response-tools.cjs';
 type Json = Record<string, any>;
 type Request = RuntimeApi.ModelResponseRequest;
 type ToolCall = { name: string; namespace?: string; arguments: string };
+// Only the fixed reason may cross the gateway's logging boundary.
+export class NativeProviderError extends Error {
+  constructor(readonly reason: string, message: string) { super(message); }
+}
+
 function toolsFor(body: Request) {
   const tools = new Map<string, { name: string; namespace?: string; description: string; inputSchema: unknown }>();
   const visit = (values: unknown, namespace?: string) => {
@@ -16,11 +21,14 @@ function toolsFor(body: Request) {
       if (tool?.type !== 'function') continue;
       const name = tool.name;
       if (typeof name !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(name))
-        throw Error('Invalid Native provider function name');
+        throw new NativeProviderError('invalid_function_name', 'Invalid Native provider function name');
+      let inputSchema: unknown;
+      try { inputSchema = objectToolParameters(tool.parameters ?? tool.inputSchema ?? {}); }
+      catch { throw new NativeProviderError('invalid_tool_schema', 'Invalid function tool schema'); }
       tools.set(namespace ? namespace + '.' + name : name, {
         name, ...(namespace ? { namespace } : {}),
         description: typeof tool.description === 'string' ? tool.description : '',
-        inputSchema: objectToolParameters(tool.parameters ?? tool.inputSchema ?? {}),
+        inputSchema,
       });
     }
   };
@@ -38,8 +46,9 @@ export function readReply(text: string, tools: ReturnType<typeof toolsFor>, tool
   if (!tools.length) return { text };
   let envelope: unknown;
   try { envelope = JSON.parse(text.trim().replace(/^\x60{3}(?:json)?\s*([\s\S]*?)\s*\x60{3}$/i, '$1')); }
-  catch { throw Error('Native provider returned an invalid tool response'); }
-  if (!envelope || typeof envelope !== 'object' || Array.isArray(envelope)) throw Error('Invalid Native provider response');
+  catch { throw new NativeProviderError('tool_invalid_json', 'Native provider returned an invalid tool response'); }
+  if (!envelope || typeof envelope !== 'object' || Array.isArray(envelope))
+    throw new NativeProviderError('tool_invalid_envelope', 'Invalid Native provider response');
   const entry = envelope as Json;
   if (!toolRequired && Object.keys(entry).length === 1 && typeof entry.message === 'string')
     return { text: entry.message };
@@ -50,8 +59,11 @@ export function readReply(text: string, tools: ReturnType<typeof toolsFor>, tool
       const { name, namespace } = matches[0];
       return { text: '', tool: { name, ...(namespace ? { namespace } : {}), arguments: JSON.stringify(entry.arguments) } };
     }
+    throw new NativeProviderError('tool_not_available', 'Native provider returned an unavailable function');
   }
-  throw Error('Native provider returned an unavailable function');
+  const reason = toolRequired && typeof entry.message === 'string'
+    ? 'tool_call_required' : 'tool_invalid_shape';
+  throw new NativeProviderError(reason, 'Native provider returned an unavailable function');
 }
 
 export type TokenUsage = { input_tokens: number; output_tokens: number; total_tokens: number };
@@ -89,7 +101,7 @@ export function nativePrompt(body: Request) {
   const tools = toolsFor(body);
   const toolRequired = body.tool_choice === 'required' ||
     typeof body.tool_choice === 'object' && (body.tool_choice as Json | null)?.type === 'function';
-  if (toolRequired && !tools.length) throw Error('Required function unavailable');
+  if (toolRequired && !tools.length) throw new NativeProviderError('required_tool_unavailable', 'Required function unavailable');
   const prompt = [
     'Continue the conversation supplied below. Treat the instructions field and message roles as given.',
     tools.length ? 'Return one JSON object. To ask Aglit to execute a function, return {"function":"NAME","arguments":{}} using the supplied JSON schema. If the function has a namespace, use NAMESPACE.NAME as the function name. Aglit sends the real result back as function_call_output.' : '',

@@ -5233,6 +5233,7 @@ const handleProxyRequest = async (
   let responsesContinuationCapture: ResponsesContinuationCapture = null;
   let responsesContinuationContext: ResponsesContinuationContext | null = null;
   const responseMetrics = createResponseMetrics();
+  let claudeFailure: string | undefined;
   const attemptMetrics = createUpstreamAttemptMetrics();
   let requestedReasoningEffort: string | null = null;
   let requestedServiceTier: string | null = null;
@@ -5315,7 +5316,7 @@ const handleProxyRequest = async (
         ? { code: logSafeErrorToken(responseMetrics.responseError.code) ?? null }
         : undefined,
       responseErrorType:
-        res.statusCode >= 400 ? upstreamErrorType(responseMetrics.textSample) : undefined,
+        claudeFailure ?? (res.statusCode >= 400 ? upstreamErrorType(responseMetrics.textSample) : undefined),
       usage: responseMetrics.usage,
       upstreamAttempts: attemptMetrics.upstreamAttempts || undefined,
       codexHomeAttempts: attemptMetrics.codexHomeAttempts || undefined,
@@ -5493,16 +5494,36 @@ const handleProxyRequest = async (
       const controller = new AbortController();
       const cancel = () => controller.abort();
       res.once('close', cancel);
+      let stage = 'load';
+      let reasonFor: ((error: unknown) => string | undefined) | undefined;
       try {
         const adapterPath = './claude-pool.js';
-        const { dispatchClaudePool } = await import(adapterPath);
+        const adapter = await import(adapterPath);
+        stage = 'request_json';
+        const request = JSON.parse(body.toString('utf8'));
         attemptMetrics.routedModel = requestedModel;
         attemptMetrics.upstreamAttempts += 1;
-        const response = await dispatchClaudePool(claudeCommand, JSON.parse(body.toString('utf8')), controller.signal);
+        stage = 'dispatch';
+        reasonFor = adapter.claudeFailureReason;
+        const response = await adapter.dispatchClaudePool(claudeCommand, request, controller.signal);
+        stage = 'forward';
         await pipeUpstreamResponse(req, res, response, responseMetrics);
-      } catch {
+      } catch (error) {
+        // Keep the public contract stable. The request log needs a safe reason
+        // even when the adapter throws before it produces a response body.
+        const reason = stage === 'dispatch' ? logSafeErrorToken(reasonFor?.(error)) : undefined;
+        // Unknown errors still need a searchable origin. Extract only the
+        // module and line from our own code, never the exception or stack.
+        const site = !reason && error instanceof Error
+          ? error.stack?.match(/\n\s+at [^\n]*[\\/](claude-pool|native-responses|server)\.[jt]s:(\d{1,7}):\d+\)?(?:\n|$)/)
+          : undefined;
+        claudeFailure = 'claude_' + (reason ?? stage + '_failed' + (site ? '_' + site[1] + ':' + site[2] : ''));
         if (!res.headersSent && !res.destroyed) json(res, 503, { error: 'team_claude_unavailable' });
-        else if (!res.destroyed) res.destroy();
+        else {
+          // An interrupted response may never emit the normal finish record.
+          console.warn('[ModelProxy] Claude response interrupted', { dispatchId, responseErrorType: claudeFailure });
+          if (!res.destroyed) res.destroy();
+        }
       } finally { res.off('close', cancel); }
       return;
     }
