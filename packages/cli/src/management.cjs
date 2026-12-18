@@ -660,7 +660,9 @@ async function managementCommand(configPath, control, command, argument, values,
       await call('p1_chat',{action:'set_provider_settings',employee_id:employee,session_id:chatId,
         provider_settings:providerSettings},40);
     }
-    if ((values.chat || initializeChat) && (!applySettings || values._forwardedSourceSessionId)) {
+    // A newly initialized session has settings but no history yet. Its first
+    // message must use the same queue even after setting reasoning effort.
+    if (initializeChat || (values.chat && (!applySettings || values._forwardedSourceSessionId))) {
       const reply = await request({method:'POST',path:'/chats/'+chatId+'/pending-message',
         body:{employeeId:employee,clientMessageId:messageId,message,...(sourceSessionLabel ? {sourceSessionId:sourceSessionLabel} : {})}});
       if (reply.success && reply.queued) accepted = reply.sessionId;
