@@ -886,8 +886,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     void analyticsReady.current.then(() => trackMobileEvent('mobile_app_opened', defaults));
   }, []);
 
-  // Count signed-in use separately from installs and sign-in attempts. Firebase
-  // provides the country breakdown without the app collecting location data.
+  // Count signed-in use even when the roster or country is unavailable.
   useEffect(() => {
     if (!hasSession || isPublicLoginRequired) {
       reportedSignedInUse.current = false;
@@ -1364,6 +1363,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     remoteDevicesLoading,
     remoteDevicesLoaded,
     remoteDevicesAccountId,
+    usageCountry,
     remoteDevicesError,
     loadRemoteDevices,
     readRemoteDevices,
@@ -1387,6 +1387,24 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     ? userEmail?.trim().toLowerCase() || null : null;
   const rosterAccount = remoteDevicesLoaded && !remoteDevicesError && remoteDevicesAccountId === remoteEmployeeAccount
     ? remoteEmployeeAccount : null;
+  // GA4 can leave Country unset even for successfully delivered events.
+  // Report the network country separately, once per verified sign-in.
+  const reportedCountryAccount = useRef<string | null>(null);
+  useEffect(() => {
+    if (!hasSession || isPublicLoginRequired) {
+      reportedCountryAccount.current = null;
+      return;
+    }
+    if (!rosterAccount || !usageCountry || reportedCountryAccount.current === rosterAccount) return;
+    let cancelled = false;
+    void analyticsReady.current?.then(() => {
+      if (cancelled || reportedCountryAccount.current === rosterAccount) return;
+      reportedCountryAccount.current = rosterAccount;
+      logAppEvent('mobile_usage_country', { usage_country: usageCountry });
+    });
+    return () => { cancelled = true; };
+  }, [hasSession, isPublicLoginRequired, rosterAccount, usageCountry, logAppEvent]);
+
   const notificationDeviceIdsKey = JSON.stringify((rosterAccount ? remoteDevices : [])
     .filter(device => device.enabled !== false).map(device => device.deviceId).sort());
   const notificationAvailabilityKey = JSON.stringify(remoteDevices.map(device =>

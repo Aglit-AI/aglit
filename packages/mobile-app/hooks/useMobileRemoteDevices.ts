@@ -231,6 +231,7 @@ export function useMobileRemoteDevices(props: any) {
   onAccountSessionRejectedRef.current = onAccountSessionRejected;
 
   const [remoteDevices, setRemoteDevices] = useState<RemoteDesktopDevice[]>([]);
+  const [usageCountry, setUsageCountry] = useState<string | null>(null);
   const [remoteDevicesLoading, setRemoteDevicesLoading] = useState(false);
   const [remoteDevicesLoaded, setRemoteDevicesLoaded] = useState(false);
   const [remoteDevicesAccountId, setRemoteDevicesAccountId] = useState<string | null>(null);
@@ -286,7 +287,9 @@ export function useMobileRemoteDevices(props: any) {
             ),
           });
         }
-        return publicApiClient.invoke(LIST_REMOTE_DEVICES_ROUTE, {}, { headers: authHeaders });
+        return publicApiClient.invoke(LIST_REMOTE_DEVICES_ROUTE, {}, {
+          headers: { ...authHeaders, 'X-Aglit-Usage-Country': '1' },
+        });
       };
       let payload: PublicApiDeviceListResponse;
       try {
@@ -327,6 +330,8 @@ export function useMobileRemoteDevices(props: any) {
         console.info('[remote-access] Ignoring stale devices response');
         return;
       }
+      const country = (payload as PublicApiDeviceListResponse & { usageCountry?: unknown }).usageCountry;
+      setUsageCountry(typeof country === 'string' && /^[A-Z]{2}$/.test(country) && country !== 'XX' && country !== 'ZZ' ? country : null);
       const devices = fetchedDevices;
       const availableDeviceIds = new Set(devices.map(device => device.deviceId));
       verifiedInventoryRef.current = accountId ? { accountId, devices } : null;
@@ -477,6 +482,7 @@ export function useMobileRemoteDevices(props: any) {
     verifiedInventoryRef.current?.accountId === inventoryAccount && remoteDevicesAccountId === inventoryAccount);
   const emptyInventory = useMemo<RemoteDesktopDevice[]>(() => [], []);
   return {
+    usageCountry: hasOwnedInventory ? usageCountry : null,
     remoteDevices: hasOwnedInventory ? remoteDevices : emptyInventory,
     setRemoteDevices,
     remoteDevicesLoading,

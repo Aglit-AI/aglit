@@ -6635,6 +6635,14 @@ app.get('/me/devices', requireAuth, async c => {
     // for 20 s behind any still-open request for it, and the Console waits on this list.
     c.header('Cache-Control', 'no-store');
     c.header('Server-Timing', `${timing}, employee_wait;dur=${Math.round(performance.now() - waitStartedAt)}`);
+    // The roster is shared across computers. Add the requesting phone's country
+    // only to this response, never to the shared projection or a device record.
+    if (c.req.header('X-Aglit-Usage-Country') === '1') {
+      const country = (c.req.raw as Request & { cf?: { country?: unknown } }).cf?.country;
+      if (typeof country === 'string' && /^[A-Z]{2}$/.test(country) && country !== 'XX' && country !== 'ZZ') {
+        return c.json({ ...body, usageCountry: country });
+      }
+    }
     return c.json(body);
   } catch (error) {
     console.error('List devices error:', error);
