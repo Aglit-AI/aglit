@@ -210,6 +210,9 @@ async function sealWindowsBuild(source, scope) {
     sourceRoot: root, sourceCommit: source, platform, scope,
   });
   if (receiptCustody.sourceHead(root) !== source) throw Error('Desktop Pipeline build source changed while sealing');
+  // Both identities retain their sealed evidence. Only the final seal reports
+  // the paired result, so Windows never has to replace the stable child's file.
+  if (scope === 'default' && process.env.AGLIT_DESKTOP_PAIRED_RESULT === 'staging') return;
   writePipelineResult(evidence);
 }
 async function main() {
@@ -305,6 +308,7 @@ async function main() {
         return built.source === source && deletedAfterPublish(built, 'stable');
       } catch { return false; }
     };
+    const reportStaging = !hotfix && platform === 'win' && process.env.AGLIT_PIPELINE_DESKTOP_RELEASE_SNAPSHOT === '1';
     for (const child of children) {
       if (!hotfix && child[0] === 'build' && productionShipped()) {
         console.log('Desktop production identity of ' + source.slice(0, 12) + ' already shipped to Production; not rebuilt.');
@@ -313,14 +317,13 @@ async function main() {
       const startedAtMs = Date.now();
       execFileSync(process.execPath, [__filename, ...child], {
         cwd: path.dirname(__dirname), stdio: 'inherit', windowsHide: true,
+        env: { ...process.env, AGLIT_DESKTOP_PAIRED_RESULT: reportStaging ? 'staging' : undefined },
       });
       console.log(JSON.stringify({phase: 'desktop-build-child', platform, identity: child[0] === 'build-staging' ? 'staging' : 'production',
         startedAtMs, elapsedMs: Date.now() - startedAtMs}));
       if (receiptCustody.sourceHead(root) !== source) throw Error('Desktop Pipeline build source changed');
     }
-    // The production child already sealed its own evidence; there is no staging identity to seal.
-    if (!hotfix && platform === 'win' && process.env.AGLIT_PIPELINE_DESKTOP_RELEASE_SNAPSHOT === '1')
-      await sealWindowsBuild(source, 'staging');
+    if (reportStaging) await sealWindowsBuild(source, 'staging');
     return;
   }
   if (action === 'build') {
