@@ -68,6 +68,7 @@ import { useSubscriptionSync } from './hooks/useUser';
 import { useUserNotificationAttention } from './hooks/useUserNotificationAttention';
 import { useWebChatAttentionNotifications } from './hooks/useWebChatAttentionNotifications';
 import { useWebPushNotifications } from './hooks/useWebPushNotifications';
+import { ChatSurfaceVisibleContext } from './components/chat/live-stream/VmDisplayVisibilityContext';
 import { NewChatPage } from './pages/NewChatPage';
 import { DeferredTasksPage, preloadTasksPage } from './components/tasks/DeferredTasksPage';
 import { useChatCompanionPageStore } from './stores/chatCompanionPageStore';
@@ -1925,7 +1926,9 @@ function AppShell({
                           <div className="aglit-remote-loading-mark" aria-label="Preparing chat" />
                         </div>
                       ) : (
-                        <NewChatPage />
+                        <ChatSurfaceVisibleContext.Provider value={isChatSurface}>
+                          <NewChatPage />
+                        </ChatSurfaceVisibleContext.Provider>
                       )}
                     </div>
                   )}

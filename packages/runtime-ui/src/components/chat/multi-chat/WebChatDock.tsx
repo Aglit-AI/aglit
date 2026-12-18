@@ -24,6 +24,7 @@ import { useRemoteScopeStore } from '../../../stores/remoteScopeStore';
 import { getRuntimeAPI } from '../../../api/runtime-api';
 import { customerHostChatDeviceMatches } from '../../../api/customer-host-transport';
 import { warmChatHistorySnapshot } from '../../../utils/chatRouteSessionRead';
+import { observeDesktopCoverage } from '../live-stream/desktopCoverage';
 import { isFloatingChatViewport } from '../../../constants/responsiveLayout';
 import { INITIAL_CHAT_HISTORY_READ } from '../../../constants/sessionHistoryPagination';
 import { useChatViewedUpdate } from '../../../hooks/useChatViewedUpdate';
@@ -416,6 +417,12 @@ const MiniChat = memo(function MiniChat({
       }
     });
   }, [dockViewport, viewportRootRef, chat.sessionId, hideAutomaticTask]);
+
+  useLayoutEffect(() => {
+    if (isRuntimeInRange && !minimized && !hideAutomaticTask && articleRef.current) {
+      return observeDesktopCoverage(articleRef.current);
+    }
+  }, [isRuntimeInRange, minimized, hideAutomaticTask]);
 
   const attention = useMemo<MiniChatAttention>(() => {
     if (activeSession?.hasPendingApproval === true) {

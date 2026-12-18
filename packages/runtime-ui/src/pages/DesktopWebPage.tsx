@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { DESKTOP_SOURCE_KEY } from '../components/chat/live-stream/desktopVideoDemand';
 import { buildRemoteBrowserRoutePath, isChatRoutePath, isHostedEnvironmentAppHostname, REMOTE_ROUTE_PATTERNS } from '@aglit-ai/types';
 import { browserAccountServerOrigin, saveBrowserAccountServerSession } from '../config/browserAccountServer';
 type Handoff = { version: 1; origin: string; expiresAt: number; deviceId: string; account: string;
@@ -163,6 +164,11 @@ export function DesktopWebPage() {
       step = 'establish the encrypted connection';
       const ready = await runtimeAPI.ensureRemoteSessionEncryptionReady({ source: 'desktop-web' });
       if (!ready.ready) throw Error('Encrypted browser connection is unavailable.');
+      // Other tabs need only the physical source for feedback prevention. Never
+      // share this tab's client identity or use the hint for authentication.
+      try {
+        localStorage.setItem(DESKTOP_SOURCE_KEY, handoff.deviceId);
+      } catch { /* This tab still has the scoped handoff. */ }
       location.replace(destination.href);
     })().catch(error => {
       const identityChanged = error instanceof Error &&

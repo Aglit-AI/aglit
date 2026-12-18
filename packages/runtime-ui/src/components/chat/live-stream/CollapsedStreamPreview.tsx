@@ -1,3 +1,4 @@
+import { ChatSurfaceVisibleContext, useStreamDocumentVisibility } from './VmDisplayVisibilityContext';
 import { AssignedDeviceIcon } from './CurrentDevicePill';
 import { deviceDesktopPreviewSource } from './deviceDesktopPreview';
 import {
@@ -9,6 +10,7 @@ import {
   type RefCallback,
   memo,
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -73,6 +75,7 @@ interface CollapsedStreamPreviewProps {
 }
 
 function StreamPreviewInteractiveCard({
+  cardRef,
   children,
   accessibleName,
   onExpand,
@@ -82,6 +85,7 @@ function StreamPreviewInteractiveCard({
   selected,
   hidden = false,
 }: {
+  cardRef?: Ref<HTMLDivElement>;
   children: ReactNode;
   accessibleName?: string;
   onExpand: () => void;
@@ -113,6 +117,7 @@ function StreamPreviewInteractiveCard({
 
   return (
     <div
+      ref={cardRef}
       role="button"
       aria-label={accessibleName}
       aria-hidden={hidden || undefined}
@@ -204,41 +209,29 @@ const resolveCollapsedPreviewToolId = (
 const deferredStreamFrameCallbacks = new WeakMap<Element, (visible: boolean) => void>();
 let deferredStreamFrameObserver: IntersectionObserver | undefined;
 
-// Defer mounting terminal content and SecureImage until their own frames approach view.
-function DeferredStreamFrame({
-  children,
-  placeholder,
-}: {
-  children: ReactNode;
-  placeholder: ReactNode;
-}) {
-  const [nearViewport, setNearViewport] = useState(
-    () => typeof IntersectionObserver === 'undefined'
-  );
-  const frameRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const frame = frameRef.current;
-    if (!frame || typeof IntersectionObserver === 'undefined') return;
-
+// Observe the card, not just its image. A clipped card must release its
+// terminal, live surface and frame loaders while retaining its scroll slot.
+function usePreviewVisibility() {
+  const documentVisible = useStreamDocumentVisibility();
+  const surfaceVisible = useContext(ChatSurfaceVisibleContext);
+  const [inView, setInView] = useState(() => typeof IntersectionObserver === 'undefined');
+  const cardRef = useCallback((card: HTMLDivElement | null) => {
+    if (!card || typeof IntersectionObserver === 'undefined') return;
     const observer = deferredStreamFrameObserver ??= new IntersectionObserver(entries => {
       for (const entry of entries) {
-        deferredStreamFrameCallbacks.get(entry.target)?.(entry.isIntersecting);
+        deferredStreamFrameCallbacks.get(entry.target)?.(
+          entry.isIntersecting && entry.intersectionRect.width > 0 && entry.intersectionRect.height > 0
+        );
       }
-    }, { rootMargin: '120px' });
-    deferredStreamFrameCallbacks.set(frame, setNearViewport);
-    observer.observe(frame);
+    }, { threshold: [0, 0.0001] });
+    deferredStreamFrameCallbacks.set(card, setInView);
+    observer.observe(card);
     return () => {
-      observer.unobserve(frame);
-      deferredStreamFrameCallbacks.delete(frame);
+      observer.unobserve(card);
+      deferredStreamFrameCallbacks.delete(card);
     };
   }, []);
-
-  return (
-    <div ref={frameRef} className="h-full w-full">
-      {nearViewport ? children : placeholder}
-    </div>
-  );
+  return { cardRef, visible: surfaceVisible && documentVisible && inView };
 }
 
 export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
@@ -256,26 +249,30 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   previewImageSrc,
   platform,
 }: CollapsedStreamPreviewProps) {
+  const { cardRef, visible } = usePreviewVisibility();
+  const [localAuditOpen, setLocalAuditOpen] = useState(false);
+  const active = visible || localAuditOpen;
   const storedLiveEntry = useLiveStreamStore(
-    useCallback(state => state.streams[sessionId]?.[streamId] ?? null, [sessionId, streamId])
+    useCallback(state => active ? state.streams[sessionId]?.[streamId] ?? null : null, [active, sessionId, streamId])
   );
   // Remote hydration can provide a normalized backend stream before the local live-stream store
   // receives its first event. Keep store updates authoritative once present, but do not discard
   // the backend object and regress the selected card to an inert placeholder in that interval.
-  const liveEntry = storedLiveEntry ?? stream ?? null;
+  const liveEntry = active ? storedLiveEntry ?? stream ?? null : null;
   const previewEntry = useLiveStreamStore(
     useCallback(
       state => {
+        if (!active) return null;
         return resolveCollapsedPreviewEntry(state.streams, sessionId, liveEntry, streamId);
       },
-      [liveEntry, sessionId, streamId]
+      [active, liveEntry, sessionId, streamId]
     )
   );
   const sessionFileActivityStreams = useLiveStreamStore(
     useCallback(
       state =>
-        isSessionFileActivityStreamId(streamId) ? (state.streams[sessionId] ?? null) : null,
-      [sessionId, streamId]
+        active && isSessionFileActivityStreamId(streamId) ? (state.streams[sessionId] ?? null) : null,
+      [active, sessionId, streamId]
     )
   );
   const sessionFileActivityItems = useMemo(
@@ -300,7 +297,6 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   const [failedPreviewFrameSrc, setFailedPreviewFrameSrc] = useState<string | null>(null);
   const [stableTerminalFramePath, setStableTerminalFramePath] = useState<string | null>(null);
   const [terminalContent, setTerminalContent] = useState<string | null>(null);
-  const [localAuditOpen, setLocalAuditOpen] = useState(false);
   const stablePreviewFrameSrcRef = useRef<string | null>(null);
   const remoteScopeAuthReady = useRemoteScopeStore(state => state.authReady);
   const remoteDeviceId = useRemoteScopeStore(state => state.deviceId);
@@ -358,7 +354,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
       }) ?? latestFramePath)
     : undefined;
   useEffect(() => {
-    if (!previewFrameSrc) {
+    if (!visible || !previewFrameSrc) {
       return;
     }
     let cancelled = false;
@@ -393,8 +389,10 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
     image.src = previewFrameSrc;
     return () => {
       cancelled = true;
+      image.onload = image.onerror = null;
+      image.removeAttribute('src');
     };
-  }, [latestFramePath, previewFrameSrc, stableCacheKey]);
+  }, [visible, latestFramePath, previewFrameSrc, stableCacheKey]);
 
   useEffect(() => {
     const cached = stableCollapsedPreviewFrames.get(stableCacheKey);
@@ -412,8 +410,8 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   const devicePreviewEntry = liveEntry ?? previewEntry;
   const streamDeviceId = devicePreviewEntry?.registeredDeviceId ?? deviceId;
   const nativeDesktopPreviewSrc = useNativeDesktopPreviewFrame(streamDeviceId,
-    streamId.startsWith('participant-desktop:') ||
-      (isDesktopLiveStream(liveEntry) && liveEntry.status === 'running'));
+    visible && (streamId.startsWith('participant-desktop:') ||
+      (isDesktopLiveStream(liveEntry) && liveEntry.status === 'running')));
   const devicePreviewId = streamDeviceId ?? useRemoteScopeStore.getState().deviceId;
   const deviceDesktopPreviewSrc = deviceDesktopPreviewSource(devicePreviewId,
     devicePreviewEntry?.sessionId ?? sessionId, isDesktopLiveStream(devicePreviewEntry),
@@ -432,7 +430,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
       : displayFrameSrc === previewFrameSrc ? latestFramePath : displayFrameSrc;
   const displayTerminalFramePath = terminalFrame?.path ?? stableTerminalFramePath;
   useEffect(() => {
-    if (!displayTerminalFramePath) {
+    if (!visible || !displayTerminalFramePath) {
       setTerminalContent(null);
       return;
     }
@@ -452,7 +450,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
     return () => {
       cancelled = true;
     };
-  }, [displayTerminalFramePath, remoteScopeAuthReady]);
+  }, [visible, displayTerminalFramePath, remoteScopeAuthReady]);
 
   const displayEntry = liveEntry ?? previewEntry;
   const desktopDeviceId = displayEntry?.registeredDeviceId ?? deviceId;
@@ -461,10 +459,10 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   );
   const devicePlatform = desktopComputer?.platform;
   const toolExecutions = useSessionConversationStore(
-    useCallback(state => selectScopedConversation(state.conversations, sessionId, {
+    useCallback(state => active ? selectScopedConversation(state.conversations, sessionId, {
       deviceId: desktopDeviceId ?? remoteDeviceId,
       employeeId: displayEntry?.employeeId,
-    })?.toolExecutions, [sessionId, desktopDeviceId, remoteDeviceId, displayEntry?.employeeId])
+    })?.toolExecutions : undefined, [active, sessionId, desktopDeviceId, remoteDeviceId, displayEntry?.employeeId])
   );
   const previewPresentation = useMemo(
     () => resolveStreamToolPresentation(displayEntry?.streamId ?? streamId, toolExecutions ?? []),
@@ -491,6 +489,22 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
     return () => window.clearTimeout(timeout);
   }, [closedPreviewKey, rawClosedPreview, stableCacheKey]);
   const isClosedPreview = rawClosedPreview || closedPreviewKey === stableCacheKey;
+  const scale = emphasized ? EMPHASIZED_SCALE : DEFAULT_SCALE;
+  const previewWidth = Math.ceil(INNER_WIDTH * scale);
+  if (!active) {
+    return (
+      <StreamPreviewInteractiveCard
+        cardRef={cardRef}
+        accessibleName={displayName || 'Open preview'}
+        onExpand={onExpand}
+        selected={selected}
+      >
+        <StreamPreviewThumbnailFrame style={{ width: previewWidth, height: COLLAPSED_PREVIEW_HEIGHT }}>
+          {null}
+        </StreamPreviewThumbnailFrame>
+      </StreamPreviewInteractiveCard>
+    );
+  }
   const showAuditAction = Boolean(displayEntry && !isTerminalStream(displayEntry));
   const desktopDeviceName = isDesktopLiveStream(displayEntry) || streamId.startsWith('participant-desktop:')
     ? desktopComputer?.deviceName?.trim() : null;
@@ -507,7 +521,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
       height: COLLAPSED_PREVIEW_HEIGHT,
     };
     return (
-      <StreamPreviewInteractiveCard onExpand={onExpand} selected={selected}>
+      <StreamPreviewInteractiveCard cardRef={cardRef} onExpand={onExpand} selected={selected}>
         <StreamPreviewThumbnailFrame
           label={previewDisplayName}
           availability={targetAvailability}
@@ -598,8 +612,6 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
     displayEntry && !isBrowserPreviewStream(displayEntry) && !isNativeDesktopPreview
       ? shouldRenderLiveWebRtcPreview || Boolean(liveSurfaceTargetRef)
       : false;
-  const scale = emphasized ? EMPHASIZED_SCALE : DEFAULT_SCALE;
-  const previewWidth = Math.ceil(INNER_WIDTH * scale);
   const frameStyle = { width: previewWidth, height: COLLAPSED_PREVIEW_HEIGHT,
     ...(isNativeDesktopPreview ? { backgroundColor: '#0a0a0a' } : {}) };
   const openAudit = onOpenAudit ?? (() => setLocalAuditOpen(true));
@@ -619,10 +631,10 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
     displayTerminalEntry ? 'Open terminal' : displayEntry && isBrowserPreviewStream(displayEntry)
       ? 'Open browser preview' : 'Open stream preview';
   const previewName = previewDisplayName ? `${previewAction}, ${previewDisplayName}` : previewAction;
-  if (useLivePreviewSurface && displayEntry) {
+  if (visible && useLivePreviewSurface && displayEntry) {
     return (
       <>
-        <StreamPreviewInteractiveCard
+        <StreamPreviewInteractiveCard cardRef={cardRef}
           accessibleName={previewName}
           onExpand={onExpand}
           onOpenAudit={openAudit}
@@ -667,7 +679,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
 
   return (
     <>
-      <StreamPreviewInteractiveCard
+      <StreamPreviewInteractiveCard cardRef={cardRef}
         accessibleName={previewName}
         onExpand={onExpand}
         onOpenAudit={openAudit}
@@ -683,42 +695,36 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
           selected={selected}
           style={frameStyle}
         >
-          {shouldRenderTerminalPreview ? (
-            <DeferredStreamFrame placeholder={terminalPreviewPlaceholder}>
-              <TerminalStreamView
-                loadingFallback={terminalPreviewPlaceholder}
-                compactEmptyFallback={terminalPreviewPlaceholder}
-                content={displayTerminalContent}
-                className="h-full w-full [&_pre]:text-[8px] [&_pre]:leading-[10px]"
-                variant="compact"
-                thumbnailCommand={terminalCommand}
-                title={previewDisplayName ?? 'Terminal'}
-                showHeader={false}
-                autoScroll
-                disableScroll
-                streamId={previewEntry?.streamId ?? streamId}
-                autoFocusTerminal={false}
-                hideFromAccessibility
-                onExpand={onExpand}
-              />
-            </DeferredStreamFrame>
+          {!visible ? null : shouldRenderTerminalPreview ? (
+            <TerminalStreamView
+              loadingFallback={terminalPreviewPlaceholder}
+              compactEmptyFallback={terminalPreviewPlaceholder}
+              content={displayTerminalContent}
+              className="h-full w-full [&_pre]:text-[8px] [&_pre]:leading-[10px]"
+              variant="compact"
+              thumbnailCommand={terminalCommand}
+              title={previewDisplayName ?? 'Terminal'}
+              showHeader={false}
+              autoScroll
+              disableScroll
+              streamId={previewEntry?.streamId ?? streamId}
+              autoFocusTerminal={false}
+              hideFromAccessibility
+              onExpand={onExpand}
+            />
           ) : displayFrameSrc ? (
-            <DeferredStreamFrame
-              placeholder={<CollapsedFramePlaceholder desktop={isDesktopPreviewStream && !isClosedPreview} />}
-            >
-              <SecureImage
-                key={stableCacheKey}
-                src={displayFrameSrc}
-                retainPreviousImageFor={stableCacheKey}
-                loading="eager"
-                assetId={displayFrameAssetId ?? undefined}
-                alt=""
-                onError={() => setFailedPreviewFrameSrc(displayFrameSrc)}
-                draggable={false}
-                className="h-full w-full object-contain"
-                fallback={<CollapsedFramePlaceholder desktop={isDesktopPreviewStream && !isClosedPreview} />}
-              />
-            </DeferredStreamFrame>
+            <SecureImage
+              key={stableCacheKey}
+              src={displayFrameSrc}
+              retainPreviousImageFor={stableCacheKey}
+              loading="eager"
+              assetId={displayFrameAssetId ?? undefined}
+              alt=""
+              onError={() => setFailedPreviewFrameSrc(displayFrameSrc)}
+              draggable={false}
+              className="h-full w-full object-contain"
+              fallback={<CollapsedFramePlaceholder desktop={isDesktopPreviewStream && !isClosedPreview} />}
+            />
           ) : (
             <CollapsedFramePlaceholder
               desktop={isDesktopPreviewStream && !isClosedPreview}

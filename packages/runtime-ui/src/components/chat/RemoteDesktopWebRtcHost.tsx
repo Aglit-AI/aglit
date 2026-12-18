@@ -1,3 +1,4 @@
+import { DESKTOP_VIDEO_DEMAND, desktopEncodingLimit } from './live-stream/desktopVideoDemand';
 import { readVoiceScreen } from './voiceScreen';
 import { DesktopCaptureRegistry, withOwnedDesktopCaptureTimeout, type SharedDesktopCapture } from './remoteDesktopCaptureOwnership';
 import { acquireDesktopDisplayMedia, DesktopDisplayMediaPendingError, isDesktopDisplayMediaAcquisitionPending } from './desktopDisplayMediaAcquisition';
@@ -965,7 +966,8 @@ const DESKTOP_BACKOFF_BAD_SAMPLES = 3;
 
 const applyDesktopVideoSenderQualityProfile = async (
   peer: RTCPeerConnection,
-  backoff: DesktopSenderBackoff = false
+  backoff: DesktopSenderBackoff = false,
+  reduced = false
 ): Promise<boolean> => {
   const maxBitrate = backoff === 'relay'
     ? Math.min(DESKTOP_WEBRTC_MAX_BITRATE_BPS, 2_000_000)
@@ -983,24 +985,20 @@ const applyDesktopVideoSenderQualityProfile = async (
 
     const trackSettings =
       typeof sender.track.getSettings === 'function' ? sender.track.getSettings() : {};
-    const scaleResolutionDownBy = remoteDesktopScaleResolutionDownBy(
-      trackSettings.width,
-      trackSettings.height
-    );
+    const limit = desktopEncodingLimit(trackSettings.width, trackSettings.height, reduced,
+      maxFramerate, remoteDesktopScaleResolutionDownBy(trackSettings.width, trackSettings.height));
     const parameters = sender.getParameters();
     const nextEncodings =
       Array.isArray(parameters.encodings) && parameters.encodings.length > 0
         ? parameters.encodings.map(encoding => ({
             ...encoding,
             maxBitrate,
-            maxFramerate,
-            scaleResolutionDownBy,
+            ...limit,
           }))
         : [
             {
               maxBitrate,
-              maxFramerate,
-              scaleResolutionDownBy,
+              ...limit,
             },
           ];
 
@@ -3482,6 +3480,17 @@ export function RemoteDesktopWebRtcHostProvider({
         let consecutiveHostEventPollFailures = 0;
         const pendingViewerIceCandidates: RTCIceCandidateInit[] = [];
         const openInputChannels = new Set<RTCDataChannel>();
+        // Serialize getParameters/setParameters transactions with transport backoff.
+        let reducedVideo = false;
+        let transportBackoff: DesktopSenderBackoff = false;
+        let qualityUpdate = Promise.resolve(true);
+        const refreshQuality = () => {
+          qualityUpdate = qualityUpdate.then(() => {
+            if (peer.signalingState === 'closed') return false;
+            return applyDesktopVideoSenderQualityProfile(peer, transportBackoff, reducedVideo);
+          }).catch(() => false);
+          return qualityUpdate;
+        };
         const isCurrentHost = () =>
           activeHostsRef.current.get(request.webrtcSessionId)?.token === hostToken &&
           activeHostsRef.current.get(request.webrtcSessionId)?.peer === peer;
@@ -4010,6 +4019,10 @@ export function RemoteDesktopWebRtcHostProvider({
           channel.onclose = () => {
             openInputChannels.delete(channel);
             if (channel.label === WEBRTC_INPUT_RELIABLE_CHANNEL_LABEL) {
+              if (reducedVideo) {
+                reducedVideo = false;
+                void refreshQuality();
+              }
               releaseHeldDesktopPointer(connection, 'input-channel-closed');
               collaborationRoomsRef.current.get(collaborationTargetKey(request))?.leave(request.webrtcSessionId);
             }
@@ -4046,6 +4059,17 @@ export function RemoteDesktopWebRtcHostProvider({
                 error,
                 label: channel.label,
               });
+              return;
+            }
+            if (channel.label === WEBRTC_INPUT_RELIABLE_CHANNEL_LABEL &&
+                (request.streamType ?? 'desktop') === 'desktop' &&
+                parsed && typeof parsed === 'object' && 'type' in parsed &&
+                parsed.type === DESKTOP_VIDEO_DEMAND && 'reduced' in parsed &&
+                typeof parsed.reduced === 'boolean') {
+              if (reducedVideo !== parsed.reduced) {
+                reducedVideo = parsed.reduced;
+                void refreshQuality();
+              }
               return;
             }
             const collaborationRoom = collaborationRoomsRef.current.get(collaborationTargetKey(request));
@@ -4370,7 +4394,7 @@ export function RemoteDesktopWebRtcHostProvider({
           }
           peer.addTrack(senderTrack, displayStream);
         }
-        void applyDesktopVideoSenderQualityProfile(peer);
+        void refreshQuality();
 
         const preferDirectDesktop = (request.streamType ?? 'desktop') === 'desktop';
         let iceAttempt: WebRtcDesktopIceAttempt | null = tailnetOnly ? 'tailnet' : null;
@@ -4429,7 +4453,8 @@ export function RemoteDesktopWebRtcHostProvider({
                   // Stay backed off until the route has been quiet for four samples.
                   : backoff === 'unstable' && stableSamples < 4 ? 'unstable' : false;
               if (nextBackoff === backoff) return;
-              if (await applyDesktopVideoSenderQualityProfile(peer, nextBackoff)) {
+              transportBackoff = nextBackoff;
+              if (await refreshQuality()) {
                 backoff = nextBackoff;
                 logWebRtcHostDebug('[RemoteDesktopWebRtcHost] Desktop transport quality profile changed', {
                   webrtcSessionId: request.webrtcSessionId,
