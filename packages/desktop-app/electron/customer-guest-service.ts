@@ -1,7 +1,7 @@
 import http from 'node:http';
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { customerGuestServiceCustody } from './customer-guest-service-custody';
-import { customerGuestBrowserHealthPath } from './customer-guest-service-contract';
+import { customerGuestBrowserHealthPath, guestInferenceMaxBytes, rejectOversizeGuestRequest } from './customer-guest-service-contract';
 import type { CustomerGuestModelWorker, CustomerGuestRuntimeWorkerLease, CustomerGuestService, CustomerGuestServiceCapabilities, CustomerGuestModelWorkerFactory, CustomerGuestRuntimeJobObservation } from './customer-guest-service-contract';
 
 type Handle = { worker: CustomerGuestModelWorker; lease: CustomerGuestRuntimeWorkerLease; active: number; jobs: number; retired: boolean; workerClosed?: boolean; closing?: Promise<void> };
@@ -146,6 +146,7 @@ export async function startCustomerGuestService(signal: AbortSignal, capabilitie
         phase = 'binding';
         if (worker.kind !== (custody.owner.kind === 'customer-local-guest-owner-v1' ? 'customer-mac-guest-model-worker-v1' : 'customer-windows-guest-model-worker-v1') ||
             typeof worker.handle !== 'function' || typeof worker.close !== 'function' || worker.maxRequestBytes !== 1048576 || worker.requestBodyDeadlineMs !== 15000 ||
+            (worker.maxInferenceBytes !== undefined && worker.maxInferenceBytes !== guestInferenceMaxBytes) ||
             !custody.matchesWorker(worker.binding)) throw new Error('Actual selected native worker binding required');
         const handle = { worker, lease, active: 0, jobs: 0, retired: false }; handles.add(handle); current = handle; return handle;
       } catch (error) {
@@ -268,7 +269,18 @@ export async function startCustomerGuestService(signal: AbortSignal, capabilitie
       mark('admittedJob');
       const handle = admittedJob.affinity.handle; await admit(request);
       if (!handle || closed) throw new Error('Selected guest worker unavailable');
-      const contentLength = request.headers['content-length']; if (contentLength !== undefined && (typeof contentLength !== 'string' || !/^[0-9]{1,10}$/.test(contentLength) || Number(contentLength) > handle.worker.maxRequestBytes)) throw new Error('Guest request budget exceeded');
+      phase='request-size';
+      const inference = request.method === 'POST' &&
+        ['/v1/responses', '/backend-api/codex/responses', '/v1/chat/completions'].includes(request.url ?? '');
+      const limit = inference && handle.worker.maxInferenceBytes === guestInferenceMaxBytes
+        ? guestInferenceMaxBytes : handle.worker.maxRequestBytes;
+      const contentLength = request.headers['content-length'];
+      if (contentLength !== undefined && (typeof contentLength !== 'string' ||
+          !/^[0-9]{1,10}$/.test(contentLength) || Number(contentLength) > limit)) {
+        console.warn('[CustomerGuestModelService] Request too large', { limit, status: 413 });
+        rejectOversizeGuestRequest(request, response, limit);
+        return;
+      }
       phase='job-revalidation';
       const observed = await observe(rawSession);
       mark('reobservedJob');

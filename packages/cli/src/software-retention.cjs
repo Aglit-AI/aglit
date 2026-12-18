@@ -15,10 +15,10 @@ const need=(v,m)=>{if(!v)throw new RetentionError(m);};
 const win=process.platform==='win32';
 const owned=s=>win||s.uid===process.getuid();
 const samePath=(a,b)=>win?a.toLowerCase()===b.toLowerCase():a===b;
-// A reference to runtimes\... must not also pin the sibling runtime\.
+// Neither runtimes/ nor runtime.log is a reader of the original runtime/ folder.
 function within(text,p){
- if(!win)return text.includes(p);
- const paths=text.replaceAll('/','\\').toLowerCase(),prefix=p.toLowerCase();
+ if(!win&&path.basename(p)!=='runtime')return text.includes(p);
+ const paths=(win?text.replaceAll('/','\\'):text).toLowerCase(),prefix=p.toLowerCase();
  for(let i=paths.indexOf(prefix);i!==-1;i=paths.indexOf(prefix,i+1)){
   if(!/[a-z0-9_.-]/i.test(paths[i+prefix.length]||''))return true;
  }
@@ -117,9 +117,33 @@ function native(){
  // used to abandon the whole pass, so superseded runtimes were never collected.
  return scan('/bin/ps',['-axo','args='],'Process')+'\n'+scan('/usr/sbin/lsof',['-w','-nP','-Fpn'],'Open-file');
 }
+function assertMacReplacement(root,installed,environment,original){
+ const selected=path.resolve(installed.executable,'../../../..'),folder=path.dirname(selected);
+ const bundle=environment.productName+'.app';
+ need(generation.test(path.basename(folder))&&path.basename(folder).startsWith(installed.version+'-')&&
+  path.dirname(folder)===path.join(root,'runtimes')&&
+  installed.executable===path.join(folder,'runtime',bundle,'Contents/MacOS',environment.productName),
+  'Versioned Mac replacement required');
+ directory(path.dirname(folder));directory(folder);
+ // Verify the selected replacement as well as the obsolete signed application.
+ software(folder,'runtimes',environment);
+ const version=spawnSync('/usr/bin/plutil',['-extract','CFBundleShortVersionString','raw',path.join(selected,bundle,'Contents/Info.plist')],
+  {encoding:'utf8',timeout:5000,maxBuffer:4096});
+ need(!version.error&&version.status===0&&version.stdout.trim()===installed.version,'Verified Mac replacement required');
+ assertMacStartupUnused(original);
+}
+function assertMacStartupUnused(original){
+ const agents=path.join(require('node:os').homedir(),'Library/LaunchAgents');
+ if(!fs.existsSync(agents))return;
+ for(const file of fs.readdirSync(agents).filter(name=>/aglit.*\.plist$/i.test(name))){
+  const result=spawnSync('/usr/bin/plutil',['-convert','xml1','-o','-',path.join(agents,file)],
+   {encoding:'utf8',timeout:5000,maxBuffer:1048576});
+  need(!result.error&&result.status===0&&!within(result.stdout,original),'Mac startup input preserved');
+ }
+}
 function software(p,lane,environment){
  const initial=lane==='initial';
- directory(p);const names=fs.readdirSync(p),allowed=initial?[
+ directory(p);const names=fs.readdirSync(p),allowed=initial&&!win?[environment.productName+'.app','.DS_Store']:initial?[
   environment.productName+'.exe','resources','locales','chrome_100_percent.pak','chrome_200_percent.pak',
   'd3dcompiler_47.dll','dxcompiler.dll','dxil.dll','ffmpeg.dll','icudtl.dat','libEGL.dll','libGLESv2.dll',
   'LICENSE.electron.txt','LICENSES.chromium.html','resources.pak','snapshot_blob.bin','v8_context_snapshot.bin',
@@ -195,7 +219,10 @@ function prune(root,{maxCandidates=4,preview=false}={}){
   // Do not spend a pass on an active generation or on unexplained contents.
   const readers=native();
   const lanes=['runtimes','cli'];
-  if(win&&fs.existsSync(path.join(root,'runtime')))lanes.unshift('initial');
+  if(fs.existsSync(path.join(root,'runtime'))){
+  const base=path.join(require('node:os').homedir(),'Library/Application Support');
+  if(win||root===miniComputer.paths().root||root===environments.installationRoot(base,environment.name))lanes.unshift('initial');
+ }
   for(const lane of lanes){
    const initial=lane==='initial';
    const parent=initial?root:path.join(root,lane);if(!fs.existsSync(parent))continue;directory(parent);
@@ -209,7 +236,8 @@ function prune(root,{maxCandidates=4,preview=false}={}){
      if(within(readers,p)){reason='native-software-input';continue;}
      if(lane==='cli'&&Date.now()-fs.lstatSync(p).mtimeMs<3600000){reason='recent-writer';continue;}
      if(inspected>=maxCandidates){reason='inspection-budget';continue;}
-     if(initial){
+     if(initial&&!win)assertMacReplacement(root,installed,environment,p);
+     if(initial&&win){
       const selected=path.dirname(installed.executable),folder=path.dirname(selected);
       need(generation.test(path.basename(folder))&&samePath(path.dirname(folder),path.join(root,'runtimes'))&&
        samePath(installed.executable,path.join(folder,'runtime',environment.productName+'.exe')),'Versioned replacement required');
@@ -221,6 +249,7 @@ function prune(root,{maxCandidates=4,preview=false}={}){
      need(!within(native(),p),'Native software input remains active');
      assertLock();need(controls(root).stamp===baseline.stamp,'Software selections changed');need(directory(p).ino===original.ino,'Software directory changed');
      need(!within(native(),p),'Software input acquired a native reader');assertLock();need(controls(root).stamp===baseline.stamp,'Software input selection changed');
+     if(initial&&!win)assertMacStartupUnused(p);
      if(preview)disposition='eligible';
      else if(win){
       const moved=p+'.removing-'+crypto.randomUUID();
