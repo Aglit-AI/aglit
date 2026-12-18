@@ -21,6 +21,7 @@ export const vmCliControlFields = {
   'vm-list': [],
   'vm-status': ['id'],
   'vm-init': ['id', 'name', 'create', 'disk_gb'],
+  'vm-resize': ['id', 'disk_gb', 'restart'],
   'vm-start': ['id'],
   'vm-stop': ['id'],
   'vm-view': ['id'],
@@ -31,6 +32,9 @@ export const vmCliControlFields = {
 declare const __AGLIT_DESKTOP_VM_ONLY__: boolean;
 
 const pendingCatalogMutations = new Map<string, Promise<void>>();
+// Only the serialized catalog mutation writes this guard. Status, view and
+// SSH bypass that queue, so keep them off the selected guest across both boots.
+const resizingVmByProfile = new Map<string, string>();
 
 function parseResources(raw: string) {
   if (typeof raw !== 'string' || raw.length > 512) throw Error('Provide VM CPU and memory resources as JSON.');
@@ -117,8 +121,8 @@ export async function executeVmCliControl(input: Record<string, string>, scope: 
   const diskGB = input.disk_gb === undefined ? undefined : Number(input.disk_gb);
   if (diskGB !== undefined) {
     if (platform !== 'darwin') throw Error('Custom VM disk sizes are currently available on macOS.');
-    if (input.id || !/^[1-9][0-9]{1,3}$/.test(input.disk_gb) || diskGB < 64 || diskGB > 1024)
-      throw Error('Choose a disk size from 64 to 1024 GB when creating a macOS VM.');
+    if ((input.id && input.action !== 'vm-resize') || !/^[1-9][0-9]{1,3}$/.test(input.disk_gb) || diskGB < 64 || diskGB > 1024)
+      throw Error('Choose a macOS VM disk size from 64 to 1024 GB.');
   }
 
   const select = () => {
@@ -126,6 +130,8 @@ export async function executeVmCliControl(input: Record<string, string>, scope: 
     const candidates = input.id ? entries.filter(entry => entry.id === input.id)
       : input.create ? entries.filter(entry => entry.name === input.name) : entries;
     if (candidates.length > 1) throw Error('Several VMs match. Run aglit vm list and specify the VM ID.');
+    if (candidates[0] && resizingVmByProfile.get(profile) === candidates[0].id)
+      throw Error('Wait for disk resizing to finish before using this VM.');
     return candidates[0];
   };
   const vm = desktopVmModule(profile, platform);
@@ -149,7 +155,9 @@ export async function executeVmCliControl(input: Record<string, string>, scope: 
     } else if (state === 'running') {
       guest = { reason: 'This host cannot query guest access. Check the guest with vm ssh or vm view.' };
     }
-    return { id: computer.id, name: computer.name, catalogState: computer.state.status, state, guest,
+    const disk = state === 'running' || state === 'stopped' ? await vm.diskState?.(computer) : undefined;
+    await scope.assertCurrent();
+    return { id: computer.id, name: computer.name, catalogState: computer.state.status, state, guest, disk,
       ...(!observation.ok ? { reason: observation.reason } : {}) };
   }
   if (input.action === 'vm-view' || input.action === 'vm-ssh' || input.action === 'vm-guest') {
@@ -181,6 +189,26 @@ export async function executeVmCliControl(input: Record<string, string>, scope: 
 
   return serializeCatalogMutation(profile, async () => {
     await scope.assertCurrent();
+    if (input.action === 'vm-resize') {
+      if (!input.id || diskGB === undefined || input.restart !== 'true')
+        throw Error('Provide the VM ID, target disk size and permission to restart the guest.');
+      const computer = select();
+      if (!computer) throw Error('VM not found in this Desktop profile. Run aglit vm list.');
+      if (!vm.resizeDisk) throw Error('Update the owning Mac Desktop to resize this VM.');
+      if (computer.state.status !== 'running') throw Error('Start the original Mac VM before resizing its disk.');
+      if (diskGB < computer.resources.diskGB) throw Error('Shrinking a VM disk is unsupported.');
+      const { id, name } = computer;
+      resizingVmByProfile.set(profile, id);
+      try {
+        const result = await vm.resizeDisk(computer, diskGB, () => scope.assertCurrent());
+        await scope.assertCurrent();
+        if (!result.ok) return { ...result, id };
+        store.recordVmDiskSize(id, scope.employeeId, diskGB);
+        return { id, name, state: 'running', catalogState: 'running', disk: { diskGB } };
+      } finally {
+        resizingVmByProfile.delete(profile);
+      }
+    }
     const initializing = input.action === 'vm-init';
     // Creation and default selection use the same lock as Desktop UI actions.
     // An explicit new name is also a retry key within this employee's catalog.

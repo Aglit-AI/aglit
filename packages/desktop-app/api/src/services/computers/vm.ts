@@ -16,6 +16,9 @@ export interface VmModule {
   /** Native child lifetime, including boot and guest readiness failures. */
   hasActiveEngine?(): boolean;
   initializeGuest?(computer: VmComputer): Promise<VmResult>;
+  diskState?(computer: VmComputer): Promise<{ diskGB: number; pendingDiskGB?: number } | undefined>;
+  /** Grow the enrolled disk and confirm both the target and the restarted runtime before returning success. */
+  resizeDisk?(computer: VmComputer, diskGB: number, assertCurrent: () => Promise<void>): Promise<VmResult>;
   /** Account and Anywhere Access in the running guest, decided by the host's VM custody. */
   guestAccount?(computer: VmComputer, action: VmGuestAccountAction, fields: Record<string, string>): Promise<VmResult<Record<string, unknown>>>;
   view?(computer: VmComputer): Promise<VmResult>;
@@ -67,13 +70,20 @@ export function reserveDesktopUpdate(): (() => void) | null {
 
 export function registerDesktopVmModule(profile:string,platform:VmPlatform,module:VmModule):void {
   if(platform!==process.platform||native.__aglitDesktopVmEngine)throw Error('Original Desktop VM engine owner required');
-  const boot = (action: 'start' | 'provision') => async (computer: VmComputer): Promise<VmResult> => {
+  // Keep the owner alive even between the two cold boots of a disk resize.
+  const boot = async (operation: () => Promise<VmResult>): Promise<VmResult> => {
     if (admission.retiring) return { ok: false, code: 'invalid-state', reason: 'Desktop is restarting for an update. Retry after it opens.' };
     admission.starting++;
-    try { return await module[action](computer); }
+    try { return await operation(); }
     finally { admission.starting--; }
   };
-  const guarded = Object.freeze({ ...module, start: boot('start'), provision: boot('provision') });
+  const guarded: VmModule = {
+    ...module,
+    start: computer => boot(() => module.start(computer)),
+    provision: computer => boot(() => module.provision(computer)),
+  };
+  if (module.resizeDisk) guarded.resizeDisk = (...args) => boot(() => module.resizeDisk!(...args));
+  Object.freeze(guarded);
   native.__aglitDesktopVmEngine=Object.freeze({profile,platform,module:guarded});
 }
 

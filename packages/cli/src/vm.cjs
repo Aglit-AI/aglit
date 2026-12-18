@@ -13,6 +13,7 @@ const options = {
   list: ['json'],
   status: ['json'],
   init: ['json', 'new', 'name', 'disk-gb', 'account', 'anywhere-access'],
+  resize: ['json', 'disk-gb', 'restart'],
   start: ['json'],
   stop: ['json'],
   view: ['json'],
@@ -28,10 +29,12 @@ function parseVm(arguments_, values) {
   const id = initById ? first : second;
   if (!Object.hasOwn(options, action) || extra.length || (id !== undefined && !vmId.test(id)) ||
       (action === 'list' && id !== undefined) || (action === 'init' && id !== undefined && !initById) ||
-      (id && (values.new || values.name !== undefined || values['disk-gb'] !== undefined)) || (values.new && !values.name) ||
+      (id && (values.new || values.name !== undefined || (action !== 'resize' && values['disk-gb'] !== undefined))) || (values.new && !values.name) ||
       Object.keys(values).some(key => key !== 'environment' && key !== 'os' && !options[action].includes(key)))
-    throw Error('See aglit vm --help for create, init, list, status, start, stop, view and ssh.');
+    throw Error('See aglit vm --help for create, init, list, status, resize, start, stop, view and ssh.');
   const diskGB = values['disk-gb'];
+  if (action === 'resize' && (!id || diskGB === undefined || !values.restart))
+    throw Error('Save work in the running Mac VM first. Use aglit vm resize VM_ID --disk-gb GB --restart to allow two guest restarts.');
   if (diskGB !== undefined && (!/^[1-9][0-9]{1,3}$/.test(diskGB) || Number(diskGB) < 64 || Number(diskGB) > 1024))
     throw Error('Choose a VM disk size from 64 to 1024 GB.');
   if (values.account !== undefined && (values.account.length > 254 || !/^[^\s@*]+@[^\s@*]+\.[^\s@*]+$/.test(values.account)))
@@ -45,6 +48,7 @@ function parseVm(arguments_, values) {
       ...(values.name !== undefined ? { name: values.name } : {}),
       ...(create || values.new ? { create: 'true' } : {}),
       ...(diskGB !== undefined ? { disk_gb: diskGB } : {}),
+      ...(action === 'resize' ? { restart: 'true' } : {}),
     },
   };
 }
@@ -324,6 +328,8 @@ async function runVm(arguments_, values, installation, interactive) {
   const installed = fs.existsSync(path.join(installation.root, 'installation.json'));
   const hasLinux = appleSilicon && fs.existsSync(directory) && fs.readdirSync(directory).some(name => vmId.test(name));
   const linuxId = fields.id && hasLinux && fs.existsSync(path.join(directory, fields.id));
+  if (action === 'resize' && (!appleSilicon || linuxId || (os && os !== 'macos')))
+    throw Error('Resize is available only for Desktop-managed macOS VMs on Apple silicon.');
   if (linuxId && os && os !== 'linux') throw Error('This ID belongs to a Linux VM.');
   if (os === 'linux' || linuxId || (!installed && hasLinux && !os && !fields.id && action !== 'init')) {
     const result = await linuxVm(profile, action, fields, values);
@@ -339,16 +345,19 @@ async function runVm(arguments_, values, installation, interactive) {
     throw Error('Choose a VM by ID from aglit vm list, or specify --os.');
   installation.readInstallation();
   const configFile = path.join(installation.profile, 'ipc', 'sdk-ipc.json');
-  if (action === 'status') {
-    const status = await control(configFile, 'vm-status', fields).catch(error => {
-      if (/Unknown Computer Use command or field/.test(error.message)) throw Error('Update the host Desktop to use vm status.');
-      if (['ENOENT','ECONNREFUSED'].includes(error.code)) throw Error('Open the owning Desktop on this host to check VM status.');
+  if (action === 'status' || action === 'resize') {
+    // A resize must reach the running owner once. Never start or retry it here.
+    const status = await control(configFile, 'vm-' + action, fields).catch(error => {
+      if (/Unknown Computer Use command or field/.test(error.message)) throw Error('Update the host Desktop to use vm ' + action + '.');
+      if (['ENOENT','ECONNREFUSED'].includes(error.code)) throw Error('Open the owning Desktop on this host to use vm ' + action + '.');
       throw error;
     });
     if (status?.ok === false) throw Error(status.reason);
     if (values.json) process.stdout.write(JSON.stringify(status, null, 2) + '\n');
     else {
       process.stdout.write(status.name + ' (' + status.id + ') is ' + status.state + ' (catalog: ' + status.catalogState + ').\n');
+      if (status.disk) process.stdout.write('Virtual disk: ' + status.disk.diskGB + ' GB' +
+        (status.disk.pendingDiskGB ? ' (' + status.disk.pendingDiskGB + ' GB pending)' : '') + '.\n');
       if (status.reason) process.stdout.write(status.reason + '\n');
       if (status.guest) process.stdout.write((status.guest.reason ?? ('Guest reports Anywhere Access ' +
         (status.guest.connected === true ? 'connected' : status.guest.connected === false ? 'disconnected' : 'unknown') + '.')) + '\n');
