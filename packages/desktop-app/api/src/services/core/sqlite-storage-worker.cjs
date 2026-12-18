@@ -756,6 +756,22 @@ function escapeLike(value) {
   return value.replace(/[\\%_]/g, match => `\\${match}`);
 }
 
+// Only an unambiguously exited local chat dispatcher can be replaced early.
+// Legacy owners, task leases, reused PIDs and failed inspections keep their TTL.
+function exitedFollowUpDispatcher(resourceKey, existing) {
+  if (!resourceKey.startsWith('chat-follow-up:') || existing.run_id != null) return false;
+  const match = /^follow-up:([1-9][0-9]{0,9}):[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.exec(existing.owner_id);
+  if (!match) return false;
+  const pid = Number(match[1]);
+  if (pid > 0x7fffffff || pid === process.pid) return false;
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (error) {
+    return error?.code === 'ESRCH';
+  }
+}
+
 const acquireRuntimeLease = runTransaction((resourceKey, ownerId, runId, now, expiresAt) => {
   const existing = database
     .prepare('SELECT owner_id, run_id, expires_at FROM task_runtime_leases WHERE resource_key = ?')
@@ -763,7 +779,8 @@ const acquireRuntimeLease = runTransaction((resourceKey, ownerId, runId, now, ex
   if (
     existing &&
     Number(existing.expires_at) > now &&
-    (existing.owner_id !== ownerId || (existing.run_id || null) !== (runId || null))
+    (existing.owner_id !== ownerId || (existing.run_id || null) !== (runId || null)) &&
+    (runId != null || !exitedFollowUpDispatcher(resourceKey, existing))
   ) {
     return null;
   }

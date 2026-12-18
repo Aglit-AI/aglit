@@ -5696,6 +5696,7 @@ configEnv.OPENAI_MODEL = requestedModel;
           // computer: a slow start hides in one of them. Voice stages stay development-only.
           if ([
             'runtime-tools', 'previous-process-close', 'history-home-reserve', 'resident-reattach',
+            'native-auth-mode', 'resident-end',
             'native-child-binding', 'initialize', 'thread/start', 'thread/resume', 'thread-ready',
             'account/login/start', 'hooks/list', 'config/batchWrite', 'config/value/write', 'plugin/install',
             'native-history-binding', 'connector-catalogue',
@@ -5891,7 +5892,7 @@ configEnv.OPENAI_MODEL = requestedModel;
       };
       if (exitEntry?.[1]?.suppressStopEvent) {
         const [streamId, entry] = exitEntry;
-        if (turnCompletion && handle.isResidentIdle?.()) {
+        if (turnCompletion) {
           retainIdleResident(streamId, entry);
           return;
         }
@@ -5918,7 +5919,7 @@ configEnv.OPENAI_MODEL = requestedModel;
         : null;
       if (durableRun?.sessionId === sessionId && durableRun.state === 'paused') {
         if (exitEntry) {
-          if (turnCompletion && handle.isResidentIdle?.()) {
+          if (turnCompletion) {
             retainIdleResident(exitEntry[0], exitEntry[1]);
             return;
           }
@@ -5960,7 +5961,7 @@ configEnv.OPENAI_MODEL = requestedModel;
       const doUnregister = () => {
         for (const [streamId, entry] of activeProviderInvocations.entries()) {
           if (entry.sessionId === sessionId || (handle.pid && entry.pid === handle.pid)) {
-            if (turnCompletion && handle.isResidentIdle?.()) {
+            if (turnCompletion) {
               entry.status = 'stopped'; entry.awaitingUserMessage = true; entry.lastActivity = Date.now();
               persistActiveInvocationRecord(streamId, entry);
             } else unregisterProviderInvocation(streamId);
@@ -6023,7 +6024,8 @@ configEnv.OPENAI_MODEL = requestedModel;
     };
 
     handle.onTurnCompleted?.(() => {
-      if (!handle.isResidentIdle?.()) return;
+      // The native turn channel settles once, after the mailbox and tool
+      // work drain. The process manager separately checks readiness for reuse.
       nativeTurnCompletedAt = Date.now();
       const entry = Array.from(activeProviderInvocations.entries()).find(([, value]) =>
         value.sessionId === sessionId && value.employeeId === employeeId && value.pid === handle.pid);

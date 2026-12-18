@@ -89,7 +89,9 @@ export class FollowUpDispatcher {
       return false;
     }
     const resourceKey = `chat-follow-up:${intent.sessionId}`;
-    const ownerId = randomUUID();
+    // The SQLite worker can reclaim this dispatch after the app exits. Keep
+    // a distinct claim per call even when two requests share the same process.
+    const ownerId = `follow-up:${process.pid}:${randomUUID()}`;
     if (
       !(await storage.taskRuntime('lease.acquire', {
         resourceKey,
@@ -97,7 +99,9 @@ export class FollowUpDispatcher {
         expiresAt: Date.now() + 300_000,
       }))
     ) {
-      if (intent.failedTurnRetry) this.retry(intent.sessionId);
+      // A wake can overlap the previous owner's last write or app shutdown.
+      // Recheck this session promptly. The normal admission and pacing still apply.
+      this.retry(intent.sessionId, 1000);
       return false;
     }
     try {

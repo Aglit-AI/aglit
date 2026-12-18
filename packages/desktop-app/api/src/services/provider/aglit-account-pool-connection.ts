@@ -23,6 +23,10 @@ type TeamPoolMetadata = {
   models: { id: string; provider: string; claudeCode?: boolean }[];
 };
 
+// Local milestones only. Keep them off the wire and let them expire with the response.
+const timings = new WeakMap<Response, { poolAt: number; sentAt: number }>();
+export const managedPoolTiming = (response: Response) => timings.get(response);
+
 const METADATA_TTL_MS = 30_000;
 let cached: { key: string; at: number; value: TeamPoolMetadata | null } | undefined;
 
@@ -131,6 +135,7 @@ export async function aglitAccountPoolConnections(deps: {
       provider: provider === 'claude' || provider === 'gemini' || provider === 'grok' ? provider : 'codex',
     })),
     async dispatch(body, signal) {
+      const poolAt = performance.now();
       await deps.assertOwner();
       if (!models.includes(body.model) || signal.aborted) throw Error('Aglit Account Pool model unavailable');
       const codexText = typeof body.input === 'string' &&
@@ -139,15 +144,18 @@ export async function aglitAccountPoolConnections(deps: {
         ? { ...body, input: [{ role: 'user', content: [{ type: 'input_text', text: body.input }] }] }
         : body));
       const url = new URL(`${modelsBaseUrl()}/team-pool`);
+      const signed = await deviceSignedHeaders(deps.userDataPath, 'POST', url, payload);
+      const sentAt = performance.now();
       let response = await fetch(url, {
         method: 'POST', redirect: 'error', body: payload,
         signal: AbortSignal.any([signal, AbortSignal.timeout(300_000)]),
         headers: {
-          ...(await deviceSignedHeaders(deps.userDataPath, 'POST', url, payload)),
+          ...signed,
           'content-type': 'application/json',
           accept: body.stream ? 'text/event-stream' : 'application/json',
         },
       });
+      timings.set(response, { poolAt, sentAt });
       // A revoked team grant or removed device shows up here; refresh the offer next time.
       if ([401, 403, 404].includes(response.status)) cached = undefined;
       if (response.status === 404 && response.headers.get('content-type')?.includes('application/json')) {

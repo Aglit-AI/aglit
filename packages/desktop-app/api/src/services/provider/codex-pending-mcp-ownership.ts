@@ -199,19 +199,26 @@ export async function fingerprintNativeMcpExecutable(file: string): Promise<{ sh
     const before = await handle.stat();
     if (!before.isFile() || before.size < 4 || before.size > 512 * 1024 * 1024) throw new Error('Unsupported native executable size');
     const digest = createHash('sha256');
-    const buffer = Buffer.allocUnsafe(256 * 1024);
+    // Read the next block while hashing the last one. Each asynchronous read
+    // yields to the event loop. Keep the full digest and both identity checks.
+    const blockSize = 1024 * 1024;
+    const buffers = [Buffer.allocUnsafe(blockSize), Buffer.allocUnsafe(blockSize)];
     const deadline = Date.now() + 15000;
-    let position = 0, magic = '';
+    let position = 0, magic = '', index = 0;
+    let previous: Buffer | undefined;
     while (position < before.size) {
       if (Date.now() > deadline) throw new Error('Native executable inspection unavailable');
-      const { bytesRead } = await handle.read(buffer, 0, Math.min(buffer.length, before.size - position), position);
+      const buffer = buffers[index];
+      const reading = handle.read(buffer, 0, Math.min(blockSize, before.size - position), position);
+      if (previous) digest.update(previous);
+      const { bytesRead } = await reading;
       if (!bytesRead) throw new Error('Native executable changed');
-      if (!position) magic = buffer.subarray(0, Math.min(4, bytesRead)).toString('hex');
-      digest.update(buffer.subarray(0, bytesRead));
+      if (magic.length < 8) magic += buffer.subarray(0, Math.min(4 - magic.length / 2, bytesRead)).toString('hex');
+      previous = buffer.subarray(0, bytesRead);
       position += bytesRead;
-      // Bound main-thread CPU slices as well as I/O buffers.
-      await new Promise<void>(resolve => setImmediate(resolve));
+      index = 1 - index;
     }
+    if (previous) digest.update(previous);
     const after = await handle.stat(), current = await fs.promises.stat(file);
     const identity = (stat: fs.Stats) => [stat.dev,stat.ino,stat.size,stat.mtimeMs,stat.ctimeMs].join(':');
     if (identity(before) !== identity(after) || identity(before) !== identity(current)) throw new Error('Native executable changed');

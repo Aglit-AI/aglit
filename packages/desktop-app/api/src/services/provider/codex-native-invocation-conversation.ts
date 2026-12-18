@@ -233,19 +233,21 @@ export class CodexNativeConversation {
         this.persistPendingMcpCalls();
         initialized = await initialize();
       }
-      // Windows 0.177.3 supports application context and batch writes.
-      // Keep the existing Mac lifetime until resumed turns reliably finish.
+      // Keep Voice and imported histories on their existing lifetimes. Only
+      // managed text chats may retain a Mac 0.177.3 owner between turns.
       const version = typeof initialized?.userAgent === 'string' && initialized.userAgent.length <= 1024
         ? /^[A-Za-z0-9._-]+\/(\d+\.\d+\.\d+)(?:\s|$)/.exec(initialized.userAgent)?.[1] : undefined;
       const windowsDesktop = process.platform === 'win32' && version === '0.177.3';
       this.batchConfigSupported = windowsDesktop;
-      this.ambientContextSupported = windowsDesktop ||
+      const macText = process.platform === 'darwin' && version === '0.177.3' &&
+        this.options.resident === true && !this.options.input.deviceNativeExecution &&
+        !!this.options.input.prompt && !hasPendingVoiceOffer(this.options.sessionId, this.options.employeeId);
+      this.ambientContextSupported = windowsDesktop || macText ||
         ['0.155.0', '0.155.1', '0.159.2', '0.166.0'].includes(version ?? '');
       this.options.write({ method: 'initialized', params: {} });
       if (this.options.resident && !this.ambientContextSupported) {
         // Compatibility qualifies the optimization, never the user's model access.
-        // macOS 0.177.3 cannot safely reattach text turns. Keep only the
-        // admitted empty Voice invocation alive, using cold instructions.
+        // A Voice-only owner uses cold instructions and cannot accept text reattachment.
         this.voiceOnlyOwner = process.platform === 'darwin' && version === '0.177.3' &&
           !this.options.input.prompt && !this.options.input.imagePath &&
           hasPendingVoiceOffer(this.options.sessionId, this.options.employeeId);
@@ -254,6 +256,8 @@ export class CodexNativeConversation {
         this.options.input = {...this.options.input, ambientContext: undefined,
           developerInstructions: this.options.input.coldDeveloperInstructions ?? this.options.input.developerInstructions};
       }
+      this.options.protocolTiming?.('native-auth-mode', 0, this.options.nativeAccount || usesCustomerDevelopmentCodexAccount()
+        ? 'native-account' : this.options.modelConnectionApiKey ? 'broker' : 'configured');
       if (this.options.nativeAccount || usesCustomerDevelopmentCodexAccount()) {
         await this.installAccountTokens();
       }
@@ -452,7 +456,13 @@ export class CodexNativeConversation {
     if (!this.reattachmentPending || this.stopped || !this.nativeChildIsLive?.())
       throw new Error('Original reattached native owner required');
     this.reattachmentPending = false;
-    await this.startInputTurn(true);
+    try {
+      await this.startInputTurn(true);
+    } catch (error) {
+      // Match cold startup failure handling. Retire this failed owner and
+      // leave the existing mailbox acknowledgement boundary intact.
+      this.fail(error);
+    }
   }
 
   hookGeneration(employeeId: string, home: string): string | null {
