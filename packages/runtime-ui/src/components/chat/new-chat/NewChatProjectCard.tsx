@@ -1,3 +1,4 @@
+import type { SharedProject } from './useNewChatProjectDirectory';
 import { useProjectEmployeeIdentity } from './useProjectEmployeeIdentity';
 import { preserveEditableFocus } from '../../../utils/preserveEditableFocus';
 import { type ReactNode, type Ref, useEffect, useRef, useState } from 'react';
@@ -19,7 +20,7 @@ type Props = {
   projects?: string[];
   preferenceError?: string;
   disabled: boolean;
-  onSelect: (path: string) => void;
+  onSelect: (path: string, project?: SharedProject) => void;
   onOpenChange: (open: boolean) => void;
 };
 const chip = 'inline-flex h-10 min-h-10 min-w-0 max-w-full items-center gap-1.5 rounded-xl border border-[var(--aglit-new-chat-hairline)] bg-[var(--aglit-new-chat-surface)] px-3 text-left font-[inherit] text-[var(--aglit-new-chat-ink)] shadow-[var(--aglit-new-chat-raised-shadow)] transition-colors hover:bg-[var(--aglit-color-raised)] disabled:opacity-50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--aglit-new-chat-hairline-strong)]';

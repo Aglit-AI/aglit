@@ -166,9 +166,11 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
     if (!result.success || typeof selected !== 'string' || !selected) throw Error(result.error || 'The shared project is unavailable.');
     const current = catalog.current.projects.find(item => item.id === project.id);
     if (current) current.mountedPath = selected;
+    // Only a successful explicit mount should change the default for other sessions.
+    if (intent && !reviewOnly) saveNewChatProjectChoice(account, employeeId, project.id, project.name);
     persist(selected, recentProjects(selected, catalog.current.projects, readProjects(scope), true));
     setFailure({scope, error:''});
-  }, [employeeId, deviceId, teamId, identity, persist, scope]);
+  }, [employeeId, deviceId, teamId, identity, persist, scope, account, reviewOnly]);
   // The source computer asked to confirm this computer again: offer the code entry
   // in the picker instead of the raw tool error.
   const offerConfirmation = useCallback((project: SharedProject, error: unknown) => {
@@ -311,7 +313,12 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
             if (attempt) await new Promise(resolve => setTimeout(resolve, RESTORE_RETRY_MS * attempt));
             if (!live()) return;
             try { await openShared(project, version); failure = undefined; break; }
-            catch (error) { failure = error; if (projectConfirmationChallenge(error) || error instanceof Error && error.message.includes(PAIRING_REQUIRED)) break; }
+            catch (error) {
+              failure = error;
+              // A refused tunnel needs an access change. Retrying adds 18 s before the user sees why.
+              if (projectConfirmationChallenge(error) || error instanceof Error &&
+                  (error.message.includes(PAIRING_REQUIRED) || error.message.includes('SSH tunnel request failed (HTTP 403)'))) break;
+            }
           }
           if (failure) {
             if (live()) {
@@ -402,15 +409,21 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
     pending.current = null;
     if (request.scope === scope && request.version === revision.current) register(request.next, request.version);
   }, [scope, employeeId, register]);
-  const select = useCallback((next: string) => {
-    const project = catalog.current.scope === scope ? catalog.current.projects.find(item => item.path === next || item.mountedPath === next) : undefined;
+  const select = useCallback((next: string, picked?: SharedProject) => {
+    if (activeIdentity.current !== identity) return;
+    // The picker can finish its own catalog read before the background restore. Keep the
+    // exact registration it showed so a synced path cannot fall through to initialize_project.
+    const known = catalog.current.scope === scope ? catalog.current.projects : [];
+    if (picked) {
+      if (picked.path !== next || !picked.enabled || !isVisibleRegisteredProject(picked)) return;
+      catalog.current = {scope, projects: [picked, ...known.filter(item => item.id !== picked.id)]};
+    }
+    const project = picked ?? known.find(item => item.path === next || item.mountedPath === next);
     if (!isVisibleProjectDirectory(next) && (!project?.enabled || !isVisibleRegisteredProject(project))) return;
     const version = ++revision.current;
     manualIdentity.current = identity;
     pending.current = null;
     clearProjectConfirmation();
-    // A pick is the remembered project for this employee and the account, on every device.
-    if (!reviewOnly && project?.enabled) saveNewChatProjectChoice(account, employeeId, project.id, project.name);
     if (!reviewOnly && project?.requires_mount) {
       setSelection({scope, path:null, label:project.name, projects:readProjects(scope)});
       setFailure({scope, error:''});
@@ -421,6 +434,7 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
       });
       return;
     }
+    if (!reviewOnly && project?.enabled) saveNewChatProjectChoice(account, employeeId, project.id, project.name);
     persist(next, [next, ...readProjects(scope).filter(path => pathKey(path) !== pathKey(next))].slice(0, 20));
     setFailure({scope, error: ''});
     if (catalog.current.scope !== scope || !catalog.current.projects.some(project => pathKey(project.path) === pathKey(next))) register(next, version);

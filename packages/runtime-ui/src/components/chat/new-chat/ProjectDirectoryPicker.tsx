@@ -11,7 +11,7 @@ import { browseProject, directoryCompletionQuery, isVisibleProjectDirectory, isV
 
 const primaryButtonStyle = { backgroundColor: 'var(--aglit-color-raised)', color: 'var(--aglit-color-text)' };
 const button = 'min-h-11 rounded-lg border border-[var(--aglit-color-border)] bg-[var(--aglit-color-surface)] text-[var(--aglit-color-text)] px-3 py-2 text-xs disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-neutral-500';
-type Props = { employeeId: string; deviceId?: string; teamId?: string; value: string | null; projects: string[]; preferenceError?: string; supported: boolean | null; onSelect(path: string): void; onClose(): void; onAddProject?(): void; embedded?: boolean; initiallyCreating?: boolean };
+type Props = { employeeId: string; deviceId?: string; teamId?: string; value: string | null; projects: string[]; preferenceError?: string; supported: boolean | null; onSelect(path: string, project?: SharedProject): void; onClose(): void; onAddProject?(): void; embedded?: boolean; initiallyCreating?: boolean };
 
 export function ProjectDirectoryPicker({ employeeId, deviceId, teamId, value, projects, preferenceError, supported, onSelect, onClose, onAddProject, embedded = false, initiallyCreating = false }: Props) {
   const [teamProjects, setTeamProjects] = useState<SharedProject[]>([]);
@@ -98,16 +98,16 @@ export function ProjectDirectoryPicker({ employeeId, deviceId, teamId, value, pr
     setInput(path.endsWith(projectSeparator(path)) ? path : path + projectSeparator(path));
     setHighlight(-1); setError('');
   };
-  const choose = async (path = input.trim()) => {
+  const choose = async (path = input.trim(), picked?: SharedProject) => {
     if (saving || !path) return;
-    const registered = teamProjects.find(project => project.path === path && project.enabled && isVisibleRegisteredProject(project));
+    const registered = picked ?? teamProjects.find(project => project.path === path && project.enabled && isVisibleRegisteredProject(project));
     if (!registered && !supported) return;
     if (!registered && !isVisibleProjectDirectory(path)) { setError('Choose a project folder outside system folders.'); return; }
     setSaving(true); setError('');
     try {
       const resolved = registered ?? await browseProject(employeeId, path, deviceId);
       if (!alive.current) return;
-      onSelect(resolved.path);
+      onSelect(resolved.path, registered);
       if (!embedded) onClose();
     } catch (failure) { if (alive.current) setError(failure instanceof Error ? failure.message : 'Couldn’t add this folder.'); }
     finally { if (alive.current) setSaving(false); }
@@ -131,13 +131,16 @@ export function ProjectDirectoryPicker({ employeeId, deviceId, teamId, value, pr
   // A synced follower's catalog path is a private placeholder until the share opens; never show it.
   const projectLocation = (path: string, mountedPath?: string) =>
     mountedPath ?? (isVisibleProjectDirectory(path) ? path : 'Synced from its source computer');
-  const projectRow = ({ path, name, enabled, mountedPath }: SharedProject) => <button key={path} type="button" title={projectLocation(path, mountedPath)}
-    aria-pressed={path === value || mountedPath === value} disabled={saving || (!enabled && !supported)} onClick={() => void choose(path)}
-    className="flex min-h-14 w-full items-center gap-3 rounded-lg px-3 py-2 text-left hover:bg-[var(--aglit-color-raised)] disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500">
-    <Folder className="h-4 w-4 shrink-0 text-[var(--aglit-color-secondary)]" />
-    <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{name}{enabled ? '' : ' (paused)'}</span><MiddleEllipsis text={projectLocation(path, mountedPath)} className="block text-xs text-[var(--aglit-color-secondary)]" /></span>
-    {(path === value || mountedPath === value) && <Check className="h-4 w-4 shrink-0" aria-label="Current project" />}
-  </button>;
+  const projectRow = (project: SharedProject) => {
+    const { path, name, enabled, mountedPath } = project;
+    return <button key={project.id} type="button" title={projectLocation(path, mountedPath)}
+      aria-pressed={path === value || mountedPath === value} disabled={saving || (!enabled && !supported)} onClick={() => void choose(path, project)}
+      className="flex min-h-14 w-full items-center gap-3 rounded-lg px-3 py-2 text-left hover:bg-[var(--aglit-color-raised)] disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500">
+      <Folder className="h-4 w-4 shrink-0 text-[var(--aglit-color-secondary)]" />
+      <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{name}{enabled ? '' : ' (paused)'}</span><MiddleEllipsis text={projectLocation(path, mountedPath)} className="block text-xs text-[var(--aglit-color-secondary)]" /></span>
+      {(path === value || mountedPath === value) && <Check className="h-4 w-4 shrink-0" aria-label="Current project" />}
+    </button>;
+  };
   const content = <div className="space-y-4 text-[var(--aglit-color-text)]">
       {!creating && <label className="flex items-center gap-2 rounded-lg border border-[var(--aglit-color-border)] px-3 focus-within:ring-2 focus-within:ring-neutral-400"><Search size={16} className="shrink-0 text-[var(--aglit-color-secondary)]" /><input aria-label="Search projects" value={search} onChange={event => setSearch(event.target.value)} placeholder="Search projects…" className="min-h-11 min-w-0 flex-1 bg-transparent text-base outline-none" /></label>}
       {!creating && !!shared.length && <section className="space-y-2" aria-label={sharedLabel}><p className="text-xs font-semibold">{sharedLabel}</p><VirtualList items={shared} itemKey={project => project.id} estimatedHeight={56}>{projectRow}</VirtualList></section>}

@@ -1,3 +1,4 @@
+import type { SharedProject } from './useNewChatProjectDirectory';
 import { type ReactNode, useEffect, useState } from 'react';
 import { ArrowLeft, ChevronDown, Folder, Plus } from 'lucide-react';
 import { Dialog } from '../../Dialog';
@@ -32,7 +33,7 @@ type Props = {
   supported?: boolean;
   standalone?: boolean;
   employeeSelector?: ReactNode;
-  onSelect(path: string): void;
+  onSelect(path: string, project?: SharedProject): void;
   onCommitLocalChanges?(path: string): Promise<void>;
   onStartProjectChat?: import('./ReviewChatProgress').StartReviewChat;
   /** Opens the project chat with the message in the composer, unsent. */
@@ -104,7 +105,7 @@ export function ProjectSyncDialog({ employeeId, deviceId, teamId, path, projectL
     if (standalone && path) setView(previous => previous === 'projects' ? 'changes' : previous);
   }, [standalone, path]);
   const back = () => setView(view === 'new' ? previousView : path ? 'changes' : 'projects');
-  const select = (next: string) => { onSelect(next); setView('changes'); setProjectPicker(null); };
+  const select = (next: string, project?: SharedProject) => { onSelect(next, project); setView('changes'); setProjectPicker(null); };
 
   const header = <div className="border-b border-[var(--aglit-color-border)] px-4 py-3 sm:pr-12">
       <div className="flex flex-wrap items-center gap-2">
