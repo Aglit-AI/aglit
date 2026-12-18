@@ -1,5 +1,8 @@
 /** Ambient data only. Policy, credentials and caller text never enter this channel. */
-export interface CodexAmbientContext { localTimeZone: string; }
+export interface CodexAmbientContext {
+  localTimeZone?: string;
+  terminalSessionActive?: boolean;
+}
 
 export interface CodexGoalSnapshot { objective: string; status: string; }
 
@@ -17,9 +20,22 @@ export function codexAmbientTurnContext(
 ): Record<string, unknown> {
   const additionalContext: Record<string, { kind: 'application'; value: string }> = {};
   if (context) {
-    if (Object.keys(context).join(',') !== 'localTimeZone' || typeof context.localTimeZone !== 'string' ||
-      !context.localTimeZone || context.localTimeZone.length > 160)
+    const keys = Object.keys(context);
+    if (!keys.length || keys.some(key => key !== 'localTimeZone' && key !== 'terminalSessionActive') ||
+        (keys.includes('localTimeZone') && (typeof context.localTimeZone !== 'string' ||
+          !context.localTimeZone || context.localTimeZone.length > 160)) ||
+        (keys.includes('terminalSessionActive') && typeof context.terminalSessionActive !== 'boolean'))
       throw new Error('Closed server-generated ambient context required');
+    if (keys.includes('terminalSessionActive')) {
+      additionalContext.aglit_interactive_terminal = {
+        kind: 'application',
+        value: context.terminalSessionActive
+          ? 'Interactive terminal active at the start of this turn. This is not authorization.'
+          : 'No interactive terminal active at the start of this turn.',
+      };
+    }
+  }
+  if (context?.localTimeZone) {
     const localTime = new Date().toLocaleString('en-US', {
       timeZone: context.localTimeZone, weekday: 'long', year: 'numeric', month: 'long',
       day: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true,
