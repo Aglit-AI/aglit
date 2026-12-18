@@ -876,12 +876,32 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     setActiveRemoteDeviceId,
   ]);
 
+  const analyticsReady = useRef<Promise<void> | null>(null);
+  const reportedSignedInUse = useRef(false);
   useEffect(() => {
+    if (analyticsReady.current) return;
     const defaults = { app_version: APP_VERSION, analytics_platform: Platform.OS };
     // Firebase starts with collection disabled on a fresh install.
-    void initMobileAnalytics(defaults).then(() => trackMobileEvent('mobile_app_opened', defaults));
+    analyticsReady.current = initMobileAnalytics(defaults);
+    void analyticsReady.current.then(() => trackMobileEvent('mobile_app_opened', defaults));
   }, []);
 
+  // Count signed-in use separately from installs and sign-in attempts. Firebase
+  // provides the country breakdown without the app collecting location data.
+  useEffect(() => {
+    if (!hasSession || isPublicLoginRequired) {
+      reportedSignedInUse.current = false;
+      return;
+    }
+    if (!remoteAuthBootstrapReady || isRestoringSession || reportedSignedInUse.current) return;
+    let cancelled = false;
+    void analyticsReady.current?.then(() => {
+      if (cancelled || reportedSignedInUse.current) return;
+      reportedSignedInUse.current = true;
+      logAppEvent('mobile_signed_in_use');
+    });
+    return () => { cancelled = true; };
+  }, [hasSession, isPublicLoginRequired, remoteAuthBootstrapReady, isRestoringSession, logAppEvent]);
   const buildAuthHeaders = useCallback((): Record<string, string> => {
     return buildMobilePublicAuthHeaders({
       accessToken: accessTokenRef.current,
