@@ -104,6 +104,8 @@ async function setupAccount(control, ui, state, {
           if (state?.email && !signedIn(state)) state = { ...state, email: null };
         }
         catch (error) {
+          if (error.name === 'TimeoutError' || error.message === 'Sign-in cancelled.' ||
+              error.message === 'Sign-in timed out. Run aglit init to resume.') throw error;
           const reason = String(error.message).replace(/\.$/, '');
           if (attempt >= 3 || !interactive) throw Error(`${reason}. Run aglit init to get a new code.`);
           ui.info(`${reason}. Check the code and try again.`);
@@ -114,6 +116,7 @@ async function setupAccount(control, ui, state, {
   }
   if (!state.email) {
     state = await ui.step('Sign in to Aglit in your browser', async () => {
+      if (interactive && !accountServer?.custom) ui.info('Review the sign-in prompt on this computer’s desktop before continuing in the browser.');
       const opened = await control('login', providerId ? { provider_id: providerId } : {});
       // A way forward when no browser window appears (for a VM, look at its own desktop).
       if (opened?.url) ui.info(opened.opened === false

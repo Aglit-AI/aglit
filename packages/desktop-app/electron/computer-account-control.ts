@@ -1,5 +1,5 @@
 import { createHash, createPrivateKey, createPublicKey, diffieHellman, generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
-import { dialog, shell } from 'electron';
+import { app, BaseWindow, dialog, shell, type MessageBoxOptions } from 'electron';
 import { container } from 'tsyringe';
 import { openRemoteBootstrapEnvelope } from '@aglit-ai/crypto/remote-bootstrap-envelope';
 import { decryptRemoteSessionPayload } from '@aglit-ai/crypto/remote-session-crypto';
@@ -26,6 +26,43 @@ import { createDesktopPublicApiClient, createBearerAuthHeaders } from '../api/sr
 export { COMPUTER_ACCOUNT_ACTIONS } from '../api/src/services/sdk/computer-use-control';
 // Providers whose sign-in completes in this computer's own browser.
 const BROWSER_PROVIDERS = ['google', 'apple', 'microsoft'];
+
+// A parentless macOS alert runs its own modal loop and stalls the device relay,
+// including the desktop stream needed to see this prompt on a managed guest.
+async function confirmSignIn(caller?: AbortSignal): Promise<void> {
+  caller?.throwIfAborted();
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  const deadline = Date.now() + 120_000;
+  const timer = setTimeout(cancel, 120_000);
+  caller?.addEventListener('abort', cancel, { once: true });
+  app.once('before-quit', cancel);
+  let owner: BaseWindow | undefined;
+  try {
+    if (process.platform === 'darwin') {
+      owner = new BaseWindow({
+        width: 540, height: 320, title: 'Aglit sign-in', frame: false, transparent: true,
+        resizable: false, minimizable: false, maximizable: false, closable: false, show: false,
+      });
+      app.focus({ steal: true });
+      owner.show();
+    }
+    const options: MessageBoxOptions = {
+      signal: controller.signal,
+      type: 'question', title: 'Aglit sign-in', message: 'Confirm your age and agreement',
+      detail: 'I am at least 13, meet the local minimum age (16 where required in the EU), and have parental permission if below the age of majority. I agree to https://aglit.ai/terms/ and acknowledge https://aglit.ai/privacy/.',
+      buttons: ['Cancel', 'Agree and continue'], defaultId: 0, cancelId: 0,
+    };
+    const choice = await (owner ? dialog.showMessageBox(owner, options) : dialog.showMessageBox(options));
+    if (Date.now() >= deadline) throw Error('Sign-in timed out. Run aglit init to resume.');
+    if (controller.signal.aborted || choice.response !== 1) throw Error('Sign-in cancelled.');
+  } finally {
+    clearTimeout(timer);
+    caller?.removeEventListener('abort', cancel);
+    app.removeListener('before-quit', cancel);
+    if (owner && !owner.isDestroyed()) owner.destroy();
+  }
+}
 
 export function createComputerAccountControl(deps: {
   storage: FileStorageManager;
@@ -173,16 +210,13 @@ export function createComputerAccountControl(deps: {
         // Only the interactive account owner can affirm in this runtime.
         const signupDeclaration = 'age-and-terms-2026-12-14';
         if (input.provider_id !== 'email' || input.code) {
-          const choice = await dialog.showMessageBox({
-            type: 'question', title: 'Aglit sign-in', message: 'Confirm your age and agreement',
-            detail: 'I am at least 13, meet the local minimum age (16 where required in the EU), and have parental permission if below the age of majority. I agree to https://aglit.ai/terms/ and acknowledge https://aglit.ai/privacy/.',
-            buttons: ['Cancel', 'Agree and continue'], defaultId: 0, cancelId: 0,
-          });
-          if (choice.response !== 1) throw Error('Sign-in cancelled.');
+          await confirmSignIn(approvalSignal);
+          approvalSignal?.throwIfAborted();
         }
         if (input.provider_id === 'email') {
           // One-time code sent to the address; the code is typed by the person, never stored here.
           const { localEmailSignIn } = await import('../api/src/services/user/account-server-service');
+          approvalSignal?.throwIfAborted();
           const result = await localEmailSignIn(storage, { email: input.email, ...(input.code ? { code: input.code, signupDeclaration } : {}) });
           if (!result.available) throw Error('Email sign-in is unavailable for this account server');
           if (!result.ok) throw Error(result.message || (input.code ? 'That code did not work' : 'The sign-in code could not be sent'));
@@ -197,6 +231,7 @@ export function createComputerAccountControl(deps: {
         const hosts: Record<string, string> = { google: 'accounts.google.com', apple: 'appleid.apple.com', microsoft: 'login.microsoftonline.com' };
         if (url.protocol !== 'https:' || url.hostname !== hosts[provider]) throw new Error('Unexpected sign-in URL');
         // The link is also returned, so the CLI can show it when no browser opens.
+        approvalSignal?.throwIfAborted();
         const opened = await shell.openExternal(url.href).then(() => true, () => false);
         return { opened, provider, url: url.href };
       }

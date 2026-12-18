@@ -148,6 +148,7 @@ function control(configPath, action, fields = {}, sdkRequest, readTimeoutMs) {
       const phase = authenticated ? 'waiting for the reply' : 'waiting for the Desktop handshake';
       const guidance = authenticated ? ' Its outcome may be uncertain. Check aglit status before retrying.' : '';
       const error = Error('Native command timed out (' + action + ', ' + phase + ').' + guidance);
+      if (action === 'login') error.name = 'TimeoutError';
       // A completed handshake proves this is only a stalled status reply, not an auth denial.
       if (action === 'status' && boundedStatusTimeoutMs !== undefined && authenticated)
         error.boundedStatusReadTimeout = true;
@@ -179,6 +180,12 @@ function control(configPath, action, fields = {}, sdkRequest, readTimeoutMs) {
         if (!authenticated) {
           if (response.type !== 'handshake' || response.ok !== true || response.version !== 1) return finish(Error('Native authentication rejected'));
           authenticated = true;
+          // Only after authentication, allow two minutes for local confirmation
+          // plus time for provider setup. Sending an email code has no dialog.
+          if (action === 'login' && (fields.provider_id !== 'email' || fields.code)) {
+            clearTimeout(timeout);
+            timeout = setTimeout(onTimeout, 210_000);
+          }
           // Local permission setup is user-paced and can be cancelled in its guide.
           // Keep the handshake bounded without timing out an authenticated grant.
           if (action === 'permissions' || sdkRequest?.path.endsWith('/tools/execute')) clearTimeout(timeout);
