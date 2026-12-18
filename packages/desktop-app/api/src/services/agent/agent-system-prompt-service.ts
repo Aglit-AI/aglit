@@ -776,10 +776,14 @@ function buildSystemPromptWithAssetsInternal(
     parts.push(memoriesSection);
   }
 
-  // Add current todos before the todo guidance so the agent knows what exists
-  if (todosSection) {
-    parts.push(todosSection);
-  }
+  // A checklist item added and finished within a single turn shouldn't retire
+  // the idle Codex process. Keep open work in the launch instructions. Resolved
+  // items remain available in the session and through p1_todo view.
+  const todoPart = parts.length;
+  const liveTodosSection = ambient && !voiceMode && Array.isArray(agent.toolIds) && agent.toolIds.includes('p1_todo')
+    ? formatTodosForSystemPrompt(currentTodos?.filter(todo => todo.status !== 'completed' && todo.status !== 'cancelled'))
+    : todosSection;
+  if (liveTodosSection) parts.push(liveTodosSection);
 
   // Add open applications if available (filtered by security settings)
   if (openAppsSection) {
@@ -827,6 +831,10 @@ function buildSystemPromptWithAssetsInternal(
     if (ambient.terminalSessionActive !== undefined) {
       if (terminalHintSection) fullParts[terminalPart] = terminalHintSection;
       else fullParts.splice(terminalPart, 1);
+    }
+    // Restore the full checklist after replacing the later terminal section.
+    if (todosSection && todosSection !== liveTodosSection) {
+      fullParts.splice(todoPart, liveTodosSection ? 1 : 0, todosSection);
     }
     ambient.coldDeveloperInstructions = fullParts.join('\n\n');
   }
