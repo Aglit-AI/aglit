@@ -2,11 +2,13 @@ import { isCustomerHostGuestView, customerHostChatReadAvailable } from '../../..
 import { nativeChatReadScope } from '../../../utils/warmChatRead';
 import { useCallback, useLayoutEffect, useRef, useSyncExternalStore, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
 
+import { isNativeRemoteSessionContext } from '@aglit-ai/public-api-client/browser-native-bootstrap';
 import type { SessionConversation, SessionMessage, ToolExecutionRecord } from '@aglit-ai/types';
 import { getRuntimeAPI } from '../../../api/runtime-api';
 import { resolveRuntimeChatConversation } from './runtimeChatResponse';
 import { readHistoryWithRecovery } from './historyRecovery';
-import { getPublicChatAuthSessionId } from '../../../config/api';
+import { getPublicChatAuthSessionId, getRemoteUserEmail } from '../../../config/api-auth-storage';
+import { isRemoteScopeChangedAbort } from '../../../utils/remoteScopeAbort';
 import { getRemoteRuntime } from '../../../config/remote-runtime';
 import { getMessageIdentityKeys } from '../../../stores/dedupeSessionMessages';
 import { useRemoteScopeStore } from '../../../stores/remoteScopeStore';
@@ -317,7 +319,10 @@ export const useSessionHistory = ({
         const runtime = getRuntimeAPI();
         const requiresReadReceipt = !publicAuthSessionId && Boolean(deviceId) &&
           (runtime.getContext() === 'remote' || Boolean(nativeChatReadScope()) || customerHostChatReadAvailable());
-        const runtimeResult = await readHistoryWithRecovery(() => withOlderReadDeadline(signal => runtime.getChat(
+        const canResumePage = () => requiresReadReceipt && runtime.getContext() === 'remote' &&
+          !isNativeRemoteSessionContext() && !getPublicChatAuthSessionId() &&
+          accountScopeKey === `email:${getRemoteUserEmail()?.trim().toLowerCase()}` && isCurrentRequest();
+        const readPage = () => withOlderReadDeadline(signal => runtime.getChat(
           targetSessionId,
           targetEmployeeId,
           {
@@ -341,8 +346,20 @@ export const useSessionHistory = ({
           },
           deviceId ?? undefined,
           { revalidateAuthorization: requiresReadReceipt, signal }
-        )), {
-          deviceId, isCurrent: isCurrentRequest,
+        ));
+        let retriedSwitch = false;
+        const runtimeResult = await readHistoryWithRecovery(async () => {
+          try {
+            return await readPage();
+          } catch (error) {
+            // Switching desktops can cancel a page for a chat that stayed open.
+            // Discard the interrupted response and authorize the original page once.
+            if (retriedSwitch || !isRemoteScopeChangedAbort(error) || !canResumePage()) throw error;
+            retriedSwitch = true;
+            return readPage();
+          }
+        }, {
+          deviceId, isCurrent: () => retriedSwitch ? canResumePage() : isCurrentRequest(),
           onReconnect: () => setHistoryPaginationBySession(prev => isCurrentRequest() ? {
             ...prev,
             [targetSessionId]: {
@@ -352,6 +369,7 @@ export const useSessionHistory = ({
             },
           } : prev),
         });
+        if (retriedSwitch && !canResumePage()) return;
         olderChunk = runtimeResult.success === false ? undefined : resolveRuntimeChatConversation(runtimeResult);
         if ((requiresReadReceipt || isCustomerHostGuestView()) && olderChunk) {
           responseCurrent = captureWarmChatRead(accountScopeKey, deviceId, olderChunk);
