@@ -3,7 +3,7 @@ import { readDocumentVisibility } from '../../../hooks/useDocumentVisibility';
 import { subscribePhoneSync } from '../../../services/mobile-folder-sync';
 import { isVisibleProjectDirectory, isVisibleRegisteredProject, projectName } from './projectDirectory';
 import { useProjectEmployeeIdentity } from './useProjectEmployeeIdentity';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { p1_systemTools } from '../../../generated/tool-client';
 import { useWebChatDockStore } from '../../../stores/webChatDockStore';
 import { newChatProjectSavedEvent, readNewChatProjectPreference, saveNewChatProjectChoice } from './newChatProjectPreference';
@@ -117,8 +117,23 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
   const deviceId = context?.deviceId ?? undefined, teamId = context?.teamId;
   const identity = JSON.stringify([scope, employeeId, deviceId, teamId, reviewOnly]);
   const activeIdentity = useRef(identity);
-  activeIdentity.current = identity;
   const manualIdentity = useRef<string | null>(null);
+  const confirmationKey = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (activeIdentity.current === identity) return;
+    activeIdentity.current = identity;
+    // A manual pick wins over refreshes for this visit. Coming back must
+    // restore the saved project through the current computer's catalog.
+    manualIdentity.current = null;
+    if (confirmationKey.current) clearProjectConfirmation(confirmationKey.current);
+    confirmationKey.current = null;
+    // Invalidate late opens even on A → B → A. A local folder picked before
+    // its employee resolved still needs to register in that same scope.
+    if (pending.current?.scope !== scope) {
+      revision.current++;
+      pending.current = null;
+    }
+  }, [identity, scope]);
   const selectionRef = useRef(selection);
   selectionRef.current = selection;
   const path = selection.scope === scope ? selection.path : null;
@@ -176,7 +191,10 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
   const offerConfirmation = useCallback((project: SharedProject, error: unknown) => {
     const challengeId = projectConfirmationChallenge(error);
     if (!challengeId) return undefined;
-    setProjectConfirmation({key: JSON.stringify([identity, scope, project.id, challengeId]), projectName: project.name, submit: async code => {
+    const key = JSON.stringify([identity, scope, project.id, challengeId]);
+    confirmationKey.current = key;
+    setProjectConfirmation({key, projectName: project.name, submit: async code => {
+      if (activeIdentity.current !== identity || confirmationKey.current !== key) throw Error('Select the project again to confirm it.');
       const version = ++revision.current;
       refusedRestores.current.delete(JSON.stringify([identity, project.id]));
       await openShared(project, version, {challenge_id: challengeId, code});
@@ -423,6 +441,7 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
     const version = ++revision.current;
     manualIdentity.current = identity;
     pending.current = null;
+    confirmationKey.current = null;
     clearProjectConfirmation();
     if (!reviewOnly && project?.requires_mount) {
       setSelection({scope, path:null, label:project.name, projects:readProjects(scope)});
