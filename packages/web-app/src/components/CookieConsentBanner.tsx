@@ -9,6 +9,7 @@ import {
   getConsentStatus,
   setConsentStatus,
 } from '../utils/analytics';
+import { isLocalWebAppHost } from '../config';
 
 const isEmbeddedMobileRoute = (): boolean => {
   if (typeof window === 'undefined') {
@@ -34,7 +35,13 @@ const isEmbeddedMobileRoute = (): boolean => {
   }
 };
 
+/** The signed-in Console reports usage without asking (see runtime-ui analytics), so it shows no banner. */
 export function CookieConsentBanner() {
+  if (typeof window !== undefined && isLocalWebAppHost(window.location.hostname)) return null;
+  return <WebsiteCookieConsentBanner />;
+}
+
+function WebsiteCookieConsentBanner() {
   const { t } = useTypedTranslation();
   const [status, setStatus] = useState<ConsentStatus>('pending');
   const [visible, setVisible] = useState(false);
