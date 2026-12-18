@@ -31,7 +31,6 @@ import { readDocumentVisibility, useDocumentVisibility } from '../../../hooks/us
 import { useAttachmentStorageKey, useAttachmentStore } from '../../../stores/attachmentStore';
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
 import { useDesktopSourceDevice } from './useDesktopSourceDevice';
-import { useDesktopCoverage } from './desktopCoverage';
 import { DESKTOP_VIDEO_DEMAND, isLocalDesktop, observeChatActivity } from './desktopVideoDemand';
 import { useRemoteScopeStore } from '../../../stores/remoteScopeStore';
 import { detectMobileEmbed, hasMobileRemoteRequestAuthMaterial } from '../../../utils/mobileEmbed';
@@ -470,11 +469,8 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
   const [isNativePlayerFullscreen, setIsNativePlayerFullscreen] = useState(false);
   const isDeviceExpanded = Boolean(isFullscreenOverride) || isNativePlayerFullscreen;
   const selfView = desktopTarget && isLocalDesktop(sourceDevice, deviceId);
-  const behindChats = useDesktopCoverage(count =>
-    count > 0 && desktopTarget && isDeviceScopedDesktop && !isDeviceExpanded && !isPreview
-  );
   const shouldAttachDedicatedWebRtc =
-    !selfView && !behindChats &&
+    !selfView &&
     canAttachDedicatedWebRtcViewer &&
     shouldUseDedicatedWebRtc &&
     (!isDeadStreamStatus || shouldReconnectScopedRemoteDesktop);
@@ -1613,11 +1609,10 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
         </details>
       ) : null;
 
-  if (selfView || behindChats) {
+  if (selfView) {
     return (
       <div className="flex h-full w-full items-center justify-center bg-neutral-950 p-4 text-center text-sm text-neutral-300" role="status">
-        {selfView ? 'You’re viewing this computer. Choose another computer to see its desktop.'
-          : 'Desktop paused while chats are expanded.'}
+        You’re viewing this computer. Choose another computer to see its desktop.
       </div>
     );
   }
