@@ -112,6 +112,14 @@ export const selectStaleBridgeResourcePids = (entries: RestartResourceProcessEnt
   return entries
     .filter(entry => isLiveProcessStat(entry.stat))
     .filter(entry => isBridgeResourceProcessCommand(entry.command))
+    // Screen Control clients belong to their caller even between chat turns.
+    // macOS reparents orphaned helpers to launchd. Losing the last provider
+    // alone must never tear down a live desktop's capture and input channels.
+    .filter(entry =>
+      process.platform !== 'darwin' ||
+      entry.ppid === 1 ||
+      !/screen-capture-helper["']?\s+--capture-connect(?:\s|$)/i.test(entry.command)
+    )
     .filter(() => liveProviderPids.size === 0)
     .map(entry => entry.pid);
 };
