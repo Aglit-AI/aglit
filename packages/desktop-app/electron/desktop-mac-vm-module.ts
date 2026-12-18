@@ -9,7 +9,7 @@ import { CustomerMacStoreEnrollmentProbeError } from './customer-mac-store-enrol
 import { LocalMacGuestController } from './local-mac-guest';
 import { CustomerMacStoreCustody } from './customer-mac-store-custody';
 import { admitDesktopMacVmRuntime, hasLiveMacVmEngine } from './customer-mac-store-runtime';
-import { describeVmErrorChain, userFacingVmMessage } from './vm-error-chain';
+import { describeVmErrorChain, userFacingVmMessage, VmUserFacingError } from './vm-error-chain';
 import { customerGuestAppInstallStepMessage } from '../../host-setup-shared/src/contracts/customer-guest-app-install-failure';
 
 const namespace = 'customer-mac-store-guest-v1';
@@ -165,6 +165,67 @@ export function createDesktopMacVmModule(input:{profile:string;version:string;as
     },
     provision:computer=>connect(computer,true),
     start:computer=>connect(computer,false),
+    async diskState(computer) {
+      try {
+        const context = await open(computer);
+        if (!context || !await context.ready()) return;
+        const { diskGB, pendingDiskGB } = await context.custody.diskState();
+        return { diskGB, pendingDiskGB };
+      } catch (error) {
+        console.warn(`[Desktop macOS VM] Disk inspection failed: ${describeVmErrorChain(error)}`);
+        return undefined;
+      }
+    },
+    async resizeDisk(computer, diskGB, assertCurrent) {
+      try {
+        const context = await open(computer);
+        if (!context || !await context.ready() || await context.custody.inspectDesktop() !== 'running')
+          return failed('Start the original Mac VM and finish setup before growing its disk.');
+        const { controller, custody } = context;
+        const vmId = `aglit-${computer.id}`;
+        const disk = await custody.diskState();
+        if (diskGB < disk.diskGB) return failed('Shrinking a VM disk is unsupported.');
+        if (disk.pendingDiskGB) return failed(`This VM already has a pending ${disk.pendingDiskGB} GB resize.`);
+        const ready = () => controller.getStatus().state === 'ready' && controller.getStatus().vmId === vmId;
+        if (diskGB > disk.diskGB && (!ready() || !disk.canResize))
+          return failed('The running guest is not ready for disk growth. Check the original VM before retrying.');
+        await assertCurrent();
+        try {
+          await custody.ensureDesktopDisk(diskGB, async () => {
+            // Read-only activity from the enrolled CLI runtime. A live viewer,
+            // provider, transfer, pending approval or unknown status blocks restart.
+            const activity = await custody.desktopGuestAccount('update-status').catch(() => null);
+            if (!activity || typeof activity.busy !== 'boolean' ||
+                ![activity.activeProviderInvocations, activity.activeWebRtcSessions, activity.activeFolderSyncTransfers]
+                  .every(count => typeof count === 'number' && Number.isSafeInteger(count) && count >= 0))
+              throw new VmUserFacingError('Cannot confirm the original Mac VM is idle. Check its runtime before resizing.');
+            if (activity.busy || activity.activeProviderInvocations || activity.activeWebRtcSessions || activity.activeFolderSyncTransfers)
+              throw new VmUserFacingError('This VM has active work, a viewer or a pending approval. Retry when it is idle.');
+            await assertCurrent();
+            if (!ready()) throw Error('The guest connection changed before resizing.');
+            // No close intent releases only the vendor viewer. The disk owner
+            // needs a live guest for verified shutdown, never a saved RAM image.
+            await controller.stop(vmId);
+            await assertCurrent();
+          });
+        } finally {
+          // Reattach the original runtime after the cold boots, or after a
+          // preflight failure that left the enrolled guest running.
+          if (['stopped', 'error'].includes(controller.getStatus().state) && await custody.inspectDesktop() === 'running' &&
+              !(await custody.diskState()).pendingDiskGB) {
+            await assertCurrent();
+            const connected = await connect(computer, false);
+            if (!connected.ok) throw Error(connected.reason);
+          }
+        }
+        if (!ready() || await custody.inspectDesktop() !== 'running')
+          return failed('Check the disk and running guest with aglit vm status before retrying.');
+        return success(undefined);
+      } catch (error) {
+        console.error(`[Desktop macOS VM] Disk growth failed: ${describeVmErrorChain(error)}`);
+        return failed(userFacingVmMessage(error) ?? 'Disk growth or guest reconnection could not be verified. Check aglit vm status before retrying.');
+      }
+    },
     async initializeGuest(computer) {
       try {
         const context = await open(computer);

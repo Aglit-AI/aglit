@@ -18,6 +18,7 @@ import {isAdmittedMacVmRuntime,assertCustomerMacStoreImageCapacity,CustomerMacSt
 import {acquireCustomerMacStoreImage,verifyCustomerMacStoreImageCache,releaseCustomerMacStoreImageVerification,retireCustomerMacStoreImageSource} from './customer-mac-store-image';
 import {customerMacVendorImage,customerMacVendorLegacyImage,customerMacVendorImageForDigest,parseCustomerVendorProvenance,type CustomerMacVendorProvenance} from '../controller-support/customer-mac-vendor-contract';
 import type {LocalMacGuestOptions} from './local-mac-guest';
+import {VmUserFacingError} from './vm-error-chain';
 const execute=promisify(execFile),namespace='customer-mac-store-guest-v1';
 const digest=(bytes:Buffer|string)=>createHash('sha256').update(bytes).digest('hex');
 const denied=()=>Error('Original sandboxed mini computer required');
@@ -231,7 +232,7 @@ export class CustomerMacStoreConsumer {
           await fs.promises.writeFile(zip,this.deps.admission.readBootstrapArchive(),{flag:'wx',mode:0o600});
         }
         if(digest(this.held(zip,1048832))!==(next.bootstrapStarted?configuration.bootstrapArchiveSha256:this.deps.admission.bootstrapArchiveSha256))throw denied();
-        next.state='bootstrapping';await this.save(next);this.deps.progress({vmId:next.vmId,phase:'Starting your mini computer…'});await this.start(next);await this.enroll(next,owner);if(!selected)await this.growNewDisk(next);
+        next.state='bootstrapping';await this.save(next);this.deps.progress({vmId:next.vmId,phase:'Starting your mini computer…'});await this.start(next);await this.enroll(next,owner);if(!selected)await this.growDisk(next);
         return{vmId:next.vmId,restoreId:next.nativeVmId};
       }catch(error){next.state='interrupted';await this.save(next,this.cancellation.signal.aborted);throw error}
     })();this.pending=operation;
@@ -270,7 +271,29 @@ export class CustomerMacStoreConsumer {
     const live=()=>this.assertLive(record);await readCustomerMacStoreEnrollment({options,guestIp:address,guestUuid,installationId:owner.installationId,hostBinding:owner.hostBinding,signal:this.signal(),assertLive:live});
     return{options,address,guestUuid,assertLive:live};
   }
-  async queueDiskGrowth(diskGB:number,operationId:string){if(this.diskOperation)throw denied();this.diskOperation=true;try{const record=await this.current();if(!record||record.state!=='enrolled'||!this.vm)throw Error('Start your mini computer before resizing its disk');const guest=await this.diskGuest(record);await assertOriginalGuestDiskAdmin(guest);const geometry=await readOriginalGuestDisk(guest);return await queueOriginalMacDiskGrowth(this.diskOwner(record),diskGB,operationId,geometry);}finally{this.diskOperation=false}}
+  async queueDiskGrowth(diskGB:number,operationId:string,prepareRestart?:()=>Promise<void>){
+    if(this.diskOperation)throw denied();
+    this.diskOperation=true;
+    try{
+      const record=await this.current();
+      if(!record||record.state!=='enrolled'||!this.vm)throw Error('Start your mini computer before resizing its disk');
+      const guest=await this.diskGuest(record);
+      await assertOriginalGuestDiskAdmin(guest);
+      const geometry=await readOriginalGuestDisk(guest);
+      if(prepareRestart){
+        if(!this.deps.catalogId)throw denied();
+        // Explicit growth moves Recovery and appends sparse metadata. All bytes
+        // outside the APFS container bound Recovery from above. The stopped
+        // image independently checks the exact partition plus its 10 GB reserve.
+        const needed=Math.max(20e9,geometry.diskBytes-geometry.mainContainerBytes+10e9);
+        const {freeBytes}=await this.physicalCapacity();
+        if(freeBytes<needed)throw new VmUserFacingError(`Disk growth needs ${Math.ceil(needed/1e9)} GB free on this Mac. Only ${Math.floor(freeBytes/1e9)} GB is available.`);
+        await prepareRestart();
+        await guest.assertLive();
+      }
+      return await queueOriginalMacDiskGrowth(this.diskOwner(record),diskGB,operationId,geometry);
+    }finally{this.diskOperation=false}
+  }
   /**
    * A new mini computer starts at the vendor image's size (50 GB, under 1 GB free
    * once macOS settles), so installing its apps fails. Grow it once, right after
@@ -279,22 +302,25 @@ export class CustomerMacStoreConsumer {
    * applied on the next start.
    */
   /** Returns why growth was skipped or failed, so callers that require the size can report it. */
-  private async growNewDisk(record:Readonly<MacStoreGuestRecord>,diskGB=computerSetupDefaultDiskGB):Promise<string|undefined>{
+  private async growDisk(record:Readonly<MacStoreGuestRecord>,diskGB=computerSetupDefaultDiskGB,prepareRestart?:()=>Promise<void>):Promise<string|undefined>{
     let reason:string|undefined;
     try{
       const state=await this.diskState();
       if(state.diskGB>=diskGB)return;
       if(!state.canResize)return reason=`disk resize unavailable (running=${!!this.vm}, current=${state.diskGB} GB)`;
       if(state.pendingDiskGB)return reason=`a ${state.pendingDiskGB} GB resize is already pending (current=${state.diskGB} GB)`;
-      // The image is sparse, but never promise more than the host can hold with 20 GB to spare.
-      const freeBytes=(await this.physicalCapacity()).freeBytes,neededBytes=(diskGB-state.diskGB+20)*1000**3;
-      if(freeBytes<neededBytes)return reason=`host has ${Math.floor(freeBytes/1000**3)} GB free; growing ${state.diskGB}→${diskGB} GB needs ${Math.ceil(neededBytes/1000**3)} GB`;
+      // Preserve the full allocation guard for automatic provisioning.
+      if(!prepareRestart){
+        const freeBytes=(await this.physicalCapacity()).freeBytes,neededBytes=(diskGB-state.diskGB+20)*1000**3;
+        if(freeBytes<neededBytes)return reason=`host has ${Math.floor(freeBytes/1000**3)} GB free; growing ${state.diskGB}→${diskGB} GB needs ${Math.ceil(neededBytes/1000**3)} GB`;
+      }
       this.deps.progress({vmId:record.vmId,phase:'Making room for your apps…'});
-      await this.queueDiskGrowth(diskGB,randomUUID());
+      await this.queueDiskGrowth(diskGB,randomUUID(),prepareRestart);
       const guest=await this.diskGuest(record);
       await this.coldCloseOriginal(record,issued=>shutdownOriginalGuestForResize(guest,issued));
       await this.start(record);
     }catch(error){
+      if(prepareRestart&&error instanceof VmUserFacingError)throw error;
       reason=`growth failed: ${error instanceof Error?error.message:String(error)}`;
       if(!this.vm&&!this.closed&&!this.cancellation.signal.aborted)try{await this.start(record)}catch(restart){reason+=`; restart failed: ${restart instanceof Error?restart.message:String(restart)}`}
     }finally{
@@ -302,12 +328,17 @@ export class CustomerMacStoreConsumer {
     }
     return reason;
   }
-  async ensureDesktopDisk(diskGB:number) {
+  async ensureDesktopDisk(diskGB:number,prepareRestart?:()=>Promise<void>) {
     if(!this.deps.catalogId)throw denied();
     const record=await this.current();
     if(!record||record.state!=='enrolled')throw denied();
-    const reason=await this.growNewDisk(record,diskGB);
+    const reason=await this.growDisk(record,diskGB,prepareRestart);
     const disk=await this.diskState();
+    if(prepareRestart){
+      if(disk.pendingDiskGB)throw new VmUserFacingError(`A ${disk.pendingDiskGB} GB resize is pending. Check the original VM and its recovery copy before retrying.`);
+      assertMacDiskGrowthSettled(this.diskOwner(record));
+      if(reason||disk.diskGB!==diskGB)throw Error(reason??'The requested disk size could not be verified.');
+    }
     if(disk.pendingDiskGB||disk.diskGB<diskGB)throw Error(`Requested macOS VM disk size could not be verified (wanted ${diskGB} GB, have ${disk.diskGB} GB${disk.pendingDiskGB?`, ${disk.pendingDiskGB} GB pending`:''})${reason?`: ${reason}`:''}`);
   }
   private async finishDiskGrowth(record:Readonly<MacStoreGuestRecord>){

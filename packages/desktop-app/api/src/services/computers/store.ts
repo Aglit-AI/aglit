@@ -89,6 +89,17 @@ export class ComputerStore {
     return this.write({ revision: catalog.revision + 1, computers: catalog.computers.map(entry => entry.id === id ? updated : entry) });
   }
 
+  recordVmDiskSize(id: string, employeeId: string, diskGB: number): void {
+    const catalog = this.read();
+    const computer = catalog.computers.find(entry => entry.id === id);
+    if (computer?.kind !== 'vm' || computer.platform !== 'darwin' || computer.employeeId !== employeeId ||
+        computer.state.status !== 'running' || diskGB < computer.resources.diskGB)
+      throw Error('The VM changed during disk growth. Check its state with aglit vm status.');
+    if (diskGB === computer.resources.diskGB) return;
+    const updated = { ...computer, resources: { ...computer.resources, diskGB } };
+    this.write({ revision: catalog.revision + 1, computers: catalog.computers.map(entry => entry.id === id ? updated : entry) });
+  }
+
   private write(catalog: ComputerCatalog): ComputerCatalog {
     validateCatalog(catalog);
     mkdirSync(this.directory, { recursive: true, mode: 0o700 });

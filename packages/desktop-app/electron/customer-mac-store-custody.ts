@@ -468,7 +468,7 @@ export class CustomerMacStoreCustody implements NativeCustomerGuestCustody {
   async readResources(){this.live();return this.consumer.readResources()}
   get diskOperationPending(){return this.consumer.diskOperationPending}
   async diskState(){this.live();return this.consumer.diskState()}
-  async ensureDesktopDisk(diskGB:number){this.live();await this.consumer.ensureDesktopDisk(diskGB)}
+  async ensureDesktopDisk(diskGB:number,prepareRestart?:()=>Promise<void>){this.live();await this.consumer.ensureDesktopDisk(diskGB,prepareRestart)}
   async physicalCapacity(){this.live();const enrollment=await this.current();if(enrollment.state!=='enrolled'||!enrollment.vmId)throw denied();
     const original=await this.resolve(enrollment.vmId);await this.assertLive(original);const value=await this.consumer.physicalCapacity();await this.assertLive(original);return value}
   async queueDiskGrowth(diskGB:number,operationId:string){this.live();return this.consumer.queueDiskGrowth(diskGB,operationId)}

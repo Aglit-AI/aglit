@@ -719,6 +719,15 @@ aglit vm stop VM_ID
   image into the VM disk, so it does not need room for a second copy of the
   download. Provisioning still checks free space before importing and growing
   the disk.
+- To grow an existing Desktop-managed Mac VM, save your work and wait for
+  guest jobs to finish. Leave the VM running and run
+  `aglit vm resize VM_ID --disk-gb 100 --restart` on its physical host.
+  The size is the new total in GB (64–1024). Shrinking is unsupported.
+  Close active viewers first. Desktop checks guest activity, then restarts
+  macOS twice to expand APFS and verify Recovery. Keep the
+  host awake and Desktop open until the command finishes. The virtual disk
+  is sparse, so monitor free space on the physical host as the VM fills up.
+  Check the result with `aglit vm status VM_ID`.
 - `aglit vm VM_ID init` starts the specified VM if necessary and runs its
   guest setup from the host: it installs the guest's Aglit runtime, grants
   Screen Recording and Accessibility, and installs and connects the Aglit

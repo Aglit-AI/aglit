@@ -153,7 +153,7 @@ const request=(action)=>(${control.toString()})(path.join(profile,'ipc/sdk-ipc.j
   return 'set -eu; "$HOME/Library/Application Support/Aglit Customer Guest/host-transport-v1/node" -e '+shellQuote(program);
 }
 
-export type CustomerMacGuestAccountAction = 'status' | 'login' | 'host-access-grant' | 'browser-status';
+export type CustomerMacGuestAccountAction = 'status' | 'login' | 'host-access-grant' | 'browser-status' | 'update-status';
 
 /** One account or access action in the original CLI mini computer runtime.
  * The request arrives on stdin, so sign-in codes never appear in argv; only
@@ -166,12 +166,18 @@ const request=(action,fields)=>(${control.toString()})(path.join(profile,'ipc/sd
 let raw='';process.stdin.setEncoding('utf8');process.stdin.on('data',chunk=>{raw+=chunk;if(raw.length>16384)process.exit(2)});
 process.stdin.on('end',()=>(async()=>{
  const input=JSON.parse(raw);
- const allowed={status:[],login:['provider_id','email','code'],'host-access-grant':['grant','signature'],'browser-status':[]};
+ const allowed={status:[],login:['provider_id','email','code'],'host-access-grant':['grant','signature'],'browser-status':[],'update-status':[]};
  if(!input||!Object.hasOwn(allowed,input.action)||!input.fields||typeof input.fields!=='object'||
    Object.entries(input.fields).some(([key,value])=>!allowed[input.action].includes(key)||typeof value!=='string'))throw Error('Unsupported guest account action');
  const status=await request('status');
  if(status.running!==true||status.miniComputerOwnerSha256!==owner||status.bootstrapVersion!==1)throw Error('Original CLI Desktop required');
  const result=input.action==='status'?status:await request(input.action,input.fields);
+ if(input.action==='update-status'){
+   if(result?.supported!==true||!Number.isSafeInteger(status.pid)||status.pid!==result.pid)throw Error('Original guest activity unavailable');
+   const {busy,activeProviderInvocations,activeWebRtcSessions,activeFolderSyncTransfers}=result;
+   process.stdout.write(JSON.stringify({busy,activeProviderInvocations,activeWebRtcSessions,activeFolderSyncTransfers}));
+   return;
+ }
  const pick=value=>{const out={};for(const key of ['email','deviceId','enabled','connected','teamId','requireTwoFactor','hostAccessGrantVersion','miniComputerOwnerSha256','permissions','codeSent','opened','url','installed','connected','extensionId'])if(value&&Object.hasOwn(value,key))out[key]=value[key];return out};
  process.stdout.write(JSON.stringify(pick(result)));
 })().catch(error=>{process.stderr.write(String(error.message).slice(0,512));process.exitCode=1}));`;
