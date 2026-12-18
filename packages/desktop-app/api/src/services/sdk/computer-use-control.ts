@@ -193,7 +193,7 @@ export function executeComputerUseControl(request: ControlRequest, clientSignal?
   }
   const command = state.commandTail.then(async () => {
     if (state.retiring) throw new Error('Computer Use is uninstalling');
-    const permissionSignal = action === 'permissions' || action === 'enable' ? clientSignal : undefined;
+    const permissionSignal = action === 'permissions' || action === 'enable' || action === 'login' ? clientSignal : undefined;
     permissionSignal?.throwIfAborted();
     const result = await dispatch(request, action === 'update-prepare' ? clientSignal : permissionSignal);
     if (action === 'uninstall') state.retiring = true;
