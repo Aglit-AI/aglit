@@ -14,7 +14,7 @@ import { registerLocalFolderSyncCatalogRoute } from '../api/src/routers/folder-s
 import { createLocalModelConnectionsRouter } from '../api/src/routers/local-model-connections-router';
 
 import { registerNativeChatReads } from './native-chat-read';
-import { captureInterruptedComputerUseChats, initializeComputerUse, isComputerUse, readComputerUseTrayState } from './computer-use';
+import { captureInterruptedComputerUseChats, initializeComputerUse, initializeComputerUseHistory, isComputerUse, readComputerUseTrayState } from './computer-use';
 import { setComputerUseWindowMode } from './computer-use-window';
 import { getComputerUsePermissionStatus, requestComputerUsePermissions } from './computer-use-permissions';
 import { getComputerUseBrowserStatus, refreshComputerUseBrowserRegistration } from './computer-use-browser-setup';
@@ -8189,6 +8189,7 @@ async function initializeServices() {
       }
       container.registerInstance('EmployeeManagementService', employeeManagementService);
       container.registerInstance(EmployeeManagementService, employeeManagementService);
+      if (isElectronContext) initializeComputerUseHistory();
       remoteAccessService.startAfterEmployeeInitialization();
       logTiming('EmployeeManagementService', agentMgmtStart);
       console.log('✅ Agent management service initialized and agents loaded from disk');
@@ -11086,6 +11087,7 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
     shouldKeepManagedRendererHotWhenHidden();
   const startHidden = isAppShellHiddenForStartup();
   const managedHostOnlyWindow = mode === 'local' && startHidden && isSupervisedRuntimeGeneration;
+  let windowsHostWarmup: { startedAt: number; pending: Promise<void>; current(): boolean } | undefined;
   if (
     process.platform === 'darwin' &&
     !startHidden &&
@@ -11617,7 +11619,28 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
       }
     };
 
-    await waitForServer(productionURL);
+    if (process.platform === 'win32' && isComputerUse() && mode === 'local' &&
+        !managedHostOnlyWindow && !isCustomerVmOnlyHost() && productionURL === productionAppURL) {
+      // Start the isolated renderer once the original shell commits its local document,
+      // while the rest of the shell loads. Never use an uncommitted navigation target.
+      const shell = mainWindow.webContents;
+      const current = () => !shell.isDestroyed() && isOwnedLocalProductFrame(shell, shell.mainFrame) &&
+        new URL(shell.getURL()).origin === productionAppURL && httpServer?.listening && httpServer.address()?.port === serverPort &&
+        !(app as any).isQuitting && !quitForUpdateInProgress && !deliberateUserQuitRequested;
+      const warmHost = () => {
+        if (!current() || shell.getURL() !== productionAppURL + '/') return;
+        windowsHostWarmup = {
+          startedAt: Date.now(), current,
+          pending: ensureRemoteDesktopHostWindow(new URL(shell.getURL()).origin)
+            .catch(error => console.warn('[RemoteDesktopWebRtc] Early Windows host startup failed:', error)),
+        };
+      };
+      shell.once('did-navigate', warmHost);
+      try { await waitForServer(productionURL); }
+      finally { shell.removeListener('did-navigate', warmHost); }
+    } else {
+      await waitForServer(productionURL);
+    }
     if (allowProdDevtools) {
       mainWindow.webContents.openDevTools({ mode: 'detach' });
     }
@@ -11746,11 +11769,19 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
     // Start the hidden WebRTC host in the background: requests queue in the forwarder until it is
     // ready, and waiting here held startup (and update acceptance) for up to 26 s on busy Macs.
     try {
-      const loadedOrigin = new URL(mainWindow.webContents.getURL()).origin;
-      const hostStart = Date.now();
-      void ensureRemoteDesktopHostWindow(loadedOrigin).then(
-        () => logStartupMilestone('remoteDesktopHostWindow_ready', { durationMs: Date.now() - hostStart }),
-        error => console.warn('[RemoteDesktopWebRtc] Failed to start isolated host renderer:', error));
+      const hostStart = windowsHostWarmup?.startedAt ?? Date.now();
+      const startHost = async () => {
+        if (windowsHostWarmup) {
+          // A failed warmup releases its window. Retry through the normal startup
+          // path if the same shell is still on our origin, even after an in-app route change.
+          await windowsHostWarmup.pending;
+          if (!windowsHostWarmup.current()) return;
+        }
+        const loadedOrigin = new URL(mainWindow.webContents.getURL()).origin;
+        await ensureRemoteDesktopHostWindow(loadedOrigin);
+        logStartupMilestone('remoteDesktopHostWindow_ready', { durationMs: Date.now() - hostStart });
+      };
+      void startHost().catch(error => console.warn('[RemoteDesktopWebRtc] Failed to start isolated host renderer:', error));
     } catch (error) {
       console.warn('[RemoteDesktopWebRtc] Failed to start isolated host renderer:', error);
     }

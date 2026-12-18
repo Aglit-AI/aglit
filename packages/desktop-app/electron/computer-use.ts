@@ -93,8 +93,7 @@ export async function captureInterruptedComputerUseChats() {
 }
 
 
-export async function initializeComputerUse(setup: NativeSetup, interruptedChats: Awaited<ReturnType<typeof captureInterruptedComputerUseChats>>): Promise<void> {
-  if (!isComputerUse()) return;
+function readComputerUseInstallation() {
   if (process.env.AGLIT_LOCAL_GUEST === '1')
     throw new Error('Computer Use cannot adopt an existing guest identity');
   const storage = container.resolve<FileStorageManager>('FileStorageManager');
@@ -113,6 +112,48 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
       fs.realpathSync(installation.executable) !== fs.realpathSync(app.getPath('exe')) ||
       (scope && (installation.environment !== scope.environment || installation.root !== root || installation.profile !== profile)))
     throw new Error('Computer Use installed executable differs');
+  return { storage, profile, root, scope, development, installation };
+}
+
+// Remote history requests can arrive while the scheduler is still checking the
+// Windows installation. Bind history before starting remote access. The scheduler
+// independently verifies its own authority, and every read still checks its owner.
+export function initializeComputerUseHistory() {
+  if (!isComputerUse()) return;
+  const { storage, profile, root, installation } = readComputerUseInstallation();
+  const settings = container.resolve(SystemSettingsService);
+  // Each native history read proves the original installation. The proof reads the receipt
+  // and resolves three paths synchronously, so reuse a passing proof for a few seconds.
+  let installationProvenAt = 0;
+  const releaseHistoryOwner = mountComputerUseHistoryOwner(profile, async () => {
+    if (storage.userDataPath !== profile) throw Error('Original Computer Use installation required');
+    if (Date.now() - installationProvenAt >= 5_000) {
+      installationProvenAt = 0;
+      const receipt = JSON.parse(fs.readFileSync(path.join(root, 'installation.json'), 'utf8'));
+      if (fs.realpathSync(profile) !== profile ||
+          receipt.kind !== installation.kind || receipt.executable !== installation.executable ||
+          fs.realpathSync(receipt.executable) !== fs.realpathSync(app.getPath('exe')))
+        throw Error('Original Computer Use installation required');
+      installationProvenAt = Date.now();
+    }
+    const owner = await currentModelOwner(storage);
+    const config = await settings.getSettings();
+    const registered = await storage.get<{ userId: string; deviceId: string }>('computer-use', 'registration-owner');
+    if (!registered || registered.userId !== owner.ownerId || registered.deviceId !== config.remoteAccessDeviceId)
+      throw Error('Original registered Computer Use owner required');
+    const employee = await container.resolve<EmployeeManagementService>('EmployeeManagementService')
+      .getInstalledEmployeeScope(registered.deviceId);
+    if (!employee) throw Error('Persistent installed employee assignment unavailable');
+    return { profileRoot: profile, deviceId: registered.deviceId, employeeId: employee.employeeId,
+      ownerId: owner.ownerId, email: owner.email, sessionId: owner.sessionId };
+  });
+  // before-quit can be cancelled; admitted first turns still need their original owner.
+  app.once('will-quit', releaseHistoryOwner);
+}
+
+export async function initializeComputerUse(setup: NativeSetup, interruptedChats: Awaited<ReturnType<typeof captureInterruptedComputerUseChats>>): Promise<void> {
+  if (!isComputerUse()) return;
+  const { storage, profile, root, scope, development, installation } = readComputerUseInstallation();
   if (!development) {
     try { refreshComputerUseBrowserRegistration(); }
     catch { console.warn('[Computer Use] Existing browser registration could not be refreshed; browser setup is required.'); }
@@ -149,34 +190,6 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
   const settings = container.resolve(SystemSettingsService);
   const remote = container.resolve<RemoteAccessService>('RemoteAccessService');
   const local = (method: string, route: string) => BaseRouter.handleApiRequest({ method, path: route }, { isIpc: true });
-  // Each native history read proves the original installation. The proof reads the receipt
-  // and resolves three paths synchronously, so reuse a passing proof for a few seconds.
-  let installationProvenAt = 0;
-  const releaseHistoryOwner = mountComputerUseHistoryOwner(profile, async () => {
-    if (storage.userDataPath !== profile) throw Error('Original Computer Use installation required');
-    if (Date.now() - installationProvenAt >= 5_000) {
-      installationProvenAt = 0;
-      const receipt = JSON.parse(fs.readFileSync(path.join(root, 'installation.json'), 'utf8'));
-      if (fs.realpathSync(profile) !== profile ||
-          receipt.kind !== installation.kind || receipt.executable !== installation.executable ||
-          fs.realpathSync(receipt.executable) !== fs.realpathSync(app.getPath('exe')))
-        throw Error('Original Computer Use installation required');
-      installationProvenAt = Date.now();
-    }
-    const owner = await currentModelOwner(storage);
-    const config = await settings.getSettings();
-    const registered = await storage.get<{ userId: string; deviceId: string }>('computer-use', 'registration-owner');
-    if (!registered || registered.userId !== owner.ownerId || registered.deviceId !== config.remoteAccessDeviceId)
-      throw Error('Original registered Computer Use owner required');
-    const employee = await container.resolve<EmployeeManagementService>('EmployeeManagementService')
-      .getInstalledEmployeeScope(registered.deviceId);
-    if (!employee) throw Error('Persistent installed employee assignment unavailable');
-    return { profileRoot: profile, deviceId: registered.deviceId, employeeId: employee.employeeId,
-      ownerId: owner.ownerId, email: owner.email, sessionId: owner.sessionId };
-  });
-  // before-quit can be cancelled; admitted first turns still need their original owner.
-  app.once('will-quit', releaseHistoryOwner);
-
 
   const accountControl = createComputerAccountControl({ storage, settings, remote, status: () => status(),
     permissions: () => setup.permissions() });
