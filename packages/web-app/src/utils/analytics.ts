@@ -4,6 +4,12 @@ import { isLocalWebAppHost } from '../config';
 
 const GA_MEASUREMENT_ID = 'GT-KV6X9CD6';
 const GA_SCRIPT_ID = 'aglit-ga-script';
+/**
+ * The Console and apps report to this property. With consent, the public website reports
+ * there too, sharing the .aglit.ai _ga cookie, so one visitor keeps one id and their original
+ * source from the website into the Console.
+ */
+const JOURNEY_MEASUREMENT_ID = 'G-9BD7CF7579';
 const CONSENT_STORAGE_KEY = 'aglit_analytics_consent';
 /** Fired on window after the analytics choice changes, so every control shows the same state. */
 export const CONSENT_CHANGE_EVENT = 'aglit:analytics-consent-change';
@@ -304,13 +310,21 @@ const getAnonymousAnalyticsIdInternal = (): string => {
   return nextValue;
 };
 
+// The Console already reports to the journey property itself; only the website adds it here.
+const configureTargets = (params: Record<string, unknown>) => {
+  window.gtag?.('config', GA_MEASUREMENT_ID, params);
+  if (!isLocalWebAppHost(window.location.hostname)) {
+    window.gtag?.('config', JOURNEY_MEASUREMENT_ID, params);
+  }
+};
+
 const applyIdentityToAnalytics = (initial = false) => {
   if (!canTrack() || typeof window === 'undefined') {
     return;
   }
 
   const anonymousId = getAnonymousAnalyticsIdInternal();
-  window.gtag?.('config', GA_MEASUREMENT_ID, {
+  configureTargets({
     send_page_view: false,
     update: !initial,
     ...(initial ? landingCampaign() : {}),
@@ -729,7 +743,7 @@ export const trackPageView = (path?: string) => {
   }
   const pagePath = path || getCurrentPath();
   registerPageContext(pagePath);
-  window.gtag?.('config', GA_MEASUREMENT_ID, {
+  configureTargets({
     update: true,
     send_page_view: false,
     ...pageContext(pagePath),

@@ -5628,7 +5628,7 @@ export const en = {
               learnMoreSuffix: '.',
               identityHandlingLabel: 'Identity handling:',
               identityHandlingBody:
-                'On the website, only after you opt in, we assign a random pseudonymous identifier. After you sign in, analytics events may carry your internal account identifier, never your name or email address. Analytics events do not include chat content, file paths, or full page addresses with query parameters. If you opt out of website analytics, the identifier is deleted.',
+                'On the website, only after you opt in, we assign a random pseudonymous identifier. After you sign in, analytics events may carry your internal account identifier, never your name or email address. Analytics events do not include chat content, file paths, or full page addresses with query parameters. The same identifier connects a website visit to later use of the signed-in Console, so we can see how people found us. If you opt out of website analytics, the identifier is deleted.',
               signalsLabel: 'Browser privacy signals:',
               signalsBody:
                 'On our website, we treat Global Privacy Control and Do Not Track as a request to opt out: analytics stays off and we do not ask you about cookies. The signed-in Console and our apps report product usage regardless of these signals.',
