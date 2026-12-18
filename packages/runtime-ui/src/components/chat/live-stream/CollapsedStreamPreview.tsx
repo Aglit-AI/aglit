@@ -1,3 +1,4 @@
+import { ChatSurfaceVisibleContext } from './VmDisplayVisibilityContext';
 import { AssignedDeviceIcon } from './CurrentDevicePill';
 import { deviceDesktopPreviewSource } from './deviceDesktopPreview';
 import {
@@ -9,6 +10,7 @@ import {
   type RefCallback,
   memo,
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -212,6 +214,7 @@ let deferredStreamFrameObserver: IntersectionObserver | undefined;
 // terminal, live surface and frame loaders while retaining its scroll slot.
 function usePreviewVisibility() {
   const documentVisible = useDocumentVisibility();
+  const surfaceVisible = useContext(ChatSurfaceVisibleContext);
   const [inView, setInView] = useState(() => typeof IntersectionObserver === 'undefined');
   const cardRef = useCallback((card: HTMLDivElement | null) => {
     if (!card || typeof IntersectionObserver === 'undefined') return;
@@ -229,7 +232,7 @@ function usePreviewVisibility() {
       deferredStreamFrameCallbacks.delete(card);
     };
   }, []);
-  return { cardRef, visible: documentVisible && inView };
+  return { cardRef, visible: surfaceVisible && documentVisible && inView };
 }
 
 export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
