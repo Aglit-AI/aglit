@@ -208,13 +208,24 @@ function remotePublication(input,assertSource,production=false){
  need(production===false||production===true,'the kind of publication requested is not known');
  const config=process.env.AGLIT_SDK_IPC_CONFIG_PATH;
  need(typeof config==='string'&&path.isAbsolute(config)&&path.basename(config)==='sdk-ipc.json'&&path.basename(path.dirname(config))==='ipc','the step has no control connection to the origin computer');
- const heldConfig=files.read(config);need(heldConfig,'the control connection file of the step is missing');
+ // Desktop republishes SDK discovery on restart. Pin the authenticated
+ // route across calls and the exact private file for each individual RPC.
+ const initial=files.read(config);need(initial,'the control connection file of the step is missing');
+ const connection=JSON.parse(initial.bytes);
+ const snapshot=()=>{
+  if(process.platform!=='darwin')return initial;
+  const current=files.read(config);need(current,'the control connection file of the step is missing');
+  const next=JSON.parse(current.bytes);
+  need(['version','transport','endpoint','token'].every(key=>next[key]===connection[key]),
+   'the authenticated control connection changed during publication');
+  return current;
+ };
  let original,heldLaunch,launchPath,busyUntil;
  const read=()=>{
-  let value;
+  let value,heldConfig;
   // Keep the supervised command and its upload receipts while the owner reconnects.
   for (;;) {
-   assertSource();files.unchanged(config,heldConfig);
+   assertSource();heldConfig=snapshot();files.unchanged(config,heldConfig);
    try{
     value=JSON.parse(execFileSync(process.execPath,[__filename,'--read-native-publication'],{input:JSON.stringify({configPath:config,runId:process.env.AGLIT_PIPELINE_RUN_ID,source:input.source}),encoding:'utf8',timeout:nativePublicationReadTimeoutMs,maxBuffer:65536,windowsHide:true,stdio:['pipe','pipe','pipe']}));
     break;

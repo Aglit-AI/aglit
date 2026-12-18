@@ -1651,6 +1651,56 @@ def scan_stream(stream, length, public_prefix=0, public_ranges=()):
         return scan_checked_bytes(held, length, public_prefix, public_ranges, identity_ranges)
 
 
+privacy_pool = None
+
+
+def init_privacy_worker(literals, rules):
+    global PRIVATE_LITERALS, RULES
+    PRIVATE_LITERALS, RULES = literals, rules
+
+
+def check_window(window, identity_window):
+    views = private_data_views(window)
+    for index, view in enumerate(views):
+        # Scan each distinct representation once.
+        if any(view == previous for previous in views[:index]):
+            continue
+        reason = matches_private_data(view, check_private_identity=identity_window is None)
+        need(reason is None, reason)
+    if identity_window is not None:
+        for view in private_data_views(bytes(identity_window)):
+            reason = matches_private_data(view)
+            need(reason is None, reason)
+
+
+def remember_window(window_hash):
+    if window_hash is not None and len(private_windows) < PRIVATE_WINDOW_LIMIT:
+        private_windows.add(window_hash)
+
+
+def finish_window(item):
+    future, window_hash = item
+    future.result()
+    remember_window(window_hash)
+
+
+def inspect_mac_zip_content(stream):
+    global privacy_pool
+    from concurrent.futures import ProcessPoolExecutor
+    import multiprocessing
+
+    workers = min(3, (os.cpu_count() or 1) - 1)
+    if workers < 2:
+        return inspect_zip(stream)
+    with ProcessPoolExecutor(max_workers=workers, mp_context=multiprocessing.get_context('spawn'),
+                             initializer=init_privacy_worker, initargs=(PRIVATE_LITERALS, RULES)) as pool:
+        privacy_pool = pool
+        try:
+            return inspect_zip(stream)
+        finally:
+            privacy_pool = None
+
+
 def scan_checked_bytes(stream, length, public_prefix=0, public_ranges=(), identity_ranges=()):
     global count, total
     count += 1
@@ -1668,6 +1718,7 @@ def scan_checked_bytes(stream, length, public_prefix=0, public_ranges=(), identi
         else:
             ranges.append((begin, end))
     digest = hashlib.sha256()
+    pending = []
     carry = b''
     seen = 0
     while True:
@@ -1712,20 +1763,19 @@ def scan_checked_bytes(stream, length, public_prefix=0, public_ranges=(), identi
                 identity_window[left:right] = b' ' * (right - left)
         window_hash = hashlib.sha256(window).digest() if identity_window is None and TARGET_PLATFORM in ('mac', 'win') and len(window) >= 65536 else None
         if window_hash is None or window_hash not in private_windows:
-            views = private_data_views(window)
-            for index, view in enumerate(views):
-                # Scan each distinct representation once.
-                if any(view == previous for previous in views[:index]):
-                    continue
-                reason = matches_private_data(view, check_private_identity=identity_window is None)
-                need(reason is None, reason)
-            if identity_window is not None:
-                for view in private_data_views(bytes(identity_window)):
-                    reason = matches_private_data(view)
-                    need(reason is None, reason)
-            if window_hash is not None and len(private_windows) < PRIVATE_WINDOW_LIMIT:
-                private_windows.add(window_hash)
+            if privacy_pool is not None and length >= 2 * 1024 * 1024:
+                # Only the independent privacy checks run out of process. Keep
+                # hashing, masking, carry and all archive budgets in the reader.
+                pending.append((privacy_pool.submit(check_window, window, identity_window), window_hash))
+                if len(pending) >= 6:
+                    finish_window(pending.pop(0))
+            else:
+                check_window(window, identity_window)
+                remember_window(window_hash)
         carry = window[-4096:]
+    # Surface worker errors in the original member's rejection context.
+    for item in pending:
+        finish_window(item)
     need(seen == length, 'entry-size')
     return digest.hexdigest()
 
@@ -2516,7 +2566,7 @@ def main():
             need(mode & stat.S_IXUSR,
                  'packaged-remote-connector-not-executable')
     with zip_path.open('rb') as data:
-        inventory = measure_mac_inspection('zip-content', inspect_zip, data)
+        inventory = measure_mac_inspection('zip-content', inspect_mac_zip_content if platform == 'mac' else inspect_zip, data)
     if package == 'desktop-app':
         need(DESKTOP_PACKAGE_METADATA_OBSERVATIONS == 1, 'desktop-environment-package-binding')
     # ditto preserves signed macOS metadata as scanned AppleDouble sidecars.
