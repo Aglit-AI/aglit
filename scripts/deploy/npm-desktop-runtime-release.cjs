@@ -662,7 +662,8 @@ async function preparePackage(item, context, lost = false) {
   // The Mac Staging Verify workflow only reads back what Staging uploaded. A
   // missing or unaccepted intent (cleaned up in between) fails closed instead of
   // packing and uploading fresh; lost-upload recovery still needs the intent.
-  if (context.staging && process.env.AGLIT_NPM_RUNTIME_STAGING_VERIFY === '1')
+  const verifyOnly = context.staging && process.env.AGLIT_NPM_RUNTIME_STAGING_VERIFY === '1';
+  if (verifyOnly)
     need(upload?.value.accepted === true, 'NPM_RUNTIME_VERIFY_UPLOAD_INTENT_REQUIRED');
   let republish = false;
   if (upload?.value.accepted) {
@@ -676,9 +677,13 @@ async function preparePackage(item, context, lost = false) {
     // still does not know is uploaded again; npm refuses a real duplicate.
     // In-run recovery (lost) already waited out its own window in the readback.
     const acceptedMs = fs.statSync(upload.file).mtimeMs;
-    const observed = lost || Date.now() - acceptedMs >= LOST_UPLOAD_AFTER_MS ? await registry.manifest(version) : null;
+    // A queued Mac Verify can start after the cross-run window. Let the
+    // mandatory readback handle missing versions there, so a duplicate (E409)
+    // during recovery keeps polling instead of aborting before the first poll.
+    const checkNow = lost || (!verifyOnly && Date.now() - acceptedMs >= LOST_UPLOAD_AFTER_MS);
+    const observed = checkNow ? await registry.manifest(version) : null;
     if (observed) need(observed.dist.integrity === integrity, 'NPM_RUNTIME_PUBLIC_INTEGRITY');
-    if (observed || !lost && Date.now() - acceptedMs < LOST_UPLOAD_AFTER_MS) {
+    if (!checkNow || observed) {
       if (!acceptedAt.has(version)) acceptedAt.set(version, acceptedMs);
       return {existing: {version, integrity}};
     }
