@@ -44,6 +44,12 @@ export function registerMiniComputerNativeControl(handler: NativeControl):void {
   state.miniComputerControl = handler;
 }
 
+/** Only the initialized native guest, never an arbitrary process with a guest flag. */
+export function hasMacGuestProjectControl(): boolean {
+  return process.platform === 'darwin' && Boolean(state.miniComputerControl) &&
+    process.env.AGLIT_LOCAL_GUEST === '1' && process.argv.includes('--aglit-mini-computer-cli');
+}
+
 export function validateComputerUseInput(value: unknown): Record<string, string> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid Computer Use command');
   const input = value as Record<string, string>;
@@ -244,7 +250,12 @@ async function dispatch(request: ControlRequest, permissionSignal?: AbortSignal)
     // The host-access grant is verified in the mini computer runtime against its enrolled host key.
     const browser = ['darwin','win32'].includes(process.platform) && ['browser-setup','browser-status'].includes(input.action);
     const hostGrant = process.platform === 'darwin' && input.action === 'host-access-grant';
-    if (!browser && !hostGrant && !['status','transport-status','update-status','update-prepare','update-accept',...COMPUTER_ACCOUNT_ACTIONS].includes(input.action))
+    // The detached Mac project worker uses the local SDK. A guest can only
+    // create project-bound SMB tunnels, never a shell or a generic forward.
+    const mount = process.platform === 'darwin' && (input.action === 'projects-mount-source' ||
+      (input.action === 'ssh-connect' && input.purpose === 'smb3' && Boolean(input.project_id)) ||
+      input.action === 'ssh-exchange' || input.action === 'ssh-close');
+    if (!mount && !browser && !hostGrant && !['status','transport-status','update-status','update-prepare','update-accept',...COMPUTER_ACCOUNT_ACTIONS].includes(input.action))
       throw Error('This command is not available on a VM computer');
     return state.miniComputerControl(input, permissionSignal);
   }

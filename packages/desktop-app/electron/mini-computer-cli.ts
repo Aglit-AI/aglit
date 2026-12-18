@@ -102,6 +102,40 @@ export function initializeMiniComputerCli(
   registerMiniComputerNativeControl(async (input, approvalSignal) => {
     if (input.action === 'status') return status();
     if (input.action === 'transport-status') return readTransportStatus();
+    if (input.action === 'projects-mount-source' || input.action === 'ssh-connect') {
+      const {folderSync} = await import('../api/src/services/devices/folder-sync-service');
+      const {RemoteModelAuthenticationRequired} = await import('../api/src/services/provider/remote-model-connection-client');
+      const lookup = input.action === 'projects-mount-source';
+      try {
+        // Bind the second call to the current registered source as well. A
+        // caller cannot redirect a validated lookup to a different teammate.
+        const {record} = await folderSync(storage).account.admission(input.project_id, {
+          foreground: input.foreground === 'true',
+          authentication: lookup && input.challenge_id ? {challenge_id: input.challenge_id, code: input.code} : undefined,
+        });
+        const source = record.folder.source;
+        if (record.folder.role !== 'follow' || !source) throw Error('Registered project follower required');
+        if (lookup) return {device_id: source.device_id};
+        if (input.device_id !== source.device_id || input.purpose !== 'smb3')
+          throw Error('Registered project source required');
+        const {sshTunnels} = await import('../api/src/services/remote/ssh-tunnel-service');
+        return sshTunnels(storage).connect({device_id: source.device_id, identity_fingerprint: source.identity_fingerprint,
+          purpose: 'smb3', project_id: input.project_id, challenge_id: input.challenge_id, code: input.code,
+          foreground: input.foreground === 'true' ? 'true' : undefined});
+      } catch (error) {
+        if (!(error instanceof RemoteModelAuthenticationRequired)) throw error;
+        return {authentication_required:true, challenge_id:error.challengeId, console_url:error.consoleUrl};
+      }
+    }
+    if (input.action === 'ssh-exchange' || input.action === 'ssh-close') {
+      const {sshTunnels} = await import('../api/src/services/remote/ssh-tunnel-service');
+      const tunnels = sshTunnels(storage);
+      if (input.action === 'ssh-exchange') return tunnels.exchangeOutgoing({
+        tunnel_id:input.tunnel_id, sequence:Number(input.sequence), data:input.data, eof:input.eof === 'true',
+      });
+      await tunnels.closeOutgoing(input.tunnel_id);
+      return {closed:true};
+    }
     if (input.action === 'browser-setup')
       return setupComputerUseBrowser({managedStore:process.platform === 'darwin',soleOwner:true});
     if (input.action === 'browser-status') return getComputerUseBrowserStatus();
