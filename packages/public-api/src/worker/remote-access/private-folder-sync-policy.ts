@@ -60,16 +60,12 @@ export async function permitsSignedPeerRequest(
     if (bootstrap && nonce !== sessionToken) return deny('bootstrap_nonce');
     requestProofExpiry(timestamp);
     const [source, target] = await enrolledComputerIdentities(env, [computerId, targetId], { requireEnabled: true });
-    // The signing computer always belongs to this session's account. Its destination may be a
-    // teammate's computer only for the team model grant exchange (the sealed bootstrap and the
-    // encrypted provider sync) and employee handoffs (Allen, 2026-12-14). Projects, catalogs
-    // and tunnels stay within one account. The
-    // destination still decides enrollment, team membership and which accounts it grants.
-    const teammate = Boolean(source && target && target.ownerUserId !== ownerId && (bootstrap || providerSync || employeeRoute));
+    // Only the exact signed routes above can cross accounts. Tunnel requests must
+    // carry projectOnly=1 in the proof. The host checks the project and peer key.
     if (!source) return deny('source_not_enrolled');
     if (!target) return deny('target_not_enrolled');
     if (source.ownerUserId !== ownerId) return deny('source_other_account');
-    if (target.ownerUserId !== ownerId && !teammate) return deny('target_other_account');
+    const teammate = target.ownerUserId !== ownerId;
     let teamRefusal = 'no_shared_team';
     if (!await currentSharedDeviceTeam(env, source, target, teammate, reason => { teamRefusal = reason; }))
       return deny(teamRefusal);

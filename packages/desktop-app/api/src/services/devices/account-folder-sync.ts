@@ -16,6 +16,7 @@ import type { FileStorageManager } from '../core/file-storage-manager';
 import { currentModelOwner, userModelConnections } from '../provider/user-model-connections';
 import { followAccountRevisions } from '../remote/account-notification-revisions';
 import { readEnrolledAccountDevices } from '../remote/personal-device-enrollment';
+import { currentEnrollmentTeam } from '../remote/team-enrollment-trust';
 import { readRemoteDeviceIdentity } from '../remote/remote-device-identity';
 import { needsProjectPairing } from './project-smb-mounts';
 import type { ProjectShareRegistry, FolderSyncScope, FolderSyncRecord } from './project-share-registry.cjs';
@@ -23,7 +24,7 @@ import type { ProjectShareRegistry, FolderSyncScope, FolderSyncRecord } from './
 type Group = RuntimeApi.AccountFolderGroup;
 type Registry = {
   groups: Group[];
-  devices: { device_id: string; public_key: string; identity_fingerprint: string }[];
+  devices: { device_id: string; public_key: string; identity_fingerprint: string; owned: boolean }[];
   teams: { team_id: string; device_ids: string[] }[];
 };
 type Folder = RuntimeApi.FolderSyncFolder;
@@ -181,8 +182,7 @@ export class AccountFolderSync {
       await response.body?.cancel();
     }catch{/* Followers still converge on their next revision, reconnect or fallback read. */}
   }
-  /** Computers and teams come from this account's own enrolled computers; projects come
-   * from this computer's registrations and the catalogs its enrolled computers sealed to it. */
+  /** Bind each sealed catalog to the original source key and its current enrollment. */
   async snapshot(force=false):Promise<Registry>{
     const owner=await currentModelOwner(this.storage);
     const device = getLocalSessionDeviceId();
@@ -212,14 +212,21 @@ export class AccountFolderSync {
   private async buildSnapshot(ownerId:string, sessionId:string, device:string):Promise<Registry>{
     const identity=await readRemoteDeviceIdentity(this.storage.userDataPath);
     const roster=await readEnrolledAccountDevices(this.storage, undefined, { view: 'enrollment' });
-    // Same rule the account service applied: only computers enrolled by this account.
-    // Another member's computer in a shared team never sees or vouches for projects.
+    const local = roster.find(d => d.deviceId === device && d.owned === true);
+    const teamId = local?.employeeTeam?.id;
+    if (!teamId) throw Error('Original enrolled account computer required');
+    const team = roster.some(d => !d.owned && d.employeeTeam?.id === teamId)
+      ? await currentEnrollmentTeam(this.storage, device, 'required') : null;
+    const approved = new Map(team?.teamId === teamId
+      ? team.computers.map(peer => [peer.deviceId, keyFingerprint(peer.publicKey)] as const) : []);
     const devices:Registry['devices']=[];const teams=new Map<string,string[]>();
     for(const d of roster){
-      if(d.owned!==true||!d.publicKey||!d.employeeTeam?.id)continue;
+      if(!d.publicKey||!d.employeeTeam?.id)continue;
+      if (d.owned !== true && (d.employeeTeam.id !== teamId || approved.get(device) !== identity.fingerprint ||
+          !d.publicKeyFingerprint || approved.get(d.deviceId) !== d.publicKeyFingerprint)) continue;
       const fingerprint=keyFingerprint(d.publicKey);
       if(fingerprint!==d.publicKeyFingerprint)throw Error('Account device identity changed');
-      devices.push({device_id:d.deviceId,public_key:d.publicKey,identity_fingerprint:fingerprint});
+      devices.push({device_id:d.deviceId,public_key:d.publicKey,identity_fingerprint:fingerprint,owned:d.owned===true});
       teams.set(d.employeeTeam.id,[...(teams.get(d.employeeTeam.id)??[]),d.deviceId]);
     }
     if(!devices.some(d=>d.device_id===device&&d.identity_fingerprint===identity.fingerprint))throw Error('Original enrolled account computer required');
@@ -236,7 +243,11 @@ export class AccountFolderSync {
     for(const [peer,known] of this.peers){
       if(known.owner!==ownerId||!enrolled.has(peer))continue;
       // A computer vouches only for projects whose original source it is.
-      for(const group of known.groups)if(group.source.device_id===peer&&group.source.identity_fingerprint===enrolled.get(peer))put(group);
+      const owned = devices.some(d => d.device_id === peer && d.owned);
+      for (const group of known.groups) {
+        if (group.source.device_id !== peer || group.source.identity_fingerprint !== enrolled.get(peer)) continue;
+        if (group.team_id ? group.team_id === teamId && teams.get(teamId)?.includes(peer) : owned) put(group);
+      }
     }
     for(const group of await this.ownGroups())put(group);
     const registry:Registry={groups:[...groups.values()],devices,
@@ -265,7 +276,8 @@ export class AccountFolderSync {
         const peer=peers[next++];
         try{
           const channel=privateAccountDeviceChannel(this.storage,
-            {device_id:peer.device_id,identity_fingerprint:peer.identity_fingerprint},undefined,undefined,roster);
+            {device_id:peer.device_id,identity_fingerprint:peer.identity_fingerprint}, undefined,
+            peer.owned ? undefined : () => currentEnrollmentTeam(this.storage, own, 'required'), roster);
           const response=await requestPrivateDevice({...channel,nativeDeviceOnly:true},
             'listFolderSyncCatalog', {version:1}, AbortSignal.timeout(verification?.foreground ? 25000 : PEER_TIMEOUT_MS),
             verification?.authentication, {foreground:verification?.foreground});
@@ -293,16 +305,16 @@ export class AccountFolderSync {
     this.invalidateSnapshot();
     return answered;
   }
-  /** Served to an enrolled computer of this account over the encrypted device channel:
-   * only projects this computer is the original source of, for teams both are in. */
-  async catalogFor(requester:{deviceId:string;fingerprint:string}, projectId?: string):Promise<RuntimeApi.AccountFolderCatalog>{
+  /** The peer can see untagged registrations only within the source account. */
+  async catalogFor(requester:{deviceId:string;fingerprint:string;sameAccount:boolean}, projectId?: string):Promise<RuntimeApi.AccountFolderCatalog>{
     const registry=await this.snapshot(),own=getLocalSessionDeviceId();
     if(requester.deviceId===own||!registry.devices.some(d=>d.device_id===requester.deviceId&&d.identity_fingerprint===requester.fingerprint))
       throw Error('Enrolled account computer required');
     const shared=registry.teams.filter(team=>team.device_ids.includes(requester.deviceId)&&team.device_ids.includes(own));
     if(!shared.length)throw Error('Enrolled account computer required');
     const catalog = await this.withCatalogState(()=>this.ownGroupsNow(true));
-    const groups = catalog.filter(group => !group.team_id || shared.some(team => team.team_id === group.team_id));
+    const personal = requester.sameAccount && registry.devices.some(d => d.device_id === requester.deviceId && d.owned);
+    const groups = catalog.filter(group => group.team_id ? shared.some(team => team.team_id === group.team_id) : personal);
     if (!projectId) return { groups };
     const project = groups.find(group => group.id === projectId && group.enabled && !group.deleted);
     if (!project) return { groups: [] };

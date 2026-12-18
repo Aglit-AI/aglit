@@ -1256,6 +1256,7 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
       // console, and a computer stayed refused for more than a day with nothing to read.
       let peerRefusal: string | undefined;
       const ownerDevices = new Set<string>();
+      let signedProjectStreamDeviceId: string | undefined;
       let workspaceId = inputs.target.workspaceId || workspaceIds[0] || null;
       const teamAccess = createRequestTeamAccess(env, viewer.email ?? '');
       let catalogPolicy: Set<string> | undefined;
@@ -1293,7 +1294,9 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
         const ownedDevice = identity?.ownerUserId === userId ? owned?.devices?.find(device =>
           remoteDeviceIdsMatch(device.deviceId, deviceId) && device.enabled !== false) : undefined;
         // A computer session reaches a teammate's computer only through the signed peer policy above.
-        const shared = (!sessionComputerId || signedPeer) && !ownerOnlySsh && !ownedDevice && (catalogPolicy ? catalogPolicy.has(deviceId) :
+        const projectTunnel = signedPeer && isPrivateSshOperation(inputs.pathname) &&
+          new URL(c.req.url).searchParams.get('projectOnly') === '1';
+        const shared = (!sessionComputerId || signedPeer) && (!ownerOnlySsh || projectTunnel) && !ownedDevice && (catalogPolicy ? catalogPolicy.has(deviceId) :
           (await teamAccess.devices([deviceId])).has(deviceId));
         if (!ownedDevice && !shared) { decisions.set(deviceId, false); return false; }
         const record = registeredDevice ?? await registration ?? ownedDevice ?? null;
@@ -1303,6 +1306,7 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
         decisions.set(deviceId, allowed);
         if (allowed) {
           if (ownedDevice) ownerDevices.add(deviceId);
+          if (shared && projectTunnel && isPrivateSshStream(inputs.pathname)) signedProjectStreamDeviceId = deviceId;
           devices.set(deviceId, device!);
           records.set(deviceId, record!);
         }
@@ -1398,7 +1402,7 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
           !allowsRestrictedTeamRoute(restrictedTeamRole, c.req.method, inputs.pathname))
         return c.json({ error: 'team_role_forbidden' }, 403);
       return { deviceId, workspaceId, selectedDevice, selectedRecord, visibleDevices: visible,
-        allowedDeviceIds: visible.map(device => device.deviceId), restrictedTeamRole };
+        allowedDeviceIds: visible.map(device => device.deviceId), restrictedTeamRole, signedProjectStreamDeviceId };
     } catch (error) {
       console.warn('[RemoteAccess] Device authorization unavailable', {
         method: c.req.method,
@@ -3183,7 +3187,9 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       // SSH. A team viewer or employee grant is insufficient for a shell stream.
       const context = getAuthorizedRemoteContext(c);
       const identity = requestedDeviceId ? await enrolledComputerIdentity(env, requestedDeviceId) : null;
-      if (!mayOpenPrivateSsh(env, context, identity, requestedDeviceId || ''))
+      const projectStream = requestedDeviceId && context.signedProjectStreamDeviceId === requestedDeviceId &&
+        context.deviceId === requestedDeviceId && url.searchParams.get('projectOnly') === '1';
+      if (!projectStream && !mayOpenPrivateSsh(env, context, identity, requestedDeviceId || ''))
         return c.json({ error: 'private_ssh_owner_required' }, 403);
     }
     // Validate WebSocket path against allowlist

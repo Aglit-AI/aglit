@@ -37,7 +37,7 @@ function phoneProjectEnrollment(storage: FileStorageManager, deviceId: string, o
   };
 }
 
-export async function openProjectShare(storage: FileStorageManager, groupId: string, peerKey: string, platform: string, phone?: {proof:PhoneProjectProof; token:string}) {
+export async function openProjectShare(storage: FileStorageManager, groupId: string, peerKey: string, platform: string, email: string, phone?: {proof:PhoneProjectProof; token:string}) {
   if (process.platform !== 'darwin' || !['darwin','win32','ios','android'].includes(platform) ||
       !/^[0-9a-f-]{36}$/.test(groupId) || !peerKey) throw Error('Invalid project share request');
   let fingerprint = createHash('sha256').update(Buffer.from(peerKey, 'base64')).digest('hex');
@@ -45,6 +45,7 @@ export async function openProjectShare(storage: FileStorageManager, groupId: str
   // Mount admission prepares the local project once. Heartbeats only need the
   // current registry and the originally admitted record, never every replica.
   const initial = await service.account.admission(groupId);
+  const sameAccount = (await currentModelOwner(storage)).email === email;
   const readPhone = phone && phoneProjectEnrollment(storage, phone.proof.device_id, initial.record.scope.ownerId);
   if (phone) {
     const {proof,token} = phone;
@@ -62,12 +63,15 @@ export async function openProjectShare(storage: FileStorageManager, groupId: str
   async function admittedSource({ registry, record }: typeof initial) {
     const group = registry.groups.find(item => item.id === groupId && item.enabled && !item.deleted);
     const phoneIdentity = await readPhone?.();
-    const peer = registry.devices.find(device => device.identity_fingerprint === fingerprint);
+    const matches = registry.devices.filter(device => device.identity_fingerprint === fingerprint);
+    const peer = matches.length === 1 ? matches[0] : undefined;
     const peerId = phone ? phone.proof.device_id : peer?.device_id;
     if (!record.folder.enabled || record.folder.account_group_id !== groupId ||
         record.scope.ownerId !== initial.record.scope.ownerId ||
         !group || !registry.devices.some(device => device.device_id === group.source.device_id &&
           device.identity_fingerprint === group.source.identity_fingerprint) || !peerId || peerId === record.scope.deviceId ||
+        record.folder.team_id !== group.team_id ||
+        !group.team_id && (!sameAccount || (!phone && !peer?.owned)) ||
         phoneIdentity && phoneIdentity.publicKeyFingerprint !== fingerprint ||
         group.source.device_id !== record.scope.deviceId || group.source.employee_id !== record.employeeId ||
         group.source.folder_id !== record.folder.id || record.folder.role !== 'share' || !record.folder.path ||
