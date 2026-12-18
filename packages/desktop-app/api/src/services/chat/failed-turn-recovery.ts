@@ -48,10 +48,12 @@ function saveRetryState(sessionPath: string, value: RetryState): void {
 }
 
 /** A retry continues the same input; any newer real input starts a fresh budget. */
-function retriesUsed(sessionPath: string): number {
-  const latest = readLatestSessionUserSequence(sessionPath);
-  const state = readRetryState(sessionPath);
-  return latest !== null && state?.lastRetrySequence === latest ? state.attempts : 0;
+export function planFailedTurnRecovery(transient: boolean, latest: number | null, state: RetryState | null) {
+  const attempts = latest !== null && state?.lastRetrySequence === latest ? state.attempts : 0;
+  // A todo reminder appends a new user sequence and would restart the retry budget.
+  // Leave the failure visible and wait for new input after the last failed retry.
+  if (attempts >= RETRY_BACKOFF_MS.length) return { action: 'exhausted', attempts } as const;
+  return { action: transient ? 'retry' : 'hint', attempts } as const;
 }
 
 type RecoveryOptions = {
@@ -70,8 +72,8 @@ type RecoveryOptions = {
 
 /**
  * Called after a native turn failed and its owner was released. A transient model or
- * provider failure is retried on the same conversation with backoff; any other failure,
- * or one that outlasts the retries, gets the rate-limited pending-todo hint instead.
+ * provider failure gets bounded retries on the same conversation. Other failures
+ * can still trigger a pending-todo reminder while the retry budget is open.
  */
 export function recoverFailedTurn(options: RecoveryOptions): 'retry' | 'hint' | null {
   const { sessionId, sessionPath, unexpectedExit } = options;
@@ -85,9 +87,13 @@ export function recoverFailedTurn(options: RecoveryOptions): 'retry' | 'hint' | 
   if (!failure || handledFailures.get(sessionId) === failure.at) return null;
   handledFailures.set(sessionId, failure.at);
   if (handledFailures.size > 512) handledFailures.delete(handledFailures.keys().next().value!);
-  const attempts = failure.transient ? retriesUsed(sessionPath) : 0;
-  if (failure.transient && attempts < RETRY_BACKOFF_MS.length) {
-    const scheduledSequence = readLatestSessionUserSequence(sessionPath);
+  const scheduledSequence = readLatestSessionUserSequence(sessionPath);
+  const { action, attempts } = planFailedTurnRecovery(failure.transient, scheduledSequence, readRetryState(sessionPath));
+  if (action === 'exhausted') {
+    console.warn(`[FailedTurnRecovery] ${sessionId}: automatic retries exhausted (${attempts})`);
+    return null;
+  }
+  if (action === 'retry') {
     const delay = Math.round(RETRY_BACKOFF_MS[attempts] * (0.8 + Math.random() * 0.4));
     console.warn(`[FailedTurnRecovery] ${sessionId}: transient failure, retry ${attempts + 1}/${RETRY_BACKOFF_MS.length} in ${Math.round(delay / 1000)}s: ${failure.message}`);
     if (scheduledSequence === null) return null;
@@ -107,14 +113,11 @@ export function recoverFailedTurn(options: RecoveryOptions): 'retry' | 'hint' | 
     });
     return 'retry';
   }
-  const reason = failure.transient
-    ? `${failure.message}; ${RETRY_BACKOFF_MS.length} automatic retries also failed`
-    : failure.message;
   void (async () => queuePendingTodoFollowUp({
     employeeId: options.employeeId, sessionId, sessionPath,
     mailbox: options.mailbox, dispatcher: await options.dispatcher(),
     canContinue: options.canContinue, emit: options.emit,
-    readTaskContext: options.readTaskContext, escalate: options.escalate, failure: reason,
+    readTaskContext: options.readTaskContext, escalate: options.escalate, failure: failure.message,
   }))().catch(error => console.warn('[FailedTurnRecovery] Hint was not queued', error));
   return 'hint';
 }
