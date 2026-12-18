@@ -543,7 +543,11 @@ function startPartReadbacks(context) {
       pending.delete(version);
       const read = (async () => {
         try {
-          if (!context.staging) context.assert();
+          // Read-only and speculative: no custody recheck here. On Windows
+          // Production that synchronous remote recheck took 42-54 s per read and
+          // stalled the uploads, so early readback was off there (Eglit,
+          // 2026-12-17). The mandatory readback asserts custody before it uses
+          // these results, and qualification rechecks again.
           const waiting = await checkPublishedPackage(entry.item, entry.manifest, context, controller.signal);
           if (controller.signal.aborted) return;
           if (waiting) pending.set(version, {...entry, due: Date.now() + 15000});
@@ -925,10 +929,9 @@ async function publishParts(plan, context, token, earlyReadbacks) {
     if (result.error) throw result.error;
     const accepted = await publishPackage(item, context, token, context.built.platform, true, result.value, custody);
     published[index] = accepted;
-    // On Windows Production a speculative poll synchronously rechecks the
-    // remote supervisor, blocking the next upload for tens of seconds. Leave
-    // every part for the bounded mandatory readback before qualification.
-    if (context.staging || process.platform !== 'win32') earlyReadbacks.add(accepted, item.manifest);
+    // Read each accepted part back while the next ones upload (every platform;
+    // speculative reads no longer recheck custody, see startPartReadbacks).
+    earlyReadbacks.add(accepted, item.manifest);
   };
   const settle = async () => {
     const outcome = await Promise.race(uploads);
