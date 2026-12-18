@@ -377,7 +377,7 @@ export async function hasCurrentCodexRegistration(storage: FileStorageManager): 
 }
 
 export async function prepareComputerUseModelConnections(storage: FileStorageManager) {
-  const { currentModelOwner } = await import('../api/src/services/provider/user-model-connections');
+  const { currentModelOwner, registerCodexPoolReads } = await import('../api/src/services/provider/user-model-connections');
   const owner = await currentModelOwner(storage);
   const registration = await storage.get<{ userId: string }>('computer-use', 'registration-owner');
   if (registration && registration.userId !== owner.ownerId) throw Error('Original Computer Use owner required');
@@ -400,19 +400,25 @@ export async function prepareComputerUseModelConnections(storage: FileStorageMan
   if (hasAntigravity) mountLocalModelConnection(owner.ownerId, 'local:antigravity',
     antigravityConnection({ command: antigravityCommand, assertOwner, lifetime: lifetime.signal }),
     lifetime.signal);
+  const recordRead = registerCodexPoolReads(storage, owner, lifetime.signal);
   mountLocalModelConnection(owner.ownerId,'local:codex',async(codexModel)=> {
     try {
       const connection = await localCodexModelConnection(owner.ownerId, assertOwner, undefined, lifetime.signal, codexModel);
+      recordRead('local:codex');
       if (current?.lifetime === lifetime) current.nativeAccountKey = connection?.account_key;
       if (connection) return connection;
     }
-    catch (error) { reportUnavailable('Codex local:codex', error); await assertOwner(); }
+    catch (error) { recordRead('local:codex', error); reportUnavailable('Codex local:codex', error); await assertOwner(); }
     return {credentialInfo:await codexCredentialInfo(PathManager.getProviderHomes().codex.configDir,assertOwner),id:'local:codex',name:'Local Codex account',kind:'local',available:false,models:[],dispatch:async()=>{throw Error('Local Codex account unavailable')}};
   },lifetime.signal);
   for (const account of imported) {
     mountLocalModelConnection(owner.ownerId,account.id,async(codexModel)=>{
-      try { const connection=await localCodexModelConnection(owner.ownerId,assertOwner,account,lifetime.signal,codexModel);if(connection)return connection; }
-      catch (error) {reportUnavailable('Codex '+account.id, error);await assertOwner();}
+      try {
+        const connection = await localCodexModelConnection(owner.ownerId, assertOwner, account, lifetime.signal, codexModel);
+        recordRead(account.id);
+        if (connection) return connection;
+      }
+      catch (error) { recordRead(account.id, error); reportUnavailable('Codex '+account.id, error); await assertOwner(); }
       return {credentialInfo:await codexCredentialInfo(account.home,assertOwner),id:account.id,name:account.name,kind:'local',available:false,models:[],dispatch:async()=>{throw Error('Codex account unavailable')}};
     },lifetime.signal);
   }

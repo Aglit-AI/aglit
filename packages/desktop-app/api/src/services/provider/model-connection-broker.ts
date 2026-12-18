@@ -5,6 +5,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { isCustomerCatalogModelId, mountCustomerModelCatalog } from './customer-model-catalog';
 import { userModelConnections, currentModelOwner } from './user-model-connections';
+import { managedPoolTiming } from './aglit-account-pool-connection';
 import { selectedConsumerVoiceConnection } from './consumer-voice-connections';
 import { validateNativeModelResponse } from '../../routers/model-connections-router';
 import { createModelConnectionRealtimeBroker } from './model-connection-realtime-broker';
@@ -249,6 +250,7 @@ async function prepareUserModelConnectionBrokerNow(storage: FileStorageManager) 
     let result: Awaited<ReturnType<typeof service.dispatch>> | undefined;
     let scopedPoolId: string | undefined;
     const receivedAt = performance.now();
+    const receivedAtMs = Date.now();
     let dispatchAt: number | undefined;
     let headersAt: number | undefined;
     let firstChunkAt: number | undefined;
@@ -342,6 +344,7 @@ async function prepareUserModelConnectionBrokerNow(storage: FileStorageManager) 
           await result.release();
           result = undefined;
           result = await service.dispatch({...request, input: recovered}, caller.signal);
+          headersAt = performance.now();
         }
         response = result.response;
       }
@@ -400,11 +403,19 @@ async function prepareUserModelConnectionBrokerNow(storage: FileStorageManager) 
     }
     finally {
       clearInterval(timer);caller.abort();res.off('close',stop);lifetime.signal.removeEventListener('abort',stop);
-      if (dispatchAt !== undefined && (process.env.NODE_ENV === 'development' || process.env.AGLIT_DEV_SOURCE_API === '1')) {
+      if (dispatchAt !== undefined) {
+        const pool = result && managedPoolTiming(result.response);
         const ms = (end?: number) => end === undefined ? -1 : Math.round(end - receivedAt);
         if (headersAt === undefined || ms(headersAt) > 1000 || ms(firstChunkAt) > 2000) {
-          console.warn('[ModelBrokerTiming]', 'team=' + Boolean(scopedPoolId), 'prepareMs=' + ms(dispatchAt),
-            'headersMs=' + ms(headersAt), 'firstChunkMs=' + ms(firstChunkAt), 'totalMs=' + ms(performance.now()));
+          // All offsets start at loopback receipt. No request or account data in installed logs.
+          if (pool) {
+            console.info('[ModelBrokerTiming]', 'receivedAtMs=' + receivedAtMs, 'prepareMs=' + ms(dispatchAt),
+              'poolMs=' + ms(pool.poolAt), 'sendMs=' + ms(pool.sentAt), 'headersMs=' + ms(headersAt),
+              'firstChunkMs=' + ms(firstChunkAt), 'totalMs=' + ms(performance.now()));
+          } else if (process.env.NODE_ENV === 'development' || process.env.AGLIT_DEV_SOURCE_API === '1') {
+            console.warn('[ModelBrokerTiming]', 'team=' + Boolean(scopedPoolId), 'prepareMs=' + ms(dispatchAt),
+              'headersMs=' + ms(headersAt), 'firstChunkMs=' + ms(firstChunkAt), 'totalMs=' + ms(performance.now()));
+          }
         }
       }
       await result?.release();

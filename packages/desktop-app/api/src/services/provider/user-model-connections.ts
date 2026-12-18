@@ -7,7 +7,7 @@ import { SystemSettingsService } from '../system-settings-service';
 import type { EmployeeManagementService } from '../agent/employee-management-service';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { customModelConnections } from './custom-model-connections';
-import { aglitAccountPoolConnections } from './aglit-account-pool-connection';
+import { AGLIT_ACCOUNT_POOL_CONNECTION_ID, aglitAccountPoolConnections } from './aglit-account-pool-connection';
 import { ModelConnectionService, localAccountHandling, type ModelAccessCredential } from '@aglit-ai/runtime-api/node/providers/model-connection-service';
 import type { RuntimeApi } from '@aglit-ai/types';
 import { readLocalModelConnections } from '@aglit-ai/runtime-api/node/providers/local-model-connections';
@@ -22,6 +22,21 @@ import { ensureModelPythonRuntime } from '../../utils/model-python-runtime';
 
 import { createTeamPoolConnection, migrateTeamAccountPool } from './team-model-account-pool';
 import {currentApplicationAuthorization} from '../user/account-server-service';
+
+// A second broker can hold a Codex refresh lock for its entire lifetime. A failed
+// two-second wait is only a scheduling hint for the same mounted pool, never a grant.
+const busyCodex = new WeakMap<FileStorageManager, {
+  ownerId: string; sessionId: string; signal: AbortSignal; retryAt: Map<string, number>;
+}>();
+export function registerCodexPoolReads(storage: FileStorageManager, owner: { ownerId: string; sessionId: string }, signal: AbortSignal) {
+  const retryAt = new Map<string, number>();
+  busyCodex.set(storage, { ownerId: owner.ownerId, sessionId: owner.sessionId, signal, retryAt });
+  return (id: string, error?: unknown) => {
+    if ((error as { code?: string } | undefined)?.code === 'AGLIT_CODEX_REFRESH_BUSY')
+      retryAt.set(id, performance.now() + 30_000);
+    else retryAt.delete(id);
+  };
+}
 
 export async function currentModelOwner(storage: FileStorageManager) {
   const application = await currentApplicationAuthorization(storage);
@@ -64,9 +79,12 @@ export async function userModelConnections(storage: FileStorageManager, expected
     }
   });
   const local = async (connectionIds?: readonly string[], codexModel?: string, options?: { deviceOnly?: boolean }) => {
-    await restoreConsumerVoiceAccounts(storage, owner, assertOwner);
+    // An exact managed grant cannot use a browser Voice profile or a custom endpoint.
+    // Keep the ordinary account lookup, owner checks and device-signed grant below.
+    const managedOnly = !options?.deviceOnly && connectionIds?.length === 1 && connectionIds[0] === AGLIT_ACCOUNT_POOL_CONNECTION_ID;
+    if (!managedOnly) await restoreConsumerVoiceAccounts(storage, owner, assertOwner);
     const accounts = await readLocalModelConnections(owner.ownerId, connectionIds, codexModel);
-    const endpoints = await customModelConnections({ assertOwner,ownerEmail:owner.email,ownerId:owner.ownerId,connectionIds,
+    const endpoints = managedOnly ? [] : await customModelConnections({ assertOwner,ownerEmail:owner.email,ownerId:owner.ownerId,connectionIds,
       readEndpoints: async () => (await container.resolve(SystemSettingsService).getSettings()).providerSettings?.customEndpoints ?? [] });
     const aglitPool = options?.deviceOnly ? [] : await aglitAccountPoolConnections({ userDataPath: storage.userDataPath, assertOwner, connectionIds });
     return [...accounts, ...endpoints, ...aglitPool];
@@ -111,7 +129,26 @@ export async function userModelConnections(storage: FileStorageManager, expected
     endpoints: async () => { await assertOwner();const endpoints=await accountModelEndpoints(storage, 'owner');await assertOwner();return endpoints; },
     local,
     teamPool: async (connectionId, requestedModel) => {
-      try { return await createTeamPoolConnection({ storage, owner, assertOwner, local: poolLocal, connectionId, readOwnerToken: async () => (await identity()).token,
+      // Browser Voice bindings have no text models. Avoid a browser account check
+      // on every text lookup and again at dispatch. Keep general and Voice discovery intact.
+      const localMembers: typeof poolLocal = async ids => {
+        if (!requestedModel || !ids) return poolLocal(ids);
+        const text = ids.filter(id => !/^local:voice:(claude|gemini):[a-f0-9]{32}$/.test(id));
+        const busy = busyCodex.get(storage);
+        if (!busy || busy.signal.aborted || busy.ownerId !== owner.ownerId || busy.sessionId !== owner.sessionId ||
+            !busy.retryAt.size || text.length < 2) return poolLocal(text);
+        const ready = text.filter(id => (busy.retryAt.get(id) ?? 0) <= performance.now());
+        if (ready.length !== text.length && ready.some(id => /^local:codex(?::[a-f0-9]{24})?$/.test(id))) {
+          const candidates = await poolLocal(ready);
+          if (!busy.signal.aborted && candidates.some(account =>
+              /^local:codex(?::[a-f0-9]{24})?$/.test(account.id) && account.available && account.shareable !== false &&
+              (account.expiresAt ?? Infinity) > Date.now() &&
+              account.models.some(model => model.provider === 'codex' && model.id === requestedModel))) return candidates;
+        }
+        // No fully admitted alternative. Keep the ordinary lock wait and error path.
+        return poolLocal(text);
+      };
+      try { return await createTeamPoolConnection({ storage, owner, assertOwner, local: localMembers, connectionId, readOwnerToken: async () => (await identity()).token,
         requestedModel, dispatchCredential, acquireNativeVoice: id => service.acquireNativeVoiceAccount(id) }); }
       catch {
         await assertOwner();
