@@ -6,10 +6,10 @@ import { createCustomerGuestConsoleRouter } from './routers/customer-guest-conso
  * server.ts
  *
  * Standalone Express server entry point for the API.
- * This can run independently of Electron with Vite HMR support.
+ * This can run independently of Electron.
  *
  * Usage:
- *   Development (with HMR): vite-node --watch src/server.ts
+ *   Development (from packages/desktop-app): pnpm dev:api
  *   Production: node dist/server.js
  */
 
