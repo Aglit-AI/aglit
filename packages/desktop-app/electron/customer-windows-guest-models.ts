@@ -1,6 +1,7 @@
 import {startOAuthProxyLibrary,parseOAuthProxyCredential} from '../../model-proxy-service/src/oauth-proxy-library';
 import { readCodexAccountModels } from '../../model-proxy-service/src/codex-account-models';
 import {readCustomerWindowsCodexImport,validateCustomerWindowsCodexCredential} from '../../host-setup-shared/src/contracts/customer-windows-codex-import';
+import {guestInferenceMaxBytes, readGuestInferenceBody} from './customer-guest-service-contract';
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
@@ -164,9 +165,10 @@ export async function createCustomerWindowsGuestModelWorker(deps:{profile:string
   const requestPath=['/v1/responses','/backend-api/codex/responses'].includes(req.url??'')?'/v1/responses':req.url==='/v1/chat/completions'?'/v1/chat/completions':null;
   if(req.method!=='POST'||!requestPath||count('x-aglit-session-id')!==1||typeof req.headers['x-aglit-session-id']!=='string'){res.writeHead(403);res.end();return;}
   phase='session-authority';
-  const sessionId=req.headers['x-aglit-session-id'];await authorize(sessionId);const chunks:Buffer[]=[];let size=0;for await(const chunk of req){size+=chunk.length;if(size>1048576){res.writeHead(413);res.end();return;}chunks.push(chunk);}
+  const sessionId=req.headers['x-aglit-session-id'];await authorize(sessionId);
+  const body=await readGuestInferenceBody(req,res);
+  if(!body)return;
   mark('session-authority-and-body');
-  const body=Buffer.concat(chunks);
   let releaseModel:(()=>void)|undefined;
   try{
   phase='model-account';releaseModel=await acquireModel(life.signal);
@@ -190,6 +192,6 @@ export async function createCustomerWindowsGuestModelWorker(deps:{profile:string
  deps.onStartupPhase?.('listen');
  starting=(async()=>{if(inference)await new Promise<void>((resolve,reject)=>{inference!.once('error',()=>reject(new Error('Windows guest model transport unavailable')));inference!.listen(0,'127.0.0.1',resolve);});})();await starting;await assertOwner();
  deps.onStartupPhase?.('ready');
- return Object.freeze({kind:'customer-windows-guest-model-worker-v1' as const,handle,close,binding:Object.freeze({installationId:owner.installationId,vmId:owner.vmId,enrollmentRevision:owner.enrollmentRevision,provider:selection.provider,accountId:selection.accountId,model:selection.model}),requestBodyDeadlineMs:15000,maxRequestBytes:1048576});
+ return Object.freeze({kind:'customer-windows-guest-model-worker-v1' as const,handle,close,binding:Object.freeze({installationId:owner.installationId,vmId:owner.vmId,enrollmentRevision:owner.enrollmentRevision,provider:selection.provider,accountId:selection.accountId,model:selection.model}),requestBodyDeadlineMs:15000,maxRequestBytes:1048576,maxInferenceBytes:guestInferenceMaxBytes});
  }catch{await close();throw new Error('Windows guest model transport unavailable');}
 }

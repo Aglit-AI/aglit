@@ -65,11 +65,42 @@ export interface CustomerGuestWorkerBinding {
 export type CustomerGuestPoolBinding = Pick<CustomerGuestWorkerBinding, 'installationId' | 'vmId' | 'enrollmentRevision'> & {
   readonly poolOnly: true;
 };
+// Responses can include a transcript and several base64 desktop screenshots.
+// Only authenticated inference POSTs get this allowance. Other routes retain
+// their existing budgets and older workers keep their advertised limit.
+export const guestInferenceMaxBytes = 16_777_216;
+
+export function rejectOversizeGuestRequest(request: IncomingMessage, response: ServerResponse, limit: number) {
+  response.writeHead(413, { 'content-type': 'application/json', 'cache-control': 'no-store', connection: 'close' });
+  response.end(JSON.stringify({ error: {
+    code: 'request_too_large', type: 'invalid_request_error',
+    message: 'This request exceeds the guest model limit of ' + (limit / 1_048_576) +
+      ' MiB. Reduce attachments or start a new chat with a shorter history.',
+  } }));
+  request.resume();
+}
+
+export async function readGuestInferenceBody(request: IncomingMessage, response: ServerResponse) {
+  let size = 0;
+  const chunks: Buffer[] = [];
+  // Preserve the response socket on early return, including chunked input.
+  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
+    size += chunk.length;
+    if (size > guestInferenceMaxBytes) {
+      rejectOversizeGuestRequest(request, response, guestInferenceMaxBytes);
+      return null;
+    }
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks, size);
+}
+
 export interface CustomerGuestModelWorker {
   kind: 'customer-mac-guest-model-worker-v1' | 'customer-windows-guest-model-worker-v1';
   readonly binding: Readonly<CustomerGuestWorkerBinding | CustomerGuestPoolBinding>;
   readonly requestBodyDeadlineMs: 15000;
   readonly maxRequestBytes: 1048576;
+  readonly maxInferenceBytes?: typeof guestInferenceMaxBytes;
   /** Settles only after stream and provider/child cleanup for this request. */
   handle(request: IncomingMessage, response: ServerResponse): Promise<void>;
   close(): Promise<void>;

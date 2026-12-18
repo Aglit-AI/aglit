@@ -15,7 +15,7 @@ import {parseOAuthProxyCredential} from '../../model-proxy-service/src/oauth-pro
 import {ensureCustomerGuestCapturePermissions} from './customer-guest-capture-permissions';
 import { createCustomerNativeBrowserAuthority } from './customer-native-browser-authority';
 import { usesCustomerDevelopmentCodexAccount } from '../api/src/services/provider/customer-development-codex-account';
-import { customerDevelopmentCodexAuthPath, parseCustomerDevelopmentCodexAuthRequest, parseCustomerDevelopmentCodexAuthTokens } from './customer-guest-service-contract';
+import { guestInferenceMaxBytes, readGuestInferenceBody, customerDevelopmentCodexAuthPath, parseCustomerDevelopmentCodexAuthRequest, parseCustomerDevelopmentCodexAuthTokens } from './customer-guest-service-contract';
 
 /** Updateable, verified guest worker ABI. The installed native supervisor admits
  * this code from its exact signed runtime generation, keeps one fixed broker,
@@ -217,8 +217,8 @@ export async function createCustomerMacGuestModelWorker(deps: {
     if (req.method === 'POST' && req.url === '/backend-api/codex/preflight') { res.writeHead(204); res.end(); return; }
     const requestPath = ['/v1/responses', '/backend-api/codex/responses'].includes(req.url ?? '') ? '/v1/responses' : req.url === '/v1/chat/completions' ? '/v1/chat/completions' : null;
     if (req.method !== 'POST' || !requestPath || count('x-aglit-session-id') !== 1 || typeof req.headers['x-aglit-session-id'] !== 'string') { res.writeHead(403); res.end(); return; }
-    const chunks: Buffer[] = []; let size = 0; for await (const chunk of req) { size += chunk.length; if (size > 1048576) throw new Error('Guest request budget exceeded'); chunks.push(chunk); }
-    const bytes = Buffer.concat(chunks);
+    const bytes = await readGuestInferenceBody(req, res);
+    if (!bytes) return;
     const sessionId = req.headers['x-aglit-session-id'];
     const dispatchPool = async () => {
       const body = JSON.parse(bytes.toString('utf8'));
@@ -272,6 +272,6 @@ export async function createCustomerMacGuestModelWorker(deps: {
     return Object.freeze({ kind: 'customer-mac-guest-model-worker-v1' as const, handle, close,
       binding: Object.freeze({ installationId: owner.installationId, vmId: owner.vmId, enrollmentRevision: owner.enrollmentRevision,
         ...(selection ? { provider: selection.provider, accountId: selection.accountId, model: selection.model }
-          : { poolOnly: true as const }) }), requestBodyDeadlineMs: 15000, maxRequestBytes: 1048576 });
+          : { poolOnly: true as const }) }), requestBodyDeadlineMs: 15000, maxRequestBytes: 1048576, maxInferenceBytes: guestInferenceMaxBytes });
   } catch(error) { await close(); if(error instanceof CustomerCodexLegacySessionError||error instanceof CustomerGrokLegacySessionError){console.warn('[CustomerGuestModelWorker] '+error.code+': '+error.message);throw error}throw new Error('Native guest models unavailable'); }
 }
