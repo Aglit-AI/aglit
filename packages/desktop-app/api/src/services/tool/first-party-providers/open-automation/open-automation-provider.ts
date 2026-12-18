@@ -211,7 +211,8 @@ export class OpenAutomationProvider implements FirstPartyToolProvider {
         : ['action', 'x_aglit_ai_tool_reason'];
       const approvalMetadata = ['x_aglit_ai_risk_score', 'x_aglit_ai_approval_request', 'x_aglit_ai_tool_approval_image'];
       if (name === 'p1_computer_use' && ['execute', 'capture', 'close', 'stop_stream'].includes(args.action)) allowed.push('device_id');
-      if ((!fill && !browserFields && !['execute', 'capture', 'focus', 'focus_window', 'start_stream', 'stop_stream', 'close', 'inspect_system_prompt', 'respond_system_prompt', 'inspect_window_structure'].includes(args.action)) ||
+      const desktopStill = name === 'p1_computer_use' && args.action === 'capture_desktop';
+      if ((!desktopStill && !fill && !browserFields && !['execute', 'capture', 'focus', 'focus_window', 'start_stream', 'stop_stream', 'close', 'inspect_system_prompt', 'respond_system_prompt', 'inspect_window_structure'].includes(args.action)) ||
         (name !== 'p1_computer_use' && ['inspect_system_prompt', 'respond_system_prompt', 'focus_window', 'inspect_window_structure'].includes(args.action)) ||
         Object.keys(args).some(key => !allowed.includes(key) && !approvalMetadata.includes(key)) ||
         (args.x_aglit_ai_risk_score !== undefined && (!Number.isInteger(args.x_aglit_ai_risk_score) ||
@@ -255,6 +256,19 @@ export class OpenAutomationProvider implements FirstPartyToolProvider {
         return { content: [{ type: 'text' as const, text: 'Native control stopped.' }], structuredContent: { success: true } };
       }
       await this.authorize(name, context);
+      if (desktopStill) {
+        context.abortSignal?.throwIfAborted();
+        const bytes = await container.resolve(WindowRecordingService).capturePrimaryDesktop(context.sessionId);
+        context.abortSignal?.throwIfAborted();
+        await this.authorize(name, context);
+        const { width, height, data, imageAssetUri } =
+          await getCodexNativeControlService().saveDesktopScreenshot(scoped, bytes);
+        const evidence = { imageAssetUri, screenshotPath: imageAssetUri, width, height, display: 'primary' };
+        return { content: [
+          { type: 'text' as const, text: `Full primary desktop: ${width}×${height} pixels. ${imageAssetUri}` },
+          { type: 'image' as const, data, mimeType: 'image/png' },
+        ], structuredContent: { success: true, ...evidence }, _meta: evidence };
+      }
       if (args.action === 'inspect_window_structure') {
         const { app_id: appId, window_id: windowId } = args;
         if (process.platform !== 'darwin') throw Error('Window structure inspection is supported only on macOS.');
@@ -559,12 +573,20 @@ export class OpenAutomationProvider implements FirstPartyToolProvider {
       const receiptPrefix = `aglit-native-capture:${randomUUID()}:`;
       const code = `(async () => { const target = ${target}; let windowName = null; if (typeof target.screenshot === "function") { await nodeRepl.emitImage(await target.screenshot()); } else { const ax = await target.getAXState({emit:false, disableDiffing:true}); windowName = /^Window: "(.*)", App:/m.exec(ax)?.[1] ?? null; await target.getScreenshot(); } nodeRepl.write(${JSON.stringify(receiptPrefix)} + JSON.stringify({tabId: typeof target.id === "string" ? target.id : null, windowName})); })()`;
       const first = await capture(code, 'Native target screenshot', context.abortSignal, args.action === 'start_stream', receiptPrefix);
-      if (first.isError) return first;
+      if (first.isError) {
+        console.warn('[OpenAutomation] Capture failed', name, args.action,
+          first.content?.find((item: any) => item.type === 'text')?.text?.slice(0, 500) || 'Native runtime returned no reason');
+        return first;
+      }
       if (!first.structuredContent?.imageAssetUri || !first.structuredContent.streamId ||
           (name === 'p1_computer_use' && !parseNativeWindowId(first.structuredContent.windowId))) {
         // Retain the native image/error in the failed audit receipt. A blank or
         // unbound frame must not appear as a successful capture or live stream.
         const diagnostics = first._meta?.evidenceDiagnostics;
+        console.warn('[OpenAutomation] Unverified capture', name, args.action, {
+          diagnostics, image: !!first.structuredContent?.imageAssetUri,
+          stream: !!first.structuredContent?.streamId, window: !!parseNativeWindowId(first.structuredContent?.windowId),
+        });
         return { ...first, isError: true,
           content: [...(first.content ?? []), { type: 'text' as const, text:
             Array.isArray(diagnostics) && diagnostics.length
@@ -595,6 +617,9 @@ export class OpenAutomationProvider implements FirstPartyToolProvider {
       return { ...first, structuredContent: { ...first.structuredContent,
         streamTransport: 'native-screenshot-frames', durationSeconds: args.duration_seconds ?? 30 } };
     } catch (error) {
+      if (['capture_desktop', 'capture', 'start_stream'].includes(args.action)) {
+        console.warn('[OpenAutomation] Capture failed', name, args.action, error instanceof Error ? error.message : String(error));
+      }
       return { content: [{ type: 'text' as const, text: error instanceof Error ? error.message : 'Native computer control failed.' }], isError: true };
     }
   }

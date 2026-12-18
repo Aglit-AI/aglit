@@ -2623,6 +2623,20 @@ export class WindowRecordingService {
   }
 
 
+  /** A single native-resolution still. Never borrow a WebRTC video session. */
+  async capturePrimaryDesktop(sessionId: string): Promise<Buffer> {
+    const display = this.screen?.getPrimaryDisplay();
+    if (!display) throw new Error('Primary display unavailable for desktop screenshot');
+    // ScreenCaptureKit takes a one-based index. Electron matches the OS display ID.
+    // Both backends need explicit pixel dimensions to avoid preview-size defaults.
+    const mac = process.platform === 'darwin';
+    return this.captureDisplayScreenshotBuffer(mac ? 1 : String(display.id), {
+      format: 'png', sessionId, nativeOwnerOnly: mac,
+      width: Math.round(display.size.width * display.scaleFactor),
+      height: Math.round(display.size.height * display.scaleFactor),
+    });
+  }
+
   getPrimaryDisplayIndex(): number {
     if (!this.screen) {
       return 1;
