@@ -28,6 +28,9 @@ import { readDocumentVisibility, useDocumentVisibility } from '../../../hooks/us
 
 import { useAttachmentStorageKey, useAttachmentStore } from '../../../stores/attachmentStore';
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
+import { useDesktopSourceDevice } from './useDesktopSourceDevice';
+import { useDesktopCoverage } from './desktopCoverage';
+import { DESKTOP_VIDEO_DEMAND, isLocalDesktop, observeChatActivity } from './desktopVideoDemand';
 import { useRemoteScopeStore } from '../../../stores/remoteScopeStore';
 import { detectMobileEmbed, hasMobileRemoteRequestAuthMaterial } from '../../../utils/mobileEmbed';
 import { reportRemoteDeviceReachable } from '../../../utils/remoteDeviceHealth';
@@ -456,7 +459,18 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
   const remoteRuntimeState = getRemoteRuntime();
   const canAttachDedicatedWebRtcViewer =
     remoteRuntimeState.enabled || isPrivateNativeRuntimeView() || isElectronDesktopContext() || shouldReconnectScopedRemoteDesktop;
+  const desktopTarget = streamType === 'desktop' && !usesAssignedDeviceMedia;
+  const sourceDevice = useDesktopSourceDevice(
+    desktopTarget && isScopedRemoteChat() && !isPrivateNativeRuntimeView() && !isElectronDesktopContext()
+  );
+  const [isNativePlayerFullscreen, setIsNativePlayerFullscreen] = useState(false);
+  const isDeviceExpanded = Boolean(isFullscreenOverride) || isNativePlayerFullscreen;
+  const selfView = desktopTarget && isLocalDesktop(sourceDevice, deviceId);
+  const behindChats = useDesktopCoverage(count =>
+    count > 0 && desktopTarget && isDeviceScopedDesktop && !isDeviceExpanded && !isPreview
+  );
   const shouldAttachDedicatedWebRtc =
+    !selfView && !behindChats &&
     canAttachDedicatedWebRtcViewer &&
     shouldUseDedicatedWebRtc &&
     (!isDeadStreamStatus || shouldReconnectScopedRemoteDesktop);
@@ -656,8 +670,6 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     });
   }, [nativeDesktopPreviewKey, nativePreviewDeviceId, streamType, inputSessionId, webRtcConnected, webRtcRemoteStream]);
 
-  const [isNativePlayerFullscreen, setIsNativePlayerFullscreen] = useState(false);
-  const isDeviceExpanded = Boolean(isFullscreenOverride) || isNativePlayerFullscreen;
   const toggleDesktopFullscreen = useCallback(() => {
     if (isNativePlayerFullscreen && document.fullscreenElement) {
       void document.exitFullscreen().catch(error => {
@@ -713,6 +725,14 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
   const takeDesktopInputControlRef = useRef<(() => void) | null>(null);
   const collaboration = useStreamCollaboration(webRtcInputReliableChannelRef.current, webRtcConnected, setDesktopInputControl);
   const voiceChannel = webRtcInputReliableChannelRef.current;
+  useEffect(() => {
+    if (!desktopTarget || !webRtcConnected || !webRtcInputReady || !voiceChannel) return;
+    return observeChatActivity(reduced => {
+      if (voiceChannel.readyState !== 'open') return;
+      try { voiceChannel.send(JSON.stringify({ type: DESKTOP_VIDEO_DEMAND, reduced })); }
+      catch { /* A replacement peer starts with the interactive profile. */ }
+    });
+  }, [desktopTarget, voiceChannel, webRtcConnected, webRtcInputReady]);
   useEffect(() => {
     if (streamType !== 'desktop' || !webRtcConnected || !collaboration.state?.roomVoice ||
         !voiceChannel || !('addEventListener' in voiceChannel) || !webRtcRemoteStream ||
@@ -1589,6 +1609,14 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
         </details>
       ) : null;
 
+  if (selfView || behindChats) {
+    return (
+      <div className="flex h-full w-full items-center justify-center bg-neutral-950 p-4 text-center text-sm text-neutral-300" role="status">
+        {selfView ? 'You’re viewing this computer. Choose another computer to see its desktop.'
+          : 'Desktop paused while chats are expanded.'}
+      </div>
+    );
+  }
   if (shouldAttachDedicatedWebRtc && !shouldAttachOwnedDedicatedWebRtc) {
     return nativeConnectionDetails;
   }

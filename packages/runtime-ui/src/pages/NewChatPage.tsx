@@ -35,6 +35,8 @@ import { StreamToolbarContext } from '@/components/chat/live-stream/useViewerBar
 import { AssignedDeviceSelectorHostContext } from '@/components/chat/live-stream/AssignedDeviceSelectorHostContext';
 import { ComposerDeviceSelector } from '@/components/chat/live-stream/ComposerDeviceSelector';
 import { StreamChatWorkspaceActions } from '@/components/chat/new-chat/StreamChatWorkspaceActions';
+import { useDesktopSourceDevice } from '@/components/chat/live-stream/useDesktopSourceDevice';
+import { isLocalDesktop } from '@/components/chat/live-stream/desktopVideoDemand';
 import { VmDisplayVisibilityContext } from '@/components/chat/live-stream/VmDisplayVisibilityContext';
 import { isDemoDesktopStreamDevice } from '@/components/chat/live-stream/remoteDesktopInputControl';
 import {
@@ -55,7 +57,6 @@ import {
   getRemoteDeviceId,
   getRemoteUserEmail,
   getRemoteSessionClientId,
-  readDesktopWebClient,
   getRemoteSessionId,
   getRemoteSessionToken,
   isRemoteAccessAuthReady,
@@ -2449,18 +2450,12 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
   // The phone's own Mini Computer loads in place like any other employee
   // desktop. e1dc8d7b04 replaced it with a tap-to-open launcher; Allen asked
   // for the embedded view back (2026-12-14).
-  // A Console opened by this computer can feed its own screen back into
-  // the browser indefinitely. Require an explicit preview only on that device.
-  const [previewClient, setPreviewClient] = React.useState<string | null>(null);
-  const desktopClient = isRemoteScopedRoute && !nativePeer && !isRemoteLaunchedDesktopView &&
-    !isPrivateNativeRuntimeView() && !isElectronDesktopContext() ? readDesktopWebClient() : null;
-  const selfPreviewClient = effectiveRemoteDeviceId && desktopClient?.previewSourceDeviceId === effectiveRemoteDeviceId
-    ? desktopClient.clientInstanceId : null;
-  React.useEffect(() => { setPreviewClient(null); }, [selfPreviewClient]);
-  const explicitView = selfPreviewClient
-    ? readDeviceViewLaunchIntent({ employeeId, deviceId: effectiveRemoteDeviceId }) : null;
-  const deferSelfPreview = Boolean(selfPreviewClient && previewClient !== selfPreviewClient &&
-    !explicitView?.fullscreen && !explicitView?.registeredDeviceId && !fullscreenLiveStreamId);
+  // Suppress automatic capture before a viewer can feed this screen back into itself.
+  const sourceDevice = useDesktopSourceDevice(
+    isRemoteScopedRoute && !nativePeer && !isPrivateNativeRuntimeView() && !isElectronDesktopContext()
+  );
+  const deferSelfPreview = isLocalDesktop(sourceDevice, effectiveRemoteDeviceId) &&
+    !readDeviceViewLaunchIntent({ employeeId, deviceId: effectiveRemoteDeviceId }).registeredDeviceId;
   const allowAutomaticDesktopPreview = !deferSelfPreview;
   const embeddedLiveStream = React.useMemo(
     () =>
@@ -5479,12 +5474,9 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                 <div className={`h-full min-h-0 w-full ${employeeConnectionPending ? 'invisible pointer-events-none' : ''}`} inert={employeeConnectionPending}>
                   {showDesktopLauncher ? (
                     <div className="flex h-full w-full items-center justify-center bg-slate-900">
-                      <button type="button"
-                        className="inline-flex items-center gap-2 rounded-full bg-white/10 px-5 py-3 text-sm font-medium text-white hover:bg-white/20 focus-visible:outline focus-visible:outline-offset-4"
-                        onClick={() => setPreviewClient(selfPreviewClient)}>
-                        <Monitor className="h-5 w-5" aria-hidden="true" />
-                        View this desktop
-                      </button>
+                      <p role="status" className="px-5 text-center text-sm text-white">
+                        You’re viewing this computer. Choose another computer to see its desktop.
+                      </p>
                     </div>
                   ) : (
                   <StreamToolbarContext.Provider value={streamToolbar}>
