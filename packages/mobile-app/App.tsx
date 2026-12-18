@@ -877,14 +877,9 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   ]);
 
   useEffect(() => {
-    void initMobileAnalytics({
-      app_version: APP_VERSION,
-      analytics_platform: Platform.OS,
-    });
-    void trackMobileEvent('mobile_app_opened', {
-      app_version: APP_VERSION,
-      analytics_platform: Platform.OS,
-    });
+    const defaults = { app_version: APP_VERSION, analytics_platform: Platform.OS };
+    // Firebase starts with collection disabled on a fresh install.
+    void initMobileAnalytics(defaults).then(() => trackMobileEvent('mobile_app_opened', defaults));
   }, []);
 
   const buildAuthHeaders = useCallback((): Record<string, string> => {
