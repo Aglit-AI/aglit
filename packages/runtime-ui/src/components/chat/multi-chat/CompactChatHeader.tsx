@@ -21,6 +21,7 @@ export type MiniChatAttention = 'approval' | 'input' | 'reply' | null;
 
 type CompactChatHeaderProps = {
   chat: MiniChatDescriptor;
+  defaultStarred?: boolean;
   density?: CompactChatHeaderDensity;
   attention?: MiniChatAttention;
   loadTaskMetadata?: boolean;
@@ -35,6 +36,7 @@ type CompactChatHeaderProps = {
 
 export function CompactChatHeader({
   chat,
+  defaultStarred,
   density = 'default',
   attention = null,
   loadTaskMetadata = true,
@@ -175,6 +177,7 @@ export function CompactChatHeader({
       <div className={isMini ? 'aglit-mini-chat-controls' : 'contents'}>
       {!isMinimizedBar && chat.sessionId ? (
         <ChatHeaderStar
+          defaultStarred={defaultStarred}
           inverted={showDarkAttention}
           title={title}
           deviceId={chat.deviceId}

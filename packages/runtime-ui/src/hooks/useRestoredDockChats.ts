@@ -239,20 +239,14 @@ export function useRestoredDockChatState(
         return (async () => {
           if (!currentRequest()) return;
           const key = miniChatIdentityKey(chat);
-          let includeFirstPage = initialPages.has(key) && !keys.has(key);
-          const cacheIdentity = includeFirstPage && chat.deviceId && accountScopeKey.startsWith('email:')
+          // Ask for the newest compact page in the same authorized request,
+          // including minimized saved chats. Rechecks of already-open scopes
+          // do not replace an active transcript with a new initial page.
+          const initialPage = initialPages.has(key);
+          let includeFirstPage = !keys.has(key) && (initialPage || chat.openReason === 'restored');
+          const cacheIdentity = initialPage && includeFirstPage && chat.deviceId && accountScopeKey.startsWith('email:')
             ? { account: accountScopeKey, deviceId: chat.deviceId, employeeId: chat.employeeId, sessionId: chat.sessionId }
             : null;
-          const cached = cacheIdentity && await Promise.race([
-            readRecentChatSnapshot(cacheIdentity),
-            waitForRestoreRetry(controller.signal, 150).then(() => null),
-          ]);
-          if (!currentRequest()) return;
-          const cachedHistory = cached && !cached.sessionContext?.__aglitPlaceholderSnapshot && cached.messages.some(message =>
-            message.role === 'assistant' && !message.hidden && message.messageType !== 'thought' &&
-            message.metadata?.isReasoning !== true && typeof message.content === 'string' && Boolean(message.content.trim())
-          ) ? cached : null;
-          if (cachedHistory) includeFirstPage = false;
           let silentReconnect = false;
           const readQueued = () => restoreReads.run(
             JSON.stringify([accountScopeKey, key, requestGeneration]),
@@ -345,6 +339,17 @@ export function useRestoredDockChatState(
                 ...history,
                 sessionContext: { ...history.sessionContext, deviceId: deviceKey },
               });
+            // Only a successful scoped metadata fallback may use a disk
+            // snapshot. A fresh page never waits for storage or reads twice.
+            const cached = !includeFirstPage && cacheIdentity && await Promise.race([
+              readRecentChatSnapshot(cacheIdentity),
+              waitForRestoreRetry(controller.signal, 150).then(() => null),
+            ]);
+            if (!currentRequest()) return;
+            const cachedHistory = cached && !cached.sessionContext?.__aglitPlaceholderSnapshot && cached.messages.some(message =>
+              message.role === 'assistant' && !message.hidden && message.messageType !== 'thought' &&
+              message.metadata?.isReasoning !== true && typeof message.content === 'string' && Boolean(message.content.trim())
+            ) ? cached : null;
             const cacheMatchesWorkspace = cachedHistory &&
               (cachedHistory.sessionContext?.workspaceId ?? null) === (conversation.sessionContext?.workspaceId ?? null);
             if (cachedHistory && !cacheMatchesWorkspace && cacheIdentity) void deleteRecentChatSnapshot(cacheIdentity);

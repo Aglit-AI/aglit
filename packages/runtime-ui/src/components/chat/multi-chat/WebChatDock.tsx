@@ -205,6 +205,30 @@ const SAVED_CHAT_STATUS_MESSAGES: Record<SavedDockChatStatus, string> = {
   unavailable: 'Couldn’t open this saved chat.',
 };
 
+// Switching computers invalidates a whole dock at once. Bound only speculative
+// transcript work. A card entering the viewport cancels its queued callback
+// and joins or starts its own protected read immediately.
+class DockHistoryReads extends IdentitySingleFlight {
+  private readonly waiting = new Map<string, () => void>();
+  private prefetching = 0;
+
+  prefetch(scope: string, read: () => Promise<void>) {
+    const start = () => {
+      this.waiting.delete(scope);
+      this.prefetching++;
+      void read().finally(() => {
+        this.prefetching--;
+        this.waiting.values().next().value?.();
+      });
+    };
+    if (this.prefetching < 2) start();
+    else this.waiting.set(scope, start);
+    return () => {
+      if (this.waiting.get(scope) === start) this.waiting.delete(scope);
+    };
+  }
+}
+
 type WebChatDockProps = {
   chats: MiniChatDescriptor[];
   /** Complete saved layout: authorization and expanded-route filtering are not open actions. */
@@ -232,7 +256,7 @@ const MiniChat = memo(function MiniChat({
   onRestore,
 }: {
   chat: MiniChatDescriptor;
-  hydrationReads: IdentitySingleFlight;
+  hydrationReads: DockHistoryReads;
   viewportRootRef: RefObject<HTMLElement | null>;
   dockViewport: ReturnType<typeof createChatDockViewport>;
   appearedChats: Set<string>;
@@ -376,6 +400,8 @@ const MiniChat = memo(function MiniChat({
     }
   }, [hasWarmHistory, hasPendingLaunch, hasAuthoritativeConversation, hydrationScopeKey]);
   const needsHistoryNow = isRuntimeInRange || hasPendingLaunch;
+  const backgroundHistory = chat.openReason === 'restored' && !needsHistoryNow &&
+    !hasFocusWithin && !isReadingHistory && !isSessionActive && !hasPendingApproval;
   const canReadHistory = isDocumentVisible && !hideAutomaticTask && (hasPendingLaunch || !minimized);
   const historyAdmission = useRef<{ scope: string; readScope: string; allowed: boolean; foreground: boolean } | null>(null);
   const pendingHistoryRead = useRef<string | null>(null);
@@ -574,9 +600,9 @@ const MiniChat = memo(function MiniChat({
       });
     };
     let handledRead = false;
-    pendingHistoryRead.current = chatReadScopeKey;
-    void hydrationReads
-      .run(hydrationScopeKey, async () => {
+    const begin = () => {
+      pendingHistoryRead.current = chatReadScopeKey;
+      return hydrationReads.run(hydrationScopeKey, async () => {
         if (!isCurrentScope() || !historyAdmission.current?.allowed) return null;
         if (launchMatchesReadScope()) launchHistoryScopeRef.current = hydrationScopeKey;
         readAttemptRef.current = hydrationAttempt;
@@ -595,7 +621,9 @@ const MiniChat = memo(function MiniChat({
           chat.deviceId,
           { revalidateAuthorization: true, ...(silentReconnect ? { silentReconnect } : {}) }
         );
-      })
+      });
+    };
+    const read = () => begin()
       .then(result => {
         if (!isCurrentScope() || !result) return;
         handledRead = true;
@@ -697,7 +725,10 @@ const MiniChat = memo(function MiniChat({
               historyAdmission.current.allowed) setHydrationAttempt(attempt => attempt + 1);
         }
       });
+    if (backgroundHistory) return hydrationReads.prefetch(hydrationScopeKey, read);
+    void read();
   }, [
+    backgroundHistory,
     hydrationScopeKey,
     chatReadScopeKey,
     accountScopeKey,
@@ -913,6 +944,8 @@ const MiniChat = memo(function MiniChat({
     >
       <CompactChatHeader
         chat={renderedChat}
+        defaultStarred={conversation && (hasWarmHistory || hasAuthoritativeConversation)
+          ? conversation.sessionContext?.defaultStarred === true : undefined}
         density="mini"
         loadTaskMetadata={isRuntimeInRange}
         attention={attention}
@@ -1036,7 +1069,7 @@ export function WebChatDock({
   const chatRevealRequest = useWebChatDockStore(state => state.chatRevealRequest);
   const acknowledgeChatReveal = useWebChatDockStore(state => state.acknowledgeChatReveal);
   // Every visible dock reads at once over the device channel; one read per chat scope.
-  const [hydrationReads] = useState(() => new IdentitySingleFlight());
+  const [hydrationReads] = useState(() => new DockHistoryReads());
   const [dockViewport] = useState(() => createChatDockViewport(readDocumentVisibility));
   const appearedChats = useMemo(() => new Set<string>(), [accountScopeKey]);
   const isDocumentVisible = useDocumentVisibility();
