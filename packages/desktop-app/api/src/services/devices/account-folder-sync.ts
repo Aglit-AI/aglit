@@ -541,14 +541,25 @@ export class AccountFolderSync {
           other.folder.role==='follow'&&other.folder.enabled&&other.folder.source&&other.folder.source.device_id!==own.deviceId);
         const source=followed?.folder.source?.device_id;
         // Only while that other source still lists the project; otherwise this record may be the real one.
-        if(!source||!this.peers.get(source)?.groups.some(group=>group.id===id&&!group.deleted))continue;
+        // Only the owner's own replicas can supersede a local source.
+        if(!source || !registry.devices.some(peer => peer.device_id === source && peer.owned) ||
+          !this.peers.get(source)?.groups.some(group=>group.id===id&&!group.deleted))continue;
         retired.add(record.folder.id);
         const batch=batchFor(record.scope);batch.folders=batch.folders.filter(folder=>folder.id!==record.folder.id);
       }
       for(const group of registry.groups){
-        if(!registry.devices.some(d=>d.device_id===group.source.device_id&&d.identity_fingerprint===group.source.identity_fingerprint))continue;
+        const issuer = registry.devices.find(d=>d.device_id===group.source.device_id&&d.identity_fingerprint===group.source.identity_fingerprint);
+        if (!issuer) continue;
         // An earlier registration can leave a second follow record for one project; keep the current one.
         const registered=records.filter(r=>r.scope.ownerId===own.ownerId&&r.folder.account_group_id===group.id&&!retired.has(r.folder.id));
+        // A teammate can introduce a new project, but an ID alone never lets
+        // that teammate rename, disable or remove another source's project.
+        if (!issuer.owned && registered.some(({folder}) =>
+          folder.role !== 'follow' || folder.team_id !== group.team_id ||
+          folder.source?.device_id !== group.source.device_id ||
+          folder.source.identity_fingerprint !== group.source.identity_fingerprint ||
+          folder.source.employee_id !== group.source.employee_id ||
+          folder.source.folder_id !== group.source.folder_id)) continue;
         const existing=registered.find(r=>r.folder.id===group.id+'.'+own.deviceId)??registered[0];
         if(group.source.device_id===own.deviceId&&!existing)continue; // Never invent a source path.
         if(group.deleted&&!existing)continue;
