@@ -54,9 +54,10 @@ function commandGroups(positionals) {
   if (group === 'pipelines') {
     if(action==='promote'&&argument&&positionals.length===3)return ['pipelines-promote',argument];
     if(action==='candidates'&&argument&&positionals.length===3)return ['pipelines-candidates',argument];
+    if(action==='hotfix'&&argument&&positionals.length===3)return ['pipelines-hotfix',argument];
     if(['deploy','cancel','retry'].includes(action)&&argument&&positionals.length===3)return ['pipelines-'+action,argument];
     if (positionals.length === 2 && ['list','init','devices'].includes(action)) return [action === 'devices' ? 'pipelines' : 'pipelines-'+action];
-    throw Error('Use aglit pipelines list, pipelines init, pipelines devices, pipelines candidates PIPELINE_ID [--to STAGE], pipelines deploy PIPELINE_ID --to STAGE [--source COMMIT], pipelines cancel PIPELINE_ID [--to STAGE] [--source COMMIT | --run RUN_ID], pipelines retry PIPELINE_ID --to STAGE [--source COMMIT | --run RUN_ID], or pipelines promote PIPELINE_ID --to STAGE [--source COMMIT] [--bypass --reason TEXT] [--rebuild].');
+    throw Error('Use aglit pipelines list, pipelines init, pipelines devices, pipelines candidates PIPELINE_ID [--to STAGE], pipelines deploy PIPELINE_ID --to STAGE [--source COMMIT], pipelines cancel PIPELINE_ID [--to STAGE] [--source COMMIT | --run RUN_ID], pipelines retry PIPELINE_ID --to STAGE [--source COMMIT | --run RUN_ID], pipelines promote PIPELINE_ID --to STAGE [--source COMMIT] [--bypass --reason TEXT] [--rebuild], or pipelines hotfix PIPELINE_ID --source FULL_COMMIT [--to LANE] [--reason TEXT].');
   }
   if (group === 'models' && action === 'accounts' && positionals.length === 2) return ['models-accounts'];
   return positionals;

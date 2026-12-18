@@ -307,5 +307,5 @@ function rootInputNeedsNativePackage(repo, source) {
     return producers.has(file);
   };
 }
-module.exports = { changedSourceNeedsNativeRelease, sourceChangesSupportRuntimeRelease, macDesktopReleaseInputs,
+module.exports = { changedSourceNeedsNativeRelease, sourceChangesSupportRuntimeRelease, desktopReleaseInputs, macDesktopReleaseInputs,
   stagingLaneNativeInputs, stagingApplicationLane, rootInputNeedsNativePackage };

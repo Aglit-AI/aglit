@@ -446,6 +446,29 @@ function createExternalNodeService(deps,options){
       saveRow(fresh);index.active=index.active.filter(id=>id!==fresh.id);save();
     }
   }
+  // Where a command step's run came from: 'hotfix' or 'normal'. A hotfix step
+  // runs first among the steps queued for this source (G2) and a hotfix Desktop
+  // Build makes only the production identity (G1, Allen 2026-12-17). One read
+  // per call; an unanswered read leaves it unknown, and after a few refusals (a
+  // controller without this read) the step is ordinary. Unknown is ordinary:
+  // a full build and the normal queue order.
+  async function readRunOrigin(row,grant){
+    if(row.kind!=='command'||row.runOrigin!==undefined||!options.executionAdapter?.readOriginCliAcceptance)return row.runOrigin;
+    const selector=Object.fromEntries(['authorizationId','pipelineId','runId','nodeKey','sourceCommit','configRevision','sourceAttemptId'].map(key=>[key,row[key]]));selector.receiptId=row.id;
+    const contract=require('./pipeline-cli-origin-acceptance.cjs');
+    try{
+      const projection=await options.executionAdapter.readOriginCliAcceptance({authorization:copy(grant),selector});
+      if(projection?.kind==='aglit-cli-origin-acceptance-v1'&&projection.pending===true)return undefined;
+      if(projection?.kind==='aglit-pipeline-origin-publication-v1'){contract.validatePublication(projection,selector);row.runOrigin=projection.hotfix===true?'hotfix':'normal';}
+      else{contract.validateRunOrigin(projection,selector);row.runOrigin=projection.hotfix?'hotfix':'normal';}
+    }catch(error){
+      if(error?.pipelineOriginReadDeferred===true||error?.pipelineControllerRequestNotSent===true)return undefined;
+      row.runOriginRefusals=(row.runOriginRefusals||0)+1;
+      if(row.runOriginRefusals>=3)row.runOrigin='normal';
+    }
+    saveRow(row);
+    return row.runOrigin;
+  }
   async function prepare(row){
     const input=row.request,verified=row.verified;let grant;try{grant=authorization(row.authorizationId);verify(grant,verified);}catch(error){row.status='failed';row.closureConfirmed=true;row.reason='Native authorization unavailable before admission';row.completedAt=instant();saveRow(row);index.active=index.active.filter(id=>id!==row.id);save();return publicReceipt(row);}
     if(deps.isDraining())return publicReceipt(row);
@@ -461,7 +484,11 @@ function createExternalNodeService(deps,options){
         // A newly queued request has not started source preparation. Preserve
         // FIFO order without letting it invalidate the owner already preparing.
         const queued=active.status==='waiting'||active.status==='preparing'&&!active.preparationStartedAt;
-        return (active.custodyReleasePending||!queued||index.active.indexOf(id)<index.active.indexOf(row.id))&&
+        // Among queued steps a hotfix goes first; it still waits for the step
+        // already running here (G2, Allen 2026-12-17).
+        const hotfix=item=>item.runOrigin==='hotfix';
+        const earlier=hotfix(active)!==hotfix(row)?hotfix(active):index.active.indexOf(id)<index.active.indexOf(row.id);
+        return (active.custodyReleasePending||!queued||earlier)&&
           (sharedSource||active.packagePath===row.packagePath)&&deps.repositoryIdentity(activeGrant.repositoryUrl)===deps.repositoryIdentity(grant.repositoryUrl);
       });
       const waitForTarget=()=>{
@@ -474,6 +501,9 @@ function createExternalNodeService(deps,options){
        }
        row.closureConfirmed=true;row.notBefore=Date.now()+30000;saveRow(row);return true;
       };
+      // Learn the run's origin before taking a place in the queue. A Desktop
+      // build, or a step that shares this runner with other steps, needs it.
+      if(row.kind==='command'&&row.runOrigin===undefined&&(desktopBuildPlatform(grant,row)||index.active.some(id=>id!==row.id)))await readRunOrigin(row,grant);
       if(waitForTarget())return publicReceipt(row);
       const repository=await deps.externalRepository(grant);
       const head=(await deps.git(repository,['rev-parse','refs/heads/'+grant.branch])).trim();
@@ -576,6 +606,11 @@ function createExternalNodeService(deps,options){
       }
       const launch=path.join(row.attemptDirectory,'launch.json');
       const snapshotPlatform=desktopBuildPlatform(grant,row);
+      // The controller may not have recorded this attempt at the first read.
+      // A Desktop build asks again now; still unknown builds both identities.
+      for(let tries=0;snapshotPlatform&&row.runOrigin===undefined&&tries<4;tries++){if(tries)await new Promise(resolve=>setTimeout(resolve,250));await readRunOrigin(row,grant);}
+      const hotfixBuild=row.runOrigin==='hotfix'&&!!snapshotPlatform;
+      if(hotfixBuild)console.log('[Pipelines] hotfix run '+row.runId+': '+row.nodeKey+' builds only the production identity');
       const snapshotBuild=!node.manualApproval&&!node.workflow&&snapshotPlatform==='win'&&process.platform==='win32';
       const admittedEnvironment=nativeEnvironment(handle.nativeEnvironment,input.sourceCommit);
       let executionContext;try{executionContext=resolveCommandContext(handle.commandContext,admittedEnvironment);}catch(error){throw Object.assign(error,{pipelineNativeExecutionNotStarted:true});}
@@ -587,7 +622,7 @@ function createExternalNodeService(deps,options){
       const supervisorEntry=fs.realpathSync(deps.supervisorPath()),supervisorEntrySha256=sha(fs.readFileSync(supervisorEntry));
       deps.atomic(launch,{supervisorEntry,supervisorEntrySha256,...(originPublication?{originPublication}:{}),token:row.token,script:node.command,...(node.shellCommand?{shellCommand:node.shellCommand}:{}),cwd,buildDirectory,cacheDirectory,stateDirectory:deps.stateRoot,runId:input.runId,sourceCommit:input.sourceCommit,configRevision:input.configRevision,
         ...((row.packagePath==='packages/cli'&&['deploy','deploy:verify-production'].includes(node.command)||publication)&&options.localSdkControlPath?{cliAcceptanceControlPath:options.localSdkControlPath}:{}),
-        ...(snapshotBuild?{desktopBuildSnapshot:true}:{}),nativeEnvironment:admittedEnvironment,commandContext:executionContext.context,logPath:path.join(row.attemptDirectory,'log.json'),receiptPath:path.join(row.attemptDirectory,'receipt.json')});
+        ...(snapshotBuild?{desktopBuildSnapshot:true}:{}),...(hotfixBuild?{hotfix:true}:{}),nativeEnvironment:admittedEnvironment,commandContext:executionContext.context,logPath:path.join(row.attemptDirectory,'log.json'),receiptPath:path.join(row.attemptDirectory,'receipt.json')});
       if(deps.isDraining())throw Object.assign(Error('Pipeline controller is draining before native execution'),{pipelineControllerDraining:true});
       delete row.originReadWait;delete row.originReadRetries;delete row.notBefore;delete row.reason;
       row.executionStarted=true;saveRow(row);

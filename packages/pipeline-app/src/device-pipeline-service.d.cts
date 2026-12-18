@@ -98,7 +98,7 @@ export interface DevicePipelineService {
   recoverInterruptedBuild(input:{pipelineId:string;runId:string;commandId:string;attemptId:string}):Promise<DevicePipelineRun>;
   requestRun(id:string,input?:{requestedBy?:string;sourceCommit?:string;requestId?:string;expectedRunId?:string|null}):Promise<DevicePipeline>;
   promoteRun(id:string,input:{runId:string;sourceCommit:string;environment:string;expectedRevision:number;requestId:string;requestedBy:string;requestedBySession?:string}):Promise<DevicePipelineRun>;
-  deployCandidate(id:string,input:{stage:string;sourceCommit:string;expectedRevision:number;requestId:string;requestedBy:string;requestedBySession?:string;bypass?:boolean;reason?:string;rebuild?:boolean}):Promise<DevicePipeline|DevicePipelineRun>;
+  deployCandidate(id:string,input:{stage:string;sourceCommit:string;expectedRevision:number;requestId:string;requestedBy:string;requestedBySession?:string;bypass?:boolean;reason?:string;rebuild?:boolean;hotfix?:boolean}):Promise<DevicePipeline|DevicePipelineRun>;
   cancelRun(id:string,runId:string,requestedBy?:PipelineCancelActor):Promise<DevicePipelineRun>;
   cancelCommand(id:string,runId:string,commandId:string,expectedAttemptId:string|null,requestedBy?:PipelineCancelActor):Promise<DevicePipelineRun>;
   setGate(id:string,stageId:string,enabled:boolean,expectedRevision?:number):Promise<DevicePipeline>;

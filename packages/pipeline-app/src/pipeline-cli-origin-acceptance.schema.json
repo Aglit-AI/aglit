@@ -912,6 +912,9 @@
         "pairedDesktop": {
           "const": true
         },
+        "hotfix": {
+          "const": true
+        },
         "kind": {
           "const": "aglit-pipeline-origin-publication-v1"
         },

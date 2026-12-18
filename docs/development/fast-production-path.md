@@ -1,8 +1,11 @@
 # Fast Production path for Dev-verified fixes
 
-Proposal, 2026-12-17. Status: **waiting for Allen's decisions** (see
-[Decisions for Allen](#decisions-for-allen)). Nothing here changes a Pipeline,
-gate or script yet.
+Proposal, 2026-12-17. Status: Allen approved **G1, G2 and G5** ("Approve G1,
+G2, G5"); G3 and G4 are not approved. G1 (hotfix run), G2 (hotfix steps first on
+runners), step 0 timings and Windows Production early readback are implemented;
+see [Hotfix runs](../agent-guidance/package-pipelines.md#hotfix-runs). G5 so far
+only logs a native-input hash on every Desktop build (`desktop-native-inputs`);
+the incremental build itself is not built yet.
 
 Goal: a small fix that is already verified in Dev reaches the Production Demo
 Team (Mac and Windows demo computers) in well under an hour after Allen approves

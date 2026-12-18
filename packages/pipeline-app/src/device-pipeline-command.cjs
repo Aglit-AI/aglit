@@ -109,7 +109,7 @@ async function supervise(file) {
     if (process.platform !== 'win32') {
       inherited.PATH = [path.dirname(context.executable), inherited.PATH].filter(Boolean).join(path.delimiter);
     }
-    for(const key of ['AGLIT_PACKAGE_CD_SOURCE_COMMIT','AGLIT_PACKAGE_CD_STATE_DIRECTORY','AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT','AGLIT_DEPLOY_CONFIG_ROOT','AGLIT_PIPELINE_RUNNER_CONFIG','AGLIT_PIPELINE_DESKTOP_RELEASE_SNAPSHOT'])delete inherited[key];
+    for(const key of ['AGLIT_PACKAGE_CD_SOURCE_COMMIT','AGLIT_PACKAGE_CD_STATE_DIRECTORY','AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT','AGLIT_DEPLOY_CONFIG_ROOT','AGLIT_PIPELINE_RUNNER_CONFIG','AGLIT_PIPELINE_DESKTOP_RELEASE_SNAPSHOT','AGLIT_PIPELINE_HOTFIX'])delete inherited[key];
     const resultFile=path.join(path.dirname(plan.receiptPath),'command-result.json');
     // The attempt owns scratch only. Package outputs, receipts and the reusable
     // source remain under their existing build and publication owners.
@@ -119,7 +119,7 @@ async function supervise(file) {
     const environment={...inherited,...plan.nativeEnvironment, AGLIT_PIPELINE_RUN_ID:plan.runId,
       AGLIT_PIPELINE_SOURCE_COMMIT:plan.sourceCommit, AGLIT_PIPELINE_CONFIG_REVISION:plan.configRevision,
       AGLIT_PIPELINE_CACHE_DIRECTORY:plan.cacheDirectory,AGLIT_PIPELINE_RESULT_FILE:resultFile,AGLIT_PIPELINE_PENDING_RESULT_VERSION:'1',
-      ...(plan.desktopBuildSnapshot===true?{AGLIT_PIPELINE_DESKTOP_RELEASE_SNAPSHOT:'1'}:{}),TMPDIR:workspace,TMP:workspace,TEMP:workspace};
+      ...(plan.desktopBuildSnapshot===true?{AGLIT_PIPELINE_DESKTOP_RELEASE_SNAPSHOT:'1'}:{}),...(plan.hotfix===true?{AGLIT_PIPELINE_HOTFIX:'1'}:{}),TMPDIR:workspace,TMP:workspace,TEMP:workspace};
     for(const key of Object.keys(environment))if(key.toUpperCase()===publicationBindingVariable)delete environment[key];
     if(plan.desktopPublicationBinding!==undefined){
       const commandPackage=path.relative(plan.buildDirectory,plan.cwd).split(path.sep).join('/');
