@@ -559,13 +559,20 @@ export function buildSystemPromptWithAssets(
   return buildSystemPromptWithAssetsInternal(agent, options);
 }
 
-/** The caller selects the Windows customer Codex scope. All policy stays verbatim. */
+/** The caller selects the resident Codex scope. Keep changing data out of launch policy. */
 export function buildCodexPromptComposition(agent: AgentConfig, options: BuildSystemPromptOptions): {
   developerInstructions: string | undefined; coldDeveloperInstructions: string | undefined; ambientContext?: CodexAmbientContext;
 } {
   const ambient: CodexPromptParts = {};
   const developerInstructions = buildSystemPromptWithAssetsInternal(agent, options, ambient);
-  return {developerInstructions, coldDeveloperInstructions: ambient.coldDeveloperInstructions, ...(ambient.localTimeZone ? {ambientContext: {localTimeZone: ambient.localTimeZone}} : {})};
+  const { localTimeZone, terminalSessionActive, coldDeveloperInstructions } = ambient;
+  return {
+    developerInstructions, coldDeveloperInstructions,
+    ...(localTimeZone || terminalSessionActive !== undefined ? { ambientContext: {
+      ...(localTimeZone ? { localTimeZone } : {}),
+      ...(terminalSessionActive !== undefined ? { terminalSessionActive } : {}),
+    } } : {}),
+  };
 }
 
 function buildSystemPromptWithAssetsInternal(
@@ -778,7 +785,14 @@ function buildSystemPromptWithAssetsInternal(
   if (openAppsSection) {
     parts.push(openAppsSection);
   }
-  if (terminalHintSection) {
+  // Opening a terminal changes session data, not the resident's tool policy.
+  // Preserve the original cold prompt, including the exact active hint.
+  const terminalPart = parts.length;
+  if (ambient && process.platform === 'darwin' && !voiceMode && hasP1TerminalTool &&
+      typeof terminalSessionActive === 'boolean') {
+    ambient.terminalSessionActive = terminalSessionActive;
+    parts.push('For an active interactive terminal, use p1_terminal (type/view) when needed. Use list to find session terminal window IDs.');
+  } else if (terminalHintSection) {
     parts.push(terminalHintSection);
   }
 
@@ -810,6 +824,10 @@ function buildSystemPromptWithAssetsInternal(
   if (ambient) {
     const fullParts = [...parts];
     if (ambient.userInfoPart !== undefined && ambient.fullUserInfo) fullParts[ambient.userInfoPart] = ambient.fullUserInfo;
+    if (ambient.terminalSessionActive !== undefined) {
+      if (terminalHintSection) fullParts[terminalPart] = terminalHintSection;
+      else fullParts.splice(terminalPart, 1);
+    }
     ambient.coldDeveloperInstructions = fullParts.join('\n\n');
   }
   return parts.join('\n\n');
