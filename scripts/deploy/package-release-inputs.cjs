@@ -281,6 +281,7 @@ const WINDOWS_INSPECTION_INPUTS=Object.freeze([
  'packages/desktop-app/api/src/utils/desktop-startup-phase.ts',
  'packages/desktop-app/api/src/utils/browser-extension-runtime.ts',
  'packages/desktop-app/electron/main.ts',
+ 'packages/desktop-app/electron/computer-use.ts',
  'packages/desktop-app/electron/computer-use-tray.ts',
  'packages/desktop-app/electron/computer-use-browser-setup.ts',
  'packages/desktop-app/electron/aglit-environment-processes.ts',
