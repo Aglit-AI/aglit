@@ -550,7 +550,6 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
         'X-Aglit-Dev-API-Origin': `http://${loopbackHost}:${serverPort}`,
         'X-Aglit-Dev-Remote-Origin': localRemoteAccessOrigin,
       } : undefined,
-      allowedHosts: true,
       open: false, // Prevent auto-opening browser since we use Electron
       // Prepare the first screen while the server starts, instead of holding
       // the browser's connection slots during dependency discovery.
