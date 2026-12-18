@@ -88,3 +88,11 @@ Important:
 ## 2) Google Search Console website workflows
 
 Use `p1_browser_use` to open Search Console, inspect the correct property, and submit or inspect URLs through its native browser APIs. Preserve the authenticated tab and capture proof of the visible outcome. The API-backed scheduled report above remains available independently of browser control.
+
+## 3) Bing and IndexNow
+
+ChatGPT search and Copilot find pages mostly through Bing, so keep aglit.ai fresh there.
+
+- Bing Webmaster Tools has the site imported from the Search Console property above, with `https://aglit.ai/sitemap.xml` submitted.
+- IndexNow key: `packages/web-app/public/<32-hex>.txt` (the file name is the key; served at `https://aglit.ai/<key>.txt`). Keep exactly one such file.
+- After a Production web deploy that adds or changes pages, run `node scripts/seo/indexnow-ping.mjs` to submit every sitemap URL plus `llms.txt`, or pass specific URLs. It refuses to run until the key file is live.
