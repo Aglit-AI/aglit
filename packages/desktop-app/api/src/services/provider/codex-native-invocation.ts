@@ -318,6 +318,7 @@ export const spawnCodexNativeInvocation = (initialOptions: CodexNativeInvocation
       // Transfer still waits for the original child close before exporting history.
       if (isFailed || released) terminate();
       else if (resident && conversation.retainsNativeProcess()) {
+        options.onProtocolTiming?.('resident-end', 0, conversation.isResidentIdle() ? 'idle' : 'busy');
         const completedTurn = turn, completedOptions = options;
         void completedTurn.complete().then(() => {
           if (turn === completedTurn && conversation.isResidentIdle()) return completedOptions.onResidentIdle?.();

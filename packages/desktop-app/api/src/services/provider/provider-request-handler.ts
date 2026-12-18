@@ -4058,17 +4058,16 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         delegationAgents: delegationAgents.length > 0 ? delegationAgents : null,
         openStreams,
       };
-      // Packaged Windows Desktop was restarting Codex on every text turn.
-      // Use the same single idle owner as the guest for ordinary managed chats.
-      // Imported native history, Voice and the other platforms keep their own
-      // lifetimes. The process manager still requires an exact launch match
-      // and a fresh turn grant before submitting any reattached input.
+      // Installed Mac and Windows Computer Use can keep one idle owner for
+      // managed text chats. Reattachment still requires an exact launch match
+      // and a fresh turn grant. Voice and imported native history keep their own lifetimes.
       const selectedNativeHistory = nativeHistoryRequestBinding(req, actualSessionId);
-      const windowsDesktopText = process.platform === 'win32' && process.argv.includes('--computer-use') &&
+      const managedDesktopText = (process.platform === 'darwin' || process.platform === 'win32') &&
+        process.argv.includes('--computer-use') &&
         effectiveProviderForAgent === 'codex' && voiceMode !== true &&
         !selectedNativeHistory?.scope.nativeExecution &&
         !hiddenInvocation && isSubInvocation !== true && !isPrewarmInvocation;
-      const residentOwnerAllowed = usesResidentCodexOwner() || nativeVoicePreparation || windowsDesktopText;
+      const residentOwnerAllowed = usesResidentCodexOwner() || nativeVoicePreparation || managedDesktopText;
       if (agentConfig && residentOwnerAllowed &&
           !hiddenInvocation && isSubInvocation !== true && !isPrewarmInvocation) {
         const composed = buildCodexPromptComposition(agentConfig, promptOptions);
@@ -5024,7 +5023,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                   return;
                 }
                 resourcesCleaned = true;
-                if (kind !== 'turn' || invocationHandle.isResidentIdle?.() !== true) {
+                if (kind !== 'turn') {
                   unregisterProviderInvocation(registryStreamId, { persist: false });
                 }
               };
@@ -5659,11 +5658,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               invocationHandle.onExit((code: number | null, signal: NodeJS.Signals | null) =>
                 completeAttempt(code, signal, 'process')
               );
-              invocationHandle.onTurnCompleted?.(() => {
-                if (invocationHandle.isResidentIdle?.() === true) {
-                  return completeAttempt(null, null, 'turn');
-                }
-              });
+              // Each resident turn has its own one-shot completion channel. A
+              // concurrent transcript read may temporarily prevent reuse but
+              // must never discard the only completion for this request.
+              invocationHandle.onTurnCompleted?.(() => completeAttempt(null, null, 'turn'));
 
               // Handle process error
               const onInvocationError = (error: Error) => {
