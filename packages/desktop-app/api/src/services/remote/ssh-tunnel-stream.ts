@@ -6,6 +6,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { launchWindowsSshd, reserveWindowsSshPort, windowsOpenSshBinary, windowsPrivateSshDirectory } from './windows-ssh';
+import { startWindowsSshExec } from './windows-ssh-exec';
 
 export const SSH_CHUNK_BYTES = 16384;
 const MAX_BUFFER_BYTES = 256 * 1024;
@@ -60,6 +61,7 @@ type Entry = {
   project?: ProjectShareSession;
   rawProjectStream?: true;
   pendingSshd?: { peer: net.Socket; config: string };
+  windowsExec?: { username: string; publicKey: string; key: string };
   pendingWindowsSshd?: string;
   id: string; binding: string; directory?: string; socket?: net.Socket; child?: ChildProcess;
   closed: boolean; output: Buffer; touched: number;
@@ -87,7 +89,7 @@ type StreamCloseCause = 'relay-error' | 'relay-close' | 'invalid-frame' | 'strea
 type TunnelCloseCause = StreamCloseCause | 'idle' | 'authorization' | 'share-exit' | 'requested';
 
 /** Each authenticated viewer session prepares one
- * native sshd over a local TCP socket (macOS auditing requires a socket, not pipes).
+ * SSH endpoint over a local TCP socket (macOS auditing requires a socket, not pipes).
  * The listener exists only during the local handoff and never binds a LAN address.
  */
 export class SshTunnelStreams {
@@ -95,8 +97,8 @@ export class SshTunnelStreams {
   private readonly closing = new Map<string, { binding: string; pending: Promise<void> }>();
   constructor(private readonly profile: string) {}
 
-  async open(binding: string, publicKey: string, assertCurrent: () => Promise<void>, purpose?: 'smb3', openProject?: () => Promise<ProjectShareSession>) {
-    if (purpose !== undefined && purpose !== 'smb3') throw Error('Invalid private SSH purpose');
+  async open(binding: string, publicKey: string, assertCurrent: () => Promise<void>, purpose?: 'smb3' | 'exec', openProject?: () => Promise<ProjectShareSession>) {
+    if (purpose !== undefined && purpose !== 'smb3' && purpose !== 'exec') throw Error('Invalid private SSH purpose');
     if (!sshHostingSupported()) throw Error('Aglit SSH hosting requires Windows or a non-root macOS process.');
     if (!/^ssh-ed25519 [A-Za-z0-9+/]{68}$/.test(publicKey)) throw Error('Invalid SSH public key');
     let openedId: string | undefined;
@@ -133,7 +135,8 @@ export class SshTunnelStreams {
       ].join('\n') + '\n', { mode: 0o600 });
       execFileSync(sshd, ['-t', '-f', config], { timeout: 5000, stdio: 'ignore', windowsHide: true });
       await assertCurrent();
-      if (!windows) {
+      const windowsExec = windows && purpose === 'exec' ? { username, publicKey, key } : undefined;
+      if (!windows || windowsExec) {
         let accept!: () => void;
         const accepted = new Promise<void>(resolve => { accept = resolve; });
         server = net.createServer({ pauseOnConnect: true }, peer => {
@@ -152,7 +155,7 @@ export class SshTunnelStreams {
       }
       const id = randomUUID();
       const entry: Entry = { id, binding, directory, socket, pendingSshd: peerSocket && { peer: peerSocket, config },
-        pendingWindowsSshd: windows ? config : undefined,
+        windowsExec, pendingWindowsSshd: windows && !windowsExec ? config : undefined,
         project, closed: false, output: Buffer.alloc(0), touched: Date.now(), authorizedAt: Date.now(),
         assertCurrent: async () => { await assertCurrent(); await project?.assertCurrent(); }, checking: false, timer: undefined! };
       this.observe(entry);
@@ -245,7 +248,11 @@ export class SshTunnelStreams {
     try {
       await entry.assertCurrent();
       if (this.entries.get(id) !== entry || entry.closed) throw Error('SSH stream unavailable');
-      if (entry.pendingWindowsSshd) {
+      if (entry.windowsExec && entry.pendingSshd) {
+        const { key, username, publicKey } = entry.windowsExec;
+        startWindowsSshExec(entry.pendingSshd.peer, key, username, publicKey, entry.assertCurrent,
+          child => { entry.child = child; });
+      } else if (entry.pendingWindowsSshd) {
         const port = await reserveWindowsSshPort();
         if (this.entries.get(id) !== entry || entry.closed) throw Error('SSH stream unavailable');
         const { child, ready } = launchWindowsSshd(entry.pendingWindowsSshd, port);

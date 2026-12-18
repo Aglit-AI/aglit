@@ -104,6 +104,7 @@ const externalModules = [
   'electron',
   'original-fs',
   'better-sqlite3',
+  'cpu-features', // Optional ssh2 native add-on may be present in older workspaces.
   '@roamhq/wrtc',
   'fsevents',
   'get-windows',

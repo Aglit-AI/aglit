@@ -40,23 +40,33 @@ async function sshCommand(control, command, values, question, input, authenticat
       !port || share !== undefined || user !== undefined)) throw Error('Use --smb-project PROJECT_ID with --smb-port PORT');
   if (windows && (projectId !== undefined || share !== undefined))
     throw Error('SSH-based SMB mounting requires macOS. On Windows, use project Sync to mount a registered project.');
+  const tty = process.stdin.isTTY && (!values.command || values.tty);
   const endpoint = {
     device_id: command,
     ...(projectId ? { project_id: projectId } : {}),
     ...(foreground ? { foreground: 'true' } : {}),
-    ...(port === undefined ? {} : { purpose: 'smb3' }),
+    ...(port !== undefined ? { purpose: 'smb3' } : values.command && !tty ? { purpose: 'exec' } : {}),
   };
-  let connection = await control('ssh-connect', { ...endpoint, ...authentication });
+  const connect = async auth => {
+    try { return await control('ssh-connect', { ...endpoint, ...auth }); }
+    catch (error) {
+      // An older local Desktop validates the purpose before contacting a peer.
+      if (endpoint.purpose !== 'exec' || error.message !== 'A registered SSH device and valid challenge are required') throw error;
+      delete endpoint.purpose;
+      return control('ssh-connect', { ...endpoint, ...auth });
+    }
+  };
+  let connection = await connect(authentication);
   // A revoked viewer grant is replaced before the destination can issue a
   // challenge for the new client. Retry that admission once on an explicit open.
   if (connection.authentication_required && !connection.challenge_id && foreground && !authentication) {
-    connection = await control('ssh-connect', endpoint);
+    connection = await connect();
   }
   if (connection.authentication_required) {
     if (!question || !connection.challenge_id) throw Object.assign(Error(projectId ? 'Enter the Remote Access code in project Sync settings.' : 'Open SSH interactively to verify the destination computer.'), { challengeId: connection.challenge_id, consoleUrl: connection.console_url });
     const code = (await question('Remote Access security code shown on the target computer: ')).trim();
     if (!/^[0-9]{4,12}$/.test(code)) throw Error('Numeric security code required');
-    connection = await control('ssh-connect', { ...endpoint, challenge_id: connection.challenge_id, code });
+    connection = await connect({ challenge_id: connection.challenge_id, code });
   }
   if (connection.authentication_required || !/^[a-f0-9-]{36}$/.test(connection.tunnel_id ?? '')) throw Error('SSH authentication did not complete');
   // ProxyCommand is interpreted by the local OpenSSH shell. Quote fixed local
@@ -82,7 +92,7 @@ async function sshCommand(control, command, values, question, input, authenticat
     args.push('-N', '-T', '-o', 'ExitOnForwardFailure=yes', '-L', `127.0.0.1:${port}:127.0.0.1:${projectId ? projectMount.port : 445}`);
   } else {
     args.push('-o', 'ClearAllForwardings=yes');
-    if (process.stdin.isTTY && (!values.command || values.tty)) args.push('-t');
+    if (tty) args.push('-t');
   }
   args.push(connection.username + '@' + connection.host);
   if (values.command) args.push(values.command);

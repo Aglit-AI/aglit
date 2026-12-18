@@ -34,6 +34,8 @@ allowBuilds:
   open-computer-use: false
   protobufjs: true
   sharp: true
+  # Only the portable SSH implementation is bundled. No native CPU probe or crypto addon.
+  ssh2: false
   tree-sitter-bash: true
   workerd: true
 workspaceConcurrency: 1
@@ -46,6 +48,8 @@ linkWorkspacePackages: true
 preferWorkspacePackages: true
 injectWorkspacePackages: true
 overrides:
+  'ssh2>cpu-features': '-'
+  'ssh2>nan': '-'
   '@simplewebauthn/server>@peculiar/asn1-schema': 2.11.1
   '@peculiar/x509@1.14.3>@peculiar/asn1-schema': 2.11.1
   '@excalidraw/excalidraw>@radix-ui/react-tabs': 1.1.21
