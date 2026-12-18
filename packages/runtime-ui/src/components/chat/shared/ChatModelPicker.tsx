@@ -312,7 +312,19 @@ function ChatModelFieldsContent({ value, defaults, disabled, forReassignment, on
         ...(selected.provider === provider && value?.reasoningEffort ? { reasoningEffort: value.reasoningEffort } : {}) });
     } else if (!nextKey) void save({});
   };
-  const selectEffort = (effort: string) => void save({ ...value, reasoningEffort: normalizeProviderReasoningEffort(effort) ?? undefined });
+  const selectEffort = (effort: string) => {
+    const reasoningEffort = normalizeProviderReasoningEffort(effort) ?? undefined;
+    // The picker shows the employee's model as selected before anyone picks one. Saving only
+    // the effort blanks the chat's model, and the computer's catalog default (gpt-6-luna on
+    // Agle's pool) then runs instead of the model shown. Save the shown model with the effort.
+    const shown = !value?.chatModel && !forReassignment && defaultModel
+      ? options.filter(option => option.available && option.provider === provider && option.model === defaultModel)
+      : [];
+    const pinned = shown.find(option => option.local && option.pool) ?? shown.find(option => option.pool) ??
+      shown.find(option => option.local) ?? shown[0];
+    void save(pinned ? { chatProvider: pinned.provider, chatModel: pinned.model, chatEndpointId: pinned.accountId,
+      useModelProxy: pinned.useModelProxy, reasoningEffort } : { ...value, reasoningEffort });
+  };
   const status = connectionPending ? <p role="status">Connect to this computer to load its account models.</p> :
     loading ? <p role="status">Loading account models…</p> : failed || !data ?
     <p role="status">{options.some(option => option.available) ? 'Showing available models. Could not refresh the full list.' : `Could not load account models${reason ? `: ${reason}` : '.'}`} <button type="button" className="underline" onClick={retry}>Retry</button></p> :
