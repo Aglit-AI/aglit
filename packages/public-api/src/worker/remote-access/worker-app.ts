@@ -1,6 +1,9 @@
 import { isSameHostedEnvironmentOrigin } from '../../auth/deployment';
 import { proxyAccountFolderExchange } from './account-folder-sync-proxy';
-import { isPrivateFolderSyncOperation, folderSyncExchangeTimeoutMs, permitsSignedPeerRequest } from './private-folder-sync-policy';
+import {
+  isPrivateFolderSyncOperation, folderSyncExchangeTimeoutMs, isProjectTunnelRequest,
+  permitsSignedPeerRequest, usesHostedProjectRelay,
+} from './private-folder-sync-policy';
 import { isPrivateSshStream, isPrivateSshOperation, mayOpenPrivateSsh } from './private-ssh-policy';
 import { permitsPrivateSshTransport } from './private-device-transport';
 import { enrolledComputerIdentity } from '../computer-identity';
@@ -1223,10 +1226,19 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
     const empty = { deviceId: null, workspaceId: null, selectedDevice: null, selectedRecord: null, visibleDevices: [], allowedDeviceIds: [] };
     const env = getRemoteEnv(c);
     const ownerOnlySsh = isPrivateSshOperation(inputs.pathname) || isPrivateFolderSyncOperation(inputs.pathname);
+    const projectRequest = ownerOnlySsh && isProjectTunnelRequest(new URL(c.req.url));
+    let relayProject = false;
     if (ownerOnlySsh) {
+      const targetId = inputs.target.deviceId;
       let privateTransport = false;
-      try { privateTransport = permitsPrivateSshTransport(env, inputs.target.deviceId || ''); } catch { /* Invalid transport stays denied. */ }
-      if (!privateTransport || principal.kind !== 'human' || principal.mechanism === 'impersonation')
+      try {
+        privateTransport = permitsPrivateSshTransport(env, targetId || '');
+        // An explicit target must pass authorizeDevice below, even for the computer's owner.
+        relayProject = projectRequest && !!targetId && inputs.target.deviceSource === 'query' &&
+          inputs.claims.deviceIds.length === 1 && inputs.claims.deviceIds[0] === targetId &&
+          usesHostedProjectRelay(env, targetId);
+      } catch { /* Invalid transport stays denied. */ }
+      if ((!privateTransport && !relayProject) || principal.kind !== 'human' || principal.mechanism === 'impersonation')
         return c.json({ error: 'private_ssh_owner_required' }, 403);
     }
     if (principal.kind === 'public' || principal.kind === 'handler-capability') return empty;
@@ -1283,6 +1295,10 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
           }
           signedPeer = true;
         }
+        if (relayProject && !signedPeer) {
+          deniedScope = 'computer_scope';
+          return false;
+        }
         if (decisions.has(deviceId)) return decisions.get(deviceId)!;
         // Every allowed computer needs its record. Read it alongside the ownership and team
         // checks instead of after them; it is used only once those checks allow the computer.
@@ -1294,8 +1310,7 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
         const ownedDevice = identity?.ownerUserId === userId ? owned?.devices?.find(device =>
           remoteDeviceIdsMatch(device.deviceId, deviceId) && device.enabled !== false) : undefined;
         // A computer session reaches a teammate's computer only through the signed peer policy above.
-        const projectTunnel = signedPeer && isPrivateSshOperation(inputs.pathname) &&
-          new URL(c.req.url).searchParams.get('projectOnly') === '1';
+        const projectTunnel = signedPeer && projectRequest;
         const shared = (!sessionComputerId || signedPeer) && (!ownerOnlySsh || projectTunnel) && !ownedDevice && (catalogPolicy ? catalogPolicy.has(deviceId) :
           (await teamAccess.devices([deviceId])).has(deviceId));
         if (!ownedDevice && !shared) { decisions.set(deviceId, false); return false; }
@@ -1306,7 +1321,8 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
         decisions.set(deviceId, allowed);
         if (allowed) {
           if (ownedDevice) ownerDevices.add(deviceId);
-          if (shared && projectTunnel && isPrivateSshStream(inputs.pathname)) signedProjectStreamDeviceId = deviceId;
+          if ((shared || relayProject) && projectTunnel && isPrivateSshStream(inputs.pathname))
+            signedProjectStreamDeviceId = deviceId;
           devices.set(deviceId, device!);
           records.set(deviceId, record!);
         }

@@ -3,8 +3,19 @@ import { remoteRequestProofData, requestProofExpiry } from '@aglit-ai/crypto/req
 import { isRemoteSessionEncryptedPayload } from '@aglit-ai/crypto/remote-session-crypto';
 import { enrolledComputerIdentities } from '../computer-identity';
 import type { RemoteChatEnv } from './contracts';
+import { hostedRelaySelected } from './hosted-relay-routing';
 import { permitsPrivateSshTransport } from './private-device-transport';
 import { currentSharedDeviceTeam } from './team-device-access';
+
+export function isProjectTunnelRequest({ pathname, searchParams }: URL): boolean {
+  return (pathname === '/remote-access/api/ssh/open' || pathname === '/remote-access/api/ssh/close' ||
+    pathname === '/remote-access/api/ssh/stream') &&
+    searchParams.getAll('projectOnly').length === 1 && searchParams.get('projectOnly') === '1';
+}
+
+export function usesHostedProjectRelay(env: RemoteChatEnv, targetId: string): boolean {
+  return Boolean(env.AGLIT_HOSTED_RELAY) && hostedRelaySelected(env, targetId);
+}
 
 /** A computer session alone never authorizes another device. Only relay a sealed
  * request proved by the enrolled computer itself. The destination still checks
@@ -38,11 +49,12 @@ export async function permitsSignedPeerRequest(
   const reassignment = url.pathname === '/remote-access/api/models/task-reassignments';
   const employeeRoute = agentList || Boolean(agentToolEmployee) || reassignment;
   const stream = url.pathname === '/remote-access/api/ssh/stream';
-  const tunnel = stream || url.pathname === '/remote-access/api/ssh/open' || url.pathname === '/remote-access/api/ssh/close';
-  const projectTunnel = tunnel && query.getAll('projectOnly').length === 1 && query.get('projectOnly') === '1';
+  const projectTunnel = isProjectTunnelRequest(url);
 
   try {
-    if (!permitsPrivateSshTransport(env, targetId)) return deny('private_transport');
+    // A relay-only source needs the signed enrollment handshake and catalog before a mount.
+    const relayProject = (bootstrap || catalog || projectTunnel) && usesHostedProjectRelay(env, targetId);
+    if (!relayProject && !permitsPrivateSshTransport(env, targetId)) return deny('private_transport');
     const version = stream ? query.get('_v') : request.headers.get('x-aglit-request-version');
     const timestamp = stream ? query.get('_ts') : request.headers.get('x-aglit-request-timestamp');
     const nonce = stream ? query.get('_nonce') : request.headers.get('x-aglit-request-nonce');
@@ -65,7 +77,7 @@ export async function permitsSignedPeerRequest(
         stream !== (request.headers.get('upgrade')?.toLowerCase() === 'websocket') ||
         query.get('deviceId') !== targetId ||
         (bootstrap && request.headers.get('x-aglit-bootstrap-version') !== '2')) return deny('route_or_method');
-    const keys = ['deviceId', ...(tunnel ? ['projectOnly'] : []), ...(agentToolEmployee ? ['employeeId'] : []),
+    const keys = ['deviceId', ...(projectTunnel ? ['projectOnly'] : []), ...(agentToolEmployee ? ['employeeId'] : []),
       ...(stream ? ['tunnel_id', '_v', '_nonce', '_ts', '_sig'] : [])];
     if ([...query.keys()].length !== keys.length || keys.some(key => !query.get(key))) return deny('query_shape');
     if (agentToolEmployee && decodeURIComponent(agentToolEmployee) !== query.get('employeeId')) return deny('employee_mismatch');
