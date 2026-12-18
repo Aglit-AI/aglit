@@ -1,4 +1,4 @@
-import { ChatSurfaceVisibleContext } from './VmDisplayVisibilityContext';
+import { ChatSurfaceVisibleContext, useStreamDocumentVisibility } from './VmDisplayVisibilityContext';
 import { AssignedDeviceIcon } from './CurrentDevicePill';
 import { deviceDesktopPreviewSource } from './deviceDesktopPreview';
 import {
@@ -29,7 +29,6 @@ import {
   streamMatchesTargetTuple,
   useLiveStreamStore,
 } from '../../../stores/liveStreamStore';
-import { useDocumentVisibility } from '../../../hooks/useDocumentVisibility';
 import { useRemoteScopeStore } from '../../../stores/remoteScopeStore';
 import { useRemoteBootstrapStore } from '../../../stores/remoteBootstrapStore';
 import { selectScopedConversation, useSessionConversationStore } from '../../../stores/sessionConversationStore';
@@ -213,7 +212,7 @@ let deferredStreamFrameObserver: IntersectionObserver | undefined;
 // Observe the card, not just its image. A clipped card must release its
 // terminal, live surface and frame loaders while retaining its scroll slot.
 function usePreviewVisibility() {
-  const documentVisible = useDocumentVisibility();
+  const documentVisible = useStreamDocumentVisibility();
   const surfaceVisible = useContext(ChatSurfaceVisibleContext);
   const [inView, setInView] = useState(() => typeof IntersectionObserver === 'undefined');
   const cardRef = useCallback((card: HTMLDivElement | null) => {

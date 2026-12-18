@@ -9,7 +9,9 @@ import { nativeBrowserUi as p1_browserTools, nativeComputerUi as p1_desktopTools
 import { useTypedTranslation } from '@/i18n';
 
 import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { ChatSurfaceVisibleContext, VmDisplayVisibilityContext } from './VmDisplayVisibilityContext';
+import {
+  ChatSurfaceVisibleContext, useStreamDocumentVisibility, VmDisplayVisibilityContext,
+} from './VmDisplayVisibilityContext';
 
 import {
   type LiveStream,
@@ -181,7 +183,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
 ) {
   const { visible } = useContext(VmDisplayVisibilityContext);
   const surfaceVisible = useContext(ChatSurfaceVisibleContext);
-  const documentVisible = useDocumentVisibility();
+  const documentVisible = useStreamDocumentVisibility();
   return visible && surfaceVisible && documentVisible ? <VisibleWebRTCLiveStreamWindow {...props} /> : null;
 });
 
