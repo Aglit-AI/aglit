@@ -188,6 +188,9 @@ async function sealWindowsBuild(source, scope) {
     sourceRoot: root, sourceCommit: source, platform, scope,
   });
   if (receiptCustody.sourceHead(root) !== source) throw Error('Desktop Pipeline build source changed while sealing');
+  // Both identities retain their sealed evidence. Only the final seal reports
+  // the paired result, so Windows never has to replace the stable child's file.
+  if (scope === 'default' && process.env.AGLIT_DESKTOP_PAIRED_RESULT === 'staging') return;
   writePipelineResult(evidence);
 }
 async function main() {
@@ -263,14 +266,15 @@ async function main() {
     // output folder, so Staging never reads production bytes. Both finish before
     // the Windows staging seal, so nothing writes after it.
     if (receiptCustody.sourceHead(root) !== source) throw Error('Desktop Pipeline build source changed');
+    const reportStaging = platform === 'win' && process.env.AGLIT_PIPELINE_DESKTOP_RELEASE_SNAPSHOT === '1';
     for (const child of [['build-staging'], ['build', '--channel', 'stable']]) {
       execFileSync(process.execPath, [__filename, ...child], {
         cwd: path.dirname(__dirname), stdio: 'inherit', windowsHide: true,
+        env: { ...process.env, AGLIT_DESKTOP_PAIRED_RESULT: reportStaging ? 'staging' : undefined },
       });
       if (receiptCustody.sourceHead(root) !== source) throw Error('Desktop Pipeline build source changed');
     }
-    if (platform === 'win' && process.env.AGLIT_PIPELINE_DESKTOP_RELEASE_SNAPSHOT === '1')
-      await sealWindowsBuild(source, 'staging');
+    if (reportStaging) await sealWindowsBuild(source, 'staging');
     return;
   }
   if (action === 'build') {

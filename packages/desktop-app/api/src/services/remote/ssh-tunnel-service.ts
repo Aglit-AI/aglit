@@ -71,7 +71,11 @@ export class SshTunnelService {
       for (const value of this.outgoing.values()) if (!value.busy && Date.now() - value.touched > 30_000) void this.closeOutgoing(value.id);
     }, 1000); timer.unref();
   }
-  private async owner() {
+  private async owner(projectOnly = false) {
+    if (projectOnly && process.env.AGLIT_LOCAL_GUEST === '1') {
+      const {hasMacGuestProjectControl} = await import('../sdk/computer-use-control');
+      if (hasMacGuestProjectControl()) return currentModelOwner(this.storage);
+    }
     if (!process.argv.includes('--computer-use') || process.env.AGLIT_LOCAL_GUEST === '1')
       throw Error('SSH requires a personal Computer Use installation');
     return currentModelOwner(this.storage);
@@ -118,13 +122,16 @@ export class SshTunnelService {
         throw Error(`SSH owner registration unavailable (HTTP ${status})`);
       devices = await read(true);
     }
-    const current = await this.owner();
+    const current = await currentModelOwner(this.storage);
     if (current.ownerId !== owner.ownerId || current.sessionId !== owner.sessionId || current.email !== owner.email) throw Error('SSH account changed');
     // The shared read already drops disabled and local-only computers.
     return new Set<string>(devices.filter(device => device.owned === true).map(device => device.deviceId));
   }
   async status() {
-    const owner = await this.owner();
+    return this.connectionStatus(false);
+  }
+  private async connectionStatus(projectOnly: boolean) {
+    const owner = await this.owner(projectOnly);
     const settings = await container.resolve(SystemSettingsService).getSettings();
     let fingerprint: string | null = null;
     if (settings.enableAnywhereAccess) fingerprint = (await readRemoteDeviceIdentity(this.storage.userDataPath)).fingerprint;
@@ -165,7 +172,7 @@ export class SshTunnelService {
     return describeSshAccess(data.devices);
   }
   async assertIncoming(email: string, token: string, expectedSession?: string, projectOnly = false) {
-    const owner = await this.owner();
+    const owner = await this.owner(projectOnly);
     const settings = await container.resolve(SystemSettingsService).getSettings();
     if (!sshHostingSupported() || !settings.enableAnywhereAccess || (!projectOnly && email !== owner.email)) throw Error('SSH owner access denied');
     if (!settings.remoteAccessDeviceId) throw Error('SSH registered device required');
@@ -245,7 +252,8 @@ export class SshTunnelService {
     return await this.connectPrepared(input);
   }
   private async connectPrepared(input: { device_id: string; identity_fingerprint?: string; challenge_id?: string; code?: string; purpose?: 'smb3'; project_id?: string; foreground?: 'true' }) {
-    const owner = await this.owner(), status = await this.status();
+    const projectOnly = input.purpose === 'smb3' && Boolean(input.project_id);
+    const owner = await this.owner(projectOnly), status = await this.connectionStatus(projectOnly);
     if (!status.enabled || !status.available) throw Error('Enable Anywhere Access before using private SSH');
     const localDeviceId = status.device_id;
     if (!localDeviceId) throw Error('SSH local registered device required');
@@ -255,12 +263,12 @@ export class SshTunnelService {
     const fingerprint = trustedSshFingerprint(input.device_id, team?.computers ?? []);
     if (input.identity_fingerprint !== undefined && input.identity_fingerprint !== fingerprint)
       throw Error('SSH target identity changed');
-    const refreshed = await this.owner();
+    const refreshed = await this.owner(projectOnly);
     if (refreshed.ownerId !== owner.ownerId || refreshed.sessionId !== owner.sessionId ||
         refreshed.email !== owner.email) throw Error('SSH account changed during identity resolution');
     const endpoint = { device_id: input.device_id, identity_fingerprint: fingerprint };
     const identity = async (requireEnabled: boolean) => {
-      const current = await this.owner();
+      const current = await this.owner(projectOnly);
       if (current.ownerId !== owner.ownerId || current.sessionId !== owner.sessionId || current.email !== owner.email)
         throw Error('SSH account or Anywhere Access changed');
       if (requireEnabled) {
