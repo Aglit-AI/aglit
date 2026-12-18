@@ -125,9 +125,13 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
     const {registry, record} = await sync.account.admission(args.project_id, {
       foreground, authentication,
       checkRecord: candidate => {
-        if (candidate.scope.ownerId !== owner.ownerId || candidate.scope.employeeId !== employeeId ||
-            (candidate.folder.team_id && candidate.folder.team_id !== teamId && candidate.folder.team_id !== personalTeam) ||
-            memberTeam && candidate.folder.team_id !== memberTeam) throw Error('Project is outside the selected employee or team');
+        // As in the listing, a member may omit team_id. The verified enrollment sets the scope.
+        const folderTeam = candidate.folder.team_id;
+        const teamMatches = isOwner
+          ? !folderTeam || folderTeam === teamId || folderTeam === personalTeam
+          : !!memberTeam && folderTeam === memberTeam;
+        if (candidate.scope.ownerId !== owner.ownerId || candidate.scope.employeeId !== employeeId || !teamMatches)
+          throw Error('Project is outside the selected employee or team');
       },
     }).catch((error: unknown) => {
       if (!needsProjectPairing(error)) throw error;
