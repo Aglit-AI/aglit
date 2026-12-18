@@ -211,8 +211,9 @@ export function createComputerUseUpdateControl(deps: {
   };
   const readiness = async () => {
     const drain = await deps.drain();
-    const syncing = process.env.NODE_ENV === 'development' && Boolean(deps.installation.sourceRoot)
-      ? activeFolderSyncTransfers(deps.profile) : 0;
+    // Installed guests also report activity before a native VM restart.
+    // Read the current profile's in-memory count without starting sync.
+    const syncing = activeFolderSyncTransfers(deps.profile);
     const restartOnUpdate = Boolean(deps.checkpointChats && deps.stopProviders);
     const waitingForApproval = restartOnUpdate && approvalPending();
     const busy = waitingForApproval || desktopVmUpdateBlocked();
