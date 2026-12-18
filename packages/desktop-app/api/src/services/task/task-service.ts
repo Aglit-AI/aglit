@@ -63,6 +63,8 @@ const TASK_EXECUTION_METADATA_KEY = 'taskExecution';
 const TASK_LIFECYCLE_METADATA_KEY = 'taskLifecycle';
 type TaskExecutionMetadata = {
   autoApproveTools: boolean;
+  /** The task owner approved this task's own high-risk actions in advance. */
+  standingApproval?: boolean;
 };
 type TaskLifecycleMetadata = {
   ephemeral: boolean;
@@ -1006,7 +1008,17 @@ function toTaskExecutionMetadata(value: unknown): TaskExecutionMetadata {
       typeof candidate['autoApproveTools'] === 'boolean'
         ? candidate['autoApproveTools']
         : DEFAULT_TASK_EXECUTION_METADATA.autoApproveTools,
+    ...(candidate['standingApproval'] === true ? { standingApproval: true } : {}),
   };
+}
+
+/**
+ * True when the task owner gave standing approval for the task's own high-risk actions,
+ * so its chat runs them without asking each time (set in taskExecution.standingApproval).
+ */
+export function taskHasStandingApproval(task: Pick<Task, 'sequence'> | null | undefined): boolean {
+  const metadata = asRecord(task?.sequence?.tool?.config?.metadata);
+  return asRecord(metadata?.[TASK_EXECUTION_METADATA_KEY])?.['standingApproval'] === true;
 }
 
 function toTaskLifecycleMetadata(value: unknown): TaskLifecycleMetadata {
