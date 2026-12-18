@@ -6,7 +6,7 @@ import * as path from 'node:path';
 type Request = { toolName: string; args: Record<string, unknown>; reason: string; employeeId?: string; sessionId?: string; timeoutMs?: number; skipDeferredPolling?: boolean };
 type Invoke = (request: any) => Promise<unknown>;
 type Unwrap = (response: unknown) => Record<string, any> | null;
-const directActions = new Set(['execute', 'capture', 'start_stream', 'stop_stream', 'focus', 'close', 'fill_saved_password']);
+const directActions = new Set(['execute', 'capture', 'capture_desktop', 'start_stream', 'stop_stream', 'focus', 'close', 'fill_saved_password']);
 const literal = (value: unknown): string => JSON.stringify(value ?? null);
 const identifier = (value: unknown): string | undefined =>
   typeof value === 'string' && value.trim() ? value.trim() : typeof value === 'number' && Number.isSafeInteger(value) ? String(value) : undefined;

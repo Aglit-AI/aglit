@@ -3,7 +3,8 @@ p1_computer_use:
   x_aglit_ai_action_display_names:
     fill_saved_password: "Fill saved password"
     execute: "Run computer automation"
-    capture: "Capture screenshot"
+    capture: "Capture app screenshot"
+    capture_desktop: "Capture whole desktop"
     start_stream: "Start live stream"
     stop_stream: "Stop live stream"
     focus: "Focus saved target"
@@ -12,7 +13,7 @@ p1_computer_use:
     inspect_system_prompt: "Inspect system prompt"
     inspect_window_structure: "Inspect window structure"
     respond_system_prompt: "Respond to system prompt"
-  description: Control native apps through the open-source Open Computer Use runtime. Execute JavaScript using only the API documentation returned by the first call. On first use call only cua.getState or cua.getApp; read the returned documentation before further actions. Browser and desktop permissions must be unrestricted. Use task ticket and title in browser session names. Original screenshots feed Aglit's live streams and proof. Use capture for final proof. Mark tabs for handoff before close when they must survive; native Stop cleanup can close unmarked automation tabs. The runtime expires after 15 idle minutes; initialize targets again after expiry. inspect_system_prompt and respond_system_prompt share one interface across macOS and Windows. Mac uses DesktopService for inspected Keychain permission and Passwords unlock prompts. Allow can enter only the executing device’s configured system credential through the existing exact-window native input service; it never accepts a password argument or changes persistent access. Challenges are single-use and expire. Windows supports credential-free English UAC Yes/No through a process-bound native broker admitted by administrator setup; otherwise secure desktop returns secure_desktop_unavailable. Unknown prompts and persistent grants remain unavailable. Close ends the runtime without closing user apps. For macOS applications, use fill_saved_password with the saved credential_id and the exact verified app window. This computer’s own password is entered only into the macOS password and Keychain dialogs, and an app credential only into its own app; website passwords use the browser fill. When the user explicitly requests entry in a visible text field, focus that field and set allow_visible_input. The destination can display or store the value. For Passwords and SecurityAgent, fill_saved_password enters into the secure field without submitting. Use respond_system_prompt when you need to approve or deny an inspected system prompt. Do not retry a failed mutation automatically.
+  description: Use capture_desktop for a whole desktop screenshot of this computer's primary display at native size. It requires no app, target variable or initialization. Use capture only for an app window or attached phone. Control native apps through the open-source Open Computer Use runtime. Execute JavaScript using only the API documentation returned by the first call. On first use call only cua.getState or cua.getApp; read the returned documentation before further actions. Browser and desktop permissions must be unrestricted. Use task ticket and title in browser session names. Original screenshots feed Aglit's live streams and proof. Use capture for final proof. Mark tabs for handoff before close when they must survive; native Stop cleanup can close unmarked automation tabs. The runtime expires after 15 idle minutes; initialize targets again after expiry. inspect_system_prompt and respond_system_prompt share one interface across macOS and Windows. Mac uses DesktopService for inspected Keychain permission and Passwords unlock prompts. Allow can enter only the executing device’s configured system credential through the existing exact-window native input service; it never accepts a password argument or changes persistent access. Challenges are single-use and expire. Windows supports credential-free English UAC Yes/No through a process-bound native broker admitted by administrator setup; otherwise secure desktop returns secure_desktop_unavailable. Unknown prompts and persistent grants remain unavailable. Close ends the runtime without closing user apps. For macOS applications, use fill_saved_password with the saved credential_id and the exact verified app window. This computer’s own password is entered only into the macOS password and Keychain dialogs, and an app credential only into its own app; website passwords use the browser fill. When the user explicitly requests entry in a visible text field, focus that field and set allow_visible_input. The destination can display or store the value. For Passwords and SecurityAgent, fill_saved_password enters into the secure field without submitting. Use respond_system_prompt when you need to approve or deny an inspected system prompt. Do not retry a failed mutation automatically.
   categories: [Browser, App]
   isReadOnly: [inspect_window_structure]
   inputSchema:
@@ -156,6 +157,17 @@ p1_computer_use:
             minLength: 1
             maxLength: 160
         required: [action, code, title]
+      - type: object
+        additionalProperties: false
+        properties:
+          action:
+            type: string
+            const: capture_desktop
+          x_aglit_ai_risk_score:
+            type: integer
+            minimum: 0
+            maximum: 100
+        required: [action]
       - type: object
         additionalProperties: false
         properties:

@@ -340,8 +340,18 @@ export class CodexNativeControlService {
       ...(target.tabId ? { tabId: Number(target.tabId) } : {}) };
   }
 
+  async saveDesktopScreenshot(context: NativeControlContext, bytes: Buffer) {
+    const { width, height } = await sharp(bytes).metadata();
+    if (!width || !height) throw new Error('Desktop screenshot dimensions missing');
+    const data = bytes.toString('base64');
+    const imageAssetUri = await this.saveImage(context, crypto.randomUUID(),
+      { streamType: 'desktop', key: 'primary', streamId: 'primary' }, data, 'image/png');
+    return { width, height, data, imageAssetUri };
+  }
+
   private async saveImage(context: NativeControlContext, itemId: string,
-    target: ObservedNativeTarget, data: string, mimeType: string): Promise<string> {
+    target: ObservedNativeTarget | { streamType: 'desktop'; key: 'primary'; streamId: 'primary' },
+    data: string, mimeType: string): Promise<string> {
     if (!['image/png', 'image/jpeg'].includes(mimeType) || data.length > MAX_FRAME_BYTES * 1.4 ||
         !/^[A-Za-z0-9+/]+={0,2}$/.test(data) || data.length % 4 !== 0) {
       throw new Error('Invalid or oversized native proof image.');
@@ -355,13 +365,13 @@ export class CodexNativeControlService {
     // The managed native helper can return a valid JPEG containing only white
     // pixels while AX state succeeds. Encoding validity does not prove capture.
     // Keep the original result for diagnosis, but never publish it as app proof.
-    if (target.streamType === 'app') {
+    if (target.streamType !== 'browser') {
       const stats = await sharp(bytes).stats();
       const channels = stats.channels.slice(0, 3);
       const white = channels.length === 3 && channels.every(channel => channel.min >= 254 && channel.stdev <= 0.25);
       const black = channels.length === 3 && channels.every(channel => channel.max <= 1 && channel.stdev <= 0.25);
       if (white || black) {
-        throw new Error(`Native app capture returned an entirely ${white ? 'white' : 'black'} image; no verified frame was published.`);
+        throw new Error(`Native ${target.streamType} capture returned an entirely ${white ? 'white' : 'black'} image; no verified frame was published.`);
       }
     }
     const name = crypto.createHash('sha256').update(`${itemId}:${target.key}`).digest('hex');
