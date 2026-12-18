@@ -20,6 +20,8 @@ export function observeDesktopCoverage(card: HTMLElement) {
   if (observer) observer.observe(card);
   else update(true);
   return () => {
+    // Discard queued intersections before releasing this card's share of the count.
+    observer?.takeRecords();
     observer?.disconnect();
     update(false);
   };
