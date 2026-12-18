@@ -225,7 +225,6 @@ export default defineConfig(({ mode, command }) => {
     port: worktreeViteConfig.server.port,
     strictPort: true,
     origin: localAppPublicOrigin,
-    allowedHosts: true,
     hmr: {
       host:
         process.env.VITE_APP_HMR_HOST || process.env.AGLIT_LOCAL_APP_HOSTNAME || LOCAL_APP_HOSTNAME,
