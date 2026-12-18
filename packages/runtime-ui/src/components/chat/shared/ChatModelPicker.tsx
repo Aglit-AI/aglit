@@ -151,6 +151,8 @@ function useChatModelCatalog({ employeeId, deviceId, connectForCatalog }: ChatMo
   const [catalog, setCatalog] = useState<ChatModelCatalogSnapshot | undefined>(() => chatModelCatalogCache.get(scope));
   const [attempt, setAttempt] = useState(0);
   const canLoad = !connectionPending || (open && Boolean(connectForCatalog));
+  const pickerOpen = useRef(open);
+  pickerOpen.current = open;
   useEffect(() => {
     if (!canLoad) return;
     if (!attempt && !connectionPending && Date.now() - (chatModelCatalogCache.get(scope)?.refreshedAt ?? 0) < catalogFreshForMs) return;
@@ -185,22 +187,31 @@ function useChatModelCatalog({ employeeId, deviceId, connectForCatalog }: ChatMo
         chatModelCatalogCache.set(scope, snapshot);
         while (chatModelCatalogCache.size > 32)
           chatModelCatalogCache.delete(chatModelCatalogCache.keys().next().value!);
-        if (active) setCatalog(snapshot);
+        // A late local result can supply choices, but cannot clear a failed full read.
+        if (active) setCatalog(previous => localOnly && previous?.scope === scope && previous.failed
+          ? { ...previous, local: data }
+          : snapshot);
       });
     };
     const readLocal = () => read(true).then(() => true, () => false);
+    let stage: 'connection' | 'catalog' = 'connection';
     const load = async () => {
       const local = persistedCatalog || chatModelCatalogCache.get(scope)?.full ? null : readLocal();
       if (connectionPending) await connectForCatalog?.();
       if (!active) return;
       if (connectionPending) void local?.then(loaded => { if (active && !loaded) void readLocal(); });
+      stage = 'catalog';
       await read(false);
     };
     void load().catch(failure => {
       // Say why the catalog failed; a bare "could not load" cannot be acted on.
       const reason = (failure instanceof Error ? failure.message : String(failure)).trim().slice(0, 300);
       console.error('[ChatModelPicker] Model catalog read failed', { employeeId, deviceId, nativeMobile, reason });
-      reportHandledError('model_picker', reason, { employee: nativeMobile ? 'phone' : 'computer' });
+      reportHandledError('model_picker', reason, {
+        employee: nativeMobile ? 'phone' : 'computer',
+        catalog_stage: stage,
+        picker_state: !active ? 'superseded' : pickerOpen.current ? 'open' : 'background',
+      });
       if (active) setCatalog(previous => ({ ...(previous?.scope === scope ? previous : chatModelCatalogCache.get(scope)), scope, failed: true, reason }));
     });
     return () => { active = false; };
@@ -347,8 +358,12 @@ function ChatModelFieldsContent({ value, defaults, disabled, forReassignment, on
       useModelProxy: pinned.useModelProxy, reasoningEffort } : { ...value, reasoningEffort });
   };
   const status = connectionPending ? <p role="status">Connect to this computer to load its account models.</p> :
-    loading ? <p role="status">Loading account models…</p> : failed || !data ?
-    <p role="status">{options.some(option => option.available) ? 'Showing available models. Could not refresh the full list.' : `Could not load account models${reason ? `: ${reason}` : '.'}`} <button type="button" className="underline" onClick={retry}>Retry</button></p> :
+    loading && !failed ? <p role="status">Loading account models…</p> : failed || !data ?
+    <p role="status" className="break-words [overflow-wrap:anywhere]">
+      {options.some(option => option.available) ? 'Showing available models. Could not refresh the full list.' : 'Could not load account models.'}
+      {reason && <span className="block max-h-24 overflow-y-auto select-text">{reason}</span>}{' '}
+      <button type="button" className="underline" onClick={retry}>Retry</button>
+    </p> :
     !options.some(option => option.available) ? <p role="status">No models available right now. <button type="button" className="underline" onClick={retry}>Retry</button></p> : null;
 
   if (onAddModels) {
@@ -488,7 +503,7 @@ export function ChatModelPicker({ compact = false, inline = false, modelOnly = f
       account.available && account.models.some(model => isVisibleProvider(model.provider)));
   if (open && !pinned && catalog.data && hasUsableModels) setOpenCatalog({ scope: catalog.scope, data: catalog.data });
   const displayedCatalog = pinned ? { ...catalog, data: pinned.data, loading: catalog.loading || pinned.data !== catalog.data } : catalog;
-  const catalogNotice = pinned ? catalog.failed ? 'Could not refresh models.' : catalog.loading ? 'Loading more models…' :
+  const catalogNotice = pinned && !catalog.failed ? catalog.loading ? 'Loading more models…' :
     pinned.data !== catalog.data ? 'Reopen to see updated models.' : '' : undefined;
   const { provider, model } = composerModel(props, displayedCatalog.data);
   const modelLabel = model || (catalog.loading ? 'Loading…' : 'Choose model');
