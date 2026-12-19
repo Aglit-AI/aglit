@@ -108,7 +108,7 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
   // service child with the native parent's admitted Node runtime instead.
   const workerEnv={...process.env,AGLIT_PIPELINE_CONTROLLER_CHANNEL:channel};delete workerEnv.ELECTRON_RUN_AS_NODE;
   let log;
-  try{log=workerLog(stateRoot);child=fork(verified.entry,[],{execPath:workerExecPath,execArgv:[],env:workerEnv,stdio:['ignore','ignore',log,'ipc'],serialization:'json',cwd:verified.root});}
+  try{log=workerLog(stateRoot);child=fork(verified.entry,[],{execPath:workerExecPath,execArgv:[],windowsHide:true,env:workerEnv,stdio:['ignore','ignore',log,'ipc'],serialization:'json',cwd:verified.root});}
   catch(cause){if(log!==undefined)fs.closeSync(log);await custody?.close();if(!handoff){await retention.close();retainedOwners=false;}throw Object.assign(Error('Controller candidate process was not created'),{controllerCandidateClosed:true,cause});}
   fs.closeSync(log); // The child holds its own copy of the descriptor.
   let exited=false;const exit=new Promise(resolve=>child.once('close',(code,signal)=>{exited=true;resolve({code,signal});}));
