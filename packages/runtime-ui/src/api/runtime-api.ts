@@ -470,6 +470,7 @@ interface InitSessionParamsBase {
   prepareVoice?: boolean;
   workingDirectory?: string;
   projectOncallId?: string;
+  deviceOncall?: boolean;
   squadTeamId?: string;
   provider?: string;
   model?: string;
@@ -3661,6 +3662,7 @@ export class RuntimeAPI {
       autoApproveTools,
       workingDirectory,
       projectOncallId,
+      deviceOncall,
       squadTeamId,
       prepareVoice,
     } = params;
@@ -3676,12 +3678,12 @@ export class RuntimeAPI {
     // Use consolidated route. Agent selection is explicit for every remote app surface.
     const initPath = this.getRoutePath(RuntimeApiEndpoint.INIT_SESSION);
     if (squadTeamId && (this.context !== 'remote' || !isScopedRemoteAccessRoute ||
-        forkSessionId || projectOncallId || isPrivateNativeRuntimeView())) {
+        forkSessionId || projectOncallId || deviceOncall || isPrivateNativeRuntimeView())) {
       throw new Error('A team chat must start as a new chat in the remote Console.');
     }
     const separator = initPath.includes('?') ? '&' : '?';
     const automaticSquad = userInitiated === true && this.context === 'remote' && isScopedRemoteAccessRoute &&
-      !this.isSharedRemoteContext() && !isPrivateNativeRuntimeView() && !forkSessionId && !projectOncallId;
+      !this.isSharedRemoteContext() && !isPrivateNativeRuntimeView() && !forkSessionId && !projectOncallId && !deviceOncall;
     const basePath = squadTeamId ? `${initPath}${separator}squadTeamId=${encodeURIComponent(squadTeamId)}`
       : automaticSquad ? `${initPath}${separator}squadAuto=1` : initPath;
 
@@ -3692,6 +3694,7 @@ export class RuntimeAPI {
     if (forkSessionId) body.forkSessionId = forkSessionId;
     if (context) body.context = context;
     if (workingDirectory !== undefined) body.workingDirectory = workingDirectory;
+    if (deviceOncall) body.deviceOncall = true;
     if (projectOncallId !== undefined) body.projectOncallId = projectOncallId;
     const path = (() => {
       if (isScopedRemoteAccessRoute) {

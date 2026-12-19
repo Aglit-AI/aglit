@@ -1,3 +1,4 @@
+import { ASK_ONCALL_PHRASES, isDeviceOncall } from '../new-chat/AskOncallButton';
 import { agentSettingsAction } from '../../settings/agent-settings-action';
 import { pendingApprovalItems } from '../../../utils/pendingApprovalGroups';
 import { withLocalUserMessageIdentity } from './localUserMessage';
@@ -7149,7 +7150,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         isDialogOpen={isOpen}
         hidePrewarmGreeting={hidePrewarmGreeting}
         filteredExamplePhrases={
-          seededExamplePhrases.length > 0 ? seededExamplePhrases : examplePhrases
+          seededExamplePhrases.length > 0 ? seededExamplePhrases :
+            isDeviceOncall(voiceStoreSessionId) ? [...ASK_ONCALL_PHRASES] : examplePhrases
         }
         onExamplePhraseSelect={handleExamplePhraseClick}
         showExampleChipsInEmptyState

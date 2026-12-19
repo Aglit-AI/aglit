@@ -48,7 +48,7 @@ import { TaskFilterPanel } from '../components/tasks/TaskFilterPanel';
 import { TaskReassignForm, type TaskReassignScope } from '../components/tasks/TaskReassignForm';
 import { finishTasksPageTiming } from '../utils/operationsTiming';
 import { FleetHealthButton } from '../components/tasks/FleetHealthDialog';
-import { seedAskOncallPhrases } from '../components/chat/new-chat/AskOncallButton';
+import { prepareDeviceOncall } from '../components/chat/new-chat/AskOncallButton';
 import { ChatWorkspaceControls } from '../components/chat/new-chat/ChatWorkspaceControls';
 import { TaskTimelinePanel } from '../components/tasks/TaskTimelinePanel';
 import { taskMatchesCreator } from '../components/tasks/projectUserFilter';
@@ -2984,9 +2984,10 @@ export const TasksPage = React.memo(function TasksPage({ active = true, showWork
     },
     [pushRemoteRoute, setCurrentView, taskEmployeeId, taskDeviceId]
   );
-  // Open a new fullscreen chat with the Ask Oncall examples in the composer, ready to edit.
+  // Reopen the selected computer’s permanent Oncall chat alongside Tasks.
   const handleAskOncall = React.useCallback(async () => {
     if (askOncallBusy || !taskEmployeeId) return;
+    setChatsOpen(false);
     setAskOncallBusy(true);
     // Prepare the fullscreen chat while the selected computer creates the session.
     void import('./RemoteChatPage').catch(() => {});
@@ -2995,6 +2996,8 @@ export const TasksPage = React.memo(function TasksPage({ active = true, showWork
       const result = await Promise.race([
         runtimeAPI.initSession({
           employeeId: taskEmployeeId,
+          deviceId: taskDeviceId ?? undefined,
+          deviceOncall: true,
           userInitiated: true,
           autoApproveTools: false,
           focus: false,
@@ -3005,7 +3008,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true, showWork
       ]).finally(() => clearTimeout(timer));
       const sessionId = result.sessionId?.trim();
       if (!result.success || !sessionId) throw new Error(result.error || 'Could not open an Oncall chat.');
-      seedAskOncallPhrases(sessionId);
+      prepareDeviceOncall(sessionId, taskEmployeeId, taskDeviceId, result.created, showError);
       useChatCompanionPageStore.getState().setPage(sessionId, 'tasks');
       navigateToRemoteScopedChatSession(sessionId, {
         fullScreen: true,
@@ -3596,6 +3599,8 @@ export const TasksPage = React.memo(function TasksPage({ active = true, showWork
           chatsOpen={chatsOpen}
           chatsPanel={
             <RecentConversationsPanel
+              onAskOncall={handleAskOncall}
+              askingOncall={askOncallBusy}
               hideHeader={true}
               employeeStreams={headerSelectorDevices}
               selectedEmployeeDeviceId={headerSelectorSelectedDeviceId}

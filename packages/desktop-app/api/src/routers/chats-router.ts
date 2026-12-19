@@ -1786,7 +1786,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     const role = getRestrictedTeamRole(req);
     const delegator = role === 'delegator' ? getVerifiedRemoteWorkerEmail(req) : null;
     if (role && (!delegator || req.body?.prepareVoice || req.body?.forkSessionId ||
-        req.body?.projectOncallId || req.query.squadTeamId !== undefined))
+        req.body?.projectOncallId || req.body?.deviceOncall || req.query.squadTeamId !== undefined))
       return res.status(403).json({ error: 'Delegators can start a new text chat.' });
     const employeeIdQuery = req.query?.employeeId;
     const bodyEmployeeId = toTrimmedString(req.body?.employeeId);
@@ -1817,18 +1817,23 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       workingDirectory,
       projectOncallId,
     } = req.body ?? {};
+    const deviceOncall = req.body?.deviceOncall === true;
+    const oncall = deviceOncall || projectOncallId !== undefined;
+    if (deviceOncall && (projectOncallId !== undefined || req.body?.forkSessionId)) {
+      return res.status(400).json({ error: 'Select one Oncall target.' });
+    }
     const focusRequested = parseSessionFocusFlag(focus);
     const authenticatedRemoteAuth = readAuthenticatedInitRemoteAuth(req);
     const squadCreationScope = readVerifiedSquadCreationScope(req);
-    if (squadCreationScope === null || (squadCreationScope && projectOncallId !== undefined)) {
+    if (squadCreationScope === null || (squadCreationScope && oncall)) {
       return res.status(403).json({ error: 'Squad creation scope was not verified for this chat.' });
     }
-    if (projectOncallId !== undefined && (userInitiated !== true || (
+    if (oncall && (userInitiated !== true || (
       (req.headers[REMOTE_ACCESS_REQUEST_HEADER] === '1' || (req.originalUrl ?? req.url)?.includes('/remote-access/')) && !authenticatedRemoteAuth?.userEmail
     ))) {
-      return res.status(403).json({ error: 'An authenticated project owner must open the Oncall chat.' });
+      return res.status(403).json({ error: 'An authenticated owner must open the Oncall chat.' });
     }
-    const replayKey = projectOncallId !== undefined ? null : initSessionReplayKey(
+    const replayKey = oncall ? null : initSessionReplayKey(
       req.body?.clientRequestId, authenticatedRemoteAuth?.userEmail ?? '', normalizedEmployeeId,
       squadCreationScope && JSON.stringify([squadCreationScope.companyId, squadCreationScope.teamId, squadCreationScope.ownerUserId])
     );
@@ -1850,6 +1855,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         autoApproveTools: delegator ? false : autoApproveTools,
         workingDirectory: delegator ? undefined : workingDirectory,
         projectOncallId,
+        deviceOncall,
         remoteAuth: authenticatedRemoteAuth,
         squadCreationScope,
         ...(delegator ? { delegatedChatStarter: delegator } : {}),
