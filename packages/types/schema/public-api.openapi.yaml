@@ -1497,6 +1497,61 @@ paths:
         '401': { description: Authentication required }
         '403': { description: Invitation unavailable for this account }
         '503': { description: Consistent storage unavailable }
+  /api/companies/teams/{teamId}/autopilot-request:
+    post:
+      operationId: request_team_autopilot
+      summary: Authorize a team Autopilot change for an enrolled computer to apply
+      parameters:
+        - { name: teamId, in: path, required: true, schema: { type: string, pattern: '^(?!\.{1,2}$)[A-Za-z0-9._:-]{1,128}$' } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [enabled, expectedRevision]
+              properties:
+                enabled: { type: boolean }
+                expectedRevision: { type: integer, minimum: 0 }
+      responses:
+        '200':
+          description: A short-lived request from a signed-in team administrator
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TeamAutopilotRequest' }
+        '400': { description: Invalid change }
+        '403': { description: Team administrator required }
+        '409': { description: Team settings changed }
+  /remote-access/api/teams/{teamId}/autopilot:
+    parameters:
+      - { name: teamId, in: path, required: true, schema: { type: string, pattern: '^(?!\.{1,2}$)[A-Za-z0-9._:-]{1,128}$' } }
+    get:
+      operationId: read_team_autopilot
+      summary: Read current Autopilot for this enrolled employee
+      responses:
+        '200':
+          description: Verified computer and team
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TeamAutopilotStatus' }
+        '403': { description: Signed team device required }
+    post:
+      operationId: apply_team_autopilot
+      summary: Apply a team administrator's authorized change from an enrolled computer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TeamAutopilotRequest' }
+      responses:
+        '200':
+          description: Committed setting
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TeamAutopilotStatus' }
+        '403': { description: Current signed team device and team administrator required }
+        '409': { description: Request expired or team settings changed }
   /api/companies/teams/{teamId}/invite-link-request:
     post:
       operationId: request_team_invite_link
@@ -7167,6 +7222,21 @@ components:
         enabled: { type: boolean }
         patterns: { $ref: '#/components/schemas/TeamInviteLinkPatterns' }
         revision: { type: integer, minimum: 0 }
+    TeamAutopilotRequest:
+      type: object
+      additionalProperties: false
+      required: [requestId]
+      properties:
+        requestId: {type: string, format: uuid}
+    TeamAutopilotStatus:
+      type: object
+      additionalProperties: false
+      required: [teamId, deviceId, employeeId, enabled]
+      properties:
+        teamId: {type: string}
+        deviceId: {type: string}
+        employeeId: {type: string}
+        enabled: {type: boolean}
     TeamInviteLinkRequest:
       type: object
       additionalProperties: false
@@ -7200,6 +7270,7 @@ components:
         kind: { type: string, enum: [personal, managed], description: Server-assigned team kind independent of its identifier. }
         canLeave: { type: boolean, description: Caller can leave their accepted membership. }
         canManageDevices: { type: boolean, description: Current team owner with accepted admin membership. }
+        autopilotEnabled: { type: boolean, description: Team default for eligible tool approvals on enrolled computers. }
         managerDeviceId: { type: string }
         teamId: { type: string }
         teamName: { type: string }

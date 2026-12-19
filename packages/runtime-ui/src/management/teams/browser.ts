@@ -45,6 +45,7 @@ type TeamNavigation = {
   /** Asks an approved team computer to sign this computer into the team roster; returns what to do next. */
   admitComputer?: (team: Team, deviceId: string) => Promise<string>;
   saveTaskPrefix?: (team: Team, prefix: string) => Promise<void>;
+  saveAutopilot?: (team: Team, enabled: boolean, signal: AbortSignal) => Promise<void>;
   createTeam?: (input: { name: string; requestId: string; deviceId: string }) => Promise<string>;
   /** The computer's own name with its employee and platform, for pickers. */
   computerLabel?: (deviceId: string, employeeName: string) => string;
@@ -1026,6 +1027,30 @@ export async function teamManagementBrowser(management: typeof managementCompone
         setting('Task prefix', 10, team => team.taskIds?.prefix, team.canManage && savePrefix ? prefix => savePrefix(team, prefix) : undefined,
           'Use 2–10 letters or numbers, starting with a letter.', true);
       } else append(settings, el('p', 'Task prefix settings are unavailable.'));
+      if (typeof team.autopilotEnabled === 'boolean') {
+        const field = el('div', undefined, 'team-setting-form');
+        const enabled = team.autopilotEnabled;
+        const status = el('strong', enabled ? 'Team Autopilot is on' : 'Team Autopilot is off');
+        const save = navigation?.saveAutopilot;
+        const view = detailRender.signal;
+        append(field, status);
+        if (team.canManage && save) {
+          const toggle = action(enabled ? 'Turn off' : 'Turn on', async () => {
+            if (view.aborted || !current()) return;
+            await save(team, !enabled, view);
+            if (view.aborted || !current()) return;
+            const verified = await load();
+            if (!verified || verified.teamId !== team.teamId || verified.autopilotEnabled !== !enabled)
+              throw Error('Could not verify team Autopilot. Reopen Teams to check the saved value.');
+            message.textContent = enabled ? 'Team Autopilot turned off.' : 'Team Autopilot turned on.';
+            navigation?.focusActiveTab();
+          });
+          toggle.setAttribute('aria-label', (enabled ? 'Turn off' : 'Turn on') + ' team Autopilot');
+          append(field, toggle);
+        }
+        append(field, el('small', 'Automatically approve eligible tools in new and existing chats on this team’s enrolled computers. Stricter chat settings, protected actions and system permissions still apply.', 'muted'));
+        append(settings, field);
+      }
       append(securityPanel, el('h3', 'Device two-factor authentication'),
         security.field);
       let passwords = passwordsPanel && !navigation?.loadPasswordCount ? mountPasswords(team, passwordsPanel) : undefined;

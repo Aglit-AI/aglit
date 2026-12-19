@@ -85,6 +85,15 @@ export interface GeneratedPublicApiRoutes {
 });
     output: components['schemas']['PublicApiTeamAccess'];
   };
+  '/companies/teams/:teamId/autopilot-request': {
+    input: {
+  "teamId": string;
+} & {
+  "enabled": boolean;
+  "expectedRevision": number;
+};
+    output: components['schemas']['TeamAutopilotRequest'];
+  };
   '/companies/teams/:teamId/invitation': {
     input: {
   "teamId": string;
@@ -1455,6 +1464,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     target: 'api',
     responseKind: 'json',
     requestBodyKeys: null,
+  },
+  '/companies/teams/:teamId/autopilot-request': {
+    pathTemplate: '/companies/teams/:teamId/autopilot-request',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: ["enabled","expectedRevision"],
   },
   '/companies/teams/:teamId/invitation': {
     pathTemplate: '/companies/teams/:teamId/invitation',

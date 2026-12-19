@@ -1,4 +1,21 @@
 $defs:
+  ApplyTeamAutopilotInput:
+    type: object
+    description: Apply a pending team Autopilot change authorized by a signed-in team administrator.
+    additionalProperties: false
+    required: [action, team_id, request_id]
+    properties:
+      action: {type: string, const: apply_team_autopilot}
+      team_id: {type: string, pattern: '^(?!\.{1,2}$)[A-Za-z0-9._:-]{1,128}$'}
+      request_id: {type: string, format: uuid}
+  ApplyTeamAutopilotOutput:
+    type: object
+    additionalProperties: false
+    required: [action, team_id, enabled]
+    properties:
+      action: {type: string, const: apply_team_autopilot}
+      team_id: {type: string}
+      enabled: {type: boolean}
   ApplyTeamInviteLinkInput:
     type: object
     additionalProperties: false

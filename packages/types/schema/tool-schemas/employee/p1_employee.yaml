@@ -28,6 +28,7 @@ p1_employee:
     oneOf:
       - $ref: ./team_security.yaml#/$defs/TeamSecurityStatusInput
       - $ref: ./team_security.yaml#/$defs/TeamSecurityApplyInput
+      - $ref: ./team_security.yaml#/$defs/ApplyTeamAutopilotInput
       - $ref: ./team_security.yaml#/$defs/ApplyTeamInviteLinkInput
       - $ref: ./team_security.yaml#/$defs/AdmitTeamComputerInput
       - $ref: ./team_setup.yaml#/$defs/CreateTeamInput
@@ -65,6 +66,7 @@ p1_employee:
       mapping:
         team_security_status: ./team_security.yaml#/$defs/TeamSecurityStatusInput
         apply_team_security: ./team_security.yaml#/$defs/TeamSecurityApplyInput
+        apply_team_autopilot: ./team_security.yaml#/$defs/ApplyTeamAutopilotInput
         apply_team_invite_link: ./team_security.yaml#/$defs/ApplyTeamInviteLinkInput
         admit_team_computer: ./team_security.yaml#/$defs/AdmitTeamComputerInput
         create_team: ./team_setup.yaml#/$defs/CreateTeamInput
@@ -100,6 +102,7 @@ p1_employee:
   outputSchema:
     oneOf:
       - $ref: ./team_security.yaml#/$defs/TeamSecurityOutput
+      - $ref: ./team_security.yaml#/$defs/ApplyTeamAutopilotOutput
       - $ref: ./team_security.yaml#/$defs/ApplyTeamInviteLinkOutput
       - $ref: ./team_security.yaml#/$defs/AdmitTeamComputerOutput
       - $ref: ./team_setup.yaml#/$defs/CreateTeamOutput

@@ -68,6 +68,7 @@ async function inspect(env: TeamViewEnv, team: TeamDefinition, email: string, us
     canLeave: !policy.canManage,
     emailDeliveryAvailable: hasGmailSendCredentials(env),
     canManageDevices: policy.canManage && team.ownerUserId === userId,
+    autopilotEnabled: policy.autopilotEnabled === true,
     ...(team.managerDeviceId ? { managerDeviceId: team.managerDeviceId } : {}),
     teamId: team.teamId, teamName: team.teamName, revision: policy.accessRevision ?? 0,
     taskIds: { prefix: taskIds.prefix, nextNumber: taskIds.nextNumber, revision: taskIds.revision },

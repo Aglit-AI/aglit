@@ -29,6 +29,7 @@ import type { EmployeeToolExecution } from './employee-tool-execution';
 import { requestToolExecutionApproval, type ToolExecutionApprovalContext } from './employee-tool-execution-approval';
 import { container } from 'tsyringe';
 import { TaskService, taskHasStandingApproval } from '../task/task-service';
+import { teamApprovesTools } from '../remote/team-autopilot';
 import { dispatchEmployeeTool, respondToEmployeeToolExecutionError, type ToolExecutionDispatchContext, type ToolExecutionErrorContext, type NonStreamingToolExecutionState } from './employee-tool-execution-dispatch';
 import {
   safeStringifyForToolLog,
@@ -766,6 +767,19 @@ export async function executeEmployeeTool(this: ToolExecutionRequestContext, req
         }
       }
 
+      // Team Autopilot is standing approval for ordinary scored actions in the
+      // enrolled employee's chat. Never decide another person's pending request,
+      // a policy change, a batch with unreviewed children or a mandatory prompt.
+      const teamApproved = requiresApproval && Boolean(requestSessionId && requestSessionId === callerSessionId) &&
+        !consumerMode && toolApprovalMode === 'intelligent' && explicitHighRiskApprovalRequest &&
+        intelligentPolicyRequiresApproval !== true && !forceDesktopApprovalsForExecuteTools &&
+        !passwordToolRequested && !credentialConsumption && !delegatedApproval &&
+        stableId !== 'p1_employee' && stableId !== 'p1_task' && stableId !== 'p1_chat' &&
+        stableId !== 'p1_pipeline' && stableId !== 'p1_pipelines' &&
+        !(stableId === 'p1_system' && (operation === 'execute_tools' || operation === 'update_agent_settings')) &&
+        await teamApprovesTools(this.ports.storageManager, employeeId);
+      if (teamApproved) requiresApproval = false;
+
       // Prefer sessionPath from _meta if provided (e.g., from MCP stdio server)
       // as it contains the correct path for dev/prod environments.
       // Fall back to building from requestSessionId using storageManager.
@@ -932,11 +946,13 @@ export async function executeEmployeeTool(this: ToolExecutionRequestContext, req
       const approvalBypassReason:
         | 'user_initiated'
         | 'session_auto_approve'
+        | 'team_autopilot'
         | 'desktop_disabled'
         | 'internal_tool_metadata'
         | 'execute_tools_child_call'
         | null = requiresRuntimeApproval
         ? null
+        : teamApproved ? 'team_autopilot'
         : hiddenToolCallRequested && !consumerMode
           ? 'internal_tool_metadata'
           : userInitiated
