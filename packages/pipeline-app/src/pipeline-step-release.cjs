@@ -72,7 +72,7 @@ function publisherLaneSettled(run, publisher, laneOf) {
 }
 
 function git(lane, args) {
-  return execFileSync('git', ['-C', lane, ...args], { encoding: 'utf8', timeout: 60000, maxBuffer: 16 << 20, stdio: ['ignore', 'pipe', 'ignore'] });
+  return execFileSync('git', ['-C', lane, ...args], { encoding: 'utf8', windowsHide: true, timeout: 60000, maxBuffer: 16 << 20, stdio: ['ignore', 'pipe', 'ignore'] });
 }
 
 function kilobytes(target) {

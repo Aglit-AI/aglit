@@ -11,7 +11,7 @@ function resolveCommandContext(context,nativeEnvironment={}){
  const environment=sessionCommandEnvironment({environment:process.env});
  let executable=process.execPath;
  if(process.versions.electron){
-  const raw=execFileSync(process.platform==='win32'?'node.exe':'node',['-p','JSON.stringify({executable:process.execPath,node:process.versions.node,electron:Boolean(process.versions.electron)})'],{env:environment,stdio:['ignore','pipe','pipe'],timeout:10000,maxBuffer:4096});
+  const raw=execFileSync(process.platform==='win32'?'node.exe':'node',['-p','JSON.stringify({executable:process.execPath,node:process.versions.node,electron:Boolean(process.versions.electron)})'],{env:environment,stdio:['ignore','pipe','pipe'],timeout:10000,maxBuffer:4096,windowsHide:true});
   const actual=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(raw));if(actual.electron||!path.isAbsolute(actual.executable||'')||!/^\d+\.\d+\.\d+$/.test(actual.node||'')||Number(actual.node.split('.')[0])<22)throw Error('A standalone supported Node toolchain is required');executable=actual.executable;
  }
  return {executable,environment,context:null};
