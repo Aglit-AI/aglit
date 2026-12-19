@@ -92,7 +92,7 @@ export const resolveSessionScopedApprovalImage = async (input: {
     ) {
       return null;
     }
-    const metadata = await sharp(candidate).metadata();
+    const metadata = await sharp(path.toNamespacedPath(candidate)).metadata();
     if (
       !metadata.width ||
       !metadata.height ||

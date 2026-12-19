@@ -42,12 +42,16 @@ export const normalizeProofBoundingBox = (
   };
 };
 
+// libvips needs the extended Windows path for long session asset names.
+// Keep normal paths for asset URIs and for callers outside Sharp.
+const openProofImage = (imagePath: string) => sharp(path.toNamespacedPath(imagePath));
+
 /**
  * Reject frames that are effectively solid black. A dark terminal with visible
  * text still has enough channel variance to pass this check.
  */
 export const isEffectivelyBlackProofImage = async (imagePath: string): Promise<boolean> => {
-  const stats = await sharp(imagePath).stats();
+  const stats = await openProofImage(imagePath).stats();
   const colorChannels = stats.channels.slice(0, 3);
   if (colorChannels.length === 0) {
     return true;
@@ -64,7 +68,7 @@ export const isEffectivelyBlackProofImage = async (imagePath: string): Promise<b
  * all-white or single-color image is also unusable as approval context.
  */
 export const isEffectivelyBlankProofImage = async (imagePath: string): Promise<boolean> => {
-  const stats = await sharp(imagePath).stats();
+  const stats = await openProofImage(imagePath).stats();
   const colorChannels = stats.channels.slice(0, 3);
   if (colorChannels.length === 0) {
     return true;
@@ -78,7 +82,7 @@ export const cropProofImage = async (options: {
   sessionPath: string;
   boundingBox: NormalizedProofBoundingBox;
 }): Promise<string> => {
-  const metadata = await sharp(options.sourcePath).metadata();
+  const metadata = await openProofImage(options.sourcePath).metadata();
   if (!metadata.width || !metadata.height) {
     throw new Error('Proof image dimensions are unavailable.');
   }
@@ -107,7 +111,7 @@ export const cropProofImage = async (options: {
     .join('-');
   const outputPath = path.join(cropDirectory, `${sourceName}-${coordinateKey}.png`);
 
-  await sharp(options.sourcePath)
+  await openProofImage(options.sourcePath)
     .extract({
       left,
       top,
@@ -115,7 +119,7 @@ export const cropProofImage = async (options: {
       height: Math.max(1, bottom - top),
     })
     .png()
-    .toFile(outputPath);
+    .toFile(path.toNamespacedPath(outputPath));
 
   return outputPath;
 };
