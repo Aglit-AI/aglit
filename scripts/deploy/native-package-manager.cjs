@@ -9,7 +9,7 @@ function nativePackageManager(name, {
   nodeExecutable = process.execPath,
   env = process.env,
   exists = fs.existsSync,
-  findShims = () => execFileSync('where.exe', [`${name}.cmd`], { encoding: 'utf8', env }).trim().split(/\r?\n/),
+  findShims = () => execFileSync('where.exe', [`${name}.cmd`], { encoding: 'utf8', env, windowsHide: true }).trim().split(/\r?\n/),
 } = {}) {
   if (!['npm', 'pnpm'].includes(name)) throw new Error(`Unsupported package manager: ${name}`);
   if (platform !== 'win32') {
