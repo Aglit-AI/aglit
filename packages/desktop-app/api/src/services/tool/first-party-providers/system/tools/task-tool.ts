@@ -2657,7 +2657,7 @@ this.notifyTaskCreated(
             }
           : {}),
       },
-      this.formatTaskSummary(task) + (chatLink ? `\n\n[Open original task chat](${chatLink})` : '')
+      this.formatTaskSummary(outputTask) + (chatLink ? `\n\n[Open original task chat](${chatLink})` : '')
     );
   }
 
@@ -3509,12 +3509,17 @@ this.notifyTaskCreated(
       ? `${timeTrigger.frequency || 'once'} @ ${timeTrigger.timeOfDay} ${timeTrigger.timezone || 'UTC'}`
       : timeTrigger?.frequency || 'custom trigger';
 
+    // Starting a turn can briefly consume the due time before the scheduler
+    // records the next occurrence. The recurring trigger is still configured.
+    const recurring = task.status === 'active' && timeTrigger?.frequency && timeTrigger.frequency !== 'once';
+    const nextRun = task.nextRunAt || (recurring ? 'recurring, next time pending' : 'unscheduled');
+
     return [
       `Task: ${task.name || task.id} (${task.status})`,
       `Task ID: ${getTaskReferenceForOutput(task)}`,
       task.description ? `Description: ${task.description}` : undefined,
       `Schedule: ${schedule}`,
-      `Next run: ${task.nextRunAt || 'unscheduled'}`,
+      `Next run: ${nextRun}`,
       `Categories: ${(task.categories || []).join(', ') || 'none'}`,
     ]
       .filter(Boolean)
