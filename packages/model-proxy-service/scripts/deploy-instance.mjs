@@ -453,6 +453,7 @@ try {
         type: 'module',
         dependencies: {
           '@openai/codex': codexVersion,
+          undici: packageJson.dependencies.undici,
           '@aglit-ai/host-setup-shared': 'file:./dependencies/host-setup-shared',
           '@aglit-ai/runtime-api': 'file:./dependencies/runtime-api',
         },

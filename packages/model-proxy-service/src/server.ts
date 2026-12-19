@@ -4143,7 +4143,16 @@ const handleCodexBackendProxyRequest = async (
     const headers = stripHopByHopHeaders(req.headers);
     applyManagedCodexAuthHeaders(headers, token);
     const requestBody = retryableBody(activeHome, ignorePriorState);
+    const hostedResponses =
+      !config.localAccountScoped &&
+      req.method === 'POST' &&
+      upstreamUrl.origin === 'https://chatgpt.com' &&
+      upstreamUrl.pathname === '/backend-api/codex/responses';
+    const transport = hostedResponses
+      ? { dispatcher: (await import('./codex-responses-dispatcher.js')).codexResponsesDispatcher }
+      : {};
     return fetch(upstreamUrl, {
+      ...transport,
       method: req.method,
       headers,
       body: req.method === 'GET' || req.method === 'HEAD' || !requestBody ? undefined : requestBody,

@@ -1449,6 +1449,9 @@ importers:
       '@openai/codex':
         specifier: 0.177.3
         version: 0.177.3
+      undici:
+        specifier: 7.30.1
+        version: 7.30.1
     devDependencies:
       '@types/node':
         specifier: ^20.0.0
