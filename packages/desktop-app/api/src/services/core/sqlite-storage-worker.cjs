@@ -756,11 +756,21 @@ function escapeLike(value) {
   return value.replace(/[\\%_]/g, match => `\\${match}`);
 }
 
-// Only an unambiguously exited local chat dispatcher can be replaced early.
-// Legacy owners, task leases, reused PIDs and failed inspections keep their TTL.
-function exitedFollowUpDispatcher(resourceKey, existing) {
-  if (!resourceKey.startsWith('chat-follow-up:') || existing.run_id != null) return false;
-  const match = /^follow-up:([1-9][0-9]{0,9}):[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.exec(existing.owner_id);
+// The SQLite worker shares its process ID with the scheduler. During a Mac app
+// update the previous local scheduler can exit before releasing its lease.
+// Check the incumbent inside the writer transaction. Run leases and supervised
+// generations must still wait for normal release or expiry.
+function exitedLocalLeaseOwner(resourceKey, existing, ownerId) {
+  if (existing.run_id != null) return false;
+  let match;
+  if (resourceKey.startsWith('chat-follow-up:')) {
+    match = /^follow-up:([1-9][0-9]{0,9}):[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.exec(existing.owner_id);
+  } else if (resourceKey === 'worker:scheduler' && process.platform === 'darwin' &&
+             ownerId === `local:${process.pid}`) {
+    match = /^local:([1-9][0-9]{0,9})$/.exec(existing.owner_id);
+  } else {
+    return false;
+  }
   if (!match) return false;
   const pid = Number(match[1]);
   if (pid > 0x7fffffff || pid === process.pid) return false;
@@ -780,7 +790,7 @@ const acquireRuntimeLease = runTransaction((resourceKey, ownerId, runId, now, ex
     existing &&
     Number(existing.expires_at) > now &&
     (existing.owner_id !== ownerId || (existing.run_id || null) !== (runId || null)) &&
-    (runId != null || !exitedFollowUpDispatcher(resourceKey, existing))
+    (runId != null || !exitedLocalLeaseOwner(resourceKey, existing, ownerId))
   ) {
     return null;
   }
