@@ -756,6 +756,18 @@ if (process.env.AGLIT_DESKTOP_WINDOWS_VM_BUILD) {
 require('./scripts/utils/codex-computer-use-bundle.cjs').configure(config, __dirname);
 require('./scripts/utils/open-computer-use-bundle.cjs').configure(config, __dirname);
 
+// Run after every signing pass and before the installer or ZIP is produced.
+if (process.platform === 'win32') {
+  const signed = config.afterSign;
+  config.afterSign = async context => {
+    await signed(context);
+    if (context.electronPlatformName === 'win32') {
+      require('./scripts/utils/windows-system-prompt-resource.cjs')
+        .verifyWindowsSystemPromptResource(path.join(context.appOutDir, 'resources'));
+    }
+  };
+}
+
 if (privateDesktopSigning) {
   const scoped = require('../../scripts/deploy/macos-signing-keychain.cjs').signingEnvironment();
   const hook = require.resolve('./scripts/utils/macos-signing-hook.cjs');

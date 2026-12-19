@@ -121,6 +121,11 @@ function matchesPublisher(row, value) {
     (AGLIT_PUBLISHER.test(row.subject || '') && ARTIFACT_SIGNING_ISSUER.test(row.issuer || ''));
 }
 
+function verifyPublisher(files, value) {
+  const wrong = inspect(files).filter(row => !matchesPublisher(row, value));
+  if (wrong.length) fail('unexpected signature after signing:\n' + wrong.map(row => `  ${row.status} ${row.subject || '-'} ${row.path}`).join('\n'));
+}
+
 const signedHere = new Set();
 function signFiles(files, value) {
   const pending = [...new Set(files.map(file => path.resolve(file)))].filter(file => {
@@ -152,9 +157,7 @@ function signFiles(files, value) {
       }
     }
   }
-  const rows = inspect(pending);
-  const wrong = rows.filter(row => !matchesPublisher(row, value));
-  if (wrong.length) fail('unexpected signature after signing:\n' + wrong.map(row => `  ${row.status} ${row.subject || '-'} ${row.path}`).join('\n'));
+  verifyPublisher(pending, value);
   for (const file of pending) signedHere.add(file);
   return pending;
 }
@@ -230,4 +233,4 @@ function configure(config, packageDirectory, value = settings()) {
   return true;
 }
 
-module.exports = {NAMES, ENVIRONMENT_NAMES, DEFAULT_CREDENTIAL_TARGET, AGLIT_PUBLISHER, parseSettings, settings, configure, signFiles, signTree};
+module.exports = {NAMES, ENVIRONMENT_NAMES, DEFAULT_CREDENTIAL_TARGET, AGLIT_PUBLISHER, parseSettings, settings, configure, signFiles, signTree, verifyPublisher};

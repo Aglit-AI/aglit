@@ -85,6 +85,16 @@ task is deleted. Failed staging restarts the previous task. A failed health chec
 on the same installed generation reports unavailable without repeatedly opening
 setup approvals. Unknown receipt versions or mismatched enrollment fail closed.
 
+For Windows Artifact Signing releases, the compiler signs the helper before
+pinning its exact bytes. Signed generations are separated by publisher profile
+and verified on reuse. The generated identity participates in both compiler
+cache keys. Desktop checks the image and descriptor again after tree signing.
+A mismatch must fail packaging. Never edit a device's receipt to make it match.
+
+The Windows inspection result in chat displays the original UI Automation text
+from a verified consent dialog or a bounded status. It does not replay a previous
+desktop frame, capture the secure desktop as video or show credential fields.
+
 `prepare-windows-system-prompt-identity.cjs` runs before API compilation;
 `after-pack.js` copies the same helper and descriptor before resource sealing.
 Both direct compiler entries prepare it, and Pipeline prepares it after interface

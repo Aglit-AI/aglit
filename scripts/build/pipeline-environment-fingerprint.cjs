@@ -39,6 +39,12 @@ function fingerprint(surface, { root = path.resolve(__dirname, '../..'), env = p
     packageManagerAgent: env.npm_config_user_agent ?? null }));
   if (surface === 'toolchain') return hash.digest('hex');
   add('mode', mode);
+  // The native identity is generated (gitignored) before the two cached Desktop
+  // compilers run. A different signing timestamp also changes the pinned bytes.
+  if (surface === 'desktop-app' && process.platform === 'win32') {
+    const file = path.join(root, 'packages/desktop-app/api/src/generated/windows-system-prompt-native-identity.ts');
+    add('windows-prompt-identity', fs.existsSync(file) ? fs.readFileSync(file) : 'unprepared');
+  }
   const addEnvironment = (label, environment) => add(label, JSON.stringify(ordered(environment)
     .filter(([key]) => /^(VITE_|AGLIT_VITE_)/.test(key) || buildKeys.has(key))));
   addEnvironment('ambient', env);

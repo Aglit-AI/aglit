@@ -11,7 +11,17 @@ const brokerBytes=fs.readFileSync(authored),runtimeBytes=fs.readFileSync(runtime
 const program=fs.readFileSync(path.join(root,'api/src/services/core/system-prompt/windows-system-prompt-program.ts'),'utf8');
 const native=program.match(/-TypeDefinition @"\r?\n([\s\S]*?)\r?\n"@/);
 if(!native)throw Error('Exact authored Windows native program required');
-const sourceSha256=createHash('sha256').update(brokerBytes).update(runtimeBytes).update(native[1]).update(fs.readFileSync(__filename)).digest('hex');
+// Sign the immutable generation before either compiler pins the executable.
+// The final tree pass preserves signed files. Dev and unsigned builds must
+// never reuse a generation from a release signer (or vice versa).
+const signing=require('./utils/windows-artifact-signing.cjs');
+const release=process.env.AGLIT_GITHUB_RELEASE==='1'&&process.env.AGLIT_GITHUB_RELEASE_PACKAGE==='desktop-app';
+const signer=release&&process.env.SKIP_CODE_SIGNING!=='1'&&!process.env.AGLIT_GITHUB_WINDOWS_SIGNING_POLICY
+ ? signing.settings() : null;
+const publisher=signer&&[signer.endpoint,signer.accountName,signer.certificateProfileName,
+ signer.publisherSubject,signer.publisherProfileEku];
+const sourceSha256=createHash('sha256').update(brokerBytes).update(runtimeBytes).update(native[1])
+ .update(fs.readFileSync(__filename)).update(JSON.stringify(publisher)).digest('hex');
 // Retain immutable native generations while an earlier approval/worker owns its
 // executable. Never overwrite an image held by an existing OS launch request.
 const output=path.join(require('node:os').homedir(),'.aglit-ai/pipelines/windows-system-prompt-broker',sourceSha256.slice(0,16));fs.mkdirSync(output,{recursive:true});
@@ -31,6 +41,7 @@ function writeIdentity(receipt){
 if(fs.existsSync(saved)&&fs.existsSync(executable)){
  const previous=JSON.parse(fs.readFileSync(saved,'utf8'));
  if(previous.kind!=='aglit-system-prompt-native-build-v1'||previous.sourceSha256!==sourceSha256||previous.executable!==executable||previous.sha256!==createHash('sha256').update(fs.readFileSync(executable)).digest('hex'))throw Error('Existing immutable helper generation changed');
+ if(signer)signing.verifyPublisher([executable],signer);
  writeIdentity(previous);console.log(JSON.stringify(previous));process.exit(0);
 }
 const result=spawnSync(compiler,['/nologo','/target:exe','/platform:x64','/optimize+',`/out:${executable}`,
@@ -40,6 +51,7 @@ const result=spawnSync(compiler,['/nologo','/target:exe','/platform:x64','/optim
  brokerSource,runtimeSource,source,identity],{stdio:'inherit',windowsHide:true,timeout:30000});
 if(result.status!==0)process.exit(result.status??1);
 if(!fs.readFileSync(brokerSource).equals(brokerBytes)||!fs.readFileSync(runtimeSource).equals(runtimeBytes)||fs.readFileSync(source,'utf8')!==native[1])throw Error('Native compiler source snapshot changed');
+if(signer&&signing.signFiles([executable],signer).length!==1)throw Error('Expected a newly signed Windows prompt helper');
 const receipt={kind:'aglit-system-prompt-native-build-v1',executable,sourceSha256,
  sha256:createHash('sha256').update(fs.readFileSync(executable)).digest('hex')};
 fs.writeFileSync(path.join(output,'build.json'),JSON.stringify(receipt,null,2)+'\n');
