@@ -10,6 +10,7 @@ import { teamEnrollmentOwner } from '../team-access-catalog-shared';
 import type { DeviceRegistration } from '../remote-access-device-types';
 import { requestTeamPolicy, TeamPolicyError, type TeamInviteLinkPolicy } from '../team-access-state';
 
+const MAX_MEMBERSHIP_KEYS = 50;
 const TASK_ROUTE = /^\/remote-access\/api\/agents\/([^/]+)\/tools\/execute$/;
 const PIPELINE_ROUTE = /^\/remote-access\/api\/pipelines\/native\/(?:authorizations|admissions|cancellations|receipts|logs|cli-acceptance|receipt-ready)$/;
 const FILE_ROUTE = /^\/remote-access\/api\/session-assets\/([^/]+)\/([^/]+)\/e2ee\/([0-9a-f-]{36})$/;
@@ -62,8 +63,11 @@ export async function authenticateEmployeeRequest(
     if (applyChange && Number(request.headers.get('content-length')) > 128) return deny();
     try {
       const source = request.headers.get('x-aglit-device-id') ?? '';
-      const enrolled = await enrolledTeamForDevice(env, source);
-      if (!enrolled || enrolled.team.teamId !== membership[1] || enrolled.keys.size > 50) return deny();
+      // Only the membership response lists other computers. Revocation polls
+      // and team settings need the current signer's enrollment and team policy.
+      const enrolled = await enrolledTeamForDevice(env, source, membership[2] === 'membership'
+        ? undefined : { targetDeviceId: source, maxKeys: MAX_MEMBERSHIP_KEYS });
+      if (!enrolled || enrolled.team.teamId !== membership[1] || enrolled.keys.size > MAX_MEMBERSHIP_KEYS) return deny();
       const rawBody = applyChange ? await request.text() : '';
       if (rawBody.length > 128) return deny();
       const signed = await verifyThirdPartyDeviceRequest({ request, expectedPath: url.pathname,
@@ -154,10 +158,9 @@ export async function authenticateEmployeeRequest(
     if (pipeline && envelope.employeeId === `pipeline-device:${envelope.targetDeviceId}`)
       return await authenticateOwnerPipelineRequest(request, env, envelope, rawBody);
     if (url.pathname === '/remote-access/api/pipelines/native/receipt-ready') return deny(403, 'Pipeline owner endpoints required');
-    // A trust message addresses one peer. Authorize both endpoints and keep the
-    // full roster lookup for routes that need the roster itself.
+    // Each envelope addresses exactly one peer. Both endpoints must be authorized.
     const enrolled = await enrolledTeamForDevice(env, envelope.sourceDeviceId,
-      enrollment ? envelope.targetDeviceId : undefined);
+      { targetDeviceId: envelope.targetDeviceId });
     if (!enrolled) return deny(403, 'Employee team assignment unavailable');
     if (enrollment && enrolled.team.teamId !== enrollment[1]) return deny(403, 'Enrollment team scope mismatch');
     const trustedPublicKeys = enrolled.keys;

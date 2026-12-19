@@ -7,6 +7,7 @@
  * per-request connection, CORS and ingress overhead. See docs/remote-access/device-data-channel.md.
  */
 
+import { Buffer } from 'node:buffer';
 import { carryClientEdgeLocation } from './client-edge-location';
 import { createChannelSessionHold, runWithChannelSessionHold } from './channel-session-hold';
 
@@ -59,12 +60,8 @@ type ChannelSocket = {
   addEventListener(type: 'close' | 'error', listener: () => void): void;
 };
 
-const toBase64 = (bytes: Uint8Array): string => {
-  let binary = '';
-  for (let index = 0; index < bytes.length; index += 0x8000)
-    binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000));
-  return btoa(binary);
-};
+const toBase64 = (bytes: Uint8Array): string =>
+  Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64');
 const fromBase64 = (value: string): Uint8Array => {
   const binary = atob(value);
   const bytes = new Uint8Array(binary.length);

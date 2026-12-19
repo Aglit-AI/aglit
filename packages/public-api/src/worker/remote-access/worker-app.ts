@@ -7,6 +7,7 @@ import {
 import { isPrivateSshStream, isPrivateSshOperation, mayOpenPrivateSsh } from './private-ssh-policy';
 import { permitsPrivateSshTransport } from './private-device-transport';
 import { enrolledComputerIdentity } from '../computer-identity';
+import { globalRemoteDeviceKey } from '../global-device-registration-key';
 import { desktopUpdatePending } from '../device-update-lease';
 import { fetchDeviceRequest } from './private-device-transport';
 import { recordWebRtcSignalingUpstreamStatus } from './webrtc-signaling-diagnostics';
@@ -224,10 +225,8 @@ const isRemoteDeviceHealthy = (
   return timestamp > 0 && now - timestamp <= REMOTE_DEVICE_HEALTHY_MAX_AGE_MS;
 };
 
-const GLOBAL_REMOTE_DEVICE_KEY_PREFIX = 'workspace-device:global:device:';
-
-const globalRemoteDeviceKey = (deviceId: string): string =>
-  `${GLOBAL_REMOTE_DEVICE_KEY_PREFIX}${encodeURIComponent(deviceId.trim())}`;
+// Match the identity lookup so request-kv can serve both from one fresh read.
+const FRESH_REGISTRATION = { type: 'json', cacheTtlBypass: true } as const;
 
 const isScopedRemoteDeviceRecord = (value: unknown): value is ScopedRemoteDeviceRecord => {
   return (
@@ -260,11 +259,9 @@ const loadGlobalDeviceRegistrationByDeviceId = async (env: RemoteChatEnv, device
     // Live disabled/hidden registrations are a ceiling on stale ownership or
     // bundled transport metadata. Never silently replace them with an alias.
     if (env.SCOPED_REMOTE_DEVICES) {
-      const raw = await env.SCOPED_REMOTE_DEVICES.get(globalRemoteDeviceKey(id), 'text');
-      if (raw) {
-        const record = JSON.parse(raw) as ScopedRemoteDeviceRecord;
-        if (record && remoteDeviceIdsMatch(record.deviceId, deviceId)) return record;
-      }
+      const record = await env.SCOPED_REMOTE_DEVICES.get<ScopedRemoteDeviceRecord>(
+        globalRemoteDeviceKey(id), FRESH_REGISTRATION);
+      if (record && remoteDeviceIdsMatch(record.deviceId, deviceId)) return record;
     }
   }
   return null;

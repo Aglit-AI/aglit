@@ -7,14 +7,19 @@ import { authorizedDevicesInTeam } from './remote-access/team-device-access';
 export type EnrolledTeamEnv = TeamAccessEnv & ComputerIdentityEnv;
 
 /** Persisted team membership and current enrollment replace compiled employee rosters. */
-export async function enrolledTeamForDevice(env: EnrolledTeamEnv, deviceId: string, targetDeviceId?: string) {
+export async function enrolledTeamForDevice(
+  env: EnrolledTeamEnv, deviceId: string, scope?: { targetDeviceId: string; maxKeys?: number }
+) {
   const [teams, source] = await Promise.all([teamsForDevice(env, deviceId), enrolledComputerIdentity(env, deviceId)]);
   if (!teams.length) return;
   if (teams.length !== 1) throw new Error('Employee team is ambiguous');
   const team = teams[0];
   if (!source?.ownerEmail || team.deviceIds.length > 100 || !team.deviceIds.includes(deviceId)) throw new Error('Employee enrollment unavailable');
-  const candidates = targetDeviceId === undefined ? team.deviceIds :
-    team.deviceIds.filter(id => id === deviceId || id === targetDeviceId);
+  // When a route caps the number of authorized keys, a larger legacy roster
+  // still needs the full lookup to decide whether that cap is exceeded.
+  const candidates = !scope || (scope.maxKeys !== undefined && team.deviceIds.length > scope.maxKeys)
+    ? team.deviceIds
+    : team.deviceIds.filter(id => id === deviceId || id === scope.targetDeviceId);
   const allowed = await authorizedDevicesInTeam(env, team, candidates, source.ownerEmail);
   if (!allowed.has(deviceId)) throw new Error('Employee team access denied');
   const keys = new Map<string, string>();
