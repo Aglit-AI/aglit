@@ -288,6 +288,8 @@ const TASK_PROGRESS_NOTIFICATION_FALLBACK_GRACE_MS = 2 * 60_000;
 // and never places a synthetic "continue" message in the pending-user queue.
 const LEGACY_TASK_PROVIDER_RECOVERY_MESSAGE_PREFIX = 'The task provider was interrupted.';
 const TASK_PROGRESS_MESSAGE_PREFIX = 'A scheduled task progress update is due.';
+/** How long a resumed run may take to register its provider turn before an older handoff counts. */
+const RESUMED_HANDOFF_REGISTRATION_GRACE_MS = 2 * 60_000;
 // Token resolution and provider bootstrap can exceed 20 seconds under deploy/build pressure.
 // Keep the claimed owner long enough for a legitimately launched provider to attach, while
 // remaining below the two-minute startup grace used to recover genuinely dead launches.
@@ -941,12 +943,31 @@ function computeEarliestTriggerTime(trigger: TimeBasedTrigger): Date | null {
   }
 }
 
-function getTimeTrigger(triggers: TaskTrigger[] | null | undefined): TimeBasedTrigger | null {
+function getTimeTrigger(
+  triggers: TaskTrigger[] | null | undefined,
+  from: Date = new Date()
+): TimeBasedTrigger | null {
   if (!Array.isArray(triggers)) {
     return null;
   }
-  const match = triggers.find(trigger => trigger.type === 'time');
-  return (match as TimeBasedTrigger) ?? null;
+  const timeTriggers = triggers.filter(
+    (trigger): trigger is TimeBasedTrigger => trigger.type === 'time'
+  );
+  if (timeTriggers.length <= 1) {
+    return timeTriggers[0] ?? null;
+  }
+  // Several times a day (e.g. every three hours) are stored as separate triggers. Callers derive
+  // nextRunAt from the trigger returned here, so returning the first one skipped every later slot.
+  let earliest = timeTriggers[0];
+  let earliestMs = Number.POSITIVE_INFINITY;
+  for (const trigger of timeTriggers) {
+    const nextMs = computeNextRunAt(trigger, from)?.getTime();
+    if (nextMs !== undefined && nextMs < earliestMs) {
+      earliest = trigger;
+      earliestMs = nextMs;
+    }
+  }
+  return earliest;
 }
 
 function getEmailTriggers(
@@ -8852,6 +8873,21 @@ export class TaskExecutionService {
         : null;
     if (!terminalReason) return false;
 
+    // A reply resumes the durable run before the new provider turn registers or the session
+    // lifecycle leaves awaiting_input. Seen in that gap, the answered handoff looked current and
+    // maintenance re-paused a working run 100 ms after resuming it, so the chat showed "blocked"
+    // and later triggers treated it as parked. Let a freshly resumed run register first.
+    if (terminalReason.type === 'handoff' && handoff?.timestamp) {
+      const handoffAtMs = Date.parse(handoff.timestamp);
+      if (
+        Number.isFinite(handoffAtMs) &&
+        run.updatedAt > handoffAtMs &&
+        Date.now() - run.updatedAt < RESUMED_HANDOFF_REGISTRATION_GRACE_MS
+      ) {
+        return false;
+      }
+    }
+
     if (terminalReason.type === 'handoff' && terminalReason.action === 'request_clarification') {
       const employeeId = getConfiguredTaskEmployeeId(task);
       if (employeeId && (await this.hasLivePausedTaskQuestion(task, run, employeeId, run.sessionId))) {
@@ -9142,7 +9178,10 @@ export class TaskExecutionService {
       const next = recurring ? computeNextRunAt(timeTrigger, now) : null;
       await this.taskService.updateTask(task.id, {
         nextRunAt: next?.toISOString() ?? null,
-        ...(task.status !== 'completed' && task.status !== 'ready_for_review' && (recurring || retainsEmailTrigger)
+        // A recurring occurrence that finished its checklist sits in review; the next occurrence
+        // still has to run, so only one-time and email-only tasks keep that review status.
+        ...(task.status !== 'completed' &&
+          (recurring || (retainsEmailTrigger && task.status !== 'ready_for_review'))
           ? { status: 'active' as const }
           : {}),
       });

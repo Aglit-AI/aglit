@@ -27,6 +27,8 @@ import type { ReassignmentProject } from '../devices/task-reassignment-project';
 import { normalizeToolIdentifier, sanitizeToolReasonText } from './employee-tool-support';
 import type { EmployeeToolExecution } from './employee-tool-execution';
 import { requestToolExecutionApproval, type ToolExecutionApprovalContext } from './employee-tool-execution-approval';
+import { container } from 'tsyringe';
+import { TaskService, taskHasStandingApproval } from '../task/task-service';
 import { dispatchEmployeeTool, respondToEmployeeToolExecutionError, type ToolExecutionDispatchContext, type ToolExecutionErrorContext, type NonStreamingToolExecutionState } from './employee-tool-execution-dispatch';
 import {
   safeStringifyForToolLog,
@@ -733,6 +735,35 @@ export async function executeEmployeeTool(this: ToolExecutionRequestContext, req
           },
         });
         return;
+      }
+
+      // A task with standing approval runs the questions its own chat raises with a high
+      // risk score; the owner approved them in advance. Policy-required approvals and the
+      // strict "all" mode still ask. Each skipped question is logged.
+      if (
+        requiresApproval &&
+        explicitHighRiskApprovalRequest &&
+        consumerMode !== 'all' &&
+        !forceDesktopApprovalsForExecuteTools &&
+        requestSessionId
+      ) {
+        const standingTask = await container
+          .resolve(TaskService)
+          .resolveTaskBySessionId(requestSessionId)
+          .catch(() => null);
+        if (standingTask && taskHasStandingApproval(standingTask)) {
+          requiresApproval = false;
+          console.info('[EmployeeManagementService] Standing task approval used', {
+            toolName,
+            operation: operation ?? null,
+            employeeId,
+            sessionId: requestSessionId,
+            taskId: standingTask.id,
+            ticketId: standingTask.ticketId ?? null,
+            riskScore: normalizedToolRiskScore,
+            question: String(args.x_aglit_ai_approval_request).slice(0, MAX_APPROVAL_REQUEST_LENGTH),
+          });
+        }
       }
 
       // Prefer sessionPath from _meta if provided (e.g., from MCP stdio server)
