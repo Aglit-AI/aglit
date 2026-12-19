@@ -5,6 +5,9 @@ import { enrolledTeamForDevice, type EnrolledTeamEnv } from '../enrolled-team';
 import { verifyThirdPartyDeviceRequest } from '../third-party-api/device-signature-auth';
 import { enrolledComputerIdentities } from '../computer-identity';
 import { currentSharedDeviceTeam } from './team-device-access';
+import { globalRemoteDeviceKey } from '../global-device-registration-key';
+import { teamEnrollmentOwner } from '../team-access-catalog-shared';
+import type { DeviceRegistration } from '../remote-access-device-types';
 import { requestTeamPolicy, TeamPolicyError, type TeamInviteLinkPolicy } from '../team-access-state';
 
 const TASK_ROUTE = /^\/remote-access\/api\/agents\/([^/]+)\/tools\/execute$/;
@@ -75,8 +78,20 @@ export async function authenticateEmployeeRequest(
             return Response.json({ error: 'Invalid team settings request' }, { status: 400 });
         }
         if (membership[2] === 'autopilot') {
-          const employeeId = enrolled.employeeId(source);
-          if (!employeeId) return deny();
+          // Personal Team registration records the employee on the computer,
+          // not necessarily on the roster. Bind the fallback to the same signed
+          // enrollment. Never infer an employee from a name or request argument.
+          let employeeId = enrolled.employeeId(source);
+          if (!employeeId) {
+            const device = await env.SCOPED_REMOTE_DEVICES?.get<DeviceRegistration & { ownerUserId: string }>(
+              globalRemoteDeviceKey(source), { type: 'json', cacheTtlBypass: true } as any);
+            if (!device || device.enabled !== true || device.deviceId !== source ||
+                !device.ownerUserId || device.ownerUserId !== teamEnrollmentOwner(enrolled.team, source) ||
+                !device.publicKey || device.publicKey !== enrolled.keys.get(source) ||
+                typeof device.employeeId !== 'string' || !device.employeeId.trim() || device.employeeId.length > 128)
+              return deny();
+            employeeId = device.employeeId.trim();
+          }
           const policy = await requestTeamPolicy<{ enabled: boolean }>(env, enrolled.team, {
             action: applyChange ? 'apply_autopilot' : 'read_autopilot', email: enrolled.ownerEmail,
             ...(input ? { requestId: input.requestId as string } : {}),
