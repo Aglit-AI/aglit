@@ -402,6 +402,12 @@ for (const pattern of [
   if (!config.asarUnpack.includes(pattern)) config.asarUnpack.push(pattern);
 }
 
+// Resolve the optional Windows transport from measured npm files. Ship only
+// runtime sources and licenses, excluding fixtures, examples and native builds.
+if (process.platform === 'win32') {
+  require('./scripts/utils/windows-ssh-runtime.cjs').addWindowsSshRuntime(config, __dirname);
+}
+
 // The storage worker runs on standalone Node, which cannot read JS helpers from
 // app.asar. Keep `bindings` next to unpacked better-sqlite3 so older packaged
 // copies that still `require('bindings')` can load the native addon.

@@ -104,6 +104,9 @@ const externalModules = [
   'electron',
   'original-fs',
   'better-sqlite3',
+  // Windows packages the original, lock-pinned JS files. Other platforms use
+  // the system transport and never enter the Windows command handler.
+  ...(isProd ? ['ssh2'] : []),
   'cpu-features', // Optional ssh2 native add-on may be present in older workspaces.
   '@roamhq/wrtc',
   'fsevents',
