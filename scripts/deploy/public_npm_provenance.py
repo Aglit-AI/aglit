@@ -151,6 +151,12 @@ def copied_literal_member(member, platform, role=None):
         roles = ('automerge-public-wasm-build-profile',)
     if root is not None and member == root + 'dist-electron/desktop-app/electron/main.js':
         roles = ('dotenv-uri-format-example', 'undici-websocket-license-attribution')
+    # Both guest workers in the Mac distribution include the same Undici
+    # notice. Verify its exact context and lock-pinned upstream file below.
+    elif platform == 'mac' and member in (
+            root + 'dist-electron/desktop-app/electron/customer-mac-guest-worker.js',
+            root + 'dist-electron/desktop-app/electron/customer-windows-guest-worker.js'):
+        roles = ('undici-websocket-license-attribution',)
     elif (platform == 'mac' and member == root +
           'dist-electron/desktop-app/standalone/mcp-stdio-server.bundle.js'):
         roles = ('undici-websocket-license-attribution',)
