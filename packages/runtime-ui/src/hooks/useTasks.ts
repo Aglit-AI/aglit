@@ -20,7 +20,7 @@ import { getRemoteDeviceId } from '../config/api';
 import { CONSOLE_LIST_PAGE_SIZE } from '../constants/listPagination';
 import { getRemoteRuntime, hasRemoteWorkspaceContext } from '../config/remote-runtime';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
-import { executeTool } from './useToolsAPI';
+import { executeTool, toolErrorMessage } from './useToolsAPI';
 import { useDocumentVisibility } from './useDocumentVisibility';
 import { useTaskQueryIdentity } from './useTaskQueryIdentity';
 import { normalizeCreateTaskPayload, type CreateTaskMutationPayload } from './taskMutationPayload';
@@ -1175,18 +1175,20 @@ export function useCancelTaskChat(scope?: TaskActionScope, ready = true, directo
           ...(deviceId ? { deviceId } : {}),
           employeeId,
           sessionId,
+          // The verified viewer must be identifiable for an explicit cancellation.
+          userHidden: false,
           signal: abort.signal,
           x_aglit_ai_tool_reason: 'Cancel the task the person chose to cancel',
         }), noAnswer]);
         if (!result.success || result.data?.taskId !== taskId) {
-          throw Object.assign(new Error(result.error || 'Task cancellation could not be confirmed.'), {
+          throw Object.assign(new Error(result.error || 'Check the task status before trying to cancel again.'), {
             code: result.code ?? (result.success ? 'unconfirmed' : undefined),
           });
         }
         const closed = result.data.cancelled === true || result.data.alreadyClosed === true ||
           typeof result.data.alreadyResolved === 'string' || result.data.closedOnThisComputerOnly === true;
         if (!closed) {
-          throw Object.assign(new Error(result.data.advisory || 'Task cancellation could not be confirmed.'), { code: 'unconfirmed' });
+          throw Object.assign(new Error(toolErrorMessage(result.data.advisory) ?? 'Task cancellation could not be confirmed.'), { code: 'unconfirmed' });
         }
         if (result.data.cancelled === true) {
           const confirmedResolution = result.data.alreadyResolved;
@@ -1197,7 +1199,7 @@ export function useCancelTaskChat(scope?: TaskActionScope, ready = true, directo
               { ...current, status: 'cancelled', resolution: finalResolution, nextRunAt: undefined });
         }
         if (result.data.closedOnThisComputerOnly === true) {
-          throw new Error(result.data.advisory ||
+          throw new Error(toolErrorMessage(result.data.advisory) ??
             'Only the original record was closed. The current owner did not confirm cancellation.');
         }
         return true;

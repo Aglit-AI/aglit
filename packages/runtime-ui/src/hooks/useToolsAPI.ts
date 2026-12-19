@@ -51,6 +51,20 @@ export interface ToolExecutionResult<T = unknown> {
   raw?: unknown;
 }
 
+// Some device failures wrap the reason in an object, even when the transport
+// has already coerced it to "[object Object]" in Error.message.
+export function toolErrorMessage(value: unknown, depth = 0): string | undefined {
+  if (typeof value === 'string') {
+    const text = value.trim();
+    return text && !text.includes('[object Object]') ? text : undefined;
+  }
+  if (!value || typeof value !== 'object' || depth >= 4) return undefined;
+  const detail = value as Record<string, unknown>;
+  return toolErrorMessage(detail.message, depth + 1) ??
+    toolErrorMessage(detail.error, depth + 1) ??
+    toolErrorMessage(detail.body, depth + 1);
+}
+
 const normalizeExecutionEmployeeId = (value: string | null | undefined): string | null => {
   const trimmed = typeof value === 'string' ? value.trim() : '';
   if (!trimmed || trimmed === 'root-agent') {
@@ -431,7 +445,7 @@ async function executeToolUntimed<
       console.error(`❌ [executeTool] JSON-RPC error for ${toolName}:`, response.error);
       return {
         success: false,
-        error: response.error.message,
+        error: toolErrorMessage(response.error) ?? toolErrorMessage(response.error.data),
         isError: true,
       };
     }
@@ -463,7 +477,8 @@ async function executeToolUntimed<
     }
 
     if (isError) {
-      const errorText = toolResult?.content?.[0]?.text || 'Tool execution failed';
+      const errorText = toolErrorMessage(toolResult?.content?.[0]?.text) ??
+        toolErrorMessage(actualData?.error) ?? 'Tool execution failed';
       const deferred = isDeferredToolExecutionResult({
         error: errorText,
         raw: toolResult,
@@ -516,7 +531,7 @@ async function executeToolUntimed<
   } catch (error) {
     const message = taskReadTimeout?.aborted && requestSignal?.reason === taskReadTimeout.reason
       ? 'The task read timed out while waiting for the device.'
-      : error instanceof Error ? error.message : String(error);
+      : toolErrorMessage(error);
     const httpStatus = error instanceof Error && 'status' in error && typeof error.status === 'number'
       ? error.status : undefined;
     const code = error instanceof Error && 'code' in error && typeof error.code === 'string'

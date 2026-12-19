@@ -129,13 +129,13 @@ export function useTaskMoreActions({ row, disabled = false, taskActionsDisabled 
     <AnchoredMenu isOpen={open} onClose={closeMenu} anchorRef={anchorRef} side="top" align="start"
       offset={4} viewportPadding={8} mobilePresentation="popover" zIndex={100141} anchorInteractive
       onPanelPointerEnter={stopHoverClose} onPanelPointerLeave={scheduleHoverClose}
-      widthClassName={step === 'reassign' ? 'w-[27rem]' : step === 'cancel' ? 'w-[20rem]' : onDismissNotification ? 'w-44' : 'w-40'} bodyClassName="p-1">
+      widthClassName={step === 'reassign' ? 'w-[27rem]' : step === 'cancel' ? 'w-[21rem]' : 'w-44'} bodyClassName="p-1">
       <div id={menuId} data-swipe-ignore className="min-w-0">
         {step === 'reassign' ? <TaskReassignForm inline scope={scope} taskId={taskId} disabled={disabled || Boolean(busy && busy !== 'reassign')}
           trailing={<button type="button" className={taskActionClass} disabled={Boolean(busy)} onClick={backFromReasons}>Back</button>}
           onBusyChange={value => { inFlight.current = value; setBusy(value ? 'reassign' : null); }}
           onSend={onSend} onCompleted={() => { pinned.current = false; setOpen(false); onResolved(); }} ticket={ticket} onOutcome={setOutcome} />
-        : <div className={step === 'cancel' ? 'grid grid-cols-2 items-start' : undefined}>
+        : <div className={step === 'cancel' ? 'grid grid-cols-[minmax(0,1fr)_minmax(0,0.85fr)] items-start' : undefined}>
           <div role="group" aria-label="Task actions" className="min-w-0">
             <div className="flex" onPointerEnter={event => {
               if (event.pointerType === 'mouse' && !locked && !taskActionsDisabled && taskId && step !== 'cancel') showReasons(false);
@@ -145,7 +145,7 @@ export function useTaskMoreActions({ row, disabled = false, taskActionsDisabled 
               if (!node || !focusMenu.current) return;
               focusMenu.current = false;
               (node.disabled ? node.closest('[role="group"]')?.querySelector<HTMLButtonElement>('button:not(:disabled)') : node)?.focus();
-            }} type="button" className={`${menuItemClass} min-w-0 flex-1 text-[var(--aglit-color-danger)]`}
+            }} type="button" className={`${menuItemClass} min-w-0 flex-1 whitespace-nowrap !pr-0 text-[var(--aglit-color-danger)]`}
               disabled={locked || taskActionsDisabled || !taskId}
               onKeyDown={event => {
                 if (event.key !== 'ArrowRight') return;
