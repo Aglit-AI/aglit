@@ -390,7 +390,7 @@ async function prepareUserModelConnectionBrokerNow(storage: FileStorageManager) 
         // End this turn so the client does not retry the same selection as a transient outage.
         // A signed peer was explicitly refused. Replaying this same request as a
         // transient outage cannot repair its device authorization.
-        const peerRefusal = /^Private device authentication denied \(HTTP 403: (device_forbidden_peer_(?:source_not_enrolled|target_not_enrolled|source_other_account|target_other_account|no_shared_team|signature))\)/.exec(message)?.[1];
+        const peerRefusal = /^Private device authentication denied \(HTTP 403: (device_forbidden_peer_(?:source_not_enrolled|target_not_enrolled|source_other_account|target_other_account|no_shared_team|bootstrap_body|signature))\)/.exec(message)?.[1];
         const status = signInRequired ? 401 : poolFailure || peerRefusal ? 422 : 503;
         res.writeHead(status, headers);
         res.end(JSON.stringify({
