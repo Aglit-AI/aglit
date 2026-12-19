@@ -38,21 +38,26 @@ export function startWindowsSshExec(
       if (auth.method !== 'none' && ++failures >= 2) close();
     });
     client.once('ready', () => {
-      clearTimeout(deadline);
+      deadline.refresh();
       client.once('session', acceptSession => {
         const session = acceptSession();
         session.once('exec', (accept, reject, { command }) => {
           if (!command || command.includes('\0')) return reject();
+          // OpenSSH can send stdin and EOF in the same batch as exec. Accept
+          // synchronously so ssh2 buffers them within its receive window while
+          // we recheck ownership. Only the authorized child may consume input.
+          const stream = accept();
+          if (!stream || stream.destroyed) return close();
+          stream.on('error', close);
+          deadline.refresh();
           void assertCurrent().then(() => {
-            if (peer.destroyed) return;
-            const stream = accept();
-            if (!stream || stream.destroyed) return;
+            clearTimeout(deadline);
+            if (peer.destroyed || stream.destroyed || !stream.writable) return close();
             const child = spawn(helper, ['ssh-command', command], { windowsHide: true, stdio: 'pipe' });
             track(child);
             const stop = () => { if (child.exitCode === null && !child.killed) child.kill(); };
             peer.once('close', stop);
             stream.once('close', stop);
-            stream.on('error', stop);
             child.on('error', close);
             child.stdin.on('error', error => {
               if ((error as NodeJS.ErrnoException).code !== 'EPIPE') close();
