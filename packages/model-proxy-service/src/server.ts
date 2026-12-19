@@ -5514,7 +5514,10 @@ const handleProxyRequest = async (
         attemptMetrics.upstreamAttempts += 1;
         stage = 'dispatch';
         reasonFor = adapter.claudeFailureReason;
-        const response = await adapter.dispatchClaudePool(claudeCommand, request, controller.signal);
+        const { hostedClaudeFormat } = await import('./claude-format.js');
+        const response = await adapter.dispatchClaudePool(
+          claudeCommand, request, controller.signal, hostedClaudeFormat(request)
+        );
         stage = 'forward';
         await pipeUpstreamResponse(req, res, response, responseMetrics);
       } catch (error) {
