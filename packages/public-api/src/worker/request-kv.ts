@@ -140,6 +140,9 @@ export const requestKvMiddleware = (): MiddlewareHandler => async (c, next) => {
     // than once. Share only identical transfer checks within this request.
     (c.req.method === 'GET' && (c.req.path === '/api/users/me/devices' ||
       /^\/remote-access\/api\/teams\/[A-Za-z0-9._:-]{1,128}\/(membership|removed-members)$/.test(c.req.path))) ||
+    // Device authentication and team membership read the same enrollment.
+    // Share its transfer lookup only for this catalog read or inference request.
+    (c.req.path === '/api/models/team-pool' && (c.req.method === 'GET' || c.req.method === 'POST')) ||
     // Tunnel registration writes connector metadata and leaves enrollment untouched.
     (c.req.method === 'POST' && c.req.path === '/api/subdomains/register-device') ||
     c.req.path === '/remote-access/api/auth/session' ||
