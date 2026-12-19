@@ -4088,7 +4088,12 @@ export class TaskExecutionService {
     const { PausedToolService } = await import('../../runtime/desktop-approvals');
     const approvals = container.resolve(PausedToolService);
     await approvals.ensureStorageLoaded();
-    if (await this.durableRuntime.getActiveByTaskId(task.id)) return false;
+    // A manual wait can exist without a history entry. It still owns the chat.
+    const previous = await this.durableRuntime.get(prior.id);
+    if (previous?.taskId !== task.id || previous.sessionId !== sessionId ||
+        previous.triggerKind !== 'time' || previous.state !== 'succeeded') return false;
+    const latest = await this.durableRuntime.getPrerequisiteState(task.id);
+    if (latest?.state !== 'succeeded' || latest.hasUnfinished || latest.updatedAt !== previous.updatedAt) return false;
     return this.isIdleReplyOwner(task, prior.id, sessionId, turn.employee_id, pid, approvals);
   }
 
@@ -6908,6 +6913,16 @@ export class TaskExecutionService {
       }
       if (isTaskSchedulingDisabled(launchTask)) {
         dueCandidates[dueCandidates.length - 1].reason = 'scheduling_disabled_refresh';
+        continue;
+      }
+      // Idle-chat reuse was checked against the original hourly occurrence.
+      // If its binding or schedule changed during admission, reassess on a fresh tick.
+      if (task.reportHandoffPolicy === 'hourly_persistent_chat' &&
+          (launchTask.reportHandoffPolicy !== task.reportHandoffPolicy ||
+           launchTask.chatSessionId !== task.chatSessionId || launchTask.nextRunAt !== task.nextRunAt ||
+           launchTask.status !== task.status ||
+           JSON.stringify(launchTask.trigger) !== JSON.stringify(task.trigger))) {
+        dueCandidates[dueCandidates.length - 1].reason = 'hourly_schedule_changed';
         continue;
       }
       // A completed occurrence may advance the canonical schedule while the cached task is
