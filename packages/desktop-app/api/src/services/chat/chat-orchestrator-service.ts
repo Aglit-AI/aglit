@@ -1717,7 +1717,7 @@ export const deferNativePendingTodoReply = async (
   if (!mailbox.usesNativeUserInput(sessionId)) return false;
   const config = readSessionConfig(entry.sessionPath);
   if (config?.pausedByUser === true) return false;
-  if (container.resolve(PausedToolService).listPendingApprovalSessionIds().includes(sessionId))
+  if (container.resolve(PausedToolService).hasBlockingApprovalForTurn(sessionId))
     return false;
   // The completion hook rechecks durable run ownership and stop/input state after this
   // tool finishes. This read only retains the owner; it never queues or steers a turn.
@@ -1783,7 +1783,7 @@ export const releaseProviderInvocationsForSession = async (
     )) pendingApprovalSources.push('resident_invocation');
     if (pendingApprovalSources.length === 0) {
       const { PausedToolService } = await import('../../runtime/desktop-approvals');
-      if (container.resolve(PausedToolService).listPendingApprovalsForSession(normalizedSessionId).length > 0)
+      if (container.resolve(PausedToolService).hasBlockingApprovalForTurn(normalizedSessionId))
         pendingApprovalSources.push('paused_tool_service');
     }
     if (pendingApprovalSources.length > 0) {
@@ -2066,8 +2066,7 @@ export async function canRecoverFailedTurn(employeeId: string, sessionId: string
       isSessionProviderExplicitlyReleased(sessionId),
     paused: config?.pausedByUser === true || run?.state === 'paused' || taskPause.paused,
     awaitingInput: wasSessionClarificationRequested(sessionId),
-    pendingApproval: listPendingNativeApprovalSessionIds().has(sessionId) ||
-      container.resolve(PausedToolService).listPendingApprovalSessionIds().includes(sessionId),
+    pendingApproval: container.resolve(PausedToolService).hasBlockingApprovalForTurn(sessionId),
     pendingTool: (activeToolCounts.get(sessionId) ?? 0) > 0,
     subInvocation: false,
   });
@@ -2262,9 +2261,9 @@ export const readCodexNativeSessionId = (sessionPath: string): string | null => 
   return typeof id === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/.test(id) ? id : null;
 };
 
-const listPendingNativeApprovalSessionIds = (): Set<string> => {
+const hasBlockingNativeApproval = (sessionId: string): boolean => {
   const { PausedToolService } = require('../../runtime/desktop-approvals') as typeof import('../../runtime/desktop-approvals');
-  return new Set(container.resolve(PausedToolService).listPendingApprovalSessionIds());
+  return container.resolve(PausedToolService).hasBlockingApprovalForTurn(sessionId);
 };
 
 const getTimelineToolName = (entry: SessionTimelineLogEntry): string => {
@@ -5724,7 +5723,7 @@ configEnv.OPENAI_MODEL = requestedModel;
                   value.sessionId === sessionId && value.employeeId === employeeId && value.pid === handle.pid);
                 return Boolean(entry && entry.status === 'stopped' && entry.awaitingUserMessage === true &&
                   !entry.pausedByUser && !entry.hasPendingApproval && (activeToolCounts.get(sessionId) ?? 0) === 0 &&
-                  !listPendingNativeApprovalSessionIds().has(sessionId));
+                  !hasBlockingNativeApproval(sessionId));
               },
               assertResidentTurnAuthorized: async () => {
                 const entry = Array.from(activeProviderInvocations.values()).find(value =>
@@ -5742,7 +5741,7 @@ configEnv.OPENAI_MODEL = requestedModel;
                 if (!currentEntry || currentEntry !== entry || currentEntry.status !== 'active' || currentEntry.pausedByUser ||
                     currentEntry.awaitingUserMessage || currentEntry.hasPendingApproval ||
                     wasSessionUserCancelled(sessionId) || isSessionProviderExplicitlyReleased(sessionId) ||
-                    listPendingNativeApprovalSessionIds().has(sessionId) || currentConfig?.pausedByUser === true)
+                    hasBlockingNativeApproval(sessionId) || currentConfig?.pausedByUser === true)
                   throw new Error('Fresh registered native turn authority required');
                 if (runId && (!run || run.sessionId !== sessionId ||
                     run.state !== 'running' || run.providerPid !== handle.pid ||
@@ -5775,8 +5774,7 @@ configEnv.OPENAI_MODEL = requestedModel;
                     const entry = Array.from(activeProviderInvocations.values()).find(value =>
                       value.employeeId === employeeId && value.sessionId === sessionId && value.pid === handle.pid);
                     // Inspect approvals directly before queueing a new native input turn.
-                    const pendingApproval = container.resolve(PausedToolService)
-                      .listPendingApprovalSessionIds().includes(sessionId);
+                    const pendingApproval = container.resolve(PausedToolService).hasBlockingApprovalForTurn(sessionId);
                     return canQueuePendingTodoFollowUp({
                       userStopped: wasSessionUserCancelled(sessionId) ||
                         isSessionPersistentlyTerminal(sessionId, employeeId, sessionPath),
@@ -5784,8 +5782,7 @@ configEnv.OPENAI_MODEL = requestedModel;
                       paused: config?.pausedByUser === true || entry?.pausedByUser === true,
                       awaitingInput: entry?.awaitingUserMessage === true ||
                         wasSessionClarificationRequested(sessionId),
-                      pendingApproval: pendingApproval || entry?.hasPendingApproval === true ||
-                        listPendingNativeApprovalSessionIds().has(sessionId),
+                      pendingApproval: pendingApproval || entry?.hasPendingApproval === true,
                       pendingTool: (activeToolCounts.get(sessionId) ?? 0) > 0,
                       subInvocation: request.isSubInvocation === true || entry?.prewarm === true,
                     });

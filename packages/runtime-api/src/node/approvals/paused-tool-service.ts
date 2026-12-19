@@ -449,13 +449,34 @@ export class PausedToolService {
       Date.parse(left.requestedAt) - Date.parse(right.requestedAt);
   }
 
-  // Project the same request on session updates and history reads. A restored
-  // tool has no waiter and must never hide a live request. Keep it for rejection.
-  private firstSessionRequest(sessionId: string): PendingApprovalEntry | null {
+  // A previous Desktop can still own a live request while this one starts.
+  // Only a confirmed process exit makes the historical tool nonblocking.
+  // This never resolves the request or permits replay of its original action.
+  private blocksProviderTurn(entry: PendingApprovalEntry): boolean {
+    const pid = entry.executionOwnerPid;
+    if (entry.pausedType !== 'tool' || entry.userInputRequest || this.hasExecutionOwner(entry.id) ||
+        typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid <= 0 || pid === process.pid) return true;
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code !== 'ESRCH';
+    }
+  }
+
+  hasBlockingApprovalForTurn(sessionId: string): boolean {
+    for (const entry of this.pendingApprovals.values()) {
+      if (entry.sessionId === sessionId && entry.status === 'pending' && this.blocksProviderTurn(entry)) return true;
+    }
+    return false;
+  }
+
+  private firstSessionRequest(sessionId: string, blockingOnly = false): PendingApprovalEntry | null {
     const finalized = this.bindings.wasSessionFinalized(sessionId);
     let first: PendingApprovalEntry | null = null;
     for (const entry of this.pendingApprovals.values()) {
       if (entry.sessionId !== sessionId || entry.status !== 'pending') continue;
+      if (blockingOnly && !this.blocksProviderTurn(entry)) continue;
       const manual = entry.pausedType === 'manual';
       if (finalized && !manual) continue;
       if (entry.userInputRequest && !this.hasExecutionOwner(entry.id)) continue;
@@ -469,7 +490,8 @@ export class PausedToolService {
       return;
     }
     this.pruneFinalizedSessionApprovals(sessionId);
-    const selected = this.firstSessionRequest(sessionId);
+    // The invocation registry represents active holds. History still includes ended requests.
+    const selected = this.firstSessionRequest(sessionId, true);
     const hasPending = selected !== null;
     this.bindings.setSessionPendingApproval(sessionId, hasPending, {
       pausedAction: selected ? this.toSessionPausedAction(selected) : null,
@@ -1885,8 +1907,7 @@ export class PausedToolService {
 
   getSessionPendingApprovals(sessionId: string | undefined): SessionPausedAction[] {
     return this.listPendingApprovalsForSession(sessionId)
-      // Restored tool approvals still block admission and must remain visible for resolution.
-      // Visibility does not recreate an execution owner or an RPC waiter.
+      // Preserve the original request in history even after the owning process exits.
       .filter(entry => entry.pausedType !== 'manual' && !entry.userInputRequest)
       .sort((left, right) => this.compareRequestOrder(left, right))
       .map(entry => this.toSessionPausedAction(entry));

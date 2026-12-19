@@ -180,7 +180,7 @@ export function getFollowUpDispatcher(): FollowUpDispatcher {
             const run = typeof runId === 'string' ? await container.resolve(DurableTaskRuntimeStore).get(runId) : null;
             const current = readSessionConfig(intent.sessionPath);
             if (current?.pausedByUser || current?.taskRunId !== runId || !isStillAdmitted() ||
-                container.resolve(PausedToolService).listPendingApprovalSessionIds().includes(intent.sessionId)) return false;
+                container.resolve(PausedToolService).hasBlockingApprovalForTurn(intent.sessionId)) return false;
             if (run?.state !== 'paused') return true;
             // A reminder can pause the task after a reply has already parked its run.
             // Admit the new user message in this chat. The parked run still belongs
@@ -199,7 +199,7 @@ export function getFollowUpDispatcher(): FollowUpDispatcher {
       }
       const canContinue = () => isStillAdmitted() &&
         readSessionConfig(intent.sessionPath)?.pausedByUser !== true &&
-        !container.resolve(PausedToolService).listPendingApprovalSessionIds().includes(intent.sessionId);
+        !container.resolve(PausedToolService).hasBlockingApprovalForTurn(intent.sessionId);
       if (!canContinue()) return false;
       if (waitingForNativeHistory(intent.sessionPath, acceptedAt)) {
         // Only defer this wake. Keep the original message, receipt and thread

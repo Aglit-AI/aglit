@@ -1326,11 +1326,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
     }
 
     await toolApprovalService.ensureStorageLoaded();
-    const pendingApprovals = toolApprovalService.listPendingApprovalsForSession(sessionId);
-    if (pendingApprovals.length > 0) {
-      verboseLog(
-        `ðŸ”„ [ChatQueue] Skipping: ${pendingApprovals.length} pending approvals for session`
-      );
+    if (toolApprovalService.hasBlockingApprovalForTurn(sessionId)) {
+      verboseLog('[ChatQueue] Skipping: session has a pending approval');
       return;
     }
 
