@@ -57,7 +57,14 @@ async function main(): Promise<void> {
         ? path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase() : path.resolve(a) === path.resolve(b);
       const movedRuntime = mode === 'installed' && !sameDirectory(candidate.root, path.dirname(entry));
       if (phase === 'closing' || movedRuntime || controllerCodeFingerprint(candidate.manifest) !== hostFingerprint) {
-        if (phase === 'interrupted' && supervisor.hasSelection()) await supervisor.restore(candidate);
+        // A moved installation can meet a worker whose activation returned
+        // without confirming the prepared selection. close() refuses a live
+        // unconfirmed worker. Reconcile its original binding before retiring
+        // this host, as in normal adoption. Any uncertainty stops the handoff.
+        if ((phase === 'interrupted' || (movedRuntime && phase === 'activating')) &&
+            supervisor.hasSelection()) {
+          await supervisor.restore(candidate);
+        }
         try {
           await supervisor.service.close();
         } catch (error) {
