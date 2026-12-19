@@ -222,6 +222,7 @@ module.exports = async function afterPack(context) {
         path.join(resourcesPath, 'assets/icons/icon.ico')
       );
     }
+    require('./utils/windows-ssh-runtime.cjs').verifyWindowsSshFiles(path.join(resourcesPath, 'app.asar.unpacked'));
     require('./utils/windows-system-prompt-resource.cjs').prepareWindowsSystemPromptResource(resourcesPath);
     await require('../../../scripts/deploy/windows-app-branding.cjs').brandUnsignedWindowsApp(context, require);
     // The pinned builder otherwise copies this helper only when NSIS packages
