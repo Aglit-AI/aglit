@@ -76,7 +76,7 @@ export async function authenticateEmployeeRequest(
         }
         if (membership[2] === 'autopilot') {
           const employeeId = enrolled.employeeId(source);
-          if (!employeeId || enrolled.team.kind === 'personal') return deny();
+          if (!employeeId) return deny();
           const policy = await requestTeamPolicy<{ enabled: boolean }>(env, enrolled.team, {
             action: applyChange ? 'apply_autopilot' : 'read_autopilot', email: enrolled.ownerEmail,
             ...(input ? { requestId: input.requestId as string } : {}),

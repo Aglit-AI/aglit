@@ -216,7 +216,7 @@ app.post('/teams/:teamId/autopilot-request', async c => {
       !Number.isSafeInteger(body.expectedRevision) || body.expectedRevision < 0)
     return c.json({ error: 'Invalid Autopilot change' }, 400);
   const team = /^[A-Za-z0-9._:-]{1,128}$/.test(teamId) && await teamDefinition(c.env, teamId);
-  if (!team || team.kind === 'personal') return c.json({ error: 'Managed team required' }, 403);
+  if (!team) return c.json({ error: 'Team scope unavailable' }, 403);
   return c.json(await requestTeamPolicy(c.env, team, { action: 'request_autopilot', email: actor.email,
     expectedRevision: body.expectedRevision, autopilotEnabled: body.enabled }));
 });

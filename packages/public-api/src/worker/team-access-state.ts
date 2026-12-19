@@ -472,7 +472,6 @@ export function applyTeamOperation(
     throw new TeamPolicyError('Prior device access does not grant team management');
   if (!accepted || !member) throw new TeamPolicyError('Accepted team membership required');
   if (op.action === 'read_autopilot' || op.action === 'update_autopilot') {
-    if (team.kind === 'personal') throw new TeamPolicyError('Managed team required');
     if (op.action === 'update_autopilot') {
       if (!administrator) throw new TeamPolicyError('Accepted team administrator required');
       if (typeof op.autopilotEnabled !== 'boolean' || !Number.isSafeInteger(op.expectedRevision))

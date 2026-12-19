@@ -873,7 +873,8 @@ JSON file.
 
 #### Team Autopilot
 
-In **Teams → Settings**, a signed-in Admin can turn Team Autopilot on or off.
+In **Teams → Settings**, a signed-in Admin can turn Team Autopilot on or off
+for the selected team, including a Personal Team.
 An enrolled computer applies the change. It covers eligible tool requests
 in existing and new chats on the team's updated Mac and Windows computers,
 including computers enrolled later. It starts off. Turning it off restores

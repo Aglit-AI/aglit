@@ -1027,7 +1027,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
         setting('Task prefix', 10, team => team.taskIds?.prefix, team.canManage && savePrefix ? prefix => savePrefix(team, prefix) : undefined,
           'Use 2–10 letters or numbers, starting with a letter.', true);
       } else append(settings, el('p', 'Task prefix settings are unavailable.'));
-      if (team.kind !== 'personal' && typeof team.autopilotEnabled === 'boolean') {
+      if (typeof team.autopilotEnabled === 'boolean') {
         const field = el('div', undefined, 'team-setting-form');
         const enabled = team.autopilotEnabled;
         const status = el('strong', enabled ? 'Team Autopilot is on' : 'Team Autopilot is off');
