@@ -1,3 +1,4 @@
+import type { SessionResourceScope } from './live-stream/SessionResourceLink';
 import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 
 import { type Ref, memo, useCallback, useEffect, useMemo, useRef } from 'react';
@@ -104,6 +105,7 @@ interface AssistantReasoningTimelineProps {
   fallbackToolExecutions?: ToolExecutionRecord[];
   maxRows?: number;
   sessionId?: string | null;
+  resourceScopeForMessage?: (sourceSessionId?: string) => SessionResourceScope | undefined;
   onToolClick?: (tool: ToolExecutionRecord) => void;
   onStreamPreviewClick?: (streamId: string, frameTimestamp?: number | null) => void;
   /** Current pending tool approval */
@@ -116,6 +118,7 @@ type MessageSegment = {
   key: string;
   timestamp: Date;
   kind: 'message';
+  sourceSessionId?: string;
   model: string;
   text: string;
   isFinal: boolean;
@@ -203,6 +206,7 @@ export const AssistantReasoningTimeline = memo(
     fallbackToolExecutions = [],
     maxRows,
     sessionId = null,
+    resourceScopeForMessage,
     onToolClick,
     onStreamPreviewClick,
     pendingToolApproval,
@@ -563,6 +567,7 @@ export const AssistantReasoningTimeline = memo(
               key: `${baseKey}-message`,
               timestamp,
               kind: 'message',
+              sourceSessionId: message.sessionId,
               model,
               text: messageText,
               isFinal: (message as any)?.messageType === 'message',
@@ -832,6 +837,7 @@ export const AssistantReasoningTimeline = memo(
                       <div className="flex-1 min-w-0">
                         <MarkdownRenderer
                           content={row.text}
+                          sessionResourceScope={resourceScopeForMessage?.(row.sourceSessionId)}
                           className="prose prose-neutral prose-sm max-w-none"
                           enableBreaks
                         />

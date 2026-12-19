@@ -37,6 +37,8 @@ import { useLiveStreamStore } from '../../../stores/liveStreamStore';
 import { useToolPresentationStore } from '../../../stores/toolPresentationStore';
 import { openExternalUrl } from '../../../utils/externalLinks';
 import { requesterEmailFromSession } from '../../../utils/sessionParticipants';
+import { LocalFileLink, parseLocalFileLink } from '../../LocalFileLink';
+import type { SessionResourceScope } from '../live-stream/SessionResourceLink';
 import MarkdownRenderer, {
   getSessionMediaIdentitiesFromMarkdown,
   getSessionMediaIdentity,
@@ -631,10 +633,12 @@ export const formatWorkedDuration = (durationMs: number): string => {
 
 const AttachmentList = ({
   session,
+  scope,
   attachments,
   collapseMedia = false,
 }: {
   session: SessionConversation;
+  scope: SessionResourceScope;
   attachments: SessionMessageAttachment[];
   collapseMedia?: boolean;
 }) => {
@@ -671,6 +675,19 @@ const AttachmentList = ({
             attachment.url ??
             attachmentIdx;
 
+          // Some p1_chat messages carry only a local path. Use the same explicit
+          // user-initiated read as a Markdown file link, never fetch the path as a URL.
+          if (!href && 'path' in attachment && typeof attachment.path === 'string') {
+            const path = encodeURI(attachment.path);
+            if (parseLocalFileLink(path)) {
+              return (
+                <LocalFileLink key={JSON.stringify([scope, path, key])} href={path} scope={scope}
+                  className="break-all text-sm underline">
+                  {displayName}
+                </LocalFileLink>
+              );
+            }
+          }
           if (renderKind === 'image') {
             return (
               <button
@@ -923,6 +940,11 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
   compactSpacing = false,
 }: MessageItemProps) {
   const message = item.data;
+  const resourceScope = {
+    employeeId: session.employeeId,
+    sessionId: session.id,
+    deviceId: deviceId?.trim() || session.sessionContext?.deviceId,
+  };
   const cardKind = getChatCardKind(message);
   const author = getMessageAuthor(message);
   const isAgentFollowUp = message.role === 'user' && Boolean(author);
@@ -1366,11 +1388,7 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
                 ) : markdownRequested || (isAssistantMessage && hasMarkdown(messageText) && !isThinkingAssistant) ? (
                   <MarkdownRenderer
                     content={renderedContent}
-                    sessionResourceScope={{
-                      deviceId: deviceId ?? undefined,
-                      employeeId: session.employeeId,
-                      sessionId: session.id,
-                    }}
+                    sessionResourceScope={resourceScope}
                     inlineMediaExclusions={completedTodoProofItems
                       .map(item => item.proofAssetPath)
                       .filter((path): path is string => Boolean(path))}
@@ -1503,6 +1521,7 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
 
           <AttachmentList
             session={session}
+            scope={resourceScope}
             attachments={visibleAttachments}
             collapseMedia={isRespondToUserReply}
           />

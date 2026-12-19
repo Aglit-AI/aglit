@@ -78,6 +78,11 @@ export const ChatReasoningDialogs = memo(function ChatReasoningDialogs({
           fallbackToolExecutions={fallbackToolExecutions}
           formatTimestamp={formatTimestamp}
           sessionId={sessionId}
+          resourceScopeForMessage={sourceId =>
+            employeeId && sessionId && (!sourceId || sourceId === sessionId)
+              ? { employeeId, sessionId, deviceId: deviceId ?? undefined }
+              : undefined
+          }
           onStreamPreviewClick={handleReasoningStreamPreview}
           onToolClick={tool => onSelectReasoningTool(tool)}
           compact={compact}

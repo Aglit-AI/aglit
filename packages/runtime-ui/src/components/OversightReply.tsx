@@ -38,8 +38,9 @@ export function OversightReply({ row, onBusyChange, onAnswered, onSkip, onSend }
   onSend?: (task: () => Promise<void>) => void;
 }) {
   const todo = useNotificationTodo(row);
-  const [ready, setReady] = useState(false);
-  const [prompt, setPrompt] = useState('');
+  const [reply, setReply] = useState<{
+    deviceId: string; employeeId: string; sessionId: string; content: string;
+  }>();
   const draftKey = `reply:${row.sessionId}`;
   const [draft, setDraft] = useCardDraft(draftKey);
   const [busy, setBusy] = useState(false);
@@ -47,6 +48,9 @@ export function OversightReply({ row, onBusyChange, onAnswered, onSkip, onSend }
   const sending = useRef(false);
   const submission = useRef<{ text: string; id: string } | null>(null);
   const { deviceId, employeeId, sessionId } = row;
+  // A notification can change while the previous prompt is still in memory.
+  const ready = reply?.deviceId === deviceId && reply.employeeId === employeeId && reply.sessionId === sessionId;
+  const prompt = ready ? reply.content : '';
   const attachmentKey = useAttachmentStorageKey(`notification-${sessionId}`, deviceId);
 
   useEffect(() => {
@@ -56,8 +60,7 @@ export function OversightReply({ row, onBusyChange, onAnswered, onSkip, onSend }
       const latest = [...(chat.messages ?? [])].reverse().find(item =>
         item.role === 'assistant' && !item.hidden && !item.toolUseId &&
         (item.messageType === 'message' || item.finalized === true));
-      setPrompt(latest?.content ?? '');
-      setReady(true);
+      setReply({ deviceId, employeeId, sessionId, content: latest?.content ?? '' });
     }).catch(failure => {
       if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : 'Could not load this reply request.');
     });
@@ -115,7 +118,7 @@ export function OversightReply({ row, onBusyChange, onAnswered, onSkip, onSend }
 
   return <div className="space-y-3">
     {!ready && !error && <p role="status" className="text-sm text-[var(--aglit-color-secondary)]">Loading reply request…</p>}
-    {prompt && <div data-swipe-ignore className={notificationMessageClass}><MarkdownRenderer content={prompt} /></div>}
+    {prompt && <div data-swipe-ignore className={notificationMessageClass}><MarkdownRenderer content={prompt} sessionResourceScope={{ deviceId, employeeId, sessionId }} /></div>}
     <NotificationActions>
     {<div data-swipe-ignore className={notificationComposerClass}><ChatInputPanel {...notificationComposerProps} todo={todo} sessionId={sessionId}
       attachmentStorageKey={attachmentKey} followUpMessage={draft} onMessageChange={setDraft}

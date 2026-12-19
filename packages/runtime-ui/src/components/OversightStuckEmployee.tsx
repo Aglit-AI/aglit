@@ -149,7 +149,7 @@ export function OversightStuckEmployee({ row, chrome = {}, onResolved, onSend, o
         </p>
       ) : null}
       {latestReply && agentName && <ChatMessageSender role="assistant" name={agentName} />}
-      {latestReply ? <MarkdownRenderer content={latestReply} /> : <p>No agent message available.</p>}
+      {latestReply ? <MarkdownRenderer content={latestReply} sessionResourceScope={scope} /> : <p>No agent message available.</p>}
       {latestReply && row.lastReplyTruncated && <p>Open the task chat to read the full message.</p>}
       {!taskId && <p>You need to: press Send Message and tell the employee what to do next.</p>}
     </div>

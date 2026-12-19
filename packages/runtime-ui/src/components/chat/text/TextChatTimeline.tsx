@@ -4825,6 +4825,17 @@ export const TextChatTimeline = memo(function TextChatTimeline({
           fallbackToolExecutions={assistantDialogToolExecutions}
           formatTimestamp={formatTimestamp}
           sessionId={session.id ?? sessionId}
+          resourceScopeForMessage={sourceId => {
+            // Earlier handoff messages still belong to the employee that wrote them.
+            if (sourceId && sourceId !== session.id) {
+              return reassignmentHistory.find(move => move.source.sessionId === sourceId)?.source;
+            }
+            return {
+              employeeId: session.employeeId,
+              sessionId: session.id,
+              deviceId: deviceId?.trim() || session.sessionContext?.deviceId,
+            };
+          }}
           onStreamPreviewClick={handleStreamPreviewOpen}
           onToolClick={handleToolBadgeClick}
           onOpenTodoDialog={handleOpenTodoDialog}
