@@ -67,12 +67,14 @@ function promotionConflictMessage(message){
   'Fix the pipeline configuration before deploying',
   'Fix the pipeline configuration before requesting a run',
   "Another run's local step holds the build source; retry when it finishes",
+  'A hotfix targets a manual-approval stage (Production)',
  ].includes(message))return message;
+ if(/^Commit is not on ([A-Za-z0-9._/-]{1,200}) yet \(or this computer has not fetched it\)\. Merge it to \1 first, or retry after the next poll\.$/.test(message))return message;
  const stage=/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,63}(?:\/[a-zA-Z0-9][a-zA-Z0-9._:-]{0,63}){0,7}$/;
  const prefix=/^(?:Promotion prerequisites have not completed successfully: |Promotion requires an unstarted pending stage: )/;
  if(prefix.test(message)&&/^[a-z0-9][a-z0-9-]{0,63}(?:\/[a-z0-9][a-z0-9-]{0,63}){0,7}$/.test(message.replace(prefix,'')))return message;
  for(const [head,tail] of [['Resume ',' before deploying to it'],['Stage ',' is not defined at that commit'],
-   ['This candidate is already queued for ',''],['This commit is not a candidate for ','. Bypass the workflow explicitly, with a reason, to deploy it.']])
+   ['This candidate is already queued for ',''],['A hotfix needs a build step before ',''],['This commit is not a candidate for ','. Bypass the workflow explicitly, with a reason, to deploy it.']])
   if(message.startsWith(head)&&message.endsWith(tail)&&stage.test(message.slice(head.length,message.length-tail.length)))return message;
  return undefined;
 }

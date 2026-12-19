@@ -117,7 +117,7 @@ import type { ProviderModelSettings, RuntimeApi } from '@aglit-ai/types';
 import { MovableNewChatGroup } from '../components/chat/new-chat/MovableNewChatGroup';
 import { NewChatProjectCard } from '../components/chat/new-chat/NewChatProjectCard';
 import type { StartReviewChat } from '../components/chat/new-chat/ReviewChatProgress';
-import { ASK_ONCALL_TITLE, seedAskOncallPhrases } from '../components/chat/new-chat/AskOncallButton';
+import { ASK_ONCALL_TITLE, prepareDeviceOncall, seedAskOncallPhrases } from '../components/chat/new-chat/AskOncallButton';
 import { seedChatComposerDraft } from '../components/chat/dialog/useChatDialogViewState';
 import { useNewChatProjectDirectory } from '../components/chat/new-chat/useNewChatProjectDirectory';
 import { readNativeLocalDeviceId } from '../hooks/useNativeLocalDeviceId';
@@ -4267,15 +4267,32 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
     openChatViewForSession(sessionId, { mode: 'text', employeeId, deviceId, fullScreen: true });
   };
   const openAskOncall = async () => {
-    if (!selectedProjectDirectory || askOncallBusy) return;
+    if (askOncallBusy) return;
+    setChatsDrawerOpen(false);
     setAskOncallBusy(true);
     // The authorized session request and renderer import can run in parallel.
     void loadRemoteChatPage().catch(() => {});
     try {
-      const { sessionId, employeeId, deviceId } = await openProjectOncallChat(selectedProjectDirectory);
-      seedAskOncallPhrases(sessionId);
-      keepProjectsBesideChat(sessionId);
-      openChatViewForSession(sessionId, { mode: 'text', employeeId, deviceId, fullScreen: true });
+      if (isProjectsSurface && selectedProjectDirectory) {
+        const target = await openProjectOncallChat(selectedProjectDirectory);
+        seedAskOncallPhrases(target.sessionId);
+        keepProjectsBesideChat(target.sessionId);
+        openChatViewForSession(target.sessionId, { mode: 'text', employeeId: target.employeeId, deviceId: target.deviceId, fullScreen: true });
+        return;
+      }
+      const owner = installedLaunchEmployeeId || sessionLaunchEmployeeId || employeeId;
+      const deviceId = effectiveRemoteDeviceId ?? undefined;
+      if (!owner) throw new Error('Select a computer to open Ask Oncall.');
+      const epoch = useRemoteScopeStore.getState().cacheEpoch;
+      const result = await runtimeAPI.initSession({
+        employeeId: owner, deviceId, deviceOncall: true, userInitiated: true, autoApproveTools: false, focus: false,
+      });
+      if (useRemoteScopeStore.getState().cacheEpoch !== epoch) return;
+      if (!result.success || !result.sessionId || result.employeeId !== owner) {
+        throw new Error(result.error || 'Could not open Ask Oncall on this computer.');
+      }
+      prepareDeviceOncall(result.sessionId, owner, deviceId, result.created, showError);
+      openChatViewForSession(result.sessionId, { mode: 'text', employeeId: owner, deviceId, fullScreen: true });
     } catch (error) {
       showError(error instanceof Error ? error.message : 'Could not open an Oncall chat.');
     } finally {
@@ -5295,6 +5312,8 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
             chatsOpen={chatsDrawerOpen}
             chatsPanel={
               <RecentConversationsPanel
+                onAskOncall={openAskOncall}
+                askingOncall={askOncallBusy}
                 hideHeader={true}
                 employeeStreams={headerSelectorDevices}
                 selectedEmployeeDeviceId={runtimeDeviceId}
@@ -5570,8 +5589,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                     deviceId={effectiveRemoteDeviceId ?? null}
                     // The new chat page has its own composer: Chat only while a chat is expanded.
                     showChat={isProjectsSurface || rightChatPanelOpen}
-                    // Ask Oncall belongs to the Projects and Tasks pages, never the new chat page.
-                    onAskOncall={isProjectsSurface && selectedProjectDirectory ? () => { void openAskOncall(); } : undefined}
+                    onAskOncall={openAskOncall}
                     askingOncall={askOncallBusy}
                   />
                   </div>

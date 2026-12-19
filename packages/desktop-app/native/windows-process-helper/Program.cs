@@ -11,6 +11,7 @@
 //   WindowsProcessHelper measure-images            (one PID per line, returns PID + tab + JSON)
 //   WindowsProcessHelper ancestry <fromPid> <toPid>   (fromPid, its parent, ... up to toPid; at most 16)
 //   WindowsProcessHelper replace-json               (durable JSON replacement request on stdin)
+//   WindowsProcessHelper ssh-command <command>        (private console, inherits SSH streams)
 //   WindowsProcessHelper list                        (every process except this helper)
 //
 // Single requests output one JSON value on stdout. Exit 0 on success, 2 for bad arguments,
@@ -35,6 +36,8 @@ internal static class Program
     {
         try
         {
+            if (args.Length == 2 && args[0] == "ssh-command" && args[1].Length > 0)
+                return SshCommand.Run(args[1]);
             if (args.Length == 2 && args[0] == "identity" && TryPid(args[1], out var pid))
             {
                 Console.Out.Write(Json(Inspect(pid, full: true)));
@@ -76,7 +79,7 @@ internal static class Program
                 Console.Out.Write("[" + string.Join(",", List().Select(Json)) + "]");
                 return 0;
             }
-            Console.Error.WriteLine("usage: identity <pid> | image <pid> | measure-image <pid> | measure-images | ancestry <fromPid> <toPid> | list | replace-json");
+            Console.Error.WriteLine("usage: identity <pid> | image <pid> | measure-image <pid> | measure-images | ancestry <fromPid> <toPid> | list | replace-json | ssh-command <command>");
             return 2;
         }
         catch (Exception error)

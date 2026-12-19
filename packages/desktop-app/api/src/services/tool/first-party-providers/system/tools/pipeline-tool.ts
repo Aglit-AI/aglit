@@ -196,14 +196,15 @@ export class PipelineTool extends BaseTool {
           if (!owner.email) throw Error('Pipeline management requires the authenticated account owner.');
           // Bypassing the workflow is a person's decision. A Pipeline workflow
           // task can never request it; other callers still pass tool approval.
-          if (args.bypass === true) {
+          // A hotfix is a Production release a person starts (G1, 2026-12-17).
+          if (args.bypass === true || args.hotfix === true) {
             const {getNativeTaskRunContext} = await import('../../../../provider/codex-runtime-tools');
-            if (getNativeTaskRunContext()) throw Error('Pipeline management requires a person to bypass a workflow.');
+            if (getNativeTaskRunContext()) throw Error('Pipeline management requires a person to ' + (args.hotfix === true ? 'start a hotfix.' : 'bypass a workflow.'));
           }
           result = await service.deployCandidate(args.pipelineId, { stage: args.stage, sourceCommit: args.sourceCommit,
             expectedRevision: args.expectedRevision, requestId: args.requestId, requestedBy: owner.email, ...requesterSession,
             ...(args.bypass !== undefined ? { bypass: args.bypass } : {}), ...(args.reason !== undefined ? { reason: args.reason } : {}),
-            ...(args.rebuild !== undefined ? { rebuild: args.rebuild } : {}) });
+            ...(args.rebuild !== undefined ? { rebuild: args.rebuild } : {}), ...(args.hotfix !== undefined ? { hotfix: args.hotfix } : {}) });
           break;
         }
         case 'retry_command':

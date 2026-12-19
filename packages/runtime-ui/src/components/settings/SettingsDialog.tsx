@@ -727,40 +727,6 @@ export const SettingsDialog = memo(function SettingsDialog({
     }
   };
 
-  const [exporting, setExporting] = useState(false);
-  const [exportError, setExportError] = useState('');
-  const downloadAccountProfile = async () => {
-    if (!user?.email || exporting) return;
-    setExporting(true);
-    setExportError('');
-    try {
-      const data = await settingsPublicApiClient.invoke('/users/me/export', {}, {
-        signal: AbortSignal.timeout(15000),
-      });
-      const profile = data?.profile;
-      if (!profile || typeof profile !== 'object' || !('email' in profile) ||
-          typeof profile.email !== 'string' || profile.email.toLowerCase() !== user.email.toLowerCase()) {
-        throw new Error('Account mismatch');
-      }
-      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = 'aglit-account.json';
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 60000);
-    } catch (error) {
-      const status = error instanceof Error && 'status' in error ? error.status : undefined;
-      setExportError(status === 401 || status === 403
-        ? 'Sign in on your own device to download your profile.'
-        : `Couldn’t download your profile${typeof status === 'number' ? ` (HTTP ${status})` : ''}. Try again later.`);
-    } finally {
-      setExporting(false);
-    }
-  };
-
   const handleDeleteAccount = async () => {
     if (isDeletingAccount) return;
 
@@ -1845,19 +1811,6 @@ export const SettingsDialog = memo(function SettingsDialog({
             </div>
 
             {hasEffectiveAccount && !companyServerCustom && <PasskeySettings openExternal={isCustomerHostGuestView() || typeof window.electronAPI?.invoke === 'function' ? handleOpenExternalUrl : undefined} />}
-            {user?.id && user.email && !companyServerCustom && (
-              <div className="space-y-2 rounded-xl border border-neutral-200 bg-white p-4">
-                <button type="button" onClick={downloadAccountProfile} disabled={exporting}
-                  className="rounded-lg border border-neutral-300 px-3 py-2 text-sm font-medium text-neutral-950 hover:bg-neutral-100">
-                  {exporting ? 'Preparing download…' : 'Download account profile (JSON)'}
-                </button>
-                {exportError && <p role="alert">{exportError}</p>}
-                <p className="text-xs leading-5 text-neutral-600">
-                  Includes your account profile, plan and any recorded signup acceptance.
-                  For other data, email <a className="underline" href="mailto:legal@aglit.ai">legal@aglit.ai</a>.
-                </p>
-              </div>
-            )}
             {/* Title and action share the first line; the description uses the full width below. */}
             <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 rounded-xl border border-neutral-200 bg-white p-4">
               <div className="row-span-2 flex h-10 w-10 items-center justify-center self-start rounded-xl bg-neutral-100 text-neutral-800">

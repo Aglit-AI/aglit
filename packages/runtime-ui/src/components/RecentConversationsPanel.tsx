@@ -16,6 +16,8 @@ import {
 } from '@aglit-ai/types';
 import {
   AlertTriangle,
+  Bot,
+  Star,
   Filter,
   FlaskConical,
   GitBranch,
@@ -79,6 +81,7 @@ import { EmployeeStreamThumbnail } from './aglit/EmployeeStreamThumbnail';
 import type { RemoteHeaderDeviceOption } from './aglit/RemoteDeviceSelector';
 import { stripPastedTags } from './chat/PastedContentInput';
 import { ActiveChatIndicator } from './chat/multi-chat/ActiveChatIndicator';
+import { isDeviceOncall } from './chat/new-chat/AskOncallButton';
 import { ChatStarButton } from './chat/shared/ChatStarButton';
 import { resolveToolReason } from './chat/utils/toolReason';
 import { resolveToolPreviewMetadata } from './chat/utils/toolPreview';
@@ -935,6 +938,8 @@ const normalizePausedAction = (
 */
 
 interface RecentConversationsPanelProps {
+  onAskOncall?: () => void;
+  askingOncall?: boolean;
   employeeId?: string | null;
   onConversationClick?: (
     summary: P1ChatConversationSummary,
@@ -987,6 +992,8 @@ function PickerAvatar({ src }: { src?: string | null }) {
 }
 
 export const RecentConversationsPanel = memo(function RecentConversationsPanel({
+  onAskOncall,
+  askingOncall,
   employeeId,
   onConversationClick,
   getConversationHref,
@@ -1897,7 +1904,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         continue;
       const ref = resolveChatStarRef(summary, { deviceId: effectiveRemoteDeviceId }, stars.choices);
       // One entry per chat, even when an older client saved its star under another device.
-      if (ref && isChatStarred(summary, ref, stars.choices) && !unique.has(chatStarChatKey(ref)))
+      if (ref && !isDeviceOncall(summary.id) && isChatStarred(summary, ref, stars.choices) && !unique.has(chatStarChatKey(ref)))
         unique.set(chatStarChatKey(ref), summary);
     }
     const rank = (summary: P1ChatConversationSummary) => {
@@ -1927,6 +1934,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   ) => {
     const ref = starRefFor(summary);
     if (!isRemoteWorkspaceContext || !ref) return null;
+    if (isDeviceOncall(summary.id)) return <Star aria-label="Always starred" className="mx-3 h-4 w-4 fill-amber-500 text-amber-500" />;
     const starred = stars.ready && isChatStarred(summary, ref, stars.choices);
     // The Starred section's star is a real toggle: clicking the card opens the
     // chat, and clicking its star unstars it (same state as the row and header).
@@ -2502,12 +2510,24 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     return entry ?? { isActive: isSummaryActive(summary), isSynthetic: false, source: 'history' };
   };
 
+  const oncallCard = onAskOncall ? (
+    <button type="button" onClick={onAskOncall} disabled={askingOncall} aria-busy={askingOncall}
+      aria-label="Ask Oncall" title="Ask Oncall" className={`group flex shrink-0 flex-col items-center rounded-lg focus-visible:ring-2 focus-visible:ring-blue-500 ${compact ? 'w-full' : pickerLayout ? 'w-[76px]' : 'w-[98.42px]'}`}>
+      <span className={`relative grid place-items-center bg-blue-50 text-blue-700 group-hover:bg-blue-100 ${compact || pickerLayout ? 'h-11 w-11 rounded-full' : 'h-[74.48px] w-full rounded-[10px]'}`}>
+        <Bot className="h-6 w-6" aria-hidden="true" />
+        <Star className="absolute right-0 top-0 h-4 w-4 fill-amber-400 text-amber-500" aria-hidden="true" />
+      </span>
+      <span className="mt-1 text-center text-xs font-medium">{askingOncall ? 'Opening…' : 'Ask Oncall'}</span>
+    </button>
+  ) : null;
+
   if (compact) {
     return (
       <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden px-1 pb-2">
         <div ref={conversationListRef} tabIndex={0} aria-label="Recent chat history" className="min-h-0 flex-1 overflow-y-auto">
           {isRemoteWorkspaceContext ? (
             <section aria-label="Starred chats" className="mb-2 border-b border-white/10 pb-2">
+              {oncallCard}
               {starredSummaries.map(summary => {
                 const context = starredContext(summary);
                 const displayTitle = resolveRowTitle(summary) || 'Chat';
@@ -2933,6 +2953,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         >
           <div ref={pickerLayout ? starredPickerScrollRef : undefined} className={`overflow-x-auto overscroll-x-contain ${pickerLayout ? '[scrollbar-width:none]' : ''}`}>
           <div className="flex w-max gap-2 pb-1">
+            {oncallCard}
             {starredSummaries.map(summary => {
               const context = starredContext(summary);
               const displayTitle = resolveRowTitle(summary) || 'Chat';
@@ -2978,7 +2999,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
             })}
             {starredSummaries.length === 0 && (stars.loading || stars.loadingSummaries) ? (
               <p role="status" className="py-2 text-xs text-neutral-500">Loading starred chats…</p>
-            ) : stars.ready && starredSummaries.length === 0 && !stars.error ? (
+            ) : !oncallCard && stars.ready && starredSummaries.length === 0 && !stars.error ? (
               <p className="py-2 text-xs text-neutral-500">Star a chat to keep it here.</p>
             ) : null}
           </div>

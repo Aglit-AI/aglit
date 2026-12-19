@@ -3,6 +3,7 @@
 const options = {
   'pipelines-promote':['to','run','source','bypass','reason','rebuild','request-id','source-session','json'],
   'pipelines-candidates':['to','json'],
+  'pipelines-hotfix':['source','to','reason','source-session','json'],
   'pipelines-deploy':['to','source','bypass','reason','rebuild','request-id','source-session','json'],
   'pipelines-cancel':['to','run','source','source-session','json'],
   'pipelines-retry':['to','run','source','source-session','json'],
@@ -94,6 +95,12 @@ function validate(command, argument, values) {
     if(values.bypass&&(values.source===undefined||typeof values.reason!=='string'||!values.reason.trim()||values.reason.length>500))throw Error('Bypass needs --source FULL_COMMIT and --reason TEXT (1–500 characters).');
     if(values.reason!==undefined&&!values.bypass)throw Error('--reason is only used with --bypass.');
     if((values.bypass||values.rebuild)&&values.run!==undefined)throw Error('Deploying a candidate selects it by --source, not --run.');
+  }
+  if(command==='pipelines-hotfix'){
+    id(argument,'pipeline');
+    if(typeof values.source!=='string'||!/^[a-f0-9]{40}$/.test(values.source))throw Error('A hotfix needs --source with the full commit, already on the tracked branch, that Dev verified.');
+    if(values.to!==undefined&&(typeof values.to!=='string'||values.to.length>200||!/^[a-zA-Z0-9._:-]+(?:\/[a-zA-Z0-9._:-]+)*$/.test(values.to)))throw Error('Provide --to LANE (for example mac) or branch/stage.');
+    if(values.reason!==undefined&&(typeof values.reason!=='string'||!values.reason.trim()||values.reason.length>500))throw Error('--reason must contain 1–500 characters.');
   }
   if(command==='pipelines-candidates'){
     id(argument,'pipeline');
@@ -746,6 +753,38 @@ async function managementCommand(configPath, control, command, argument, values,
       x_aglit_ai_approval_request:values.bypass?'Bypass the workflow and deploy this commit to the selected stage?':'Deploy this candidate to the selected stage?'},85);
     return {request_id:requestId,pipeline_id:argument,stage:values.to,source_commit:sourceCommit,result};
   }
+  if(command==='pipelines-hotfix'){
+    // Ship one commit Dev verified straight to Production (G1, Allen 2026-12-17):
+    // each lane builds the production identity, deploys Production and publishes
+    // its CLI, ahead of that commit's Staging. Starting it is the Production
+    // approval, so only a person runs this. The controller refuses a commit that
+    // is not on the tracked branch (master). One run per lane, so lanes stay independent.
+    const read=async()=>{const selected=await call('p1_pipeline',{action:'get',pipelineId:argument});return selected.pipeline||selected;};
+    let pipeline=await read();
+    const nodes=Array.isArray(pipeline.currentRun?.nodes)?pipeline.currentRun.nodes:[];
+    const stages=nodes.filter(node=>node.manualApproval===true&&!node.workflow&&(values.to===undefined||node.key===values.to||node.branch===values.to||String(node.key).endsWith('/'+values.to)));
+    if(!stages.length)throw Error(values.to===undefined?'This pipeline has no manual-approval stage to hotfix.':'No manual-approval stage matches '+values.to+'. Stages: '+nodes.filter(node=>node.manualApproval===true).map(node=>node.key).join(', ')+'.');
+    if (sessionId) await ensureSourceSession('CLI Pipeline hotfix');
+    const results=[];
+    for(const stage of stages){
+      if(results.length)pipeline=await read();
+      const requestId=require('node:crypto').randomUUID();
+      process.stderr.write('Hotfix '+requestId+' of '+values.source.slice(0,12)+' to '+stage.key+'\n');
+      try{
+        const result=await call('p1_pipeline',{action:'deploy',pipelineId:argument,stage:stage.key,sourceCommit:values.source,expectedRevision:pipeline.gateRevision??0,requestId,hotfix:true,
+          ...(values.reason!==undefined?{reason:values.reason}:{}),
+          x_aglit_ai_approval_request:'Ship this commit straight to '+stage.key+' (hotfix)? This approves its Production release.'},85);
+        // The controller appends each new deployment run last.
+        const run=(result?.deploymentRunIds||[]).at(-1);
+        results.push({stage:stage.key,request_id:requestId,status:'started',...(run?{run_id:run}:{})});
+      }catch(error){
+        results.push({stage:stage.key,request_id:requestId,status:'refused',error:String(error?.message||error).slice(0,500)});
+        // The commit is the same for every lane: stop when it is not on master.
+        if(/^Commit is not on /.test(String(error?.message)))break;
+      }
+    }
+    return {pipeline_id:argument,source_commit:values.source,hotfix:results};
+  }
   if(command==='pipelines-promote'){
     const selected=await call('p1_pipeline',{action:'get',pipelineId:argument});
     const pipeline=selected.pipeline||selected;
@@ -868,6 +907,7 @@ function format(command,value) {
   else if (command === 'chats-send') lines = ['Queued chat message: '+clean(value.sessionId),'Request: '+clean(value.requestId)];
   else if (['messages-send','tasks-send'].includes(command)) lines = [value.queued ? 'Queued task follow-up: '+clean(value.result.selectedTicketId || value.result.selectedTaskId)
     : 'Follow-up not queued: '+clean(value.result.rationale || value.result.decision), 'Source session: '+clean(value.source_session_id)];
+  else if (command === 'pipelines-hotfix') lines = (value.hotfix || []).map(item => [clean(item.stage), clean(item.status), clean(item.run_id || ''), clean(item.error || '')].filter(Boolean).join('\t'));
   else if (command === 'pipelines-candidates') lines = Object.entries(value.stages || {}).flatMap(([stage,entry]) => [
     stage+(entry.deployed ? ' (deployed '+clean(entry.deployed.sourceCommit).slice(0,12)+')' : ''),
     ...entry.candidates.map(item => '  '+[clean(item.sourceCommit).slice(0,12),item.origin,item.deployments?.[0]?.status || 'not deployed',item.subject].map(clean).join('\t'))]);

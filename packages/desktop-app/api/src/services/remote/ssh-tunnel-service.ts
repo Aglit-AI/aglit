@@ -246,12 +246,12 @@ export class SshTunnelService {
       return await transport.ready;
     } catch (error) { await close(); throw error; }
   }
-  async connect(input: { device_id: string; identity_fingerprint?: string; challenge_id?: string; code?: string; purpose?: 'smb3'; project_id?: string; foreground?: 'true' }) {
+  async connect(input: { device_id: string; identity_fingerprint?: string; challenge_id?: string; code?: string; purpose?: 'smb3' | 'exec'; project_id?: string; foreground?: 'true' }) {
     // No fixed tunnel count: idle tunnels close after 30 s and every open
     // tunnel is bound to a live, authorized peer connection.
     return await this.connectPrepared(input);
   }
-  private async connectPrepared(input: { device_id: string; identity_fingerprint?: string; challenge_id?: string; code?: string; purpose?: 'smb3'; project_id?: string; foreground?: 'true' }) {
+  private async connectPrepared(input: { device_id: string; identity_fingerprint?: string; challenge_id?: string; code?: string; purpose?: 'smb3' | 'exec'; project_id?: string; foreground?: 'true' }) {
     const projectOnly = input.purpose === 'smb3' && Boolean(input.project_id);
     const owner = await this.owner(projectOnly), status = await this.connectionStatus(projectOnly);
     if (!status.enabled || !status.available) throw Error('Enable Anywhere Access before using private SSH');
@@ -309,7 +309,13 @@ export class SshTunnelService {
         { foreground: input.foreground === 'true' && operation === 'openSshTunnel' });
     try {
       const identityFile = await createSshKey(directory, 'identity');
-      const response = await request('openSshTunnel', { public_key: await readSshPublicKey(identityFile), ...(input.purpose ? { purpose: input.purpose } : {}), ...(input.project_id ? { project_id: input.project_id, client_platform: process.platform } : {}) });
+      const public_key = await readSshPublicKey(identityFile);
+      let response = await request('openSshTunnel', { public_key, ...(input.purpose ? { purpose: input.purpose } : {}), ...(input.project_id ? { project_id: input.project_id, client_platform: process.platform } : {}) });
+      // Older desktops reject unknown purposes before opening a tunnel.
+      // Never retry an authentication failure or a command that already ran.
+      if (input.purpose === 'exec' && response.status === 400) {
+        response = await request('openSshTunnel', { public_key });
+      }
       if (!response.ok) throw Error(`SSH tunnel request failed (HTTP ${response.status})`);
       const result = await response.json() as { tunnel_id: string; username: string; host_key: string; project?: { port: number; groupId: string; user: string; password: string } };
       if (!/^[a-f0-9-]{36}$/.test(result.tunnel_id) || !/^[A-Za-z0-9._-]{1,64}$/.test(result.username) || !/^ssh-ed25519 [A-Za-z0-9+/]{68}$/.test(result.host_key))

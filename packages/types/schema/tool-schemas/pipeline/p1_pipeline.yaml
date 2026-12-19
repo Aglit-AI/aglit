@@ -110,7 +110,8 @@
             "requestId": {"type":"string","format":"uuid","description":"Idempotency key; reuse it after an uncertain reply."},
             "bypass": {"type":"boolean","description":"Deploy a commit the workflow never progressed to this stage. Needs a reason; a Pipeline workflow task can never bypass. Manual-approval stages are still approved by this same request."},
             "reason": {"type":"string","minLength":1,"maxLength":500,"description":"Why the workflow is bypassed. Recorded in the device audit log."},
-            "rebuild": {"type":"boolean","description":"Also rerun the stage's predecessors for this commit, for example when a newer build replaced its artifact."}
+            "rebuild": {"type":"boolean","description":"Also rerun the stage's predecessors for this commit, for example when a newer build replaced its artifact."},
+            "hotfix": {"type":"boolean","description":"Ship a commit already on master, verified in Dev, straight to this manual-approval stage (Production): its lane's Build, then the stage and its successors, without Staging. Starting it is the stage's approval; only a person can start it. Not with bypass or rebuild."}
           }
         },
         {

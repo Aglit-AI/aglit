@@ -393,9 +393,18 @@ export async function dispatchEmployeeTool(
     });
   }
 
+  // A person can close a task after pressing Stop. Keep the chat stopped and
+  // use exactly the same authenticated decision as the task handler.
+  const operatorCancel = toolName === 'p1_task' && args.action === 'cancel' &&
+    args.__userInitiated === true && _meta.source === 'user' &&
+    (isDesktopRendererRequest(req) || (!isAuthenticatedLocalSdkRequest(req) &&
+      (Boolean(customerGuestConsoleReceipt(req)) ||
+        (getAuthenticatedRemoteChannel(req)?.kind === 'viewer' && Boolean(userAuthor)))));
+  const allowWhileStopped = isStoppedSessionResumeControl ||
+    (operatorCancel && Boolean(requestSessionId) && args.complete_session_id === requestSessionId);
   // Reject before allocating a timer: a stopped request never enters the
   // execution cleanup below.
-  if (!isStoppedSessionResumeControl) {
+  if (!allowWhileStopped) {
     this.throwIfSessionStopped(
       requestSessionId,
       'Tool execution cancelled due to session stop'
@@ -426,7 +435,7 @@ export async function dispatchEmployeeTool(
   res.once?.('close', onExecutionDisconnect);
   if (req.aborted || res.destroyed) onExecutionDisconnect();
   const executeToolPromise = executeToolCall(cancellationController.signal, async abortSignal => {
-    if (!isStoppedSessionResumeControl) {
+    if (!allowWhileStopped) {
       this.throwIfSessionStopped(
         requestSessionId,
         'Tool execution cancelled due to session stop'
@@ -482,11 +491,7 @@ export async function dispatchEmployeeTool(
         (isDesktopRendererRequest(req) ||
           (!isAuthenticatedLocalSdkRequest(req) &&
             (getAuthenticatedRemoteChannel(req)?.kind === 'viewer' || Boolean(customerGuestConsoleReceipt(req))))),
-      [explicitTaskCancel]: toolName === 'p1_task' && args.action === 'cancel' &&
-        args.__userInitiated === true && _meta.source === 'user' &&
-        (isDesktopRendererRequest(req) || (!isAuthenticatedLocalSdkRequest(req) &&
-          (Boolean(customerGuestConsoleReceipt(req)) ||
-            (getAuthenticatedRemoteChannel(req)?.kind === 'viewer' && Boolean(userAuthor))))),
+      [explicitTaskCancel]: operatorCancel,
       [explicitTaskReassignment]: toolName === 'p1_employee' && args.action === 'reassign_task' &&
         args.__userInitiated === true && _meta.source === 'user' &&
         (isDesktopRendererRequest(req) || (!isAuthenticatedLocalSdkRequest(req) &&

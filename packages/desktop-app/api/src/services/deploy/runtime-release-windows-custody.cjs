@@ -167,7 +167,10 @@ function input(root,profile,extra={}){
  for(const file of [root,profile])if(fs.existsSync(file)&&(fs.lstatSync(file).isSymbolicLink()||fs.realpathSync(file).toLowerCase()!==path.resolve(file).toLowerCase()))throw Error('Canonical runtime profile required');
  return {root,profile,...extra};
 }
-const args=()=>['-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(proof,'utf16le').toString('base64')];
+// This process may hold the controller files for the life of the worker.
+// Ask PowerShell itself to stay hidden even when Windows Terminal hosts it.
+const args=()=>['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden',
+  '-EncodedCommand',Buffer.from(proof,'utf16le').toString('base64')];
 function verify(root,profile,extra){
  try{if(execFileSync(executable(),args(),{input:JSON.stringify(input(root,profile,extra))+'\n',encoding:'utf8',timeout:20000,maxBuffer:4096,windowsHide:true,env:environment(),stdio:['pipe','pipe','ignore']})!=='private')throw Error();}
  catch{throw Error('Native Windows runtime ACL verification failed');}

@@ -215,6 +215,7 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Disposable build storage budgets](development/disposable-build-storage.md) — Allen requested permanent disk-growth prevention on November 6, 2026.
 - [Account authentication SPI and enterprise self-hosting](development/enterprise-self-hosting.md) — Account login and model-provider access are different boundaries.
 - [Dev and staging account-provider registration](development/environment-auth-registration.md) — Keep all existing aglit.app and production registrations.
+- [Fast Production path for Dev-verified fixes](development/fast-production-path.md) — Measured Desktop and CLI release timings and the hotfix run (`aglit pipelines hotfix`); G1, G2 and G5 approved.
 - [Shared project files](development/folder-sync.md) — > Readable guide: Project files.
 - [Frontend refresh continuity](development/frontend-hot-refresh.md) — The React root remains mounted for ordinary component edits.
 - [Git on a newly enrolled device](development/git-onboarding.md) — Enrollment can sync project source.

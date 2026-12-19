@@ -53,6 +53,7 @@ export interface InitSessionParams {
   context?: string | null;
   workingDirectory?: string;
   projectOncallId?: string;
+  deviceOncall?: boolean;
   userInitiated?: boolean;
   remotelyInitiated?: boolean;
   autoApproveTools?: boolean;
@@ -92,9 +93,17 @@ async function initializeProjectOncall(params: InitSessionParams, deps: InitSess
   if ((await currentModelOwner(storageManager)).ownerId !== owner.ownerId) {
     return { status: 409, body: { error: 'The project source account changed.' } };
   }
-  const hash = crypto.createHash('sha256').update(JSON.stringify([
+  return openPinnedOncall(params, deps, [
     'aglit-project-oncall-v1', owner.ownerId, source.device_id, employeeId, projectOncallId,
-  ])).digest('hex');
+  ], workingDirectory);
+}
+
+async function openPinnedOncall(
+  { employeeId, remoteAuth }: InitSessionParams, deps: InitSessionDeps,
+  identity: string[], workingDirectory?: string,
+): Promise<InitSessionResult> {
+  const { storageManager } = deps;
+  const hash = crypto.createHash('sha256').update(JSON.stringify(identity)).digest('hex');
   const sessionId = `${hash.slice(0, 8)}-${hash.slice(8, 12)}-8${hash.slice(13, 16)}-8${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
   const existing = pendingOncallSessions.get(sessionId);
   if (existing) return existing;
@@ -106,7 +115,7 @@ async function initializeProjectOncall(params: InitSessionParams, deps: InitSess
       (error: NodeJS.ErrnoException) => { if (error.code !== 'ENOENT') throw error; return null; },
     );
     if (config) {
-      if (config.employeeId !== employeeId || config.workingDirectory !== workingDirectory) {
+      if (config.employeeId !== employeeId || (workingDirectory !== undefined && config.workingDirectory !== workingDirectory)) {
         return { status: 409, body: { error: 'The saved Oncall chat no longer matches the original project folder.' } };
       }
       return { status: 200, body: { success: true, sessionId, employeeId, workingDirectory } };
@@ -237,8 +246,16 @@ export async function initializeAgentSession(
     deps;
 
   try {
-    if (params.squadCreationScope && (pinnedSessionId !== undefined || params.projectOncallId !== undefined)) {
+    if (params.squadCreationScope && (pinnedSessionId !== undefined || params.projectOncallId !== undefined || params.deviceOncall)) {
       return { status: 400, body: { error: 'Squad scope requires a fresh chat' } };
+    }
+    if (params.deviceOncall) {
+      const owner = await currentModelOwner(storageManager);
+      const deviceId = getLocalSessionDeviceId();
+      if (!deviceId || (remoteAuth && normalizeRemoteAuthMetadata(remoteAuth)?.userEmail !== owner.email)) {
+        return { status: 403, body: { error: 'Only the computer owner can open this Oncall chat.' } };
+      }
+      return await openPinnedOncall(params, deps, ['aglit-device-oncall-v1', owner.ownerId, deviceId, employeeId]);
     }
     if (params.projectOncallId !== undefined) return await initializeProjectOncall(params, deps);
     let sessionContext: string | null = null;

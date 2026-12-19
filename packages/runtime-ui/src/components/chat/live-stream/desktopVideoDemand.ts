@@ -19,7 +19,10 @@ export function desktopEncodingLimit(
   };
 }
 
-export function observeChatActivity(send: (reduced: boolean) => void) {
+export function observeChatActivity(
+  send: (reduced: boolean) => void,
+  surface: { readonly current: HTMLElement | null }
+) {
   let reduced = false;
   let timer: number | undefined;
   const restore = () => {
@@ -27,7 +30,19 @@ export function observeChatActivity(send: (reduced: boolean) => void) {
     reduced = false;
   };
   const activity = (event: Event) => {
-    if (!(event.target instanceof Element) || !event.target.closest(
+    if (!(event.target instanceof Element)) return;
+    if (event.type === 'pointermove' && !(event as PointerEvent).buttons) return;
+    if (surface.current?.contains(event.target)) {
+      if (reduced) {
+        window.clearTimeout(timer);
+        restore();
+      }
+      return;
+    }
+    if (event.type === 'pointerdown') return;
+    if (event.type === 'keydown' &&
+        !['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes((event as KeyboardEvent).key)) return;
+    if (!event.target.closest(
       '.aglit-web-mini-chat, .aglit-new-chat-composer-surface, .aglit-new-chat-composer, .chat-input-mobile-field, .session-timeline-virtuoso'
     )) return;
     if (!reduced) send(true);
@@ -35,7 +50,9 @@ export function observeChatActivity(send: (reduced: boolean) => void) {
     window.clearTimeout(timer);
     timer = window.setTimeout(restore, 1500);
   };
-  const events = ['input', 'compositionupdate', 'scroll', 'wheel', 'touchmove'];
+  // Transcript updates can scroll the chat after a remote action. Only user
+  // gestures (including scrollbar drags) should request a smaller video.
+  const events = ['input', 'compositionupdate', 'wheel', 'touchmove', 'keydown', 'pointerdown', 'pointermove'];
   for (const name of events) document.addEventListener(name, activity, { capture: true, passive: true });
   return () => {
     for (const name of events) document.removeEventListener(name, activity, true);

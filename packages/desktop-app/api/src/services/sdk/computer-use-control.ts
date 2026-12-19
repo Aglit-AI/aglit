@@ -112,7 +112,7 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
         input.identity_fingerprint !== undefined && !/^[a-f0-9]{64}$/.test(input.identity_fingerprint) ||
         input.project_id !== undefined && (input.purpose !== 'smb3' || !/^[0-9a-f-]{36}$/.test(input.project_id)) ||
         input.foreground !== undefined && input.foreground !== 'true' ||
-        input.purpose !== undefined && input.purpose !== 'smb3' || Boolean(input.challenge_id) !== Boolean(input.code) ||
+        input.purpose !== undefined && input.purpose !== 'smb3' && input.purpose !== 'exec' || Boolean(input.challenge_id) !== Boolean(input.code) ||
         input.code && (!/^[0-9]{4,12}$/.test(input.code) || !/^[A-Za-z0-9._:-]{1,256}$/.test(input.challenge_id)))) throw Error('A registered SSH device and valid challenge are required');
     if (['ssh-exchange', 'ssh-close'].includes(input.action) && !/^[a-f0-9-]{36}$/.test(input.tunnel_id ?? '')) throw Error('SSH tunnel ID required');
     if (input.action === 'ssh-exchange' && (!/^(0|[1-9][0-9]{0,15})$/.test(input.sequence ?? '') || !Number.isSafeInteger(Number(input.sequence)) ||

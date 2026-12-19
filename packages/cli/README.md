@@ -986,6 +986,7 @@ aglit pipelines promote PIPELINE_ID --to production --source FULL_COMMIT
 aglit pipelines deploy PIPELINE_ID --to staging --source FULL_COMMIT
 aglit pipelines cancel PIPELINE_ID --to windows/build --source FULL_COMMIT
 aglit pipelines retry PIPELINE_ID --to windows/build --run RUN_ID
+aglit pipelines hotfix PIPELINE_ID --source FULL_COMMIT --to mac
 ```
 
 `pipelines init` uses the current Git repository’s `origin` when you omit
@@ -1009,6 +1010,14 @@ step, and `pipelines retry` reruns its last attempt. Select the run with
 `--source FULL_COMMIT` or `--run RUN_ID`; without either, the active run
 is used. When a stage ID exists in more than one branch, use
 `branch/stage`. Omit `--to` on `cancel` to cancel the whole run.
+
+`pipelines hotfix` ships a commit you already verified straight to the
+manual-approval stages (Production). The commit must already be on the
+branch the pipeline tracks. Each branch runs its first build step, then the
+approval stage and the steps after it, and skips the stages in between.
+Running it approves those stages; only a person can start it. The commit's
+normal run still goes through every stage. Use `--to BRANCH` for one branch
+only, and `--reason TEXT` to record why.
 
 ### Models
 

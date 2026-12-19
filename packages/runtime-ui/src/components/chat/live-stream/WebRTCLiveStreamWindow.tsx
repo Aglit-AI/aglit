@@ -726,14 +726,6 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
   const collaboration = useStreamCollaboration(webRtcInputReliableChannelRef.current, webRtcConnected, setDesktopInputControl);
   const voiceChannel = webRtcInputReliableChannelRef.current;
   useEffect(() => {
-    if (!desktopTarget || !webRtcConnected || !webRtcInputReady || !voiceChannel) return;
-    return observeChatActivity(reduced => {
-      if (voiceChannel.readyState !== 'open') return;
-      try { voiceChannel.send(JSON.stringify({ type: DESKTOP_VIDEO_DEMAND, reduced })); }
-      catch { /* A replacement peer starts with the interactive profile. */ }
-    });
-  }, [desktopTarget, voiceChannel, webRtcConnected, webRtcInputReady]);
-  useEffect(() => {
     if (streamType !== 'desktop' || !webRtcConnected || !collaboration.state?.roomVoice ||
         !voiceChannel || !('addEventListener' in voiceChannel) || !webRtcRemoteStream ||
         !employeeId || !inputSessionId || inputSessionId.startsWith('stream-only-')) return;
@@ -934,6 +926,15 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     webRtcInputReady,
     webRtcVideoRef,
   });
+
+  useEffect(() => {
+    if (!desktopTarget || !webRtcConnected || !webRtcInputReady || !voiceChannel) return;
+    return observeChatActivity(reduced => {
+      if (voiceChannel.readyState !== 'open') return;
+      try { voiceChannel.send(JSON.stringify({ type: DESKTOP_VIDEO_DEMAND, reduced })); }
+      catch { /* A replacement peer starts with the interactive profile. */ }
+    }, interactiveContainerRef);
+  }, [desktopTarget, interactiveContainerRef, voiceChannel, webRtcConnected, webRtcInputReady]);
 
   useEffect(() => {
     if (isDeviceExpanded) return;

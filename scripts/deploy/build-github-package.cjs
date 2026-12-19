@@ -176,6 +176,22 @@ function buildInside(packageName,platform,policy,reservation){
   return output;
  }finally{fs.closeSync(log);if(fs.existsSync(timingFile))fs.writeFileSync(path.join(workspace,'timing-summary.json'),JSON.stringify({package:packageName,platform,sourceCommit:source,stages:timing.summarize(timingFile)},null,2)+'\n',{flag:'wx',mode:0o600});}
 }
+// The build's phase timings, for the step log, where run records keep them.
+// They were only in the build workspace, so the Windows build could not be
+// broken down from Mike (fast Production path, 2026-12-17). Numbers only. The
+// caller prints this: the build child's own output is parsed for its one result.
+function buildPhases(directory){
+ const workspace=path.dirname(directory),file=path.join(workspace,'build.log'),phases=[];
+ const stat=fs.statSync(file,{throwIfNoEntry:false});
+ if(!stat?.isFile()||stat.size>128*1024*1024)return null;
+ for(const line of fs.readFileSync(file,'utf8').split(/\r?\n/)){
+  if(line.length>8192||!line.startsWith('{"buildTiming":'))continue;
+  try{const {product,stage,startedAt,elapsedMs,status}=JSON.parse(line).buildTiming;
+   if(typeof stage==='string'&&Number.isSafeInteger(elapsedMs))phases.push({product,stage,startedAt,elapsedMs,status});}catch{}
+ }
+ let stages={};try{stages=JSON.parse(fs.readFileSync(path.join(workspace,'timing-summary.json'),'utf8')).stages||{};}catch{}
+ return {stages,buildTiming:phases};
+}
 function terminalCapacityFailure(result){
  if(result.error||result.signal||result.status!==75||typeof result.stderr!=='string'||Buffer.byteLength(result.stderr)>128*1024)return null;
  let frame=null;
@@ -291,4 +307,4 @@ function build(packageName,platform,policy,reservation){
 }
 async function main(){try{const args=process.argv.slice(2),inside=args[0]==='--inside';if(inside)args.shift();need(args.length===2||args.length===4&&args[2]==='--windows-signing-policy','Usage: build-github-package.cjs <package> <platform> [--windows-signing-policy <policy>]');const policy=signingPolicy(args[0],args[1],args[3]);const metadata=process.env.AGLIT_PACKAGE_BUILD_RESERVATION;need(metadata===undefined||metadata.length<=16384,'Package build refused: build metadata exceeds 16384 characters');const reservation=metadata===undefined?undefined:JSON.parse(metadata);const releaseDirectory=await (inside?buildInside:build)(args[0],args[1],policy,reservation);console.log(JSON.stringify({releaseDirectory}));}catch(error){const running=runningCapacity.frame(error),frame=parseWaitingFrame(error?.message);if(running){console.error(JSON.stringify(running));process.exitCode=75;}else if(frame&&error.capacityReason===frame.capacityReason){console.error(JSON.stringify(frame));process.exitCode=75;}else{const site=String(error?.stack||'').match(/at buildInside \([^\n]+?:(\d+):\d+\)/);console.error(JSON.stringify({kind:'native-package-build-failure-v1',errorClass:['Error','TypeError','SyntaxError','RangeError'].includes(error?.name)?error.name:'Other',code:['ENOENT','EACCES','EPERM','MODULE_NOT_FOUND'].includes(error?.code)?error.code:null,insideLine:site?Number(site[1]):null}));console.error('Native package build stopped; private build logs are retained locally. Nothing was uploaded.');process.exitCode=1;}}}
 if(require.main===module)main();
-module.exports={build,prepareReadBuild};
+module.exports={build,prepareReadBuild,buildPhases};

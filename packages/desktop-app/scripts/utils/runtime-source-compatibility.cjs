@@ -72,7 +72,8 @@ function desktopReleaseInputs(repo, source, platform) {
   const inputs = releaseInputs('desktop-app', platform, relative => JSON.parse(execFileSync('git', ['show', source + ':' + relative],
     { cwd: repo, encoding: 'utf8', timeout: 15000, maxBuffer: 2 * 1024 ** 2 })));
   // packages/cli is covered as a whole; its README is product documentation (Allen, 2026-11-24).
-  return name => name !== 'packages/cli/README.md' && !name.startsWith('.aglit/wiki/') && affectsRelease(inputs, name);
+  return name => name !== 'packages/cli/README.md' && !name.startsWith('.aglit/wiki/') &&
+    !(platform === 'mac' && nonShippedMacInput(name)) && affectsRelease(inputs, name);
 }
 const macDesktopReleaseInputs = (repo, source) => desktopReleaseInputs(repo, source, 'mac');
 // Staging application lane only (AGLIT_STAGING_APPLICATION_LANE=1, Allen 2026-11-24).
@@ -119,12 +120,16 @@ const LANE_NATIVE_ARTIFACT = /(?:^|\/)(?:native|prebuilds?)\/|(?:^|\/)binding\.g
 // deploy, postdeploy, package-commands, write-build-info, before/after-pack,
 // sign/notarize, helper/sdk/audio builds, bundle-*, rebuild/sharp,
 // patch-gradient-string, sync-*, update-packaged-asar-from-dist).
-const LANE_REPLACED_COMMANDS = new Set([
-  'build-api.js', 'build-electron-main.js', 'build-mcp-stdio-server.js', 'build-ui-bundle.cjs',
-  'development-esbuild-context.cjs', 'source-api-esbuild-plugin.cjs',
-  'build-runtime-release.cjs', 'package-runtime-release.cjs',
-  'check-max-lines.js', 'validate-di-container.js', 'validate-dist-assets.js', 'validate-electron-main-bundle.js',
-  'smoke-electron-native-deps.js', 'smoke-prod-deps.js', 'verify-packaging-startup.js', 'report-bundle-size.js',
+function nonShippedMacInput(file) {
+  // Keep nested Markdown (skills and prompts), unknown scripts and build
+  // commands eligible for native checks. Only these standalone checks are inert.
+  if (PACKAGE_DOCUMENT.test(file) ||
+      file === 'packages/desktop-app/scripts/utils/mac-application-eligibility.test.cjs' ||
+      file === 'scripts/deploy/package-build-receipt.test.cjs') return true;
+  const command = /^packages\/desktop-app\/scripts\/([^/]+)$/.exec(file)?.[1];
+  return DESKTOP_DEV_COMMANDS.has(command);
+}
+const DESKTOP_DEV_COMMANDS = new Set([
   'run-dev.js', 'run-dev-electron.js', 'run-dev-entry.js', 'run-dev-service.js', 'launch-electron.js',
   'dev-electron-watcher.js', 'dev-managed-device.js', 'dev-user-data.js', 'dev-windows-system-prompt.ts',
   'customer-development-electron.cjs', 'customer-development-entry.cjs', 'customer-development-guest-adapter.cjs',
@@ -133,6 +138,14 @@ const LANE_REPLACED_COMMANDS = new Set([
   'prepare-dev-electron-dist.js', 'prepare-dev-runtime-emulation.js', 'build-ui-dev.js', 'wait-for-dev-service.js',
   'cleanup-stale-dev-servers.js', 'open-chat-session.js',
   'DEV-ELECTRON.md', 'README-windows-cloudflared-package.md', 'package-release.md', 'deploy.d.ts',
+]);
+const LANE_REPLACED_COMMANDS = new Set([
+  'build-api.js', 'build-electron-main.js', 'build-mcp-stdio-server.js', 'build-ui-bundle.cjs',
+  'development-esbuild-context.cjs', 'source-api-esbuild-plugin.cjs',
+  'build-runtime-release.cjs', 'package-runtime-release.cjs',
+  'check-max-lines.js', 'validate-di-container.js', 'validate-dist-assets.js', 'validate-electron-main-bundle.js',
+  'smoke-electron-native-deps.js', 'smoke-prod-deps.js', 'verify-packaging-startup.js', 'report-bundle-size.js',
+  ...DESKTOP_DEV_COMMANDS,
 ]);
 // Root scripts/ files that native producers reference, followed through their
 // relative requires, at an exact source.
@@ -307,5 +320,5 @@ function rootInputNeedsNativePackage(repo, source) {
     return producers.has(file);
   };
 }
-module.exports = { changedSourceNeedsNativeRelease, sourceChangesSupportRuntimeRelease, macDesktopReleaseInputs,
+module.exports = { changedSourceNeedsNativeRelease, sourceChangesSupportRuntimeRelease, desktopReleaseInputs, macDesktopReleaseInputs,
   stagingLaneNativeInputs, stagingApplicationLane, rootInputNeedsNativePackage };

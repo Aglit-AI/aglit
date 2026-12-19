@@ -60,6 +60,28 @@ function deletedAfterPublish(built, channel) {
     return upload?.channel === channel && upload.sourceCommit === built.source && upload.archiveSha256 === archiveSha256(built);
   } catch { return false; }
 }
+// G5 groundwork (Allen approved incremental Production builds, 2026-12-17):
+// one hash over every release input that can change native bytes, by the same
+// conservative rule as the Mac application lane. Two builds with the same hash
+// could reuse the last Production build's native parts and repack only
+// app.asar. Logged only for now; every build is still a full build.
+function nativeInputDigest(source) {
+  const compatibility = require('./utils/runtime-source-compatibility.cjs');
+  const releaseInput = compatibility.desktopReleaseInputs(root, source, platform);
+  const listing = execFileSync('git', ['ls-tree', '-r', '-z', '--full-tree', source],
+    {cwd: root, encoding: 'utf8', maxBuffer: 256 << 20, timeout: 60000, windowsHide: true});
+  const hash = require('node:crypto').createHash('sha256');
+  let files = 0;
+  for (const entry of listing.split('\0')) {
+    const tab = entry.indexOf('\t');
+    if (tab < 0) continue;
+    const name = entry.slice(tab + 1), blob = entry.slice(0, tab).split(' ')[2];
+    if (!releaseInput(name) || !compatibility.changedSourceNeedsNativeRelease(name)) continue;
+    hash.update(name + '\0' + blob + '\n');
+    files++;
+  }
+  return {nativeInputsSha256: hash.digest('hex'), files};
+}
 function writePipelineResult(value, pending = false) {
   const file = process.env.AGLIT_PIPELINE_RESULT_FILE;
   if (file === undefined) return false;
@@ -266,12 +288,39 @@ async function main() {
     // output folder, so Staging never reads production bytes. Both finish before
     // the Windows staging seal, so nothing writes after it.
     if (receiptCustody.sourceHead(root) !== source) throw Error('Desktop Pipeline build source changed');
-    const reportStaging = platform === 'win' && process.env.AGLIT_PIPELINE_DESKTOP_RELEASE_SNAPSHOT === '1';
-    for (const child of [['build-staging'], ['build', '--channel', 'stable']]) {
+    // A hotfix run (G1, Allen 2026-12-17) ships one Dev-verified commit straight
+    // to Production: it builds only the production identity. The same commit's
+    // normal run still builds and deploys Staging.
+    const hotfix = process.env.AGLIT_PIPELINE_HOTFIX === '1';
+    try {
+      console.log(JSON.stringify({phase: 'desktop-native-inputs', platform, sourceCommit: source, hotfix, ...nativeInputDigest(source)}));
+    } catch (error) { console.warn('Desktop native input hash unavailable: ' + String(error?.message || error).slice(0, 200)); }
+    const children = hotfix ? [['build', '--channel', 'stable']] : [['build-staging'], ['build', '--channel', 'stable']];
+    // A hotfix that ran first already shipped this commit's production identity
+    // and deleted its payload after the npm upload; this run's Production finds
+    // it published. Building it again would hold the runner for nothing.
+    const productionShipped = () => {
+      try {
+        const held = receiptFiles.read(state);
+        if (!held) return false;
+        const built = JSON.parse(held.bytes);
+        receiptCustody.validateBuild(built, 'desktop-app', platform);
+        return built.source === source && deletedAfterPublish(built, 'stable');
+      } catch { return false; }
+    };
+    const reportStaging = !hotfix && platform === 'win' && process.env.AGLIT_PIPELINE_DESKTOP_RELEASE_SNAPSHOT === '1';
+    for (const child of children) {
+      if (!hotfix && child[0] === 'build' && productionShipped()) {
+        console.log('Desktop production identity of ' + source.slice(0, 12) + ' already shipped to Production; not rebuilt.');
+        continue;
+      }
+      const startedAtMs = Date.now();
       execFileSync(process.execPath, [__filename, ...child], {
         cwd: path.dirname(__dirname), stdio: 'inherit', windowsHide: true,
         env: { ...process.env, AGLIT_DESKTOP_PAIRED_RESULT: reportStaging ? 'staging' : undefined },
       });
+      console.log(JSON.stringify({phase: 'desktop-build-child', platform, identity: child[0] === 'build-staging' ? 'staging' : 'production',
+        startedAtMs, elapsedMs: Date.now() - startedAtMs}));
       if (receiptCustody.sourceHead(root) !== source) throw Error('Desktop Pipeline build source changed');
     }
     if (reportStaging) await sealWindowsBuild(source, 'staging');
@@ -382,7 +431,12 @@ async function main() {
     });
     try {
       await nativeAdmission?.verify();
-      const directory = await require('../../../scripts/deploy/build-github-package.cjs').build('desktop-app', platform, windowsSigningPolicy, operation.reservation);
+      const packageBuild = require('../../../scripts/deploy/build-github-package.cjs');
+      const directory = await packageBuild.build('desktop-app', platform, windowsSigningPolicy, operation.reservation);
+      try {
+        const phases = packageBuild.buildPhases(directory);
+        if (phases) console.log(JSON.stringify({phase: 'desktop-build-phases', platform, identity: environment?.environment ?? 'production', ...phases}));
+      } catch (error) { console.warn('Desktop build phase timings unavailable: ' + String(error?.message || error).slice(0, 200)); }
       const value = { source, version, platform, directory, continuous, ...(environment?{aglitDesktopEnvironment:environment}:{}), windowsSigningPolicy, assets: await assets(directory, version) };
       await operation.publish(value);
       if (nativeAdmission) {

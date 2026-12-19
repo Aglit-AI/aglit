@@ -158,8 +158,7 @@ export function ProjectSyncDialog({ employeeId, deviceId, teamId, path, projectL
       {employeeId && path && projectView === 'Setup' && <DevSwarmSetup key={`setup:${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path}
         onStartProjectChat={onPrefillProjectChat} onOpenView={setProjectView} />}
       {employeeId && path && projectView === 'Setup' && <ProjectRemoval key={`remove:${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path} name={projectLabel || projectName(path)} />}
-      {employeeId && path && projectView === 'Pipelines' && <div className="space-y-3 py-4">
-        {employeeSelector && <div className="aglit-new-chat-employee-selector w-44 max-w-full">{employeeSelector}</div>}
+      {employeeId && path && projectView === 'Pipelines' && <div className="py-4">
         {projectId ? <ManagementSettings key={JSON.stringify([employeeId, deviceId, teamId, projectId])} view="pipelines"
           pipelineProjectId={projectId} pipelineDeviceId={deviceId} />
           : <p role="status" className="text-sm text-[var(--aglit-color-secondary)]">Connecting to this project…</p>}

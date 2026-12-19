@@ -543,7 +543,11 @@ function startPartReadbacks(context) {
       pending.delete(version);
       const read = (async () => {
         try {
-          if (!context.staging) context.assert();
+          // Read-only and speculative: no custody recheck here. On Windows
+          // Production that synchronous remote recheck took 42-54 s per read and
+          // stalled the uploads, so early readback was off there (Eglit,
+          // 2026-12-17). The mandatory readback asserts custody before it uses
+          // these results, and qualification rechecks again.
           const waiting = await checkPublishedPackage(entry.item, entry.manifest, context, controller.signal);
           if (controller.signal.aborted) return;
           if (waiting) pending.set(version, {...entry, due: Date.now() + 15000});
@@ -658,7 +662,8 @@ async function preparePackage(item, context, lost = false) {
   // The Mac Staging Verify workflow only reads back what Staging uploaded. A
   // missing or unaccepted intent (cleaned up in between) fails closed instead of
   // packing and uploading fresh; lost-upload recovery still needs the intent.
-  if (context.staging && process.env.AGLIT_NPM_RUNTIME_STAGING_VERIFY === '1')
+  const verifyOnly = context.staging && process.env.AGLIT_NPM_RUNTIME_STAGING_VERIFY === '1';
+  if (verifyOnly)
     need(upload?.value.accepted === true, 'NPM_RUNTIME_VERIFY_UPLOAD_INTENT_REQUIRED');
   let republish = false;
   if (upload?.value.accepted) {
@@ -672,9 +677,13 @@ async function preparePackage(item, context, lost = false) {
     // still does not know is uploaded again; npm refuses a real duplicate.
     // In-run recovery (lost) already waited out its own window in the readback.
     const acceptedMs = fs.statSync(upload.file).mtimeMs;
-    const observed = lost || Date.now() - acceptedMs >= LOST_UPLOAD_AFTER_MS ? await registry.manifest(version) : null;
+    // A queued Mac Verify can start after the cross-run window. Let the
+    // mandatory readback handle missing versions there, so a duplicate (E409)
+    // during recovery keeps polling instead of aborting before the first poll.
+    const checkNow = lost || (!verifyOnly && Date.now() - acceptedMs >= LOST_UPLOAD_AFTER_MS);
+    const observed = checkNow ? await registry.manifest(version) : null;
     if (observed) need(observed.dist.integrity === integrity, 'NPM_RUNTIME_PUBLIC_INTEGRITY');
-    if (observed || !lost && Date.now() - acceptedMs < LOST_UPLOAD_AFTER_MS) {
+    if (!checkNow || observed) {
       if (!acceptedAt.has(version)) acceptedAt.set(version, acceptedMs);
       return {existing: {version, integrity}};
     }
@@ -925,10 +934,9 @@ async function publishParts(plan, context, token, earlyReadbacks) {
     if (result.error) throw result.error;
     const accepted = await publishPackage(item, context, token, context.built.platform, true, result.value, custody);
     published[index] = accepted;
-    // On Windows Production a speculative poll synchronously rechecks the
-    // remote supervisor, blocking the next upload for tens of seconds. Leave
-    // every part for the bounded mandatory readback before qualification.
-    if (context.staging || process.platform !== 'win32') earlyReadbacks.add(accepted, item.manifest);
+    // Read each accepted part back while the next ones upload (every platform;
+    // speculative reads no longer recheck custody, see startPartReadbacks).
+    earlyReadbacks.add(accepted, item.manifest);
   };
   const settle = async () => {
     const outcome = await Promise.race(uploads);

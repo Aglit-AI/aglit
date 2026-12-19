@@ -384,6 +384,10 @@ export async function waitForDevicePipelineStartup(): Promise<void> {
   while (!closing && !stopped) {
     const status = residentController?.inspect();
     if (status && (status.ready || !['idle', 'activating'].includes(status.phase))) return;
+    // A failed activation can still report 'activating' until the next tick.
+    // During retry backoff, report the existing unavailable result immediately.
+    // An ordinary cold start or handoff keeps the full readiness window.
+    if (nativeRetirementRequirement === 'not-required' || startRetry) break;
     if (performance.now() >= deadline) break;
     await new Promise(resolve => setTimeout(resolve, 25));
   }

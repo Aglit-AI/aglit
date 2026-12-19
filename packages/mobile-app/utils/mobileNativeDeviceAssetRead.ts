@@ -33,7 +33,7 @@ export function parseMobileNativeTaskCancel(input: unknown) {
       complete_session_id: context.sessionId, __userInitiated: true,
       ...(resolution !== undefined ? { resolution } : {}),
       x_aglit_ai_tool_reason: 'Cancel the task the person chose to cancel' } },
-    context: { sessionId: context.sessionId, userHidden: true },
+    context: { sessionId: context.sessionId, userHidden: false },
     _meta: { source: 'user', stream: false, persistExecution: true,
       sessionId: context.sessionId, conversationSessionId: context.sessionId },
   } };

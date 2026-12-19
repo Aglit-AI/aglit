@@ -876,17 +876,31 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     setActiveRemoteDeviceId,
   ]);
 
+  const analyticsReady = useRef<Promise<void> | null>(null);
+  const reportedSignedInUse = useRef(false);
   useEffect(() => {
-    void initMobileAnalytics({
-      app_version: APP_VERSION,
-      analytics_platform: Platform.OS,
-    });
-    void trackMobileEvent('mobile_app_opened', {
-      app_version: APP_VERSION,
-      analytics_platform: Platform.OS,
-    });
+    if (analyticsReady.current) return;
+    const defaults = { app_version: APP_VERSION, analytics_platform: Platform.OS };
+    // Firebase starts with collection disabled on a fresh install.
+    analyticsReady.current = initMobileAnalytics(defaults);
+    void analyticsReady.current.then(() => trackMobileEvent('mobile_app_opened', defaults));
   }, []);
 
+  // Count signed-in use even when the roster or country is unavailable.
+  useEffect(() => {
+    if (!hasSession || isPublicLoginRequired) {
+      reportedSignedInUse.current = false;
+      return;
+    }
+    if (!remoteAuthBootstrapReady || isRestoringSession || reportedSignedInUse.current) return;
+    let cancelled = false;
+    void analyticsReady.current?.then(() => {
+      if (cancelled || reportedSignedInUse.current) return;
+      reportedSignedInUse.current = true;
+      logAppEvent('mobile_signed_in_use');
+    });
+    return () => { cancelled = true; };
+  }, [hasSession, isPublicLoginRequired, remoteAuthBootstrapReady, isRestoringSession, logAppEvent]);
   const buildAuthHeaders = useCallback((): Record<string, string> => {
     return buildMobilePublicAuthHeaders({
       accessToken: accessTokenRef.current,
@@ -1349,6 +1363,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     remoteDevicesLoading,
     remoteDevicesLoaded,
     remoteDevicesAccountId,
+    usageCountry,
     remoteDevicesError,
     loadRemoteDevices,
     readRemoteDevices,
@@ -1372,6 +1387,24 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     ? userEmail?.trim().toLowerCase() || null : null;
   const rosterAccount = remoteDevicesLoaded && !remoteDevicesError && remoteDevicesAccountId === remoteEmployeeAccount
     ? remoteEmployeeAccount : null;
+  // GA4 can leave Country unset even for successfully delivered events.
+  // Report the network country separately, once per verified sign-in.
+  const reportedCountryAccount = useRef<string | null>(null);
+  useEffect(() => {
+    if (!hasSession || isPublicLoginRequired) {
+      reportedCountryAccount.current = null;
+      return;
+    }
+    if (!rosterAccount || !usageCountry || reportedCountryAccount.current === rosterAccount) return;
+    let cancelled = false;
+    void analyticsReady.current?.then(() => {
+      if (cancelled || reportedCountryAccount.current === rosterAccount) return;
+      reportedCountryAccount.current = rosterAccount;
+      logAppEvent('mobile_usage_country', { usage_country: usageCountry });
+    });
+    return () => { cancelled = true; };
+  }, [hasSession, isPublicLoginRequired, rosterAccount, usageCountry, logAppEvent]);
+
   const notificationDeviceIdsKey = JSON.stringify((rosterAccount ? remoteDevices : [])
     .filter(device => device.enabled !== false).map(device => device.deviceId).sort());
   const notificationAvailabilityKey = JSON.stringify(remoteDevices.map(device =>

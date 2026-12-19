@@ -2,6 +2,8 @@ import { readChatStarMetadata } from '../../../hooks/chatStarMetadata';
 import { useEffect, useState } from 'react';
 
 import { chatStarIdentity, findChatStarChoice, useChatStars } from '../../../hooks/useChatStars';
+import { Star } from 'lucide-react';
+import { isDeviceOncall } from '../new-chat/AskOncallButton';
 import { ChatStarButton } from './ChatStarButton';
 
 const NO_SUMMARIES: Parameters<typeof useChatStars>[1] = [];
@@ -48,6 +50,11 @@ export function ChatHeaderStar({
     };
   }, [stars.ready, deviceId, sessionId, employeeId, defaultStarred, hasChoice, key]);
   if (!ref) return null;
+  if (isDeviceOncall(ref.sessionId)) {
+    return <span className="grid h-6 w-6 place-items-center" title="Always starred" data-chat-header-starred="true">
+      <Star size={14} aria-label="Always starred" className="fill-amber-500 text-amber-500" />
+    </span>;
+  }
   const starred =
     choice?.starred ?? defaultStarred ?? (sessionDefault?.key === key && sessionDefault.starred);
   const defaultReady = hasChoice || defaultStarred !== undefined || sessionDefault?.key === key;

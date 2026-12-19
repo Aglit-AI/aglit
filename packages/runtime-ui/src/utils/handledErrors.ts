@@ -19,7 +19,8 @@ export function reportHandledError(surface: string, message: unknown, extra: Rec
   try {
     const text = redactErrorMessage(message instanceof Error ? message.message : String(message ?? ''));
     if (!text) return;
-    const signature = surface + ':' + text;
+    // A background failure must not suppress the same error when the user opens the menu.
+    const signature = JSON.stringify([surface, extra.catalog_stage, extra.picker_state, text]);
     const now = Date.now();
     if ((recent.get(signature) ?? 0) > now - 60_000) return;
     recent.set(signature, now);

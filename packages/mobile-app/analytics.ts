@@ -126,6 +126,7 @@ const sanitizeParamName = (raw: string): string => {
 
 const sanitizeParamValue = (key: string, value: MobileAnalyticsParamValue): string | number | undefined => {
   if (typeof value === 'string') {
+    if (key === 'usage_country' && /^[A-Z]{2}$/.test(value) && value !== 'XX' && value !== 'ZZ') return value;
     if (key === 'app_version' && /^\d{1,6}(?:\.\d{1,6}){1,3}$/.test(value)) return value;
     return analyticsCategories.get(key)?.has(value) ? value : undefined;
   }

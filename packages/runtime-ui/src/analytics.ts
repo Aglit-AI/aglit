@@ -5,6 +5,7 @@
  */
 
 import { analyticsPage } from '../../shared-ui/src/utils/analyticsPage';
+import { diagnosticMessage } from './utils/analyticsError';
 
 const DEFAULT_GA_MEASUREMENT_ID = 'G-9BD7CF7579';
 const GA_SCRIPT_ID = 'aglit-ga-script';
@@ -90,9 +91,8 @@ interface AnalyticsEvent {
 type AnalyticsPayload = Record<string, any>;
 
 /**
- * Provider error text as written, with only identifying parts removed: URLs, emails,
- * ids, file paths and the connection name. GA4 keeps 100 characters per value, so the
- * caller spreads the text over several fields.
+ * Redact identifying fields in string parameters. Diagnostic messages go through
+ * the more restrictive diagnosticMessage boundary before either transport.
  */
 function redactProviderErrorText(text: string | undefined): string {
   if (!text) return '';
@@ -114,8 +114,7 @@ function strictErrorCode(code: string | undefined): string | undefined {
 }
 
 /**
- * A fixed error class for analytics. Error text is never sent: it can quote prompts,
- * file names, account names or other people's data.
+ * Preserve the existing error categories independently of the diagnostic message.
  */
 export function analyticsErrorClass(text: string | undefined): string | undefined {
   if (!text) return undefined;
@@ -579,7 +578,7 @@ class AnalyticsService {
     const sendToId = this.resolveSendToId(measurementId);
     const platform = this.resolveAnalyticsPlatform();
     const surface = this.resolveAnalyticsSurface();
-    const payload = this.sanitizeForGa4({
+    const payload = this.sanitizeForGa4(eventName, {
       analytics_platform: platform,
       analytics_surface: surface,
       is_mobile_embed: MOBILE_ANALYTICS_PLATFORMS.has(platform) ? 1 : 0,
@@ -653,17 +652,24 @@ class AnalyticsService {
     return eventName;
   }
 
-  private sanitizeForGa4(payload: AnalyticsPayload): AnalyticsPayload {
+  private sanitizeForGa4(eventName: string, payload: AnalyticsPayload): AnalyticsPayload {
     const sanitized: AnalyticsPayload = { ...payload };
 
-    // Apply before both GA and native forwarding. Error messages and stack
-    // locations may contain arbitrary customer content even after redaction.
-    for (const key of ['message', 'error_message', 'error_text', 'filename', 'call_site', 'stack']) {
-      const value = sanitized[key];
-      if (typeof value === 'string' && ['message', 'error_message', 'error_text'].includes(key)) {
-        sanitized.error_class ??= analyticsErrorClass(value);
+    // The same bounded message reaches GA and the native bridge. A caller cannot
+    // bypass filtering by supplying its own message or continuation fields.
+    const causes = [payload.error_message, payload.message, payload.error_text];
+    const original = causes.find(value => typeof value === 'string' && value);
+    for (const key of Object.keys(sanitized)) {
+      if (/^(?:(?:error_)?message|error_text)(?:_\d+)?$|^(?:filename|call_site|stack)$/i.test(key)) {
+        delete sanitized[key];
       }
-      delete sanitized[key];
+    }
+    if (original) {
+      sanitized.error_class ??= analyticsErrorClass(original);
+      if (['app_handled_error', 'app_unhandled_error', 'app_unhandled_rejection', 'provider_error'].includes(eventName)) {
+        const message = diagnosticMessage(...causes);
+        if (message) sanitized.error_message = message;
+      }
     }
 
     // Free text can carry emails, URLs with tokens, file paths, names or chat content.
@@ -899,7 +905,7 @@ class AnalyticsService {
 
   /**
    * Track provider errors for error rate metrics.
-   * Sends only an allowlisted error category to GA4.
+   * Preserve the category and include a safe underlying diagnostic when known.
    */
   trackProviderError(
     provider: string,
@@ -928,6 +934,10 @@ class AnalyticsService {
       error_status: options?.errorStatus,
       error_code: strictErrorCode(options?.errorCode),
       error_class: errorClass,
+      // These inputs are consumed by sanitizeForGa4 before native or web delivery.
+      error_message: options?.detail,
+      message: options?.message,
+      error_text: options?.errorReason,
     });
 
     if (isAnalyticsDebugLoggingEnabled()) {

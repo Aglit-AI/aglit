@@ -160,13 +160,54 @@ production step only when Allen requests promotion. The step identifies the
 candidate commit; approval is checked against the current control revision. Each
 new build resets those approvals, including a previously enabled production gate.
 Once any production boundary is approved, later merges preserve that candidate
-while its remaining production steps or approvals are pending.
+while its remaining production steps or approvals are pending. That covers every
+step the approved stage needs, not only the one right before it: an early
+Production approval keeps its run's unstarted Build and Staging, including a
+Build still queued on its runner (an approval was lost that way on 2026-12-14).
+Approve each pipeline on its own. Public API and Web take minutes; do not hold
+their approval until a Desktop release is ready (they waited 45 and 130 minutes
+for one on 2026-12-16).
 Approving one candidate never grants future candidates permission to publish.
 Store review submission, npm publication and screenshot listing updates wait for
 approval; do not cancel pending reviews or resubmit from a blocked-repair agent.
 The installed controller must support the updated contract before these new
 package definitions can execute. Older controllers reject the unknown field
 rather than silently advancing production.
+
+## Hotfix runs
+
+A hotfix ships one commit that Dev already verified straight to Production
+(gate G1, approved by Allen on 2026-12-17; see
+[fast Production path](../development/fast-production-path.md)). Allen, or
+whoever he asks to in chat, starts it:
+
+```sh
+aglit pipelines hotfix PIPELINE_ID --source FULL_COMMIT [--to mac|windows] [--reason TEXT]
+```
+
+- Starting it **is** the Production approval for that commit. A Pipeline
+  workflow task can never start one; other agents start one only on Allen's
+  explicit request.
+- The commit must already be on the tracked branch (master). The controller
+  refuses anything else, including Staging snapshot refs.
+- Each lane gets its own run (`run.deployment.origin: 'hotfix'`): Build →
+  Production → Publish CLI. Production needs only that Build. Build makes only
+  the production identity (`AGLIT_PIPELINE_HOTFIX=1`), so the Windows Build is
+  about half as long.
+- Runners put hotfix steps ahead of other queued steps for the same source and
+  wait only for the step already running (G2). They learn a run's origin from
+  the controller (`aglit-pipeline-run-origin-v1`); when they cannot, the step
+  is ordinary: a full build in normal order.
+- The commit's normal run still builds and deploys Staging. If the hotfix
+  shipped first, that run's Build does not build the production identity
+  again, and its Production step finds the commit already published.
+- Every other run keeps its manual approval. Real-device checks still apply:
+  read the hotfix run's step logs on Mike and the npm readback, as for any
+  Production release.
+- Build steps log `desktop-build-child`, `desktop-build-phases` and
+  `desktop-native-inputs` JSON lines. The last one is a hash of the native
+  build inputs: two builds with the same hash could share native parts (G5,
+  incremental Production builds, not built yet).
 
 ## Production delivery after merge
 

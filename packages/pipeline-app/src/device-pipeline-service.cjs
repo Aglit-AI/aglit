@@ -765,12 +765,20 @@ function createDevicePipelineService(options = {}) {
   // IS the one-time approval (same binding and receipt as promoteRun). Bypass
   // deploys a commit the workflow never progressed to the stage; it needs a
   // person (the tool layer refuses agents), a reason, and leaves an audit entry.
+  // Hotfix (G1, Allen 2026-12-17: "Approve G1, G2, G5") ships one commit Dev
+  // already verified straight to a manual-approval stage: its lane's Build,
+  // then the stage and its successors, without the Staging steps between.
+  // Starting it is that stage's approval. The commit must be on the tracked
+  // branch (master); the
+  // same commit's normal run still deploys Staging. Runners build only the
+  // production identity for it and run its steps first (pipeline-run-origin).
   async function deployCandidate(id,input){
-    const keys=['stage','sourceCommit','requestId','requestedBy','requestedBySession','expectedRevision','bypass','reason','rebuild'];
+    const keys=['stage','sourceCommit','requestId','requestedBy','requestedBySession','expectedRevision','bypass','reason','rebuild','hotfix'];
     if(!input||typeof input!=='object'||Object.keys(input).some(key=>!keys.includes(key))||typeof input.stage!=='string'||!input.stage||input.stage.length>200||
       !commitId(input.sourceCommit)||!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(input.requestId||'')||
       typeof input.requestedBy!=='string'||!input.requestedBy||input.requestedBy.length>320||!Number.isSafeInteger(input.expectedRevision)||input.expectedRevision<0||
       input.bypass!==undefined&&typeof input.bypass!=='boolean'||input.rebuild!==undefined&&typeof input.rebuild!=='boolean'||
+      input.hotfix!==undefined&&typeof input.hotfix!=='boolean'||input.hotfix===true&&(input.bypass===true||input.rebuild!==undefined)||
       input.reason!==undefined&&(typeof input.reason!=='string'||!input.reason.trim()||input.reason.length>500)||input.bypass===true&&input.reason===undefined||
       input.requestedBySession!==undefined&&(typeof input.requestedBySession!=='string'||!input.requestedBySession||input.requestedBySession.length>128))
       throw Error('Invalid pipeline deploy request');
@@ -784,21 +792,22 @@ function createDevicePipelineService(options = {}) {
     const held=repo(value.repositoryId).admissionHold;
     if(held)throw conflict('This computer does not run '+value.name+' ('+held+'). Deploy from the computer that runs it.');
     if(value.status==='configuration-error'||value.removedSourceCommit)throw conflict('Fix the pipeline configuration before deploying');
-    const binding={stage:input.stage,sourceCommit:input.sourceCommit,expectedRevision:input.expectedRevision,bypass:input.bypass===true,rebuild:input.rebuild===true};
+    const hotfix=input.hotfix===true,rebuild=input.rebuild===true||hotfix;
+    const binding={stage:input.stage,sourceCommit:input.sourceCommit,expectedRevision:input.expectedRevision,bypass:input.bypass===true,rebuild:input.rebuild===true,...(hotfix?{hotfix:true}:{})};
     const retained=(value.candidateAudit||[]).find(item=>item.requestId===input.requestId);
     if(retained){if(JSON.stringify(retained.binding)!==JSON.stringify(binding))throw conflict('Deploy request identifier already has a different binding');return safePublicPipeline(value);}
     const revision=value.gateRevision??0;
     if(revision!==input.expectedRevision||revision===Number.MAX_SAFE_INTEGER)throw conflict('Pipeline progression changed; refresh before deploying');
-    const candidate=value.stageCandidates?.[input.stage]?.find(item=>item.sourceCommit===input.sourceCommit);
-    if(!candidate&&input.bypass!==true)throw conflict('This commit is not a candidate for '+input.stage+'. Bypass the workflow explicitly, with a reason, to deploy it.');
-    const origin=candidate?'candidate':'bypass';
+    const candidate=hotfix?undefined:value.stageCandidates?.[input.stage]?.find(item=>item.sourceCommit===input.sourceCommit);
+    if(!candidate&&input.bypass!==true&&!hotfix)throw conflict('This commit is not a candidate for '+input.stage+'. Bypass the workflow explicitly, with a reason, to deploy it.');
+    const origin=hotfix?'hotfix':candidate?'candidate':'bypass';
     const audit=(runId,action)=>{value.candidateAudit=[{requestId:input.requestId,binding,action,runId,origin,requestedBy:input.requestedBy,
       ...(input.reason?{reason:input.reason.trim()}:{}),at:now()},...(value.candidateAudit||[])].slice(0,openRuns.CANDIDATE_AUDIT_LIMIT);};
     // The candidate's own open run still waits at this stage: approve it there.
     // A deployment run of an earlier stage (an urgent Staging release) carries this
     // stage with its prerequisites, so it is approved there too. Only a run deployed
     // to this very stage already holds its one-time approval.
-    if(!input.rebuild)for(const runId of openRunIds(value)){
+    if(!rebuild)for(const runId of openRunIds(value)){
       const run=getRunRecord(id,runId);if(run.sourceCommit!==input.sourceCommit||run.deployment?.stage===input.stage)continue;
       const command=run.commands.find(item=>item.id===input.stage),node=run.nodes.find(item=>item.key===input.stage);
       if(command?.status!=='pending'||command.attempts.length||command.cancelRequestedAt||!node)continue;
@@ -822,7 +831,12 @@ function createDevicePipelineService(options = {}) {
     // tracked branch. It is admitted only from its own pushed ref named for the
     // exact commit, rebuilt up to an explicitly allowed internal Staging target.
     let stagingSnapshot=false;
-    try{await git(record,['merge-base','--is-ancestor',input.sourceCommit,tracked]);}catch{
+    if(hotfix){
+      // Only a commit already on the tracked branch (master for Desktop and
+      // CLI): no Staging snapshot ref, no other branch.
+      try{await git(record,['merge-base','--is-ancestor',input.sourceCommit,tracked]);}
+      catch{throw conflict('Commit is not on '+record.branch+' yet (or this computer has not fetched it). Merge it to '+record.branch+' first, or retry after the next poll.');}
+    }else try{await git(record,['merge-base','--is-ancestor',input.sourceCommit,tracked]);}catch{
       const ref='release/staging-'+input.sourceCommit,local=record.directory?'refs/remotes/origin/'+ref:'refs/heads/'+ref;
       try{await git(record,['fetch','--no-tags','origin','+refs/heads/'+ref+':'+local]);stagingSnapshot=(await git(record,['rev-parse',local])).trim()===input.sourceCommit;}catch{}
       if(!stagingSnapshot)throw conflict('Commit is not on the tracked branch '+record.branch+' or on a pushed release/staging-<commit> snapshot ref');
@@ -838,18 +852,28 @@ function createDevicePipelineService(options = {}) {
     }
     const target=definition.nodes.find(node=>node.key===input.stage);
     if(!target||target.workflow)throw conflict('Deploy target must be a stage');
+    if(hotfix&&target.manualApproval!==true)throw conflict('A hotfix targets a manual-approval stage (Production)');
     // Desktop Production proves its paired build and prerequisites from the same run
     // (pipeline-cli-origin-acceptance.cjs). A run of only this stage and its successors
     // is refused on the runner after admission (2026-11-25), so refuse it here.
-    if(!input.rebuild&&target.needs.length&&target.command==='deploy'&&(target.packageSource??definition.packagePath)==='packages/desktop-app')
+    if(!rebuild&&target.needs.length&&target.command==='deploy'&&(target.packageSource??definition.packagePath)==='packages/desktop-app')
       throw conflict('Desktop publication needs its prerequisites in the same run; approve it in its open run or deploy with --rebuild');
     if(target.manualApproval!==true&&(value.gates[target.key]??target.enabledByDefault)===false)throw conflict('Resume '+input.stage+' before deploying to it');
     // The stage and its successors run; with rebuild, its predecessors too.
     const included=new Set([target.key]);let grew=true;
     // A snapshot stops at its target: the stages after it (Production) are not included.
     while(grew&&!stagingSnapshot){grew=false;for(const node of definition.nodes)if(!included.has(node.key)&&node.needs.some(key=>included.has(key))){included.add(node.key);grew=true;}}
-    if(input.rebuild){const walk=key=>{for(const need of definition.nodes.find(node=>node.key===key)?.needs||[])if(!included.has(need)){included.add(need);walk(need);}};walk(target.key);}
-    const nodes=clone(definition.nodes.filter(node=>included.has(node.key))).map(node=>({...node,needs:node.needs.filter(key=>included.has(key))}));
+    // A hotfix keeps only the lane's entry steps (Build) of the stage's
+    // predecessors: the stage then needs Build directly.
+    let entries=[];
+    if(rebuild){
+      const ancestors=new Set(),walk=key=>{for(const need of definition.nodes.find(node=>node.key===key)?.needs||[])if(!ancestors.has(need)){ancestors.add(need);walk(need);}};walk(target.key);
+      entries=definition.nodes.filter(node=>ancestors.has(node.key)&&!node.needs.length&&!node.workflow).map(node=>node.key);
+      if(hotfix&&!entries.length)throw conflict('A hotfix needs a build step before '+input.stage);
+      for(const key of hotfix?entries:ancestors)included.add(key);
+    }
+    const nodes=clone(definition.nodes.filter(node=>included.has(node.key))).map(node=>({...node,
+      needs:hotfix&&node.key===target.key?[...entries]:node.needs.filter(key=>included.has(key))}));
     const refused=stagingSnapshot&&nodes.find(node=>!stagingSnapshotStep(definition.packagePath,node));
     if(refused)throw conflict('Only explicitly allowed internal Staging steps accept snapshots; '+refused.key+' requires a commit on '+record.branch);
     const runId=crypto.randomUUID(),cacheDirectory=cacheRoot(value),buildDirectory=require('./pipeline-build-source.cjs').buildSourceDirectory(cacheDirectory);
@@ -863,7 +887,7 @@ function createDevicePipelineService(options = {}) {
       config:clone(definition.config),nodes,sourcePaths:clone(definition.sourcePaths),packagePath:definition.packagePath,packageName:definition.packageName,cacheDirectory,buildDirectory,
       scriptDefinitions:clone(definition.scriptDefinitions),cacheReuse:{source:sourceReuse,branches:{}},status:'running',createdAt:approvedAt,startedAt:approvedAt,
       deployment:{stage:target.key,origin,...(basis?{basisRunId:basis.id}:{}),requestId:input.requestId,requestedBy:input.requestedBy,...session,
-        ...(input.reason?{reason:input.reason.trim()}:{}),rebuild:input.rebuild===true,requestedAt:approvedAt},
+        ...(input.reason?{reason:input.reason.trim()}:{}),rebuild,...(hotfix?{hotfix:true}:{}),requestedAt:approvedAt},
       commands:nodes.map(node=>({id:node.key,key:node.key,status:'pending',attempts:[]}))};
     if(target.manualApproval===true){
       run.promotions={[target.key]:{runId,sourceCommit:input.sourceCommit,configRevision:definition.configRevision,requestId:input.requestId,requestedBy:input.requestedBy,...session,approvedAt}};
@@ -874,11 +898,12 @@ function createDevicePipelineService(options = {}) {
     value.runIds=[runId,...value.runIds].slice(0,MAX_HISTORY);openRun(value,runId,{deployment:true});
     if(!candidate){
       value.stageCandidates??={};const list=value.stageCandidates[target.key]??=[];
-      list.unshift({sourceCommit:input.sourceCommit,subject:await commitSubject(value,input.sourceCommit),runId,origin:'bypass',recordedAt:approvedAt,
-        requestedBy:input.requestedBy,reason:input.reason.trim(),deployments:[]});
+      // A hotfix of a commit already listed here keeps that entry and its history.
+      if(!list.some(item=>item.sourceCommit===input.sourceCommit))list.unshift({sourceCommit:input.sourceCommit,subject:await commitSubject(value,input.sourceCommit),runId,origin,recordedAt:approvedAt,
+        requestedBy:input.requestedBy,...(input.reason?{reason:input.reason.trim()}:{}),deployments:[]});
       if(list.length>openRuns.CANDIDATES_PER_STAGE)list.length=openRuns.CANDIDATES_PER_STAGE;
     }
-    audit(runId,input.rebuild?'rebuild':'deploy');
+    audit(runId,hotfix?'hotfix':rebuild?'rebuild':'deploy');
     value.status='running';save();
     return safePublicPipeline(value);
   }
@@ -922,7 +947,10 @@ function createDevicePipelineService(options = {}) {
     if(drain&&!(Date.parse(attempt?.startedAt)<Date.parse(drain.requestedAt)))
       throw Object.assign(Error('Original controller is draining'),{pipelineOriginReadDeferred:true});
     const binding=node?external().getNativeBinding(value.id,node.platform,node.key):null;
-    return require('./pipeline-cli-origin-acceptance.cjs').project({run,pipeline:value,repository:repo(value.repositoryId),node,attempt,request:input,verified,binding,
+    const contract=require('./pipeline-cli-origin-acceptance.cjs');
+    // Build and Publish CLI steps read only their run's origin (hotfix or not).
+    if(contract.servesRunOrigin(run,node))return contract.projectRunOrigin({run,pipeline:value,repository:repo(value.repositoryId),node,attempt,request:input,verified,binding});
+    return contract.project({run,pipeline:value,repository:repo(value.repositoryId),node,attempt,request:input,verified,binding,
       readResult:previous=>read(path.join(attemptDirectory(run,previous),'result.json'),null)});
   }
   function admitWorkflowAcceptance(run,command,attempt,receipt){
@@ -1448,6 +1476,12 @@ function createDevicePipelineService(options = {}) {
     // TestFlight). A Mac attempt does not protect a queued Windows build.
     const waiting=waitingPlatforms(value,run);
     const started=run.commands.some(item=>item.attempts.length>0);
+    // Every step an approved stage needs, directly or through other steps. Only
+    // the direct predecessor was kept, so an early Production approval lost its
+    // Build or Staging to a newer merge and never ran (2026-12-14).
+    const neededByApproved=new Set();
+    const keep=key=>{for(const need of run.nodes.find(item=>item.key===key)?.needs||[])if(!neededByApproved.has(need)){neededByApproved.add(need);keep(need);}};
+    for(const item of run.nodes)if(isRunPromoted(run,item.key))keep(item.key);
     for(const node of run.nodes){
       if(run.deployment?.stage===node.key)continue;
       const command=run.commands.find(item=>item.id===node.key);
@@ -1463,7 +1497,7 @@ function createDevicePipelineService(options = {}) {
       const queuedOnRunner=command?.status==='running'&&last?.status==='running'&&last.execution?.kind==='command'&&
         last.runnerExecutionStarted===false&&!attemptHasOutput(run,last)&&last.closureConfirmed!==true&&!run.cancelRequestedAt;
       if((command?.status!=='pending'||command.attempts.length)&&!queuedOnRunner||command.cancelRequestedAt||isRunPromoted(run,node.key)||
-        run.nodes.some(item=>item.needs.includes(node.key)&&isRunPromoted(run,item.key))||
+        neededByApproved.has(node.key)||
         command.retainedRetryAttemptId||isRepairActive(command.repair))continue;
       const reached=newer.find(other=>{
         const theirs=other.commands.find(item=>item.id===node.key),plan=other.nodes.find(item=>item.key===node.key);
@@ -1574,7 +1608,7 @@ function createDevicePipelineService(options = {}) {
       let entry=list.find(item=>item.sourceCommit===run.sourceCommit);
       if(!entry&&node.needs.every(key=>closedSuccess(key)||node.manualApproval===true&&setAside(key))){
         entry={sourceCommit:run.sourceCommit,subject:await commitSubject(value,run.sourceCommit),runId:run.id,
-          origin:run.deployment?.origin==='bypass'&&run.deployment.stage===node.key?'bypass':'progressed',recordedAt:now(),deployments:[]};
+          origin:['bypass','hotfix'].includes(run.deployment?.origin)&&run.deployment.stage===node.key?run.deployment.origin:'progressed',recordedAt:now(),deployments:[]};
         list.unshift(entry);changed=true;
         list.sort((a,b)=>Date.parse(b.recordedAt)-Date.parse(a.recordedAt));
         if(list.length>openRuns.CANDIDATES_PER_STAGE)list.length=openRuns.CANDIDATES_PER_STAGE;
