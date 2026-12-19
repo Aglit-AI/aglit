@@ -8776,14 +8776,21 @@ export class TaskExecutionService {
     return (await this.readTaskRunUserHandoffState(run, task)).handoff;
   }
 
-  // A retained child still excludes a second launch. Only its completed manual
-  // turn can finish here, never a clarification, workflow or scheduled occurrence.
+  // A retained child still excludes a second launch. A completed hourly report
+  // can settle just this occurrence once the next one is already scheduled.
   private async finishIdleCodexReply(task: Task, persisted: TaskRunDetail, run: DurableTaskRun): Promise<boolean> {
     const sessionId = run.sessionId;
-    if (!sessionId || task.status !== 'ready_for_review' || task.chatSessionId !== sessionId ||
-        persisted.chatSessionId !== sessionId || run.triggerKind !== 'manual' ||
-        (run.ownerId && run.ownerId !== this.leaseOwnerId) || task.reportHandoffPolicy || task.reassignment ||
-        task.nextRunAt || getTimeTrigger(task.trigger) || getEmailTriggers(task.trigger).length ||
+    const manual = run.triggerKind === 'manual' && task.status === 'ready_for_review' &&
+      !task.reportHandoffPolicy && !task.nextRunAt && !getTimeTrigger(task.trigger);
+    const trigger = task.trigger?.length === 1 ? task.trigger[0] : null;
+    const hourly = run.triggerKind === 'time' && run.state === 'running' &&
+      run.ownerId === this.leaseOwnerId && run.providerPid != null &&
+      task.status === 'active' && task.reportHandoffPolicy === 'hourly_persistent_chat' &&
+      trigger?.type === 'time' && trigger.frequency === 'hourly' &&
+      Date.parse(task.nextRunAt ?? '') > Date.parse(persisted.startedAt ?? '');
+    if (!sessionId || (!manual && !hourly) || task.chatSessionId !== sessionId ||
+        persisted.chatSessionId !== sessionId || task.reassignment ||
+        (run.ownerId && run.ownerId !== this.leaseOwnerId) || getEmailTriggers(task.trigger).length ||
         run.waitReason || run.waitCondition || run.payload?.pipelineId) return false;
     const ids = new Set(this.getTaskRunProviderSessionIds(persisted));
     if (ids.size !== 1 || !ids.has(sessionId)) return false;
