@@ -136,6 +136,10 @@ type TeamInviteLinkUpdate = Omit<TeamInviteLinkPolicy, 'revision' | 'role'> & {
 };
 type InviteLinkRequest = { requestId: string; by: string; update: TeamInviteLinkUpdate; expiresAt: number };
 const inviteLinkRequestKey = 'invite-link-request:v1';
+const autopilotRequestKey = 'autopilot-request:v1';
+type AutopilotRequest = {
+  requestId: string; by: string; expectedRevision: number; enabled: boolean; expiresAt: number;
+};
 export const defaultTeamInviteLinkPolicy: TeamInviteLinkPolicy = { enabled: false, patterns: [], revision: 0, role: DEFAULT_INVITE_ROLE };
 const directoryActions = new Set(['invite', 'approve_invite', 'accept', 'revoke', 'leave', 'decline']);
 type DirectoryProjection = { emails: string[]; revision: number };
@@ -151,6 +155,7 @@ export type TeamPolicy = {
   squads?: TeamSquad[];
   invitationRequests?: TeamInvitationRequest[];
   accessRevision?: number;
+  autopilotEnabled?: boolean;
   roleVersion?: 1;
   ownershipVersion?: number;
   inviteLink?: TeamInviteLinkPolicy;
@@ -181,6 +186,10 @@ export type TeamOperation = {
     | 'authorize_devices'
     | 'authorize_notification'
     | 'removed_members'
+    | 'request_autopilot'
+    | 'apply_autopilot'
+    | 'update_autopilot'
+    | 'read_autopilot'
     | 'device_invite_link'
     | 'mine'
     | 'preview_invitation'
@@ -207,6 +216,7 @@ export type TeamOperation = {
   reason?: string;
   requestId?: string;
   inviteLink?: TeamInviteLinkUpdate;
+  autopilotEnabled?: boolean;
   ownership?: TeamOwnershipInput;
   allowInviteLink?: boolean;
   actorUserId?: string;
@@ -461,6 +471,18 @@ export function applyTeamOperation(
   if (member && Object.hasOwn(member, 'legacyAccess'))
     throw new TeamPolicyError('Prior device access does not grant team management');
   if (!accepted || !member) throw new TeamPolicyError('Accepted team membership required');
+  if (op.action === 'read_autopilot' || op.action === 'update_autopilot') {
+    if (team.kind === 'personal') throw new TeamPolicyError('Managed team required');
+    if (op.action === 'update_autopilot') {
+      if (!administrator) throw new TeamPolicyError('Accepted team administrator required');
+      if (typeof op.autopilotEnabled !== 'boolean' || !Number.isSafeInteger(op.expectedRevision))
+        throw new TeamPolicyError('A choice and current revision are required.', 400);
+      if (op.expectedRevision !== (policy.accessRevision ?? 0))
+        throw new TeamPolicyError('Team settings changed. Refresh Teams and try again.', 409);
+      policy.autopilotEnabled = op.autopilotEnabled;
+    }
+    return { enabled: policy.autopilotEnabled === true };
+  }
   if (op.action === 'update_invite_link') {
     if (!administrator) throw new TeamPolicyError('Accepted team administrator required');
     const update = op.inviteLink;
@@ -1075,6 +1097,8 @@ export class TeamAccessState {
         }
         if (!policy.retiredBy && syncTeamOwner(policy, body.team)) {
           assertTeamScope(policy, body.team);
+          delete policy.autopilotEnabled;
+          await transaction.delete(autopilotRequestKey);
           await transaction.put('policy', policy);
           await transaction.put(`access-audit:v1:${crypto.randomUUID()}`, {
             action: 'transfer_ownership', actor: body.team.ownership!.ownerEmail, at: new Date().toISOString(),
@@ -1110,6 +1134,26 @@ export class TeamAccessState {
         assertTeamScope(policy, body.team);
         const before = previousPolicy;
         let operation = body.operation;
+        if (operation.action === 'request_autopilot') {
+          // A signed-in admin proposes the exact change. An enrolled computer can
+          // apply that choice once, without choosing its own policy or actor.
+          applyTeamOperation({ ...policy }, body.team, { ...operation, action: 'update_autopilot' });
+          const request: AutopilotRequest = {
+            requestId: crypto.randomUUID(), by: normalizedEmail(operation.email),
+            expectedRevision: operation.expectedRevision!, enabled: operation.autopilotEnabled!,
+            expiresAt: Date.now() + 120000,
+          };
+          await transaction.put(autopilotRequestKey, request);
+          return Response.json({ requestId: request.requestId });
+        }
+        if (operation.action === 'apply_autopilot') {
+          const request = await transaction.get<AutopilotRequest>(autopilotRequestKey);
+          if (!request || request.requestId !== operation.requestId || request.expiresAt <= Date.now())
+            throw new TeamPolicyError('Autopilot request expired or changed. Reopen Teams and try again.', 409);
+          operation = { action: 'update_autopilot', email: request.by,
+            expectedRevision: request.expectedRevision, autopilotEnabled: request.enabled };
+          await transaction.delete(autopilotRequestKey);
+        }
         if (operation.action === 'request_invite_link') {
           // Validate the proposed write without changing the authorization policy.
           const proposed = applyTeamOperation({ ...policy }, body.team, { ...operation, action: 'update_invite_link' }) as TeamInviteLinkPolicy;
@@ -1163,7 +1207,7 @@ export class TeamAccessState {
           const eligibleMembers = new Set(policy.members.filter(hasAcceptedTeamAccess).map(entry => entry.email));
           for (const squad of policy.squads) squad.memberEmails = squad.memberEmails.filter(email => eligibleMembers.has(email));
         }
-        if (['invite', 'revoke', 'leave', 'decline', 'retry_invitation', 'resend_invitation', 'save_squad', 'delete_squad', 'update_invite_link', 'accept', 'set_role'].includes(operation.action) && before !== JSON.stringify(policy))
+        if (['invite', 'revoke', 'leave', 'decline', 'retry_invitation', 'resend_invitation', 'save_squad', 'delete_squad', 'update_invite_link', 'update_autopilot', 'accept', 'set_role'].includes(operation.action) && before !== JSON.stringify(policy))
           await transaction.put(`access-audit:v1:${crypto.randomUUID()}`, {
             action: operation.action, actor: normalizedEmail(operation.email), at: new Date().toISOString(),
             previousPolicy: before ? JSON.parse(before) : null, nextPolicy: structuredClone(policy),

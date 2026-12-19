@@ -259,6 +259,18 @@ export function ManagementSettings({ view, pipelineProjectId, pipelineDeviceId, 
         securityStatus: team => readTeamSecurity(team.teamId,team.agents.map(agent=>agent.deviceId)),
         changeSecurity: (snapshot,required,teamName) => new Promise((resolve,reject)=>setSecurityChange({snapshot,required,teamName,resolve,reject})),
         admitComputer: (team, deviceId) => admitTeamComputer(team, deviceId),
+        saveAutopilot: async (team, enabled, signal) => {
+          const deviceId = team.managerDeviceId ?? team.agents[0]?.deviceId;
+          if (!deviceId || !team.canManage) throw Error('A team administrator and enrolled computer are required.');
+          const { requestId } = await createDesktopPublicApiClient().invoke('/companies/teams/:teamId/autopilot-request',
+            { teamId: team.teamId, enabled, expectedRevision: team.revision }, { signal });
+          signal.throwIfAborted();
+          const result = await executeTool({ toolName: 'p1_employee', deviceId, signal, persistExecution: false,
+            args: { action: 'apply_team_autopilot', team_id: team.teamId, request_id: requestId },
+            x_aglit_ai_tool_reason: 'Apply the team administrator’s Autopilot change' });
+          if (!result.success || result.isError || result.deferred)
+            throw Error(result.error || 'Team Autopilot could not be confirmed. Check the managing computer and reopen Teams.');
+        },
         saveTaskPrefix: async (team, prefix) => {
           const deviceId = team.managerDeviceId ?? team.agents[0]?.deviceId;
           if (!deviceId || !team.taskIds) throw Error('An enrolled team computer and current settings are required.');

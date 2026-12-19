@@ -7,6 +7,7 @@ import { resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/ses
 import { writeSessionConfigFile } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { readSessionConfig } from '../chat/chat-history-service';
 import { SystemSettingsService } from '../system-settings-service';
+import { teamApprovesTools } from '../remote/team-autopilot';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { PausedToolService, type PendingApprovalEntry } from '../../runtime/desktop-approvals';
 
@@ -52,6 +53,8 @@ export async function admitCodexConnectorCall(options: {
     sensitive: options.destructive, policyRequiresApproval: undefined,
   });
   if (!requiresApproval) return !options.signal.aborted;
+  if (mode === 'intelligent' && !config?.toolApprovalMode && !options.destructive &&
+      await teamApprovesTools(storage, options.employeeId)) return !options.signal.aborted;
   const approvals = container.resolve(PausedToolService);
   await approvals.ensureStorageLoaded();
   const message = typeof args.x_aglit_ai_approval_request === 'string' && args.x_aglit_ai_approval_request.trim()

@@ -11,11 +11,35 @@ export function AgentApprovalSettingsPanel({ employeeId, settings, onSaved }: {
 }) {
   const agentSettingsAction = useAgentSettingsAction();
   const [draft, setDraft] = useState(settings);
+  const [loaded, setLoaded] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const lifetime = useRef<AbortController | null>(null);
   useEffect(() => () => { const pending = lifetime.current; lifetime.current = null; pending?.abort(); }, []);
+
+  // Remote list metadata omits private risk instructions and approval preferences.
+  // Fetch the authoritative section before showing or submitting editable values.
+  useEffect(() => {
+    let current = true;
+    setLoaded(false);
+    setError(null);
+    void agentSettingsAction('approvals', employeeId).then(result => {
+      if (!current) return;
+      if (!result.success || typeof result.settings?.enableAutopilotByDefault !== 'boolean' ||
+          typeof result.settings?.riskInstructions !== 'string') throw Error('Approval settings unavailable.');
+      setDraft(result.settings);
+      setLoaded(true);
+    }).catch(failure => {
+      if (current) setError(failure instanceof Error ? failure.message : 'Couldn’t read approval settings.');
+    });
+    return () => { current = false; };
+  }, [agentSettingsAction, employeeId, attempt]);
+
+  if (!loaded) return error ? <p role="alert" className="text-sm text-red-700">{error}{' '}
+    <button type="button" className="underline" onClick={() => setAttempt(value => value + 1)}>Retry</button>
+  </p> : <p role="status" className="text-sm">Loading approval settings…</p>;
 
   const save = async () => {
     if (saving) return;

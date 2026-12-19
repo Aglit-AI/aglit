@@ -133,7 +133,7 @@ export async function dispatchEmployeeTool(
     approvedParentCustomToolId: string;
     requiresRuntimeApproval: boolean;
     approvalStatusForMetadata: 'pending' | 'approved' | 'not_required';
-    approvalBypassReason: 'user_initiated' | 'session_auto_approve' | 'desktop_disabled' | 'internal_tool_metadata' | 'execute_tools_child_call' | null;
+    approvalBypassReason: 'user_initiated' | 'team_autopilot' | 'session_auto_approve' | 'desktop_disabled' | 'internal_tool_metadata' | 'execute_tools_child_call' | null;
     pendingToolStartEmitted: boolean;
     isStoppedSessionResumeControl: boolean;
     delegatedCreate: boolean;

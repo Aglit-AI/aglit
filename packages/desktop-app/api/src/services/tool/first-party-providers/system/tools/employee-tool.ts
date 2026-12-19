@@ -151,6 +151,15 @@ export class EmployeeTool extends BaseTool {
         : { action: 'write', prefix: args.prefix as string, expectedRevision: args.expected_revision as number });
       return this.createSuccessResult({ action: 'team_task_ids', team_id: args.team_id, ...value });
     }
+    if (args.action === 'apply_team_autopilot') {
+      if (!validateGeneratedToolInput('p1_employee', args).ok || !context?.employeeId || context.employeeTaskDelegation ||
+          (await container.resolve(EmployeeManagementService).getInstalledEmployee()).id !== context.employeeId)
+        return this.createErrorResult('Original team computer and an authorized Autopilot request required');
+      const { applyTeamAutopilot } = await import('../../../../remote/team-autopilot');
+      const enabled = await applyTeamAutopilot(container.resolve<FileStorageManager>('StorageManager'),
+        context.employeeId, args.team_id as string, args.request_id as string);
+      return this.createSuccessResult({ action: 'apply_team_autopilot', team_id: args.team_id, enabled });
+    }
     if (args.action === 'apply_team_invite_link') {
       if (!validateGeneratedToolInput('p1_employee', args).ok || !context?.employeeId || context.employeeTaskDelegation ||
           (await container.resolve(EmployeeManagementService).getInstalledEmployee()).id !== context.employeeId)

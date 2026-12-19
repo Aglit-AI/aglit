@@ -871,6 +871,18 @@ Use enrollment to verify this computer's access to its assigned team. Request a
 security code, then save the selected computer ID and its code in a private
 JSON file.
 
+#### Team Autopilot
+
+In **Teams → Settings**, a signed-in Admin can turn Team Autopilot on or off.
+An enrolled computer applies the change. It covers eligible tool requests
+in existing and new chats on the team's updated Mac and Windows computers,
+including computers enrolled later. It starts off. Turning it off restores
+each chat's and computer's own settings.
+
+Stricter chat settings, protected actions, credentials and operating system
+permissions still apply. An unavailable team policy leaves the usual approval
+prompt in place. Pending requests still need a decision.
+
 #### Team roles and permissions
 
 In **Teams → Members**, an Admin can change another member's role from the

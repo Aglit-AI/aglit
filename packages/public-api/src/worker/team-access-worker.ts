@@ -203,6 +203,23 @@ app.get('/teams/:teamId/invitation', async c => {
   const invitation = await requestTeamPolicy<VerifiedInvitation>(c.env, team, { action: 'preview_invitation', email: actor.email });
   return c.json(await publicInvitation(c.env, invitation));
 });
+app.post('/teams/:teamId/autopilot-request', async c => {
+  const denied = authorizeHumanTeamAction(c);
+  if (denied) return denied;
+  const actor = getTeamManagementActor(c)!;
+  const teamId = c.req.param('teamId');
+  const text = await c.req.text();
+  let body: Record<string, unknown> | undefined;
+  try { if (text.length <= 256) body = JSON.parse(text); } catch { /* Invalid below. */ }
+  if (!body || Object.keys(body).sort().join(',') !== 'enabled,expectedRevision' ||
+      typeof body.enabled !== 'boolean' || typeof body.expectedRevision !== 'number' ||
+      !Number.isSafeInteger(body.expectedRevision) || body.expectedRevision < 0)
+    return c.json({ error: 'Invalid Autopilot change' }, 400);
+  const team = /^[A-Za-z0-9._:-]{1,128}$/.test(teamId) && await teamDefinition(c.env, teamId);
+  if (!team || team.kind === 'personal') return c.json({ error: 'Managed team required' }, 403);
+  return c.json(await requestTeamPolicy(c.env, team, { action: 'request_autopilot', email: actor.email,
+    expectedRevision: body.expectedRevision, autopilotEnabled: body.enabled }));
+});
 app.post('/teams/:teamId/invite-link-request', async c => {
   const denied = authorizeHumanTeamAction(c);
   if (denied) return denied;
