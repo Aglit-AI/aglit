@@ -897,7 +897,7 @@ function hasCompetingRun(row) {
 function idleReplyProjections(row, expected, now) {
   const { taskId, sessionId, employeeId, turnId, completedAt } = expected;
   if (row.task_id !== taskId || !sessionId || row.session_id !== sessionId ||
-      row.trigger_kind !== 'manual' || !['waiting', 'starting', 'running'].includes(row.state) ||
+      !['waiting', 'starting', 'running'].includes(row.state) ||
       row.state !== expected.state || row.owner_id !== expected.ownerId ||
       row.attempt !== expected.attempt || row.updated_at !== expected.updatedAt ||
       row.provider_pid !== expected.providerPid || row.lease_expires_at !== expected.leaseExpiresAt ||
@@ -907,7 +907,14 @@ function idleReplyProjections(row, expected, now) {
   const history = selectEntry.get('task-runs/' + taskId, 'run:' + row.id);
   const task = taskEntry && !taskEntry.deleted ? JSON.parse(taskEntry.value) : null;
   const run = history && !history.deleted ? JSON.parse(history.value) : null;
-  if (task?.id !== taskId || task.status !== 'ready_for_review' || task.nextRunAt ||
+  const manual = row.trigger_kind === 'manual' && task?.status === 'ready_for_review' && !task.nextRunAt;
+  const trigger = task?.trigger?.length === 1 ? task.trigger[0] : null;
+  const hourly = row.trigger_kind === 'time' && row.owner_id &&
+    (row.state === 'starting' || (row.state === 'running' && row.provider_pid)) &&
+    task?.status === 'active' && task.reportHandoffPolicy === 'hourly_persistent_chat' &&
+    trigger?.type === 'time' && trigger.frequency === 'hourly' &&
+    Date.parse(task.nextRunAt) > row.started_at;
+  if (task?.id !== taskId || (!manual && !hourly) ||
       task.updatedAt !== expected.taskUpdatedAt || task.chatSessionId !== sessionId ||
       (task.latestRunChatSessionId ?? sessionId) !== sessionId || task.latestRunFinishedAt ||
       !['pending', 'running'].includes(task.latestRunStatus) || run?.id !== row.id ||
@@ -920,6 +927,10 @@ function idleReplyProjections(row, expected, now) {
     JOIN chat_work_state AS work USING (employee_id, session_id)
     WHERE turn.employee_id = ? AND turn.session_id = ? AND turn.turn_id = ?
       AND turn.state = 'completed' AND turn.source = 'codex' AND turn.updated_at = ?
+      AND (? = 0 OR (turn.started_at >= ? AND NOT EXISTS (
+        SELECT 1 FROM chat_work_todo_writes AS pending
+        WHERE pending.employee_id = turn.employee_id AND pending.session_id = turn.session_id
+      )))
       AND work.open_todo_count = 0
       AND NOT EXISTS (
         SELECT 1 FROM storage_entries WHERE namespace = 'tool-approvals' AND deleted = 0
@@ -931,7 +942,9 @@ function idleReplyProjections(row, expected, now) {
       AND NOT EXISTS (SELECT 1 FROM verified_chat_input WHERE employee_id = ? AND session_id = ?
         AND pending_input IS NOT NULL)
       AND NOT EXISTS (SELECT 1 FROM chat_follow_up_dispatch WHERE session_id = ?)
-  `).get(employeeId, sessionId, turnId, completedAt, employeeId, sessionId, employeeId, sessionId, sessionId);
+  `).get(employeeId, sessionId, turnId, completedAt, hourly ? 1 : 0,
+    row.state === 'starting' ? Math.max(row.started_at, row.updated_at) : row.started_at,
+    employeeId, sessionId, employeeId, sessionId, sessionId);
   if (!sameTurn || hasCompetingRun(row)) return null;
   const finishedAt = new Date(completedAt).toISOString();
   const summary = `Task "${task.name || task.id}" reached respond_to_user.`;

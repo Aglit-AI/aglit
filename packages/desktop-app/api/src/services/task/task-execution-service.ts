@@ -104,6 +104,7 @@ import { resolveNotificationRemoteDeviceId } from '../remote/push-notification-s
 import { SystemSettingsService } from '../system-settings-service';
 import { isCanonicalTaskFinalMessageMetadata } from './task-final-message-metadata';
 import { getTaskDefinitionEmployeeId } from './task-definition-contract';
+import { readSessionReassignment, readTaskReassignment } from '../devices/task-reassignment-state';
 import { isSupportedPersistentReportTrigger } from './persistent-report-cadence';
 import {
   readTaskProviderLimitCooldown,
@@ -1808,7 +1809,8 @@ export class TaskExecutionService {
         // provider scan misses them. Wake maintenance only for a linked run.
         void this.durableRuntime.getActiveBySessionId(retainedSessionId).then(async active => {
           const run = active ?? await this.durableRuntime.getResumableBySessionId(retainedSessionId);
-          if (run?.triggerKind === 'manual' && (active || run.state === 'waiting')) {
+          if ((run?.triggerKind === 'manual' && (active || run.state === 'waiting')) ||
+              (active?.triggerKind === 'time' && active.ownerId === this.leaseOwnerId)) {
             this.requestSchedulerPass('resident_turn_ended');
           }
         }).catch(error => {
@@ -4071,7 +4073,31 @@ export class TaskExecutionService {
     this.liveTaskProcessPidBySessionId = processPidBySessionId;
   }
 
-  private async hasActiveProviderForTask(task: Task): Promise<boolean> {
+  // A successful hourly turn can leave its original Codex process listening for a
+  // reply. Only the next time trigger can reuse it. All other owners still block.
+  private async canReuseHourlyChat(task: Task, sessionId: string, pid: number): Promise<boolean> {
+    if (task.status !== 'active' || task.reportHandoffPolicy !== 'hourly_persistent_chat' ||
+        task.chatSessionId !== sessionId || task.reassignment || task.waitingReason || task.waitingCondition ||
+        task.trigger?.length !== 1 || getTimeTrigger(task.trigger)?.frequency !== 'hourly' ||
+        !(Date.parse(task.nextRunAt ?? '') <= Date.now())) return false;
+    const prior = await this.getLatestTaskRun(task.id);
+    if (!prior || prior.status !== 'succeeded' || prior.chatSessionId !== sessionId) return false;
+    const turn = await this.readTaskRunLifecycle(prior, task);
+    if (!turn || turn.state !== 'completed' || turn.source !== 'codex' || !turn.turn_id ||
+        turn.session_id !== sessionId || turn.updated_at !== Date.parse(prior.finishedAt ?? '')) return false;
+    const { PausedToolService } = await import('../../runtime/desktop-approvals');
+    const approvals = container.resolve(PausedToolService);
+    await approvals.ensureStorageLoaded();
+    // A manual wait can exist without a history entry. It still owns the chat.
+    const previous = await this.durableRuntime.get(prior.id);
+    if (previous?.taskId !== task.id || previous.sessionId !== sessionId ||
+        previous.triggerKind !== 'time' || previous.state !== 'succeeded') return false;
+    const latest = await this.durableRuntime.getPrerequisiteState(task.id);
+    if (latest?.state !== 'succeeded' || latest.hasUnfinished || latest.updatedAt !== previous.updatedAt) return false;
+    return this.isIdleReplyOwner(task, prior.id, sessionId, turn.employee_id, pid, approvals);
+  }
+
+  private async hasActiveProviderForTask(task: Task, scheduled = false): Promise<boolean> {
     const taskKeys = this.getTaskIdentityKeys(task);
     if (taskKeys.size === 0) {
       return false;
@@ -4097,6 +4123,11 @@ export class TaskExecutionService {
       const invocationTaskId =
         typeof invocation.taskId === 'string' ? invocation.taskId.trim() : '';
       if (invocationTaskId) {
+        if (scheduled && invocationTaskId === task.id && linkedChatSessionId &&
+            invocation.sessionId === linkedChatSessionId && invocation.status === 'stopped' &&
+            invocation.awaitingUserMessage && await this.canReuseHourlyChat(task, linkedChatSessionId, invocation.pid)) {
+          continue;
+        }
         if (taskKeys.has(invocationTaskId)) {
           return true;
         }
@@ -6815,8 +6846,8 @@ export class TaskExecutionService {
       if (
         this.hasActiveRun(task.id) ||
         this.hasActiveRunForKey(singleFlightKey) ||
-        (await this.hasActiveProviderForTask(task)) ||
-        activeDurableRun?.taskId === task.id
+        activeDurableRun?.taskId === task.id ||
+        (await this.hasActiveProviderForTask(task, true))
       ) {
         dueCandidates[dueCandidates.length - 1].reason = 'already_active';
         // A persistent hourly report is one chat with serialized occurrences. Keep its due
@@ -6882,6 +6913,16 @@ export class TaskExecutionService {
       }
       if (isTaskSchedulingDisabled(launchTask)) {
         dueCandidates[dueCandidates.length - 1].reason = 'scheduling_disabled_refresh';
+        continue;
+      }
+      // Idle-chat reuse was checked against the original hourly occurrence.
+      // If its binding or schedule changed during admission, reassess on a fresh tick.
+      if (task.reportHandoffPolicy === 'hourly_persistent_chat' &&
+          (launchTask.reportHandoffPolicy !== task.reportHandoffPolicy ||
+           launchTask.chatSessionId !== task.chatSessionId || launchTask.nextRunAt !== task.nextRunAt ||
+           launchTask.status !== task.status ||
+           JSON.stringify(launchTask.trigger) !== JSON.stringify(task.trigger))) {
+        dueCandidates[dueCandidates.length - 1].reason = 'hourly_schedule_changed';
         continue;
       }
       // A completed occurrence may advance the canonical schedule while the cached task is
@@ -8776,14 +8817,21 @@ export class TaskExecutionService {
     return (await this.readTaskRunUserHandoffState(run, task)).handoff;
   }
 
-  // A retained child still excludes a second launch. Only its completed manual
-  // turn can finish here, never a clarification, workflow or scheduled occurrence.
+  // A retained child still excludes a second launch. A completed hourly report
+  // can settle just this occurrence once the next one is already scheduled.
   private async finishIdleCodexReply(task: Task, persisted: TaskRunDetail, run: DurableTaskRun): Promise<boolean> {
     const sessionId = run.sessionId;
-    if (!sessionId || task.status !== 'ready_for_review' || task.chatSessionId !== sessionId ||
-        persisted.chatSessionId !== sessionId || run.triggerKind !== 'manual' ||
-        (run.ownerId && run.ownerId !== this.leaseOwnerId) || task.reportHandoffPolicy || task.reassignment ||
-        task.nextRunAt || getTimeTrigger(task.trigger) || getEmailTriggers(task.trigger).length ||
+    const manual = run.triggerKind === 'manual' && task.status === 'ready_for_review' &&
+      !task.reportHandoffPolicy && !task.nextRunAt && !getTimeTrigger(task.trigger);
+    const trigger = task.trigger?.length === 1 ? task.trigger[0] : null;
+    const hourly = run.triggerKind === 'time' && run.ownerId === this.leaseOwnerId &&
+      (run.state === 'starting' || (run.state === 'running' && run.providerPid != null)) &&
+      task.status === 'active' && task.reportHandoffPolicy === 'hourly_persistent_chat' &&
+      trigger?.type === 'time' && trigger.frequency === 'hourly' &&
+      Date.parse(task.nextRunAt ?? '') > Date.parse(persisted.startedAt ?? '');
+    if (!sessionId || (!manual && !hourly) || task.chatSessionId !== sessionId ||
+        persisted.chatSessionId !== sessionId || task.reassignment ||
+        (run.ownerId && run.ownerId !== this.leaseOwnerId) || getEmailTriggers(task.trigger).length ||
         run.waitReason || run.waitCondition || run.payload?.pipelineId) return false;
     const ids = new Set(this.getTaskRunProviderSessionIds(persisted));
     if (ids.size !== 1 || !ids.has(sessionId)) return false;
@@ -8805,27 +8853,36 @@ export class TaskExecutionService {
     const approvals = container.resolve(PausedToolService);
     await approvals.ensureStorageLoaded();
     if (await this.isPersistedProviderInvocationAlive(sessionId, task.id)) return false;
-    const { readSessionReassignment, readTaskReassignment } = await import('../devices/task-reassignment-state');
+    // Check the original owner again after queued writes. The worker checks the
+    // exact turn and pending inputs in the same transaction as all three writes.
+    return this.taskService.finishIdleChatReply(task, run, turn, () =>
+      this.isIdleReplyOwner(task, run.id, sessionId, turn.employee_id, original.pid, approvals)
+    );
+  }
+
+  private isIdleReplyOwner(
+    task: Task, runId: string, sessionId: string, employeeId: string, pid: number,
+    approvals: import('../../runtime/desktop-approvals').PausedToolService
+  ): boolean {
     const root = PathManager.getUserDataPath();
-    const sessionPath = employeeStoragePath(root, turn.employee_id, 'sessions', sessionId);
-    return this.taskService.finishIdleChatReply(task, run, turn, () => {
-      // Recheck the original owner after queued task writes. The worker checks
-      // the exact turn and pending inputs again with all three SQLite writes.
-      const owner = findOwner();
-      if (owner?.pid !== original.pid || owner.sessionId !== sessionId || owner.employeeId !== turn.employee_id ||
-          owner.sessionPath !== sessionPath || (owner.taskId && owner.taskId !== task.id) ||
-          owner.provider !== 'codex' || owner.status !== 'stopped' || !owner.awaitingUserMessage ||
-          owner.pausedByUser || owner.hasPendingApproval || owner.prewarm || owner.finalized ||
-          owner.hiddenUntilUserMessage || !isOwnedResidentCodexProcess(sessionId, turn.employee_id, owner.pid, true) ||
-          wasSessionUserCancelled(sessionId) || isSessionProviderExplicitlyReleased(sessionId) ||
-          this.pendingUserMessageService.hasPending(sessionId) ||
-          approvals.listPendingApprovalSessionIds().includes(sessionId) ||
-          readTaskReassignment(root, task.id) || readSessionReassignment(root, task.id, sessionId)) return false;
-      const config = readSessionConfig(sessionPath);
-      return config?.employeeId === turn.employee_id && config.taskId === task.id && config.taskRunId === run.id &&
-        (!config.terminalReason || config.terminalReason === 'completed') && !config.pausedByUser &&
-        !config.pausedAction && !config.pauseReason && !config.pendingApprovals?.length;
-    });
+    const sessionPath = employeeStoragePath(root, employeeId, 'sessions', sessionId);
+    const owners = getResidentProviderInvocations().filter(
+      entry => entry.sessionId === sessionId || entry.streamId === sessionId
+    );
+    const owner = owners.length === 1 ? owners[0] : null;
+    if (owner?.pid !== pid || owner.sessionId !== sessionId || owner.employeeId !== employeeId ||
+        owner.sessionPath !== sessionPath || (owner.taskId && owner.taskId !== task.id) ||
+        owner.provider !== 'codex' || owner.status !== 'stopped' || !owner.awaitingUserMessage ||
+        owner.pausedByUser || owner.hasPendingApproval || owner.prewarm || owner.finalized ||
+        owner.hiddenUntilUserMessage || !isOwnedResidentCodexProcess(sessionId, employeeId, pid, true) ||
+        wasSessionUserCancelled(sessionId) || isSessionProviderExplicitlyReleased(sessionId) ||
+        this.pendingUserMessageService.hasPending(sessionId) ||
+        approvals.listPendingApprovalSessionIds().includes(sessionId) ||
+        readTaskReassignment(root, task.id) || readSessionReassignment(root, task.id, sessionId)) return false;
+    const config = readSessionConfig(sessionPath);
+    return config?.employeeId === employeeId && config.taskId === task.id && config.taskRunId === runId &&
+      (!config.terminalReason || config.terminalReason === 'completed') && !config.pausedByUser &&
+      !config.pausedAction && !config.pauseReason && !config.pendingApprovals?.length;
   }
 
   /**
