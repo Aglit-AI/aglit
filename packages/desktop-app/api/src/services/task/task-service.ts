@@ -50,6 +50,7 @@ import {
 import {
   DurableTaskRuntimeStore,
   type DurableTaskExecutionEvidence,
+  type DurableTaskRun,
 } from '../../runtime/desktop-task-runtime';
 import { projectTaskExecution } from './task-execution-projection';
 import { taskTodoReviewUpdate, taskTodoItems } from './task-todo-completion';
@@ -3687,6 +3688,31 @@ export class TaskService {
     } finally {
       if (this.taskUpdateWrites.get(taskId) === settled) this.taskUpdateWrites.delete(taskId);
     }
+  }
+
+  async finishIdleChatReply(
+    task: Task,
+    run: DurableTaskRun,
+    turn: { employee_id: string; turn_id: string; updated_at: number },
+    stillIdle: () => boolean
+  ): Promise<boolean> {
+    return this.serializeTaskWrite(task.id, async () => {
+      if (!stillIdle()) return false;
+      const result = await this.storageManager.taskRuntime<{ task: Task; run: TaskRunDetail } | null>(
+        'run.finish-idle-reply', {
+          taskId: task.id, taskUpdatedAt: task.updatedAt, runId: run.id, sessionId: run.sessionId,
+          state: run.state, attempt: run.attempt, updatedAt: run.updatedAt, ownerId: run.ownerId,
+          providerPid: run.providerPid, leaseExpiresAt: run.leaseExpiresAt,
+          employeeId: turn.employee_id, turnId: turn.turn_id, completedAt: turn.updated_at,
+        }
+      );
+      if (!result?.task) return false;
+      this.clearTaskListCache();
+      void this.emitTaskUpdate(result.task, result.run).catch(error => {
+        console.warn('[TaskService] Failed to broadcast completed chat reply:', error);
+      });
+      return true;
+    });
   }
 
   /** Apply scheduler retry state only while the original active failure still owns it. */

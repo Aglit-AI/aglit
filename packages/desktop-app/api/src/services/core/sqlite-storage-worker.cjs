@@ -867,7 +867,10 @@ function stillOwnsPausedPipelineReply(row, expected) {
     WHERE employee_id = ? AND session_id = ? AND turn_id = ? AND state = 'completed'
       AND updated_at BETWEEN ? AND ?
   `).get(expected.employeeId, row.session_id, expected.turnId, row.started_at, pause.created_at);
-  if (!lifecycle) return false;
+  return Boolean(lifecycle) && !hasCompetingRun(row);
+}
+
+function hasCompetingRun(row) {
   const byTask = database.prepare(`
     SELECT 1 FROM task_runtime_runs WHERE task_id = ? AND id != ?
       AND (state IN ('waiting', 'starting', 'running') OR enqueued_at >= ?) LIMIT 1
@@ -876,14 +879,66 @@ function stillOwnsPausedPipelineReply(row, expected) {
     SELECT 1 FROM task_runtime_runs WHERE session_id = ? AND id != ?
       AND (state IN ('waiting', 'starting', 'running') OR enqueued_at >= ?) LIMIT 1
   `).get(row.session_id, row.id, row.enqueued_at);
-  return !byTask && !bySession;
+  return Boolean(byTask || bySession);
+}
+
+// Finish the exact chat turn and both task projections together. Re-check in
+// this transaction because a follow-up or Stop may have won during recovery.
+function idleReplyProjections(row, expected, now) {
+  const { taskId, sessionId, employeeId, turnId, completedAt } = expected;
+  if (row.task_id !== taskId || !sessionId || row.session_id !== sessionId ||
+      row.trigger_kind !== 'manual' || !['waiting', 'starting', 'running'].includes(row.state) ||
+      row.state !== expected.state || row.owner_id !== expected.ownerId ||
+      row.attempt !== expected.attempt || row.updated_at !== expected.updatedAt ||
+      row.provider_pid !== expected.providerPid || row.lease_expires_at !== expected.leaseExpiresAt ||
+      row.wait_reason || row.wait_condition || !row.started_at || completedAt < row.started_at) return null;
+
+  const taskEntry = selectEntry.get('tasks', 'task:' + taskId);
+  const history = selectEntry.get('task-runs/' + taskId, 'run:' + row.id);
+  const task = taskEntry && !taskEntry.deleted ? JSON.parse(taskEntry.value) : null;
+  const run = history && !history.deleted ? JSON.parse(history.value) : null;
+  if (task?.id !== taskId || task.status !== 'ready_for_review' || task.nextRunAt ||
+      task.updatedAt !== expected.taskUpdatedAt || task.chatSessionId !== sessionId ||
+      (task.latestRunChatSessionId ?? sessionId) !== sessionId || task.latestRunFinishedAt ||
+      !['pending', 'running'].includes(task.latestRunStatus) || run?.id !== row.id ||
+      run.taskId !== taskId || run.chatSessionId !== sessionId || run.finishedAt ||
+      !['pending', 'running'].includes(run.status) || task.latestRunStartedAt !== run.startedAt ||
+      !(Date.parse(run.startedAt) <= completedAt)) return null;
+
+  const sameTurn = database.prepare(`
+    SELECT 1 FROM chat_session_lifecycle AS turn
+    JOIN chat_work_state AS work USING (employee_id, session_id)
+    WHERE turn.employee_id = ? AND turn.session_id = ? AND turn.turn_id = ?
+      AND turn.state = 'completed' AND turn.source = 'codex' AND turn.updated_at = ?
+      AND work.open_todo_count = 0
+      AND NOT EXISTS (
+        SELECT 1 FROM storage_entries WHERE namespace = 'tool-approvals' AND deleted = 0
+          AND json_extract(value, '$.status') = 'pending'
+          AND json_extract(value, '$.employeeId') = turn.employee_id
+          AND json_extract(value, '$.sessionId') = turn.session_id
+      )
+      AND NOT EXISTS (SELECT 1 FROM chat_session_input_waits WHERE employee_id = ? AND session_id = ?)
+      AND NOT EXISTS (SELECT 1 FROM verified_chat_input WHERE employee_id = ? AND session_id = ?
+        AND pending_input IS NOT NULL)
+      AND NOT EXISTS (SELECT 1 FROM chat_follow_up_dispatch WHERE session_id = ?)
+  `).get(employeeId, sessionId, turnId, completedAt, employeeId, sessionId, employeeId, sessionId, sessionId);
+  if (!sameTurn || hasCompetingRun(row)) return null;
+  const finishedAt = new Date(completedAt).toISOString();
+  const summary = `Task "${task.name || task.id}" reached respond_to_user.`;
+  return {
+    run: { ...run, status: 'succeeded', summary, finishedAt },
+    task: { ...task, latestRunStatus: 'succeeded', latestRunSummary: summary,
+      latestRunFinishedAt: finishedAt, lastRunAt: finishedAt, updatedAt: new Date(now).toISOString() },
+  };
 }
 
 const finishRuntimeRun = runTransaction(
-  (runId, ownerId, state, eventType, eventKey, notificationKey, eventPayload, now, expectedPausedReply) => {
+  (runId, ownerId, state, eventType, eventKey, notificationKey, eventPayload, now, expectedPausedReply, idleReply) => {
     const row = database.prepare('SELECT * FROM task_runtime_runs WHERE id = ?').get(runId);
     if (!row) return null;
     if (expectedPausedReply !== undefined && !stillOwnsPausedPipelineReply(row, expectedPausedReply)) return null;
+    const projections = idleReply ? idleReplyProjections(row, idleReply, now) : null;
+    if (idleReply && !projections) return null;
     if (['succeeded', 'failed', 'cancelled'].includes(row.state)) {
       return { changed: false, row };
     }
@@ -914,6 +969,11 @@ const finishRuntimeRun = runTransaction(
            VALUES (?, ?) ON CONFLICT(event_key) DO NOTHING`
         )
         .run(notificationKey, now);
+    }
+    if (projections) {
+      putEntry.run('task-runs/' + row.task_id, 'run:' + row.id, JSON.stringify(projections.run), now);
+      putEntry.run('tasks', 'task:' + row.task_id, JSON.stringify(projections.task), now);
+      return projections;
     }
     return {
       changed: true,
@@ -1674,6 +1734,12 @@ function executeTaskRuntime(action, payload) {
       )
       .run(Number(payload.availableAt || now), now, String(payload.runId));
     return Number(result.changes) > 0;
+  }
+  if (action === 'run.finish-idle-reply') {
+    return finishRuntimeRun(payload.runId, null, 'succeeded', 'run.succeeded',
+      payload.runId + ':recovered-terminal-handoff', null,
+      JSON.stringify({ taskId: payload.taskId, sessionId: payload.sessionId, terminalReason: 'respond_to_user' }),
+      now, undefined, payload);
   }
   if (action === 'run.finish') {
     const state = String(payload.state);

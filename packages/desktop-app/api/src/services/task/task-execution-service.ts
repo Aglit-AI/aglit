@@ -68,6 +68,7 @@ import {
   readSessionTerminalReason,
 } from '../../runtime/desktop-conversation-lifecycle';
 import { PendingUserMessageService } from '../chat/pending-user-message-service';
+import { isOwnedResidentCodexProcess } from '../provider/codex-native-invocation-ownership';
 import { withScheduledTaskDispatch } from '../chat/scheduled-task-dispatch';
 import {
   withTaskContinuationAuthor,
@@ -1779,8 +1780,22 @@ export class TaskExecutionService {
       this.immediateTaskRevision += 1;
       this.scheduler.requestPass();
     });
-    this.releaseSessionEndListener = setActiveSessionsChangeCallback(reason => {
-      if (reason === 'session-end') this.scheduleEndedProviderRunCheck();
+    this.releaseSessionEndListener = setActiveSessionsChangeCallback((reason, retainedSessionId) => {
+      if (reason !== 'session-end') return;
+      if (retainedSessionId) {
+        // Restored continuations can lack a provider PID, so the normal owned
+        // provider scan misses them. Wake maintenance only for a linked run.
+        void this.durableRuntime.getActiveBySessionId(retainedSessionId).then(async active => {
+          const run = active ?? await this.durableRuntime.getResumableBySessionId(retainedSessionId);
+          if (run?.triggerKind === 'manual' && (active || run.state === 'waiting')) {
+            this.requestSchedulerPass('resident_turn_ended');
+          }
+        }).catch(error => {
+          appendTaskSchedulerDebugLog('ended_provider_check.error', { error: String(error) });
+        });
+      } else {
+        this.scheduleEndedProviderRunCheck();
+      }
     });
     this.scheduler.start();
     this.runTaskProgressCadenceIfIdle('Initial');
@@ -8740,6 +8755,58 @@ export class TaskExecutionService {
     return (await this.readTaskRunUserHandoffState(run, task)).handoff;
   }
 
+  // A retained child still excludes a second launch. Only its completed manual
+  // turn can finish here, never a clarification, workflow or scheduled occurrence.
+  private async finishIdleCodexReply(task: Task, persisted: TaskRunDetail, run: DurableTaskRun): Promise<boolean> {
+    const sessionId = run.sessionId;
+    if (!sessionId || task.status !== 'ready_for_review' || task.chatSessionId !== sessionId ||
+        persisted.chatSessionId !== sessionId || run.triggerKind !== 'manual' ||
+        (run.ownerId && run.ownerId !== this.leaseOwnerId) || task.reportHandoffPolicy || task.reassignment ||
+        task.nextRunAt || getTimeTrigger(task.trigger) || getEmailTriggers(task.trigger).length ||
+        run.waitReason || run.waitCondition || run.payload?.pipelineId) return false;
+    const ids = new Set(this.getTaskRunProviderSessionIds(persisted));
+    if (ids.size !== 1 || !ids.has(sessionId)) return false;
+    const findOwner = () => {
+      const owners = getResidentProviderInvocations().filter(
+        owner => owner.sessionId === sessionId || owner.streamId === sessionId
+      );
+      return owners.length === 1 ? owners[0] : null;
+    };
+    const original = findOwner();
+    if (original?.sessionId !== sessionId || original.provider !== 'codex' ||
+        original.status !== 'stopped' || !original.awaitingUserMessage ||
+        (run.providerPid !== null && original.pid !== run.providerPid)) return false;
+    const turn = await this.readTaskRunLifecycle(persisted, task);
+    if (turn?.state !== 'completed' || turn.source !== 'codex' || turn.session_id !== sessionId ||
+        !turn.turn_id || turn.employee_id !== original.employeeId ||
+        !(turn.updated_at >= Date.parse(persisted.startedAt ?? ''))) return false;
+    const { PausedToolService } = await import('../../runtime/desktop-approvals');
+    const approvals = container.resolve(PausedToolService);
+    await approvals.ensureStorageLoaded();
+    if (await this.isPersistedProviderInvocationAlive(sessionId, task.id)) return false;
+    const { readSessionReassignment, readTaskReassignment } = await import('../devices/task-reassignment-state');
+    const root = PathManager.getUserDataPath();
+    const sessionPath = employeeStoragePath(root, turn.employee_id, 'sessions', sessionId);
+    return this.taskService.finishIdleChatReply(task, run, turn, () => {
+      // Recheck the original owner after queued task writes. The worker checks
+      // the exact turn and pending inputs again with all three SQLite writes.
+      const owner = findOwner();
+      if (owner?.pid !== original.pid || owner.sessionId !== sessionId || owner.employeeId !== turn.employee_id ||
+          owner.sessionPath !== sessionPath || (owner.taskId && owner.taskId !== task.id) ||
+          owner.provider !== 'codex' || owner.status !== 'stopped' || !owner.awaitingUserMessage ||
+          owner.pausedByUser || owner.hasPendingApproval || owner.prewarm || owner.finalized ||
+          owner.hiddenUntilUserMessage || !isOwnedResidentCodexProcess(sessionId, turn.employee_id, owner.pid, true) ||
+          wasSessionUserCancelled(sessionId) || isSessionProviderExplicitlyReleased(sessionId) ||
+          this.pendingUserMessageService.hasPending(sessionId) ||
+          approvals.listPendingApprovalSessionIds().includes(sessionId) ||
+          readTaskReassignment(root, task.id) || readSessionReassignment(root, task.id, sessionId)) return false;
+      const config = readSessionConfig(sessionPath);
+      return config?.employeeId === turn.employee_id && config.taskId === task.id && config.taskRunId === run.id &&
+        (!config.terminalReason || config.terminalReason === 'completed') && !config.pausedByUser &&
+        !config.pausedAction && !config.pauseReason && !config.pendingApprovals?.length;
+    });
+  }
+
   /**
    * A provider can outlive the Electron generation that launched it. In that case the active
    * generation owns durable recovery but never receives the original provider promise callback.
@@ -8770,9 +8837,11 @@ export class TaskExecutionService {
       return false;
     }
 
-    // A live native waiter owns input/approval. Its callback updates SQL when it resolves;
-    // scheduler recovery must not pause or finalize that still-executing turn.
-    if (await this.isTaskRunProviderActive(persistedRun)) return false;
+    // Live waiters own their input. A completed idle child has a separate
+    // atomic success path that cannot park or finish a newer turn.
+    if (await this.isTaskRunProviderActive(persistedRun)) {
+      return this.finishIdleCodexReply(task, persistedRun, run);
+    }
     const handoffState = await this.readTaskRunUserHandoffState(persistedRun, task);
     const handoff = handoffState.handoff;
     const terminalReason = handoff

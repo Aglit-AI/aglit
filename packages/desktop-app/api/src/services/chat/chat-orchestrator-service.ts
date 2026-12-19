@@ -783,7 +783,8 @@ if (process.env.NODE_ENV !== 'test') {
 // Callback for when active sessions change
 export type ActiveSessionsChangeReason = 'session-start' | 'session-end' | 'session-refresh';
 
-const activeSessionsChangeListeners = new Set<(reason: ActiveSessionsChangeReason) => void>();
+type ActiveSessionsChangeListener = (reason: ActiveSessionsChangeReason, retainedSessionId?: string) => void;
+const activeSessionsChangeListeners = new Set<ActiveSessionsChangeListener>();
 
 /**
  * Global session event subscribers - these receive ALL session events (not just session-specific).
@@ -1057,7 +1058,7 @@ const recordDesktopActivityForSession = (
 };
 
 export function setActiveSessionsChangeCallback(
-  callback: (reason: ActiveSessionsChangeReason) => void
+  callback: ActiveSessionsChangeListener
 ): () => void {
   activeSessionsChangeListeners.add(callback);
   console.log(
@@ -1072,15 +1073,16 @@ export function setActiveSessionsChangeCallback(
 }
 
 export function notifyActiveSessionsChanged(
-  reason: ActiveSessionsChangeReason = 'session-refresh'
+  reason: ActiveSessionsChangeReason = 'session-refresh',
+  retainedSessionId?: string
 ): void {
   if (activeSessionsChangeListeners.size === 0) {
     return;
   }
-  const staleListeners: Array<(reason: ActiveSessionsChangeReason) => void> = [];
+  const staleListeners: ActiveSessionsChangeListener[] = [];
   for (const listener of activeSessionsChangeListeners) {
     try {
-      listener(reason);
+      listener(reason, retainedSessionId);
     } catch (error) {
       console.warn('⚠️ [ChatOrchestratorService] Active sessions callback failed:', error);
       staleListeners.push(listener);
@@ -6033,7 +6035,18 @@ configEnv.OPENAI_MODEL = requestedModel;
         entry[1].status = 'stopped'; entry[1].awaitingUserMessage = true; entry[1].lastActivity = Date.now();
         persistActiveInvocationRecord(entry[0], entry[1]);
       }
-      return handleProviderCompletion(null, null, true);
+      return handleProviderCompletion(null, null, true).then(() => {
+        if (entry && entry[1].provider === 'codex' && entry[1].status === 'stopped' &&
+            activeProviderInvocations.get(entry[0]) === entry[1] && entry[1].awaitingUserMessage) {
+          // A retained process has no unregister event. Give the normal dispatcher
+          // the same opportunity to reconcile its mailbox before waking task recovery.
+          // Don't await a new turn from inside the previous turn's completion.
+          void import('./follow-up-dispatch-runtime')
+            .then(({ reconcilePendingFollowUps }) => reconcilePendingFollowUps(sessionId))
+            .then(() => notifyActiveSessionsChanged('session-end', sessionId))
+            .catch(error => console.warn('[FollowUpDispatcher] Idle reconciliation failed', error));
+        }
+      });
     });
     handle.onExit((code, signal) => {
       if (nativeTurnCompletedAt !== null) {
