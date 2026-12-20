@@ -382,7 +382,7 @@ async function main(setup) {
     ui.result(result); ui.finish(command === 'projects-register' ? 'Project initialized with sync enabled' : command === 'projects-rename' ? 'Project renamed across devices' : command === 'projects-remove' ? 'Project removed; local files retained' : 'Registered projects'); return;
   }
   if (command === 'models') {
-    ui.result(await require('../src/model-connections.cjs').modelCommand(control,email,connectionId,values,modelQuestion,interactive ? ui.modelConnection : undefined));
+    ui.result(await require('../src/model-connections.cjs').modelCommand(control,email,connectionId,values,modelQuestion,interactive ? ui.modelConnection : undefined,state.setupRepair));
     ui.finish('Model connections'); return;
   }
   if (command === 'models-accounts') { const view=await require('../src/model-connections.cjs').listModelConnections(control,true);ui.result({accounts:view.connections.filter(value=>value.kind==='local'&&!value.id.startsWith('local:team-pool:')),warnings:view.warnings||[]});ui.finish('Model accounts');return; }
