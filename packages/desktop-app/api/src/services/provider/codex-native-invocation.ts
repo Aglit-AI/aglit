@@ -2,7 +2,7 @@ import { nativeMemoryInstructions } from '@aglit-ai/runtime-api/provider/native-
 import { releaseCodexHistoryHomeLaunch } from '@aglit-ai/runtime-api/provider/codex-history-custody';
 import type { CodexRuntimeTools } from './codex-runtime-tools';
 import { createNativeCodexAccount } from './codex-model-account';
-import { CODEX_LIFECYCLE_HOOK_FILENAME, writeCodexLifecycleHook } from './codex-native-lifecycle-hooks';
+import { CODEX_IMAGE_TOOL, CODEX_LIFECYCLE_HOOK_FILENAME, writeCodexLifecycleHook } from './codex-native-lifecycle-hooks';
 import { spawn } from 'child_process';
 import { EventEmitter } from 'events';
 import fs from 'fs';
@@ -199,7 +199,10 @@ export const spawnCodexNativeInvocation = (initialOptions: CodexNativeInvocation
   // Hook environments can be empty. Bind the exact host-owned registration and
   // audit location into the trusted command, preserving shell inherit=none.
   const guardPolicy = Buffer.from(JSON.stringify({
-    tools: JSON.parse(nativeCommand.env.AGLIT_CODEX_DYNAMIC_TOOL_NAMES),
+    // Admit the exact extension name to the lifecycle approval hook. Keep it
+    // out of the MCP list above so the hook cannot skip the runtime decision.
+    tools: [...JSON.parse(nativeCommand.env.AGLIT_CODEX_DYNAMIC_TOOL_NAMES),
+      ...(nativeCommand.env.AGLIT_CODEX_IMAGE_GENERATION_ENABLED === '1' ? [CODEX_IMAGE_TOOL] : [])],
     nativeIoEnabled: nativeCommand.env.AGLIT_CODEX_NATIVE_IO_ENABLED === '1',
     nativeReadEnabled: nativeCommand.env.AGLIT_CODEX_NATIVE_READ_ENABLED === '1',
     home: nativeCommand.env.CODEX_HOME,

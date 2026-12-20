@@ -5295,6 +5295,11 @@ export class ChatOrchestratorService {
       request.disableTools !== true && ['p1_terminal', 'p1_file'].every(
       id => this.hasToolAccess(effectiveAgentConfig, id, request.disableTools === true) &&
         this.hasUnrestrictedNativeToolContext(effectiveAgentConfig, id));
+    // The provider reads image inputs and saves results directly in the session.
+    // Require the same unrestricted file authority as those operations.
+    baseEnv.AGLIT_CODEX_IMAGE_GENERATION_ENABLED = provider === 'codex' &&
+      codexFileWriteEnabled && this.hasUnrestrictedNativeToolContext(effectiveAgentConfig, 'p1_file')
+      ? '1' : '0';
     baseEnv.AGLIT_CODEX_NATIVE_IO_ENABLED = codexNativeIoEnabled ? '1' : '0';
     baseEnv.AGLIT_CODEX_NATIVE_LIFECYCLE = '0';
     baseEnv.AGLIT_CODEX_NATIVE_READ_ENABLED = codexNativeReadEnabled ? '1' : '0';

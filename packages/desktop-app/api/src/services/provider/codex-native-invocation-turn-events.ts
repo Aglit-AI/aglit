@@ -4,7 +4,7 @@ import { codexVoiceFailureMessage } from '@aglit-ai/runtime-api/provider/codex-v
 import { codexAmbientTurnContext, readCodexGoalSnapshot } from './codex-native-ambient-context';
 import { codexTextInput, resolveCodexUserInput, submitCodexFollowUp } from '@aglit-ai/runtime-api/provider/codex-adapter';
 import { type ProviderRpcMessage as RpcMessage } from '@aglit-ai/runtime-api/provider/rpc';
-import { drainCodexLifecycleHooks, writeCodexConnectorDecision } from './codex-native-lifecycle-hooks';
+import { CODEX_IMAGE_TOOL, drainCodexLifecycleHooks, writeCodexConnectorDecision } from './codex-native-lifecycle-hooks';
 import { randomUUID } from 'crypto';
 import fs from 'fs';
 import path from 'path';
@@ -408,11 +408,14 @@ export const nativeTurnEventMethods = {
         this.emit({ type: 'native.tool_hook', hook });
         if (hook.hook_event_name === 'PostToolUse') this.connectorAdmissions.delete(String(hook.tool_use_id));
         if (hook.hook_event_name === 'PreToolUse' &&
-            typeof hook.tool_name === 'string' && hook.tool_name.startsWith('mcp__codex_apps__')) {
+            typeof hook.tool_name === 'string' && (hook.tool_name.startsWith('mcp__codex_apps__') || hook.tool_name === CODEX_IMAGE_TOOL)) {
           const pendingId = `connector-admission:${hook.tool_use_id}`;
           const threadId = this.threadId!, turnId = this.turnId!;
           this.pendingMcpCalls.add(pendingId);
-          void this.getConnectorToolPolicy(threadId, hook.tool_name).then(policy => {
+          const policyForCall = hook.tool_name === CODEX_IMAGE_TOOL
+            ? Promise.resolve({ readOnly: false, destructive: false })
+            : this.getConnectorToolPolicy(threadId, hook.tool_name);
+          void policyForCall.then(policy => {
             if (this.stopped || this.threadId !== threadId || this.turnId !== turnId) return false;
             return admitCodexConnectorCall({ employeeId: this.options.employeeId,
               sessionId: this.options.sessionId, hook, ...policy, signal: this.toolsAbort.signal,
@@ -420,7 +423,7 @@ export const nativeTurnEventMethods = {
           }).catch(() => false).then(allow => {
             const decision = { allow: allow && !this.stopped && this.threadId === threadId && this.turnId === turnId,
               toolUseId: hook.tool_use_id, threadId, turnId };
-            if (decision.allow) this.connectorAdmissions.set(String(hook.tool_use_id), {
+            if (decision.allow && hook.tool_name !== CODEX_IMAGE_TOOL) this.connectorAdmissions.set(String(hook.tool_use_id), {
               threadId, turnId, name: String(hook.tool_name), args: hook.tool_input,
             });
             writeCodexConnectorDecision(receiptPath, decision);

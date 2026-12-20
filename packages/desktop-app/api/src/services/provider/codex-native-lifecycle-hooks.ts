@@ -4,6 +4,8 @@ import { createHash } from 'node:crypto';
 import { COMPUTER_TOOL_ICONS, type CallToolResult, type LiveStream } from '@aglit-ai/types';
 import type { AdapterInvocationContext } from '@aglit-ai/runtime-api/provider/contracts';
 
+// Codex 0.177 concatenates the image_gen namespace and imagegen function.
+export const CODEX_IMAGE_TOOL = 'image_genimagegen';
 export const CODEX_LIFECYCLE_HOOK_FILENAME = 'native-lifecycle.cjs';
 const MAX_HOOK_BYTES = 16 * 1024 * 1024;
 
@@ -36,7 +38,7 @@ process.stdin.on('end',async()=>{try{
  fs.renameSync(tmp,target);
  // The original runtime owns the decision. Do not execute a connector while
  // its Aglit risk/approval request is unresolved, even when Codex auto-approves.
- if(input.hook_event_name==='PreToolUse'&&input.tool_name.startsWith('mcp__codex_apps__')){
+ if(input.hook_event_name==='PreToolUse'&&(input.tool_name.startsWith('mcp__codex_apps__')||input.tool_name===${JSON.stringify(CODEX_IMAGE_TOOL)})){
   const decisionFile=target+'.decision';
   for(;;){
    try{process.kill(ownerPid,0)}catch{throw Error('Original connector owner closed')}
@@ -82,7 +84,7 @@ function discardForeignHook(directory: string, file: string, input: Record<strin
   const after=fs.lstatSync(file);
   if(after.dev!==stat.dev||after.ino!==stat.ino||after.size!==stat.size||after.mtimeMs!==stat.mtimeMs||after.ctimeMs!==stat.ctimeMs)
     throw Error('Native lifecycle receipt changed during isolation');
-  if (input.hook_event_name === 'PreToolUse' && input.tool_name.startsWith('mcp__codex_apps__')) {
+  if (input.hook_event_name === 'PreToolUse' && (input.tool_name.startsWith('mcp__codex_apps__') || input.tool_name === CODEX_IMAGE_TOOL)) {
     // The foreign connector is waiting on its own receipt. Unblock it with a deny.
     writeCodexConnectorDecision(file, {
       allow: false,
