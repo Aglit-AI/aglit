@@ -8,6 +8,27 @@ import { approvedEnrollmentTeam, pruneEnrollmentTeam, restorableEnrollmentComput
 // This signed read includes the gateway's live team and device authorization.
 const TEAM_MEMBERSHIP_REQUEST_TIMEOUT_MS = 5_000;
 
+async function signedMembership(deviceId: string, teamId: string,
+  identity: Awaited<ReturnType<typeof readRemoteDeviceIdentity>>): Promise<string[] | undefined> {
+  const result = await signedManagedDeviceRequest({ baseUrl: getPublicApiBaseUrl(),
+    path: `/remote-access/api/teams/${encodeURIComponent(teamId)}/membership`, method: 'GET',
+    deviceId, privateKey: identity.key.export({ type: 'pkcs8', format: 'pem' }).toString(), timeoutMs: TEAM_MEMBERSHIP_REQUEST_TIMEOUT_MS });
+  if (Object.keys(result).join(',') !== 'deviceIds' || !Array.isArray(result.deviceIds) || result.deviceIds.length > 50 ||
+    result.deviceIds.some(id => typeof id !== 'string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(id)) ||
+    new Set(result.deviceIds).size !== result.deviceIds.length) return;
+  return result.deviceIds;
+}
+
+/** Only the key on this installation can prove a one-computer assignment.
+ * Neither a denial on the old team nor a directory listing is proof. */
+export async function verifySoleTeamComputer(storage: FileStorageManager, deviceId: string, teamId: string) {
+  const identity = await readRemoteDeviceIdentity(storage.userDataPath);
+  const ids = await signedMembership(deviceId, teamId, identity);
+  if (ids?.length !== 1 || ids[0] !== deviceId)
+    throw Error('Could not verify this computer as the only enrolled device in the team.');
+  return { publicKey: identity.publicKey, fingerprint: identity.fingerprint };
+}
+
 const reads = new WeakMap<FileStorageManager, { requestId: string; at: number; pending: Promise<ApprovedEnrollmentTeam | undefined> }>();
 /** Piggyback on actual use/reconnect, never poll. Server membership can only remove
  * keys approved locally; it cannot introduce keys, replace them, or erase client pins.
@@ -25,21 +46,20 @@ export function reconcileTeamMembership(storage: FileStorageManager, deviceId: s
       const own = (computer: { deviceId: string; publicKey: string }) => computer.deviceId === deviceId && computer.publicKey === identity.publicKey;
       // A roster that withheld this computer itself may still recover through the read below.
       if (!team.computers.some(own) && !(await restorableEnrollmentComputers(storage, team)).some(own)) return;
-      const result = await signedManagedDeviceRequest({ baseUrl: getPublicApiBaseUrl(),
-        path: `/remote-access/api/teams/${encodeURIComponent(team.teamId)}/membership`, method: 'GET',
-        deviceId, privateKey: identity.key.export({ type: 'pkcs8', format: 'pem' }).toString(), timeoutMs: TEAM_MEMBERSHIP_REQUEST_TIMEOUT_MS });
-      if (Object.keys(result).join(',') !== 'deviceIds' || !Array.isArray(result.deviceIds) || result.deviceIds.length > 50 ||
-        result.deviceIds.some(id => typeof id !== 'string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(id)) ||
-        new Set(result.deviceIds).size !== result.deviceIds.length) {
+      const deviceIds = await signedMembership(deviceId, team.teamId, identity);
+      if (!deviceIds) {
         if (fresh === 'required') throw new Error('Fresh team roster unavailable');
         return fresh ? undefined : await approvedEnrollmentTeam(storage);
       }
-      if (!result.deviceIds.includes(deviceId)) {
+      if (!deviceIds.includes(deviceId)) {
         invalidateCachedRoster();
         return fresh ? undefined : await approvedEnrollmentTeam(storage);
       }
-      const restored = await restoreEnrollmentComputers(storage, team, result.deviceIds);
-      const reconciled = await pruneEnrollmentTeam(storage, restored ?? team, result.deviceIds);
+      // A delayed response for a previous assignment must never prune a newly approved roster.
+      const restored = await restoreEnrollmentComputers(storage, team, deviceIds);
+      if (restored?.requestId !== team.requestId) return;
+      const reconciled = await pruneEnrollmentTeam(storage, team, deviceIds);
+      if (reconciled?.requestId !== team.requestId) return;
       if (reconciled?.computers.length !== team.computers.length) invalidateCachedRoster();
       return reconciled;
     } catch (error) {

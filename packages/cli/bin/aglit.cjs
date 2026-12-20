@@ -15,7 +15,7 @@ function parseCommandLine() {
   }
   const native = require('../src/native-codex.cjs').splitCodexArguments(process.argv.slice(2));
   const result = parseArgs({ args: native?.aglit ?? process.argv.slice(2), options: {
-    environment: {type:'string'}, file: {type:'string'}, to:{type:'string'}, run:{type:'string'}, source:{type:'string'}, bypass:{type:'boolean'}, reason:{type:'string'}, rebuild:{type:'boolean'}, 'request-id':{type:'string'}, 'source-team':{type:'string'}, 'leave-source-without-manager':{type:'boolean'},
+    environment: {type:'string'}, file: {type:'string'}, to:{type:'string'}, run:{type:'string'}, source:{type:'string'}, bypass:{type:'boolean'}, reason:{type:'string'}, rebuild:{type:'boolean'}, 'request-id':{type:'string'}, 'expect-device':{type:'string'}, 'dry-run':{type:'boolean'},
     employee:{type:'string',multiple:true}, any:{type:'boolean'}, 'all-employees':{type:'boolean'}, task:{type:'string'}, chat:{type:'string'}, choice:{type:'string'}, message:{type:'string'}, 'source-session':{type:'string'},
     capacity:{type:'boolean'}, search:{type:'string'}, status:{type:'string'}, limit:{type:'string'}, cursor:{type:'string'}, last:{type:'string'}, timeout:{type:'string'},
     new:{type:'boolean'}, os:{type:'string'}, 'disk-gb':{type:'string'}, restart:{type:'boolean'}, tty:{type:'boolean'}, 'keep-team':{type:'boolean'}, repair:{type:'boolean'}, 'anywhere-access':{type:'boolean'}, server:{type:'string'}, 'auth-provider':{type:'string'},
@@ -114,7 +114,7 @@ async function main(setup) {
   const { deviceCommand, isDeviceCommand } = require('../src/devices.cjs');
   const deviceManagement = isDeviceCommand(command);
   if (installation.miniComputer && !deviceManagement && !['install','status','update','updates','init','access-status',
-    'access-enable','access-disable','access-codes','teams','team-enroll','browser'].includes(command))
+    'access-enable','access-disable','access-codes','teams','teams-check','team-enroll','browser'].includes(command))
     throw Error('This command is not available on a VM computer');
   if (installation.miniComputer && command === 'init' &&
       Object.keys(values).some(key => !['account','server','auth-provider','anywhere-access','keep-team','json','environment'].includes(key)))
@@ -270,6 +270,12 @@ async function main(setup) {
   }
   if (!installation.development && !installation.miniComputer && ['ui', 'init'].includes(command)) updates.initialize(values.channel);
   const configPath = path.join(installation.profile, 'ipc/sdk-ipc.json');
+  function assertGuestRuntime(state) {
+    if (installation.miniComputer &&
+        (!state.running || state.miniComputerOwnerSha256 !== installation.miniComputer.ownerSha256 ||
+          state.version !== installedRuntime.version))
+      throw Error('The original VM runtime is still starting. Check the VM on its physical computer, then retry.');
+  }
   const control = (action, fields = {}, sdkRequest, readTimeoutMs) => require('../src/control.cjs').control(configPath, action, fields, sdkRequest, readTimeoutMs);
   const modelQuestion = interactive ? async text => {
     const prompt = createInterface({ input: process.stdin, output: process.stderr });
@@ -277,12 +283,14 @@ async function main(setup) {
   } : undefined;
   if (management && command !== 'access-enable') {
     if (command === 'tasks-send') process.stderr.write('Deprecated: use aglit messages send --task TASK_ID instead.\n');
-    const result = await require('../src/management.cjs').managementCommand(configPath,control,command,email,values,modelQuestion);
+    const verifyGuest = installation.miniComputer ? assertGuestRuntime : undefined;
+    const result = await require('../src/management.cjs').managementCommand(configPath,control,command,email,values,modelQuestion,verifyGuest);
     if (result.forwarded) return;
     if (command === 'soul-get' && !values.json) process.stdout.write(result.systemPrompt);
     else if (values.json) ui.result(result);
     else process.stdout.write(require('../src/management.cjs').format(command,result));
     if (['messages-send','tasks-send'].includes(command) && !result.queued) process.exitCode = 1;
+    if (command === 'teams-check' && result.verified !== true) process.exitCode = 1;
     if (command === 'tasks-get' && !result.task && result.tasks?.length !== 1) process.exitCode = 1;
     if (command === 'chats-wait' && !result.forwarded) process.exitCode = {finished:0,attention:0,blocked_or_failed:2,timeout:124}[result.outcome];
     return;
@@ -333,10 +341,7 @@ async function main(setup) {
       throw Error('Computer Use did not become ready. See runtime.log in its installation directory.');
     });
   }
-  if (installation.miniComputer && command !== 'status' &&
-      (!state.running || state.miniComputerOwnerSha256 !== installation.miniComputer.ownerSha256 ||
-        state.version !== installedRuntime.version))
-    throw Error('The original VM runtime is still starting. Check the VM on its physical computer, then retry.');
+  if (command !== 'status') assertGuestRuntime(state);
   if (!installation.development && state.running && ['status', 'ui', 'init'].includes(command)) updates.rememberStatus(state);
   if (!installation.development && !installation.miniComputer && state.running && ['status', 'ui', 'init'].includes(command)) {
     // A Host-managed mini computer on this same computer is superseded by this installation.
@@ -519,6 +524,7 @@ async function main(setup) {
       const connected = Boolean(state.email && state.enabled === true && state.connected === true && state.deviceId);
       const registrationTeam = connected && !values['keep-team']
         ? await require('../src/setup-team.cjs').confirmSetupTeam(control, ui, state, interactive) : undefined;
+      if (registrationTeam) state = { ...state, teamId: registrationTeam.teamId };
       const accessPending = requestedAnywhereAccess && !connected;
       let browser;
       if (process.platform === 'darwin') {

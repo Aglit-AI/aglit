@@ -611,7 +611,8 @@ to switch between computers you can access.
 ```sh
 aglit access status --json
 aglit access enable
-aglit access disable
+aglit access disable --dry-run
+aglit access disable --expect-device DEVICE_ID
 ```
 
 Anywhere Access controls whether other devices can reach this computer.
@@ -619,6 +620,14 @@ The CLI opens the local system approval dialog on the computer being enabled.
 Approve it there, then wait for the terminal to verify the device connection.
 Run `aglit access codes` on that computer when another device requests a
 verification code.
+
+Before disconnecting, run `aglit access disable --dry-run` on the computer.
+Check its device ID against the intended computer in the Console. Use
+`--expect-device` to require that ID when disabling access. On a VM, use the
+guest's enrolled device ID. The VM ID identifies the host's VM record.
+A disconnect can end your remote session and SSH. If you lose the reply,
+check the original computer's status before retrying. A local disconnect
+does not confirm removal from the team. For a team move, leave access on.
 
 ### Desktop
 
@@ -863,6 +872,8 @@ removes the assignment. `devices interfaces` lists live app windows for
 
 ```sh
 aglit teams list
+aglit teams check
+aglit teams check --team TEAM_ID --expect-device DEVICE_ID --json
 aglit teams enroll --team TEAM_ID
 aglit teams enroll --team TEAM_ID --codes-file team-codes.json
 ```
@@ -872,6 +883,12 @@ a new computer joins Personal Team. To create a team, move a computer, or
 invite someone, sign in on your own device and open Teams in the web or mobile
 app. Sign out of Google and any other accounts you want to keep private on
 shared computers.
+
+Run `aglit teams check` on the connected computer to compare its assignment,
+local registration and trusted roster. Use the exact team ID from
+`aglit teams list` and enrolled device ID from `aglit access status` to
+check a specific move. A mismatch or unavailable roster returns a nonzero
+exit code. A successful check does not grant permission to transfer.
 
 Use enrollment to verify this computer's access to its assigned team. Request a
 security code, then save the selected computer ID and its code in a private
@@ -920,9 +937,20 @@ Admin access.
 
 ### Move a computer to another team
 
-Computers move between teams in **Teams** on the web, not in the CLI. Open the
-destination team, choose **Transfer**, and pick the computer. The computer keeps
-its ID, and each team keeps its own membership and history.
+1. Leave Anywhere Access on. Run `aglit teams check` on the computer and
+   record its device ID. If it manages the source team, choose another computer.
+2. On your own device, open the destination in **Teams → Members → Transfer**.
+   Use **Find computer** to check the enrolling account and the exact device ID.
+   Each team keeps its membership and history.
+3. On the same computer, run `aglit teams check --team TEAM_ID --expect-device DEVICE_ID`.
+   If the assignment is correct but the trusted roster differs, leave access
+   enabled. Repeating the move will not grant trust.
+4. If this is the new team's only computer and its manager, run `aglit init`
+   interactively as the enrolling owner. Confirm the team and computer IDs
+   in the local Desktop prompt. This starts a roster containing only this
+   computer. For a team with other computers, use Security on an approved
+   computer in the destination to admit the new one. Recheck the IDs after
+   approval.
 
 ### Repos
 

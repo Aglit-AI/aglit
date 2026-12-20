@@ -7,7 +7,8 @@ const options = {
   'pipelines-deploy':['to','source','bypass','reason','rebuild','request-id','source-session','json'],
   'pipelines-cancel':['to','run','source','source-session','json'],
   'pipelines-retry':['to','run','source','source-session','json'],
-  'access-status':['json'], 'access-enable':['json'], 'access-disable':['json'],
+  'access-status':['json'], 'access-enable':['json'], 'access-disable':['json','expect-device','dry-run'],
+  'teams-check':['json','expect-device','team'],
   'employees-list':['capacity','json'],
   'devices-list':['employee','json'],
   'devices-health':['json'],
@@ -73,6 +74,10 @@ async function readMessage(values, stdinAllowed = false) {
 }
 
 function validate(command, argument, values) {
+  if (values['expect-device'] !== undefined && !/^[A-Za-z0-9._:-]{1,128}$/.test(values['expect-device']))
+    throw Error('Provide the enrolled computer ID from aglit access status.');
+  if (command === 'teams-check' && values.team !== undefined && !/^[A-Za-z0-9._:-]{1,128}$/.test(values.team))
+    throw Error('Provide the exact team ID from aglit teams list.');
   if (command.startsWith('passwords-')) require('./passwords.cjs').validatePasswords(command,values);
   if (command.startsWith('approvals-')) {
     id(values.chat,'chat');
@@ -359,8 +364,56 @@ async function resolveEmployeeDevice(call, configPath, target) {
   throw Error('No enrolled computer has employee '+target+'. Check the ID with aglit employees list.');
 }
 
-async function managementCommand(configPath, control, command, argument, values, question) {
+async function managementCommand(configPath, control, command, argument, values, question, verifyGuest) {
   validate(command,argument,values);
+  if (command === 'teams-check' || command === 'access-disable') {
+    const expected = values['expect-device'];
+    const preflight = command === 'teams-check' || expected || values['dry-run'] || verifyGuest;
+    const before = preflight ? await control('status') : null;
+    verifyGuest?.(before);
+    if (expected && before.deviceId !== expected)
+      throw Error('Device ID mismatch. No change made. Run aglit access status on the intended computer.');
+    if (command === 'teams-check') {
+      if (!before.deviceId || before.enabled !== true || before.connected !== true)
+        throw Error('This computer needs connected Anywhere Access for team verification. Check aglit access status.');
+      const result = await control('teams',{expectedDeviceId:before.deviceId}).catch(error => {
+        if (/Unknown Computer Use command or field/.test(error.message))
+          throw Error('Update this computer’s Desktop to verify roster trust. Team assignment alone is available in aglit teams list.');
+        throw error;
+      });
+      if (result?.deviceId !== before.deviceId || !result.teamId || !['matched','different','unavailable'].includes(result.roster))
+        throw Error('This computer did not return a verifiable team. Check the device in Teams.');
+      const after = await control('status');
+      verifyGuest?.(after);
+      if (after.deviceId !== before.deviceId || after.email !== before.email || after.accountSession !== before.accountSession ||
+          after.connected !== true || after.enabled !== true || after.teamId !== before.teamId)
+        throw Error('The computer changed during verification. Run aglit teams check again.');
+      const destination = !values.team || values.team === result.teamId;
+      const registered = after.teamId === result.teamId || (after.teamId == null && result.personal === true);
+      const next = !destination ? (result.manager
+        ? 'This computer manages its current team. Choose another computer before transferring.'
+        : 'Keep access enabled. The owner can look up this ID in Teams → Members → Transfer → Find computer.')
+        : result.needsManagerApproval ? 'Run aglit init interactively on this computer. Confirm the first roster in Desktop and check again.'
+        : result.roster === 'different' ? 'This computer still has a different team roster. Use a trusted computer in the destination to approve enrollment. Do not repeat the transfer.'
+        : result.roster === 'unavailable' ? 'Could not verify the roster. Check connectivity and Security in the destination before retrying.'
+        : !registered ? 'Run aglit init on this computer to confirm its assignment, then check again.' : null;
+      return {deviceId:result.deviceId, teamId:result.teamId, teamName:result.teamName, manager:result.manager,
+        registeredTeamId:after.teamId ?? null, personal:result.personal, roster:result.roster,
+        needsManagerApproval:result.needsManagerApproval === true, verified:!next, next};
+    }
+    if (values['dry-run']) return {dryRun:true, deviceId:before.deviceId, name:before.name,
+      enabled:before.enabled, connected:before.connected, teamId:before.teamId ?? null};
+    // Pin guarded requests inside the owning runtime. Never resend a disconnect on a lost reply.
+    const result = await control('disable',expected ? {expectedDeviceId:expected} : {}).catch(error => {
+      if (/Unknown Computer Use command or field/.test(error.message))
+        throw Error('Update Desktop to use --expect-device. No unguarded disconnect was sent.');
+      throw Error(error.message+' Check aglit access status locally before retrying.');
+    });
+    if (result?.enabled !== false || result.connected !== false ||
+        (expected && result.deviceId !== expected))
+      throw Error('Local disconnection was not confirmed. Check aglit access status on the original computer.');
+    return result;
+  }
   if (command.startsWith('access-')) return control(command === 'access-status' ? 'status' : command.slice(7));
   // Keep the roster as the source of enrolled targets. Guest metadata never creates a target.
   const roster = command === 'devices-list' && !values.employee ? await control('devices-list') : null;
@@ -859,8 +912,13 @@ function format(command,value) {
     ...unavailable.map(item => 'Unavailable: '+clean(item.employee_name || item.device_name || item.employee_id || item.device_id)+' — '+clean(item.advisory)),
     value.nextCursor || value.next_cursor ? 'Next cursor: '+clean(value.nextCursor || value.next_cursor) : ''].filter(Boolean);
   let lines;
-  if (command.startsWith('access-')) lines = ['Anywhere Access: '+(value.enabled ? 'enabled' : 'disabled')+(value.enabled ? value.connected ? ' (connected)' : ' (connecting)' : ''),
-    'Computer: '+clean(value.name), 'Device: '+clean(value.deviceId)];
+  if (command === 'teams-check') lines = [
+    'Device: '+clean(value.deviceId), 'Assigned team: '+clean(value.teamName)+' ('+clean(value.teamId)+')',
+    'Managing computer: '+(value.manager ? 'yes' : 'no'), 'Local registration: '+clean(value.registeredTeamId || (value.personal ? 'personal default' : 'missing')),
+    'Native roster: '+clean(value.roster), value.verified ? 'Team verified.' : 'Unverified. '+clean(value.next)];
+  else if (command.startsWith('access-')) lines = ['Anywhere Access: '+(value.enabled ? 'enabled' : 'disabled')+(value.enabled ? value.connected ? ' (connected)' : ' (connecting)' : ''),
+    value.name ? 'Computer: '+clean(value.name) : '', 'Device: '+clean(value.deviceId || 'unregistered'),
+    value.teamId ? 'Registered team: '+clean(value.teamId) : ''].filter(Boolean);
   else if (command === 'employees-list') {
     const rows = [value.self,...(value.teammates || []),...(value.employees || [])].filter(Boolean);
     const seen = new Set();
@@ -912,6 +970,10 @@ function format(command,value) {
     stage+(entry.deployed ? ' (deployed '+clean(entry.deployed.sourceCommit).slice(0,12)+')' : ''),
     ...entry.candidates.map(item => '  '+[clean(item.sourceCommit).slice(0,12),item.origin,item.deployments?.[0]?.status || 'not deployed',item.subject].map(clean).join('\t'))]);
   else return JSON.stringify(value,null,2)+'\n';
+  if (command === 'access-disable') {
+    if (value.dryRun) lines.push('Preview only. Disabling access can close remote sessions and SSH. For a transfer, leave it enabled and use Teams.');
+    else lines.push('Disabled locally. Verify remote status in the Console. This does not transfer the computer.');
+  }
   return [...lines,...notes].join('\n')+'\n';
 }
 module.exports = {options,validate,managementCommand,format,callInstalledTool};

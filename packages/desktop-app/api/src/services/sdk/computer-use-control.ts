@@ -70,7 +70,7 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
     'models-grant': ['connection_id','device_id','identity_fingerprint'], 'models-revoke': ['connection_id','device_id','identity_fingerprint'],
     'models-prefer': ['connection_id'], 'models-remove': ['connection_id'], 'models-publish': ['connection_id','model_id','published'], 'models-unpublish-all': [],
     'models-test': ['connection_id', 'model_id', 'harness'],
-    'register-local-device': [], enable: ['requireTwoFactor'], 'host-access-grant': ['grant', 'signature'], disable: [], teams: [], 'open-teams': [], 'register-team': ['teamId', 'sourceTeamId', 'deviceId', 'accountEmail'],
+    'register-local-device': [], enable: ['requireTwoFactor'], 'host-access-grant': ['grant', 'signature'], disable: ['expectedDeviceId'], teams: ['expectedDeviceId'], 'open-teams': [], 'register-team': ['teamId', 'sourceTeamId', 'deviceId', 'accountEmail'],
     'enroll-team': ['teamId', 'codes'], pipelines: [], 'open-pipelines': [], uninstall: [],
   };
   if (typeof input.action !== 'string' || !Object.hasOwn(fields, input.action) || Object.keys(input).some(key => key !== 'action' && !fields[input.action].includes(key)))
@@ -163,6 +163,9 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
   if (input.action === 'window' && !['headless', 'headed'].includes(input.mode)) throw new Error('Window mode must be headless or headed');
   if (Object.hasOwn(input, 'teamId') && (typeof input.teamId !== 'string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(input.teamId)))
     throw new Error('Invalid team ID');
+  if (input.expectedDeviceId !== undefined &&
+      (typeof input.expectedDeviceId !== 'string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(input.expectedDeviceId)))
+    throw Error('Provide the enrolled computer ID.');
   if (input.action === 'register-team' &&
       (!input.teamId || !/^[A-Za-z0-9._:-]{1,128}$/.test(input.deviceId || '') ||
        input.sourceTeamId !== undefined && !/^[A-Za-z0-9._:-]{1,128}$/.test(input.sourceTeamId) ||
@@ -200,9 +203,9 @@ export function executeComputerUseControl(request: ControlRequest, clientSignal?
     return Promise.reject(new Error('A VM change is already in progress. This command was not queued. Check vm list or vm status VM_ID.'));
   if (lifecycle) state.changingVm = true;
   const command = state.commandTail.then(async () => {
-    if (lifecycle) clientSignal?.throwIfAborted();
+    if (lifecycle || action === 'disable') clientSignal?.throwIfAborted();
     if (state.retiring) throw new Error('Computer Use is uninstalling');
-    const permissionSignal = action === 'permissions' || action === 'enable' || action === 'login' ? clientSignal : undefined;
+    const permissionSignal = action === 'permissions' || action === 'enable' || action === 'login' || action === 'register-team' ? clientSignal : undefined;
     permissionSignal?.throwIfAborted();
     const result = await dispatch(request, action === 'update-prepare' ? clientSignal : permissionSignal);
     if (action === 'uninstall') state.retiring = true;
