@@ -342,7 +342,14 @@ function reportUnavailable(label: string, error: unknown) {
 }
 
 type ImportedCodexAccount = { home: string; id: string; name: string; accountId: string; email?: string };
-let current: { ownerId: string; sessionId: string; signature: string; lifetime: AbortController; nativeAccountKey?: string } | undefined;
+let current: { ownerId: string; sessionId: string; signature: string; lifetime: AbortController; nativeAccountKey?: string; privateHomeRequired?: boolean } | undefined;
+
+// Return only a fixed diagnostic for the current local account. The native
+// refresh guard owns the decision. Never forward provider messages or paths.
+export function localCodexRefreshWarning() {
+  if (current?.privateHomeRequired && !current.lifetime.signal.aborted)
+    return 'Local Codex refresh requires an owner-only account directory (mode 0700). Confirm account ownership before changing permissions.';
+}
 
 // A routing hint only. The broker still validates the fresh account and catalog.
 export function matchesOriginalCodexAccount(ownerId: string, sessionId: string, id: string) {
@@ -405,10 +412,19 @@ export async function prepareComputerUseModelConnections(storage: FileStorageMan
     try {
       const connection = await localCodexModelConnection(owner.ownerId, assertOwner, undefined, lifetime.signal, codexModel);
       recordRead('local:codex');
-      if (current?.lifetime === lifetime) current.nativeAccountKey = connection?.account_key;
+      if (current?.lifetime === lifetime) {
+        current.nativeAccountKey = connection?.account_key;
+        current.privateHomeRequired = false;
+      }
       if (connection) return connection;
     }
-    catch (error) { recordRead('local:codex', error); reportUnavailable('Codex local:codex', error); await assertOwner(); }
+    catch (error) {
+      recordRead('local:codex', error);
+      reportUnavailable('Codex local:codex', error);
+      await assertOwner();
+      if (current?.lifetime === lifetime)
+        current.privateHomeRequired = (error as NodeJS.ErrnoException | null)?.code === 'CODEX_HOME_NOT_PRIVATE';
+    }
     return {credentialInfo:await codexCredentialInfo(PathManager.getProviderHomes().codex.configDir,assertOwner),id:'local:codex',name:'Local Codex account',kind:'local',available:false,models:[],dispatch:async()=>{throw Error('Local Codex account unavailable')}};
   },lifetime.signal);
   for (const account of imported) {

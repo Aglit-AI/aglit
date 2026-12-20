@@ -7,7 +7,7 @@ import { PROVIDER_DEFAULT_MODEL_SELECTION } from '@aglit-ai/types';
 import { loginComputerUseCopilot, computerUseCopilotLoginState, restoreComputerUseCopilot, restoreComputerUseCopilotAccounts } from './computer-use-copilot';
 import { app, shell, systemPreferences } from 'electron';
 import { readRemoteDeviceIdentity } from '../api/src/services/remote/remote-device-identity';
-import { hasCurrentCodexRegistration, matchesOriginalCodexAccount, prepareComputerUseModelConnections, importComputerUseCodexAccount } from './computer-use-model-connection';
+import { localCodexRefreshWarning, hasCurrentCodexRegistration, matchesOriginalCodexAccount, prepareComputerUseModelConnections, importComputerUseCodexAccount } from './computer-use-model-connection';
 import { currentModelOwner, userModelConnections } from '../api/src/services/provider/user-model-connections';
 import { mountComputerUseHistoryOwner } from '../api/src/services/provider/computer-use-history-owner';
 import { prepareUserModelConnectionBroker, registerUserModelConnectionPreparation } from '../api/src/services/provider/model-connection-broker';
@@ -611,7 +611,12 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
       case 'models-setup': return setupModel(input.connection_id, input.provider, input.model_id);
       case 'models-import': return importComputerUseCodexAccount(storage,input.home,input.name);
       case 'models-proxying': { const service=await modelService(),view=await service.snapshot();return service.setProxying(input.enabled==='true',view.revision); }
-      case 'models-list': return (await modelService()).snapshot(undefined, undefined, { localOnly: input.local_only === 'true' });
+      case 'models-list': {
+        const view = await (await modelService()).snapshot(undefined, undefined, { localOnly: input.local_only === 'true' });
+        const warning = view.connections.some(item => item.id === 'local:codex' && !item.available)
+          ? localCodexRefreshWarning() : undefined;
+        return warning ? { ...view, warnings: [warning] } : view;
+      }
       case 'models-test': {
         if (!/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$/.test(input.model_id ?? '') ||
             input.connection_id && !/^[A-Za-z0-9._:-]{1,200}$/.test(input.connection_id)) throw Error('Model and optional connection required');
