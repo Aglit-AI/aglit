@@ -23,6 +23,22 @@ export type TeamDialogTabs = {
   value: DetailTab;
   select: (id: string) => void;
 };
+// An admin link is an untrusted form draft. It never submits, changes a
+// security setting, requests a code or supplies identity to an API call.
+function teamReviewLink() {
+  if (!location.hash.startsWith('#team=')) return;
+  const params = new URLSearchParams(location.hash.slice(1));
+  const teamId = params.get('team'), action = params.get('action');
+  const id = /^[A-Za-z0-9._:-]{1,128}$/;
+  if (!teamId || !id.test(teamId) || [...params.keys()].length !== 3) return;
+  const email = params.get('email'), device = params.get('device'), required = params.get('require');
+  if (action === 'add-admin' && email && email.length <= 254 && /^[^\s@*,]+@[^\s@*,]+\.[^\s@*,]+$/.test(email))
+    return { teamId, action, email: email.toLowerCase() } as const;
+  if (action === 'transfer' && device && id.test(device)) return { teamId, action, device } as const;
+  if (action === 'device-2fa' && (required === 'on' || required === 'off'))
+    return { teamId, action, required } as const;
+}
+
 type TeamNavigation = {
   showTabs: (tabs: TeamDialogTabs | null) => void;
   showDetail?: (name: string | null, owner?: string, ownership?: TeamOwnershipPrompt) => void;
@@ -494,6 +510,14 @@ export async function teamManagementBrowser(management: typeof managementCompone
     let selectedId: string | null = null;
     if (navigation) selectedId = navigation.selected;
     else if (location.hash.startsWith('#team=')) { try { selectedId = decodeURIComponent(location.hash.slice(6)); } catch { selectedId = ''; } }
+    const review = navigation && teamReviewLink();
+    if (navigation && review && !selectedId) {
+      const target = snapshot.teams.find(team => team.teamId === review.teamId);
+      if (target) return navigation.select(target.teamId, target.teamName);
+    }
+    if (review) history.replaceState(history.state, '', location.pathname + location.search);
+    const draft = review && review.teamId === selectedId && snapshot.humanSession && !snapshot.partial ? review : undefined;
+    if (review && !draft) message.textContent = 'Open the requested team in a signed-in browser to review this action.';
     const selectedTeam = snapshot.teams.find(team => team.teamId === selectedId);
     if (!selectedTeam) navigation?.showTabs(null);
     navigation?.showDetail?.(selectedId ? selectedTeam?.teamName ?? 'Team unavailable' : null, selectedTeam ? ownerText(selectedTeam) || undefined : undefined,
@@ -513,6 +537,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
 
     const aiRoster = (team: Team) => {
       const canTransfer = team.canManage && team.canManageDevices && !snapshot.partial && team.agents.length < 50;
+      let proposedDevice = draft?.action === 'transfer' && draft.teamId === team.teamId ? draft.device : undefined;
       const transfer = canTransfer ? action('Transfer', async () => {
         const movable = snapshot.teams.filter(source => source.teamId !== team.teamId && source.canManage && source.canManageDevices)
           .flatMap(source => source.agents.filter(agent => agent.deviceId !== source.managerDeviceId)
@@ -662,9 +687,14 @@ export async function teamManagementBrowser(management: typeof managementCompone
         }, { once: true });
         append(scope instanceof Document ? scope.body : scope, dialog);
         dialog.showModal();
-        (movable.length ? picker : cancel).focus();
+        if (proposedDevice) {
+          idInput.value = proposedDevice;
+          proposedDevice = undefined;
+          idInput.focus();
+        } else (movable.length ? picker : cancel).focus();
       }) : undefined;
       if (transfer) transfer.setAttribute('aria-label', 'Transfer a computer to ' + team.teamName);
+      if (proposedDevice && transfer) queueMicrotask(() => { if (current() && transfer.isConnected) transfer.click(); });
       return roster(navigation?.rosterLabels?.title ?? 'AI Team', deviceRoster(team.agents),
         navigation?.rosterLabels?.empty ?? 'No AI employees yet.', transfer);
     };
@@ -1168,13 +1198,47 @@ export async function teamManagementBrowser(management: typeof managementCompone
         save.type = 'submit';
         const notice = el('p', 'If device verification is on, they’ll need a code from a team computer.', 'muted');
         let chosen: TeamRole = DEFAULT_INVITE_ROLE;
+        const existingRecipient = (recipient: string) => team.members.find(member => member.email === recipient);
+        // A separate non-submit button keeps Enter on the normal invitation path.
+        const direct = team.canAddAdminDirectly === true && snapshot.humanSession && !snapshot.partial
+          ? action('Add admin directly', async () => {
+            const recipient = email.value.trim().toLowerCase();
+            if (sending || form.hidden || chosen !== 'team_admin' || existingRecipient(recipient) || !form.reportValidity()) return;
+            const details = el('p', recipient + ' will immediately have Admin access to ' + team.teamName +
+              ' without accepting an invitation. ' + teamRoleDescription.team_admin, 'team-invite-grant');
+            if (!await confirm('Add admin directly?', details, 'Add admin directly')) return;
+            if (sending || renderSignal.aborted || !current()) return;
+            sending = email.disabled = role.disabled = save.disabled = true;
+            message.textContent = 'Adding ' + recipient + ' as Admin…';
+            try {
+              let failure: unknown;
+              try {
+                await write({ action: 'add_admin', email: recipient, role: 'team_admin' });
+              } catch (error) {
+                if (isConfirmIdentityRequired(error)) throw error;
+                failure = error;
+              }
+              // A lost response can follow a committed grant. Verify membership without retrying.
+              if (!current() || renderSignal.aborted) return;
+              const refreshed = await load().catch(() => undefined);
+              if (!current() || (refreshed && refreshed.teamId !== team.teamId)) return;
+              const saved = refreshed?.members.find(member => member.email === recipient);
+              if (saved?.status !== 'accepted' || saved.role !== 'team_admin')
+                throw failure ?? Error('Could not confirm Admin access for ' + recipient + '. Refresh Members before trying again.');
+              message.textContent = recipient + ' is now an Admin on ' + team.teamName + '.';
+            } finally {
+              sending = email.disabled = false;
+              showGrant();
+            }
+          }) : undefined;
         const showGrant = () => {
-          const existing = team.members.find(member => member.email === email.value.trim().toLowerCase());
+          const existing = existingRecipient(email.value.trim().toLowerCase());
           const pending = existing?.status === 'pending';
           const saved = pending || existing?.status === 'accepted';
           const value = saved ? existing.role : chosen;
           role.value = value;
           role.disabled = saved;
+          if (direct) direct.hidden = Boolean(existing) || value !== 'team_admin';
           save.disabled = saved && !(pending && team.emailDeliveryAvailable);
           save.textContent = saved && !pending ? 'Already a member' :
             (pending ? 'Resend as ' : 'Invite as ') + teamRoleLabel[value];
@@ -1183,7 +1247,10 @@ export async function teamManagementBrowser(management: typeof managementCompone
         };
         role.onchange = () => { if (isTeamRole(role.value)) chosen = role.value; showGrant(); };
         email.oninput = showGrant;
-        append(form, address, roleLabel, detail, notice, save);
+        const actions = el('div', undefined, 'team-invite-actions');
+        if (direct) append(actions, direct);
+        append(actions, save);
+        append(form, address, roleLabel, detail, notice, actions);
         append(people, form);
         let suggestedEmail = '';
         invite.onclick = () => {
@@ -1204,10 +1271,22 @@ export async function teamManagementBrowser(management: typeof managementCompone
           showGrant();
           email.focus();
         };
+        if (draft?.action === 'add-admin') {
+          if (direct && !existingRecipient(draft.email)) {
+            email.value = draft.email;
+            chosen = 'team_admin';
+            form.hidden = false;
+            invite.setAttribute('aria-expanded', 'true');
+            showGrant();
+            message.textContent = 'Review the address and team before adding this Admin. No access has been granted.';
+          } else {
+            message.textContent = 'Direct Admin access is unavailable for this account or address. Review Members.';
+          }
+        }
         form.onsubmit = async event => {
           event.preventDefault();
           const recipient = email.value.trim().toLowerCase();
-          const existing = team.members.find(member => member.email === recipient);
+          const existing = existingRecipient(recipient);
           if (existing?.status === 'accepted') { message.textContent = 'This person already has team access.'; return; }
           if (existing?.status === 'pending' && !team.emailDeliveryAvailable) { message.textContent = 'This invitation is already available in Notifications → For You after sign-in.'; return; }
           if (sending) return;
@@ -1216,10 +1295,15 @@ export async function teamManagementBrowser(management: typeof managementCompone
           if (selected === 'team_admin' && !pending &&
               !await confirm('Invite ' + recipient + ' as Admin?', el('p', teamRoleDescription.team_admin), 'Invite as Admin')) return;
           email.disabled = role.disabled = save.disabled = true;
+          if (direct) direct.disabled = true;
           save.textContent = 'Sending…';
           try {
             await sendInvitation(recipient, pending ? 'resend_invitation' : 'invite', selected);
-          } finally { email.disabled = false; showGrant(); }
+          } finally {
+            email.disabled = false;
+            if (direct) direct.disabled = false;
+            showGrant();
+          }
         };
       }
       const tableWrap = el('div'); tableWrap.className = 'access-table-wrap';
@@ -1331,6 +1415,11 @@ export async function teamManagementBrowser(management: typeof managementCompone
       append(people, empty, controls);
       append(root, card);
       cards.push({ rows, controls, table: tableWrap, empty });
+      if (draft?.action === 'device-2fa' && team.canManage) {
+        activeTab = 'security';
+        message.textContent = 'Requested device 2FA setting for ' + team.teamName + ' is ' + draft.required +
+          '. Review the current setting below. Nothing has changed.';
+      }
       activate(tabs.some(tab => tab.id === activeTab) ? activeTab : 'members');
     }
     const filter = () => {

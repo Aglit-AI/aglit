@@ -455,6 +455,12 @@ export interface GeneratedPublicApiRoutes {
   "email": string;
 } | {
   "action": string;
+  "role": string;
+  "teamId": string;
+  "expectedRevision": number;
+  "email": string;
+} | {
+  "action": string;
   "teamId": string;
   "teamName": string;
   "expectedTeamName": string;
