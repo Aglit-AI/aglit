@@ -1,3 +1,4 @@
+import type { SessionResourceScope } from './live-stream/SessionResourceLink';
 import { useTypedTranslation } from '@/i18n';
 
 import { type Ref, useMemo } from 'react';
@@ -23,6 +24,7 @@ interface AssistantReasoningDialogProps {
   onClose: () => void;
   formatTimestamp: (value: Date) => string;
   sessionId?: string | null;
+  resourceScopeForMessage?: (sourceSessionId?: string) => SessionResourceScope | undefined;
   onStreamPreviewClick?: (streamId: string, frameTimestamp?: number | null) => void;
   onToolClick?: (tool: ToolExecutionRecord) => void;
   onOpenTodoDialog?: () => void;
@@ -46,6 +48,7 @@ export function AssistantReasoningDialog({
   onClose,
   formatTimestamp,
   sessionId = null,
+  resourceScopeForMessage,
   onStreamPreviewClick,
   onToolClick,
   onOpenTodoDialog,
@@ -147,6 +150,7 @@ export function AssistantReasoningDialog({
             fallbackToolExecutions={fallbackToolExecutions}
             formatTimestamp={formatTimestamp}
             sessionId={sessionId}
+            resourceScopeForMessage={resourceScopeForMessage}
             scrollRef={scrollRef}
             className={resolvedTimelineClassName}
             onToolClick={onToolClick}

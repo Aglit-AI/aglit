@@ -6,7 +6,7 @@ function control(configPath, action, fields = {}, sdkRequest, readTimeoutMs) {
   // Host serializes this fixed client for its verified guest Node transport.
   // Keep builtins inside the function so bundling cannot leave free aliases.
   const fs = require('node:fs'),net = require('node:net'),crypto = require('node:crypto');
-  const boundedStatusTimeoutMs = action === 'status' ? readTimeoutMs : undefined;
+  const boundedStatusTimeoutMs = ['status','vm-status','vm-list'].includes(action) ? readTimeoutMs : undefined;
   if (boundedStatusTimeoutMs !== undefined && (!Number.isInteger(boundedStatusTimeoutMs) ||
       boundedStatusTimeoutMs < 1 || boundedStatusTimeoutMs > 30000))
     throw Error('Invalid native read timeout budget');
@@ -142,7 +142,7 @@ function control(configPath, action, fields = {}, sdkRequest, readTimeoutMs) {
       : action === 'login' && fields.provider_id === 'email' ? 90_000
       // Windows verifies the signed archive and NTFS custody of the entire staged tree.
       : process.platform === 'win32' && ['application-prepare','application-activate','application-status','application-accept'].includes(action) ? 5 * 60000
-      : ['permissions','enroll-team','enable'].includes(action) ? 5 * 60000
+      : ['permissions','enroll-team','register-team','enable'].includes(action) ? 5 * 60000
       : ['models-list','configure','models-setup','models-test','models-login'].includes(action) ? 120000 : 30000;
     const onTimeout = () => {
       const phase = authenticated ? 'waiting for the reply' : 'waiting for the Desktop handshake';

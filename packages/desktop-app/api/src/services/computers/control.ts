@@ -31,7 +31,9 @@ export const vmCliControlFields = {
 
 declare const __AGLIT_DESKTOP_VM_ONLY__: boolean;
 
-const pendingCatalogMutations = new Map<string, Promise<void>>();
+// Native UI and SDK can load separate bundles in the same Desktop process.
+const registry = globalThis as typeof globalThis & { __aglitVmCatalogChanges?: Map<string, Promise<void>> };
+const pendingCatalogMutations = registry.__aglitVmCatalogChanges ??= new Map<string, Promise<void>>();
 // Only the serialized catalog mutation writes this guard. Status, view and
 // SSH bypass that queue, so keep them off the selected guest across both boots.
 const resizingVmByProfile = new Map<string, string>();
@@ -95,7 +97,7 @@ export async function executeVmCliControl(input: Record<string, string>, scope: 
     // Quitting Desktop (for example for an update) saves running VMs without a
     // vm-stop, so confirm each VM recorded running with its engine before listing.
     const engine = desktopVmModule(profile, platform);
-    if (engine) for (const computer of list()) {
+    if (engine && !pendingCatalogMutations.has(profile)) for (const computer of list()) {
       const recorded = computer.state.status;
       if (recorded !== 'running' && recorded !== 'starting') continue;
       const observed = await engine.inspect(computer).catch(() => null);
@@ -110,7 +112,8 @@ export async function executeVmCliControl(input: Record<string, string>, scope: 
     }
     const { guests, ...host } = await hostInventory();
     await scope.assertCurrent();
-    const desktop = list().map(vm => ({ ...vm, ...host, environment: host.hostEnvironment, managedBy: 'Desktop' }));
+    const desktop = list().map(vm => ({ ...vm, ...host, environment: host.hostEnvironment, managedBy: 'Desktop',
+      setupStage: engine?.setupStage?.(vm) }));
     return { computers: [...desktop, ...guests.filter(vm => !desktop.some(other => other.id === vm.id))] };
   }
   if (input.id !== undefined && !computerIdPattern.test(input.id)) throw Error('Provide an exact VM ID.');
@@ -140,6 +143,10 @@ export async function executeVmCliControl(input: Record<string, string>, scope: 
     await scope.assertCurrent();
     const computer = select();
     if (!computer) throw Error('VM not found in this Desktop profile. Run aglit vm list.');
+    // A status check must not wait for the work it is trying to describe.
+    const setupStage = vm.setupStage?.(computer);
+    if (setupStage) return { id: computer.id, name: computer.name, catalogState: computer.state.status,
+      state: 'unresolved', guest: null, setupStage };
     const observation = await vm.inspect(computer);
     await scope.assertCurrent();
     const state = observation.ok ? observation.value : 'unresolved';
@@ -158,6 +165,7 @@ export async function executeVmCliControl(input: Record<string, string>, scope: 
     const disk = state === 'running' || state === 'stopped' ? await vm.diskState?.(computer) : undefined;
     await scope.assertCurrent();
     return { id: computer.id, name: computer.name, catalogState: computer.state.status, state, guest, disk,
+      setupStage: vm.setupStage?.(computer),
       ...(!observation.ok ? { reason: observation.reason } : {}) };
   }
   if (input.action === 'vm-view' || input.action === 'vm-ssh' || input.action === 'vm-guest') {
@@ -315,7 +323,7 @@ export async function resumeVmsInterruptedByHost(scope: DesktopVmScope): Promise
             !['running', 'starting', 'stopped'].includes(computer.state.status) || !await interrupted(computer)) return;
         const result = await mutateComputerCatalog({ action: 'computers-start', id: computer.id }, profile, store, scope) as VmResult;
         resumed.push({ computer, result });
-      });
+      }, true);
     } catch (error) {
       resumed.push({ computer: candidate, result: { ok: false, code: 'engine-failed',
         reason: error instanceof Error ? error.message : 'The VM could not be started.' } });
@@ -324,7 +332,9 @@ export async function resumeVmsInterruptedByHost(scope: DesktopVmScope): Promise
   return resumed;
 }
 
-async function serializeCatalogMutation<T>(profile: string, operation: () => Promise<T>): Promise<T> {
+async function serializeCatalogMutation<T>(profile: string, operation: () => Promise<T>, backgroundRecovery = false): Promise<T> {
+  if (!backgroundRecovery && pendingCatalogMutations.has(profile))
+    throw Error('Desktop is already changing a VM. This command was not queued. Check vm list or vm status VM_ID.');
   const previous = pendingCatalogMutations.get(profile) ?? Promise.resolve();
   const mutation = previous.then(operation);
   const settled = mutation.then(() => {}, () => {});
@@ -414,7 +424,15 @@ async function mutateComputerCatalog(input: Record<string, string>, profile: str
     await scope?.assertCurrent();
     store.recordVmState(computer.id, needsSetup ? 'setting-up' : 'starting');
     const result = await (needsSetup ? vm.provision(computer) : vm.start(computer));
-    if (!result.ok) return result;
+    if (!result.ok) {
+      // A cancelled preflight on a never-allocated VM must not reserve host capacity.
+      // Preserve partially installed disks and any uncertain native state.
+      if (result.resumeSetup && needsSetup && !resumeSetup) {
+        const observed = await vm.inspect(computer).catch(() => null);
+        if (observed?.ok && observed.value === 'unallocated') store.recordVmState(computer.id, 'not-set-up');
+      }
+      return result;
+    }
     store.recordVmState(computer.id, 'running');
     return result;
   }

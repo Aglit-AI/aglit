@@ -29,7 +29,10 @@ const BROWSER_PROVIDERS = ['google', 'apple', 'microsoft'];
 
 // A parentless macOS alert runs its own modal loop and stalls the device relay,
 // including the desktop stream needed to see this prompt on a managed guest.
-async function confirmSignIn(caller?: AbortSignal): Promise<void> {
+async function confirmLocalSetup(caller: AbortSignal | undefined, prompt: {
+  action: string; message: string; detail: string; confirm: string;
+}): Promise<void> {
+  const title = 'Aglit ' + prompt.action.toLowerCase();
   caller?.throwIfAborted();
   const controller = new AbortController();
   const cancel = () => controller.abort();
@@ -41,7 +44,7 @@ async function confirmSignIn(caller?: AbortSignal): Promise<void> {
   try {
     if (process.platform === 'darwin') {
       owner = new BaseWindow({
-        width: 540, height: 320, title: 'Aglit sign-in', frame: false, transparent: true,
+        width: 540, height: 320, title, frame: false, transparent: true,
         resizable: false, minimizable: false, maximizable: false, closable: false, show: false,
       });
       app.focus({ steal: true });
@@ -49,13 +52,12 @@ async function confirmSignIn(caller?: AbortSignal): Promise<void> {
     }
     const options: MessageBoxOptions = {
       signal: controller.signal,
-      type: 'question', title: 'Aglit sign-in', message: 'Confirm your age and agreement',
-      detail: 'I am at least 13, meet the local minimum age (16 where required in the EU), and have parental permission if below the age of majority. I agree to https://aglit.ai/terms/ and acknowledge https://aglit.ai/privacy/.',
-      buttons: ['Cancel', 'Agree and continue'], defaultId: 0, cancelId: 0,
+      type: 'question', title, message: prompt.message, detail: prompt.detail,
+      buttons: ['Cancel', prompt.confirm], defaultId: 0, cancelId: 0,
     };
     const choice = await (owner ? dialog.showMessageBox(owner, options) : dialog.showMessageBox(options));
-    if (Date.now() >= deadline) throw Error('Sign-in timed out. Run aglit init to resume.');
-    if (controller.signal.aborted || choice.response !== 1) throw Error('Sign-in cancelled.');
+    if (Date.now() >= deadline) throw Error(prompt.action + ' timed out. Run aglit init to resume.');
+    if (controller.signal.aborted || choice.response !== 1) throw Error(prompt.action + ' cancelled.');
   } finally {
     clearTimeout(timer);
     caller?.removeEventListener('abort', cancel);
@@ -157,6 +159,54 @@ export function createComputerAccountControl(deps: {
       key: JSON.stringify([origin, session.user.id, credentials.sessionId, deviceId]) };
   }
 
+  async function assertDevice(expected: string) {
+    if (await remote.getRegisteredDeviceId() !== expected || (await settings.getSettings()).remoteAccessDeviceId !== expected)
+      throw Error('This is a different computer. Check the enrolled device ID with aglit access status.');
+  }
+
+  type Team = Awaited<ReturnType<ReturnType<typeof createTeamAccessClient>['list']>>['teams'][number];
+
+  // A device session cannot move computers or administer the account. For a
+  // first roster, require the accepted owner's own single managed computer.
+  const firstManager = (team: Team, deviceId: string, email: string) =>
+    team.kind === 'managed' && team.managerDeviceId === deviceId &&
+    team.agents.length === 1 && team.agents[0].deviceId === deviceId &&
+    team.members.some(member => member.isSelf && member.isOwner && member.status === 'accepted' &&
+      member.role === 'team_admin' && member.email.toLowerCase() === email.toLowerCase());
+
+  async function assignment(userId: string, deviceId: string) {
+    const catalog = await teams(userId).list();
+    const assigned = catalog.teams.filter(team => team.agents.some(agent => agent.deviceId === deviceId));
+    if (catalog.partial !== false || assigned.length !== 1)
+      throw Error('Cannot verify one team for this computer. Check the complete roster in Teams before moving it.');
+    return assigned[0];
+  }
+
+  // Return only device-scoped evidence. The account catalog alone cannot establish native trust.
+  async function checkAssignment(deviceId: string) {
+    await assertDevice(deviceId);
+    const actor = await account();
+    const team = await assignment(actor.userId, deviceId);
+    const { currentEnrollmentTeam } = await import('../api/src/services/remote/team-enrollment-trust');
+    const { approvedEnrollmentTeam } = await import('../api/src/services/remote/team-enrollment-state');
+    const saved = await approvedEnrollmentTeam(storage);
+    // A previous team's local approval already establishes a mismatch. Don't refresh it.
+    let roster = 'different';
+    if (!saved || saved.teamId === team.teamId) {
+      const native = await currentEnrollmentTeam(storage, deviceId, 'required').catch(() => null);
+      roster = !native ? 'unavailable' : native.teamId === team.teamId ? 'matched' : 'different';
+    }
+    await assertDevice(deviceId);
+    const current = await account();
+    if (current.session !== actor.session || current.userId !== actor.userId || current.origin !== actor.origin)
+      throw Error('The account changed. Check the team again.');
+    return {
+      deviceId, teamId: team.teamId, teamName: team.teamName, manager: team.managerDeviceId === deviceId,
+      personal: isPersonalTeam(team), roster,
+      needsManagerApproval: saved?.teamId !== team.teamId && firstManager(team, deviceId, actor.email),
+    };
+  }
+
   async function run(input: Record<string, string>, approvalSignal?: AbortSignal): Promise<unknown> {
     switch (input.action) {
       case 'account-sign-out': {
@@ -210,7 +260,10 @@ export function createComputerAccountControl(deps: {
         // Only the interactive account owner can affirm in this runtime.
         const signupDeclaration = 'age-and-terms-2026-12-14';
         if (input.provider_id !== 'email' || input.code) {
-          await confirmSignIn(approvalSignal);
+          await confirmLocalSetup(approvalSignal, {
+            action: 'Sign-in', message: 'Confirm your age and agreement', confirm: 'Agree and continue',
+            detail: 'I am at least 13, meet the local minimum age (16 where required in the EU), and have parental permission if below the age of majority. I agree to https://aglit.ai/terms/ and acknowledge https://aglit.ai/privacy/.',
+          });
           approvalSignal?.throwIfAborted();
         }
         if (input.provider_id === 'email') {
@@ -283,6 +336,7 @@ export function createComputerAccountControl(deps: {
               ({ challengeId, code, deviceLabel, userEmail, userAgentSummary: userAgentSummary ?? null, expiresAt })) };
       }
       case 'disable': {
+        if (input.expectedDeviceId) await assertDevice(input.expectedDeviceId);
         const result = await BaseRouter.handleApiRequest({ method: 'PUT', path: '/system/settings/anywhere-access',
           body: { enableAnywhereAccess: false } }, { isIpc: true }) as { success?: boolean; error?: string };
         if (result?.success !== true) throw Error(result?.error || 'Anywhere Access change failed');
@@ -293,32 +347,76 @@ export function createComputerAccountControl(deps: {
         await shell.openExternal(`${getAppBaseUrl()}/?settings=teams`);
         return { opened: true, url: `${getAppBaseUrl()}/?settings=teams` };
       }
-      case 'teams': return teams().list();
-      case 'register-team': {
-        const actor = await account();
-        const config = await settings.getSettings();
-        if (actor.email !== input.accountEmail || config.remoteAccessDeviceId !== input.deviceId || !config.enableAnywhereAccess)
-          throw Error('The setup account or computer changed. Rerun aglit init to choose its team.');
-        const client = teams(actor.userId);
-        const { teams: list, partial } = await client.list();
-        const assigned = list.filter(team => team.agents.some(agent => agent.deviceId === input.deviceId));
-        const [source] = assigned;
-        const target = list.find(team => input.teamId === 'personal'
-          ? isPersonalTeam(team) && (team.canManageDevices || team.teamId === source?.teamId)
-          : team.teamId === input.teamId);
-        if (partial || assigned.length !== 1 || !source || !target)
-          throw Error('Could not verify the computer’s current team. Rerun aglit init to retry.');
-        // The computer signs in with its device identity; moving it between teams is a
-        // human team action that starts in Teams on the web.
-        if (source.teamId !== target.teamId)
-          throw Error('This computer is in ' + source.teamName + '. Move it to ' + target.teamName + ' in Teams on the web, then rerun aglit init.');
-        if ((await account()).userId !== actor.userId) throw Error('The setup account changed during team registration.');
-        await storage.put('computer-use', 'team', { teamId: target.teamId, accountUserId: actor.userId });
-        return { teamId: target.teamId, teamName: target.teamName };
-      }
+      case 'teams': return input.expectedDeviceId ? checkAssignment(input.expectedDeviceId) : teams().list();
+      case 'register-team': return registerTeam(input, approvalSignal);
       case 'enroll-team': return enrollTeam(input);
       default: throw new Error('Unsupported computer account command');
     }
+  }
+
+  async function registerTeam(input: Record<string, string>, signal?: AbortSignal) {
+    const { deviceId } = input;
+    const actor = await account();
+    const assertCurrent = async () => {
+      await assertDevice(deviceId);
+      const current = await account();
+      if (current.userId !== actor.userId || current.session !== actor.session || current.origin !== actor.origin ||
+          current.email !== input.accountEmail || !(await settings.getSettings()).enableAnywhereAccess)
+        throw Error('The setup account or computer changed. Rerun aglit init to choose its team.');
+      signal?.throwIfAborted();
+    };
+    await assertCurrent();
+    const team = await assignment(actor.userId, deviceId);
+    const { teamId, teamName } = team;
+    if ((input.teamId !== teamId && !(input.teamId === 'personal' && isPersonalTeam(team))) ||
+        (input.sourceTeamId && input.sourceTeamId !== teamId))
+      throw Error('The computer is assigned to ' + teamName + '. Only its owner can move it in Teams on the web.');
+    const { approvedEnrollmentTeam, activateFirstManager } = await import('../api/src/services/remote/team-enrollment-state');
+    const previous = await approvedEnrollmentTeam(storage);
+    if (previous?.teamId !== teamId && firstManager(team, deviceId, actor.email)) {
+      if (!signal) throw Error('Run aglit init interactively on this computer to confirm its first roster.');
+      const { verifySoleTeamComputer } = await import('../api/src/services/remote/team-membership-reconciliation');
+      const { readEnrolledAccountDevices } = await import('../api/src/services/remote/personal-device-enrollment');
+      const verifyOwner = async () => {
+        const owner = await accessOwner();
+        if (owner.userId !== actor.userId || owner.deviceId !== deviceId)
+          throw Error('This installation belongs to another account or device.');
+        const devices = await readEnrolledAccountDevices(storage, signal, { view: 'enrollment', refreshOnce: true });
+        const self = devices.filter(row => row.deviceId === deviceId);
+        const identity = await verifySoleTeamComputer(storage, deviceId, teamId);
+        if (self.length !== 1 || self[0].owned !== true || self[0].accountSignedOutAt || self[0].employeeTeam?.id !== teamId ||
+            self[0].publicKeyFingerprint !== identity.fingerprint)
+          throw Error('The enrolled owner, key or team could not be confirmed. Run aglit teams check before retrying init.');
+        await assertCurrent();
+        return identity;
+      };
+      const identity = await verifyOwner();
+      const label = teamName.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, '').slice(0, 100);
+      await confirmLocalSetup(signal, {
+        action: 'Team setup', message: 'Start the roster for ' + label + '?', confirm: 'Confirm this computer',
+        detail: [actor.email, 'Team ID ' + teamId, 'Computer ID ' + deviceId,
+          previous ? 'This replaces the local roster for ' + previous.teamId + '.' : '',
+          'Only this computer will be trusted. Other computers need separate approval.'].filter(Boolean).join('\n'),
+      });
+      await activateFirstManager(storage, { deviceId, teamId, account: actor.email.toLowerCase(),
+        publicKey: identity.publicKey, previous, signal, revalidate: async () => {
+          const latest = await assignment(actor.userId, deviceId);
+          if (latest.teamId !== teamId || latest.teamName !== teamName || !firstManager(latest, deviceId, actor.email) ||
+              (await verifyOwner()).publicKey !== identity.publicKey)
+            throw Error('Team or computer changed during approval. Run aglit teams check again.');
+        } });
+      const { publishDeviceChange } = await import('../api/src/services/core/device-change-bus');
+      publishDeviceChange('team-security');
+    } else if (previous && previous.teamId !== teamId) {
+      throw Error('The trusted roster still belongs to another team. Have an approved destination computer admit this one in Security.');
+    }
+    const { currentEnrollmentTeam } = await import('../api/src/services/remote/team-enrollment-trust');
+    const trusted = await currentEnrollmentTeam(storage, deviceId, 'required');
+    if (trusted?.teamId !== teamId || !trusted.computers.some(peer => peer.deviceId === deviceId))
+      throw Error('Could not verify this computer in the current team roster. Run aglit teams check. Do not repeat the transfer.');
+    await assertCurrent();
+    await storage.put('computer-use', 'team', { teamId, accountUserId: actor.userId });
+    return { teamId, teamName };
   }
 
   async function enrollTeam(input: Record<string, string>) {

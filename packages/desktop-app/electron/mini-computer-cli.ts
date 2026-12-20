@@ -10,7 +10,6 @@ import {ProviderProcessManagerService} from '../api/src/services/provider/provid
 import {configureBundledComputerUseHelper} from './computer-use-bundled-helper';
 import {container} from 'tsyringe';
 import {FileStorageManager} from '../api/src/services/core/file-storage-manager';
-import {OAuthStorageHelper,type UnifiedOAuthStorage} from '../api/src/services/core/oauth-storage-schema';
 import {SystemSettingsService} from '../api/src/services/system-settings-service';
 import {RemoteAccessService} from '../api/src/services/remote/remote-access-service';
 import {getDesktopBuildInfo} from '../api/src/build-info';
@@ -50,9 +49,13 @@ export function initializeMiniComputerCli(
   const settings=container.resolve(SystemSettingsService);
   const remote=container.resolve<RemoteAccessService>('RemoteAccessService');
   const status = async()=>{
-    const config=await settings.getSettings(),data=await storage.get<UnifiedOAuthStorage>(OAuthStorageHelper.STORAGE_KEY,'sessions');
-    const current=data&&OAuthStorageHelper.getExplicitCurrentSession(data);
-    const email=current?.session.isActive&&Date.parse(current.session.expiresAt)>Date.now()&&Date.parse(current.tokens.expiresAt)>Date.now()?current.user.email:null;
+    // Use the same origin-bound sign-in and opaque session marker as physical
+    // Desktop. A same-account refresh can then finish without signing out.
+    const [config, current] = await Promise.all([settings.getSettings(), account.account().catch(() => null)]);
+    const { email = null, userId = null, session: accountSession = null } = current ?? {};
+    const storedTeam = userId ? await storage.get<{teamId?: string; accountUserId?: string}>('computer-use', 'team') : undefined;
+    const teamOwner = storedTeam?.accountUserId ?? (storedTeam &&
+      (await storage.get<{userId: string}>('computer-use', 'registration-owner'))?.userId);
     const access=email&&config.enableAnywhereAccess===true
       ?await remote.getUserRemoteAccessInfo():null;
     return {
@@ -60,14 +63,14 @@ export function initializeMiniComputerCli(
     bootstrapVersion:1,sourceCommit:getDesktopBuildInfo()?.gitCommit||null,fingerprint:getDesktopBuildInfo()?.fingerprint||null,
     // The identity this runtime registers and the host grant is checked against;
     // the saved setting can still hold an id from an earlier VM enrolment.
-    deviceId:await remote.getRegisteredDeviceId().catch(()=>null)||null,email,
+    deviceId:await remote.getRegisteredDeviceId().catch(()=>null)||null,email,accountSession,
     enabled:config.enableAnywhereAccess===true,
     connected:Boolean(email&&config.enableAnywhereAccess&&access?.enabled&&access.tunnelUrl),
     provider:config.providerSettings?.chatProvider||null,mode:'headless',miniComputerOwnerSha256:runtime.ownerSha256,
     teamRegistrationVersion:1,nativeAccessApprovalVersion:1,
     ...(process.platform==='darwin'?{hostAccessGrantVersion:1,permissions:await getComputerUsePermissionStatus().catch(()=>null)}:{}),
     requireTwoFactor:await settings.isAnywhereAccessTwoFactorRequired(),
-    teamId:email?(await storage.get<{teamId?:string}>('computer-use','team'))?.teamId??null:null,
+    teamId:teamOwner && teamOwner === userId ? storedTeam?.teamId ?? null : null,
   };};
   // Same sign-in, registration and team actions as this machine. The VM's
   // control permissions are granted by its own setup, so none are checked here.

@@ -259,7 +259,7 @@ async function createUi(interactive, prompts) {
         p.note([
           value.name && `Computer  ${clean(value.name)}`,
           value.email && `Account   ${clean(value.email)}`,
-          value.registrationTeam && `Team      ${clean(value.registrationTeam.teamName)}`,
+          value.registrationTeam && `Registered team  ${clean(value.registrationTeam.teamName)}`,
           `Runtime   ${value.running ? 'running' : value.installed ? 'stopped' : 'not installed'}`,
           value.mode && `Window    ${value.windowVisible ? 'open' : 'hidden'}`,
           `Access    ${value.connected ? 'connected' : value.enabled ? 'connecting' : 'disabled'}`,

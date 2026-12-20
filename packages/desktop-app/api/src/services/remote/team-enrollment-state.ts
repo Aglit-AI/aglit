@@ -1,4 +1,4 @@
-import { createHash, createPublicKey, verify } from 'node:crypto';
+import { createHash, createPublicKey, randomUUID, verify } from 'node:crypto';
 import { teamEnrollmentHash, verifyClientEnrollment, type TeamEnrollmentProposal,
   type RemoteClientEnrollment } from '@aglit-ai/crypto/remote-client-enrollment';
 import type { FileStorageManager } from '../core/file-storage-manager';
@@ -164,6 +164,32 @@ export function admitEnrollmentComputer(storage: FileStorageManager, requestId: 
     const next = { ...current, computers: [...current.computers, { deviceId: computer.deviceId, publicKey: computer.publicKey }] };
     await storage.put(database, 'current', next);
     return next;
+  });
+  activations.set(storage, operation);
+  return operation;
+}
+
+// A newly assigned manager has no peer to admit it. Only after local confirmation
+// and fresh proof of the sole assignment can it start a roster with its own key.
+// Keep this separate from peer admission. No client grants or peer keys transfer.
+export function activateFirstManager(storage: FileStorageManager, input: {
+  teamId: string; deviceId: string; account: string; publicKey: string;
+  previous?: ApprovedEnrollmentTeam; signal: AbortSignal; revalidate: () => Promise<void>;
+}) {
+  const operation = (activations.get(storage) ?? Promise.resolve()).catch(() => undefined).then(async () => {
+    input.signal.throwIfAborted();
+    await input.revalidate();
+    const current = await approvedEnrollmentTeam(storage);
+    if (current?.teamId === input.teamId || current?.requestId !== input.previous?.requestId ||
+        current?.teamId !== input.previous?.teamId || current?.approvedAt !== input.previous?.approvedAt)
+      throw Error('Local team approval changed. Run aglit teams check again.');
+    const { publicKey } = await readRemoteDeviceIdentity(storage.userDataPath);
+    if (publicKey !== input.publicKey) throw Error('The enrolled computer key changed during approval.');
+    input.signal.throwIfAborted();
+    await storage.put(database, 'current', {
+      teamId: input.teamId, requestId: randomUUID(), account: input.account, approvedAt: Date.now(),
+      approvals: [], computers: [{ deviceId: input.deviceId, publicKey }],
+    } satisfies ApprovedEnrollmentTeam);
   });
   activations.set(storage, operation);
   return operation;

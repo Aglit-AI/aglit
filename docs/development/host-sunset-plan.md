@@ -209,15 +209,14 @@ native-device directory must retain that identity at its original path.
 Keep the standalone installer and its production root out of this bootstrap.
 An unrelated active Desktop runtime in the guest requires a separate handoff.
 
-For the demo workflow, run `node scripts/vm/setup-demo.cjs --help` from the
-synced project on the VM's physical host. Use `--new NAME` to create or resume
-a VM by name, or `--vm VM_ID` to initialize an existing VM. Run the first VM
-with `--team-name` to create or reuse the team and subsequent VMs with the
-returned `--team-id`.
-The script checks the guest account, connects Anywhere Access, and verifies
-team membership. Use `--invite` on one run to send the reviewer invitation.
-Enter the email code and approve local prompts when requested. Verify reviewer
-sign-in and an actual remote-control action from the reviewer's client.
+For a demo, use the [VM workflow](../../packages/cli/README.md#vm) on the original
+host. Record the VM ID separately from the guest's enrolled device ID. Run
+`aglit teams check` inside the guest. Keep Anywhere Access enabled during a
+move. The owner uses **Teams → Members → Transfer** on their own device.
+Verify the enrolling account with **Find computer** before moving it. Recheck
+the same device ID with `aglit teams check --team TEAM_ID --expect-device DEVICE_ID` in the guest and
+open Security for that computer in the destination. Handle any invitations
+separately. An account change or a VM reinstall is a separate operation.
 
 Keep the Store owner available until migration is qualified on both platforms.
 The Store and direct Desktop deliberately use different custody roots. The Mac
