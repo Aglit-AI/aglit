@@ -12,6 +12,7 @@ type State = {
   vmCliControl?: NativeControl;
   miniComputerControl?: NativeControl;
   commandTail: Promise<unknown>;
+  changingVm?: boolean;
   retiring: boolean;
 };
 // API and Electron entrypoints can be bundled separately in the same process.
@@ -191,14 +192,22 @@ export function executeComputerUseControl(request: ControlRequest, clientSignal?
     if (state.retiring) return Promise.reject(new Error('Computer Use is uninstalling'));
     return dispatch(request);
   }
+  // Reserve before waiting on the command queue. A retry (or a stop from a
+  // terminal that has since gone away) must not run after a long VM install.
+  const lifecycle = action && ['vm-init','vm-start','vm-stop','vm-resize',
+    'computers-add','computers-start','computers-stop','computers-remove'].includes(action);
+  if (lifecycle && state.changingVm)
+    return Promise.reject(new Error('A VM change is already in progress. This command was not queued. Check vm list or vm status VM_ID.'));
+  if (lifecycle) state.changingVm = true;
   const command = state.commandTail.then(async () => {
+    if (lifecycle) clientSignal?.throwIfAborted();
     if (state.retiring) throw new Error('Computer Use is uninstalling');
     const permissionSignal = action === 'permissions' || action === 'enable' || action === 'login' ? clientSignal : undefined;
     permissionSignal?.throwIfAborted();
     const result = await dispatch(request, action === 'update-prepare' ? clientSignal : permissionSignal);
     if (action === 'uninstall') state.retiring = true;
     return result;
-  });
+  }).finally(() => { if (lifecycle) state.changingVm = false; });
   state.commandTail = command.then(() => undefined, () => undefined);
   return command;
 }

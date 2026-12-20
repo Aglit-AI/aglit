@@ -4,6 +4,7 @@ export type VmResult<Value = void> = { ok: true; value: Value } | {
   ok: false;
   code: 'not-available' | 'invalid-state' | 'insufficient-resources' | 'engine-failed';
   reason: string;
+  resumeSetup?: boolean;
 };
 
 export type VmObservation = 'unallocated' | 'setup-stopped' | 'setup-running' | 'stopped' | 'running' | 'unresolved';
@@ -15,6 +16,8 @@ export type VmSshConnection = { executable: string; args: string[] };
 export interface VmModule {
   /** Native child lifetime, including boot and guest readiness failures. */
   hasActiveEngine?(): boolean;
+  /** Current operation reported by this VM's owner. Never infer readiness from a progress label. */
+  setupStage?(computer: VmComputer): string | undefined;
   initializeGuest?(computer: VmComputer): Promise<VmResult>;
   diskState?(computer: VmComputer): Promise<{ diskGB: number; pendingDiskGB?: number } | undefined>;
   /** Grow the enrolled disk and confirm both the target and the restarted runtime before returning success. */

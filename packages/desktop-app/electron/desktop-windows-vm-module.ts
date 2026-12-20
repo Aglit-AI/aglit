@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { dialog, safeStorage, type BrowserWindow } from 'electron';
+import { app, BaseWindow, dialog, safeStorage, type BrowserWindow } from 'electron';
 import { computerIdPattern, type VmComputer } from '../api/src/services/computers/model';
 import { unavailableVm, type VmModule, type VmObservation, type VmResult } from '../api/src/services/computers/vm';
 import { isPrivateCustomerProfile } from './customer-host-package';
@@ -29,6 +29,7 @@ export function createDesktopWindowsVmModule(input: {
   const root = path.join(input.profile, 'desktop-openvmm-v1');
   type Context = { custody: CustomerWindowsOpenVmmCustody; runtime: CustomerWindowsGuestRuntime };
   const contexts = new Map<string, Context>();
+  const stages = new Map<string, string>();
   let admitted: ReturnType<typeof admitDesktopWindowsVm> | undefined;
 
   function admit() {
@@ -101,7 +102,9 @@ export function createDesktopWindowsVmModule(input: {
             properties: ['openFile'],
             filters: [{ name: 'Windows installation image', extensions: ['iso'] }],
           };
+          stages.set(computer.id, 'waiting for Windows ISO selection on the host');
           const picked = await (owner ? dialog.showOpenDialog(owner, picker) : dialog.showOpenDialog(picker));
+          stages.set(computer.id, 'prepare Windows image');
           assertRuntime();
           if (owner?.isDestroyed() || picked.canceled || picked.filePaths.length !== 1) return null;
           file = await rememberCustomerWindowsIso({ ...options, file: picked.filePaths[0] });
@@ -130,43 +133,111 @@ export function createDesktopWindowsVmModule(input: {
     } catch { return success('unresolved'); }
   }
 
-  async function consent(computer: VmComputer) {
-    const owner = window();
-    const options: Electron.MessageBoxOptions = {
-      type: 'question', title: 'Set up Windows virtual machine', message: `Set up “${computer.name}”?`,
-      detail: 'Review the Microsoft license terms and continue only if you are licensed to install Windows in this virtual machine. Aglit installs Windows and its guest software and enables automatic sign-in inside the virtual machine.',
-      buttons: ['Cancel', 'Continue'], defaultId: 0, cancelId: 0, noLink: true,
-    };
-    const decision = await (owner ? dialog.showMessageBox(owner, options) : dialog.showMessageBox(options));
-    input.assertRuntime();
-    if (owner?.isDestroyed() || decision.response !== 1) throw Error('Windows VM setup canceled');
+  // Only read-only checks and the native prompt may race this deadline. Never
+  // abandon a disk allocation or let late completion start the next step.
+  async function setupCheck(
+    name: string, check: (signal: AbortSignal) => Promise<boolean>, owner?: BaseWindow,
+  ): Promise<VmResult> {
+    const controller = new AbortController();
+    const { signal } = controller;
+    const cancel = () => controller.abort();
+    const interrupted = new Promise<false>(resolve => {
+      signal.addEventListener('abort', () => resolve(false), { once: true });
+    });
+    const timeout = 120_000;
+    const deadline = Date.now() + timeout;
+    const timer = setTimeout(cancel, timeout);
+    app.once('before-quit', cancel);
+    owner?.once('close', cancel);
+    owner?.once('closed', cancel);
+    owner?.once('hide', cancel);
+    owner?.once('minimize', cancel);
+    try {
+      const passed = await Promise.race([check(signal), interrupted]);
+      const expired = Date.now() >= deadline;
+      const lostOwner = owner && (owner.isDestroyed() || !owner.isVisible() || owner.isMinimized());
+      if (passed && !signal.aborted && !expired && !lostOwner) {
+        input.assertRuntime();
+        return success(undefined);
+      }
+      const reason = expired ? 'timed out after two minutes' : 'was canceled';
+      return { ...failed(name + ' ' + reason + '. Check Desktop on this host before resuming setup.'), resumeSetup: true };
+    } finally {
+      clearTimeout(timer);
+      app.removeListener('before-quit', cancel);
+      owner?.removeListener('close', cancel);
+      owner?.removeListener('closed', cancel);
+      owner?.removeListener('hide', cancel);
+      owner?.removeListener('minimize', cancel);
+    }
+  }
+
+  async function consent(computer: VmComputer): Promise<VmResult> {
+    const shell = window();
+    const title = 'Set up Windows virtual machine';
+    // The headless shell can be a hidden streaming renderer. Give its prompt
+    // a taskbar entry without revealing the renderer or creating a web page.
+    const owner = shell && !shell.isMinimized() && shell.isEnabled() && shell.isFocusable()
+      ? shell : new BaseWindow({
+        title, width: 240, height: 80, center: true, show: false, frame: false,
+        resizable: false, minimizable: false, maximizable: false, skipTaskbar: false,
+      });
+    try {
+      return await setupCheck('Windows setup confirmation', async signal => {
+        const wasOnTop = owner.isAlwaysOnTop();
+        try {
+          if (!wasOnTop) owner.setAlwaysOnTop(true);
+          if (owner !== shell) owner.show();
+          owner.moveTop();
+          owner.focus();
+        } finally {
+          if (!wasOnTop && !owner.isDestroyed()) owner.setAlwaysOnTop(false);
+        }
+        if (signal.aborted || owner.isDestroyed() || !owner.isVisible()) return false;
+        if (owner !== shell && !owner.isFocused()) owner.flashFrame(true);
+        const decision = await dialog.showMessageBox(owner, {
+          signal, type: 'question', title, message: `Set up “${computer.name}”?`,
+          detail: 'Review the Microsoft license terms and continue only if you are licensed to install Windows in this virtual machine. Aglit installs Windows and its guest software and enables automatic sign-in inside the virtual machine.',
+          buttons: ['Cancel', 'Continue'], defaultId: 0, cancelId: 0, noLink: true,
+        });
+        return decision.response === 1;
+      }, owner);
+    } finally {
+      if (owner !== shell && !owner.isDestroyed()) owner.destroy();
+    }
   }
 
   async function connect(computer: VmComputer, provision: boolean): Promise<VmResult> {
-    let stage = 'admit runtime';
+    const stage = (step: string) => stages.set(computer.id, step);
+    stage('admit runtime');
     try {
       const packaged = await admit();
-      stage = 'check host hypervisor';
+      stage('check host hypervisor');
       const host = await readCustomerWindowsNativeFacts();
       if (!host.client || host.build < 22000 || host.whpState !== 1 || !host.whpUsable || !host.hypervisorPresent)
         return failed('Windows 11 with Windows Hypervisor Platform enabled is required to start this virtual machine.');
       if (!safeStorage.isEncryptionAvailable()) return failed('Windows protected guest storage is unavailable.');
       if (provision) {
         // Check the actual installation resources before allocating native disks.
-        stage = 'check installation resources';
-        await customerCliBootstrapResource(packaged);
-        await customerWindowsHostTransportFile();
-        stage = 'approve setup';
-        try { await consent(computer); }
-        catch { return failed('Open Desktop and approve setup for this Windows virtual machine.'); }
+        stage('check installation resources');
+        const checked = await setupCheck('Windows installation resource check', async signal => {
+          await customerCliBootstrapResource(packaged);
+          if (signal.aborted) return false;
+          await customerWindowsHostTransportFile();
+          return true;
+        });
+        if (!checked.ok) return checked;
+        stage('waiting for Windows setup confirmation on the host');
+        const decision = await consent(computer);
+        if (!decision.ok) return decision;
       }
-      stage = 'open profile';
+      stage('open profile');
       const context = await open(computer, provision);
       if (!context) return failed('The original Windows VM profile is unavailable.');
       const { custody, runtime } = context;
       const signal = AbortSignal.timeout(90 * 60_000);
       if (provision) {
-        stage = 'prepare Windows image';
+        stage('prepare Windows image');
         const original = await custody.inspect();
         if (original.state === 'new') {
           if (!await custody.create(computer.resources, signal)) return failed('Choose a verified Windows installation image to continue.');
@@ -179,36 +250,39 @@ export function createDesktopWindowsVmModule(input: {
           await runtime.prepare(signal);
         } else if (!prepared) await runtime.resumeUnattendedPreparation(signal);
       }
-      stage = 'boot VM';
+      stage('boot VM');
       await custody.open('headless', signal);
-      stage = 'wait for guest enrollment';
+      stage('wait for guest enrollment');
       await runtime.waitForEnrollment(signal);
       if (provision) {
-        stage = 'configure sign-in';
+        stage('configure sign-in');
         await runtime.configureSignIn(async () => ({ mode: 'automatic' }), signal);
-        stage = 'start first desktop session';
+        stage('start first desktop session');
         await runtime.ensureFirstDesktopSession(signal);
-        stage = 'install Aglit';
+        stage('install Aglit');
         const installed = await runtime.installCliApplication(signal);
         if (installed.state !== 'installed') throw Error(`Original guest installation incomplete (state ${String(installed.state)})`);
       }
-      stage = 'read guest readiness';
+      stage('read guest readiness');
       const ready = await runtime.readNativeReadiness('status', signal);
       if (ready.state === 'revoked') throw Error('Original Windows guest readiness revoked');
-      stage = 'record activation';
+      stage('record activation');
       if (provision) await runtime.recordActivation('installed');
       return success(undefined);
     } catch (error) {
-      console.error(`[Desktop Windows VM] Startup failed: ${stage}: ${describeVmErrorChain(error)}`);
+      console.error(`[Desktop Windows VM] Startup failed: ${stages.get(computer.id)}: ${describeVmErrorChain(error)}`);
       const detail = userFacingVmMessage(error);
       return failed(detail
         ? `${detail} The original files were preserved.`
-        : `The Windows VM or its guest runtime could not finish starting (${stage}). The original files were preserved.`);
+        : `The Windows VM or its guest runtime could not finish starting (${stages.get(computer.id)}). The original files were preserved.`);
+    } finally {
+      stages.delete(computer.id);
     }
   }
 
   return {
     hasActiveEngine: hasLiveOpenVmmEngine,
+    setupStage: computer => stages.get(computer.id),
     inspect,
     async interruptedByHost(computer) {
       try {
@@ -220,6 +294,7 @@ export function createDesktopWindowsVmModule(input: {
     provision: computer => connect(computer, true),
     start: computer => connect(computer, false),
     async initializeGuest(computer) {
+      stages.set(computer.id, 'verify guest installation');
       try {
         const context = await open(computer);
         if (!context || await context.custody.readControlState() !== 'running') throw Error('Original running VM required');
@@ -239,6 +314,8 @@ export function createDesktopWindowsVmModule(input: {
       } catch (error) {
         console.error(`[Desktop Windows VM] Guest setup failed: ${describeVmErrorChain(error)}`);
         return failed(userFacingVmMessage(error) ?? 'Windows guest setup is incomplete. Check the original guest and retry.');
+      } finally {
+        stages.delete(computer.id);
       }
     },
     async view(computer) {

@@ -233,8 +233,8 @@ async function linuxVm(profile, action, fields, values) {
 function printList(result, json) {
   if (!Array.isArray(result?.computers)) throw Error('Invalid VM list.');
   if (json) return process.stdout.write(JSON.stringify(result, null, 2) + '\n');
-  for (const { id, name, state, os, environment, hostName, hostEnvironment, managedBy, discoveryOnly, sshAlias } of result.computers)
-    process.stdout.write(id + '\t' + name + '\t' + state.status + (os === 'linux' ? '\tLinux' : '') +
+  for (const { id, name, state, setupStage, os, environment, hostName, hostEnvironment, managedBy, discoveryOnly, sshAlias } of result.computers)
+    process.stdout.write(id + '\t' + name + '\t' + state.status + (setupStage ? '\t' + setupStage : '') + (os === 'linux' ? '\tLinux' : '') +
       (hostName ? '\t' + environment + ' guest on ' + hostName + ' (' + hostEnvironment + ' Desktop)' +
         (discoveryOnly ? ' · managed by ' + managedBy + ', discovery only' : '') +
         (sshAlias ? ' · SSH alias ' + sshAlias : '') : '') + '\n');
@@ -304,6 +304,36 @@ async function remoteGuest(id, values, installation, interactive) {
   }
 }
 
+// Progress uses short, read-only requests to the same local owner. Never
+// resubmit setup, start a new owner or guess between similarly named VMs.
+function showSetupProgress(configFile, fields, cli) {
+  let id = fields.id, last, finished = false;
+  const report = async () => {
+    try {
+      if (!id) {
+        const { computers } = await control(configFile, 'vm-list', {}, undefined, 5000);
+        const matches = computers.filter(vm => !vm.discoveryOnly && vm.managedBy === 'Desktop' &&
+          (!fields.name || vm.name === fields.name));
+        if (matches.length === 1 && vmId.test(matches[0].id)) id = matches[0].id;
+      }
+      if (finished) return;
+      const status = id && await control(configFile, 'vm-status', { id }, undefined, 5000);
+      if (finished || !status?.setupStage || status.id !== id) return;
+      if (last !== status.setupStage) {
+        process.stderr.write(cli + ' vm status ' + id + ' — ' + status.setupStage + '.\n');
+        last = status.setupStage;
+      }
+      timer = setTimeout(report, 15000);
+    } catch { /* The original init reply remains authoritative. */ }
+    finally {
+      if (!finished && !last) process.stderr.write('Check Desktop on this host for prompts. In a second terminal, run ' +
+        (id ? cli + ' vm status ' + id : cli + ' vm list, then ' + cli + ' vm status VM_ID') + '. Keep setup open.\n');
+    }
+  };
+  let timer = setTimeout(report, 10000);
+  return () => { finished = true; clearTimeout(timer); };
+}
+
 async function runVm(arguments_, values, installation, interactive) {
   if (arguments_[0] === 'ssh' && (values.device !== undefined || arguments_[1] === 'demo')) {
     const { device, ...options } = values;
@@ -344,6 +374,7 @@ async function runVm(arguments_, values, installation, interactive) {
   if (hasLinux && !os && !fields.id && !['init', 'list'].includes(action))
     throw Error('Choose a VM by ID from aglit vm list, or specify --os.');
   installation.readInstallation();
+  const cli = installation.environment.name === 'production' ? 'aglit' : 'aglit-' + installation.environment.name;
   const configFile = path.join(installation.profile, 'ipc', 'sdk-ipc.json');
   if (action === 'status' || action === 'resize') {
     // A resize must reach the running owner once. Never start or retry it here.
@@ -356,6 +387,10 @@ async function runVm(arguments_, values, installation, interactive) {
     if (values.json) process.stdout.write(JSON.stringify(status, null, 2) + '\n');
     else {
       process.stdout.write(status.name + ' (' + status.id + ') is ' + status.state + ' (catalog: ' + status.catalogState + ').\n');
+      if (status.setupStage) process.stdout.write('Current step: ' + status.setupStage + '.\n');
+      else if (status.catalogState === 'setting-up' && status.state === 'unallocated')
+        process.stdout.write('The host has a VM record but no allocated guest yet. Check Desktop on this host for setup prompts before retrying.\n');
+      if (status.guest?.deviceId) process.stdout.write('Enrolled guest device ID: ' + status.guest.deviceId + '\n');
       if (status.disk) process.stdout.write('Virtual disk: ' + status.disk.diskGB + ' GB' +
         (status.disk.pendingDiskGB ? ' (' + status.disk.pendingDiskGB + ' GB pending)' : '') + '.\n');
       if (status.reason) process.stdout.write(status.reason + '\n');
@@ -382,9 +417,16 @@ async function runVm(arguments_, values, installation, interactive) {
     result = await requestFromVmOwner(installation, configFile, 'vm-' + action, fields);
   } else {
     await requestFromVmOwner(installation, configFile, 'vm-list');
-    result = await control(configFile, 'vm-' + action, fields);
+    const stopProgress = action === 'init' && !values.json && process.platform === 'win32'
+      ? showSetupProgress(configFile, fields, cli) : undefined;
+    try { result = await control(configFile, 'vm-' + action, fields); }
+    finally { stopProgress?.(); }
   }
-  if (result?.ok === false) throw Error(result.reason + (result.id ? ' VM ID ' + result.id + '.' : ''));
+  if (result?.ok === false) {
+    const resume = action === 'init' && vmId.test(result.id) && result.resumeSetup === true;
+    throw Error(result.reason + (resume ? ' Resume with ' + cli + ' vm ' + result.id + ' init.'
+      : result.id ? ' VM ID ' + result.id + '.' : ''));
+  }
   if (action === 'ssh') {
     await ssh(result?.value, values.command, values.tty);
     return;

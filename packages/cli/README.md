@@ -708,6 +708,12 @@ aglit vm stop VM_ID
 ```
 
 - `aglit vm status [VM_ID]` reports the local VM state and queries the running guest for its Anywhere Access status when supported. Run it with the owning Desktop open. Confirm remote video separately in Console.
+- Windows setup shows the current step in the terminal. Check Desktop on
+  the host for the license and guest sign-in prompt. Run `aglit vm list` or
+  `aglit vm status VM_ID` to check progress. Desktop rejects overlapping
+  VM changes. If the confirmation times out after two minutes, resume the
+  same guest with `aglit vm VM_ID init`. A running guest can report its own
+  enrolled device ID, which is separate from the VM ID.
 - `aglit vm create --name NAME` uses the existing named creation workflow. Retry the same name to resume setup on the same disk.
 - `aglit vm init` creates and initializes a VM when the profile is empty. It
   reuses the VM when the profile contains exactly one. Use `--name` to name the
