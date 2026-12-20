@@ -288,6 +288,7 @@ import {
   prepareSelectedUserModelConnection,
   resolveUserModelConnection,
 } from '../../../../provider/model-connection-broker';
+import { AGLIT_ACCOUNT_POOL_CONNECTION_ID } from '../../../../provider/aglit-account-pool-connection';
 import { writeWavFile } from '../../../../voice/voice-stt-service';
 import { PathManager } from '../../../../../utils/path-manager';
 import {
@@ -4493,8 +4494,12 @@ export class ChatTool extends ChatInvocationTool {
     // An account belongs to the model it was chosen with. Keeping it after a model
     // change pinned chats to an account that cannot serve the new model.
     const previousSettings = readSessionConfig(sessionPath)?.providerSettings;
+    // The managed pool is a routing choice across models, not a single login.
+    // An explicit endpoint change or proxy opt-out still takes precedence.
+    const keepManagedPool = previousSettings?.chatEndpointId === AGLIT_ACCOUNT_POOL_CONNECTION_ID &&
+      (cleanedSettings.useModelProxy ?? previousSettings.useModelProxy) === true;
     if (
-      chatEndpointId === undefined &&
+      chatEndpointId === undefined && !keepManagedPool &&
       ((cleanedSettings.chatProvider &&
         cleanedSettings.chatProvider !== normalizeProviderInput(previousSettings?.chatProvider ?? undefined)) ||
         (cleanedSettings.chatModel && cleanedSettings.chatModel !== previousSettings?.chatModel))
@@ -4510,7 +4515,9 @@ export class ChatTool extends ChatInvocationTool {
     if (requestedModel && !isProviderDefaultModelSelection(requestedModel)) {
       const savedSettings = readSessionConfig(sessionPath)?.providerSettings;
       const requestedProvider = cleanedSettings.chatProvider ?? undefined;
-      const keepsCodexPin =
+      const managedPool = (chatEndpointId ?? savedSettings?.chatEndpointId) === AGLIT_ACCOUNT_POOL_CONNECTION_ID &&
+        (cleanedSettings.useModelProxy ?? savedSettings?.useModelProxy) === true;
+      const keepsCodexPin = !managedPool &&
         (requestedProvider ?? normalizeProviderInput(savedSettings?.chatProvider ?? undefined)) === 'codex';
       const storage = container.resolve(FileStorageManager);
       try {
