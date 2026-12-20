@@ -1076,7 +1076,7 @@ paths:
     post:
       operationId: update_team_management_access
       summary: Manage team names, invitations, member roles, and computer assignments
-      description: Requires current accepted team_admin membership, a same-origin request and session CSRF validation. The invite action sends an invitation. An eligible signed-in owner can explicitly add a new Admin without an invitation or acceptance step. The recipient must still sign in with the exact verified email. Explicit resend preserves the pending invitation and acceptance link; an active delivery cannot be restarted. Platform directory monitoring alone never permits writes.
+      description: Requires current accepted team_admin membership, a same-origin request and session CSRF validation. Adding a person sends their invitation. Explicit resend preserves the pending invitation and acceptance link; an active delivery cannot be restarted. Platform directory monitoring alone never permits writes.
       requestBody:
         required: true
         content:
@@ -1097,15 +1097,6 @@ paths:
                   required: [action, teamId, expectedRevision, email]
                   properties:
                     action: { type: string, enum: [resend_invitation, retry_invitation] }
-                    teamId: { type: string, minLength: 1, maxLength: 128 }
-                    expectedRevision: { type: integer, minimum: 0 }
-                    email: { type: string, format: email, maxLength: 254 }
-                - type: object
-                  additionalProperties: false
-                  required: [action, teamId, expectedRevision, email, role]
-                  properties:
-                    action: { type: string, const: add_admin }
-                    role: { type: string, const: team_admin }
                     teamId: { type: string, minLength: 1, maxLength: 128 }
                     expectedRevision: { type: integer, minimum: 0 }
                     email: { type: string, format: email, maxLength: 254 }
@@ -7279,7 +7270,6 @@ components:
         kind: { type: string, enum: [personal, managed], description: Server-assigned team kind independent of its identifier. }
         canLeave: { type: boolean, description: Caller can leave their accepted membership. }
         canManageDevices: { type: boolean, description: Current team owner with accepted admin membership. }
-        canAddAdminDirectly: { type: boolean, description: This signed-in owner may explicitly grant Admin access to a new address without an invitation. }
         autopilotEnabled: { type: boolean, description: Team default for eligible tool approvals on enrolled computers. }
         managerDeviceId: { type: string }
         teamId: { type: string }

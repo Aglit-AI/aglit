@@ -76,11 +76,11 @@ export function syncTeamOwner(policy: TeamPolicy, team: TeamDefinition): boolean
 export async function requireNoOwnershipCommit(
   transaction: DurableObjectTransaction, team: TeamDefinition, action: string, email: string, value?: string
 ) {
-  if (!['revoke', 'set_role', 'leave', 'retire', 'add_admin'].includes(action)) return;
+  if (!['revoke', 'set_role', 'leave', 'retire'].includes(action)) return;
   const request = await transaction.get<Request>(stateKey);
   if (!request?.claimDeadline || request.claimDeadline <= Date.now() || team.ownership?.requestId === request.requestId) return;
   const affected = action === 'leave' ? email : value;
-  if (action === 'retire' || action === 'add_admin' || affected === request.owner.email || affected === request.recipient.email)
+  if (action === 'retire' || affected === request.owner.email || affected === request.recipient.email)
     throw new TeamPolicyError('Team ownership is changing. Refresh and try again.', 409);
 }
 
