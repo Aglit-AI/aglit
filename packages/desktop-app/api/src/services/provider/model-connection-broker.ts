@@ -5,7 +5,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { isCustomerCatalogModelId, mountCustomerModelCatalog } from './customer-model-catalog';
 import { userModelConnections, currentModelOwner } from './user-model-connections';
-import { managedPoolTiming } from './aglit-account-pool-connection';
+import { AGLIT_ACCOUNT_POOL_CONNECTION_ID, managedPoolTiming } from './aglit-account-pool-connection';
 import { selectedConsumerVoiceConnection } from './consumer-voice-connections';
 import { validateNativeModelResponse } from '../../routers/model-connections-router';
 import { createModelConnectionRealtimeBroker } from './model-connection-realtime-broker';
@@ -163,6 +163,13 @@ export async function resolveUserModelConnection(storage: FileStorageManager, pr
   const preferredId = connectionId ?? snapshot.preferred_connection_id;
   const serves = (value: typeof candidates[number], id?: string | null) =>
     Boolean(id) && (value.id === id || Boolean(value.connection_ids?.includes(id!)));
+  // Managed pool failover belongs to dispatchModelPool, which verifies the
+  // paired team's grant. Broad account discovery can also include personal logins.
+  if (preferredId === AGLIT_ACCOUNT_POOL_CONNECTION_ID) {
+    const managed = candidates.find(value => value.id === AGLIT_ACCOUNT_POOL_CONNECTION_ID);
+    if (!managed) throw unavailableAccount('Selected model account is unavailable\n\nAglit Account Pool has no verified route for the requested model.');
+    return managed;
+  }
   let preferred = candidates.find(value => serves(value, preferredId));
   const refused = snapshot.connections.some(value => serves(value, preferredId) && blocked(value));
   if (!preferred && (connectionId || refused)) {
