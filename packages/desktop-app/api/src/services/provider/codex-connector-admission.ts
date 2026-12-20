@@ -1,3 +1,4 @@
+import { CODEX_IMAGE_TOOL } from './codex-native-lifecycle-hooks';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -36,7 +37,8 @@ export async function admitCodexConnectorCall(options: {
 }): Promise<boolean> {
   if (options.signal.aborted) throw Error('Connector admission cancelled');
   const { hook } = options;
-  if (!/^mcp__codex_apps__[A-Za-z0-9_]+$/.test(hook.tool_name) ||
+  const image = hook.tool_name === CODEX_IMAGE_TOOL;
+  if ((!image && !/^mcp__codex_apps__[A-Za-z0-9_]+$/.test(hook.tool_name)) ||
       typeof hook.tool_use_id !== 'string' || !hook.tool_use_id || hook.tool_use_id.length > 256)
     throw Error('Original connector invocation required');
   const storage = container.resolve<FileStorageManager>('StorageManager');
@@ -57,15 +59,15 @@ export async function admitCodexConnectorCall(options: {
       await teamApprovesTools(storage, options.employeeId)) return !options.signal.aborted;
   const approvals = container.resolve(PausedToolService);
   await approvals.ensureStorageLoaded();
-  const message = typeof args.x_aglit_ai_approval_request === 'string' && args.x_aglit_ai_approval_request.trim()
+  const message = image ? 'Allow native image generation or editing for this request?' : typeof args.x_aglit_ai_approval_request === 'string' && args.x_aglit_ai_approval_request.trim()
     ? args.x_aglit_ai_approval_request : `Approve ${hook.tool_name.replace(/^mcp__codex_apps__/, '')}?`;
   const entry: PendingApprovalEntry = {
     id: randomUUID(), employeeId: options.employeeId, sessionId: options.sessionId, sessionPath,
     toolName: hook.tool_name, arguments: args, requestedAt: new Date().toISOString(),
     status: 'pending', pausedType: 'tool', message, approvalRequest: message,
     ...(riskScore === undefined ? {} : { riskScore }), executionOwnerPid: process.pid,
-    presentation: { resolvedToolId: hook.tool_name, displayName: 'Connector',
-      actionLabel: hook.tool_name.replace(/^mcp__codex_apps__/, ''), appIcon: null, appId: null },
+    presentation: { resolvedToolId: hook.tool_name, displayName: image ? 'Image generation' : 'Connector',
+      actionLabel: image ? 'Generate or edit image' : hook.tool_name.replace(/^mcp__codex_apps__/, ''), appIcon: null, appId: null },
   };
   const directory = path.join(sessionPath, 'tool-use');
   await fs.promises.mkdir(directory, { recursive: true });
