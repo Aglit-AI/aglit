@@ -10,7 +10,7 @@ import { teamEnrollmentOwner } from './team-access-catalog-shared';
 import type { TeamAccessDurableObject } from './team-access-durable-object';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 import { accountTeamDirectory, teamDefinition } from './team-access-catalog';
-import { applyTeamOwnershipOperation, requireNoOwnershipCommit, syncTeamOwner, teamOwnerEmail, type TeamOwnershipInput } from './team-ownership-policy';
+import { applyTeamOwnershipOperation, requireNoOwnershipCommit, syncTeamOwner, type TeamOwnershipInput } from './team-ownership-policy';
 import {
   GENERATED_EMPLOYEE_NAMES,
   OPENAI_CODEX_REALTIME_VOICES,
@@ -141,7 +141,7 @@ type AutopilotRequest = {
   requestId: string; by: string; expectedRevision: number; enabled: boolean; expiresAt: number;
 };
 export const defaultTeamInviteLinkPolicy: TeamInviteLinkPolicy = { enabled: false, patterns: [], revision: 0, role: DEFAULT_INVITE_ROLE };
-const directoryActions = new Set(['invite', 'add_admin', 'approve_invite', 'accept', 'revoke', 'leave', 'decline']);
+const directoryActions = new Set(['invite', 'approve_invite', 'accept', 'revoke', 'leave', 'decline']);
 type DirectoryProjection = { emails: string[]; revision: number };
 
 export type TeamPolicy = {
@@ -202,7 +202,6 @@ export type TeamOperation = {
     | 'leave'
     | 'decline'
     | 'invite'
-    | 'add_admin'
     | 'approve_invite'
     | 'reject_invite'
     | 'revoke'
@@ -245,12 +244,6 @@ const singleEmail = (email: string) =>
   ) && email.length <= 254;
 export const isIndividualEmail = singleEmail;
 const normalizedEmail = (email: string) => email.trim().toLowerCase();
-/** Additional constraint on an accepted admin, never a source of team access. */
-export function canAddAdminDirectly(team: TeamDefinition, email: string, userId?: string): boolean {
-  return !!userId && team.ownerUserId === userId && email === 'allen@aglit.ai' &&
-    teamOwnerEmail(team) === email;
-}
-
 function migrateTeamRoles(policy: TeamPolicy, team: TeamDefinition): boolean {
   if (policy.roleVersion === 1) return false;
   policy.roleVersion = 1;
@@ -581,7 +574,7 @@ export function applyTeamOperation(
   const value = normalizedEmail(op.value ?? '');
   // A team that turned on its allowed emails and domains admits only those
   // people, whether they join through the link or are invited directly.
-  if ((op.action === 'invite' || op.action === 'add_admin') && inviteLink.enabled && inviteLink.patterns.length > 0 &&
+  if (op.action === 'invite' && inviteLink.enabled && inviteLink.patterns.length > 0 &&
       singleEmail(value) && !inviteLink.patterns.includes(value) &&
       !inviteLink.patterns.includes(value.slice(value.lastIndexOf('@'))))
     throw new TeamPolicyError(
@@ -657,22 +650,6 @@ export function applyTeamOperation(
     throw new TeamPolicyError('Access changed. Refresh and review the latest policy.', 409);
   if (!singleEmail(value)) throw new TeamPolicyError('A single email address is required', 400);
   let target = policy.members.find(entry => entry.email === value);
-  if (op.action === 'add_admin') {
-    // The human owner explicitly grants membership. Never consume an invitation,
-    // reactivate a removed address or promote an existing member through this path.
-    if (!canAddAdminDirectly(team, email, op.actorUserId))
-      throw new TeamPolicyError('Direct Admin access is unavailable for this account.');
-    if (op.expectedRevision === undefined || op.role !== 'team_admin')
-      throw new TeamPolicyError('Current revision and Admin role required', 400);
-    if (target || policy.invitationRequests?.some(request => request.email === value && request.status === 'pending'))
-      throw new TeamPolicyError('This address already has a team record. Review it in Members.', 409);
-    if (policy.members.length >= 250) throw new TeamPolicyError('Team member limit reached', 409);
-    policy.members.push({
-      email: value, role: 'team_admin', status: 'accepted', invitedBy: email,
-      acceptedAt: new Date(now).toISOString(),
-    });
-    return policy;
-  }
   if (op.action === 'set_role') {
     if (op.expectedRevision === undefined || !isTeamRole(op.role))
       throw new TeamPolicyError('Current revision and valid role required', 400);
@@ -1229,7 +1206,7 @@ export class TeamAccessState {
           const eligibleMembers = new Set(policy.members.filter(hasAcceptedTeamAccess).map(entry => entry.email));
           for (const squad of policy.squads) squad.memberEmails = squad.memberEmails.filter(email => eligibleMembers.has(email));
         }
-        if (['invite', 'add_admin', 'revoke', 'leave', 'decline', 'retry_invitation', 'resend_invitation', 'save_squad', 'delete_squad', 'update_invite_link', 'update_autopilot', 'accept', 'set_role'].includes(operation.action) && before !== JSON.stringify(policy))
+        if (['invite', 'revoke', 'leave', 'decline', 'retry_invitation', 'resend_invitation', 'save_squad', 'delete_squad', 'update_invite_link', 'update_autopilot', 'accept', 'set_role'].includes(operation.action) && before !== JSON.stringify(policy))
           await transaction.put(`access-audit:v1:${crypto.randomUUID()}`, {
             action: operation.action, actor: normalizedEmail(operation.email), at: new Date().toISOString(),
             previousPolicy: before ? JSON.parse(before) : null, nextPolicy: structuredClone(policy),
@@ -1271,15 +1248,12 @@ export class TeamAccessState {
         const changed = priorInvitation !== pendingInvitation();
         const approvedInvite = target && ['invite', 'approve_invite', 'retry_invitation', 'resend_invitation'].includes(operation.action) &&
           policy.members.some(member => member.email === normalizedEmail(operation.email) && member.role === 'team_admin' && member.status === 'accepted') && pendingInvitation();
-        // Reserve first sign-in just like a new invitation, without creating a
-        // pending invite, sending mail, or generating an acceptance notification.
-        const reserveAccount = approvedInvite || operation.action === 'add_admin';
         const directory: DirectoryProjection | undefined = directoryActions.has(operation.action) ? {
           revision: policy.accessRevision ?? 0,
           emails: policy.members.filter(member => member.status !== 'revoked').map(member => member.email),
         } : undefined;
         return Response.json(directory ? { result, directory } : result,
-          { headers: { ...(changed ? { 'x-invitation-changed': '1' } : {}), ...(reserveAccount ? { 'x-reserve-invited-account': '1' } : {}) } });
+          { headers: { ...(changed ? { 'x-invitation-changed': '1' } : {}), ...(approvedInvite ? { 'x-reserve-invited-account': '1' } : {}) } });
       });
     } catch (error) {
       if (error instanceof TeamPolicyError)

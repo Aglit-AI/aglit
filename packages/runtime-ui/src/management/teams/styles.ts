@@ -47,8 +47,7 @@ main header{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:st
 .team-human-invite[hidden]{display:none}
 .team-human-invite label{display:grid;min-width:0;gap:4px;font-weight:550}
 .team-human-invite select,.team-invite-link-form select{min-height:40px;max-width:100%;margin:0;border:1px solid var(--line);border-radius:8px;padding:8px 12px;background:var(--surface);color:var(--ink);font:inherit}
-.team-invite-actions{grid-column:1/-1;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}
-.team-invite-actions button{margin:0}
+.team-human-invite button{grid-column:1/-1;justify-self:end}
 .team-invite-grant{line-height:1.5;color:var(--ink);overflow-wrap:anywhere}
 .team-invite-link-share .team-invite-grant{flex-basis:100%;margin:0}
 @container team-humans (max-width:28rem){
