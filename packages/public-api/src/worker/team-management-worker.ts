@@ -8,7 +8,7 @@ import { accountTeamDirectory, accountTeams, defaultAccountTeam, registeredTeamI
 import { teamEnrollmentOwner } from './team-access-catalog-shared';
 import { globalRemoteDeviceKey } from './global-device-registration-key';
 import {
-  isIndividualEmail, MAX_TEAM_POOL_ACCOUNTS, requestTeamAccountPool, requestTeamPolicy, requestTeamTaskIds, TeamPolicyError,
+  canAddAdminDirectly, isIndividualEmail, MAX_TEAM_POOL_ACCOUNTS, requestTeamAccountPool, requestTeamPolicy, requestTeamTaskIds, TeamPolicyError,
   defaultTeamInviteLinkPolicy, type TeamAccountPoolReference, type TeamPolicyView,
 } from './team-access-state';
 import type { TeamNotificationMembershipEnv } from './team-notification-recipient-policy';
@@ -68,6 +68,7 @@ async function inspect(env: TeamViewEnv, team: TeamDefinition, email: string, us
     canLeave: !policy.canManage,
     emailDeliveryAvailable: hasGmailSendCredentials(env),
     canManageDevices: policy.canManage && team.ownerUserId === userId,
+    canAddAdminDirectly: policy.canManage && canAddAdminDirectly(team, email, userId),
     autopilotEnabled: policy.autopilotEnabled === true,
     ...(team.managerDeviceId ? { managerDeviceId: team.managerDeviceId } : {}),
     teamId: team.teamId, teamName: team.teamName, revision: policy.accessRevision ?? 0,
@@ -198,7 +199,7 @@ teamManagementApp.get('/api/team/access', async c => {
   return c.json({
     humanSession,
     teams: humanSession ? teams : teams.map(({ inviteLink: _inviteLink, ...team }) =>
-      ({ ...team, canManage: false, canManageDevices: false, canLeave: false })),
+      ({ ...team, canManage: false, canManageDevices: false, canAddAdminDirectly: false, canLeave: false })),
     partial,
     coverage: 'account_teams' as const,
   });
@@ -498,7 +499,8 @@ teamManagementApp.post('/api/team/access', async c => {
     if (!moved) return c.json({ error: 'This computer manages its current team, is already here, or its team changed. Refresh and try again.' }, 409);
     return c.json(await inspect(c.env, moved, actor.email, actor.userId));
   }
-  const allowed = (body?.action === 'set_role' || body?.action === 'invite') && isTeamRole(body.role)
+  const allowed = ((body?.action === 'set_role' || body?.action === 'invite') && isTeamRole(body.role)) ||
+    (body?.action === 'add_admin' && body.role === 'team_admin')
     ? ['action', 'teamId', 'expectedRevision', 'email', 'role']
     : ['invite', 'resend_invitation', 'retry_invitation', 'revoke'].includes(String(body?.action))
       ? ['action', 'teamId', 'expectedRevision', 'email'] : [];
@@ -511,9 +513,10 @@ teamManagementApp.post('/api/team/access', async c => {
   const team = await teamDefinition(c.env, body.teamId);
   if (!team) return c.json({ error: 'Team scope unavailable' }, 403);
   // Read permission never authorizes writes; the durable policy rechecks admin membership.
-  await requestTeamPolicy(c.env, team, { action: body.action as 'invite' | 'resend_invitation' | 'retry_invitation' | 'revoke' | 'set_role',
+  await requestTeamPolicy(c.env, team, { action: body.action as 'invite' | 'add_admin' | 'resend_invitation' | 'retry_invitation' | 'revoke' | 'set_role',
     email: actor.email, expectedRevision: body.expectedRevision as number,
     value: (body.email as string).trim().toLowerCase(),
+    ...(body.action === 'add_admin' ? { actorUserId: actor.userId } : {}),
     ...(isTeamRole(body.role) ? { role: body.role } : {}),
   });
   let invitationWarning: string | undefined;
@@ -527,7 +530,7 @@ teamManagementApp.post('/api/team/access', async c => {
       invitationWarning = 'Invitation saved, but email delivery could not finish. Refresh to check its status before trying again.';
     }
   }
-  if (body.action === 'revoke') {
+  if (body.action === 'revoke' || body.action === 'add_admin') {
     const { syncTeamNotificationMembership } = await import('./team-notification-recipient-policy');
     await syncTeamNotificationMembership(c.env, team, (body.email as string).trim().toLowerCase());
   }

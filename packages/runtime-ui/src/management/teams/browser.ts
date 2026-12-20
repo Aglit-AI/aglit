@@ -1168,13 +1168,47 @@ export async function teamManagementBrowser(management: typeof managementCompone
         save.type = 'submit';
         const notice = el('p', 'If device verification is on, they’ll need a code from a team computer.', 'muted');
         let chosen: TeamRole = DEFAULT_INVITE_ROLE;
+        const existingRecipient = (recipient: string) => team.members.find(member => member.email === recipient);
+        // A separate non-submit button keeps Enter on the normal invitation path.
+        const direct = team.canAddAdminDirectly === true && snapshot.humanSession && !snapshot.partial
+          ? action('Add admin directly', async () => {
+            const recipient = email.value.trim().toLowerCase();
+            if (sending || form.hidden || chosen !== 'team_admin' || existingRecipient(recipient) || !form.reportValidity()) return;
+            const details = el('p', recipient + ' will immediately have Admin access to ' + team.teamName +
+              ' without accepting an invitation. ' + teamRoleDescription.team_admin, 'team-invite-grant');
+            if (!await confirm('Add admin directly?', details, 'Add admin directly')) return;
+            if (sending || renderSignal.aborted || !current()) return;
+            sending = email.disabled = role.disabled = save.disabled = true;
+            message.textContent = 'Adding ' + recipient + ' as Admin…';
+            try {
+              let failure: unknown;
+              try {
+                await write({ action: 'add_admin', email: recipient, role: 'team_admin' });
+              } catch (error) {
+                if (isConfirmIdentityRequired(error)) throw error;
+                failure = error;
+              }
+              // A lost response can follow a committed grant. Verify membership without retrying.
+              if (!current() || renderSignal.aborted) return;
+              const refreshed = await load().catch(() => undefined);
+              if (!current() || (refreshed && refreshed.teamId !== team.teamId)) return;
+              const saved = refreshed?.members.find(member => member.email === recipient);
+              if (saved?.status !== 'accepted' || saved.role !== 'team_admin')
+                throw failure ?? Error('Could not confirm Admin access for ' + recipient + '. Refresh Members before trying again.');
+              message.textContent = recipient + ' is now an Admin on ' + team.teamName + '.';
+            } finally {
+              sending = email.disabled = false;
+              showGrant();
+            }
+          }) : undefined;
         const showGrant = () => {
-          const existing = team.members.find(member => member.email === email.value.trim().toLowerCase());
+          const existing = existingRecipient(email.value.trim().toLowerCase());
           const pending = existing?.status === 'pending';
           const saved = pending || existing?.status === 'accepted';
           const value = saved ? existing.role : chosen;
           role.value = value;
           role.disabled = saved;
+          if (direct) direct.hidden = Boolean(existing) || value !== 'team_admin';
           save.disabled = saved && !(pending && team.emailDeliveryAvailable);
           save.textContent = saved && !pending ? 'Already a member' :
             (pending ? 'Resend as ' : 'Invite as ') + teamRoleLabel[value];
@@ -1183,7 +1217,10 @@ export async function teamManagementBrowser(management: typeof managementCompone
         };
         role.onchange = () => { if (isTeamRole(role.value)) chosen = role.value; showGrant(); };
         email.oninput = showGrant;
-        append(form, address, roleLabel, detail, notice, save);
+        const actions = el('div', undefined, 'team-invite-actions');
+        if (direct) append(actions, direct);
+        append(actions, save);
+        append(form, address, roleLabel, detail, notice, actions);
         append(people, form);
         let suggestedEmail = '';
         invite.onclick = () => {
@@ -1207,7 +1244,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
         form.onsubmit = async event => {
           event.preventDefault();
           const recipient = email.value.trim().toLowerCase();
-          const existing = team.members.find(member => member.email === recipient);
+          const existing = existingRecipient(recipient);
           if (existing?.status === 'accepted') { message.textContent = 'This person already has team access.'; return; }
           if (existing?.status === 'pending' && !team.emailDeliveryAvailable) { message.textContent = 'This invitation is already available in Notifications → For You after sign-in.'; return; }
           if (sending) return;
@@ -1216,10 +1253,15 @@ export async function teamManagementBrowser(management: typeof managementCompone
           if (selected === 'team_admin' && !pending &&
               !await confirm('Invite ' + recipient + ' as Admin?', el('p', teamRoleDescription.team_admin), 'Invite as Admin')) return;
           email.disabled = role.disabled = save.disabled = true;
+          if (direct) direct.disabled = true;
           save.textContent = 'Sending…';
           try {
             await sendInvitation(recipient, pending ? 'resend_invitation' : 'invite', selected);
-          } finally { email.disabled = false; showGrant(); }
+          } finally {
+            email.disabled = false;
+            if (direct) direct.disabled = false;
+            showGrant();
+          }
         };
       }
       const tableWrap = el('div'); tableWrap.className = 'access-table-wrap';

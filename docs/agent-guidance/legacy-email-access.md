@@ -12,4 +12,6 @@ Restore intended access through the existing invitation and acceptance flow:
 
 The revision-bound management API is `POST /api/team/access` with `action: "invite"`, `teamId`, `expectedRevision`, and `email`. Recipient acceptance is `POST /api/companies/teams/:teamId/accept` with an empty body, authenticated as the invited recipient. The server rechecks administrator authority and the recipient's explicit invitation.
 
+For a new address only, the signed-in owner `allen@aglit.ai` can choose **Invite person → Admin → Add admin directly** on a team they own and administer. Confirm the exact address and team. This separate revision-bound `add_admin` action records an audited active membership without sending an invitation. The recipient signs in with that verified address. Device verification still follows the team's security settings. Existing invitations, revoked memberships, and role changes use the normal controls.
+
 App Review account instructions are maintained in [the internal App Review README](../app-review/README.md). Do not recreate accounts, grant database access directly, restore retired rules, or bypass pending or revoked membership. An intentionally empty account must remain without team devices unless separately invited.
