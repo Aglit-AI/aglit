@@ -58,8 +58,12 @@ export function readCustomerWindowsNativeFacts():Promise<CustomerWindowsNativeFa
 async function queryCustomerWindowsNativeFacts(): Promise<CustomerWindowsNativeFacts> {
   const raw = await new Promise<string>((resolve, reject) => {
     execFile(customerWindowsPowerShell(), ['-NoLogo', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', customerWindowsNativeProbe],
-      { timeout: 10000, maxBuffer: 4096, windowsHide: true, env: customerWindowsPowerShellEnvironment() }, (error, stdout) => error
-        ? reject(new Error('Windows capability verification unavailable')) : resolve(String(stdout)));
+      // The five CIM reads and WHP compilation can exceed ten seconds during an update.
+      { timeout: 30000, maxBuffer: 4096, windowsHide: true, env: customerWindowsPowerShellEnvironment() }, (error, stdout) => {
+        if (!error) return resolve(String(stdout));
+        reject(new Error(error.killed ? 'Windows capability verification timed out after 30 seconds'
+          : 'Windows capability verification unavailable'));
+      });
   });
   const v = JSON.parse(raw) as CustomerWindowsNativeFacts;
   if (!v || Object.keys(v).sort().join(',') !== 'build,client,firmwareVirtualization,hostBinding,hypervisorPresent,osSku,programFiles,sid,whpState,whpUsable' ||
