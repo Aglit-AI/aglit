@@ -23,7 +23,7 @@ import { openComputerUseSetupTerminal } from './computer-use-setup-terminal';
 import { executeComputerUseControl, COMPUTER_USE_CONTROL_PATH } from '../api/src/services/sdk/computer-use-control';
 import { configureSourceDevelopmentSdkOperator, isSourceDevelopmentSdkRuntime } from '../api/source-development-sdk-operator';
 import { mountSourceDevelopmentModelCatalog } from '../api/source-development-model-catalog';
-import { runtimeApiAuthorization } from '../api/src/middleware/local-sdk-http-authorization';
+import { localApiPrefixAuthorization, runtimeApiAuthorization } from '../api/src/middleware/local-sdk-http-authorization';
 import { admitLocalSdkVoiceUpgrade } from '../api/src/middleware/local-sdk-voice-authorization';
 import { createCustomerGuestConsoleRouter } from '../api/src/routers/customer-guest-console-router';
 import { isProviderMediaFanoutEnabled } from '../shared/remote-media/remote-media-transport-policy';
@@ -8541,6 +8541,8 @@ async function initializeServices() {
       expressApp.use(express.urlencoded({ extended: true, limit: '50mb' }));
       // Match standalone guest admission before all local HTTP routers. IPC remains separate.
       expressApp.use(runtimeApiAuthorization);
+      // Settings, security and account routes need the local SDK credential, declared or not.
+      expressApp.use(localApiPrefixAuthorization);
       expressApp.use('/', createCustomerGuestConsoleRouter());
 
       // Log request bodies for POST/PUT requests (after body parsing) - only in debug mode

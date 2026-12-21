@@ -403,6 +403,9 @@
     get:
       operationId: getSystemSettings
       x-aglit-local-sdk-alternative: true
+      description: Local SDK credential required. The app window reads settings over IPC.
+      security:
+        - localSdkAuthorization: []
       summary: Get system settings
       tags: [System]
       responses:

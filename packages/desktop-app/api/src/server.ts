@@ -25,7 +25,7 @@ import { getAllowedLocalAppOrigins } from '@aglit-ai/types';
 
 import { bootstrapServices, type BootstrapResult } from './bootstrap';
 import { setupCSRFMiddleware } from './middleware/csrf-middleware';
-import { runtimeApiAuthorization } from './middleware/local-sdk-http-authorization';
+import { localApiPrefixAuthorization, runtimeApiAuthorization } from './middleware/local-sdk-http-authorization';
 import { admitLocalSdkVoiceUpgrade } from './middleware/local-sdk-voice-authorization';
 import { BaseRouter } from './utils/base-router';
 import { RouteRegistry } from './utils/route-registry';
@@ -429,6 +429,7 @@ export async function createApp(
 
   // OpenAPI security declarations are enforced globally before any runtime router.
   app.use(runtimeApiAuthorization);
+  app.use(localApiPrefixAuthorization);
   app.use('/', createCustomerGuestConsoleRouter());
 
   // CSRF middleware
