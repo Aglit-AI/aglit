@@ -5,7 +5,6 @@
  */
 
 import { analyticsPage } from '../../shared-ui/src/utils/analyticsPage';
-import { diagnosticMessage } from './utils/analyticsError';
 
 const DEFAULT_GA_MEASUREMENT_ID = 'G-9BD7CF7579';
 const GA_SCRIPT_ID = 'aglit-ga-script';
@@ -90,10 +89,7 @@ interface AnalyticsEvent {
 
 type AnalyticsPayload = Record<string, any>;
 
-/**
- * Redact identifying fields in string parameters. Diagnostic messages go through
- * the more restrictive diagnosticMessage boundary before either transport.
- */
+/** Replace identifying fields in string parameters; the rest of the text is kept. */
 function redactProviderErrorText(text: string | undefined): string {
   if (!text) return '';
   return text
@@ -652,25 +648,24 @@ class AnalyticsService {
     return eventName;
   }
 
-  private sanitizeForGa4(eventName: string, payload: AnalyticsPayload): AnalyticsPayload {
+  private sanitizeForGa4(_eventName: string, payload: AnalyticsPayload): AnalyticsPayload {
     const sanitized: AnalyticsPayload = { ...payload };
 
-    // The same bounded message reaches GA and the native bridge. A caller cannot
-    // bypass filtering by supplying its own message or continuation fields.
-    const causes = [payload.error_message, payload.message, payload.error_text];
-    const original = causes.find(value => typeof value === 'string' && value);
+    // Every event that carries a failure reports its text in error_message, the one error
+    // field Analytics reports can break down. The text is never dropped: it is the caller's
+    // own causes, most specific first, with only identifiers (addresses, emails, paths, ids)
+    // replaced below. A cause made only of identifiers still reports its class.
+    const causes = [payload.error_message, payload.error_text, payload.message]
+      .filter((value): value is string => typeof value === 'string' && value.trim().length > 0);
     for (const key of Object.keys(sanitized)) {
       if (/^(?:(?:error_)?message|error_text)(?:_\d+)?$|^(?:filename|call_site|stack)$/i.test(key)) {
         delete sanitized[key];
       }
     }
-    if (original) {
-      sanitized.error_class ??= analyticsErrorClass(original);
-      if (['app_handled_error', 'app_unhandled_error', 'app_unhandled_rejection', 'provider_error'].includes(eventName)) {
-        // error_message is the one error field Analytics reports can break down. A failure
-        // outside the recognized list still names its class there, never an empty value.
-        sanitized.error_message = diagnosticMessage(...causes) ?? `class: ${String(sanitized.error_class)}`;
-      }
+    if (causes.length) {
+      const text = [...new Set(causes.map(cause => cause.trim()))].join(' | ');
+      sanitized.error_class ??= analyticsErrorClass(text);
+      sanitized.error_message = redactProviderErrorText(text) ? text : `class: ${String(sanitized.error_class)}`;
     }
 
     // Free text can carry emails, URLs with tokens, file paths, names or chat content.
@@ -852,6 +847,7 @@ class AnalyticsService {
       requires_approval: options?.requiresApproval ? 1 : 0,
       is_error: options?.isError ? 1 : 0,
       error_class: analyticsErrorClass(options?.errorMessage),
+      error_message: options?.errorMessage,
     });
   }
 
@@ -1035,6 +1031,7 @@ class AnalyticsService {
       tool_execution_id: options.toolExecutionId?.slice(0, 120),
       duration_ms: options.durationMs,
       error_class: analyticsErrorClass(options.errorMessage),
+      error_message: options.errorMessage,
     });
   }
 
@@ -1111,6 +1108,7 @@ class AnalyticsService {
       tool_count: options?.toolCount,
       employee_id: options?.employeeId,
       error_class: analyticsErrorClass(options?.errorMessage),
+      error_message: options?.errorMessage,
     });
   }
 
@@ -1133,6 +1131,7 @@ class AnalyticsService {
       tunnel_provider: options?.tunnelProvider,
       employee_id: options?.employeeId,
       error_class: analyticsErrorClass(options?.errorMessage),
+      error_message: options?.errorMessage,
     });
   }
 
