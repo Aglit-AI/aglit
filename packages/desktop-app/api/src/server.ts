@@ -410,6 +410,12 @@ export async function createApp(
       credentials: true,
     })
   );
+  // The allowlist above is this server's whole CORS policy. Shared routers also serve the
+  // remote access server, which echoes any origin; they must not widen the policy here.
+  app.use((_req: Request, res: Response, next: NextFunction) => {
+    res.locals.localApiCorsPolicy = true;
+    next();
+  });
 
   // Keep the exact bytes the Worker signed, including an empty body. A JSON-typed DELETE
   // with no content parses to `{}`, and hashing that instead of the empty bytes rejected

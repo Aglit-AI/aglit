@@ -248,7 +248,11 @@ export class BaseRouter {
         ? (req as any).get('Origin')
         : (((req as any)?.headers?.origin as string | undefined) ??
           ((req as any)?.headers?.Origin as string | undefined));
-    if (origin) {
+    // The local API server already applied its origin allowlist; echoing the caller's origin
+    // here would let any website read this computer's local API responses.
+    if ((res.locals as { localApiCorsPolicy?: boolean } | undefined)?.localApiCorsPolicy) {
+      // Origin and credentials stay as the allowlist decided.
+    } else if (origin) {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Vary', 'Origin');
       res.setHeader('Access-Control-Allow-Credentials', 'true');
