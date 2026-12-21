@@ -46,7 +46,7 @@ test('failed installer saves its bounded redacted stderr in the private failure 
   const sensitive = ['password=sample-password', 'Authorization: Bearer sample-bearer',
     'api_key=sample-key', 'https://user:sample-password@example.invalid',
     'eyJfakeheader012345678901234567890.fakepayload.signature',
-    'REDACTED PRIVATE KEY'];
+    '-----BEGIN PRIVATE KEY-----\nshort-key-part\n-----END PRIVATE KEY-----'];
   const stderr = 'old output\n'.repeat(2000)+sensitive.join('\n')+'\ncodesign: bundle signature is invalid\n';
   let failure;
   try {

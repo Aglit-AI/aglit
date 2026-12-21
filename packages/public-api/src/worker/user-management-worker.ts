@@ -958,7 +958,8 @@ function base64urlEncode(input: string | Uint8Array): string {
 async function importAPNsKey(pemKey: string): Promise<CryptoKey> {
   // Remove PEM headers and whitespace
   const pemContents = pemKey
-    .replace(/REDACTED PRIVATE KEY/, '')
+    .replace(/-{5}BEGIN PRIVATE KEY-{5}/, '')
+    .replace(/-{5}END PRIVATE KEY-{5}/, '')
     .replace(/\s/g, '');
 
   // Decode base64 to ArrayBuffer
@@ -1225,7 +1226,8 @@ const resolveFcmServiceAccount = (env: Env): FcmServiceAccount | null => {
 
 async function importServiceAccountKey(privateKeyPem: string): Promise<CryptoKey> {
   const pemContents = privateKeyPem
-    .replace(/REDACTED PRIVATE KEY/, '')
+    .replace(/-{5}BEGIN PRIVATE KEY-{5}/, '')
+    .replace(/-{5}END PRIVATE KEY-{5}/, '')
     .replace(/\s/g, '');
 
   const binaryString = atob(pemContents);

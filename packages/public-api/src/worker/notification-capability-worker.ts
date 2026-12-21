@@ -30,7 +30,7 @@ const importIdentityPrivateKey = async (env: NotificationWorkerEnv): Promise<Cry
     if (!material) throw new Error('Notification worker identity is not configured');
     const normalized = material.includes('BEGIN PRIVATE KEY')
       ? material
-          .replace(/REDACTED PRIVATE KEY/g, '')
+          .replace(/-{5}BEGIN PRIVATE KEY-{5}|-{5}END PRIVATE KEY-{5}/g, '')
           .replace(/\s/g, '')
       : material.replace(/\s/g, '');
     const binary = atob(normalized);

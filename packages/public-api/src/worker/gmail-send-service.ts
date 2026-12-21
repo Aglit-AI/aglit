@@ -43,7 +43,8 @@ const base64urlEncode = (input: string | Uint8Array): string => {
 
 const pemToPkcs8Buffer = (pemKey: string): ArrayBuffer => {
   const pemContents = pemKey
-    .replace(/REDACTED PRIVATE KEY/, '')
+    .replace(/-{5}BEGIN PRIVATE KEY-{5}/, '')
+    .replace(/-{5}END PRIVATE KEY-{5}/, '')
     .replace(/\\n/g, '\n')
     .replace(/\s/g, '');
   const binaryString = atob(pemContents);
