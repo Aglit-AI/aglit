@@ -115,9 +115,16 @@ async function pipeline<T>(device: Device, action: string, args: Json = {}, sign
     x_aglit_ai_tool_reason: 'Operate employee pipeline' } as Parameters<typeof executeTool>[0]);
   signal?.throwIfAborted(); assertScope(device.deviceId, expectedEpoch);
   if (identity !== client.scopeIdentity()) throw Error('Employee access changed. Refresh to retry.');
-  if (!result.success || result.isError || result.deferred) throw Error(result.error || 'Pipeline operation could not be confirmed. Inspect saved state.');
+  if (!result.success || result.isError || result.deferred) {
+    // A computer that answered with a refusal (not the owner, no access) is reachable: keep its
+    // own reason so the view never reports it as a connectivity failure.
+    const refusal = result.raw !== undefined || result.httpStatus === 401 || result.httpStatus === 403 ||
+      /\b(?:owner|permission|forbidden|not authori[sz]ed)\b/i.test(result.error ?? '');
+    throw Object.assign(Error(result.error || 'Pipeline operation could not be confirmed. Inspect saved state.'),
+      { refusal, httpStatus: result.httpStatus, code: result.code });
+  }
   if (action === 'list' && (result.data as Json | undefined)?.projectId !== projectScope.projectId)
-    throw Error('Update Aglit on this computer to view pipelines for the selected project.');
+    throw Object.assign(Error('Update Aglit on this computer to view pipelines for the selected project.'), { refusal: true });
   return result.data as T;
 }
 const id = (device: Device, pipeline: Json) => 'device:' + device.deviceId + ':' + pipeline.id;
@@ -313,9 +320,25 @@ async function aggregate(options?: RefreshOptions) {
         }
       }
       if ([...counts.values()].some(count => count > 1)) failures.push('Pipeline controller ownership is ambiguous. Refresh before operating.');
-      if (responses.some(response => response.status === 'rejected')) failures.push('Some Pipeline computers could not be reached.');
+      // Report each refusal with the computer's own reason; only unanswered reads are unreachable.
+      const refused = new Map<string, string[]>();
+      let unreachable = false;
+      responses.forEach((response, index) => {
+        if (response.status !== 'rejected') return;
+        const device = current.devices[index];
+        const error = response.reason as (Error & { refusal?: boolean; httpStatus?: number; code?: string }) | undefined;
+        const reason = error instanceof Error ? error.message : String(error);
+        console.warn('[pipelines] Pipeline computer read failed', { deviceId: device.deviceId, employeeId: device.employeeId,
+          projectId: projectScope.projectId, reason, status: error?.httpStatus, code: error?.code, refusal: error?.refusal === true });
+        if (error?.refusal === true && reason) refused.set(reason, [...(refused.get(reason) ?? []), device.name || device.deviceId]);
+        else unreachable = true;
+      });
+      for (const [reason, names] of refused) failures.push(names.join(', ') + ': ' + reason);
+      if (unreachable) failures.push('Some Pipeline computers could not be reached.');
       for (const { device, result } of verified) projectCatalog(device, result, counts);
-      if (!owners.size && (failures.length || verified.some(({ result }) => result.notice || result.pipelines.length)))
+      // Refusals are answers: don't ask the user to wait for a controller to "connect".
+      const onlyRefused = refused.size > 0 && !unreachable && failures.length === refused.size;
+      if (!owners.size && ((failures.length && !onlyRefused) || verified.some(({ result }) => result.notice || result.pipelines.length)))
         notice = 'The active Pipeline controller could not be confirmed. Retry when it is connected.';
     } catch (error) {
       if (signal.aborted || !accepting || epoch !== aggregateEpoch) return;

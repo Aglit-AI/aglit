@@ -18,7 +18,7 @@ import { pipelineNotices, type OperationalPipeline } from './operationalNotices'
 import { collectBlockedPipelines } from './blockedPipelines';
 
 type Computer = { deviceId: string; employeeId: string; name: string };
-type Project = Computer & { id: string; key: string; projectName: string; path: string; pipelineComputers: Computer[] };
+type Project = Computer & { id: string; key: string; projectName: string; path: string; pipelineComputers: Computer[]; follower?: boolean };
 type PipelineStepTarget = { pipelineId: string; runId: string; stage: string; releaseComputer?: Computer };
 type StepRow = PipelineStepTarget & { key: string; title: string; outcome: 'succeeded' | 'failed' | 'running' | 'waiting';
   detail?: string; commit?: string; at?: string; deviceId: string; computer: string };
@@ -49,13 +49,26 @@ function useDeployProjects(live = true, observeOnly = false) {
     enabled: live && canLoadRegistry, staleTime: 60_000, retry: false,
     refetchInterval: retryFailedCatalog,
     queryFn: async ({ signal }) => {
-      const catalog = await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.GET_ACCOUNT_FOLDER_CATALOG, {
-        input: {}, cache: 'no-store', signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
-      });
-      return catalog.groups.filter(group => group.enabled && !group.deleted && isVisibleProjectDirectory(group.name));
+      try {
+        const catalog = await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.GET_ACCOUNT_FOLDER_CATALOG, {
+          input: {}, cache: 'no-store', signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+        });
+        return { groups: catalog.groups.filter(group => group.enabled && !group.deleted && isVisibleProjectDirectory(group.name)),
+          memberView: false };
+      } catch (error) {
+        const status = (error as { status?: unknown } | null)?.status;
+        const reason = error instanceof Error ? error.message : String(error);
+        console.warn('[releases] Registered project catalog unavailable', { reason, status, account, identity: identity.key });
+        // The account catalog is the source owner's view: computers refuse it (403) to a team
+        // member who doesn't own them. List the team projects each computer grants this
+        // account instead, as the Projects picker does (get_team_projects).
+        if (status === 403 || /original owner required|account projects unavailable|\(403\)/i.test(reason)) return { groups: [], memberView: true };
+        throw error;
+      }
     },
   });
-  const groups = registry.data ?? [];
+  const groups = registry.data?.groups ?? [];
+  const memberView = registry.data?.memberView === true;
   const computers = [...new Map([...groups.map(({ source }) => ({
     deviceId: source.device_id, employeeId: source.employee_id,
     name: devices.find(device => device.deviceId === source.device_id)?.deviceName?.trim() || source.device_id })),
@@ -68,9 +81,9 @@ function useDeployProjects(live = true, observeOnly = false) {
 
   // Only the registered source can supply a project path. Pipeline ownership
   // is independent, so the inventory below still checks every computer.
-  const sources = computers.filter(isSource);
+  const sources = memberView ? computers : computers.filter(isSource);
   const catalogs = useQueries({ queries: sources.map(computer => ({
-    queryKey: ['deploys-projects', identity.key, account, computer.deviceId, computer.employeeId],
+    queryKey: ['deploys-projects', identity.key, account, computer.deviceId, computer.employeeId, memberView],
     enabled, staleTime: 60_000, retry: false,
     refetchInterval: retryFailedCatalog,
     queryFn: async (): Promise<Project[]> => {
@@ -78,22 +91,33 @@ function useDeployProjects(live = true, observeOnly = false) {
         'Load projects for Releases', hidden(computer));
       const data = result.data as { team_projects?: unknown; sync_unavailable?: boolean } | undefined;
       if (!result.success || result.isError || result.deferred || !Array.isArray(data?.team_projects) || data.sync_unavailable) {
-        throw new Error('Project catalog unavailable');
+        const reason = result.error || (data?.sync_unavailable ? 'Project sync is unavailable' : 'Project catalog unavailable');
+        console.warn('[releases] Project catalog unavailable', { reason, status: result.httpStatus, code: result.code,
+          deviceId: computer.deviceId, employeeId: computer.employeeId, memberView });
+        throw new Error(reason);
       }
       const listed = data.team_projects as Array<Record<string, unknown>>;
       return listed.flatMap(project => {
-        const path = typeof project.mountedPath === 'string' ? project.mountedPath : project.requires_mount ? undefined : project.path;
+        // A member has no owner catalog naming each project's source, so a computer that
+        // follows the project lists it too; its pipelines are read by project id.
+        const path = typeof project.mountedPath === 'string' ? project.mountedPath
+          : project.requires_mount && !memberView ? undefined : project.path;
         return project.enabled === true && typeof project.id === 'string' && typeof project.name === 'string' &&
           typeof path === 'string' && path && isVisibleProjectDirectory(path, project.name) &&
           isVisibleRegisteredProject({id: project.id, name: project.name, path, hidden: project.hidden === true, kind: typeof project.kind === 'string' ? project.kind : undefined}) &&
           (typeof project.path !== 'string' || isVisibleProjectDirectory(project.path))
-          ? [{ ...computer, id: project.id, key: `${computer.deviceId}:${path}`, projectName: project.name, path, pipelineComputers: [computer] }] : [];
+          ? [{ ...computer, id: project.id, key: `${computer.deviceId}:${path}`, projectName: project.name, path, pipelineComputers: [computer],
+            ...(project.requires_mount && typeof project.mountedPath !== 'string' ? { follower: true } : {}) }] : [];
       });
     },
   })) });
   const replicas = catalogs.flatMap(query => query.isError && !observeOnly ? [] : query.data ?? []);
-  const projects = replicas.filter(project => groups.some(group =>
-    group.id === project.id && group.source.device_id === project.deviceId && group.source.employee_id === project.employeeId))
+  const projects = (memberView
+    // One entry per project, preferring a computer that holds it locally over a follower.
+    ? [...new Map([...replicas].sort((a, b) => Number(b.follower === true) - Number(a.follower === true))
+      .map(project => [project.id, project])).values()]
+    : replicas.filter(project => groups.some(group =>
+      group.id === project.id && group.source.device_id === project.deviceId && group.source.employee_id === project.employeeId)))
     .map(project => ({ ...project, pipelineComputers: computers }));
   const loadingProjects = (registry.isPending && registry.fetchStatus !== 'idle')
     || catalogs.some(query => query.isPending && query.fetchStatus !== 'idle');
@@ -123,7 +147,10 @@ function pipelineInventory(project: Project, identityKey: unknown, account: unkn
           admissionHolds?: { repositoryId: string; reason: string }[]; permissions?: { manage?: boolean } } | undefined;
         if (!result.success || result.isError || result.deferred || data?.projectId !== project.id ||
           data.deviceId !== computer.deviceId || !Array.isArray(data.pipelines)) {
-          throw new Error('Pipeline history unavailable');
+          const reason = result.success ? 'Pipeline history unavailable' : result.error || 'Pipeline history unavailable';
+          console.warn('[releases] Pipeline history unavailable', { reason, status: result.httpStatus, code: result.code,
+            deviceId: computer.deviceId, employeeId: computer.employeeId, projectId: project.id });
+          throw new Error(reason);
         }
         if (data.notice) {
           // A former controller retains its history. Never show it or give it
@@ -141,7 +168,11 @@ function pipelineInventory(project: Project, identityKey: unknown, account: unkn
       }));
       signal.throwIfAborted();
       const available = results.flatMap(result => result.status === 'fulfilled' ? result.value : []);
-      if (results.every(result => result.status === 'rejected')) throw new Error('Pipeline history unavailable');
+      if (results.every(result => result.status === 'rejected')) {
+        const reasons = [...new Set(results.map(result => result.status === 'rejected' && result.reason instanceof Error
+          ? result.reason.message : 'Pipeline history unavailable'))];
+        throw new Error(reasons.join(' · ') || 'Pipeline history unavailable');
+      }
       // Retained source catalogs may be held after a controller handoff.
       // Prefer the active device without changing either device's holds.
       const pipelines = new Map<string, typeof available[number]>();
@@ -328,7 +359,7 @@ export function DeploysTab({ blockedPipelines, onNavigate }: {
     .sort((a, b) => (Date.parse(b.at ?? '') || 0) - (Date.parse(a.at ?? '') || 0)).slice(0, 30);
 
   if (registry.isError) return <div className="space-y-2 py-6 text-center text-sm">
-    <p role="status">Couldn’t load registered projects.</p>
+    <p role="status">{registry.error?.message ? `Couldn’t load registered projects: ${registry.error.message}` : 'Couldn’t load registered projects.'}</p>
     <button type="button" className="min-h-11 rounded-lg px-3 underline disabled:opacity-50" disabled={registry.isFetching}
       onClick={() => void registry.refetch()}>{registry.isFetching ? 'Retrying…' : 'Retry'}</button>
   </div>;
@@ -354,7 +385,8 @@ export function DeploysTab({ blockedPipelines, onNavigate }: {
         failures={[{ query: { isFetching: history.isFetching, refetch: retryHistory } }]}
         computers={history.data.failedComputers} />}
     <section aria-label="Pipeline steps">
-      {selected && history.isError && <DeploysReadError label="Pipeline steps unavailable" failures={[{ query: history }]} />}
+      {selected && history.isError && <DeploysReadError label={history.error?.message && history.error.message !== 'Pipeline history unavailable'
+        ? `Pipeline steps unavailable: ${history.error.message.replace(/\.$/, '')}` : 'Pipeline steps unavailable'} failures={[{ query: history }]} />}
       {selected && !steps.length && !history.isError && !history.data?.unavailable && <p className="py-8 text-center text-sm text-[var(--aglit-color-secondary)]">
         {history.isPending ? 'Loading steps…' : 'No Pipeline steps yet.'}</p>}
       {selected && steps.map(step => <a key={step.key} href={projectUrl(selected, 'pipelines', step)}
