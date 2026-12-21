@@ -1321,7 +1321,6 @@ class SessionEventsManager {
 
     // Track provider errors in Google Analytics
     if (normalizedType && PROVIDER_ERROR_EVENT_TYPES.has(normalizedType)) {
-      finishChatTiming(sessionId, 'unhealthy');
       const eventData = (event as Record<string, unknown>).data as
         | Record<string, unknown>
         | undefined;
@@ -1401,6 +1400,8 @@ class SessionEventsManager {
         asNumber(details?.status) ||
         asNumber(details?.statusCode) ||
         asNumber(details?.httpStatus);
+      finishChatTiming(sessionId, 'unhealthy',
+        message || detail || errorReason || errorCode || (errorStatus ? `status ${errorStatus}` : normalizedType));
 
       // Calculate session duration and message count from stored events
       const sessionStartTime =
