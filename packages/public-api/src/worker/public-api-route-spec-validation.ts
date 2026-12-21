@@ -1,4 +1,5 @@
 import { PUBLIC_API_SCHEMA_ROUTE_DEFINITIONS } from '@aglit-ai/types/generated/public-api-types';
+import { hasEditionFeature } from '../../../edition-spi/index.js';
 
 type RouteLike = {
   method: string;
@@ -54,6 +55,21 @@ const buildExpectedRouteKeysForTarget = (target: 'root' | 'api'): Set<string> =>
   return expected;
 };
 
+/**
+ * Team routes marked `x-aglit-edition: ee` that a core build may leave
+ * unregistered. With the team edition registered, every spec route must be
+ * served. A core build that still serves them is accepted as well.
+ */
+const buildOptionalEditionRouteKeys = (): Set<string> => {
+  const optional = new Set<string>();
+  if (hasEditionFeature('teams')) return optional;
+  for (const route of PUBLIC_API_SCHEMA_ROUTE_DEFINITIONS) {
+    if (!('edition' in route) || route.edition !== 'ee') continue;
+    for (const method of route.methods) optional.add(normalizeRouteKey(method, route.externalPath));
+  }
+  return optional;
+};
+
 const collectRegisteredRouteKeys = (config: RouteValidationConfig): Set<string> => {
   const registered = new Set<string>();
   for (const route of config.routes) {
@@ -93,8 +109,9 @@ export const validatePublicApiRouteSpecCoverage = (options: {
     }
   }
 
+  const optionalRouteKeys = buildOptionalEditionRouteKeys();
   const missingRouteKeys = Array.from(expectedRouteKeys).filter(
-    routeKey => !registeredRouteKeys.has(routeKey)
+    routeKey => !registeredRouteKeys.has(routeKey) && !optionalRouteKeys.has(routeKey)
   );
 
   if (unexpectedRouteKeys.length === 0 && missingRouteKeys.length === 0) {

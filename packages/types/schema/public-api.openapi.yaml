@@ -11,6 +11,8 @@ info:
     origin-relative to preserve the browser origin across proxies; login validates credentials
     and syncs the session cookie before returning to that route. API requests retain
     401 JSON and authorization denials retain 403; route identifiers never grant access.
+    Paths marked `x-aglit-edition: ee` are team features served by the ee/ edition;
+    a core build may leave them unregistered. The mark changes no request or response.
 servers:
   - url: https://console.aglit.ai
     description: Production public API origin
@@ -1269,6 +1271,7 @@ paths:
         '409': { description: Request mismatch or expired request }
         '503': { description: Durable recovery queue unavailable }
   /api/companies/email-access:
+    x-aglit-edition: ee
     post:
       operationId: check_managed_employee_email_access
       summary: Check personal-owner or accepted-team email access using a signed registered-device principal
@@ -1460,6 +1463,7 @@ paths:
         '403': { description: Accepted team administrator required }
         '503': { description: Consistent storage unavailable }
   /api/companies/me/team-invitations:
+    x-aglit-edition: ee
     get:
       operationId: get_my_team_invitations
       summary: List the authenticated account's explicit invitations and memberships
@@ -1479,6 +1483,7 @@ paths:
         '401': { description: Authentication required }
         '503': { description: Consistent storage unavailable }
   /api/companies/teams/{teamId}/invitation:
+    x-aglit-edition: ee
     get:
       operationId: preview_team_invitation
       summary: Preview an explicit invitation or a matching shared link for this signed-in account
@@ -1553,6 +1558,7 @@ paths:
         '403': { description: Current signed team device and team administrator required }
         '409': { description: Request expired or team settings changed }
   /api/companies/teams/{teamId}/invite-link-request:
+    x-aglit-edition: ee
     post:
       operationId: request_team_invite_link
       summary: Authorize a revision-bound invite-link change as a current team administrator
@@ -1617,6 +1623,7 @@ paths:
         '409': { description: Policy revision changed or request expired }
         '503': { description: Consistent storage unavailable }
   /api/companies/teams/{teamId}/accept:
+    x-aglit-edition: ee
     parameters:
       - { name: teamId, in: path, required: true, schema: { type: string } }
     post:
@@ -1642,6 +1649,7 @@ paths:
         '409': { description: Review the updated invitation before accepting }
         '503': { description: Consistent storage unavailable }
   /api/companies/teams/{teamId}/reject:
+    x-aglit-edition: ee
     parameters:
       - { name: teamId, in: path, required: true, schema: { type: string } }
     post:
@@ -2528,6 +2536,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/GenericObject'
   /api/companies/aglits/proposals:
+    x-aglit-edition: ee
     get:
       operationId: get_api_companies_aglits_proposals
       summary: GET /api/companies/aglits/proposals
@@ -2551,6 +2560,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/GenericObject'
   /api/companies/aglits/proposals/{proposalId}/approve:
+    x-aglit-edition: ee
     post:
       operationId: post_api_companies_aglits_proposals_proposalId_approve
       summary: POST /api/companies/aglits/proposals/{proposalId}/approve
@@ -2570,6 +2580,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/GenericObject'
   /api/companies/aglits/proposals/{proposalId}/reject:
+    x-aglit-edition: ee
     post:
       operationId: post_api_companies_aglits_proposals_proposalId_reject
       summary: POST /api/companies/aglits/proposals/{proposalId}/reject
@@ -2589,6 +2600,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/GenericObject'
   /api/companies/join-options:
+    x-aglit-edition: ee
     get:
       operationId: get_api_companies_join_options
       summary: GET /api/companies/join-options
@@ -2601,6 +2613,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/GenericObject'
   /api/companies/join-requests:
+    x-aglit-edition: ee
     get:
       operationId: get_api_companies_join_requests
       summary: GET /api/companies/join-requests
@@ -2624,6 +2637,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/GenericObject'
   /api/companies/join-requests/{requestId}/approve:
+    x-aglit-edition: ee
     post:
       operationId: post_api_companies_join_requests_requestId_approve
       summary: POST /api/companies/join-requests/{requestId}/approve
@@ -2642,6 +2656,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/GenericObject'
   /api/companies/join-requests/{requestId}/reject:
+    x-aglit-edition: ee
     post:
       operationId: post_api_companies_join_requests_requestId_reject
       summary: POST /api/companies/join-requests/{requestId}/reject
@@ -2660,6 +2675,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/GenericObject'
   /api/companies/join-requests/pending:
+    x-aglit-edition: ee
     get:
       operationId: get_api_companies_join_requests_pending
       summary: GET /api/companies/join-requests/pending
@@ -2672,6 +2688,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/GenericObject'
   /api/companies/me/roles:
+    x-aglit-edition: ee
     get:
       operationId: get_api_companies_me_roles
       summary: GET /api/companies/me/roles
@@ -2684,6 +2701,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/PublicApiCompanyRolesResponse'
   /api/companies/members:
+    x-aglit-edition: ee
     get:
       operationId: get_api_companies_members
       summary: GET /api/companies/members
@@ -2696,6 +2714,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/GenericObject'
   /api/companies/memberships:
+    x-aglit-edition: ee
     post:
       operationId: post_api_companies_memberships
       summary: POST /api/companies/memberships
