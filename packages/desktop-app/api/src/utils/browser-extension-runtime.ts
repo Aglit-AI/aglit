@@ -37,9 +37,44 @@ type Connection = Awaited<ReturnType<typeof sourceHost.resolveConnection>>;
  * the directory, record, pipe and Chrome signature with four synchronous
  * PowerShell runs: 2.5 to 3.6 seconds on Eglit, longer in a VM. On the caller's
  * thread that froze chats, streams and the relay for every new browser session.
- * A worker runs the same checks and returns the same result or reason. */
+ * A worker runs the same checks and returns the same result or reason.
+ *
+ * The tray asks every refresh and each chat asks again, so an idle Windows
+ * computer ran these four processes about every twenty seconds. A verified
+ * connection is reused for five minutes while its record is the same file with
+ * the same size, mtime and ctime (new content or a new ACL moves one of them),
+ * holds the same token, and both its native host and Chrome are still running.
+ * Anything else runs the full verification again. */
+const WINDOWS_CONNECTION_REUSE_MS = 300_000;
+let verifiedConnection: { stamp: string; connection: Connection; at: number } | undefined;
+const connectionRecord = (profile: string) => path.join(profile, 'open-browser-use', 'connection.json');
+function connectionRecordStamp(profile: string): string | undefined {
+  try {
+    const stat = fs.lstatSync(connectionRecord(profile));
+    return stat.isFile() ? JSON.stringify([stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs]) : undefined;
+  } catch { return undefined; }
+}
+function processRunning(pid: unknown): boolean {
+  if (!Number.isSafeInteger(pid) || Number(pid) <= 0) return false;
+  try { process.kill(Number(pid), 0); return true; } catch { return false; }
+}
+function reusableConnection(profile: string): Connection | undefined {
+  const held = verifiedConnection;
+  if (!held) return undefined;
+  const age = Date.now() - held.at;
+  if (age < 0 || age >= WINDOWS_CONNECTION_REUSE_MS || connectionRecordStamp(profile) !== held.stamp) return undefined;
+  try {
+    const value = JSON.parse(fs.readFileSync(connectionRecord(profile), 'utf8')) as { token?: unknown; pid?: unknown; browserPid?: unknown };
+    return value.token === held.connection.token && value.browserPid === held.connection.browser.pid &&
+      processRunning(value.pid) && processRunning(value.browserPid) ? held.connection : undefined;
+  } catch { return undefined; }
+}
 function readBrowserConnection(host: typeof sourceHost, resources: string, profile: string): Promise<Connection> {
   if (process.platform !== 'win32') return host.resolveConnection(profile);
+  const reusable = reusableConnection(profile);
+  if (reusable) return Promise.resolve(reusable);
+  verifiedConnection = undefined;
+  const stamp = connectionRecordStamp(profile);
   return new Promise((resolve, reject) => {
     const worker = new Worker(`
       const { parentPort, workerData } = require('node:worker_threads');
@@ -48,8 +83,11 @@ function readBrowserConnection(host: typeof sourceHost, resources: string, profi
         .catch(error => parentPort.postMessage({ reason: String(error && error.message || error) }));
     `, { eval: true, workerData: { host: path.join(resources, 'browser-host.cjs'), profile } });
     const stopped = () => reject(new Error('Browser connection check stopped before it finished.'));
-    worker.once('message', (value: { connection?: Connection; reason?: string }) =>
-      value.connection ? resolve(value.connection) : reject(new Error(value.reason || 'Browser connection unavailable')));
+    worker.once('message', (value: { connection?: Connection; reason?: string }) => {
+      if (!value.connection) return reject(new Error(value.reason || 'Browser connection unavailable'));
+      if (stamp && connectionRecordStamp(profile) === stamp) verifiedConnection = { stamp, connection: value.connection, at: Date.now() };
+      resolve(value.connection);
+    });
     worker.once('error', stopped);
     worker.once('exit', stopped);
   });
@@ -66,6 +104,12 @@ let browserWakeFailedAt = 0;
  * Nothing restarts either until Chrome sees a browser event, so an idle Chrome
  * stays disconnected. Start the registered extension and wait for its host
  * rather than fail the browser call. Calls share one attempt. */
+/** One verified read with no wake: status probes must not open Chrome pages. */
+export function readRegisteredBrowserConnection(): Promise<Connection> {
+  const { host, resources } = browserExtensionRuntime();
+  return readBrowserConnection(host, resources, PathManager.getUserDataPath());
+}
+
 export async function resolveBrowserConnection(): Promise<Connection> {
   const { host, resources } = browserExtensionRuntime();
   const profile = PathManager.getUserDataPath();
