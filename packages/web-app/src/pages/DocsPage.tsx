@@ -67,6 +67,24 @@ function Heading({ level, children, onJump }: {
   );
 }
 
+// Browsers break inline code after hyphens ("curl -" / "fsSL"). Keep short words whole; long ones may wrap.
+function InlineCode({ children }: { children?: ReactNode }) {
+  const parts = headingText(children).split(/(\s+)/);
+  return (
+    <code className="docs-inline-code">
+      {parts.map((part, index) => part.includes('-') && part.length <= 28
+        ? <span key={index} className="docs-nowrap">{part}</span>
+        : part)}
+    </code>
+  );
+}
+
+// README links that only resolve beside the file on GitHub or npm.
+function guideHref(href: string | undefined) {
+  if (href === './LICENSE') return 'https://www.apache.org/licenses/LICENSE-2.0';
+  return href?.replace(/^https:\/\/aglit\.ai(?=\/)/, WEBSITE_ORIGIN);
+}
+
 function CodeBlock({ children }: { children?: ReactNode }) {
   const preRef = useRef<HTMLPreElement>(null);
   const [status, setStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
@@ -112,9 +130,10 @@ const DocsArticle = memo(function DocsArticle({ onJump: jumpTo }: { onJump: Jump
     ol: ({ children }) => <ol className="docs-list docs-list-numbers">{children}</ol>,
     blockquote: ({ children }) => <blockquote className="docs-callout">{children}</blockquote>,
     pre: ({ children }) => <CodeBlock>{children}</CodeBlock>,
-    code: ({ className, children }) => (
-      <code className={className ?? 'docs-inline-code'}>{children}</code>
-    ),
+    // Fences without a language also arrive here without a class; the pre styles reset them.
+    code: ({ className, children }) => className
+      ? <code className={className}>{children}</code>
+      : <InlineCode>{children}</InlineCode>,
     img: ({ src, alt, title }) => {
       const width = Number(/(?:^|,|:)w=(\d+)/.exec(typeof title === 'string' ? title : '')?.[1]) || undefined;
       return (
@@ -129,7 +148,7 @@ const DocsArticle = memo(function DocsArticle({ onJump: jumpTo }: { onJump: Jump
     },
     a: ({ href, children }) => (
       <a
-        href={href?.replace(/^https:\/\/aglit\.ai(?=\/)/, WEBSITE_ORIGIN)}
+        href={guideHref(href)}
         className="docs-link"
         onClick={href?.startsWith('#') ? jumpTo(href.slice(1)) : undefined}
       >
