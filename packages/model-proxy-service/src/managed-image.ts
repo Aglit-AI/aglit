@@ -51,8 +51,11 @@ const completed = (item?: Item) => item?.type === 'image_generation_call' &&
 
 // Some streams put the PNG only on output_item.done. Never release a partial
 // image or repeat a completed generation when a terminal event lacks the PNG.
+// Hosted Codex sends its event stream without a content-type header, so only
+// a response that names another type is refused before reading.
 export async function collectManagedImage(upstream: Response, signal: AbortSignal) {
-  if (!upstream.body || !upstream.headers.get('content-type')?.includes('text/event-stream')) {
+  const contentType = upstream.headers.get('content-type');
+  if (!upstream.body || (contentType && !contentType.includes('text/event-stream'))) {
     await upstream.body?.cancel().catch(() => {});
     throw new ImageStreamFailure('image_not_event_stream');
   }
