@@ -5,6 +5,9 @@
  * website (account created, computer signed in, computer registered) are counted
  * here, on requests the product already makes. Each event uses a fresh random
  * client id and carries only fixed categories: no email, user, device or IP.
+ * Location is the country, region and city Cloudflare resolved for the request,
+ * the same granularity Analytics derives itself for browser and phone events;
+ * without it these events have no location at all.
  * Sends only from Production, and only when both settings are present.
  */
 export interface GoogleAnalyticsEventsEnv {
@@ -48,6 +51,7 @@ export function signUpClientParams(headers: { get(name: string): string | null }
 
 interface FunnelContext {
   env: GoogleAnalyticsEventsEnv;
+  req?: { raw?: { cf?: unknown } };
   executionCtx?: { waitUntil(promise: Promise<unknown>): void };
 }
 
@@ -59,6 +63,25 @@ const executionContext = (c: FunnelContext) => {
   }
 };
 
+// Measurement Protocol events have no location unless it is supplied (user_location).
+const requestCf = (c: FunnelContext): Record<string, unknown> => {
+  try {
+    const cf = c.req?.raw?.cf;
+    return cf && typeof cf === 'object' ? cf as Record<string, unknown> : {};
+  } catch {
+    return {};
+  }
+};
+export function requestUserLocation(cf: Record<string, unknown>): { country_id: string; region_id?: string; city?: string } | undefined {
+  const text = (value: unknown, pattern: RegExp) => typeof value === 'string' && pattern.test(value) ? value : '';
+  const country = text(cf.country, /^[A-Z]{2}$/);
+  // Cloudflare reports XX for an unknown country and T1 for Tor.
+  if (!country || country === 'XX' || country === 'T1') return undefined;
+  const region = text(cf.regionCode, /^[A-Z0-9]{1,3}$/);
+  const city = text(cf.city, /^[^\u0000-\u001f]{1,80}$/);
+  return { country_id: country, ...(region ? { region_id: `${country}-${region}` } : {}), ...(city ? { city } : {}) };
+}
+
 export function sendServerFunnelEvent(c: FunnelContext, name: ServerFunnelEvent, params: FunnelParams = {}): void {
   const env = c.env ?? {};
   const measurementId = env.GA_MEASUREMENT_ID?.trim();
@@ -67,12 +90,14 @@ export function sendServerFunnelEvent(c: FunnelContext, name: ServerFunnelEvent,
   const url = 'https://www.google-analytics.com/mp/collect?measurement_id=' + encodeURIComponent(measurementId) +
     '&api_secret=' + encodeURIComponent(secret);
   const clientId = `${crypto.getRandomValues(new Uint32Array(1))[0]}.${Math.floor(Date.now() / 1000)}`;
+  const userLocation = requestUserLocation(requestCf(c));
   const send = fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       client_id: clientId,
       non_personalized_ads: true,
+      ...(userLocation ? { user_location: userLocation } : {}),
       events: [{ name, params: { ...params, source: 'server', engagement_time_msec: 1 } }],
     }),
   }).then(response => {
