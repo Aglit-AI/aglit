@@ -5,9 +5,15 @@ const {spawnSync}=require('node:child_process');
 const {parseArgs}=require('node:util');
 const {parse}=require('smol-toml');
 const esbuild=require('esbuild');
-const {values}=parseArgs({options:{'license-public-key':{type:'string'},outdir:{type:'string'},'qualification-only':{type:'boolean'}}});
+const {values}=parseArgs({options:{'license-public-key':{type:'string'},outdir:{type:'string'},'qualification-only':{type:'boolean'},edition:{type:'string'}}});
 const root=path.resolve(__dirname,'../../..'),pkg=path.resolve(__dirname,'..');
 async function main(){
+ // --edition ee starts from the ee/ entry, which registers the team edition and
+ // reads seats from a verified v2 license. The default core build never names ee/.
+ const edition=values.edition??'core';
+ if(!['core','ee'].includes(edition))throw Error('--edition must be core or ee');
+ const entry=edition==='ee'?path.join(root,'ee/packages/team-api/src/server-worker-entry.ts'):path.join(pkg,'src/worker.ts');
+ if(!fs.existsSync(entry))throw Error('The ee edition needs the ee/ directory');
  if(!values['license-public-key'])throw Error('Release publisher Ed25519 PUBLIC key required: --license-public-key FILE. Never supply the private key.');
  const bytes=fs.readFileSync(path.resolve(values['license-public-key']),'utf8');
  if(bytes.includes('PRIVATE KEY'))throw Error('Private key rejected');
@@ -28,8 +34,8 @@ async function main(){
  const temp=fs.mkdtempSync(path.join(os.tmpdir(),'aglit-server-build-'));fs.chmodSync(temp,0o700);
  try{
   fs.mkdirSync(path.join(temp,'home'),{mode:0o700});fs.writeFileSync(path.join(temp,'empty.env'),'');
-  const config={name:'aglit-server-package',main:path.join(pkg,'src/worker.ts'),compatibility_date:manifest.compatibilityDate,compatibility_flags:manifest.compatibilityFlags,alias:{'@aglit-ai/types/generated/public-api-types':path.join(root,'packages/types/src/generated/public-api-types.ts'),'@aglit-ai/pipeline-app/ui':path.join(pkg,'src/pipeline-assets.ts'),'@aglit-ai/pipeline-app/remote-browser':path.join(pkg,'src/pipeline-assets.ts')},vars:{},define:{__AGLIT_SERVER_LICENSE_PUBLIC_KEY__:JSON.stringify(publicKey)},durable_objects:{bindings:template.durable_objects.bindings},migrations:template.migrations};
-  const staged=await require('./public-source-stage.cjs').stagePublicSource(root,pkg,temp,config.alias,config.define);
+  const config={name:'aglit-server-package',main:entry,compatibility_date:manifest.compatibilityDate,compatibility_flags:manifest.compatibilityFlags,alias:{'@aglit-ai/types/generated/public-api-types':path.join(root,'packages/types/src/generated/public-api-types.ts'),'@aglit-ai/pipeline-app/ui':path.join(pkg,'src/pipeline-assets.ts'),'@aglit-ai/pipeline-app/remote-browser':path.join(pkg,'src/pipeline-assets.ts')},vars:{},define:{__AGLIT_SERVER_LICENSE_PUBLIC_KEY__:JSON.stringify(publicKey)},durable_objects:{bindings:template.durable_objects.bindings},migrations:template.migrations};
+  const staged=await require('./public-source-stage.cjs').stagePublicSource(root,pkg,temp,config.alias,config.define,entry);
   config.main=staged.main;config.alias=staged.alias;
   fs.writeFileSync(path.join(temp,'wrangler.json'),JSON.stringify(config));
   const cli=path.join(path.dirname(require.resolve('wrangler/package.json',{paths:[path.join(root,'packages/public-api')]})),'bin/wrangler.js');

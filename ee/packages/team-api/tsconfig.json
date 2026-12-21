@@ -7,5 +7,5 @@
     "tsBuildInfoFile": null
   },
   "include": [],
-  "files": ["src/worker-entry.ts"]
+  "files": ["src/worker-entry.ts", "src/server-worker-entry.ts"]
 }
