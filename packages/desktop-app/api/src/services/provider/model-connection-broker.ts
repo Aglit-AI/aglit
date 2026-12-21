@@ -376,7 +376,6 @@ async function prepareUserModelConnectionBrokerNow(storage: FileStorageManager) 
         const done=()=>{res.off('drain',drain);res.off('close',close)},drain=()=>{done();resolve()},close=()=>{done();reject(Error('Closed'))};res.once('drain',drain);res.once('close',close);
       })}res.end();
     } catch (error) {
-      const accountBusy = (error as NodeJS.ErrnoException | null)?.code === 'AGLIT_CODEX_REFRESH_BUSY';
       // An expired or missing Aglit account session is not transient. Answering 503
       // made Codex retry ~30 times and then stop silently; 401 ends the turn with a
       // visible sign-in error instead.
@@ -390,7 +389,6 @@ async function prepareUserModelConnectionBrokerNow(storage: FileStorageManager) 
         res.destroy();
       } else {
         const headers: Record<string, string> = { 'content-type': 'application/json' };
-        if (accountBusy) headers['retry-after'] = '1';
         const poolFailure = scopedPoolId && (message === 'preferred-unavailable' || message === 'Selected model connection unavailable')
           ? poolRouteUnavailable(scopedPoolId) : undefined;
         // A scoped pool with no eligible route has already exhausted pool resolution.
@@ -402,7 +400,6 @@ async function prepareUserModelConnectionBrokerNow(storage: FileStorageManager) 
         res.writeHead(status, headers);
         res.end(JSON.stringify({
           error: signInRequired ? 'Aglit account session expired. Sign in again to use your model accounts.'
-            : accountBusy ? 'The Codex account is busy. Please retry.'
             : peerRefusal ? `Aglit declined this computer's model connection (${peerRefusal}).`
             : poolFailure ?? 'Model connection unavailable',
         }));
