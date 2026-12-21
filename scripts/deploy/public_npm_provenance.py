@@ -153,7 +153,7 @@ _COPIED_EMAIL_LITERALS = (
 _COPIED_LITERALS = (
     ('google-gax-client-certificate-key-regex', 'private-key', 'google-gax', '4.6.1', 'build/src/grpc.js', 21475,
      '04be99b61216b959a1f7c088a89e5325b27d9e8f5922a93e36576f1896fa1362',
-     b'/(?<key>REDACTED PRIVATE KEY)/s',
+     b'/(?<key>-----BEGIN PRIVATE KEY-----.*?-----END PRIVATE KEY-----)/s',
      b'-----BEGIN PRIVATE KEY-----'),
 )
 

@@ -6,7 +6,7 @@ const {assertPublicHostBytes}=require('../../../scripts/deploy/host-release-priv
 function safePublicExamples(text) {
   // Public documentation/namespace syntax, not operator values. The original
   // bytes are always checked against the private-identity policy first.
-  return text.replaceAll('/REDACTED PRIVATE KEY/g','PUBLIC_PEM_DELIMITER_REGEX')
+  return text.replaceAll('/-----BEGIN PRIVATE KEY-----|-----END PRIVATE KEY-----/g','PUBLIC_PEM_DELIMITER_REGEX')
     .replaceAll('.replace(/-----BEGIN PRIVATE KEY-----/,"")','.replace(PUBLIC_PEM_BEGIN_REGEX,"")')
     .replace(/\/users\/(?:me|auth|oauth)\//g,'PUBLIC_ACCOUNT_ROUTE/')
     .replace(/aglit-workspace:\/\/preview\/home\/[^/\s"']+\/<project>\/index\.html/g,'PUBLIC_VIRTUAL_WORKSPACE_EXAMPLE')

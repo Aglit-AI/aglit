@@ -2777,7 +2777,8 @@ export class AuthorizationService {
   private async importApplePrivateKey(pemKey: string): Promise<CryptoKey> {
     // Remove PEM headers and whitespace
     const pemContents = pemKey
-      .replace(/REDACTED PRIVATE KEY/, '')
+      .replace(/-{5}BEGIN PRIVATE KEY-{5}/, '')
+      .replace(/-{5}END PRIVATE KEY-{5}/, '')
       .replace(/\s/g, '');
 
     // Decode base64 to ArrayBuffer

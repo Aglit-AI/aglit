@@ -19,7 +19,7 @@ function parseAppleNotaryCredential(value) {
         typeof value.issuerId !== 'string' ||
         !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(value.issuerId) ||
         typeof value.privateKeyPem !== 'string' || value.privateKeyPem.length > 4096 ||
-        !/^REDACTED PRIVATE KEY\r?\n?$/.test(value.privateKeyPem)) {
+        !/^-{5}BEGIN PRIVATE KEY-{5}\r?\n[A-Za-z0-9+/=\r\n]+-{5}END PRIVATE KEY-{5}\r?\n?$/.test(value.privateKeyPem)) {
       throw new Error('Invalid Apple team API key record');
     }
     pem = Buffer.from(value.privateKeyPem, 'utf8');

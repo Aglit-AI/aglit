@@ -161,7 +161,7 @@ function publicNativeRuntimeProofs(entries) {
 
 function scanText(content, fileLabel, publicRole) {
   if (publicRole === 'npm-xxxx-example') content = content.replace(
-    /REDACTED PRIVATE KEY/g, '');
+    /-{5}BEGIN PRIVATE KEY-{5}(?:\\+n|\r?\n)XXXX(?:\\+n|\r?\n)XXXX(?:\\+n|\r?\n)-{5}END PRIVATE KEY-{5}/g, '');
   const findings = [];
   for (const pattern of SECRET_VALUE_PATTERNS) {
     if (pattern.regex.test(content)) {
