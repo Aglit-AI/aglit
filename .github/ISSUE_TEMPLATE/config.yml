@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Question or help with setup
+    url: https://github.com/Aglit-AI/monorepo/discussions/categories/q-a
+    about: Ask how to install, self-host or use Aglit in Discussions. Issues are for bugs and feature requests.
+  - name: Report a security vulnerability
+    url: https://github.com/Aglit-AI/monorepo/security/advisories/new
+    about: Do not open a public issue. Report privately as described in SECURITY.md.
+  - name: Documentation
+    url: https://aglit.ai/docs
+    about: Install, setup, the command reference and self-hosting.

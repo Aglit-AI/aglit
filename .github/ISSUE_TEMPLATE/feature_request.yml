@@ -1,0 +1,53 @@
+name: Feature request
+description: Suggest something Aglit should do
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For anything bigger than a small fix, an issue comes before a pull request so we can agree on the approach.
+        Open-ended ideas and questions fit better in [Discussions](https://github.com/Aglit-AI/monorepo/discussions).
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What are you trying to do, and what gets in the way today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you would like
+      description: How it should work from the user's side.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What you do today instead
+    validations:
+      required: false
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      multiple: true
+      options:
+        - Live desktop view and remote control
+        - Agents and chats
+        - Console
+        - Phone app
+        - CLI or SDK
+        - Self-hosting
+        - Teams and sharing
+        - Shared project folders
+        - Pipelines
+        - Other
+    validations:
+      required: true
+  - type: checkboxes
+    id: contribute
+    attributes:
+      label: Contributing
+      options:
+        - label: I would like to work on this myself (needs a signed CLA, see CONTRIBUTING.md)

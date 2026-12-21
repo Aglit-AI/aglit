@@ -1,0 +1,78 @@
+name: Bug report
+description: Something in Aglit does not work as documented
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. Security problems do not belong here: see [SECURITY.md](https://github.com/Aglit-AI/monorepo/blob/master/SECURITY.md).
+        Remove tokens, team names and private hostnames from anything you paste.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what you saw instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Run `aglit …` / open the Console and …
+        2. …
+    validations:
+      required: true
+  - type: dropdown
+    id: component
+    attributes:
+      label: Where it happens
+      multiple: true
+      options:
+        - Desktop app (Mac)
+        - Desktop app (Windows)
+        - Console in a browser
+        - Phone app (iOS)
+        - Phone app (Android)
+        - CLI
+        - SDK
+        - Self-hosted server
+        - Live desktop view or remote control
+        - Agents and chats
+        - Shared project folders
+        - Pipelines
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: hosting
+    attributes:
+      label: Hosting
+      options:
+        - Hosted (aglit.ai)
+        - Self-hosted on Tailscale
+        - Self-hosted, other
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Aglit version
+      description: Output of `aglit --version`, or the app version from its About screen.
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system and browser
+      placeholder: macOS 15.2 on Apple silicon, Chrome 131
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots
+      description: Error text, a screenshot or a short recording. Redact anything private.
+      render: text
+    validations:
+      required: false
