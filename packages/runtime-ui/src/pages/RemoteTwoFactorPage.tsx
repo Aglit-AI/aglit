@@ -1,3 +1,4 @@
+import { declineDeviceVerification } from '../utils/declinedDeviceVerification';
 import { TeamApprovalRecovery } from '../components/settings/TeamApprovalRecovery';
 import { CompanyEmailLoginDialog } from '../components/CompanyEmailLoginDialog';
 import { noApprovalDevicesMessage } from '@aglit-ai/runtime-api/provider/teams';
@@ -91,6 +92,7 @@ function SingleDeviceVerification({ onComplete, onCancel, externalPublicKey, emb
     // An explicit settings overlay owns its dismissal. Standalone and normal
     // bootstrap pages retain their existing route/native-back behavior below.
     if (cancelled.current) { cancelled.current(); return; }
+    declineDeviceVerification(getRemoteDeviceId());
     // History may be empty or point to another challenged device. Clear the
     // scoped route first so reopening the native surface cannot restore it.
     useRemoteRouteStore.getState().replaceRoute({
@@ -401,6 +403,7 @@ function AccountTeamVerification({ onComplete, onCancel, embedded }: RemoteTwoFa
       });
       return;
     }
+    declineDeviceVerification(destination);
     useRemoteRouteStore.getState().replaceRoute({
       deviceId: null, view: 'home', sessionId: null, employeeId: null, sessionInitEmployeeId: null, mode: 'text',
     });
