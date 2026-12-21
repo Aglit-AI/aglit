@@ -1,6 +1,6 @@
 # `ee/`: Aglit team features
 
-> No code has moved here yet; a separate effort will move the team code.
+> The team code is moving here in steps; see "Packages" below for what has moved.
 
 Everything in `ee/` is under the **Aglit Enterprise License** ([`LICENSE`](./LICENSE)),
 a commercial, source-available license. The rest of the repository is
@@ -41,6 +41,17 @@ Code that exists only because more than one person uses Aglit together:
   count toward the person or team that directs them.
 
 Contact licensing@aglit.ai for seats or self-host license keys.
+
+## Packages
+
+Core reads everything here only through
+[`packages/edition-spi`](../packages/edition-spi/README.md), whose defaults are
+the free tier. `ee/` code is loaded by separate entry points, so the core builds
+and runs with this directory deleted.
+
+| Package | What it holds |
+| --- | --- |
+| [`packages/edition`](./packages/edition/README.md) | The seat, trial and self-host license policy |
 
 ## Contributing
 
