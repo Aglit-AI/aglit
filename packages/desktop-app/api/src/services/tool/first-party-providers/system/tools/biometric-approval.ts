@@ -1,5 +1,11 @@
 import { getFetch } from '../../../../../utils/fetch';
 
+/**
+ * Set only by the tool dispatcher, on a request from the app window's own renderer
+ * whose UI already checked the person at the keyboard. Tool arguments cannot set it.
+ */
+export const userPresenceVerifiedApproval = Symbol('userPresenceVerifiedApproval');
+
 type BiometricApprovalResult = {
   success: boolean;
   error?: string;

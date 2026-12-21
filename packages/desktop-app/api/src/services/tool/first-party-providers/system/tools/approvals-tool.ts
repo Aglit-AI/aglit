@@ -8,7 +8,7 @@ import type {
 } from '../../../../../runtime/desktop-approvals';
 import type { EmployeeManagementService } from '../../../../agent/employee-management-service';
 import type { SystemSettingsService } from '../../../../system-settings-service';
-import { requireBiometricToolApproval } from './biometric-approval';
+import { requireBiometricToolApproval, userPresenceVerifiedApproval } from './biometric-approval';
 import { isSavedCredentialApproval, SAVED_CREDENTIAL_APPROVAL_REFUSAL } from '../../../../agent/saved-credential-approval';
 
 /**
@@ -44,6 +44,7 @@ interface ApproveAllInput {
   action: 'approve_all';
   reason?: string;
   sessionId?: string;
+  /** Ignored. Only the dispatcher's userPresenceVerifiedApproval flag skips Touch ID. */
   skipTouchId?: boolean;
 }
 
@@ -124,7 +125,16 @@ export class ApprovalsTool extends BaseTool {
       case 'reject':
         return this.rejectTool(sessionId, args.toolExecutionId, args.reason, context);
       case 'approve_all':
-        return this.approveAllTools(sessionId, args.reason, args.skipTouchId, context);
+        // Never read skipTouchId from the arguments: an agent can write any argument.
+        // Only the app window's renderer, after its own Touch ID check, skips the prompt.
+        return this.approveAllTools(
+          sessionId,
+          args.reason,
+          (context as { [userPresenceVerifiedApproval]?: boolean } | undefined)?.[
+            userPresenceVerifiedApproval
+          ] === true,
+          context
+        );
       default: {
         const _exhaustiveCheck: never = args;
         return this.createErrorResult(`Unknown action: ${(args as any).action}`, {
@@ -612,7 +622,7 @@ export class ApprovalsTool extends BaseTool {
   private async approveAllTools(
     sessionId: string,
     reason: string | undefined,
-    skipTouchId: boolean | undefined,
+    userPresenceVerified: boolean,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     try {
@@ -656,7 +666,7 @@ export class ApprovalsTool extends BaseTool {
         );
       }
 
-      if (!skipTouchId) {
+      if (!userPresenceVerified) {
         const authResult = await requireBiometricToolApproval({
           cacheKey: effectiveSessionId ?? 'global-pending-approvals',
           reason: 'Approve all tools',

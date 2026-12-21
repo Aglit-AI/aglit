@@ -2,6 +2,7 @@ import { executeToolCall } from '@aglit-ai/runtime-api/provider/tools';
 import { manualTodoActor } from '../chat/todo-manual-completion';
 import { explicitTaskCancel, explicitTaskCompletion, explicitTaskReassignment } from '../tool/first-party-providers/system/tools/task-action-authorization';
 import { explicitDashboardRefresh } from '../provider/project-dashboard';
+import { userPresenceVerifiedApproval } from '../tool/first-party-providers/system/tools/biometric-approval';
 import { readTodoEditFollowUp } from '../chat/todo-edit-follow-up';
 import { resolveAuthenticatedMessageAuthor } from '../chat/authenticated-message-author';
 import { isEmployeeDelegationId } from '@aglit-ai/types/employee-task-delegation';
@@ -492,6 +493,11 @@ export async function dispatchEmployeeTool(
           (!isAuthenticatedLocalSdkRequest(req) &&
             (getAuthenticatedRemoteChannel(req)?.kind === 'viewer' || Boolean(customerGuestConsoleReceipt(req))))),
       [explicitTaskCancel]: operatorCancel,
+      // Approve-all skips Touch ID only for the app window's renderer, whose UI already
+      // asked the person. Agents, the local SDK and remote callers always get the prompt.
+      [userPresenceVerifiedApproval]: toolName === 'p1_approvals' && args.action === 'approve_all' &&
+        args.skipTouchId === true && args.__userInitiated === true && _meta.source === 'user' &&
+        isDesktopRendererRequest(req) && !isAuthenticatedLocalSdkRequest(req),
       [explicitTaskReassignment]: toolName === 'p1_employee' && args.action === 'reassign_task' &&
         args.__userInitiated === true && _meta.source === 'user' &&
         (isDesktopRendererRequest(req) || (!isAuthenticatedLocalSdkRequest(req) &&

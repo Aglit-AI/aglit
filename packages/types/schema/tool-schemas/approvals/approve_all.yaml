@@ -17,7 +17,7 @@ $defs:
         description: Session ID to approve all pending.
       skipTouchId:
         type: boolean
-        description: Skip Touch ID prompt (UI already validated).
+        description: Ignored unless sent by the app window after its own Touch ID check; agents always get the prompt.
   P1ApprovalsApproveAllOutput:
     type: object
     properties:
