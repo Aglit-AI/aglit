@@ -29,6 +29,10 @@ type Props = {
   projectLabel?: string;
   projectId?: string;
   projects?: string[];
+  /** The signed-in account owns the project's source computer: Synchronize and Merge All. */
+  ownsSource?: boolean;
+  /** The signed-in account owns the selected computer: Remove project. */
+  ownsDevice?: boolean;
   preferenceError?: string;
   supported?: boolean;
   standalone?: boolean;
@@ -59,7 +63,7 @@ function readProjectView(requested?: string | null): typeof projectViews[number]
   return 'Review';
 }
 
-export function ProjectSyncDialog({ employeeId, deviceId, teamId, path, projectLabel, projectId, projects = [], preferenceError, supported = true, standalone = false, employeeSelector, onSelect, onCommitLocalChanges, onStartProjectChat, onPrefillProjectChat, reviewActionScope, onAskOncall, askingOncall = false, besideChatView, onClose }: Props) {
+export function ProjectSyncDialog({ employeeId, deviceId, teamId, path, projectLabel, projectId, projects = [], ownsSource = true, ownsDevice = true, preferenceError, supported = true, standalone = false, employeeSelector, onSelect, onCommitLocalChanges, onStartProjectChat, onPrefillProjectChat, reviewActionScope, onAskOncall, askingOncall = false, besideChatView, onClose }: Props) {
   const [projectView, setProjectView] = useState(() => readProjectView(besideChatView));
   const urlScoped = standalone && besideChatView === undefined;
   const [projectPicker, setProjectPicker] = useState<'select' | 'add' | null>(null);
@@ -126,7 +130,7 @@ export function ProjectSyncDialog({ employeeId, deviceId, teamId, path, projectL
   </>;
   const review = path && employeeId && <div hidden={standalone ? projectView !== 'Review' : view !== 'changes'} className={standalone ? 'space-y-4 py-4' : 'space-y-4 px-4 py-4 sm:px-6'}>
       {standalone && <MergeSteps key={reviewActionScope} reviewActionScope={reviewActionScope} path={path}
-        active={projectView === 'Review'} onStartProjectChat={onStartProjectChat}
+        active={projectView === 'Review'} ownerActions={ownsSource} onStartProjectChat={onStartProjectChat}
         review={<DevSwarmReview key={`${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path} onClose={onClose} embedded collapseLocalChanges onCommitLocalChanges={onCommitLocalChanges}
           onMergeFeature={onStartProjectChat ? request => onStartProjectChat(path, featureMergeMessage(request), undefined, 'beside-projects') : undefined}
           onQaTest={onStartProjectChat ? (request, onStarted) => onStartProjectChat(path, featureQaMessage(projectLabel || projectName(path), path, request), onStarted, 'beside-projects') : undefined} />} />}
@@ -157,7 +161,7 @@ export function ProjectSyncDialog({ employeeId, deviceId, teamId, path, projectL
       {employeeId && !path && !preferenceError && <p className="px-4 py-4 text-sm text-[var(--aglit-color-secondary)] sm:px-6">Select a project to see its views.</p>}
       {employeeId && path && projectView === 'Setup' && <DevSwarmSetup key={`setup:${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path}
         onStartProjectChat={onPrefillProjectChat} onOpenView={setProjectView} />}
-      {employeeId && path && projectView === 'Setup' && <ProjectRemoval key={`remove:${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path} name={projectLabel || projectName(path)} />}
+      {employeeId && path && projectView === 'Setup' && ownsDevice && <ProjectRemoval key={`remove:${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path} name={projectLabel || projectName(path)} />}
       {employeeId && path && projectView === 'Pipelines' && <div className="py-4">
         {projectId ? <ManagementSettings key={JSON.stringify([employeeId, deviceId, teamId, projectId])} view="pipelines"
           pipelineProjectId={projectId} pipelineDeviceId={deviceId} />
