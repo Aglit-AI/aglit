@@ -189,6 +189,8 @@
 
 @media (min-width: 1024px) {
   .docs-tabs { display: none; }
+  /* Same outer width as the sidebar + article grid below, so the header lines up with both. */
+  .docs-topbar { max-width: calc(61.5rem + 128px); padding-inline: 32px; }
 
   .docs-layout {
     display: grid;
@@ -375,7 +377,10 @@
   color: var(--docs-code-ink);
   font-size: .86em;
   overflow-wrap: anywhere;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
 }
+.docs-nowrap { white-space: nowrap; }
 
 .docs-callout {
   margin: 0 0 20px;
@@ -422,10 +427,10 @@
 
 /* ---------- Code blocks ---------- */
 
+/* The copy button has its own column, so code never scrolls underneath it. */
 .docs-code {
-  position: relative;
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   margin: 0 0 20px;
   border: 1px solid var(--docs-line);
   border-radius: 12px;
@@ -434,7 +439,7 @@
 
 .docs-code pre {
   margin: 0;
-  padding: 14px 52px 14px 16px;
+  padding: 14px 16px;
   overflow-x: auto;
   scrollbar-width: none;
   color: var(--docs-code-ink);
@@ -442,6 +447,8 @@
   line-height: 1.65;
   tab-size: 2;
 }
+/* Beats the site-wide .markdown-content pre fill, which squares off the rounded corners. */
+.aglit-docs .docs-article .docs-code pre { background: none; }
 .docs-code pre::-webkit-scrollbar { display: none; }
 .docs-code pre:focus-visible { outline-offset: -2px; border-radius: 12px; }
 .docs-code pre code {
@@ -452,9 +459,13 @@
   font-size: inherit;
   overflow-wrap: normal;
 }
+/* Prose prompts wrap; commands and config keep their lines and scroll. */
+.docs-code pre code.language-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* Mouse users get the shared draggable scrollbar on hover; touch and trackpad scroll the block directly. */
 .docs-code > .aglit-horizontal-scrollbar {
+  grid-column: 1 / -1;
+  grid-row: 2;
   height: 12px;
   margin: -6px 0 2px;
   padding: 0 12px;
@@ -464,28 +475,24 @@
 .docs-code:is(:hover, :focus-within) > .aglit-horizontal-scrollbar:not(:disabled) { opacity: 1; }
 
 .docs-code-copy {
-  position: absolute;
-  top: 8px;
-  right: 8px;
+  grid-column: 2;
+  grid-row: 1;
   display: grid;
-  width: 32px;
-  height: 32px;
+  width: 34px;
+  height: 34px;
+  margin: 7px 8px 7px 4px;
   place-items: center;
   border: 1px solid var(--docs-line);
   border-radius: 8px;
   background: var(--docs-surface);
   color: var(--docs-muted);
   cursor: pointer;
-  opacity: .9;
-  transition: opacity .15s ease, background .15s ease, color .15s ease;
+  transition: background .15s ease, color .15s ease;
 }
-.docs-code-copy:hover { background: var(--docs-raised); color: var(--docs-ink); opacity: 1; }
-.docs-code-copy[data-status="copied"] { color: var(--aglit-color-success); opacity: 1; }
-.docs-code-copy[data-status="failed"] { color: var(--aglit-color-danger); opacity: 1; }
-@media (any-hover: hover) and (any-pointer: fine) {
-  .docs-code-copy { opacity: 0; }
-  .docs-code:is(:hover, :focus-within) .docs-code-copy { opacity: .9; }
-}
+.docs-code-copy:hover { background: var(--docs-raised); color: var(--docs-ink); }
+.docs-code-copy[data-status="copied"] { color: var(--aglit-color-success); }
+.docs-code-copy[data-status="failed"] { color: var(--aglit-color-danger); }
+@media (pointer: coarse) { .docs-code-copy { width: 40px; height: 40px; margin: 4px; } }
 
 /* Shared scrollbar colors follow the theme here. */
 :root.dark .aglit-docs .aglit-horizontal-scrollbar::-webkit-slider-runnable-track { background: #2c2c30; }
