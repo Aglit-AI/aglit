@@ -445,6 +445,10 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
         return;
       const active = snapshot.status === 'active' || snapshot.status === 'starting';
       if (!active && snapshot.status !== 'stopped' && snapshot.status !== 'ended') return;
+      // 'ended' means the device recorded a terminal reason: the turn finished and nothing
+      // waits on the user. Older runtimes still send their idle resident's awaiting flag.
+      const awaitingUserMessage = hasPendingNativeUserInput(snapshot.pausedAction) ||
+        (snapshot.status !== 'ended' && snapshot.awaitingUserMessage === true);
       if (active && sseSubscriptionManager.hasLocalStoppedSession(sessionId)) {
         sseSubscriptionManager.clearLocalStoppedSession(sessionId);
       }
@@ -461,15 +465,15 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
           snapshot.executionStatus ??
           (active
             ? 'running'
-            : snapshot.awaitingUserMessage
+            : awaitingUserMessage
               ? 'blocked'
               : (existing?.executionStatus ?? 'completed')),
         providerProcessAlive: snapshot.providerProcessAlive === true,
-        turnEnded: !active && snapshot.awaitingUserMessage !== true,
+        turnEnded: !active && !awaitingUserMessage,
         isStreaming: false,
         hasPendingApproval: snapshot.hasPendingApproval === true,
         pausedAction: snapshot.pausedAction ?? null,
-        awaitingUserMessage: snapshot.awaitingUserMessage === true || hasPendingNativeUserInput(snapshot.pausedAction),
+        awaitingUserMessage,
         prewarm: snapshot.prewarm === true,
         startupStatus: active ? (snapshot.startupStatus ?? null) : null,
       });
