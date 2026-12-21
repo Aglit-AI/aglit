@@ -1,35 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
-import {performance} from 'node:perf_hooks';
-import {setTimeout as delay} from 'node:timers/promises';
 import {codexAccessTokenExpiresSoon, refreshCustomerCodexSession} from '../../model-proxy-service/src/server';
 
 const registryKey=Symbol.for('aglit.customer-native-codex-session-v1');
 const openingKey=Symbol.for('aglit.customer-native-codex-session-opening-v1');
 const unavailable=()=>Error('Original guest ChatGPT session unavailable');
-const lockWaitMs = 15_000;
-const lockRetryMs = 50;
-
-async function openRefreshLock(file: string, assertOwner: Dependencies['assertOwner']): Promise<number> {
-  const deadline = performance.now() + lockWaitMs;
-  const flags = fs.constants.O_RDWR | fs.constants.O_CREAT | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK | 0x20;
-  for (;;) {
-    await assertOwner();
-    try {
-      return fs.openSync(file, flags, 0o600);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EAGAIN') throw error;
-      const remaining = deadline - performance.now();
-      if (remaining <= 0) {
-        throw Object.assign(Error('Codex account is busy in another broker process. Retry the request.'), {
-          code: 'AGLIT_CODEX_REFRESH_BUSY',
-        });
-      }
-      await delay(Math.min(lockRetryMs, remaining));
-    }
-  }
-}
 export function parseCustomerCodexSessionCredential(bytes:Buffer,accountId?:string):{account_id:string;access_token:string;refresh_token:string;id_token:string} {
   if(!Buffer.isBuffer(bytes)||bytes.length<1||bytes.length>1048576)throw unavailable();let value:any;
   try{value=JSON.parse(bytes.toString('utf8'))}catch{throw unavailable()}
@@ -67,9 +43,8 @@ type Dependencies={home:string;binding:string;email?:string;legacyRoots:readonly
 type Session={binding:string;home:string;references:number;closing?:Promise<void>;assertCurrent():Promise<void>;credential():Promise<Buffer>;refresh():Promise<boolean>;close():Promise<void>};
 export type CustomerCodexSession={readonly home:string;assertCurrent():Promise<void>;credential():Promise<Buffer>;refresh():Promise<boolean>;close():Promise<void>};
 
-/** One refresh at a time per account. Within this process the session below is
- * shared; across processes (Dev and Staging on one Mac) an exclusive file lock is
- * held for the length of a refresh only, so no app keeps another off the account. No credential copy
+/** One shared session per account within this process. No file lock: an app that
+ * held one kept every other app on the Mac off the account. No credential copy
  * or claimed account grants access: callers retain the admitted guest owner and
  * private receipt reader/writer, and every request retains SDK authorization. */
 export async function acquireCustomerCodexSession(deps:Dependencies):Promise<CustomerCodexSession> {
@@ -111,11 +86,6 @@ async function openCustomerCodexSession(deps:Dependencies,directory:fs.Stats,reg
         throw new CustomerCodexLegacySessionError();
       }
     }
-    // O_EXLOCK=0x20 and O_NONBLOCK=0x04 in Darwin sys/fcntl.h. The lock is taken
-    // only while a sign-in is refreshed, so every app on this Mac can use the account.
-    // Keep the empty 0600 lock file in place; unlinking it would let two apps lock
-    // different inodes.
-    const file=path.join(deps.home,'.aglit-refresh.lock');
     let pending:Promise<boolean>|undefined,closed=false,stopping=false;
     let periodic:Promise<void>|undefined;
     let interval:ReturnType<typeof setInterval>|undefined;
@@ -134,21 +104,9 @@ async function openCustomerCodexSession(deps:Dependencies,directory:fs.Stats,reg
       const assertCurrent=async()=>{if(closed)throw unavailable();await deps.assertOwner();const d=fs.lstatSync(deps.home);if(d.dev!==directory.dev||d.ino!==directory.ino||d.uid!==directory.uid||d.mode!==directory.mode||fs.realpathSync(deps.home)!==deps.home)throw unavailable()};
       const refresh=()=>pending??=(async()=>{
         await assertCurrent();
-        const digest=(bytes:Buffer)=>createHash('sha256').update(bytes).digest('hex');
-        const before = await deps.credential();
-        let seen: string;
-        try { seen = digest(before); } finally { before.fill(0); }
-        const fd=await openRefreshLock(file,deps.assertOwner);
-        try{
-        const held=fs.fstatSync(fd),named=fs.lstatSync(file);
-        if(!held.isFile()||held.uid!==process.getuid?.()||held.nlink!==1||(held.mode&0o777)!==0o600||held.size!==0||held.dev!==named.dev||held.ino!==named.ino||fs.realpathSync(file)!==file)throw unavailable();
         const current = await deps.credential();
         let previousIdToken: string;
-        try {
-          previousIdToken = validate(current).id_token;
-          // Another app on this Mac refreshed while this one waited: use its result.
-          if (digest(current) !== seen) return true;
-        } finally { current.fill(0); }
+        try { previousIdToken = validate(current).id_token; } finally { current.fill(0); }
         const passed=await refreshCustomerCodexSession(deps.home,async bytes=>{
           await assertCurrent();
           const renewed = validate(bytes);
@@ -159,7 +117,6 @@ async function openCustomerCodexSession(deps:Dependencies,directory:fs.Stats,reg
           const saved=await deps.credential();try{validate(saved);if(createHash('sha256').update(saved).digest('hex')!==createHash('sha256').update(bytes).digest('hex'))throw unavailable()}finally{saved.fill(0)}
         });
         await assertCurrent();return passed;
-        }finally{fs.closeSync(fd)}
       })().finally(()=>{pending=undefined});
       state={binding:deps.binding,home:deps.home,references:0,assertCurrent,refresh,
         async credential() {
