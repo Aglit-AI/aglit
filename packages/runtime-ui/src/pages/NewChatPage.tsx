@@ -2140,6 +2140,14 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
   const projectTargetKey = JSON.stringify([projectOncallKey, projectEmployeeId, projectDeviceId, selectedEmployee.teamId, selectedProjectDirectory,
     registeredProjectSource?.device_id, registeredProjectSource?.employee_id]);
   const projectTargetKeyRef = React.useRef(projectTargetKey);
+  // Owner-only project actions follow the computer's `owned` flag (this account enrolled it).
+  // A computer missing from the list keeps them; the computer still refuses a non-owner.
+  const ownsProjectComputer = (deviceId: string | null | undefined) => {
+    const device = deviceId ? remoteHeaderDevices.find(entry => entry.deviceId === deviceId) : undefined;
+    return !device || device.owned === true;
+  };
+  const ownsProjectSource = ownsProjectComputer(registeredProjectSource?.device_id ?? projectDeviceId);
+  const ownsProjectDevice = ownsProjectComputer(projectDeviceId);
   projectTargetKeyRef.current = projectTargetKey;
   const [projectPickerOpen, setProjectPickerOpen] = React.useState(false);
   const [askOncallBusy, setAskOncallBusy] = React.useState(false);
@@ -4449,8 +4457,8 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
             hasPendingInitialSend: trimmedDraft.length > 0 || (initialAttachments?.length ?? 0) > 0,
           });
         } catch (error) {
-          if (measuredSessionId) finishChatTiming(measuredSessionId, 'unhealthy');
-          else chatTiming?.finish('unhealthy');
+          if (measuredSessionId) finishChatTiming(measuredSessionId, 'unhealthy', error);
+          else chatTiming?.finish('unhealthy', undefined, error instanceof Error ? error.message : String(error));
           clearSubmissionHandoff();
           revokeSubmissionPreviewAttachments(submittedPreview);
           // The launched chat owns retries after handoff. Restoring here would
@@ -5384,6 +5392,8 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                 projectLabel={projectDirectoryLabel}
                 projectId={registeredProjectId}
                 projects={registeredProjects}
+                ownsSource={ownsProjectSource}
+                ownsDevice={ownsProjectDevice}
                 preferenceError={projectPreferenceError}
                 onSelect={selectProjectDirectory}
                 onCommitLocalChanges={startLocalCommitChat}
@@ -5443,6 +5453,8 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                     projectLabel={projectDirectoryLabel}
                     projectId={registeredProjectId}
                     projects={registeredProjects}
+                    ownsSource={ownsProjectSource}
+                    ownsDevice={ownsProjectDevice}
                     preferenceError={projectPreferenceError}
                     onSelect={selectProjectDirectory}
                     onCommitLocalChanges={startLocalCommitChat}
