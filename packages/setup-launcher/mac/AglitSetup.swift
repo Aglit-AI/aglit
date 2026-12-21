@@ -25,8 +25,10 @@ func openInstaller() -> Bool {
     NSLog("Aglit Setup: could not prepare %@: %@", directory.path, error.localizedDescription)
     return false
   }
-  // The script removes itself first, then hands over to the regular installer.
-  let body = "#!/bin/sh\nrm -f \"$0\"\nclear\n" + command + "\n"
+  // The script removes itself first, then hands over to the regular installer. Terminal ends the
+  // session with the script, so finish in the user's own login shell: the installer tells people
+  // to resume "in this window", and that shell also has the new aglit command on its PATH.
+  let body = "#!/bin/sh\nrm -f \"$0\"\nclear\n" + command + "\nexec \"${SHELL:-/bin/zsh}\" -l\n"
   guard files.createFile(atPath: script.path, contents: Data(body.utf8),
                          attributes: [.posixPermissions: 0o700]) else {
     NSLog("Aglit Setup: could not write %@", script.path)
