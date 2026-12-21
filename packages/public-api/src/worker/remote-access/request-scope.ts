@@ -254,8 +254,7 @@ export const resolveRemoteRouteInputs = (
   const hasUserCredentials = Boolean(
     bearer ||
     publicSession ||
-    Object.hasOwn(cookies, "aglit_session_id") ||
-    Object.hasOwn(cookies, "aglit_spoof_token"),
+    Object.hasOwn(cookies, "aglit_session_id"),
   );
   const publicLogin =
     isPage &&

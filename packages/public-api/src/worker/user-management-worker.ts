@@ -132,7 +132,7 @@ type AuthContext = {
   actor: AuthenticatedContextUser;
   subject: AuthenticatedContextUser;
   isImpersonating: boolean;
-  source: 'session' | 'oauth-token' | 'spoof-token' | 'model-proxy-token';
+  source: 'session' | 'oauth-token' | 'model-proxy-token';
   principal?: SessionPrincipal;
 };
 
@@ -1567,22 +1567,6 @@ async function sendWebPushNotification(
   return { success: false, error: errorMessage, statusCode: response.status };
 }
 
-const parseCookieValue = (cookieHeader: string | null, name: string): string | null => {
-  if (!cookieHeader) {
-    return null;
-  }
-  const parts = cookieHeader.split(';');
-  for (const part of parts) {
-    const [key, ...rest] = part.trim().split('=');
-    if (key === name) {
-      return rest.join('=');
-    }
-  }
-  return null;
-};
-
-const SPOOF_TOKEN_COOKIE_NAME = 'aglit_spoof_token';
-
 const normalizeCompanyName = (value: string | null | undefined): string | null => {
   if (typeof value !== 'string') {
     return null;
@@ -2305,47 +2289,6 @@ const setAuthenticatedContext = (
   c.set('verifiedSessionCookieValue', session.cookieValue ?? null);
 };
 
-const resolveSpoofActorSession = async (
-  authService: AuthorizationService,
-  actorSessionId?: string | null
-): Promise<{ sessionId?: string | null; csrfToken?: string | null }> => {
-  if (typeof actorSessionId !== 'string' || actorSessionId.trim().length === 0) {
-    return {};
-  }
-  if (await authService.sessionIsRevoked(actorSessionId.trim())) {
-    return {};
-  }
-  return {
-    sessionId: actorSessionId.trim(),
-    csrfToken: null,
-  };
-};
-
-const resolveStoredUserByEmail = async (
-  userService: UserInformationService,
-  email: string,
-  fallbackId?: string
-): Promise<AuthenticatedContextUser> => {
-  const existing = await userService.getUserByEmail(email).catch(() => null);
-  if (existing) {
-    return {
-      id: existing.id,
-      userId: existing.userId || existing.id,
-      email: existing.email,
-      firstName: existing.firstName || '',
-      lastName: existing.lastName || '',
-      picture: existing.picture,
-    };
-  }
-  return {
-    id: fallbackId || email,
-    userId: fallbackId || email,
-    email,
-    firstName: '',
-    lastName: '',
-  };
-};
-
 // Authentication middleware (for protected routes)
 export const requireAuth = async (c: WorkerContext, next: () => Promise<void>) => {
   const bearerToken = extractBearerToken(c);
@@ -2367,62 +2310,6 @@ export const requireAuth = async (c: WorkerContext, next: () => Promise<void>) =
 
   const authService = c.get('authService') as AuthorizationService;
   const userService = c.get('userService') as UserInformationService;
-
-  const hasBearerToken = Boolean(bearerToken);
-
-  if (bearerToken?.startsWith('aglit_spoof_')) {
-    const spoofRecord = await authService.validateSpoofToken(bearerToken);
-    if (!spoofRecord) {
-      return c.json(
-        {
-          error: 'Unauthorized',
-          message: 'Invalid or expired spoof token',
-        },
-        401
-      );
-    }
-
-    const actor =
-      (await resolveStoredUserByEmail(
-        userService,
-        spoofRecord.actorEmail,
-        spoofRecord.actorUserId
-      ).catch(() => null)) ??
-      ({
-        id: spoofRecord.actorUserId,
-        userId: spoofRecord.actorUserId,
-        email: spoofRecord.actorEmail,
-        firstName: '',
-        lastName: '',
-      } satisfies AuthenticatedContextUser);
-    const subject =
-      (await resolveStoredUserByEmail(
-        userService,
-        spoofRecord.subjectEmail,
-        spoofRecord.subjectUserId
-      ).catch(() => null)) ??
-      ({
-        id: spoofRecord.subjectUserId,
-        userId: spoofRecord.subjectUserId,
-        email: spoofRecord.subjectEmail,
-        firstName: spoofRecord.subjectFirstName || '',
-        lastName: spoofRecord.subjectLastName || '',
-        picture: spoofRecord.subjectPicture,
-      } satisfies AuthenticatedContextUser);
-
-    setAuthenticatedContext(
-      c,
-      {
-        actor,
-        subject,
-        isImpersonating: true,
-        source: 'spoof-token',
-      },
-      await resolveSpoofActorSession(authService, spoofRecord.actorSessionId)
-    );
-    await next();
-    return;
-  }
 
   if (bearerToken?.startsWith('aglit_model_proxy_v1.')) {
     const modelProxyIdentity = await verifyModelProxyAuthToken(
@@ -2474,96 +2361,6 @@ export const requireAuth = async (c: WorkerContext, next: () => Promise<void>) =
   // A stale optional Google bearer token must not bypass a valid session and
   // turn an otherwise authenticated request into a transient 401.
   const cookieHeader = c.req.header('Cookie') ?? c.req.header('cookie') ?? null;
-  const spoofTokenFromCookie = parseCookieValue(cookieHeader, SPOOF_TOKEN_COOKIE_NAME)?.trim();
-  if (spoofTokenFromCookie && !hasBearerToken) {
-    const spoofRecord = await authService.validateSpoofToken(spoofTokenFromCookie);
-    if (spoofRecord) {
-      let actorSession: Awaited<ReturnType<typeof resolveSpoofActorSession>>;
-      if (SAFE_HTTP_METHODS.has(c.req.method.toUpperCase())) {
-        actorSession = await resolveSpoofActorSession(authService, spoofRecord.actorSessionId);
-      } else {
-        // An impersonation cookie is ambient authority. Mutations must prove
-        // possession of the CSRF token for the token's still-valid actor session;
-        // a different browser session must never authorize the impersonation.
-        const boundActorSessionId = spoofRecord.actorSessionId?.trim();
-        const actorSessionId = authService.extractSessionFromCookie(cookieHeader) ||
-          c.req.header(PUBLIC_API_REMOTE_AUTH_SESSION_HEADER)?.trim();
-        let session;
-        try {
-          session = boundActorSessionId && actorSessionId
-            ? await authService.validateSession(actorSessionId, { throwOnUnavailable: true })
-            : null;
-        } catch {
-          c.header('Retry-After', '1');
-          return c.json(
-            {
-              error: 'Service Unavailable',
-              code: 'auth_service_unavailable',
-              message: 'Authentication is temporarily unavailable. Retry this request.',
-            },
-            503
-          );
-        }
-        if (
-          !session ||
-          (boundActorSessionId !== session.sessionId && boundActorSessionId !== actorSessionId) ||
-          session.userId !== spoofRecord.actorUserId ||
-          session.email.trim().toLowerCase() !== spoofRecord.actorEmail.trim().toLowerCase() ||
-          !authService.validateCsrfToken(session.csrfToken, c.req.header('X-AGLIT-CSRF'))
-        ) {
-          return c.json(
-            {
-              error: 'Forbidden',
-              code: 'csrf_invalid',
-              message: 'Impersonation cookie changes require a valid actor session and CSRF token.',
-            },
-            403
-          );
-        }
-        actorSession = { sessionId: actorSessionId, csrfToken: session.csrfToken };
-      }
-      const actor =
-        (await resolveStoredUserByEmail(
-          userService,
-          spoofRecord.actorEmail,
-          spoofRecord.actorUserId
-        ).catch(() => null)) ??
-        ({
-          id: spoofRecord.actorUserId,
-          userId: spoofRecord.actorUserId,
-          email: spoofRecord.actorEmail,
-          firstName: '',
-          lastName: '',
-        } satisfies AuthenticatedContextUser);
-      const subject =
-        (await resolveStoredUserByEmail(
-          userService,
-          spoofRecord.subjectEmail,
-          spoofRecord.subjectUserId
-        ).catch(() => null)) ??
-        ({
-          id: spoofRecord.subjectUserId,
-          userId: spoofRecord.subjectUserId,
-          email: spoofRecord.subjectEmail,
-          firstName: spoofRecord.subjectFirstName || '',
-          lastName: spoofRecord.subjectLastName || '',
-          picture: spoofRecord.subjectPicture,
-        } satisfies AuthenticatedContextUser);
-
-      setAuthenticatedContext(
-        c,
-        {
-          actor,
-          subject,
-          isImpersonating: true,
-          source: 'spoof-token',
-        },
-        actorSession
-      );
-      await next();
-      return;
-    }
-  }
   const sessionId = authService.extractSessionFromCookie(cookieHeader);
   let rejectedSessionToken: string | null = null;
 
@@ -5314,7 +5111,7 @@ app.get('/me', requireAuth, async c => {
 
   // Browser WebSockets cannot attach the OAuth Authorization header used by fetch.
   // Establish the normal signed host session only after consolidated OAuth validation
-  // and only for same-origin browser requests; never exchange spoof/model identities.
+  // and only for same-origin browser requests; never exchange model identities.
   const authContext = c.get('authContext');
   if (
     authContext?.source === 'oauth-token' &&

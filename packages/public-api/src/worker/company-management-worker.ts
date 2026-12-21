@@ -43,7 +43,7 @@ type AuthContext = {
   actor: AuthenticatedContextUser;
   subject: AuthenticatedContextUser;
   isImpersonating: boolean;
-  source: 'oauth-token' | 'spoof-token';
+  source: 'oauth-token';
 };
 
 type Variables = {
@@ -766,7 +766,6 @@ const requireAuth = async (c: Context<WorkerContext>, next: Next) => {
     authHeader && authHeader.startsWith('Bearer ') ? authHeader.slice('Bearer '.length).trim() : '';
   const accessToken =
     bearerFromHeader ||
-    parseCookieValue('aglit_spoof_token') ||
     parseCookieValue('aglit_access_token') ||
     '';
   if (!accessToken) {
@@ -775,60 +774,6 @@ const requireAuth = async (c: Context<WorkerContext>, next: Next) => {
 
   const authService = c.get('authService') as AuthorizationService;
   const userService = c.get('userService') as UserInformationService;
-
-  if (accessToken.startsWith('aglit_spoof_')) {
-    const spoofRecord = await authService.validateSpoofToken(accessToken);
-    if (!spoofRecord) {
-      return c.json({ success: false, error: 'Invalid or expired spoof token' }, 401);
-    }
-    const actorUser =
-      (await userService.getUserByEmail(spoofRecord.actorEmail).catch(() => null)) ??
-      ({
-        id: spoofRecord.actorUserId,
-        userId: spoofRecord.actorUserId,
-        email: spoofRecord.actorEmail,
-        firstName: '',
-        lastName: '',
-      } as const);
-    const subjectUser =
-      (await userService.getUserByEmail(spoofRecord.subjectEmail).catch(() => null)) ??
-      ({
-        id: spoofRecord.subjectUserId,
-        userId: spoofRecord.subjectUserId,
-        email: spoofRecord.subjectEmail,
-        firstName: spoofRecord.subjectFirstName || '',
-        lastName: spoofRecord.subjectLastName || '',
-        picture: spoofRecord.subjectPicture,
-      } as const);
-    const actor: AuthenticatedContextUser = {
-      id: actorUser.id,
-      userId: actorUser.userId || actorUser.id,
-      email: actorUser.email,
-      firstName: actorUser.firstName || '',
-      lastName: actorUser.lastName || '',
-      ...('picture' in actorUser && typeof actorUser.picture === 'string'
-        ? { picture: actorUser.picture }
-        : {}),
-    };
-    const subject: AuthenticatedContextUser = {
-      id: subjectUser.id,
-      userId: subjectUser.userId || subjectUser.id,
-      email: subjectUser.email,
-      firstName: subjectUser.firstName || '',
-      lastName: subjectUser.lastName || '',
-      picture: subjectUser.picture,
-    };
-    c.set('authenticatedActor', actor);
-    c.set('authenticatedUser', subject);
-    c.set('authContext', {
-      actor,
-      subject,
-      isImpersonating: true,
-      source: 'spoof-token',
-    });
-    await next();
-    return;
-  }
 
   const googleUserInfo = await authService.verifyGoogleApiAccessToken(accessToken);
   if (!googleUserInfo?.email) {
