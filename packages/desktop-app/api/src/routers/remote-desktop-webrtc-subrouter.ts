@@ -743,9 +743,14 @@ export function addRemoteDesktopWebRtcRoutes(
           if (!res.write(packet.value)) await once(res, 'drain', { signal: controller.signal });
         }
         res.end();
-      } catch {
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+        // A viewer that closed the stream aborts it; that is not a capture failure.
+        if (!controller.signal.aborted) console.error(`❌ [${logPrefix}] Registered native video unavailable`, {
+          registeredDeviceId: target.deviceId, transport: target.connection.transport, reason,
+        });
         if (!res.headersSent && !res.destroyed) {
-          res.status(503).json({ error: 'Continuous native video source unavailable' });
+          res.status(503).json({ error: 'Continuous native video source unavailable', reason });
         } else if (!res.destroyed) res.destroy();
       } finally {
         clearInterval(leaseTimer);
@@ -786,8 +791,13 @@ export function addRemoteDesktopWebRtcRoutes(
         });
         res.setHeader('Cache-Control', 'no-store');
         return res.json({ registeredDeviceId: target.deviceId, pngBase64: frame.toString('base64') });
-      } catch {
-        return res.status(503).json({ error: 'Registered screen capture unavailable' });
+      } catch (error) {
+        // Keep the error text stable for viewers; carry and log the real refusal.
+        const reason = error instanceof Error ? error.message : String(error);
+        console.error(`❌ [${logPrefix}] Registered screen capture unavailable`, {
+          registeredDeviceId: target.deviceId, transport: target.connection.transport, reason,
+        });
+        return res.status(503).json({ error: 'Registered screen capture unavailable', reason });
       }
     }
   );
