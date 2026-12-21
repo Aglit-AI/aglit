@@ -105,6 +105,7 @@ import {
 // Import Cloudflare Workers types
 import type { D1Database, DurableObjectNamespace, KVNamespace } from '@cloudflare/workers-types';
 import { notificationEventStub, publishAccountRevision, type NotificationEventEnv } from './notification-event-state';
+import { checkDeviceLimit } from './edition';
 
 const isLocalDevHost = (hostname: string): boolean =>
   hostname === 'localhost' ||
@@ -5980,6 +5981,12 @@ app.post('/me/devices', requireAuth, clearSharedDeviceLists, async c => {
       else record.devices.push(projectClient);
       await c.env.USER_TUNNELS.put(authenticatedUser.id, JSON.stringify(record));
       return c.json({ success: true, deviceId, deviceName, totalDevices: record.devices.length });
+    }
+    if (existingIndex < 0) {
+      // Free tier: up to five computers per person. Phones are viewers and do not count.
+      const computers = record.devices.filter(device => !isProjectPhoneDeviceId(device.deviceId)).length;
+      const limit = checkDeviceLimit({ ownerUserId: authenticatedUser.id, computers }, deviceId);
+      if (limit.refuse) return c.json({ error: limit.decision.reason }, 403);
     }
     const normalizedAgentEmailBoxes = normalizeAgentEmailBoxes(body.agentEmailBoxes);
     const appVersion =
