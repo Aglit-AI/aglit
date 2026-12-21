@@ -8,7 +8,7 @@ import {codexAccessTokenExpiresSoon, refreshCustomerCodexSession} from '../../mo
 const registryKey=Symbol.for('aglit.customer-native-codex-session-v1');
 const openingKey=Symbol.for('aglit.customer-native-codex-session-opening-v1');
 const unavailable=()=>Error('Original guest ChatGPT session unavailable');
-const lockWaitMs = 2_000;
+const lockWaitMs = 15_000;
 const lockRetryMs = 50;
 
 async function openRefreshLock(file: string, assertOwner: Dependencies['assertOwner']): Promise<number> {
@@ -67,9 +67,9 @@ type Dependencies={home:string;binding:string;email?:string;legacyRoots:readonly
 type Session={binding:string;home:string;references:number;closing?:Promise<void>;assertCurrent():Promise<void>;credential():Promise<Buffer>;refresh():Promise<boolean>;close():Promise<void>};
 export type CustomerCodexSession={readonly home:string;assertCurrent():Promise<void>;credential():Promise<Buffer>;refresh():Promise<boolean>;close():Promise<void>};
 
-/** One native refresh owner across held worker generations in the stable broker.
- * Darwin's held exclusive file lock also excludes any competing process; a
- * process-local map alone would not establish that boundary. No credential copy
+/** One refresh at a time per account. Within this process the session below is
+ * shared; across processes (Dev and Staging on one Mac) an exclusive file lock is
+ * held for the length of a refresh only, so no app keeps another off the account. No credential copy
  * or claimed account grants access: callers retain the admitted guest owner and
  * private receipt reader/writer, and every request retains SDK authorization. */
 export async function acquireCustomerCodexSession(deps:Dependencies):Promise<CustomerCodexSession> {
@@ -111,17 +111,15 @@ async function openCustomerCodexSession(deps:Dependencies,directory:fs.Stats,reg
         throw new CustomerCodexLegacySessionError();
       }
     }
-    // O_EXLOCK=0x20 and O_NONBLOCK=0x04 in Darwin sys/fcntl.h. libuv keeps
-    // this descriptor close-on-exec. Keep the empty 0600 lock inode in place;
-    // unlinking it would permit another process to lock a different inode.
+    // O_EXLOCK=0x20 and O_NONBLOCK=0x04 in Darwin sys/fcntl.h. The lock is taken
+    // only while a sign-in is refreshed, so every app on this Mac can use the account.
+    // Keep the empty 0600 lock file in place; unlinking it would let two apps lock
+    // different inodes.
     const file=path.join(deps.home,'.aglit-refresh.lock');
-    const fd=await openRefreshLock(file,deps.assertOwner);
     let pending:Promise<boolean>|undefined,closed=false,stopping=false;
     let periodic:Promise<void>|undefined;
     let interval:ReturnType<typeof setInterval>|undefined;
-    try{
-      const lock=fs.fstatSync(fd),named=fs.lstatSync(file);
-      if(!lock.isFile()||lock.uid!==process.getuid?.()||lock.nlink!==1||(lock.mode&0o777)!==0o600||lock.size!==0||lock.dev!==named.dev||lock.ino!==named.ino||fs.realpathSync(file)!==file)throw unavailable();
+    {
       const currentDirectory = fs.lstatSync(deps.home);
       if (currentDirectory.dev !== directory.dev || currentDirectory.ino !== directory.ino ||
           currentDirectory.uid !== directory.uid || currentDirectory.mode !== directory.mode ||
@@ -133,12 +131,24 @@ async function openCustomerCodexSession(deps:Dependencies,directory:fs.Stats,reg
         return tokens;
       };
       try{accountId=validate(initial).account_id}finally{initial.fill(0)}
-      const assertCurrent=async()=>{if(closed)throw unavailable();await deps.assertOwner();const d=fs.lstatSync(deps.home),s=fs.lstatSync(file),held=fs.fstatSync(fd);if(d.dev!==directory.dev||d.ino!==directory.ino||d.uid!==directory.uid||d.mode!==directory.mode||fs.realpathSync(deps.home)!==deps.home||s.dev!==lock.dev||s.ino!==lock.ino||held.dev!==lock.dev||held.ino!==lock.ino||s.uid!==lock.uid||s.nlink!==1||s.mode!==lock.mode||s.size!==0)throw unavailable()};
+      const assertCurrent=async()=>{if(closed)throw unavailable();await deps.assertOwner();const d=fs.lstatSync(deps.home);if(d.dev!==directory.dev||d.ino!==directory.ino||d.uid!==directory.uid||d.mode!==directory.mode||fs.realpathSync(deps.home)!==deps.home)throw unavailable()};
       const refresh=()=>pending??=(async()=>{
         await assertCurrent();
+        const digest=(bytes:Buffer)=>createHash('sha256').update(bytes).digest('hex');
+        const before = await deps.credential();
+        let seen: string;
+        try { seen = digest(before); } finally { before.fill(0); }
+        const fd=await openRefreshLock(file,deps.assertOwner);
+        try{
+        const held=fs.fstatSync(fd),named=fs.lstatSync(file);
+        if(!held.isFile()||held.uid!==process.getuid?.()||held.nlink!==1||(held.mode&0o777)!==0o600||held.size!==0||held.dev!==named.dev||held.ino!==named.ino||fs.realpathSync(file)!==file)throw unavailable();
         const current = await deps.credential();
         let previousIdToken: string;
-        try { previousIdToken = validate(current).id_token; } finally { current.fill(0); }
+        try {
+          previousIdToken = validate(current).id_token;
+          // Another app on this Mac refreshed while this one waited: use its result.
+          if (digest(current) !== seen) return true;
+        } finally { current.fill(0); }
         const passed=await refreshCustomerCodexSession(deps.home,async bytes=>{
           await assertCurrent();
           const renewed = validate(bytes);
@@ -149,6 +159,7 @@ async function openCustomerCodexSession(deps:Dependencies,directory:fs.Stats,reg
           const saved=await deps.credential();try{validate(saved);if(createHash('sha256').update(saved).digest('hex')!==createHash('sha256').update(bytes).digest('hex'))throw unavailable()}finally{saved.fill(0)}
         });
         await assertCurrent();return passed;
+        }finally{fs.closeSync(fd)}
       })().finally(()=>{pending=undefined});
       state={binding:deps.binding,home:deps.home,references:0,assertCurrent,refresh,
         async credential() {
@@ -168,7 +179,7 @@ async function openCustomerCodexSession(deps:Dependencies,directory:fs.Stats,reg
             throw unavailable();
           }
         },
-        async close(){stopping=true;if(interval)clearInterval(interval);await periodic;await pending?.catch(()=>undefined);closed=true;fs.closeSync(fd)},
+        async close(){stopping=true;if(interval)clearInterval(interval);await periodic;await pending?.catch(()=>undefined);closed=true},
       };
       const original=state;
       // The existing lock owner checks expiry while a native session is retained.
@@ -180,7 +191,7 @@ async function openCustomerCodexSession(deps:Dependencies,directory:fs.Stats,reg
       },60000);
       interval.unref();
       registry.set(deps.home,state);
-    }catch(error){fs.closeSync(fd);throw error}
+    }
   }
   const original=state;let released=false;
   const close=async()=>{if(released)return;released=true;if(--original.references===0){original.closing=original.close();try{await original.closing}finally{if(registry.get(deps.home)===original)registry.delete(deps.home)}}};
