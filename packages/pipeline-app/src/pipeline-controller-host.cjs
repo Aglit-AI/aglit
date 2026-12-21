@@ -187,9 +187,22 @@ function createResidentControllerClient({ stateRoot, options, getCandidate, read
     })().finally(() => { current = undefined; });
   }
 
+  // A computer whose controller cannot start used to retry every five seconds for good. On Windows
+  // each attempt launches PowerShell helpers that compile C#: a mini computer with no pipelines ran
+  // six of them every ten seconds for days. Keep the five-second retry for the first six failures
+  // in a row (an update or handoff), then double the wait up to five minutes. A request for the
+  // service asks for the next attempt at once.
+  let failures = 0, retryAt = 0;
   function start() {
     if (stopped || timer) return;
-    const reconcile = () => void tick().catch(error => { if (!stopped) onError(error); });
+    const reconcile = () => {
+      if (Date.now() < retryAt) return;
+      void tick().then(() => { failures = 0; retryAt = 0; }, error => {
+        failures++;
+        retryAt = failures < 6 ? 0 : Date.now() + Math.min(300000, 5000 * 2 ** Math.min(failures - 5, 6));
+        if (!stopped) onError(error);
+      });
+    };
     timer = setInterval(reconcile, 5000);
     timer.unref();
     reconcile();
@@ -202,8 +215,10 @@ function createResidentControllerClient({ stateRoot, options, getCandidate, read
   }
 
   const service = Object.fromEntries(serviceMethods.map(method => [method, (...args) => {
-    if (stopped || !connection?.connected()) return Promise.reject(Object.assign(
-      Error('Pipeline controller is unavailable'), { code: 'PIPELINE_STARTING' }));
+    if (stopped || !connection?.connected()) {
+      retryAt = 0;
+      return Promise.reject(Object.assign(Error('Pipeline controller is unavailable'), { code: 'PIPELINE_STARTING' }));
+    }
     return connection.service[method](...args);
   }]));
   return { start, close, tick, service: { ...service, start, close },

@@ -90,8 +90,15 @@ let startRetry: ReturnType<typeof setTimeout> | undefined;
  * adopts the installed controller, release ownership or cross-device grants. */
 let sourceDevelopmentRuntime = false;
 const startupFailures = new Map<string, string>();
+let lastStartupFailure: { detail: string; at: number } | undefined;
+/** Why the controller on this computer last failed to start, while that is recent.
+ * Retries wait up to five minutes, so an older reason describes no current attempt. */
+export function recentDevicePipelineStartupFailure(): string | undefined {
+  return lastStartupFailure && Date.now() - lastStartupFailure.at < 10 * 60_000 ? lastStartupFailure.detail : undefined;
+}
 function reportStartupFailure(message: string, error: unknown): void {
   const detail = (error instanceof Error ? error.message : String(error)).slice(0, 500);
+  lastStartupFailure = { detail, at: Date.now() };
   const failure = `${message}: ${detail}`;
   // Two callers report the same wait in turn (for example a signed-out computer,
   // every five seconds). Remember each caller's last line so neither repeats.

@@ -12,7 +12,7 @@ import { projectRepositoryIdentity } from '../../../../devices/project-pipeline-
 import { requestPrivateDevice } from '../../../../provider/remote-model-connection-client';
 import { privateAccountDeviceChannel } from '../../../../remote/private-account-device-channel';
 import { repositoryIdentity } from '@aglit-ai/pipeline-app/device-service';
-import { getDevicePipelineRuntime, waitForDevicePipelineStartup } from '../../../../core/device-pipeline-runtime';
+import { getDevicePipelineRuntime, recentDevicePipelineStartupFailure, waitForDevicePipelineStartup } from '../../../../core/device-pipeline-runtime';
 
 const reads = new Set(['list', 'get', 'list_runs', 'get_run', 'log']);
 
@@ -254,8 +254,14 @@ export class PipelineTool extends BaseTool {
       if (hold) return this.createErrorResult(`This computer does not run this pipeline (${hold}); its records here are not live. ` +
         'Run the command on the computer that runs it; the aglit pipelines CLI forwards it there.', { code: 'PIPELINE_HELD' });
       if (outcome === 'conflict') return this.createErrorResult(error.message, { code: 'PIPELINE_CONFLICT' });
-      if (outcome === 'controller_unavailable')
-        return this.createErrorResult('Pipeline controller is unavailable during startup or handoff. Inspect its saved state before retrying.');
+      if (outcome === 'controller_unavailable') {
+        // "During startup or handoff" was also the answer on a computer whose controller had failed
+        // to start for days. Say so, with the reason, when the last start attempt failed.
+        const startFailure = recentDevicePipelineStartupFailure();
+        return this.createErrorResult(startFailure
+          ? `Pipeline controller on this computer has not started: ${startFailure.slice(0, 200)}. It keeps retrying on its own; the cause is in its main log and pipelines/controller-worker.log.`
+          : 'Pipeline controller is unavailable during startup or handoff. Inspect its saved state before retrying.');
+      }
       if (outcome === 'not_found') return this.createErrorResult('Pipeline record not found.');
       if (outcome === 'refused') return this.createErrorResult(error.message);
       return this.createErrorResult('Pipeline operation could not be completed. Refresh to inspect its saved state.');
