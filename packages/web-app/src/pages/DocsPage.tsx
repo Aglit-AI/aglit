@@ -1,7 +1,7 @@
 import { Children, isValidElement, memo, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import type { Components } from 'react-markdown';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { ArrowLeft, Check, Copy, Terminal } from 'lucide-react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { ArrowLeft, Check, Copy } from 'lucide-react';
 import cliGuide from '../../../cli/README.md?raw';
 import selfHostingGuide from '../content/selfHosting.md?raw';
 import { openSourceGuide } from '../content/openSource';
@@ -9,8 +9,7 @@ import { HorizontalScrollbar } from '../../../runtime-ui/src/components/shared/H
 
 import { Footer } from '../components/Footer';
 import { MarkdownRenderer } from '../components/MarkdownRenderer';
-import { downloadMarketing } from '../content/marketingSeo';
-import { APP_CHAT_BASE_URL, APP_ORIGIN, WEBSITE_ORIGIN } from '../config';
+import { WEBSITE_ORIGIN } from '../config';
 import './DocsPage.css';
 
 function sectionId(heading: string) {
@@ -278,13 +277,6 @@ export default function DocsPage() {
             <ArrowLeft size={17} aria-hidden="true" />
             Back
           </a>
-          <nav className="docs-topbar-actions" aria-label="Aglit">
-            <Link to={downloadMarketing.path} className="docs-topbar-link">Download</Link>
-            <a href={APP_CHAT_BASE_URL || APP_ORIGIN} className="docs-topbar-button">
-              <Terminal size={15} aria-hidden="true" />
-              Console
-            </a>
-          </nav>
         </div>
         <div className="docs-tabs">
           <div
