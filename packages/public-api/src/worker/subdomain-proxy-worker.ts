@@ -186,6 +186,15 @@ const normalizeProxiedSetCookies = (headers: Headers): void => {
   }
 };
 
+// Other *.aglit.ai hosts serve user-controlled content (chat tunnels, private sites, other
+// devices' API hosts) on the same site as the Console. They must not get credentialed reads of
+// a device API, so only the first-party Console origins are allowed. No UI calls a device API
+// host cross-origin from anywhere else; device shells call their own origin.
+const FIRST_PARTY_DEVICE_API_CORS_HOSTS = new Set([
+  'aglit.ai', 'console.aglit.ai', 'app.aglit.ai', 'teams.aglit.ai',
+  'staging.aglit.ai', 'console.staging.aglit.ai', 'dev.aglit.ai', 'console.dev.aglit.ai',
+]);
+
 const isAllowedDeviceApiCorsOrigin = (origin: string | null, env: Env): origin is string => {
   if (!origin || !isSameHostedEnvironmentOrigin(origin, env)) {
     return false;
@@ -193,8 +202,11 @@ const isAllowedDeviceApiCorsOrigin = (origin: string | null, env: Env): origin i
   try {
     const parsed = new URL(origin);
     const hostname = parsed.hostname.trim().toLowerCase();
-    if (hostname === 'console.aglit.ai' || hostname.endsWith('.aglit.ai')) {
+    if (env.AGLIT_APP_ORIGIN && origin === env.AGLIT_APP_ORIGIN) {
       return true;
+    }
+    if (hostname === 'aglit.ai' || hostname.endsWith('.aglit.ai')) {
+      return parsed.protocol === 'https:' && FIRST_PARTY_DEVICE_API_CORS_HOSTS.has(hostname);
     }
     if (
       hostname === 'console.aglit.test' ||
