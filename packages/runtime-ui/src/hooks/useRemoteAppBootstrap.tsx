@@ -1,4 +1,8 @@
-import { isDeviceVerificationDeclined } from '../utils/declinedDeviceVerification';
+import {
+  clearDeclinedDeviceVerification,
+  declineDeviceVerification,
+  isDeviceVerificationDeclined,
+} from '../utils/declinedDeviceVerification';
 import type { RemoteSurfaceAuthDiagnostic, RemoteSurfaceAuthResult } from '../utils/remoteSurfaceAuthApi';
 import { isStandaloneServer } from '../config/standaloneServer';
 import { privateDevAccountValue } from '../../../types/src/private-dev-account';
@@ -252,6 +256,8 @@ const IOS_APP_STORE_URL = 'https://apps.apple.com/us/app/aglit-ai/id6754395814';
 const ANDROID_PLAY_STORE_URL = 'https://play.google.com/store/apps/details?id=ai.aglit.mobile';
 const REMOTE_WORKSPACE_DEFAULT_TITLE = 'Aglit Console';
 const REMOTE_WORKSPACE_DEFAULT_ICON_PATH = '/favicon.png';
+const DEVICE_VERIFICATION_CANCELLED_MESSAGE =
+  'Verification was canceled. Choose another computer, or retry to verify this one.';
 const REMOTE_SESSION_PINNED_DEVICE_STORAGE_KEY = 'aglit.remoteSession.pinnedDeviceId';
 const readTrimmedString = (value: unknown): string | null =>
   typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
@@ -1056,6 +1062,8 @@ export interface RemoteAppBootstrapState {
   showLoginDialog: boolean;
   onLoginSuccess: (payload?: CompanyEmailLoginSuccessPayload) => void;
   onTwoFactorComplete: () => void;
+  /** Set in the phone app, where Cancel stays in the Console. */
+  onTwoFactorCancel?: () => void;
   onRetry: () => void;
   retryLabel: string;
   error: string | null;
@@ -1544,6 +1552,19 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       setRemoteRuntimeAuthReady(true);
       setIsInitializing(false);
       logHydrationPhase('local-device-ready', { deviceId: effectiveDeviceId });
+      return;
+    }
+    if (effectiveDeviceId && isMobileEmbed && isDeviceVerificationDeclined(effectiveDeviceId)) {
+      // Closing the dialog re-runs this check. Without this stop it would ask
+      // for the verification the person just cancelled.
+      setShowLoginDialog(false);
+      setShowTwoFactorPage(false);
+      setIsAuthenticated(false);
+      setRemoteRuntimeAuthReady(false);
+      setTransientBootstrapError(null);
+      setError(DEVICE_VERIFICATION_CANCELLED_MESSAGE);
+      setIsInitializing(false);
+      logHydrationPhase('device-verification-cancelled', { deviceId: effectiveDeviceId });
       return;
     }
     const authScopeKey = [
@@ -3230,6 +3251,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     (nextDeviceId: string) => {
       const normalized = nextDeviceId.trim();
       const projectsPage = /^\/projects\/*$/.test(window.location.pathname);
+      clearDeclinedDeviceVerification(normalized);
       if (!normalized || (!projectsPage && normalized === (deviceId || remoteHeaderSelectedDeviceId))) {
         return;
       }
@@ -3392,6 +3414,14 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     setDeviceApprovalRecheckPending(true);
   }, []);
 
+  const handleTwoFactorCancel = useCallback(() => {
+    declineDeviceVerification(deviceId || remoteHeaderSelectedDeviceId);
+    // The re-check that follows the closed dialog reports the cancellation.
+    setShowTwoFactorPage(false);
+    setIsInitializing(true);
+    setDeviceApprovalRecheckPending(true);
+  }, [deviceId, remoteHeaderSelectedDeviceId]);
+
   const openNormalSignIn = useCallback(() => {
     window.location.assign(buildRemoteOAuthRecoveryLoginUrl(window.location.href));
   }, []);
@@ -3423,6 +3453,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     effectiveRemoteHeaderSelectedDeviceId && isRemoteDeviceEnrollmentRequired(bootstrapError)
   );
   const handleRetry = useCallback(() => {
+    clearDeclinedDeviceVerification(deviceId || remoteHeaderSelectedDeviceId);
     if (!canVerifySelectedDevice) {
       retryAuth();
       return;
@@ -3430,7 +3461,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     setShowTwoFactorPage(true);
     setError(null);
     setTransientBootstrapError(null);
-  }, [canVerifySelectedDevice, retryAuth]);
+  }, [canVerifySelectedDevice, deviceId, remoteHeaderSelectedDeviceId, retryAuth]);
   const retryLabel = canVerifySelectedDevice ? 'Verify browser' : authRetryLabel;
 
   useEffect(() => {
@@ -3488,6 +3519,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     showLoginDialog: !routePending && showLoginDialog,
     onLoginSuccess: handleLoginSuccess,
     onTwoFactorComplete: handleTwoFactorComplete,
+    onTwoFactorCancel: isMobileEmbed ? handleTwoFactorCancel : undefined,
     onRetry: handleRetry,
     retryLabel,
     error: bootstrapError,
