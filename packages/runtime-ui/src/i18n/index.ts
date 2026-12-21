@@ -127,44 +127,48 @@ const consoleLocaleBackend: BackendModule = {
 };
 
 // English covers fallback labels while i18next loads only the active locale.
-i18n
-  .use(initReactI18next)
-  .use(consoleLocaleBackend)
-  .init({
-    resources: { [DEFAULT_LANGUAGE]: { translation: consoleTranslation(DEFAULT_LANGUAGE, english) } },
-    partialBundledLanguages: true,
+// The website configures this shared instance first, including its ?lang= choice, and then loads
+// this module with the homepage demos. Initializing again would reset the visitor's language.
+if (!i18n.isInitialized) {
+  i18n
+    .use(initReactI18next)
+    .use(consoleLocaleBackend)
+    .init({
+      resources: { [DEFAULT_LANGUAGE]: { translation: consoleTranslation(DEFAULT_LANGUAGE, english) } },
+      partialBundledLanguages: true,
 
-    // Initial language (checks preference, falls back to system)
-    lng: getInitialLanguage(),
+      // Initial language (checks preference, falls back to system)
+      lng: getInitialLanguage(),
 
-    // Fallback language if detection fails or translation is missing
-    fallbackLng: DEFAULT_LANGUAGE,
+      // Fallback language if detection fails or translation is missing
+      fallbackLng: DEFAULT_LANGUAGE,
 
-    // Supported languages (primary codes only for clean fallback)
-    supportedLngs: [...PRIMARY_LANGUAGE_CODES],
+      // Supported languages (primary codes only for clean fallback)
+      supportedLngs: [...PRIMARY_LANGUAGE_CODES],
 
-    // Namespace configuration
-    defaultNS: 'translation',
-    ns: ['translation'],
+      // Namespace configuration
+      defaultNS: 'translation',
+      ns: ['translation'],
 
-    // Interpolation settings
-    interpolation: {
-      escapeValue: false, // React already escapes values
-    },
+      // Interpolation settings
+      interpolation: {
+        escapeValue: false, // React already escapes values
+      },
 
-    // React i18next specific options
-    react: {
-      useSuspense: false, // Disable suspense to avoid loading states
-    },
+      // React i18next specific options
+      react: {
+        useSuspense: false, // Disable suspense to avoid loading states
+      },
 
-    // Debug mode (disable in production)
-    debug: IS_DEV,
-  })
-  .then(() => {
-    if (IS_DEV) {
-      console.log('[i18n] Initialized, language:', i18n.language);
-    }
-  });
+      // Debug mode (disable in production)
+      debug: IS_DEV,
+    })
+    .then(() => {
+      if (IS_DEV) {
+        console.log('[i18n] Initialized, language:', i18n.language);
+      }
+    });
+}
 
 export default i18n;
 
