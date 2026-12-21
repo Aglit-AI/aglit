@@ -667,8 +667,9 @@ class AnalyticsService {
     if (original) {
       sanitized.error_class ??= analyticsErrorClass(original);
       if (['app_handled_error', 'app_unhandled_error', 'app_unhandled_rejection', 'provider_error'].includes(eventName)) {
-        const message = diagnosticMessage(...causes);
-        if (message) sanitized.error_message = message;
+        // error_message is the one error field Analytics reports can break down. A failure
+        // outside the recognized list still names its class there, never an empty value.
+        sanitized.error_message = diagnosticMessage(...causes) ?? `class: ${String(sanitized.error_class)}`;
       }
     }
 
