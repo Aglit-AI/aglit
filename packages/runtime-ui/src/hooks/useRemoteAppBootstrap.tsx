@@ -1,3 +1,4 @@
+import { isDeviceVerificationDeclined } from '../utils/declinedDeviceVerification';
 import type { RemoteSurfaceAuthDiagnostic, RemoteSurfaceAuthResult } from '../utils/remoteSurfaceAuthApi';
 import { isStandaloneServer } from '../config/standaloneServer';
 import { privateDevAccountValue } from '../../../types/src/private-dev-account';
@@ -1283,7 +1284,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     setAccountScopeEmailState(email);
   }, []);
   useEffect(() => {
-    if (!isHostedConsole || !remoteRuntimeAuthReady || !accountScopeEmail || !resolvedDeviceEmployeeId) return;
+    if (!(isHostedConsole || detectMobileEmbed()) || !remoteRuntimeAuthReady || !accountScopeEmail || !resolvedDeviceEmployeeId) return;
     try {
       window.localStorage.setItem(lastConsoleEmployeeKey(accountScopeEmail), resolvedDeviceEmployeeId);
     } catch {
@@ -1659,9 +1660,21 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         });
         return 'routed';
       }
+      // The phone app has no landing URL, so it returns to the last computer that
+      // connected. One whose verification was just cancelled goes last, otherwise
+      // Cancel would reopen the same verification.
+      const lastPhoneEmployeeId = detectMobileEmbed() ? readLastConsoleEmployee(await verifyAccount()) : null;
       if (skipDeviceFallback()) return 'routed';
+      const lastPhoneDevices = lastPhoneEmployeeId ? userDevices.filter(device =>
+        device.employeeId === lastPhoneEmployeeId && device.enabled !== false && device.isHealthy !== false
+      ) : [];
+      const phoneOrderedDevices = [...lastPhoneDevices, ...orderedUserDevices];
+      const candidateDevices = [
+        ...phoneOrderedDevices.filter(device => !isDeviceVerificationDeclined(device.deviceId)),
+        ...phoneOrderedDevices.filter(device => isDeviceVerificationDeclined(device.deviceId)),
+      ];
       const seenDeviceIds = new Set<string>();
-      for (const userDevice of orderedUserDevices) {
+      for (const userDevice of candidateDevices) {
         if (seenDeviceIds.has(userDevice.deviceId)) {
           continue;
         }
