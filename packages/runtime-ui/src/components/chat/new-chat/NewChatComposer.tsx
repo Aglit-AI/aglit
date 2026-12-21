@@ -126,6 +126,10 @@ export const NewChatComposer = React.memo(function NewChatComposer({
     let keyboardWasVisible = root.dataset.aglitNewChatKeyboardVisible === 'true';
     let lastNativeKeyboardRequestAt = 0;
     let refocusing = false;
+    // Set when the person closes the keyboard (Back or the hide-keyboard key) while
+    // the editor keeps DOM focus. Keyboard-first must not fight that: wait until they
+    // touch the editor or return to the app before requesting the keyboard again.
+    let keyboardDismissedByUser = false;
     let retries: number[] = [];
     let overlayExitFrame: number | undefined;
     const isKeyboardVisible = () =>
@@ -146,6 +150,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
         if (active === input) input.blur();
         return;
       }
+      if (mobile && keyboardDismissedByUser) return;
       // A dialog, search field or remote stream can own text input.
       if (active instanceof HTMLElement && active !== input &&
           (active.isContentEditable || active.matches('input, textarea, select, iframe'))) return;
@@ -177,13 +182,31 @@ export const NewChatComposer = React.memo(function NewChatComposer({
       );
     };
     const onFocusOut = () => {
-      if (!refocusing) scheduleFocus();
+      if (!refocusing && !keyboardDismissedByUser) scheduleFocus();
     };
     const onViewportResize = () => {
       fullHeight = Math.max(fullHeight, viewportHeight());
       const visible = isKeyboardVisible();
-      if (keyboardWasVisible && !visible) scheduleFocus();
+      if (keyboardWasVisible && !visible) {
+        if (isMobile() && document.activeElement === input && !refocusing) {
+          // The editor still has focus, so nothing in the page moved it: the person
+          // closed the keyboard. Release focus so taps reach the rest of the page.
+          keyboardDismissedByUser = true;
+          retries.forEach(retry => window.clearTimeout(retry));
+          retries = [];
+          input.blur();
+        } else if (!keyboardDismissedByUser) {
+          scheduleFocus();
+        }
+      }
       keyboardWasVisible = visible;
+    };
+    const resumeKeyboardFirst = () => {
+      keyboardDismissedByUser = false;
+      scheduleFocus();
+    };
+    const onEditorTouch = () => {
+      keyboardDismissedByUser = false;
     };
     let overlayOpen = isMobile() && hasBlockingOverlay();
     const observer = new MutationObserver(records => {
@@ -214,9 +237,11 @@ export const NewChatComposer = React.memo(function NewChatComposer({
     document.addEventListener('focusout', onFocusOut);
     viewport?.addEventListener('resize', onViewportResize);
     window.addEventListener('resize', onViewportResize);
-    window.addEventListener('pageshow', scheduleFocus);
+    window.addEventListener('pageshow', resumeKeyboardFirst);
     window.addEventListener('aglitMobileBridgeReady', scheduleFocus);
-    document.addEventListener('visibilitychange', scheduleFocus);
+    document.addEventListener('visibilitychange', resumeKeyboardFirst);
+    input.addEventListener('pointerdown', onEditorTouch);
+    input.addEventListener('touchstart', onEditorTouch, { passive: true });
     focusComposer();
     scheduleFocus();
 
@@ -227,9 +252,11 @@ export const NewChatComposer = React.memo(function NewChatComposer({
       document.removeEventListener('focusout', onFocusOut);
       viewport?.removeEventListener('resize', onViewportResize);
       window.removeEventListener('resize', onViewportResize);
-      window.removeEventListener('pageshow', scheduleFocus);
+      window.removeEventListener('pageshow', resumeKeyboardFirst);
       window.removeEventListener('aglitMobileBridgeReady', scheduleFocus);
-      document.removeEventListener('visibilitychange', scheduleFocus);
+      document.removeEventListener('visibilitychange', resumeKeyboardFirst);
+      input.removeEventListener('pointerdown', onEditorTouch);
+      input.removeEventListener('touchstart', onEditorTouch);
     };
   }, [autoFocus, launchingVoice, surfaceVisible]);
 

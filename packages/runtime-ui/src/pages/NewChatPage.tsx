@@ -5689,7 +5689,8 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                       activeSessionLaunch={draftSessionRunActive}
                       canSend={canSend}
                       voiceAvailable={composerVoiceAvailable}
-                      autoFocus={isChatPageActive && !chatsDrawerOpen && !rightChatPanelOpen && !projectPickerOpen}
+                      autoFocus={isChatPageActive && !chatsDrawerOpen && !rightChatPanelOpen && !projectPickerOpen &&
+                        !(employeeConnectionPending && (pairingRequired || remoteBootstrapError))}
                     />
                   </MovableNewChatGroup>
                 </div>
