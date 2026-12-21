@@ -1,7 +1,7 @@
 import { pendingAccountStore, UserInformationService } from '../core/services/user-information-service';
 import { notificationEventStub, type NotificationEventEnv } from './notification-event-state';
 import { createHash, type KeyObject } from 'node:crypto';
-import type { DurableObjectNamespace, DurableObjectState, KVNamespace } from '@cloudflare/workers-types';
+import type { DurableObjectNamespace, DurableObjectState, DurableObjectTransaction, KVNamespace } from '@cloudflare/workers-types';
 import { uniqueNamesGenerator } from 'unique-names-generator';
 import { enrolledComputerIdentity, type ComputerIdentityEnv } from './computer-identity';
 import { verifySquadCreationProof, type SignedSquadCreationScope } from './remote-access/squad-creation-proof';
@@ -11,6 +11,7 @@ import type { TeamAccessDurableObject } from './team-access-durable-object';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 import { accountTeamDirectory, teamDefinition } from './team-access-catalog';
 import { applyTeamOwnershipOperation, requireNoOwnershipCommit, syncTeamOwner, type TeamOwnershipInput } from './team-ownership-policy';
+import { checkPersonLimit, isTeamEdition, teamSummary, TEAM_EDITION_RECORD_KEY, type TeamEditionRecord } from './edition';
 import {
   GENERATED_EMPLOYEE_NAMES,
   OPENAI_CODEX_REALTIME_VOICES,
@@ -1078,6 +1079,37 @@ export class TeamAccessState {
       return result;
     });
   }
+  /**
+   * Person limit (edition boundary). Runs after an operation added a person to
+   * the in-memory policy and before anything is committed, so a refusal rolls
+   * the whole operation back. While limits only observe, it logs and records
+   * the team's edition facts (ee/ builds only) without changing the outcome.
+   */
+  private async checkAddedPerson(
+    transaction: DurableObjectTransaction,
+    policy: TeamPolicy,
+    team: TeamDefinition,
+    action: TeamOperation['action'],
+    acceptedBefore: number,
+    activeBefore: ReadonlySet<string>
+  ) {
+    const acceptedAfter = policy.members.filter(hasAcceptedTeamAccess).length;
+    const added = action === 'accept'
+      ? acceptedAfter > acceptedBefore
+      : (action === 'invite' || action === 'approve_invite') &&
+        policy.members.some(member => member.status !== 'revoked' && !activeBefore.has(member.email));
+    if (!added) return;
+    const record = await transaction.get<TeamEditionRecord>(TEAM_EDITION_RECORD_KEY);
+    const limit = checkPersonLimit(teamSummary(team.teamId, acceptedBefore, record), action);
+    if (limit.refuse) throw new TeamPolicyError(limit.decision.reason, 403);
+    if (!isTeamEdition()) return;
+    const now = new Date().toISOString();
+    const next: TeamEditionRecord = record ?? { version: 1, firstEvaluatedAt: now, acceptedPeopleAtFirstEvaluation: acceptedBefore };
+    // The second accepted person, not the invitation, starts the 30-day team trial.
+    if (action === 'accept' && limit.decision.startsTrial && !next.trialStartedAt)
+      Object.assign(next, { trialStartedAt: now, trialReason: 'second_person' });
+    if (JSON.stringify(next) !== JSON.stringify(record)) await transaction.put(TEAM_EDITION_RECORD_KEY, next);
+  }
   async fetch(request: Request): Promise<Response> {
     if (request.method !== 'POST' || new URL(request.url).pathname !== '/policy')
       return new Response('Not found', { status: 404 });
@@ -1201,7 +1233,10 @@ export class TeamAccessState {
           return Boolean(member && member.status === 'pending' && !Object.hasOwn(member, 'legacyAccess'));
         };
         const priorInvitation = pendingInvitation();
+        const acceptedBefore = policy.members.filter(hasAcceptedTeamAccess).length;
+        const activeBefore = new Set(policy.members.filter(member => member.status !== 'revoked').map(member => member.email));
         let result = applyTeamOperation(policy, body.team, operation);
+        await this.checkAddedPerson(transaction, policy, body.team, operation.action, acceptedBefore, activeBefore);
         if (policy.squads && ['revoke', 'leave'].includes(operation.action)) {
           const eligibleMembers = new Set(policy.members.filter(hasAcceptedTeamAccess).map(entry => entry.email));
           for (const squad of policy.squads) squad.memberEmails = squad.memberEmails.filter(email => eligibleMembers.has(email));
