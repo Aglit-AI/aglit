@@ -82,7 +82,7 @@ function reclaimStaleLock(lockFile) {
   fs.unlinkSync(retired);
 }
 
-async function startEngine({ directory, engineBinary, publicEndpoint, signal }) {
+async function startEngine({ directory, engineBinary, publicEndpoint, signal, commandTimeoutMs }) {
   if (process.platform === 'win32') throw Error('The managed engine launcher requires Unix.');
   if (process.env.NODE_TLS_REJECT_UNAUTHORIZED === '0') throw Error('Managed engines refuse disabled TLS verification.');
   const endpoint = publicEndpoint === undefined ? undefined : new URL(publicEndpoint);
@@ -164,6 +164,9 @@ async function startEngine({ directory, engineBinary, publicEndpoint, signal }) 
         RIVET__STORAGE__COLD_STORE__BLOCK_CACHE_BYTES: String(engineCacheBytes),
         RIVET__STORAGE__COLD_STORE__META_CACHE_BYTES: String(engineCacheBytes / 4),
         RIVET__STORAGE__WRITE_TO_COLD_AFTER_MS: '5000',
+        // A store whose caches start cold can need longer than the engine's default command
+        // deadline for its first writes; callers with large local stores raise it.
+        ...(commandTimeoutMs ? { RIVET__STORAGE__COMMAND_TIMEOUT_MS: String(commandTimeoutMs) } : {}),
         RIVET__STORAGE__STOP_TIMEOUT_MS: '6000', RIVET__STORAGE__STOP_TEARDOWN_MS: '2000',
         RIVET__RUNTIME__WORKER_SHUTDOWN_DURATION: '1',
         RIVET__RUNTIME__GUARD_SHUTDOWN_DURATION: '1', RIVET__RUNTIME__FORCE_SHUTDOWN_DURATION: '10',

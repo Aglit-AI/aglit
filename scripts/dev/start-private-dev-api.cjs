@@ -212,7 +212,9 @@ async function start() {
     throw Error('Migrate the existing private Dev store before starting OpenOrange');
   }
   let engine;
-  try { engine = await startEngine({ directory: engineDirectory, engineBinary }); }
+  // Dev's store registers its first runner while the engine's caches are cold; the
+  // default 5 s command deadline refused it on every start and crash-looped Dev.
+  try { engine = await startEngine({ directory: engineDirectory, engineBinary, commandTimeoutMs: 30000 }); }
   catch (error) {
     await apns?.stop();
     await email?.stop();
