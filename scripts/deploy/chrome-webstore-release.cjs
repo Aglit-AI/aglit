@@ -6,7 +6,10 @@ const crypto = require('node:crypto');
 const {execFileSync} = require('node:child_process');
 const publisherId = '7767c08c-ee13-44ac-b013-7a20d8f9511b';
 const extensionId = 'bbobmchijgohbkajmidhccpdgmdfinno';
-const email = 'allen@aglit.ai';
+// The existing release service account, pinned without printing its address.
+const clientEmailSha256 = 'ff2072793f7677010dde7e2c018c55e68bb3dd7bf36740856e8e4f945fa52b02';
+const pinnedClientEmail = value => typeof value === 'string' &&
+  crypto.createHash('sha256').update(value).digest('hex') === clientEmailSha256;
 const credentialFile = () => path.join(os.homedir(), '.aglit-ai/pipelines/chrome-extension/credentials/service-account.json');
 const digest = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 function readRunnerFile() {
@@ -28,7 +31,7 @@ function readCredential() {
     if (error.code !== 'DEPLOYER_SECRET_NOT_FOUND') throw error;
     key = readRunnerFile();
   }
-  if (key.type !== 'service_account' || key.client_email !== email || key.token_uri !== 'https://oauth2.googleapis.com/token' ||
+  if (key.type !== 'service_account' || !pinnedClientEmail(key.client_email) || key.token_uri !== 'https://oauth2.googleapis.com/token' ||
       crypto.createPrivateKey(key.private_key).asymmetricKeyType !== 'rsa') throw Error('Pinned Chrome release service account required');
   return key;
 }
@@ -43,9 +46,10 @@ async function retryStoreLookup(send) {
   }
 }
 async function authenticate(fetcher = fetch, key = readCredential()) {
+  if (!pinnedClientEmail(key?.client_email)) throw Error('Pinned Chrome release service account required');
   const now = Math.floor(Date.now() / 1000);
   const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url');
-  const unsigned = encode({alg:'RS256',typ:'JWT'}) + '.' + encode({iss:email,
+  const unsigned = encode({alg:'RS256',typ:'JWT'}) + '.' + encode({iss:key.client_email,
     scope:'https://www.googleapis.com/auth/chromewebstore',aud:'https://oauth2.googleapis.com/token',iat:now,exp:now+900});
   const assertion = unsigned + '.' + crypto.sign('RSA-SHA256', Buffer.from(unsigned), key.private_key).toString('base64url');
   const response = await retryStoreLookup(() => fetcher('https://oauth2.googleapis.com/token', {method:'POST',
@@ -160,7 +164,7 @@ async function release(file, {fetcher=fetch, token, cache, wait=ms=>new Promise(
     throw Error('Exact submitted version not observed; inspect receipt before retry');
   return finish(versions(status.publishedItemRevisionStatus).includes(c.version)?'published':'pending',status);
 }
-module.exports={decision,compareVersion,validateCandidate,release,readCredential,verifyCredential};
+module.exports={pinnedClientEmail,decision,compareVersion,validateCandidate,release,readCredential,verifyCredential};
 if(require.main===module){
   (async()=>{if(process.argv.length!==3)throw Error('Use chrome-webstore-release.cjs ABSOLUTE_PIPELINE_CANDIDATE or --status');
     if(process.argv[2]==='--status'){console.log(JSON.stringify(await verifyCredential(readCredential())));return;}

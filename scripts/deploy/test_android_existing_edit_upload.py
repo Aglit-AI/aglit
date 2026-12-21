@@ -23,7 +23,7 @@ class UploadTests(unittest.TestCase):
  def test_wrong_google_endpoint(self):
   with self.assertRaises(RuntimeError):m.session_url('https://androidpublisher.googleapis.com/not-upload')
  def test_embedded_credentials(self):
-  with self.assertRaises(RuntimeError):m.session_url('https://a:allen@aglit.ai/upload/androidpublisher/v3/')
+  with self.assertRaises(RuntimeError):m.session_url('https://a:b@androidpublisher.googleapis.com/upload/androidpublisher/v3/')
  def test_non_https(self):
   with self.assertRaises(RuntimeError):m.session_url('http://androidpublisher.googleapis.com/upload/androidpublisher/v3/')
  def test_redirect_not_followed(self):self.assertIsNone(m.NoRedirect().redirect_request(None,None,302,None,None,None))

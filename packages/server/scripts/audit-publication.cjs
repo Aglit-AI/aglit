@@ -11,10 +11,8 @@ function safePublicExamples(text) {
     .replace(/\/users\/(?:me|auth|oauth)\//g,'PUBLIC_ACCOUNT_ROUTE/')
     .replace(/aglit-workspace:\/\/preview\/home\/[^/\s"']+\/<project>\/index\.html/g,'PUBLIC_VIRTUAL_WORKSPACE_EXAMPLE')
     .replaceAll('https://www.tiktok.com/@aglit.ai','PUBLIC_SOCIAL_URL')
-    .replaceAll('dotenv://:allen@aglit.ai/vault/.env.vault?environment=development','PUBLIC_LIBRARY_HELP')
-    .replaceAll('dotenv://:allen@aglit.ai/vault/.env.vault?environment=development','PUBLIC_LIBRARY_HELP')
+    .replace(/dotenv:\/\/:[A-Za-z0-9_]{1,64}@dotenvx\.com\/vault\/\.env\.vault\?environment=development/g,'PUBLIC_LIBRARY_HELP')
     .replaceAll('*@company.com','PUBLIC_WILDCARD_EXAMPLE')
-    .replaceAll("allen@aglit.ai",'PUBLIC_GENERIC_PLACEHOLDER')
     .replace(/x_\$\{[A-Za-z_$][A-Za-z0-9_$]*\}@users\.x\.aglit\.local/g,'PUBLIC_SYNTHETIC_ID')
     .replace(/x-\$\{[A-Za-z_$][A-Za-z0-9_$]*\}@x\.aglit\.ai/g,'PUBLIC_SYNTHETIC_ID')
     .replace(/[A-Za-z0-9.!#$%&'*+\/=?^_`{|}~-]{1,128}@(?:[A-Za-z0-9.-]+\.)?(?:example\.(?:com|net|org)|invalid|test)\b/g,'PUBLIC_RESERVED_EXAMPLE');

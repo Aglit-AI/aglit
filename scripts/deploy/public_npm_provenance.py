@@ -103,43 +103,71 @@ class RegistryOnly(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(request, fp, code, message, headers, new_url)
 
 
+# Upstream email literals are pinned by length, offset and SHA-256 of the exact
+# published bytes: the proof stays byte-exact without copying third-party
+# addresses into this repository.
+# (role, category, package, version, path, bytes, sha256, context bytes,
+#  match offset, match bytes, context sha256, match sha256)
+_COPIED_EMAIL_LITERALS = (
+    ('dotenv-uri-format-example', 'email-address', 'dotenv', '16.6.1', 'lib/main.js', 10703,
+     '3381601545980775b6ecd2bf078ce369a3b24316e10a3182ab78811f01dc83b5',
+     138, 77, 20,
+     '2576cdf9f6c469e4132bdf2da7851e671290d0b968015acf3abb84f99fc6254e',
+     '844ec3acd815eb5cd1ed5fcd679016e0fed60c434b9cdcf7d63ab9a5ea0d73b0'),
+    ('undici-websocket-license-attribution', 'email-address', 'undici', '7.29.0', 'lib/web/websocket/frame.js', 3414,
+     'd848070d5865bcec4e85d8b5785b6dd3ab4fbc388b28e3cfcad9805c1a83a789',
+     56, 38, 17,
+     'f82fc066e1840224d9ac668e71a3d6a2ed7c82f9f5a2dcb106b6edcb4003202c',
+     '439caf3a901bc93070a23184327bd78ce9ecc9384d1356abacb91d6f611e493c'),
+    ('undici-websocket-license-attribution', 'email-address', 'undici', '7.30.1', 'lib/web/websocket/frame.js', 3414,
+     'd848070d5865bcec4e85d8b5785b6dd3ab4fbc388b28e3cfcad9805c1a83a789',
+     56, 38, 17,
+     'f82fc066e1840224d9ac668e71a3d6a2ed7c82f9f5a2dcb106b6edcb4003202c',
+     '439caf3a901bc93070a23184327bd78ce9ecc9384d1356abacb91d6f611e493c'),
+    ('systeminformation-package-author', 'email-address', 'systeminformation', '5.25.11', 'package.json', 1903,
+     'e77d204db8b2ebf52235b86bed3b87bed723b57baa86aa110372e6cd0f01039f',
+     96, 31, 32,
+     '8f1fca9081650780b7380f055e665f232adf47b7d6a72110544079ed5edb9cd3',
+     'e7dbbadcb049fb33a56aa8b0d35cf9301c2fea84a3cff293ded404cbfce89f9d'),
+    ('google-cloud-logging-bucket-add-group', 'email-address', '@google-cloud/logging', '11.2.1', 'build/src/index.js', 39704,
+     '342feba8cce296f9812c8751514a0a8e954bf1672c5d03640c8eb4906e6f57ed',
+     34, 11, 21,
+     '797966dbde65c32e7ecfac0587c5958d795b05efd68b0802bbd26fc661eaca24',
+     'da1c9e5b01b5789411216185adaa6aadaf511de78c6690f6bcd7b7eb8fd194be'),
+    ('google-cloud-logging-dataset-group', 'email-address', '@google-cloud/logging', '11.2.1', 'build/src/index.js', 39704,
+     '342feba8cce296f9812c8751514a0a8e954bf1672c5d03640c8eb4906e6f57ed',
+     36, 14, 21,
+     '8e6e484646721b1d70ae94758d032aac8dcaed27dde4a50527c4bda555146708',
+     'da1c9e5b01b5789411216185adaa6aadaf511de78c6690f6bcd7b7eb8fd194be'),
+    ('google-cloud-logging-topic-members', 'email-address', '@google-cloud/logging', '11.2.1', 'build/src/index.js', 39704,
+     '342feba8cce296f9812c8751514a0a8e954bf1672c5d03640c8eb4906e6f57ed',
+     64, 25, 37,
+     '5d2a976ac96047fb4a7b5769debfab5fe3c6b23133dd2dc9fb52fbe0ded82efe',
+     '2c3e1a23cec8705050f9a19fa714b108d2f6085df950211b0627a5de61be16cf'),
+)
+
+
 # Only these reviewed public texts may be recognized in their fixed bundles.
 # Full upstream source files must still match the release lock's registry tarball.
 # Neither a package name nor the email alone grants a finding exemption.
 _COPIED_LITERALS = (
-    ('dotenv-uri-format-example', 'email-address', 'dotenv', '16.6.1', 'lib/main.js', 10703,
-     '3381601545980775b6ecd2bf078ce369a3b24316e10a3182ab78811f01dc83b5',
-     b'INVALID_DOTENV_KEY: Wrong format. Must be in valid uri format like dotenv://:allen@aglit.ai/vault/.env.vault?environment=development',
-     b'allen@aglit.ai'),
-    ('undici-websocket-license-attribution', 'email-address', 'undici', '7.29.0', 'lib/web/websocket/frame.js', 3414,
-     'd848070d5865bcec4e85d8b5785b6dd3ab4fbc388b28e3cfcad9805c1a83a789',
-     b'ws. MIT License. Einar Otto Stangvik <allen@aglit.ai>',
-     b'allen@aglit.ai'),
-    ('undici-websocket-license-attribution', 'email-address', 'undici', '7.30.1', 'lib/web/websocket/frame.js', 3414,
-     'd848070d5865bcec4e85d8b5785b6dd3ab4fbc388b28e3cfcad9805c1a83a789',
-     b'ws. MIT License. Einar Otto Stangvik <allen@aglit.ai>',
-     b'allen@aglit.ai'),
-    ('systeminformation-package-author', 'email-address', 'systeminformation', '5.25.11', 'package.json', 1903,
-     'e77d204db8b2ebf52235b86bed3b87bed723b57baa86aa110372e6cd0f01039f',
-     b'author:"Sebastian Hildebrandt <allen@aglit.ai> (https://plus-innovations.com)"',
-     b'allen@aglit.ai'),
-    ('google-cloud-logging-bucket-add-group', 'email-address', '@google-cloud/logging', '11.2.1', 'build/src/index.js', 39704,
-     '342feba8cce296f9812c8751514a0a8e954bf1672c5d03640c8eb4906e6f57ed',
-     b'.addGroup("allen@aglit.ai")',
-     b'allen@aglit.ai'),
-    ('google-cloud-logging-dataset-group', 'email-address', '@google-cloud/logging', '11.2.1', 'build/src/index.js', 39704,
-     '342feba8cce296f9812c8751514a0a8e954bf1672c5d03640c8eb4906e6f57ed',
-     b'groupByEmail:"allen@aglit.ai"',
-     b'allen@aglit.ai'),
-    ('google-cloud-logging-topic-members', 'email-address', '@google-cloud/logging', '11.2.1', 'build/src/index.js', 39704,
-     '342feba8cce296f9812c8751514a0a8e954bf1672c5d03640c8eb4906e6f57ed',
-     b'members:["serviceAccount:allen@aglit.ai"]',
-     b'allen@aglit.ai'),
     ('google-gax-client-certificate-key-regex', 'private-key', 'google-gax', '4.6.1', 'build/src/grpc.js', 21475,
      '04be99b61216b959a1f7c088a89e5325b27d9e8f5922a93e36576f1896fa1362',
      b'/(?<key>REDACTED PRIVATE KEY)/s',
      b'-----BEGIN PRIVATE KEY-----'),
 )
+
+
+def _copied_literal_rules():
+    """Both literal tables as (..., context bytes, offset, match bytes, hashes)."""
+    for role, category, package, version, relative, size, digest, context, match in _COPIED_LITERALS:
+        offset = context.find(match)
+        if offset < 0:
+            continue  # an inconsistent entry proves nothing
+        yield (role, category, package, version, relative, size, digest, len(context),
+               offset, len(match), hashlib.sha256(context).hexdigest(),
+               hashlib.sha256(match).hexdigest())
+    yield from _COPIED_EMAIL_LITERALS
 
 
 def copied_literal_member(member, platform, role=None):
@@ -729,14 +757,14 @@ class Provenance:
                 or type(start) is not int or type(end) is not int
                 or not 0 <= start < end <= len(body)):
             return None
-        for role, expected_category, package, version, relative, size, digest, context, match in _COPIED_LITERALS:
+        for (role, expected_category, package, version, relative, size, digest,
+             context_bytes, offset, match_bytes, context_sha256, match_sha256) in _copied_literal_rules():
             if category != expected_category or not copied_literal_member(member, platform, role):
-
                 continue
-            offset = context.index(match)
             at = start - offset
-            if (body[start:end] != match or at < 0 or
-                    body[at:at + len(context)] != context or
+            if (end - start != match_bytes or at < 0 or at + context_bytes > len(body) or
+                    hashlib.sha256(body[start:end]).hexdigest() != match_sha256 or
+                    hashlib.sha256(body[at:at + context_bytes]).hexdigest() != context_sha256 or
                     (package, version) not in self.sources):
                 continue
             try:
@@ -750,8 +778,8 @@ class Provenance:
                 'role': role, 'sourcePath': source['archiveRoot'] + '/' + relative,
                 'sourceBytes': size, 'sourceSha256': digest,
                 'sourceLockSha256': self.lock_sha256,
-                'contextSha256': hashlib.sha256(context).hexdigest(),
-                'matchSha256': hashlib.sha256(match).hexdigest(),
+                'contextSha256': context_sha256,
+                'matchSha256': match_sha256,
                 'start': start, 'end': end}
         return None
 

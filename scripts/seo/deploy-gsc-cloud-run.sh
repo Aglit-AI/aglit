@@ -174,7 +174,7 @@ run_cmd() {
 }
 
 PROJECT_NUMBER="$(gcloud projects describe "${PROJECT_ID}" --format='value(projectNumber)')"
-COMPUTE_SA_EMAIL="${PROJECT_NUMBER}allen@aglit.ai"
+COMPUTE_SA_EMAIL="${PROJECT_NUMBER}-compute@developer.gserviceaccount.com"
 CLOUD_BUILD_SA_EMAIL="${PROJECT_NUMBER}@cloudbuild.gserviceaccount.com"
 
 ensure_project_binding() {

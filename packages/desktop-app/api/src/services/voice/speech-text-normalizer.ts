@@ -12,7 +12,7 @@
  * - "foo.bar" -> "foo dot bar"
  * - "foo/bar" -> "foo slash bar"
  * - "foo_bar" -> "foo bar"
- * - "allen@aglit.ai" -> "foo at bar dot com"
+ * - "foo@example.com" -> "foo at example dot com"
  * - "AI" -> "A I"
  * - "meshy.ai" -> "meshy dot A I"
  */
