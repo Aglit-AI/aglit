@@ -81,9 +81,12 @@ function assertSourceOnBranch(commit, branch) {
   const head = git('rev-parse', 'HEAD');
   // Reusable Pipeline checkouts fetch the selected commit without necessarily
   // updating remote-tracking branches. Refresh the real branch before admission.
+  // Force the tracking ref like git's default refspec: a rewritten or reset remote
+  // branch is not a fast-forward, and the ancestry check below still admits only
+  // commits on the branch as it is now.
   const ref = 'refs/heads/' + branch;
   const trackingRef = 'refs/remotes/origin/' + branch;
-  git('fetch', '--no-tags', '--no-auto-maintenance', 'origin', ref + ':' + trackingRef);
+  git('fetch', '--no-tags', '--no-auto-maintenance', 'origin', '+' + ref + ':' + trackingRef);
   if (git('rev-parse', 'HEAD') !== head) throw Error('Staging source HEAD changed during branch refresh');
   git('merge-base', '--is-ancestor', commit, trackingRef);
   if (git('rev-parse', 'HEAD') !== head) throw Error('Staging source HEAD changed during branch admission');
