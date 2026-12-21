@@ -360,19 +360,21 @@ async function slotReady(port,sourceSha,artifactSha256,serverRuntime){
  }
  return false;
 }
+async function busySlotPort(slot){
+ const {front,server}=SLOT_PORTS[slot];
+ for(const port of [front,server]){
+  const free=await new Promise((resolve,reject)=>{
+   const probe=net.createServer();
+   probe.once('error',error=>error.code==='EADDRINUSE'?resolve(false):reject(error));
+   probe.listen(port,'127.0.0.1',()=>probe.close(error=>error?reject(error):resolve(true)));
+  });
+  if(!free)return port;
+ }
+}
 async function waitForSlotPorts(slot){
  const deadline=Date.now()+30000;
- const {front,server}=SLOT_PORTS[slot];
  for(;;){
-  let busyPort;
-  for(const port of [front,server]){
-   const free=await new Promise((resolve,reject)=>{
-    const probe=net.createServer();
-    probe.once('error',error=>error.code==='EADDRINUSE'?resolve(false):reject(error));
-    probe.listen(port,'127.0.0.1',()=>probe.close(error=>error?reject(error):resolve(true)));
-   });
-   if(!free){busyPort=port;break;}
-  }
+  const busyPort=await busySlotPort(slot);
   if(busyPort===undefined)return;
   if(Date.now()>=deadline)throw Error('Staging candidate slot '+slot+' port '+busyPort+' is still in use');
   await sleep(200);
@@ -385,15 +387,22 @@ async function unloadSlot(domain,slot){
 }
 // The slot for this release: never the serving one (or the legacy release in use).
 // A slot that is not running wins; otherwise the slot draining longest is retired early.
-function chooseSlot(domain,exclude){
+async function chooseSlot(domain,exclude){
  const options=SLOTS.filter(slot=>!exclude.includes(slot)).map(slot=>{
   const pid=agentPid(domain,slotLabel(slot));
   let since=Infinity;
   try{since=fs.statSync(drainingMarker(state,slot)).mtimeMs;}catch{}
   return {slot,running:Boolean(pid),since};
  });
- const idle=options.find(option=>!option.running);
- if(idle)return {slot:idle.slot,retiring:false};
+ // An outgoing connection can occupy an idle slot's loopback port on Linux.
+ // Prefer another idle slot. If all are busy, keep the normal wait before launch.
+ const idle=options.filter(option=>!option.running);
+ for(const {slot} of idle){
+  const port=await busySlotPort(slot);
+  if(port===undefined)return {slot,retiring:false};
+  console.warn('Staging idle slot '+slot+' has port '+port+' in use');
+ }
+ if(idle.length)return {slot:idle[0].slot,retiring:false};
  options.sort((x,y)=>x.since-y.since);
  if(!options.length||options[0].since===Infinity)throw Error('No Staging release slot is free or draining');
  return {slot:options[0].slot,retiring:true};
@@ -575,7 +584,7 @@ async function install(){
    serving=pool.enabled[0];
    if(!previous||previous!==path.join(slots,serving))throw Error('Staging current release differs from the admitted slot');
   }else if(SLOTS.some(slot=>agentPid(domain,slotLabel(slot))))throw Error('Staging slot service runs without its ingress pool');
-  ({slot:nextSlot,retiring}=chooseSlot(domain,previous?[path.basename(previous)]:[]));
+  ({slot:nextSlot,retiring}=await chooseSlot(domain,previous?[path.basename(previous)]:[]));
  }
  const custody=require('./transfer-custody.cjs').createCustody();
  const intake=path.join(state,'incoming','transfers',args[0]);

@@ -1,4 +1,4 @@
-import { managedImageRequest, collectManagedImage } from './managed-image.js';
+import { managedImageRequest, collectManagedImage, ImageStreamFailure } from './managed-image.js';
 import {
   createHash,
   createPublicKey,
@@ -4493,7 +4493,13 @@ const handleCodexBackendProxyRequest = async (
       responseMetrics.responseCompleted = true;
       responseMetrics.responseTerminal = true;
       if (!res.destroyed) json(res, 200, result);
-    } catch {
+    } catch (error) {
+      responseMetrics.responseError = {
+        code: error instanceof ImageStreamFailure ? error.code :
+          controller.signal.aborted ? 'image_client_closed' :
+          error instanceof Error && error.name === 'TimeoutError' ? 'image_timeout' : 'image_transport_error',
+        message: 'Managed image stream failed',
+      };
       // The provider may already have charged for this operation. Avoid a gateway retry.
       if (!res.destroyed && !res.headersSent) json(res, 422, { error: 'incomplete_image_response' });
     } finally { res.off('close', cancel); }
