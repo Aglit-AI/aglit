@@ -9,7 +9,7 @@ updates stay in `install.sh` / `install.ps1` and `aglit init`.
 
 | File | What it does |
 | --- | --- |
-| `Aglit-Setup.dmg` / `Aglit-Setup-Staging.dmg` | Notarized DMG with `Aglit Setup.app` (Apple silicon, macOS 12+). No UI of its own: it writes a self-deleting `.command` file to `~/Library/Caches/ai.aglit.setup`, opens it with Terminal through Launch Services (so macOS asks for no Automation permission) and quits. |
+| `Aglit-Setup.dmg` / `Aglit-Setup-Staging.dmg` | Notarized DMG with `Aglit Setup.app` (Apple silicon, macOS 12+). No UI of its own: it writes a self-deleting `.command` file to `~/Library/Caches/ai.aglit.setup`, opens it with Terminal through Launch Services (so macOS asks for no Automation permission) and quits. The window ends in your login shell, so an unfinished setup can be resumed there. |
 | `Aglit-Setup.exe` / `Aglit-Setup-Staging.exe` | Signed (Azure Artifact Signing) .NET Framework program, `asInvoker`. No UI of its own: it starts `powershell.exe -NoExit -Command <install command>` and exits. An elevated start gets the installer's own "use a regular window" message. |
 
 The command is baked in at build time (Info.plist / a generated C# constant) and
