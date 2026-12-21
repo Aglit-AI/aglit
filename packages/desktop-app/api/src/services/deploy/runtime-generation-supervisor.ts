@@ -221,12 +221,16 @@ const isWebRtcViewerSessionCreationRequest = (req: http.IncomingMessage): boolea
   );
 };
 
-export const requiresLocalSdkAuthorization = (pathname: string): boolean =>
-  pathname.startsWith('/__aglit/deploy') ||
-  pathname.startsWith('/agents/') ||
-  pathname.startsWith('/tools/') ||
-  pathname.startsWith('/system/') ||
-  pathname.startsWith('/user/');
+// The generation's Express router ignores letter case, so compare the prefix the same way:
+// `/System/settings` reaches the same handler as `/system/settings`.
+export const requiresLocalSdkAuthorization = (requestPath: string): boolean => {
+  const pathname = requestPath.toLowerCase();
+  return pathname.startsWith('/__aglit/deploy') ||
+    pathname.startsWith('/agents/') ||
+    pathname.startsWith('/tools/') ||
+    pathname.startsWith('/system/') ||
+    pathname.startsWith('/user/');
+};
 
 const isRemoteDesktopInputRequest = (req: http.IncomingMessage): boolean => {
   if ((req.method || 'GET').toUpperCase() !== 'POST') {

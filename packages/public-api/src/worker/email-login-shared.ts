@@ -1,7 +1,8 @@
-import type { KVNamespace } from '@cloudflare/workers-types';
+import type { DurableObjectNamespace, KVNamespace } from '@cloudflare/workers-types';
 import { buildAglitEmailLoginCodeContent } from '@aglit-ai/types';
 import { getGmailSendFromEmail, hasGmailSendCredentials, sendGmailRawMessage } from './gmail-send-service';
 import { isFixedReviewLoginCode, isFixedReviewLoginEmail } from './review-login-accounts';
+import { accountPasskeyId, passkeyRequest } from '../services/passkey-service';
 
 const EMAIL_LOGIN_FROM = 'no-reply@aglit.ai';
 const EMAIL_LOGIN_SUBJECT = 'Your Aglit AI sign in code';
@@ -12,6 +13,8 @@ const EMAIL_LOGIN_MAX_REQUESTS_PER_EMAIL_WINDOW = 5;
 const EMAIL_LOGIN_MAX_REQUESTS_PER_IP_WINDOW = 20;
 const EMAIL_LOGIN_VERIFY_WINDOW_SECONDS = 5 * 60;
 const EMAIL_LOGIN_MAX_VERIFY_ATTEMPTS_PER_IP_WINDOW = 30;
+// Three guesses on each of three codes. This also bounds guesses at a fixed review code.
+const EMAIL_LOGIN_MAX_VERIFY_ATTEMPTS_PER_EMAIL_WINDOW = 10;
 const EMAIL_LOGIN_CHALLENGE_PREFIX = 'email-login:challenge:';
 const EMAIL_LOGIN_RATE_PREFIX = 'email-login:rate:';
 const EMAIL_LOGIN_ADDRESS_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -28,6 +31,7 @@ type EmailLoginChallengeRecord = {
 
 export type EmailLoginEnv = {
   USER_SESSIONS: KVNamespace;
+  PASSKEY_STATE?: DurableObjectNamespace;
   GOOGLE_GMAIL_SEND_FROM_EMAIL?: string;
   GOOGLE_GMAIL_SEND_SERVICE_ACCOUNT_JSON?: string;
   GOOGLE_GMAIL_SEND_SERVICE_ACCOUNT_CLIENT_EMAIL?: string;
@@ -77,7 +81,7 @@ export const isValidEmailLoginCode = (value: string): boolean => EMAIL_LOGIN_COD
 const challengeKeyForEmail = (email: string): string => `${EMAIL_LOGIN_CHALLENGE_PREFIX}${email}`;
 
 const rateLimitKey = (
-  scope: 'request_ip' | 'request_email' | 'verify_ip',
+  scope: 'request_ip' | 'request_email' | 'verify_ip' | 'verify_email',
   identifier: string,
   windowSeconds: number
 ): string => {
@@ -95,6 +99,42 @@ const incrementRateLimit = async (
   const next = Number.isFinite(current) && current >= 0 ? current + 1 : 1;
   await kv.put(key, String(next), { expirationTtl: Math.max(1, ttlSeconds * 2) });
   return next;
+};
+
+/**
+ * Count one request or guess for this email. The account authority serializes the count, so
+ * parallel requests cannot all pass. Deployments without it keep the best-effort KV counter.
+ */
+const emailWindowExceeded = async (
+  env: EmailLoginEnv,
+  email: string,
+  kind: 'request' | 'verify',
+  max: number,
+  windowSeconds: number
+): Promise<boolean> => {
+  if (!env.PASSKEY_STATE) {
+    const scope = kind === 'request' ? 'request_email' : 'verify_email';
+    return (await incrementRateLimit(env.USER_SESSIONS, rateLimitKey(scope, email, windowSeconds), windowSeconds)) > max;
+  }
+  let result: { allowed?: unknown } | null = null;
+  let status = 0;
+  try {
+    const response = await passkeyRequest(env, accountPasskeyId(email), '/email-login/limit',
+      { kind, max, windowMs: windowSeconds * 1000 });
+    status = response.status;
+    result = response.ok ? (await response.json()) as { allowed?: unknown } : null;
+  } catch (error) {
+    console.error('[EmailLogin] Account limit check failed', { kind, error: error instanceof Error ? error.message : String(error) });
+  }
+  if (typeof result?.allowed !== 'boolean') {
+    // An uncounted guess is the failure this limit exists to stop.
+    console.error('[EmailLogin] Account limit unavailable; refusing the attempt', { kind, status });
+    throw new EmailLoginError(503, {
+      error: 'Service Unavailable',
+      message: 'Sign-in codes are temporarily unavailable. Please try again.',
+    });
+  }
+  return !result.allowed;
 };
 
 const generateEmailLoginCode = (): string => {
@@ -219,12 +259,8 @@ export const requestEmailLoginChallengeCode = async (
     });
   }
 
-  const requestEmailCount = await incrementRateLimit(
-    env.USER_SESSIONS,
-    rateLimitKey('request_email', normalizedEmail, EMAIL_LOGIN_REQUEST_WINDOW_SECONDS),
-    EMAIL_LOGIN_REQUEST_WINDOW_SECONDS
-  );
-  if (requestEmailCount > EMAIL_LOGIN_MAX_REQUESTS_PER_EMAIL_WINDOW) {
+  if (await emailWindowExceeded(env, normalizedEmail, 'request',
+    EMAIL_LOGIN_MAX_REQUESTS_PER_EMAIL_WINDOW, EMAIL_LOGIN_REQUEST_WINDOW_SECONDS)) {
     throw new EmailLoginError(429, {
       error: 'Too Many Requests',
       message: 'Too many code requests for this email. Please wait before trying again.',
@@ -298,6 +334,16 @@ export const verifyEmailLoginChallengeCode = async (
     EMAIL_LOGIN_VERIFY_WINDOW_SECONDS
   );
   if (verifyIpCount > EMAIL_LOGIN_MAX_VERIFY_ATTEMPTS_PER_IP_WINDOW) {
+    throw new EmailLoginError(429, {
+      error: 'Too Many Requests',
+      message: 'Too many verification attempts. Please wait before trying again.',
+      retryAfterSeconds: EMAIL_LOGIN_VERIFY_WINDOW_SECONDS,
+    });
+  }
+
+  if (await emailWindowExceeded(env, normalizedEmail, 'verify',
+    EMAIL_LOGIN_MAX_VERIFY_ATTEMPTS_PER_EMAIL_WINDOW, EMAIL_LOGIN_VERIFY_WINDOW_SECONDS)) {
+    console.warn('[EmailLogin] Verification refused: too many attempts for this email in the window');
     throw new EmailLoginError(429, {
       error: 'Too Many Requests',
       message: 'Too many verification attempts. Please wait before trying again.',

@@ -900,7 +900,9 @@ export async function executeEmployeeTool(this: ToolExecutionRequestContext, req
       if (hiddenToolCallRequested && !consumerMode && toolApprovalMode !== 'intelligent') {
         requiresApproval = false;
       }
-      const executeToolsChildCall = _meta.executeToolsChildCall === true;
+      // execute_tools is disabled, so no call is a batch child. This used to be read from the
+      // request's own _meta, which let any caller skip approval by claiming to be one.
+      const executeToolsChildCall: boolean = false;
       if (forceDesktopApprovalsForExecuteTools && !executeToolsChildCall) {
         args = await this.ports.enrichExecuteToolsBatchPreviewArgs({
           employeeId,

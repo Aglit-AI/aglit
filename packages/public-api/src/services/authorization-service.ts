@@ -542,6 +542,15 @@ const buildOAuth1AuthorizationHeader = ({
 const sessionActivityRecorded = new WeakMap<KVNamespace, Map<string, number>>();
 const SESSION_ACTIVITY_INTERVAL_MS = 5 * 60_000;
 
+/** Every Google OAuth client this deployment owns. An access token issued to any other app is not a login. */
+type GoogleClientIdEnv = Partial<Record<
+  'GOOGLE_LOGIN_CLIENT_ID' | 'GOOGLE_LOGIN_IOS_CLIENT_ID' | 'GOOGLE_LOGIN_ANDROID_CLIENT_ID' |
+  'GOOGLE_CLIENT_ID' | 'GOOGLE_IOS_CLIENT_ID' | 'GOOGLE_ANDROID_CLIENT_ID' | 'GOOGLE_GMAIL_SEND_CLIENT_ID', string>>;
+const googleAccessTokenAudiences = (env: GoogleClientIdEnv): string[] =>
+  [env.GOOGLE_LOGIN_CLIENT_ID, env.GOOGLE_LOGIN_IOS_CLIENT_ID, env.GOOGLE_LOGIN_ANDROID_CLIENT_ID,
+    env.GOOGLE_CLIENT_ID, env.GOOGLE_IOS_CLIENT_ID, env.GOOGLE_ANDROID_CLIENT_ID, env.GOOGLE_GMAIL_SEND_CLIENT_ID]
+    .map(value => value?.trim()).filter((value): value is string => Boolean(value));
+
 export type SessionValidationTiming = {
   /** 1 when a Staging/Dev channel socket's session hold answered the check. */
   held?: number;
@@ -556,8 +565,9 @@ export const createAuthorizationService = (env: SessionAuthorityEnv & {
   ENVIRONMENT?: PasskeyEnv['ENVIRONMENT'];
   SESSION_HMAC_SECRET?: string;
   AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY?: string;
-}, sessionActivity?: SessionActivity, sessionTiming?: SessionValidationTiming): AuthorizationService =>
+} & GoogleClientIdEnv, sessionActivity?: SessionActivity, sessionTiming?: SessionValidationTiming): AuthorizationService =>
   new AuthorizationService(env.USER_SESSIONS, {
+    googleAccessTokenAudiences: googleAccessTokenAudiences(env),
     passkeyEnv: env,
     sessionActivity,
     sessionTiming,
@@ -583,9 +593,11 @@ export class AuthorizationService {
   private readonly passkeyEnv?: PasskeyEnv & SessionAuthorityEnv;
   private readonly sessionActivity?: SessionActivity;
   private readonly sessionTiming?: SessionValidationTiming;
+  private readonly googleAccessTokenAudiences: ReadonlySet<string>;
 
   constructor(sessionsKV: KVNamespace, options: {
     sessionSigningKey?: string | null;
+    googleAccessTokenAudiences?: readonly string[];
     passkeyEnv?: PasskeyEnv & SessionAuthorityEnv;
     sessionActivity?: SessionActivity;
     sessionTiming?: SessionValidationTiming;
@@ -595,6 +607,7 @@ export class AuthorizationService {
     this.sessionTiming = options.sessionTiming;
     this.sessions = sessionsKV;
     this.sessionSigningKey = options.sessionSigningKey?.trim() || null;
+    this.googleAccessTokenAudiences = new Set(options.googleAccessTokenAudiences ?? []);
   }
 
   /**
@@ -1420,6 +1433,31 @@ export class AuthorizationService {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 5000);
     try {
+      // Userinfo answers for a token issued to any Google app. Accept only tokens issued to
+      // this deployment's own OAuth clients, or another app's token would sign its user in here.
+      const tokenInfoResponse = await fetch('https://oauth2.googleapis.com/tokeninfo', {
+        method: 'POST',
+        signal: controller.signal,
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ access_token: accessToken }).toString(),
+      });
+      if (!tokenInfoResponse.ok) {
+        console.error('Google token audience check failed:', tokenInfoResponse.status, tokenInfoResponse.statusText);
+        return null;
+      }
+      const tokenInfo = (await tokenInfoResponse.json()) as { aud?: unknown; azp?: unknown };
+      const audience = typeof tokenInfo.aud === 'string' ? tokenInfo.aud : '';
+      const authorizedParty = typeof tokenInfo.azp === 'string' ? tokenInfo.azp : audience;
+      if (!audience || !this.googleAccessTokenAudiences.has(audience) ||
+          !this.googleAccessTokenAudiences.has(authorizedParty)) {
+        console.warn('Google access token rejected: issued to another OAuth client', {
+          audience: audience || null,
+          authorizedParty: authorizedParty || null,
+          configuredClientCount: this.googleAccessTokenAudiences.size,
+        });
+        return null;
+      }
+
       const response = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
         signal: controller.signal,
         headers: {

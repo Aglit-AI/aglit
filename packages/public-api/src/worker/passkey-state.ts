@@ -47,6 +47,20 @@ export class PasskeyState {
     const authority = this.env.SESSION_AUTHORITY;
     const accountId = request.headers.get('X-Aglit-Passkey-Account');
     if (authority && (!accountId || !/^[a-f0-9]{64}$/.test(accountId))) return invalid();
+    // Email sign-in codes: KV cannot count concurrent requests, so the account's serialized
+    // authority owns the per-email request and guess windows.
+    if (path === '/email-login/limit') {
+      const kind = body.kind === 'request' || body.kind === 'verify' ? body.kind as string : null;
+      const windowMs = Number(body.windowMs), max = Number(body.max);
+      if (!kind || !Number.isInteger(windowMs) || windowMs < 1000 || windowMs > 3_600_000 || !Number.isInteger(max) || max < 1)
+        return json({ error: 'invalid_email_login_limit' }, 400);
+      const key = `email-login-limit:${kind}`, now = Date.now();
+      const stored = await this.ctx.storage.get<{ start: number; count: number }>(key);
+      const current = stored && now - stored.start < windowMs ? stored : { start: now, count: 0 };
+      current.count += 1;
+      await this.ctx.storage.put(key, current);
+      return json({ allowed: current.count <= max, retryAfterSeconds: Math.max(1, Math.ceil((current.start + windowMs - now) / 1000)) });
+    }
     const publishPolicy = async (current: Policy) => {
       if (authority && accountId)
         await publishSessionPolicy(authority, accountId, current.version, current.enrollmentSessionId);
