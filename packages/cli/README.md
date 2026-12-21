@@ -1,16 +1,52 @@
 # Aglit Computer Use
 
-Set up Aglit on your computer and control it from your phone or browser.
-You need an Apple silicon Mac or a Windows x64 PC and Google Chrome for browser
-control. The installer includes the command-line tools you need.
+Aglit lets you control your Macs and Windows PCs from a phone or any browser,
+and hand work to AI employees that run on those computers. Share computers with
+your team and pick up the same chats from anywhere.
+
+You need an Apple silicon Mac with macOS 12 or later, or an x64 PC with
+Windows 10 or later. Browser control uses Google Chrome. The installer includes
+the command-line tools you need.
 
 The CLI is distributed under the [Aglit License](./LICENSE). Use of Aglit customer applications and services is also subject to the [Aglit Terms of Service](https://aglit.ai/terms/).
 
+## Get started
+
+1. **Install Aglit on the computer you want to use.** On a Mac, open Terminal
+   and run `curl -fsSL https://aglit.ai/install.sh | sh`. On Windows, open
+   PowerShell as your regular user (not Administrator) and run
+   `irm -UseBasicParsing https://aglit.ai/install.ps1 | iex`. If you prefer
+   not to use a terminal, download Aglit Setup from
+   [aglit.ai/download](https://aglit.ai/download/).
+2. **Finish guided setup.** Choose **Sign in to Aglit**, answer **Yes** to
+   **Anywhere Access**, then allow the screen permissions it asks for. Run
+   `aglit` to resume setup at any time. [Set up or edit this computer](#set-up-or-edit-this-computer)
+   explains each step.
+3. **Open the Console.** When **Anywhere Access connected** appears, setup opens
+   the Console in your browser. Run `aglit console` to open it again. If you
+   sign in to the Console before any computer is set up, it shows the same
+   steps and opens your computer as soon as setup finishes.
+
+   <img src="docs/console-setup.webp" alt="The Console's Connect your first computer screen, with the Mac install command and the three setup steps" width="720">
+
+4. **Start a chat.** Type a request in the box at the top of the Console. Use
+   **Employee** and **Project** to choose who does the work and in which
+   folder. Each chat opens in its own window, so several can run at once.
+   Select **Open desktop** in a chat to watch the computer live and take control.
+
+   <img src="docs/console-workspace.webp" alt="The Aglit Console with two chat windows open, one showing an updated launch checklist and one comparing CRM vendors" width="720">
+
+5. **Continue on your phone.** Install the Aglit app and sign in with the same
+   account. **Recent chats** lists your conversations so you can continue any
+   of them. See [Mobile app control](#mobile-app-control).
+
+   <img src="docs/phone-recent-chats.webp" alt="The Aglit phone app showing Recent chats with five conversations" width="300">
+
 ## Your first week with Aglit
 
-**Start on your computer.** During setup, choose **Sign in to Aglit** and
-enable **Anywhere Access**. Look for **Anywhere Access connected**. You can
-select **Choose a model later** and add an AI provider afterwards.
+**Start on your computer.** Follow [Get started](#get-started). You can select
+**Choose a model later** during setup and add an AI provider afterwards with
+`aglit models setup`.
 
 **Try it from your phone.** When you’re ready, follow [Mobile app control](#mobile-app-control).
 Open a blank document on your computer, then use your phone to type a few words
@@ -20,23 +56,6 @@ in it. Later in the week, try a task you’d normally need to return to your des
 to keep it. New accounts get 30 days of Anywhere Access from signup. The account
 trial doesn’t automatically start a subscription. After the trial, Anywhere
 Access requires Pro. Local personal use stays free. AI usage is billed separately.
-
-## Remove Computer Use on Windows
-
-Save your work and back up anything you want to keep from the local profile.
-In a regular PowerShell window under the account that installed Computer Use,
-run `aglit uninstall`. This requests access revocation, waits for the app to
-quit and removes this installation, including its profile and old runtimes.
-If Windows reports a locked file, close the app and retry the same command.
-If revocation fails, keep the installation intact until revocation succeeds.
-
-For a manual check, look for `installation.json` under
-`%APPDATA%\Aglit Computer Use Runtime` or, on older installs,
-`%APPDATA%\Aglit Computer Use`. Confirm its root and environment first.
-After revocation and shutdown, leftover software folders are `runtime`,
-`runtimes` and `cli` under that root. Leave shared identity files, other
-environments and any separate Store app alone. To remove a separately
-installed npm command, run `npm uninstall -g @aglit-ai/cli` last.
 
 ## Initialize a device
 
@@ -50,16 +69,17 @@ curl -fsSL https://aglit.ai/install.sh | sh
 ```
 
 **Windows x64** — Open Start, type **PowerShell** and open it as your regular
-user. Paste this line and press Enter.
+user (not Administrator). Paste this line and press Enter.
 
 ```powershell
 irm -UseBasicParsing https://aglit.ai/install.ps1 | iex
 ```
 
 Run the command once on the computer you want to control. It installs the
-Aglit CLI and the software that runs on that computer. Keep the terminal open
-through guided setup. If the terminal cannot find `aglit` afterward, open a new
-terminal.
+Aglit CLI and the software that runs on that computer, then starts guided setup.
+Keep the terminal open until setup finishes. If the terminal cannot find `aglit`
+afterward, open a new terminal. To use an installer instead, download Aglit
+Setup for Mac or Windows from [aglit.ai/download](https://aglit.ai/download/).
 
 Aglit checks for updates automatically while running. If a VM is starting or
 running, Aglit waits for it to shut down normally before updating. If Aglit
@@ -500,6 +520,23 @@ code blocks, Mermaid diagrams, and callouts such as `> [!NOTE]`.
 4. In the example, **Verify Node** runs first. When **Approval check** is
    waiting, approve that run from Pipelines or use the
    [CLI promotion example](#pipelines).
+
+## Remove Computer Use on Windows
+
+Save your work and back up anything you want to keep from the local profile.
+In a regular PowerShell window under the account that installed Computer Use,
+run `aglit uninstall`. This requests access revocation, waits for the app to
+quit and removes this installation, including its profile and old runtimes.
+If Windows reports a locked file, close the app and retry the same command.
+If revocation fails, keep the installation intact until revocation succeeds.
+
+For a manual check, look for `installation.json` under
+`%APPDATA%\Aglit Computer Use Runtime` or, on older installs,
+`%APPDATA%\Aglit Computer Use`. Confirm its root and environment first.
+After revocation and shutdown, leftover software folders are `runtime`,
+`runtimes` and `cli` under that root. Leave shared identity files, other
+environments and any separate Store app alone. To remove a separately
+installed npm command, run `npm uninstall -g @aglit-ai/cli` last.
 
 ## Command reference
 

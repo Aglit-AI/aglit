@@ -12,6 +12,13 @@ function sectionId(heading: string) {
   return heading.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 }
 
+// Guide screenshots live beside packages/cli/README.md so GitHub resolves the same `docs/<file>` paths.
+const guideImages = import.meta.glob('../../../cli/docs/*.webp', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
+function guideImageUrl(src: string | undefined) {
+  const name = /^(?:\.\/)?docs\/([A-Za-z0-9._-]+\.webp)$/.exec(src ?? '')?.[1];
+  return name ? guideImages[`../../../cli/docs/${name}`] ?? src : src;
+}
+
 const guide = `${cliGuide.trimEnd().replace(/^## Self hosting$/m, '## Self-hosting')}\n\n${selfHostingGuide}`;
 const sections = Array.from(guide.matchAll(/^## (.+)$/gm), match => match[1]);
 
@@ -94,6 +101,18 @@ export default function DocsPage() {
                 code: ({ className, children }) => (
                   <code className={className ?? 'rounded bg-[var(--aglit-sunken)] px-1 py-0.5 text-[0.88em] text-[var(--aglit-color-on-code)]'}>{children}</code>
                 ),
+                img: ({ src, alt, title }) => {
+                  const width = Number(/(?:^|,|:)w=(\d+)/.exec(typeof title === 'string' ? title : '')?.[1]) || undefined;
+                  return (
+                    <img
+                      src={guideImageUrl(typeof src === 'string' ? src : undefined)}
+                      alt={alt ?? ''}
+                      loading="lazy"
+                      style={width ? { width: `${width}px` } : undefined}
+                      className="my-2 max-w-full rounded-lg border border-[var(--aglit-divider)]"
+                    />
+                  );
+                },
                 a: ({ href, children }) => (
                   <a
                     href={href?.replace(/^https:\/\/aglit\.ai(?=\/)/, WEBSITE_ORIGIN)}

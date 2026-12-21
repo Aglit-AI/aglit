@@ -150,15 +150,11 @@
 .tour-phone-computer-card strong, .tour-phone-computer-card small { display: block; }
 .tour-phone-computer-card small { color: #575e6a; font-size: 10px; }
 .tour-phone-computer-card > svg { color: #68707e; }
-/* Reuse the real preview tiles from the shipped portrait store capture. */
+/* A computer without a cached frame shows a plain screen tile, as in the app. */
 .tour-phone-computer-thumb {
-  height: 43px; border-radius: 6px; background-color: #152a49;
-  background-image: url('/product-previews/mobile-computers.webp');
-  background-size: 186px auto; background-position: -10px -188px; background-repeat: no-repeat;
+  height: 43px; border-radius: 6px; border: 1px solid #2b313b;
+  background: linear-gradient(160deg, #1d2430 0%, #0f141c 100%);
 }
-.tour-phone-computer-thumb[data-preview="maya-iphone"] { background-position: -10px -118px; }
-.tour-phone-computer-thumb[data-preview="jules-studio"] { background-position: -10px -235px; }
-.tour-phone-computer-thumb[data-preview="jules-windows"] { background-position: -10px -289px; }
 .tour-phone-computer-live {
   display: grid; align-content: center; gap: 10px; position: relative; flex: 1;
   padding: 10px 8px 53px; background: #080b11; color: #dce3ef;
