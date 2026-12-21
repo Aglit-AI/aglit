@@ -61,39 +61,6 @@
 .docs-back svg { transition: transform .15s ease; }
 .docs-back:hover svg { transform: translateX(-2px); }
 
-.docs-topbar-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-inline-start: auto;
-}
-
-.docs-topbar-link,
-.docs-topbar-button {
-  display: inline-flex;
-  min-height: 36px;
-  align-items: center;
-  gap: 7px;
-  padding: 0 12px;
-  border-radius: 10px;
-  font-size: 14px;
-  font-weight: 700;
-  letter-spacing: -.02em;
-  text-decoration: none;
-  white-space: nowrap;
-  transition: background .15s ease;
-}
-.docs-topbar-link { color: var(--docs-ink); }
-.docs-topbar-link:hover { background: var(--docs-raised); }
-.docs-topbar-button {
-  border: 1px solid var(--aglit-color-primary);
-  background: var(--aglit-color-primary);
-  color: var(--aglit-color-on-primary);
-}
-.docs-topbar-button:hover {
-  background: color-mix(in srgb, var(--aglit-color-primary) 86%, var(--aglit-color-surface));
-}
-
 /* ---------- Section tab strip (narrow screens) ---------- */
 
 .docs-tabs {
@@ -474,9 +441,7 @@
 @media (max-width: 640px) {
   .docs-topbar { gap: 8px; height: 56px; padding-inline: 14px; }
   .docs-back { min-height: 40px; padding: 0 8px; margin-inline-start: -6px; }
-  .docs-topbar-button { min-height: 40px; }
   .docs-tabs-list a { min-height: 38px; }
-  .docs-topbar-link { display: none; }
   .docs-tabs-list { padding-inline: 14px; }
   .docs-layout { padding: 24px 18px 64px; }
   .docs-h2 { margin-top: 44px; padding-top: 24px; font-size: 1.45rem; }
