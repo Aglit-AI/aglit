@@ -3081,7 +3081,10 @@ export function getActiveProviderInvocations(
         !terminalReason && entry.status !== 'released' && isProcessAlive(entry.pid),
       ...(entry.startupStatus && !terminalReason ? { startupStatus: entry.startupStatus } : {}),
       prewarm: entry.prewarm,
-      awaitingUserMessage: entry.awaitingUserMessage ?? false,
+      // An idle resident Codex process is kept "awaiting a message" after every turn so the
+      // next message can reuse it. That is process readiness, not a question for the user:
+      // a session with a terminal reason finished its turn and waits on nobody.
+      awaitingUserMessage: !terminalReason && (entry.awaitingUserMessage ?? false),
       hasPendingApproval: entry.hasPendingApproval ?? false,
       pausedAction: entry.pausedAction ?? null,
       pausedByUser: entry.pausedByUser ?? false,
@@ -3139,7 +3142,7 @@ export function getActiveProviderInvocations(
       provider: record.provider,
       providerProcessAlive: !terminalReason,
       prewarm: record.prewarm,
-      awaitingUserMessage: record.awaitingUserMessage ?? false,
+      awaitingUserMessage: !terminalReason && (record.awaitingUserMessage ?? false),
       hasPendingApproval: record.hasPendingApproval ?? false,
       pausedAction: null,
       pausedByUser: record.pausedByUser ?? false,
