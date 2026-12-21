@@ -8,7 +8,7 @@
 
 <p align="center">
   Connect your devices so agentic swarms can build, test, and run work where it belongs.<br>
-  Watch live and take control of an enrolled device from your phone or browser.
+  Open-source remote desktop for teams: watch live and take control of any enrolled Mac or Windows PC from your phone or browser.
 </p>
 
 <p align="center">
@@ -30,12 +30,15 @@
   <a href="#from-your-phone"><img alt="Phone app for iOS and Android" src="https://img.shields.io/badge/phone-iOS%20%7C%20Android-111111?style=flat-square"></a>
   <a href="#use-aglit-from-your-coding-agent"><img alt="Works with Claude Code and Codex" src="https://img.shields.io/badge/works%20with-Claude%20Code%20%7C%20Codex-111111?style=flat-square"></a>
   <a href="#self-host-on-your-tailnet"><img alt="Self-host on Tailscale" src="https://img.shields.io/badge/self--host-Tailscale-111111?style=flat-square"></a>
-  <a href="LICENSE"><img alt="License: Aglit License core, Apache-2.0 clients" src="https://img.shields.io/badge/license-Aglit%20License%20%2F%20Apache--2.0-111111?style=flat-square"></a>
+  <a href="#license"><img alt="License: Aglit License core, Apache-2.0 clients, Aglit Enterprise License for ee/" src="https://img.shields.io/badge/license-Aglit%20License%20%2F%20Apache--2.0%20%2F%20Enterprise-111111?style=flat-square"></a>
 </p>
 
 <p align="center">
   <a href="https://aglit.ai">
-    <img src="docs/readme/desktop-workspace.webp" alt="The Aglit Console over a live Mac desktop: the new-chat composer and two agent chats in front of the streamed screen" width="100%">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/readme/hero-console-mobile-dark.webp">
+      <img src="docs/readme/hero-console-mobile.webp" alt="The Aglit Console in a browser and the Aglit phone app, side by side on the same live Mac desktop. The Console shows its top bar, the streamed screen, the new-chat composer and agent chats, one of them working in Chrome; the phone shows the same desktop above its composer." width="100%">
+    </picture>
   </a>
 </p>
 
@@ -61,6 +64,10 @@ Aglit connects a team's Macs, Windows PCs and phones into one shared workspace.
 Anyone on the team can open a shared machine from their own laptop, phone or
 browser, and hand work to agents that run on those machines.
 
+It is an open-source remote desktop built for teams whose AI agents do the
+work: a self-hosted alternative to TeamViewer, AnyDesk or Chrome Remote Desktop
+where an agent can use the computer and a person can watch and take over.
+
 <table>
   <tr>
     <td width="33%" valign="top">
@@ -80,7 +87,8 @@ browser, and hand work to agents that run on those machines.
 
 Teams use Aglit to:
 
-- give an AI agent its own computers to work on, with a person able to watch and take over
+- give an AI agent its own computers to work on (computer use on real desktops), with a person able to watch and take over
+- replace TeamViewer or AnyDesk for the team's shared Macs and Windows PCs
 - run the same browser or desktop task on many Macs and PCs at once
 - control several remote computers from Claude Code, Codex or another coding agent
 - run shell commands on the team's computers without opening ports
@@ -105,8 +113,8 @@ Teams use Aglit to:
   <tr>
     <td width="50%" valign="top">
       <h3>Take over any shared computer</h3>
-      <p>Watch a team Mac or Windows PC live, then click, type and take control from your laptop, phone or browser.</p>
-      <img src="docs/readme/desktop-stream.webp" alt="The full-screen live viewer of a Mac desktop, with the control toolbar along the bottom" width="100%">
+      <p>Remote desktop in the browser: watch a team Mac or Windows PC live, then click, type and take control from your laptop, phone or browser.</p>
+      <img src="docs/readme/desktop-stream.webp" alt="The full-screen remote desktop viewer showing a live Mac desktop, with the remote control toolbar along the bottom" width="100%">
       <h3>Work alongside your agents</h3>
       <p>Agents work on the team's machines. When one pauses, anyone on the team can step in, fix it and hand it back.</p>
     </td>
@@ -180,8 +188,8 @@ agents can read the skill at <https://aglit.ai/skill.md>.
 
 ### Self-host on your tailnet
 
-Run your own Aglit server inside your [Tailscale](https://tailscale.com)
-network, and sign in with Tailscale. You need no public domain, reverse proxy,
+Run your own self-hosted Aglit server inside your [Tailscale](https://tailscale.com)
+network (your tailnet), and sign in with Tailscale. You need no public domain, reverse proxy,
 wildcard DNS, or Apple, Google or other sign-in account. Each computer serves
 itself at its own tailnet name, such as `https://my-laptop.your-tailnet.ts.net:9443`.
 
@@ -202,7 +210,9 @@ for sign-in and writes a profile like
 
 ### Free for one person, paid for teams
 
-Aglit is open core. One person can use it on up to five devices for free.
+Aglit is open core: the core is under the Aglit License, the CLI and SDK are
+Apache-2.0, and the team features in `ee/` use the Aglit Enterprise License.
+One person can use it on up to five devices for free.
 Teams pay per seat.
 
 ## Development
