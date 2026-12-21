@@ -36,7 +36,6 @@ import {
 } from '../utils/public-api-client';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { isDesktopRendererRequest } from '../utils/desktop-renderer-request';
-import { getInternalAdminEmail, isInternalAdminEmail } from '../utils/internal-admin';
 import { sessionAfterPermanentRefreshFailure } from '../services/user/account-session-refresh-failure';
 
 // Cache for validated access tokens to avoid repeated Google API calls
@@ -243,14 +242,6 @@ type AssociatedCompanyInfo = {
   companyId: string;
   companyName?: string;
   organizationId?: string;
-};
-
-type SpoofState = {
-  actorEmail: string;
-  targetEmail: string;
-  activatedAt: string;
-  spoofToken: string;
-  expiresAt?: string;
 };
 
 const BUILTIN_COMPANY_DOMAIN = 'aglit.ai';
@@ -477,7 +468,6 @@ export class UserOAuthRouter {
   private static sessions = new Map<string, OAuthRequestSession>(); // Static to persist across instances
   private unifiedStorage: UnifiedOAuthStorage | null = null; // Unified OAuth storage
   private static readonly REQUEST_SESSION_STORAGE_KEY = 'requestSessions';
-  private static readonly SPOOF_STORAGE_KEY = 'spoofState';
 
   constructor(@inject('StorageManager') private storageManager: FileStorageManager) {
     // Load unified OAuth storage on startup
@@ -966,92 +956,9 @@ export class UserOAuthRouter {
     }
   }
 
-  private isAglitEmployeeEmail(email: string | null | undefined): boolean {
-    return isInternalAdminEmail(email);
-  }
-
-  private async getSpoofState(actorEmail?: string): Promise<SpoofState | null> {
-    const stored = await this.storageManager.get<SpoofState>(
-      OAuthStorageHelper.STORAGE_KEY,
-      UserOAuthRouter.SPOOF_STORAGE_KEY
-    );
-    if (
-      !stored ||
-      typeof stored.targetEmail !== 'string' ||
-      typeof stored.actorEmail !== 'string' ||
-      typeof stored.spoofToken !== 'string'
-    ) {
-      if (stored) {
-        await this.setSpoofState(null);
-      }
-      return null;
-    }
-    const storedActorEmail = stored.actorEmail.trim().toLowerCase();
-    const targetEmail = stored.targetEmail.trim().toLowerCase();
-    const spoofToken = stored.spoofToken.trim();
-    if (!storedActorEmail || !targetEmail || !spoofToken) {
-      await this.setSpoofState(null);
-      return null;
-    }
-    const expectedActorEmail = actorEmail?.trim().toLowerCase();
-    if (expectedActorEmail && storedActorEmail !== expectedActorEmail) {
-      await this.setSpoofState(null);
-      return null;
-    }
-    return {
-      actorEmail: storedActorEmail,
-      targetEmail,
-      spoofToken,
-      activatedAt:
-        typeof stored.activatedAt === 'string' && stored.activatedAt.trim().length > 0
-          ? stored.activatedAt
-          : new Date().toISOString(),
-      expiresAt:
-        typeof stored.expiresAt === 'string' && stored.expiresAt.trim().length > 0
-          ? stored.expiresAt
-          : undefined,
-    };
-  }
-
-  private async setSpoofState(state: SpoofState | null): Promise<void> {
-    if (!state) {
-      await this.storageManager.delete(
-        OAuthStorageHelper.STORAGE_KEY,
-        UserOAuthRouter.SPOOF_STORAGE_KEY
-      );
-      return;
-    }
-    await this.storageManager.put(
-      OAuthStorageHelper.STORAGE_KEY,
-      UserOAuthRouter.SPOOF_STORAGE_KEY,
-      {
-        actorEmail: state.actorEmail.trim().toLowerCase(),
-        targetEmail: state.targetEmail.trim().toLowerCase(),
-        spoofToken: state.spoofToken.trim(),
-        activatedAt: state.activatedAt,
-        expiresAt: state.expiresAt,
-      } satisfies SpoofState
-    );
-  }
-
-  private async getEffectiveSpoofState(session: UserOAuthSession): Promise<SpoofState | null> {
-    if (!this.isAglitEmployeeEmail(session.user.email)) {
-      await this.setSpoofState(null);
-      return null;
-    }
-    return await this.getSpoofState(session.user.email);
-  }
-
   private async buildPublicApiAuthHeaders(
-    session: UserOAuthSession,
-    options?: { useActorToken?: boolean }
+    session: UserOAuthSession
   ): Promise<HeadersInit | undefined> {
-    if (!options?.useActorToken) {
-      const spoof = await this.getEffectiveSpoofState(session);
-      if (spoof?.spoofToken) {
-        return createBearerAuthHeaders(spoof.spoofToken);
-      }
-    }
     if(session.publicApiSession?.origin&&session.publicApiSession.origin!==new URL(getAppBaseUrl()).origin)throw Error('Account server mismatch');
     if(session.tokens.accessToken.startsWith('aglit-session-v1.'))return createBearerAuthHeaders(session.tokens.accessToken);
     const publicApiSessionId = session.publicApiSession?.sessionId?.trim();
@@ -2362,7 +2269,6 @@ export class UserOAuthRouter {
           );
         }
       }
-      const spoof = await this.getEffectiveSpoofState(userSession);
       const userResponse = companyAssociation
         ? {
             ...baseUser,
@@ -2370,15 +2276,7 @@ export class UserOAuthRouter {
           }
         : baseUser;
 
-      res.json({
-        user: userResponse,
-        spoofing: {
-          active: Boolean(spoof?.spoofToken),
-          targetEmail: spoof?.targetEmail || null,
-          actorEmail: userSession.user.email,
-          expiresAt: spoof?.expiresAt || null,
-        },
-      });
+      res.json({ user: userResponse });
     } catch (error) {
       console.error('Get current user error:', error);
       res.status(500).json({ error: 'Failed to get user information' });
@@ -2823,139 +2721,6 @@ export class UserOAuthRouter {
         requestId,
         ...(req.body ?? {}),
       },
-    });
-  }
-
-  private async getSpoofStatus(_req: Request, res: Response) {
-    const session = await this.getCurrentActiveSession();
-    if (!session) {
-      return res.json({ success: true, active: false, targetEmail: null, actorEmail: null });
-    }
-
-    if (!this.isAglitEmployeeEmail(session.user.email)) {
-      await this.setSpoofState(null);
-      return res.json({
-        success: true,
-        active: false,
-        targetEmail: null,
-        actorEmail: session.user.email,
-      });
-    }
-
-    const spoof = await this.getSpoofState(session.user.email);
-    return res.json({
-      success: true,
-      active: Boolean(spoof?.spoofToken),
-      targetEmail: spoof?.targetEmail || null,
-      actorEmail: session.user.email,
-      activatedAt: spoof?.activatedAt || null,
-      expiresAt: spoof?.expiresAt || null,
-    });
-  }
-
-  private async startSpoof(req: Request, res: Response) {
-    const session = await this.getCurrentActiveSession();
-    if (!session) {
-      return res.status(401).json({ success: false, error: 'Authentication required' });
-    }
-    if (!this.isAglitEmployeeEmail(session.user.email)) {
-      return res
-        .status(403)
-        .json({ success: false, error: `Spoofing is restricted to ${getInternalAdminEmail()}.` });
-    }
-
-    const targetEmail =
-      req.body && typeof req.body.userEmail === 'string'
-        ? req.body.userEmail.trim().toLowerCase()
-        : '';
-    if (!targetEmail || !targetEmail.includes('@')) {
-      return res.status(400).json({ success: false, error: 'Valid userEmail is required.' });
-    }
-
-    const publicApiClient = createDesktopPublicApiClient() as unknown as {
-      request: (path: string, input: unknown, options?: unknown) => Promise<globalThis.Response>;
-    };
-    const response = await publicApiClient.request(
-      '/spoof/current',
-      { targetEmail },
-      {
-        headers: await this.buildPublicApiAuthHeaders(session, { useActorToken: true }),
-        signal: AbortSignal.timeout(10000),
-      }
-    );
-    const payload = (await response.json().catch(() => null)) as {
-      success?: boolean;
-      spoofToken?: string;
-      expiresAt?: string | null;
-      actor?: { email?: string };
-      subject?: { email?: string };
-      error?: string;
-      message?: string;
-    } | null;
-    if (!response.ok || !payload?.success || !payload.spoofToken || !payload.subject?.email) {
-      return res.status(response.status || 500).json({
-        success: false,
-        error: payload?.error || payload?.message || 'Failed to start spoofing',
-      });
-    }
-
-    await this.setSpoofState({
-      actorEmail: (payload.actor?.email || session.user.email).trim().toLowerCase(),
-      targetEmail: payload.subject.email.trim().toLowerCase(),
-      spoofToken: payload.spoofToken,
-      activatedAt: new Date().toISOString(),
-      expiresAt: payload.expiresAt ?? undefined,
-    });
-    return res.json({
-      success: true,
-      active: true,
-      targetEmail: payload.subject.email.trim().toLowerCase(),
-      actorEmail: payload.actor?.email || session.user.email,
-      expiresAt: payload.expiresAt ?? null,
-    });
-  }
-
-  private async stopSpoof(_req: Request, res: Response) {
-    const session = await this.getCurrentActiveSession();
-    if (!session) {
-      return res.status(401).json({ success: false, error: 'Authentication required' });
-    }
-    if (!this.isAglitEmployeeEmail(session.user.email)) {
-      await this.setSpoofState(null);
-      return res
-        .status(403)
-        .json({ success: false, error: `Spoofing is restricted to ${getInternalAdminEmail()}.` });
-    }
-
-    const spoof = await this.getSpoofState(session.user.email);
-    try {
-      if (spoof?.spoofToken) {
-        const publicApiClient = createDesktopPublicApiClient() as unknown as {
-          request: (
-            path: string,
-            input: unknown,
-            options?: unknown
-          ) => Promise<globalThis.Response>;
-        };
-        await publicApiClient.request(
-          '/spoof/current',
-          {},
-          {
-            headers: createBearerAuthHeaders(spoof.spoofToken),
-            signal: AbortSignal.timeout(10000),
-          }
-        );
-      }
-    } catch (error) {
-      console.warn('⚠️ [UserOAuthRouter] Failed to revoke spoof token:', error);
-    }
-
-    await this.setSpoofState(null);
-    return res.json({
-      success: true,
-      active: false,
-      targetEmail: null,
-      actorEmail: session.user.email,
     });
   }
 
@@ -4174,27 +3939,6 @@ export function createUserOAuthRouter(
       method: 'POST',
       handler: async (req: Request, res: Response) => {
         return userOAuthRouter['rejectJoinRequest'](req, res);
-      },
-    },
-    {
-      path: '/spoof/status',
-      method: 'GET',
-      handler: async (req: Request, res: Response) => {
-        return userOAuthRouter['getSpoofStatus'](req, res);
-      },
-    },
-    {
-      path: '/spoof/start',
-      method: 'POST',
-      handler: async (req: Request, res: Response) => {
-        return userOAuthRouter['startSpoof'](req, res);
-      },
-    },
-    {
-      path: '/spoof/stop',
-      method: 'POST',
-      handler: async (req: Request, res: Response) => {
-        return userOAuthRouter['stopSpoof'](req, res);
       },
     },
   ]);

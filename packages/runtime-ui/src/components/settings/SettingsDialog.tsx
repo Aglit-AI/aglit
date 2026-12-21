@@ -62,7 +62,6 @@ import { createDesktopPublicApiClient } from '../../lib/publicApiClient';
 import { useProviderSettingsStore } from '../../stores/providerSettingsStore';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { getAssetPath } from '../../utils/assets';
-import { isInternalAdminEmail } from '../../utils/internalAdmin';
 import { requireTouchId, shouldRequireTouchId } from '../../utils/touchId';
 import { Dialog } from '../Dialog';
 import { DialogTabs } from '../DialogTabs';
@@ -173,14 +172,6 @@ type RemoteUserAccessStatusResponse = {
     deviceIdentityFingerprint?: string;
     enabled?: boolean;
   };
-};
-
-type SpoofStatusResponse = {
-  success?: boolean;
-  active?: boolean;
-  targetEmail?: string | null;
-  actorEmail?: string | null;
-  activatedAt?: string | null;
 };
 
 type PersistedCompanySelection = {
@@ -395,13 +386,6 @@ export const SettingsDialog = memo(function SettingsDialog({
   const [companyHierarchyStep, setCompanyHierarchyStep] = useState<
     'company' | 'organization' | 'team'
   >('company');
-  const [spoofStatusLoading, setSpoofStatusLoading] = useState(false);
-  const [spoofActive, setSpoofActive] = useState(false);
-  const [spoofTargetEmail, setSpoofTargetEmail] = useState<string | null>(null);
-  const [spoofActorEmail, setSpoofActorEmail] = useState<string | null>(null);
-  const [spoofInputEmail, setSpoofInputEmail] = useState('');
-  const [spoofBusy, setSpoofBusy] = useState(false);
-  const [spoofError, setSpoofError] = useState<string | null>(null);
   const billingPresentationEnabled = supportsBillingPresentation();
   const resolveSettingsTab = useCallback((tab: string | null | undefined): SettingsSidebarTab => {
     if (tab === 'account' || (tab === 'billing' && !billingPresentationEnabled)) {
@@ -798,11 +782,6 @@ export const SettingsDialog = memo(function SettingsDialog({
   const selectedSettingsTabMeta =
     settingsTabs.find(tab => tab.id === settingsTab) ?? settingsTabs[0];
 
-  const isAglitEmployee = useMemo(() => {
-    const email = user?.email?.toLowerCase() || '';
-    return isInternalAdminEmail(email) || isInternalAdminEmail(spoofActorEmail);
-  }, [spoofActorEmail, user?.email]);
-
   const organizationList = useMemo(() => {
     const organizations = companyJoinOptions?.organizations || [];
     const teams = companyJoinOptions?.teams || [];
@@ -1013,17 +992,6 @@ export const SettingsDialog = memo(function SettingsDialog({
         ];
       case 'account':
         return [
-          ...(isAglitEmployee
-            ? [
-                {
-                  id: 'account-spoof',
-                  label: 'Employee spoof',
-                  description: 'Temporarily assume another user session for support workflows.',
-                  Icon: Eye,
-                  status: spoofActive ? 'Active' : 'Off',
-                },
-              ]
-            : []),
           {
             id: 'account-delete',
             label: t('settings.deleteAccount'),
@@ -1422,34 +1390,6 @@ export const SettingsDialog = memo(function SettingsDialog({
     }
   }, [selectedCompanyId, selectedOrganizationByCompany, selectedTeamByCompany]);
 
-  const refreshSpoofStatus = useCallback(async () => {
-    setSpoofStatusLoading(true);
-    setSpoofError(null);
-    try {
-      const response = await typedApi.call<SpoofStatusResponse>({
-        method: 'GET',
-        path: '/oauth/spoof/status',
-      });
-      setSpoofActive(Boolean(response?.active));
-      setSpoofTargetEmail(typeof response?.targetEmail === 'string' ? response.targetEmail : null);
-      setSpoofActorEmail(typeof response?.actorEmail === 'string' ? response.actorEmail : null);
-      if (typeof response?.targetEmail === 'string' && response.targetEmail.length > 0) {
-        setSpoofInputEmail(response.targetEmail);
-      }
-    } catch (error) {
-      setSpoofError(error instanceof Error ? error.message : 'Failed to load spoof status');
-    } finally {
-      setSpoofStatusLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (!isOpen || !user) {
-      return;
-    }
-    void refreshSpoofStatus();
-  }, [isOpen, refreshSpoofStatus, user]);
-
   const fetchCompanyOverview = useCallback(
     async (companyId: string) => {
       if (!companyId) {
@@ -1539,65 +1479,6 @@ export const SettingsDialog = memo(function SettingsDialog({
     },
     [user]
   );
-
-  const startSpoof = useCallback(async () => {
-    if (!spoofInputEmail.trim()) {
-      setSpoofError('Enter a target user email.');
-      return;
-    }
-    setSpoofBusy(true);
-    setSpoofError(null);
-    try {
-      const response = await typedApi.call<{ success?: boolean; error?: string }>({
-        method: 'POST',
-        path: '/oauth/spoof/start',
-        body: { userEmail: spoofInputEmail.trim().toLowerCase() },
-      });
-      if (!response?.success) {
-        throw new Error(response?.error || 'Failed to start spoof mode');
-      }
-      await refreshSpoofStatus();
-      await checkAuth();
-      if (settingsTab === 'company' && selectedCompanyId) {
-        await fetchCompanyOverview(selectedCompanyId);
-      }
-    } catch (error) {
-      setSpoofError(error instanceof Error ? error.message : 'Failed to start spoof mode');
-    } finally {
-      setSpoofBusy(false);
-    }
-  }, [
-    checkAuth,
-    fetchCompanyOverview,
-    refreshSpoofStatus,
-    selectedCompanyId,
-    settingsTab,
-    spoofInputEmail,
-  ]);
-
-  const stopSpoof = useCallback(async () => {
-    setSpoofBusy(true);
-    setSpoofError(null);
-    try {
-      const response = await typedApi.call<{ success?: boolean; error?: string }>({
-        method: 'POST',
-        path: '/oauth/spoof/stop',
-      });
-      if (!response?.success) {
-        throw new Error(response?.error || 'Failed to stop spoof mode');
-      }
-      setSpoofInputEmail('');
-      await refreshSpoofStatus();
-      await checkAuth();
-      if (settingsTab === 'company' && selectedCompanyId) {
-        await fetchCompanyOverview(selectedCompanyId);
-      }
-    } catch (error) {
-      setSpoofError(error instanceof Error ? error.message : 'Failed to stop spoof mode');
-    } finally {
-      setSpoofBusy(false);
-    }
-  }, [checkAuth, fetchCompanyOverview, refreshSpoofStatus, selectedCompanyId, settingsTab]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -1962,58 +1843,6 @@ export const SettingsDialog = memo(function SettingsDialog({
         );
       case 'billing-overview':
         return billingPresentationEnabled ? <SubscriptionIntroduction nativeCheckout={typeof window.electronAPI?.invoke === 'function' ? () => typedApi.post('/subscriptions/checkout', { plan: 'Pro' }) : undefined} userId={user?.id} client={settingsPublicApiClient} nativeStatus={isCustomerHostGuestView() || typeof window.electronAPI?.invoke === 'function' ? readNativeSubscription : undefined} openExternal={isCustomerHostGuestView() || typeof window.electronAPI?.invoke === 'function' ? handleOpenExternalUrl : undefined} /> : null;
-      case 'account-spoof':
-        return (
-          <div className={settingsWarningCardClassName}>
-            <div className="mb-2 flex items-center justify-between">
-              <p className="text-sm font-medium text-amber-100">Employee Spoof User</p>
-              {spoofStatusLoading ? (
-                <span className="text-[10px] text-amber-200/70">Checking...</span>
-              ) : spoofActive ? (
-                <span className="text-[10px] text-emerald-300">Active</span>
-              ) : (
-                <span className="text-[10px] text-slate-400">Inactive</span>
-              )}
-            </div>
-            <p className="mb-3 text-[11px] text-amber-200/80">
-              Restricted: only authenticated <code>@aglit.ai</code> users can spoof.
-            </p>
-            <div className="flex items-center gap-2">
-              <input
-                type="email"
-                value={spoofInputEmail}
-                onChange={event => setSpoofInputEmail(event.target.value)}
-                placeholder="allen@aglit.ai"
-                className="h-8 flex-1 rounded-lg border border-amber-400/30 bg-slate-900/60 px-2 text-xs text-slate-100 focus:border-amber-400/70 focus:outline-none"
-              />
-              <button
-                type="button"
-                disabled={spoofBusy || !isAglitEmployee}
-                onClick={() => void startSpoof()}
-                className="rounded-md border border-amber-400/40 bg-amber-500/20 px-2 py-1 text-[11px] text-amber-100 hover:bg-amber-500/30 disabled:opacity-50"
-              >
-                {spoofBusy ? 'Starting...' : 'Spoof User'}
-              </button>
-              <button
-                type="button"
-                disabled={spoofBusy || !spoofActive || !isAglitEmployee}
-                onClick={() => void stopSpoof()}
-                className="rounded-md border border-red-400/40 bg-red-500/20 px-2 py-1 text-[11px] text-red-100 hover:bg-red-500/30 disabled:opacity-50"
-              >
-                {spoofBusy ? 'Stopping...' : 'Stop'}
-              </button>
-            </div>
-            {spoofActive && spoofTargetEmail && (
-              <p className="mt-2 text-[11px] text-slate-300">
-                Spoofing as <span className="text-amber-100">{spoofTargetEmail}</span>
-                {spoofActorEmail ? (
-                  <span className="text-slate-500"> (actor: {spoofActorEmail})</span>
-                ) : null}
-              </p>
-            )}
-            {spoofError && <p className="mt-2 text-[11px] text-red-300">{spoofError}</p>}
-          </div>
-        );
       case 'account-delete':
         return (
           <div className="space-y-4">
