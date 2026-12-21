@@ -52,15 +52,10 @@ export async function acquireCustomerGrokSession(deps:Dependencies):Promise<Cust
         }
       }
     }
-    // Darwin O_EXLOCK, held on a stable empty inode until joined final close.
-    const file=path.join(deps.home,'.aglit-refresh.lock');
-    const fd=fs.openSync(file,fs.constants.O_RDWR|fs.constants.O_CREAT|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK|0x20,0o600);
     const lifetime=new AbortController();let closed=false;
-    try{
-      const lock=fs.fstatSync(fd),named=fs.lstatSync(file);
-      if(!lock.isFile()||lock.uid!==process.getuid?.()||lock.nlink!==1||(lock.mode&0o777)!==0o600||lock.size!==0||lock.dev!==named.dev||lock.ino!==named.ino||fs.realpathSync(file)!==file)throw unavailable();
-      const assertCurrent=async()=>{if(closed)throw unavailable();await deps.assertOwner();const d=fs.lstatSync(deps.home),s=fs.lstatSync(file),held=fs.fstatSync(fd);if(d.dev!==directory.dev||d.ino!==directory.ino||d.uid!==directory.uid||d.mode!==directory.mode||fs.realpathSync(deps.home)!==deps.home||s.dev!==lock.dev||s.ino!==lock.ino||held.dev!==lock.dev||held.ino!==lock.ino||s.uid!==lock.uid||s.nlink!==1||s.mode!==lock.mode||s.size!==0)throw unavailable()};
-      const releaseLock=()=>{closed=true;lifetime.abort();fs.closeSync(fd);if(registry.get(key)===original)registry.delete(key)};
+    {
+      const assertCurrent=async()=>{if(closed)throw unavailable();await deps.assertOwner();const d=fs.lstatSync(deps.home);if(d.dev!==directory.dev||d.ino!==directory.ino||d.uid!==directory.uid||d.mode!==directory.mode||fs.realpathSync(deps.home)!==deps.home)throw unavailable()};
+      const releaseLock=()=>{closed=true;lifetime.abort();if(registry.get(key)===original)registry.delete(key)};
       const original:Session={binding,references:0,ready:undefined!,assertCurrent,
         async release(){if(--original.references!==0)return;original.closing=(async()=>{
           let library:Library;
@@ -80,7 +75,7 @@ export async function acquireCustomerGrokSession(deps:Dependencies):Promise<Cust
           assertOwner:assertCurrent,assertCredentialOwner:assertCurrent,credential,
           persistCredential:async bytes=>{await assertCurrent();deps.rotateCredential(bytes)}})}finally{credential.fill(0)}
       });
-    }catch(error){fs.closeSync(fd);throw error}
+    }
   }
   const original=state;original.references++;
   let library:Library;
