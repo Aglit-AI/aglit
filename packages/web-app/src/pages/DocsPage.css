@@ -61,37 +61,6 @@
 .docs-back svg { transition: transform .15s ease; }
 .docs-back:hover svg { transform: translateX(-2px); }
 
-.docs-topbar-divider {
-  width: 1px;
-  height: 20px;
-  background: var(--docs-line);
-}
-
-.docs-brand {
-  display: inline-flex;
-  min-height: 36px;
-  align-items: center;
-}
-.docs-brand img {
-  display: block;
-  width: 84px;
-  height: auto;
-}
-:root.dark .docs-brand img {
-  filter: brightness(0) invert(1);
-  opacity: .87;
-}
-
-.docs-brand-section {
-  padding: 2px 8px;
-  border: 1px solid var(--docs-line);
-  border-radius: 999px;
-  color: var(--docs-muted);
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: .01em;
-}
-
 .docs-topbar-actions {
   display: flex;
   align-items: center;
@@ -507,8 +476,7 @@
   .docs-back { min-height: 40px; padding: 0 8px; margin-inline-start: -6px; }
   .docs-topbar-button { min-height: 40px; }
   .docs-tabs-list a { min-height: 38px; }
-  .docs-back-label, .docs-topbar-divider, .docs-topbar-link { display: none; }
-  .docs-brand img { width: 74px; }
+  .docs-topbar-link { display: none; }
   .docs-tabs-list { padding-inline: 14px; }
   .docs-layout { padding: 24px 18px 64px; }
   .docs-h2 { margin-top: 44px; padding-top: 24px; font-size: 1.45rem; }

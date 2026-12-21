@@ -5,7 +5,6 @@ import { ArrowLeft, Check, Copy, Terminal } from 'lucide-react';
 import cliGuide from '../../../cli/README.md?raw';
 import selfHostingGuide from '../content/selfHosting.md?raw';
 import { openSourceGuide } from '../content/openSource';
-import aglitWordmark from '../../../runtime-ui/src/components/aglit/aglit-wordmark.svg?inline';
 import { HorizontalScrollbar } from '../../../runtime-ui/src/components/shared/HorizontalScrollbar';
 
 import { Footer } from '../components/Footer';
@@ -275,15 +274,10 @@ export default function DocsPage() {
     <div className="aglit-docs min-h-screen bg-[var(--aglit-canvas)] text-[var(--aglit-ink)]">
       <header className="docs-header">
         <div className="docs-topbar">
-          <a href="/" className="docs-back" onClick={goBack} aria-label="Back">
+          <a href="/" className="docs-back" onClick={goBack}>
             <ArrowLeft size={17} aria-hidden="true" />
-            <span className="docs-back-label">Back</span>
+            Back
           </a>
-          <span className="docs-topbar-divider" aria-hidden="true" />
-          <Link to="/" className="docs-brand" aria-label="Aglit home">
-            <img src={aglitWordmark} alt="Aglit" width={1583} height={152} />
-          </Link>
-          <span className="docs-brand-section">Docs</span>
           <nav className="docs-topbar-actions" aria-label="Aglit">
             <Link to={downloadMarketing.path} className="docs-topbar-link">Download</Link>
             <a href={APP_CHAT_BASE_URL || APP_ORIGIN} className="docs-topbar-button">
