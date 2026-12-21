@@ -512,7 +512,7 @@ async function managementCommand(configPath, control, command, argument, values,
       if(/["%!^\r\n]/.test(text))throw Error('That value cannot be forwarded to a Windows computer; run the command on '+controller.name+'.');
       return '"'+text+'"';
     };
-    const remote=['pipelines',command.slice('pipelines-'.length),argument];
+    const remote=['pipelines',command.slice('pipelines-'.length),quote(argument)];
     for(const key of options[command]){
       // The chat that ran this command is on this computer; the controller cannot verify it.
       if(key==='source-session'||forwardedValues[key]===undefined||forwardedValues[key]===false)continue;
