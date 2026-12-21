@@ -1,0 +1,11 @@
+{
+  "extends": "../../../packages/public-api/tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "declaration": false,
+    "rootDir": "../../..",
+    "tsBuildInfoFile": null
+  },
+  "include": [],
+  "files": ["src/worker-entry.ts"]
+}
