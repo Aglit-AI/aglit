@@ -1,3 +1,4 @@
+import { managedImageRequest, collectManagedImage } from './managed-image.js';
 import {
   createHash,
   createPublicKey,
@@ -4104,7 +4105,8 @@ const handleCodexBackendProxyRequest = async (
   attemptMetrics: UpstreamAttemptMetrics,
   pool: CodexPoolResolution,
   affinityKey: string | null,
-  responsesContinuationContext: ResponsesContinuationContext | null = null
+  responsesContinuationContext: ResponsesContinuationContext | null = null,
+  managedImage = false
 ) => {
   const upstreamUrl = resolveCodexBackendUrl(req.url, config);
   const retryableBody = (activeHome: string, ignorePriorState = false): string | null => {
@@ -4142,6 +4144,7 @@ const handleCodexBackendProxyRequest = async (
     attemptMetrics.upstreamAttempts += 1;
     const headers = stripHopByHopHeaders(req.headers);
     applyManagedCodexAuthHeaders(headers, token);
+    if (managedImage) headers.set('accept', 'text/event-stream');
     const requestBody = retryableBody(activeHome, ignorePriorState);
     const hostedResponses =
       !config.localAccountScoped &&
@@ -4476,6 +4479,24 @@ const handleCodexBackendProxyRequest = async (
     const ids = catalog.models.map((item: Record<string, unknown>) => item?.slug || item?.id || item?.model)
       .filter((id: unknown): id is string => typeof id === 'string' && id.length > 0);
     json(res, 200, { object: 'list', data: ids.map((id: string) => ({ id, object: 'model', owned_by: 'openai' })) });
+    return;
+  }
+  if (managedImage && upstream.ok) {
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+    if (res.destroyed) cancel();
+    res.once('close', cancel);
+    try {
+      const result = await collectManagedImage(upstream,
+        AbortSignal.any([controller.signal, AbortSignal.timeout(300_000)]));
+      recordUsageFromPayload(responseMetrics, result);
+      responseMetrics.responseCompleted = true;
+      responseMetrics.responseTerminal = true;
+      if (!res.destroyed) json(res, 200, result);
+    } catch {
+      // The provider may already have charged for this operation. Avoid a gateway retry.
+      if (!res.destroyed && !res.headersSent) json(res, 422, { error: 'incomplete_image_response' });
+    } finally { res.off('close', cancel); }
     return;
   }
   await pipeUpstreamResponse(req, res, upstream, responseMetrics);
@@ -5752,7 +5773,11 @@ const handleProxyRequest = async (
   }
 
   let forwardedBody = body;
-  if (isCodexResponsesRequest) {
+  const managedImage = teamDispatch && isCodexResponsesRequest && requestPathname === '/v1/responses' &&
+    requestShape?.toolTypes.includes('image_generation') ? managedImageRequest(body) : null;
+  if (managedImage) {
+    forwardedBody = managedImage;
+  } else if (isCodexResponsesRequest) {
     forwardedBody = sanitizeCodexResponsesBody(forwardedBody, { preserveNativeTools: true }).body;
     const serviceTierRewriteResult = maybeRewriteFastPriorityServiceTier(forwardedBody, config);
     forwardedBody = serviceTierRewriteResult.body;
@@ -5856,7 +5881,8 @@ const handleProxyRequest = async (
       attemptMetrics,
       codexPool,
       codexHomeAffinityKey,
-      responsesContinuationContext
+      responsesContinuationContext,
+      Boolean(managedImage)
     );
     if (responsesContinuationContext) {
       responsesContinuationRewrite = responsesContinuationContext.rewrite;
