@@ -6,6 +6,7 @@ import { teamPeerOrigins, type TeamPeerOrigin } from './team-peer-transport';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { publishDeviceChange } from '../core/device-change-bus';
 import { currentEnrollmentTeam } from './team-enrollment-trust';
+import { approvedEnrollmentTeam } from './team-enrollment-state';
 import { readRemoteDeviceIdentity } from './remote-device-identity';
 import { RemoteAccessService } from './remote-access-service';
 import { teamEnrollmentBroadcastPath } from './team-enrollment-route';
@@ -319,6 +320,13 @@ async function adoptTeamSecurity(storage: FileStorageManager, deviceId: string) 
   const now = Date.now();
   if ((adoptionCheckAt.get(storage) ?? 0) > now) return;
   adoptionCheckAt.set(storage, now + 60_000);
+  // A computer that already holds its approved team's policy has nothing to adopt,
+  // so it asks the account server nothing. Both values are local.
+  const approved = await approvedEnrollmentTeam(storage);
+  if (approved && (await storage.get<State>(database, 'current'))?.teamId === approved.teamId) {
+    adoptionRetry.delete(storage);
+    return;
+  }
   const team = await currentEnrollmentTeam(storage, deviceId, true);
   if (!team || (await storage.get<State>(database, 'current'))?.teamId === team.teamId) {
     adoptionRetry.delete(storage);
