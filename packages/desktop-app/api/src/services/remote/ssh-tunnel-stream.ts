@@ -182,7 +182,8 @@ export class SshTunnelStreams {
       // answer WebSocket pings itself. Once claimed, follow transport closure
       // and ongoing authorization instead of waiting for filesystem traffic.
       if (!(entry.rawProjectStream && entry.claimed) && Date.now() - entry.touched > IDLE_MS) {
-        console.warn('[SshTunnel] closing idle tunnel');
+        console.warn('[SshTunnel] closing idle tunnel', { id, project: Boolean(entry.project),
+          claimed: Boolean(entry.claimed), idleSeconds: Math.round((Date.now() - entry.touched) / 1000) });
         void this.close(id, binding, 'idle');
         return;
       }
