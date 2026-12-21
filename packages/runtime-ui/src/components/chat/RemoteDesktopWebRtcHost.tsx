@@ -403,6 +403,21 @@ const roundNumber = (value: number | undefined, digits = 1): number | undefined 
 const getInputSentAtMs = (message: WebRtcInputMessage): number | undefined =>
   getFiniteNumber(message.clientSentAtEpochMs) ?? getFiniteNumber(message.sentAt);
 
+const IGNORED_INPUT_LOG_INTERVAL_MS = 5_000;
+const lastIgnoredInputLogAt = new Map<string, number>();
+
+/** Input the host drops looks like a dead mouse to the viewer, so record why. One plain
+ * string: the main process log receives console text only. Never includes input content. */
+const logIgnoredInput = (reason: string, type: string, webrtcSessionId: string, ageMs?: number): void => {
+  const key = `${reason}:${webrtcSessionId}`;
+  const now = Date.now();
+  if (now - (lastIgnoredInputLogAt.get(key) ?? 0) < IGNORED_INPUT_LOG_INTERVAL_MS) return;
+  if (lastIgnoredInputLogAt.size >= 100) lastIgnoredInputLogAt.clear();
+  lastIgnoredInputLogAt.set(key, now);
+  console.warn(`[RemoteDesktopWebRtcHost] Ignored viewer input: reason=${reason} type=${type} session=${webrtcSessionId}${
+    ageMs === undefined ? '' : ` ageMs=${Math.round(ageMs)}`}`);
+};
+
 const getInputAgeMs = (message: WebRtcInputMessage, now = Date.now()): number | undefined => {
   const sentAt = getInputSentAtMs(message);
   if (sentAt === undefined) {
@@ -2282,9 +2297,12 @@ export function RemoteDesktopWebRtcHostProvider({
         connection.inputQueueClosed ||
         (!nativeDesktopRelease && initialAgeMs != null && initialAgeMs > getRemoteDesktopInputMaxAgeMs(message.type))
       ) {
+        logIgnoredInput(connection.inputQueueClosed ? 'queue-closed' : 'too-old-on-arrival',
+          message.type, connection.request.webrtcSessionId, initialAgeMs);
         return Promise.resolve();
       }
       if (connection.reliableInputPendingCount >= WEBRTC_RELIABLE_INPUT_MAX_PENDING) {
+        logIgnoredInput('queue-full', message.type, connection.request.webrtcSessionId, initialAgeMs);
         if (shouldLogInputDebug()) {
           logWebRtcHostDebug('[RemoteDesktopWebRtcHost] Dropped reliable input at queue bound', {
             type: message.type,
@@ -2304,6 +2322,8 @@ export function RemoteDesktopWebRtcHostProvider({
         })
         .then(async () => {
           if (connection.inputQueueClosed || !collaborationRoomsRef.current.get(collaborationTargetKey(connection.request))?.hasControl(connection.request.webrtcSessionId)) {
+            logIgnoredInput(connection.inputQueueClosed ? 'queue-closed' : 'lost-control-while-queued',
+              message.type, connection.request.webrtcSessionId);
             return;
           }
           const dispatchStartedAt = Date.now();
@@ -2313,6 +2333,7 @@ export function RemoteDesktopWebRtcHostProvider({
           }
           const inputAgeMs = getInputAgeMs(message, dispatchStartedAt);
           if (!nativeDesktopRelease && inputAgeMs != null && inputAgeMs > getRemoteDesktopInputMaxAgeMs(message.type)) {
+            logIgnoredInput('too-old-after-queue', message.type, connection.request.webrtcSessionId, inputAgeMs);
             return;
           }
           let slowDispatchTimer: number | null = null;
@@ -4104,7 +4125,11 @@ export function RemoteDesktopWebRtcHostProvider({
               });
               return;
             }
-            if (!collaborationRoom?.hasControl(request.webrtcSessionId)) return;
+            if (!collaborationRoom?.hasControl(request.webrtcSessionId)) {
+              logIgnoredInput(collaborationRoom ? 'not-in-control' : 'no-viewer-room',
+                parsed.type, request.webrtcSessionId);
+              return;
+            }
             // Hot path: do not log every input message (keys, moves, clicks). Logging
             // (incl. object serialization) adds latency and makes mouse/typing feel laggy.
             // Re-enable only behind a debug flag for diagnostics.

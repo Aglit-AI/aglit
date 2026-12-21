@@ -801,8 +801,47 @@ export async function registeredDeviceScopeMiddleware(
   next();
 }
 
+const REMOTE_REFUSAL_LOG_INTERVAL_MS = 10_000;
+const lastRemoteRefusalLogAt = new Map<string, number>();
+
+/**
+ * A viewer only learns that its request was refused, so the computer keeps the reason.
+ * Logs fixed error codes and the route, never identities, tokens or request bodies.
+ */
+const logRemoteRefusals = (req: RemoteAccessRequest, res: Response): void => {
+  const refusal = res as Response & { aglitRefusalLogged?: boolean };
+  if (refusal.aglitRefusalLogged) return;
+  refusal.aglitRefusalLogged = true;
+  let reason = '';
+  const sendJson = res.json.bind(res);
+  res.json = (body?: unknown) => {
+    if ((res.statusCode === 401 || res.statusCode === 403) && body && typeof body === 'object') {
+      const { error, code, reason: detail } = body as Record<string, unknown>;
+      reason = [error, code, detail]
+        .filter((value): value is string => typeof value === 'string' && !value.includes('@'))
+        .join(' / ')
+        .slice(0, 200);
+    }
+    return sendJson(body);
+  };
+  res.once('finish', () => {
+    if (res.statusCode !== 401 && res.statusCode !== 403) return;
+    const route = (req.originalUrl || req.path || '').split('?')[0]
+      .replace(/[^/]*(?:[0-9a-f]{12,}|@|%40)[^/]*/gi, ':id').slice(0, 160);
+    const key = `${res.statusCode} ${req.method} ${route} ${reason}`;
+    const now = Date.now();
+    if (now - (lastRemoteRefusalLogAt.get(key) ?? 0) < REMOTE_REFUSAL_LOG_INTERVAL_MS) return;
+    if (lastRemoteRefusalLogAt.size >= 200) lastRemoteRefusalLogAt.clear();
+    lastRemoteRefusalLogAt.set(key, now);
+    console.warn('[RemoteAccessSec] Remote request refused', {
+      status: res.statusCode, method: req.method, route, reason: reason || 'not given',
+    });
+  });
+};
+
 export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityMode) {
   return async (req: RemoteAccessRequest, res: Response, next: NextFunction) => {
+    if (mode === 'remote') logRemoteRefusals(req, res);
     if (await authenticateManagedDeviceChannel(req, res)) {
       await requireAuthenticatedRemoteChannel(req, res, next);
       return;
