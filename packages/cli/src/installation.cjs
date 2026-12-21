@@ -184,7 +184,9 @@ function verifyPublisher(executable, release = {}, {allowLegacyInstalled = false
       publisher = '(' + publisher + ' or certificate leaf[subject.OU] = "8DVJD3J343")';
     }
     const bundle = path.resolve(executable, '../../..');
-    run('/usr/bin/codesign', ['--verify', '--deep', '--strict', '--test-requirement', '=anchor apple generic and identifier "' + environment.appId + '" and ' + publisher, bundle]);
+    // A first check reads the whole app. On a busy or slow Mac it can pass 60 seconds,
+    // which stopped a new user's setup before Desktop was launched.
+    run('/usr/bin/codesign', ['--verify', '--deep', '--strict', '--test-requirement', '=anchor apple generic and identifier "' + environment.appId + '" and ' + publisher, bundle], { timeout: 180000 });
     // Company signature verification is local; Desktop releases do not require notarization.
   } else if (process.platform === 'linux') {
     // Linux has no OS publisher check. Integrity comes from the verified npm or
