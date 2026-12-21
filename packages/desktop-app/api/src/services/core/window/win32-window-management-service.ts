@@ -87,6 +87,20 @@ function resolveHelperPath(): string | null {
     ),
     path.join(PathManager.getAppInstallationPath(), 'native/WindowsWindowEnumerationHelper.exe'),
   ];
+  try {
+    // An installed runtime ships the helper here. Without this entry every lookup
+    // fell back to a PowerShell script that compiles C# on each call.
+    candidates.push(
+      PathManager.getRuntimePath(
+        'dist-electron',
+        'desktop-app',
+        'native',
+        'WindowsWindowEnumerationHelper.exe'
+      )
+    );
+  } catch {
+    // No installed runtime root (a source checkout): the entries above cover it.
+  }
 
   for (const candidate of candidates) {
     if (fs.existsSync(candidate)) {
