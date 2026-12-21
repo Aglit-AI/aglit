@@ -46,6 +46,7 @@ type Connection = Awaited<ReturnType<typeof sourceHost.resolveConnection>>;
  * holds the same token, and both its native host and Chrome are still running.
  * Anything else runs the full verification again. */
 const WINDOWS_CONNECTION_REUSE_MS = 300_000;
+const WINDOWS_CONNECTION_RENEW_MS = 180_000;
 let verifiedConnection: { stamp: string; connection: Connection; at: number } | undefined;
 const connectionRecord = (profile: string) => path.join(profile, 'open-browser-use', 'connection.json');
 function connectionRecordStamp(profile: string): string | undefined {
@@ -69,13 +70,12 @@ function reusableConnection(profile: string): Connection | undefined {
       processRunning(value.pid) && processRunning(value.browserPid) ? held.connection : undefined;
   } catch { return undefined; }
 }
-function readBrowserConnection(host: typeof sourceHost, resources: string, profile: string): Promise<Connection> {
-  if (process.platform !== 'win32') return host.resolveConnection(profile);
-  const reusable = reusableConnection(profile);
-  if (reusable) return Promise.resolve(reusable);
-  verifiedConnection = undefined;
+// Callers that arrive during a check share it instead of starting four more processes.
+let pendingVerification: { profile: string; promise: Promise<Connection> } | undefined;
+function verifyBrowserConnection(resources: string, profile: string): Promise<Connection> {
+  if (pendingVerification?.profile === profile) return pendingVerification.promise;
   const stamp = connectionRecordStamp(profile);
-  return new Promise((resolve, reject) => {
+  const promise = new Promise<Connection>((resolve, reject) => {
     const worker = new Worker(`
       const { parentPort, workerData } = require('node:worker_threads');
       require(workerData.host).resolveConnection(workerData.profile)
@@ -84,13 +84,32 @@ function readBrowserConnection(host: typeof sourceHost, resources: string, profi
     `, { eval: true, workerData: { host: path.join(resources, 'browser-host.cjs'), profile } });
     const stopped = () => reject(new Error('Browser connection check stopped before it finished.'));
     worker.once('message', (value: { connection?: Connection; reason?: string }) => {
-      if (!value.connection) return reject(new Error(value.reason || 'Browser connection unavailable'));
+      if (!value.connection) {
+        // A failed check also ends any reuse of the earlier proof.
+        verifiedConnection = undefined;
+        return reject(new Error(value.reason || 'Browser connection unavailable'));
+      }
       if (stamp && connectionRecordStamp(profile) === stamp) verifiedConnection = { stamp, connection: value.connection, at: Date.now() };
       resolve(value.connection);
     });
     worker.once('error', stopped);
     worker.once('exit', stopped);
-  });
+  }).finally(() => { if (pendingVerification?.promise === promise) pendingVerification = undefined; });
+  pendingVerification = { profile, promise };
+  return promise;
+}
+function readBrowserConnection(host: typeof sourceHost, resources: string, profile: string, renewEarly = false): Promise<Connection> {
+  if (process.platform !== 'win32') return host.resolveConnection(profile);
+  const reusable = reusableConnection(profile);
+  if (reusable) {
+    // The periodic status probe renews the proof in the background before it
+    // expires, so a browser step in a chat does not wait about 7 seconds for it.
+    if (renewEarly && verifiedConnection && Date.now() - verifiedConnection.at >= WINDOWS_CONNECTION_RENEW_MS)
+      verifyBrowserConnection(resources, profile).catch(() => {});
+    return Promise.resolve(reusable);
+  }
+  verifiedConnection = undefined;
+  return verifyBrowserConnection(resources, profile);
 }
 // On Windows, Chrome can apply a staged Store update before starting the native
 // host. Registration took 49 seconds on a cold start. Wait for the same wake
@@ -107,7 +126,7 @@ let browserWakeFailedAt = 0;
 /** One verified read with no wake: status probes must not open Chrome pages. */
 export function readRegisteredBrowserConnection(): Promise<Connection> {
   const { host, resources } = browserExtensionRuntime();
-  return readBrowserConnection(host, resources, PathManager.getUserDataPath());
+  return readBrowserConnection(host, resources, PathManager.getUserDataPath(), true);
 }
 
 export async function resolveBrowserConnection(): Promise<Connection> {

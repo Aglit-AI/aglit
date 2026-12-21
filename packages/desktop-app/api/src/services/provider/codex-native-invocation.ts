@@ -11,7 +11,7 @@ import path from 'path';
 import { withWindowsHideSpawn } from '../../utils/subprocess';
 import type { ProviderInvocationHandle } from '../chat/chat-orchestrator-service';
 import type { CodexNativeGuard } from './codex-native-hooks';
-import { codexNativeGuardManifest } from './codex-native-hooks';
+import { codexNativeGuardManifest, codexToolMatcherExcluding } from './codex-native-hooks';
 import { describeCodexSpawnError, resolveCodexNativeCommand } from './codex-native-command';
 import {
   usesCustomerDevelopmentCodexAccount,
@@ -207,8 +207,18 @@ export const spawnCodexNativeInvocation = (initialOptions: CodexNativeInvocation
     nativeReadEnabled: nativeCommand.env.AGLIT_CODEX_NATIVE_READ_ENABLED === '1',
     home: nativeCommand.env.CODEX_HOME,
   })).toString('base64url');
+  // Codex reports a registered tool to hooks by its bare name, or by namespace and
+  // name joined with no separator. Both hooks return at once for exactly these
+  // names, so on Windows, where each hook costs a shell and a Node start, the
+  // matcher leaves them out. Every other tool still runs both hooks.
+  const toolMatcher = process.platform === 'win32'
+    ? codexToolMatcherExcluding([
+      ...options.tools.definitions.flatMap(namespace => namespace.tools.flatMap(tool => [tool.name, `${namespace.name}${tool.name}`])),
+      ...(memoryHarness ? ['search', 'read', 'list', 'add_ad_hoc_note'].map(name => 'memories' + name) : []),
+    ].filter(name => (JSON.parse(nativeCommand.env.AGLIT_CODEX_DYNAMIC_TOOL_NAMES!) as string[]).includes(name)))
+    : undefined;
   options = { ...options, guard: { ...options.guard,
-    command: `${options.guard.command} ${guardPolicy}` } };
+    command: `${options.guard.command} ${guardPolicy}`, ...(toolMatcher ? { toolMatcher } : {}) } };
   const boundManifest = codexNativeGuardManifest(options.guard);
   fs.writeFileSync(options.guard.manifestPath, boundManifest);
   let accountReader: ReturnType<typeof createNativeCodexAccount> | undefined;
