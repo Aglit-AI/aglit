@@ -375,45 +375,12 @@ installManagementServiceMiddleware(publicSubdomainManagementApp);
 
 // Routes
 
-const parseTunnelUrl = (value: unknown): URL | null => {
-  if (typeof value !== 'string' || !value.trim() || value.length > 512) return null;
-  const text = value.trim();
-  try {
-    // The proxy treats a bare host as https, so judge it the same way.
-    return new URL(/^https?:\/\//i.test(text) ? text : `https://${text}`);
-  } catch {
-    return null;
-  }
-};
-
-const describeTunnelHost = (value: unknown): string | null => parseTunnelUrl(value)?.host ?? null;
-
-/** Chat subdomains proxy to this URL, so it must be a tunnel host and nothing else. */
-const isAllowedChatTunnelUrl = (value: unknown, environment: string): boolean => {
-  if (value === undefined || value === null || value === '') return true;
-  const url = parseTunnelUrl(value);
-  if (!url || url.username || url.password || url.search || url.hash || (url.pathname !== '/' && url.pathname !== '')) return false;
-  if (url.protocol === 'https:' && !url.port && /^[a-z0-9-]+\.trycloudflare\.com$/.test(url.hostname)) return true;
-  // Local stacks register a loopback listener instead of a public tunnel.
-  return environment === 'development' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
-};
-
 const handleSubdomainRegistration = async (c: Context<{ Bindings: Env; Variables: Variables }>) => {
   try {
     const managementService = c.get('managementService');
     const requestData = (await c.req.json()) as SubdomainRegistrationRequest;
     const tunnel = requestData.deviceTunnel;
     if (!tunnel) {
-      // This route has no enrolled-device check, so the caller chooses the proxy target.
-      // Allow only the quick-tunnel hosts the desktop creates; never an arbitrary origin.
-      const tunnelUrl = requestData.mcpServerInfo?.tunnelUrl;
-      if (!isAllowedChatTunnelUrl(tunnelUrl, c.env.ENVIRONMENT)) {
-        console.warn('[SubdomainManagement] Chat subdomain registration refused: tunnel URL is not an allowed tunnel host', {
-          fingerprint: requestData.fingerprint,
-          tunnelHost: describeTunnelHost(tunnelUrl),
-        });
-        return c.json(createErrorResponse('Bad Request', 'Tunnel URL must be a supported tunnel host.'), 400);
-      }
       const result = await managementService.register(requestData);
       return c.json(result, result.success ? 200 : 400);
     }

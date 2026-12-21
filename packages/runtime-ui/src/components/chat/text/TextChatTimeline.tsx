@@ -4082,19 +4082,17 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   // away and back re-triggers the boundary). Wheel and touch input at the top
   // fire repeatedly, so failed retries are spaced out.
   const failedOlderHistoryRetryAtRef = useRef(0);
-  const requestOlderHistoryAtStart = useCallback((fromReaderInput = false) => {
+  const requestOlderHistoryAtStart = useCallback(() => {
     // Tool pages can fill activity groups far below the first message. They
-    // leave the boundary visible, so loading on visibility alone drains the
-    // whole log. The reader scrolling up at the start asks for the next tool
-    // page instead: one page per gesture, with no label to click.
-    if (onlyOlderTools && rowWindowStartRef.current === 0 && !fromReaderInput) return;
+    // leave the boundary visible, so auto-loading here drains the whole log.
+    // Still reveal loaded rows and let the button request another tool page.
+    if (onlyOlderTools && rowWindowStartRef.current === 0) return;
     if (olderHistoryLoadFailed && rowWindowStartRef.current === 0) {
       if (Date.now() - failedOlderHistoryRetryAtRef.current < OLDER_HISTORY_FAILED_RETRY_SPACING_MS) return;
       failedOlderHistoryRetryAtRef.current = Date.now();
     }
     void handleLoadOlderHistory();
   }, [handleLoadOlderHistory, olderHistoryLoadFailed, onlyOlderTools]);
-  const requestOlderHistoryFromReader = useCallback(() => requestOlderHistoryAtStart(true), [requestOlderHistoryAtStart]);
   const requestOlderHistoryRef = useRef(requestOlderHistoryAtStart);
   requestOlderHistoryRef.current = requestOlderHistoryAtStart;
   useEffect(() => {
@@ -4243,7 +4241,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
           setIsAtBottom(nextFollowing);
           if (!nextFollowing) cancelSmoothTimelineScroll();
         }
-        if (scrollTowardOlder) requestOlderHistoryRef.current(true);
+        if (scrollTowardOlder) requestOlderHistoryRef.current();
       };
 
       updateIsAtBottomRef.current = updateScrollState;
@@ -4694,7 +4692,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
             ),
             cancelSmoothTimelineScroll,
             pauseTimelineFollowing,
-            requestOlderHistoryFromReader
+            requestOlderHistoryAtStart
           );
         }}
         onKeyDownCapture={event => {
@@ -4703,7 +4701,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
             takeTimelineViewportControl();
             if (['ArrowUp', 'PageUp', 'Home'].includes(event.key)) {
               handleTimelineScrollInput(scrollContainerRef.current, -1, cancelSmoothTimelineScroll,
-                pauseTimelineFollowing, requestOlderHistoryFromReader);
+                pauseTimelineFollowing, requestOlderHistoryAtStart);
             }
           }
         }}
@@ -4724,7 +4722,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
               timelineTouchYRef.current - y,
               cancelSmoothTimelineScroll,
               pauseTimelineFollowing,
-              requestOlderHistoryFromReader
+              requestOlderHistoryAtStart
             );
           }
           if (y !== undefined && timelineTouchYRef.current !== null && y < timelineTouchYRef.current) {
@@ -4750,9 +4748,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         >
           {rowWindowStart > 0 ? (
             // Loaded rows outside the window: an empty boundary, never a loading label.
-            <div ref={olderHistoryBoundaryRef} aria-hidden="true" className="h-px w-full" />
-          ) : onlyOlderTools && !olderHistoryLoadFailed ? (
-            // Earlier tool activity loads as the reader scrolls up: no label, no button.
             <div ref={olderHistoryBoundaryRef} aria-hidden="true" className="h-px w-full" />
           ) : effectiveHasOlderHistory || effectiveLoadingOlderHistory ? (
             <div ref={olderHistoryBoundaryRef} className="flex w-full items-center justify-center gap-1 pb-3">

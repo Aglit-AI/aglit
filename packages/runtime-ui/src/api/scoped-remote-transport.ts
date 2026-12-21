@@ -216,7 +216,7 @@ async function authenticate(
   runtimeSessionId: string | undefined,
   mode: AuthenticationMode,
   allowRosterRefresh = true,
-  requestPairingCode: ScopedRemoteTransportDependencies['requestDevicePairingCode'] | null = dependencies.requestDevicePairingCode
+  requestPairingCode = dependencies.requestDevicePairingCode
 ): Promise<Session> {
   if (isNativeRemoteSessionContext()) throw Object.assign(new Error('This app version cannot open this device request.'), { status: 426 });
   if (dependencies.canAuthenticateDevice && !dependencies.canAuthenticateDevice(scope.deviceId))
@@ -793,29 +793,5 @@ async function rememberVerifiedTeamConnection(account: string, session: Session)
     throw Error('Remote approval account changed.');
   sessions.set(JSON.stringify([session.deviceId, null]), Promise.resolve(session));
 }
-// A team computer that asks for no code accepts the key this browser already uses. Enroll it
-// in the background, so a computer never looks unpaired only because it was not opened here.
-// It never prompts: a computer that wants a code answers the policy probe and is left alone.
-const backgroundPairings = new Map<string, Promise<boolean>>();
-function pairWithoutCode(deviceId: string): Promise<boolean> {
-  const account = getRemoteUserEmail()?.trim().toLowerCase();
-  if (!account || isNativeRemoteSessionContext()) return Promise.resolve(false);
-  const id = JSON.stringify([account, deviceId]);
-  let pending = backgroundPairings.get(id);
-  if (!pending) {
-    pending = authenticate({ deviceId }, account, undefined, 'interactive', true, null)
-      .then(session => rememberVerifiedTeamConnection(account, session))
-      .then(() => true, error => {
-        const failure = error as { status?: number; code?: string; message?: string } | null;
-        console.warn('[ScopedRemote] background pairing did not complete', {
-          deviceId, status: failure?.status, code: failure?.code, reason: failure?.message });
-        // A computer that was restarting can be asked again later.
-        setTimeout(() => { if (backgroundPairings.get(id) === pending) backgroundPairings.delete(id); }, 60_000);
-        return false;
-      });
-    backgroundPairings.set(id, pending);
-  }
-  return pending;
-}
-return { getTeamApprovalKeys, pairWithoutCode, rememberVerifiedTeamConnection, requestScopedRemoteJson, requestScopedRemoteRaw };
+return { getTeamApprovalKeys, rememberVerifiedTeamConnection, requestScopedRemoteJson, requestScopedRemoteRaw };
 }

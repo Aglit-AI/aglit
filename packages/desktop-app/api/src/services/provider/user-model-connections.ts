@@ -23,6 +23,21 @@ import { ensureModelPythonRuntime } from '../../utils/model-python-runtime';
 import { createTeamPoolConnection, migrateTeamAccountPool } from './team-model-account-pool';
 import {currentApplicationAuthorization} from '../user/account-server-service';
 
+// A second broker can hold a Codex refresh lock for its entire lifetime. A failed
+// two-second wait is only a scheduling hint for the same mounted pool, never a grant.
+const busyCodex = new WeakMap<FileStorageManager, {
+  ownerId: string; sessionId: string; signal: AbortSignal; retryAt: Map<string, number>;
+}>();
+export function registerCodexPoolReads(storage: FileStorageManager, owner: { ownerId: string; sessionId: string }, signal: AbortSignal) {
+  const retryAt = new Map<string, number>();
+  busyCodex.set(storage, { ownerId: owner.ownerId, sessionId: owner.sessionId, signal, retryAt });
+  return (id: string, error?: unknown) => {
+    if ((error as { code?: string } | undefined)?.code === 'AGLIT_CODEX_REFRESH_BUSY')
+      retryAt.set(id, performance.now() + 30_000);
+    else retryAt.delete(id);
+  };
+}
+
 export async function currentModelOwner(storage: FileStorageManager) {
   const application = await currentApplicationAuthorization(storage);
   if (application) {
@@ -119,6 +134,18 @@ export async function userModelConnections(storage: FileStorageManager, expected
       const localMembers: typeof poolLocal = async ids => {
         if (!requestedModel || !ids) return poolLocal(ids);
         const text = ids.filter(id => !/^local:voice:(claude|gemini):[a-f0-9]{32}$/.test(id));
+        const busy = busyCodex.get(storage);
+        if (!busy || busy.signal.aborted || busy.ownerId !== owner.ownerId || busy.sessionId !== owner.sessionId ||
+            !busy.retryAt.size || text.length < 2) return poolLocal(text);
+        const ready = text.filter(id => (busy.retryAt.get(id) ?? 0) <= performance.now());
+        if (ready.length !== text.length && ready.some(id => /^local:codex(?::[a-f0-9]{24})?$/.test(id))) {
+          const candidates = await poolLocal(ready);
+          if (!busy.signal.aborted && candidates.some(account =>
+              /^local:codex(?::[a-f0-9]{24})?$/.test(account.id) && account.available && account.shareable !== false &&
+              (account.expiresAt ?? Infinity) > Date.now() &&
+              account.models.some(model => model.provider === 'codex' && model.id === requestedModel))) return candidates;
+        }
+        // No fully admitted alternative. Keep the ordinary lock wait and error path.
         return poolLocal(text);
       };
       try { return await createTeamPoolConnection({ storage, owner, assertOwner, local: localMembers, connectionId, readOwnerToken: async () => (await identity()).token,

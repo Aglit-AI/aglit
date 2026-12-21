@@ -219,17 +219,16 @@ export const nativeTurnEventMethods = {
     const guard = this.options.guard;
     if (!guard) throw new Error('Aglit runtime approval guard is required before enabling Codex tools');
     const sourcePath = fs.realpathSync(guard.manifestPath);
-    const matcher = guard.toolMatcher ?? '.*';
     const expected = [
       {
         eventName: 'preToolUse',
         command: guard.command,
-        matcher, timeoutSec: 5,
+        matcher: '.*', timeoutSec: 5,
       },
       ...(guard.readCommand ? [{ eventName: 'preToolUse', command: guard.readCommand,
         matcher: '^(Bash|exec_command)$', timeoutSec: 5 }] : []),
-      { eventName: 'preToolUse', command: guard.lifecycleCommand, matcher, timeoutSec: 2147483 },
-      { eventName: 'postToolUse', command: guard.lifecycleCommand, matcher, timeoutSec: 5 },
+      { eventName: 'preToolUse', command: guard.lifecycleCommand, matcher: '.*', timeoutSec: 2147483 },
+      { eventName: 'postToolUse', command: guard.lifecycleCommand, matcher: '.*', timeoutSec: 5 },
     ];
     const inspect = async () => {
       const inventory = await this.request('hooks/list', {

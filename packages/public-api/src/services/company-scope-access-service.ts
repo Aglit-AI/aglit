@@ -45,6 +45,11 @@ export type JoinRequestLike = {
   organizationId?: string;
 };
 
+const toHex = (bytes: ArrayBuffer): string =>
+  Array.from(new Uint8Array(bytes))
+    .map(byte => byte.toString(16).padStart(2, '0'))
+    .join('');
+
 export const normalizeEmail = (value: unknown): string =>
   typeof value === 'string' ? value.trim().toLowerCase() : '';
 
@@ -66,6 +71,21 @@ export const normalizeCompanyDomain = (value: string | null | undefined): string
   }
   const normalized = value.trim().toLowerCase().replace(/^@+/, '');
   return normalized || null;
+};
+
+export const buildEphemeralImpersonationUser = async (
+  email: string
+): Promise<AuthenticatedScopeUser> => {
+  const normalizedEmail = normalizeEmail(email);
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(normalizedEmail));
+  const syntheticId = `spoof_${toHex(digest).slice(0, 24)}`;
+  return {
+    id: syntheticId,
+    userId: syntheticId,
+    email: normalizedEmail,
+    firstName: '',
+    lastName: '',
+  };
 };
 
 export const normalizeCompanyScopeDescriptor = (payload: {

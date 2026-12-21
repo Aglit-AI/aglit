@@ -1,11 +1,35 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
+import {performance} from 'node:perf_hooks';
+import {setTimeout as delay} from 'node:timers/promises';
 import {codexAccessTokenExpiresSoon, refreshCustomerCodexSession} from '../../model-proxy-service/src/server';
 
 const registryKey=Symbol.for('aglit.customer-native-codex-session-v1');
 const openingKey=Symbol.for('aglit.customer-native-codex-session-opening-v1');
 const unavailable=()=>Error('Original guest ChatGPT session unavailable');
+const lockWaitMs = 2_000;
+const lockRetryMs = 50;
+
+async function openRefreshLock(file: string, assertOwner: Dependencies['assertOwner']): Promise<number> {
+  const deadline = performance.now() + lockWaitMs;
+  const flags = fs.constants.O_RDWR | fs.constants.O_CREAT | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK | 0x20;
+  for (;;) {
+    await assertOwner();
+    try {
+      return fs.openSync(file, flags, 0o600);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EAGAIN') throw error;
+      const remaining = deadline - performance.now();
+      if (remaining <= 0) {
+        throw Object.assign(Error('Codex account is busy in another broker process. Retry the request.'), {
+          code: 'AGLIT_CODEX_REFRESH_BUSY',
+        });
+      }
+      await delay(Math.min(lockRetryMs, remaining));
+    }
+  }
+}
 export function parseCustomerCodexSessionCredential(bytes:Buffer,accountId?:string):{account_id:string;access_token:string;refresh_token:string;id_token:string} {
   if(!Buffer.isBuffer(bytes)||bytes.length<1||bytes.length>1048576)throw unavailable();let value:any;
   try{value=JSON.parse(bytes.toString('utf8'))}catch{throw unavailable()}
@@ -43,8 +67,9 @@ type Dependencies={home:string;binding:string;email?:string;legacyRoots:readonly
 type Session={binding:string;home:string;references:number;closing?:Promise<void>;assertCurrent():Promise<void>;credential():Promise<Buffer>;refresh():Promise<boolean>;close():Promise<void>};
 export type CustomerCodexSession={readonly home:string;assertCurrent():Promise<void>;credential():Promise<Buffer>;refresh():Promise<boolean>;close():Promise<void>};
 
-/** One shared session per account within this process. No file lock: an app that
- * held one kept every other app on the Mac off the account. No credential copy
+/** One native refresh owner across held worker generations in the stable broker.
+ * Darwin's held exclusive file lock also excludes any competing process; a
+ * process-local map alone would not establish that boundary. No credential copy
  * or claimed account grants access: callers retain the admitted guest owner and
  * private receipt reader/writer, and every request retains SDK authorization. */
 export async function acquireCustomerCodexSession(deps:Dependencies):Promise<CustomerCodexSession> {
@@ -86,10 +111,17 @@ async function openCustomerCodexSession(deps:Dependencies,directory:fs.Stats,reg
         throw new CustomerCodexLegacySessionError();
       }
     }
+    // O_EXLOCK=0x20 and O_NONBLOCK=0x04 in Darwin sys/fcntl.h. libuv keeps
+    // this descriptor close-on-exec. Keep the empty 0600 lock inode in place;
+    // unlinking it would permit another process to lock a different inode.
+    const file=path.join(deps.home,'.aglit-refresh.lock');
+    const fd=await openRefreshLock(file,deps.assertOwner);
     let pending:Promise<boolean>|undefined,closed=false,stopping=false;
     let periodic:Promise<void>|undefined;
     let interval:ReturnType<typeof setInterval>|undefined;
-    {
+    try{
+      const lock=fs.fstatSync(fd),named=fs.lstatSync(file);
+      if(!lock.isFile()||lock.uid!==process.getuid?.()||lock.nlink!==1||(lock.mode&0o777)!==0o600||lock.size!==0||lock.dev!==named.dev||lock.ino!==named.ino||fs.realpathSync(file)!==file)throw unavailable();
       const currentDirectory = fs.lstatSync(deps.home);
       if (currentDirectory.dev !== directory.dev || currentDirectory.ino !== directory.ino ||
           currentDirectory.uid !== directory.uid || currentDirectory.mode !== directory.mode ||
@@ -101,7 +133,7 @@ async function openCustomerCodexSession(deps:Dependencies,directory:fs.Stats,reg
         return tokens;
       };
       try{accountId=validate(initial).account_id}finally{initial.fill(0)}
-      const assertCurrent=async()=>{if(closed)throw unavailable();await deps.assertOwner();const d=fs.lstatSync(deps.home);if(d.dev!==directory.dev||d.ino!==directory.ino||d.uid!==directory.uid||d.mode!==directory.mode||fs.realpathSync(deps.home)!==deps.home)throw unavailable()};
+      const assertCurrent=async()=>{if(closed)throw unavailable();await deps.assertOwner();const d=fs.lstatSync(deps.home),s=fs.lstatSync(file),held=fs.fstatSync(fd);if(d.dev!==directory.dev||d.ino!==directory.ino||d.uid!==directory.uid||d.mode!==directory.mode||fs.realpathSync(deps.home)!==deps.home||s.dev!==lock.dev||s.ino!==lock.ino||held.dev!==lock.dev||held.ino!==lock.ino||s.uid!==lock.uid||s.nlink!==1||s.mode!==lock.mode||s.size!==0)throw unavailable()};
       const refresh=()=>pending??=(async()=>{
         await assertCurrent();
         const current = await deps.credential();
@@ -136,7 +168,7 @@ async function openCustomerCodexSession(deps:Dependencies,directory:fs.Stats,reg
             throw unavailable();
           }
         },
-        async close(){stopping=true;if(interval)clearInterval(interval);await periodic;await pending?.catch(()=>undefined);closed=true},
+        async close(){stopping=true;if(interval)clearInterval(interval);await periodic;await pending?.catch(()=>undefined);closed=true;fs.closeSync(fd)},
       };
       const original=state;
       // The existing lock owner checks expiry while a native session is retained.
@@ -148,7 +180,7 @@ async function openCustomerCodexSession(deps:Dependencies,directory:fs.Stats,reg
       },60000);
       interval.unref();
       registry.set(deps.home,state);
-    }
+    }catch(error){fs.closeSync(fd);throw error}
   }
   const original=state;let released=false;
   const close=async()=>{if(released)return;released=true;if(--original.references===0){original.closing=original.close();try{await original.closing}finally{if(registry.get(deps.home)===original)registry.delete(deps.home)}}};

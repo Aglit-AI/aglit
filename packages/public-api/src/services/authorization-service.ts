@@ -80,6 +80,20 @@ export interface SessionTokenRecord {
   expiresAt?: string;
 }
 
+export interface SpoofTokenRecord {
+  tokenId: string;
+  actorUserId: string;
+  actorEmail: string;
+  actorSessionId?: string | null;
+  subjectUserId: string;
+  subjectEmail: string;
+  subjectFirstName?: string;
+  subjectLastName?: string;
+  subjectPicture?: string;
+  issuedAt: string;
+  expiresAt: string;
+}
+
 export interface EmailSessionRefreshRecord {
   userId: string;
   email: string;
@@ -528,15 +542,6 @@ const buildOAuth1AuthorizationHeader = ({
 const sessionActivityRecorded = new WeakMap<KVNamespace, Map<string, number>>();
 const SESSION_ACTIVITY_INTERVAL_MS = 5 * 60_000;
 
-/** Every Google OAuth client this deployment owns. An access token issued to any other app is not a login. */
-type GoogleClientIdEnv = Partial<Record<
-  'GOOGLE_LOGIN_CLIENT_ID' | 'GOOGLE_LOGIN_IOS_CLIENT_ID' | 'GOOGLE_LOGIN_ANDROID_CLIENT_ID' |
-  'GOOGLE_CLIENT_ID' | 'GOOGLE_IOS_CLIENT_ID' | 'GOOGLE_ANDROID_CLIENT_ID' | 'GOOGLE_GMAIL_SEND_CLIENT_ID', string>>;
-const googleAccessTokenAudiences = (env: GoogleClientIdEnv): string[] =>
-  [env.GOOGLE_LOGIN_CLIENT_ID, env.GOOGLE_LOGIN_IOS_CLIENT_ID, env.GOOGLE_LOGIN_ANDROID_CLIENT_ID,
-    env.GOOGLE_CLIENT_ID, env.GOOGLE_IOS_CLIENT_ID, env.GOOGLE_ANDROID_CLIENT_ID, env.GOOGLE_GMAIL_SEND_CLIENT_ID]
-    .map(value => value?.trim()).filter((value): value is string => Boolean(value));
-
 export type SessionValidationTiming = {
   /** 1 when a Staging/Dev channel socket's session hold answered the check. */
   held?: number;
@@ -551,9 +556,8 @@ export const createAuthorizationService = (env: SessionAuthorityEnv & {
   ENVIRONMENT?: PasskeyEnv['ENVIRONMENT'];
   SESSION_HMAC_SECRET?: string;
   AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY?: string;
-} & GoogleClientIdEnv, sessionActivity?: SessionActivity, sessionTiming?: SessionValidationTiming): AuthorizationService =>
+}, sessionActivity?: SessionActivity, sessionTiming?: SessionValidationTiming): AuthorizationService =>
   new AuthorizationService(env.USER_SESSIONS, {
-    googleAccessTokenAudiences: googleAccessTokenAudiences(env),
     passkeyEnv: env,
     sessionActivity,
     sessionTiming,
@@ -573,15 +577,15 @@ export class AuthorizationService {
   private readonly SESSION_TOKEN_PREFIX = 'session-token:';
   private readonly EMAIL_SESSION_REFRESH_PREFIX = 'email-session-refresh:';
   private readonly EMAIL_SESSION_REFRESH_DURATION = 30 * 24 * 60 * 60 * 1000;
+  private readonly SPOOF_TOKEN_PREFIX = 'spoof-token:';
+  private readonly SPOOF_TOKEN_DURATION = 8 * 60 * 60 * 1000; // 8 hours
 
   private readonly passkeyEnv?: PasskeyEnv & SessionAuthorityEnv;
   private readonly sessionActivity?: SessionActivity;
   private readonly sessionTiming?: SessionValidationTiming;
-  private readonly googleAccessTokenAudiences: ReadonlySet<string>;
 
   constructor(sessionsKV: KVNamespace, options: {
     sessionSigningKey?: string | null;
-    googleAccessTokenAudiences?: readonly string[];
     passkeyEnv?: PasskeyEnv & SessionAuthorityEnv;
     sessionActivity?: SessionActivity;
     sessionTiming?: SessionValidationTiming;
@@ -591,7 +595,6 @@ export class AuthorizationService {
     this.sessionTiming = options.sessionTiming;
     this.sessions = sessionsKV;
     this.sessionSigningKey = options.sessionSigningKey?.trim() || null;
-    this.googleAccessTokenAudiences = new Set(options.googleAccessTokenAudiences ?? []);
   }
 
   /**
@@ -1417,31 +1420,6 @@ export class AuthorizationService {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 5000);
     try {
-      // Userinfo answers for a token issued to any Google app. Accept only tokens issued to
-      // this deployment's own OAuth clients, or another app's token would sign its user in here.
-      const tokenInfoResponse = await fetch('https://oauth2.googleapis.com/tokeninfo', {
-        method: 'POST',
-        signal: controller.signal,
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({ access_token: accessToken }).toString(),
-      });
-      if (!tokenInfoResponse.ok) {
-        console.error('Google token audience check failed:', tokenInfoResponse.status, tokenInfoResponse.statusText);
-        return null;
-      }
-      const tokenInfo = (await tokenInfoResponse.json()) as { aud?: unknown; azp?: unknown };
-      const audience = typeof tokenInfo.aud === 'string' ? tokenInfo.aud : '';
-      const authorizedParty = typeof tokenInfo.azp === 'string' ? tokenInfo.azp : audience;
-      if (!audience || !this.googleAccessTokenAudiences.has(audience) ||
-          !this.googleAccessTokenAudiences.has(authorizedParty)) {
-        console.warn('Google access token rejected: issued to another OAuth client', {
-          audience: audience || null,
-          authorizedParty: authorizedParty || null,
-          configuredClientCount: this.googleAccessTokenAudiences.size,
-        });
-        return null;
-      }
-
       const response = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
         signal: controller.signal,
         headers: {
@@ -2212,6 +2190,93 @@ export class AuthorizationService {
       return;
     }
     await this.sessions.delete(this.emailSessionRefreshStorageKey(normalized));
+  }
+
+  private hashSpoofToken(token: string): string {
+    return createHash('sha256').update(token).digest('hex');
+  }
+
+  private spoofTokenStorageKey(token: string): string {
+    return `${this.SPOOF_TOKEN_PREFIX}${this.hashSpoofToken(token)}`;
+  }
+
+  async createSpoofToken(input: {
+    actorUserId: string;
+    actorEmail: string;
+    actorSessionId?: string | null;
+    subjectUserId: string;
+    subjectEmail: string;
+    subjectFirstName?: string;
+    subjectLastName?: string;
+    subjectPicture?: string;
+    expiresAt?: string;
+  }): Promise<{ token: string; record: SpoofTokenRecord }> {
+    const issuedAt = new Date();
+    const resolvedExpiresAt = input.expiresAt
+      ? new Date(input.expiresAt)
+      : new Date(issuedAt.getTime() + this.SPOOF_TOKEN_DURATION);
+    const token = `aglit_spoof_${randomBytes(32).toString('hex')}`;
+    const record: SpoofTokenRecord = {
+      tokenId: randomBytes(16).toString('hex'),
+      actorUserId: input.actorUserId,
+      actorEmail: input.actorEmail.trim().toLowerCase(),
+      actorSessionId: input.actorSessionId ?? null,
+      subjectUserId: input.subjectUserId,
+      subjectEmail: input.subjectEmail.trim().toLowerCase(),
+      ...(input.subjectFirstName ? { subjectFirstName: input.subjectFirstName } : {}),
+      ...(input.subjectLastName ? { subjectLastName: input.subjectLastName } : {}),
+      ...(input.subjectPicture ? { subjectPicture: input.subjectPicture } : {}),
+      issuedAt: issuedAt.toISOString(),
+      expiresAt: resolvedExpiresAt.toISOString(),
+    };
+    const ttlSeconds = Math.max(
+      1,
+      Math.floor((resolvedExpiresAt.getTime() - issuedAt.getTime()) / 1000)
+    );
+    await this.sessions.put(this.spoofTokenStorageKey(token), JSON.stringify(record), {
+      expirationTtl: ttlSeconds,
+    });
+    return { token, record };
+  }
+
+  async validateSpoofToken(token: string): Promise<SpoofTokenRecord | null> {
+    const normalized = typeof token === 'string' ? token.trim() : '';
+    if (!normalized.startsWith('aglit_spoof_')) {
+      return null;
+    }
+    const data = await this.sessions.get(this.spoofTokenStorageKey(normalized), 'text');
+    if (!data) {
+      return null;
+    }
+    try {
+      const record = JSON.parse(data) as SpoofTokenRecord;
+      if (typeof record.actorSessionId === 'string' && record.actorSessionId.trim().length > 0) {
+        if (await this.sessionIsRevoked(record.actorSessionId.trim())) {
+          await this.invalidateSpoofToken(normalized);
+          return null;
+        }
+      }
+      if (this.passkeyEnv && (await accountPasskeyPolicy(this.passkeyEnv, record.actorEmail)).enabled &&
+          (!record.actorSessionId || !await this.validateSession(record.actorSessionId, { throwOnUnavailable: true }))) return null;
+      const expiresAt = new Date(record.expiresAt);
+      if (Number.isNaN(expiresAt.getTime()) || expiresAt.getTime() <= Date.now()) {
+        await this.invalidateSpoofToken(normalized);
+        return null;
+      }
+      return record;
+    } catch (error) {
+      console.error('❌ [AuthService] Failed to parse spoof token record:', error);
+      await this.invalidateSpoofToken(normalized);
+      return null;
+    }
+  }
+
+  async invalidateSpoofToken(token: string): Promise<void> {
+    const normalized = typeof token === 'string' ? token.trim() : '';
+    if (!normalized.startsWith('aglit_spoof_')) {
+      return;
+    }
+    await this.sessions.delete(this.spoofTokenStorageKey(normalized));
   }
 
   /**

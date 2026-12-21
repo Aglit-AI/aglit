@@ -8506,20 +8506,9 @@ async function initializeServices() {
       console.log(
         `🔧 [CORS] Configuring CORS for web app on port: ${webAppPort} (from env: ${process.env.VITE_APP_PORT})`
       );
-      // The desktop window in Dev loads from 127.0.0.1 or the Vite dev server, a different
-      // origin from this API. It is listed here; shared routers no longer echo any origin.
-      const desktopWindowOrigins = [
-        `http://127.0.0.1:${desktopAppPort}`,
-        `http://127.0.0.1:${webAppPort}`,
-        `http://${process.env.VITE_DESKTOP_APP_HOST || '127.0.0.1'}:${desktopAppPort}`,
-        process.env.VITE_DEV_SERVER_URL,
-      ].flatMap(value => {
-        try { return value ? [new URL(value).origin] : []; } catch { return []; }
-      });
       expressApp.use(
         cors({
           origin: [
-            ...desktopWindowOrigins,
             `http://localhost:${desktopAppPort}`,
             'http://localhost:5174', // Explicit fallback for desktop app
             `http://localhost:${webAppPort}`, // Web app (Anywhere Access iframe)
@@ -8531,12 +8520,6 @@ async function initializeServices() {
           credentials: true,
         })
       );
-      // The allowlist above is this server's whole CORS policy. Shared routers also serve the
-      // remote access server, which echoes any origin; they must not widen the policy here.
-      expressApp.use((_req: any, res: any, next: any) => {
-        res.locals.localApiCorsPolicy = true;
-        next();
-      });
       expressApp.use(express.json({ limit: '50mb' }));
       expressApp.use(express.urlencoded({ extended: true, limit: '50mb' }));
       // Match standalone guest admission before all local HTTP routers. IPC remains separate.

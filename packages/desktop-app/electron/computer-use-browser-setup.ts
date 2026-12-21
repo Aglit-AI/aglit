@@ -2,8 +2,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { Worker } from 'node:worker_threads';
 import { promisify } from 'node:util';
-import { browserExtensionRuntime, readRegisteredBrowserConnection, resolveBrowserConnection as connectRegisteredBrowser } from '../api/src/utils/browser-extension-runtime';
+import { browserExtensionRuntime, resolveBrowserConnection as connectRegisteredBrowser } from '../api/src/utils/browser-extension-runtime';
 import { PathManager } from '../api/src/utils/path-manager';
 
 const execute = promisify(execFile);
@@ -83,10 +84,25 @@ function versionNewer(left: string, right: string): boolean {
 
 type Connection = Awaited<ReturnType<ReturnType<typeof browserExtensionRuntime>['host']['resolveConnection']>>;
 
-// The shared read keeps the Windows PowerShell checks off this thread and
-// reuses a verified connection while its record is unchanged.
 function resolveBrowserConnection(): Promise<Connection> {
-  return readRegisteredBrowserConnection();
+  const { host, resources } = browserExtensionRuntime();
+  const profile = PathManager.getUserDataPath();
+  if (process.platform !== 'win32') return host.resolveConnection(profile);
+
+  // The Windows host verifies directory, file, pipe and Chrome signature with
+  // synchronous PowerShell calls. Keep those checks off the Electron UI thread.
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(`
+      const { parentPort, workerData } = require('node:worker_threads');
+      require(workerData.host).resolveConnection(workerData.profile)
+        .then(connection => parentPort.postMessage(connection))
+        .catch(() => parentPort.postMessage(null));
+    `, { eval: true, workerData: { host: path.join(resources, 'browser-host.cjs'), profile } });
+    const fail = () => reject(new Error('Browser connection unavailable'));
+    worker.once('message', (value: Connection | null) => value ? resolve(value) : fail());
+    worker.once('error', fail);
+    worker.once('exit', fail);
+  });
 }
 
 // Share only an in-flight probe. A subsequent status request must check again.

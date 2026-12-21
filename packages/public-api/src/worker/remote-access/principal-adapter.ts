@@ -121,7 +121,7 @@ export const authenticateRemotePrincipal = async (
   if (
     !auth?.subject ||
     !auth.actor ||
-    !["session", "oauth-token"].includes(auth.source || "")
+    !["session", "oauth-token", "spoof-token"].includes(auth.source || "")
   )
     return Response.json(
       { error: "human_principal_required" },
@@ -136,9 +136,11 @@ export const authenticateRemotePrincipal = async (
       }
     ).extractSessionFromCookie(c.req.header("cookie") || null) === sessionId;
   const transport =
-    auth.source === "oauth-token"
+    auth.source === "oauth-token" ||
+    (auth.source === "spoof-token" && inputs.credentials.bearer)
       ? "bearer"
-      : verifiedCookie
+      : verifiedCookie ||
+          (auth.source === "spoof-token" && !inputs.credentials.bearer)
         ? "cookie"
         : "session-header";
   const sessionCsrfToken = c.get("sessionCsrfToken") as string | undefined;

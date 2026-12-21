@@ -21,33 +21,11 @@ export const requireLocalSdkHttpAuthorization = (
   next();
 };
 
-// Express routes without regard to letter case or a trailing slash, and answers HEAD from a
-// GET handler; matchRoute is exact. A respelled path must never reach a handler that its
-// declared path protects, so any such spelling of a declared route is refused.
-const escapeRouteSegment = (segment: string): string => segment.replace(/[.*+?^$()|[\]{}\\]/g, '\\$&');
-const declaredRouteSpellings = (Object.keys(RUNTIME_API_ROUTE_DEFS) as (keyof typeof RUNTIME_API_ROUTE_DEFS)[]).map(operationId => {
-  const definition = RUNTIME_API_ROUTE_DEFS[operationId];
-  const segments = definition.expressPath.split('/').map((segment: string) =>
-    segment.startsWith(':') ? '[^/]+' : escapeRouteSegment(segment));
-  return { method: definition.method as string, pattern: new RegExp('^' + segments.join('/+') + '/*$', 'i') };
-});
-const isRespelledDeclaredRoute = (method: string, path: string): boolean => {
-  const localPath = path.toLowerCase().startsWith(REMOTE_ACCESS_API_PREFIX.toLowerCase())
-    ? path.slice(REMOTE_ACCESS_API_PREFIX.length) : path;
-  return declaredRouteSpellings.some(route => route.method === method && route.pattern.test(localPath));
-};
-
 /** Enforces OpenAPI-declared runtime security schemes before any matching route handler. */
 export const runtimeApiAuthorization = (req: Request, res: Response, next: NextFunction): void => {
   const context = req.path.startsWith(REMOTE_ACCESS_API_PREFIX) ? 'remote' : undefined;
-  const method = req.method.toUpperCase() === 'HEAD' ? 'GET' : req.method.toUpperCase();
-  const matched = matchRoute(method, req.path, context);
+  const matched = matchRoute(req.method, req.path, context);
   if (!matched) {
-    if (isRespelledDeclaredRoute(method, req.path)) {
-      console.warn('[LocalSDK] Refused a respelled declared route', { method: req.method, path: req.path });
-      res.status(404).json({ error: 'route_not_found' });
-      return;
-    }
     next();
     return;
   }

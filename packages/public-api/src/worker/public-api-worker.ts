@@ -964,17 +964,6 @@ app.on('HEAD','/setup/local-employee', c => {
 });
 app.route('/', invitationPublicSurfaces);
 
-// Phone JavaScript updates are public files that a signed-out phone fetches. Answer them
-// here: further down, the mounted account routes' session check turns the request into a 401
-// before the not-found handler could serve it.
-app.on(['GET', 'HEAD'], '/mobile-updates/*', async c => {
-  if (MOBILE_UPDATE_MANIFEST_PATH.test(c.req.path)) return mobileUpdateManifestResponse(c.env, c.req.raw);
-  const asset = await fetchAssetFromBinding(c.env, c.req.raw);
-  // Never answer a missing update file with a page.
-  if (!asset?.ok || (asset.headers.get('content-type') ?? '').includes('text/html')) return metadataFreeNotFoundResponse();
-  return asset;
-});
-
 // Browser fallback is the same public, metadata-free icon as the declared PNG.
 app.on(['GET', 'HEAD'], ['/favicon.ico', '/apple-touch-icon.png', '/remote-access/favicon.ico'], c => c.redirect('/favicon.png', 302));
 app.get('/favicon.png', c => serveRemoteDeviceSurfaceAsset(c));

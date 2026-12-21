@@ -29,7 +29,6 @@ import {
   Pressable,
   SafeAreaView,
   ScrollView,
-  Share,
   Text,
   View,
   useWindowDimensions,
@@ -3880,25 +3879,11 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   }
 
   if (!shouldShowNativeLogin && hasNoAccessibleEmployees && localComputers.active && !localComputers.visible) {
-    // The installer runs on a Mac or PC, so hand its link to that computer from here.
-    const setupGuideUrl = `${TRUSTED_MOBILE_WEB_ORIGIN.replace('://console.', '://')}/download/`;
-    const shareSetupLink = async () => {
-      try {
-        const result = await Share.share({ message: `Open this on your Mac or PC to set up Aglit: ${setupGuideUrl}` });
-        if (result.action !== Share.dismissedAction) logAppEvent('setup_link_shared', { status: 'success' });
-      } catch (error) {
-        console.warn('[MobileSetup] Share setup link failed', { reason: error instanceof Error ? error.message : String(error) });
-        logAppEvent('setup_link_shared', { status: 'error' });
-      }
-    };
     return <View style={[styles.safeArea, shellSurface, { justifyContent: 'center', padding: 24, gap: 16 }]}>
       {shellStatus}
-      <NoComputersShown report={logAppEvent} />
-      <Text accessibilityRole="header" style={[shellText, { fontSize: 24, fontWeight: '600' }]}>Connect a computer</Text>
-      <Text style={shellText}>Aglit runs your AI on a Mac or Windows PC. On that computer, open the link below, run the installer and sign in with this account. It appears here when setup finishes.</Text>
-      <Text selectable style={[shellText, { fontWeight: '600' }]}>{setupGuideUrl.replace(/^https:\/\//, '')}</Text>
-      <Pressable accessibilityRole="button" onPress={() => { void shareSetupLink(); }} style={{ minHeight: 48, justifyContent: 'center', alignItems: 'center', backgroundColor: palette.action, borderRadius: 12 }}><Text style={{ color: palette.onAction, fontWeight: '600' }}>Send the link to my computer</Text></Pressable>
-      <Pressable accessibilityRole="button" onPress={localComputers.reopen} style={{ minHeight: 48, justifyContent: 'center', alignItems: 'center' }}><Text style={[shellLink, { fontWeight: '600' }]}>Use this phone instead</Text></Pressable>
+      <Text accessibilityRole="header" style={[shellText, { fontSize: 24, fontWeight: '600' }]}>No other computers yet</Text>
+      <Text style={shellText}>Set up this phone, or connect another computer to your Aglit account.</Text>
+      <Pressable accessibilityRole="button" onPress={localComputers.reopen} style={{ minHeight: 48, justifyContent: 'center', alignItems: 'center', backgroundColor: palette.action, borderRadius: 12 }}><Text style={{ color: palette.onAction, fontWeight: '600' }}>Set up this phone</Text></Pressable>
     </View>;
   }
 
@@ -4179,14 +4164,6 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         email={userEmail} client={invitationClient} onSignIn={handleReturnToSignIn} onDecline={pendingInvitation.clear} onContinue={continueFromInvitation} />
     </View>}
   </View>;
-}
-
-/** Counts one view of the no-computers screen per time it appears. */
-function NoComputersShown({ report }: { report(eventName: string): void }) {
-  const reportRef = useRef(report);
-  reportRef.current = report;
-  useEffect(() => { reportRef.current('no_computers_screen_shown'); }, []);
-  return null;
 }
 
 export default function App(): React.JSX.Element {

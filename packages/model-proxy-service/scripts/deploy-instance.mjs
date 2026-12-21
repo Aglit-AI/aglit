@@ -305,7 +305,7 @@ for name,digest in expected['files'].items():
         if (event.type === 'response.completed') completed = event.response?.status === 'completed';
       }
     }
-    if (!completed || !/^ok[.!]?$/i.test(output.trim()))
+    if (!completed || output.trim() !== 'OK')
       throw new Error('Model response did not complete correctly.');
   };
   const signedModelsGet = async (baseUrl, requestPath) => {

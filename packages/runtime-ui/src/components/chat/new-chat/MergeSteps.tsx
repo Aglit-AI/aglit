@@ -11,8 +11,6 @@ type Props = {
   path: string; reviewActionScope: string;
   review?: ReactNode;
   active: boolean;
-  /** Synchronize and Merge All run on the source computer; only its owner sees them. */
-  ownerActions?: boolean;
   onStartProjectChat?: StartReviewChat;
 };
 
@@ -49,7 +47,7 @@ function mergeMessage(path: string, auditId?: string) {
 }
 
 
-export function MergeSteps({ path, reviewActionScope, review, active, ownerActions = true, onStartProjectChat }: Props) {
+export function MergeSteps({ path, reviewActionScope, review, active, onStartProjectChat }: Props) {
   const [busy, setBusy] = useState('');
   const [confirmMerge, setConfirmMerge] = useState(false);
   const [started, setStarted] = useState<Set<string>>(() => new Set());
@@ -139,7 +137,7 @@ export function MergeSteps({ path, reviewActionScope, review, active, ownerActio
   const label = (key: string, idle: string) => busy === key ? 'Starting…' : started.has(key) ? 'Started' : idle;
   const icon = (key: string, Idle: typeof RefreshCw) => started.has(key) && busy !== key ? <Check size={14} aria-hidden="true" /> : <Idle size={14} aria-hidden="true" />;
   return <>
-    {ownerActions && <section aria-label="Synchronize" className="space-y-3 rounded-2xl border border-[var(--aglit-color-border)] p-4">
+    <section aria-label="Synchronize" className="space-y-3 rounded-2xl border border-[var(--aglit-color-border)] p-4">
       <h2 className="text-sm font-semibold">Synchronize</h2>
       <p className="text-sm text-[var(--aglit-color-secondary)]">Bring your configured base branch into the integration branch SI employees work on. This asks actively working project tasks to temporarily stop edits so Oncall can prepare feature commits and evidence for you to review below.</p>
       <div className="flex flex-wrap items-center gap-2">
@@ -157,9 +155,9 @@ export function MergeSteps({ path, reviewActionScope, review, active, ownerActio
         {question('merge')}
       {busy === 'merge' && <p role="status" className="text-sm">Starting merge review…</p>}
       {error && <p role="alert" className="text-xs text-[var(--aglit-color-danger)]">{error}</p>}
-    </section>}
+    </section>
     {active && review && <div className="min-w-0">{review}</div>}
-    {active && ownerActions && confirmMerge && <Dialog isOpen onClose={() => setConfirmMerge(false)} title="Merge All?" maxWidth="sm"
+    {active && confirmMerge && <Dialog isOpen onClose={() => setConfirmMerge(false)} title="Merge All?" maxWidth="sm"
       description="We recommend you review each feature below and merge individual features. This could cause in-progress work to be merged that isn’t completed yet.">
       <div className="flex flex-wrap justify-end gap-2">
         <button type="button" className={action} onClick={() => setConfirmMerge(false)}>Cancel</button>

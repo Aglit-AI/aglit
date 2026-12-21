@@ -6,7 +6,6 @@ import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import productCopy from '../../types/src/product-copy.json';
 import { mobileComputerTerms } from '../../host-setup-shared/src/contracts/mobile-computer-terms';
 import { acceptMobileComputerTerms, hasAcceptedMobileComputerTerms } from './mobileComputerTerms';
-import { trackMobileEvent } from '../analytics';
 
 /** Mount no computer, provider setup or runtime bridge until native acceptance is saved. */
 export function MobileComputerTermsGate({ children, review = false, onContinue, onSignIn, onClose, onCancel }: { children: ReactNode; review?: boolean; onContinue?(): void; onSignIn?(): void; onClose?(): void; onCancel?(): void }) {
@@ -28,7 +27,7 @@ export function MobileComputerTermsGate({ children, review = false, onContinue, 
   const agree = async () => {
     if (!checked || saving) return;
     setSaving(true); setError('');
-    try { await acceptMobileComputerTerms(checked); setAccepted(true); if (!review) void trackMobileEvent('mini_computer_terms_accepted', { analytics_platform: Platform.OS }); onContinue?.(); }
+    try { await acceptMobileComputerTerms(checked); setAccepted(true); onContinue?.(); }
     catch { setError('Unable to save your acceptance. Please try again.'); }
     finally { setSaving(false); }
   };

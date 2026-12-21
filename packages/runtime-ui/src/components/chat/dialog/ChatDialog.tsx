@@ -6649,7 +6649,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         );
       } catch (error) {
         setLocalSendPending(false);
-        if (timing && existingSessionId) finishChatTiming(existingSessionId, 'unhealthy', error);
+        if (timing && existingSessionId) finishChatTiming(existingSessionId, 'unhealthy');
         console.error('❌ [ChatDialog] Failed to read attachment:', error);
         showError(t('chat.dialogErrors.failedPrepareAttachment'));
         return;
@@ -6763,7 +6763,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             ...(attachmentPayloads.length > 0 ? { attachments: attachmentPayloads } : {}),
             ...(sendClientMessageId ? { clientMessageId: sendClientMessageId } : {}),
             onDeliveryFailure: () => {
-              if (timing && existingSessionId) finishChatTiming(existingSessionId, 'unhealthy', 'message delivery failed');
+              if (timing && existingSessionId) finishChatTiming(existingSessionId, 'unhealthy');
               restoreAttachmentsAfterFailedSend();
             },
           });

@@ -65,12 +65,6 @@ export function toolErrorMessage(value: unknown, depth = 0): string | undefined 
     toolErrorMessage(detail.body, depth + 1);
 }
 
-// Device tool results carry "[Tool Execution ID: …]" for the model. It stays in
-// logs and raw results; the error people see keeps only the readable reason.
-const TOOL_EXECUTION_ID_NOTE = /\s*\[Tool Execution ID:[^\]]*\]/giu;
-export const userFacingToolError = (text: string | undefined): string | undefined =>
-  text?.replace(TOOL_EXECUTION_ID_NOTE, '').trim() || undefined;
-
 const normalizeExecutionEmployeeId = (value: string | null | undefined): string | null => {
   const trimmed = typeof value === 'string' ? value.trim() : '';
   if (!trimmed || trimmed === 'root-agent') {
@@ -451,7 +445,7 @@ async function executeToolUntimed<
       console.error(`❌ [executeTool] JSON-RPC error for ${toolName}:`, response.error);
       return {
         success: false,
-        error: userFacingToolError(toolErrorMessage(response.error) ?? toolErrorMessage(response.error.data)),
+        error: toolErrorMessage(response.error) ?? toolErrorMessage(response.error.data),
         isError: true,
       };
     }
@@ -521,7 +515,7 @@ async function executeToolUntimed<
       void maybeRecoverMacOSPermissionFromToolError(toolName, errorText);
       return {
         success: false,
-        error: userFacingToolError(errorText) ?? 'Tool execution failed',
+        error: errorText,
         isError: true,
         deferred,
         raw: toolResult,
@@ -544,7 +538,7 @@ async function executeToolUntimed<
       ? error.code : undefined;
     return {
       success: false,
-      error: userFacingToolError(message),
+      error: message,
       ...(httpStatus === undefined ? {} : { httpStatus }),
       ...(code === undefined ? {} : { code }),
       isError: true,

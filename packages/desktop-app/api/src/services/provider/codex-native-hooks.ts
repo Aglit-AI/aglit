@@ -13,58 +13,6 @@ export interface CodexNativeGuard {
   stopGuard?: CodexPendingMcpGuard;
   lifecycleCommand: string;
   lifecycleDirectory: string;
-  /** Tool-name matcher for the guard and lifecycle hooks. Absent means every tool. */
-  toolMatcher?: string;
-}
-
-const HOOK_NAME_ALPHABET = [...'.0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz'];
-const HOOK_NAME_ANY = '[.0-9A-Z_a-z]';
-function hookNameClass(characters: string[]): string {
-  let text = '';
-  for (let index = 0; index < characters.length; index++) {
-    let last = index;
-    while (last + 1 < characters.length &&
-        characters[last + 1].charCodeAt(0) === characters[last].charCodeAt(0) + 1) last++;
-    text += last - index >= 2 ? characters[index] + '-' + characters[last] : characters.slice(index, last + 1).join('');
-    index = last;
-  }
-  return '[' + text + ']';
-}
-
-/**
- * A matcher for every tool name except the given ones. Codex starts a shell and a
- * Node process per hook, about 1.5 s each on Windows, and both the guard and the
- * lifecycle hook return at once for the runtime's own registered tools, so those
- * calls skip the launches. Codex's matcher is a Rust regex with no lookahead, so
- * the exclusion is spelled out as a prefix tree. Any name that differs from a
- * listed one by a single character still matches. Returns undefined, meaning
- * every tool, when a name cannot be expressed exactly.
- */
-export function codexToolMatcherExcluding(names: readonly string[]): string | undefined {
-  const unique = [...new Set(names)];
-  if (!unique.length || unique.length > 512 || unique.some(name => !/^[A-Za-z0-9_.]{1,100}$/.test(name))) return undefined;
-  type Node = { end: boolean; next: Map<string, Node> };
-  const tree: Node = { end: false, next: new Map() };
-  for (const name of unique) {
-    let node = tree;
-    for (const character of name) {
-      let child = node.next.get(character);
-      if (!child) { child = { end: false, next: new Map() }; node.next.set(character, child); }
-      node = child;
-    }
-    node.end = true;
-  }
-  const render = (node: Node): string => {
-    const parts: string[] = [];
-    const other = HOOK_NAME_ALPHABET.filter(character => !node.next.has(character));
-    if (other.length) parts.push(hookNameClass(other) + HOOK_NAME_ANY + '*');
-    for (const [character, child] of node.next) parts.push((character === '.' ? '\\.' : character) + render(child));
-    const body = '(?:' + parts.join('|') + ')';
-    // A listed name must continue to differ; any other prefix may also stop here.
-    return node.end ? body : body + '?';
-  };
-  const pattern = '[^.0-9A-Z_a-z]|^' + render(tree) + '$';
-  return pattern.length <= 200_000 ? pattern : undefined;
 }
 
 export function createCodexNativeGuard(
@@ -94,14 +42,13 @@ export function createCodexNativeGuard(
 }
 
 export function codexNativeGuardManifest(guard: CodexNativeGuard): string {
-  const matcher = guard.toolMatcher ?? '.*';
   return (
     JSON.stringify(
       {
         hooks: {
           PreToolUse: [
             {
-              matcher,
+              matcher: '.*',
               hooks: [{ type: 'command', command: guard.command, timeout: 5 }],
             },
             ...(guard.readCommand ? [{
@@ -109,11 +56,11 @@ export function codexNativeGuardManifest(guard: CodexNativeGuard): string {
               hooks: [{ type: 'command', command: guard.readCommand, timeout: 5 }],
             }] : []),
             {
-              matcher,
+              matcher: '.*',
               hooks: [{ type: 'command', command: guard.lifecycleCommand, timeout: 2147483 }],
             },
           ],
-          PostToolUse: [{ matcher, hooks: [{ type: 'command', command: guard.lifecycleCommand, timeout: 5 }] }],
+          PostToolUse: [{ matcher: '.*', hooks: [{ type: 'command', command: guard.lifecycleCommand, timeout: 5 }] }],
         },
       },
       null,

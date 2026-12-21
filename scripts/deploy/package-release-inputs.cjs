@@ -411,8 +411,6 @@ function releaseInputs(packageName,platform,readManifest){
   paths.add('packages/cli/src/runtime-download.cjs');
   paths.add('packages/cli/src/control.cjs');
   paths.add('packages/cli/src/mini-computer-installation.cjs');
-  // The empty Console shows the install command the website shows.
-  paths.add('packages/web-app/src/installerCommands.json');
   paths.add('packages/desktop-app/api/src/services/user/account-server-service.ts');
   paths.add('packages/desktop-app/api/src/services/computers/control.ts');
   // Native runtime/workspace inputs already watched by normal package CD.

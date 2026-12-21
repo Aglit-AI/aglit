@@ -5,7 +5,7 @@ import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 type Outcome = OperationsFeatureEvent['outcome'];
 type Operation = OperationsFeatureEvent['operation'];
 type Timing = {
-  finish(outcome: Outcome, variant?: OperationsFeatureEvent['variant'], errorText?: string): void;
+  finish(outcome: Outcome, variant?: OperationsFeatureEvent['variant']): void;
   cancel(): void;
 };
 
@@ -26,11 +26,10 @@ function aglitEnvironment() {
 // latency_feature names what the person was doing (chat_list, chat_send, p1_chat.search...);
 // latency_operation says how it was measured (one request, one tool call, or a whole flow).
 function reportLatency(operation: Operation | 'tool_call', feature: string, variant: string | undefined,
-  outcome: string, durationMs: number, extra?: Record<string, number>, errorText?: string) {
+  outcome: string, durationMs: number, extra?: Record<string, number>) {
   analyticsService.trackEvent('app_latency', {
     aglit_environment: aglitEnvironment(), latency_operation: operation, latency_feature: feature,
     latency_variant: variant ?? 'none', latency_outcome: outcome, duration_ms: durationMs, ...extra,
-    ...(errorText ? { error_message: errorText } : {}),
   });
 }
 // Healthy samples are bounded per feature; failures keep a short floor so bursts stay small.
@@ -232,17 +231,17 @@ export function startOperationsTiming(operation: Operation, timeoutMs: number, t
   const recordOnDevice = active() && Boolean(deviceId) && (!targetDeviceId || targetDeviceId === deviceId);
   const started = performance.now();
   let pending = true;
-  const timer = setTimeout(() => finish('timeout', undefined, `no result within ${Math.round(timeoutMs / 1000)} s`), timeoutMs);
+  const timer = setTimeout(() => finish('timeout'), timeoutMs);
   function cancel() {
     pending = false;
     clearTimeout(timer);
   }
-  function finish(outcome: Outcome, variant?: OperationsFeatureEvent['variant'], errorText?: string) {
+  function finish(outcome: Outcome, variant?: OperationsFeatureEvent['variant']) {
     if (!pending) return;
     cancel();
     if (!visible()) return;
     const durationMs = Math.min(600_000, Math.round(performance.now() - started));
-    reportLatency(operation, operation, variant, outcome, durationMs, undefined, errorText);
+    reportLatency(operation, operation, variant, outcome, durationMs);
     if (!recordOnDevice || queue.length >= 128) return;
     queue.push({ deviceId: deviceId!, epoch: cacheEpoch, completed: performance.now(), event: {
       id: crypto.randomUUID(), operation, outcome, variant, duration_ms: durationMs,
@@ -282,9 +281,7 @@ export function bindChatTiming(sessionId: string, timing?: Timing) {
   }
   chat.set(sessionId, timing);
 }
-/** A failed first reply carries its error text to Analytics, so a drop-off can be traced to its cause. */
-export function finishChatTiming(sessionId: string, outcome: Outcome, error?: unknown) {
-  const errorText = error instanceof Error ? error.message : typeof error === 'string' ? error : undefined;
-  chat.get(sessionId)?.finish(outcome, undefined, errorText);
+export function finishChatTiming(sessionId: string, outcome: Outcome) {
+  chat.get(sessionId)?.finish(outcome);
   chat.delete(sessionId);
 }

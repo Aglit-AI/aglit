@@ -1,4 +1,5 @@
-import {spawn,type ChildProcessWithoutNullStreams} from 'node:child_process';
+import {execFile} from 'node:child_process';
+import {withWindowsHideExecFile} from '../../../utils/subprocess';
 
 export type NativeWindowsApp={windowId:number;pid:number;appId:string;executablePath:string;processName:string};
 const cache=new Map<string,{icon:string|null;expiresAt:number}>();
@@ -6,7 +7,8 @@ const cache=new Map<string,{icon:string|null;expiresAt:number}>();
 // an application from a title. Focus callers separately recheck the exact HWND/PID.
 const program=String.raw`
 $ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'
-[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
+$r=[Console]::In.ReadToEnd()|ConvertFrom-Json
+if((@($r.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'appId,operation,windowId' -or $r.operation -cnotin @('window','foreground','icon') -or $r.appId -isnot [string] -or !$r.appId -or $r.appId.Length -gt 1024 -or $r.appId -match '[\x00-\x1f\x7f]'){throw 'Closed native app lookup required'}
 Add-Type -AssemblyName System.Drawing
 Add-Type -ReferencedAssemblies @('System.dll','System.Core.dll',[System.Drawing.Bitmap].Assembly.Location) -TypeDefinition @'
 using System;using System.IO;using System.Text;using System.Drawing;using System.Runtime.InteropServices;
@@ -72,82 +74,23 @@ public sealed class AglitNativeWindow {
 
 }
 '@
-# One request per line, one reply line per request, until the app closes the pipe.
-while($true){
- $line=[Console]::In.ReadLine()
- if($null -eq $line){break}
- $reply='{"failed":true}'
- try{
-  $r=$line|ConvertFrom-Json
-  if((@($r.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'appId,operation,windowId' -or $r.operation -cnotin @('window','foreground','icon') -or $r.appId -isnot [string] -or !$r.appId -or $r.appId.Length -gt 1024 -or $r.appId -match '[\x00-\x1f\x7f]'){throw 'Closed native app lookup required'}
-  if($r.operation -cin @('window','foreground')){
-   if($r.windowId -le 0 -or $r.windowId -gt 9007199254740991){throw 'Exact native window required'}
-   $window=if($r.operation -ceq 'foreground'){[AglitNativeWindow]::Foreground([long]$r.windowId,$r.appId)}else{[AglitNativeWindow]::Read([long]$r.windowId,$r.appId)}
-   $reply=@{window=$window}|ConvertTo-Json -Compress -Depth 4
-  }else{$reply=@{icon=[AglitNativeWindow]::AppIcon($r.appId)}|ConvertTo-Json -Compress}
- }catch{$reply='{"failed":true}'}
- [Console]::Out.WriteLine($reply);[Console]::Out.Flush()
-}
+if($r.operation -cin @('window','foreground')){
+ if($r.windowId -le 0 -or $r.windowId -gt 9007199254740991){throw 'Exact native window required'}
+ $window=if($r.operation -ceq 'foreground'){[AglitNativeWindow]::Foreground([long]$r.windowId,$r.appId)}else{[AglitNativeWindow]::Read([long]$r.windowId,$r.appId)}
+ @{window=$window}|ConvertTo-Json -Compress -Depth 4
+}else{@{icon=[AglitNativeWindow]::AppIcon($r.appId)}|ConvertTo-Json -Compress}
 `;
-// One long-lived PowerShell answers every lookup. Starting PowerShell and compiling
-// the C# type takes 1.5 to 3 seconds, and a launch per call made every desktop step
-// pay that twice. The helper compiles once, exits when the app closes its pipe, and
-// is stopped after five idle minutes or on any reply it cannot account for.
-type Waiter={resolve:(value:any)=>void;reject:(error:Error)=>void;timer:NodeJS.Timeout};
-type Helper={child:ChildProcessWithoutNullStreams;waiters:Waiter[];buffer:string;idle?:NodeJS.Timeout};
-const LOOKUP_TIMEOUT_MS=20000,HELPER_IDLE_MS=300000,MAX_REPLY_CHARS=262144;
-let helper:Helper|undefined;
-function stopHelper(target:Helper,reason:string):void{
-  if(helper===target)helper=undefined;
-  if(target.idle)clearTimeout(target.idle);
-  for(const waiter of target.waiters.splice(0)){clearTimeout(waiter.timer);waiter.reject(Error(reason));}
-  try{target.child.stdin.end();}catch{}
-  try{target.child.kill();}catch{}
-}
-function startHelper():Helper{
-  const env={...process.env};for(const key of Object.keys(env))if(key.toLowerCase()==='psmodulepath')delete env[key];
-  const child=spawn('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
-    ['-NoLogo','-NoProfile','-NonInteractive','-STA','-EncodedCommand',Buffer.from(program,'utf16le').toString('base64')],
-    {env,windowsHide:true,stdio:['pipe','pipe','pipe']});
-  const started:Helper={child,waiters:[],buffer:''};
-  child.stdout.setEncoding('utf8');child.stderr.resume();
-  child.stdout.on('data',(chunk:string)=>{
-    started.buffer+=chunk;
-    if(started.buffer.length>MAX_REPLY_CHARS)return stopHelper(started,'Native app lookup returned too much data');
-    for(let end=started.buffer.indexOf('\n');end>=0;end=started.buffer.indexOf('\n')){
-      const line=started.buffer.slice(0,end).trim();started.buffer=started.buffer.slice(end+1);
-      if(!line)continue;
-      const waiter=started.waiters.shift();
-      if(!waiter)return stopHelper(started,'Unexpected native app lookup reply');
-      clearTimeout(waiter.timer);
-      let value:any;
-      try{value=JSON.parse(line);}
-      catch{waiter.reject(Error('Invalid native app lookup reply'));return stopHelper(started,'Invalid native app lookup reply');}
-      if(value?.failed===true)waiter.reject(Error('Native app lookup failed'));else waiter.resolve(value);
-    }
-  });
-  child.stdin.on('error',()=>{});
-  child.on('error',()=>stopHelper(started,'Native app lookup helper unavailable'));
-  child.on('exit',()=>stopHelper(started,'Native app lookup helper exited'));
-  return started;
-}
 async function lookup(operation:'window'|'foreground'|'icon',appId:string,windowId:number|null){
   if(process.platform!=='win32'||!appId||appId.length>1024||/[\x00-\x1f\x7f]/.test(appId))return null;
-  const current=helper??=startHelper();
-  if(current.idle){clearTimeout(current.idle);current.idle=undefined;}
-  // ASCII only on the pipe: Windows PowerShell reads standard input in the OEM code page.
-  const request=JSON.stringify({operation,appId,windowId}).replace(/[\u0080-\uffff]/g,
-    character=>'\\u'+character.charCodeAt(0).toString(16).padStart(4,'0'));
-  try{
-    return await new Promise<any>((resolve,reject)=>{
-      current.waiters.push({resolve,reject,timer:setTimeout(()=>stopHelper(current,'Native app lookup timed out'),LOOKUP_TIMEOUT_MS)});
-      current.child.stdin.write(request+'\n');
-    });
-  }finally{
-    if(helper===current&&!current.waiters.length){
-      current.idle=setTimeout(()=>stopHelper(current,'Native app lookup helper idle'),HELPER_IDLE_MS);current.idle.unref();
-    }
-  }
+  const env={...process.env};for(const key of Object.keys(env))if(key.toLowerCase()==='psmodulepath')delete env[key];
+  const stdout=await new Promise<string>((resolve,reject)=>{
+    const child=execFile('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
+      ['-NoLogo','-NoProfile','-NonInteractive','-STA','-EncodedCommand',Buffer.from(program,'utf16le').toString('base64')],
+      withWindowsHideExecFile({env,timeout:15000,maxBuffer:131072}),
+      (error,stdout)=>error?reject(error):resolve(String(stdout)));
+    child.stdin?.on('error',()=>{});child.stdin?.end(JSON.stringify({operation,appId,windowId}));
+  });
+  return JSON.parse(String(stdout));
 }
 export async function resolveNativeWindowsApp(windowId:number,appId:string,foreground=false):Promise<NativeWindowsApp|null>{
   if(!Number.isSafeInteger(windowId)||windowId<=0)return null;

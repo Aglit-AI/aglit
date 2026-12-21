@@ -20,7 +20,6 @@ import { useComputerStyles } from './styles';
 import { linuxPreviewDiagnostic } from './linuxPreviewDiagnostics';
 import { createDeferredRuntimeBridge, type DeferredRuntimeBridge } from './deferredRuntimeBridge';
 import { beginEmployeeOpenTiming, markEmployeeOpen } from './mobileStartupTiming';
-import { trackMobileEvent } from '../analytics';
 
 type Host = Awaited<ReturnType<typeof openLocalHost>>;
 
@@ -245,17 +244,6 @@ function ReadyNativeComputerHostPage({ browserLink, onBrowserLinkHandled, author
     const unsubscribe = bridge.onInvalidated(withdraw);
     return () => { unsubscribe(); withdraw(); };
   }, [host, onRuntime, runtimeReady]);
-  // A phone computer never enrolls on the server, so account records cannot show this use.
-  // Count it here: setup shown, setup finished, and each open of a computer that is ready.
-  const reportedConfigured = useRef<boolean | null>(null);
-  useEffect(() => {
-    if (!host || !runtimeReady) { reportedConfigured.current = null; return; }
-    const previous = reportedConfigured.current;
-    if (previous === configured) return;
-    reportedConfigured.current = configured;
-    void trackMobileEvent(!configured ? 'mini_computer_setup_shown'
-      : previous === false ? 'mini_computer_setup_done' : 'mini_computer_opened', { analytics_platform: Platform.OS });
-  }, [host, runtimeReady, configured]);
   useEffect(() => { if (browserLink && active && runtimeReady) setDesktop(true); }, [browserLink, active, runtimeReady]);
   useEffect(() => {
     if (!host || !runtimeReady || !computerRef || !active) return;

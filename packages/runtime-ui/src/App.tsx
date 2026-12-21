@@ -371,7 +371,7 @@ function RemoteScopedApp() {
       {remote.status !== 'needs_2fa' && remote.accountScopeEmail
         ? remote.hasNoConsoleEmployees
           ? <React.Suspense fallback={bootstrapFallback}>
-            <ConsoleEmployeeOnboarding key={remote.accountScopeEmail} onEmployeesChanged={remote.onConsoleEmployeesChanged} checkForComputer={remote.checkForConsoleComputer} />
+            <ConsoleEmployeeOnboarding key={remote.accountScopeEmail} onEmployeesChanged={remote.onConsoleEmployeesChanged} />
           </React.Suspense>
           : canMountEmployeeShell ? <AppShell remoteScoped={true} /> : bootstrapFallback
         : bootstrapFallback}

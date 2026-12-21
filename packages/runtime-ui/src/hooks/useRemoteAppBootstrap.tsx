@@ -1047,8 +1047,6 @@ export interface RemoteAppBootstrapState {
   isUnscopedConsoleLanding: boolean;
   hasNoConsoleEmployees: boolean;
   onConsoleEmployeesChanged: () => Promise<void>;
-  /** True once the signed-in account has a computer. Does not change what is on screen. */
-  checkForConsoleComputer: () => Promise<boolean>;
   hasResolvedDeviceContext: boolean;
   shouldShowMobileAppHint: boolean;
   onDownloadClick: (platform: 'ios' | 'android') => void;
@@ -3392,11 +3390,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     resetAuthFailure();
     await runAuthCheck();
   }, [resetAuthFailure, runAuthCheck]);
-  const checkForConsoleComputer = useCallback(async () => {
-    const response = await loadRemoteUserDeviceList(publicApiClient, { force: true });
-    return Boolean(response && ((response.totalDevices ?? 0) > 0 ||
-      (Array.isArray(response.devices) && response.devices.length > 0)));
-  }, [publicApiClient]);
   const { onRetry: retryAuth, retryLabel: authRetryLabel } = useRemoteAuthRecoveryAction({
     hasOAuthCallbackFailed,
     openNormalSignIn,
@@ -3468,7 +3461,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     hasNoConsoleEmployees: isUnscopedConsoleLanding && !effectiveRemoteHeaderSelectedDeviceId &&
       Boolean(accountScopeEmail && accountScopeEmail === emptyConsoleAccount),
     onConsoleEmployeesChanged: handleConsoleEmployeesChanged,
-    checkForConsoleComputer,
     hasResolvedDeviceContext: Boolean(effectiveRemoteHeaderSelectedDeviceId || routeDeviceId || deviceId),
     shouldShowMobileAppHint,
     onDownloadClick: handleDownloadClick,
