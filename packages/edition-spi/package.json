@@ -1,0 +1,20 @@
+{
+  "name": "@aglit-ai/edition-spi",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Edition boundary between the core and the commercial ee/ packages: seat and device limits and extension registration, with free-tier defaults.",
+  "license": "SEE LICENSE IN LICENSE",
+  "type": "module",
+  "main": "index.js",
+  "types": "index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    }
+  },
+  "files": ["index.js", "index.d.ts", "README.md"],
+  "scripts": {
+    "type-check": "node ../../node_modules/typescript/bin/tsc -p tsconfig.json"
+  }
+}
