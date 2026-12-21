@@ -8520,6 +8520,12 @@ async function initializeServices() {
           credentials: true,
         })
       );
+      // The allowlist above is this server's whole CORS policy. Shared routers also serve the
+      // remote access server, which echoes any origin; they must not widen the policy here.
+      expressApp.use((_req: any, res: any, next: any) => {
+        res.locals.localApiCorsPolicy = true;
+        next();
+      });
       expressApp.use(express.json({ limit: '50mb' }));
       expressApp.use(express.urlencoded({ extended: true, limit: '50mb' }));
       // Match standalone guest admission before all local HTTP routers. IPC remains separate.
