@@ -12,12 +12,23 @@ import { currentModelOwner } from './user-model-connections';
 
 export const managedImageTool = {
   type: 'function', name: 'imagegen',
-  description: 'Generate an image or edit a reference through Aglit Account Pool. For edits supply the original image in this chat. Returns a preview and the full PNG path. Inspect before sharing.',
+  description: 'Generate an image or edit a reference through Aglit Account Pool. For edits supply the original image in this chat. ' +
+    'The model redraws the whole picture, so for a local edit (move, remove or add something) also give change_area: ' +
+    'every original pixel outside it is kept exactly and the result keeps the original size. Returns a preview and the full PNG path. Inspect before sharing.',
   inputSchema: {
     type: 'object', additionalProperties: false, required: ['prompt'],
     properties: {
       prompt: { type: 'string', minLength: 1, maxLength: 12000 },
       reference_path: { type: 'string', description: 'PNG, JPEG or WebP in this session’s attachments, uploads or proofs folder. Omit to generate a new image.' },
+      change_area: {
+        type: 'object', additionalProperties: false, required: ['left', 'top', 'right', 'bottom'],
+        description: 'With reference_path: the one rectangle that may change, as fractions of the original width and height (0 to 1). ' +
+          'Cover where things are now and where they should end up. Omit only when the whole picture should change.',
+        properties: {
+          left: { type: 'number', minimum: 0, maximum: 1 }, top: { type: 'number', minimum: 0, maximum: 1 },
+          right: { type: 'number', minimum: 0, maximum: 1 }, bottom: { type: 'number', minimum: 0, maximum: 1 },
+        },
+      },
       x_aglit_ai_risk_score: { type: 'integer', minimum: 0, maximum: 100 },
       x_aglit_ai_tool_reason: { type: 'string' },
     },
@@ -47,7 +58,7 @@ async function readReference(root: string, value: string) {
     // Submit only rendered pixels. Do not forward a path, EXIF, or trailing file data.
     const png = await image.rotate().png().toBuffer();
     if (png.length > maxImage) throw Error('The rendered reference exceeds 12 MiB.');
-    return 'data:image/png;base64,' + png.toString('base64');
+    return { png, url: 'data:image/png;base64,' + png.toString('base64') };
   } finally { await handle.close(); }
 }
 
@@ -77,6 +88,41 @@ async function imageResult(response: Response): Promise<Buffer> {
   return image.png().toBuffer();
 }
 
+type Area = { left: number; top: number; right: number; bottom: number };
+function changeArea(value: unknown): Area | undefined {
+  if (value === undefined) return undefined;
+  const area = value as Record<string, unknown>;
+  const keys = ['left', 'top', 'right', 'bottom'];
+  if (!area || typeof area !== 'object' || Array.isArray(area) || Object.keys(area).some(key => !keys.includes(key)) ||
+      keys.some(key => typeof area[key] !== 'number' || !Number.isFinite(area[key]) || (area[key] as number) < 0 || (area[key] as number) > 1))
+    throw Error('change_area needs left, top, right and bottom between 0 and 1.');
+  const result = area as Area;
+  if (result.right - result.left < 0.01 || result.bottom - result.top < 0.01)
+    throw Error('change_area must have right greater than left and bottom greater than top.');
+  return result;
+}
+
+// Keep the original outside the requested area. The pool model redraws every
+// pixel of an edit, so without this fur, faces and text drift across the photo.
+async function keepOutside(original: Buffer, edited: Buffer, area: Area): Promise<Buffer> {
+  const { data: source, info } = await sharp(original).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  const { width, height } = info;
+  const changed = await sharp(edited).resize(width, height, { fit: 'fill' }).removeAlpha().raw().toBuffer();
+  const feather = Math.max(2, Math.round(Math.min(width, height) * 0.02));
+  const left = area.left * width, right = area.right * width, top = area.top * height, bottom = area.bottom * height;
+  const output = Buffer.alloc(source.length);
+  for (let y = 0; y < height; y++) {
+    const dy = Math.max(top - y, y - bottom, 0);
+    for (let x = 0; x < width; x++) {
+      const distance = Math.hypot(Math.max(left - x, x - right, 0), dy);
+      const weight = distance >= feather ? 0 : 1 - distance / feather;
+      for (let channel = 0, index = (y * width + x) * 3; channel < 3; channel++, index++)
+        output[index] = Math.round(changed[index] * weight + source[index] * (1 - weight));
+    }
+  }
+  return sharp(output, { raw: { width, height, channels: 3 } }).png().toBuffer();
+}
+
 export async function createManagedImageTool(storage: FileStorageManager, employeeId: string, sessionId: string, model: string) {
   const identity = async () => {
     const { ownerId, sessionId: login } = await currentModelOwner(storage);
@@ -85,11 +131,13 @@ export async function createManagedImageTool(storage: FileStorageManager, employ
   const original = await identity();
   const root = await fs.realpath(resolveSessionPath(storage, { employeeId, sessionId }));
   return async (args: Record<string, unknown>, callId: string, signal: AbortSignal): Promise<CallToolResult> => {
-    const { prompt, reference_path: reference } = args;
+    const { prompt, reference_path: reference, change_area: requestedArea } = args;
     if (Object.keys(args).some(key => !Object.hasOwn(managedImageTool.inputSchema.properties, key)) ||
         typeof prompt !== 'string' || !prompt.trim() || prompt.length > 12000 ||
         reference !== undefined && (typeof reference !== 'string' || !reference || reference.length > 4096))
       throw Error('Provide an image prompt and, for an edit, one session reference_path.');
+    const area = changeArea(requestedArea);
+    if (area && reference === undefined) throw Error('change_area applies only to an edit with reference_path.');
     const assertOwner = async () => {
       signal.throwIfAborted();
       if (await identity() !== original ||
@@ -104,8 +152,9 @@ export async function createManagedImageTool(storage: FileStorageManager, employ
       connectionIds: [AGLIT_ACCOUNT_POOL_CONNECTION_ID] });
     if (!pool?.available || !pool.models.some(m => m.id === model && m.provider === 'codex'))
       throw Error('The selected Codex model is unavailable in Aglit Account Pool.');
+    const referenceImage = typeof reference === 'string' ? await readReference(root, reference) : undefined;
     const content = [{ type: 'input_text', text: prompt },
-      ...(typeof reference === 'string' ? [{ type: 'input_image', image_url: await readReference(root, reference) }] : [])];
+      ...(referenceImage ? [{ type: 'input_image', image_url: referenceImage.url }] : [])];
     // The signed managed route owns account rotation, team membership and quota.
     // Never reissue an image operation on a personal account after an ambiguous result.
     // The wire schema admits structured Responses input. The generated
@@ -119,6 +168,7 @@ export async function createManagedImageTool(storage: FileStorageManager, employ
     let png: Buffer;
     try { png = await imageResult(dispatch.response); }
     finally { await dispatch.release(); }
+    if (referenceImage && area) png = await keepOutside(referenceImage.png, png, area);
     const preview = await sharp(png).resize({ width: 768, height: 768, fit: 'inside', withoutEnlargement: true }).png().toBuffer();
     await assertOwner();
     const folder = path.join(root, 'proofs');
