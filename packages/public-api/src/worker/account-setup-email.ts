@@ -89,7 +89,7 @@ export function sendAccountSetupEmail(c: AccountSetupEmailContext, to: string, o
   const email = to.trim();
   const skip = options.onComputer ? 'created_on_computer'
     : !email || /[\r\n<>\s]/.test(email) || undeliverable(email) ? 'undeliverable_address'
-    : !hasGmailSendCredentials(env) ? 'sender_not_configured'
+    : !hasGmailSendCredentials(env) || !getGmailSendFromEmail(env, '') ? 'sender_not_configured'
     : null;
   if (skip) {
     if (skip !== 'created_on_computer') console.warn('[AccountSetupEmail] Not sent', { reason: skip });
@@ -98,7 +98,7 @@ export function sendAccountSetupEmail(c: AccountSetupEmailContext, to: string, o
   }
   const send = (async () => {
     try {
-      const senderEmail = getGmailSendFromEmail(env, 'no-reply@aglit.ai');
+      const senderEmail = getGmailSendFromEmail(env, '');
       await sendGmailRawMessage(env, buildAccountSetupEmail(env, email, senderEmail).raw);
       sendServerFunnelEvent(c, 'setup_email', { status: 'sent' });
     } catch (error) {
