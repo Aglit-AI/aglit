@@ -139,6 +139,21 @@ export const manualAdditions = {
         },
       },
       webApp: {
+        openSource: {
+          title: '阅读代码，自行运行。',
+          intro: 'Aglit 采用开放核心模式。源代码位于 GitHub，各部分有各自的许可证。',
+          coreTitle: '核心',
+          coreBody: '此处未列出的所有内容，包括桌面和手机应用、Console 和服务器。',
+          clientsTitle: 'CLI、SDK 和客户端库',
+          clientsBody: 'CLI、SDK，以及 types、crypto 和公共 API 客户端软件包。也可用于专有软件。',
+          teamTitle: '团队功能',
+          teamBody: 'ee/ 中的席位、邀请、团队管理和角色。源代码公开供阅读和审计，但不属于开源。',
+          selfHostTitle: '在你的 tailnet 上自托管',
+          selfHostBody: '在你的 Tailscale 网络中运行自己的 Aglit 服务器，并使用 Tailscale 登录。无需公共域名或反向代理。',
+          pricing: '一个人最多在五台设备上免费使用，包括自托管。第二个人加入时开始 30 天团队试用，之后每人需要一个席位。',
+          viewSource: '在 GitHub 上查看源代码',
+          selfHostLink: '自托管步骤',
+        },
         seo: {
           home: {
             title: 'Aglit AI | 让你的电脑为你工作',
@@ -332,6 +347,21 @@ export const manualAdditions = {
         },
       },
       webApp: {
+        openSource: {
+          title: 'コードを読み、自分で動かす。',
+          intro: 'Aglit はオープンコアです。ソースは GitHub にあり、部分ごとにライセンスが異なります。',
+          coreTitle: 'コア',
+          coreBody: 'ここに記載のないすべて。デスクトップアプリ、スマートフォンアプリ、Console、サーバーを含みます。',
+          clientsTitle: 'CLI、SDK、クライアントライブラリ',
+          clientsBody: 'CLI、SDK、および types、crypto、公開 API クライアントの各パッケージ。プロプライエタリなソフトウェアでも使用できます。',
+          teamTitle: 'チーム機能',
+          teamBody: 'ee/ にあるシート、招待、チーム管理、ロール。ソースは閲覧と監査のために公開されていますが、オープンソースではありません。',
+          selfHostTitle: '自分の tailnet でセルフホスト',
+          selfHostBody: 'Tailscale ネットワーク内で自分の Aglit サーバーを動かし、Tailscale でサインインします。公開ドメインやリバースプロキシは不要です。',
+          pricing: '1 人で 5 台までのデバイスなら、セルフホストも含めて無料です。2 人目が加わると 30 日間のチーム試用が始まり、その後は 1 人につき 1 シートが必要です。',
+          viewSource: 'GitHub でソースを見る',
+          selfHostLink: 'セルフホストの手順',
+        },
         seo: {
           home: {
             title: 'Aglit AI | あなたの代わりにコンピューターが働く',
@@ -525,6 +555,21 @@ export const manualAdditions = {
         },
       },
       webApp: {
+        openSource: {
+          title: '코드를 읽고 직접 실행하세요.',
+          intro: 'Aglit은 오픈 코어입니다. 소스는 GitHub에 있으며 부분마다 라이선스가 다릅니다.',
+          coreTitle: '코어',
+          coreBody: '여기에 나열되지 않은 모든 것. 데스크톱 및 휴대폰 앱, Console, 서버를 포함합니다.',
+          clientsTitle: 'CLI, SDK 및 클라이언트 라이브러리',
+          clientsBody: 'CLI, SDK, 그리고 types, crypto, 공개 API 클라이언트 패키지. 독점 소프트웨어에서도 사용할 수 있습니다.',
+          teamTitle: '팀 기능',
+          teamBody: 'ee/에 있는 좌석, 초대, 팀 관리 및 역할. 소스는 읽고 감사할 수 있도록 공개되지만 오픈 소스는 아닙니다.',
+          selfHostTitle: '내 tailnet에서 셀프 호스팅',
+          selfHostBody: 'Tailscale 네트워크 안에서 자체 Aglit 서버를 실행하고 Tailscale로 로그인하세요. 공개 도메인이나 리버스 프록시가 필요 없습니다.',
+          pricing: '셀프 호스팅을 포함해 한 사람이 최대 5대의 기기에서 무료로 사용할 수 있습니다. 두 번째 사람이 참여하면 30일 팀 체험이 시작되고, 이후에는 1인당 좌석이 하나씩 필요합니다.',
+          viewSource: 'GitHub에서 소스 보기',
+          selfHostLink: '셀프 호스팅 단계',
+        },
         seo: {
           home: {
             title: 'Aglit AI | 컴퓨터가 당신을 위해 일하게 하세요',
@@ -724,6 +769,21 @@ export const manualAdditions = {
         },
       },
       webApp: {
+        openSource: {
+          title: 'कोड पढ़ें। इसे खुद चलाएँ।',
+          intro: 'Aglit ओपन कोर है। सोर्स GitHub पर है और हर हिस्से का अपना लाइसेंस है।',
+          coreTitle: 'कोर',
+          coreBody: 'वह सब जो यहाँ सूचीबद्ध नहीं है, जिसमें डेस्कटॉप और फ़ोन ऐप, Console और सर्वर शामिल हैं।',
+          clientsTitle: 'CLI, SDK और क्लाइंट लाइब्रेरी',
+          clientsBody: 'CLI, SDK, और types, crypto तथा सार्वजनिक API क्लाइंट पैकेज। इन्हें प्रोप्राइटरी सॉफ़्टवेयर में भी इस्तेमाल कर सकते हैं।',
+          teamTitle: 'टीम सुविधाएँ',
+          teamBody: 'ee/ में सीटें, आमंत्रण, टीम प्रबंधन और भूमिकाएँ। सोर्स पढ़ने और ऑडिट के लिए प्रकाशित है, लेकिन यह ओपन सोर्स नहीं है।',
+          selfHostTitle: 'अपने tailnet पर सेल्फ-होस्ट करें',
+          selfHostBody: 'अपने Tailscale नेटवर्क में अपना Aglit सर्वर चलाएँ और Tailscale से साइन इन करें। सार्वजनिक डोमेन या रिवर्स प्रॉक्सी की ज़रूरत नहीं है।',
+          pricing: 'एक व्यक्ति के लिए पाँच डिवाइस तक मुफ़्त, सेल्फ-होस्टेड सहित। दूसरा व्यक्ति जुड़ने पर 30 दिन का टीम ट्रायल शुरू होता है, फिर हर व्यक्ति को एक सीट चाहिए।',
+          viewSource: 'GitHub पर सोर्स देखें',
+          selfHostLink: 'सेल्फ-होस्टिंग के चरण',
+        },
         seo: {
           home: {
             title: 'Aglit AI | अपने कंप्यूटर से अपना काम करवाएँ',
@@ -926,6 +986,21 @@ export const manualAdditions = {
         },
       },
       webApp: {
+        openSource: {
+          title: 'Lee el código. Ejecútalo tú mismo.',
+          intro: 'Aglit es open core. El código fuente está en GitHub y cada parte tiene su propia licencia.',
+          coreTitle: 'El núcleo',
+          coreBody: 'Todo lo que no aparece aquí, incluidas las apps de escritorio y teléfono, la Console y el servidor.',
+          clientsTitle: 'CLI, SDK y bibliotecas cliente',
+          clientsBody: 'La CLI, el SDK y los paquetes types, crypto y cliente de la API pública. También puedes usarlos en software propietario.',
+          teamTitle: 'Funciones de equipo',
+          teamBody: 'Puestos, invitaciones, gestión de equipos y roles, en ee/. El código se publica para leerlo y auditarlo, pero no es de código abierto.',
+          selfHostTitle: 'Autoalojamiento en tu tailnet',
+          selfHostBody: 'Ejecuta tu propio servidor de Aglit dentro de tu red Tailscale e inicia sesión con Tailscale. No necesitas dominio público ni proxy inverso.',
+          pricing: 'Gratis para una persona en hasta cinco dispositivos, también con autoalojamiento. Con la segunda persona empieza una prueba de equipo de 30 días; después, cada persona necesita un puesto.',
+          viewSource: 'Ver el código en GitHub',
+          selfHostLink: 'Pasos de autoalojamiento',
+        },
         seo: {
           home: {
             title: 'Aglit AI | Deja que tu computadora trabaje por ti',
@@ -1126,6 +1201,21 @@ export const manualAdditions = {
         },
       },
       webApp: {
+        openSource: {
+          title: 'Lisez le code. Exécutez-le vous-même.',
+          intro: 'Aglit est open core. Le code source est sur GitHub et chaque partie a sa propre licence.',
+          coreTitle: 'Le cœur',
+          coreBody: 'Tout ce qui n’est pas listé ici, y compris les apps pour ordinateur et téléphone, la Console et le serveur.',
+          clientsTitle: 'CLI, SDK et bibliothèques clientes',
+          clientsBody: 'La CLI, le SDK et les paquets types, crypto et client de l’API publique. Vous pouvez aussi les utiliser dans des logiciels propriétaires.',
+          teamTitle: 'Fonctions d’équipe',
+          teamBody: 'Sièges, invitations, gestion d’équipe et rôles, dans ee/. Le code est publié pour être lu et audité, mais il n’est pas open source.',
+          selfHostTitle: 'Auto-hébergement sur votre tailnet',
+          selfHostBody: 'Exécutez votre propre serveur Aglit dans votre réseau Tailscale et connectez-vous avec Tailscale. Aucun domaine public ni proxy inverse n’est nécessaire.',
+          pricing: 'Gratuit pour une personne sur cinq appareils au plus, auto-hébergement compris. L’arrivée d’une deuxième personne lance un essai d’équipe de 30 jours, puis chaque personne a besoin d’un siège.',
+          viewSource: 'Voir le code sur GitHub',
+          selfHostLink: 'Étapes d’auto-hébergement',
+        },
         seo: {
           home: {
             title: 'Aglit AI | Laissez votre ordinateur travailler pour vous',
@@ -1238,6 +1328,21 @@ export const manualAdditions = {
         agents: { title: 'Agenten' },
       },
       webApp: {
+        openSource: {
+          title: 'Lies den Code. Betreibe ihn selbst.',
+          intro: 'Aglit ist Open Core. Der Quellcode liegt auf GitHub, und jeder Teil hat seine eigene Lizenz.',
+          coreTitle: 'Der Kern',
+          coreBody: 'Alles, was hier nicht aufgeführt ist, einschließlich der Desktop- und Handy-Apps, der Console und des Servers.',
+          clientsTitle: 'CLI, SDK und Client-Bibliotheken',
+          clientsBody: 'Die CLI, das SDK und die Pakete types, crypto und der Client der öffentlichen API. Du kannst sie auch in proprietärer Software verwenden.',
+          teamTitle: 'Teamfunktionen',
+          teamBody: 'Plätze, Einladungen, Teamverwaltung und Rollen in ee/. Der Quellcode ist zum Lesen und Prüfen veröffentlicht, aber nicht Open Source.',
+          selfHostTitle: 'Selbst hosten im eigenen Tailnet',
+          selfHostBody: 'Betreibe deinen eigenen Aglit-Server in deinem Tailscale-Netzwerk und melde dich mit Tailscale an. Du brauchst weder eine öffentliche Domain noch einen Reverse Proxy.',
+          pricing: 'Kostenlos für eine Person auf bis zu fünf Geräten, auch selbst gehostet. Mit der zweiten Person beginnt eine 30-tägige Team-Testphase, danach braucht jede Person einen Platz.',
+          viewSource: 'Quellcode auf GitHub ansehen',
+          selfHostLink: 'Schritte zum Selbsthosten',
+        },
         seo: {
           home: {
             title: 'Aglit AI | Lass deinen Computer für dich arbeiten',
@@ -1350,6 +1455,21 @@ export const manualAdditions = {
         agents: { title: 'Agenti' },
       },
       webApp: {
+        openSource: {
+          title: 'Leggi il codice. Eseguilo tu.',
+          intro: 'Aglit è open core. Il codice sorgente è su GitHub e ogni parte ha la propria licenza.',
+          coreTitle: 'Il core',
+          coreBody: 'Tutto ciò che non è elencato qui, comprese le app desktop e per telefono, la Console e il server.',
+          clientsTitle: 'CLI, SDK e librerie client',
+          clientsBody: 'La CLI, l’SDK e i pacchetti types, crypto e client dell’API pubblica. Puoi usarli anche in software proprietario.',
+          teamTitle: 'Funzioni per i team',
+          teamBody: 'Postazioni, inviti, gestione dei team e ruoli, in ee/. Il codice è pubblicato per essere letto e verificato, ma non è open source.',
+          selfHostTitle: 'Self-hosting sulla tua tailnet',
+          selfHostBody: 'Esegui il tuo server Aglit nella tua rete Tailscale e accedi con Tailscale. Non servono un dominio pubblico né un reverse proxy.',
+          pricing: 'Gratis per una persona su un massimo di cinque dispositivi, anche in self-hosting. Con la seconda persona inizia una prova team di 30 giorni, poi ogni persona ha bisogno di una postazione.',
+          viewSource: 'Vedi il codice su GitHub',
+          selfHostLink: 'Passaggi per il self-hosting',
+        },
         seo: {
           home: {
             title: 'Aglit AI | Lascia che il tuo computer lavori per te',
@@ -1462,6 +1582,21 @@ export const manualAdditions = {
         agents: { title: 'Agentes' },
       },
       webApp: {
+        openSource: {
+          title: 'Leia o código. Execute você mesmo.',
+          intro: 'O Aglit é open core. O código-fonte está no GitHub e cada parte tem sua própria licença.',
+          coreTitle: 'O núcleo',
+          coreBody: 'Tudo o que não está listado aqui, incluindo os apps para computador e celular, o Console e o servidor.',
+          clientsTitle: 'CLI, SDK e bibliotecas de cliente',
+          clientsBody: 'A CLI, o SDK e os pacotes types, crypto e cliente da API pública. Você também pode usá-los em software proprietário.',
+          teamTitle: 'Recursos de equipe',
+          teamBody: 'Licenças por pessoa, convites, gestão de equipes e funções, em ee/. O código é publicado para leitura e auditoria, mas não é open source.',
+          selfHostTitle: 'Hospede na sua tailnet',
+          selfHostBody: 'Execute seu próprio servidor Aglit na sua rede Tailscale e entre com o Tailscale. Você não precisa de domínio público nem de proxy reverso.',
+          pricing: 'Grátis para uma pessoa em até cinco dispositivos, inclusive com hospedagem própria. A segunda pessoa inicia um teste de equipe de 30 dias; depois, cada pessoa precisa de uma licença.',
+          viewSource: 'Ver o código no GitHub',
+          selfHostLink: 'Etapas de hospedagem própria',
+        },
         seo: {
           home: {
             title: 'Aglit AI | Deixe seu computador trabalhar por você',
@@ -1569,6 +1704,21 @@ export const manualAdditions = {
         agents: { title: 'Агенты' },
       },
       webApp: {
+        openSource: {
+          title: 'Читайте код. Запускайте сами.',
+          intro: 'Aglit построен по модели open core. Исходный код размещён на GitHub, у каждой части своя лицензия.',
+          coreTitle: 'Ядро',
+          coreBody: 'Всё, что не указано здесь, включая приложения для компьютера и телефона, Console и сервер.',
+          clientsTitle: 'CLI, SDK и клиентские библиотеки',
+          clientsBody: 'CLI, SDK и пакеты types, crypto и клиент публичного API. Их можно использовать и в проприетарном ПО.',
+          teamTitle: 'Командные функции',
+          teamBody: 'Места, приглашения, управление командой и роли в ee/. Код опубликован для чтения и аудита, но не является открытым ПО.',
+          selfHostTitle: 'Свой сервер в вашей tailnet',
+          selfHostBody: 'Запустите собственный сервер Aglit в своей сети Tailscale и входите через Tailscale. Публичный домен и обратный прокси не нужны.',
+          pricing: 'Бесплатно для одного человека на пяти устройствах или меньше, в том числе на своём сервере. Со вторым человеком начинается 30-дневный командный пробный период, затем каждому нужно место.',
+          viewSource: 'Открыть код на GitHub',
+          selfHostLink: 'Как развернуть свой сервер',
+        },
         seo: {
           home: {
             title: 'Aglit AI | Пусть компьютер работает за вас',
@@ -1681,6 +1831,21 @@ export const manualAdditions = {
         agents: { title: 'Agenci' },
       },
       webApp: {
+        openSource: {
+          title: 'Przeczytaj kod. Uruchom go samodzielnie.',
+          intro: 'Aglit działa w modelu open core. Kod źródłowy jest na GitHubie, a każda część ma własną licencję.',
+          coreTitle: 'Rdzeń',
+          coreBody: 'Wszystko, czego tu nie wymieniono, w tym aplikacje na komputer i telefon, Console i serwer.',
+          clientsTitle: 'CLI, SDK i biblioteki klienckie',
+          clientsBody: 'CLI, SDK oraz pakiety types, crypto i klient publicznego API. Możesz ich używać także w oprogramowaniu własnościowym.',
+          teamTitle: 'Funkcje zespołowe',
+          teamBody: 'Miejsca, zaproszenia, zarządzanie zespołem i role w ee/. Kod jest opublikowany do wglądu i audytu, ale nie jest open source.',
+          selfHostTitle: 'Własny serwer w Twojej sieci tailnet',
+          selfHostBody: 'Uruchom własny serwer Aglit w swojej sieci Tailscale i loguj się przez Tailscale. Nie potrzebujesz publicznej domeny ani reverse proxy.',
+          pricing: 'Bezpłatnie dla jednej osoby na maksymalnie pięciu urządzeniach, także na własnym serwerze. Druga osoba rozpoczyna 30-dniowy okres próbny dla zespołu, a potem każda osoba potrzebuje miejsca.',
+          viewSource: 'Zobacz kod na GitHubie',
+          selfHostLink: 'Jak uruchomić własny serwer',
+        },
         seo: {
           home: {
             title: 'Aglit AI | Pozwól komputerowi pracować za Ciebie',
@@ -1793,6 +1958,21 @@ export const manualAdditions = {
         agents: { title: 'Agents' },
       },
       webApp: {
+        openSource: {
+          title: 'Lees de code. Draai het zelf.',
+          intro: 'Aglit is open core. De broncode staat op GitHub en elk onderdeel heeft een eigen licentie.',
+          coreTitle: 'De kern',
+          coreBody: 'Alles wat hier niet staat, inclusief de desktop- en telefoonapps, de Console en de server.',
+          clientsTitle: 'CLI, SDK en clientbibliotheken',
+          clientsBody: 'De CLI, de SDK en de pakketten types, crypto en de client voor de openbare API. Je kunt ze ook in propriëtaire software gebruiken.',
+          teamTitle: 'Teamfuncties',
+          teamBody: 'Plaatsen, uitnodigingen, teambeheer en rollen, in ee/. De broncode is gepubliceerd om te lezen en te controleren, maar is geen open source.',
+          selfHostTitle: 'Zelf hosten op je tailnet',
+          selfHostBody: 'Draai je eigen Aglit-server binnen je Tailscale-netwerk en log in met Tailscale. Je hebt geen openbaar domein of reverse proxy nodig.',
+          pricing: 'Gratis voor één persoon op maximaal vijf apparaten, ook zelf gehost. Met een tweede persoon begint een teamproef van 30 dagen, daarna heeft elke persoon een plaats nodig.',
+          viewSource: 'Bekijk de code op GitHub',
+          selfHostLink: 'Stappen voor zelf hosten',
+        },
         seo: {
           home: {
             title: 'Aglit AI | Laat je computer voor je werken',
@@ -1900,6 +2080,21 @@ export const manualAdditions = {
         agents: { title: '代理' },
       },
       webApp: {
+        openSource: {
+          title: '睇代碼，自己運行。',
+          intro: 'Aglit 採用開放核心模式。原始碼喺 GitHub，每個部分有自己嘅授權條款。',
+          coreTitle: '核心',
+          coreBody: '呢度冇列出嘅所有內容，包括桌面同手機應用程式、Console 同伺服器。',
+          clientsTitle: 'CLI、SDK 同客戶端程式庫',
+          clientsBody: 'CLI、SDK，以及 types、crypto 同公開 API 客戶端套件。亦可以用喺專有軟件。',
+          teamTitle: '團隊功能',
+          teamBody: 'ee/ 入面嘅席位、邀請、團隊管理同角色。原始碼公開畀人閱讀同審計，但唔屬於開源。',
+          selfHostTitle: '喺你嘅 tailnet 自行託管',
+          selfHostBody: '喺你嘅 Tailscale 網絡入面運行自己嘅 Aglit 伺服器，並用 Tailscale 登入。唔需要公開網域或者反向代理。',
+          pricing: '一個人最多喺五部裝置免費使用，包括自行託管。第二個人加入就開始 30 日團隊試用，之後每人需要一個席位。',
+          viewSource: '喺 GitHub 睇原始碼',
+          selfHostLink: '自行託管步驟',
+        },
         seo: {
           home: {
             title: 'Aglit AI | 令你部電腦幫你做事',

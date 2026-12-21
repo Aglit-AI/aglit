@@ -5265,6 +5265,21 @@ export const en = {
     },
     webApp: {
       brandName: 'Aglit AI',
+      openSource: {
+        title: 'Read the code. Run it yourself.',
+        intro: 'Aglit is open core. The source is on GitHub, and each part has its own license.',
+        coreTitle: 'The core',
+        coreBody: 'Everything not listed here, including the desktop and phone apps, the Console and the server.',
+        clientsTitle: 'CLI, SDK and client libraries',
+        clientsBody: 'The CLI, the SDK, and the types, crypto and public API client packages. You can also use them in proprietary software.',
+        teamTitle: 'Team features',
+        teamBody: 'Seats, invites, team management and roles, in ee/. The source is published to read and audit, but it is not open source.',
+        selfHostTitle: 'Self-host on your tailnet',
+        selfHostBody: 'Run your own Aglit server inside your Tailscale network and sign in with Tailscale. You need no public domain or reverse proxy.',
+        pricing: 'Free for one person on up to five devices, including self-hosted. A second person starts a 30-day team trial, then each person needs a seat.',
+        viewSource: 'View source on GitHub',
+        selfHostLink: 'Self-hosting steps',
+      },
       seo: {
         home: {
           title: `Aglit AI | ${productCopy.headline}`,

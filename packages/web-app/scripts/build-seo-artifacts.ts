@@ -4,6 +4,7 @@ import { outputDirectory } from './web-output-paths.cjs';
 
 import { BLOG_AUTHOR, BLOG_POSTS, BLOG_TOPICS } from '../src/content/blogPosts.ts';
 import { buildHomeStructuredData, cliSetup, docsMarketing, downloadMarketing, homeMarketing, webMarketingHeadline } from '../src/content/marketingSeo.ts';
+import { SOURCE_REPO_PUBLIC } from '../src/content/sourceRelease.ts';
 
 type JsonLdValue = Record<string, unknown> | Array<Record<string, unknown>>;
 
@@ -776,7 +777,11 @@ const main = async (): Promise<void> => {
   const allRoutes = [...staticRoutes, ...topicRoutes, ...blogRoutes];
   await Promise.all(allRoutes.map(route => writeRouteHtml(templateHtml, route)));
 
-  await fs.copyFile(new URL('../../cli/README.md', import.meta.url), path.join(distDir, 'docs', 'index.md'));
+  const docsMarkdown = path.join(distDir, 'docs', 'index.md');
+  await fs.copyFile(new URL('../../cli/README.md', import.meta.url), docsMarkdown);
+  if (SOURCE_REPO_PUBLIC) {
+    await fs.appendFile(docsMarkdown, '\n' + await fs.readFile(new URL('../src/content/openSource.md', import.meta.url), 'utf8'));
+  }
 
   // A top-level 404 disables Pages' implicit SPA fallback for the marketing
   // site. Static content has its own HTML. Only these browser routes need the SPA.
