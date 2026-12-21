@@ -43,11 +43,20 @@ function packageDirectory(name) {
   return null;
 }
 
+// Generated license notices are text the app displays. Regenerating them changes no native
+// code the JavaScript calls, so they do not stop a web update (2026-12-20: two such files
+// had blocked every phone update since Dec 15).
+const displayOnlyNativeFiles = new Set([
+  'packages/mobile-app/android/app/src/main/assets/AglitNotices.txt',
+  'packages/mobile-app/ios/AglitAI/NativeOpenSourceNotices.txt',
+]);
+
 /** Committed native inputs plus the declared versions of dependencies with native code. */
 function nativeFingerprint() {
   const hash = crypto.createHash('sha256');
   const files = git('ls-files', '-z', '--', 'packages/mobile-app/ios', 'packages/mobile-app/android',
-    'packages/mobile-app/app.json', 'packages/mobile-app/app.config.js').split('\0').filter(Boolean).sort();
+    'packages/mobile-app/app.json', 'packages/mobile-app/app.config.js').split('\0')
+    .filter(file => file && !displayOnlyNativeFiles.has(file)).sort();
   // Working-tree bytes with CRLF folded, so every checkout of one commit agrees.
   for (const file of files)
     hash.update(file + '\0').update(fs.readFileSync(path.join(repoRoot, file)).toString('latin1').replace(/\r\n/g, '\n') + '\0');
