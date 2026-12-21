@@ -26,6 +26,11 @@ function compareLayers(a: DialogEntry, b: DialogEntry): number {
   return dialogStack.indexOf(a) - dialogStack.indexOf(b);
 }
 
+/** True while any menu, popover or dialog registered here is open. */
+export function hasOpenEscapeLayer(): boolean {
+  return dialogStack.length > 0;
+}
+
 export function closeTopDialog(): boolean {
   if (!dialogStack.length) return false;
   dialogStack.reduce((top, entry) => compareLayers(top, entry) < 0 ? entry : top).onClose();

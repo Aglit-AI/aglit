@@ -12,7 +12,6 @@ import { useDocumentVisibility } from '../hooks/useDocumentVisibility';
 import { useNotificationActionCount, type NotificationDevice } from '../hooks/useNotificationActionCount';
 import { useTeamInvitations } from '../hooks/useTeamInvitations';
 import { CountBadge } from './CountBadge';
-import { useTaskAttentionBadge } from '../hooks/useTaskAttentionBadge';
 import { Dialog } from './Dialog';
 import { useNotificationAttention } from './useNotificationAttention';
 import { startOperationsTiming } from '../utils/operationsTiming';
@@ -89,20 +88,14 @@ export function ApprovalOversightLauncher({
     lastContact, performance.now())];
   const attentionState = useNotificationAttention({ items, todoChats, reviewChats, teamInvitations, isOpen: open, operational });
   // Computers still loading their cards contribute their early counts.
+  // The bell shows what the panel lists, on every page. The Tasks board's
+  // Needs attention column counts board tasks, not notifications for you.
   const actionCount = (attentionState.actionCount ?? 0) + pendingCount;
-  const boardCount = useTaskAttentionBadge(state => state.boardActive ? state.count : undefined);
-  // A partial board must never cover a known For You count. Once the panel
-  // opens, its own cards are the count even if the board has finished loading.
-  const showBoard = !open && boardCount != null;
-  // A background refresh or a slow release catalog must not replace a task count.
-  const badgeCount = showBoard ? boardCount : actionCount;
   // A single early failure says nothing about the computers still responding.
   // Keep release errors in the panel and accessible label, separate from chat counts.
-  const checkingCount = !showBoard && !actionCount && loading && !hasConfirmedCount;
-  const countUnavailable = !showBoard && !actionCount && !checkingCount && incomplete;
-  const countLabel = showBoard
-    ? `Notifications, ${boardCount} tasks need attention on this board, ${actionCount} pending actions overall`
-    : actionCount ? `Notifications for you, ${actionCount} pending actions`
+  const checkingCount = !actionCount && loading && !hasConfirmedCount;
+  const countUnavailable = !actionCount && !checkingCount && incomplete;
+  const countLabel = actionCount ? `Notifications for you, ${actionCount} pending actions`
     : countUnavailable ? 'Notifications for you, count incomplete'
     : checkingCount ? 'Checking notifications for you' : 'Notifications for you';
   useEffect(() => setOpen(false), [scope]);
@@ -147,7 +140,7 @@ export function ApprovalOversightLauncher({
         <span className="relative inline-flex" aria-hidden="true">
           <Bell size={16} />
           {countUnavailable ? <span className="aglit-count-badge aglit-notification-count-badge">!</span> : (
-            <CountBadge count={badgeCount} className="aglit-notification-count-badge" />
+            <CountBadge count={actionCount} className="aglit-notification-count-badge" />
           )}
         </span>
       </button>
