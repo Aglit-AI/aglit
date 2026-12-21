@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "description": "Automatically updated device-local staging bootstrap with no production publication",
+  "license": "SEE LICENSE IN LICENSE",
   "scripts": {
     "dependencies": "node ../../scripts/deploy/with-heavy-deploy-lease.js --label staging-bootstrap-dependencies -- node ../pipeline-app/scripts/install-pipeline-dependencies.cjs --package @aglit-ai/staging-environment",
     "build": "pnpm run dependencies && node ../../scripts/deploy/with-heavy-deploy-lease.js --label staging-bootstrap-build -- node ../../scripts/staging/environment.cjs build",

@@ -1,6 +1,6 @@
 # `@aglit-ai/sdk`
 
-SDK for building against the Aglit AI desktop API and tool runtime. The [Aglit License](./LICENSE) permits noncommercial use. Internal commercial use requires an active Aglit subscription for each person using the SDK or a written license. For commercial redistribution or licensing, contact [sales@aglit.ai](mailto:sales@aglit.ai).
+SDK for building against the Aglit AI desktop API and tool runtime. The SDK is licensed under the [Apache License 2.0](./LICENSE), which permits commercial use, modification and redistribution. The Aglit name and logo are trademarks of Aglit AI, Inc. and are not covered by that license.
 
 - Requires the Aglit AI desktop app/API running locally
 - Type-safe `fetch` wrapper for the desktop API

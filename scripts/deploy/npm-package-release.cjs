@@ -41,10 +41,10 @@ const optionalServerFiles = ['src/server-open-orange.cjs', 'src/server-topology.
 files.push(...serverFiles, ...optionalServerFiles);
 const installers = ['bin/install.sh', 'bin/install.ps1'];
 const vendorFile = 'src/npm-vendors.json';
-files.push(...installers, 'LICENSE');
+files.push(...installers, 'LICENSE', 'NOTICE');
 // Only these historical closed inventories are supported: the original CLI,
  // the scoped startup owner, and that owner plus the native Codex helper pair.
-const featureFiles=new Set(['src/startup.cjs','src/native-codex.cjs','src/native-codex-harness.cjs','src/software-retention.cjs','src/staging-host-recovery.cjs','src/devices.cjs','src/screen-control.cjs','src/screen-control-identity.cjs','src/management.cjs','src/passwords.cjs','src/vm.cjs','src/setup-team.cjs','src/setup-repair.cjs','src/access-codes.cjs','src/chat-attention-wait.cjs','src/wait-reconnect.cjs','src/agent-skills.cjs','src/agent-skill.md',...serverFiles,...optionalServerFiles,consoleRoutes,...smbProjectFiles,...linuxVmFiles,...installers,'LICENSE']);
+const featureFiles=new Set(['src/startup.cjs','src/native-codex.cjs','src/native-codex-harness.cjs','src/software-retention.cjs','src/staging-host-recovery.cjs','src/devices.cjs','src/screen-control.cjs','src/screen-control-identity.cjs','src/management.cjs','src/passwords.cjs','src/vm.cjs','src/setup-team.cjs','src/setup-repair.cjs','src/access-codes.cjs','src/chat-attention-wait.cjs','src/wait-reconnect.cjs','src/agent-skills.cjs','src/agent-skill.md',...serverFiles,...optionalServerFiles,consoleRoutes,...smbProjectFiles,...linuxVmFiles,...installers,'LICENSE','NOTICE']);
 function sourceFiles(revision, bootstrap = false){
  const source=path.join(root,'packages/cli');
  let present,modes;
@@ -60,7 +60,7 @@ function sourceFiles(revision, bootstrap = false){
  }else{
   present=new Set(['src','bin'].flatMap(dir=>fs.readdirSync(path.join(source,dir)).map(name=>dir+'/'+name)));
  }
- if(!revision && fs.existsSync(path.join(source,'LICENSE')))present.add('LICENSE');
+ for(const name of ['LICENSE','NOTICE'])if(!revision && fs.existsSync(path.join(source,name)))present.add(name);
  const native=present.has('src/native-codex.cjs')||present.has('src/native-codex-harness.cjs');
  need(!native||present.has('src/startup.cjs')&&present.has('src/native-codex.cjs')&&present.has('src/native-codex-harness.cjs'),'RELEASE_SOURCE_COHORT');
  const screenControl=present.has('src/screen-control.cjs')||present.has('src/screen-control-identity.cjs');
@@ -186,7 +186,8 @@ function prepare(directory, {revision, bootstrap = false, typescript} = {}) {
   const manifest = JSON.parse(fs.readFileSync(manifestFile));
   const allowed = ['name', 'version', 'description', 'license', 'type', 'bin', 'files', 'engines', 'os', 'cpu', 'dependencies', 'devDependencies', 'publishConfig', 'scripts'];
   need(Object.keys(manifest).every(key => allowed.includes(key)) && manifest.name === '@aglit-ai/cli' && /^\d+\.\d+\.\d+$/.test(manifest.version), 'RELEASE_SOURCE_MANIFEST');
-  need(manifest.license !== 'SEE LICENSE IN LICENSE' || selectedFiles.includes('LICENSE'), 'RELEASE_LICENSE_MISSING');
+  need(manifest.license === undefined || ['SEE LICENSE IN LICENSE', 'Apache-2.0'].includes(manifest.license), 'RELEASE_LICENSE_UNKNOWN');
+  need(manifest.license === undefined || selectedFiles.includes('LICENSE'), 'RELEASE_LICENSE_MISSING');
   need(manifest.os === undefined && manifest.cpu === undefined || JSON.stringify(manifest.os) === '["darwin"]' && JSON.stringify(manifest.cpu) === '["arm64"]' || JSON.stringify(manifest.os) === '["darwin","win32"]' && JSON.stringify(manifest.cpu) === '["arm64","x64"]', 'RELEASE_SUPPORTED_PLATFORMS');
   if (process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT !== undefined) {
     const source = process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT;

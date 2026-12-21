@@ -67,6 +67,8 @@ MEMBER_COHORTS += tuple(members | _INSTALLERS for members in MEMBER_COHORTS)
 MEMBER_COHORTS += tuple(members | {'package/LICENSE'} for members in MEMBER_COHORTS)
 # aglit.cjs init records whether an AI coding agent ran setup through this module.
 MEMBER_COHORTS += tuple(members | {'package/src/setup-source.cjs'} for members in MEMBER_COHORTS)
+# The Apache-2.0 CLI ships its NOTICE next to LICENSE from this release on.
+MEMBER_COHORTS += tuple(members | {'package/NOTICE'} for members in MEMBER_COHORTS if 'package/LICENSE' in members)
 
 
 def identity(value):
@@ -153,7 +155,9 @@ def main():
                      and not any(key.startswith('_') for key in manifest)
                      and not any(key in manifest for key in ('scripts', 'author', 'contributors', 'maintainers')),
                      'npm-public-manifest')
-        scanner.need(manifest.get('license') != 'SEE LICENSE IN LICENSE' or
+        scanner.need(manifest.get('license') in (None, 'SEE LICENSE IN LICENSE', 'Apache-2.0'),
+                     'npm-license-unknown')
+        scanner.need(manifest.get('license') is None or
                      'package/LICENSE' in members, 'npm-license-missing')
         if _INSTALLERS <= members:
             scanner.need(manifest.get('aglitCliVendorBundle') == 1, 'npm-vendor-metadata')

@@ -1,6 +1,7 @@
 {
   "name": "@aglit-ai/desktop-store-controller",
   "version": "5.0.101",
+  "license": "SEE LICENSE IN LICENSE",
   "private": true,
   "type": "commonjs",
   "dependencies": {

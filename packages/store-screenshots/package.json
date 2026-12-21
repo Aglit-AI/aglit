@@ -3,6 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "description": "Approved mobile and desktop store images and their Agle delivery workflow",
+  "license": "SEE LICENSE IN LICENSE",
   "scripts": {
     "images:prepare": "node scripts/prepare.cjs"
   }

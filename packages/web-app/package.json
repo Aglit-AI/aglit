@@ -1,6 +1,7 @@
 {
   "name": "@aglit-ai/web-app",
   "version": "0.3.6",
+  "license": "SEE LICENSE IN LICENSE",
   "private": true,
   "type": "module",
   "aglitPipeline": { "retryScripts": ["build:release", "deploy:verify-production"] },

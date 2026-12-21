@@ -3,6 +3,7 @@
   "version": "0.0.1",
   "private": true,
   "description": "Shared default tools, device-assistant role and agent guidance",
+  "license": "SEE LICENSE IN LICENSE",
   "main": "./index.cjs",
   "types": "./index.d.ts",
   "exports": {

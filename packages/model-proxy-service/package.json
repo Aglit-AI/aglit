@@ -1,6 +1,7 @@
 {
   "name": "@aglit-ai/model-proxy-service",
   "version": "0.1.0",
+  "license": "SEE LICENSE IN LICENSE",
   "private": true,
   "type": "module",
   "main": "dist/src/server.js",

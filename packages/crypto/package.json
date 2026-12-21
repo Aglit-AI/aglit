@@ -2,6 +2,7 @@
   "name": "@aglit-ai/crypto",
   "version": "0.1.0",
   "description": "Cryptographic utilities and RSA key management for Aglit AI",
+  "license": "Apache-2.0",
   "main": "dist/index.js",
   "react-native": "src/index.ts",
   "types": "dist/index.d.ts",
@@ -225,6 +226,8 @@
   },
   "files": [
     "dist",
-    "src"
+    "src",
+    "LICENSE",
+    "NOTICE"
   ]
 }

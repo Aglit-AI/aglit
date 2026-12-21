@@ -5,7 +5,7 @@ Gem::Specification.new do |spec|
   spec.email         = ['support@aglit.ai']
 
   spec.summary       = 'Ruby client for Aglit AI APIs (generated from OpenAPI).'
-  spec.files         = Dir['generated/**/*', 'README.md', 'LICENSE']
-  spec.license       = 'MIT'
+  spec.files         = Dir['generated/**/*', 'README.md', 'LICENSE', 'NOTICE']
+  spec.license       = 'Apache-2.0'
   spec.homepage      = 'https://github.com/Aglit-AI/monorepo'
 end

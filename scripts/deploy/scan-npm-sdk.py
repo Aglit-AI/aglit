@@ -22,7 +22,7 @@ sys.dont_write_bytecode = True
 spec = importlib.util.spec_from_file_location('sdk_privacy', Path(__file__).with_name('scan-github-release.py'))
 scanner = importlib.util.module_from_spec(spec); spec.loader.exec_module(scanner)
 MEMBERS = {'package/' + name for name in (
-    'package.json', 'README.md', 'LICENSE', 'browser.js', 'browser.d.ts', 'site-worker.js',
+    'package.json', 'README.md', 'LICENSE', 'NOTICE', 'browser.js', 'browser.d.ts', 'site-worker.js',
     'dist/index.js', 'dist/index.d.ts', 'dist/browser.js', 'dist/browser.d.ts',
     'dist/schema/api.openapi.yaml', 'dist/schema/tools-api.openapi.yaml')}
 VIRTUAL_PREVIEW_EXAMPLE = b'aglit-workspace://preview/home/mobile/<project>/index.html'

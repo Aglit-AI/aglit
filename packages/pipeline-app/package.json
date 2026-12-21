@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "description": "Device-owned Pipeline runtime and release operations frontend",
+  "license": "SEE LICENSE IN LICENSE",
   "files": [
     "data",
     "scripts",

@@ -4,6 +4,7 @@
   "private": true,
   "type": "commonjs",
   "description": "Shared native setup protocols and setup UI; no AI runtime or product shell",
+  "license": "SEE LICENSE IN LICENSE",
   "peerDependencies": {
     "react": "^19.2.8"
   },

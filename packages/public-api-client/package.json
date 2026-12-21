@@ -2,6 +2,7 @@
   "name": "@aglit-ai/public-api-client",
   "version": "0.1.0",
   "description": "Typed client for Aglit public API routes used by desktop, web, and mobile",
+  "license": "Apache-2.0",
   "main": "dist/index.js",
   "module": "dist/index.js",
   "react-native": "src/index.ts",
@@ -85,7 +86,9 @@
   },
   "files": [
     "dist",
-    "src"
+    "src",
+    "LICENSE",
+    "NOTICE"
   ],
   "author": "Aglit AI",
   "dependencies": {

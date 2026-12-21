@@ -1,0 +1,199 @@
+Aglit Enterprise License
+Version 1.0
+
+Copyright (c) 2024-2026 Aglit AI, Inc. All rights reserved.
+
+
+1. What this license covers
+
+This license applies to everything in the "ee/" directory of the Aglit source
+repository, and to any other file or directory that contains a notice naming
+this license (the "Enterprise Software"). It does not apply to other parts of
+the repository, which are licensed under the Aglit License
+in the root LICENSE file or the Apache License 2.0 as each part states. The
+core sets no limit on people or devices; the limits below apply only to
+the Enterprise Software.
+
+The Enterprise Software is source-available. It is not open source.
+
+
+2. Definitions
+
+"Aglit", "we" and "us" mean Aglit AI, Inc.
+
+"You" means the individual or legal entity using the Enterprise Software.
+"Your company" means any organization you work for, plus all organizations
+that control, are controlled by, or are under common control with it.
+
+A "person" is a human user account. AI agents, service accounts, bots and
+automations are not additional persons: they count toward the person or team
+that directs them, and need no seat of their own. One human may not hold more
+than one user account to obtain more free use.
+
+A "device" is any computer, virtual machine, phone or other device enrolled
+with, connected to, or controlled through Aglit software.
+
+A "seat" is the right of one person to use the Enterprise Software or the
+features it provides. Seats may not be shared, pooled or used by more than
+one person at a time. You may reassign a seat from a person who has left your
+team, or no longer needs access, to another person, but not more than once
+per 30 days for each seat.
+
+A "subscription" is a current paid Aglit plan, order form or signed agreement
+that states a number of seats.
+
+A "license key" is a key or signed license file issued by Aglit that enables
+the Enterprise Software for a stated number of seats and term, including on
+self-hosted installations.
+
+A "team" is any group of two or more persons who use Aglit software together
+or for the same organization, including through a shared account, team,
+installation, project or device. All persons using it for your company are
+one team.
+
+"Production use" means any use other than the development and evaluation
+uses in section 3.2.
+
+"Self-hosted" means running Aglit software on infrastructure that you or your
+company operate, rather than through Aglit's hosted service.
+
+
+3. License grant
+
+Subject to your compliance with this license, Aglit grants you a limited,
+non-exclusive, non-transferable, non-sublicensable, revocable, worldwide
+license to:
+
+3.1 Read and audit. View, read and inspect the source code of the Enterprise
+    Software.
+
+3.2 Develop and evaluate. Copy and modify the Enterprise Software and run it
+    in a non-production environment, solely to develop, test and contribute
+    to Aglit software, and to evaluate whether to buy a subscription.
+
+3.3 Free tier. Use the Enterprise Software in production, free of charge, for
+    one (1) person on up to five (5) devices, provided no other person on the
+    same team uses it. The free tier applies equally to Aglit's hosted
+    service and to self-hosted installations.
+
+3.4 Team trial. When a second person joins your team or installation, use
+    the Enterprise Software in production for all members of that team for
+    thirty (30) days from the date the second person joins (the "trial
+    period"). One trial period is available per team or company unless Aglit
+    agrees otherwise in writing. The trial applies equally to the hosted
+    service and to self-hosted installations.
+
+3.5 Paid use. After the trial period, and whenever more than one person or
+    more than five devices use the Enterprise Software, use it in production
+    only under a current subscription (hosted) or a valid license key
+    (self-hosted), and only for the number of seats it covers. Every person
+    who uses the Enterprise Software or its features needs a seat.
+
+
+4. Restrictions
+
+Except as expressly permitted in section 3 or in a written agreement with
+Aglit, you may not:
+
+4.1 distribute, sublicense, sell, rent, lease or otherwise make available the
+    Enterprise Software, or any modified version of it, in source or binary
+    form, to any third party, including as part of another product;
+
+4.2 provide the Enterprise Software, or a substantial set of its features, to
+    third parties as a hosted, managed or software-as-a-service offering;
+
+4.3 move, change, disable or circumvent any license key, seat count, device
+    limit, trial limit or other licensing check, or remove or obscure any
+    functionality such checks protect;
+
+4.4 alter, remove or obscure any licensing, copyright or other notice of
+    Aglit;
+
+4.5 copy the Enterprise Software, or substantial portions of it, into code
+    licensed under any other license, including the Aglit License or Apache-2.0
+    parts of the repository; or
+
+4.6 use the Enterprise Software in production beyond the free tier, trial
+    period or seats to which you are entitled.
+
+
+5. Modifications and contributions
+
+Aglit retains all right, title and interest in the Enterprise Software. You
+own the copyright in your own modifications, but you may use them with the
+Enterprise Software only as this license permits. Contributions to the
+Enterprise Software are accepted only under the Aglit Contributor License
+Agreement (CLA.md).
+
+
+6. Third-party components
+
+Third-party components included with the Enterprise Software are governed by
+their own licenses. Nothing in this license limits your rights under them.
+
+
+7. Fees and audit
+
+Fees are set out in your subscription or order form. Aglit may, by written
+request given at least thirty (30) days in advance and no more than once in
+any twelve-month period, ask you to confirm in writing the number of persons
+and devices using the Enterprise Software, with reasonable supporting
+records. If the confirmation shows use beyond your entitlement, you will buy
+the additional seats needed at Aglit's then-current prices.
+
+
+8. Patents
+
+Aglit grants you a license, under any patent claims Aglit can license, to use
+the Enterprise Software as permitted by section 3. This license does not cover
+patent claims infringed by your modifications or additions. If you or your
+company make any written claim that Aglit software infringes or contributes
+to infringement of any patent, your patent license ends immediately.
+
+
+9. Termination
+
+If you use the Enterprise Software in violation of this license, that use is
+not licensed and your licenses terminate automatically. If Aglit notifies you
+of a violation of section 3 or 4.6 and you cease it within thirty (30) days,
+your licenses are reinstated retroactively. Violations of sections 4.1
+through 4.5 cannot be cured in this way. When your subscription or license
+key ends, your right to use the Enterprise Software in production beyond the
+free tier ends. On termination, stop the unlicensed use and delete copies
+this license no longer permits you to keep. Sections 4 through 12 survive.
+
+
+10. Trademarks
+
+This license grants no rights to the Aglit(TM) name or logo, which are
+trademarks of Aglit AI, Inc. See TRADEMARKS.md.
+
+
+11. Disclaimer and limitation of liability
+
+AS FAR AS THE LAW ALLOWS, THE ENTERPRISE SOFTWARE IS PROVIDED "AS IS",
+WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, TITLE AND
+NON-INFRINGEMENT. TO THE MAXIMUM EXTENT PERMITTED BY LAW, AGLIT AND ITS
+LICENSORS ARE NOT LIABLE FOR ANY INDIRECT, INCIDENTAL, SPECIAL,
+CONSEQUENTIAL OR PUNITIVE DAMAGES, OR FOR LOSS OF DATA, PROFITS OR REVENUE,
+AND AGLIT'S TOTAL LIABILITY UNDER THIS LICENSE IS LIMITED TO THE FEES YOU
+PAID FOR THE ENTERPRISE SOFTWARE IN THE TWELVE (12) MONTHS BEFORE THE EVENT
+GIVING RISE TO THE CLAIM. Nothing in this license limits liability that
+cannot be limited under applicable law.
+
+
+12. General
+
+A signed agreement or order form with Aglit that covers the Enterprise
+Software controls over this license where they conflict. This license is
+governed by the laws of the State of California, excluding its
+conflict-of-laws rules. The state and federal courts located in San
+Francisco County, California have exclusive jurisdiction over any dispute
+arising out of this license, and you and Aglit consent to their personal
+jurisdiction, except where applicable consumer law gives you the right to
+bring a claim in your place of residence. If any provision is held
+unenforceable, the rest remains in effect. All rights not expressly granted
+are reserved.
+
+Seats, self-host license keys and licensing questions: licensing@aglit.ai

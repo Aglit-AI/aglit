@@ -2,7 +2,7 @@
   "name": "@aglit-ai/provider-spi-typescript",
   "version": "0.1.0",
   "description": "Provider SPI types and base class (TypeScript) for Aglit custom model providers",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "type": "module",
   "main": "src/index.ts",
   "types": "src/index.ts",
@@ -10,7 +10,8 @@
     "generated",
     "src",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "NOTICE"
   ],
   "repository": {
     "type": "git",

@@ -2,9 +2,9 @@
   "name": "@aglit-ai/model-spi",
   "version": "1.0.0",
   "description": "Aglit Model SPI - Service Provider Interface for pluggable AI models",
+  "license": "Apache-2.0",
   "main": "src/index.ts",
   "types": "src/index.ts",
-  "license": "MIT",
   "keywords": [
     "aglit",
     "model",
@@ -17,6 +17,8 @@
   ],
   "files": [
     "src",
-    "examples"
+    "examples",
+    "LICENSE",
+    "NOTICE"
   ]
 }

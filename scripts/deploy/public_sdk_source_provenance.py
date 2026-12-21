@@ -37,9 +37,14 @@ _PACKET_SHA256 = '3cdaf3d48ce1ca97ce1fe23f687bd22307252cc931f668a3120807ac3f7b2e
 # decide admission; this only bounds what is read.
 _MAX_BYTES = 65536
 _MESSAGE = 'public-sdk-source-proof-unavailable'
-# Reviewed license from 50ed14f4376a. The notice is public, and the license
-# itself must match the exact release Git blob before masking its address.
-_REVIEWED_LICENSE_SHA256 = '04ff615ac5457e2851a14d578e371f6f1b0194aeea69209812b9e2ca00e2a698'
+# Reviewed SDK licenses as (bytes, sha256): the Aglit License from 50ed14f4376a,
+# whose sales notice is public, and the Apache License 2.0 text from apache.org
+# that replaced it (no addresses). A license must match the exact release Git
+# blob before its address is masked.
+_REVIEWED_LICENSES = (
+    (6932, '04ff615ac5457e2851a14d578e371f6f1b0194aeea69209812b9e2ca00e2a698'),
+    (11358, 'cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30'),
+)
 _LICENSE_NOTICE = b'For licensing, contact sales@aglit.ai.'
 
 
@@ -102,7 +107,7 @@ def applies(name, platform):
 
 
 def reviewed_license(body):
-    return len(body) == 6932 and _sha(body) == _REVIEWED_LICENSE_SHA256
+    return (len(body), _sha(body)) in _REVIEWED_LICENSES
 
 
 def reviewed_license_contact(body, start, end):

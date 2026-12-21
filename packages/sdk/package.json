@@ -3,8 +3,8 @@
   "version": "0.1.11",
   "private": false,
   "description": "Aglit AI SDK helpers + OpenAPI-driven client generation entrypoints",
+  "license": "Apache-2.0",
   "author": "Aglit AI <support@aglit.ai>",
-  "license": "SEE LICENSE IN LICENSE",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "type": "commonjs",
@@ -16,7 +16,8 @@
     "README.md",
     "LICENSE",
     "examples/*.js",
-    "examples/site-game.ts"
+    "examples/site-game.ts",
+    "NOTICE"
   ],
   "scripts": {
     "prebuild": "node ../../scripts/deploy/package-build-dependencies.cjs && node ../../scripts/sync/sync-api-types.js && node ../../scripts/sync/sync-public-api-types.js && node ../../scripts/sync/sync-runtime-api.js && node ../../scripts/sync/sync-agent-interface.js && node ../../scripts/sync/sync-tool-interface.js",

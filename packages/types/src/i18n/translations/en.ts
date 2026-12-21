@@ -5471,9 +5471,9 @@ export const en = {
               body: 'By accepting these Terms or using Aglit after receiving notice of them, you agree to these Terms. If you accept for an organization, you represent that you can bind it. A signed agreement with Aglit controls where it expressly covers the same services and conflicts with these Terms.',
             },
             license: {
-              title: '2. Aglit License and accounts',
-              fullText: 'Read the Aglit License',
-              body: 'The Aglit License grants limited rights to use covered first-party software. Use official apps and the CLI within your plan, device permissions and written agreements. Each account is for one named person. Each person who needs paid access must have their own assigned seat or subscription under the applicable plan or written agreement. Keep credentials private and use only accounts, devices and data you are authorized to access. The SDK has separate commercial-use conditions under the Aglit License. Production or other commercial self-hosting requires a written license from Aglit. Third-party software and model providers are governed by their own terms.',
+              title: '2. Licenses and accounts',
+              fullText: 'Read the license',
+              body: 'Aglit’s core software is licensed under the Aglit License. The CLI and SDK are licensed under the Apache License 2.0. Team features are licensed under the Aglit Enterprise License: free for one person on up to five devices, including self-hosted, with a 30-day trial when a second person joins, then a paid seat for each person, through a subscription or a self-host license key. AI agents and automations count toward the person or team that directs them. Each account is for one named person. Keep credentials private and use only accounts, devices and data you are authorized to access. Third-party software and model providers are governed by their own terms.',
             },
             billing: {
               title: '3. Plans and billing',
@@ -5509,7 +5509,7 @@ export const en = {
               title: '6. Limitation of Liability',
               body: 'To the maximum extent permitted by law, Aglit, its affiliates and its licensors have no liability to you for damages or losses arising out of or relating to the software, services or these Terms.',
               excludedDamages: 'Independently of that exclusion, to the maximum extent permitted by law, Aglit, its affiliates and its licensors are not liable for incidental, consequential, indirect, special, exemplary or punitive damages, or for loss of data, profits or revenue, business interruption, or the costs of restoring data or obtaining substitute services.',
-              aggregateLimit: 'To the extent any monetary liability remains and a cap is permitted by law, the combined total for Aglit, its affiliates and licensors across all related claims under these Terms and the Aglit License is capped at the fees you actually paid for the affected software or service in the 12 months before the first event giving rise to the claim. The cap has no minimum amount.',
+              aggregateLimit: 'To the extent any monetary liability remains and a cap is permitted by law, the combined total for Aglit, its affiliates and licensors across all related claims under these Terms and the Aglit Enterprise License is capped at the fees you actually paid for the affected software or service in the 12 months before the first event giving rise to the claim. The cap has no minimum amount.',
               applicability: 'These protections apply across legal theories, including contract, tort (including ordinary negligence), and statutory claims, even if Aglit was advised of the potential loss or a limited remedy fails of its essential purpose. Each protection applies independently to the extent permitted by law.',
             },
             mandatoryRights: {

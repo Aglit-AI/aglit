@@ -1,6 +1,7 @@
 {
   "name": "@aglit-ai/mobile-app",
   "version": "1.4.16331",
+  "license": "SEE LICENSE IN LICENSE",
   "private": true,
   "main": "./index.js",
   "expo": {

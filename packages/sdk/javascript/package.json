@@ -2,13 +2,14 @@
   "name": "@aglit-ai/sdk-javascript",
   "version": "0.1.6",
   "description": "Generated JavaScript client for the Aglit AI APIs",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "type": "module",
   "main": "generated/desktop/index.js",
   "files": [
     "generated",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "NOTICE"
   ],
   "repository": {
     "type": "git",
