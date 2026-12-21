@@ -35,7 +35,7 @@ if [ -f "$CREDENTIALS_FILE" ]; then
 fi
 
 echo -e "${BLUE}This setup requires:${NC}"
-echo "1. Chrome Web Store developer account (allen@aglit.ai)"
+echo "1. Chrome Web Store developer account"
 echo "2. Google Cloud Console project with Chrome Web Store API enabled"
 echo "3. OAuth 2.0 Client ID and Secret"
 echo ""

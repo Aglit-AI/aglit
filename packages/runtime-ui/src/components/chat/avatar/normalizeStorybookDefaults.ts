@@ -10,6 +10,8 @@ export function normalizeStorybookDefaults(
     state = { ...state, background: structuredClone(defaults.background) };
   }
   if (configured === false) return structuredClone(defaults);
+  // The bundled original VRM preset was removed; a saved selection falls back to the default avatar.
+  if (state.avatar.url === '/models/aglit-original.vrm') return { ...state, avatar: structuredClone(defaults.avatar) };
   if (configured === undefined &&
       state.avatar.url === '/models/lucas-transparent-idle-v2.gif' &&
       !state.background.url && state.background.color === '#d8dfd5') {

@@ -72,9 +72,9 @@ const allowlist = {
         tier: 'business',
       };
     }
-    if (key === 'demo-account:allen@aglit.ai') {
+    if (key === 'demo-account:demo-account@example.test') {
       return {
-        email: 'allen@aglit.ai',
+        email: 'demo-account@example.test',
         company: {
           id: 'aglit.ai',
           name: 'Aglit AI',
@@ -144,7 +144,7 @@ const main = async () => {
           Authorization: 'Bearer public-api-user-token',
           'Content-Type': 'application/json',
           Accept: 'text/event-stream',
-          'x-smoke-user-email': 'allen@aglit.ai',
+          'x-smoke-user-email': 'demo-account@example.test',
         },
         body: JSON.stringify({ model: 'codex', input: 'hello from demo', stream: true }),
       }),

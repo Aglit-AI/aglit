@@ -34,7 +34,6 @@ export const STORYBOOK_AVATAR_PRESETS: readonly AvatarAsset[] = [
   { name: 'Lucas · female', format: 'gif', url: '/models/lucas-female-idle-v5.gif', states: LUCAS_FEMALE_STATES, mouth: { x: 44.4, y: 34.8, width: 7, height: 2.2 } },
   { name: 'Lucas · animated sprite', format: 'image', url: '/models/lucas-transparent-sheet-v2.png', spriteSheet: { columns: 2, rows: 1, idleFrame: 0, blinkFrames: [1] }, mouth: { x: 52.7, y: 68.1, width: 6, height: 3 } },
   { name: 'Lucas · portrait', format: 'image', url: '/models/lucas-transparent-v2.png', mouth: { x: 52.7, y: 68.1, width: 6, height: 3 } },
-  { name: 'Lucas · original VRM', format: 'vrm', url: '/models/aglit-original.vrm' },
 ];
 export const DEFAULT_STORYBOOK: StorybookSettings = { version: 1, avatar: { ...STORYBOOK_AVATAR_PRESETS[0] }, background: { color: '#edf4ff', url: '/models/lucas-office-monitor-landscape-v3.png', monitor: { x: 55.6, y: 26.3, width: 40, height: 29 }, character: { x: 13, y: 32, width: 31, height: 62 }, mobile: { url: '/models/lucas-office-monitor-portrait-v3.png', monitor: { x: 46.2, y: 26.8, width: 50, height: 21.8 }, character: { x: 10, y: 43, width: 31, height: 45 } } }, actions: [{ name: 'Happy', motion: 'bounce', durationMs: 1200 }] };
 export type AvatarSpeech = { speaking: boolean; level: number | null; mouth: number };
