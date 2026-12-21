@@ -4,8 +4,9 @@ These scripts mirror the `scripts/vm/linux` workflow and let us spin up a
 repeatable Windows 11 VM for desktop/e2e validation. The VM is based on
 Microsoft's official Windows Dev Environment image, so it initially includes the
 `WindowsDeveloper` user (`Passw0rd!`). For Aglit VM demos, standardize credentials
-to `Aglit VM` / `REDACTED_GUEST_PASSWORD` and use `scripts/vm/windows/set-vm-login.ps1` to
-create/update that local account. Once booted you can install the latest
+to the `Aglit VM` user with the team's guest password and use `scripts/vm/windows/set-vm-login.ps1` to
+create/update that local account (set `AGLIT_WINDOWS_GUEST_PASSWORD` first; the
+password is kept in Apple Passwords / Keychain on Agle, not in this repo). Once booted you can install the latest
 Aglit AI Windows build, launch the desktop app, and run the “example phrases”
 smoke tests from inside the guest.
 
@@ -74,7 +75,7 @@ The runner attaches:
 - Network forwarding for RDP/WinRM plus an SMB share pointing to the repo
 
 Once the VM reaches the login screen, connect with Microsoft Remote Desktop
-(host `localhost:3390`, user `Aglit VM`, password `REDACTED_GUEST_PASSWORD`) and
+(host `localhost:3390`, user `Aglit VM`, password from `AGLIT_WINDOWS_GUEST_PASSWORD`) and
 grant Screen Recording permissions to capture output.
 
 ---
@@ -110,7 +111,7 @@ You can opt into any subset of the switches, e.g. run the script once with
 
 1. **Build/copy the latest Windows artifact** into the repo or the shared folder.
 2. **Boot the VM** via `run-vm.sh`.
-3. **Log in** (`Aglit VM` / `REDACTED_GUEST_PASSWORD`), confirm screen recording is
+3. **Log in** (`Aglit VM` with the guest password), confirm screen recording is
    allowed, and launch `Aglit AI` installer or copy the latest build from the share.
 4. **Start the Aglit backend** (`pnpm dev` or the packaged exe).
 5. **Verify the changed flow in Staging** on the running Windows guest.
@@ -153,6 +154,7 @@ What the script does:
 | `AGLIT_WINDOWS_APP_EXE` | Executable filename inside the install dir (default `Aglit AI.exe`) |
 | `AGLIT_WINDOWS_SMOKE_ARGS` | Arguments passed to the executable (default `--version`) |
 | `AGLIT_WINDOWS_INSTALLER_DEST` | Destination path inside the VM for the copied installer |
+| `AGLIT_WINDOWS_GUEST_PASSWORD` *(required by `set-vm-login.ps1` and `scripts/deploy/restart-managed-windows-guest-app.ps1`)* | Guest password for the `Aglit VM` and managed guest users. No default; the scripts stop with an error when it is unset. The value lives in Apple Passwords / Keychain on Agle and is never committed |
 | `AGLIT_WINDOWS_SMB_USERNAME` / `AGLIT_WINDOWS_SMB_PASSWORD` | Credentials for the QEMU SMB share if your environment requires them |
 
 Adjust these when you need to test alternative install locations, pass extra
