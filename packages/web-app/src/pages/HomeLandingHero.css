@@ -349,14 +349,3 @@
 @media(prefers-reduced-motion:reduce){.home-next-section{transition:none}}
 
 @media(max-width:767px){.home-hero-next{bottom:calc(76px + env(safe-area-inset-bottom))}}
-
-.home-launch-film {
-  width: min(100% - 2rem, 64rem);
-  margin: clamp(28px, 6svh, 72px) auto clamp(20px, 4svh, 48px);
-  overflow: hidden;
-  border: 1px solid #292c34;
-  border-radius: 16px;
-  background: #000;
-  box-shadow: 0 24px 70px rgb(0 0 0 / 28%);
-}
-.home-launch-film iframe { display: block; width: 100%; aspect-ratio: 16 / 9; border: 0; }
