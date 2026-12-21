@@ -325,7 +325,7 @@ function RemoteScopedApp() {
 
   const bootstrapFallback = remote.status === 'needs_2fa' ? (
     <React.Suspense fallback={<StartupPhaseStatus label="Preparing device verification" />}>
-      <RemoteTwoFactorPage onComplete={remote.onTwoFactorComplete} />
+      <RemoteTwoFactorPage onComplete={remote.onTwoFactorComplete} onCancel={remote.onTwoFactorCancel} />
     </React.Suspense>
   ) : (
     <>
