@@ -21,8 +21,28 @@ export function managedImageRequest(body: Buffer): Buffer | null {
     instructions: 'Use the image generation tool once. When a reference is provided edit it as requested.',
     input: [{ role: 'user', content: content.length === 2
       ? [...input, { type: 'input_image', image_url: reference }] : input }],
-    tools: [{ type: 'image_generation' }], tool_choice: 'auto',
+    tools: [{ type: 'image_generation', output_format: 'png' }], tool_choice: 'auto',
   }));
+}
+
+// Only fixed classifications may enter service diagnostics. Never include raw
+// provider messages, request input, partial image data or parsing exceptions.
+export class ImageStreamFailure extends Error {
+  constructor(readonly code: string) { super('Managed image stream failed'); }
+}
+
+function providerFailure(event: any) {
+  const error = event.response?.error ?? event.error ?? event;
+  const code = error?.code ?? error?.type;
+  const known = ['invalid_request_error', 'invalid_value', 'unsupported_value',
+    'unsupported_parameter', 'model_not_found', 'model_not_supported', 'access_denied',
+    'permission_denied', 'insufficient_quota', 'rate_limit_exceeded', 'usage_limit_reached',
+    'content_policy_violation', 'image_generation_user_error', 'server_error'];
+  const field = typeof error?.param === 'string' ? error.param.split(/[.[]/)[0] : '';
+  const parameter = ['model', 'tools', 'tool_choice', 'input', 'instructions', 'stream',
+    'reasoning', 'store'].includes(field) ? '_' + field : '';
+  const reason = known.includes(code) ? code : event.type === 'response.incomplete' ? 'incomplete' : 'rejected';
+  return new ImageStreamFailure('image_' + reason + parameter);
 }
 
 type Item = { type?: string; status?: string; result?: string };
@@ -32,8 +52,10 @@ const completed = (item?: Item) => item?.type === 'image_generation_call' &&
 // Some streams put the PNG only on output_item.done. Never release a partial
 // image or repeat a completed generation when a terminal event lacks the PNG.
 export async function collectManagedImage(upstream: Response, signal: AbortSignal) {
-  if (!upstream.body || !upstream.headers.get('content-type')?.includes('text/event-stream'))
-    throw Error('Expected a Codex event stream');
+  if (!upstream.body || !upstream.headers.get('content-type')?.includes('text/event-stream')) {
+    await upstream.body?.cancel().catch(() => {});
+    throw new ImageStreamFailure('image_not_event_stream');
+  }
   const reader = upstream.body.getReader();
   const cancel = () => { void reader.cancel().catch(() => {}); };
   signal.addEventListener('abort', cancel, { once: true });
@@ -45,26 +67,32 @@ export async function collectManagedImage(upstream: Response, signal: AbortSigna
     while (true) {
       signal.throwIfAborted();
       const chunk = await reader.read();
-      if (chunk.done) break;
-      bytes += chunk.value.byteLength;
-      if (bytes > 64 * 1024 * 1024) throw Error('Image stream exceeded limit');
-      pending += decoder.decode(chunk.value, { stream: true });
+      if (chunk.done && !pending.trim()) break;
+      bytes += chunk.value?.byteLength ?? 0;
+      if (bytes > 64 * 1024 * 1024) throw new ImageStreamFailure('image_stream_limit');
+      pending += chunk.done ? decoder.decode() + '\n\n' : decoder.decode(chunk.value, { stream: true });
       const frames = pending.split(/\r?\n\r?\n/);
       pending = frames.pop()!;
       for (const frame of frames) {
         const data = frame.split(/\r?\n/).filter(line => line.startsWith('data:'))
           .map(line => line.slice(5).trimStart()).join('\n');
         if (!data || data === '[DONE]') continue;
-        const event = JSON.parse(data);
+        let event;
+        try { event = JSON.parse(data); }
+        catch { throw new ImageStreamFailure('image_invalid_event_json'); }
+        if (['error', 'response.failed', 'response.incomplete'].includes(event?.type) ||
+            event?.response?.status === 'failed') throw providerFailure(event);
+        if (!event?.type) continue;
         if (event.type === 'response.output_item.done' && completed(event.item)) image = event.item;
-        if (event.type !== 'response.completed' || event.response?.status !== 'completed') continue;
+        if (!['response.completed', 'response.done'].includes(event.type)) continue;
+        if (event.response?.status !== 'completed') throw new ImageStreamFailure('image_terminal_status');
         const response = event.response;
         if (Array.isArray(response.output)) image = response.output.find(completed) ?? image;
         return { status: 'completed', usage: response.usage,
           output: image ? [{ type: 'image_generation_call', status: 'completed', result: image.result }] : [] };
       }
     }
-    throw Error('Incomplete image stream');
+    throw new ImageStreamFailure('image_stream_truncated');
   } finally {
     signal.removeEventListener('abort', cancel);
     await reader.cancel().catch(() => {});
