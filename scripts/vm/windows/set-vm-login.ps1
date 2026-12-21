@@ -5,10 +5,14 @@ param(
   [string]$AdminUser = 'WindowsDeveloper',
   [string]$AdminPassword = 'Passw0rd!',
   [string]$TargetUser = 'Aglit VM',
-  [string]$TargetPassword = 'REDACTED_GUEST_PASSWORD'
+  [string]$TargetPassword = $env:AGLIT_WINDOWS_GUEST_PASSWORD
 )
 
 $ErrorActionPreference = 'Stop'
+
+if ([string]::IsNullOrEmpty($TargetPassword)) {
+  throw 'Set AGLIT_WINDOWS_GUEST_PASSWORD (or pass -TargetPassword) to the Aglit VM guest password. It is stored in Apple Passwords / Keychain on Agle; see scripts/vm/windows/README.md.'
+}
 
 function New-Credential([string]$User, [string]$Password) {
   $secure = ConvertTo-SecureString $Password -AsPlainText -Force
