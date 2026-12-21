@@ -4,6 +4,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { ArrowLeft, Check, Copy, Terminal } from 'lucide-react';
 import cliGuide from '../../../cli/README.md?raw';
 import selfHostingGuide from '../content/selfHosting.md?raw';
+import { openSourceGuide } from '../content/openSource';
 import aglitWordmark from '../../../runtime-ui/src/components/aglit/aglit-wordmark.svg?inline';
 import { HorizontalScrollbar } from '../../../runtime-ui/src/components/shared/HorizontalScrollbar';
 
@@ -24,7 +25,7 @@ function guideImageUrl(src: string | undefined) {
   return name ? guideImages[`../../../cli/docs/${name}`] ?? src : src;
 }
 
-const guide = `${cliGuide.trimEnd().replace(/^## Self hosting$/m, '## Self-hosting')}\n\n${selfHostingGuide}`;
+const guide = `${cliGuide.trimEnd().replace(/^## Self hosting$/m, '## Self-hosting')}\n\n${selfHostingGuide}${openSourceGuide}`;
 
 type DocSection = { id: string; label: string; topics: { id: string; label: string }[] };
 

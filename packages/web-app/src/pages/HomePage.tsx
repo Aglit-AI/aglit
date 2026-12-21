@@ -39,6 +39,7 @@ import './HomeLandingHero.css';
 import './HomeAppearance.css';
 import aglitWordmark from '../../../runtime-ui/src/components/aglit/aglit-wordmark.svg?inline';
 import { cliSetup, homeMarketing, webMarketingHeadline } from '../content/marketingSeo';
+import { HomeOpenSource } from './HomeOpenSource';
 import { HomeSectionDepth } from './HomeSectionDepth';
 import { HomeHeroInstallCommand, HomeHeroNavigation, HomeLaunchFilm, HomeNextSection, SetupDownloadLink } from '../components/HomeHeroActions';
 import {
@@ -1885,6 +1886,8 @@ function MarketingHomePage() {
         <HomeLaunchFilm />
 
         <Suspense fallback={null}><HomeProductTour onRequestDemo={() => openRequestDemoFlow('demo')} /></Suspense>
+
+        <HomeOpenSource />
 
         <section id="try-aglit" aria-labelledby="try-aglit-title" className="w-full max-w-6xl px-4 pb-20 pt-10 sm:px-6">
           <h2 id="try-aglit-title" className="home-try-title">Put your first virtual employee to work.</h2>

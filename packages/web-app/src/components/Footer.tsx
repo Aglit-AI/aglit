@@ -1,5 +1,6 @@
 import { WEBSITE_ORIGIN } from '../config';
 import { SOCIAL_LINKS } from '@aglit-ai/types';
+import { showOpenSource } from '../content/openSource';
 
 import { useTypedTranslation } from '../i18n';
 
@@ -8,7 +9,7 @@ type FooterProps = {
   homepage?: boolean;
 };
 
-function SocialBrandIcon({ linkKey }: { linkKey: string }) {
+export function SocialBrandIcon({ linkKey }: { linkKey: string }) {
   switch (linkKey) {
     case 'github':
       return (
@@ -82,7 +83,7 @@ export function Footer({ fixed = false, homepage = false }: FooterProps) {
           </p>
 
           <div className="flex items-center justify-center gap-2">
-            {SOCIAL_LINKS.map(link => (
+            {SOCIAL_LINKS.filter(link => link.key !== 'github' || showOpenSource).map(link => (
               <a
                 key={link.key}
                 href={link.url}

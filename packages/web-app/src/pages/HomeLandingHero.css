@@ -298,7 +298,8 @@
   .home-hero-navigation {
     display: grid;
     width: min(100%, 29rem);
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-columns: minmax(0, 1fr);
+    grid-auto-flow: column;
     gap: 8px;
     justify-self: center;
   }
