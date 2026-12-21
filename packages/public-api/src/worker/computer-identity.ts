@@ -1,4 +1,4 @@
-import { transferredEnrollment, transferredEnrollments } from './team-access-catalog';
+import { teamsForDevice, teamsForEnrolledDevice, transferredEnrollment, transferredEnrollments } from './team-access-catalog';
 import { MAX_ENROLLMENT_CHECK_BATCH } from './team-access-catalog-shared';
 import type { TeamAccessEnv } from './team-access-state';
 import type { KVNamespace } from '@cloudflare/workers-types';
@@ -57,6 +57,14 @@ export async function enrolledComputerIdentity(env: ComputerIdentityEnv, deviceI
   if (identity && env.TEAM_ACCESS_STATE &&
       await transferredEnrollment(env, identity.ownerUserId, deviceId, identity.publicKeyFingerprint)) return;
   return identity;
+}
+
+/** The same identity check as `enrolledComputerIdentity`, with the computer's teams from the same directory call. */
+export async function enrolledComputerIdentityAndTeams(env: ComputerIdentityEnv, deviceId: string, options: IdentityOptions = {}) {
+  const identity = await readComputerIdentity(env, deviceId, options);
+  if (!identity || !env.TEAM_ACCESS_STATE) return { identity, teams: await teamsForDevice(env, deviceId) };
+  const { teams, blocked } = await teamsForEnrolledDevice(env, identity);
+  return { identity: blocked ? undefined : identity, teams };
 }
 
 /** Keep the original order and check every present identity in a fresh, bounded batch. */

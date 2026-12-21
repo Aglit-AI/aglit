@@ -1,5 +1,4 @@
-import { enrolledComputerIdentities, enrolledComputerIdentity, type ComputerIdentityEnv } from './computer-identity';
-import { teamsForDevice } from './team-access-catalog';
+import { enrolledComputerIdentities, enrolledComputerIdentityAndTeams, type ComputerIdentityEnv } from './computer-identity';
 import { teamEnrollmentOwner } from './team-access-catalog-shared';
 import type { TeamAccessEnv } from './team-access-state';
 import { authorizedDevicesInTeam } from './remote-access/team-device-access';
@@ -10,7 +9,7 @@ export type EnrolledTeamEnv = TeamAccessEnv & ComputerIdentityEnv;
 export async function enrolledTeamForDevice(
   env: EnrolledTeamEnv, deviceId: string, scope?: { targetDeviceId: string; maxKeys?: number }
 ) {
-  const [teams, source] = await Promise.all([teamsForDevice(env, deviceId), enrolledComputerIdentity(env, deviceId)]);
+  const { teams, identity: source } = await enrolledComputerIdentityAndTeams(env, deviceId);
   if (!teams.length) return;
   if (teams.length !== 1) throw new Error('Employee team is ambiguous');
   const team = teams[0];

@@ -12,6 +12,10 @@ import { hasLiveRemoteResponses } from './live-remote-responses';
 // Registered member sessions and open streams still need reconciliation until they
 // receive removal events. Fresh member enrollment also catches up before admission.
 const RECONCILE_INTERVAL_MS = 2 * 60_000;
+// While a member's stream, open response or pairing is live the check runs sooner, but
+// not on every 5 s maintenance tick: each read costs the account server several
+// authoritative lookups. Admission of a new member session reconciles by itself.
+const PROMPT_RECONCILE_INTERVAL_MS = 30_000;
 const RETRY_AFTER_FAILURE_MS = 60_000;
 const namespace = 'security/team-member-removals';
 const cutoffNamespace = 'security/team-member-removal-cutoffs';
@@ -19,7 +23,7 @@ type Applied = Record<string, string>;
 type Cutoffs = Record<string, number>;
 // The owner hint only selects the refresh cadence. Always resolve the current
 // signed roster again before applying a cutoff.
-type Refresh = { nextAt: number; ownerHint?: string; retryAt?: number; running?: Promise<number> };
+type Refresh = { nextAt: number; promptAt?: number; ownerHint?: string; retryAt?: number; running?: Promise<number> };
 const state = new WeakMap<FileStorageManager, Refresh>();
 type RemovalRead = { scope: string; pending: Promise<number> };
 const removalReads = new WeakMap<FileStorageManager, Map<string, RemovalRead>>();
@@ -125,9 +129,9 @@ export function reconcileRemovedTeamMembersWhenDue(storage: FileStorageManager, 
       const { hasActiveRemoteDesktopViewers } = await import('../core/desktop/remote-desktop-webrtc-service');
       // A stream or a pending pairing can start during the idle interval.
       // Use the existing maintenance tick until the stream or challenge ends.
-      const needsPromptRefresh = (owner?: string) =>
+      const needsPromptRefresh = (owner?: string) => Date.now() >= (current.promptAt ?? 0) && (
         hasLiveRemoteResponses(owner) || sessions.hasPendingClientApproval(owner) ||
-        hasActiveRemoteDesktopViewers(owner);
+        hasActiveRemoteDesktopViewers(owner));
       // A partially completed cleanup may have removed its last visible session.
       // Retry it even when there is no longer a viewer to trigger the check.
       const retry = current.retryAt !== undefined;
@@ -145,6 +149,7 @@ export function reconcileRemovedTeamMembersWhenDue(storage: FileStorageManager, 
       current.ownerHint = team?.account?.trim().toLowerCase();
       const count = team ? await reconcileRemovedTeamMembers(storage, id, sessions, team) : 0;
       current.nextAt = Date.now() + RECONCILE_INTERVAL_MS;
+      current.promptAt = Date.now() + PROMPT_RECONCILE_INTERVAL_MS;
       current.retryAt = undefined;
       return count;
     } catch (error) {

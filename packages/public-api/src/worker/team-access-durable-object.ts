@@ -109,6 +109,13 @@ export class TeamAccessDurableObject extends DurableObject {
   transferredEnrollment(ownerId: string, deviceId: string, fingerprint: string) {
     return this.accountDirectory.transferredEnrollment(ownerId, deviceId, fingerprint);
   }
+  /** The computer's teams and its transfer check in one call, for device-signed requests. */
+  async deviceEnrollment(deviceId: string, ownerId: string, fingerprint: string) {
+    if (typeof deviceId !== 'string' || !deviceId || typeof ownerId !== 'string' || !ownerId ||
+        typeof fingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(fingerprint)) throw Error('Invalid enrollment check');
+    const blocked = this.accountDirectory.transferredEnrollment(ownerId, deviceId, fingerprint);
+    return { teams: await this.accountDirectory.run({ action: 'device', deviceId }), blocked };
+  }
   async alarm() {
     const record = await this.ctx.storage.get<{ teamId: string; actor: { userId: string; email: string } }>('pending-directory-retirement');
     if (!record) return;
