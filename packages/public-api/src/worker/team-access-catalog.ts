@@ -40,6 +40,29 @@ export function transferredEnrollment(env: TeamAccessEnv, ownerId: string, devic
     () => accountDirectoryStub(env).transferredEnrollment(ownerId, deviceId, fingerprint));
 }
 
+/** A signed computer's teams plus its transfer check, read fresh in one directory call.
+ * The check joins the request's shared checks, so later lookups in the same request reuse it. */
+export async function teamsForEnrolledDevice(env: TeamAccessEnv, identity: EnrollmentIdentityLookup) {
+  let teams: TeamDefinition[] | undefined;
+  const { ownerUserId, deviceId, publicKeyFingerprint } = identity;
+  const blocked = await readTransfer(env, ownerUserId + '\n' + deviceId + '\n' + publicKeyFingerprint, async () => {
+    let result: { teams: TeamDefinition[]; blocked: string | null };
+    try {
+      result = await accountDirectoryStub(env).deviceEnrollment(deviceId, ownerUserId, publicKeyFingerprint);
+    } catch {
+      // A directory still on the previous build during a rolling deploy has no combined
+      // call. The separate reads below fail closed if the directory is really unavailable.
+      return accountDirectoryStub(env).transferredEnrollment(ownerUserId, deviceId, publicKeyFingerprint);
+    }
+    if (!result || !Array.isArray(result.teams) || result.teams.length > 100 ||
+        (result.blocked !== null && (typeof result.blocked !== 'string' || !result.blocked)))
+      throw Error('Invalid device enrollment response');
+    teams = result.teams;
+    return result.blocked;
+  });
+  return { teams: teams ?? await teamsForDevice(env, deviceId), blocked };
+}
+
 export type EnrollmentTransferOperation = {
   action: 'read_enrollment_transfers' | 'read_enrollment_retirements';
   identities: readonly EnrollmentIdentityLookup[];
