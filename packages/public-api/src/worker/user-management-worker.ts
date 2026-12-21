@@ -55,7 +55,8 @@ import type { Context, MiddlewareHandler } from 'hono';
 import { Hono } from 'hono';
 import { infoLog, initializeInfoLogging } from '../core/info-logging';
 import type { GoogleAnalyticsEventsEnv } from '../core/google-analytics-events';
-import { sendServerFunnelEvent, setupSourceParams } from '../core/google-analytics-events';
+import { sendServerFunnelEvent, setupSourceParams, signUpClientParams } from '../core/google-analytics-events';
+import { sendAccountSetupEmail } from './account-setup-email';
 import { pendingAccountStore, UserInformationService } from '../core/services/user-information-service';
 import { withoutAccountTrialPolicy } from '../core/services/account-trial-policy';
 import {
@@ -3532,7 +3533,9 @@ app.post('/auth/email/verify-code', async c => {
         requestBody.signupDeclaration === 'age-and-terms-2026-12-14' ? 'age-and-terms-2026-12-14' : undefined
       );
       user = createResult.user;
-      sendServerFunnelEvent(c, 'sign_up', { method: 'email', on_computer: Boolean(requestBody.computerId) });
+      const onComputer = Boolean(requestBody.computerId);
+      sendServerFunnelEvent(c, 'sign_up', { method: 'email', on_computer: onComputer, ...signUpClientParams(c.req.raw.headers, onComputer) });
+      sendAccountSetupEmail(c, user.email, { onComputer });
     }
 
     const session = await authService.createSession(user, {
@@ -4328,7 +4331,9 @@ app.post('/create-with-oauth', async c => {
         requestBody.signupDeclaration === 'age-and-terms-2026-12-14' ? 'age-and-terms-2026-12-14' : undefined
       );
       user = createResult.user;
-      sendServerFunnelEvent(c, 'sign_up', { method: String(provider), on_computer: Boolean(c.env.__aglitNativeBuiltin?.computerId ?? requestBody.computerId) });
+      const onComputer = Boolean(c.env.__aglitNativeBuiltin?.computerId ?? requestBody.computerId);
+      sendServerFunnelEvent(c, 'sign_up', { method: String(provider), on_computer: onComputer, ...signUpClientParams(c.req.raw.headers, onComputer) });
+      sendAccountSetupEmail(c, user.email, { onComputer });
       infoLog(`✅ [Hono] Created new user via ${provider} OAuth:`, {
         email: user.email,
         id: user.id,

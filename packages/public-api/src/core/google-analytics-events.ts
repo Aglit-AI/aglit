@@ -13,7 +13,7 @@ export interface GoogleAnalyticsEventsEnv {
   GA_MEASUREMENT_PROTOCOL_SECRET?: string;
 }
 
-export type ServerFunnelEvent = 'sign_up' | 'computer_signed_in' | 'computer_registered';
+export type ServerFunnelEvent = 'sign_up' | 'computer_signed_in' | 'computer_registered' | 'setup_email';
 type FunnelParams = Record<string, string | boolean>;
 
 // Who ran `aglit init` on a newly registered computer, so installs that came from
@@ -29,6 +29,20 @@ export function setupSourceParams(headers: { get(name: string): string | null })
   return {
     setup_agent: SETUP_AGENTS.has(agent) ? agent : 'unknown',
     install_source: INSTALL_SOURCES.has(source) ? source : 'unknown',
+  };
+}
+
+// Where an account was created, from the request's user agent: a fixed category, never the
+// agent string. The phone app's native requests carry CFNetwork (iOS) or okhttp (Android).
+export function signUpClientParams(headers: { get(name: string): string | null }, onComputer: boolean): { client_os: string } {
+  const agent = headers.get('user-agent') ?? '';
+  return {
+    client_os: onComputer ? 'computer'
+      : /iPhone|iPad|iPod|CFNetwork/i.test(agent) ? 'ios'
+      : /Android|okhttp/i.test(agent) ? 'android'
+      : /Windows/i.test(agent) ? 'windows'
+      : /Macintosh|Mac OS X/i.test(agent) ? 'mac'
+      : 'other',
   };
 }
 
