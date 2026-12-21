@@ -7,16 +7,16 @@
       "channel": "production",
       "file": "Aglit-Setup.dmg",
       "command": "curl -fsSL https://aglit.ai/install.sh | sh",
-      "bytes": 239929,
-      "sha256": "5f2d0d10d1f6ae0c9faab675a5877350e38441e7b5c44a4445ca47fcf3e9e975"
+      "bytes": 239962,
+      "sha256": "e4f175038cad695226fcaaa8a9a5d65a7f2f3a1f3ac43f1eba376ffae7b21c2c"
     },
     {
       "platform": "mac",
       "channel": "staging",
       "file": "Aglit-Setup-Staging.dmg",
       "command": "curl -fsSL https://staging.aglit.ai/install.sh | sh -s -- staging",
-      "bytes": 269495,
-      "sha256": "a5ca710395e8864145508c470d68038376761ec930e3f16b5d971f35ce9b75af"
+      "bytes": 269571,
+      "sha256": "e19b8cc749921d230055bc97e8e514d7d40dd9f2d72eb64e7bc31ffa38e07387"
     },
     {
       "platform": "windows",
