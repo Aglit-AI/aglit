@@ -3289,6 +3289,14 @@ html[data-aglit-mobile-layout='true'].aglit-mobile-webview-embed:not([data-aglit
   bottom: max(0.25rem, env(safe-area-inset-bottom)) !important;
 }
 
+/* Android WebViews report no CSS safe area, so clear the navigation bar with the
+   inset the native app sends. It is zero while the keyboard is open. */
+html[data-aglit-mobile-layout='true'].aglit-mobile-webview-embed[data-aglit-native-platform='android']:not([data-aglit-mobile-stream-fullscreen='true'])
+  .aglit-new-chat-desktop-frame.has-stream-surface:not(.is-remote-launched-desktop)
+  .aglit-new-chat-composer-dock {
+  bottom: calc(var(--aglit-native-safe-area-bottom, 0px) + 4px) !important;
+}
+
 html[data-aglit-mobile-layout='true'] .aglit-new-chat-composer {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
