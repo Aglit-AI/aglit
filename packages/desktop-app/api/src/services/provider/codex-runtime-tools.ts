@@ -49,7 +49,7 @@ const DEFERRED_TOOL_IDS: ReadonlySet<string> = new Set([
 ]);
 
 export async function createCodexRuntimeTools(employeeId: string, sessionId: string, taskRunIdentity?: Readonly<{taskId:string;runId:string;ownerId:string}>,
-  options: Readonly<{ nativeRead?: boolean }> = {}) {
+  options: Readonly<{ nativeRead?: boolean; managedImageModel?: string }> = {}) {
   const sessionPath = resolveSessionPath(container.resolve<FileStorageManager>('StorageManager'), { employeeId, sessionId });
   // This identity comes only from the provider route's validated durable launch,
   // never the mutable session projection or a model-supplied tool argument.
@@ -107,6 +107,13 @@ export async function createCodexRuntimeTools(employeeId: string, sessionId: str
           frameworkParams: { requiredParams: ['x_aglit_ai_tool_reason'] },
         })) }];
     }) })];
+  // Brokered Codex has no ChatGPT session on the requesting device. Register
+  // an Aglit tool only after the orchestrator admits native image/file access.
+  const managedImageModel = visible.has('p1_file') ? options.managedImageModel : undefined;
+  const imageModule = managedImageModel ? await import('./managed-pool-image') : undefined;
+  const generate = imageModule && managedImageModel ? await imageModule.createManagedImageTool(
+    container.resolve<FileStorageManager>('StorageManager'), employeeId, sessionId, managedImageModel) : undefined;
+  if (imageModule && generate) definitions[0].tools.push(imageModule.managedImageTool);
   const nativeMemoryBackend = await ensureCodexNativeMemoryBackend(
     container.resolve<FileStorageManager>('StorageManager')).catch(() => undefined);
   const nativeMemoryHarness = resolveCodexMemoryHarness(container.resolve<FileStorageManager>('StorageManager').userDataPath);
@@ -117,7 +124,7 @@ export async function createCodexRuntimeTools(employeeId: string, sessionId: str
       codexMemoryAccountOrigin(), owner.ownerId, owner.sessionId ?? null])).digest('hex');
   }
 
-  return { definitions, nativeTaskBinding:taskBinding, nativeMemoryOwnerBinding, ...(nativeMemoryBackend ? { nativeMemoryBackend } : {}), ...(nativeMemoryHarness ? { nativeMemoryHarness } : {}),
+  return { definitions, managedImageModel, nativeTaskBinding:taskBinding, nativeMemoryOwnerBinding, ...(nativeMemoryBackend ? { nativeMemoryBackend } : {}), ...(nativeMemoryHarness ? { nativeMemoryHarness } : {}),
     async execute(name: string, args: Record<string, unknown>, callId: string, signal?: AbortSignal): Promise<CallToolResult> {
       return dispatchToolCall(definitions, 'aglit', name, args, signal ?? new AbortController().signal, async (args, signal) => {
         // This is the same in-process controller as Desktop IPC. It retains generated
@@ -131,6 +138,7 @@ export async function createCodexRuntimeTools(employeeId: string, sessionId: str
           // The run ended while this process was alive: keep the chat working without its task scope.
           if (!current || !['starting','running'].includes(current.state)) context = callerContext;
         }
+        if (generate && name === 'imagegen') return generate(args, callId, signal);
         const response = await nativeToolExecutions.run(context, () => BaseRouter.handleApiRequest({
           method: 'POST', path: `/agents/${encodeURIComponent(employeeId)}/tools/execute`,
           body: { jsonrpc: '2.0', id: callId, method: 'tools/call', params: { name, arguments: args },
