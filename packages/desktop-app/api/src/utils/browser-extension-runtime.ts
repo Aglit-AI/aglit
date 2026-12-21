@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { Worker } from 'node:worker_threads';
 import type * as sourceHost from '../../../../chrome-extension/browser-host.cjs';
 import type { prepare as sourcePrepare } from '../../../../chrome-extension/managed-unpacked.cjs';
 import { PathManager } from './path-manager';
@@ -31,6 +32,28 @@ export function browserExtensionRuntime() {
 }
 
 type Connection = Awaited<ReturnType<typeof sourceHost.resolveConnection>>;
+
+/** One verified read of the registered connection. On Windows the host proves
+ * the directory, record, pipe and Chrome signature with four synchronous
+ * PowerShell runs: 2.5 to 3.6 seconds on Eglit, longer in a VM. On the caller's
+ * thread that froze chats, streams and the relay for every new browser session.
+ * A worker runs the same checks and returns the same result or reason. */
+function readBrowserConnection(host: typeof sourceHost, resources: string, profile: string): Promise<Connection> {
+  if (process.platform !== 'win32') return host.resolveConnection(profile);
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(`
+      const { parentPort, workerData } = require('node:worker_threads');
+      require(workerData.host).resolveConnection(workerData.profile)
+        .then(connection => parentPort.postMessage({ connection }))
+        .catch(error => parentPort.postMessage({ reason: String(error && error.message || error) }));
+    `, { eval: true, workerData: { host: path.join(resources, 'browser-host.cjs'), profile } });
+    const stopped = () => reject(new Error('Browser connection check stopped before it finished.'));
+    worker.once('message', (value: { connection?: Connection; reason?: string }) =>
+      value.connection ? resolve(value.connection) : reject(new Error(value.reason || 'Browser connection unavailable')));
+    worker.once('error', stopped);
+    worker.once('exit', stopped);
+  });
+}
 // On Windows, Chrome can apply a staged Store update before starting the native
 // host. Registration took 49 seconds on a cold start. Wait for the same wake
 // before dispatching the first browser action, without launching Chrome again.
@@ -44,9 +67,9 @@ let browserWakeFailedAt = 0;
  * stays disconnected. Start the registered extension and wait for its host
  * rather than fail the browser call. Calls share one attempt. */
 export async function resolveBrowserConnection(): Promise<Connection> {
-  const { host } = browserExtensionRuntime();
+  const { host, resources } = browserExtensionRuntime();
   const profile = PathManager.getUserDataPath();
-  try { return await host.resolveConnection(profile); }
+  try { return await readBrowserConnection(host, resources, profile); }
   catch (original) {
     const reason = original instanceof Error ? original.message : String(original);
     if (!/^Aglit browser (?:extension is not connected|registration is stale)/.test(reason) ||
@@ -59,7 +82,10 @@ export async function resolveBrowserConnection(): Promise<Connection> {
         for (;;) {
           await new Promise(resolve => setTimeout(resolve, 500));
           try {
-            const connection = await host.resolveConnection(profile);
+            // The native host writes its record last. Until it exists there is
+            // nothing to verify, so the wait costs no process launches.
+            if (!fs.existsSync(path.join(profile, 'open-browser-use', 'connection.json'))) throw original;
+            const connection = await readBrowserConnection(host, resources, profile);
             console.warn('[OpenBrowserUse] Chrome extension connected after start', { waitedMs: Date.now() - started });
             return connection;
           } catch (error) {
