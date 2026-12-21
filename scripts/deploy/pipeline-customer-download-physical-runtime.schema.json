@@ -24,7 +24,7 @@
       "const": "aglit-original-physical-qualification-runtime-v1"
     },
     "physicalHost": {
-      "const": "allens-macbook-pro.tailnet.ts.net"
+      "const": "allens-macbook-pro"
     },
     "hostBinding": {
       "const": "5945f500-1e21-577a-b356-ac3c6654a236"

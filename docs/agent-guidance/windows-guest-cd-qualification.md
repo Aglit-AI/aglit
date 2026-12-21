@@ -11,7 +11,7 @@ The operator queues the existing `resource-release` command for `public-api`,
 `public-worker`, `production`, with `listenerUpdateOnly: true` and the explicit
 `listenerPlatform: win` discriminator. This creates a Windows v3 listener job;
 it cannot publish a Worker. Its original device is Eglit `ecc0ab8810cb1ebf` on
-`allens-windows.tailnet.ts.net`.
+`allens-windows.<tailnet>.ts.net`.
 
 Only an exact-job native claim with `platform: win`,
 `listenerCapability: guarded-windows-listeners-v1`, and the job's exact

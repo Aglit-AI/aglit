@@ -6,7 +6,7 @@ function collectHostBridgeEvidence(input){
  const hash=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
  const closed=(v,keys)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).sort().join(',')===[...keys].sort().join(',');
  const id=v=>typeof v==='string'&&/^[A-Za-z0-9._-]{1,128}$/.test(v);
- if(!closed(input,['deviceId','physicalHost','deviceFingerprint','hostSource','installerSha256','windowsPublisher','windowsUnsignedAdmission','executionIds'])||!/^[a-f0-9]{16}$/.test(input.deviceId)||!/^[a-z0-9-]+\.tailnet\.ts\.net$/.test(input.physicalHost)||![input.deviceFingerprint,input.installerSha256].every(v=>/^[a-f0-9]{64}$/.test(v))||!/^[a-f0-9]{40}$/.test(input.hostSource)||!Array.isArray(input.executionIds)||input.executionIds.length>16||new Set(input.executionIds).size!==input.executionIds.length||input.executionIds.some(v=>!id(v)))throw Error('Closed original host evidence scope required');
+ if(!closed(input,['deviceId','physicalHost','deviceFingerprint','hostSource','installerSha256','windowsPublisher','windowsUnsignedAdmission','executionIds'])||!/^[a-f0-9]{16}$/.test(input.deviceId)||!/^[a-z0-9-]+\.[a-z0-9-]+\.ts\.net$/.test(input.physicalHost)||![input.deviceFingerprint,input.installerSha256].every(v=>/^[a-f0-9]{64}$/.test(v))||!/^[a-f0-9]{40}$/.test(input.hostSource)||!Array.isArray(input.executionIds)||input.executionIds.length>16||new Set(input.executionIds).size!==input.executionIds.length||input.executionIds.some(v=>!id(v)))throw Error('Closed original host evidence scope required');
  const win=process.platform==='win32';
  const brokerClient=String.raw`
 $brokerRoot='C:\ProgramData\Aglit AI Host Controller\managed\vm-inspection-broker'

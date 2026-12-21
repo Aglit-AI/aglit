@@ -1356,7 +1356,7 @@ those features available.
 
 ## October 11 native packaging findings
 
-The trusted Windows builder is `allens-windows.tailnet.ts.net`, logging in as
+The trusted Windows builder is `allens-windows.<tailnet>.ts.net`, logging in as
 `shiki` with the existing SSH key. Native production compilation succeeded at
 `f08584ae81ec5820dde1620233cb1670691b6c71` (5.0.83); NSIS/ZIP packaging follows.
 No Windows publisher certificate or configured signing provider was found. The
@@ -1599,7 +1599,7 @@ Final device promotion and visible Console acceptance are still pending; package
 
 ### Miki final installed acceptance
 
-The final standard Mac ZIP promoted to `deploy-20261011-191604-tahoe-base` on original `miki.tailnet.ts.net` / `tahoe-base`, finishing at `2026-10-12T02:26:57Z`. A guest-local authenticated supervisor read independently confirmed that generation, source `2fc2f165540e82dd4ae2a64094ccc7f034e44fe7`, build `84be673b4562`, main/remote health true, capture ready and persistent publisher ready. The transient SDK refusal during controller preparation resolved; deployment exited zero.
+The final standard Mac ZIP promoted to `deploy-20261011-191604-tahoe-base` on original `miki.<tailnet>.ts.net` / `tahoe-base`, finishing at `2026-10-12T02:26:57Z`. A guest-local authenticated supervisor read independently confirmed that generation, source `2fc2f165540e82dd4ae2a64094ccc7f034e44fe7`, build `84be673b4562`, main/remote health true, capture ready and persistent publisher ready. The transient SDK refusal during controller preparation resolved; deployment exited zero.
 
 The guest-local extension status reports installed/enabled/connected, exact prepared and live version `1.2.67.144`, user scripts enabled and native host present. Authenticated Console was reconnected after promotion: live `1440×900` video advances, the Chrome popup was dismissed visibly, and disposable typing appeared in its address field without submission. The bounded owned acceptance chat (session `795dd4f9-3167-4862-8599-66693649cfcf` on device `9ebc83c5d85d7b0e`) returned a model response, executed `/usr/sbin/system_profiler SPSoftwareDataType`, and reported macOS 26.3 / Demo Mac VM with `MIKI_SHARED_INSTALLER_LOCAL_OK`. Actual terminal output was inspected; the exact owned shell was exited and its UI showed Previous session.
 
@@ -1798,7 +1798,7 @@ Only the stopped, unaccepted source-0876ce092 candidate output on the build VM w
 
 ### Actual Miki installation and fresh native startup
 
-On original physical miki.tailnet.ts.net, the source-fe7fc34bb DMG completed its authenticated private transfer: 1,117,153,240 bytes and matching recorded SHA-256. The single-use Tailnet server stopped, and its owned local transfer capability was removed. The DMG mounted read-only, the app copied into the separate task validation directory, and the mount was detached. Installed identity ai.aglit.desktop / 5.0.84 / fe7fc34bb matched; strict Developer ID signature and Gatekeeper Notarized Developer ID admission passed. Bundled Codex returned codex-cli 0.159.2 and Claude's current wrapper returned 2.1.241 (Claude Code) with disposable empty profiles.
+On original physical miki.<tailnet>.ts.net, the source-fe7fc34bb DMG completed its authenticated private transfer: 1,117,153,240 bytes and matching recorded SHA-256. The single-use Tailnet server stopped, and its owned local transfer capability was removed. The DMG mounted read-only, the app copied into the separate task validation directory, and the mount was detached. Installed identity ai.aglit.desktop / 5.0.84 / fe7fc34bb matched; strict Developer ID signature and Gatekeeper Notarized Developer ID admission passed. Bundled Codex returned codex-cli 0.159.2 and Claude's current wrapper returned 2.1.241 (Claude Code) with disposable empty profiles.
 
 The first added Gemini SDK diagnosis used the wrong unpacked path; it failed MODULE_NOT_FOUND for dist-electron/electron. The actual packaged worker is dist-electron/desktop-app/electron/customer-gemini-worker.js. Correcting only the diagnostic path made actual SDK module startup pass, followed by its expected empty-account failure with no model request. This was a diagnosis error, not an installer code change or provider acceptance. Disposable CLI/SDK profiles were removed.
 

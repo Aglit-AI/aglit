@@ -25,7 +25,26 @@ SOURCE = '77ae6bafebb82efbbe793e6bf634273d673b0f43'
 STATE = '/Users/admin/.aglit-ai/package-cd/state'
 DISPATCH = STATE + '/package-dispatch'
 CONFIG = '/Users/admin/.aglit-ai/package-cd/config.json'
-HOST = 'allens-macbook-pro.tailnet.ts.net'
+
+
+def tailnet_suffix():
+    """Fleet Tailscale MagicDNS suffix: AGLIT_TAILNET_SUFFIX, else `tailscale status --json`."""
+    value = os.environ.get('AGLIT_TAILNET_SUFFIX', '')
+    for cli in ([] if value else ['tailscale', '/Applications/Tailscale.app/Contents/MacOS/Tailscale']):
+        try:
+            value = json.loads(subprocess.run([cli, 'status', '--json'], capture_output=True, text=True,
+                                              timeout=10, check=True).stdout).get('MagicDNSSuffix') or ''
+        except (OSError, ValueError, subprocess.SubprocessError):
+            continue
+        if value:
+            break
+    value = value.strip().strip('.').lower()
+    if not re.fullmatch(r'[a-z0-9-]+\.ts\.net', value):
+        raise SystemExit("Tailnet suffix unavailable: set AGLIT_TAILNET_SUFFIX (<tailnet>.ts.net) or make 'tailscale status --json' work")
+    return value
+
+
+HOST = 'allens-macbook-pro.' + tailnet_suffix()
 HOST_PIN = 'SHA256:I7bbnyyhWvSrbge5M+vTQW8j0z+Y8AWthE3v60c1CDU'
 RSA_PIN = 'f4dc9512bdf3073587e6a932e27072316910847aff34c672cd60f075add023e2'
 OWNERS = ['desktop-app', 'host-app', 'mobile-app', 'model-proxy-service', 'public-api', 'web-app']
@@ -143,7 +162,7 @@ def host_closed():
     config = json.loads(private('/Users/admin/.aglit-ai/pipeline/config.json'))
     device = config.get('devices', {}).get(DEVICE, {})
     need(device.get('physicalHost') == HOST and device.get('physicalHostSshUser') == 'allen'
-         and device.get('vmName') == 'dev-base' and device.get('guestDns') == 'agle.tailnet.ts.net',
+         and device.get('vmName') == 'dev-base' and device.get('guestDns') == 'agle.' + tailnet_suffix(),
          'Original physical-host assignment required')
     pin = config['stateDirectory'] + '/physical-host-capacity-known-hosts'
     parts = private(pin, 4096).decode().strip().split()
@@ -163,8 +182,8 @@ require(stat.S_ISREG(s.st_mode) and s.st_uid==501 and s.st_ino==794874584 and s.
 r=subprocess.run(['/bin/ps','-ww','-axo','pid=,ppid=,command='],capture_output=True,timeout=5,check=True)
 require(len(r.stdout)<2097152 and 0<len(r.stdout.splitlines())<8192)
 require(not any(b'aglit-original-host-capacity-v1' in line and b'6274c588cc041450' in line for line in r.stdout.splitlines()))
-print(json.dumps({'deviceId':'6274c588cc041450','host':'allens-macbook-pro.tailnet.ts.net','diskInode':s.st_ino,'processSha256':hashlib.sha256(r.stdout).hexdigest()}))
-"""
+print(json.dumps({'deviceId':'6274c588cc041450','host':__HOST__,'diskInode':s.st_ino,'processSha256':hashlib.sha256(r.stdout).hexdigest()}))
+""".replace('__HOST__', repr(HOST))
     command = '/usr/bin/python3 -I -B -c ' + shlex.quote('import base64;exec(base64.b64decode(' + repr(base64.b64encode(program.encode()).decode()) + '))')
     arguments = ['/usr/bin/ssh', '-F', '/dev/null', '-T']
     for option in ['BatchMode=yes', 'StrictHostKeyChecking=yes', 'ForwardAgent=no',

@@ -52,7 +52,7 @@ const devices = [
     services: ['ai.aglit.development.runtime', 'ai.aglit.development.renderer-server', 'ai.aglit.development.private-api',
       'ai.aglit.development.private-web', 'ai.aglit.development.tls-gateway', 'ai.aglit.development.follow-mike'],
     watcherService: 'ai.aglit.development.runtime' },
-  { name: 'Mike', host: 'allen@aglit.ai', employee: '7297f2a9-be96-43fc-82ba-1247b3a530f5',
+  { name: 'Mike', get host() { return 'aglit@' + require('../lib/tailnet.cjs').tailnetHost('mike'); }, employee: '7297f2a9-be96-43fc-82ba-1247b3a530f5',
     source: '/Users/aglit/aglit-ai-dev/monorepo', devRoot: '/Users/aglit/.aglit-ai/dev/local/Aglit Computer Use',
     services: ['ai.aglit.development.follower-runtime'], watcherService: 'ai.aglit.development.follower-runtime' },
 ];

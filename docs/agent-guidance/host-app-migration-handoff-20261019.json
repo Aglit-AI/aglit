@@ -101,43 +101,43 @@
     "hostDmgSha256": "8178022166cc7065464f2b68f6d684bd2ee53b48cadbd0ad0cdb3644db0974a8",
     "devices": {
       "Agle": {
-        "physical": "allens-macbook-pro.tailnet.ts.net",
+        "physical": "allens-macbook-pro",
         "deviceId": "6274c588cc041450",
         "hostMainPidAtLastCheck": 79663,
         "canary": "d1336be3-a413-4181-a8e1-312a3d2de8fd",
         "status": "Corrected host ordinary launch ready; original guest healthy; same8 durable work items preserved. Native same-host-app Console control acceptance pending."
       },
       "Miki": {
-        "physical": "miki.tailnet.ts.net",
+        "physical": "miki",
         "hostMainPidAtLastCheck": 22713,
         "canary": "bde07705-a079-4172-8389-7bf6f9a5e75d",
         "status": "Corrected host ordinary launch ready; original guest/held4 preserved. Native Console acceptance pending; existing SSH caller AX denied, CRD unconfigured. No new grants made."
       },
       "Mike": {
-        "physical": "mike.tailnet.ts.net",
+        "physical": "mike",
         "status": "Old host closed; corrected host not installed. C165 service-only controller artifact sealed and returned to original physical Mike; not activated. See mikeService."
       },
       "Eglit": {
-        "physical": "allens-windows.tailnet.ts.net",
+        "physical": "allens-windows",
         "deviceId": "ecc0ab8810cb1ebf",
         "status": "Original Windows native build/command pair updated and qualified. Guest baseline NOT built; corrected host install pending."
       },
       "Brian": {
-        "physical": "brian.tailnet.ts.net",
+        "physical": "brian",
         "deviceId": "591197d57223499c",
         "status": "Original guest and tasks preserved; host production install pending native Mac canary acceptance."
       },
       "Milly": {
-        "physical": "milly.tailnet.ts.net",
+        "physical": "milly",
         "deviceId": "6ff440cb793a8849",
         "status": "Original physical host and held work preserved; host production install pending native Mac canary acceptance."
       },
       "Joe": {
-        "physical": "joe.tailnet.ts.net",
+        "physical": "joe",
         "status": "Original Windows VM/DPAPI credential preserved; host production install awaits Windows canary."
       },
       "Iris": {
-        "physical": "iris.tailnet.ts.net",
+        "physical": "iris",
         "status": "Original Windows VM/DPAPI credential preserved; host production install awaits Windows canary."
       }
     },

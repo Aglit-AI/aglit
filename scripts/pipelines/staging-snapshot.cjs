@@ -8,7 +8,7 @@
 //   node scripts/pipelines/staging-snapshot.cjs [--include-untracked PATH ...] [--dry-run]
 //
 // Then build and publish it to Staging ahead of the queue:
-//   ssh allen@aglit.ai 'node - --source <commit>' < scripts/pipelines/urgent-staging-release.cjs
+//   ssh aglit@mike.<tailnet>.ts.net 'node - --source <commit>' < scripts/pipelines/urgent-staging-release.cjs
 //
 // Which files go in: tracked files whose working copy differs from both HEAD
 // and origin/master (real local edits, including deletions). A file that only
@@ -104,7 +104,9 @@ function main() {
     git(['push', '-q', 'origin', `${commit}:${ref}`]);
     console.log(`\nPushed ${commit} to ${ref.slice('refs/heads/'.length)}.`);
     console.log('Build and publish it to Staging:');
-    console.log(`  ssh allen@aglit.ai 'node - --source ${commit}' < scripts/pipelines/urgent-staging-release.cjs`);
+    let mike = 'mike.<tailnet>.ts.net';
+    try { mike = require('../lib/tailnet.cjs').tailnetHost('mike'); } catch { /* print the placeholder */ }
+    console.log(`  ssh aglit@${mike} 'node - --source ${commit}' < scripts/pipelines/urgent-staging-release.cjs`);
   } finally { fs.rmSync(directory, { recursive: true, force: true }); }
 }
 

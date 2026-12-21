@@ -47,7 +47,7 @@ async function main(){
   const wrongName=invoke('unknown-builder',[],'unknown');assert.notEqual(wrongName.status,0);assert.equal(fs.existsSync(wrongName.stateDirectory),false);
   negative('named-builder',()=>{fs.writeFileSync(manifestFile,JSON.stringify({...manifest,builderSelector:builderName==='brian'?'mike':'brian'}));});
   negative('unknown-named-builder',()=>{fs.writeFileSync(manifestFile,JSON.stringify({...manifest,builderSelector:'unknown'}));});
-  negative('builder-host',()=>{fs.writeFileSync(manifestFile,JSON.stringify({...manifest,builder:{...manifest.builder,host:builderName==='brian'?'mike.tailnet.ts.net':'brian.tailnet.ts.net'}}));});
+  negative('builder-host',()=>{fs.writeFileSync(manifestFile,JSON.stringify({...manifest,builder:{...manifest.builder,host:require('../lib/tailnet.cjs').tailnetHost(builderName==='brian'?'mike':'brian')}}));});
   const policyFile=path.join(builder,'scripts/deploy/public-api-artifact-handoff-policy.cjs'),policyBytes=fs.readFileSync(policyFile),wrongHardware=JSON.parse(JSON.stringify(fixturePolicy));
   (builderName==='brian'?wrongHardware:wrongHardware.builders.mike).hardwareUuid='00000000-0000-0000-0000-000000000000';fs.writeFileSync(policyFile,'module.exports='+JSON.stringify(wrongHardware)+';\n');try{const refused=invoke('wrong-native-hardware');assert.notEqual(refused.status,0);assert.equal(fs.existsSync(path.join(refused.stateDirectory,'artifact-imports')),false);}finally{fs.writeFileSync(policyFile,policyBytes);}
   negative('source',()=>{fs.writeFileSync(manifestFile,JSON.stringify({...manifest,sourceCommit:'0'.repeat(40)}));});

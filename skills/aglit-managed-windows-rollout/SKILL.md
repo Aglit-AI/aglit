@@ -9,9 +9,9 @@ Use this skill for Windows managed-device work. Employee Windows runtimes receiv
 
 ## Hosts
 
-- Current OpenAI Windows host over Tailscale: `ssh allen@aglit.ai`.
+- Current OpenAI Windows host over Tailscale: `ssh aglit@iris.<tailnet>.ts.net`.
 - Current `iris` guest VM: `Aglit-Windows-VM`.
-- Assigned Windows Demo Host and release runner (Allen, November 21, 2026): `allen@aglit.ai` from Agle. Use an isolated native build profile and preserve its existing employee runtime. `allens-windows.tailnet.ts.net` remains an existing trusted development host.
+- Assigned Windows Demo Host and release runner (Allen, November 21, 2026): `allen@joe.<tailnet>.ts.net` from Agle. Use an isolated native build profile and preserve its existing employee runtime. `allens-windows.<tailnet>.ts.net` remains an existing trusted development host.
 - Repo path on trusted Windows build machines: `%USERPROFILE%\\Projects\\aglit-ai`.
 - Continuous sync from Mac to trusted build host: `pnpm run sync:windows` or `pnpm run sync:windows -- --rsync`.
 

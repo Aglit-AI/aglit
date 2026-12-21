@@ -2,11 +2,13 @@
 # Read-only: collects each device's Pipeline state over Tailscale SSH into one report.
 # Run on Agle:  bash scripts/pipelines/collect-fleet-pipeline-state.sh
 # Uses your existing ssh keys/config; BatchMode means it never prompts for passwords.
-# Override hosts: HOSTS="allen@aglit.ai miki.tailnet.ts.net" bash ...
+# Override hosts: HOSTS="aglit@mike.<tailnet>.ts.net miki.<tailnet>.ts.net" bash ...
+# The tailnet suffix comes from scripts/lib/tailnet.sh (AGLIT_TAILNET_SUFFIX or tailscale status).
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
 py="$here/summarize-device-pipeline-state.py"
-tn=tailnet.ts.net
+. "$here/../lib/tailnet.sh"
+if [ -z "${HOSTS:-}" ]; then tn=$(tailnet_suffix) || exit 1; fi
 HOSTS=${HOSTS:-"local aglit@mike.$tn miki.$tn brian.$tn milly.$tn aglit@iris.$tn joe.$tn shiki@eglit.$tn"}
 outdir="$HOME/.aglit-ai/pipelines/fleet-snapshots"; mkdir -p "$outdir"
 out="$outdir/$(date -u +%Y%m%dT%H%M%SZ).txt"

@@ -19,7 +19,7 @@ Preserve every employee VM, identity, accounts and active work on its original r
 
 ## Operator evidence
 
-Original Agle builder allen@aglit.ai is VirtualMac2,1. Original physical Agle is allen@aglit.ai, MacBookPro18,3, dev-base. Original Miki is allen@aglit.ai, MacBookAir10,1, tahoe-base. Windows builder/original Eglit is allen@aglit.ai, Aglit-Windows-VM. Verify registry assignments before mutation.
+Original Agle builder admin@agle.<tailnet>.ts.net is VirtualMac2,1. Original physical Agle is allen@allens-macbook-pro.<tailnet>.ts.net, MacBookPro18,3, dev-base. Original Miki is aglit@miki.<tailnet>.ts.net, MacBookAir10,1, tahoe-base. Windows builder/original Eglit is shiki@allens-windows.<tailnet>.ts.net, Aglit-Windows-VM. Verify registry assignments before mutation.
 
 Builder checkout: /Users/admin/Projects/aglit-task-worktrees/customer-factory-offline-20261015-1c4031f7.
 Signed PIDLock helper: /Users/admin/.aglit-ai/purgeable-artifacts/lifetime-pid-lock-c60db308-07e9-4322-97a9-4c4adfaf99d1; SHA256 a6915233b8af3f41ea13e205266f6da47ed424ac67ca1ecfd04b399d39e4f265.

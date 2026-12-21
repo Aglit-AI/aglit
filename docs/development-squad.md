@@ -37,7 +37,7 @@ development key must match its registry identity. Example for Agle and Mike:
       "origin": "http://127.0.0.1:55318",
       "ssh": {
         "destination": "admin@192.168.64.2",
-        "jump": "allen@aglit.ai",
+        "jump": "aglit@mike.<tailnet>.ts.net",
         "hostKeyAlias": "mike-managed-guest",
         "remotePort": 55218,
         "publicApiPort": 58887,

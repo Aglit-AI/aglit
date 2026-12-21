@@ -3,15 +3,16 @@
 The active authoritative resolver runs on the original Windows controller,
 `DESKTOP-M7SSBMQ`, user `shiki`, hardware UUID
 `89A8789A-A446-7914-AD3D-D843AE4E4089`. Its existing Tailscale node is
-`eglit.tailnet.ts.net`, node ID `4162605987231746`, IPv4 `TAILNET_IP`.
+`eglit.<tailnet>.ts.net`, node ID `4162605987231746` (read its IPv4 with
+`tailscale ip -4 eglit`).
 These are identity checks, not permission to remap another device.
 
 | Setting | Active value |
 | --- | --- |
-| Nameserver | `TAILNET_IP`, UDP and TCP 53 |
+| Nameserver | Eglit's Tailscale IPv4, UDP and TCP 53 |
 | Restricted Tailscale DNS routes | `dev.aglit.ai`, `staging.aglit.ai` |
-| `dev.aglit.ai` apex and wildcard A answer | Brian `TAILNET_IP` |
-| `staging.aglit.ai` apex and wildcard A answer | Milly `TAILNET_IP` |
+| `dev.aglit.ai` apex and wildcard A answer | Brian's Tailscale IPv4 |
+| `staging.aglit.ai` apex and wildcard A answer | Milly's Tailscale IPv4 |
 | Resolver | Official CoreDNS 1.15.0 Windows amd64 |
 | Supervisor | `Aglit Private Environment DNS`, limited current user, hidden, at logon |
 | Private runtime root | `C:/Users/shiki/.aglit-ai/development/private-dns` |
@@ -67,9 +68,10 @@ existing task/action before replacing it. Do not stop unrelated port-53 owners.
 From Agle, actual queries are:
 
 ```sh
-dig @TAILNET_IP dev.aglit.ai A
-dig @TAILNET_IP test.staging.aglit.ai A +tcp
-dig @TAILNET_IP example.com A
+ns=$(/Applications/Tailscale.app/Contents/MacOS/Tailscale ip -4 eglit)
+dig @"$ns" dev.aglit.ai A
+dig @"$ns" test.staging.aglit.ai A +tcp
+dig @"$ns" example.com A
 ```
 
 Require authoritative environment answers with recursion unavailable and the

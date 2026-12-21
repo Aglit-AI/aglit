@@ -62,7 +62,7 @@ try{
  if($fd.Length -lt 1 -or $fd.Length -gt 32768){throw 'Bounded original enrollment required'}
  $memory=[IO.MemoryStream]::new();try{$fd.CopyTo($memory);$bytes=$memory.ToArray()}finally{$memory.Dispose()}
  $record=[Text.Encoding]::UTF8.GetString($bytes)|ConvertFrom-Json
- if((@($record.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'deviceId,hostBinding,kind,originalHostDns,publicKeyFingerprint,registrySha256,runtimeSid,transport,vmId,vmName' -or $record.kind -cne 'aglit-managed-windows-hyperv-enrollment-v1' -or $record.deviceId -cne 'ecc0ab8810cb1ebf' -or $r.deviceId -cne $record.deviceId -or $record.runtimeSid -cne $sid -or $record.vmId -cne '5eb1bdb1-aa98-4a45-ae82-45bbb9dc0691' -or $record.originalHostDns -cne 'allens-windows.tailnet.ts.net' -or $r.physicalHost -cne $record.originalHostDns -or $r.vmName -cne $record.vmName -or $r.deviceFingerprint -cne $record.publicKeyFingerprint){throw 'Exact original enrolled guest required'}
+ if((@($record.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'deviceId,hostBinding,kind,originalHostDns,publicKeyFingerprint,registrySha256,runtimeSid,transport,vmId,vmName' -or $record.kind -cne 'aglit-managed-windows-hyperv-enrollment-v1' -or $record.deviceId -cne 'ecc0ab8810cb1ebf' -or $r.deviceId -cne $record.deviceId -or $record.runtimeSid -cne $sid -or $record.vmId -cne '5eb1bdb1-aa98-4a45-ae82-45bbb9dc0691' -or $record.originalHostDns -cnotmatch '^allens-windows\.[a-z0-9-]+\.ts\.net$' -or $r.physicalHost -cne $record.originalHostDns -or $r.vmName -cne $record.vmName -or $r.deviceFingerprint -cne $record.publicKeyFingerprint){throw 'Exact original enrolled guest required'}
  $b=& { __BROKER__ }
  if($b.power -cne 'running' -or $b.guestAddresses -cnotcontains $record.transport.guestAddress){throw 'Original running VM address required'}
  $t=$record.transport
@@ -121,7 +121,7 @@ function guestCommand(scope,body){
  if(command.length>7900)throw Error('Original local guest bootstrap exceeds native bound');return command;
 }
 async function captureLocalWindowsGuest(deviceId,device){
- if(process.platform!=='win32'||process.arch!=='x64'||deviceId!=='ecc0ab8810cb1ebf'||device.platform!=='win'||device.connection?.transport!=='hyper-v'||device.connection.physicalHost!=='allens-windows.tailnet.ts.net')throw Error('Original local Windows guest required');
+ if(process.platform!=='win32'||process.arch!=='x64'||deviceId!=='ecc0ab8810cb1ebf'||device.platform!=='win'||device.connection?.transport!=='hyper-v'||device.connection.physicalHost!==require('../lib/tailnet.cjs').tailnetHost('allens-windows'))throw Error('Original local Windows guest required');
  const request={deviceId,deviceFingerprint:device.deviceIdentity.publicKeyFingerprint,physicalHost:device.connection.physicalHost,vmName:device.connection.vmName,requesterPid:process.pid};
  const raw=await boundedChild('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(inspect,'utf16le').toString('base64')],{input:JSON.stringify(request),env:env(),timeout:45000,maximum:32768});
  const result=JSON.parse(raw),e=result.enrollment,t=e?.transport;

@@ -9,7 +9,7 @@ failed or that every recovery path is unavailable. Preserve a working registered
 SSH key; do not replace its account with a generic provisioning username.
 
 For Eglit, the registered transport at the October 2026 incident was
-`allen@aglit.ai`, targeting Hyper-V `Aglit-Windows-VM`.
+`shiki@allens-windows.<tailnet>.ts.net`, targeting Hyper-V `Aglit-Windows-VM`.
 Re-resolve the registry before use. Discover its current guest address with
 `Get-VMNetworkAdapter -VMName <registered-vm>`; never persist a dynamic guest IP.
 The app belongs inside that guest, not on the physical host.

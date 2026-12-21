@@ -111,7 +111,7 @@ Plan invocation needs no native commands, SSH, credentials or signing access:
 /usr/bin/python3 -I -S <reviewed-checkout>/scripts/vm/mac/sign-customer-desktop.py --input <owned-public-input>
 ```
 
-Actual signing is confined to original `allen@aglit.ai`, native
+Actual signing is confined to original `admin@agle.<tailnet>.ts.net`, native
 Darwin/arm64, UID=EUID501 and VirtualMac2,1. Use genuine canonical heavy and
 finite leases, serialize1 and priority19. Set only the public relative budget
 `AGLIT_CUSTOMER_DESKTOP_SIGNING_BUDGET_SECONDS` to1..900. The independently

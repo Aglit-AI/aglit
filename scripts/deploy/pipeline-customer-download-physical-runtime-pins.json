@@ -1,7 +1,7 @@
 {
   "version": 1,
   "kind": "aglit-original-physical-qualification-runtime-v1",
-  "physicalHost": "allens-macbook-pro.tailnet.ts.net",
+  "physicalHost": "allens-macbook-pro",
   "hostBinding": "5945f500-1e21-577a-b356-ac3c6654a236",
   "uid": 501,
   "node": {

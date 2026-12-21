@@ -54,7 +54,8 @@
           "const": "6274c588cc041450"
         },
         "physicalHost": {
-          "const": "allens-macbook-pro.tailnet.ts.net"
+          "type": "string",
+          "pattern": "^allens-macbook-pro\\.[a-z0-9-]+\\.ts\\.net$"
         },
         "configurationPath": {
           "type": "string",

@@ -8,7 +8,7 @@ ordinary public Worker release behavior are unchanged.
 
 ## Authority and owner boundaries
 
-The only admitted physical host is `allens-windows.tailnet.ts.net`, original
+The only admitted physical host is `allens-windows.<tailnet>.ts.net`, original
 Eglit device `ecc0ab8810cb1ebf`, physical UUID
 `89a8789a-a446-7914-ad3d-d843ae4e4089`, runtime SID
 `S-1-5-21-1778931381-4266543411-850914771-1001`. These constants constrain an

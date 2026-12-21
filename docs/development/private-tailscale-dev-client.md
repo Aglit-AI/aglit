@@ -322,9 +322,9 @@ device; there is no requirement to run every environment on every device.
 ### Private authoritative DNS
 
 Dev and staging use restricted Tailscale DNS routes to the original Windows
-controller at `TAILNET_IP:53`. CoreDNS binds only that Tailscale address over
+controller at Eglit's Tailscale IPv4, port 53. CoreDNS binds only that Tailscale address over
 UDP and TCP. Its static zones answer Dev/staging apexes and wildcards with Agle's
-`TAILNET_IP`; requests outside those zones receive `REFUSED`. Recursion and
+Tailscale IPv4; requests outside those zones receive `REFUSED`. Recursion and
 query logging are disabled. Existing nameservers, `aglit.app` and production
 routing are preserved. No explicit public Dev/staging A/AAAA records were added;
 public lookups can still inherit the existing `*.aglit.ai` record and therefore

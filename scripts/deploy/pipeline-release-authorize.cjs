@@ -40,12 +40,12 @@ async function authorizeNativeRecovery(){
  const value=JSON.parse(read(file,32768));
  if(Object.keys(value).sort().join(',')!=='configPath,jobId,kind,lease,source,sourceRoot,version'||value.version!==1||value.kind!=='native-pipeline-recovery'||!/^[a-f0-9]{64}$/.test(value.lease)||!/^[a-f0-9-]{36}$/.test(value.jobId)||!/^[a-f0-9]{40}$/.test(value.source))throw Error('Closed native Pipeline repair authorization required');
  const config=JSON.parse(read(value.configPath));
- if(file!==path.join(config.stateDirectory,'native-recovery',value.jobId,'authorization.json')||!path.isAbsolute(value.sourceRoot)||fs.realpathSync(value.sourceRoot)!==value.sourceRoot||config.privateOrigin!=='https://agle.tailnet.ts.net')throw Error('Original native repair profile changed');
+ if(file!==path.join(config.stateDirectory,'native-recovery',value.jobId,'authorization.json')||!path.isAbsolute(value.sourceRoot)||fs.realpathSync(value.sourceRoot)!==value.sourceRoot||config.privateOrigin!=='https://'+require('../lib/tailnet.cjs').tailnetHost('agle'))throw Error('Original native repair profile changed');
  // Node's fetch may discard Host overrides. The original loopback bridge
  // requires this exact virtual host; keep that guard and use native HTTP.
  const result=await new Promise((resolve,reject)=>{
   const body=Buffer.from(JSON.stringify({jobId:value.jobId,source:value.source}));
-  const request=require('node:http').request({hostname:'127.0.0.1',port:18766,path:'/api/pipeline/native-recovery/authorize',method:'POST',headers:{Host:'agle.tailnet.ts.net','Content-Type':'application/json','Content-Length':body.length,'x-aglit-native-recovery':value.lease}},response=>{
+  const request=require('node:http').request({hostname:'127.0.0.1',port:18766,path:'/api/pipeline/native-recovery/authorize',method:'POST',headers:{Host:require('../lib/tailnet.cjs').tailnetHost('agle'),'Content-Type':'application/json','Content-Length':body.length,'x-aglit-native-recovery':value.lease}},response=>{
    let length=0;const chunks=[];
    response.on('data',chunk=>{length+=chunk.length;if(length>32768){request.destroy(Error('Native authorization response exceeds bound'));return;}chunks.push(chunk);});
    response.once('aborted',()=>{clearTimeout(timer);reject(Error('Native authorization response interrupted'));});

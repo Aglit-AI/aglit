@@ -5,7 +5,7 @@ const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypt
 const {readHeld,admitWindowsFiles,admitWindowsExecutable,boundedChild,windowsPath,inspectWindowsRuntimePublisher}=require('./pipeline-windows-runtime-publisher.cjs');
 const schema=require('./pipeline-windows-listener-handoff.schema.json');
 const sha=b=>crypto.createHash('sha256').update(b).digest('hex');
-const original=Object.freeze({deviceId:'ecc0ab8810cb1ebf',physicalHost:'allens-windows.tailnet.ts.net',physicalHardwareId:'89a8789a-a446-7914-ad3d-d843ae4e4089',runtimeSid:'S-1-5-21-1778931381-4266543411-850914771-1001'});
+const original=Object.freeze({deviceId:'ecc0ab8810cb1ebf',get physicalHost(){return require('../lib/tailnet.cjs').tailnetHost('allens-windows');},physicalHardwareId:'89a8789a-a446-7914-ad3d-d843ae4e4089',runtimeSid:'S-1-5-21-1778931381-4266543411-850914771-1001'});
 const tasks={build:'Aglit-Pipeline-Windows-Build',commands:'Aglit-Pipeline-Windows-Commands'};
 let acknowledged=null;
 function validate(value,rule){
@@ -22,6 +22,7 @@ function nativeOnly(){if(process.platform!=='win32'||process.arch!=='x64')throw 
 function dispose(rows){for(const r of rows){r.bytes.fill(0);fs.closeSync(r.fd);}}
 function parseHandoff(bytes){
  const h=JSON.parse(bytes);validate(h,schema);const p=h.plan;
+ if(p.physicalHost!==original.physicalHost)throw Error('Invalid Windows handoff constant');
  if(sha(Buffer.from(JSON.stringify(p)))!==h.planDigest||p.taskName!==tasks[p.listenerKind]||p.initialCommandListener&&p.listenerKind!=='commands'||p.detachedOriginal&&(p.listenerKind!=='build'||p.initialCommandListener||p.detachedOriginal.parentJobId===p.jobId))throw Error('Original Windows handoff scope changed');
  for(const k of ['configurationPath','nodeExecutable','sourceRoot','newScript'])windowsPath(p[k]);
  if(p.newScript!==path.win32.join(p.sourceRoot,'scripts','deploy','pipeline-runner.cjs')||p.preparedAt>Date.now()+5000||h.phase!=='verified'&&Date.now()-p.preparedAt>86400000)throw Error('Original Windows handoff source/freshness changed');

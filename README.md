@@ -30,12 +30,12 @@
   <a href="#from-your-phone"><img alt="Phone app for iOS and Android" src="https://img.shields.io/badge/phone-iOS%20%7C%20Android-111111?style=flat-square"></a>
   <a href="#use-aglit-from-your-coding-agent"><img alt="Works with Claude Code and Codex" src="https://img.shields.io/badge/works%20with-Claude%20Code%20%7C%20Codex-111111?style=flat-square"></a>
   <a href="#self-host-on-your-tailnet"><img alt="Self-host on Tailscale" src="https://img.shields.io/badge/self--host-Tailscale-111111?style=flat-square"></a>
-  <a href="LICENSE"><img alt="License: see LICENSE" src="https://img.shields.io/badge/license-see%20LICENSE-111111?style=flat-square"></a>
+  <a href="LICENSE"><img alt="License: Aglit License core, Apache-2.0 clients" src="https://img.shields.io/badge/license-Aglit%20License%20%2F%20Apache--2.0-111111?style=flat-square"></a>
 </p>
 
 <p align="center">
   <a href="https://aglit.ai">
-    <img src="docs/readme/desktop-workspace.webp" alt="The Aglit Console: a new-chat composer above four agent chats, each with an Open desktop button and its results" width="100%">
+    <img src="docs/readme/desktop-workspace.webp" alt="The Aglit Console over a live Mac desktop: the new-chat composer and two agent chats in front of the streamed screen" width="100%">
   </a>
 </p>
 
@@ -98,7 +98,7 @@ Teams use Aglit to:
       <h3>From your phone</h3>
       <p>Open results, answer approvals, or jump into a computer from the Aglit app for <a href="https://apps.apple.com/app/id6754395814">iPhone and iPad</a> or <a href="https://play.google.com/store/apps/details?id=ai.aglit.mobile">Android</a>.</p>
       <p align="center">
-        <img src="docs/readme/mobile-recent-chats.webp" alt="The phone app's Recent chats sheet, listing five chats with one marked Running" width="46%">
+        <img src="docs/readme/mobile-stream.webp" alt="The phone app showing a Mac's live desktop full screen, with Take control and the device controls" width="46%">
       </p>
     </td>
   </tr>
@@ -106,6 +106,7 @@ Teams use Aglit to:
     <td width="50%" valign="top">
       <h3>Take over any shared computer</h3>
       <p>Watch a team Mac or Windows PC live, then click, type and take control from your laptop, phone or browser.</p>
+      <img src="docs/readme/desktop-stream.webp" alt="The full-screen live viewer of a Mac desktop, with the control toolbar along the bottom" width="100%">
       <h3>Work alongside your agents</h3>
       <p>Agents work on the team's machines. When one pauses, anyone on the team can step in, fix it and hand it back.</p>
     </td>
@@ -260,12 +261,20 @@ button on this repository, not in public issues. See [SECURITY.md](SECURITY.md).
 
 ## License
 
-See [LICENSE](LICENSE). "Aglit" and the Aglit logo are trademarks of Aglit AI, Inc.
+Aglit is open core:
+
+| Path | License |
+| --- | --- |
+| Everything not listed below (the core) | [Aglit License](LICENSE) |
+| `packages/cli`, `packages/sdk`, `packages/types`, `packages/crypto`, `packages/public-api-client` | [Apache-2.0](packages/cli/LICENSE) |
+| `ee/` (team features: seats, invites, team management, roles) | [Aglit Enterprise License](ee/LICENSE) |
+
+One person on up to five devices is free, including self-hosted. A second person starts a 30-day team trial, then each person needs a seat. The hosted service is also covered by the [Terms of Service](https://aglit.ai/terms/). Details are in [LICENSE](LICENSE). "Aglit" and the Aglit logo are trademarks of Aglit AI, Inc. ([TRADEMARKS.md](TRADEMARKS.md)).
 
 <p align="center">
   <a href="https://aglit.ai"><img src="docs/readme/logo.png" alt="Aglit" width="40" height="40"></a>
   &nbsp;&nbsp;
-  <a href="https://github.com/Aglit-AI/aglit"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/github-dark.svg"><img src="docs/readme/github-light.svg" alt="Aglit on GitHub" width="40" height="40"></picture></a>
+  <a href="https://github.com/Aglit-AI/monorepo"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/github-dark.svg"><img src="docs/readme/github-light.svg" alt="Aglit on GitHub" width="40" height="40"></picture></a>
 </p>
 
 <p align="center">
@@ -275,7 +284,7 @@ See [LICENSE](LICENSE). "Aglit" and the Aglit logo are trademarks of Aglit AI, I
   &nbsp;·&nbsp;
   <a href="https://console.aglit.ai">Console</a>
   &nbsp;·&nbsp;
-  <a href="https://github.com/Aglit-AI/aglit">GitHub</a>
+  <a href="https://github.com/Aglit-AI/monorepo">GitHub</a>
   &nbsp;·&nbsp;
   <a href="https://www.youtube.com/@aglit-ai">YouTube</a>
 </p>

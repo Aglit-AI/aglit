@@ -4,7 +4,7 @@
 Read-only. Run from a checkout that can reach the devices over tailnet SSH:
 
   python3 scripts/dev/dev-layers-status.py [--files 8] [--all] [--no-fetch]
-  HOSTS="local allen@aglit.ai" python3 scripts/dev/dev-layers-status.py
+  HOSTS="local aglit@mike.<tailnet>.ts.net" python3 scripts/dev/dev-layers-status.py
 
 Per device it reports:
   source    the Dev source folder: git commit (and how far behind origin/dev-swarm),
@@ -31,8 +31,25 @@ Device mode (used over ssh by the command above): python3 - --probe [files]
 """
 import datetime, glob, hashlib, json, os, re, socket, subprocess, sys, time
 
-TAILNET = 'tailnet.ts.net'
-DEFAULT_HOSTS = 'local aglit@mike.%s' % TAILNET
+def tailnet_suffix():
+    """Fleet Tailscale MagicDNS suffix: AGLIT_TAILNET_SUFFIX, else `tailscale status --json`."""
+    value = os.environ.get('AGLIT_TAILNET_SUFFIX', '')
+    for cli in ([] if value else ['tailscale', '/Applications/Tailscale.app/Contents/MacOS/Tailscale']):
+        try:
+            value = json.loads(subprocess.run([cli, 'status', '--json'], capture_output=True, text=True,
+                                              timeout=10, check=True).stdout).get('MagicDNSSuffix') or ''
+        except (OSError, ValueError, subprocess.SubprocessError):
+            continue
+        if value:
+            break
+    value = value.strip().strip('.').lower()
+    if not re.fullmatch(r'[a-z0-9-]+\.ts\.net', value):
+        raise SystemExit("Tailnet suffix unavailable: set AGLIT_TAILNET_SUFFIX (<tailnet>.ts.net) or make 'tailscale status --json' work")
+    return value
+
+
+def default_hosts():
+    return 'local aglit@mike.%s' % tailnet_suffix()
 SERVERS = {'renderer-server': 'renderer (web UI, runtime-ui)', 'private-api': 'private-api (Public API worker)',
            'private-web': 'private-web (web app)', 'metro': 'metro (mobile JS)'}
 
@@ -247,7 +264,7 @@ def main(argv):
     with open(os.path.abspath(__file__), 'rb') as script:
         code = script.read()
     options = ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', '-o', 'StrictHostKeyChecking=accept-new']
-    for host in os.environ.get('HOSTS', DEFAULT_HOSTS).split():
+    for host in (os.environ.get('HOSTS') or default_hosts()).split():
         command = [sys.executable, '-', '--probe', str(limit)] if host == 'local' else ['ssh'] + options + [host, 'python3 - --probe ' + str(limit)]
         data, error = None, 'no answer'
         try:

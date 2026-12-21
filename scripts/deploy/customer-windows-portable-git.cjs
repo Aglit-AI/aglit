@@ -94,7 +94,7 @@ public static class AglitOriginalBuilderStatus {
 }
 '@
 $status=[AglitOriginalBuilderStatus]::Read($tailscale)|ConvertFrom-Json
-if(!$status.Self -or ([string]$status.Self.DNSName).TrimEnd('.').ToLowerInvariant() -cne 'allens-windows.tailnet.ts.net'){throw 'Exact original builder DNS required'}
+if(!$status.Self -or ([string]$status.Self.DNSName).TrimEnd('.').ToLowerInvariant() -cne ('allens-windows.'+([string]$status.MagicDNSSuffix).TrimEnd('.').ToLowerInvariant())){throw 'Exact original builder DNS required'}
 if($r.operation -ceq 'identity'){[Console]::Write('original-builder');exit 0}
 Add-Type -TypeDefinition @'
 using System;

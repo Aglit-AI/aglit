@@ -8,7 +8,7 @@ You need an Apple silicon Mac with macOS 12 or later, or an x64 PC with
 Windows 10 or later. Browser control uses Google Chrome. The installer includes
 the command-line tools you need.
 
-The CLI is distributed under the [Aglit License](./LICENSE). Use of Aglit customer applications and services is also subject to the [Aglit Terms of Service](https://aglit.ai/terms/).
+The CLI is licensed under the [Apache License 2.0](./LICENSE). Use of Aglit customer applications and services is also subject to the [Aglit Terms of Service](https://aglit.ai/terms/).
 
 ## Get started
 
@@ -34,7 +34,7 @@ The CLI is distributed under the [Aglit License](./LICENSE). Use of Aglit custom
    folder. Each chat opens in its own window, so several can run at once.
    Select **Open desktop** in a chat to watch the computer live and take control.
 
-   <img src="docs/console-workspace.webp" alt="The Aglit Console with two chat windows open, one showing an updated launch checklist and one comparing CRM vendors" width="720">
+   <img src="docs/console-workspace.webp" alt="The Aglit Console over a live view of a Mac showing a Wikipedia article, with two finished chats in front" width="720">
 
 5. **Continue on your phone.** Install the Aglit app and sign in with the same
    account. **Recent chats** lists your conversations so you can continue any

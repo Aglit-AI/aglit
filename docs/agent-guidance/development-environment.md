@@ -17,7 +17,7 @@ physical host before connecting. A checkout path or hostname is not authorizatio
   this setup. It has no Git metadata. Its name alone does not make it the source
   checkout to edit, commit or run.
 - Older instructions describing `/Users/admin/Projects/aglit-ai` at
-  `agle.tailnet.ts.net` refer to the previous managed guest setup. Do not use
+  `agle.<tailnet>.ts.net` refer to the previous managed guest setup. Do not use
   that address as the default way to reach the current shell or interpret its
   failure as proof that the current Agle environment is offline.
 

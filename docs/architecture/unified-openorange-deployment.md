@@ -10,8 +10,8 @@ One secret-free JSON manifest describes a deployment:
 {
   "version": 1,
   "origin": "https://staging.aglit.ai",
-  "hosts": ["milly.tailnet.ts.net", "mike.tailnet.ts.net"],
-  "storage": "milly.tailnet.ts.net"
+  "hosts": ["milly.<tailnet>.ts.net", "mike.<tailnet>.ts.net"],
+  "storage": "milly.<tailnet>.ts.net"
 }
 ```
 

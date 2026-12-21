@@ -21,6 +21,23 @@ BOOTSTRAPS = ['ai.aglit.pipeline.public-bootstrap-' + sha + '.plist'
 SERVING = ['build', 'commands', 'inventory', 'proxy', 'resources']
 
 
+def tailnet_suffix():
+    """Fleet Tailscale MagicDNS suffix: AGLIT_TAILNET_SUFFIX, else `tailscale status --json`."""
+    value = os.environ.get('AGLIT_TAILNET_SUFFIX', '')
+    for cli in ([] if value else ['tailscale', '/Applications/Tailscale.app/Contents/MacOS/Tailscale']):
+        try:
+            value = json.loads(subprocess.run([cli, 'status', '--json'], capture_output=True, text=True,
+                                              timeout=10, check=True).stdout).get('MagicDNSSuffix') or ''
+        except (OSError, ValueError, subprocess.SubprocessError):
+            continue
+        if value:
+            break
+    value = value.strip().strip('.').lower()
+    if not re.fullmatch(r'[a-z0-9-]+\.ts\.net', value):
+        raise SystemExit("Tailnet suffix unavailable: set AGLIT_TAILNET_SUFFIX (<tailnet>.ts.net) or make 'tailscale status --json' work")
+    return value
+
+
 def require(ok, reason):
     if not ok:
         raise ValueError(reason)
@@ -140,8 +157,8 @@ def main():
     config = json.loads(config_bytes)
     connection = config.get('devices', {}).get('6274c588cc041450', {})
     require(connection.get('transport') == 'local'
-            and connection.get('physicalHost') == 'allens-macbook-pro.tailnet.ts.net'
-            and connection.get('guestDns') == 'agle.tailnet.ts.net'
+            and connection.get('physicalHost') == 'allens-macbook-pro.' + tailnet_suffix()
+            and connection.get('guestDns') == 'agle.' + tailnet_suffix()
             and config.get('stateDirectory') == str(STATE), 'Original Agle device/host configuration required')
     names = [BACKUP, *BOOTSTRAPS]
     plan = {'version': 1, 'codeSha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),

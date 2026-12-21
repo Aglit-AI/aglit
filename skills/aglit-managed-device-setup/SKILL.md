@@ -116,7 +116,7 @@ alone does not prove device admission.
 - Verify the host is online with `tailscale status` before debugging app or guest runtime behavior.
 - For managed macOS hosts, non-`allens-*` Tailscale devices usually use SSH user `aglit`; `allens-*` devices use the normal personal/admin account for that host.
 - Enable and verify Remote Login or Tailscale SSH before depending on remote setup:
-  - `ssh <user>@<host>.tailnet.ts.net 'hostname; whoami'`
+  - `ssh <user>@<host>.<tailnet>.ts.net 'hostname; whoami'`
   - `tailscale ssh <user>@<host> 'hostname; whoami'`
 - If SSH is refused while Tailscale shows the host online, the host is reachable but not accepting SSH. Use an existing interactive/recovery path to enable Remote Login or Tailscale SSH before continuing.
 - After changing network, firewall, virtualization, or power settings, verify both `tailscale status` and a real SSH command.
@@ -173,7 +173,7 @@ After configuring, verify the host is still reachable:
 
 ```bash
 tailscale status
-ssh <user>@<host>.tailnet.ts.net 'hostname; networksetup -getairportnetwork en0'
+ssh <user>@<host>.<tailnet>.ts.net 'hostname; networksetup -getairportnetwork en0'
 ```
 
 ## macOS Keep-Awake

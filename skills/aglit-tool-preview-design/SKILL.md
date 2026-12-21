@@ -3,7 +3,7 @@ name: aglit-tool-preview-design
 description: Design or change Aglit tool previews with consistent density, heights, file and diff typography, terminal colors, and evidence presentation.
 ---
 
-Apply this to tool preview work in aglit-ai. The canonical source is skills/aglit-tool-preview-design in the repository on agle.tailnet.ts.net at /Users/admin/Projects/aglit-ai.
+Apply this to tool preview work in aglit-ai. The canonical source is skills/aglit-tool-preview-design in the repository on agle.<tailnet>.ts.net at /Users/admin/Projects/aglit-ai.
 
 ## Presentation contract
 

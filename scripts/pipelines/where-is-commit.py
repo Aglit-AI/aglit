@@ -5,7 +5,7 @@ Read-only. Run from a checkout that can reach the devices over tailnet SSH
 (Agle reaches all of them):
 
   python3 scripts/pipelines/where-is-commit.py <commit> [--hours 12] [--all] [--no-fetch]
-  HOSTS="allen@aglit.ai allen@aglit.ai" python3 scripts/pipelines/where-is-commit.py <commit>
+  HOSTS="aglit@mike.<tailnet>.ts.net aglit@miki.<tailnet>.ts.net" python3 scripts/pipelines/where-is-commit.py <commit>
 
 It asks every device for its Staging records (the same stores as
 collect-fleet-pipeline-state.sh) and prints, for the commit:
@@ -28,8 +28,25 @@ Device mode (used over ssh by the command above): python3 - --probe [hours]
 """
 import datetime, glob, json, os, re, socket, subprocess, sys, time
 
-TAILNET = 'tailnet.ts.net'
-DEFAULT_HOSTS = 'local aglit@mike.%s aglit@miki.%s brian.%s milly.%s aglit@iris.%s joe.%s allens-windows.%s' % ((TAILNET,) * 7)
+def tailnet_suffix():
+    """Fleet Tailscale MagicDNS suffix: AGLIT_TAILNET_SUFFIX, else `tailscale status --json`."""
+    value = os.environ.get('AGLIT_TAILNET_SUFFIX', '')
+    for cli in ([] if value else ['tailscale', '/Applications/Tailscale.app/Contents/MacOS/Tailscale']):
+        try:
+            value = json.loads(subprocess.run([cli, 'status', '--json'], capture_output=True, text=True,
+                                              timeout=10, check=True).stdout).get('MagicDNSSuffix') or ''
+        except (OSError, ValueError, subprocess.SubprocessError):
+            continue
+        if value:
+            break
+    value = value.strip().strip('.').lower()
+    if not re.fullmatch(r'[a-z0-9-]+\.ts\.net', value):
+        raise SystemExit("Tailnet suffix unavailable: set AGLIT_TAILNET_SUFFIX (<tailnet>.ts.net) or make 'tailscale status --json' work")
+    return value
+
+
+def default_hosts():
+    return 'local aglit@mike.%s aglit@miki.%s brian.%s milly.%s aglit@iris.%s joe.%s allens-windows.%s' % ((tailnet_suffix(),) * 7)
 TERMINAL = ('succeeded', 'failed', 'skipped', 'cancelled', 'interrupted', 'superseded')
 
 
@@ -216,7 +233,7 @@ def main(argv):
     here = os.path.abspath(__file__)
     options = ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', '-o', 'StrictHostKeyChecking=accept-new']
     probes = []
-    for host in os.environ.get('HOSTS', DEFAULT_HOSTS).split():
+    for host in (os.environ.get('HOSTS') or default_hosts()).split():
         label = 'this device' if host == 'local' else host.split('@')[-1].split('.')[0]
         data, error = None, None
         with open(here, 'rb') as script:

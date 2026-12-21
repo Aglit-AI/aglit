@@ -1,6 +1,6 @@
 # Package pipeline Windows handoff and parity
 
-This is an implementation map, not a deployment or adoption receipt. The original Windows employee is Eglit, device `ecc0ab8810cb1ebf`, on physical `allens-windows.tailnet.ts.net`. Its API is inside the original Hyper-V guest; native package CD runs on the physical host. The guest must not impersonate the physical build owner.
+This is an implementation map, not a deployment or adoption receipt. The original Windows employee is Eglit, device `ecc0ab8810cb1ebf`, on physical `allens-windows.<tailnet>.ts.net`. Its API is inside the original Hyper-V guest; native package CD runs on the physical host. The guest must not impersonate the physical build owner.
 
 ## Acceptance and retirement
 

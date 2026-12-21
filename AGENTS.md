@@ -67,21 +67,22 @@ durable facts go in [docs/agent-guidance/memories.md](docs/agent-guidance/memori
 
 ## Devices (standing assignments)
 
-Reach devices over the tailnet `tailnet.ts.net` (SSH / Screen Sharing / Chrome Remote Desktop).
+Reach devices over the tailnet `<tailnet>.ts.net` (SSH / Screen Sharing / Chrome Remote Desktop).
+The tailnet suffix is not recorded in the repo: get it from `tailscale status --json` (`MagicDNSSuffix`) or `AGLIT_TAILNET_SUFFIX`; scripts resolve it with `scripts/lib/tailnet.cjs` (`node scripts/lib/tailnet.cjs mike` prints Mike's host).
 Verify identity and original host before acting — see
 [managed device access](docs/agent-guidance/managed-deploy-and-device-identity.md).
 
 | Device | Role | Address / account |
 | --- | --- | --- |
-| Agle | Allen's interactive Mac (`Agle-2.local`): coordination, canonical source (`/Users/allen/Projects/monorepo`), shared QA iPhone | `allen@TAILNET_IP` (`agle.tailnet.ts.net`; host key changed 2026-11-18 — verify before re-trusting); guest VM user `admin` |
+| Agle | Allen's interactive Mac (`Agle-2.local`): coordination, canonical source (`/Users/allen/Projects/monorepo`), shared QA iPhone | `allen@agle.<tailnet>.ts.net` ( host key changed 2026-11-18 — verify before re-trusting); guest VM user `admin` |
 | Allen's MacBook Air | Allen's laptop (`Allens-Air`); has its own checkout that merges from Agle. **Not Agle.** | local |
-| Brian | Mac Desktop/CLI, SDK and iOS/TestFlight builds & signing (Mac lane moved from Miki 2026-12-14) | `allen@aglit.ai` |
-| Mike | **Staging pipeline controller** (since 2026-11-24); Mac + Android/Google Play builds, Mac Store, model proxy | `allen@aglit.ai` |
-| Miki | Mac installer canary and Production demo VM host; no Pipeline builds (Production computer `9ebc83c5d85d7b0e`, CLI install replaced the managed app) | `allen@aglit.ai` |
-| Joe | Windows Demo Host, installer canary and default Windows release runner (device `ac89116073c26299`) | `allen@aglit.ai` (key on Agle only; OS host `DESKTOP-JH9TKFV`; no Python) |
-| Eglit | Windows dev + native Pipeline builds (device `ecc0ab8810cb1ebf`) | `allen@aglit.ai` (key on Agle only; OS host `DESKTOP-M7SSBMQ`) |
-| Iris | Managed Windows host for existing workloads | `allen@aglit.ai` |
-| Milly | Managed Mac; runs the Staging web/API | `allen@aglit.ai` (key on Agle only) |
+| Brian | Mac Desktop/CLI, SDK and iOS/TestFlight builds & signing (Mac lane moved from Miki 2026-12-14) | `aglit@brian.<tailnet>.ts.net` |
+| Mike | **Staging pipeline controller** (since 2026-11-24); Mac + Android/Google Play builds, Mac Store, model proxy | `aglit@mike.<tailnet>.ts.net` |
+| Miki | Mac installer canary and Production demo VM host; no Pipeline builds (Production computer `9ebc83c5d85d7b0e`, CLI install replaced the managed app) | `aglit@miki.<tailnet>.ts.net` |
+| Joe | Windows Demo Host, installer canary and default Windows release runner (device `ac89116073c26299`) | `allen@joe.<tailnet>.ts.net` (key on Agle only; OS host `DESKTOP-JH9TKFV`; no Python) |
+| Eglit | Windows dev + native Pipeline builds (device `ecc0ab8810cb1ebf`) | `shiki@eglit.<tailnet>.ts.net` (key on Agle only; OS host `DESKTOP-M7SSBMQ`) |
+| Iris | Managed Windows host for existing workloads | `aglit@iris.<tailnet>.ts.net` |
+| Milly | Managed Mac; runs the Staging web/API | `aglit@milly.<tailnet>.ts.net` (key on Agle only) |
 
 Default release runners: **Joe** (Windows), **Mike** (Android, Web, API), **Brian** (Mac Desktop, iOS).
 Production demo VM hosts (Miki, Milly, Eglit, Joe) take no new build steps.

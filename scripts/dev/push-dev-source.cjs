@@ -12,7 +12,7 @@
 // --working-tree takes an immutable tree snapshot without making a commit or
 // changing the shared Git index. Explicit ref mode remains available for replay.
 //
-//   node scripts/dev/push-dev-source.cjs --host allen@aglit.ai \
+//   node scripts/dev/push-dev-source.cjs --host aglit@mike.<tailnet>.ts.net \
 //     --dest /Users/aglit/aglit-ai-dev/monorepo [--ref refs/remotes/origin/dev-swarm]
 //     [--working-tree] [--watch SECONDS] [--full] [--dry-run]
 const { execFileSync, spawnSync } = require('node:child_process');

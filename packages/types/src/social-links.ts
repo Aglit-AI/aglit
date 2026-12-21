@@ -1,4 +1,4 @@
-export type SocialLinkKey = 'discord' | 'reddit' | 'tiktok' | 'instagram' | 'youtube';
+export type SocialLinkKey = 'github' | 'discord' | 'reddit' | 'tiktok' | 'instagram' | 'youtube';
 
 export interface SocialLink {
   key: SocialLinkKey;
@@ -6,7 +6,15 @@ export interface SocialLink {
   url: string;
 }
 
+// Public source repository. Placeholder name until the open-source repo is created.
+export const AGLIT_SOURCE_REPO_URL = 'https://github.com/Aglit-AI/monorepo';
+
 export const SOCIAL_LINKS: readonly SocialLink[] = [
+  {
+    key: 'github',
+    label: 'GitHub',
+    url: AGLIT_SOURCE_REPO_URL,
+  },
   {
     key: 'discord',
     label: 'Discord',

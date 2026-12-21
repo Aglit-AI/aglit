@@ -6,7 +6,7 @@
 // Runs on the Pipeline controller (Mike), with its Staging CLI. From any Mac
 // with tailnet SSH, without a checkout on Mike:
 //
-//   ssh allen@aglit.ai 'node - --source <commit>' < scripts/pipelines/urgent-staging-release.cjs
+//   ssh aglit@mike.<tailnet>.ts.net 'node - --source <commit>' < scripts/pipelines/urgent-staging-release.cjs
 //
 //   --pipeline NAME   pipeline name (default "Desktop and CLI")
 //   --source COMMIT   full commit on the tracked branch (default: the newest

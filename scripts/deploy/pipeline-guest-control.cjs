@@ -154,7 +154,7 @@ async function control(input) {
   // Deploy capacity is a native measurement, not an AI cleanup request. Keep
   // every existing cleanup task, pause, approval and journal untouched.
   if(input.action==='maintenance'&&input.buildsOnly===false){
-    if(typeof input.jobId!=='string'||!/^[A-Za-z0-9._-]{1,128}$/.test(input.jobId)||typeof input.physicalHost!=='string'||!/^[a-z0-9-]+\.tailnet\.ts\.net$/.test(input.physicalHost))throw Error('Original deploy capacity identity required');
+    if(typeof input.jobId!=='string'||!/^[A-Za-z0-9._-]{1,128}$/.test(input.jobId)||typeof input.physicalHost!=='string'||!/^[a-z0-9-]+\.[a-z0-9-]+\.ts\.net$/.test(input.physicalHost))throw Error('Original deploy capacity identity required');
     const metrics=await computerMetrics(),now=Date.now();
     if(Number.isSafeInteger(metrics.sampledAt)&&metrics.sampledAt<=now&&now-metrics.sampledAt<=120000&&Number.isSafeInteger(metrics.diskFreeBytes)&&metrics.diskFreeBytes>=50e9)
       return {kind:'aglit-native-deploy-capacity-v1',state:'capacity-satisfied',deviceId:input.deviceId,physicalHost:input.physicalHost,deviceFingerprint:input.fingerprint,checkedAt:metrics.sampledAt,diskFreeBytes:metrics.diskFreeBytes,minimumFreeBytes:50e9};

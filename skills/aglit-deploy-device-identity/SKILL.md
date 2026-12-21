@@ -69,7 +69,7 @@ Use [visual proof](../aglit-visual-proof/SKILL.md) for actual product acceptance
 
 ## Original physical hosts
 
-Milly belongs on physical `milly.tailnet.ts.net`; Miki belongs on physical `miki.tailnet.ts.net`. The October 8 incident explicitly authorized returning Milly to its original host; it grants no other reassignment. Never substitute another host in registries, aliases, tunnels, rollout targets or recovery paths. Preserve original device identity, data, accounts and profiles.
+Milly belongs on physical `milly.<tailnet>.ts.net`; Miki belongs on physical `miki.<tailnet>.ts.net`. The October 8 incident explicitly authorized returning Milly to its original host; it grants no other reassignment. Never substitute another host in registries, aliases, tunnels, rollout targets or recovery paths. Preserve original device identity, data, accounts and profiles.
 
 ## Aglit docs
 

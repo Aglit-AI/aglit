@@ -72,7 +72,8 @@
           "const": "ecc0ab8810cb1ebf"
         },
         "physicalHost": {
-          "const": "allens-windows.tailnet.ts.net"
+          "type": "string",
+          "pattern": "^allens-windows\\.[a-z0-9-]+\\.ts\\.net$"
         },
         "physicalHardwareId": {
           "const": "89a8789a-a446-7914-ad3d-d843ae4e4089"

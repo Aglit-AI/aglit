@@ -5,7 +5,11 @@ set -euo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd -- "${SCRIPT_DIR}/../.." && pwd)"
 
-HOST="${ALLENS_WINDOW_HOST:-allens-windows.tailnet.ts.net}"
+if [[ -z "${ALLENS_WINDOW_HOST:-}" ]]; then
+  . "${ROOT_DIR}/scripts/lib/tailnet.sh"
+  ALLENS_WINDOW_HOST="$(tailnet_host allens-windows)"
+fi
+HOST="${ALLENS_WINDOW_HOST}"
 USER_NAME="${ALLENS_WINDOW_USER:-shiki}"
 
 if [[ $# -lt 1 ]]; then

@@ -1,5 +1,6 @@
 // Only compiled outputs cross hosts. The release checkout supplies source policies.
 import { execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { createHash, randomUUID } from 'node:crypto';
 import { linkSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { gzipSync, gunzipSync } from 'node:zlib';
@@ -54,7 +55,7 @@ export function importBuild(root) {
   const sha = revision(root);
   const archive = execFileSync('/usr/bin/ssh', [
     '-oBatchMode=yes', '-oStrictHostKeyChecking=yes', '-oConnectTimeout=10',
-    'allen@aglit.ai', 'cat', store + '/' + sha + '.json.gz',
+    'aglit@' + createRequire(import.meta.url)('../../../scripts/lib/tailnet.cjs').tailnetHost('brian'), 'cat', store + '/' + sha + '.json.gz',
   ], { timeout: 90000, maxBuffer: 128 * 1024 * 1024 });
   const { manifest, files } = JSON.parse(gunzipSync(archive, { maxOutputLength: 128 * 1024 * 1024 }));
   if (manifest.sourceCommit !== sha) throw Error('Wrong model artifact revision');

@@ -178,6 +178,8 @@ lib/
 # Mobile lib contains application source, not generated libraries.
 !packages/mobile-app/lib/
 !packages/mobile-app/lib/**
+# Shared script helpers (scripts/lib/tailnet.*).
+!/scripts/lib/
 lib64/
 parts/
 sdist/
@@ -438,3 +440,4 @@ packages/types/assets/branding/generated/icns-pngs/
 
 # Generated local Desktop manifests and diagnostic captures stay on their original device.
 /packages/desktop-app/.dev/
+packages/web-app/.vite/

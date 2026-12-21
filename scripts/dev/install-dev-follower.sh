@@ -8,7 +8,7 @@
 #   Set AGLIT_LOCAL_DESKTOP_VITE_PORT to customize the renderer port.
 #
 #   On the canonical checkout (Agle):
-#     bash scripts/dev/install-dev-follower.sh pusher allen@aglit.ai /Users/aglit/aglit-ai-dev/monorepo
+#     bash scripts/dev/install-dev-follower.sh pusher aglit@mike.<tailnet>.ts.net /Users/aglit/aglit-ai-dev/monorepo
 #   The pusher replicates the current working tree to that folder (push-dev-source.cjs).
 #
 # Both are KeepAlive services for the Dev environment only. Remove one with

@@ -188,6 +188,7 @@ const WINDOWS_DEPLOY_INPUTS=Object.freeze([
  'scripts/deploy/pipeline-host-retention.cjs',
  'scripts/deploy/pipeline-lane-layout.cjs',
  'scripts/deploy/pipeline-local-windows-guest.cjs',
+ 'scripts/lib/tailnet.cjs',
  'scripts/deploy/pipeline-native-cache-adoption.cjs',
  'scripts/deploy/pipeline-native-recovery-contract.cjs',
  'scripts/deploy/pipeline-native-recovery-store.cjs',
@@ -458,7 +459,7 @@ function releaseInputs(packageName,platform,readManifest){
   // Windows process identity module; the dispatcher and publication owner listed here import it.
   paths.add('packages/pipeline-app/src/windows-process-native.cjs');
   for(const relative of ['packages/host-setup-shared','packages/types','scripts/vm/'+(platform==='mac'?'mac':'windows'),'scripts/sync','scripts/dev','scripts/install','packages/desktop-app/scripts/utils/build-info-fingerprint.js','packages/desktop-app/scripts/utils/customer-oauth-proxy-resources.cjs','packages/desktop-app/scripts/utils/pe-authenticode.cjs','packages/desktop-app/scripts/utils/windows-artifact-signing.cjs','packages/desktop-app/scripts/utils/windows-artifact-signing.ps1'])paths.add(relative);
-  for(const relative of platform==='win'?[...WINDOWS_DEPLOY_INPUTS,...WINDOWS_INSPECTION_INPUTS]:['scripts/deploy'])paths.add(relative);
+  for(const relative of platform==='win'?[...WINDOWS_DEPLOY_INPUTS,...WINDOWS_INSPECTION_INPUTS]:['scripts/deploy','scripts/lib/tailnet.cjs'])paths.add(relative);
   if(platform==='mac')paths.add('packages/desktop-app/electron-builder.mac-development.config.cjs');
   paths.add('packages/desktop-app/scripts/compile-store-controller.cjs');
   paths.add('packages/desktop-app/scripts/build-store-controller.cjs');
