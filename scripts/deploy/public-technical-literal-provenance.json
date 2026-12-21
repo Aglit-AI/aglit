@@ -65,13 +65,13 @@
       "role": "checkout-email-placeholder",
       "category": "email-address",
       "sourcePath": "packages/types/src/i18n/translations/en.ts",
-      "sourceSnippet": "checkoutEmailPlaceholder: 'allen@aglit.ai'",
-      "sourceSnippetSha256": "3e9d13b33007548ed8bfa02d03d0a68d576d8787faf6795f73bf0ca06fc4598e",
-      "context": "checkoutEmailPlaceholder:\"allen@aglit.ai\"",
-      "contextSha256": "cb4180332ce4392d252dec5650b12586daa3a754e637d316bf64a7a3335b78b5",
+      "sourceSnippet": "checkoutEmailPlaceholder: 'you@example.com'",
+      "sourceSnippetSha256": "d19019578db51272ae1f0d927952610e6333aad9afdfc6123e0d7c33a47a0b09",
+      "context": "checkoutEmailPlaceholder:\"you@example.com\"",
+      "contextSha256": "494235457fdbf56de518bf32792f13517ccb47b13b821316aa99e4e89f70ab1e",
       "matchOffset": 26,
       "matchBytes": 15,
-      "matchSha256": "652740e1be1cdb970e9b471c980ac4dfbe1578616e92f5b46769a2d10d408c9a"
+      "matchSha256": "53e6cdc30765aade0129f85e5aeb50124b1d3f5bb9a70373be31e4eb328371e0"
     },
     {
       "role": "public-support-question",

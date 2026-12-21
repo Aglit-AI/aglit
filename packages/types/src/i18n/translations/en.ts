@@ -512,7 +512,7 @@ export const en = {
           signInRequiredDescription:
             'To upgrade your plan and access premium features, please sign in to your account first.',
           checkoutEmailLabel: 'Email for checkout',
-          checkoutEmailPlaceholder: 'allen@aglit.ai',
+          checkoutEmailPlaceholder: 'you@example.com',
           checkoutEmailHelp:
             'Use an email you can access for receipts and subscription updates. Enterprise plans require a company email.',
           checkoutEmailRequired: 'Enter a valid email address to continue.',

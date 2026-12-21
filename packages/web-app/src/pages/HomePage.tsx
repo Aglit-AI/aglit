@@ -2090,7 +2090,7 @@ function MarketingHomePage() {
                   ('Use your company email to access the app.')
                 }
                 emailPlaceholder={
-                  ('allen@aglit.ai')
+                  ('you@example.com')
                 }
                 companyLogoSrc={loginDialogBrandLogo}
                 companyName={loginDialogCompanyName}
@@ -2143,7 +2143,7 @@ function MarketingHomePage() {
                   }}
                   disabled={isDemoRequestSubmitting}
                   className="w-full rounded-lg border border-black/15 bg-white px-3 py-2 text-base text-black outline-none transition-colors focus:border-black sm:text-sm"
-                  placeholder="allen@aglit.ai"
+                  placeholder="you@example.com"
                   required
                 />
                 {demoRequestError && <p role="alert" className="text-sm text-rose-700">{demoRequestError}</p>}
