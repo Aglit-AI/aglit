@@ -1,5 +1,7 @@
 // Source-development transport only. SSH retains authentication and guest authorization.
 using System;
+using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
@@ -22,13 +24,35 @@ sealed class HyperVEndpoint : EndPoint {
     public override EndPoint Create(SocketAddress address) { return new HyperVEndpoint(); }
 }
 
+// One forwarded SSH connection: its two sockets and when bytes last moved.
+sealed class RelayLink {
+    public Socket Incoming;
+    public TcpClient Local;
+    long active=Stopwatch.GetTimestamp();
+    public void Touch() { Interlocked.Exchange(ref active,Stopwatch.GetTimestamp()); }
+    public double IdleSeconds { get { return (Stopwatch.GetTimestamp()-Interlocked.Read(ref active))/(double)Stopwatch.Frequency; } }
+    // Closing both sockets ends a copy that is blocked reading or writing either of them.
+    public void Close() {
+        try { Incoming.Close(0); } catch(Exception) {}
+        try { Local.Close(); } catch(Exception) {}
+    }
+}
+
 sealed class RelayWindow : Form {
+    // The host's SSH client sends a keepalive every 30 seconds, so a connection that
+    // moved no bytes for this long has lost its client.
+    const double AbandonedSeconds=180;
+    // After one direction ends, the other gets this long to deliver its last bytes.
+    const int FinishMilliseconds=10000;
+    readonly List<RelayLink> links=new List<RelayLink>();
     readonly Label status = new Label();
     Socket listener;
-    int connections;
+    int connections,evictions,refusals;
     readonly SemaphoreSlim slots=new SemaphoreSlim(8,8);
     public RelayWindow() {
         Text="Aglit local VM transport"; Width=540; Height=180;
+        // Eight connections each hold three pool threads; do not make the ninth thread wait to be created.
+        ThreadPool.SetMinThreads(32,8);
         status.Dock=DockStyle.Fill; status.Padding=new Padding(20);
         status.Text="Checking the original disposable VM...";
         Controls.Add(status);
@@ -53,33 +77,64 @@ sealed class RelayWindow : Form {
             Report("VSocket ready on port 4022.\r\nForwarding only to the existing local SSH service.\r\nSSH keys still authenticate every connection.");
             while(!IsDisposed) {
                 var incoming=listener.Accept();
-                if(!slots.Wait(0)){incoming.Dispose();continue;}
+                if(!slots.Wait(0)) {
+                    // Every slot is held. A client that was killed, or a session that stalled, used to
+                    // keep its slot until the VM restarted, and every later SSH connection was refused.
+                    // Close the connection that has been silent longest and give its slot to this one.
+                    RelayLink silent=null;
+                    lock(links) foreach(var link in links) if(silent==null||link.IdleSeconds>silent.IdleSeconds) silent=link;
+                    bool closed=silent!=null&&silent.IdleSeconds>=AbandonedSeconds;
+                    if(closed) { evictions++; silent.Close(); }
+                    if(!slots.Wait(closed?5000:0)) { refusals++; incoming.Dispose(); Summary(); continue; }
+                }
                 ThreadPool.QueueUserWorkItem(delegate { try{Forward(incoming);}finally{slots.Release();} });
             }
         } catch(Exception e) { Report("Transport stopped: "+e.GetType().Name+"\r\n"+e.Message); }
     }
+    void Summary() {
+        int open;lock(links) open=links.Count;
+        Report("VSocket ready. SSH connections opened: "+connections+", open now: "+open+
+            "\r\nClosed as abandoned: "+evictions+", refused with every slot busy: "+refusals);
+    }
     void Forward(Socket incoming) {
         using(incoming) using(var local=new TcpClient()) {
+            var link=new RelayLink();link.Incoming=incoming;link.Local=local;
+            bool listed=false;
             try {
                 local.NoDelay=true;local.Connect(IPAddress.Loopback,22);
-                Interlocked.Increment(ref connections);Report("VSocket ready. SSH connections opened: "+connections);
+                // A peer that stops reading must not hold a copy in Write forever.
+                // The VSocket provider may not offer a send timeout; the slot rule above still applies.
+                try { local.Client.SendTimeout=120000; } catch(SocketException) {}
+                try { incoming.SendTimeout=120000; } catch(SocketException) {}
+                lock(links) links.Add(link);listed=true;
+                Interlocked.Increment(ref connections);Summary();
                 using(var stream=new NetworkStream(incoming,false)) {
                     var destination=local.GetStream();
-                    // Preserve SSH's half-close: the other direction can still
-                    // carry its final response after one input reaches EOF.
-                    var toGuest=Task.Run(()=>Copy(stream,destination,local.Client));
-                    Copy(destination,stream,incoming);
-                    toGuest.Wait();
+                    // Preserve SSH's half-close: the other direction can still carry its final
+                    // response after one input reaches EOF, but only for a bounded time. Waiting
+                    // without a limit left the connection, and its slot, open when the far end never
+                    // closed.
+                    var toGuest=Task.Run(()=>Copy(stream,destination,local.Client,link));
+                    var toHost=Task.Run(()=>Copy(destination,stream,incoming,link));
+                    Task.WaitAny(toGuest,toHost);
+                    if(!Task.WaitAll(new Task[]{toGuest,toHost},FinishMilliseconds)) {
+                        link.Close();
+                        Task.WaitAll(new Task[]{toGuest,toHost},FinishMilliseconds);
+                    }
                 }
             } catch(Exception error){Report("SSH relay: "+error.GetType().Name);}
+            finally {
+                link.Close();
+                if(listed) { lock(links) links.Remove(link); Summary(); }
+            }
         }
     }
-    static void Copy(Stream source,Stream destination,Socket destinationSocket) {
+    static void Copy(Stream source,Stream destination,Socket destinationSocket,RelayLink link) {
         try {
             var bytes=new byte[65536];int count;
-            while((count=source.Read(bytes,0,bytes.Length))>0)destination.Write(bytes,0,count);
+            while((count=source.Read(bytes,0,bytes.Length))>0){destination.Write(bytes,0,count);link.Touch();}
             destinationSocket.Shutdown(SocketShutdown.Send);
-        }catch(IOException){}catch(SocketException){}
+        }catch(IOException){}catch(SocketException){}catch(ObjectDisposedException){}
     }
 }
 

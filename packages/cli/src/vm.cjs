@@ -84,8 +84,18 @@ async function ssh(connection, command, tty) {
       args.some(argument => typeof argument !== 'string' || argument.length > 4096 || /[\0\r\n]/.test(argument)) ||
       !/^[a-zA-Z0-9][a-zA-Z0-9._-]*@[0-9.]+$/.test(args.at(-1)))
     throw Error('Desktop returned an invalid native SSH connection.');
+  // Windows ssh.exe never reports the end of input that arrives on a pipe, and the guest's sshd keeps
+  // a finished command's session open until the client does. The command printed its output and then
+  // never returned, from a terminal, a script or an agent. A command run without a terminal therefore
+  // gets no input on Windows unless it is redirected from a file, which ssh.exe does end.
+  let input = 'inherit';
+  if (process.platform === 'win32' && command !== undefined && !tty) {
+    let file = false;
+    try { file = require('node:fs').fstatSync(0).isFile(); } catch { /* closed or unreadable: no input */ }
+    if (!file) input = 'ignore';
+  }
   const child = spawn(executable, [...args.slice(0, -1), ...(tty ? ['-t'] : []), '--', args.at(-1), ...(command === undefined ? [] : [command])],
-    { stdio: 'inherit', shell: false });
+    { stdio: [input, 'inherit', 'inherit'], shell: false });
   const code = await new Promise((resolve, reject) => {
     child.once('error', reject);
     child.once('exit', (exit, signal) => resolve(exit ?? (signal === 'SIGINT' ? 130 : 1)));

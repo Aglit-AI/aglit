@@ -24,7 +24,7 @@ try{
   & icacls.exe (Join-Path $config $file) /inheritance:r /grant:r '*S-1-5-18:F' '*S-1-5-32-544:F'|Out-Null
   if($LASTEXITCODE -ne 0){throw 'Private guest SSH material required'}
  }
- $settings=@('Port 22','ListenAddress 127.0.0.1','HostKey __PROGRAMDATA__/ssh/ssh_host_ed25519_key','PubkeyAuthentication yes','PasswordAuthentication no','KbdInteractiveAuthentication no','PermitEmptyPasswords no','AllowUsers aglit','AllowTcpForwarding no','AllowAgentForwarding no','X11Forwarding no','AuthorizedKeysFile __PROGRAMDATA__/ssh/administrators_authorized_keys','LogLevel ERROR')
+ $settings=@('Port 22','ListenAddress 127.0.0.1','HostKey __PROGRAMDATA__/ssh/ssh_host_ed25519_key','PubkeyAuthentication yes','PasswordAuthentication no','KbdInteractiveAuthentication no','PermitEmptyPasswords no','AllowUsers aglit','AllowTcpForwarding no','AllowAgentForwarding no','X11Forwarding no','AuthorizedKeysFile __PROGRAMDATA__/ssh/administrators_authorized_keys','ClientAliveInterval 60','ClientAliveCountMax 3','LogLevel ERROR')
  [IO.File]::WriteAllLines((Join-Path $config 'sshd_config'),$settings,[Text.UTF8Encoding]::new($false))
  & $exe -t;if($LASTEXITCODE -ne 0){throw 'Valid guest SSH configuration required'}
  # Retire only this answer's temporary first-logon credential before transport admission.

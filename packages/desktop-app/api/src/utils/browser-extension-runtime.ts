@@ -139,6 +139,15 @@ export async function resolveBrowserConnection(): Promise<Connection> {
         Date.now() - browserWakeFailedAt < BROWSER_WAKE_RETRY_AFTER_MS) throw original;
     return pendingBrowserWake ??= (async () => {
       const started = Date.now();
+      // A stale registration leaves the previous native host's record on disk. Verifying it again
+      // can only fail, and each pass launches four PowerShell processes that compile C# while the
+      // new host is starting with five of its own. On a Windows mini computer that wait took 61
+      // seconds, with the record written after 54. Verify when the record changes, and otherwise
+      // only every 15 seconds.
+      const record = path.join(profile, 'open-browser-use', 'connection.json');
+      const stamp = () => { try { const s = fs.statSync(record); return s.mtimeMs + ':' + s.size; } catch { return undefined; } };
+      const staleRecord = stamp();
+      let verifiedAt = started;
       try {
         if (!await host.wakeRegisteredExtension(profile)) throw original;
         console.warn('[OpenBrowserUse] Chrome extension not connected; opened its page to start it', { reason: reason.slice(0, 80) });
@@ -147,7 +156,10 @@ export async function resolveBrowserConnection(): Promise<Connection> {
           try {
             // The native host writes its record last. Until it exists there is
             // nothing to verify, so the wait costs no process launches.
-            if (!fs.existsSync(path.join(profile, 'open-browser-use', 'connection.json'))) throw original;
+            const current = stamp();
+            if (current === undefined) throw original;
+            if (current === staleRecord && Date.now() - verifiedAt < 15_000) throw original;
+            verifiedAt = Date.now();
             const connection = await readBrowserConnection(host, resources, profile);
             console.warn('[OpenBrowserUse] Chrome extension connected after start', { waitedMs: Date.now() - started });
             return connection;
