@@ -5,6 +5,7 @@ import androidPlatformIcon from '../assets/android-platform.svg?inline';
 import { AGLIT_SOURCE_REPO_URL } from '@aglit-ai/types';
 import { CustomerDownloadButton } from './CustomerDownloadButton';
 import { SocialBrandIcon } from './Footer';
+import { DOMAIN_NAME } from '../config';
 import { showOpenSource } from '../content/openSource';
 import { CUSTOMER_STORE_LINKS, DESKTOP_SETUP_URL, useCustomerDownload } from '../hooks/useCustomerDownload';
 import { downloadMarketing } from '../content/marketingSeo';
@@ -145,6 +146,9 @@ export function HomeHeroNavigation({ consoleHref, consolePending, onConsoleInten
 }
 
 export function HomeLaunchFilm() {
+  // The removed film still loads a cross-origin player that forces per-action
+  // browser approvals on the private sites. Keep the interactive tour instead.
+  if (DOMAIN_NAME === 'dev.aglit.ai' || DOMAIN_NAME === 'staging.aglit.ai') return null;
   return (
     <section className="home-launch-film" aria-label="Aglit launch film">
       <iframe
