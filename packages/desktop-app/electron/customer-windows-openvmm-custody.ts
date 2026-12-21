@@ -26,6 +26,21 @@ import {parseComputerSetupResources,type ComputerSetupResources} from '../../hos
 import sshBootstrap from '../controller-support/customer-windows-openvmm-guest-ssh.ps1';
 import originalAnswerCleanup from '../controller-support/customer-windows-openvmm-answer-cleanup.ps1';
 const answerMedia=require('../controller-support/customer-windows-openvmm-answer-media.cjs');
+const answerTemplateName = 'customer-windows-unattended.xml';
+export function readDesktopWindowsAnswerTemplate(packaged: AdmittedDesktopWindowsVm): string {
+  try {
+    const file = path.join(process.resourcesPath, answerTemplateName);
+    const stat = fs.lstatSync(file);
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size < 1 || stat.size > 65536 ||
+        fs.realpathSync(file).toLowerCase() !== file.toLowerCase()) throw Error('Original setup template required');
+    const bytes = fs.readFileSync(file);
+    packaged.assertFile(answerTemplateName, bytes);
+    return bytes.toString('utf8');
+  } catch {
+    throw new VmUserFacingError('The Windows installation template is missing or damaged. Update Aglit on this host and resume setup.');
+  }
+}
+
 type OwnedEngine=ChildProcess&{stdin:Writable};
 function readOriginalMetadataBytes(file:string):Buffer{
  const named=fs.lstatSync(file,{bigint:true});
@@ -170,12 +185,62 @@ export class CustomerWindowsOpenVmmCustody implements CustomerWindowsCustody {
   await runCustomerWindowsVerification(customerWindowsVhdxGrowth,{disk:path.join(paths.machine,'system.vhdx'),targetBytes,expected});
   signal?.throwIfAborted();
  }
+ /** Only resume the interruption between key generation and first answer media.
+  * The guest runtime has already verified its protected, pre-enrollment record. */
+ private async verifyInterruptedPreparation(
+  machine:string, owner:CustomerWindowsGuestRecord, settings:Settings, keygen:string, signal?:AbortSignal,
+ ){
+  const refuse=():never=>{throw new VmUserFacingError('Cannot confirm the original unbooted Windows VM.');};
+  if(!this.desktop || settings.installed || settings.prepared || settings.revision!==1 || settings.user!=='aglit' ||
+      this.opening || this.booting || this.resumed || live.has(this.root) ||
+      await this.readControlState()!=='stopped')return refuse();
+  const disk=path.join(machine,'system.vhdx');
+  const stamp=(st:fs.BigIntStats)=>[st.dev,st.ino,st.nlink,st.size,st.mtimeNs,st.ctimeNs,st.birthtimeNs].join(':');
+  const originalFile=(file:string)=>{
+   const st=fs.lstatSync(file,{bigint:true});
+   if(!st.isFile() || st.nlink!==1n || st.size===0n || (path.dirname(file)===this.root && st.size>4096n) ||
+       fs.realpathSync(file).toLowerCase()!==file.toLowerCase())return refuse();
+   return stamp(st);
+  };
+  const snapshot=()=>{
+   signal?.throwIfAborted();
+   this.deps.assertRuntime();
+   if(this.opening || this.booting || live.has(this.root) ||
+       !isPrivateCustomerProfile(this.root) || !isPrivateCustomerProfile(machine) ||
+       fs.readdirSync(machine).sort().join(',')!=='state.vmgs,system.vhdx,vmgs-initialized.json' ||
+       fs.lstatSync(path.join(this.root,'known_hosts'),{throwIfNoEntry:false}) ||
+       readOriginalMetadataBytes(path.join(machine,'vmgs-initialized.json')).toString()!==JSON.stringify({vmId:owner.vmId}) ||
+       readOriginalMetadataBytes(path.join(this.root,'current.json')).toString()!==JSON.stringify(owner) ||
+       readOriginalMetadataBytes(path.join(this.root,'settings.json')).toString()!==JSON.stringify(settings))return refuse();
+   return [disk,path.join(machine,'state.vmgs'),...['client','client.pub','hostkey','hostkey.pub']
+    .map(name=>path.join(this.root,name))].map(originalFile).join('|');
+  };
+  const before=snapshot();
+  const fd=fs.openSync(disk,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
+  try{
+   const held=fs.fstatSync(fd,{bigint:true}),header=Buffer.alloc(8);
+   if(held.size!==4194304n || stamp(held)!==originalFile(disk) ||
+       fs.readSync(fd,header,0,8,0)!==8 || header.toString('ascii')!=='vhdxfile')return refuse();
+   // Keep both original pairs. Never replace a partial or mismatched pair.
+   for(const name of ['client','hostkey']){
+    const file=path.join(this.root,name);
+    const pub=readOriginalMetadataBytes(file+'.pub').toString('utf8').trim().split(/\s+/,2);
+    const derived=await command(keygen,['-y','-P','','-f',file],undefined,30000,signal);
+    if(pub.length!==2 || pub[0]!=='ssh-ed25519' || derived.split(/\s+/,2).join(' ')!==pub.join(' '))return refuse();
+   }
+   if(snapshot()!==before || stamp(fs.fstatSync(fd,{bigint:true}))!==stamp(held))return refuse();
+  }finally{fs.closeSync(fd);}
+ }
  async prepareUnattended(passwordFile:string,user:CustomerWindowsGuestUser,signal?:AbortSignal,retry=false){
   await this.native();
-  const r=await this.ownerRecord(),paths=await this.ownedPaths(),s=this.settings();if(s.prepared||retry)throw Error('Existing installation media preserved');if(path.dirname(passwordFile)!==this.root||!/^guest-password-[a-f0-9-]{36}\.tmp$/.test(path.basename(passwordFile)))throw Error('Private runtime credential required');signal?.throwIfAborted();
-  const assets=await this.assetsVerified(),keygen=assets.keygen;for(const name of ['client','hostkey'])await command(keygen,['-q','-t','ed25519','-N','','-f',path.join(this.root,name)]);
+  const r=await this.ownerRecord(),paths=await this.ownedPaths(),s=this.settings();if(s.prepared||(retry&&!this.desktop))throw Error('Existing installation media preserved');if(path.dirname(passwordFile)!==this.root||!/^guest-password-[a-f0-9-]{36}\.tmp$/.test(path.basename(passwordFile)))throw Error('Private runtime credential required');signal?.throwIfAborted();
+  let xml = this.desktop ? readDesktopWindowsAnswerTemplate(this.desktop.package)
+    : fs.readFileSync(path.join(process.resourcesPath, answerTemplateName), 'utf8');
+  const assets=await this.assetsVerified(),keygen=assets.keygen;
+  if(retry)await this.verifyInterruptedPreparation(paths.machine,r,s,keygen,signal);
+  else for(const name of ['client','hostkey'])await command(keygen,['-q','-t','ed25519','-N','','-f',path.join(this.root,name)]);
   const password=fs.readFileSync(passwordFile,'utf8').trimEnd(),escape=(v:string)=>v.replace(/[<>&"']/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&apos;'}[c]!));
-  let xml=fs.readFileSync(path.join(process.resourcesPath,'customer-windows-unattended.xml'),'utf8');const values:Record<string,string>={IMAGE_INDEX_ELEMENT:'1',HOSTNAME_WITHOUT_DOMAIN_MAX_15:'aglit-'+r.vmId.slice(0,8),USER_LOGIN_ELEMENT:escape(user),USER_PASSWORD_ELEMENT:escape(password)};for(const [k,v] of Object.entries(values))xml=xml.replaceAll('@@VBOX_INSERT_'+k+'@@',v);
+  const values:Record<string,string>={IMAGE_INDEX_ELEMENT:'1',HOSTNAME_WITHOUT_DOMAIN_MAX_15:'aglit-'+r.vmId.slice(0,8),USER_LOGIN_ELEMENT:escape(user),USER_PASSWORD_ELEMENT:escape(password)};for(const [k,v] of Object.entries(values))xml=xml.split('@@VBOX_INSERT_'+k+'@@').join(v);
   xml=xml.replace(/<CommandLine>[^<]+<\/CommandLine>/,'<CommandLine>cmd.exe /d /c "for %d in (D E F G H I J K L M N O P Q R S T U V W Y Z) do @if exist %d:\\AGLITSSH.PS1 powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File %d:\\AGLITSSH.PS1"</CommandLine>').replace('<ProtectYourPC>1</ProtectYourPC>','<ProtectYourPC>3</ProtectYourPC><HideOnlineAccountScreens>true</HideOnlineAccountScreens><HideWirelessSetupInOOBE>true</HideWirelessSetupInOOBE>');
   // Desktop bundles the 1080p engine. Host still uses the two-mode adapter.
   const [width, height] = this.desktop ? [1920, 1080] : [1280, 1024];
@@ -189,7 +254,7 @@ export class CustomerWindowsOpenVmmCustody implements CustomerWindowsCustody {
  async recordUnattendedPreparation(){if(!await this.hasPreparedInstallation())throw Error('Prepared OpenVMM media required');}
  async retireAnswerMedia(){await this.native();await this.recordUnattendedPreparation();const s=this.settings();s.installed=true;this.writeSettings(s);}
  async retireDevelopmentInstallationMedia(_apply:boolean){throw Error('Experimental OpenVMM installation media retirement unavailable');}
- private sshArgs(user:CustomerWindowsGuestUser,remote:string){const s=this.settings();if(s.user!==user)throw Error('Original SSH guest user required');const proxy=[this.assetHandle!.paths.proxy,path.join(this.deps.profile,'openvmm-v1.sock')];if(proxy?.some(v=>/[&|<>^%!\"\r\n]/.test(v)))throw Error('Literal local VSocket command paths required');return['-F','NUL','-T',...(proxy?['-o','ProxyCommand='+proxy.map(v=>'"'+v+'"').join(' ')]:[]),'-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','UserKnownHostsFile="'+path.join(this.root,'known_hosts').replaceAll('\\','/')+'"','-o','IdentitiesOnly=yes','-o','ConnectTimeout=30','-i',path.join(this.root,'client'),'-p',String(s.sshPort),user+'@127.0.0.1',remote];}
+ private sshArgs(user:CustomerWindowsGuestUser,remote:string){const s=this.settings();if(s.user!==user)throw Error('Original SSH guest user required');const proxy=[this.assetHandle!.paths.proxy,path.join(this.deps.profile,'openvmm-v1.sock')];if(proxy?.some(v=>/[&|<>^%!\"\r\n]/.test(v)))throw Error('Literal local VSocket command paths required');return['-F','NUL','-T',...(proxy?['-o','ProxyCommand='+proxy.map(v=>'"'+v+'"').join(' ')]:[]),'-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','UserKnownHostsFile="'+path.join(this.root,'known_hosts').split('\\').join('/')+'"','-o','IdentitiesOnly=yes','-o','ConnectTimeout=30','-i',path.join(this.root,'client'),'-p',String(s.sshPort),user+'@127.0.0.1',remote];}
  private async resumeRequestedGuest(signal?:AbortSignal){
   if(!this.development||!process.argv.includes('--resume-mini-computer'))return;
   await (this.resumed??=(async()=>{
@@ -202,7 +267,7 @@ export class CustomerWindowsOpenVmmCustody implements CustomerWindowsCustody {
   await this.native();await this.ownerRecord();
   if(!path.isAbsolute(source)||/["\r\n]/.test(source+target)||!/^C:[\\/]/i.test(target))throw Error('Literal private file transfer required');
   const batch=path.join(this.root,'sftp-'+randomUUID()+'.tmp');
-  fs.writeFileSync(batch,'put "'+source.replaceAll('\\','/')+'" "'+target.replaceAll('\\','/')+'"\n',{flag:'wx',mode:0o600});
+  fs.writeFileSync(batch,'put "'+source.split('\\').join('/')+'" "'+target.split('\\').join('/')+'"\n',{flag:'wx',mode:0o600});
   try{const args=this.sshArgs(user,'').slice(0,-2).filter(v=>v!=='-T').map(v=>v==='-p'?'-P':v);await command(path.join(path.dirname(this.ssh),'sftp.exe'),[...args,'-b',batch,'-s','"C:/ProgramData/Aglit OpenVMM Development/OpenSSH-Win64/sftp-server.exe"',user+'@127.0.0.1'],undefined,timeout,signal);}
   finally{fs.unlinkSync(batch);}
  }
@@ -218,13 +283,13 @@ export class CustomerWindowsOpenVmmCustody implements CustomerWindowsCustody {
    try{
     remote=await this.runGuestProgram(user,_passwordFile,reservation,{token},scope,30000,signal);
     fs.writeFileSync(local,input,{flag:'wx',mode:0o600});await this.sftp(user,local,remote,timeout,signal);
-    const literal=remote.replaceAll("'","''"),hash=createHash('sha256').update(input).digest('hex');
+    const literal=remote.split("'").join("''"),hash=createHash('sha256').update(input).digest('hex');
     framed=customerWindowsGuestProgram.replace('$raw=[Console]::In.ReadToEnd()',`$p='${literal}';if((Get-Item -LiteralPath $p).Length -ne ${input.length} -or (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLowerInvariant() -cne '${hash}'){throw 'Original packet required'};$raw=[IO.File]::ReadAllText($p);Remove-Item -LiteralPath $p`);
    }catch(error){input.fill(0);if(remote)await this.removePacket(user,token,scope);throw error;}finally{if(fs.existsSync(local))fs.unlinkSync(local);}
   }else framed=customerWindowsGuestProgram.replace('$raw=[Console]::In.ReadToEnd()',`${customerWindowsGuestStdin};$b=New-Object byte[] ${input.length};for($i=0;$i -lt $b.Length;){$n=$nativeStdin.ReadAsync($b,$i,[Math]::Min(16384,$b.Length-$i)).GetAwaiter().GetResult();if(!$n){throw 'Incomplete guest packet'};$i+=$n};$raw=[Text.Encoding]::UTF8.GetString($b)`);
   // Same guards for both finite packet paths; compact diagnostics and local
   // variable names keep the async pipe reader below Windows' command limit.
-  for(const [old,next] of [['Bounded private guest record required','Bounded packet'],['Closed private guest record required','Closed packet'],['Closed original guest scope required','Closed scope'],['Original guest process custody changed','Original guest'],['Actual bounded guest program required','Bounded program'],['Inherited guest pipe required','Guest pipe'],['$__aglitHardware','$h'],['$__aglitSid','$u'],['$__aglitProcess','$pIdOwner'],['$__aglitCode','$c'],['$__aglitData','$d'],['$__aglitReader','$q']])framed=framed.replaceAll(old,next);
+  for(const [old,next] of [['Bounded private guest record required','Bounded packet'],['Closed private guest record required','Closed packet'],['Closed original guest scope required','Closed scope'],['Original guest process custody changed','Original guest'],['Actual bounded guest program required','Bounded program'],['Inherited guest pipe required','Guest pipe'],['$__aglitHardware','$h'],['$__aglitSid','$u'],['$__aglitProcess','$pIdOwner'],['$__aglitCode','$c'],['$__aglitData','$d'],['$__aglitReader','$q']])framed=framed.split(old).join(next);
   framed=framed.split('\n').map(line=>line.trim()).filter(line=>line&&!line.startsWith('#')).join('\n');
   try{if(Buffer.byteLength(Buffer.from(framed,'utf16le').toString('base64'))+90>8191)throw Error('Bounded Windows guest invocation required');const output=await command(this.ssh,this.sshArgs(user,'powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand '+Buffer.from(framed,'utf16le').toString('base64')),input.length>16384?undefined:input,timeout,signal);this.booting=false;console.log('OpenVMM guest program completed',trace,Math.round(performance.now()-programStarted));return output;}catch(error){const failure=error as Error&{exitCode?:number;stderr?:string};const detail=/Owned guest program failed ([A-Za-z][A-Za-z0-9]*Exception):([0-9]+):guard(-?[0-9]+)/.exec(failure.stderr??'');const appx=/NativeUserAppxRegistration=([A-Za-z][A-Za-z0-9]*Exception):(-?[0-9]+)/.exec(failure.stderr??'');const reason=/OwnedGuestReason=([A-Z][A-Za-z0-9 ]{0,119})\r?$/m.exec(failure.stderr??'');console.error(JSON.stringify({kind:'aglit-openvmm-guest-program-failure-v1',program:trace,exitCode:failure.exitCode??null,nativeClass:detail?.[1]??null,line:detail?Number(detail[2]):null,guard:detail?Number(detail[3]):null,...(appx?{appxClass:appx[1],appxCode:Number(appx[2])}:{}),...(reason?{reason:reason[1]}:{})}));if(stagedToken)await this.removePacket(user,stagedToken,scope);if(this.booting&&failure.exitCode===255&&/^Private mini-computer transport unavailable(?:\r?\n|$)|Connection (?:timed out|refused|reset)|Connection closed by|banner exchange/i.test(failure.stderr??'')&&!/HOST IDENTIFICATION|Host key verification|Permission denied/i.test(failure.stderr??''))throw Error('Mini computer operation failed; existing machines preserved');throw error;}finally{input.fill(0);}}
  async guestControl(args:readonly string[],_input?:Buffer,timeout=30000,signal?:AbortSignal){signal?.throwIfAborted();await this.native();await this.ownerRecord();if(args.length!==8||args[0]!=='copyto'||args[1]!=='--username'||args[3]!=='--passwordfile'||args[5]!=='--no-replace'||_input!==undefined)throw Error('Closed guest copy required');const user=args[2] as CustomerWindowsGuestUser,s=this.settings();if(user!==s.user)throw Error('Original guest copy user required');const source=args[6],target=args[7];const before=fs.statSync(source),sha=await digest(source);const scope={guestHardwareId:(await this.ownerRecord()).vmId,guestSid:null};

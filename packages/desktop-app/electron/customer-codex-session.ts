@@ -76,7 +76,10 @@ export async function acquireCustomerCodexSession(deps:Dependencies):Promise<Cus
   await deps.assertOwner();
   if(process.platform!=='darwin'||!path.isAbsolute(deps.home)||fs.realpathSync(deps.home)!==deps.home||!deps.binding||deps.binding.length>4096)throw unavailable();
   const directory=fs.lstatSync(deps.home);
-  if(!directory.isDirectory()||directory.isSymbolicLink()||directory.uid!==process.getuid?.()||(directory.mode&0o077))throw unavailable();
+  if(!directory.isDirectory()||directory.isSymbolicLink()||directory.uid!==process.getuid?.())throw unavailable();
+  if (directory.mode & 0o077) throw Object.assign(
+    Error('Codex refresh requires a private account directory (mode 0700).'),
+    { code: 'CODEX_HOME_NOT_PRIVATE' });
   const shared=globalThis as typeof globalThis&{[registryKey]?:Map<string,Session>;[openingKey]?:Map<string,Promise<void>>};
   const registry=shared[registryKey]??=new Map<string,Session>();
   const openings=shared[openingKey]??=new Map<string,Promise<void>>();

@@ -9,6 +9,9 @@ const transport = require('../../packages/host-setup-shared/src/contracts/custom
 
 const repo = path.resolve(__dirname, '../..');
 const manifestName = 'desktop-openvmm-manifest.json';
+// The Desktop installer renders this same reviewed template as the Store Host.
+const answerTemplate = 'customer-windows-unattended.xml';
+const answerTemplateSha256 = 'bdef4f93602f321f73d8b956663ce124d6f2cd19b20cc524f01569d654a187aa';
 const max = 128 * 1024 ** 2;
 const signatureAllowance = 1024 * 1024;
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -75,6 +78,7 @@ async function build({ source, output, selector, expected }) {
       .map(to => ({ from: path.join(openVmmRoot, to), to })),
     { from: path.join(aclRoot, acl.path), to: acl.path },
     { from: admission.environment.AGLIT_CUSTOMER_WINDOWS_TRANSPORT_NODE, to: 'windows-host-transport/node.exe' },
+    { from: path.join(desktop, 'resources', answerTemplate), to: answerTemplate },
     ...cli.resources,
   ];
   // Materialize one closed input tree beside the native receipts. Packaging
@@ -90,6 +94,8 @@ async function build({ source, output, selector, expected }) {
     const bytes = custody.heldBytes(from, max);
     if (to === 'windows-host-transport/node.exe' && (bytes.length !== transport.bytes || hash(bytes) !== transport.sha256))
       throw Error('Original Windows guest transport required');
+    if (to === answerTemplate && hash(bytes) !== answerTemplateSha256)
+      throw Error('Reviewed Windows guest setup template required');
     if (to === cli.resources[0].to && !cli.verifiedResource(to, bytes)) throw Error('Original Windows CLI bootstrap required');
     const dest = path.join(payload, to);
     fs.writeFileSync(dest, bytes, { flag: 'wx' });
@@ -120,7 +126,7 @@ function admit(directory, source) {
       !validate(descriptor) || descriptor.sourceCommit !== source ||
       !value.files || Array.isArray(value.files)) throw Error('Original Desktop VM manifest required');
   const names = ['windows-profile-acl.node','windows-openvmm-assets.json','windows-host-transport/node.exe',
-    cli.archiveName,cli.descriptorName,...Object.values(descriptor.files).map(row=>row.path)].sort();
+    answerTemplate,cli.archiveName,cli.descriptorName,...Object.values(descriptor.files).map(row=>row.path)].sort();
   if (Object.keys(value.files).sort().join(',') !== names.join(',')) throw Error('Closed Desktop VM resources required');
   for (const name of names) {
     const pin = value.files[name];
@@ -129,6 +135,8 @@ function admit(directory, source) {
         Object.keys(pin).sort().join(',') !== (pin.authenticode===true?'authenticode,bytes,sha256':'bytes,sha256'))
       throw Error('Original Desktop VM resource identity required');
   }
+  if (value.files[answerTemplate].sha256 !== answerTemplateSha256 || value.files[answerTemplate].authenticode)
+    throw Error('Reviewed Windows guest setup template required');
   if (value.files['windows-host-transport/node.exe'].bytes !== transport.bytes ||
       value.files['windows-host-transport/node.exe'].sha256 !== transport.sha256)
     throw Error('Pinned Windows guest transport required');

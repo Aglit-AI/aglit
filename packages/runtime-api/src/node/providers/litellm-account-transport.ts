@@ -276,7 +276,15 @@ export function createLiteLLMAccountTransport(deps: {
         // LiteLLM can execute remote MCP tools itself. The Codex harness is the
         // sole tool/approval owner; its declared function/custom tools may enter.
         stage = 'harness-tools';
-        if(protocol==='responses' && payload.tools!==undefined)assertHarnessTools(payload.tools);
+        if (protocol === 'responses' && payload.tools !== undefined) {
+          // Only the fixed, standalone Codex image operation can run upstream.
+          // Do not accept nested tools, provider options or remote MCP servers.
+          const single = Array.isArray(payload.tools) && payload.tools.length === 1 ? record(payload.tools[0]) : null;
+          const image = deps.provider === 'codex' && single?.type === 'image_generation' &&
+            Object.keys(single).length === 1 && payload.tool_choice === 'required' &&
+            payload.store === false && payload.stream === false;
+          if (!image) assertHarnessTools(payload.tools);
+        }
         else if(payload.tools!==undefined){if(!Array.isArray(payload.tools)||payload.tools.length>512)throw denied();
           for(const tool of payload.tools){const value=record(tool),fn=record(value?.function);if(value?.type!=='function'||!fn||!validId(fn.name)||!record(fn.parameters))throw denied();fn.parameters=objectToolParameters(fn.parameters);}}
         if (signal?.aborted) throw denied();

@@ -13,7 +13,7 @@ import { acquireCustomerWindowsIso, rememberCustomerWindowsIso } from './custome
 import { readCustomerWindowsNativeFacts } from './customer-windows-native';
 import { CUSTOMER_WINDOWS_ISO_SHA256 } from './customer-windows-acquisition';
 import { CustomerWindowsGuestRuntime } from './customer-windows-guest-runtime';
-import { CustomerWindowsOpenVmmCustody, hasLiveOpenVmmEngine } from './customer-windows-openvmm-custody';
+import { CustomerWindowsOpenVmmCustody, hasLiveOpenVmmEngine, readDesktopWindowsAnswerTemplate } from './customer-windows-openvmm-custody';
 import { admitDesktopWindowsVm } from './desktop-windows-vm-runtime';
 import { showDesktopWindowsVmConsole } from '../controller-dev/windows-installer-console';
 import { describeVmErrorChain, userFacingVmMessage } from './vm-error-chain';
@@ -221,6 +221,7 @@ export function createDesktopWindowsVmModule(input: {
         // Check the actual installation resources before allocating native disks.
         stage('check installation resources');
         const checked = await setupCheck('Windows installation resource check', async signal => {
+          readDesktopWindowsAnswerTemplate(packaged);
           await customerCliBootstrapResource(packaged);
           if (signal.aborted) return false;
           await customerWindowsHostTransportFile();

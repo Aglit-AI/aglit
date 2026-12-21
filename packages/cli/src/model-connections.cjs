@@ -129,7 +129,7 @@ function validateModelCommand(command, id, values) {
   if (id && !/^[A-Za-z0-9._:-]{1,200}$/.test(id)) throw Error('Invalid model connection ID');
   if (command === 'remove' && !id.startsWith('remote:')) throw Error('A registered remote connection ID is required');
 }
-async function modelCommand(control, command, id, values, question, selectChoice) {
+async function modelCommand(control, command, id, values, question, selectChoice, setupRepair) {
   validateModelCommand(command,id,values);
   if(command==='grant'||command==='revoke') {
     if(!/^local:[A-Za-z0-9._:-]{1,180}$/.test(id)||!/^[A-Za-z0-9._:-]{1,180}$/.test(values.device||'')||!/^[a-f0-9]{64}$/.test(values.fingerprint||''))
@@ -139,12 +139,13 @@ async function modelCommand(control, command, id, values, question, selectChoice
   if(command==='import')return control('models-import',{provider_id:id,home:values.home,name:values.name});
   if (command === 'list') {
     const catalog = await listModelConnections(control);
-    const request = input => control('sdk-request',{},input);
-    const {installedEmployeeId: employee} = await request({method:'GET',path:'/agents'});
-    if (typeof employee !== 'string' || !/^[A-Za-z0-9._-]+$/.test(employee)) throw Error('Installed employee is unavailable.');
-    const {agent} = await require('./management.cjs').callInstalledTool(request,employee,'CLI models list','p1_system',
-      {action:'get_agent_settings',section:'overview',employee_id:employee});
-    return {...catalog,default_chat_model:agent?.providerSettings?.chatModel ?? null};
+    // Native status already contains the installed employee's saved model.
+    // Listing connections must not dispatch a tool or require remote enrollment.
+    const model = setupRepair?.preservationAvailable === true
+      ? setupRepair.configuration?.employeeModel?.model : undefined;
+    if (model === null || typeof model === 'string') return {...catalog, default_chat_model: model};
+    return {...catalog, default_chat_model: null, warnings: [...(catalog.warnings ?? []),
+      'The installed employee default chat model is unavailable from native status.']};
   }
   if(command==='login'||command==='login-status')return control(command==='login'?'models-login':'models-login-status',{provider_id:id,...(command==='login-status'?{attempt_id:values.attempt}:values.reauth?{reauth:'true'}:{})});
   if (command === 'test') {
