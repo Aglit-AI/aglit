@@ -49,7 +49,8 @@ async function packageFile(manifest, file, maximum, signal = AbortSignal.timeout
         signal.throwIfAborted();
       }
     }
-    const tar = process.platform === 'win32' ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32/tar.exe') : '/usr/bin/tar';
+    const tar = process.platform === 'win32' ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32/tar.exe') :
+      process.platform === 'linux' && !fs.existsSync('/usr/bin/tar') ? '/bin/tar' : '/usr/bin/tar';
     const {stdout} = await run(tar, ['-xOf', archive, 'package/' + file], {encoding: 'buffer', maxBuffer: maximum + 1, timeout: 30000, windowsHide: true});
     need(stdout.length > 0 && stdout.length <= maximum, 'Runtime payload exceeds limit');
     return stdout;
@@ -337,13 +338,24 @@ async function stageRegistryPackages(directory, manifests, signal, runtimeRoot =
   }
 }
 
+// Platforms with published Desktop runtimes. Keep in step with environment.cjs
+// runtimePlatforms; this bootstrap runs standalone before the CLI is extracted.
+function supportedPlatform(platform = process.platform, arch = process.arch) {
+  return ['darwin-arm64', 'win32-x64', 'linux-x64', 'linux-arm64'].includes(platform + '-' + arch);
+}
+// Linux keeps the npm-free command shim under XDG_DATA_HOME (install.sh).
+function linuxDataHome() {
+  const configured = process.env.XDG_DATA_HOME;
+  return configured && path.isAbsolute(configured) ? configured : path.join(os.homedir(), '.local/share');
+}
+
 // Per-platform production packages use the same exact OS and CPU binding as
 // Staging and carry only their own qualified production runtime pin.
 function isPlatformProductionCli(manifest, platform = process.platform, arch = process.arch) {
-  if (!['darwin-arm64', 'win32-x64'].includes(platform + '-' + arch)) return false;
+  if (!supportedPlatform(platform, arch)) return false;
   const key = platform + '-' + arch;
   return typeof manifest?.version === 'string' &&
-    /^\d+\.\d+\.\d+-production\.[a-f0-9]{12}\.(darwin-arm64|win32-x64)$/.test(manifest.version) &&
+    /^\d+\.\d+\.\d+-production\.[a-f0-9]{12}\.(darwin-arm64|win32-x64|linux-x64|linux-arm64)$/.test(manifest.version) &&
     manifest.version.endsWith('.' + key) && manifest.os?.length === 1 && manifest.os[0] === platform &&
     manifest.cpu?.length === 1 && manifest.cpu[0] === arch &&
     manifest.bin?.aglit === 'bin/aglit.cjs' && Object.keys(manifest.bin).length === 1 &&
@@ -398,7 +410,7 @@ function miniComputerLauncher() {
 // half-removed installation. Only an exact first-form file is replaced.
 function refreshBootstrapShims() {
   const base = process.platform === 'darwin' ? path.join(os.homedir(), 'Library/Application Support') :
-    process.platform === 'win32' ? process.env.LOCALAPPDATA : null;
+    process.platform === 'win32' ? process.env.LOCALAPPDATA : process.platform === 'linux' ? linuxDataHome() : null;
   if (!base) return [];
   const refreshed = [];
   for (const [environment, command] of [['production', 'aglit'], ['staging', 'aglit-staging']]) {
@@ -443,9 +455,9 @@ function setupReportPlatform() {
 }
 
 function reportInstallIssue(stage, error) {
-  const platform = process.platform === 'win32' ? 'WIN' : process.platform === 'darwin' ? 'MAC' : 'OTHER';
+  const platform = process.platform === 'win32' ? 'WIN' : process.platform === 'darwin' ? 'MAC' : process.platform === 'linux' ? 'LINUX' : 'OTHER';
   const hints = {
-    PLATFORM: 'Use an Apple silicon Mac or Windows x64 PC and the official install command.',
+    PLATFORM: 'Use an Apple silicon Mac, a Windows x64 PC or a Linux x64/ARM64 computer and the official install command.',
     RELEASE: 'Check access to registry.npmjs.org and retry the installer later.',
     FOLDER: 'Check free disk space and write access to your user folder, then rerun the installer.',
     PACKAGE: 'Check your connection and free disk space, then retry the official installer.',
@@ -491,8 +503,8 @@ function reportInstallIssue(stage, error) {
     outcome = 'UNSIGNED'; hint = 'Windows release approval is required. Use interactive setup to review the prompt or wait for a signed release.';
   }
   if (stage === 'PLATFORM') {
-    if (!['darwin', 'win32'].includes(process.platform)) outcome = 'UNSUPPORTED_OS';
-    else if (process.arch !== (process.platform === 'darwin' ? 'arm64' : 'x64')) outcome = 'UNSUPPORTED_ARCH';
+    if (!['darwin', 'win32', 'linux'].includes(process.platform)) outcome = 'UNSUPPORTED_OS';
+    else if (!supportedPlatform()) outcome = 'UNSUPPORTED_ARCH';
   }
   process.stderr.write('aglit: [AGLIT-' + platform + '-' + stage + '-' + outcome + '] ' + hint + '\n');
   if (process.stderr.isTTY) {
@@ -507,9 +519,8 @@ function reportInstallIssue(stage, error) {
 // One bootstrap per standalone process. Keep the installer entry marker intact.
 let bootstrapStage = 'PLATFORM';
 async function bootstrapCli(root, environment) {
-  need(['production', 'staging'].includes(environment) &&
-    (process.platform === 'darwin' && process.arch === 'arm64' ||
-     process.platform === 'win32' && process.arch === 'x64'), 'Aglit requires an Apple silicon Mac or a Windows x64 PC');
+  need(['production', 'staging'].includes(environment) && supportedPlatform(),
+    'Aglit requires an Apple silicon Mac, a Windows x64 PC or a Linux x64/ARM64 computer');
   bootstrapStage = 'RELEASE';
   const tag = environment === 'staging' ? 'staging' : 'latest';
   const endpoint = 'https://registry.npmjs.org/@aglit-ai%2fcli/';
@@ -524,7 +535,7 @@ async function bootstrapCli(root, environment) {
     .reduce((order, piece, index) => order || piece - Number(b.version.split(/[.-]/)[index]), 0);
   const command = environment === 'staging' ? 'aglit-staging' : 'aglit';
   const release = manifests.filter(value => value?.aglitCliVendorBundle === 1 && value.name === '@aglit-ai/cli' &&
-    (/^\d+\.\d+\.\d+(?:-staging\.[a-f0-9]{12}(?:\.(?:darwin-arm64|win32-x64|\d+))?)?$/.test(value.version) ||
+    (/^\d+\.\d+\.\d+(?:-staging\.[a-f0-9]{12}(?:\.(?:darwin-arm64|win32-x64|linux-x64|linux-arm64|\d+))?)?$/.test(value.version) ||
       environment === 'production' && isPlatformProductionCli(value)) &&
     (environment === 'staging') === value.version.includes('-staging.') &&
     (value.bin?.[command] === 'bin/aglit.cjs' || environment === 'staging' && value.bin?.aglit === 'bin/aglit.cjs') &&
@@ -543,7 +554,9 @@ async function bootstrapCli(root, environment) {
   }
   bootstrapStage = 'LAUNCHER';
   const entry = path.join(target, 'bin/aglit.cjs');
+  // Same per-user base as installation.cjs: Linux keeps installations under ~/.config.
   const nativeBase = process.platform === 'darwin' ? path.join(os.homedir(), 'Library/Application Support') :
+    process.platform === 'linux' ? path.join(os.homedir(), '.config') :
     process.env.APPDATA || path.join(os.homedir(), 'AppData/Roaming');
   const releaseEnvironment = require(path.join(target, 'src/environment.cjs'));
   const nativeRoot = releaseEnvironment.installationRoot?.(nativeBase, environment) ??

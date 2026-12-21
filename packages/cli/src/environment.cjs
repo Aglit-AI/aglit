@@ -80,8 +80,10 @@ function packageMetadata(resources){
   return JSON.parse(bytes.toString('utf8'));
  }finally{fs.closeSync(fd);}
 }
+// Published Desktop runtime platforms (process.platform + '-' + process.arch).
+const runtimePlatforms=Object.freeze(['darwin-arm64','win32-x64','linux-x64','linux-arm64']);
 function runtimeCoordinate(version, platform) {
- const match = /^(\d+\.\d+\.\d+)-runtime\.(darwin-arm64|win32-x64)(?:\.environment-(dev|staging))?(?:\.staging\.[a-f0-9]{12})?$/.exec(version || '');
+ const match = /^(\d+\.\d+\.\d+)-runtime\.(darwin-arm64|win32-x64|linux-x64|linux-arm64)(?:\.environment-(dev|staging))?(?:\.staging\.[a-f0-9]{12})?$/.exec(version || '');
  if(!match || match[2]!==platform || (match[3] || 'production')!==current().name)
   throw Error('Runtime npm version does not match this platform and environment');
  return match[1];
@@ -106,4 +108,4 @@ function stagingPrivateOrigin(environment,value){
   throw Error('Staging private transport requires an exact HTTPS Tailscale origin');
  return origin.origin;
 }
-module.exports={current,configure,installationRoot,windowsProductionRootName,assertDescriptor,packageMetadata,runtimeCoordinate,runtimePin,stagingPrivateOrigin,runtimeEnvironmentVersion:1};
+module.exports={runtimePlatforms,current,configure,installationRoot,windowsProductionRootName,assertDescriptor,packageMetadata,runtimeCoordinate,runtimePin,stagingPrivateOrigin,runtimeEnvironmentVersion:1};

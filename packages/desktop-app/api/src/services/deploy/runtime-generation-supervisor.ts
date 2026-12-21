@@ -1034,7 +1034,13 @@ const readProviderProcessOccurrences = async (
   for (const line of stdout.split(/\r?\n/).filter(value => value.trim())) {
     const match = line.match(/^\s*(\d+)\s+(.{24})\s+(.+)$/);
     if (!match) throw new Error('Provider native occurrence is invalid; preserving its owner');
-    occurrences.set(Number(match[1]), { createdAt: match[2]!, executablePath: match[3]!.trim() });
+    let executablePath = match[3]!.trim();
+    // Linux ps truncates comm to 15 characters; /proc/<pid>/exe names the exact binary.
+    if (process.platform === 'linux') {
+      try { executablePath = fs.readlinkSync('/proc/' + match[1] + '/exe').replace(/ \(deleted\)$/, ''); }
+      catch { throw new Error('Provider native occurrence is unavailable; preserving its owner'); }
+    }
+    occurrences.set(Number(match[1]), { createdAt: match[2]!, executablePath });
   }
   return occurrences;
 };

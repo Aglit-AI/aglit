@@ -46,8 +46,9 @@ function startupPlan(input){
  need(['production','dev','staging'].includes(environment),`CLI startup environment must be production, dev or staging; got ${shown(environment)}`);
  const suffix=environment==='production'?'':' ('+(environment==='dev'?'Dev':'Staging')+')';
  const name='Aglit Computer Use'+suffix;
- const base=process.platform==='darwin'?path.join(os.homedir(),'Library/Application Support'):windows?process.env.APPDATA||path.join(os.homedir(),'AppData/Roaming'):null;
- need(base,`CLI startup is supported on macOS and Windows only; this is ${process.platform}`);
+ const base=process.platform==='darwin'?path.join(os.homedir(),'Library/Application Support'):windows?process.env.APPDATA||path.join(os.homedir(),'AppData/Roaming'):
+  process.platform==='linux'?path.join(os.homedir(),'.config'):null;
+ need(base,`CLI startup is supported on macOS, Windows and Linux only; this is ${process.platform}`);
  // Same selection the installer uses (Windows Production lives in its own runtime root).
  expectPath('installation root',environments.installationRoot(base,environment),root);
  expectPath('profile',path.join(root,environment==='production'?'profile':'Aglit AI'+suffix),profile);
@@ -173,6 +174,7 @@ function setStartup(input,enabled,{refreshOnly=false}={}){
   runPowerShell(script,{AGLIT_STARTUP_NAME:plan.name,AGLIT_STARTUP_COMMAND:command,AGLIT_STARTUP_ALLOWED:JSON.stringify(priorExecutables.map(p=>'"'+p+'" --computer-use')),AGLIT_STARTUP_OWNED_PREFIX:ownedPrefix,AGLIT_STARTUP_OWNED_RUNTIME:ownedRuntime,AGLIT_STARTUP_OWNED_SUFFIX:ownedSuffix,AGLIT_STARTUP_ENABLED:enabled?'1':'0',AGLIT_STARTUP_REFRESH:refreshOnly?'1':'0',AGLIT_STARTUP_RESTORE:refreshOnly&&signedIn(input.root)?'1':'0'},'Windows sign-in startup entry was not updated');
   return {enabled,label:plan.name};
  }
+ if(process.platform==='linux')return setLinuxStartup(plan,enabled,refreshOnly);
  need(process.platform==='darwin','Unsupported CLI startup platform');
  const directory=path.join(os.homedir(),'Library/LaunchAgents'),file=path.join(directory,plan.label+'.plist');
  fs.mkdirSync(directory,{recursive:true,mode:0o755});need(!fs.lstatSync(directory).isSymbolicLink(),`Startup directory ${shown(directory)} must not be a link`);canonical('LaunchAgents directory',directory);
@@ -188,5 +190,25 @@ function setStartup(input,enabled,{refreshOnly=false}={}){
  const stage=path.join(input.root,'startup-'+crypto.randomUUID()+'.plist');fs.writeFileSync(stage,source,{flag:'wx',mode:0o600});
  try{fs.renameSync(stage,file);}finally{if(fs.existsSync(stage))fs.unlinkSync(stage);}
  if(!refreshOnly)execFileSync('/bin/launchctl',['enable',target],{timeout:10000,stdio:'pipe'});return {enabled:true,label:plan.label};
+}
+// Linux uses an XDG autostart entry: desktop sessions (GNOME, KDE, XFCE...) start it
+// at graphical sign-in with DISPLAY set, which the Desktop needs for screen control.
+// A systemd --user unit would start before the session exports DISPLAY.
+function setLinuxStartup(plan,enabled,refreshOnly){
+ const configured=process.env.XDG_CONFIG_HOME;
+ const directory=path.join(configured&&path.isAbsolute(configured)?configured:path.join(os.homedir(),'.config'),'autostart');
+ const file=path.join(directory,plan.label+'.desktop'),marker='X-Aglit-Startup='+plan.label;
+ for(const arg of plan.args)need(!/[\\"`$%\0\r\n]/.test(arg),`Startup path ${shown(arg)} contains characters a desktop entry cannot quote`);
+ fs.mkdirSync(directory,{recursive:true,mode:0o755});need(!fs.lstatSync(directory).isSymbolicLink(),`Startup directory ${shown(directory)} must not be a link`);canonical('autostart directory',directory);
+ if(fs.existsSync(file)){
+  const s=fs.lstatSync(file);need(s.isFile()&&!s.isSymbolicLink()&&s.nlink===1&&s.uid===process.getuid()&&s.size<=65536,`Startup entry ${shown(file)} must be a single regular file owned by this user, at most 65536 bytes (owner ${s.uid}, ${s.size} bytes)`);
+  need(fs.readFileSync(file,'utf8').split('\n').includes(marker),`Unrelated startup entry preserved: ${shown(file)} was not written by aglit. Remove that file to let aglit manage sign-in startup.`);
+ }else if(!enabled||refreshOnly)return {enabled:false,label:plan.label};
+ if(!enabled){fs.unlinkSync(file);return {enabled:false,label:plan.label};}
+ const source='[Desktop Entry]\nType=Application\nName='+plan.name+'\nComment=Start Aglit at sign-in\nExec='+plan.args.map(arg=>'"'+arg+'"').join(' ')+
+  '\nTerminal=false\nNoDisplay=true\nX-GNOME-Autostart-enabled=true\n'+marker+'\n';
+ const stage=path.join(directory,'.'+plan.label+'-'+crypto.randomUUID()+'.desktop');fs.writeFileSync(stage,source,{flag:'wx',mode:0o600});
+ try{fs.renameSync(stage,file);}finally{if(fs.existsSync(stage))fs.unlinkSync(stage);}
+ return {enabled:true,label:plan.label};
 }
 module.exports={startupPlan,setStartup};

@@ -4,8 +4,8 @@ set -eu
 install_aglit() {
   channel=${1:-production}
   case "$channel" in
-    production) tag=latest-darwin-arm64; shared_tag=latest; command=aglit ;;
-    staging) tag=staging-darwin-arm64; shared_tag=staging; command=aglit-staging ;;
+    production) shared_tag=latest; command=aglit ;;
+    staging) shared_tag=staging; command=aglit-staging ;;
     *) printf '%s\n' 'Choose production or staging.' >&2; return 1 ;;
   esac
   family=other major=unknown cpu=other stage=PLATFORM reason=FAILED
@@ -43,20 +43,35 @@ install_aglit() {
       esac
       if [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" != 1 ]; then
         reason=UNSUPPORTED_ARCH
-        printf '%s\n' 'Aglit Computer Use requires an Apple silicon Mac or a Windows x64 PC.' >&2
+        printf '%s\n' 'Aglit Computer Use requires an Apple silicon Mac, a Windows x64 PC or a Linux x64/ARM64 computer.' >&2
         return 1
       fi
       cpu=arm64 ;;
-    *)
-      if [ "$(uname -s)" = Linux ]; then
-        family=linux
-        kernel=$(uname -r)
-        case "${kernel%%.*}" in [1-9]|[1-9][0-9]) major=kernel_${kernel%%.*} ;; esac
+    Linux)
+      family=linux
+      kernel=$(uname -r)
+      case "${kernel%%.*}" in [1-9]|[1-9][0-9]) major=kernel_${kernel%%.*} ;; esac
+      if [ "$cpu" != x64 ] && [ "$cpu" != arm64 ]; then
+        reason=UNSUPPORTED_ARCH
+        printf '%s\n' 'Aglit Computer Use on Linux requires an x86-64 or ARM64 (aarch64) computer.' >&2
+        return 1
       fi
+      # The official Node.js builds Aglit downloads link against glibc 2.28 or later.
+      if ldd --version 2>&1 | grep -qi musl; then
+        reason=UNSUPPORTED_OS
+        printf '%s\n' 'Aglit Computer Use on Linux requires a glibc distribution (for example Debian, Ubuntu or Fedora), not musl.' >&2
+        return 1
+      fi ;;
+    *)
       reason=UNSUPPORTED_OS
-      printf '%s\n' 'Aglit Computer Use currently requires an Apple silicon Mac or a Windows x64 PC.' >&2
+      printf '%s\n' 'Aglit Computer Use requires an Apple silicon Mac, a Windows x64 PC or a Linux x64/ARM64 computer.' >&2
       return 1 ;;
   esac
+  if [ "$family" = linux ]; then
+    tag=$shared_tag-linux-$cpu
+  else
+    tag=$shared_tag-darwin-arm64
+  fi
   stage=TERMINAL
   if ! ( : </dev/tty ) 2>/dev/null; then
     printf '%s\n' 'Run the Aglit installer in an interactive terminal.' >&2
@@ -64,8 +79,26 @@ install_aglit() {
   fi
   stage=FOLDER
   umask 077
-  printf '%s\n' 'Installing Aglit for this Mac. Keep Terminal open while setup downloads.' >&2
-  root="$HOME/Library/Application Support/Aglit CLI/$channel"
+  if [ "$family" = linux ]; then
+    printf '%s\n' 'Installing Aglit for this Linux computer. Keep this terminal open while setup downloads.' >&2
+    # Screen control needs an X11 session (Xorg or Xvfb). Wayland sessions can
+    # only reach X11 apps through Xwayland. Missing tools are reported, not installed.
+    if [ "${XDG_SESSION_TYPE:-}" = wayland ]; then
+      printf '%s\n' 'Note: this is a Wayland session. Aglit screen control currently needs an X11 session; choose "Xorg" at login.' >&2
+    fi
+    missing=
+    for tool in xdotool wmctrl xrandr; do
+      command -v "$tool" >/dev/null 2>&1 || missing="$missing $tool"
+    done
+    if [ -n "$missing" ]; then
+      printf 'Note: install%s for screen control (Debian/Ubuntu: sudo apt install xdotool wmctrl x11-xserver-utils).\n' "$missing" >&2
+    fi
+    root="${XDG_DATA_HOME:-$HOME/.local/share}/Aglit CLI/$channel"
+  else
+    printf '%s\n' 'Installing Aglit for this Mac. Keep Terminal open while setup downloads.' >&2
+    root="$HOME/Library/Application Support/Aglit CLI/$channel"
+  fi
+  case "$root" in /*) ;; *) printf '%s\n' 'XDG_DATA_HOME must be an absolute path.' >&2; return 1 ;; esac
   bin="$HOME/.local/bin"
   mkdir -p "$root" "$bin"
   work=$(mktemp -d "$root/install.XXXXXXXX")
@@ -74,10 +107,22 @@ install_aglit() {
   node="$root/node-$version"
   if [ ! -x "$node" ]; then
     printf '%s\n' 'Downloading and verifying the tools Aglit needs…' >&2
-    archive="node-v$version-darwin-arm64.tar.gz"
+    # Checksums are pinned from https://nodejs.org/dist/v$version/SHASUMS256.txt.
+    case "$family-$cpu" in
+      macos-arm64) target=darwin-arm64; digest=e7131995759b61a0170b646010d2ad35a5d37b4cb0d471f3e8317eac6f742f3d ;;
+      linux-x64) target=linux-x64; digest=c54118104acc524633b5abe106bbf44a53126ec8b4e5fa105cb92b5d7de8a1a1 ;;
+      linux-arm64) target=linux-arm64; digest=8bd3dc69eee8f3f226315a80d7d1d4faccf217a4c8fae500168ac2e38f3bdba3 ;;
+      *) reason=UNSUPPORTED_ARCH; return 1 ;;
+    esac
+    archive="node-v$version-$target.tar.gz"
     curl -fsSL --proto '=https' --retry 2 -o "$work/$archive" "https://nodejs.org/dist/v$version/$archive"
-    (cd "$work" && printf '%s  %s\n' 'e7131995759b61a0170b646010d2ad35a5d37b4cb0d471f3e8317eac6f742f3d' "$archive" | /usr/bin/shasum -a 256 -c -)
-    /usr/bin/tar -xzOf "$work/$archive" "node-v$version-darwin-arm64/bin/node" >"$work/node"
+    if [ "$family" = linux ]; then
+      (cd "$work" && printf '%s  %s\n' "$digest" "$archive" | sha256sum -c - >/dev/null)
+      tar -xzOf "$work/$archive" "node-v$version-$target/bin/node" >"$work/node"
+    else
+      (cd "$work" && printf '%s  %s\n' "$digest" "$archive" | /usr/bin/shasum -a 256 -c -)
+      /usr/bin/tar -xzOf "$work/$archive" "node-v$version-$target/bin/node" >"$work/node"
+    fi
     chmod 700 "$work/node"
     mv -f "$work/node" "$node"
   fi
@@ -106,10 +151,16 @@ install_aglit() {
     printf '%s\n' 'Aglit could not install the command. Check your connection and run the installer again.' >&2
     return 1
   fi
-  cat >"$work/command" <<AGLIT_COMMAND
+  if [ "$family" = linux ]; then
+    # The root is resolved now (XDG_DATA_HOME may differ in later shells); quote it for sh.
+    quoted=$(printf '%s' "$root" | sed "s/'/'\\\\''/g")
+    printf '#!/bin/sh\nexec '"'"'%s/node-%s'"'"' '"'"'%s/%s.cjs'"'"' "$@"\n' "$quoted" "$version" "$quoted" "$command" >"$work/command"
+  else
+    cat >"$work/command" <<AGLIT_COMMAND
 #!/bin/sh
 exec "\$HOME/Library/Application Support/Aglit CLI/$channel/node-$version" "\$HOME/Library/Application Support/Aglit CLI/$channel/$command.cjs" "\$@"
 AGLIT_COMMAND
+  fi
   chmod 755 "$work/command"
   mv -f "$work/command" "$bin/$command"
   case ":$PATH:" in
@@ -117,8 +168,8 @@ AGLIT_COMMAND
     *)
       case "${SHELL##*/}" in
         zsh) profile="${ZDOTDIR:-$HOME}/.zshrc" ;;
-        bash) profile="$HOME/.bash_profile" ;;
-        *) profile= ;;
+        bash) if [ "$family" = linux ]; then profile="$HOME/.bashrc"; else profile="$HOME/.bash_profile"; fi ;;
+        *) if [ "$family" = linux ]; then profile="$HOME/.profile"; else profile=; fi ;;
       esac
       if [ -n "$profile" ]; then
         line='export PATH="$HOME/.local/bin:$PATH"'

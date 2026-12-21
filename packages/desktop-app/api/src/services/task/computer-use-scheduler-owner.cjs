@@ -25,6 +25,13 @@ async function occurrence(pid){
   }
  }
  // Asynchronous: a synchronous spawn here stalled every request on the main thread.
+ if(process.platform==='linux'){
+  // Linux ps truncates comm to 15 characters; /proc/<pid>/exe names the exact binary.
+  const value=(await runFile('/bin/ps',['-ww','-p',String(pid),'-o','uid=,lstart='],{encoding:'utf8',timeout:2000,maxBuffer:8192,env:{...process.env,LC_ALL:'C'}})).stdout.trim();
+  const match=/^(\d+)\s+(.{24})$/.exec(value);
+  if(!match||Number(match[1])!==process.getuid())throw Error('Original scheduler process owner required');
+  return {pid,birth:match[2],executable:fs.realpathSync('/proc/'+pid+'/exe'),owner:Number(match[1])};
+ }
  const value=(await runFile('/bin/ps',['-ww','-p',String(pid),'-o','uid=,lstart=,comm='],{encoding:'utf8',timeout:2000,maxBuffer:8192,env:{...process.env,LC_ALL:'C'}})).stdout.trim();
  const match=/^(\d+)\s+(.{24})\s+(.+)$/.exec(value);
  if(!match||Number(match[1])!==process.getuid())throw Error('Original scheduler process owner required');

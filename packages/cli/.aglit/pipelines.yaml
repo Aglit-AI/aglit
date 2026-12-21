@@ -109,3 +109,22 @@ stages:
               name: Publish CLI
               command: pnpm run deploy:windows
               employeeId: 39469cef-b153-4de8-8975-ef881ec5c4ee
+      # Linux follows the Mac lane: Mike repackages the published Mac Staging
+      # runtime for this commit (platform-neutral app.asar) onto official
+      # Electron for Linux with npm/GitHub-verified Linux native packages
+      # (packages/desktop-app/scripts/linux/linux-runtime.cjs). Approve it after
+      # the Mac lane's Publish CLI. It only writes local archives on Mike; npm
+      # publication of Linux runtimes and CLIs is not wired yet
+      # (docs/development/linux-support.md).
+      linux:
+        - id: desktop-linux-arm64
+          name: Build Linux ARM64
+          manualApproval: true
+          command: mkdir -p -m 700 "$HOME/.aglit-ai/pipelines/release-artifacts/linux-desktop" && node scripts/linux/linux-runtime.cjs from-npm --arch arm64 --output "$HOME/.aglit-ai/pipelines/release-artifacts/linux-desktop/$AGLIT_PIPELINE_RUN_ID-arm64"
+          workingDirectory: packages/desktop-app
+          employeeId: 904b8eea-ec3b-4dc8-aa45-73bbb6be4610
+        - id: desktop-linux-x64
+          name: Build Linux x64
+          command: node scripts/linux/linux-runtime.cjs from-npm --arch x64 --output "$HOME/.aglit-ai/pipelines/release-artifacts/linux-desktop/$AGLIT_PIPELINE_RUN_ID-x64"
+          workingDirectory: packages/desktop-app
+          employeeId: 904b8eea-ec3b-4dc8-aa45-73bbb6be4610

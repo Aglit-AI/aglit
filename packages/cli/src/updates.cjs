@@ -253,12 +253,12 @@ function delegate(entry) {
   if (result.error) throw Error('Updated CLI could not start'); return result.status ?? 1;
 }
 async function manifest(name, selector) {
-  need(/^@aglit-ai\/(?:cli|desktop-runtime-(?:darwin-arm64|win32-x64)(?:-part-\d{2})?)$/.test(name), 'Unexpected npm package');
+  need(/^@aglit-ai\/(?:cli|desktop-runtime-(?:darwin-arm64|win32-x64|linux-x64|linux-arm64)(?:-part-\d{2})?)$/.test(name), 'Unexpected npm package');
   const platformSuffix = '-' + process.platform + '-' + process.arch;
   const platformChannel = name === '@aglit-ai/cli' &&
     (selector === 'staging' + platformSuffix && installation.environment.name === 'staging' ||
       selector === 'latest' + platformSuffix && installation.environment.name === 'production');
-  if (!platformChannel && !channels.includes(selector) && !/^runtime-(?:darwin-arm64|win32-x64)-(?:latest|embedded|staging)$/.test(selector)) compareVersions(selector, selector);
+  if (!platformChannel && !channels.includes(selector) && !/^runtime-(?:darwin-arm64|win32-x64|linux-x64|linux-arm64)-(?:latest|embedded|staging)$/.test(selector)) compareVersions(selector, selector);
   const url = new URL(encodeURIComponent(name) + '/' + encodeURIComponent(selector), registry);
   const response = await fetch(url, {redirect: 'error', signal: AbortSignal.timeout(30000)});
   if (!response.ok) {
@@ -266,7 +266,7 @@ async function manifest(name, selector) {
   }
   if (response.status === 404) {
     if (platformChannel) return null;
-    if (/^runtime-(?:darwin-arm64|win32-x64)-/.test(selector)) throw Error('No published verified Desktop runtime is available for ' + process.platform + ' ' + process.arch + ' in npm channel ' + selector);
+    if (/^runtime-(?:darwin-arm64|win32-x64|linux-x64|linux-arm64)-/.test(selector)) throw Error('No published verified Desktop runtime is available for ' + process.platform + ' ' + process.arch + ' in npm channel ' + selector);
     if (name === '@aglit-ai/cli') throw Error('The Aglit CLI npm release ' + selector + ' has not been published yet');
     if (name === runtimePackage()) throw Error('No published verified Desktop runtime is available for ' + process.platform + ' ' + process.arch + ' in npm channel/version ' + selector);
     throw Error('A required verified Desktop runtime part is not published yet');
@@ -282,7 +282,7 @@ async function manifest(name, selector) {
   return value;
 }
 function runtimePackage() {
-  need(process.platform === 'darwin' && process.arch === 'arm64' || process.platform === 'win32' && process.arch === 'x64', 'Published runtime does not support this platform');
+  need(require('./environment.cjs').runtimePlatforms.includes(process.platform + '-' + process.arch), 'Published runtime does not support this platform');
   return '@aglit-ai/desktop-runtime-' + process.platform + '-' + process.arch;
 }
 function runtimeVersion(value) {
@@ -304,7 +304,7 @@ async function releaseManifests(cli, offeredRuntime) {
   let runtime = offeredRuntime;
   if (!runtime) {
     need(typeof pin === 'string', 'Published CLI has no runtime for this platform');
-    const alias = /^npm:@aglit-ai\/cli@(\d+\.\d+\.\d+-runtime\.(?:darwin-arm64|win32-x64)(?:\.environment-(?:dev|staging))?(?:\.staging\.[a-f0-9]{12})?)$/.exec(pin);
+    const alias = /^npm:@aglit-ai\/cli@(\d+\.\d+\.\d+-runtime\.(?:darwin-arm64|win32-x64|linux-x64|linux-arm64)(?:\.environment-(?:dev|staging))?(?:\.staging\.[a-f0-9]{12})?)$/.exec(pin);
     if (alias) runtime = await manifest('@aglit-ai/cli', alias[1]);
     else { need(/^\d+\.\d+\.\d+$/.test(pin), 'Runtime bootstrap pin differs'); runtime = await manifest(name, pin); }
   }
@@ -338,7 +338,7 @@ function npmEntry() {
   throw Error('npm must be installed with Node.js to update Aglit');
 }
 async function stage(cli, parent, offeredRuntime, cliOnly = false, accept = value => value, {temporaryRuntime = false} = {}) {
-  need(cli.name === '@aglit-ai/cli' && (cli.bin?.aglit === 'bin/aglit.cjs' || cli.bin?.['aglit-staging'] === 'bin/aglit.cjs') && !/-runtime\.(?:darwin-arm64|win32-x64)/.test(cli.version), 'Selected npm version is not the Aglit CLI launcher');
+  need(cli.name === '@aglit-ai/cli' && (cli.bin?.aglit === 'bin/aglit.cjs' || cli.bin?.['aglit-staging'] === 'bin/aglit.cjs') && !/-runtime\.(?:darwin-arm64|win32-x64|linux-x64|linux-arm64)/.test(cli.version), 'Selected npm version is not the Aglit CLI launcher');
   const manifests = cliOnly ? [{...cli, installName: '@aglit-ai/cli'}] : await releaseManifests(cli, offeredRuntime);
   const runtime = manifests[1];
   return require('./staging-directory.cjs').withStagingDirectory(parent, 'aglit-cli-', async directory => {
@@ -464,7 +464,7 @@ async function offeredCli(selected) {
       identity.aglitDesktopRuntimeVersions && compareVersions(identity.version, cli.version) > 0) {
     cli = await manifest('@aglit-ai/cli', identity.version);
   }
-  need((cli.bin?.aglit === 'bin/aglit.cjs' || cli.bin?.['aglit-staging'] === 'bin/aglit.cjs') && !/-runtime\.(?:darwin-arm64|win32-x64)/.test(cli.version), 'Selected channel does not identify the CLI launcher');
+  need((cli.bin?.aglit === 'bin/aglit.cjs' || cli.bin?.['aglit-staging'] === 'bin/aglit.cjs') && !/-runtime\.(?:darwin-arm64|win32-x64|linux-x64|linux-arm64)/.test(cli.version), 'Selected channel does not identify the CLI launcher');
   return cli;
 }
 async function offeredRuntime(cli) {
@@ -573,6 +573,16 @@ function runtimeStopped(installed) {
     const output = execFileSync(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], {encoding: 'utf8', timeout: WINDOWS_POWERSHELL_TIMEOUT_MS, maxBuffer: 65536, windowsHide: true, env: {...process.env, PSModulePath:path.join(path.dirname(powershell),'Modules'), AGLIT_EXPECTED_RUNTIME: installed.executable}});
     return JSON.parse(output).stopped === true;
   }
+  if (process.platform === 'linux') {
+    // /proc/<pid>/exe names the exact binary; a replaced file reads "<path> (deleted)".
+    for (const entry of fs.readdirSync('/proc')) {
+      if (!/^\d+$/.test(entry)) continue;
+      let executable;
+      try { executable = fs.readlinkSync('/proc/' + entry + '/exe'); } catch { continue; }
+      if (executable === installed.executable || executable === installed.executable + ' (deleted)') return false;
+    }
+    return true;
+  }
   throw Error('Native process ownership proof unavailable');
 }
 // Restarting Desktop restarts its Windows guests, and a guest can be a
@@ -599,6 +609,8 @@ function guestRestartHold(installed, desktopPid) {
       return foundDesktop ? null : 'macOS VM activity to be confirmed';
     } catch { return 'macOS VM activity to be confirmed'; }
   }
+  // Linux Desktop hosts no local guests.
+  if (process.platform === 'linux') return null;
   if (process.platform !== 'win32') return 'VM activity to be confirmed';
   const powershell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe');
   const script = `$ErrorActionPreference = 'Stop'
@@ -978,7 +990,7 @@ async function update({check = false, channel, cliFirst = false} = {}) {
       await stage(cli, path.join(installation.root, 'cli'), latestRuntime, false, async pending => {
         cancelled();
         const candidate = pointer(pending.directory, cli, cli.dist.integrity);
-        const bundle = installation.embeddedRelease(process.platform === 'darwin' ? 'mac' : 'win', pending.packageDirectory, pending.runtimeDirectory);
+        const bundle = installation.embeddedRelease(installation.nativePlatform(), pending.packageDirectory, pending.runtimeDirectory);
         need(bundle && compareVersions(bundle.release.version, installed.version) > 0, 'Desktop update would not advance this computer');
         const generations = path.join(installation.root, 'runtimes'); fs.mkdirSync(generations, {recursive: true, mode: 0o700});
         await require('./staging-directory.cjs').withStagingDirectory(generations, bundle.release.version + '-', async generation => {
@@ -1166,7 +1178,8 @@ async function activatePreparedUpdate({prepared, installed, cli, cancelled, sele
     } finally { timing.finish(accepted ? 'accepted' : oldRetired ? 'failed-after-retirement' : 'not-retired'); }
 }
 async function localBuildBundle(buildReceipt) {
-  need(process.platform === 'darwin', 'Local signed build updates currently require macOS');
+  if (process.platform === 'linux') return localLinuxBuildBundle(buildReceipt);
+  need(process.platform === 'darwin', 'Local build installs require macOS or Linux');
   const capsule = path.dirname(buildReceipt), id = path.basename(capsule);
   need(/^[a-f0-9-]{36}$/.test(id) && buildReceipt === path.join(os.homedir(), '.aglit-ai/pipelines/release-artifacts/.package-operations-desktop-app', id, 'built-package-receipt.json'), 'Select the original local build receipt');
   const built = privateJson(buildReceipt), operation = privateJson(path.join(capsule, 'operation.json'));
@@ -1178,6 +1191,26 @@ async function localBuildBundle(buildReceipt) {
   const zip = built.assets?.find(asset => asset.name === stem + '-' + built.version + '-mac-arm64.zip');
   need(zip && Number.isSafeInteger(zip.size) && zip.size > 0 && zip.size <= 2 * 1024 ** 3 && /^[a-f0-9]{64}$/.test(zip.sha256), 'Original signed archive receipt required');
   const archive = path.join(built.directory, zip.name); installation.canonical(archive);
+  const archiveStat = fs.lstatSync(archive); need(archiveStat.isFile() && archiveStat.nlink === 1 && archiveStat.size === zip.size, 'Original archive size differs');
+  const digest = crypto.createHash('sha512'); for await (const bytes of fs.createReadStream(archive)) digest.update(bytes);
+  const asset = {...zip, sha512: digest.digest('base64')};
+  return {release: {version: built.version, sourceCommit: built.source, ...(built.aglitDesktopEnvironment ? {aglitDesktopEnvironment: built.aglitDesktopEnvironment} : {})}, asset, chunks: [{...asset, archive}]};
+}
+// Linux has no OS publisher signature. A local build is admitted by its receipt
+// digest (written by packages/desktop-app/scripts/linux/linux-runtime.cjs); the
+// installed tree is then pinned by hash and checked before every launch.
+async function localLinuxBuildBundle(buildReceipt) {
+  const capsule = path.dirname(buildReceipt), id = path.basename(capsule);
+  need(/^[a-f0-9-]{36}$/.test(id) && buildReceipt === path.join(os.homedir(), '.aglit-ai/pipelines/release-artifacts/.package-operations-desktop-app', id, 'built-package-receipt.json'), 'Select the original local build receipt');
+  const built = privateJson(buildReceipt), operation = privateJson(path.join(capsule, 'operation.json'));
+  need(operation.kind === 'aglit-native-package-build-operation-v1' && operation.packageName === 'desktop-app' && operation.platform === 'linux' && operation.id === id && operation.state === 'built' &&
+    operation.builtReceiptSha256 === sha(fs.readFileSync(buildReceipt)) && operation.source === built.source && built.platform === 'linux' && built.arch === process.arch &&
+    built.linuxIntegrity === 'archive-sha256' && /^\d+\.\d+\.\d+$/.test(built.version) && /^[a-f0-9]{40}$/.test(built.source), 'Completed original Linux build required');
+  require('./environment.cjs').assertDescriptor(built.aglitDesktopEnvironment);
+  const stem = installation.environment.identity ? 'Aglit.' + installation.environment.name : 'Aglit.AI';
+  const zip = built.assets?.find(asset => asset.name === stem + '-' + built.version + '-linux-' + process.arch + '.zip');
+  need(zip && Number.isSafeInteger(zip.size) && zip.size > 0 && zip.size <= 2 * 1024 ** 3 && /^[a-f0-9]{64}$/.test(zip.sha256), 'Original Linux archive receipt required');
+  const archive = path.join(capsule, zip.name); installation.canonical(archive);
   const archiveStat = fs.lstatSync(archive); need(archiveStat.isFile() && archiveStat.nlink === 1 && archiveStat.size === zip.size, 'Original archive size differs');
   const digest = crypto.createHash('sha512'); for await (const bytes of fs.createReadStream(archive)) digest.update(bytes);
   const asset = {...zip, sha512: digest.digest('base64')};

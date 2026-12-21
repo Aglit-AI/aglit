@@ -21,6 +21,19 @@ const root = miniComputer?.root || development?.root || environments.installatio
 const profile = miniComputer?.profile || development?.profile || path.join(root, environment.profileName);
 const receiptPath = path.join(root, 'installation.json');
 const same = (a, b) => process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
+// Bundled release platform names: 'mac', 'win' or 'linux' (any published Linux CPU).
+function nativePlatform() {
+  return process.platform === 'darwin' ? 'mac' : process.platform === 'win32' ? 'win' : process.platform === 'linux' ? 'linux' : null;
+}
+function runtimePlatformKey(platform) {
+  return platform === 'mac' ? 'darwin-arm64' : platform === 'win' ? 'win32-x64' : 'linux-' + process.arch;
+}
+// The Linux runtime's executable carries the product name, as on macOS; Desktop
+// startup (electron/computer-use-environment.ts) checks it for scoped installs.
+// packages/desktop-app/scripts/linux/linux-runtime.cjs uses the same name.
+function linuxExecutableName() {
+  return environment.productName;
+}
 function canonical(file) {
   if (!path.isAbsolute(file) || !same(fs.realpathSync(file), file) || fs.lstatSync(file).isSymbolicLink()) throw Error('Canonical installation path required');
 }
@@ -173,6 +186,10 @@ function verifyPublisher(executable, release = {}, {allowLegacyInstalled = false
     const bundle = path.resolve(executable, '../../..');
     run('/usr/bin/codesign', ['--verify', '--deep', '--strict', '--test-requirement', '=anchor apple generic and identifier "' + environment.appId + '" and ' + publisher, bundle]);
     // Company signature verification is local; Desktop releases do not require notarization.
+  } else if (process.platform === 'linux') {
+    // Linux has no OS publisher check. Integrity comes from the verified npm or
+    // local build archive; verifyRuntime pins the extracted tree by hash.
+    if (!/^[a-f0-9]{64}$/.test(release.treeSha256 || '')) throw Error('Linux runtime tree hash required');
   } else {
     const unsigned = release.windowsSigningPolicy === 'unsigned-user-accepted';
     // Authenticode subjects quote values with commas: CN="Aglit AI, Inc." (Artifact Signing).
@@ -214,7 +231,7 @@ if ($s.Status -ne 'Valid' -or !$s.SignerCertificate -or
   }
 }
 function embeddedRelease(platform, packageDirectory = path.resolve(__dirname, '..'), runtimeDirectory) {
-  const packageName = '@aglit-ai/desktop-runtime-' + (platform === 'mac' ? 'darwin-arm64' : 'win32-x64');
+  const packageName = '@aglit-ai/desktop-runtime-' + runtimePlatformKey(platform);
   let directory = path.join(runtimeDirectory || packageDirectory, 'runtime');
   if (!fs.existsSync(path.join(directory, 'desktop-runtime.json'))) {
     try { directory = path.join(path.dirname(createRequire(path.join(packageDirectory, 'package.json')).resolve(packageName + '/package.json')), 'runtime'); }
@@ -241,7 +258,7 @@ function embeddedRelease(platform, packageDirectory = path.resolve(__dirname, '.
   if (!validAsset(asset) || Object.keys(asset).sort().join(',') !== 'name,sha256,sha512,size' || asset.name !== 'desktop.zip')
     throw Error('Invalid bundled Desktop archive');
   const chunks = [];
-  const normalDescriptorVersion = value.version + '-runtime.' + (platform === 'mac' ? 'darwin-arm64' : 'win32-x64') + (environment.identity ? '.environment-' + environment.name : '');
+  const normalDescriptorVersion = value.version + '-runtime.' + runtimePlatformKey(platform) + (environment.identity ? '.environment-' + environment.name : '');
   const stagedDescriptorVersion = normalDescriptorVersion + '.staging.' + value.sourceCommit.slice(0,12);
   const selectedDescriptorVersion = value.chunks?.[0]?.version === stagedDescriptorVersion + '.part-00' ? stagedDescriptorVersion : normalDescriptorVersion;
   if (aliased) {
@@ -312,8 +329,10 @@ async function stageRuntime(bundle, runtime, acceptUnsignedWindows = false, rele
   if (releaseDownload) await releaseDownload();
   fs.mkdirSync(runtime, { mode: 0o700 });
   await require('./extract.cjs').extract(archive, runtime);
-  const executable = process.platform === 'darwin' ? path.join(runtime, environment.productName+'.app/Contents/MacOS/'+environment.productName) : path.join(runtime, environment.productName+'.exe');
-  const policy = process.platform === 'win32' ? {windowsSigningPolicy: unsigned ? 'unsigned-user-accepted' : 'signed', treeSha256: unsigned ? runtimeTreeHash(runtime) : null} : {};
+  const executable = process.platform === 'darwin' ? path.join(runtime, environment.productName+'.app/Contents/MacOS/'+environment.productName) :
+    process.platform === 'linux' ? path.join(runtime, linuxExecutableName()) : path.join(runtime, environment.productName+'.exe');
+  const policy = process.platform === 'win32' ? {windowsSigningPolicy: unsigned ? 'unsigned-user-accepted' : 'signed', treeSha256: unsigned ? runtimeTreeHash(runtime) : null} :
+    process.platform === 'linux' ? {treeSha256: runtimeTreeHash(runtime)} : {};
   verifyRuntime(executable, {...bundle.release, ...policy});
   if (process.platform === 'win32') {
     const executableHash = crypto.createHash('sha256');
@@ -357,6 +376,8 @@ function verifyRuntime(executable, release, options) {
     if (process.platform !== 'win32' || !['signed', 'unsigned-user-accepted'].includes(release.windowsSigningPolicy)) throw Error('Invalid Windows runtime signing policy');
     if (release.windowsSigningPolicy === 'unsigned-user-accepted' && (!/^[a-f0-9]{64}$/.test(release.treeSha256 || '') || runtimeTreeHash(path.dirname(executable)) !== release.treeSha256)) throw Error('Accepted Windows runtime contents differ');
   }
+  if (process.platform === 'linux' && (!/^[a-f0-9]{64}$/.test(release.treeSha256 || '') || runtimeTreeHash(path.dirname(executable)) !== release.treeSha256))
+    throw Error('Installed Linux runtime contents differ; it was not launched');
   verifyPublisher(executable, release, options);
   const resources = process.platform === 'darwin' ? path.resolve(path.dirname(executable), '../Resources') : path.join(path.dirname(executable), 'resources');
   environments.assertDescriptor(environments.packageMetadata(resources).aglitDesktopEnvironment);
@@ -505,7 +526,7 @@ async function install(channel, acceptUnsignedWindows = false, confirmUnsignedWi
   if (typeof acceptUnsignedWindows !== 'boolean' || acceptUnsignedWindows && process.platform !== 'win32') throw Error('Explicit Windows acceptance requires Windows');
   if (channel !== undefined && !['latest', 'embedded', 'staging'].includes(channel)) throw Error('Invalid npm channel');
   if (fs.existsSync(path.join(root, 'uninstalling.json'))) throw Error('Finish aglit uninstall before reinstalling');
-  if (!(process.platform === 'darwin' && process.arch === 'arm64') && !(process.platform === 'win32' && process.arch === 'x64')) throw Error('Published Computer Use releases currently support Apple silicon Macs and Windows x64');
+  if (!environments.runtimePlatforms.includes(process.platform + '-' + process.arch)) throw Error('Computer Use releases support Apple silicon Macs, Windows x64 and Linux x64/ARM64');
   const release=miniComputer?require('./updates.cjs').lock(path.join(miniComputer.parent,'cli-installing.lock')):null;
   if(miniComputer&&!release)throw Error('The original mini computer installation is still active; check its status before retrying');
   try {
@@ -528,7 +549,7 @@ async function install(channel, acceptUnsignedWindows = false, confirmUnsignedWi
   if (fs.existsSync(root) && recoverableOwnAttempt()) purgeIncomplete();
   const sharedIdentityRoot = fs.existsSync(root) && adoptableSharedIdentityRoot();
   if (fs.existsSync(root) && !sharedIdentityRoot) throw Error(`Existing unowned installation directory preserved: ${root}`);
-  const platform = process.platform === 'darwin' ? 'mac' : 'win';
+  const platform = nativePlatform();
   let bundled = buildReceipt !== undefined ? await require('./updates.cjs').localBuildBundle(buildReceipt) : miniComputer ? null : embeddedRelease(platform), bootstrap;
   if (!bundled) {
     bootstrap = await require('./updates.cjs').bootstrap(channel);
@@ -702,6 +723,10 @@ function start({watchStartup = true, preparedRuntime, onTiming = () => {}} = {})
     } while (Date.now() < deadline);
     throw Error('Launch Services did not expose the installed Desktop process; activation remains pending');
   }
+  if (process.platform === 'linux' && !env.DISPLAY && !env.WAYLAND_DISPLAY) {
+    fs.closeSync(log);
+    throw Error('Start Aglit from a graphical session: DISPLAY is not set. Screen control needs X11 (an Xorg session or Xvfb).');
+  }
   const child = spawn(installed.executable, [...launchArguments, ...(miniComputer ? ['--disable-renderer-backgrounding','--disable-backgrounding-occluded-windows','--disable-features=CalculateNativeWinOcclusion,DirectXCapturer'] : [])], { detached: true, windowsHide: true, stdio: ['ignore', log, log], env });
   child.on('error', error => { process.stderr.write(`Computer Use failed to start: ${error.message}\n`); });
   child.unref(); fs.closeSync(log);
@@ -812,4 +837,4 @@ function readUninstall() {
       !Number.isSafeInteger(receipt.pid) || receipt.pid <= 0) throw Error('Invalid uninstall receipt');
   return receipt;
 }
-module.exports = { isElevatedWindows, restoreWindowsUserOwnership, restoreWindowsOwnershipOnExit, environment, runtimeTreeHash, runtimePorts, development, miniComputer, root, profile, readInstallation, install, start, purge, purgeIncomplete, readUninstall, privateRoot, privateDirectory, protectWindowsSourceStartupRecord, canonical, verifyPublisher, embeddedRelease, copyArchive, stageRuntime, verifyRuntime };
+module.exports = { nativePlatform, linuxExecutableName, isElevatedWindows, restoreWindowsUserOwnership, restoreWindowsOwnershipOnExit, environment, runtimeTreeHash, runtimePorts, development, miniComputer, root, profile, readInstallation, install, start, purge, purgeIncomplete, readUninstall, privateRoot, privateDirectory, protectWindowsSourceStartupRecord, canonical, verifyPublisher, embeddedRelease, copyArchive, stageRuntime, verifyRuntime };
