@@ -98,14 +98,38 @@ async function mount(profile){
  const root=path.dirname(profile);if(!facts.executable.startsWith(root+path.sep))throw Error('Installed native application required');
  const owner={facts,app};mounted=owner;return()=>{if(mounted===owner)mounted=undefined;};
 }
+// On Windows one proof starts two PowerShell processes (the custody read and
+// the process facts): about four seconds on Joe, longer in a VM. The scheduler
+// asks on every tick and each chat launch, so an idle computer always had one
+// running. The process facts cannot change while this process lives. The
+// installed selection and the executable change only together with their NTFS
+// stamps, since new content or a new ACL moves size, mtime or ctime. Reuse a
+// passed proof for five minutes while those stamps and both directories hold.
+// Any difference, or uninstalling.json, runs the full proof again.
+const WINDOWS_PROOF_REUSE_MS=300000;
+let passed;
+function windowsProofStamp(profile,executable){
+ const root=path.dirname(profile);
+ return JSON.stringify([directory(root),directory(profile),fileStamp(fs.lstatSync(path.join(root,'installation.json'))),
+  fileStamp(fs.statSync(executable)),fs.existsSync(path.join(root,'uninstalling.json'))]);
+}
 async function qualifies(profile){
  const owner=mounted;if(!owner||owner.facts.profile!==profile)return false;
  try{
   const app=nativeApp();
   if(app!==owner.app||fs.realpathSync(app.getPath('userData'))!==profile)return false;
-  const facts=await inspect(profile,app.getPath('exe'));
-  return mounted===owner&&nativeApp()===app&&fs.realpathSync(app.getPath('userData'))===profile&&
+  const executable=app.getPath('exe'),reuse=process.platform==='win32';
+  const before=reuse?windowsProofStamp(profile,executable):undefined;
+  if(reuse&&passed&&passed.owner===owner&&passed.stamp===before){
+   const age=Date.now()-passed.at;
+   if(age>=0&&age<WINDOWS_PROOF_REUSE_MS)return true;
+  }
+  passed=undefined;
+  const facts=await inspect(profile,executable);
+  const same=mounted===owner&&nativeApp()===app&&fs.realpathSync(app.getPath('userData'))===profile&&
    JSON.stringify(facts)===JSON.stringify(owner.facts);
+  if(same&&reuse&&windowsProofStamp(profile,executable)===before)passed={owner,stamp:before,at:Date.now()};
+  return same;
  }catch{return false;}
 }
 module.exports={inspect,mount,qualifies};
