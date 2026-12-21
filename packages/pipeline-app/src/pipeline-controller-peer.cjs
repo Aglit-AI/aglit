@@ -2,6 +2,9 @@
 const contract=require('./pipeline-controller-protocol.cjs');
 const returnedErrors=new WeakSet();
 const missingRunnerBinding='No native device authorization is installed for this pipeline. The destination owner must authorize this repository pipeline before it can run there.';
+// Exact messages the controller raises for a record it does not hold.
+const recordNotFound=/^(?:Repository|Pipeline|Pipeline run|Pipeline command|Pipeline attempt) not found$/;
+const recordLookups=new Set(['getPipeline','listRuns','getRun','getCommandLog','promoteRun','deployCandidate','cancelRun','cancelCommand','setGate','retryCommand','requestRun','setAdmissionHold','releaseAdmissionHold']);
 const isControllerReturnedError=error=>!!error&&typeof error==='object'&&returnedErrors.has(error);
 /** Private inherited IPC only. Function references are capabilities of this one
  * parent/child connection, never names resolved from caller-controlled globals. */
@@ -58,7 +61,13 @@ function createControllerPeer({endpoint,channel,dispatch,timeoutMs=180000}){
    const notStarted=error?.pipelineAdmissionNotStarted===true;
    const originReadDeferred=error?.pipelineOriginReadDeferred===true ||
      frame.method==='readCliAcceptanceProjection'&&error?.pipelineControllerRequestNotSent===true;
-   const message=cancelled?'Publication cancelled':(error?.code==='PIPELINE_CONFLICT'?contract.promotionConflictMessage(error.message):undefined)??contract.runnerWaitReason(error)??(notStarted&&error.message===missingRunnerBinding ? missingRunnerBinding
+   // A missing record is a definite answer, not an unknown outcome: say so, so the
+   // caller reports "not found" instead of asking someone to inspect saved evidence
+   // (a held Agle catalog answered getRun for a Mike run this way, 2026-12-21).
+   // Only the management reads and controls; publication and native custody reads keep
+   // treating any failure as unconfirmed, since a handoff can briefly lack a record.
+   const missing=recordLookups.has(frame.method)&&recordNotFound.test(String(error?.message))?String(error.message):undefined;
+   const message=cancelled?'Publication cancelled':(error?.code==='PIPELINE_CONFLICT'?contract.promotionConflictMessage(error.message):undefined)??missing??contract.runnerWaitReason(error)??(notStarted&&error.message===missingRunnerBinding ? missingRunnerBinding
      : 'Controller operation could not be confirmed; inspect saved execution evidence');
    try{send({version:1,channel,id:frame.id,type:'return',error:message,...(notStarted?{admissionNotStarted:true}:{}),...(originReadDeferred?{originReadDeferred:true}:{})});}catch{}
   }

@@ -16,6 +16,16 @@ import { getDevicePipelineRuntime, waitForDevicePipelineStartup } from '../../..
 
 const reads = new Set(['list', 'get', 'list_runs', 'get_run', 'log']);
 
+/** The admission hold of the repository behind a pipeline, when this computer no longer runs it. */
+async function heldPipeline(args: Record<string, any>): Promise<string | undefined> {
+  const pipelineId = args?.pipelineId ?? args?.pipeline_id;
+  if (typeof pipelineId !== 'string' || !pipelineId) return undefined;
+  try {
+    const pipeline = await getDevicePipelineRuntime().getPipeline(pipelineId) as { admissionHold?: unknown };
+    return typeof pipeline?.admissionHold === 'string' && pipeline.admissionHold ? pipeline.admissionHold.slice(0, 300) : undefined;
+  } catch { return undefined; }
+}
+
 /** UI and agents use the same device-owned controller and ordinary tool admission.
  * Device/employee routing stays in the authenticated execution envelope. Account
  * identity is derived from the verified context, never pipeline tool arguments.
@@ -221,19 +231,33 @@ export class PipelineTool extends BaseTool {
       await assertCurrent();
       return this.createSuccessResult(result);
     } catch (error: any) {
-      if (error?.code === 'PIPELINE_CONFLICT')
-        return this.createErrorResult(error.message, { code: 'PIPELINE_CONFLICT' });
-      if (error?.code === 'PIPELINE_STARTING' || /Another pipeline service owns|verified handoff/.test(error?.message || ''))
-        return this.createErrorResult('Pipeline controller is unavailable during startup or handoff. Inspect its saved state before retrying.');
-      if (error?.code === 'ENOENT' || /(?:Pipeline|Repository|run|attempt|command) (?:record )?not found/i.test(error?.message || ''))
-        return this.createErrorResult('Pipeline record not found.');
-      if (/^(?:Invalid |Repository must |Unknown history cursor|Unsupported pipeline|Pipeline account or device changed|Pipeline management requires|Pipeline project)/.test(error?.message || ''))
-        return this.createErrorResult(error.message);
-      // The caller sees a generic message; keep the real cause for whoever investigates.
+      const reason = String(error?.message ?? error).slice(0, 300);
+      const notFound = error?.code === 'ENOENT' || /(?:Pipeline|Repository|run|attempt|command) (?:record )?not found/i.test(error?.message || '');
+      const outcome = error?.code === 'PIPELINE_CONFLICT' ? 'conflict'
+        : error?.code === 'PIPELINE_STARTING' || /Another pipeline service owns|verified handoff/.test(error?.message || '') ? 'controller_unavailable'
+        : notFound ? 'not_found'
+        : /^(?:Invalid |Repository must |Unknown history cursor|Unsupported pipeline|Pipeline account or device changed|Pipeline management requires|Pipeline project)/.test(error?.message || '') ? 'refused'
+        : 'unconfirmed';
+      // A computer whose repository is held (the controller moved, e.g. Agle to Mike)
+      // keeps that pipeline's old records, so a newer run is "not found" here.
+      const hold = outcome === 'not_found' || outcome === 'unconfirmed' ? await heldPipeline(args) : undefined;
+      // Every refusal names the operation, its outcome and the exact ids, so the
+      // log says what failed. The controller worker log keeps any unconfirmed cause.
       console.warn('[Pipelines] pipeline tool operation failed', {
-        action: args?.action, pipelineId: args?.pipelineId, projectId: args?.project_id,
-        code: error?.code, reason: String(error?.message ?? error).slice(0, 300),
+        action: args?.action, outcome, pipelineId: args?.pipelineId ?? args?.pipeline_id,
+        runId: args?.runId ?? args?.run_id, commandId: args?.commandId, attemptId: args?.attemptId ?? args?.expectedAttemptId,
+        stage: args?.stage, environment: args?.environment, sourceCommit: args?.sourceCommit ?? args?.source_commit,
+        requestId: args?.requestId ?? args?.request_id, repositoryId: args?.repositoryId, projectId: args?.project_id,
+        code: error?.code, reason, ...(hold ? { admissionHold: hold } : {}),
+        ...(outcome === 'unconfirmed' ? { evidence: 'pipelines/controller-worker.log' } : {}),
       });
+      if (hold) return this.createErrorResult(`This computer does not run this pipeline (${hold}); its records here are not live. ` +
+        'Run the command on the computer that runs it; the aglit pipelines CLI forwards it there.', { code: 'PIPELINE_HELD' });
+      if (outcome === 'conflict') return this.createErrorResult(error.message, { code: 'PIPELINE_CONFLICT' });
+      if (outcome === 'controller_unavailable')
+        return this.createErrorResult('Pipeline controller is unavailable during startup or handoff. Inspect its saved state before retrying.');
+      if (outcome === 'not_found') return this.createErrorResult('Pipeline record not found.');
+      if (outcome === 'refused') return this.createErrorResult(error.message);
       return this.createErrorResult('Pipeline operation could not be completed. Refresh to inspect its saved state.');
     }
   }

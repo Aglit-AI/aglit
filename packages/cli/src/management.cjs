@@ -466,6 +466,73 @@ async function managementCommand(configPath, control, command, argument, values,
     await call('p1_system',{action:'set_chat_title',title,createTask:false},10);
   }
 
+  async function forwardHeldPipelineCommand() {
+    const selected=await call('p1_pipeline',{action:'get',pipelineId:argument});
+    const local=selected.pipeline||selected;
+    if(!local?.admissionHold)return null;
+    const label=(local.name||argument)+' ('+argument+')';
+    if(process.env.AGLIT_CLI_PIPELINE_LOCAL_ONLY==='1')
+      throw Error('This computer does not run pipeline '+label+': '+local.admissionHold+'. The command was already forwarded here once; check aglit pipelines devices for the computer that runs it.');
+    process.stderr.write('This computer does not run '+label+': '+local.admissionHold+'\nFinding the computer that runs it…\n');
+    const roster=await call('p1_employee',{action:'list'});
+    const own=roster.self?.device_id;
+    const peers=new Map();
+    for(const row of [...(roster.employees??[]),...(roster.teammates??[])]){
+      if(typeof row.device_id!=='string'||row.device_id===own||peers.has(row.device_id)||typeof row.employee_id!=='string')continue;
+      peers.set(row.device_id,{deviceId:row.device_id,employeeId:row.employee_id,name:row.device_name||row.name||row.device_id});
+    }
+    const crypto=require('node:crypto');
+    const reads=await Promise.allSettled([...peers.values()].map(async peer=>{
+      const requestId=crypto.randomUUID();
+      const response=await control('remote-pipeline-get',{deviceId:peer.deviceId,employeeId:peer.employeeId,pipelineId:argument,requestId,signal:AbortSignal.timeout(20000)});
+      const value=unwrap(response,requestId);
+      return {...peer,pipeline:value?.pipeline||value};
+    }));
+    const live=[],missed=[];
+    reads.forEach((read,index)=>{
+      const peer=[...peers.values()][index];
+      if(read.status==='rejected'){missed.push(peer.name+' ('+String(read.reason?.message||read.reason).slice(0,160)+')');return;}
+      if(read.value.pipeline?.id===argument&&!read.value.pipeline.admissionHold)live.push(read.value);
+    });
+    if(!live.length)throw Error('No reachable computer runs pipeline '+label+'. This computer holds it: '+local.admissionHold+'.'+
+      (missed.length?' Not reached: '+missed.join('; ')+'.':''));
+    if(live.length>1)throw Error('More than one computer runs pipeline '+label+': '+live.map(peer=>peer.name).join(', ')+'. Resolve the duplicate controller before changing it.');
+    const controller=live[0];
+    const inventory=await control('ssh-discover');
+    const platform=inventory.devices?.find(row=>row.device_id===controller.deviceId)?.platform;
+    const windows=['win','win32','windows'].includes(platform);
+    if(!windows&&!['mac','macos','darwin','linux'].includes(platform))
+      throw Error(controller.name+' runs pipeline '+label+', but its SSH platform is unknown. Run the command there; check aglit ssh list.');
+    // A promotion or deploy keeps one request ID on both computers, so a retry stays idempotent.
+    const forwardedValues={...values};
+    if(['pipelines-promote','pipelines-deploy'].includes(command)&&!forwardedValues['request-id'])forwardedValues['request-id']=crypto.randomUUID();
+    const quote=value=>{
+      const text=String(value);
+      if(!windows)return "'"+text.replace(/'/g,"'\\''")+"'";
+      if(/["%!^\r\n]/.test(text))throw Error('That value cannot be forwarded to a Windows computer; run the command on '+controller.name+'.');
+      return '"'+text+'"';
+    };
+    const remote=['pipelines',command.slice('pipelines-'.length),argument];
+    for(const key of options[command]){
+      // The chat that ran this command is on this computer; the controller cannot verify it.
+      if(key==='source-session'||forwardedValues[key]===undefined||forwardedValues[key]===false)continue;
+      remote.push('--'+key);
+      if(forwardedValues[key]!==true)remote.push(quote(forwardedValues[key]));
+    }
+    const {name}=require('./environment.cjs').current();
+    const launcher=name==='production'?'aglit':'aglit-'+name;
+    const args=' --environment '+name+' '+remote.join(' ');
+    const shell=windows?'cmd.exe /d /s /c "set AGLIT_CLI_PIPELINE_LOCAL_ONLY=1&&'+launcher+'.cmd'+args+'"'
+      :'PATH="$HOME/.local/bin:$PATH"; AGLIT_CLI_PIPELINE_LOCAL_ONLY=1 '+launcher+args;
+    process.stderr.write('Running it on '+controller.name+' ('+controller.deviceId+'), which runs this pipeline'+
+      (forwardedValues['request-id']?'; request '+forwardedValues['request-id']:'')+'.\n');
+    if(sessionId)process.stderr.write(controller.name+' records this as a command from its own terminal, not from this chat.\n');
+    // A thrown error means the private connection never opened, so nothing ran there.
+    // A command that ran and failed reports through its exit code and is not repeated.
+    await require('./ssh.cjs').sshCommand(control,controller.deviceId,{command:shell},question);
+    return {forwarded:true};
+  }
+
   if (command.startsWith('chats-')) {
     const sending = command === 'chats-send';
     if (sending && sessionId) await ensureSourceSession('CLI chat message');
@@ -747,6 +814,14 @@ async function managementCommand(configPath, control, command, argument, values,
   if (command === 'devices-list') return call('p1_employee', {action:'list_devices',employee_id:target});
   if (command === 'employees-list') return call('p1_employee',{action:'list',...(values.capacity ? {include_capacity:true} : {})});
   if (command === 'devices-health') return call('p1_employee', { action: 'fleet_health' }, 0);
+  if(['pipelines-candidates','pipelines-deploy','pipelines-promote','pipelines-cancel','pipelines-retry','pipelines-hotfix'].includes(command)){
+    // Each computer keeps its own catalog. One that no longer runs a pipeline (its
+    // repository is held, e.g. after the controller moved to Mike) still shows that
+    // pipeline's old records, so an exact run read or a promotion failed there
+    // (Agle, 2026-12-21). Run the same command on the computer that does run it.
+    const forwarded=await forwardHeldPipelineCommand();
+    if(forwarded)return forwarded;
+  }
   if(command==='pipelines-cancel'||command==='pipelines-retry'){
     // A step is addressed by stage plus candidate: --source FULL_COMMIT (or --run RUN_ID).
     // Without either, the active run is used. The device rechecks the exact attempt.
