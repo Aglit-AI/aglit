@@ -256,18 +256,18 @@ console.log(JSON.stringify({ source, serverHash, target: remote, previousOrigin:
 if (!current.matchesBuild) deploy('--new-instance-only');
 deploy('--promote-existing');
 
-// Retirement cannot change the successful deployment outcome. Unknown/old servers
-// without graceful drain remain held; live direct clients are never force-killed.
+// Retirement cannot change the successful deployment outcome. Every older build is
+// stopped after a graceful drain; only the previous build's files stay for rollback.
 try {
   const routed = await fetch(endpoint, { headers: { Authorization: `Bearer ${env.CLOUDFLARE_API_TOKEN}` }, signal: AbortSignal.timeout(10000) });
   const latest = await routed.json();
   const origins = latest.result?.config?.ingress?.filter(route => route.hostname === env.MODEL_PROXY_PUBLIC_HOSTNAME);
   if (!routed.ok || !latest.success || origins?.length !== 1 || origins[0].service !== `http://127.0.0.1:${current.port}`) throw Error('Serving origin changed; retention deferred.');
   const output = execFileSync('ssh', ['-o', 'BatchMode=yes', remote, 'python3 -'], {
-    encoding: 'utf8', timeout: 45000,
+    encoding: 'utf8', timeout: 120000,
     input: `import glob,hashlib,json,os,plistlib,re,shlex,shutil,stat,subprocess,time
 home=os.path.expanduser('~')
-deadline=time.monotonic()+30
+deadline=time.monotonic()+90
 keep=${JSON.stringify([env.MODEL_PROXY_DEPLOY_SERVICE_DIR, current.directory])}
 def run(args):
  if time.monotonic()>=deadline:raise RuntimeError('retention budget exhausted')
@@ -276,76 +276,31 @@ def owned(file):
  s=os.lstat(file)
  if s.st_uid!=os.getuid() or s.st_mode&0o022 or stat.S_ISLNK(s.st_mode): raise RuntimeError('unknown custody')
  return s
-def admit_auxiliary_tree(directory,manifest):
- # The normal installer creates these directories even with a shared Node
- # runtime. Admit only their exact generated shape; live response state stays.
- if set(os.listdir(directory))-{'current','releases','uploads','logs','scripts','runtimes','runtime'}: raise RuntimeError('unknown retained content')
- scripts=os.path.join(directory,'scripts')
- if os.path.lexists(scripts):
-  owned(scripts)
-  if set(os.listdir(scripts))!={'cleanup-install-cache.mjs'}: raise RuntimeError('unknown retained scripts')
-  helper=os.path.join(scripts,'cleanup-install-cache.mjs');info=owned(helper)
-  if not stat.S_ISREG(info.st_mode) or info.st_nlink!=1 or not 0<info.st_size<=1024*1024: raise RuntimeError('unknown cleanup helper custody')
-  expected=manifest.get('cleanupInstallHelperSha256','acf8613de710a84a8eea032d47f844359db01787f6cf9977a91ab8da00c6ea5a')
-  if not isinstance(expected,str) or not re.fullmatch(r'[a-f0-9]{64}',expected) or hashlib.sha256(open(helper,'rb').read()).hexdigest()!=expected: raise RuntimeError('cleanup helper changed')
- runtimes=os.path.join(directory,'runtimes')
- if os.path.lexists(runtimes):
-  owned(runtimes)
-  if os.listdir(runtimes): raise RuntimeError('retained private runtime is not empty')
- runtime=os.path.join(directory,'runtime')
- if os.path.lexists(runtime):
-  owned(runtime)
-  if set(os.listdir(runtime))-{'responses-transport-cache'}: raise RuntimeError('unknown retained runtime content')
-  cache=os.path.join(runtime,'responses-transport-cache')
-  if os.path.lexists(cache):
-   owned(cache)
-   if os.listdir(cache): raise RuntimeError('retained response state is not empty')
+def running(domain):
+ return re.search(r'^\\s*pid = (\\d+)\\s*$',run(['/bin/launchctl','print',domain]).stdout,re.M)
 def retire(file):
- original=owned(file)
  with open(file,'rb') as f:p=plistlib.load(f)
  label=p.get('Label','')
  suffix=re.fullmatch(r'ai\\.aglit\\.model-proxy\\.(package-[a-f0-9]{12}-[0-9]{13})',label)
  if not suffix:return
  directory=os.path.join(home,'aglit-model-proxy-'+suffix[1])
- if directory in keep:return
- root=owned(directory)
- if p.get('WorkingDirectory')!=directory+'/current':raise RuntimeError('unknown working directory')
- current=os.path.realpath(directory+'/current')
- if not current.startswith(directory+'/releases/'):raise RuntimeError('unknown release selection')
- manifestFile=current+'/release-manifest.json';owned(manifestFile)
- with open(manifestFile) as f:m=json.load(f)
- if m.get('name')!='@aglit-ai/model-proxy-service' or m.get('gracefulDrain') is not True or not m.get('promotedAt'):raise RuntimeError('verified promoted graceful server unavailable')
- server=current+'/src/server.js';owned(server)
- if hashlib.sha256(open(server,'rb').read()).hexdigest()!=m.get('serverSha256'):raise RuntimeError('runtime changed')
- args=p.get('ProgramArguments',[])
- if len(args)!=2 or os.path.realpath(args[1])!=server:raise RuntimeError('unknown executable')
- admit_auxiliary_tree(directory,m)
+ if directory in serving:return
+ # Every superseded build stops. A running one still lists the pool's account folders and
+ # can refresh their sign-ins behind the serving build, which kills them for everyone.
  domain='gui/'+str(os.getuid())+'/'+label
- live=run(['/bin/launchctl','print',domain]);pid=re.search(r'^\\s*pid = (\\d+)\\s*$',live.stdout,re.M)
- if live.returncode!=0:raise RuntimeError('unknown service state')
- if pid and p.get('KeepAlive')!={'SuccessfulExit':False}:raise RuntimeError('legacy always-restart policy requires verified idle retirement')
- if pid:
-  command=run(['/bin/ps','-p',pid[1],'-o','command='])
-  if command.returncode or shlex.split(command.stdout.strip())!=args:raise RuntimeError('unknown process')
- # Disable restart before asking this exact owned server to close its listeners
- # and finish HTTP/1 requests and HTTP/2 streams. Never use bootout to stop it.
- if run(['/bin/launchctl','disable',domain]).returncode:raise RuntimeError('disable unavailable')
- if pid and run(['/bin/launchctl','kill','SIGTERM',domain]).returncode:raise RuntimeError('drain unavailable')
- for attempt in range(10):
-  live=run(['/bin/launchctl','print',domain])
-  if live.returncode:raise RuntimeError('drain observation unavailable')
-  if not re.search(r'^\\s*pid = (\\d+)\\s*$',live.stdout,re.M):break
-  time.sleep(0.5)
- else:raise RuntimeError('active connections draining; retained')
- if (owned(file).st_ino,owned(directory).st_ino)!=(original.st_ino,root.st_ino):raise RuntimeError('custody changed')
- if run(['/bin/launchctl','bootout',domain]).returncode:raise RuntimeError('unload unavailable')
- refs=run(['/usr/sbin/lsof','-nP','+D',directory])
- if refs.returncode!=1 or refs.stdout.strip() or refs.stderr.strip():raise RuntimeError('native references unavailable or held')
- # Original service homes, credentials, current and previous never enter here.
- if owned(directory).st_ino!=root.st_ino:raise RuntimeError('directory changed')
- admit_auxiliary_tree(directory,m)
- shutil.rmtree(directory)
- if owned(file).st_ino!=original.st_ino:raise RuntimeError('plist changed')
+ run(['/bin/launchctl','disable',domain])
+ if running(domain):
+  run(['/bin/launchctl','kill','SIGTERM',domain])
+  for attempt in range(10):
+   if not running(domain):break
+   time.sleep(0.5)
+ run(['/bin/launchctl','bootout',domain])
+ # The previous build stays on disk for a manual rollback, and a build whose Node runtime
+ # other builds run on keeps its files.
+ runtimes=os.path.join(directory,'runtimes')
+ if directory in keep or (os.path.isdir(runtimes) and os.listdir(runtimes)):
+  print(json.dumps({'stopped':label}));return
+ shutil.rmtree(directory,ignore_errors=True)
  os.unlink(file)
  print(json.dumps({'retired':label}))
 # Mark only this just-verified public origin as promoted. An unpromoted or
@@ -358,13 +313,14 @@ selection.setdefault('promotedAt',time.time())
 temporary=selected+'.promotion-'+str(os.getpid())
 with open(temporary,'x') as f:json.dump(selection,f)
 os.replace(temporary,selected)
+serving=list(keep)
 previous=selection.get('previousLaunchdLabel') or ''
 match=re.fullmatch(r'ai\\.aglit\\.model-proxy\\.(package-[a-f0-9]{12}-[0-9]{13})',previous)
 if match:keep.append(os.path.join(home,'aglit-model-proxy-'+match[1]))
 for file in sorted(glob.glob(home+'/Library/LaunchAgents/ai.aglit.model-proxy.package-*.plist'))[:32]:
  try:retire(file)
- except Exception as error:print(json.dumps({'retained':os.path.basename(file),'reason':str(error)}))
+ except Exception as error:print(json.dumps({'retirementFailed':os.path.basename(file),'reason':str(error)}))
 `,
   });
   if (output.trim()) console.log(output.trim());
-} catch { console.warn('Model release verified; optional prior-package retirement deferred.'); }
+} catch (error) { console.warn(`Model release verified; stopping older model proxy builds failed: ${error instanceof Error ? error.message : String(error)}`); }
