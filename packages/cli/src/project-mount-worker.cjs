@@ -24,6 +24,11 @@ const SLEEP_SLACK_MS = 60_000;
 const FIRST_MOUNT_ATTEMPTS = 3;
 const HELD_MOUNT_MS = 60_000;
 let stopping = false;
+// Every line in <folder>.worker.log carries its time, so drops can be matched to app updates
+// and the length of an outage can be measured.
+const writeLog = process.stderr.write.bind(process.stderr);
+process.stderr.write = (chunk, ...rest) =>
+  writeLog(typeof chunk === 'string' ? new Date().toISOString() + ' ' + chunk : chunk, ...rest);
 // This worker outlives app updates, so it keeps running the code it started with. Each app
 // writes the worker script it would start into <folder>.worker.want; when that names other
 // code, the worker hands over at its next dropped connection (the folder is already
@@ -98,7 +103,10 @@ process.once('message', async ({ groupId, directory: fixedDirectory, authenticat
         break;
       }
       const failingFor = mounted ? Date.now() - lastMounted : 0;
-      const wait = Math.min(failingFor > FAST_RETRY_MS ? MAX_SLOW_DELAY_MS : MAX_FAST_DELAY_MS, 1000 * 2 ** attempt++);
+      // A source restart drops every share at once. Spread the retries so they do not all
+      // reach the source, which is still starting, in the same second.
+      const wait = Math.round((0.75 + Math.random() * 0.5) *
+        Math.min(failingFor > FAST_RETRY_MS ? MAX_SLOW_DELAY_MS : MAX_FAST_DELAY_MS, 1000 * 2 ** attempt++));
       const waitStarted = Date.now();
       await delay(wait);
       // Shift the reconnect window by any time spent asleep so waking never ends the worker.
