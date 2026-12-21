@@ -1923,8 +1923,8 @@ const handleGrokBackendProxyRequest = async (
     if (!teamPool) attemptMetrics.codexHome = activeHome;
     attemptMetrics.upstreamAttempts += 1;
     const now = Date.now();
-    const homeFailure = runtimeState.codexHomeFailures.get(activeHome);
-    if (homeFailure && homeFailure.retryAfterMs > now) {
+    const homeFailure = activeCodexHomeFailure(runtimeState, homes, activeHome, now);
+    if (homeFailure) {
       lastError = `Grok home ${activeHome} is temporarily unavailable.`;
       continue;
     }
@@ -2493,6 +2493,21 @@ const markCodexHomeFailure = (
 
 const clearCodexHomeFailure = (state: RuntimeState, codexHome: string): void => {
   state.codexHomeFailures.delete(codexHome);
+};
+
+/** A quota or rate-limit cooldown only orders accounts. When no other account in the pool can
+ * take the request, it goes to the provider anyway: the proxy never refuses on its own timer. */
+const activeCodexHomeFailure = (
+  state: RuntimeState,
+  homes: string[],
+  codexHome: string,
+  now: number
+): CodexHomeFailure | undefined => {
+  const failure = state.codexHomeFailures.get(codexHome);
+  if (!failure || failure.retryAfterMs <= now) return undefined;
+  if (failure.kind !== 'quota_exhausted') return failure;
+  return homes.some(other => other !== codexHome &&
+    (state.codexHomeFailures.get(other)?.retryAfterMs ?? 0) <= now) ? failure : undefined;
 };
 
 
@@ -4039,9 +4054,9 @@ const resolveManagedCodexAccessToken = async (
     attemptMetrics.codexHomeAttempts += 1;
     attemptMetrics.codexHome = activeHome;
 
-    const homeFailure = runtimeState.codexHomeFailures.get(activeHome);
     const now = Date.now();
-    if (homeFailure && homeFailure.retryAfterMs > now) {
+    const homeFailure = activeCodexHomeFailure(runtimeState, codexHomes, activeHome, now);
+    if (homeFailure) {
       lastError = `Codex home ${activeHome} is temporarily unavailable until ${new Date(homeFailure.retryAfterMs).toISOString()}.`;
       if (homeFailure.kind === 'quota_exhausted') {
         lastQuotaReason = homeFailure.reason || homeFailure.kind;
@@ -4209,8 +4224,8 @@ const handleCodexBackendProxyRequest = async (
     attemptMetrics.codexHomeAttempts += 1;
     attemptMetrics.codexHome = activeHome;
     const now = Date.now();
-    const homeFailure = runtimeState.codexHomeFailures.get(activeHome);
-    if (homeFailure && homeFailure.retryAfterMs > now) {
+    const homeFailure = activeCodexHomeFailure(runtimeState, codexHomes, activeHome, now);
+    if (homeFailure) {
       const reason = `Codex home ${activeHome} is temporarily unavailable until ${new Date(homeFailure.retryAfterMs).toISOString()}.`;
       if (homeFailure.kind === 'quota_exhausted') {
         lastQuotaFailureReason = homeFailure.reason || homeFailure.kind;
