@@ -74,10 +74,11 @@ async function createUi(interactive, prompts) {
     finish() {},
   };
   const p = prompts ?? await import('@clack/prompts');
-  let activeSpinner;
+  let activeSpinner, openPrompts = 0;
   p.intro('Aglit Computer Use');
   async function answer(promise) {
-    const value = await promise;
+    openPrompts++;
+    const value = await promise.finally(() => { openPrompts--; });
     if (p.isCancel(value)) {
       p.cancel('Setup cancelled.');
       throw Object.assign(Error('Setup cancelled'), { cancelled: true });
@@ -231,9 +232,15 @@ async function createUi(interactive, prompts) {
     },
     async step(label, action) {
       if (process.platform === 'win32') {
-        // Repeated spinner redraws can flicker in Windows consoles.
-        p.log.step(label);
-        return action();
+        // Repeated spinner redraws can flicker in Windows consoles. Append lines
+        // instead, and mark the step complete only once its work has finished.
+        const started = Date.now(), seconds = () => Math.round((Date.now() - started) / 1000);
+        p.log.info(label + '…');
+        const waiting = setInterval(() => { if (!openPrompts) p.log.message(`Still working (${seconds()} s). Keep this window open.`); }, 20_000);
+        waiting.unref();
+        try { const value = await action(); p.log.success(label); return value; }
+        catch (error) { p.log.warn('Setup paused'); throw error; }
+        finally { clearInterval(waiting); }
       }
       const spinner = p.spinner(), previous = activeSpinner; activeSpinner = spinner; spinner.start(label);
       try { const value = await action(); spinner.stop(label); return value; }
