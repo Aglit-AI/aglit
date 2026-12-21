@@ -1,4 +1,5 @@
 import { useToast } from '../../../hooks/useToast';
+import { hasOpenEscapeLayer } from '../../../hooks/useEscapeToClose';
 import { WEBRTC_NORMALIZED_WINDOW_UNITS, type DeviceControlEvent, type RegisteredDeviceInputWarning, type WebRtcInputCoordinateSystem, type WebRtcInputTarget } from '@aglit-ai/types/device-control';
 import { mobileNativeRuntimeBridge } from '../../../api/private-native-runtime';
 import { recordNativeInputStage } from './nativeInputDiagnostics';
@@ -5448,6 +5449,14 @@ export const useWebRtcLiveStreamInteractions = ({
 
     const handleWindowKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.target instanceof Element && event.target.closest('[data-stream-viewers]')) return;
+      // An open local menu or dialog (model picker, selectors) owns Escape unless the
+      // stream itself holds keyboard focus. Hover or a recent stream click must not send
+      // that Escape to the remote computer and leave the menu open.
+      if (event.key === 'Escape' && hasOpenEscapeLayer()) {
+        const active = document.activeElement;
+        const container = interactiveContainerRef.current;
+        if (active !== keyboardCaptureInputRef.current && !(container && active && container.contains(active))) return;
+      }
       if (!hasExplicitRemoteKeyboardOwnership() && !hasStreamInputFocus()) {
         return;
       }
