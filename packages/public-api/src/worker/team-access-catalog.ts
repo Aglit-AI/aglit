@@ -49,9 +49,11 @@ export async function teamsForEnrolledDevice(env: TeamAccessEnv, identity: Enrol
     let result: { teams: TeamDefinition[]; blocked: string | null };
     try {
       result = await accountDirectoryStub(env).deviceEnrollment(deviceId, ownerUserId, publicKeyFingerprint);
-    } catch {
+    } catch (error) {
       // A directory still on the previous build during a rolling deploy has no combined
       // call. The separate reads below fail closed if the directory is really unavailable.
+      console.warn('[TeamAccess] Combined device enrollment read unavailable; using separate reads:',
+        error instanceof Error ? error.message : String(error));
       return accountDirectoryStub(env).transferredEnrollment(ownerUserId, deviceId, publicKeyFingerprint);
     }
     if (!result || !Array.isArray(result.teams) || result.teams.length > 100 ||
