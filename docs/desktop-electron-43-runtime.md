@@ -1,6 +1,6 @@
 # Electron 43 desktop runtime
 
-The desktop app uses Electron 43.4.1, electron-builder 26.15.3, and
+The desktop app uses Electron 43.8.1, electron-builder 26.15.3, and
 electron-updater 6.8.9. Electron 43 embeds Node 24 with module ABI 148 and
 N-API 10. Native dependencies must be validated inside Electron, not only with
 the repository's standalone Node process.

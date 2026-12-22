@@ -346,7 +346,7 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Customer Mac guest provisioning (AGLI-2564)](customer-mac-guest-provisioning.md) — Customer restore uses a fresh Apple IPSW and tart create --from-ipsw.
 - [Deploy disk and Git snapshot safety](deploy-disk-snapshot-safety.md) — Managed deploy preflight checks generated workspace outputs and prospective npm, Gradle, and macOS pnpm/CocoaPods/Xcode caches against the nearest enclosing…
 - [Desktop background input and focus ownership](desktop-background-input.md) — Desktop automation treats application activation as an explicit user-visible side effect.
-- [Electron 43 desktop runtime](desktop-electron-43-runtime.md) — The desktop app uses Electron 43.4.1, electron-builder 26.15.3, and electron-updater 6.8.9.
+- [Electron 43 desktop runtime](desktop-electron-43-runtime.md) — The desktop app uses Electron 43.8.1, electron-builder 26.15.3, and electron-updater 6.8.9.
 - [Cross-device development Squad](development-squad.md) — Run the real manager and employee workflow against isolated development runtimes before releasing it.
 - [Email routing storage and runtime recovery](email-routing-storage.md) — Inbound email routing uses the shared storage worker and storage-v2.sqlite.
 - [Employee communication authentication](employee-communication-auth.md) — Employee discovery, capacity reads, task reads, run inspection, creation, and follow-ups authenticate the registered device key and explicit squad membership…

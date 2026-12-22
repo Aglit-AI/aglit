@@ -3,7 +3,7 @@
 const fs=require('node:fs'),path=require('node:path'),cp=require('node:child_process');
 const sourceRoot=path.resolve(__dirname,'../..');
 const identity=require('../../packages/desktop-app/shared/desktop-environment.cjs').descriptor('dev');
-const reviewed=require('../../packages/desktop-app/scripts/customer-dev-electron-v43.4.1-darwin-arm64.json');
+const reviewed=require('../../packages/desktop-app/scripts/customer-dev-electron-v43.8.1-darwin-arm64.json');
 const {verifyElectronVendor}=require('../../packages/desktop-app/scripts/utils/electron-vendor-inventory.cjs');
 const {sha,privateDirectory}=require('./computer-use-native-selection.cjs');
 function containerPath(root=sourceRoot){return path.join(root,'packages/desktop-app/.cache/source-computer-use/dev/darwin-arm64',identity.productName+'.app');}

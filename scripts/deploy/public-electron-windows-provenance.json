@@ -2,14 +2,14 @@
   "version": 2,
   "kind": "aglit-public-windows-electron-transform-sources-v2",
   "electron": {
-    "version": "43.4.1",
+    "version": "43.8.1",
     "platform": "win32-x64",
-    "url": "https://github.com/electron/electron/releases/download/v43.4.1/electron-v43.4.1-win32-x64.zip",
-    "archiveBytes": 150154788,
-    "archiveSha256": "c2ef9a5f65472c34d14bd3e67b7d14e66b0c01f124aba45263d6a4232160e13a",
+    "url": "https://github.com/electron/electron/releases/download/v43.8.1/electron-v43.8.1-win32-x64.zip",
+    "archiveBytes": 151385955,
+    "archiveSha256": "ce7eedcef94de0d12b9ba54d5244f5a323c00e17b5cdea2ef0e4f440e1a74c4c",
     "member": "electron.exe",
-    "memberBytes": 235533824,
-    "memberSha256": "e885ffc2a09dab4c14de706e3662a5929d1e65ea4ea347c56fd0964640eb923b"
+    "memberBytes": 239377920,
+    "memberSha256": "b1c6926eaeaf165c3696e4260be2c6b02e6a7722c1a48adae23d822d322b5129"
   },
   "packages": [
     {
@@ -359,6 +359,6 @@
     "productNames": ["Aglit Mini Computer", "Aglit Computer Use"],
     "major": 5,
     "minor": 0,
-    "maximumCandidateBytes": 235599360
+    "maximumCandidateBytes": 239443456
   }
 }

@@ -19,7 +19,7 @@ function verifyElectronVendor(app,reviewed) {
   }
  }}
  walk(app);
- if(!reviewed||reviewed.version!=='43.4.1'||JSON.stringify(found)!==JSON.stringify(reviewed.files))throw Error('Reviewed official Electron 43.4.1 distribution required');
+ if(!reviewed||reviewed.version!=='43.8.1'||JSON.stringify(found)!==JSON.stringify(reviewed.files))throw Error('Reviewed official Electron 43.8.1 distribution required');
  return {version:reviewed.version,files:found.length};
 }
 module.exports={verifyElectronVendor};

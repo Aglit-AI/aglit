@@ -2,7 +2,7 @@
 
 This content proof reproduces the existing Electron-builder Windows resource
 edits, including its canonical unsigned Aglit icon and version resources. It does not normalize a candidate PE or admit an arbitrary candidate hash.
-Its scope is unsigned Electron **43.4.1 win32-x64**, app-builder-lib **26.15.3**
+Its scope is unsigned Electron **43.8.1 win32-x64**, app-builder-lib **26.15.3**
 with the source-pinned patch, resedit **1.7.2**, and pe-library **0.4.1**. A different
 version, extra edit, fuse change, or resource layout fails closed. Signed
 Desktop publication compares the same generated image byte for byte, apart

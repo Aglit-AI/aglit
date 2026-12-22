@@ -101,7 +101,7 @@ const signing={identity,provisioningProfile:profile,entitlements,entitlementsInh
     const inheritedIgnores=[].concat(options.ignore || []);
     const ignore=file=>electronData.test(path.relative(frameworkResources,fs.realpathSync(file))) ||
       inheritedIgnores.some(rule=>typeof rule==='function'?rule(file):file.match(rule));
-    const signApp=()=>osxSign.signAsync({...options,ignore,keychain:process.env.CSC_KEYCHAIN||options.keychain,identity,platform:'mas',type:mode,version:'43.4.1',provisioningProfile:profile,preAutoEntitlements:false,entitlements,entitlementsInherit:inherit,
+    const signApp=()=>osxSign.signAsync({...options,ignore,keychain:process.env.CSC_KEYCHAIN||options.keychain,identity,platform:'mas',type:mode,version:'43.8.1',provisioningProfile:profile,preAutoEntitlements:false,entitlements,entitlementsInherit:inherit,
       optionsForFile:file=>({entitlements:path.resolve(file)===path.join(root,'store-vm-engine')?engine:path.resolve(file)===path.resolve(options.app)?entitlements:inherit,
         hardenedRuntime:false,timestamp:'none',
         ...(path.resolve(file)===path.join(root,'store-vm-engine')?{additionalArguments:['--identifier',bundle+'.vm-engine']}:
@@ -111,7 +111,7 @@ const signing={identity,provisioningProfile:profile,entitlements,entitlementsInh
     assertPublicPayload(options.app);
     copied(root);
   }};
-module.exports={appId:bundle,productName:'Aglit',executableName:'Aglit',buildVersion:buildNumber,electronVersion:'43.4.1',artifactName:'Aglit-${version}-${arch}.${ext}',forceCodeSigning:true,asar:true,asarUnpack:[],publish:null,
+module.exports={appId:bundle,productName:'Aglit',executableName:'Aglit',buildVersion:buildNumber,electronVersion:'43.8.1',artifactName:'Aglit-${version}-${arch}.${ext}',forceCodeSigning:true,asar:true,asarUnpack:[],publish:null,
   extraMetadata:{version:entry.version},directories:{app:controller.app,output},files:[{from:controller.app,to:'.',filter:controller.manifest.files.map(row=>row.path)}],
   mac:{target:[{target:'mas-dev',arch:['arm64']}],category:'public.app-category.productivity',icon:path.join(repo,'assets/icons/icon.icns'),minimumSystemVersion:'14.0',bundleVersion:buildNumber,bundleShortVersion:entry.version,
     extendInfo:{CFBundleName:'Aglit',CFBundleDisplayName:'Aglit',CFBundleDevelopmentRegion:'en',ElectronTeamID:team,LSUIElement:false,ITSAppUsesNonExemptEncryption:false,
@@ -119,7 +119,7 @@ module.exports={appId:bundle,productName:'Aglit',executableName:'Aglit',buildVer
       NSLocalNetworkUsageDescription:'Aglit connects to your mini computer on this Mac.'}},
   masDev:{...signing,type:'development',timestamp:'none'},
   beforeBuild:async options=>{
-    if(options.appDir!==controller.app||options.electronVersion!=='43.4.1'||options.platform?.nodeName!=='darwin'||options.arch!=='arm64')throw Error('Admitted thin MAS controller build required');
+    if(options.appDir!==controller.app||options.electronVersion!=='43.8.1'||options.platform?.nodeName!=='darwin'||options.arch!=='arm64')throw Error('Admitted thin MAS controller build required');
     assertInputs();return false; // Native resources and the dependency-free controller are already source-admitted.
   },
   beforePack:async context=>{assertInputs();if(context.packager.appInfo.version!==entry.version||context.packager.appInfo.productName!=='Aglit'||context.packager.appInfo.buildVersion!==buildNumber)throw Error('MAS app metadata differs');await icon.verifyResolved(context.packager);},

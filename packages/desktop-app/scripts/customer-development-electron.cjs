@@ -3,7 +3,7 @@
 // Inspect physical installer bytes, never Electron's virtual ASAR filesystem.
 const fs=process.versions.electron?require('original-fs'):require('node:fs');
 const path=require('node:path'),cp=require('node:child_process'),crypto=require('node:crypto');
-const reviewed=require('./customer-dev-electron-v43.4.1-darwin-arm64.json');
+const reviewed=require('./customer-dev-electron-v43.8.1-darwin-arm64.json');
 const {updateDevInfoPlist}=require('./prepare-dev-electron-dist');
 const developmentEntryBytes=()=>fs.readFileSync(path.join(__dirname,'customer-development-entry.cjs'),'utf8');
 const appName='Aglit AI (Dev)',bundleId='ai.aglit-dev.desktop',team='8DVJD3J343';
