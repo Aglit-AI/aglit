@@ -5,4 +5,4 @@
  * github.com/Aglit-AI/monorepo is public, then deploy Production.
  * Kept free of imports so the build scripts can read it.
  */
-export const SOURCE_REPO_PUBLIC: boolean = false;
+export const SOURCE_REPO_PUBLIC: boolean = true;
