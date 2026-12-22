@@ -13,6 +13,7 @@ import { completeFederatedLogin, type FederatedLoginEnv } from './federated-logi
 import type { Context } from 'hono';
 import { accountLinkPage, federatedSubjectId, linkFederatedAccount } from './federated-account-link';
 import type { AccountAuthIdentity } from './provider-spi';
+import { browserBindingCookie, browserBindingHash, confirmNativeLogin, newUserCode, type NativeLoginConfirmation } from './native-login-confirmation';
 
 export function installation(env: FederatedLoginEnv): URL {
   const policy = deploymentPolicy(env);
@@ -120,7 +121,7 @@ export function createAccountAuthRoutes() {
     c.header('Set-Cookie',`${linkCookie(origin,c.req.param('providerId'))}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0${origin.protocol==='https:'?'; Secure':''}`,{append:true});
     return result;
   });
-  app.get('/:providerId/start', async c => {
+  const startLogin = async (c: AccountContext) => {
     const policy = deploymentPolicy(c.env);
     if (!policy.selfHosted) throw new AuthProviderError('auth_provider_not_enabled',403);
     const origin = installation(c.env);
@@ -128,16 +129,19 @@ export function createAccountAuthRoutes() {
     const queries = c.req.queries();
     if (Object.keys(queries).some(key=>!['return_to','native_request'].includes(key)) || queries.return_to?.length > 1)
       throw new AuthProviderError('invalid_login_request',400);
-    const provider = accountAuthProviders(c.env).get(c.req.param('providerId'));
+    const provider = accountAuthProviders(c.env).get(c.req.param('providerId') ?? '');
     if (provider.protocol === 'native' && ['google','apple'].includes(provider.id))
-      return startBuiltinNativeBrowser(c.req.raw, c.env, provider.id as 'google'|'apple');
+      return startBuiltinNativeBrowser(c, provider.id as 'google'|'apple', provider.displayName);
     if (!provider.authorizationUrl) throw new AuthProviderError('native_auth_flow_required',400);
     const returnTo = returnTarget(c.req.query('return_to'), origin);
     const nativeRequest=c.req.query('native_request');
+    if(!nativeRequest&&c.req.method!=='GET')throw new AuthProviderError('invalid_login_request',400);
     if(nativeRequest){
       if(!/^[A-Za-z0-9_-]{43}$/.test(nativeRequest)||c.req.query('return_to'))throw new AuthProviderError('invalid_native_login');
       const pending=await c.env.USER_SESSIONS.get<NativeLogin>(nativeKey(nativeRequest),'json');
       if(!pending||pending.providerId!==provider.id||pending.expiresAt<=Date.now()||pending.approved)throw new AuthProviderError('invalid_native_login');
+      const page=await confirmPendingLogin(c,nativeRequest,pending,provider.displayName);
+      if(page)return page;
     }
     const state = random(), nonce = random(), verifier = random();
     const redirectUri = origin.origin + '/auth/providers/' + provider.id + '/callback';
@@ -148,7 +152,10 @@ export function createAccountAuthRoutes() {
     const secure = origin.protocol === 'https:';
     c.header('Set-Cookie', `${secure?'__Host-':''}aglit_oidc_${provider.id}=${encrypted}; HttpOnly; SameSite=Lax; Path=/; Max-Age=300${secure?'; Secure':''}`);
     return c.redirect(location,302);
-  });
+  };
+  app.get('/:providerId/start', startLogin);
+  // Submits the code from the confirmation page.
+  app.post('/:providerId/start', startLogin);
   app.get('/:providerId/callback', async c => {
     const origin = installation(c.env);
     if (new URL(c.req.url).origin !== origin.origin) throw new AuthProviderError('installation_origin_mismatch',400);
@@ -209,8 +216,14 @@ const BROWSER_COOKIE_AGE_SECONDS = 400 * 24 * 60 * 60;
 
 
 
-type NativeLogin={providerId:string;challenge:string;expiresAt:number;persistentSession?:boolean;browserOrigin?:string;computerId?:string;failed?:'additional_verification_required'|'identity_provider_denied';approved?:{sessionId:string;csrfToken:string;user:Record<string,unknown>;expiresAt:string}};
+type NativeLogin=NativeLoginConfirmation&{providerId:string;challenge:string;expiresAt:number;persistentSession?:boolean;failed?:'additional_verification_required'|'identity_provider_denied'|'confirmation_failed';approved?:{sessionId:string;csrfToken:string;user:Record<string,unknown>;expiresAt:string}};
 const nativeKey=(id:string)=>'native-login:'+createHash('sha256').update(id).digest('hex');
+async function confirmPendingLogin(c:AccountContext,nativeRequest:string,pending:NativeLogin,providerName:string):Promise<Response|null>{
+ const key=nativeKey(nativeRequest);
+ if(pending.failed||typeof pending.userCode!=='string')throw new AuthProviderError('invalid_native_login');
+ return confirmNativeLogin(c,{origin:installation(c.env),providerId:pending.providerId,providerName,requestRef:key.slice(-12),pending,
+  save:change=>c.env.USER_SESSIONS.put(key,JSON.stringify({...pending,...change}),{expirationTtl:600})});
+}
 export function createNativeAccountAuthRoutes(){
  const app=new Hono<{Bindings:FederatedLoginEnv}>({strict:false});
  app.use('*',async(c,next)=>{
@@ -222,7 +235,10 @@ export function createNativeAccountAuthRoutes(){
   if(new URL(c.req.url).origin!==origin.origin||caller&&![origin.origin,...builtinClients,...policy.clientOrigins].includes(caller))return c.json({error:'invalid_origin'},403);
   await next();
  });
- app.onError((_error,c)=>c.json({error:'native_login_unavailable'},400));
+ app.onError((error,c)=>{
+  console.warn('[Account auth] Native sign-in request failed',{path:c.req.path,status:400,reason:error instanceof AuthProviderError?error.code:error.name});
+  return c.json({error:'native_login_unavailable'},400);
+ });
  app.post('/start',async c=>{
   if(!c.env.AGLIT_ARTIFACTS) return c.json({error:'native_login_unavailable'},503);
   const raw=await c.req.text();if(raw.length>2048)return c.json({error:'invalid_request'},400);
@@ -238,11 +254,17 @@ export function createNativeAccountAuthRoutes(){
   const browserOrigin = body.browserSession === true ? caller : undefined;
   if (body.browserSession === true && !isAccountBrowserOrigin(installation(c.env).origin, caller))
     return c.json({error:'invalid_origin'},403);
-  await c.env.USER_SESSIONS.put(nativeKey(requestId),JSON.stringify({providerId:provider.id,
+  const origin=installation(c.env),userCode=newUserCode();
+  let browserBinding:string|undefined;
+  if(browserOrigin){
+    const proof=random();browserBinding=browserBindingHash(proof);
+    setCookie(c,browserBindingCookie(origin),proof,{secure:true,httpOnly:true,sameSite:'Lax',path:'/',maxAge:300});
+  }
+  await c.env.USER_SESSIONS.put(nativeKey(requestId),JSON.stringify({providerId:provider.id,userCode,browserBinding,
     challenge:body.codeChallenge,expiresAt,browserOrigin,computerId:body.computerId,
     persistentSession:Boolean(browserOrigin)||c.req.header('X-Aglit-Native-Session')==='persistent-v1'}),{expirationTtl:600});
   const url=new URL('/auth/providers/'+provider.id+'/start',installation(c.env));url.searchParams.set('native_request',requestId);
-  return c.json({requestId,authorizationUrl:url.href,expiresAt:new Date(expiresAt).toISOString()});
+  return c.json({requestId,userCode,authorizationUrl:url.href,expiresAt:new Date(expiresAt).toISOString()});
  });
  app.post('/exchange',async c=>{
   const raw=await c.req.text();if(raw.length>2048)return c.json({error:'invalid_request'},400);
@@ -292,7 +314,8 @@ function builtinCookie(origin: URL, provider: 'google'|'apple') {
 function cookieHeader(origin: URL, provider: 'google'|'apple', value: string, clear=false) {
   return `${builtinCookie(origin,provider)}=${value}; HttpOnly; Path=/; SameSite=${provider==='apple'?'None':'Lax'}; Max-Age=${clear?0:300}${origin.protocol==='https:'?'; Secure':''}`;
 }
-async function startBuiltinNativeBrowser(request: Request, env: FederatedLoginEnv, provider: 'google'|'apple') {
+async function startBuiltinNativeBrowser(c: AccountContext, provider: 'google'|'apple', providerName: string) {
+  const request=c.req.raw,env=c.env;
   const origin=installation(env),url=new URL(request.url);
   if(url.origin!==origin.origin||!deploymentPolicy(env).selfHosted||provider==='apple'&&origin.protocol!=='https:')throw new AuthProviderError('invalid_native_login');
   const queries=[...url.searchParams.keys()];
@@ -301,6 +324,8 @@ async function startBuiltinNativeBrowser(request: Request, env: FederatedLoginEn
   if(!/^[A-Za-z0-9_-]{43}$/.test(nativeRequest))throw new AuthProviderError('invalid_native_login');
   const pending=await env.USER_SESSIONS.get<NativeLogin>(nativeKey(nativeRequest),'json');
   if(!pending||pending.providerId!==provider||pending.expiresAt<=Date.now()||pending.approved)throw new AuthProviderError('invalid_native_login');
+  const page=await confirmPendingLogin(c,nativeRequest,pending,providerName);
+  if(page)return page;
   const config=env as FederatedLoginEnv & {GOOGLE_LOGIN_CLIENT_ID?:string;APPLE_CLIENT_ID?:string};
   const clientId=provider==='google'?config.GOOGLE_LOGIN_CLIENT_ID:config.APPLE_CLIENT_ID;
   if(!clientId?.trim())throw new AuthProviderError('auth_provider_unavailable',503);

@@ -483,6 +483,7 @@ async function main(setup) {
     if(values.server!==undefined)result=await control('account-server',{operation:'set',server_url:values.server});
     if(values['auth-provider'])result=await control('account-server',{operation:'sign-in',provider_id:values['auth-provider']});
     result??=await control('account-server',{operation:'get'});
+    if(result.userCode)ui.info(`Enter this code on the sign-in page: ${result.userCode}`);
     ui.result(result);ui.finish(values['auth-provider']?'Complete company sign-in in your browser':'Account server');return;
   }
   if (command === 'init') {

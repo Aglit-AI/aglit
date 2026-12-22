@@ -88,13 +88,15 @@ export function MobileUnauthenticatedHero({
   const [companyPending, setCompanyPending] = useState(false);
   const [companyStarting, setCompanyStarting] = useState(false);
   const [companyError, setCompanyError] = useState<string | null>(null);
+  const [companyCode, setCompanyCode] = useState<string | null>(null);
   useEffect(() => {
     if (!companyPending || companyStarting) return;
     let live = true;
     const timer = setInterval(() => {
       void mobileAccountServerController.run({action: 'get_account_server'}).then(result => {
-        const value = result as {pending?: boolean; error?: string | null};
+        const value = result as {pending?: boolean; error?: string | null; userCode?: string};
         if (!live) return;
+        setCompanyCode(value.pending ? value.userCode ?? null : null);
         if (!value.pending) {setCompanyPending(false); setCompanyError(value.error ?? null);}
       }).catch(() => {if (live) {setCompanyPending(false); setCompanyError('Could not complete sign-in. Try again.');}});
     }, 1500);
@@ -154,6 +156,7 @@ export function MobileUnauthenticatedHero({
               </TouchableOpacity>
             ) : null}
             {companyError ? <Text accessibilityRole="alert" style={styles.errorText}>{companyError}</Text> : null}
+            {companyPending && companyCode ? <Text accessibilityRole="text" style={{color: palette.text, textAlign: 'center'}}>Code for the sign-in page: {companyCode}</Text> : null}
             {options.providers.map(provider => <Fragment key={provider.id}>
             {provider.protocol === 'oidc' || (companyServer && ['google', 'apple'].includes(provider.id)) ? <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Continue with ${provider.displayName}`} disabled={isSigningIn || companyPending} onPress={() => void signInWithCompany(provider.id)} style={styles.googleButton}><View style={[styles.googleButtonContent, {gap: 8}]}>{provider.id === 'tailscale' ? <Svg width={20} height={20} viewBox="0 0 24 24">{[5, 12, 19].flatMap((cy, row) => [5, 12, 19].map((cx, column) => <Circle key={`${row}-${column}`} cx={cx} cy={cy} r={2.6} fill={palette.text} opacity={row === 1 || column === 1 ? 1 : 0.35}/>))}</Svg> : null}<Text style={styles.googleButtonLabel}>{companyPending ? 'Complete sign-in in your browser…' : `Continue with ${provider.displayName}`}</Text></View></TouchableOpacity> : null}
             {!companyServer && provider.protocol === 'native' && provider.id === 'email' ? (

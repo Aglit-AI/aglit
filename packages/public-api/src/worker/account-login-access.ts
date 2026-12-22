@@ -7,6 +7,7 @@ import { isFixedReviewLoginEmail } from './review-login-accounts';
 type Env = TeamAccessEnv & {
   USER_REGISTRY?: KVNamespace; EMAIL_TO_USER_ID?: KVNamespace;
   AGLIT_APP_REVIEW_LOGIN_EMAILS?: string; AGLIT_APP_REVIEW_LOGIN_CODE?: string;
+  AGLIT_APP_REVIEW_LOGIN_EXPIRES_AT?: string;
   AGLIT_INVITE_QA_LOGIN_ACCOUNTS?: string; ENVIRONMENT?: string;
 };
 /** Existing accounts can sign in; creating an account requires an explicit invitation. */

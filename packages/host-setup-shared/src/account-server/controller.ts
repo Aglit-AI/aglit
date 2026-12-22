@@ -13,13 +13,14 @@ async function withAccountRequestTimeout<T>(request:(signal:AbortSignal)=>Promis
 const clientFor = (origin: string, credentials: RequestCredentials) =>
  createPublicApiClient({baseUrl:origin,credentials,fetch:(input,init)=>fetch(input,{...init,credentials,redirect:'error'})});
 export function createAccountServerController(adapter:{
- openAuthorization?(url:string):Promise<void>;
+ /** userCode is the short code the sign-in page asks for; absent on older servers. */
+ openAuthorization?(url:string,userCode?:string):Promise<void>;
  read():Promise<AccountServerSelection>;save(value:AccountServerSelection):Promise<void>;hasAccount():Promise<boolean>;
  hasAccountSession?():Promise<boolean>;
  user():Promise<{email:string}|null>;saveSession(origin:string,session:NativeAccountSession):Promise<void>;
  random():string;challenge(verifier:string):Promise<string>;defaultOrigin:string;computerId?():Promise<string>;persistentNativeSession?:boolean;allowBrowserSession?(origin:string):boolean;allowLoopback?:boolean;restartRequired?:boolean|(()=>boolean);
 }){
- let pending=false,error:string|null=null,active=0;const billing=new Map<string,boolean>();
+ let pending=false,error:string|null=null,active=0,userCode:string|undefined;const billing=new Map<string,boolean>();
  async function discover(value:string){
   const origin=accountServerOrigin(value,adapter.allowLoopback);
   const data=await discoverAccountLoginProviders(origin);
@@ -37,7 +38,7 @@ export function createAccountServerController(adapter:{
  async function run(args:AccountServerAction,options:{openBrowser?:boolean}={}){
   if(!args||Object.keys(args).some(k=>!['action','server_url','provider_id'].includes(k)))throw Error('Invalid account server action.');
   const selected=await adapter.read();
-  if(args.action==='get_account_server')return {action:args.action,success:true,origin:selected.origin??adapter.defaultOrigin,custom:Boolean(selected.origin),billingEnabled:selected.origin?billing.get(selected.origin)??false:true,user:await adapter.user(),pending,error,restartRequired:typeof adapter.restartRequired==='function'?adapter.restartRequired():adapter.restartRequired??false};
+  if(args.action==='get_account_server')return {action:args.action,success:true,origin:selected.origin??adapter.defaultOrigin,custom:Boolean(selected.origin),billingEnabled:selected.origin?billing.get(selected.origin)??false:true,user:await adapter.user(),pending,error,...(pending&&userCode?{userCode}:{}),restartRequired:typeof adapter.restartRequired==='function'?adapter.restartRequired():adapter.restartRequired??false};
   if(args.action==='inspect_account_server'){
    if(typeof args.server_url!=='string'||args.provider_id!==undefined)throw Error('Server address required.');
    return {action:args.action,success:true,...await discover(args.server_url)};
@@ -71,7 +72,9 @@ export function createAccountServerController(adapter:{
    signal,...(adapter.persistentNativeSession?{headers:{'X-Aglit-Native-Session':'persistent-v1'}}:{})
   }));
   const destination=new URL(started.authorizationUrl);if(typeof started.requestId!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(started.requestId)||!Number.isFinite(Date.parse(started.expiresAt))||Date.parse(started.expiresAt)<=Date.now()||Date.parse(started.expiresAt)>Date.now()+360000||destination.origin!==selected.origin||destination.pathname!=='/auth/providers/'+providerId+'/start'||destination.searchParams.get('native_request')!==started.requestId)throw Error('Invalid sign-in destination.');
-  if(adapter.openAuthorization&&options.openBrowser!==false)await adapter.openAuthorization(destination.href);
+  const code=typeof started.userCode==='string'&&/^\d{6}$/.test(started.userCode)?started.userCode:undefined;
+  if(adapter.openAuthorization&&options.openBrowser!==false)await adapter.openAuthorization(destination.href,code);
+  userCode=code;
   pending=true;error=null;const generation=++active;
   void (async()=>{
    try{
@@ -93,7 +96,7 @@ export function createAccountServerController(adapter:{
    }catch(e){if(generation===active)error='Company sign-in could not complete. Please try again.';}
    finally{if(generation===active)pending=false;}
   })();
-  return {action:args.action,success:true,origin:selected.origin,authorizationUrl:destination.href,pending:true};
+  return {action:args.action,success:true,origin:selected.origin,authorizationUrl:destination.href,pending:true,...(code?{userCode:code}:{})};
  }
  return {run};
 }

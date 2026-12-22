@@ -5,6 +5,8 @@ import * as ExpoCrypto from 'expo-crypto';
 import * as Notifications from 'expo-notifications';
 import * as SecureStore from 'expo-secure-store';
 import { createMobilePublicApiClient } from '../lib/publicApiClient';
+import { CSRF_TOKEN_STORAGE_KEY, PUBLIC_SESSION_ID_STORAGE_KEY } from '../config/mobileStorageKeys';
+import { buildMobilePublicAuthHeaders } from '../remote-access/mobilePublicAuthHeaders';
 
 export type APNsEnvironment = 'development' | 'production';
 
@@ -78,6 +80,12 @@ export const logPushDiagnostic = async (
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 3000);
   try {
+    // Reports belong to a signed-in account; a signed-out phone sends none.
+    const [sessionId, csrfToken] = await Promise.all([
+      SecureStore.getItemAsync(PUBLIC_SESSION_ID_STORAGE_KEY),
+      SecureStore.getItemAsync(CSRF_TOKEN_STORAGE_KEY),
+    ]);
+    if (!sessionId || !csrfToken) return false;
     const publicApiClient = createMobilePublicApiClient(context.apiBaseUrl);
     await publicApiClient.invoke(
       '/users/me/push/diagnostic',
@@ -90,7 +98,7 @@ export const logPushDiagnostic = async (
         timestamp: Date.now(),
       },
       {
-        headers: { 'Content-Type': 'application/json' },
+        headers: { ...buildMobilePublicAuthHeaders({ sessionId, csrfToken }), 'Content-Type': 'application/json' },
         signal: controller.signal,
       }
     );

@@ -9,6 +9,8 @@ type ReviewLoginEnv = {
   ENVIRONMENT?: string;
   AGLIT_APP_REVIEW_LOGIN_EMAILS?: string;
   AGLIT_APP_REVIEW_LOGIN_CODE?: string;
+  /** ISO date-time after which the review code stops working. Required; set in wrangler.toml. */
+  AGLIT_APP_REVIEW_LOGIN_EXPIRES_AT?: string;
   AGLIT_APP_REVIEW_NO_DEVICE_LOGIN_EMAIL?: string;
   /** Private JSON: { issuedAt, expiresAt, accounts: { exactEmail: sixDigitCode } }. */
   AGLIT_INVITE_QA_LOGIN_ACCOUNTS?: string;
@@ -40,6 +42,23 @@ const configuredReviewEmails = (env: ReviewLoginEnv): string[] => {
     .map(value => value.trim().toLowerCase()).filter(value => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value));
 };
 
+const EXPIRY_NOTICE_MS = 14 * 24 * 60 * 60 * 1000;
+/** Review sign-in works only until its configured expiry. Log when it is close or past. */
+const reviewLoginActive = (env: ReviewLoginEnv): boolean => {
+  const expiresAt = Date.parse(env.AGLIT_APP_REVIEW_LOGIN_EXPIRES_AT || '');
+  const active = Number.isFinite(expiresAt) && expiresAt > Date.now();
+  if (!active) console.warn('[EmailLogin] App review sign-in is off', {
+    reason: Number.isFinite(expiresAt) ? 'review_login_expired' : 'review_login_expiry_missing',
+    expiresAt: env.AGLIT_APP_REVIEW_LOGIN_EXPIRES_AT,
+  });
+  else if (expiresAt - Date.now() < EXPIRY_NOTICE_MS)
+    console.warn('[EmailLogin] App review sign-in expires soon', { expiresAt: env.AGLIT_APP_REVIEW_LOGIN_EXPIRES_AT });
+  return active;
+};
+const activeReviewEmail = (env: ReviewLoginEnv, email: string): boolean =>
+  configuredReviewEmails(env).includes(email) && reviewLoginActive(env);
+
+// Not tied to the expiry: a session opened earlier must not gain device access when the code expires.
 export const isNoDeviceReviewLoginEmail = (env: ReviewLoginEnv, email: string): boolean => {
   const configured = env.AGLIT_APP_REVIEW_NO_DEVICE_LOGIN_EMAIL?.trim().toLowerCase();
   return Boolean(configured && email === configured && configuredReviewEmails(env).includes(email));
@@ -49,7 +68,7 @@ export const isInviteQaLoginEmail = (env: ReviewLoginEnv, email: string): boolea
   env.ENVIRONMENT?.trim().toLowerCase() === 'production' && configuredQaCode(env, email) !== null;
 
 export const isFixedReviewLoginEmail = (env: ReviewLoginEnv, email: string): boolean =>
-  configuredReviewEmails(env).includes(email) || isInviteQaLoginEmail(env, email);
+  activeReviewEmail(env, email) || isInviteQaLoginEmail(env, email);
 
 export const isFixedReviewLoginCode = (
   env: ReviewLoginEnv,

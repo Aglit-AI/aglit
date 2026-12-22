@@ -1015,6 +1015,7 @@ export interface GeneratedPublicApiRoutes {
   "requestId": string;
   "authorizationUrl": string;
   "expiresAt": string;
+  "userCode"?: string;
 };
   };
   '/auth/passkeys/complete': {
@@ -1104,6 +1105,10 @@ export interface GeneratedPublicApiRoutes {
   "providerId": string;
 } & {
   "return_to"?: string;
+} | {
+  "providerId": string;
+} & {
+  "native_request": string;
 };
     output: unknown;
   };
@@ -2508,7 +2513,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
   '/auth/providers/:providerId/start': {
     pathTemplate: '/auth/providers/:providerId/start',
     method: 'GET',
-    methods: ["GET"],
+    methods: ["GET","POST"],
     target: 'root',
     responseKind: 'void',
     requestBodyKeys: null,

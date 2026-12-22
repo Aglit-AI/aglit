@@ -228,6 +228,7 @@ interface Env extends DeploymentEnv, GoogleAnalyticsEventsEnv, HostedRelayBindin
   AGLIT_EMAIL_LOGIN_SIGNING_KEY?: string;
   AGLIT_APP_REVIEW_LOGIN_EMAILS?: string;
   AGLIT_APP_REVIEW_LOGIN_CODE?: string;
+  AGLIT_APP_REVIEW_LOGIN_EXPIRES_AT?: string;
   AGLIT_APP_REVIEW_NO_DEVICE_LOGIN_EMAIL?: string;
   AGLIT_INVITE_QA_LOGIN_ACCOUNTS?: string;
   AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY?: string;
@@ -832,6 +833,38 @@ const assertGlobalRemoteDeviceOwnershipAvailable = async (
     status: 409,
     message: 'A remote access device with this deviceId is already registered to another user',
   };
+};
+
+/**
+ * Removing a computer clears records other accounts rely on, so it requires owning the computer.
+ * The caller's own list entry may always be removed.
+ */
+const mayRemoveSharedDeviceRecords = async (
+  env: Env,
+  authenticatedUser: AuthenticatedContextUser,
+  deviceId: string,
+  operation: string
+): Promise<boolean> => {
+  const ownership = await assertGlobalRemoteDeviceOwnershipAvailable(env, authenticatedUser, deviceId);
+  if (!ownership.ok) {
+    console.warn('[UserManagement] Kept shared computer records: registered to another account', {
+      reason: 'device_owned_by_another_account', status: ownership.status, operation,
+      userId: authenticatedUser.id, deviceId,
+    });
+  }
+  return ownership.ok;
+};
+
+const ownedDevicesOnly = async (
+  env: Env,
+  authenticatedUser: AuthenticatedContextUser,
+  record: UserTunnelRecord | null,
+  operation: string
+): Promise<UserTunnelRecord | null> => {
+  if (!record?.devices?.length) return record;
+  const owned = await Promise.all(record.devices.map(device =>
+    mayRemoveSharedDeviceRecords(env, authenticatedUser, device.deviceId?.trim() ?? '', operation)));
+  return { ...record, devices: record.devices.filter((_device, index) => owned[index]) };
 };
 
 const getDeviceSortTimestamp = (device: {
@@ -2625,7 +2658,6 @@ const USER_WORKER_ROOT_PUBLIC_ROUTES = [
   buildRouteMatcher('POST', /^\/auth\/email\/verify-code$/),
   buildRouteMatcher('POST', /^\/oauth\/meta\/exchange$/),
   buildRouteMatcher('POST', /^\/refresh-token$/),
-  buildRouteMatcher('POST', /^\/me\/push\/diagnostic$/),
   // Desktop release endpoints perform their own auth so managed devices can use
   // signed system-update requests without a browser session.
   buildRouteMatcher('GET', /^\/me\/desktop\/releases\/(?:mac|win|linux)(?:\/.*)?$/),
@@ -5278,12 +5310,13 @@ const handleAccountDeletion = async (c: WorkerContext) => {
       subscriptionCancelled = await cancelStripeForDeletion(c.env, authenticatedUser.id, account.stripeWebBilling);
       const record = await c.env.USER_TUNNELS.get<UserTunnelRecord>(authenticatedUser.id, 'json');
       // Retain the device list until all dependent cleanup succeeds so a retry can finish.
-      for (const device of record?.devices ?? []) {
+      const owned = await ownedDevicesOnly(c.env, authenticatedUser, record, 'delete_account');
+      for (const device of owned?.devices ?? []) {
         await updateHostedRelayEnrollment(c.env, device.deviceId, authenticatedUser.id, null);
         await deleteDemoSubdomainRegistrationByHash(c.env, device.deviceId);
       }
       await syncDemoSubdomainRegistration(c.env, authenticatedUser, null);
-      await deleteScopedRemoteDevicesForUserRecord(c.env, authenticatedUser, record);
+      await deleteScopedRemoteDevicesForUserRecord(c.env, authenticatedUser, owned);
       await c.env.USER_TUNNELS.delete(authenticatedUser.id);
       remoteAccessRevoked = !!record;
     } catch {
@@ -5581,122 +5614,6 @@ app.post('/me/logout', requireAuth, async c => {
 
 // ======================================================================// REMOTE ACCESS TUNNEL MANAGEMENT
 // ======================================================================
-const registerRemoteAccess = async (c: any) => {
-  const authenticatedUser = c.get('authenticatedUser');
-
-  infoLog('🔑 [RemoteAccess] registerRemoteAccess called:', {
-    hasAuthUser: !!authenticatedUser,
-    authUserId: authenticatedUser?.id,
-    authUserEmail: authenticatedUser?.email,
-  });
-
-  if (!authenticatedUser?.id) {
-    return c.json(
-      {
-        error: 'Unauthorized',
-        message: 'Authentication required',
-      },
-      401
-    );
-  }
-
-  const body = (await c.req.json()) as Record<string, unknown>;
-  const enabled = body.enabled === false ? false : true;
-
-  // Stable legacy ID for the single-device record format.
-  // Keep this value stable for migrations and test expectations.
-  const legacyDeviceId =
-    typeof body.deviceId === 'string' && body.deviceId.trim().length > 0
-      ? body.deviceId.trim()
-      : 'legacy';
-  if (!buildDeterministicDeviceApiOrigin(legacyDeviceId, c.env)) {
-    return c.json(
-      {
-        error: 'Bad Request',
-        message: 'deviceId cannot be used as a managed device API hostname',
-      },
-      400
-    );
-  }
-  const deviceName = 'Desktop';
-  const now = new Date().toISOString();
-
-  const existingStr = await c.env.USER_TUNNELS.get(authenticatedUser.id, {
-    type: 'text',
-    cacheTtlBypass: true,
-  } as any);
-
-  const record: UserTunnelRecord = existingStr
-    ? JSON.parse(existingStr)
-    : { userId: authenticatedUser.id, devices: [] };
-
-  // Preserve legacy single-device flags for backwards compatibility.
-  record.enabled = enabled;
-  record.registeredAt = record.registeredAt || now;
-
-  if (!record.devices) {
-    record.devices = [];
-  }
-
-  const existingIndex = record.devices.findIndex(d => d.deviceId === legacyDeviceId);
-  const newDevice: DeviceRegistration = {
-    deviceId: legacyDeviceId,
-    deviceName,
-    enabled,
-    registeredAt: existingIndex >= 0 ? record.devices[existingIndex].registeredAt : now,
-    lastUpdated: now,
-    lastSeen: now,
-  };
-
-  if (existingIndex >= 0) {
-    record.devices[existingIndex] = newDevice;
-    infoLog(
-      `📱 [UserManagement] Updated legacy device ${legacyDeviceId} for user ${authenticatedUser.id}`
-    );
-  } else {
-    record.devices.push(newDevice);
-    infoLog(
-      `📱 [UserManagement] Registered legacy device ${legacyDeviceId} for user ${authenticatedUser.id}`
-    );
-  }
-
-  await c.env.USER_TUNNELS.put(authenticatedUser.id, JSON.stringify(record));
-  try {
-    await syncDemoSubdomainRegistration(c.env, authenticatedUser, record);
-  } catch (error) {
-    console.warn('[UserManagement] Failed to sync legacy demo subdomain registration:', {
-      userId: authenticatedUser.id,
-      deviceId: legacyDeviceId,
-      error: error instanceof Error ? error.message : String(error),
-    });
-  }
-
-  return c.json({
-    success: true,
-    message: 'Tunnel URL registered successfully',
-    userId: authenticatedUser.id,
-    deviceId: legacyDeviceId,
-  });
-};
-
-// RESTful path for remote-access registration (mounted at /api/users)
-app.post('/me/remote-access', requireAuth, async c => {
-  if (!hasHumanAccountSession(c))
-    return c.json({ error: 'Use computer-scoped registration at /me/devices.' }, 403);
-  try {
-    return await registerRemoteAccess(c);
-  } catch (error) {
-    console.error('Register tunnel error:', error);
-    return c.json(
-      {
-        error: 'Internal Server Error',
-        message: error instanceof Error ? error.message : 'Unknown error',
-      },
-      500
-    );
-  }
-});
-
 /**
  * DELETE /me/remote-access
  * Deregister user's tunnel URL
@@ -5728,6 +5645,7 @@ const deregisterRemoteAccess = async (c: any) => {
       existingRecord = null;
     }
   }
+  existingRecord = await ownedDevicesOnly(c.env, authenticatedUser, existingRecord, 'remove_all_computers');
 
   await Promise.all(
     getStoredDevices(existingRecord ?? { userId: authenticatedUser.id })
@@ -5948,6 +5866,10 @@ app.post('/me/devices', requireAuth, clearSharedDeviceLists, async c => {
       deviceId
     );
     if (!ownershipCheck.ok) {
+      console.warn('[UserManagement] Computer registration refused', {
+        reason: 'device_owned_by_another_account', status: ownershipCheck.status,
+        userId: authenticatedUser.id, deviceId,
+      });
       return c.json(
         {
           error: 'Conflict',
@@ -6172,14 +6094,15 @@ app.delete('/me/devices/:deviceId', requireAuth, clearSharedDeviceLists, async c
       });
     }
 
-    await updateHostedRelayEnrollment(c.env, deviceId, authenticatedUser.id, null);
+    const ownsComputer = await mayRemoveSharedDeviceRecords(c.env, authenticatedUser, deviceId, 'remove_computer');
+    if (ownsComputer) await updateHostedRelayEnrollment(c.env, deviceId, authenticatedUser.id, null);
     const nextRecord: UserTunnelRecord = {
       ...record,
       devices: nextDevices,
     };
     await c.env.USER_TUNNELS.put(authenticatedUser.id, JSON.stringify(nextRecord));
 
-    await Promise.all([
+    if (ownsComputer) await Promise.all([
       deleteDemoSubdomainRegistrationByHash(c.env, deviceId),
       deleteScopedRemoteDeviceForUser(c.env, authenticatedUser, deviceId),
       c.env.SCOPED_REMOTE_DEVICES?.delete(globalRemoteDeviceKey(deviceId)) ?? Promise.resolve(),
@@ -6469,12 +6392,6 @@ app.get('/me/devices', requireAuth, async c => {
 
 // ======================================================================// PUSH NOTIFICATION DEVICE REGISTRATION (KV STORAGE)
 // ======================================================================
-/**
- * POST /me/push/diagnostic
- * Receive diagnostic info from mobile app when push notification registration fails
- * This helps debug why real devices aren't getting push tokens
- * NOTE: No auth required - this is purely for debugging and just logs to console
- */
 /**
  * Helper to get existing createdAt timestamp for updates
  */

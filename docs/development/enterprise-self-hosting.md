@@ -185,6 +185,10 @@ No provider token, app bearer or private verifier is placed in native completion
 Store-review login is disabled by default, including production. To enable it for
 a review window, supply private runtime secrets `AGLIT_APP_REVIEW_LOGIN_EMAILS`
 (comma-separated exact accounts) and `AGLIT_APP_REVIEW_LOGIN_CODE` (six digits).
+`AGLIT_APP_REVIEW_LOGIN_EXPIRES_AT` in `wrangler.toml` is a required ISO date-time;
+the code stops working then. Extend it by changing the date and releasing the Public
+API. Thirty wrong codes for one review account in a day also turn it off until the
+day's window ends.
 The optional `AGLIT_APP_REVIEW_NO_DEVICE_LOGIN_EMAIL` must name an account in that
 list to exclude it from implicit company device access. Never put values in
 source, tracked configuration, package artifacts or logs. Use a newly rotated

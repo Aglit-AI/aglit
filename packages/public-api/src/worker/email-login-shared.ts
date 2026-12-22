@@ -15,6 +15,9 @@ const EMAIL_LOGIN_VERIFY_WINDOW_SECONDS = 5 * 60;
 const EMAIL_LOGIN_MAX_VERIFY_ATTEMPTS_PER_IP_WINDOW = 30;
 // Three guesses on each of three codes. This also bounds guesses at a fixed review code.
 const EMAIL_LOGIN_MAX_VERIFY_ATTEMPTS_PER_EMAIL_WINDOW = 10;
+// A review code is fixed, so wrong guesses are also bounded per day. Correct sign-ins do not count.
+const REVIEW_LOGIN_MAX_WRONG_CODES_PER_DAY = 30;
+const REVIEW_LOGIN_WINDOW_SECONDS = 24 * 60 * 60;
 const EMAIL_LOGIN_CHALLENGE_PREFIX = 'email-login:challenge:';
 const EMAIL_LOGIN_RATE_PREFIX = 'email-login:rate:';
 const EMAIL_LOGIN_ADDRESS_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -40,6 +43,7 @@ export type EmailLoginEnv = {
   AGLIT_EMAIL_LOGIN_SIGNING_KEY?: string;
   AGLIT_APP_REVIEW_LOGIN_EMAILS?: string;
   AGLIT_APP_REVIEW_LOGIN_CODE?: string;
+  AGLIT_APP_REVIEW_LOGIN_EXPIRES_AT?: string;
   AGLIT_INVITE_QA_LOGIN_ACCOUNTS?: string;
   ENVIRONMENT?: string;
 };
@@ -81,7 +85,7 @@ export const isValidEmailLoginCode = (value: string): boolean => EMAIL_LOGIN_COD
 const challengeKeyForEmail = (email: string): string => `${EMAIL_LOGIN_CHALLENGE_PREFIX}${email}`;
 
 const rateLimitKey = (
-  scope: 'request_ip' | 'request_email' | 'verify_ip' | 'verify_email',
+  scope: 'request_ip' | 'request_email' | 'verify_ip' | 'verify_email' | 'review_email',
   identifier: string,
   windowSeconds: number
 ): string => {
@@ -103,24 +107,27 @@ const incrementRateLimit = async (
 
 /**
  * Count one request or guess for this email. The account authority serializes the count, so
- * parallel requests cannot all pass. Deployments without it keep the best-effort KV counter.
+ * parallel requests cannot all pass. With checkOnly the count is read, not raised. Deployments without it keep the best-effort KV counter.
  */
 const emailWindowExceeded = async (
   env: EmailLoginEnv,
   email: string,
-  kind: 'request' | 'verify',
+  kind: 'request' | 'verify' | 'review',
   max: number,
-  windowSeconds: number
+  windowSeconds: number,
+  checkOnly = false
 ): Promise<boolean> => {
   if (!env.PASSKEY_STATE) {
-    const scope = kind === 'request' ? 'request_email' : 'verify_email';
+    const scope = `${kind}_email` as const;
+    if (checkOnly)
+      return (Number.parseInt((await env.USER_SESSIONS.get(rateLimitKey(scope, email, windowSeconds), 'text')) || '0', 10) || 0) >= max;
     return (await incrementRateLimit(env.USER_SESSIONS, rateLimitKey(scope, email, windowSeconds), windowSeconds)) > max;
   }
   let result: { allowed?: unknown } | null = null;
   let status = 0;
   try {
     const response = await passkeyRequest(env, accountPasskeyId(email), '/email-login/limit',
-      { kind, max, windowMs: windowSeconds * 1000 });
+      { kind, max, windowMs: windowSeconds * 1000, ...(checkOnly ? { checkOnly } : {}) });
     status = response.status;
     result = response.ok ? (await response.json()) as { allowed?: unknown } : null;
   } catch (error) {
@@ -351,8 +358,20 @@ export const verifyEmailLoginChallengeCode = async (
     });
   }
 
-  if (isFixedReviewLoginCode(env, normalizedEmail, normalizedCode)) {
-    return;
+  if (isFixedReviewLoginEmail(env, normalizedEmail)) {
+    const correct = isFixedReviewLoginCode(env, normalizedEmail, normalizedCode);
+    if (await emailWindowExceeded(env, normalizedEmail, 'review',
+      REVIEW_LOGIN_MAX_WRONG_CODES_PER_DAY, REVIEW_LOGIN_WINDOW_SECONDS, correct)) {
+      console.warn('[EmailLogin] Review sign-in refused', { reason: 'daily_wrong_code_limit', status: 429 });
+      throw new EmailLoginError(429, {
+        error: 'Too Many Requests',
+        message: 'Too many verification attempts today. Please try again tomorrow.',
+        retryAfterSeconds: REVIEW_LOGIN_WINDOW_SECONDS,
+      });
+    }
+    if (correct) return;
+    console.warn('[EmailLogin] Review sign-in refused', { reason: 'wrong_code', status: 401 });
+    throw new EmailLoginError(401, { error: 'Unauthorized', message: 'Invalid or expired verification code.' });
   }
 
   const signingSecret = getSigningSecret(env);
