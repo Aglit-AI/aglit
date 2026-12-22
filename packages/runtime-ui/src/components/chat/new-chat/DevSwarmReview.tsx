@@ -55,7 +55,7 @@ async function requestReview({ employeeId, deviceId, teamId, path, projectId }: 
   if (!result.success) {
     const details = result.error ?? '';
     if (/agent unavailable|employee unavailable/i.test(details)) throw new ReviewLoadError('The selected project’s computer has no available Code review agent.');
-    if (/needs to be verified|authenticated project preference caller/i.test(details)) throw new ReviewLoadError('The project computer connection needs to be verified.');
+    if (/connection was refused|needs to be verified|authenticated project preference caller/i.test(details)) throw new ReviewLoadError('The project computer refused the connection. Try again.');
     if (/current team access/i.test(details)) throw new ReviewLoadError('This account no longer has access to this team’s projects.');
     if (/only the computer owner|registered project in this team/i.test(details)) throw new ReviewLoadError('This account cannot review the selected project on this computer.');
     if (/not a Git checkout/i.test(details)) throw new ReviewLoadError('This project copy isn’t a Git checkout. Open Code on the computer with the Git checkout.');

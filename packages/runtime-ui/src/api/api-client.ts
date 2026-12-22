@@ -715,7 +715,8 @@ class ApiClient {
           : null;
         const isInvalidCsrf =
           response.status === 403 &&
-          (csrfErrorCode === 'csrf_invalid' || errorMessage.toLowerCase().includes('invalid csrf'));
+          (csrfErrorCode === 'csrf_invalid' || (isRecord(errorBody) && errorBody.code === 'csrf_invalid') ||
+            errorMessage.toLowerCase().includes('invalid csrf'));
         if (isInvalidCsrf && request.publicAuthRecoveryAttempted !== true) {
           const refreshed = await this.refreshHostCsrfCookie();
           if (refreshed) {
