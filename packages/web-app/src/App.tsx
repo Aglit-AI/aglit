@@ -11,7 +11,7 @@ import { matchRemoteBrowserRoute, parseTeamInvitationUrl, REMOTE_ROUTE_PATTERNS 
 import { CookieConsentBanner } from './components/CookieConsentBanner';
 import { SeoHead } from './components/SeoHead';
 import { APP_ORIGIN, HOME_ORIGIN, isLocalWebAppHost, isLocalWebDevHost } from './config';
-import { BLOG_POSTS, BLOG_POSTS_BY_SLUG, BLOG_TOPICS_BY_SLUG } from './content/blogPosts';
+import { BLOG_AUTHOR, BLOG_POSTS, BLOG_POSTS_BY_SLUG, BLOG_TOPICS_BY_SLUG } from './content/blogPosts';
 import { buildHomeStructuredData, docsMarketing, downloadMarketing, homeMarketing, webMarketingHeadline } from './content/marketingSeo';
 import { useTypedTranslation } from './i18n';
 import { DownloadPage } from './pages/DownloadPage';
@@ -404,10 +404,7 @@ function SeoListener() {
           description: post.description,
           datePublished: post.publishedAt,
           dateModified: post.updatedAt,
-          author: {
-            '@type': 'Organization',
-            name: 'Aglit AI',
-          },
+          author: { '@type': 'Person', name: BLOG_AUTHOR },
           publisher: {
             '@type': 'Organization',
             name: 'Aglit AI Inc.',
