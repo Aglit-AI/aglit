@@ -39,9 +39,14 @@ async function restoreBrowserSession(origin: string): Promise<NativeAccountSessi
  const epoch = restoreEpoch;
  const result = (async () => {
   try {
-   const response = await fetch(new URL('/auth/native/browser-session', restoreOrigin), {
+   const exchange = (host: string) => fetch(new URL('/auth/native/browser-session', host), {
     method:'POST', credentials:'include', cache:'no-store', redirect:'error', signal:AbortSignal.timeout(8000)
    });
+   let response = await exchange(restoreOrigin);
+   // The hosted account session cookie can live on the account host alone (for example after the
+   // Console host's own cookie expired). The account host accepts only its Console origin, so a
+   // refusal on the page host is retried there before every device request goes out unsigned.
+   if (response.status === 401 && restoreOrigin !== origin) response = await exchange(origin);
    if (!response.ok) return null;
    const value = await response.json() as NativeAccountSession;
    if (epoch !== restoreEpoch || browserAccountServerSelection().revision !== selected.revision ||

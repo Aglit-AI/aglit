@@ -22,7 +22,7 @@ function hostedAccountOrigin(page, fallback, { selected = null, native = false }
   return module.exports.resolvePublicAccountOrigin(fallback);
 }
 
-function freshTab(page, selected) {
+function freshTab(page, selected, cookieHost = page) {
   const module = { exports: {} };
   const requests = [];
   const storage = new Map();
@@ -39,8 +39,8 @@ function freshTab(page, selected) {
     sessionStorage: { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value) },
     fetch: async (url, options) => {
       requests.push(url.href);
-      const ok = url.origin === page && options.credentials === 'include' && options.redirect === 'error';
-      return { ok, json: async () => session };
+      const ok = url.origin === cookieHost && options.credentials === 'include' && options.redirect === 'error';
+      return { ok, status: ok ? 200 : 401, json: async () => session };
     },
   });
   return { account: module.exports, requests };
@@ -66,6 +66,23 @@ test('an unrelated or different-environment origin cannot restore the selected s
     assert.equal(await account.restoreCurrentBrowserAccountServerSession(), null);
     assert.deepEqual(requests, []);
   }
+});
+
+test('a Console tab whose own cookie is gone restores the account from the account host', async () => {
+  const selected = 'https://staging.aglit.ai';
+  const page = 'https://console.staging.aglit.ai';
+  const { account, requests } = freshTab(page, selected, selected);
+  assert.equal(await account.restoreCurrentBrowserAccountServerSession(), 'owner@example.test');
+  assert.deepEqual(requests, [`${page}/auth/native/browser-session`, `${selected}/auth/native/browser-session`]);
+  assert.equal(account.browserAccountServerHeaders(selected)['x-aglit-public-chat-session'], 'test-session');
+});
+
+test('a signed-out account stays signed out after both hosts refuse', async () => {
+  const selected = 'https://staging.aglit.ai';
+  const page = 'https://console.staging.aglit.ai';
+  const { account, requests } = freshTab(page, selected, 'https://nowhere.example.test');
+  assert.equal(await account.restoreCurrentBrowserAccountServerSession(), null);
+  assert.equal(requests.length, 2);
 });
 
 test('a fresh hosted Console tab checks the account on the cookie host without a saved selection', () => {
