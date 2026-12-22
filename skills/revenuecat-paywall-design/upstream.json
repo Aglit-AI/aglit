@@ -7,7 +7,8 @@
     "SKILL.md": "57291d6b42e1b32012f222179f37e64ab04980efc8a1525d93c2a518bf0d8f5b",
     "LICENSE": "2e92c72a8e13012a7f53d2bebbee52ab1a1c06cf652092faecf4523a5bc23e3f"
   },
-  "upstreamFilesModified": false,
+  "upstreamFilesModified": true,
+  "modifications": "SKILL.md: appended the \"Aglit docs\" section. The hashes above are of the original upstream files.",
   "bundledExecutablesInstalled": false,
   "billingDependenciesInstalled": false
 }

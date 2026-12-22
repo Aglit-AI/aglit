@@ -1,6 +1,6 @@
 # Upstream source and Aglit scope
 
-Vendored from [RevenueCat/ai-toolkit](https://github.com/RevenueCat/ai-toolkit/tree/b87a47a63421fb0f03134bfb0e7918addc922313/revenuecat/skills/revenuecat-paywall-design), commit `b87a47a63421fb0f03134bfb0e7918addc922313`, on October 28, 2026. `SKILL.md` is unchanged. The upstream MIT license is retained in `LICENSE`; `upstream.json` records the source and exact file hashes.
+Vendored from [RevenueCat/ai-toolkit](https://github.com/RevenueCat/ai-toolkit/tree/b87a47a63421fb0f03134bfb0e7918addc922313/revenuecat/skills/revenuecat-paywall-design), commit `b87a47a63421fb0f03134bfb0e7918addc922313`, on October 28, 2026. We added one section to the end of `SKILL.md`, "Aglit docs"; the text above it is unchanged. The upstream MIT license is retained in `LICENSE`; `upstream.json` records the source and the hashes of the original upstream files.
 
 The upstream skill manages RevenueCat dashboard paywalls. Aglit currently uses its existing StoreKit/expo-iap and server-verification workflows. For those apps, use this skill's general design and disallowed-practice sections as secondary audit references, checking claims against current Apple documentation and the actual rejection. Dashboard operations, RevenueCat MCP/CLI commands, SDK integration, offerings and experiments are outside this installation's scope.
 
