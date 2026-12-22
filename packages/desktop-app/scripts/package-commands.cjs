@@ -215,8 +215,26 @@ async function sealWindowsBuild(source, scope) {
   if (scope === 'default' && process.env.AGLIT_DESKTOP_PAIRED_RESULT === 'staging') return;
   writePipelineResult(evidence);
 }
+// The shared build wrappers cap every compiler and file-work pool at one thread
+// unless told otherwise. On a 20-thread Windows runner that left most of the
+// computer idle for the whole build. Use half of the CPU that is idle now; the
+// rest stays with the demo VM and the people using the computer.
+async function useIdleCpu() {
+  if (platform !== 'win' || process.env.AGLIT_PIPELINE_SOURCE_COMMIT === undefined || process.env.AGLIT_BUILD_MAX_PROCS) return;
+  const os = require('node:os');
+  const total = () => os.cpus().reduce((sum, {times}) => ({idle: sum.idle + times.idle,
+    all: sum.all + times.user + times.nice + times.sys + times.irq + times.idle}), {idle: 0, all: 0});
+  const before = total();
+  await new Promise(resolve => setTimeout(resolve, 2000));
+  const after = total(), threads = os.cpus().length;
+  const idle = after.all > before.all ? (after.idle - before.idle) / (after.all - before.all) : 0;
+  const workers = String(Math.max(1, Math.floor(threads * idle / 2)));
+  Object.assign(process.env, {AGLIT_BUILD_MAX_PROCS: workers, GOMAXPROCS: workers, RAYON_NUM_THREADS: workers, UV_THREADPOOL_SIZE: workers});
+  console.log(JSON.stringify({phase: 'desktop-build-workers', platform, threads, idlePercent: Math.round(idle * 100), workers: Number(workers)}));
+}
 async function main() {
   const [action, ...args] = process.argv.slice(2).filter(arg => arg !== '--');
+  if (['prepare-build', 'build'].includes(action) && !args.includes('--help')) await useIdleCpu();
   if (action === 'prepare-build') {
     if (args.length) throw Error('Native build dependency preparation takes no arguments');
     verifyWindowsStagingRevision(stagingIntent);
