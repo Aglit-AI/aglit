@@ -125,7 +125,7 @@ Use `~/aglit-ai/folder-sync/<employee-id>/<folder-id>/source` for synced runner 
 
 ## Shared Dev and staging public APIs
 
-The shared **Dev public API runs on original Agle**, from `/Users/allen/Projects/monorepo`, under LaunchAgent `ai.aglit.development.private-api`: `https://dev.aglit.ai`, local port `58887`. Wrangler watches `packages/public-api/src/worker/public-api-worker.ts` and its loaded source graph. Original keys/accounts/storage stay under `~/.aglit-ai/development/private-dev-api`; do not start a replacement API on an employee computer.
+The shared **Dev public API runs on original Agle**, from `/Users/allen/Projects/monorepo`, under LaunchAgent `ai.aglit.development.private-api`: `https://dev.aglit.ai`, local port `58887`. Wrangler watches `ee/packages/team-api/src/public-api-worker.ts` (the team edition entry, which loads `packages/public-api/src/worker/public-api-worker.ts`) and its loaded source graph. Original keys/accounts/storage stay under `~/.aglit-ai/development/private-dev-api`; do not start a replacement API on an employee computer.
 
 **Staging's public API runs on original Milly**, independently under `ai.aglit.staging.api`: `https://staging.aglit.ai`, local port `58988`. It runs the installed npm server package, with separate configuration, credentials and state under `~/.aglit-ai/staging`. Staging changes use its normal npm build/publication/update path; never patch an installed package or substitute a source/Vite server. Neither service is the production public API.
 

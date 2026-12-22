@@ -22,6 +22,7 @@
     "build:prerequisites:raw": "pnpm --filter @aglit-ai/types exec tsc && pnpm --filter @aglit-ai/crypto run build && pnpm --dir ../public-api-client run build && pnpm --filter @aglit-ai/sdk run build:dev && pnpm --filter @aglit-ai/shared-ui run build:management && pnpm --filter @aglit-ai/pipeline-app run build:ui",
     "build:workers": "pnpm run build:worker-public-api && pnpm run build:worker-subdomain && pnpm run build:worker-third-party-api && pnpm run build:worker-notification && node ../../scripts/staging/record-build.cjs",
     "build:worker-public-api": "wrangler deploy --dry-run --outdir dist/bundle/public-api",
+    "build:worker-public-api:core": "wrangler deploy src/worker/public-api-worker.ts --dry-run --outdir dist/core/public-api",
     "build:worker-subdomain": "wrangler deploy --dry-run --outdir dist/bundle/subdomain --config wrangler-subdomain-proxy.toml",
     "build:worker-third-party-api": "wrangler deploy --dry-run --outdir dist/bundle/third-party-api --config wrangler-third-party-api.toml",
     "build:worker-notification": "wrangler deploy --dry-run --outdir dist/bundle/notification --config wrangler-notification.toml",
@@ -44,7 +45,7 @@
     "tail": "wrangler tail",
     "types": "wrangler types",
     "build:compile": "node ../../scripts/deploy/verify-public-api-release-source.cjs && NX_DAEMON=false pnpm exec nx run @aglit-ai/public-api:build-compile --outputStyle=static --skip-nx-cache",
-    "build:compile:raw": "tsc && pnpm run build:workers"
+    "build:compile:raw": "tsc && tsc -p ../../ee/packages/team-api/tsconfig.json && pnpm run build:workers"
   },
   "keywords": [
     "subdomain",

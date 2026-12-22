@@ -46,6 +46,8 @@
       "inputs": [
         "production",
         "^production",
+        "{workspaceRoot}/ee/**/*",
+        "{workspaceRoot}/packages/edition-spi/**/*",
         "{workspaceRoot}/scripts/deploy/**/*",
         "{workspaceRoot}/scripts/dev/**/*",
         {

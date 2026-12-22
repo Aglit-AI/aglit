@@ -13,7 +13,6 @@ import type { TransferDirectoryOperation, TransferDirectoryResult } from './acco
 import {
   TeamAccessState,
   TeamPolicyError,
-  type InvitationConversationOperation,
   type TeamRealtimeVoicePreferenceOperation,
   type TeamAccountPoolOperation,
   type TeamTaskIdOperation,
@@ -165,23 +164,6 @@ export class TeamAccessDurableObject extends DurableObject {
     try {
       return { ok: true as const, preference: await this.policyState.updateRealtimeVoicePreference(team, operation) };
     } catch (error) {
-      if (error instanceof TeamPolicyError)
-        return { ok: false as const, status: error.status, message: error.message };
-      throw error;
-    }
-  }
-
-  async updateInvitationConversation(
-    team: TeamDefinition,
-    operation: InvitationConversationOperation
-  ) {
-    try {
-      return {
-        ok: true as const,
-        conversation: await this.policyState.updateInvitationConversation(team, operation),
-      };
-    } catch (error) {
-      // RPC transports do not preserve custom Error prototypes or status properties.
       if (error instanceof TeamPolicyError)
         return { ok: false as const, status: error.status, message: error.message };
       throw error;

@@ -266,6 +266,11 @@ function buildRouteDefinitions(spec) {
     }
 
     const firstOperation = pathItem[methods[0].toLowerCase()] || {};
+    // `x-aglit-edition: ee` marks team routes that a core build (without ee/) may leave unregistered.
+    const edition = pathItem['x-aglit-edition'];
+    if (edition !== undefined && edition !== 'ee') {
+      throw new Error(`Unknown x-aglit-edition "${edition}" on ${openApiPath}`);
+    }
     routes.push({
       openApiPath,
       externalPath: openApiPath.replace(/\{([^}]+)\}/g, ':$1'),
@@ -276,6 +281,7 @@ function buildRouteDefinitions(spec) {
         normalizeDescription(firstOperation.description) ||
         normalizeDescription(firstOperation.summary) ||
         `${methods.join('/')} ${openApiPath}`,
+      ...(edition ? { edition } : {}),
     });
   }
 
@@ -386,6 +392,8 @@ export type PublicApiSchemaRouteDefinition = {
   target: 'api' | 'root';
   methods: Array<${PUBLIC_API_HTTP_METHOD_TYPE}>;
   description: string;
+  /** Present on team routes that a core build may leave unregistered. */
+  edition?: 'ee';
 };
 
 export const PUBLIC_API_SCHEMA_ROUTE_DEFINITIONS = ${JSON.stringify(

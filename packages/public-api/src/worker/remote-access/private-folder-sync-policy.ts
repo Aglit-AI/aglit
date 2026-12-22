@@ -5,6 +5,7 @@ import { enrolledComputerIdentities } from '../computer-identity';
 import type { RemoteChatEnv } from './contracts';
 import { hostedRelaySelected } from './hosted-relay-routing';
 import { permitsPrivateSshTransport } from './private-device-transport';
+import { teamExtension } from '../team-extension';
 import { currentSharedDeviceTeam } from './team-device-access';
 
 export function isProjectTunnelRequest({ pathname, searchParams }: URL): boolean {
@@ -82,7 +83,10 @@ export async function permitsSignedPeerRequest(
     if ([...query.keys()].length !== keys.length || keys.some(key => !query.get(key))) return deny('query_shape');
     if (agentToolEmployee && decodeURIComponent(agentToolEmployee) !== query.get('employeeId')) return deny('employee_mismatch');
     let teamRefusal = 'no_shared_team';
-    if (!await currentSharedDeviceTeam(env, source, target, teammate, reason => { teamRefusal = reason; }))
+    const refused = (reason: string) => { teamRefusal = reason; };
+    if (teammate) refused('team_other_account');
+    if (!await (teammate ? teamExtension()?.relay.teammateDeviceTeam(env, source, target, refused)
+      : currentSharedDeviceTeam(env, source, target, refused)))
       return deny(teamRefusal);
     let body = {};
     if (agentList) {

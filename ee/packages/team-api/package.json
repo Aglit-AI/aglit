@@ -1,0 +1,12 @@
+{
+  "name": "@aglit-ai/ee-team-api",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Hosted public-api Worker entry with the Aglit team edition registered.",
+  "license": "SEE LICENSE IN ../../LICENSE",
+  "type": "module",
+  "main": "src/public-api-worker.ts",
+  "scripts": {
+    "type-check": "node ../../../node_modules/typescript/bin/tsc -p tsconfig.json"
+  }
+}

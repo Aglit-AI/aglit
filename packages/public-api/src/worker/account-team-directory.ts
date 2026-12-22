@@ -2,8 +2,8 @@ import type { DurableObjectState } from '@cloudflare/workers-types';
 import { TRANSFERRED_COMPUTER_ENROLLMENT, teamEnrollmentOwner, type EnrollmentIdentityLookup, type TeamDefinition } from './team-access-catalog-shared';
 import { PERSONAL_TEAM_NAME } from '@aglit-ai/runtime-api/provider/employee-profiles';
 import { createHash } from 'node:crypto';
-import { isTeamInvitationUuid } from '@aglit-ai/types';
 import { AccountComputerTransfers } from './account-computer-transfers';
+import { teamExtension, TEAM_FEATURES_UNAVAILABLE_MESSAGE } from './team-extension';
 
 export const personalTeamId = (ownerUserId: string) => `personal:${createHash('sha256').update(ownerUserId).digest('hex')}`;
 
@@ -51,6 +51,12 @@ const TEAMLESS_DEMO_REPAIR = { key: 'teamless-demo:2026-12-07', teamId: OWNER_CH
 const MAX_TEAM_COMPUTERS = 50;
 
 /** A discovery directory. Every device or policy read still authorizes current membership. */
+function teamDirectory() {
+  const directory = teamExtension()?.directory;
+  if (!directory) throw Error(TEAM_FEATURES_UNAVAILABLE_MESSAGE);
+  return directory;
+}
+
 export class AccountTeamDirectory {
   private initialized = false;
   private readonly transfers: AccountComputerTransfers;
@@ -135,20 +141,7 @@ export class AccountTeamDirectory {
   }
   invitationId(teamId: string): string {
     this.initialize();
-    const sql = this.ctx.storage.sql;
-    return this.ctx.storage.transactionSync(() => {
-      if (![...sql.exec('SELECT 1 FROM account_teams WHERE team_id = ?', teamId)].length)
-        throw Error('Team invitation unavailable');
-      const previous = [...sql.exec<{ invitation_id: string }>(
-        'SELECT invitation_id FROM account_team_invitation_ids WHERE team_id = ?', teamId
-      )][0];
-      if (previous) return previous.invitation_id;
-      const invitationId = isTeamInvitationUuid(teamId) ? teamId : crypto.randomUUID();
-      if (invitationId !== teamId && [...sql.exec('SELECT 1 FROM account_teams WHERE team_id = ?', invitationId)].length)
-        throw Error('Invitation UUID collision');
-      sql.exec('INSERT INTO account_team_invitation_ids(team_id,invitation_id) VALUES (?,?)', teamId, invitationId);
-      return invitationId;
-    });
+    return teamDirectory().invitationId(this.ctx.storage, teamId);
   }
   private repairOwnerChange(identity: EnrollmentIdentityLookup) {
     if (!OWNER_CHANGE_REPAIR.deviceIds.includes(identity.deviceId)) return;
@@ -298,45 +291,8 @@ export class AccountTeamDirectory {
           return [this.relocate(device.deviceId, target, enrollmentOwnerUserId, device)];
         });
       }
-      case 'transfer_ownership': {
-        const { teamId, requestId, owner, recipient, deadline, enrollments } = operation.input;
-        return this.ctx.storage.transactionSync(() => {
-          const source = read('SELECT definition FROM account_teams WHERE team_id = ?', teamId)[0];
-          if (!source) return [];
-          if (source.ownerUserId === recipient.userId && source.ownership?.requestId === requestId &&
-              source.ownership.ownerEmail === recipient.email) return [source];
-          if (source.ownerUserId !== owner.userId || owner.userId === recipient.userId ||
-              !Number.isSafeInteger(deadline) || Date.now() >= deadline ||
-              enrollments.length !== source.deviceIds.length || enrollments.length > 50) return [];
-          const selected = new Map(enrollments.map(row => [row.deviceId, row]));
-          if (selected.size !== source.deviceIds.length || source.deviceIds.some(deviceId => !selected.has(deviceId))) return [];
-          for (const [deviceId, { fingerprint, ownerUserId }] of selected) {
-            const assignment = [...sql.exec<{ team_id: string }>('SELECT team_id FROM account_team_devices WHERE device_id = ?', deviceId)];
-            if (assignment.length !== 1 || assignment[0].team_id !== teamId || !/^[a-f0-9]{64}$/.test(fingerprint) ||
-                typeof ownerUserId !== 'string' || ownerUserId !== teamEnrollmentOwner(source, deviceId) ||
-                !this.transfers.mayUseIdentity(deviceId, ownerUserId, fingerprint)) return [];
-          }
-          const owned = read('SELECT definition FROM account_teams WHERE owner_user_id = ? LIMIT 101', recipient.userId);
-          if (owned.length >= 100 || owned.some(team => team.teamName.trim().toLowerCase() === source.teamName.trim().toLowerCase()))
-            return [];
-          // An owner change never rebinds a team computer: each keeps the enrollment and key it has.
-          const retained = [...selected].filter(([, row]) => row.ownerUserId !== recipient.userId)
-            .map(([deviceId, row]) => [deviceId, row.ownerUserId] as const);
-          const next: TeamDefinition = {
-            ...source,
-            ownerUserId: recipient.userId,
-            initialAdmins: [recipient.email],
-            ownership: { version: (source.ownership?.version ?? 0) + 1, requestId, ownerEmail: recipient.email },
-          };
-          if (retained.length) next.enrollmentOwners = Object.fromEntries(retained);
-          else delete next.enrollmentOwners;
-          sql.exec('DELETE FROM account_personal_teams WHERE owner_user_id = ? AND team_id = ?', owner.userId, teamId);
-          sql.exec('UPDATE account_teams SET owner_user_id = ?, definition = ? WHERE team_id = ?',
-            recipient.userId, JSON.stringify(next), teamId);
-          sql.exec('INSERT OR IGNORE INTO account_team_people(team_id,email) VALUES (?,?)', teamId, recipient.email);
-          return [next];
-        });
-      }
+      case 'transfer_ownership':
+        return teamDirectory().commitOwnership(this.ctx.storage, this.transfers, operation.input);
       case 'get': return read('SELECT definition FROM account_teams WHERE team_id = ?', operation.teamId);
       case 'invitation':
         return read('SELECT t.definition FROM account_team_invitation_ids i JOIN account_teams t ON t.team_id = i.team_id WHERE i.invitation_id = ?', operation.invitationId);

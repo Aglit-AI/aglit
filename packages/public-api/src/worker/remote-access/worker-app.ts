@@ -16,16 +16,9 @@ import type { components } from '@aglit-ai/types/generated/public-api-types';
 import { requestKvMiddleware } from '../request-kv';
 import {
   assertInvitationProxyTarget,
-  invitationProxyCapability as invitationCapability,
 } from '../invitation-proxy-guard';
-import {
-  requestTeamPolicy,
-  TeamPolicyError,
-  type TeamMember,
-  type TeamPolicy,
-} from '../team-access-state';
-import type { TeamDefinition } from '../team-access-catalog';
-import type { InvitationBootstrapRuntime, PersistedInvitationChat } from '../team-access-bootstrap';
+import { teamExtension, TEAM_FEATURES_UNAVAILABLE_MESSAGE } from '../team-extension';
+import { TEAM_FEATURES_UNAVAILABLE } from '../edition';
 import {
   RemoteAuthenticationUnavailableError,
   remoteAuthenticationUnavailableResponse,
@@ -55,17 +48,12 @@ import {
   type SessionValidationTiming,
 } from '../../services/authorization-service';
 import { infoLog, initializeInfoLogging } from '../../core/info-logging';
-import { isDeviceViewerAuthorizedByTeam, createRequestTeamAccess, resolveSquadCreationScope } from './team-device-access';
-import { squadCreationProofPayload } from './squad-creation-proof';
+import { createRequestTeamAccess } from './team-device-access';
 import { createAuthorizedRemoteMiddleware, getAuthorizedRemoteContext, remoteHuman, authorizedRemoteDevice, remoteBoundaryTiming } from './authorized-context';
 import { authenticateRemotePrincipal } from './principal-adapter';
-import { allowsRestrictedTeamRoute } from './restricted-team-routes';
 import { REMOTE_PIPELINE_DEVICE_CATALOG_PATH, resolveRemoteRouteInputs } from './request-scope';
 import { isVoiceWebSocketPath, readVoiceWebSocketProtocol, VOICE_WEBSOCKET_PROTOCOL } from './voice-websocket-protocol';
 
-export {
-  isDeviceViewerAuthorizedByTeam,
-} from './team-device-access';
 import { createHash, createPrivateKey, createPublicKey } from 'node:crypto';
 import { type DeviceAuthResult } from '../third-party-api/device-signature-auth';
 import type { AuthenticatedEmployeeRequest } from './employee-task-delegation-auth';
@@ -1412,7 +1400,7 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
       const role = deviceId && !ownerDevices.has(deviceId) ? teamAccess.role(deviceId) : undefined;
       const restrictedTeamRole = isRestrictedTeamRole(role) ? role : undefined;
       if (restrictedTeamRole && !inputs.isDocument && !inputs.isAuth &&
-          !allowsRestrictedTeamRoute(restrictedTeamRole, c.req.method, inputs.pathname))
+          !teamExtension()?.relay.allowsRestrictedRoute(restrictedTeamRole, c.req.method, inputs.pathname))
         return c.json({ error: 'team_role_forbidden' }, 403);
       return { deviceId, workspaceId, selectedDevice, selectedRecord, visibleDevices: visible,
         allowedDeviceIds: visible.map(device => device.deviceId), restrictedTeamRole, signedProjectStreamDeviceId };
@@ -1784,149 +1772,6 @@ const urlForLog = (url: string): string => {
  * Create a proxied request. For GET/HEAD requests, pass null for bodyBuffer.
  * For requests with a body, pre-buffer it to allow retries (ReadableStream can only be consumed once).
  */
-export function createInvitationBootstrapRuntime(
-  c: HonoRequestContext,
-  team: TeamDefinition,
-  member: TeamMember,
-  welcome: string
-): InvitationBootstrapRuntime {
-  const principal = c.get('authenticatedUser') as { id?: string; email?: string } | undefined;
-  if (!principal?.id || !principal.email || !member.invitationId)
-    throw new TeamPolicyError('Authenticated invitation administrator required');
-  const actorEmail = principal.email.trim().toLowerCase();
-  const env = getRemoteEnv(c);
-  const authorizeTarget: InvitationBootstrapRuntime['authorizeTarget'] = async (actor, scope) => {
-    if (
-      actor !== actorEmail ||
-      scope.companyId !== team.companyId ||
-      scope.teamId !== team.teamId ||
-      !team.deviceIds.includes(scope.deviceId)
-    )
-      throw new TeamPolicyError('Invitation target denied');
-    const current = await requestTeamPolicy<TeamPolicy>(env, team, {
-      action: 'view',
-      email: actorEmail,
-    });
-    if (
-      !current.members.some(
-        m => m.email === actorEmail && m.status === 'accepted' && m.role === 'team_admin'
-      ) ||
-      !current.members.some(
-        m =>
-          m.email === member.email &&
-          m.invitationId === member.invitationId &&
-          m.status !== 'revoked'
-      )
-    )
-      throw new TeamPolicyError('Current approved invitation required');
-    if (!(await isDeviceViewerAuthorizedByTeam(env, scope.deviceId, actorEmail)))
-      throw new TeamPolicyError('Invitation device denied');
-  };
-  const call = async (
-    action: 'read' | 'prepare' | 'deliver',
-    scope: Parameters<InvitationBootstrapRuntime['authorizeTarget']>[1],
-    sessionId: string,
-    deliveryAttempt?: string
-  ) => {
-    await authorizeTarget(actorEmail, scope);
-    const record = await loadGlobalDeviceRegistrationByDeviceId(env, scope.deviceId);
-    const approvedDevice = record ? scopedRemoteDeviceToDeviceRegistration(record) : null;
-    const origin = approvedDevice ? await resolveApprovedDeviceOrigin(c, approvedDevice) : null;
-    if (typeof origin !== 'string')
-      throw new TeamPolicyError('Invitation runtime unavailable', 409);
-    const target = new URL(REMOTE_API_PREFIX + '/invitation-conversations', origin);
-    target.searchParams.set('employeeId', scope.employeeId);
-    target.searchParams.set('deviceId', scope.deviceId);
-    const body = JSON.stringify({
-      ...scope,
-      action,
-      sessionId,
-      invitationId: member.invitationId,
-      team: { teamName: team.teamName, managerName: team.managerName, managerEmail: team.managerEmail,
-        ...(team.managerMailboxEmail ? {managerMailboxEmail: team.managerMailboxEmail} : {}) },
-      inviterEmail: member.invitedBy || actorEmail,
-      inviterName: member.inviterName || actorEmail,
-      welcome,
-      ...(action === 'deliver'
-        ? {
-            deliveryAttempt,
-            environment: env.ENVIRONMENT === 'development' ? 'development' : 'production',
-          }
-        : {}),
-    });
-    const original = new Request(c.req.url, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body,
-    });
-    const request = await createProxiedRequest(
-      env,
-      original,
-      target.toString(),
-      { id: principal.id, email: actorEmail, source: 'session' },
-      scope.employeeId,
-      new TextEncoder().encode(body).buffer,
-      { stripRemoteSessionHeader: true, invitationCapability }
-    );
-    let response: Response;
-    try {
-      response = await fetchDeviceRequest(env, scope.deviceId, request);
-    } catch (error) {
-      if (action === 'deliver')
-        return {
-          delivery: {
-            delivery: 'uncertain' as const,
-            error:
-              'Invitation device response was interrupted; reconcile delivery before retrying.',
-          },
-        };
-      throw error;
-    }
-    if (action === 'deliver' && response.status >= 500)
-      return {
-        delivery: {
-          delivery: 'uncertain' as const,
-          error: 'Invitation device delivery response is unavailable; reconcile before retrying.',
-        },
-      };
-    if (!response.ok) throw new TeamPolicyError('Invitation runtime readback unavailable', 409);
-    try {
-      return (await response.json()) as {
-        conversation?: PersistedInvitationChat | null;
-        delivery?: { delivery: 'sent' | 'failed' | 'uncertain'; error?: string };
-      };
-    } catch (error) {
-      if (action === 'deliver')
-        return {
-          delivery: {
-            delivery: 'uncertain' as const,
-            error: 'Invitation device receipt is unreadable; reconcile delivery before retrying.',
-          },
-        };
-      throw error;
-    }
-  };
-  return {
-    authorizeTarget,
-    readPersistedChat: async (scope, sessionId) =>
-      (await call('read', scope, sessionId)).conversation ?? null,
-    deliverEmail: async (scope, sessionId, attempt) => {
-      const result = await call('deliver', scope, sessionId, attempt);
-      if (!result.delivery || !['sent', 'failed', 'uncertain'].includes(result.delivery.delivery))
-        return {
-          delivery: 'uncertain',
-          error: 'Invitation device receipt is incomplete; reconcile before retrying.',
-        };
-      return result.delivery;
-    },
-    preparePersistedChat: async (scope, reservation) => {
-      await call('prepare', scope, reservation.sessionId);
-    },
-    executeChat: async () => {
-      throw new TeamPolicyError('Invitation persistence only', 409);
-    },
-  };
-}
 const createProxiedRequest = async (
   env: RemoteChatEnv,
   original: Request,
@@ -1935,13 +1780,12 @@ const createProxiedRequest = async (
   _employeeId: string | null,
   bodyBuffer: ArrayBuffer | null = null,
   options?: ProxiedRequestOptions & {
-    invitationCapability?: symbol;
     verifiedVoiceUserToken?: string | null;
     squadScope?: string;
     restrictedTeamRole?: RestrictedTeamRole;
   }
 ): Promise<Request> => {
-  assertInvitationProxyTarget(targetUrl, options?.invitationCapability);
+  assertInvitationProxyTarget(targetUrl);
   const headers = new Headers(original.headers);
   const targetUrlObj = new URL(targetUrl);
   const originalUrl = new URL(original.url);
@@ -3379,20 +3223,24 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       (creationPath === `${REMOTE_API_PREFIX}/sessions/init` || creationPath === `${REMOTE_API_PREFIX}/chats/init`)) {
     const teamSelectors = url.searchParams.getAll('squadTeamId');
     const automatic = url.searchParams.getAll('squadAuto');
-    if (teamSelectors.length || automatic.length) {
+    const squads = teamExtension()?.squads;
+    // Choosing a team explicitly needs its people; `squadAuto` only shares when a squad exists.
+    if (!squads && teamSelectors.length)
+      return authControlResponse({ error: TEAM_FEATURES_UNAVAILABLE_MESSAGE, code: TEAM_FEATURES_UNAVAILABLE }, 403);
+    if (squads && (teamSelectors.length || automatic.length)) {
       if (automatic.length
           ? automatic.length !== 1 || automatic[0] !== '1' || teamSelectors.length !== 0
           : teamSelectors.length !== 1 || !teamSelectors[0] || teamSelectors[0].length > 128) {
         return authControlResponse({ error: 'invalid_squad_team' }, 400);
       }
       try {
-        const scope = await resolveSquadCreationScope(c, env, teamSelectors[0]);
+        const scope = await squads.creationScope(c, env, teamSelectors[0]);
         if (scope) {
           if (scope.deviceId !== requestedDeviceId || scope.ownerEmail !== proxiedAuthenticatedUser?.email?.trim().toLowerCase())
             return authControlResponse({ error: 'squad_team_not_authorized' }, 403);
           const boundScope = { ...scope, sessionId: crypto.randomUUID() };
           const signature = await crypto.subtle.sign(
-            'RSASSA-PKCS1-v1_5', await importRemoteWorkerIdentityPrivateKey(env), squadCreationProofPayload(boundScope),
+            'RSASSA-PKCS1-v1_5', await importRemoteWorkerIdentityPrivateKey(env), squads.creationProofPayload(boundScope),
           );
           squadScope = encodeURIComponent(JSON.stringify({ ...boundScope, proof: base64urlEncode(new Uint8Array(signature)) }));
         } else if (!automatic.length) {

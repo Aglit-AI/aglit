@@ -1,3 +1,5 @@
+// Copyright (c) 2024-2026 Aglit AI, Inc. Licensed under the Aglit Enterprise License (ee/LICENSE).
+// What a delegator or viewer may open on another person's computer.
 import type { RestrictedTeamRole } from '@aglit-ai/types';
 
 // The encrypted generic tool route is admitted here and checked by the device.

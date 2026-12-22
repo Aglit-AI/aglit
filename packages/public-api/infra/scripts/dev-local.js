@@ -1423,6 +1423,11 @@ function resolveWorkerConfigPath(worker) {
     changed = true;
   }
 
+  if (worker.name === 'public-api' && !fs.existsSync(path.join(REPO_ROOT, 'ee/packages/team-api'))) {
+    // Without ee/ the core runs on its own.
+    source = source.replace(/^main = .*$/m, 'main = "src/worker/public-api-worker.ts"');
+    changed = true;
+  }
   if (!isProdMode && worker.name === 'public-api') {
     const assetsDir = resolveRemoteAccessAssetsDir();
     const rewritten = source.replace(

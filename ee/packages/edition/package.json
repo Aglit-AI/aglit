@@ -1,0 +1,20 @@
+{
+  "name": "@aglit-ai/ee-edition",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Aglit team edition policy: seats, the 30-day team trial and self-host license seats.",
+  "license": "SEE LICENSE IN ../../LICENSE",
+  "type": "module",
+  "main": "index.js",
+  "types": "index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    }
+  },
+  "files": ["index.js", "index.d.ts", "README.md"],
+  "scripts": {
+    "type-check": "node ../../../node_modules/typescript/bin/tsc -p tsconfig.json"
+  }
+}
