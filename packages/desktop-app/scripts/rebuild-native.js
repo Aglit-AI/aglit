@@ -80,6 +80,25 @@ function publicWindowsCompilerPolicy() {
   return { env, cacheKey };
 }
 
+// MSBuild's file tracker cannot create a tracking log whose full path reaches
+// 260 characters (FTK1011), also when Windows long paths are enabled. A
+// Pipeline step sets TEMP to a deep per-command folder, which pushed
+// <project>.tlog\link-cvtres.read.1.tlog to 261. Use TEMP only when it is short.
+const WINDOWS_INTERMEDIATE_BASE_LIMIT = 100;
+function windowsIntermediateBase(candidates = [os.tmpdir(), path.join(os.homedir(), '.aglit-ai', 'native-obj')]) {
+  const resolved = candidates.map(candidate => path.resolve(candidate));
+  const base = resolved.find(candidate => candidate.length <= WINDOWS_INTERMEDIATE_BASE_LIMIT);
+  if (!base) {
+    throw new Error('[rebuild-native] No short folder for MSVC intermediates (limit ' +
+      WINDOWS_INTERMEDIATE_BASE_LIMIT + ' characters): ' + resolved.map(candidate => candidate.length).join(', '));
+  }
+  if (base !== resolved[0]) {
+    console.log('[rebuild-native] TEMP is ' + resolved[0].length + ' characters long; MSVC intermediates go to ' + base);
+  }
+  fs.mkdirSync(base, { recursive: true });
+  return base;
+}
+
 function getElectronVersion() {
   try {
     const pkgPath = require.resolve('electron/package.json', { paths: [PROJECT_ROOT] });
@@ -183,7 +202,7 @@ function main() {
   if (process.platform === 'win32' && compilerPolicy) {
     // MSVC cannot create some object files under the deep pnpm release checkout.
     // Keep final binaries in node-gyp's build tree and isolate intermediates per rebuild.
-    const intermediateRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-obj-'));
+    const intermediateRoot = fs.mkdtempSync(path.join(windowsIntermediateBase(), 'aglit-obj-'));
     process.once('exit', () => fs.rmSync(intermediateRoot, { recursive: true, force: true }));
     compilerPolicy.env.AglitNativeIntermediateRoot = intermediateRoot;
     compilerPolicy.env.ForceImportBeforeCppTargets = path.join(__dirname, 'windows-native-intermediates.props');
@@ -258,5 +277,5 @@ function main() {
 
 }
 
-module.exports = { publicMacCompilerPolicy, publicWindowsCompilerPolicy };
+module.exports = { publicMacCompilerPolicy, publicWindowsCompilerPolicy, windowsIntermediateBase };
 if (require.main === module) main();
