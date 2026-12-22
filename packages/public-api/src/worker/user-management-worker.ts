@@ -2399,6 +2399,24 @@ export const requireAuth = async (c: WorkerContext, next: () => Promise<void>) =
   const cookieHeader = c.req.header('Cookie') ?? c.req.header('cookie') ?? null;
   const sessionId = authService.extractSessionFromCookie(cookieHeader);
   let rejectedSessionToken: string | null = null;
+  const publicSessionHeader =
+    c.req.header(PUBLIC_API_REMOTE_AUTH_SESSION_HEADER) ??
+    c.req.header('X-Aglit-Public-Chat-Session') ??
+    null;
+  const publicSessionId =
+    typeof publicSessionHeader === 'string' && publicSessionHeader.trim().length > 0
+      ? publicSessionHeader.trim()
+      : null;
+  const refuseCsrf = (source: 'cookie' | 'header' | 'cookie-and-header') => {
+    console.warn('[Auth] Account session refused: CSRF token mismatch', {
+      source, method: c.req.method, path: c.req.path,
+    });
+    return c.json({ error: 'Forbidden', message: 'Invalid CSRF token' }, 403);
+  };
+  // An app's WebView can keep an older session cookie beside the current session it sends
+  // explicitly. Every read then works and every write is refused. The explicit session may
+  // answer instead, but only by passing its own signature, revocation and CSRF checks below.
+  let cookieSessionSuperseded = false;
 
   if (sessionId) {
     let session;
@@ -2422,16 +2440,12 @@ export const requireAuth = async (c: WorkerContext, next: () => Promise<void>) =
       if (!SAFE_HTTP_METHODS.has(c.req.method.toUpperCase())) {
         const headerToken = c.req.header('X-AGLIT-CSRF') ?? c.req.header('x-aglit-csrf') ?? '';
         if (!authService.validateCsrfToken(session.csrfToken, headerToken)) {
-          return c.json(
-            {
-              error: 'Forbidden',
-              message: 'Invalid CSRF token',
-            },
-            403
-          );
+          if (!publicSessionId || publicSessionId === sessionId) return refuseCsrf('cookie');
+          cookieSessionSuperseded = true;
         }
       }
-
+    }
+    if (session && !cookieSessionSuperseded) {
       const userProfile = shouldLoadOptionalAuthUserProfile(c.req.path, c.req.query('view'))
         ? await loadOptionalAuthUserProfile(userService, session.userId, c.env.USER_REGISTRY)
         : null;
@@ -2470,14 +2484,6 @@ export const requireAuth = async (c: WorkerContext, next: () => Promise<void>) =
   }
 
   if (sessionId) rejectedSessionToken = sessionId;
-  const publicSessionHeader =
-    c.req.header(PUBLIC_API_REMOTE_AUTH_SESSION_HEADER) ??
-    c.req.header('X-Aglit-Public-Chat-Session') ??
-    null;
-  const publicSessionId =
-    typeof publicSessionHeader === 'string' && publicSessionHeader.trim().length > 0
-      ? publicSessionHeader.trim()
-      : null;
   if (publicSessionId) {
     const isSafeMethod = ['GET', 'HEAD', 'OPTIONS'].includes(c.req.method.toUpperCase());
     const headerToken = c.req.header('X-AGLIT-CSRF') ?? c.req.header('x-aglit-csrf') ?? '';
@@ -2500,13 +2506,7 @@ export const requireAuth = async (c: WorkerContext, next: () => Promise<void>) =
     }
     if (session) {
       if (!isSafeMethod && !authService.validateCsrfToken(session.csrfToken, headerToken)) {
-        return c.json(
-          {
-            error: 'Forbidden',
-            message: 'Invalid CSRF token',
-          },
-          403
-        );
+        return refuseCsrf(cookieSessionSuperseded ? 'cookie-and-header' : 'header');
       }
 
       const userProfile = shouldLoadOptionalAuthUserProfile(c.req.path, c.req.query('view'))
@@ -2542,6 +2542,7 @@ export const requireAuth = async (c: WorkerContext, next: () => Promise<void>) =
     }
   }
 
+  if (cookieSessionSuperseded) return refuseCsrf('cookie-and-header');
   if (publicSessionId) rejectedSessionToken = publicSessionId;
 
   // Fall back to Google OAuth bearer token authentication
