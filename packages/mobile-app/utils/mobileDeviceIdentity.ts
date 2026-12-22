@@ -87,16 +87,11 @@ async function cachedNativeEnrollments(account: string, storage: Pick<typeof Sec
       logRemoteAuthDiagnostic('grant_cache_rejected', { reason: 'cache_invalid_shape', native: true });
       return [];
     }
-    let expired = 0;
     const valid = values.filter(value => {
-      try { enrollmentData(value); return value.account === account; } catch {
-        if (typeof value?.expiresAt === 'number' && value.expiresAt <= Date.now()) expired += 1;
-        return false;
-      }
+      try { enrollmentData(value); return value.account === account; } catch { return false; }
     });
     if (valid.length !== values.length) logRemoteAuthDiagnostic('grant_cache_rejected', {
-      reason: 'cache_entries_rejected', candidates: values.length, rejected: values.length - valid.length,
-      expired, native: true,
+      reason: 'cache_entries_rejected', candidates: values.length, rejected: values.length - valid.length, native: true,
     });
     return valid;
   } catch {
@@ -109,7 +104,7 @@ async function cachedNativeEnrollments(account: string, storage: Pick<typeof Sec
 export async function readMobilePairedDevices(account: string, clientInstanceId: string,
   signingPublicKey: string | undefined, encryptionPublicKey: string | undefined): Promise<Set<string>> {
   const grants = await cachedNativeEnrollments(account);
-  return new Set(grants.filter(grant => grant.expiresAt > Date.now() && grant.clientInstanceId === clientInstanceId &&
+  return new Set(grants.filter(grant => grant.clientInstanceId === clientInstanceId &&
     grant.signingPublicKey === signingPublicKey && grant.encryptionPublicKey === encryptionPublicKey)
     .flatMap(grant => grant.computers.map(device => device.deviceId)));
 }

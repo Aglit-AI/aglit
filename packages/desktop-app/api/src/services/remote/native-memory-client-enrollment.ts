@@ -12,7 +12,7 @@ const database = 'security/native-memory-client-enrollment';
 const key = (id: string) => createHash('sha256').update(id).digest('hex');
 const email = (value: string) => value.trim().toLowerCase();
 type Receipt = { version: 1; ownerId: string; sessionId: string; certificate: RemoteClientEnrollment };
-export type NativeMemoryEnrollmentFailure='client_binding'|'personal_team'|'roster'|'certificate'|'expired'|'owner_changed'|'receipt_missing'|'receipt_owner'|'lookup';
+export type NativeMemoryEnrollmentFailure='client_binding'|'personal_team'|'roster'|'certificate'|'owner_changed'|'receipt_missing'|'receipt_owner'|'lookup';
 type EnrollmentFailureObserver=(reason:NativeMemoryEnrollmentFailure)=>void;
 export function recordNativeMemoryEnrollmentRefresh(storage:FileStorageManager,stage:'client_instance'|'team'|'certificate'|'remember'|'complete'|`remember_${NativeMemoryEnrollmentFailure}`) {
   try {
@@ -46,7 +46,7 @@ export async function verifyPersonalMemoryClient(storage: FileStorageManager, se
       .export({type:'spki',format:'der'})).digest('hex');
   let data:string;
   try{data=enrollmentData(certificate,authenticatedAt);}
-  catch{return fail(typeof certificate.expiresAt==='number'&&certificate.expiresAt<authenticatedAt?'expired':'certificate');}
+  catch{return fail('certificate');}
   const admittedTarget = certificate.computers.find(device=>device.deviceId===own);
   const issuerKey=createPublicKey({key:Buffer.from(certificate.issuerPublicKey,'base64'),format:'der',type:'spki'});
   if(certificate.account!==email(owner.email)||certificate.signingPublicKey!==session.signingPublicKey||
@@ -77,7 +77,7 @@ export async function rememberNativeMemoryClientEnrollment(storage: FileStorageM
 }
 
 /** Caller must first validate the live remote session token and request proof.
- * Revocation, account switches, expired certificates and removed/rotated native
+ * Revocation, account switches and removed/rotated native
  * issuer keys fail closed; a stored receipt is never sufficient on its own. */
 export async function readNativeMemoryClientEnrollment(storage: FileStorageManager,
   session: RemoteClientSession, failure?:EnrollmentFailureObserver): Promise<RemoteClientEnrollment|null> {
@@ -96,8 +96,7 @@ export async function readNativeMemoryClientEnrollment(storage: FileStorageManag
           if (candidate?.version !== 1 || candidate.ownerId !== owner.ownerId ||
               candidate.certificate?.signingPublicKey !== session.signingPublicKey ||
               candidate.certificate?.encryptionPublicKey !== session.encryptionPublicKey ||
-              candidate.certificate.signingKeyAlgorithm !== session.signingKeyAlgorithm ||
-              !(candidate.certificate.expiresAt > Date.now())) continue;
+              candidate.certificate.signingKeyAlgorithm !== session.signingKeyAlgorithm) continue;
           if (!await verifyPersonalMemoryClient(storage,session,candidate.certificate,owner)) continue;
           receipt = { ...candidate, sessionId: session.sessionId };
           await storage.put<Receipt>(database,key(session.sessionId),receipt);
