@@ -85,11 +85,25 @@ param([ValidateSet('production', 'staging')][string]$Channel = 'production')
             $command = 'aglit-staging'
             $tag = 'staging'
         }
-        try {
-            Invoke-WebRequest -UseBasicParsing -Uri "$origin@${tag}-win32-x64/src/runtime-download.cjs" -OutFile $bootstrap
-            if (!(Select-String -Quiet -LiteralPath $bootstrap -Pattern $marker)) { throw 'Platform installer unavailable.' }
-        } catch {
-            Invoke-WebRequest -UseBasicParsing -Uri "$origin@$tag/src/runtime-download.cjs" -OutFile $bootstrap
+        # The release step writes this package's exact version and the SHA-256 of its
+        # src/runtime-download.cjs here. Both are empty in an unreleased copy. Staging
+        # shares the production installer, so its bootstrap still follows the tag.
+        $bootstrapVersion = ''
+        $bootstrapSha256 = ''
+        if ($Channel -eq 'production' -and $bootstrapVersion -and $bootstrapSha256) {
+            Invoke-WebRequest -UseBasicParsing -Uri "$origin@$bootstrapVersion/src/runtime-download.cjs" -OutFile $bootstrap
+            $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $bootstrap).Hash.ToLowerInvariant()
+            if ($actual -ne $bootstrapSha256) {
+                $reason = 'INTEGRITY'
+                throw "The Aglit setup script for release $bootstrapVersion differs from its checksum (expected $bootstrapSha256, got $actual). Nothing was run."
+            }
+        } else {
+            try {
+                Invoke-WebRequest -UseBasicParsing -Uri "$origin@${tag}-win32-x64/src/runtime-download.cjs" -OutFile $bootstrap
+                if (!(Select-String -Quiet -LiteralPath $bootstrap -Pattern $marker)) { throw 'Platform installer unavailable.' }
+            } catch {
+                Invoke-WebRequest -UseBasicParsing -Uri "$origin@$tag/src/runtime-download.cjs" -OutFile $bootstrap
+            }
         }
         if (!(Select-String -Quiet -LiteralPath $bootstrap -Pattern $marker)) {
             throw 'The selected release does not include the terminal installer yet.'

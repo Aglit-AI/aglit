@@ -696,7 +696,30 @@ function AppShell({
   const isOverlayWindow = false;
   const wakeWordSummonEnabled = providerSettingsStore(state => state.wakeWordSummonEnabled);
   const agents = useAgentStore(state => state.agents);
-  const conversations = useSessionConversationStore(state => state.conversations);
+  // Select the boolean, not the map: the app root must not re-render on every chat event.
+  const executingDesktopTool = useSessionConversationStore(
+    state =>
+      isDesktop &&
+      Object.values(state.conversations).some(conversation =>
+        (Array.isArray(conversation?.toolExecutions) ? conversation.toolExecutions : []).some(
+          execution => {
+            const resolvedToolId = execution.toolExecutionContext?.resolvedToolId;
+            const toolName = execution.toolName;
+            const isDesktopTool =
+              (typeof resolvedToolId === 'string' && resolvedToolId.startsWith('p1_desktop')) ||
+              (typeof toolName === 'string' && toolName.startsWith('p1_desktop'));
+            const suppressControlIndicator =
+              execution.toolExecutionContext?.suppressControlIndicator === true ||
+              execution.metadata?.suppressControlIndicator === true;
+            return (
+              isDesktopTool &&
+              !suppressControlIndicator &&
+              execution.toolExecutionContext?.status === 'executing'
+            );
+          }
+        )
+      )
+  );
   const voiceConnectionState = useVoiceServiceStore(state => state.connectionState);
   const voiceConnectionReasons = useVoiceServiceStore(state => state.connectionReasons);
   const voiceIsCapturing = useVoiceServiceStore(state => state.isCapturing);
@@ -961,26 +984,6 @@ function AppShell({
   const [screenOverlayState, setScreenOverlayState] = useState<ScreenOverlayState | null>(null);
 
   const desiredScreenOverlayState = useMemo<ScreenOverlayState | null>(() => {
-    const executingDesktopTool = Object.values(conversations).some(conversation =>
-      (Array.isArray(conversation?.toolExecutions) ? conversation.toolExecutions : []).some(
-        execution => {
-          const resolvedToolId = execution.toolExecutionContext?.resolvedToolId;
-          const toolName = execution.toolName;
-          const isDesktopTool =
-            (typeof resolvedToolId === 'string' && resolvedToolId.startsWith('p1_desktop')) ||
-            (typeof toolName === 'string' && toolName.startsWith('p1_desktop'));
-          const suppressControlIndicator =
-            execution.toolExecutionContext?.suppressControlIndicator === true ||
-            execution.metadata?.suppressControlIndicator === true;
-          return (
-            isDesktopTool &&
-            !suppressControlIndicator &&
-            execution.toolExecutionContext?.status === 'executing'
-          );
-        }
-      )
-    );
-
     if (executingDesktopTool) {
       return {
         mode: 'desktop-control',
@@ -1030,7 +1033,7 @@ function AppShell({
   }, [
     activeVoiceEmployeeId,
     agents,
-    conversations,
+    executingDesktopTool,
     voiceConnectionReasons,
     voiceConnectionState,
     voiceIsCapturing,

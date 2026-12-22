@@ -139,7 +139,26 @@ install_aglit() {
   stage=RELEASE
   origin=https://unpkg.com/@aglit-ai/cli
   marker='(^|[;,}])((if[[:space:]]*\(require\.main[[:space:]]*===[[:space:]]*module\)[[:space:]]*)|(require\.main[[:space:]]*===[[:space:]]*module[[:space:]]*&&[[:space:]]*))[A-Za-z_$][A-Za-z0-9_$]*\(process\.argv\[2\],[[:space:]]*process\.argv\[3\]\)\.catch\('
-  if ! curl -fsSL --proto '=https' --retry 2 -o "$work/bootstrap.cjs" "$origin@$tag/src/runtime-download.cjs" ||
+  # The release step writes this package's exact version and the SHA-256 of its
+  # src/runtime-download.cjs here. Both are empty in an unreleased copy. Staging
+  # shares the production installer, so its bootstrap still follows the tag.
+  bootstrap_version=''
+  bootstrap_sha256=''
+  if [ "$channel" = production ] && [ -n "$bootstrap_version" ] && [ -n "$bootstrap_sha256" ]; then
+    curl -fsSL --proto '=https' --retry 2 -o "$work/bootstrap.cjs" "$origin@$bootstrap_version/src/runtime-download.cjs"
+    if [ "$family" = linux ]; then
+      actual=$(sha256sum <"$work/bootstrap.cjs")
+    else
+      actual=$(/usr/bin/shasum -a 256 <"$work/bootstrap.cjs")
+    fi
+    actual=${actual%% *}
+    if [ "$actual" != "$bootstrap_sha256" ]; then
+      reason=INTEGRITY
+      printf 'The Aglit setup script for release %s differs from its checksum (expected %s, got %s). Nothing was run.\n' \
+        "$bootstrap_version" "$bootstrap_sha256" "$actual" >&2
+      return 1
+    fi
+  elif ! curl -fsSL --proto '=https' --retry 2 -o "$work/bootstrap.cjs" "$origin@$tag/src/runtime-download.cjs" ||
       ! grep -Eq "$marker" "$work/bootstrap.cjs"; then
     curl -fsSL --proto '=https' --retry 2 -o "$work/bootstrap.cjs" "$origin@$shared_tag/src/runtime-download.cjs"
   fi

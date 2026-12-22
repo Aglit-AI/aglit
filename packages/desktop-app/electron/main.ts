@@ -162,7 +162,8 @@ process.on('unhandledRejection', reason => {
 });
 const DEFAULT_SERVER_PORT = 49117;
 const ONE_DAY_IN_MS = 24 * 60 * 60 * 1000;
-const DEFAULT_LOG_RETENTION_DAYS = 1;
+// A review reads back 48 hours; archives are also capped by count and total bytes.
+const DEFAULT_LOG_RETENTION_DAYS = 3;
 const DEFAULT_LOG_TOTAL_MAX_BYTES = 2 * 1024 * 1024 * 1024;
 const resolveLogTotalMaxBytes = (): number => {
   const rawValue = (

@@ -33,7 +33,16 @@ function parseCommandLine() {
   return { ...result, nativeCodexArguments: native?.codex };
 }
 let parsedArguments;
-try { parsedArguments = parseCommandLine(); require('../src/environment.cjs').configure(parsedArguments.values.environment); } catch (error) { process.stderr.write('Invalid command or environment selection: ' + error.message + '\nRun aglit --help.\n'); process.exit(1); }
+try { parsedArguments = parseCommandLine(); require('../src/environment.cjs').configure(parsedArguments.values.environment); } catch (error) {
+  // A newer managed CLI may accept an option this launcher predates, so it decides first.
+  let delegated = null;
+  try {
+    const selected = parseArgs({ args: process.argv.slice(2), options: { environment: {type:'string'} }, allowPositionals: true, strict: false }).values.environment;
+    require('../src/environment.cjs').configure(selected);
+    if (!require('../src/installation.cjs').development) delegated = require('../src/updates.cjs').delegate(__filename);
+  } catch { /* Report the launcher's own error below. */ }
+  if (delegated !== null) process.exit(delegated);
+  process.stderr.write('Invalid command or environment selection: ' + error.message + '\nRun aglit --help.\n'); process.exit(1); }
 const installation = require('../src/installation.cjs');
 const updates = require('../src/updates.cjs');
 const { createUi, documentationHelp } = require('../src/ui.cjs');

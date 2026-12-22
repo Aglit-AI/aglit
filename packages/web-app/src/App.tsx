@@ -1,5 +1,4 @@
 import { StartupSplash } from '../../shared-ui/src/components/StartupSplash';
-import { DesktopWebPage } from '../../runtime-ui/src/pages/DesktopWebPage';
 import { detectMobileEmbed } from '../../runtime-ui/src/utils/mobileEmbed';
 import { NativeAppLinkHandoff } from '../../runtime-ui/src/components/NativeAppLinkHandoff';
 import { nativeAppRouteLink } from '../../runtime-ui/src/utils/nativeAppLinks';
@@ -34,6 +33,11 @@ import {
 } from './utils/seoLocalization';
 
 const CustomerHostConsolePage=lazy(()=>import('./pages/CustomerHostConsolePage'));
+// Only the desktop app's browser handoff needs this page; keep it and its
+// Console imports out of the website's first load.
+const DesktopWebPage = lazy(() =>
+  import('../../runtime-ui/src/pages/DesktopWebPage').then(module => ({ default: module.DesktopWebPage }))
+);
 const TeamInvitationPage = lazy(() => import('../../runtime-ui/src/edition/InvitationRoute'));
 
 const BlogIndexPage = lazy(() =>
@@ -505,7 +509,9 @@ function App() {
     }} />;
   }
 
-  if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('desktopWeb') === '1') return <DesktopWebPage />;
+  if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('desktopWeb') === '1') {
+    return <Suspense fallback={APP_ROUTE_FALLBACK}><DesktopWebPage /></Suspense>;
+  }
   if (typeof window !== 'undefined' && window.location.pathname === '/app-welcome') return <AppWelcomePage />;
   const nativeHost=typeof window!=='undefined'&&window.location.origin===APP_ORIGIN&&
     getCustomerLocalSetupBridge()&&!new URLSearchParams(window.location.search).has('cloud')&&
