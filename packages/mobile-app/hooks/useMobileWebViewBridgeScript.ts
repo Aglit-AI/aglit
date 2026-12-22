@@ -156,16 +156,27 @@ export function buildMobileWebViewBridgeScript(params: any): string {
   if (!window.__AGLIT_MOBILE_CRYPTO_REQUEST__) {
     var cryptoPending = {};
     var cryptoCounter = 0;
+    // A slow reply must not answer a request from the page that replaced this one.
+    var cryptoPrefix = 'crypto-' + Math.random().toString(36).slice(2) + '-';
     window.__AGLIT_MOBILE_CRYPTO_REQUEST__ = function (request) {
       return new Promise(function (resolve, reject) {
-        var id = 'crypto-' + (++cryptoCounter);
+        var id = cryptoPrefix + (++cryptoCounter);
+        var message;
+        try {
+          message = JSON.stringify(Object.assign({}, request, nativeCryptoScope(), { type: 'remoteSessionCrypto', id: id }));
+        } catch (error) {
+          reject(error);
+          return;
+        }
+        // 10 s, plus 30 s per million characters. Native works on large bodies in slices, at
+        // about 11 s per million on a slow phone, and stops at the same limit.
         var timeout = setTimeout(function () {
           delete cryptoPending[id];
           reject(new Error('Native encryption bridge timed out'));
-        }, 10000);
+        }, 10000 + Math.ceil(message.length / 1000) * 30);
         cryptoPending[id] = { resolve: resolve, reject: reject, timeout: timeout };
         try {
-          window.ReactNativeWebView.postMessage(JSON.stringify(Object.assign({}, request, nativeCryptoScope(), { type: 'remoteSessionCrypto', id: id })));
+          window.ReactNativeWebView.postMessage(message);
         } catch (error) {
           clearTimeout(timeout);
           delete cryptoPending[id];
@@ -429,7 +440,7 @@ export function buildMobileWebViewBridgeScript(params: any): string {
                 }
                 delete pending[id];
                 entry.reject(new Error('Mobile signing bridge timed out'));
-              }, signRequestTimeoutMs);
+              }, signRequestTimeoutMs + Math.ceil((payload && payload.bodyJson ? payload.bodyJson.length : 0) / 1000) * 2);
               pending[id] = { resolve, reject, timeoutId: timeoutId };
               try {
                 var bridge = window.ReactNativeWebView;

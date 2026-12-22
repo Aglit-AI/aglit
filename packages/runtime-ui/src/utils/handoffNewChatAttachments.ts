@@ -3,18 +3,19 @@ import { confirmNewChatProjectUse } from '../components/chat/new-chat/newChatPro
 import type { getRuntimeAPI } from '../api/runtime-api';
 import {
   type PendingRemoteNewChatLaunch,
+  runRemoteNewChatLaunchSend,
   useRemoteNewChatLaunchStore,
 } from '../stores/remoteNewChatLaunchStore';
 
 export const dispatchRemoteNewChatLaunch = async (
   launch: PendingRemoteNewChatLaunch,
-  send: () => Promise<{ success: boolean; sessionId?: string }>,
+  send: (signal: AbortSignal) => Promise<{ success: boolean; sessionId?: string }>,
   runtime: Pick<ReturnType<typeof getRuntimeAPI>, 'getChat'>
 ): Promise<void> => {
   const store = useRemoteNewChatLaunchStore.getState();
   store.setPendingLaunch(launch);
   try {
-    const result = await send();
+    const result = await runRemoteNewChatLaunchSend(launch.sessionId, send);
     if (!result?.success) throw new Error('Failed to persist the new chat message');
     if (store.peekLaunch(launch.sessionId)) {
       void confirmNewChatProjectUse(launch, runtime, result.sessionId ?? launch.sessionId);

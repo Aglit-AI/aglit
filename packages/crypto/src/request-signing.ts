@@ -1,6 +1,6 @@
 import { commitKeyStorageTransaction, KeyStorageCommitError } from './key-storage-transaction';
 import { isNativeCryptoContext, requireBrowserKeyGeneration } from './browser-native-context';
-import { remoteRequestProofData, REMOTE_REQUEST_PROOF_VERSION, type RemoteRequestProofContext } from './request-proof';
+import { remoteRequestProofData, SEALED_REPLY_NONCE_PREFIX, signedRemoteRequestBody, REMOTE_REQUEST_PROOF_VERSION, type RemoteRequestProofContext } from './request-proof';
 export { remoteRequestProofData, type RemoteRequestProofContext } from './request-proof';
 /**
  * Client-side request signing utilities for Anywhere Access.
@@ -202,15 +202,22 @@ const callMobileSignerWithTimeout = async (
   }
 
   let timeoutId: number | null = null;
+  // The phone hashes the whole body, so a large one needs longer.
+  const timeoutMs = MOBILE_SIGNER_REQUEST_TIMEOUT_MS +
+    Math.ceil((payload?.bodyJson?.length ?? 0) / 1000) * 2;
   try {
     return await Promise.race([
       mobileSigner(payload),
       new Promise((_, reject) => {
         timeoutId = window.setTimeout(() => {
           reject(new Error('Mobile signing bridge timed out'));
-        }, MOBILE_SIGNER_REQUEST_TIMEOUT_MS);
+        }, timeoutMs);
       }),
     ]);
+  } catch (error) {
+    // A busy phone is temporary. The name lets chat reads retry instead of giving up.
+    if (error instanceof Error && error.message === 'Mobile signing bridge timed out') error.name = 'TimeoutError';
+    throw error;
   } finally {
     if (timeoutId != null) {
       window.clearTimeout(timeoutId);
@@ -632,14 +639,16 @@ export async function getSigningHeaders(
   body: unknown,
   request: RemoteRequestProofContext
 ): Promise<Record<string, string> | null> {
-  const nonce = typeof crypto.randomUUID === 'function' ? crypto.randomUUID()
-    : arrayBufferToBase64(crypto.getRandomValues(new Uint8Array(16)));
+  // In the phone app the session key is native and slow, so ask for sealed replies there.
+  const nonce = (isNativeCryptoContext() ? SEALED_REPLY_NONCE_PREFIX : '') +
+    (typeof crypto.randomUUID === 'function' ? crypto.randomUUID()
+      : arrayBufferToBase64(crypto.getRandomValues(new Uint8Array(16))));
   const context = { ...request, version: REMOTE_REQUEST_PROOF_VERSION, timestamp: String(Date.now()) };
   const dataToSign = await remoteRequestProofData(body, nonce, context);
   let signature: string | null = null;
   const mobileSigner = await waitForMobileSigner();
   if (typeof mobileSigner === 'function') {
-    const result = await callMobileSignerWithTimeout(mobileSigner, { dataToSign, nonce, bodyJson: JSON.stringify(body ?? {}) });
+    const result = await callMobileSignerWithTimeout(mobileSigner, { dataToSign, nonce, bodyJson: JSON.stringify(signedRemoteRequestBody(body)) });
     signature = typeof result === 'string' ? result : result?.signature ?? null;
     if (!signature) throw new Error('Native request signing failed');
   } else {

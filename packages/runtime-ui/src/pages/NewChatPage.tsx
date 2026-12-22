@@ -78,6 +78,7 @@ import {
 } from '@/utils/remoteEmployeeSelection';
 
 import React from 'react';
+import { resolveChatSendText } from '../components/chat/dialog/chatInputSessionActivity';
 import { dispatchRemoteNewChatLaunch, handoffNewChatAttachments } from '../utils/handoffNewChatAttachments';
 
 import type {
@@ -158,6 +159,7 @@ import { usePageStore } from '../stores/pageStore';
 import { useProviderSettingsStore } from '../stores/providerSettingsStore';
 import { useRemoteBootstrapStore } from '../stores/remoteBootstrapStore';
 import {
+  isRemoteNewChatLaunchStopped,
   matchesRemoteNewChatLaunchScope,
   useRemoteNewChatLaunchStore,
 } from '../stores/remoteNewChatLaunchStore';
@@ -1157,7 +1159,8 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
             dispatchState: 'dispatching',
             createdAt,
           },
-          () => runtimeAPI.sendMessage(trimmedMessage, input.employeeId, input.sessionId, {
+          signal => runtimeAPI.sendMessage(trimmedMessage, input.employeeId, input.sessionId, {
+            signal,
             attachments: attachments ?? null,
             deviceId: selectedDeviceId,
             clientMessageId,
@@ -4382,7 +4385,8 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
         setLaunchingText(true);
         let launchHandedOff = false;
         try {
-          const trimmedDraft = effectiveDraft.trim();
+          // The computer refuses a message without text, after it has acknowledged it.
+          const trimmedDraft = resolveChatSendText(effectiveDraft, pendingAttachments.length > 0);
           // Session initialization and local file reads are independent. Start both now.
           const [resolvedSessionId, initialAttachments] = await Promise.all([
             draftSessionId && createdSessionDirectoriesRef.current[draftSessionId] === selectedProjectDirectory ? Promise.resolve(draftSessionId) : createSession(),
@@ -4462,6 +4466,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
             hasPendingInitialSend: trimmedDraft.length > 0 || (initialAttachments?.length ?? 0) > 0,
           });
         } catch (error) {
+          if (isRemoteNewChatLaunchStopped(error)) chatTiming?.cancel();
           if (measuredSessionId) finishChatTiming(measuredSessionId, 'unhealthy', error);
           else chatTiming?.finish('unhealthy', undefined, error instanceof Error ? error.message : String(error));
           clearSubmissionHandoff();
@@ -4469,6 +4474,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
           // The launched chat owns retries after handoff. Restoring here would
           // duplicate its text and attachments in a subsequent new chat.
           if (!launchHandedOff) restoreSubmittedDraft();
+          if (isRemoteNewChatLaunchStopped(error)) return;
           console.error('[NewChatPage] Failed to launch scoped remote chat:', JSON.stringify({
             employeeId: sessionLaunchEmployeeId,
             draftLength: effectiveDraft.trim().length,

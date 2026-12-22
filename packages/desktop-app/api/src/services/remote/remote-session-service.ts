@@ -124,6 +124,8 @@ const NONCE_CLEANUP_INTERVAL_MS = 60 * 1000; // Clean up expired nonces every mi
 const ENCRYPTION_KEY_CACHE_TTL_MS = 5 * 60 * 1000; // cache derived keys for 5 minutes
 const AES_GCM_NONCE_LENGTH = 12;
 const AES_GCM_TAG_LENGTH = 16;
+// Smaller replies are quick to open with the phone's own decryption.
+const SEALED_REPLY_MIN_CHARS = 8 * 1024;
 const ENCRYPTED_PAYLOAD_ALGORITHM = 'AES-256-GCM';
 
 export const REMOTE_SESSION_COOKIE = 'aglit_remote_session';
@@ -1862,10 +1864,30 @@ export class RemoteSessionService {
     if (key.byteLength !== 32) {
       return encryptRemoteSessionPayload(payload, key, length => randomBytes(length));
     }
+    return this.encryptJson(key, JSON.stringify(payload ?? {}) ?? '');
+  }
+
+  /**
+   * Encrypt a reply for a page that asked for sealed replies (SEALED_REPLY_NONCE_PREFIX).
+   * A large reply gets a one-time key, and the session key encrypts only that key.
+   */
+  sealReplyWithKey(key: Buffer, payload: unknown): EncryptedPayloadEnvelope & { content?: string } {
+    const json = JSON.stringify(payload ?? {});
+    if (json.length < SEALED_REPLY_MIN_CHARS) return this.encryptJson(key, json);
+    const contentKey = randomBytes(32);
+    const content = this.encryptJson(contentKey, json);
+    return {
+      ...this.encryptPayloadWithKey(key, {
+        _aglitSealedReply: 1, key: contentKey.toString('base64'), nonce: content.nonce,
+      }),
+      content: content.ciphertext,
+    };
+  }
+
+  private encryptJson(key: Buffer, json: string): EncryptedPayloadEnvelope {
     const nonce = randomBytes(AES_GCM_NONCE_LENGTH);
-    const plaintext = Buffer.from(JSON.stringify(payload ?? {}) ?? '', 'utf8');
     const cipher = createCipheriv('aes-256-gcm', key, nonce, { authTagLength: AES_GCM_TAG_LENGTH });
-    const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final(), cipher.getAuthTag()]);
+    const ciphertext = Buffer.concat([cipher.update(json, 'utf8'), cipher.final(), cipher.getAuthTag()]);
     return {
       _aglitEncrypted: true,
       algorithm: ENCRYPTED_PAYLOAD_ALGORITHM,
@@ -1882,6 +1904,35 @@ export class RemoteSessionService {
   decryptPayloadWithKey(key: Buffer, envelope: EncryptedPayloadEnvelope): any {
     const u8Key = key instanceof Uint8Array ? key : new Uint8Array(key);
     return decryptRemoteSessionPayload(u8Key, envelope as RemoteSessionEncryptedPayloadEnvelope);
+  }
+
+  /**
+   * Open a signed request body. A large one carries `content`, encrypted with a one-time
+   * key that is inside the envelope. The signature leaves `content` out
+   * (signedRemoteRequestBody), so content without its key, or a key without content, is refused.
+   */
+  openRequestBody(key: Buffer, body: EncryptedPayloadEnvelope & { content?: unknown }): any {
+    const { content, ...envelope } = body;
+    const opened = this.decryptPayloadWithKey(key, envelope);
+    const sealed = opened?._aglitSealedContent === 1;
+    if (!sealed && content === undefined) return opened;
+    if (!sealed || typeof content !== 'string' ||
+        typeof opened.key !== 'string' || typeof opened.nonce !== 'string') {
+      throw new Error('Sealed request content is incomplete');
+    }
+    const contentKey = Buffer.from(opened.key, 'base64');
+    const nonce = Buffer.from(opened.nonce, 'base64');
+    const encrypted = Buffer.from(content, 'base64');
+    if (contentKey.length !== 32 || nonce.length !== AES_GCM_NONCE_LENGTH ||
+        encrypted.length < AES_GCM_TAG_LENGTH) {
+      throw new Error('Sealed request content is invalid');
+    }
+    const tagStart = encrypted.length - AES_GCM_TAG_LENGTH;
+    const decipher = createDecipheriv('aes-256-gcm', contentKey, nonce, { authTagLength: AES_GCM_TAG_LENGTH });
+    decipher.setAuthTag(encrypted.subarray(tagStart));
+    return JSON.parse(Buffer.concat([
+      decipher.update(encrypted.subarray(0, tagStart)), decipher.final(),
+    ]).toString('utf8'));
   }
 
   isEncryptedEnvelope(payload: unknown): payload is EncryptedPayloadEnvelope {

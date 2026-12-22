@@ -15,6 +15,7 @@ import {
   decryptPayloadWithAesKeyBase64,
   encryptBinary,
   encryptPayload,
+  encryptPayloadWithSealedContent,
   generateEncryptionKeyPair,
   getDerivedAesKeyBase64,
   getEncryptionKeyInfo,
@@ -58,6 +59,7 @@ export type PublicApiSecurityBootstrapPayload = {
   serverEncryptionPublicKey?: unknown;
   deviceIdentityProof?: unknown;
   devicePairingProof?: unknown;
+  sealedRequestContent?: unknown;
   clientEnrollment?: unknown;
   workspaceId?: unknown;
   deviceId?: unknown;
@@ -735,6 +737,7 @@ export function createPublicApiSecurityManager(bindings: PublicApiSecurityBindin
     decryptPayloadWithAesKeyBase64,
     encryptBinary,
     encryptPayload,
+    encryptPayloadWithSealedContent,
     generateEncryptionKeyPair,
     getDerivedAesKeyBase64,
     getEncryptionKeyInfo,

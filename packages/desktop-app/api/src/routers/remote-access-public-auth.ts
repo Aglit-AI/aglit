@@ -2490,6 +2490,7 @@ export const handleGetEstablishedRemoteAuthSession = async (
     res.json({
       ...buildRemoteSessionAuthSuccessPayload(session, token, ownerSession),
       ...resolvedContext,
+      sealedRequestContent: 1,
     });
   } catch (error) {
     console.error('[RemoteAccessAuth] Failed to read encrypted established session:', error);

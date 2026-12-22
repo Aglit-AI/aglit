@@ -11,7 +11,7 @@ import { runtimeAPI } from '../../../api/runtime-api';
 import { executeTool } from '../../../hooks/useToolsAPI';
 import { sessionEventsManager } from '../../../hooks/internal/sessionEventsManager';
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
-import { useRemoteNewChatLaunchStore } from '../../../stores/remoteNewChatLaunchStore';
+import { stopRemoteNewChatLaunch } from '../../../stores/remoteNewChatLaunchStore';
 import { ENABLE_SESSION_DEBUG_LOGS, sessionDebugLog } from '../../../utils/debugFlags';
 import { ensureAskPrefix } from '../../../utils/messagePrefix';
 
@@ -166,7 +166,7 @@ export const useChatSessionControls = (params: UseChatSessionControlsParams) => 
       return;
     }
 
-    useRemoteNewChatLaunchStore.getState().clearLaunch(targetSessionId);
+    stopRemoteNewChatLaunch(targetSessionId);
     markSessionStoppedLocally(targetSessionId);
     setLocallyAborted(true);
 

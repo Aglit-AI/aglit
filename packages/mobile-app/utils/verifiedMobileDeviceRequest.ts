@@ -2,7 +2,7 @@ import {
   createRemoteFrameDecoder, createRemoteSessionResponseDecoder, generateNonce, isEncryptedEnvelope,
   prepareEncryptedRemoteSessionRequest, prepareSignedRemoteSessionRequest,
 } from '@aglit-ai/public-api-client/mobile-remote-session-client';
-import { deriveAESKey, openSessionPayload, signRaw } from './mobileSessionCrypto';
+import { deriveAESKey, openSessionPayloadInTurns, signRaw } from './mobileSessionCrypto';
 import { buildRuntimeApiPath, RuntimeApiEndpoint } from '@aglit-ai/types';
 import * as ExpoCrypto from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
@@ -156,7 +156,7 @@ async function consumeVerifiedDeviceStream(response: Response, nonce: string, ke
     assertCurrent();
     const envelope: unknown = JSON.parse(line.slice(5).trim());
     if (!isEncryptedEnvelope(envelope)) throw denied('authenticated_device_stream_required');
-    const frame = frames.accept(openSessionPayload(key, envelope));
+    const frame = frames.accept(await openSessionPayloadInTurns(key, envelope, assertCurrent));
     if (!frame.done) await receive(frame.payload);
   };
   try {
@@ -255,13 +255,15 @@ export async function performVerifiedMobileDeviceRequest(
     signRequest: ({ privateKeyBase64, dataToSign, algorithm }) => signRaw(privateKeyBase64, dataToSign, algorithm),
     getCachedAesKey: () => key,
   };
+  const openPayload: Parameters<typeof prepareEncryptedRemoteSessionRequest>[2] = (openKey, envelope) =>
+    openSessionPayloadInTurns(openKey, envelope, assertCurrent);
   let prepared: ReturnType<typeof prepareSignedRemoteSessionRequest>;
   try {
     if (request.method === 'GET') {
       const signed = prepareSignedRemoteSessionRequest(request.body ?? {}, provider);
-      prepared = { ...signed, decryptResponse: createRemoteSessionResponseDecoder(key, signed.headers['x-aglit-request-nonce'], openSessionPayload) };
+      prepared = { ...signed, decryptResponse: createRemoteSessionResponseDecoder(key, signed.headers['x-aglit-request-nonce'], openPayload) };
     } else {
-      prepared = prepareEncryptedRemoteSessionRequest(request.body ?? {}, provider, openSessionPayload);
+      prepared = prepareEncryptedRemoteSessionRequest(request.body ?? {}, provider, openPayload);
     }
     reportPreparation('complete');
     assertCurrent();
@@ -330,7 +332,7 @@ export async function performVerifiedMobileDeviceRequest(
     if (encoded === null) return {};
     if (controller.signal.aborted) throw denied('native_device_read_timed_out', 408);
     if (encoded.length > 8 * 1024 * 1024) throw new Error('asset_too_large');
-    const payload = prepared.decryptResponse?.(JSON.parse(encoded), response.status) as Record<string, unknown>;
+    const payload = await prepared.decryptResponse?.(JSON.parse(encoded), response.status) as Record<string, unknown>;
     assertCurrent();
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw denied('authenticated_device_response_required');
     return payload;

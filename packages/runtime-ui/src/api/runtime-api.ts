@@ -426,6 +426,47 @@ const decryptPayload = (envelope: EncryptedPayloadEnvelope) =>
 const decryptBinary = (encryptedData: ArrayBuffer) => remoteSecurity().decryptBinary(encryptedData);
 const encryptBinary = (data: ArrayBuffer) => remoteSecurity().encryptBinary(data);
 const encryptPayload = (payload: unknown) => remoteSecurity().encryptPayload(payload);
+// Below this size the phone's own encryption is quick and saves a round trip.
+const SEALED_CONTENT_MIN_CHARS = 256 * 1024;
+/** Ask the serving computer each time: it may have been updated since the last send. */
+const computerOpensSealedContent = async (sessionId?: string, signal?: AbortSignal): Promise<boolean> => {
+  const assertScope = captureRemoteScope();
+  try {
+    const session = await raceRequestAbort(makeRequest<publicApiClient.PublicApiSecurityBootstrapPayload>('remote', 'GET',
+      appendQueryParamIfMissing('/auth/session', 'deviceId', getRemoteDeviceId() ?? ''), undefined,
+      { remoteAuthProbe: true, cache: 'no-store', sessionId, signal: AbortSignal.timeout(8000) }), signal);
+    return session?.sealedRequestContent === 1;
+  } catch (error) {
+    throwIfRequestAborted(signal);
+    console.warn('[RuntimeAPI] Could not check large message support:', error);
+    const { name, message, status } = error as { name?: string; message?: string; status?: number };
+    // The caller repairs a rejected session, then asks again.
+    if (status === 401) throw error;
+    // Do not spend a minute encrypting for a computer that cannot be reached now.
+    if (name === 'TimeoutError' || message?.startsWith('Fetch failed for ') ||
+        (status !== undefined && (status >= 500 || status === 408 || status === 429))) {
+      throw Object.assign(new Error(`The computer did not answer: ${message}`),
+        { name: 'TimeoutError', code: 'large_message_check_failed' });
+    }
+    return false;
+  } finally {
+    assertScope();
+  }
+};
+const encryptRequestPayload = async (payload: unknown, sessionId?: string | null, signal?: AbortSignal) => {
+  if (!isNativeRemoteSessionContext()) return encryptPayload(payload);
+  const json = JSON.stringify(payload ?? {});
+  if (json.length < SEALED_CONTENT_MIN_CHARS ||
+      !(await computerOpensSealedContent(sessionId ?? undefined, signal))) return encryptPayload(payload);
+  return remoteSecurity().encryptPayloadWithSealedContent(json);
+};
+/** A slow phone or a silent computer is not a broken session, so do not repair it and start over. */
+const largeSendFailure = (error: unknown): Error | null =>
+  error instanceof Error && (error as { code?: unknown }).code === 'large_message_check_failed' ? error
+  : error instanceof Error && error.message === 'Native encryption bridge timed out'
+    ? Object.assign(new Error('This phone took too long to encrypt the message, so it was not sent. Try again, or send a smaller file.'),
+        { code: 'native_encryption_timeout' })
+    : null;
 const getDerivedAesKeyBase64 = () => remoteSecurity().getDerivedAesKeyBase64();
 const getEncryptionKeyInfo = () => remoteSecurity().getEncryptionKeyInfo();
 const getSigningHeaders = (payload: unknown, proof: RemoteRequestProofContext) => remoteSecurity().getSigningHeaders(payload, proof);
@@ -2373,7 +2414,7 @@ const makeRequest = async <T>(
           `encrypt-attempt-${encryptionAttempt}`
         );
         const tokenBeforeEncrypt = getRemoteSessionToken();
-        const encryptedPayload = await encryptPayload(originalPayload);
+        const encryptedPayload = await encryptRequestPayload(originalPayload, requestSessionId, options?.signal);
         const tokenAfterEncrypt = getRemoteSessionToken();
         if (
           encryptionAttempt < 3 &&
@@ -2402,6 +2443,8 @@ const makeRequest = async <T>(
       assertRequestScope();
       throwIfRequestAborted(options?.signal);
       console.warn('[RuntimeAPI] Failed to encrypt request payload:', encryptError);
+      const sendFailure = largeSendFailure(encryptError);
+      if (sendFailure) throw sendFailure;
       if (!remoteDecryptRecoveryAttempted) {
         const repaired = await repairRemoteSessionAuth(context, 'no_encryption_key', path).catch(
           error => {
@@ -3140,7 +3183,7 @@ const makeRawRequest = async (
           `raw-encrypt-attempt-${encryptionAttempt}`
         );
         const tokenBeforeEncrypt = getRemoteSessionToken();
-        const encryptedPayload = await encryptPayload(originalPayload);
+        const encryptedPayload = await encryptRequestPayload(originalPayload, requestSessionId, options?.signal);
         const tokenAfterEncrypt = getRemoteSessionToken();
         if (
           encryptionAttempt < 3 &&
@@ -3170,6 +3213,8 @@ const makeRawRequest = async (
       assertRequestScope();
       throwIfRequestAborted(options?.signal);
       console.warn('[RuntimeAPI] Failed to encrypt raw request payload:', encryptError);
+      const sendFailure = largeSendFailure(encryptError);
+      if (sendFailure) throw sendFailure;
       if (!selfRevocation && !remoteDecryptRecoveryAttempted) {
         const repaired = await repairRemoteSessionAuth(context, 'no_encryption_key', path).catch(
           error => {
@@ -4772,6 +4817,7 @@ export class RuntimeAPI {
       attachments?: SendMessageAttachmentInput[] | null;
       deviceId?: string | null;
       clientMessageId?: string | null;
+      signal?: AbortSignal;
     }
   ): Promise<{ success: boolean; sessionId?: string }> {
     const targetEmployeeId = normalizeRuntimeEmployeeId(employeeId ?? this.employeeId);
@@ -4827,6 +4873,7 @@ export class RuntimeAPI {
         requestBody,
         {
           sessionId: targetSessionId ?? undefined,
+          signal: options?.signal,
         }
       );
       const resolvedSessionId =
@@ -4855,6 +4902,7 @@ export class RuntimeAPI {
       requestBody,
       {
         sessionId: targetSessionId ?? undefined,
+        signal: options?.signal,
       }
     );
     const resolvedSessionId =
@@ -5768,6 +5816,7 @@ export const runtimeAPI = {
       attachments?: SendMessageAttachmentInput[] | null;
       deviceId?: string | null;
       clientMessageId?: string | null;
+      signal?: AbortSignal;
     }
   ): Promise<{ success: boolean; sessionId?: string; error?: string }> {
     return getRuntimeAPI().sendMessage(message, employeeId, sessionId, options);

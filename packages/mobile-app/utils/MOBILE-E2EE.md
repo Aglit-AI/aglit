@@ -15,9 +15,28 @@ verifies this context before crypto and returns results through the matching
 `__AGLIT_HANDLE_MOBILE_CRYPTO_RESPONSE__` callback.
 
 `getKeyHandle` returns an opaque `native:` reference, never AES key bytes. Handles
-are invalidated on account, native scope, device, remote session/token, or key
-changes. Only native voice setup resolves a handle to raw AES material; arbitrary
+are invalidated on account, native scope, device, remote session, or key
+changes. A renewed token keeps the same key, so replies to earlier requests stay
+readable. Only native voice setup resolves a handle to raw AES material; arbitrary
 page-supplied WebSocket destinations and unencrypted voice setup are rejected.
+
+Large request bodies use sealed content. The page encrypts the body with a one-time
+AES-256-GCM key, and native encrypts only that key with the session key. The page
+never receives the session key; it knows the one-time key only for bytes it already
+holds. The request signature covers the envelope that contains the one-time key, and
+AES-GCM authenticates the content. The computer refuses content without its key. The
+page uses this only when the computer's encrypted `/auth/session` response reports
+`sealedRequestContent: 1`. For older computers native encrypts the whole body in slices.
+
+Large replies use the same idea. The page puts `sealed1_` in front of the signed request
+nonce. The computer then encrypts a large reply or stream event with a one-time key, and
+the session key encrypts only that key. Native opens the key; the page opens the content
+with Web Crypto. The content still holds the record bound to the request nonce, direction,
+sequence and HTTP status. The one-time key is not stored and is never reused. Older
+computers ignore the prefix; native then decrypts their large replies in slices, shortest
+first. The page posts large ones to native one at a time. Native's own reads from other
+computers (previews, recent chats, tasks) are not sealed: iOS uses its built-in decryption
+and Android decrypts them in the same slices.
 
 ```mermaid
 sequenceDiagram

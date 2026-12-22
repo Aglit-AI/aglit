@@ -98,6 +98,14 @@ export function inferPreviewKind(filePath?: string, mimeType?: string): FilePrev
   return 'unknown';
 }
 
+/** Unsupported formats still get the shared text preview instead of a dead end. */
+const usesTextFilePreview = (kind: FilePreviewKind): boolean =>
+  kind === 'text' || kind === 'markdown' || kind === 'unknown' || kind === 'model3d';
+
+/** Previews that read the whole file to show a small part of it. */
+export const readsWholeFileForPreview = (kind: FilePreviewKind): boolean =>
+  usesTextFilePreview(kind) || kind === 'spreadsheet' || kind === 'archive';
+
 export interface FilePreviewSurfaceProps {
   filePath?: string;
   sourceUrl?: string | null;
@@ -116,9 +124,7 @@ export const FilePreviewSurface = memo(function FilePreviewSurface({
   maxHeightClassName = 'max-h-[180px]',
 }: FilePreviewSurfaceProps) {
   const kind = inferPreviewKind(filePath, mimeType);
-  // Unsupported formats still get the shared text preview instead of a dead end.
-  const usesTextPreview =
-    kind === 'text' || kind === 'markdown' || kind === 'unknown' || kind === 'model3d';
+  const usesTextPreview = usesTextFilePreview(kind);
   const [textContent, setTextContent] = useState<string | null>(null);
   const [textPreviewState, setTextPreviewState] = useState<'idle' | 'loading' | 'ready' | 'error'>(
     'idle'

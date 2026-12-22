@@ -10,7 +10,9 @@ export function assertMobileRequestProof(
   nonce: string,
   sessionToken: string,
   deviceId: string,
-  bodyJson: string
+  bodyJson: string,
+  /** SHA-256 of this exact bodyJson, when the caller already had the system compute it. */
+  bodySha256?: string
 ): void {
   const proof: unknown = JSON.parse(data);
   if (
@@ -30,7 +32,7 @@ export function assertMobileRequestProof(
   );
   if (routeDeviceId && routeDeviceId !== deviceId) throw new Error('native_crypto_scope_mismatch');
   requestProofExpiry(proof[4]);
-  const bodyDigest = Array.from(sha256(JSON.stringify(JSON.parse(bodyJson) ?? {})), (byte) =>
+  const bodyDigest = bodySha256 ?? Array.from(sha256(JSON.stringify(JSON.parse(bodyJson) ?? {})), (byte) =>
     byte.toString(16).padStart(2, '0')
   ).join('');
   if (bodyDigest !== proof[6]) throw new Error('native_request_body_mismatch');

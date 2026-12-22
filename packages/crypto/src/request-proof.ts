@@ -2,6 +2,11 @@
 export const REMOTE_REQUEST_PROOF_VERSION = '2';
 export const REMOTE_REQUEST_MAX_AGE_MS = 5 * 60 * 1000;
 export const REMOTE_REQUEST_FUTURE_SKEW_MS = 30_000;
+/**
+ * A request nonce with this prefix says that the page which signed it can open a sealed
+ * reply. The nonce is signed, so a relay cannot add the prefix. Older computers ignore it.
+ */
+export const SEALED_REPLY_NONCE_PREFIX = 'sealed1_';
 export type RemoteRequestProofContext = {
   version?: string;
   timestamp?: string;
@@ -64,6 +69,18 @@ export function buildRemoteRequestProof(
   ]);
 }
 
+/**
+ * A large body travels as `content`, encrypted with a one-time key. That key is inside
+ * the envelope, so the signature covers the envelope and AES-GCM covers the content.
+ * Whoever verifies the signature must open `content` with that key or refuse the body.
+ */
+export function signedRemoteRequestBody(body: unknown): unknown {
+  const envelope = body as { _aglitEncrypted?: unknown; content?: unknown } | null | undefined;
+  if (envelope?._aglitEncrypted !== true || typeof envelope.content !== 'string') return body ?? {};
+  const { content: _content, ...signed } = envelope;
+  return signed;
+}
+
 export async function remoteRequestProofData(
   body: unknown,
   nonce: string,
@@ -77,7 +94,7 @@ export async function remoteRequestProofData(
   return buildRemoteRequestProof(
     context,
     nonce,
-    await digest(JSON.stringify(body ?? {})),
+    await digest(JSON.stringify(signedRemoteRequestBody(body))),
     await digest(context.sessionToken)
   );
 }

@@ -8,6 +8,7 @@ import {
 } from '@aglit-ai/public-api-client/mobile-remote-session-client';
 
 import { deriveAESKey } from './mobileSessionCrypto';
+import { decryptSessionJsonInSlices, encryptSessionJsonInSlices, SLICED_MIN_CHARS } from './slicedSessionEncryption';
 
 export type MobileNativeCryptoContext = {
   scopeId: string;
@@ -79,7 +80,7 @@ export function createMobileNativeCrypto(getContext: () => MobileNativeCryptoCon
       context.accountId,
       context.deviceId,
       context.sessionId,
-      context.sessionToken,
+      // Not the token: renewing it keeps the key, and a reply still on its way must open.
       context.privateKeyBase64,
       context.serverPublicKeyBase64,
     ]);
@@ -98,6 +99,7 @@ export function createMobileNativeCrypto(getContext: () => MobileNativeCryptoCon
     return key;
   };
   return {
+    /** Large encryptions and decryptions return a promise. */
     request(request: MobileNativeCryptoRequest): unknown {
       const context = scopedContext(request);
       if (request.operation === 'getKeyInfo') {
@@ -131,10 +133,20 @@ export function createMobileNativeCrypto(getContext: () => MobileNativeCryptoCon
       switch (request.operation) {
         case 'getKeyHandle':
           return handle;
-        case 'encrypt':
+        case 'encrypt': {
+          const json = JSON.stringify(request.payload ?? {});
+          if (json.length >= SLICED_MIN_CHARS) {
+            return encryptSessionJsonInSlices(json, aesKey, ExpoCrypto.getRandomBytes, () => { scopedContext(request); });
+          }
           return encryptRemoteSessionPayload(request.payload, aesKey, ExpoCrypto.getRandomBytes);
-        case 'decrypt':
-          return decryptRemoteSessionPayload(aesKey, request.envelope as any);
+        }
+        case 'decrypt': {
+          const envelope = request.envelope as any;
+          if (envelope?.ciphertext?.length >= SLICED_MIN_CHARS) {
+            return decryptSessionJsonInSlices(envelope, aesKey, () => { scopedContext(request); });
+          }
+          return decryptRemoteSessionPayload(aesKey, envelope);
+        }
         case 'encryptBinary': {
           if (typeof request.dataBase64 !== 'string')
             throw new Error('native_crypto_invalid_binary');

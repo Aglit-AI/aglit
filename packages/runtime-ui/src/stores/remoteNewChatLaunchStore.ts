@@ -54,6 +54,8 @@ type RemoteNewChatLaunchState = {
 
 const STORAGE_KEY_PREFIX = 'aglit:remote-new-chat-launch:';
 const PENDING_LAUNCH_TTL_MS = 5 * 60 * 1000;
+// An open page may need several minutes per attempt to encrypt and upload a file.
+const ATTACHMENT_LAUNCH_TTL_MS = 30 * 60 * 1000;
 const persistedPendingLaunchCache = new Map<
   string,
   { raw: string; launch: PendingRemoteNewChatLaunch }
@@ -71,7 +73,8 @@ const storageKeyForSession = (sessionId: string): string => `${STORAGE_KEY_PREFI
 const isFreshPendingLaunch = (launch: PendingRemoteNewChatLaunch): boolean =>
   Number.isFinite(launch.createdAt) &&
   Date.now() >= launch.createdAt &&
-  Date.now() - launch.createdAt <= PENDING_LAUNCH_TTL_MS;
+  Date.now() - launch.createdAt <=
+    (launch.attachments?.length ? ATTACHMENT_LAUNCH_TTL_MS : PENDING_LAUNCH_TTL_MS);
 
 const persistPendingLaunch = (launch: PendingRemoteNewChatLaunch): void => {
   try {
@@ -181,3 +184,32 @@ export const useRemoteNewChatLaunchStore = create<RemoteNewChatLaunchState>((set
       };
     }),
 }));
+
+const launchSends = new Map<string, AbortController>();
+const LAUNCH_STOPPED = 'Stopped while the message was being sent.';
+
+/** Run one send of a launch so that Stop can cancel it before it leaves the phone. */
+export const runRemoteNewChatLaunchSend = async <T>(
+  sessionId: string,
+  send: (signal: AbortSignal) => Promise<T>
+): Promise<T> => {
+  const controller = new AbortController();
+  launchSends.set(sessionId, controller);
+  try {
+    return await send(controller.signal);
+  } finally {
+    if (launchSends.get(sessionId) === controller) launchSends.delete(sessionId);
+  }
+};
+
+/** The person pressed Stop. clearLaunch alone also runs after a confirmed delivery. */
+export const stopRemoteNewChatLaunch = (sessionId: string): void => {
+  useRemoteNewChatLaunchStore.getState().clearLaunch(sessionId);
+  launchSends.get(sessionId)?.abort(
+    new DOMException(LAUNCH_STOPPED, 'AbortError')
+  );
+};
+
+/** The person stopped the send, so there is no failure to report. */
+export const isRemoteNewChatLaunchStopped = (error: unknown): boolean =>
+  error instanceof DOMException && error.name === 'AbortError' && error.message === LAUNCH_STOPPED;
