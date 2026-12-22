@@ -63,7 +63,7 @@ export function DownloadPage() {
         <section className="mt-8 rounded-xl border border-current/15 p-5 text-left" aria-labelledby="setup-requirements">
           <h2 id="setup-requirements" className="text-lg font-semibold">Before you install</h2>
           <p className="mt-2 leading-6">
-            Use an Apple silicon Mac with macOS 12 or later, or an x64 PC with Windows 10 or later.
+            Use an Apple silicon Mac with macOS 14 or later, or an x64 PC with Windows 10 or later.
             On Windows, open PowerShell as your regular user. Administrator windows cannot run setup.
           </p>
           <details className="mt-2">

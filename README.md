@@ -28,7 +28,7 @@
 <p align="center">
   <a href="#get-started"><img alt="Runs on macOS and Windows" src="https://img.shields.io/badge/runs%20on-macOS%20%7C%20Windows-111111?style=flat-square"></a>
   <a href="#from-your-phone"><img alt="Phone app for iOS and Android" src="https://img.shields.io/badge/phone-iOS%20%7C%20Android-111111?style=flat-square"></a>
-  <a href="#use-aglit-from-your-coding-agent"><img alt="Works with Claude Code and Codex" src="https://img.shields.io/badge/works%20with-Claude%20Code%20%7C%20Codex-111111?style=flat-square"></a>
+  <a href="#use-aglit-from-your-coding-agent"><img alt="Works with Claude, GPT, Grok, Gemini and any other model" src="https://img.shields.io/badge/works%20with-Claude%20%7C%20GPT%20%7C%20Grok%20%7C%20Gemini%20%7C%20any%20model-111111?style=flat-square"></a>
   <a href="#self-host-on-your-tailnet"><img alt="Self-host on Tailscale" src="https://img.shields.io/badge/self--host-Tailscale-111111?style=flat-square"></a>
   <a href="#license"><img alt="License: AGPL-3.0 core, Apache-2.0 clients, Aglit Enterprise License for ee/" src="https://img.shields.io/badge/license-AGPL--3.0%20%2F%20Apache--2.0%20%2F%20Enterprise-111111?style=flat-square"></a>
 </p>
@@ -68,6 +68,9 @@ It is an open-core remote desktop built for teams whose AI agents do the
 work: a self-hosted alternative to TeamViewer, AnyDesk or Chrome Remote Desktop
 where an agent can use the computer and a person can watch and take over.
 
+Aglit is not tied to one AI company. Agents run on the model you choose:
+Claude, GPT, Grok, Gemini, a local model, or any model behind your own endpoint.
+
 <table>
   <tr>
     <td width="33%" valign="top">
@@ -90,7 +93,7 @@ Teams use Aglit to:
 - give an AI agent its own computers to work on (computer use on real desktops), with a person able to watch and take over
 - replace TeamViewer or AnyDesk for the team's shared Macs and Windows PCs
 - run the same browser or desktop task on many Macs and PCs at once
-- control several remote computers from Claude Code, Codex or another coding agent
+- control several remote computers from Claude Code, Codex, Gemini CLI, Grok or any other coding agent
 - run shell commands on the team's computers without opening ports
 
 ## What you can do
@@ -183,8 +186,9 @@ The full guide is at <https://aglit.ai/docs>.
 Setup adds an Aglit skill for Claude Code and Codex when they are on the
 computer. It teaches them to find your computers, send the same work to many of
 them, wait for results and read them. Restart the agent after setup, then ask
-it, for example, to check the Chrome version on all your computers. Other
-agents can read the skill at <https://aglit.ai/skill.md>.
+it, for example, to check the Chrome version on all your computers. Gemini
+CLI, Grok and any other agent can read the same skill at
+<https://aglit.ai/skill.md>.
 
 ### Self-host on your tailnet
 

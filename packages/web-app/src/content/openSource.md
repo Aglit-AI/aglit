@@ -12,7 +12,7 @@ One person on up to five devices is free, including self-hosted. A second person
 
 Run your own Aglit server inside your [Tailscale](https://tailscale.com) network (your tailnet) and sign in with Tailscale. You need no public domain, reverse proxy or wildcard DNS.
 
-**Preview:** the server package is not on npm yet, so the commands below work only after you build it from source. [packages/server/README.md](https://github.com/Aglit-AI/monorepo/blob/master/packages/server/README.md) has the steps.
+**Preview:** the server package is not on npm yet, so the commands below work only after you build it from source. [packages/server/README.md](https://github.com/Aglit-AI/monorepo/blob/master/packages/server/README.md) has the steps. Teams also need a license key from Aglit: write to [licensing@aglit.ai](mailto:licensing@aglit.ai).
 
 1. In the Tailscale admin console, turn on MagicDNS and HTTPS certificates.
 2. Sign in to Tailscale on the server and on every computer and phone you will use.

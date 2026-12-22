@@ -105,7 +105,7 @@ function ControlDemo({ onRequestDemo }: HandoffProps) {
         <div className="home-handoff-actions">
           <button className="home-hero-action-button" type="button"
             data-analytics-skip="true" onClick={onRequestDemo}>Request a private demo</button>
-          <a className="home-hero-action-button" href="#try-aglit" data-analytics-event="handoff_demo_setup">Review setup</a>
+          <a className="home-hero-action-button" href="/docs/#initialize-a-device" data-analytics-event="handoff_demo_setup">Review setup</a>
         </div>
       )}
     </div>
@@ -354,7 +354,7 @@ export function HomeProductTour({ onRequestDemo }: HandoffProps) {
         <HomeNextSection {...tourChapters.pipelines} />
       </section>
       <HomeTourPipelines title={tourChapters.pipelines.label}>
-        <HomeNextSection id="try-aglit" label="Before you install" />
+        <HomeNextSection id="relay" label="What the relay sees" />
       </HomeTourPipelines>
     </section>
   );

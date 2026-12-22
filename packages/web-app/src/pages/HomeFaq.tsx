@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { Plus } from 'lucide-react';
 
+import { SEAT_CONTACT } from '../content/homePricing';
 import { showOpenSource } from '../content/openSource';
 import { useTypedTranslation } from '../i18n';
 import './HomeLowerSections.css';
@@ -24,7 +25,8 @@ export function HomeFaq() {
     ...(showOpenSource ? [{ id: 'license', question: t('webApp.homeFaq.licenseQ'), body: <>
       <p>{t('webApp.homeFaq.licenseA')}</p><p>{t('webApp.homeFaq.licenseA2')}</p></> }] : []),
     { id: 'self-host', question: t('webApp.homeFaq.selfHostQ'), body: <>
-      <p>{t('webApp.homeFaq.selfHostA')}</p><a href="/docs/#self-hosting">{t('webApp.homeFaq.selfHostLink')}</a></> },
+      <p>{t('webApp.homeFaq.selfHostA')}</p><a href="/docs/#self-host-on-your-tailnet">{t('webApp.homeFaq.selfHostLink')}</a>
+      <a href={SEAT_CONTACT}>{t('webApp.homeFaq.selfHostKey')}</a></> },
     { id: 'platforms', question: t('webApp.homeFaq.platformsQ'), body: <p>{t('webApp.homeFaq.platformsA')}</p> },
     { id: 'remove', question: t('webApp.homeFaq.removeQ'), body: <>
       <p>{t('webApp.homeFaq.removeA')}</p><code>aglit uninstall</code><p>{t('webApp.homeFaq.removeA2')}</p></> },
