@@ -1,7 +1,8 @@
-// Project page Credentials tab: the files in this computer's synced credentials
-// folders (`.aglit-config` `{"project":{"kind":"credentials"}}`), which deploy
-// tooling reads in place (docs/development/deploy-secrets.md). Names, folders and
-// times only; file contents are never read here.
+// Projects → Setup → Credentials: each registered project gets one private system
+// credentials folder on its original computer, inside the app profile
+// (`project-credentials/<project id>`), outside the source tree and never synced.
+// This lists names, folders and times only; file contents are never read here.
+// Nothing writes to the folder yet, and deploy tooling does not read it.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 

@@ -50,9 +50,14 @@ export function HomeHeroInstallCommand({ command = CLI_INSTALL_COMMAND, analytic
 
 type SetupPlatform = 'mac' | 'windows';
 
+/** Phones and tablets cannot run the install command. */
+export function isPhoneVisitor(): boolean {
+  return /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && navigator.platform === 'MacIntel');
+}
+
 function detectSetupPlatform(): SetupPlatform | null {
   const agent = navigator.userAgent;
-  if (/iPhone|iPad|iPod|Android/i.test(agent) || (navigator.maxTouchPoints > 1 && navigator.platform === 'MacIntel')) return null;
+  if (isPhoneVisitor()) return null;
   return /Windows/i.test(agent) ? 'windows' : /Macintosh|Mac OS X/i.test(agent) ? 'mac' : null;
 }
 

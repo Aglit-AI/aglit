@@ -13,7 +13,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   // A commit becomes a stage candidate when its predecessors succeeded, or when a person bypassed the workflow.
   type Candidate = { sourceCommit: string; subject: string; runId: string; origin: 'progressed' | 'bypass'; recordedAt: string;
     requestedBy?: string; reason?: string; deployments?: Array<{ runId: string; status: string; startedAt?: string; completedAt?: string; requestedBy?: string }> };
-  type View = PipelineView & { management?: PipelineView['management'] & { canCancelStep?: boolean; openRunIds?: string[];
+  type View = PipelineView & { waitReason?: string; management?: PipelineView['management'] & { canCancelStep?: boolean; openRunIds?: string[];
     stageCandidates?: Record<string, Candidate[]>; stageDeployed?: Record<string, { sourceCommit: string; runId: string; completedAt: string }> } };
   type RefreshOptions = { signal?: AbortSignal; onProgress?: (value: unknown) => void };
   type Remote = {
@@ -114,7 +114,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   }
 
   const { statusBadge, stageCard } = stageComponents({ element, append });
-  type Step = View['definition']['steps'][number] & { promoted?: boolean; commandState?: string; cancellationRequested?: boolean; needs?: readonly string[] };
+  type Step = View['definition']['steps'][number] & { promoted?: boolean; commandState?: string; waitReason?: string; cancellationRequested?: boolean; needs?: readonly string[] };
   function renderTargetMetadata(view: Queue, stageId: string) {
     const rows = element('dl', undefined, 'target-metadata');
     for (const item of view.definition.targetMetadata ?? []) {
@@ -426,6 +426,9 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     const text = [step.id.includes('/') ? step.id : '', runnerName(step, attempt), attemptDuration(attempt), attempt && attempt.attempt > 1 ? 'Attempt ' + attempt.attempt : '']
       .filter(Boolean).join(' · ');
     const card = withIcon(stageCard(name, status, text, current && attempt?.status === 'running'), stageKind(step, workflow));
+    // A step that has not started says what it waits for, in the device's own words.
+    if (step.waitReason && ['Queued', 'Awaiting approval'].includes(status) && step.waitReason !== 'Awaiting manual approval')
+      append(card, element('small', step.waitReason, 'workflow-detail'));
     if (workflow) card.classList.add('workflow-child');
     if (notifiedTarget?.nodeKey === step.id && notifiedTarget.pipelineId === view.definition.id &&
         view.run && notifiedTarget.runId === view.run.id) {
@@ -943,6 +946,13 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     if (notifiedView && selectedTarget?.attemptId) append(detail, renderNotifiedAttempt(notifiedView, selectedTarget));
     badge.textContent = label; badge.title = blockers.join(' '); badge.className = 'status cd-badge ' + style;
     if (blockers.length) { const reasons = element('ul', undefined, 'muted'); reasons.setAttribute('aria-label', 'Continuous deployment blockers'); for (const reason of blockers) append(reasons, element('li', reason)); append(detail, reasons); }
+    for (const view of views) {
+      // One sentence per waiting pipeline: the open run's reason, else why the next run is not admitted.
+      const reason = fresh(view) && (view.waitReason || (view.run as (Run & { waitReason?: string }) | null | undefined)?.waitReason);
+      if (!reason) continue;
+      const waiting = element('p', (views.length > 1 ? view.definition.name + ': ' : '') + reason, 'muted pipeline-wait-reason');
+      waiting.setAttribute('role', 'status'); append(detail, waiting);
+    }
     {
       const flow = element('section', undefined, 'pipeline-flow ' + (views.length > 1 ? 'platform-flow' : 'release-workflow'));
       const commits = [...new Set(views.map(view => view.run?.sourceCommit || view.target?.sourceCommit || view.definition.config?.sourceCommit).filter(Boolean))];

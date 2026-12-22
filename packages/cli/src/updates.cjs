@@ -969,6 +969,11 @@ async function update({check = false, channel, cliFirst = false} = {}) {
     if (compareVersions(runtimeVersion(latestRuntime), installed.version) <= 0)
       return {updated: cliAvailable, version: cli.version, runtimeVersion: installed.version, ...(cliAvailable ? {runtimeUpdated: false} : {}), softwareRetention: collectSoftwareRetention()};
     let prepared = fs.existsSync(pendingFile) ? privateJson(pendingFile) : null;
+    // A newer build replaces the staged record while the same installed Desktop is
+    // still held. Carry the wait over so "since" names when the hold began, not
+    // when the latest build arrived (Milly: restarted with each of 154 builds).
+    const heldWait = prepared?.kind === 'aglit-cli-pending-update-v1' && prepared.previousArchive === installed.sha256 &&
+      typeof prepared.waiting?.reason === 'string' && Number.isFinite(Date.parse(prepared.waiting.since)) ? prepared.waiting : null;
     if (prepared && (prepared.kind !== 'aglit-cli-pending-update-v1' || prepared.runtimeVersion !== runtimeVersion(latestRuntime) || prepared.previousArchive !== installed.sha256)) prepared = null;
     if (prepared && prepared.cliVersion !== cli.version) {
       const rebound = rebindWindowsPending(prepared, installed, selected, cli, latestRuntime);
@@ -997,7 +1002,7 @@ async function update({check = false, channel, cliFirst = false} = {}) {
           const runtime = await installation.stageRuntime(bundle, path.join(generation, 'runtime'),
             installed.windowsSigningPolicy === 'unsigned-user-accepted', pending.releaseDownload);
           cancelled();
-          const staged = {kind: 'aglit-cli-pending-update-v1', cliVersion: cli.version, runtimeVersion: runtime.version, previousArchive: installed.sha256, candidate, runtime};
+          const staged = {kind: 'aglit-cli-pending-update-v1', cliVersion: cli.version, runtimeVersion: runtime.version, previousArchive: installed.sha256, candidate, runtime, ...(heldWait ? {waiting: heldWait} : {})};
           if (process.platform === 'win32' && cli.aglitCliVendorBundle === 1 && runtime.windowsSigningPolicy === 'signed') {
             try { staged.windowsPendingSha256 = windowsPendingDigest(installed, selected, latestRuntime, runtime); }
             catch { /* Trees outside the hashing limits remain ineligible for reuse. */ }
@@ -1030,10 +1035,25 @@ async function activatePreparedUpdate({prepared, installed, cli, cancelled, sele
     // A running guest holds the restart. Re-check that hold before the
     // multi-minute preparation (signature check, cache and execution warm-up),
     // which otherwise repeated every retry on a busy build host for nothing.
-    if (prepared.activation === 'next-launch' && ['the running Windows VM to stop', 'the running macOS VM to stop'].includes(prepared.waiting?.reason)) {
-      const running = await control(path.join(installation.profile, 'ipc/sdk-ipc.json'), 'status').catch(() => null);
-      if (Number.isSafeInteger(running?.pid) && running.version === installed.version &&
-        guestRestartHold(installed, running.pid) === prepared.waiting.reason) {
+    // The same goes for a wait the Desktop itself reports before it is asked to
+    // quit (a live tool approval, a VM it is starting): on Agle 321 of 505
+    // preparations were for restarts the Desktop then deferred. Pipeline waits
+    // are only known to update-prepare, so those still prepare.
+    if (prepared.activation === 'next-launch' && typeof prepared.waiting?.reason === 'string') {
+      const config = path.join(installation.profile, 'ipc/sdk-ipc.json');
+      const running = await control(config, 'status').catch(() => null);
+      let held = false;
+      if (Number.isSafeInteger(running?.pid) && running.version === installed.version) {
+        if (['the running Windows VM to stop', 'the running macOS VM to stop'].includes(prepared.waiting.reason))
+          held = guestRestartHold(installed, running.pid) === prepared.waiting.reason;
+        else {
+          const ready = await control(config, 'update-status').catch(() => null);
+          // The reason update-prepare gives for the same busy state.
+          held = ready?.busy === true && ready.pid === running.pid &&
+            (ready.busyReason ?? 'the VM to stop or its state to be confirmed') === prepared.waiting.reason;
+        }
+      }
+      if (held) {
         return {updated: false, version: cli.version, runtimeUpdated: false, runtimeStaged: true,
           availableRuntimeVersion: runtime.version, activation: 'next-launch', runtimePid: running.pid,
           stagedUpdate: stagedWaitMessage(prepared.waiting), softwareRetention: collectSoftwareRetention()};
@@ -1112,15 +1132,19 @@ async function activatePreparedUpdate({prepared, installed, cli, cancelled, sele
         // The API and its native controller can continue closing after the
         // app acknowledges the restart. Keep waiting for the original process.
         const deadline = Date.now() + 45_000;
-        while (!runtimeStopped(installed) && Date.now() < deadline) await delay(250);
+        let stopped = runtimeStopped(installed);
+        while (!stopped && Date.now() < deadline) { await delay(250); stopped = runtimeStopped(installed); }
         // The Desktop acknowledged the restart but is still running (a supervised
         // mini computer older than its update-retirement handoff keeps both of
         // its processes). Nothing was switched, so stage the candidate: the next
         // clean start applies it instead of every check timing out here again.
-        if (!runtimeStopped(installed))
+        if (!stopped)
           return stageForNextLaunch({busyReason: 'the running Desktop to exit after its accepted update restart', busySince: new Date().toISOString()});
       }
-      need(runtimeStopped(installed), 'Desktop did not exit after the update restart request');
+      // Either branch has just seen the original Desktop stopped. Every check is a
+      // full process inventory (on Windows a PowerShell start plus a CIM query) and
+      // runs while the computer is down: two more ran here back to back before the
+      // one below. That one, after the cancellation check, stays the gate.
       timing.mark('oldProcessGone');
       oldRetired = true; cancelled();
       need(runtimeStopped(installed), 'A legacy Desktop started during activation; update remains staged');

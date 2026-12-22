@@ -176,6 +176,11 @@ function taskReference(task: Json) {
     ...(typeof task.sessionId === 'string' && task.sessionId ? { sessionId: task.sessionId } : {}),
     ...(isPipelineDeviceId(task.deviceId) ? { deviceId: task.deviceId } : {}) };
 }
+/** The device's own sentence for why a step, run or pipeline has not started. Structured barriers are not prose. */
+function waitText(value: unknown): string | undefined {
+  const text = typeof value === 'string' ? value.trim() : '';
+  return text && !text.startsWith('{') ? text.slice(0, 300) : undefined;
+}
 function runnerUnavailable(run?: Json) {
   if (!run || run.historicalOnly) return false;
   const unavailable = new Set(['Required native runner unavailable',
@@ -201,7 +206,9 @@ function project(device: Device, pipeline: Json, run?: Json, expectedEpoch = epo
   const steps = nodes.map((node: Json) => ({ id: node.key, name: node.name,
     ...(Array.isArray(node.needs) ? { needs: [...node.needs] } : {}),
     ...(commands.has(node.key) ? { commandState: commands.get(node.key)!.status,
-      cancellationRequested: Boolean(commands.get(node.key)!.cancelRequestedAt) } : {}),
+      cancellationRequested: Boolean(commands.get(node.key)!.cancelRequestedAt),
+      ...(commands.get(node.key)!.status === 'pending' && waitText(commands.get(node.key)!.waitReason)
+        ? { waitReason: waitText(commands.get(node.key)!.waitReason) } : {}) } : {}),
     ...(node.employeeId ? { employeeId: node.employeeId } : {}), ...(node.platform ? { platform: node.platform } : {}),
     ...(node.manualApproval === true ? { manualApproval: true } : {}),
     ...(run && run.promotions?.[node.key]?.runId === run.id &&
@@ -220,6 +227,7 @@ function project(device: Device, pipeline: Json, run?: Json, expectedEpoch = epo
     ...(run.historicalOnly ? {historicalOnly: true, legacyHistoryComplete: run.legacyHistoryComplete === true,
       ...(typeof run.nativeRecordedStatus === 'string' ? {nativeRecordedStatus: run.nativeRecordedStatus.slice(0,128)} : {})} : {}),
     ...(run.cancelRequestedAt ? {cancelRequestedAt: run.cancelRequestedAt} : {}),
+    ...(run.status === 'waiting' && waitText(run.waitReason) ? {waitReason: waitText(run.waitReason)} : {}),
     createdAt: run.createdAt, startedAt: run.startedAt || null,
     completedAt: run.completedAt || null } : null;
   const savedAttempts = (run?.commands || []).flatMap((command: Json) =>
@@ -379,6 +387,8 @@ async function aggregate(options?: RefreshOptions) {
           ...((pipeline.configurationError || projected.configurationError) ? {configurationError:String(pipeline.configurationError || projected.configurationError).slice(0,2000)} : {}),
           available: !pipeline.currentRunUnavailable && !pipeline.configurationError && !projected.configurationError, reportedAt: pipeline.currentRunUnavailable ? null : new Date().toISOString(), intervalSeconds: 15,
           run: projected.run, attempts: projected.attempts, attemptsTruncated: false,
+          // With no open run this is the admission reason (for example low disk or a lane another run holds).
+          ...(pipeline.status === 'waiting' && waitText(pipeline.waitReason) ? {waitReason: waitText(pipeline.waitReason)} : {}),
           controlMode: 'configuration', management: { canManage: !pipeline.admissionHold && result.permissions?.manage === true, canCancelRun: !pipeline.admissionHold && result.permissions?.cancelRun === true,
             canCancelStep: !pipeline.admissionHold && result.permissions?.cancelStep === true, sourceCommit: pipeline.sourceCommit,
             gates: pipeline.gates || {}, revision: pipeline.gateRevision || 0,

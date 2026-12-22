@@ -4617,8 +4617,14 @@ const ensureRemoteDesktopHostWindow = async (baseUrl: string): Promise<void> => 
   const startup = (async () => {
   try {
     console.log('[RemoteDesktopWebRtc] Loading isolated host renderer', { hostUrl });
+    // Host readiness sometimes takes ~26 s with nothing recorded in between; these two
+    // marks say whether the page load or the React host's first poll is the slow part.
+    const loadStart = Date.now();
     await hostWindow.loadURL(hostUrl);
+    logStartupMilestone('remoteDesktopHostWindow_loaded', { durationMs: Date.now() - loadStart });
+    const bootStart = Date.now();
     const probe = await waitForRemoteDesktopHostRendererBoot(hostWindow);
+    logStartupMilestone('remoteDesktopHostWindow_booted', { durationMs: Date.now() - bootStart });
     if (remoteDesktopHostWindow !== hostWindow || hostWindow.isDestroyed())
       throw new Error('Original isolated WebRTC host window changed');
     console.log('[RemoteDesktopWebRtc] Isolated host renderer ready', probe);
