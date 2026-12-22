@@ -140,7 +140,7 @@ export function openDeviceChannel(
   };
 
   // receivedAt is when the socket delivered the message, so channel_queue shows any wait before work starts.
-  // This socket's proven sign-ins (Staging and Dev only; see channel-session-hold).
+  // This socket's proven sign-ins and recent authorization reads (see channel-session-hold).
   const sessionHold = createChannelSessionHold();
   const run = async (message: RequestMessage, receivedAt: number) => {
     const startedAt = Date.now();
@@ -168,7 +168,11 @@ export function openDeviceChannel(
         signal: controller.signal,
       } as RequestInit);
       carryClientEdgeLocation(upgrade, request);
-      const response = await runWithChannelSessionHold(sessionHold, () => dispatch(request));
+      // A change sent through this socket is checked fresh, and nothing read before it is reused after.
+      const changes = message.method !== 'GET' && message.method !== 'HEAD';
+      if (changes) sessionHold.clear();
+      const response = await runWithChannelSessionHold(sessionHold, () => dispatch(request))
+        .finally(() => { if (changes) sessionHold.clear(); });
       const dispatchedAt = Date.now();
       // An abort during dispatch predates the reader's abort listener. Dispose
       // even when the device ignored cancellation and returned a body late.
