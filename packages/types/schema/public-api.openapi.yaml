@@ -96,6 +96,7 @@ paths:
                   requestId: {type: string}
                   authorizationUrl: {type: string}
                   expiresAt: {type: string}
+                  userCode: {type: string, pattern: '^[0-9]{6}$', description: Show this code to the person; the sign-in page asks for it unless this browser started the request. Absent on older servers}
   /auth/native/browser-session:
     post:
       operationId: restoreBrowserAccountSession
@@ -222,7 +223,24 @@ paths:
       responses:
         '302': {description: Redirect to the configured provider; sets an encrypted HttpOnly transaction cookie}
         '400': {description: Invalid request or installation origin}
+        '200': {description: Confirmation page for a sign-in started by an app; asks for the code shown by that app}
         '403': {description: Provider is not enabled}
+    post:
+      operationId: post_auth_provider_start
+      summary: Confirm a sign-in started by an app with the code it shows
+      security: []
+      parameters:
+        - {name: providerId, in: path, required: true, schema: {type: string}}
+        - {name: native_request, in: query, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema: {type: object, required: [code], properties: {code: {type: string}}}
+      responses:
+        '302': {description: Redirect to the configured provider; sets an encrypted HttpOnly transaction cookie}
+        '400': {description: The code does not match or the request is invalid}
+        '403': {description: Another site submitted the form}
   /auth/providers/{providerId}/link:
     get:
       operationId: get_auth_provider_link
@@ -4447,17 +4465,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/GenericObject'
-    post:
-      operationId: post_api_users_me_remote_access
-      summary: POST /api/users/me/remote-access
-      description: Schema entry for POST /api/users/me/remote-access.
-      responses:
-        '200':
-          description: Success
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/GenericObject'
   /api/users/me/oauth/google/mailbox:
     post:
       operationId: post_api_users_me_oauth_google_mailbox
@@ -5139,17 +5146,6 @@ paths:
       operationId: get_me_remote_access
       summary: GET /me/remote-access
       description: Schema entry for GET /me/remote-access.
-      responses:
-        '200':
-          description: Success
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/GenericObject'
-    post:
-      operationId: post_me_remote_access
-      summary: POST /me/remote-access
-      description: Schema entry for POST /me/remote-access.
       responses:
         '200':
           description: Success

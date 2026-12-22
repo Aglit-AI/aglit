@@ -54,6 +54,9 @@ AGLIT_DEVICE_TRANSPORT = "private"
 # Retired standalone Mac record: historical purchase refresh only. New Mac purchases share mobile.
 APP_STORE_MAC_APP_ID = "6826745396"
 ENVIRONMENT = "production"
+# App Store and Google Play review sign-in stops working at this time. To extend it,
+# change the date and release the Public API. Without a valid date it is off.
+AGLIT_APP_REVIEW_LOGIN_EXPIRES_AT = "2027-03-31T23:59:59Z"
 # Google Analytics "Web App" property: server-side funnel events (sign_up,
 # computer_signed_in, computer_registered). Set the Measurement Protocol API
 # secret with `wrangler secret put GA_MEASUREMENT_PROTOCOL_SECRET`; unset = off.

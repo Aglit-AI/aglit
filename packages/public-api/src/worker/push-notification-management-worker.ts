@@ -201,6 +201,8 @@ const resolvePushPreferenceCategory = (
   }
 };
 
+const MAX_PUSH_DIAGNOSTIC_CHARS = 8 * 1024;
+
 const getAuthenticatedUser = (c: Context): AuthenticatedUserLike | undefined =>
   c.get('authenticatedUser') as AuthenticatedUserLike | undefined;
 
@@ -649,15 +651,22 @@ export const createPushNotificationManagementWorker = (
 ) => {
   const app = new Hono<{ Bindings: PushNotificationManagementBindings }>();
 
-  app.post('/me/push/diagnostic', async c => {
-    try {
-      const diagnostic = await c.req.json();
-      console.info('🔔 [Push Diagnostic]', JSON.stringify(diagnostic));
-      return c.json({ success: true, received: true });
-    } catch (error) {
-      console.error('❌ [Push Diagnostic] Error:', error);
-      return c.json({ success: false, error: 'Failed to process diagnostic' }, 500);
-    }
+  // A signed-in phone reports why push registration failed; the report only goes to the log.
+  app.post('/me/push/diagnostic', deps.requireAuth, async c => {
+    const userId = getAuthenticatedUser(c)?.id;
+    const refuse = (reason: string, status: 400 | 403 | 413) => {
+      console.warn('[Push Diagnostic] Report refused', { reason, status, userId });
+      return c.json({ success: false, error: reason }, status);
+    };
+    if (!userId) return refuse('account_required', 403);
+    if (Number(c.req.header('Content-Length') ?? 0) > MAX_PUSH_DIAGNOSTIC_CHARS) return refuse('diagnostic_too_large', 413);
+    const body = await c.req.text();
+    if (body.length > MAX_PUSH_DIAGNOSTIC_CHARS) return refuse('diagnostic_too_large', 413);
+    let diagnostic: unknown;
+    try { diagnostic = JSON.parse(body); } catch { return refuse('invalid_json', 400); }
+    if (!diagnostic || typeof diagnostic !== 'object' || Array.isArray(diagnostic)) return refuse('invalid_diagnostic', 400);
+    console.info('🔔 [Push Diagnostic]', userId, JSON.stringify(diagnostic));
+    return c.json({ success: true, received: true });
   });
 
   app.get('/me/push/webpush-config', deps.requireAuth, c => {

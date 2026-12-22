@@ -179,6 +179,7 @@ export interface RemoteChatEnv extends PrivateDeviceTransportEnv, RemoteDesktopT
   ALLOWED_TUNNEL_HOST_SUFFIXES?: string;
   AGLIT_APP_REVIEW_LOGIN_EMAILS?: string;
   AGLIT_APP_REVIEW_LOGIN_CODE?: string;
+  AGLIT_APP_REVIEW_LOGIN_EXPIRES_AT?: string;
   AGLIT_INVITE_QA_LOGIN_ACCOUNTS?: string;
 }
 

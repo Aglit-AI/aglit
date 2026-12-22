@@ -121,6 +121,24 @@ export const normalizeCompanyScopeDescriptor = (payload: {
   };
 };
 
+/** Scope ids only match when both are present; a missing id never grants a role. */
+const sameScopeId = (left: string | undefined, right: string | undefined): boolean =>
+  Boolean(left) && left === right;
+
+/** Team ids are chosen per organization, so a team is identified by both ids. */
+const sameTeam = (
+  membership: Pick<ScopeMembershipRecord, 'organizationId' | 'teamId'>,
+  target: { organizationId?: string; teamId?: string }
+): boolean =>
+  sameScopeId(membership.teamId, target.teamId) &&
+  sameScopeId(membership.organizationId, target.organizationId);
+
+const ADMIN_ROLE_SCOPE: Partial<Record<MemberRole, ScopeType>> = {
+  company_admin: 'company',
+  organization_admin: 'organization',
+  team_admin: 'team',
+};
+
 export const hasCompanyScopeAccess = (
   memberships: ScopeMembershipRecord[],
   scope: Pick<ScopeDescriptor, 'scopeType' | 'companyId' | 'organizationId' | 'teamId'>
@@ -159,12 +177,12 @@ export const hasCompanyScopeAccess = (
     if (
       membership.scopeType === 'organization' &&
       membership.role === 'organization_admin' &&
-      membership.organizationId === scope.organizationId
+      sameScopeId(membership.organizationId, scope.organizationId)
     ) {
       return true;
     }
 
-    if (membership.scopeType === 'team' && membership.teamId === scope.teamId) {
+    if (membership.scopeType === 'team' && sameTeam(membership, scope)) {
       return true;
     }
   }
@@ -199,7 +217,7 @@ export const resolveApprovalRoleForScope = (
     if (
       (requiredRole === 'organization_admin' || requiredRole === 'team_admin') &&
       membership.role === 'organization_admin' &&
-      membership.organizationId === scope.organizationId
+      sameScopeId(membership.organizationId, scope.organizationId)
     ) {
       return 'organization_admin';
     }
@@ -207,7 +225,7 @@ export const resolveApprovalRoleForScope = (
     if (
       requiredRole === 'team_admin' &&
       membership.role === 'team_admin' &&
-      membership.teamId === scope.teamId
+      sameTeam(membership, scope)
     ) {
       return 'team_admin';
     }
@@ -225,6 +243,9 @@ export const canManageScopedMembership = (
     role: MemberRole;
   }
 ): boolean => {
+  // An admin role is granted at its own scope only.
+  const roleScope = ADMIN_ROLE_SCOPE[target.role];
+  if (roleScope && target.scopeType && target.scopeType !== roleScope) return false;
   for (const membership of memberships) {
     if (normalizeCompanyDomain(membership.companyId) !== normalizeCompanyDomain(target.companyId)) {
       continue;
@@ -237,7 +258,7 @@ export const canManageScopedMembership = (
     if (
       membership.role === 'organization_admin' &&
       (target.role === 'team_admin' || target.role === 'member') &&
-      membership.organizationId === target.organizationId
+      sameScopeId(membership.organizationId, target.organizationId)
     ) {
       return true;
     }
@@ -245,7 +266,7 @@ export const canManageScopedMembership = (
     if (
       membership.role === 'team_admin' &&
       target.role === 'member' &&
-      membership.teamId === target.teamId
+      sameTeam(membership, target)
     ) {
       return true;
     }
@@ -278,9 +299,8 @@ export const canReviewJoinRequest = (
     }
     if (
       membership.role === 'team_admin' &&
-      membership.teamId &&
       request.scopeType === 'team' &&
-      request.scopeId === membership.teamId
+      sameTeam(membership, { organizationId: request.organizationId, teamId: request.scopeId })
     ) {
       return true;
     }
@@ -313,9 +333,8 @@ export const resolveJoinRequestApprovalRole = (
     }
     if (
       membership.role === 'team_admin' &&
-      membership.teamId &&
       request.scopeType === 'team' &&
-      request.scopeId === membership.teamId
+      sameTeam(membership, { organizationId: request.organizationId, teamId: request.scopeId })
     ) {
       return 'team_admin';
     }
@@ -448,14 +467,14 @@ export const hasAglitScopeAdminAccess = (
     if (
       requiredRole === 'organization_admin' &&
       membership.role === 'organization_admin' &&
-      membership.organizationId === scope.organizationId
+      sameScopeId(membership.organizationId, scope.organizationId)
     ) {
       return true;
     }
     if (
       requiredRole === 'team_admin' &&
       membership.role === 'team_admin' &&
-      membership.teamId === scope.teamId
+      sameScopeId(membership.teamId, scope.teamId)
     ) {
       return true;
     }

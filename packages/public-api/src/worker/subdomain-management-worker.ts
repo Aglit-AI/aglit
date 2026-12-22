@@ -403,7 +403,16 @@ const handleSubdomainRegistration = async (c: Context<{ Bindings: Env; Variables
     const managementService = c.get('managementService');
     const requestData = (await c.req.json()) as SubdomainRegistrationRequest;
     const tunnel = requestData.deviceTunnel;
+    const refuseDeviceRegistration = (reason: string, message: string) => {
+      console.warn('[SubdomainManagement] Computer registration refused', {
+        reason, status: 400, deviceId: tunnel?.deviceId, fingerprint: requestData.fingerprint,
+      });
+      return c.json(createErrorResponse('Bad Request', message), 400);
+    };
     if (!tunnel) {
+      // This path registers an enrolled computer; it never publishes a chat subdomain.
+      if (/\/register-device\/?$/.test(c.req.path))
+        return refuseDeviceRegistration('device_tunnel_missing', 'Device tunnel details are required.');
       // This route has no enrolled-device check, so the caller chooses the proxy target.
       // Allow only the quick-tunnel hosts the desktop creates; never an arbitrary origin.
       const tunnelUrl = requestData.mcpServerInfo?.tunnelUrl;
@@ -417,6 +426,10 @@ const handleSubdomainRegistration = async (c: Context<{ Bindings: Env; Variables
       const result = await managementService.register(requestData);
       return c.json(result, result.success ? 200 : 400);
     }
+
+    // The service assigns a computer's tunnel; the computer never supplies its address.
+    if (requestData.mcpServerInfo?.tunnelUrl)
+      return refuseDeviceRegistration('tunnel_url_not_allowed', 'A computer registration cannot set a tunnel URL.');
 
     const privateTransport = usesPrivateDeviceTransport(c.env);
     if (privateTransport && tunnel.private_transport_version !== 1) {

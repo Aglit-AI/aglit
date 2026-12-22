@@ -317,6 +317,8 @@ const PARENT_PUBLIC_API_ROUTES = [
   // Metadata-free installation discovery and browser-bound first-factor bootstrap.
   buildRouteMatcher('GET', /^\/auth\/providers$/),
   buildRouteMatcher('GET', /^\/auth\/providers\/[a-z][a-z0-9-]{0,47}\/(?:start|callback)$/),
+  // The code form for a sign-in started by an app; the handler requires the installation's own Origin.
+  buildRouteMatcher('POST', /^\/auth\/providers\/[a-z][a-z0-9-]{0,47}\/start$/),
   buildRouteMatcher('POST', /^\/auth\/native\/(?:start|exchange|browser-session)$/),
   // Apple's signed first-factor form POST cannot require an existing account session.
   buildRouteMatcher('POST', /^\/auth\/apple\/callback$/),
@@ -1295,6 +1297,25 @@ const sendDemoRequestNotificationEmail = async (env: Env, record: DemoRequestRec
   await sendGmailRawMessage(env, raw);
 };
 
+const DEMO_REQUESTS_PER_ADDRESS = 5;
+const DEMO_REQUEST_WINDOW_SECONDS = 60 * 60;
+
+/** Each request emails the team, so one address may send only a few an hour. */
+async function demoRequestLimitExceeded(c: any): Promise<boolean> {
+  const address = c.req.header('cf-connecting-ip')?.trim() ||
+    c.req.header('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
+  const addressHash = createHash('sha256').update(address).digest('hex').slice(0, 32);
+  const window = Math.floor(Date.now() / (DEMO_REQUEST_WINDOW_SECONDS * 1000));
+  const key = `demo-request-rate:${addressHash}:${window}`;
+  const count = (Number.parseInt((await c.env.DEMO_REQUESTS.get(key)) ?? '0', 10) || 0) + 1;
+  if (count > DEMO_REQUESTS_PER_ADDRESS) {
+    console.warn('[PublicApi] Demo request refused', { reason: 'address_limit', status: 429, addressHash });
+    return true;
+  }
+  await c.env.DEMO_REQUESTS.put(key, String(count), { expirationTtl: DEMO_REQUEST_WINDOW_SECONDS * 2 });
+  return false;
+}
+
 async function handleDemoRequest(c: any) {
   let payload: { email?: unknown; requestType?: unknown } | null = null;
   try {
@@ -1326,6 +1347,10 @@ async function handleDemoRequest(c: any) {
     );
   }
   const requestType = payload?.requestType === 'demo' ? 'demo' : 'whitelist';
+  if (await demoRequestLimitExceeded(c)) {
+    c.header('Retry-After', String(DEMO_REQUEST_WINDOW_SECONDS));
+    return c.json({ error: 'Too Many Requests', message: 'Too many requests. Please try again in an hour.' }, 429);
+  }
 
   const requestTimestamp = new Date().toISOString();
   const key = `demo-request:${requestType}:${normalizedEmail}`;
