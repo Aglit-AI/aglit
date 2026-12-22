@@ -34,70 +34,9 @@ export type BlogTopicEntry = {
   featuredSlugs: string[];
 };
 
-export const BLOG_AUTHOR = 'Shiki';
+export const BLOG_AUTHOR = 'Lucas';
 
 export const BLOG_POSTS: BlogPostEntry[] = [
-  {
-    slug: 'jepa-world-models',
-    title: 'What can JEPA learn to leave out?',
-    summary: 'Physics is humanity’s manually discovered world model. Could a machine learn which details matter by trying to predict what happens next?',
-    description: 'A bicycle pump and a missing receipt explain how Joint Embedding Predictive Architectures learn, why they can collapse and what an agent still needs to check.',
-    topic: 'secure-computer-agent',
-    targetKeywords: ['JEPA', 'world models', 'representation learning', 'computer use agents'],
-    relatedSlugs: ['secure-computer-agent-guide', 'browser-automation-security-checklist'],
-    publishedAt: '2026-12-16',
-    updatedAt: '2026-12-16',
-    readTime: '3 min read',
-    sections: [
-      {
-        heading: 'A theory of everything and a bicycle pump',
-        paragraphs: [
-          'Suppose someone handed you the exact laws of the universe. How would you use them to work out the pressure inside a bicycle pump?',
-          'I’d put my thumb over the outlet, push the handle halfway down and wait for the air to cool back to room temperature. If the seal holds and the trapped air takes up half its original volume, its absolute pressure roughly doubles.',
-          'That’s Boyle’s law. At a fixed temperature, for a fixed amount of ideal gas, pressure times volume stays constant. You can get a useful answer with a ruler and a little arithmetic. You never have to find out where any individual molecule went.',
-          'The part I keep coming back to is the wait. If you push quickly, the air heats up. Leave temperature out too soon and you get the wrong answer.',
-        ],
-      },
-      {
-        heading: 'Who gets to pick the variables?',
-        paragraphs: [
-          'Physicists worked out when it was safe to ignore the molecules. Now imagine giving a computer video of a pump and a pressure gauge. Cover the gauge in part of the video. What would the computer have to remember to predict the missing reading?',
-          'One approach is to ask it to draw the gauge. That makes it responsible for the glare on the glass, the scratches on the dial and the position of the needle. I care about one of those things a lot more than the others.',
-          'A Joint Embedding Predictive Architecture (JEPA) lets the model learn what to predict. One neural network turns the visible context into a list of numbers called an embedding. A predictor uses those numbers and the location of the missing region to guess its embedding. A target encoder gets to see the hidden content and supplies the answer during training.',
-          'I-JEPA does this with regions of images. V-JEPA extends the idea to blocks of video. A model can use clues on either side of a gap, so filling in a video and forecasting its future are different challenges.',
-        ],
-      },
-      {
-        heading: 'A perfect score for learning nothing',
-        paragraphs: [
-          'Here’s a simplified scoring rule. For each number in the embedding, square the difference between the prediction and the target. Add those squares together. A prediction of (3, 5) against a target of (3, 7) costs four points.',
-          'There’s a wonderfully bad solution. Have the encoder describe every scene as (0, 0). Have the predictor always guess (0, 0). Zero error, even if you swap the pump for a piano.',
-          'Researchers call this representation collapse. I-JEPA slows down changes to the target encoder by averaging the context encoder’s weights over time. It also prevents the prediction error from directly updating the target side. These choices help avoid collapse in practice. They give us no guarantee that the model will care about the needle.',
-        ],
-      },
-      {
-        heading: 'What changes when you can act?',
-        paragraphs: [
-          'If I’m holding the pump, I have a choice. Push the handle farther, wait a few seconds or take my thumb off the outlet. Now I want a prediction for each of those actions.',
-          'The action-conditioned version of V-JEPA 2 takes a step in that direction. Researchers trained it on robot interactions and used it to compare possible movements by how close their predicted outcomes came to a goal image in embedding space.',
-        ],
-      },
-      {
-        heading: 'The most important pixel on the screen',
-        paragraphs: [
-          'Here’s the version of this problem that interests me at Aglit. An agent clicks Place order. The page spins for thirty seconds, then the checkout form comes back. Should it click again?',
-          'Two very different things can produce that same screen. The request might never have reached the store. Or the store took the order and the confirmation got lost on its way back. Even a perfect prediction of the next screenshot could leave you buying two bicycles.',
-          'I’d want the agent to check the order history first. A tiny order number there could change its next move. Thousands of pixels of spinning animation wouldn’t.',
-          'That’s my test for a useful world model. When two situations look alike but call for different actions, can it tell them apart? And when it can’t, does it know where to look?',
-        ],
-        links: [
-          { label: 'I-JEPA — Self-Supervised Learning from Images with a Joint-Embedding Predictive Architecture', url: 'https://arxiv.org/abs/2301.08243' },
-          { label: 'V-JEPA — Revisiting Feature Prediction for Learning Visual Representations from Video', url: 'https://arxiv.org/abs/2404.08471' },
-          { label: 'V-JEPA 2 — Self-Supervised Video Models Enable Understanding, Prediction and Planning', url: 'https://arxiv.org/abs/2506.09985' },
-        ],
-      },
-    ],
-  },
   {
     slug: 'claude-gemini-codex-handoff',
     title: 'What happens when Claude, Gemini, and Codex hand off work to each other?',
