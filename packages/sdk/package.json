@@ -53,7 +53,7 @@
     "tool-builder",
     "automation"
   ],
-  "homepage": "https://github.com/Aglit-AI/monorepo/tree/main/packages/sdk",
+  "homepage": "https://github.com/Aglit-AI/monorepo/tree/master/packages/sdk",
   "bugs": {
     "url": "https://github.com/Aglit-AI/monorepo/issues"
   },
