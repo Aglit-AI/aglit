@@ -11,7 +11,7 @@ export type StreamCollaborationState = {
 export type StreamControlRevoked = {
   type: 'inputControlRevoked'; protocolVersion: 2; viewerSessionId: string; takenByEmail?: string; sentAt: number;
 };
-type Member = StreamViewer & { send(value: StreamCollaborationState | VoiceEvent | StreamControlRevoked): void; seenAt: number };
+type Member = StreamViewer & { send(value: StreamCollaborationState | VoiceEvent | StreamControlRevoked): void; seenAt: number; away?: boolean };
 const point = (value: unknown): value is StreamPoint => Boolean(value && typeof value === 'object' &&
   ['x', 'y'].every(key => { const n = (value as Record<string, unknown>)[key];
     return typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= 1; }));
@@ -31,7 +31,28 @@ export class StreamCollaborationRoom {
   join(id: string, email: string | undefined, send: Member['send']) {
     this.members.set(id, { id, email: email?.trim().toLowerCase() || null, point: null, send, seenAt: Date.now() });
     this.ownerId ??= id;
+    this.handOffFromAwayOwner();
     this.broadcast();
+  }
+  /**
+   * A dropped connection stays in the room while it may still recover. Until then it must not
+   * keep control from the same person's new connection, which would ignore all their input.
+   */
+  setAway(id: string, away: boolean) {
+    const member = this.members.get(id);
+    if (!member || Boolean(member.away) === away) return;
+    member.away = away;
+    if (this.handOffFromAwayOwner()) this.broadcast();
+  }
+  /** Same account only: another account still has to take control explicitly. */
+  private handOffFromAwayOwner(): boolean {
+    const owner = this.ownerId ? this.members.get(this.ownerId) : undefined;
+    if (!owner?.away || !owner.email) return false;
+    const next = [...this.members.values()].reverse()
+      .find(member => !member.away && member.email === owner.email);
+    if (!next) return false;
+    this.ownerId = next.id;
+    return true;
   }
   leave(id: string) {
     this.voice.leave(id);

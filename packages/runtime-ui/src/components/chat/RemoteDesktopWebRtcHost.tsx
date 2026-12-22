@@ -3657,13 +3657,17 @@ export function RemoteDesktopWebRtcHostProvider({
             closeFallback?.();
           }
         };
+        const setViewerAway = (away: boolean) =>
+          collaborationRoomsRef.current.get(collaborationTargetKey(request))?.setAway(request.webrtcSessionId, away);
         const markDisconnectedGraceStarted = () => {
           if (connection.disconnectedAt == null) {
             connection.disconnectedAt = Date.now();
           }
+          setViewerAway(true);
         };
         const clearDisconnectedGrace = () => {
           connection.disconnectedAt = null;
+          setViewerAway(false);
           if (disconnectedCleanupTimer != null) {
             window.clearTimeout(disconnectedCleanupTimer);
             disconnectedCleanupTimer = null;
