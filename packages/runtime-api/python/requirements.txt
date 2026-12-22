@@ -642,9 +642,9 @@ fastuuid==0.14.0 \
     --hash=sha256:f54d5b36c56a2d5e1a31e73b950b28a0d83eb0c37b91d10408875a5a29494bad \
     --hash=sha256:f74631b8322d2780ebcf2d2d75d58045c3e9378625ec51865fe0b5620800c39d
     # via litellm
-filelock==3.32.7 \
-    --hash=sha256:37b8a3d9811b0f9aef7e5ec5c71bb320de52df51e6ca9bcd6f5ad81187660da7 \
-    --hash=sha256:65ff0d0190ea42038b32bda4b77834fb05be2cad4c5b9b01aa4dfb3614536e52
+filelock==4.3.0 \
+    --hash=sha256:143407310acf479e82d88068e3b9a6486f45fb410c0ed8729fe7359eaabeb6f1 \
+    --hash=sha256:f933f39f7e01249a4a49b9abab30edc6d4b874624c3de5dd0b0d137aa8adb979
     # via
     #   huggingface-hub
     #   litellm
@@ -1003,15 +1003,15 @@ jsonschema-specifications==2025.9.1 \
     --hash=sha256:98802fee3a11ee76ecaca44429fda8a41bff98b00a0f2838151b113f210cc6fe \
     --hash=sha256:b540987f239e745613c7a9176f3edb72b832a4ac465cf02712288397832b5e8d
     # via jsonschema
-litellm==1.106.6 \
-    --hash=sha256:42ce43ffb0161c9a844e8b0cd02a8796d0423b11d84fe304bff925378ca55085 \
-    --hash=sha256:8bf6d33b5ca32a5fc6858784b64c82e7f3bfab462d571d7d0def5596c3e1acc3 \
-    --hash=sha256:a2876545a652de5070fa5905849b479cee977680b0616b603a6ab21fd5599524 \
-    --hash=sha256:a51f2a7317ab9cb1ef01a93c619f3c7ff69fe1fe13a59b409d0130748b5d8af9 \
-    --hash=sha256:ac74f9ff9faae1a424dc7be873b80ccf1cea1681a9f4dac03bac068ae3a8d8b0 \
-    --hash=sha256:af0b6f4a3df53194b74188a972f103f41ee5ed86afeefc7d9a1ea40156cc0f2e \
-    --hash=sha256:ec3cae6c87971657c9ae905b6d23aef456e979c8848f22bbc5096a31e1a1da4d \
-    --hash=sha256:f3398d8c21ac9fe851f1788a2d811af7f369fb485d775a25a9b3f517b0b3e88b
+litellm==1.106.12 \
+    --hash=sha256:0174b70e29ff9e072a4b255145afd142b1a07517d2509eb351a5569ad6a2910b \
+    --hash=sha256:11dffd4fe2691ce6d51eaf7860a1a790856b5f92910fbf0d592816c707f3c62f \
+    --hash=sha256:3baf90eecb4bd63a23eecc474c3ebb7dbcbe4243d459480d96d47805a46cdbda \
+    --hash=sha256:88417ed79127f6b4df93b884aa655962b197e46c316e0a2292d3795cd33ccb64 \
+    --hash=sha256:9d0450128108de80e1f433f65bebd8d502291bb4d15abf3ace5e857327118538 \
+    --hash=sha256:b10a1ac9a756eb28b58f75ec57c55867e07ff24130c5e5e9d55ab9663527bb2a \
+    --hash=sha256:b633c99425b84721f82e661f623432d87361092c4520aebbe97e999291fe3a00 \
+    --hash=sha256:cadeb9fa358d4e8ba08343557c26d7b302ff30e3d2485efa179dd15d17b7e47f
     # via -r packages/runtime-api/python/requirements.in
 markupsafe==3.0.4 \
     --hash=sha256:007e1ffd9bf65bb6ee96df7b258fc632a4868dd5566037986c64781f35a36e98 \

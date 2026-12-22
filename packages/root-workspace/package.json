@@ -64,7 +64,7 @@
     "@aglit-ai/types": "workspace:*",
     "@aglit-ai/sdk": "workspace:*",
     "adm-zip": "^0.6.1",
-    "fast-xml-parser": "^5.11.2"
+    "fast-xml-parser": "^5.12.1"
   },
   "scripts": {
     "build:tools": "node --experimental-strip-types ../../scripts/tools/generate-action-tool-types.ts && node --experimental-strip-types scripts/sync-generated-shared-runtime.ts && node --experimental-strip-types ../../scripts/sync/sync-action-tools.ts",

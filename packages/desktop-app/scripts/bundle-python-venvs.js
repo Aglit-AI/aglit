@@ -615,7 +615,7 @@ async function compressVenvAsync(venvName, platform) {
   }
   if (venvName === 'litellm') {
     const python = getVenvPythonCandidates(venvPath, platform).find(candidate => fs.existsSync(candidate));
-    const result = spawnSync(python, ['-I', '-c', "import importlib.metadata as m; assert m.version('litellm') == '1.106.6'; assert m.version('mcp') == '2.3.0'"],
+    const result = spawnSync(python, ['-I', '-c', "import importlib.metadata as m; assert m.version('litellm') == '1.106.12'; assert m.version('mcp') == '2.3.0'"],
       { timeout: 10000, stdio: 'ignore', windowsHide: true });
     if (result.status !== 0) throw new Error('The model inference venv does not match the pinned SDK dependencies');
   }

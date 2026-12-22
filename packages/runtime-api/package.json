@@ -271,7 +271,7 @@
     "@aglit-ai/types": "workspace:*",
     "@firebase/webchannel-wrapper": "1.0.5",
     "@roamhq/wrtc": "0.10.0",
-    "ws": "8.21.0"
+    "ws": "8.23.0"
   },
   "scripts": {
     "build:node": "tsc -p tsconfig.node.json",
