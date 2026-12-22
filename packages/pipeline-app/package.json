@@ -93,8 +93,6 @@
     "@aglit-ai/root-workspace": "workspace:*",
     "@aglit-ai/types": "workspace:*",
     "@aglit-ai/sdk": "workspace:*",
-    "adm-zip": "^0.6.1",
-    "fast-xml-parser": "^5.12.1",
     "@aglit-ai/public-api-client": "workspace:*",
     "@aglit-ai/shared-ui": "workspace:*",
     "yaml": "2.9.1",
@@ -102,7 +100,6 @@
   },
   "devDependencies": {
     "typescript": "^5.9.3",
-    "@types/adm-zip": "^0.5.5",
     "@types/node": "^20.0.0",
     "chokidar": "^3.5.3",
     "esbuild": "0.28.1"
