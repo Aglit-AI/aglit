@@ -519,6 +519,36 @@ function createDevicePipelineService(options = {}) {
     }
     return null;
   }
+  // The tracked branch head when the branch no longer contains this run's commit,
+  // else null. Only git's own answers count: merge-base exit 1 (both commits
+  // known, not an ancestor), or exit 128 with the commit object gone (cat-file
+  // exit 1) while the head resolves. Any other failure proves nothing and keeps
+  // the run. Asked at most every 30 s per run, the repository poll interval.
+  const branchContainment=new Map();
+  async function sourceLeftBranch(value,run){
+    const known=branchContainment.get(run.id),at=Date.now();
+    if(known&&at>=known.at&&at-known.at<30000)return known.head;
+    const settings={timeout:15000,maxBuffer:4096,env:{...pipelineGitEnvironment(process.env),GIT_NO_LAZY_FETCH:'1'}};
+    let head=null;
+    try{
+      // Inside the try: a missing repository record must not throw out of
+      // advanceRun and stop this pipeline's other runs from advancing.
+      const record=repo(value.repositoryId),tracked=record.directory?'refs/remotes/origin/'+record.branch:'refs/heads/'+record.branch;
+      const tip=(await git(record,['rev-parse','--verify','--quiet',tracked+'^{commit}'],settings)).trim();
+      let left=false;
+      if(commitId(tip)&&commitId(run.sourceCommit))try{await git(record,['merge-base','--is-ancestor',run.sourceCommit,tip],settings);}
+      catch(error){
+        if(error?.code===1)left=true;
+        else if(error?.code===128)try{await git(record,['cat-file','-e',run.sourceCommit],settings);}catch(missing){if(missing?.code===1)left=true;}
+      }
+      // A shallow repository (possible for a registered directory) cuts history,
+      // so an ancestor below the cut looks absent or unrelated: it proves nothing.
+      if(left&&(await git(record,['rev-parse','--is-shallow-repository'],settings)).trim()==='false')head=tip;
+    }catch{/* The branch head or repository cannot be read: unknown, so the run is kept. */}
+    if(branchContainment.size>=256)branchContainment.delete(branchContainment.keys().next().value);
+    branchContainment.delete(run.id);branchContainment.set(run.id,{at,head});
+    return head;
+  }
   async function prepareBuildSource(record,directory,sourceCommit,sourcePaths,identity,assertTargetReusable=async()=>{}){
     const reusable=require('./pipeline-build-source.cjs');
     const result=await reusable.prepareBuildSource({repository:record.directory||repositoryPath(record),directory,sourceCommit,sourcePaths,owner:identity,
@@ -1479,6 +1509,37 @@ function createDevicePipelineService(options = {}) {
       saveRun(run);
       save();
       return;
+    }
+    // The branch was rewritten or reset and no longer contains this run's commit
+    // (master, 2026-12-21: every runner refused three such runs for hours, and
+    // each held back the current commit). Runners admit only commits on the
+    // branch and a deploy request refuses them too, so no step can start again.
+    // Fence unstarted steps and retries, let admitted work close, then close the
+    // run as superseded. A requested deployment keeps its own admission rules
+    // (a Staging snapshot is deliberately off the branch).
+    const leftBranchHead=run.deployment||run.imported||run.historicalOnly?null:await sourceLeftBranch(value,run);
+    if(leftBranchHead){
+      const branch=repo(value.repositoryId).branch,reason='Superseded: commit '+run.sourceCommit.slice(0,12)+' is no longer on '+branch;
+      for(const command of run.commands){
+        delete command.retryAt;
+        if(command.status==='pending'&&!unsettled(command)){
+          command.status='skipped';command.reason=reason;
+          for(const key of ['capacityRetryAt','waitReason','notAdmitted'])delete command[key];
+        }
+      }
+      if(!run.sourceLeftBranch){
+        run.sourceLeftBranch={at:now(),branch,branchHead:leftBranchHead};
+        console.warn('[Pipelines] closing a run whose commit is no longer on its branch',{pipelineId:value.id,pipeline:String(value.name||'').slice(0,80),
+          runId:run.id,sourceCommit:run.sourceCommit,branch,branchHead:leftBranchHead,
+          skipped:run.commands.filter(command=>command.reason===reason).map(command=>command.id).slice(0,32)});
+      }
+      if(run.commands.some(unsettled)){
+        run.status='waiting';run.waitReason='Commit is no longer on '+branch+'; waiting for admitted work to close';
+      }else{
+        if(!run.completedAt){run.status=run.commands.every(command=>command.status==='succeeded')?'succeeded':'superseded';run.completedAt=now();}
+        closeRun(value,run);
+      }
+      saveRun(run);save();return;
     }
     // Latest wins per stage. Once a newer commit has reached a stage (it is
     // running, finished, or waiting there with its predecessors done), an older

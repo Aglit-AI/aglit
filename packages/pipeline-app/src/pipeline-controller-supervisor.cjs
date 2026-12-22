@@ -95,6 +95,28 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
  };
  const selection=nativeMetadata?.selection||createControllerSelection(selectionFile);
  const persist=(value,expected)=>selection.write(value,expected);
+ // The resident host has no console, so a selection it replaces or cannot
+ // replace is written once per distinct line to the worker log beside the state.
+ const noted=new Set();
+ function note(message){
+  if(noted.has(message))return;
+  if(noted.size>=64)noted.clear();
+  noted.add(message);
+  try{const log=workerLog(stateRoot);try{fs.writeSync(log,'[Pipelines] '+new Date().toISOString()+' '+message+'\n');}finally{fs.closeSync(log);}}catch{/* The log is advisory. */}
+ }
+ const selectedEntryRemoved=selected=>{
+  const root=selected.candidate?.root,entry=selected.candidate?.manifest?.entry;
+  return typeof root==='string'&&path.isAbsolute(root)&&typeof entry==='string'&&!fs.lstatSync(path.join(root,entry),{throwIfNoEntry:false});
+ };
+ async function occurrenceAlive(occurrence){
+  if(!Number.isSafeInteger(occurrence?.pid)||occurrence.pid<2||typeof occurrence.birth!=='string')return false;
+  const birth=(nativeMetadata?await nativeMetadata.identity(occurrence.pid):nativeProcessIdentity(occurrence.pid))?.birth;
+  if(typeof birth==='string')return birth===occurrence.birth;
+  // Windows reports no birth only for an exited process. Elsewhere it also
+  // means the lookup failed (a busy computer), so only a missing process counts.
+  if(process.platform==='win32')return false;
+  try{process.kill(occurrence.pid,0);return true;}catch(cause){return cause.code!=='ESRCH';}
+ }
 
  async function open(candidate,handoff,activation){
   const custody=holdGenerationFiles?await holdGenerationFiles(candidate):undefined;
@@ -411,6 +433,33 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
    // was removed, open the admitted candidate against that same handoff.
    const closedCandidateWasRemoved=selected.phase==='closed'&&receipt&&candidate&&
     !fs.lstatSync(selected.candidate.root,{throwIfNoEntry:false});
+   // A ready selection can outlive its runtime: an update removes the folder,
+   // and the host running from it stops itself before it can close the worker.
+   // Reopening that worker then fails on every attempt, so the computer ran no
+   // controller and refused every step sent to it (Agle, 2026-12-21, selection
+   // still on 5.0.26652). Once the recorded worker has exited, activate the
+   // installed candidate over the same catalog, as a first adoption does: the
+   // new worker takes the catalog's exclusive lease and reattaches every owner.
+   if(!relocation&&selected.phase==='ready'&&candidate&&path.resolve(candidate.root)!==path.resolve(selected.candidate.root)&&selectedEntryRemoved(selected)){
+    const ids='activation '+activation.id+', recorded worker pid '+selected.occurrence?.pid+', removed '+selected.candidate.root+
+     ' (source '+String(selected.candidate.manifest?.sourceCommit).slice(0,12)+'), installed '+candidate.root+' (source '+String(candidate.manifest?.sourceCommit).slice(0,12)+')';
+    if(await occurrenceAlive(selected.occurrence)){
+     note('Saved controller selection points at a removed runtime, but its worker is still running; waiting for it to exit: '+ids);
+     throw error();
+    }
+    note('Saved controller selection points at a removed runtime; activating the installed controller over the same catalog: '+ids);
+    try{
+     const next=await open(candidate);
+     const actual=await activateConfirmed(candidate,next,undefined,undefined,{selectionBytes:Buffer.from(JSON.stringify(selected)),record(){},
+      assertCurrent(){if(!selectedEntryRemoved(selected))throw Error('Saved controller runtime reappeared before it was replaced');}});
+     active=next;phase='active';
+     note('Installed controller is active after its saved runtime was removed: worker pid '+next.child.pid+', '+ids);
+     return actual;
+    }catch(cause){
+     note('Installed controller could not replace the removed saved runtime ('+String(cause?.cause?.message||cause?.message||cause).slice(0,300)+'): '+ids);
+     throw cause;
+    }
+   }
    const restored=relocation?.candidate||(closedCandidateWasRemoved?candidate:selected.candidate);
    try{const next=await open(restored,receipt);
    const actual=await activateConfirmed(restored,next,receipt,activation,relocation);active=next;phase='active';return actual;}finally{await relocation?.close?.();}

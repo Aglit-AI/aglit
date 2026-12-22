@@ -86,6 +86,17 @@ let runtime: Service | undefined;
 let closing: Promise<void> | undefined;
 let stopped = false;
 let startRetry: ReturnType<typeof setTimeout> | undefined;
+/** Start-up attempts that failed in a row. This retry asked the controller to adopt every five
+ * seconds for as long as it could not: on a controller whose worker waits for running steps before
+ * a handoff, each attempt opened and cancelled a drain and asked about every owner (Mike,
+ * 2026-12-22, all day). Five seconds for the first six failures, then double up to one minute. */
+let startFailures = 0;
+function scheduleStartRetry(): void {
+  startFailures++;
+  const delay = Math.min(60_000, 5000 * 2 ** Math.max(0, startFailures - 6));
+  startRetry = setTimeout(() => { startRetry = undefined; startDevicePipelineRuntime(); }, delay);
+  startRetry.unref();
+}
 /** Source development has its own real scheduler and durable store. It never
  * adopts the installed controller, release ownership or cross-device grants. */
 let sourceDevelopmentRuntime = false;
@@ -292,25 +303,19 @@ export function startDevicePipelineRuntime(): void {
   try {
     const service = getDevicePipelineRuntime();
     service.start();
-    if (sourceDevelopmentRuntime) return;
+    if (sourceDevelopmentRuntime) { startFailures = 0; return; }
     void residentController!.tick().then(() => retireLegacyAdmissionHolds(service)).then(() => {
       startupFailures.clear();
+      startFailures = 0;
     }).catch(error => {
       reportStartupFailure('[Pipelines] Unable to retire automatic migration hold', error);
-      if (!stopped && !closing && !startRetry) {
-        startRetry = setTimeout(() => { startRetry = undefined; startDevicePipelineRuntime(); }, 5000);
-        startRetry.unref();
-      }
+      if (!stopped && !closing && !startRetry) scheduleStartRetry();
     });
   } catch (error) {
     reportStartupFailure('[Pipelines] Controller startup deferred', error);
     // A previous API generation may still hold the durable scheduler lease.
     // Its pipeline ownership must not prevent the rest of the API from starting.
-    startRetry = setTimeout(() => {
-      startRetry = undefined;
-      startDevicePipelineRuntime();
-    }, 5000);
-    startRetry.unref();
+    scheduleStartRetry();
   }
 }
 
@@ -408,6 +413,7 @@ export async function closeDevicePipelineRuntime(): Promise<void> {
   void import('../provider/dev-swarm-setup').then(module => module.stopDevSwarmAutomation()).catch(() => undefined);
   clearTimeout(startRetry);
   startRetry = undefined;
+  startFailures = 0;
   const service = runtime;
   closing = (async () => {
     if (service) await service.close();
