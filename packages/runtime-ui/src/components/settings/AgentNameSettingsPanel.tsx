@@ -13,7 +13,28 @@ export function AgentNameSettingsPanel({ employeeId, name, voiceGender, onSaved 
   const agentSettingsAction = useAgentSettingsAction();
   const targetDeviceId = useAgentSettingsDeviceId();
   const [draft, setDraft] = useState(name);
-  const [gender, setGender] = useState<'female' | 'male'>(normalizeVoiceGender(voiceGender) ?? 'female');
+  // The phone and web console's employee record is public metadata and carries no voice.
+  // Read it through the settings action, and never show or save a guess in its place.
+  const providedGender = normalizeVoiceGender(voiceGender);
+  const [loadedGender, setLoadedGender] = useState<'female' | 'male'>();
+  const [chosenGender, setChosenGender] = useState<'female' | 'male'>();
+  const [voiceLoadFailed, setVoiceLoadFailed] = useState(false);
+  const [voiceLoadAttempt, setVoiceLoadAttempt] = useState(0);
+  const savedGender = providedGender ?? loadedGender;
+  const gender = chosenGender ?? savedGender;
+  useEffect(() => {
+    if (providedGender !== undefined) return;
+    let cancelled = false;
+    setVoiceLoadFailed(false);
+    agentSettingsAction('name', employeeId).then(result => {
+      if (!cancelled) setLoadedGender(normalizeVoiceGender(result.voiceGender) ?? 'female');
+    }).catch(failure => {
+      if (cancelled) return;
+      console.warn('[EmployeeSettings] could not load voice', { employeeId, deviceId: targetDeviceId, reason: failure instanceof Error ? failure.message : String(failure) });
+      setVoiceLoadFailed(true);
+    });
+    return () => { cancelled = true; };
+  }, [agentSettingsAction, employeeId, providedGender, targetDeviceId, voiceLoadAttempt]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -24,9 +45,9 @@ export function AgentNameSettingsPanel({ employeeId, name, voiceGender, onSaved 
     const controller = new AbortController(); pending.current = controller;
     setSaving(true); setError(null); setSaved(false);
     try {
-      const result = await agentSettingsAction('name',employeeId,{name:draft.trim(),voice_gender:gender});
+      const result = await agentSettingsAction('name',employeeId,{name:draft.trim(),...(gender ? {voice_gender:gender} : {})});
       if (controller.signal.aborted) return;
-      if (result.voiceGender !== gender) throw new Error('Saved voice gender could not be verified.');
+      if (gender && result.voiceGender !== gender) throw new Error('Saved voice gender could not be verified.');
       onSaved(result.name,result.voiceGender);
       if (!targetDeviceId && (isPrivateNativeRuntimeView() || !getRemoteRuntime().enabled)) useAgentStore.getState().renameAgent(employeeId, result.name);
       setDraft(result.name); setSaved(true);
@@ -47,14 +68,18 @@ export function AgentNameSettingsPanel({ employeeId, name, voiceGender, onSaved 
       <div className="flex gap-4">
         {(['female', 'male'] as const).map(value => <label key={value} className="flex items-center gap-2 text-sm">
           <input type="radio" name="voice-gender" value={value} checked={gender === value}
-            onChange={() => { setGender(value); setSaved(false); }} />
+            onChange={() => { setChosenGender(value); setSaved(false); }} />
           {value === 'female' ? 'Female' : 'Male'}
         </label>)}
       </div>
+      {savedGender === undefined && !voiceLoadFailed && <p role="status" className="text-sm text-neutral-500">Loading voice…</p>}
+      {savedGender === undefined && voiceLoadFailed && <p role="alert" className="text-sm text-red-700">
+        Voice unavailable. <button type="button" className="underline" onClick={() => setVoiceLoadAttempt(value => value + 1)}>Try again</button>
+      </p>}
     </fieldset>
     {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
     {saved && <p role="status" className="text-sm text-neutral-600">Name and voice saved.</p>}
-    <button type="submit" className={customerSetupPrimaryButton} disabled={saving || !draft.trim() || draft.trim() === name && gender === (normalizeVoiceGender(voiceGender) ?? 'female')}>
+    <button type="submit" className={customerSetupPrimaryButton} disabled={saving || !draft.trim() || draft.trim() === name && gender === savedGender}>
       {saving ? 'Saving…' : 'Save'}
     </button>
   </form>;
