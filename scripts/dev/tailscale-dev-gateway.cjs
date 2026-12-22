@@ -130,7 +130,7 @@ function routesToDevWebsite(request, url) {
   return (
     (pathname === '/' || pathname === '/index.html') && !searchParams.has('settings') ||
     /^\/(?:download|security|privacy|terms|docs|blog(?:\/[^.]*)?|mobile\/open|subscription-success|subscription-cancelled)\/?$/.test(pathname) ||
-    /^\/(?:product-previews\/[^/]+\.webp|favicon\.(?:ico|png)|logo(?:-icon(?:-white)?)?\.png|aglit-(?:splash-screen\.mp4|web-push-sw\.js)|robots\.txt|llms\.txt|sitemap\.xml)$/.test(pathname)
+    /^\/(?:favicon\.(?:ico|png)|logo(?:-icon(?:-white)?)?\.png|aglit-(?:splash-screen\.mp4|web-push-sw\.js)|robots\.txt|llms\.txt|sitemap\.xml)$/.test(pathname)
   );
 }
 

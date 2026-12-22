@@ -32,9 +32,11 @@ Verify that the PNG dimensions are `width × scale` and `height × scale`. This 
 
 Chrome does not inject the native WebView flag. At tablet widths a dialog may show a desktop backdrop that the native app does not have. Use actual native capture or existing fullscreen controls when the responsive view misrepresents the intended screen. Do not inject flags, mutate styles, or add a fake status bar. Native Mac/Windows scenes use the real app through its original host's supported UI connection.
 
-Crop useful content only after a privacy audit. Preserve the original capture and crop coordinates. Show enough context for the feature being claimed; in particular, retain the actual stream/panes in stream and multiple-chat scenes. Capture each platform independently; never stretch an iPhone image into a tablet or desktop layout. Inspect visible content and public copy for staging labels such as “Demo data,” “Sample,” “Test,” or “QA”; prefer revising owned app content and recapturing. Explicitly authorized image edits follow [Art direction and repairs](art-direction.md), with original and edited sources recorded separately. The artwork helper frames the selected source and does not perform raster repairs.
+Crop useful content only after a privacy audit. Preserve the original capture and crop coordinates. Show enough context for the feature being claimed; in particular, retain the actual stream/panes in stream and multiple-chat scenes. Capture each platform independently; never stretch an iPhone image into a tablet or desktop layout. Inspect visible content and public copy for staging labels such as “Demo data,” “Sample,” “Test,” or “QA”; revise owned app content and capture again. The app pixels are never edited ([Art direction](art-direction.md)).
 
 ## Reusable renderer and descriptions
+
+For the catalogued pack use `packages/store-screenshots/scripts/frame.cjs`. The helper below is for one-off review packs outside Git.
 
 `scripts/prepare-artwork.py` copies already-audited screenshots into a fresh outside-Git directory and writes reproducible HTML compositions, a contact sheet page, descriptions and a provenance manifest. It does not control the product or invent completed capture/upload states. Example input:
 

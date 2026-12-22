@@ -1,5 +1,6 @@
 'use strict';
 // Dependency-free admission: inspect only catalogued public artwork, never user data.
+// Every store image names the real app capture it frames; an image without one is refused.
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
@@ -42,7 +43,7 @@ function dimensions(group, width, height, colorType) {
 function prepareScreenshotPack() {
   const catalog = JSON.parse(read('catalog.json', 128 * 1024));
   record(catalog, ['version', 'artworkKind', 'targets'], 'catalog');
-  if (catalog.version !== 1 || catalog.artworkKind !== 'edited-shared-ui-marketing' || !Array.isArray(catalog.targets) || !catalog.targets.length || catalog.targets.length > 32)
+  if (catalog.version !== 1 || catalog.artworkKind !== 'framed-real-captures' || !Array.isArray(catalog.targets) || !catalog.targets.length || catalog.targets.length > 32)
     throw Error('Invalid screenshot catalog version or targets');
   const ids = new Set(), destinations = new Set(), images = new Map();
   const targets = catalog.targets.map(target => {
@@ -59,7 +60,8 @@ function prepareScreenshotPack() {
     if (!Array.isArray(target.images) || !target.images.length || target.images.length > 10) throw Error('Expected one to ten ordered screenshots');
     const files = new Set(), hashes = new Set();
     const ordered = target.images.map(image => {
-      record(image, ['file', 'caption', 'web', 'storeFile'], 'image');
+      record(image, ['file', 'capture', 'captureSha256', 'headline', 'caption', 'web'], 'image');
+      text(image.headline, 80, 'headline');
       text(image.caption, 200, 'caption');
       if (typeof image.file !== 'string' || !image.file.endsWith('.png') || files.has(image.file)) throw Error('Duplicate or invalid screenshot PNG');
       files.add(image.file);
@@ -74,22 +76,22 @@ function prepareScreenshotPack() {
         images.set(file, info);
         return info;
       }
-      let info = pngInfo(image.file);
+      const capture = image.capture;
+      if (typeof capture !== 'string' || !/^captures\/.+\.png$/.test(capture)) throw Error('Store image needs a real app capture: ' + image.file);
+      if (pngInfo(capture).sha256 !== image.captureSha256) throw Error('Stale app capture: ' + capture);
       if (image.web !== undefined) {
         record(image.web, ['file', 'sourceSha256'], 'web preview');
-        if (image.web.sourceSha256 !== info.sha256 || typeof image.web.file !== 'string' || image.web.file !== image.file.replace(/\.png$/, '.webp'))
-          throw Error('Stale or invalid web preview source: ' + image.file);
+        if (image.web.sourceSha256 !== image.captureSha256 || image.web.file !== capture.replace(/\.png$/, '.webp'))
+          throw Error('Stale or invalid web preview source: ' + capture);
         const bytes = read(image.web.file, 5 * 1024 * 1024);
         if (bytes.length < 20 || bytes.toString('ascii', 0, 4) !== 'RIFF' || bytes.toString('ascii', 8, 12) !== 'WEBP')
           throw Error('Invalid WebP preview: ' + image.web.file);
       }
-      const storeFile = image.storeFile === undefined ? image.file : image.storeFile;
-      if (typeof storeFile !== 'string' || !storeFile.endsWith('.png')) throw Error('Invalid store PNG');
-      info = pngInfo(storeFile);
+      const info = pngInfo(image.file);
       if (hashes.has(info.sha256)) throw Error('Duplicate screenshot content in group: ' + target.group);
       hashes.add(info.sha256);
       if (!dimensions(target.group, info.width, info.height, info.colorType)) throw Error('Image dimensions/alpha do not match group: ' + image.file);
-      return {file: storeFile, caption: image.caption, ...info};
+      return {file: image.file, headline: image.headline, caption: image.caption, ...info};
     });
     const value = {...target, images: ordered};
     return {...value, digest: hash(JSON.stringify(value))};
