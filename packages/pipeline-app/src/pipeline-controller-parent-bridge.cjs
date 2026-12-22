@@ -309,12 +309,16 @@ function createControllerParentBridge(options){
    let live=false;try{live=handle.revalidate?await invoke(handle.revalidate):true;}catch{/* Exact accepted lease remains held; an unavailable grant read grants no new admission. */}
    return {mode:live?'parent-held':'held-unknown',binding:opaque};
   }
-  if(owner.kind==='agent'||owner.kind==='remote'){
-   const adapter=owner.kind==='agent'?options.agentAdapter:options.executionAdapter;
-   if(!adapter?.poll)return {mode:'held-unknown',binding:hash(reference)};
-   try{const actual=await invoke(adapter.poll.bind(adapter),clone(reference));return {mode:actual?.closureConfirmed?'closed':'retained',binding:hash(reference)};}
-   catch{return {mode:'held-unknown',binding:hash(reference)};}
-  }
+  // These owners were polled here with the owner record ({execution} or {task})
+  // where the adapter expects the execution or task itself. The remote adapter
+  // refused every such call (no binding on the record), so the answer was
+  // held-unknown and the refusal was logged; the agent adapter answered
+  // "ownership unavailable" for the same reason, never a closure. Nothing reads
+  // the mode (the proof hashes it with a fresh nonce), and a correctly shaped
+  // poll would run the adapter's task and relay work from the parent while the
+  // worker owns it. The worker keeps observing these attempts itself; report
+  // them as held without a call.
+  if(owner.kind==='agent'||owner.kind==='remote')return {mode:'held-unknown',binding:hash(reference)};
   if(owner.kind==='command'){
    try{
     const launch=readPrivate(reference.launchPath),receipt=readPrivate(reference.receiptPath);
