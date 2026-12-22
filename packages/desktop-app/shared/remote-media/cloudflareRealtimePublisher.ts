@@ -355,7 +355,7 @@ export class CloudflareRealtimePublisher {
           return;
         }
         const hostReceivedAt = Date.now();
-        const packetAgeMs = publisherSupport.getPacketAgeMs(packet, hostReceivedAt);
+        const packetAgeMs = publisherSupport.getPacketAgeMs(viewerSessionId, packet, hostReceivedAt);
         if (packetAgeMs !== null && packetAgeMs > publisherSupport.getPacketMaxAgeMs(packet)) {
           const ack: RemoteDesktopInputAck = {
             type: 'inputAck',

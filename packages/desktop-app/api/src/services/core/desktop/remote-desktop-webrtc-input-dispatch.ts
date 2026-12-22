@@ -10,6 +10,7 @@ import { container } from 'tsyringe';
 import { BrowserControlService } from '../browser/browser-control-service';
 import { createHash, randomUUID } from 'crypto';
 import { DesktopService } from '../desktop-automation-service';
+import { measureRemoteInputDelayMs } from '../../../../../shared/remote-media/remoteInputClock';
 import { PathManager } from '../../../utils/path-manager';
 import { dispatchMacWebRtcInput, withMacWebRtcAppInputOwner } from './macos-webrtc-input-worker';
 import { RemoteDesktopWebRtcService } from './remote-desktop-webrtc-service';
@@ -153,7 +154,13 @@ const getWebRtcInputAgeMs = (
       : typeof timedMessage.sentAt === 'number' && Number.isFinite(timedMessage.sentAt)
         ? timedMessage.sentAt
         : null;
-  return sentAt === null ? null : Math.max(0, timestamp - sentAt);
+  return sentAt === null
+    ? null
+    : measureRemoteInputDelayMs(
+        message.target.webrtcSessionId ?? message.target.streamId ?? '',
+        sentAt,
+        timestamp
+      );
 };
 
 const getWebRtcInputMaxAgeMs = (message: WebRtcInputMessage): number => {
@@ -1784,6 +1791,8 @@ const dispatchWebRtcInputAdmitted = (
 ): Promise<void> => {
   try { validateAppHeldInput(employeeId, sessionId, message); }
   catch (error) { return Promise.reject(error); }
+  // Sample on arrival so time spent in this queue still counts as delay.
+  getWebRtcInputAgeMs(message);
   const dedupKey = getInputDispatchDedupKey(sessionId, message);
   if (!dedupKey) {
     return dispatchWebRtcInputSerialized(employeeId, sessionId, message);
