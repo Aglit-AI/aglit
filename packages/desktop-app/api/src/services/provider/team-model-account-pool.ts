@@ -620,27 +620,16 @@ async function resolveTeamPoolConnection(deps: TeamPoolConnectionDependencies, n
           const ref = (await readPool(local, true)).accounts.find(value => refKey(value) === account.id);
           if (!ref) throw Error('Model Account Pool membership changed');
           const payload = JSON.parse(body.toString('utf8')) as RuntimeApi.ModelResponseRequest;
-          let validating = false;
-          const timer = setInterval(() => {
-            if (validating) return;
-            validating = true;
-            void readPool(local).then(pool => {
-              if (!pool.accounts.some(value => refKey(value) === account.id)) cancellation.abort();
-            }, () => cancellation.abort()).finally(() => { validating = false; });
-          }, 5000);
-          try {
+          // Pool membership is confirmed above, once per response, and the computer that
+          // owns the account confirms it again before it runs. A response already in
+          // flight finishes; re-reading the pool every 5 seconds while it streamed was
+          // most of this computer's account-pool traffic.
+          {
             const localAccount = ref.deviceId === deviceId ? (await deps.local([ref.connectionId]))
               .find(value => value.id === ref.connectionId && value.shareable !== false && (value.accountRevision ?? value.id) === account.revision) : undefined;
             if (ref.deviceId === deviceId && !localAccount) throw Error('Model account changed');
-            if (localAccount && !localAccount.available) {
-              clearInterval(timer);
-              return unavailableModelAccount(localAccount.quota);
-            }
-            const result = await (localAccount?.dispatch ?? accounts.get(account.id)!.run)(payload, combined);
-            return { response: result.response, release: async () => { clearInterval(timer); await result.release(); } };
-          } catch (error) {
-            clearInterval(timer);
-            throw error;
+            if (localAccount && !localAccount.available) return unavailableModelAccount(localAccount.quota);
+            return (localAccount?.dispatch ?? accounts.get(account.id)!.run)(payload, combined);
           }
         } }),
       });
