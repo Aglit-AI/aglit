@@ -1,8 +1,0 @@
-#!/usr/bin/env sh
-. "$(dirname -- "$0")/_/husky.sh"
-
-# After `git pull` / merges, sync env bundles from GCP.
-# This will only overwrite local files when it's safe (remote is newer and local wasn't edited);
-# otherwise it will stop and ask how to resolve the conflict (TTY only).
-node scripts/dev/env-manager.js download dev
-
