@@ -136,6 +136,23 @@ type GoogleSignInResult = {
   isCancelled: boolean;
 };
 
+// Names the way in that still works; the technical cause goes to the log and Analytics.
+const GOOGLE_SIGN_IN_UNAVAILABLE =
+  "Google sign-in isn't working on this phone right now. Continue with email instead.";
+
+/** What Analytics needs to tell why someone could not sign in. */
+const signInFailure = (error: unknown) => {
+  const { code, name, message, status } = (error ?? {}) as {
+    code?: unknown; name?: unknown; message?: unknown; status?: unknown;
+  };
+  const text = (value: unknown) => (typeof value === 'string' ? value.trim() : '');
+  return {
+    reason: text(code) || text(name) || 'unknown',
+    error_message: text(message) || text(error) || text(code) || 'no error text',
+    ...(typeof status === 'number' ? { error_status: status } : {}),
+  };
+};
+
 type GoogleNativeLoginCredential = { loginIdentityToken: string };
 
 const parseGoogleSignInResult = (value: unknown): GoogleSignInResult => {
@@ -370,7 +387,7 @@ export function useMobileAuthSignIn(props: any) {
       setAuthError(displayError);
       logAppEvent('signin_failed', {
         provider: 'email',
-        reason: error instanceof Error && error.name.trim().length > 0 ? error.name : 'unknown',
+        ...signInFailure(error),
       });
     } finally {
       setIsSigningIn(false);
@@ -458,7 +475,7 @@ export function useMobileAuthSignIn(props: any) {
       setAuthError(displayError);
       logAppEvent('signin_failed', {
         provider: 'email',
-        reason: error instanceof Error && error.name.trim().length > 0 ? error.name : 'unknown',
+        ...signInFailure(error),
       });
     } finally {
       emailVerifyInFlight.current = false;
@@ -1042,25 +1059,26 @@ export function useMobileAuthSignIn(props: any) {
         setAuthError('A sign-in attempt is already in progress.');
         logAppEvent('signin_blocked', { provider: 'google', reason: 'in_progress' });
       } else if (error?.code === statusCodes.PLAY_SERVICES_NOT_AVAILABLE) {
-        setAuthError('Google Play Services are not available.');
+        setAuthError(GOOGLE_SIGN_IN_UNAVAILABLE);
         logAppEvent('signin_failed', {
           provider: 'google',
+          ...signInFailure(error),
           reason: 'play_services_unavailable',
         });
       } else if (diagnostics.isDeveloperError || diagnostics.isServiceInvalid) {
-        setAuthError(
-          'Google Sign-In configuration error (DEVELOPER_ERROR). Check Play signing SHA-1/256 and Android OAuth client setup.'
-        );
+        console.error('[auth] Google sign-in is misconfigured for this build', diagnostics.raw);
+        setAuthError(GOOGLE_SIGN_IN_UNAVAILABLE);
         logAppEvent('signin_failed', {
           provider: 'google',
+          ...signInFailure(error),
           reason: diagnostics.isDeveloperError ? 'developer_error' : 'service_invalid',
         });
       } else if (diagnostics.isInternalError) {
-        setAuthError(
-          'Google Sign-In failed with INTERNAL_ERROR. Verify Play Services and Google OAuth Android client/signing fingerprints.'
-        );
+        console.error('[auth] Google sign-in internal error', diagnostics.raw);
+        setAuthError(GOOGLE_SIGN_IN_UNAVAILABLE);
         logAppEvent('signin_failed', {
           provider: 'google',
+          ...signInFailure(error),
           reason: 'internal_error',
         });
       } else {
@@ -1070,7 +1088,7 @@ export function useMobileAuthSignIn(props: any) {
         );
         logAppEvent('signin_failed', {
           provider: 'google',
-          reason: error instanceof Error ? error.name : 'unknown',
+          ...signInFailure(error),
         });
       }
     } finally {
@@ -1138,7 +1156,7 @@ export function useMobileAuthSignIn(props: any) {
         );
         logAppEvent('signin_failed', {
           provider: 'apple',
-          reason: error instanceof Error ? error.name : 'unknown',
+          ...signInFailure(error),
         });
       }
     } finally {
@@ -1179,7 +1197,7 @@ export function useMobileAuthSignIn(props: any) {
       );
       logAppEvent('signin_failed', {
         provider: 'facebook',
-        reason: error instanceof Error ? error.name : 'unknown',
+        ...signInFailure(error),
       });
       setIsSigningIn(false);
     }
@@ -1336,7 +1354,7 @@ export function useMobileAuthSignIn(props: any) {
       );
       logAppEvent('signin_failed', {
         provider: 'x',
-        reason: error instanceof Error ? error.name : 'unknown',
+        ...signInFailure(error),
       });
       setIsSigningIn(false);
     }
