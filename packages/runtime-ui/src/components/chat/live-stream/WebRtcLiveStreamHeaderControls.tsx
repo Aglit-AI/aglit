@@ -462,7 +462,7 @@ export function WebRtcLiveStreamHeaderControls({
   // Horizontal docks label every action under its icon; a side rail keeps icons only.
   const showActionLabels = useHorizontalDockLayout;
   const actionButtonClass = (isActive = false) => [
-    `group flex ${isTouchLayout ? 'h-11' : 'h-10'} ${showActionLabels ? `${isTouchLayout ? 'min-w-11' : 'min-w-10'} w-auto px-1.5` : isTouchLayout ? 'w-11' : 'w-10'} [&_svg]:h-5 [&_svg]:w-5 shrink-0 select-none items-center justify-center rounded-xl text-white transition-colors duration-100`,
+    `group flex ${isTouchLayout ? 'h-11' : 'h-10'} ${showActionLabels && !rotateDockItems ? `${isTouchLayout ? 'min-w-11' : 'min-w-10'} w-auto px-1.5` : isTouchLayout ? 'w-11' : 'w-10'} [&_svg]:h-5 [&_svg]:w-5 shrink-0 select-none items-center justify-center rounded-xl text-white transition-colors duration-100`,
     'focus:outline-none focus-visible:ring-2 focus-visible:ring-white/80',
     isActive
       ? 'bg-white/25'
@@ -522,7 +522,7 @@ export function WebRtcLiveStreamHeaderControls({
         {icon}
       </span>
       {showActionLabels ? (
-        <span aria-hidden="true" className="whitespace-nowrap text-[10px] font-medium leading-[11px] opacity-90">
+        <span aria-hidden="true" className={`whitespace-nowrap font-medium leading-[11px] opacity-90 ${rotateDockItems ? 'text-[9px] tracking-tight' : 'text-[10px]'}`}>
           {visibleActionLabels[label] ?? label}
         </span>
       ) : null}
@@ -550,7 +550,7 @@ export function WebRtcLiveStreamHeaderControls({
     actionItems.push(
       <div
         key={key}
-        className={`flex ${isTouchLayout ? 'h-11' : 'h-10'} ${showActionLabels ? 'w-auto' : isTouchLayout ? 'w-11' : 'w-10'} shrink-0 items-center justify-center leading-none ${
+        className={`flex ${isTouchLayout ? 'h-11' : 'h-10'} ${showActionLabels && !rotateDockItems ? 'w-auto' : isTouchLayout ? 'w-11' : 'w-10'} shrink-0 items-center justify-center leading-none ${
           rotateDockItems ? 'rotate-90' : ''
         }`}
       >
@@ -559,6 +559,9 @@ export function WebRtcLiveStreamHeaderControls({
     );
   };
 
+  // Floating pills read along the turned stream too. Vertical writing turns the text and
+  // swaps the pill's own width and height, so it stays anchored to its corner.
+  const pillRotationClass = rotateDockItems ? '[writing-mode:vertical-rl] [&_svg]:rotate-90' : '';
   const showNativeBack = isFullscreenLike && isMobileNativeRuntimeView();
   // Portrait touch viewers (phone app and phone browser) leave through a floating
   // Back pill at the top left, so the dock holds only desktop actions.
@@ -945,7 +948,7 @@ export function WebRtcLiveStreamHeaderControls({
           type="button"
           data-dock-action="true"
           {...buildActionButtonHandlers(onToggleFullscreen)}
-          className="aglit-material-pill fixed z-[81] inline-flex h-10 items-center gap-1 rounded-full !bg-black/75 pl-2 pr-3.5 text-[13px] font-semibold text-white shadow-[0_2px_12px_rgba(0,0,0,0.55)] ring-1 ring-white/35 backdrop-blur-md [text-shadow:0_1px_2px_rgba(0,0,0,0.6)] hover:!bg-black/85"
+          className={`aglit-material-pill fixed z-[81] inline-flex ${rotateDockItems ? 'w-10 pt-2 pb-3.5' : 'h-10 pl-2 pr-3.5'} ${pillRotationClass} items-center gap-1 rounded-full !bg-black/75 text-[13px] font-semibold text-white shadow-[0_2px_12px_rgba(0,0,0,0.55)] ring-1 ring-white/35 backdrop-blur-md [text-shadow:0_1px_2px_rgba(0,0,0,0.6)] hover:!bg-black/85`}
           style={{
             ...floatingPillPosition,
             left: 'max(0.75rem, var(--aglit-native-safe-area-left, env(safe-area-inset-left, 0px)))',
@@ -963,7 +966,7 @@ export function WebRtcLiveStreamHeaderControls({
           type="button"
           data-dock-action="true"
           {...buildActionButtonHandlers(onToggleAnnotation!)}
-          className={`aglit-material-pill fixed z-[81] inline-flex h-10 items-center gap-1.5 rounded-full pl-3 pr-3.5 text-[13px] font-semibold shadow-[0_2px_12px_rgba(0,0,0,0.55)] backdrop-blur-md ${annotationEnabled ? '!bg-white text-zinc-950 ring-1 ring-black/20' : '!bg-black/75 text-white ring-1 ring-white/35 [text-shadow:0_1px_2px_rgba(0,0,0,0.6)] hover:!bg-black/85'}`}
+          className={`aglit-material-pill fixed z-[81] inline-flex ${rotateDockItems ? 'w-10 pt-3 pb-3.5' : 'h-10 pl-3 pr-3.5'} ${pillRotationClass} items-center gap-1.5 rounded-full text-[13px] font-semibold shadow-[0_2px_12px_rgba(0,0,0,0.55)] backdrop-blur-md ${annotationEnabled ? '!bg-white text-zinc-950 ring-1 ring-black/20' : '!bg-black/75 text-white ring-1 ring-white/35 [text-shadow:0_1px_2px_rgba(0,0,0,0.6)] hover:!bg-black/85'}`}
           style={{
             ...floatingPillPosition,
             right: 'max(0.75rem, var(--aglit-native-safe-area-right, env(safe-area-inset-right, 0px)))',
@@ -979,7 +982,7 @@ export function WebRtcLiveStreamHeaderControls({
       )}
       {modeToast && createPortal(
         <div role="status" aria-live="polite"
-          className="aglit-material-pill pointer-events-none fixed z-[82] inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-[12px] font-semibold text-white"
+          className={`aglit-material-pill pointer-events-none fixed z-[82] inline-flex ${rotateDockItems ? 'w-9 py-3.5' : 'h-9 px-3.5'} ${pillRotationClass} items-center gap-1.5 rounded-full text-[12px] font-semibold text-white`}
           style={{
             top: 'calc(max(var(--aglit-native-safe-area-top, 0px), env(safe-area-inset-top, 0px)) + 0.5rem)',
             ...(floatAnnotate && !phoneBottomActions
