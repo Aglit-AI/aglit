@@ -3,7 +3,7 @@ import type { TeamAccessDurableObject } from './team-access-durable-object';
 import type { TeamAccessEnv } from './team-access-state';
 import type { TeamDirectoryActor, TeamDirectoryOperation } from './account-team-directory';
 import type { TransferDirectoryOperation, TransferDirectoryResult } from './account-computer-transfers';
-import { readRequestDeviceCheck } from './request-kv';
+import { countRequestCall, readRequestDeviceCheck } from './request-kv';
 import { heldChannelRead } from './remote-access/channel-session-hold';
 import { MAX_ENROLLMENT_CHECK_BATCH, type EnrollmentIdentityLookup } from './team-access-catalog-shared';
 import type { TeamDefinition } from './team-access-catalog-shared';
@@ -20,10 +20,11 @@ function accountDirectoryStub(env: TeamAccessEnv) {
 const DIRECTORY_READS = new Set(['device', 'email', 'get', 'list']);
 export async function accountTeamDirectory(env: TeamAccessEnv, operation: TeamDirectoryOperation) {
   const directory = accountDirectoryStub(env);
+  const call = () => { countRequestCall('TEAM_DIRECTORY/' + operation.action); return directory.directory(operation); };
   const teams = DIRECTORY_READS.has(operation.action)
     ? await heldChannelRead('directory\n' + JSON.stringify(operation),
-      async () => await directory.directory(operation)) as Awaited<ReturnType<typeof directory.directory>>
-    : await directory.directory(operation);
+      async () => await call()) as Awaited<ReturnType<typeof directory.directory>>
+    : await call();
   if (!Array.isArray(teams) || teams.length > 100) throw Error('Account team directory limit exceeded');
   return teams;
 }
@@ -44,7 +45,7 @@ function readTransfer(env: TeamAccessEnv, key: string, load: () => Promise<strin
 
 export function transferredEnrollment(env: TeamAccessEnv, ownerId: string, deviceId: string, fingerprint: string) {
   return readTransfer(env, ownerId + '\n' + deviceId + '\n' + fingerprint,
-    () => accountDirectoryStub(env).transferredEnrollment(ownerId, deviceId, fingerprint));
+    () => { countRequestCall('TEAM_DIRECTORY/transfer_check'); return accountDirectoryStub(env).transferredEnrollment(ownerId, deviceId, fingerprint); });
 }
 
 /** A signed computer's teams plus its transfer check, read fresh in one directory call.
@@ -55,6 +56,7 @@ export async function teamsForEnrolledDevice(env: TeamAccessEnv, identity: Enrol
   const blocked = await readTransfer(env, ownerUserId + '\n' + deviceId + '\n' + publicKeyFingerprint, async () => {
     let result: { teams: TeamDefinition[]; blocked: string | null };
     try {
+      countRequestCall('TEAM_DIRECTORY/device_enrollment');
       result = await accountDirectoryStub(env).deviceEnrollment(deviceId, ownerUserId, publicKeyFingerprint);
     } catch (error) {
       // A directory still on the previous build during a rolling deploy has no combined
@@ -80,6 +82,7 @@ export type EnrollmentTransferResult = { blocked: (string | null)[] };
 
 async function readTransferBatch(env: TeamAccessEnv, identities: readonly EnrollmentIdentityLookup[]) {
   const directory = accountDirectoryStub(env);
+  countRequestCall(identities.length === 1 ? 'TEAM_DIRECTORY/transfer_check' : 'TEAM_DIRECTORY/transfer_check_batch');
   const result = identities.length === 1
     ? { blocked: [await directory.transferredEnrollment(identities[0].ownerUserId, identities[0].deviceId, identities[0].publicKeyFingerprint)] }
     : await directory.directory({ action: 'read_enrollment_transfers', identities });

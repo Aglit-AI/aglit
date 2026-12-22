@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { MiddlewareHandler } from 'hono';
 import type { KVNamespace } from '@cloudflare/workers-types';
+import { inChannelSocket } from './remote-access/channel-session-hold';
 
 const READ_BINDINGS = new Set(['SCOPED_REMOTE_DEVICES', 'USER_REGISTRY', 'USER_TUNNELS']);
 const BINDINGS = [...READ_BINDINGS, 'USER_SESSIONS'];
@@ -26,6 +27,16 @@ type DevEntry = { value: unknown; at: number; refreshing?: boolean };
 const DEV_FRESH_MS = 15_000, DEV_MAX_AGE_MS = 5 * 60_000, DEV_ENTRIES = 2_000;
 const devReads = new WeakMap<object, Map<string, DevEntry>>();
 const scopes = new AsyncLocalStorage<Scope>();
+
+/** Counts one call to an account object (team directory, team policy) against the request that
+ * made it, so the sampled request log shows which routes cause Durable Object load. */
+export function countRequestCall(label: string): void {
+  const scope = scopes.getStore();
+  if (scope && !scope.closed) scope.counts.set(label, (scope.counts.get(label) ?? 0) + 1);
+}
+// A route template for the sampled log: every segment that could identify someone is dropped.
+const routeTemplate = (method: string, path: string) => (method + ' ' + path.split('/')
+  .map(part => /^[a-z][a-z-]{0,30}$/.test(part) || part === '' ? part : ':id').join('/')).slice(0, 120);
 
 /** Eligible requests share one check for the same enrollment within that request. */
 export function readRequestDeviceCheck(
@@ -168,9 +179,12 @@ export const requestKvMiddleware = (): MiddlewareHandler => async (c, next) => {
     try { await next(); } finally {
       scope.closed = true;
       const writes = [...scope.counts.keys()].some(key => key.includes('/put/'));
-      if (scope.counts.size && Math.random() < (writes ? 0.1 : 0.01)) {
-        // Fixed labels only: never keys, values, tokens, user IDs, emails or URLs.
-        console.warn('[CloudflareKVRequest]', JSON.stringify({ sampleRate: writes ? 0.1 : 0.01, operations: Object.fromEntries(scope.counts) }));
+      const objectCalls = [...scope.counts.keys()].some(key => key.startsWith('TEAM_'));
+      const sampleRate = writes || objectCalls ? 0.1 : 0.01;
+      if (scope.counts.size && Math.random() < sampleRate) {
+        // Fixed labels and a route template only: never keys, values, tokens, user IDs, emails or URLs.
+        console.warn('[CloudflareKVRequest]', JSON.stringify({ sampleRate, route: routeTemplate(c.req.method, c.req.path),
+          channel: inChannelSocket() || undefined, operations: Object.fromEntries(scope.counts) }));
       }
       scope.reads.clear();
     }

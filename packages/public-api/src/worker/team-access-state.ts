@@ -1,5 +1,6 @@
 import type { NotificationEventEnv } from './notification-event-state';
 import { heldChannelRead } from './remote-access/channel-session-hold';
+import { countRequestCall } from './request-kv';
 import { createHash } from 'node:crypto';
 import type { DurableObjectNamespace, DurableObjectState, KVNamespace } from '@cloudflare/workers-types';
 import { uniqueNamesGenerator } from 'unique-names-generator';
@@ -35,6 +36,7 @@ export async function requestTeamAccountPool(env: TeamAccessEnv, team: TeamDefin
   const namespace = env.TEAM_ACCESS_STATE;
   if (!namespace) throw Error('Team account pool storage unavailable');
   const stub = namespace.get(namespace.idFromName(`team-access:v1:${team.companyId}:${team.teamId}`)) as unknown as Pick<TeamAccessDurableObject, 'accountPool'>;
+  countRequestCall('TEAM_POLICY/account_pool');
   const result = await stub.accountPool(team, operation);
   if (!result.ok) throw new TeamPolicyError(result.message, result.status);
   return result.value;
@@ -713,6 +715,7 @@ async function sendTeamPolicy<T>(
   team: TeamDefinition,
   operation: TeamOperation
 ): Promise<T> {
+  countRequestCall('TEAM_POLICY/' + operation.action);
   const namespace = env.TEAM_ACCESS_STATE;
   if (!namespace) throw new Error('Consistent team access storage unavailable');
   const response = await namespace
