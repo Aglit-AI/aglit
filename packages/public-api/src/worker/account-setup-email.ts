@@ -6,7 +6,7 @@
  * the computer that can. Sent once, at account creation only; never a reminder.
  */
 import { renderAglitTaskEmail, markdownToAglitEmailText } from '@aglit-ai/types/task-email-template';
-import { sendServerFunnelEvent, type GoogleAnalyticsEventsEnv } from '../core/google-analytics-events';
+import { sendServerFunnelEvent, type GoogleAnalyticsEventsEnv, type SignUpTraffic } from '../core/google-analytics-events';
 import {
   getGmailSendFromEmail,
   hasGmailSendCredentials,
@@ -84,7 +84,7 @@ export function buildAccountSetupEmail(env: AccountSetupEmailEnv, to: string, se
  * Sends after the response, so a slow or failed send never delays or fails sign-up.
  * Skipped when the account was created from a computer: that person is already in setup.
  */
-export function sendAccountSetupEmail(c: AccountSetupEmailContext, to: string, options: { onComputer: boolean }): void {
+export function sendAccountSetupEmail(c: AccountSetupEmailContext, to: string, options: { onComputer: boolean; traffic: SignUpTraffic }): void {
   const env = c.env ?? {};
   const email = to.trim();
   const skip = options.onComputer ? 'created_on_computer'
@@ -93,20 +93,20 @@ export function sendAccountSetupEmail(c: AccountSetupEmailContext, to: string, o
     : null;
   if (skip) {
     if (skip !== 'created_on_computer') console.warn('[AccountSetupEmail] Not sent', { reason: skip });
-    sendServerFunnelEvent(c, 'setup_email', { status: 'skipped', reason: skip });
+    sendServerFunnelEvent(c, 'setup_email', { status: 'skipped', reason: skip, signup_traffic: options.traffic });
     return;
   }
   const send = (async () => {
     try {
       const senderEmail = getGmailSendFromEmail(env, '');
       await sendGmailRawMessage(env, buildAccountSetupEmail(env, email, senderEmail).raw);
-      sendServerFunnelEvent(c, 'setup_email', { status: 'sent' });
+      sendServerFunnelEvent(c, 'setup_email', { status: 'sent', signup_traffic: options.traffic });
     } catch (error) {
       console.warn('[AccountSetupEmail] Send failed', {
         operation: 'send account setup email',
         reason: error instanceof Error ? error.message : String(error),
       });
-      sendServerFunnelEvent(c, 'setup_email', { status: 'failed' });
+      sendServerFunnelEvent(c, 'setup_email', { status: 'failed', signup_traffic: options.traffic });
     }
   })();
   let ctx: AccountSetupEmailContext['executionCtx'];

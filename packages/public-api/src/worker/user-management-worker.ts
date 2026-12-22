@@ -55,7 +55,7 @@ import type { Context, MiddlewareHandler } from 'hono';
 import { Hono } from 'hono';
 import { infoLog, initializeInfoLogging } from '../core/info-logging';
 import type { GoogleAnalyticsEventsEnv } from '../core/google-analytics-events';
-import { sendServerFunnelEvent, setupSourceParams, signUpClientParams } from '../core/google-analytics-events';
+import { sendServerFunnelEvent, setupSourceParams, signUpClientParams, signUpTraffic } from '../core/google-analytics-events';
 import { sendAccountSetupEmail } from './account-setup-email';
 import { pendingAccountStore, UserInformationService } from '../core/services/user-information-service';
 import { withoutAccountTrialPolicy } from '../core/services/account-trial-policy';
@@ -3357,8 +3357,9 @@ app.post('/auth/email/verify-code', async c => {
       );
       user = createResult.user;
       const onComputer = Boolean(requestBody.computerId);
-      sendServerFunnelEvent(c, 'sign_up', { method: 'email', on_computer: onComputer, ...signUpClientParams(c.req.raw.headers, onComputer) });
-      sendAccountSetupEmail(c, user.email, { onComputer });
+      const traffic = signUpTraffic(user.email, 'email', onComputer);
+      sendServerFunnelEvent(c, 'sign_up', { method: 'email', on_computer: onComputer, signup_traffic: traffic, ...signUpClientParams(c.req.raw.headers, onComputer) });
+      sendAccountSetupEmail(c, user.email, { onComputer, traffic });
     }
 
     const session = await authService.createSession(user, {
@@ -4155,8 +4156,9 @@ app.post('/create-with-oauth', async c => {
       );
       user = createResult.user;
       const onComputer = Boolean(c.env.__aglitNativeBuiltin?.computerId ?? requestBody.computerId);
-      sendServerFunnelEvent(c, 'sign_up', { method: String(provider), on_computer: onComputer, ...signUpClientParams(c.req.raw.headers, onComputer) });
-      sendAccountSetupEmail(c, user.email, { onComputer });
+      const traffic = signUpTraffic(user.email, String(provider), onComputer);
+      sendServerFunnelEvent(c, 'sign_up', { method: String(provider), on_computer: onComputer, signup_traffic: traffic, ...signUpClientParams(c.req.raw.headers, onComputer) });
+      sendAccountSetupEmail(c, user.email, { onComputer, traffic });
       infoLog(`✅ [Hono] Created new user via ${provider} OAuth:`, {
         email: user.email,
         id: user.id,

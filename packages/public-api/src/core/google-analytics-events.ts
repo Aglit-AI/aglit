@@ -49,6 +49,16 @@ export function signUpClientParams(headers: { get(name: string): string | null }
   };
 }
 
+// Since Google sign-in began working in Play installs (2026-12-21), accounts named
+// <letters>.<five digits> at Gmail arrive around the clock from Google locations, most likely
+// automated app review. Labels the event so reports can leave them out; never blocks sign-up,
+// and sends only the category. Keep in step with scripts/diagnostics/production-signup-funnel.py.
+export type SignUpTraffic = 'likely_automated' | 'standard';
+export function signUpTraffic(email: string, provider: string, onComputer: boolean): SignUpTraffic {
+  return provider === 'google' && !onComputer && /^[a-z]+\.\d{5}@gmail\.com$/i.test(email.trim())
+    ? 'likely_automated' : 'standard';
+}
+
 interface FunnelContext {
   env: GoogleAnalyticsEventsEnv;
   req?: { raw?: { cf?: unknown } };
