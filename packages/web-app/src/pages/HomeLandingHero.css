@@ -333,6 +333,8 @@
 .home-hero-setup-download a{color:inherit;text-decoration:underline;text-underline-offset:3px}
 .home-hero-setup-download a:hover{color:var(--aglit-color-text,#111217)}
 #try-aglit .home-hero-setup-download{margin:0}
+/* Signed-out phone visitors: sign-up button in the command box's place, at the same width as the buttons below it. */
+.home-page .home-hero-signup-button{width:min(100%,29rem);min-height:48px;margin-top:clamp(25px,4.6svh,46px)}
 .home-footer-spacer{height:calc(57px + env(safe-area-inset-bottom));flex:none}
 .home-page .aglit-home-footer{background:#08090c;color:white;border-color:#ffffff24;padding:8px 0 max(8px,env(safe-area-inset-bottom))}
 .home-page .aglit-home-footer .home-page__footer,.home-page .aglit-home-footer a{color:#e4e7ef}

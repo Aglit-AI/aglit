@@ -25,7 +25,7 @@ type Outgoing = {
   id: string; remoteId: string; directory: string; sequence: number; busy: boolean; touched: number;
   stream: Duplex; disconnected(): boolean; assertCurrent(): Promise<unknown>; stopHeartbeat(): void;
   request(operation: 'closeSshTunnel', body: unknown): Promise<Response>;
-  authorizedAt: number; idleRounds: number;
+  authorizedAt: number; idleRounds: number; projectId?: string;
 };
 type RegistrationCheck = { scope: string; expires: number; devices: Promise<ReadonlySet<string>> };
 const RETRYABLE_REGISTRATION_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
@@ -68,7 +68,7 @@ export class SshTunnelService {
 
     const timer = setInterval(() => {
       // An exchange in progress is not idle, however long a slow check takes.
-      for (const value of this.outgoing.values()) if (!value.busy && Date.now() - value.touched > 30_000) void this.closeOutgoing(value.id);
+      for (const value of this.outgoing.values()) if (!value.busy && Date.now() - value.touched > 30_000) void this.closeOutgoing(value.id, 'no exchange for 30 s');
     }, 1000); timer.unref();
   }
   private async owner(projectOnly = false) {
@@ -343,7 +343,7 @@ export class SshTunnelService {
       socket.on('pong', () => { missed = 0; });
       heartbeat = setInterval(() => { if (missed >= 2) { socket!.terminate(); return; } missed++; if (socket!.readyState === 1) socket!.ping(); }, 15000); heartbeat.unref();
       this.outgoing.set(id, { id, remoteId, directory, sequence: 0, busy: false, touched: Date.now(), request, stream, disconnected: () => socket!.readyState === 3,
-        assertCurrent: () => identity(true), stopHeartbeat: () => clearInterval(heartbeat), authorizedAt: Date.now(), idleRounds: 0 });
+        assertCurrent: () => identity(true), stopHeartbeat: () => clearInterval(heartbeat), authorizedAt: Date.now(), idleRounds: 0, projectId: input.project_id });
       return { tunnel_id: id, username: result.username, host, identity_file: identityFile, known_hosts_file: knownHostsFile, ...(projectMount ? { project_mount: projectMount } : {}) };
     } catch (error) {
       clearInterval(heartbeat); socket?.terminate();
@@ -376,9 +376,9 @@ export class SshTunnelService {
       entry.idleRounds = bytes.length || output.length ? 0 : entry.idleRounds + 1;
       const result = { sequence: input.sequence, data: output.toString('base64'), closed: (entry.disconnected() || entry.stream.destroyed || entry.stream.readableEnded) && !entry.stream.readableLength };
       entry.sequence++; entry.touched = Date.now();
-      if (result.closed) await this.closeOutgoing(entry.id);
+      if (result.closed) await this.closeOutgoing(entry.id, entry.disconnected() ? 'relay connection closed' : 'stream ended');
       return result;
-    } catch (error) { await this.closeOutgoing(entry.id); throw error; }
+    } catch (error) { await this.closeOutgoing(entry.id, error instanceof Error ? error.message : 'exchange failed'); throw error; }
     finally { entry.busy = false; }
   }
   /** Outgoing tunnel folders are removed on close, but an app quit, crash or killed mount
@@ -399,13 +399,17 @@ export class SshTunnelService {
       }
     } catch (error) { console.warn('[SSH] Tunnel folder cleanup failed:', error instanceof Error ? error.message : error); }
   }
-  async closeOutgoing(id: string) {
+  /** `reason` is set when this computer ends the tunnel on its own; a requested close passes none.
+   *  Logged for project shares only: it is this follower's record of why its mount dropped. */
+  async closeOutgoing(id: string, reason?: string) {
     const entry = this.outgoing.get(id); if (!entry) return;
+    if (reason && entry.projectId) console.warn('[SSH] Closing project share tunnel', { tunnelId: id, sourceTunnelId: entry.remoteId,
+      projectId: entry.projectId, reason, exchanges: entry.sequence, pid: process.pid });
     this.outgoing.delete(id); entry.stopHeartbeat(); entry.stream.destroy();
     await entry.request('closeSshTunnel', { tunnel_id: entry.remoteId }).catch(() => undefined);
     await fs.rm(entry.directory, { recursive: true, force: true });
   }
-  async stop() { for (const socket of this.projectSockets) socket.terminate(); this.registrationCheck = undefined; this.lastRegistration = undefined; await this.incoming.closeAll(); await Promise.all([...this.outgoing.keys()].map(id => this.closeOutgoing(id))); }
+  async stop() { for (const socket of this.projectSockets) socket.terminate(); this.registrationCheck = undefined; this.lastRegistration = undefined; await this.incoming.closeAll(); await Promise.all([...this.outgoing.keys()].map(id => this.closeOutgoing(id, 'app stopping'))); }
 }
 // Native controls and API routes may be bundled separately in the same process.
 const registry = globalThis as typeof globalThis & { __aglitPrivateSshServices?: Map<string, SshTunnelService> };

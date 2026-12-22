@@ -188,8 +188,18 @@ export class NativeExecutionAdmission {
     let stage='settings';
     try {
     await this.settings.getSettings();
-    const beforeSettingsEpoch = this.settings.getExecutionSettingsEpoch();
+    let beforeSettingsEpoch = this.settings.getExecutionSettingsEpoch();
     stage='settings-epoch';
+    // No epoch means a settings write is in flight (or the cache expired between
+    // the two lines above), not that anything was refused. Refusing here closed
+    // every open project share on the source at once (Agle: 40 tunnels on
+    // 2026-12-20, 30 on 2026-12-22). Wait for the write to commit; admission
+    // still needs a settled epoch that is unchanged at the final check.
+    for (const deadline = Date.now() + 2000; beforeSettingsEpoch === null && Date.now() < deadline;) {
+      await new Promise(resolve => setTimeout(resolve, 50));
+      await this.settings.getSettings();
+      beforeSettingsEpoch = this.settings.getExecutionSettingsEpoch();
+    }
     if (beforeSettingsEpoch === null) throw new NativeExecutionAdmissionError();
     stage='host-composition';
     if (isCustomerVmOnlyHost()) throw new NativeExecutionAdmissionError();

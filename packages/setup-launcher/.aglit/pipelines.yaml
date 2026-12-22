@@ -14,6 +14,9 @@ stages:
           command: node scripts/build-mac.cjs
           workingDirectory: packages/setup-launcher
           employeeId: 39469cef-b153-4de8-8975-ef881ec5c4ee
+          # A failed or refused step is tried again up to three more times, 30 s to
+          # 2 min apart, so a brief runner fault does not leave one platform a build behind.
+          retry: automatic
       windows:
         # Eglit signs Windows Desktop builds with Azure Artifact Signing.
         - id: setup-windows
@@ -21,3 +24,6 @@ stages:
           command: node scripts/build-windows.cjs
           workingDirectory: packages/setup-launcher
           employeeId: d942cdcb-a4d8-4ecd-bfa7-c55106a6bc18
+          # A failed or refused step is tried again up to three more times, 30 s to
+          # 2 min apart, so a brief runner fault does not leave one platform a build behind.
+          retry: automatic

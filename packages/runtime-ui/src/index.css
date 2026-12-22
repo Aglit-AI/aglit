@@ -3344,6 +3344,13 @@ html[data-aglit-mobile-layout='true']:not(.aglit-mobile-webview-embed) .aglit-ne
     margin-top: 0;
   }
 
+/* With the model picker the controls take about 240px; beside the field they leave
+   a phone-width browser roughly 110px to type in. Give them their own row instead. */
+html[data-aglit-mobile-layout='true']:not(.aglit-mobile-webview-embed)
+  .aglit-new-chat-composer:has(> .aglit-new-chat-composer-actions[data-has-model-picker='true']) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
 html[data-aglit-mobile-layout='true']:not(.aglit-mobile-webview-embed) .aglit-new-chat-composer-dock .aglit-new-chat-composer-input {
     min-height: 40px !important;
     padding: 8px !important;

@@ -700,17 +700,30 @@ async function paceAgentTaskPoll(sessionId: unknown, taskId: unknown, context?: 
   }
   if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait));
 }
+/**
+ * Why a cancel that names a chat is refused, or undefined when it is honoured. The named
+ * chat must be the task's own. The sender must be that chat (the assignee), the chat that
+ * created the task, or the signed-in person's CLI on this computer; a delegating manager
+ * cancels through its own path and never names a chat. Every refusal is logged.
+ */
 function agentTerminationRefusal(task: Task, employeeId: string | undefined,
-  callerSessionId: string | undefined, terminatingSessionId: string): string | undefined {
-  if (!employeeId) return 'An employee chat is required to cancel a task.';
-  if (task.isSystemTask) return 'System tasks cannot be cancelled.';
-  if (task.kind === 'project') return 'A project is closed from its project page, not cancelled from a chat.';
-  if (task.delegatedExecution?.role === 'manager')
-    return 'This task is being run by another employee. Cancel it from the chat of the employee doing the work.';
-  if (callerSessionId !== terminatingSessionId ||
-      ![task.chatSessionId, task.latestRunChatSessionId].includes(terminatingSessionId))
-    return 'Agents can only terminate a task from its own task chat.';
-  return undefined;
+  callerSessionId: string | undefined, terminatingSessionId: string, localSdkOperator: boolean): string | undefined {
+  const creator = Boolean(callerSessionId) && task.creationOrigin?.employeeId === employeeId &&
+    task.creationOrigin?.sessionId === callerSessionId;
+  const refusal = !employeeId ? 'An employee chat is required to cancel a task.'
+    : task.isSystemTask ? 'System tasks cannot be cancelled.'
+    : task.kind === 'project' ? 'A project is closed from its project page, not cancelled from a chat.'
+    : task.delegatedExecution?.role === 'manager'
+      ? 'This task is being run by another employee. Cancel it from the chat of the employee doing the work.'
+    : ![task.chatSessionId, task.latestRunChatSessionId].includes(terminatingSessionId)
+      ? 'complete_session_id is not this task\'s chat.'
+    : !localSdkOperator && !creator && callerSessionId !== terminatingSessionId
+      ? 'Agents can only terminate a task from its own task chat or the chat that created it.'
+    : undefined;
+  if (refusal) console.warn('[TaskTool] Cancel refused for task ' + task.id + ' (status ' + task.status +
+    ', employee ' + (employeeId ?? 'none') + ', caller chat ' + (callerSessionId ?? 'none') +
+    ', named chat ' + terminatingSessionId + '): ' + refusal);
+  return refusal;
 }
 
 type AuthorizedTaskActionContext = ToolExecutionContext & {
@@ -3088,7 +3101,8 @@ this.notifyTaskCreated(
     const sessionId = operatorCancel ? task.latestRunChatSessionId ?? task.chatSessionId : args.complete_session_id as string;
     const employeeId = context?.employeeId;
     if (!operatorCancel) {
-      const refusal = agentTerminationRefusal(task, employeeId, context?.sessionId, args.complete_session_id as string);
+      const refusal = agentTerminationRefusal(task, employeeId, context?.sessionId, args.complete_session_id as string,
+        context?.metadata?.localSdkOperator === true);
       if (refusal) return this.createErrorResult(refusal);
     }
     const resolution = args.resolution === 'duplicate' || args.resolution === 'wont_do' ? args.resolution : 'cancelled';
@@ -3212,7 +3226,8 @@ this.notifyTaskCreated(
     // The chat's to-dos and scope belong to the task's employee, who may not be the caller.
     const taskEmployeeId = getTaskDefinitionEmployeeId(task) ?? employeeId;
     if (terminatingSession) {
-      const refusal = agentTerminationRefusal(task, employeeId, args._contextSessionId, terminatingSession);
+      const refusal = agentTerminationRefusal(task, employeeId, args._contextSessionId, terminatingSession,
+        context?.metadata?.localSdkOperator === true);
       if (refusal) return this.createErrorResult(refusal);
       const { userDataPath } = container.resolve(FileStorageManager);
       assertTaskNotReassigning(userDataPath, task.id, terminatingSession);
@@ -3254,7 +3269,7 @@ this.notifyTaskCreated(
 
     if (terminatingSession && taskEmployeeId) {
       const resolution = args.resolution === 'duplicate' || args.resolution === 'wont_do' ? args.resolution : 'cancelled';
-      // Only the task's own chat reaches here; a cancel from Notifications is the operator path above.
+      // Only a sender agentTerminationRefusal accepted reaches here; a cancel from Notifications is the operator path above.
       const reason = 'Cancelled; remaining work was cancelled.';
       await releaseProviderInvocationsForSession(terminatingSession, { reason, pausedByUser: true });
       const todos = container.resolve(SessionTodoService);

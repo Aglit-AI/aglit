@@ -37,6 +37,9 @@ export function UniversalChatDock({ accountScopeKey }: { accountScopeKey: string
   const floating = useSyncExternalStore(subscribeFloatingViewport, readFloatingViewport, () => false);
   // On mobile the full-page chat owns its own authorized read. A dock that
   // cannot render should never restore saved windows or connect to their devices.
+  useEffect(() => {
+    if (!floating && accountScopeKey) console.info('[WebChatDock] Dock hidden', { reason: 'mobile-layout-viewport', width: window.innerWidth, height: window.innerHeight });
+  }, [accountScopeKey, floating]);
   return floating ? <FloatingChatDock accountScopeKey={accountScopeKey} /> : null;
 }
 
@@ -88,6 +91,20 @@ function FloatingChatDock({ accountScopeKey }: { accountScopeKey: string | null 
   const handleExpandDockChat = useCallback((chat: MiniChatDescriptor) => {
     expandMiniChat(chat);
   }, []);
+
+  // Diagnostic for a dock that disappears at desktop width: name the state that hid it.
+  const hiddenReason = !accountScopeKey || activeAccountScopeKey !== accountScopeKey
+    ? 'account-scope-mismatch'
+    : !isDocumentVisible
+      ? null
+      : dockChats.length > 0 && visibleDockChats.length === 0 && !restoring && !layoutRestoring
+        ? (excludedIdentity && dockChats.length === 1 ? null : 'no-authorized-chats')
+        : null;
+  const savedChatCount = dockChats.length;
+  const shownChatCount = visibleDockChats.length;
+  useEffect(() => {
+    if (hiddenReason) console.info('[WebChatDock] Dock hidden', { reason: hiddenReason, savedChats: savedChatCount, shownChats: shownChatCount, routeView });
+  }, [hiddenReason, routeView, savedChatCount, shownChatCount]);
 
   if (activeAccountScopeKey !== accountScopeKey || !accountScopeKey ||
       (!isDocumentVisible && presentedAccountRef.current !== accountScopeKey)) return null;

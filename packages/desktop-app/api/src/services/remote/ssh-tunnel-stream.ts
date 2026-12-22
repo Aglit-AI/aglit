@@ -86,7 +86,7 @@ function authorizationUnanswered(error: unknown): boolean {
   return false;
 }
 type StreamCloseCause = 'relay-error' | 'relay-close' | 'invalid-frame' | 'stream-error' | 'stream-close' | 'source-socket-error' | 'source-socket-close';
-type TunnelCloseCause = StreamCloseCause | 'idle' | 'authorization' | 'share-exit' | 'requested';
+type TunnelCloseCause = StreamCloseCause | 'idle' | 'authorization' | 'share-exit' | 'revoked' | 'app-stop' | 'requested';
 
 /** Each authenticated viewer session prepares one
  * SSH endpoint over a local TCP socket (macOS auditing requires a socket, not pipes).
@@ -294,7 +294,10 @@ export class SshTunnelStreams {
     const entry = this.entries.get(id);
     if (!entry || entry.binding !== binding) return;
     this.entries.delete(id);
-    if (entry.project) console.info('[SshTunnel] closing project stream', { id, cause, claimed: Boolean(entry.claimed) });
+    // Warn level: Staging and Production logs keep warnings only, and this line is the
+    // source's only record of why a follower's mount dropped.
+    if (entry.project) console.warn('[SshTunnel] closing project stream', { tunnelId: id, projectId: entry.project.groupId,
+      cause, claimed: Boolean(entry.claimed), pid: process.pid, idleSeconds: Math.round((Date.now() - entry.touched) / 1000) });
     const pending = (async () => {
       clearInterval(entry.timer); entry.socket?.destroy(); entry.pendingSshd?.peer.destroy();
       await Promise.all([stopSshProcess(entry.child), entry.project?.close()]);
@@ -308,12 +311,12 @@ export class SshTunnelStreams {
   async closeRevokedSessions(activeBindings: ReadonlySet<string>) {
     await Promise.all([...this.entries.values()]
       .filter(entry => !activeBindings.has(entry.binding))
-      .map(entry => this.close(entry.id, entry.binding)));
+      .map(entry => this.close(entry.id, entry.binding, 'revoked')));
     await Promise.all([...this.closing.values()]
       .filter(entry => !activeBindings.has(entry.binding)).map(entry => entry.pending));
   }
   async closeAll() { await Promise.all([
-    ...[...this.entries.values()].map(entry => this.close(entry.id, entry.binding)),
+    ...[...this.entries.values()].map(entry => this.close(entry.id, entry.binding, 'app-stop')),
     ...[...this.closing.values()].map(value => value.pending),
   ]); }
 }

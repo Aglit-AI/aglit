@@ -69,8 +69,10 @@ export const resolveAglitWorkspaceRoot = (homeDirectory = os.homedir()): string 
     }
   }
 
+  // An installed app starts in the filesystem root, which is never a workspace: chats
+  // sent from the CLI then ran with project "/". Callers fall back to the default workspace.
   const cwd = path.resolve(process.cwd());
-  return fs.existsSync(cwd) && !isAppBundleExecutableDirectory(cwd) ? cwd : null;
+  return cwd !== path.parse(cwd).root && fs.existsSync(cwd) && !isAppBundleExecutableDirectory(cwd) ? cwd : null;
 };
 
 export const resolveProviderWorkingDirectory = (homeDirectory = os.homedir()): string => {

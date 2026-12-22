@@ -197,7 +197,12 @@ const isRemoteScopedRouteLocation = (): boolean => {
 
 export default function App(props: AppProps = {}) {
   useLayoutEffect(observeResponsiveLayout, []);
-  const [continueInBrowser, setContinueInBrowser] = useState(() => typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('openInBrowser') === '1');
+  // The choice lasts for the browser tab, so later full page loads open the page directly.
+  const [continueInBrowser, setContinueInBrowser] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    if (new URLSearchParams(window.location.search).get('openInBrowser') === '1') return true;
+    try { return window.sessionStorage.getItem('aglit.continueInBrowser') === '1'; } catch { return false; }
+  });
   useEffect(() => {
     const openRequestedSettings = () => {
       const url = new URL(window.location.href);
@@ -260,6 +265,7 @@ export default function App(props: AppProps = {}) {
   if (nativeLink) return <NativeAppLinkHandoff href={nativeLink} onContinueInBrowser={() => {
     const url = new URL(window.location.href); url.searchParams.set('openInBrowser', '1');
     window.history.replaceState(window.history.state, '', url.href);
+    try { window.sessionStorage.setItem('aglit.continueInBrowser', '1'); } catch { /* private mode: the URL flag still applies */ }
     setContinueInBrowser(true);
   }} />;
   if (props.remoteScoped || isRemoteScopedRouteLocation() || isHostedBrowser || isStandaloneServer()) {
@@ -349,7 +355,7 @@ function RemoteScopedApp() {
             />
           </div>
         ) : null}
-        {!remote.showLoginDialog && !remote.shouldShowMobileAppHint ? (
+        {!remote.showLoginDialog ? (
           <div className="flex flex-1 items-center justify-center">
             {remote.error ? (
               <div className="flex max-w-sm flex-col items-center gap-4 px-4 text-center" role="status">
