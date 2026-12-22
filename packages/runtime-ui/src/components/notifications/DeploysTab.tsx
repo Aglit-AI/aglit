@@ -134,13 +134,17 @@ type ReleaseNoticeSnapshot = {
   notice: Pick<ReturnType<typeof pipelineNotices>[number], 'kind' | 'key' | 'title' | 'deviceId' | 'requestedAt'>;
 };
 
+// Between full sweeps only the computers that last answered as a live controller are asked.
+const FULL_SWEEP_MS = 10 * 60_000;
+const controllerKey = (computer: Computer) => JSON.stringify([computer.deviceId, computer.employeeId]);
+
 function pipelineInventory(project: Project, identityKey: unknown, account: unknown) {
   return {
     queryKey: ['deploys-pipelines', identityKey, account, project.id, project.pipelineComputers],
     staleTime: 30_000, retry: false,
     queryFn: async ({ signal, client, queryKey }: QueryFunctionContext) => {
       const heldIds = new Set<string>();
-      const results = await Promise.allSettled(project.pipelineComputers.map(async computer => {
+      const read = async (computer: Computer) => {
         const result = await executeTool({ toolName: 'p1_pipeline', args: { action: 'list', project_id: project.id }, ...hidden(computer),
           signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]), x_aglit_ai_tool_reason: 'Read current pipeline runs' } as Parameters<typeof executeTool>[0]);
         const data = result.data as { pipelines?: unknown; deviceId?: string; projectId?: string; notice?: string;
@@ -165,7 +169,41 @@ function pipelineInventory(project: Project, identityKey: unknown, account: unkn
         }
         return (data.pipelines as ReleasePipeline[]).map(pipeline =>
           ({ ...pipeline, releaseComputer: computer, canPromote: !pipeline.admissionHold && data.permissions?.manage === true }));
-      }));
+      };
+      // The query key binds the account, session epoch, project and roster.
+      const cached = client.getQueryData<{ snapshots: ReleaseNoticeSnapshot[]; unavailable?: boolean; sweptAt?: number;
+        pipelines?: Array<{ releaseComputer: Computer; admissionHold?: unknown }> }>(queryKey);
+      // Only a pipeline's controller holds its releases, so asking every team computer each
+      // minute only produced refusals. Ask the live controllers; ask the rest when one of them
+      // fails or stops being a controller, after an incomplete read, and every FULL_SWEEP_MS
+      // to find pipelines that started on another computer.
+      const liveControllers = new Set((cached?.pipelines ?? []).filter(pipeline => !pipeline.admissionHold)
+        .map(pipeline => controllerKey(pipeline.releaseComputer)));
+      // A computer that holds a pipeline without controlling it still supplies that
+      // pipeline's row and notice, so it is asked every time too.
+      const holders = new Set([...(cached?.pipelines ?? []).map(pipeline => controllerKey(pipeline.releaseComputer)),
+        ...(cached?.snapshots ?? []).map(snapshot => snapshot.controller)]);
+      const narrow = !cached?.unavailable && Date.now() - (cached?.sweptAt ?? 0) < FULL_SWEEP_MS
+        && project.pipelineComputers.some(computer => liveControllers.has(controllerKey(computer)));
+      const answers = new Map<string, PromiseSettledResult<Awaited<ReturnType<typeof read>>>>();
+      const ask = async (computers: Computer[]) => {
+        const settled = await Promise.allSettled(computers.map(read));
+        computers.forEach((computer, index) => answers.set(controllerKey(computer), settled[index]));
+      };
+      await ask(narrow ? project.pipelineComputers.filter(computer => holders.has(controllerKey(computer)))
+        : project.pipelineComputers);
+      const swept = !narrow || [...answers].some(([key, answer]) => answer.status === 'rejected' ||
+        (liveControllers.has(key) && !answer.value.some(pipeline => !pipeline.admissionHold)));
+      if (narrow && swept) {
+        signal.throwIfAborted();
+        await ask(project.pipelineComputers.filter(computer => !answers.has(controllerKey(computer))));
+      }
+      const settled = project.pipelineComputers.flatMap(computer => {
+        const answer = answers.get(controllerKey(computer));
+        return answer ? [{ computer, answer }] : [];
+      });
+      const asked = settled.map(({ computer }) => computer);
+      const results = settled.map(({ answer }) => answer);
       signal.throwIfAborted();
       const available = results.flatMap(result => result.status === 'fulfilled' ? result.value : []);
       if (results.every(result => result.status === 'rejected')) {
@@ -187,14 +225,10 @@ function pipelineInventory(project: Project, identityKey: unknown, account: unkn
       }
       const resolved = [...pipelines.values()];
       const missingController = [...heldIds].some(id => !pipelines.has(id) || pipelines.get(id)?.admissionHold);
-      // The query key binds the account, session epoch, project and roster.
       // A successful empty list, a transfer or an ambiguous owner retires the
       // previous notice. Unrelated offline devices cannot resurrect it.
-      const cached = client.getQueryData<{ snapshots: ReleaseNoticeSnapshot[];
-        pipelines?: Array<{ releaseComputer: Computer; admissionHold?: unknown }> }>(queryKey);
       const prior = cached?.snapshots ?? [];
-      const controllerKey = (computer: Computer) => JSON.stringify([computer.deviceId, computer.employeeId]);
-      const failedComputers = project.pipelineComputers.filter((_, index) => results[index].status === 'rejected');
+      const failedComputers = asked.filter((_, index) => results[index].status === 'rejected');
       // Every team computer is asked, but only a pipeline's controller holds its releases.
       // One slow or outdated computer that runs no pipeline left "Some release notifications
       // couldn't be checked" up all day (Staging, 2026-12-14). A missed answer counts only
@@ -225,12 +259,13 @@ function pipelineInventory(project: Project, identityKey: unknown, account: unkn
           notice: { kind, key, title, deviceId, requestedAt } });
       }
       return { snapshots, retained, pipelines: resolved, permissions: { manage: resolved.some(pipeline => pipeline.canPromote) },
-        failedComputers, unavailable: missingController || ambiguous.size > 0 || missedController };
+        failedComputers, unavailable: missingController || ambiguous.size > 0 || missedController,
+        sweptAt: swept ? Date.now() : cached?.sweptAt };
     },
   };
 }
 function useObservedPipelineInventory(live: boolean) {
-  const { projects, identity, account, enabled, registry, loadingProjects, sourceUnavailable } = useDeployProjects(live, true);
+  const { projects, identity, account, enabled, registry, loadingProjects, sourceUnavailable, failedCatalogs } = useDeployProjects(live, true);
   const queries = useQueries({ queries: projects.map(project => ({ ...pipelineInventory(project, identity.key, account),
     enabled, refetchInterval: live ? 60_000 : false as const })) });
   // An unavailable project source can hide every release on its controller.
@@ -238,7 +273,11 @@ function useObservedPipelineInventory(live: boolean) {
   const incomplete = registry.isError || sourceUnavailable
     || queries.some(query => query.isError || query.data?.unavailable ||
       query.data?.pipelines.some(pipeline => (pipeline as OperationalPipeline).currentRunUnavailable));
-  return { projects, queries, checking, incomplete, catalogFailed: registry.isError || sourceUnavailable };
+  const failedNames = [...new Set([...failedCatalogs.map(({ computer }) => computer.name),
+    ...queries.flatMap((query, index) => query.isError ? projects[index].pipelineComputers
+      : query.data?.unavailable ? query.data.failedComputers : []).map(computer => computer.name)])];
+  return { projects, queries, checking, incomplete, failedNames, catalogFailed: registry.isError || sourceUnavailable,
+    scope: JSON.stringify([identity.key, account]) };
 }
 
 export function useBlockedPipelines(live: boolean) {
@@ -247,11 +286,19 @@ export function useBlockedPipelines(live: boolean) {
 }
 
 export function usePipelineNotices(live: boolean) {
-  const { projects, queries, checking, incomplete, catalogFailed } = useObservedPipelineInventory(live);
+  const { projects, queries, checking, incomplete, failedNames, catalogFailed, scope } = useObservedPipelineInventory(live);
+  // A roster change (a computer joining, leaving or renamed) starts a new read under a new
+  // key with no answer yet. Keep the same account's last notices for the project meanwhile,
+  // shown only as last known status, so the bell count does not drop and return. useQueries
+  // gives placeholderData no previous answer, so it is held here.
+  const held = useRef<{ scope: string; snapshots: Map<string, ReleaseNoticeSnapshot[]> }>(undefined);
+  if (held.current?.scope !== scope) held.current = { scope, snapshots: new Map() };
+  const lastSnapshots = held.current.snapshots;
   const notices = projects.flatMap((project, index) => {
     const query = queries[index];
-    const stale = catalogFailed || query?.isError;
-    const previous = stale ? query?.data?.snapshots : query?.data?.retained;
+    if (query?.data) lastSnapshots.set(project.id, query.data.snapshots);
+    const stale = catalogFailed || query?.isError || !query?.data;
+    const previous = stale ? query?.data?.snapshots ?? lastSnapshots.get(project.id) : query?.data?.retained;
     const current = stale ? [] : query?.data?.pipelines ?? [];
     const fresh = pipelineNotices(current as OperationalPipeline[], project.deviceId, (pipelineId, runId, stage) => {
       const releaseComputer = current.find(pipeline => pipeline.id === pipelineId)?.releaseComputer;
@@ -264,7 +311,7 @@ export function usePipelineNotices(live: boolean) {
       href: projectUrl(project, 'pipelines'), open: () => openProject(project, 'pipelines'),
     })), ...fresh];
   });
-  return { notices: [...new Map(notices.map(notice => [notice.key, notice])).values()], checking, incomplete };
+  return { notices: [...new Map(notices.map(notice => [notice.key, notice])).values()], checking, incomplete, failedNames };
 }
 
 export function DeploysTab({ blockedPipelines, onNavigate }: {

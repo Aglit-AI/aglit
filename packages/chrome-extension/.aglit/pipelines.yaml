@@ -1,6 +1,26 @@
 version: 1
 name: Chrome extension
 description: Install the admitted extension on every Staging agent, then upload it, submit for Chrome review, and publish automatically when Google approves.
+# Only commits that touch the extension or its submission inputs start a run
+# (the same inputs scripts/pipeline-prepare.cjs checks), plus root scripts and
+# root build inputs. Add a path here when the extension starts reading it.
+watch:
+  - /packages/chrome-extension
+  - /packages/store-screenshots
+  - /docs/chrome-extension
+  - /assets
+  - /scripts
+  - /patches
+  - /package.json
+  - /pnpm-lock.yaml
+  - /pnpm-workspace.yaml
+  - /.npmrc
+  - /tsconfig.base.json
+  - /.env
+  - /.env.shared
+  - /.env.example
+  - /.env.development.macos
+  - /.gitattributes
 stages:
   # Each agent installs this commit into its managed Staging extension, reloads
   # Chrome and confirms the live build. Production starts only after all pass.

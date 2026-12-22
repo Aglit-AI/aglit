@@ -13,6 +13,7 @@ import { readSessionTerminalReason } from '../runtime/desktop-conversation-lifec
 import { PendingUserMessageService } from '../services/chat/pending-user-message-service';
 import { readSessionConfig } from '../services/chat/chat-history-service';
 import { resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
+import { isSavedCredentialApproval, SAVED_CREDENTIAL_APPROVAL_REFUSAL } from '../services/agent/saved-credential-approval';
 import { requireBiometricToolApproval } from '../services/tool/first-party-providers/system/tools/biometric-approval';
 
 /** The enrolled source operator may answer an existing native question, never approve a tool. */
@@ -105,6 +106,14 @@ export function createCustomerGuestConsoleRouter(){
     const current=paused.getPendingApproval(original.id);if(!current)throw Error('Pending request resolved');validate(current);
    };
    await guard();
+   // On an installed Desktop this credential is also readable by the agent's own
+   // shell, so it cannot stand in for the person. The customer guest console is
+   // operated by its owner and keeps its confirmation below.
+   if(action==='approve'&&!original.userInputRequest&&process.env.AGLIT_LOCAL_GUEST!=='1'&&isSavedCredentialApproval(original)){
+    console.warn('[NativeConsoleApproval] Decision denied',{action,reason:'saved_credential_requires_person',status:403,
+     toolExecutionId:original.id,employeeId:principal.employeeId,sessionId:original.sessionId,toolName:original.toolName});
+    return res.status(403).json({success:false,error:SAVED_CREDENTIAL_APPROVAL_REFUSAL});
+   }
    if(action==='approve'&&!original.userInputRequest){
     const admission=await requireBiometricToolApproval({cacheKey:`native-console:${principal.deviceId}:${original.id}`,reason:'Approve this mini computer action',systemSettingsService:container.resolve(SystemSettingsService)});
     if(!admission.success)return res.status(403).json({success:false,error:'Native approval confirmation required'});

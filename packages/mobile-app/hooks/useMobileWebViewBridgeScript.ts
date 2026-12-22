@@ -9,7 +9,7 @@ import {
   REMOTE_ROUTE_CHANGED_EVENT,
 } from '@aglit-ai/types';
 
-import { inferSigningAlgorithm } from '../config/mobileAppConstants';
+import { APP_BUILD_LABEL, inferSigningAlgorithm } from '../config/mobileAppConstants';
 import { TRUSTED_MOBILE_WEB_ORIGIN } from '../config/mobileWebViewSecurity';
 import { guardMobileWebViewScript, publicMobileSigningMaterial, publicMobileEncryptionMaterial } from '../utils/mobileWebViewSecurity';
 
@@ -610,6 +610,7 @@ export function buildMobileWebViewBridgeScript(params: any): string {
       window.__AGLIT_PHONE_ACCOUNT_SETTINGS__ = true;
       window.__AGLIT_MOBILE_APP_STATE__ = window.__aglitSurfaceHidden ? 'background' : ${JSON.stringify(mobileAppState)};
       window.__AGLIT_MOBILE_PLATFORM__ = ${JSON.stringify(analyticsPlatform)};
+      window.__AGLIT_MOBILE_APP_BUILD__ = ${JSON.stringify(APP_BUILD_LABEL)};
       window.__AGLIT_ANALYTICS_PLATFORM__ = ${JSON.stringify(analyticsPlatform)};
       window.__AGLIT_ANALYTICS_MEASUREMENT_IDS__ = ${JSON.stringify(analyticsMeasurementIds)};
       window.__AGLIT_ANALYTICS_MEASUREMENT_ID__ = ${JSON.stringify(analyticsMeasurementId)};

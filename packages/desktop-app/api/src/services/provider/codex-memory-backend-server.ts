@@ -176,6 +176,19 @@ async function start(storage: FileStorageManager, owner: Owner): Promise<Running
     });
   });
   server.maxConnections = 16;
+  // A killed, crashed or replaced runtime never reaches close(). Remove this
+  // profile's sockets whose process is gone; a live process keeps its own.
+  if (process.platform !== 'win32') {
+    const stale = new RegExp('^native-memory-backend-' + profileHash.slice(0, 8) + '-(\\d+)\\.sock$');
+    for (const name of await fs.promises.readdir(directory).catch(() => [] as string[])) {
+      const pid = Number(stale.exec(name)?.[1]);
+      if (!Number.isSafeInteger(pid) || pid <= 0 || pid === process.pid) continue;
+      try { process.kill(pid, 0); } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ESRCH')
+          await fs.promises.unlink(path.join(directory, name)).catch(() => undefined);
+      }
+    }
+  }
   try {
     await new Promise<void>((resolve, reject) => {
       server.once('error', reject);

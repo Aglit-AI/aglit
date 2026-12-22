@@ -7,6 +7,8 @@ import { Loader2, CheckCircle2 } from 'lucide-react';
 import { authenticateRemoteDevicePairing } from '@aglit-ai/public-api-client/browser-device-identity';
 import { getNativeRemoteBootstrapKeys, isNativeRemoteSessionContext } from '@aglit-ai/public-api-client/browser-native-bootstrap';
 import { runtimeAPI } from '../api/runtime-api';
+import { describeFailure } from '../lib/publicApiClient';
+import { reportActionFailure, reportLoadFailure } from '../utils/failureLog';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { isConsoleViewerRequest, requestReference } from '../utils/remoteSignInDeviceLabel';
 import { OneTimeCodeField } from '../components/shared/OneTimeCodeField';
@@ -169,7 +171,9 @@ function SingleDeviceVerification({ onComplete, onCancel, externalPublicKey, emb
       const pending = await requestAccountDeviceApprovals(email, destination, current);
       if (current()) { setChallenges(pending); setStage('entry'); }
     })().catch(failure => {
-      if (current()) { clearPendingDeviceApproval(); setError(failure instanceof Error ? failure.message : 'Unable to request approval.'); setStage('error'); }
+      if (!current()) return;
+      reportLoadFailure({ what: 'device-verification', reason: describeFailure(failure), deviceId: destination });
+      clearPendingDeviceApproval(); setError(failure instanceof Error ? failure.message : 'Unable to request approval.'); setStage('error');
     });
     return () => { controller.abort(); generation.current++; };
   }, [scope, destination, finish, retry]);
@@ -190,6 +194,7 @@ function SingleDeviceVerification({ onComplete, onCancel, externalPublicKey, emb
       await finish(accepted, current, replacingIdentity ? replacementFingerprint : undefined);
     } catch (failure) {
       if (current()) {
+        reportActionFailure({ what: 'verify-device-code', reason: describeFailure(failure), deviceId: destination });
         setStage('entry');
         if ((failure as { code?: string } | null)?.code === 'device_identity_replacement_required') {
           setReplacementScope(scope); setCode('');
@@ -244,7 +249,11 @@ function SingleDeviceVerification({ onComplete, onCancel, externalPublicKey, emb
           void requestAccountDeviceApprovals(account.current, destination, current, true,
             replacingIdentity && destination ? [destination] : undefined)
             .then(value => { if (current()) { setChallenges(value); setError(''); } })
-            .catch(failure => { if (current()) setError(failure instanceof Error ? failure.message : 'Unable to request a new code.'); })
+            .catch(failure => {
+              if (!current()) return;
+              reportActionFailure({ what: 'request-device-code', reason: describeFailure(failure), deviceId: destination });
+              setError(failure instanceof Error ? failure.message : 'Unable to request a new code.');
+            })
             .finally(() => { if (current()) setBusy(false); });
         }} />}
       {stage === 'entry' && replacingIdentity && <label className="block space-y-2 text-sm text-[var(--aglit-color-text)]">
@@ -316,6 +325,7 @@ function AccountTeamVerification({ onComplete, onCancel, embedded }: RemoteTwoFa
       setPrompt({ team, challenges });
     } catch (failure) {
       if (!current()) return;
+      reportActionFailure({ what: 'request-team-code', reason: `team ${team.teamId}: ${describeFailure(failure)}`, deviceId: destination });
       setError(failure instanceof Error ? failure.message : 'Could not request a security code.');
     }
     if (current()) setStage('entry');
@@ -343,7 +353,9 @@ function AccountTeamVerification({ onComplete, onCancel, embedded }: RemoteTwoFa
       if (next) await requestTeam(email, next, current);
       else await openApp(current);
     })().catch(failure => {
-      if (current()) { setStage('error'); setError(failure instanceof Error ? failure.message : 'Could not load your teams.'); }
+      if (!current()) return;
+      reportLoadFailure({ what: 'team-verification', reason: describeFailure(failure), deviceId: destination });
+      setStage('error'); setError(failure instanceof Error ? failure.message : 'Could not load your teams.');
     });
     return () => { generation.current++; };
   }, [scope, destination, requestTeam, openApp, retry]);
@@ -384,6 +396,7 @@ function AccountTeamVerification({ onComplete, onCancel, embedded }: RemoteTwoFa
       else await openApp(current);
     } catch (failure) {
       if (current()) {
+        reportActionFailure({ what: 'verify-team-code', reason: `team ${prompt.team.teamId}: ${describeFailure(failure)}`, deviceId: destination });
         setStage(remaining.current.length ? 'entry' : 'error');
         setError(failure instanceof Error ? failure.message : 'Could not verify this team.');
       }
@@ -399,7 +412,9 @@ function AccountTeamVerification({ onComplete, onCancel, embedded }: RemoteTwoFa
     if (onCancel) { onCancel(); return; }
     if (approvals.current.some(approval => !destination || approval.enrolledDeviceIds.has(destination))) {
       void openApp(current).catch(failure => {
-        if (current()) { setStage('error'); setError(failure instanceof Error ? failure.message : 'Could not open the verified computer.'); }
+        if (!current()) return;
+        reportActionFailure({ what: 'open-verified-computer', reason: describeFailure(failure), deviceId: destination });
+        setStage('error'); setError(failure instanceof Error ? failure.message : 'Could not open the verified computer.');
       });
       return;
     }

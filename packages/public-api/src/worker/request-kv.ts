@@ -199,7 +199,7 @@ export const requestKvMiddleware = (): MiddlewareHandler => async (c, next) => {
       const sampleRate = writes || objectCalls ? 0.1 : 0.01;
       if (scope.counts.size && Math.random() < sampleRate) {
         // Fixed labels and a route template only: never keys, values, tokens, user IDs, emails or URLs.
-        console.warn('[CloudflareKVRequest]', JSON.stringify({ sampleRate, route: routeTemplate(c.req.method, c.req.path),
+        console.log('[CloudflareKVRequest]', JSON.stringify({ sampleRate, route: routeTemplate(c.req.method, c.req.path),
           channel: inChannelSocket() || undefined, operations: Object.fromEntries(scope.counts) }));
       }
       scope.reads.clear();

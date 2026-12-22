@@ -990,6 +990,15 @@ function createDevicePipelineService(options = {}) {
     }
     return true;
   }
+  // One log line per change of reason, with the ids needed to find the step. The
+  // repeat count spaces out reads of an attempt already given up on.
+  function noteObservationError(run,command,attempt,error){
+    const reason=String(error.message||error).slice(0,1000);
+    if(attempt.observationError===reason){attempt.observationFailures=(attempt.observationFailures||1)+1;return;}
+    attempt.observationError=reason;attempt.observationFailures=1;
+    console.warn('[Pipelines] step observation failed',{pipelineId:run.pipelineId,runId:run.id,step:command.key,attemptId:attempt.id,
+      kind:attempt.kind,targetDeviceId:attempt.execution?.binding?.targetDeviceId,status:command.status,reason});
+  }
   async function reconcile(run) {
     // Observe retained uncertain attempts for later positive closure evidence.
     // Observation never creates a new command or task admission.
@@ -1015,7 +1024,7 @@ function createDevicePipelineService(options = {}) {
         if(!attempt.task&&options.agentAdapter?.recoverAdmission)try{
           attempt.task=await options.agentAdapter.recoverAdmission({admissionKey:attempt.id,pipelineId:run.pipelineId,
             runId:run.id,commandId:command.key,sourceCommit:run.sourceCommit,configRevision:run.configRevision})||undefined;
-        }catch(error){attempt.observationError=String(error.message||error).slice(0,1000);}
+        }catch(error){noteObservationError(run,command,attempt,error);}
         // A cancellation can close a lost local admission only when the task
         // runtime atomically proves it never queued and fences late enqueue.
         if(!attempt.task&&cancellationRequested&&options.agentAdapter?.cancelUnstartedAdmission)try{
@@ -1025,7 +1034,7 @@ function createDevicePipelineService(options = {}) {
             command.status=attempt.status='failed';attempt.closureConfirmed=true;attempt.completedAt=receipt.completedAt;
             attempt.error=receipt.error||'Original agent admission cancelled before enqueue';delete attempt.observationError;continue;
           }
-        }catch(error){attempt.observationError=String(error.message||error).slice(0,1000);}
+        }catch(error){noteObservationError(run,command,attempt,error);}
         if(!attempt.task){command.status=attempt.status='interrupted';attempt.completedAt??=now();attempt.error??='Agent admission outcome is uncertain; no task was replayed';continue;}
         if (!options.agentAdapter) { command.status=attempt.status='interrupted';attempt.error='Agent runtime unavailable; admission will not be replayed';continue; }
         try {
@@ -1041,7 +1050,7 @@ function createDevicePipelineService(options = {}) {
             if(snapshot.chunks.at(-1)?.text!==text){snapshot.chunks.push({sequence:(snapshot.chunks.at(-1)?.sequence||0)+1,stream:'stdout',text});if(snapshot.chunks.length>256){snapshot.chunks.shift();snapshot.truncated=true;}}
             snapshot.complete=terminal.has(receipt.status)||receipt.status==='cancelled';atomic(file,snapshot);}
           if (['succeeded','failed','cancelled','interrupted'].includes(receipt.status)) {attempt.closureConfirmed=receipt.closureConfirmed===true;command.status=attempt.status=attempt.closureConfirmed?(receipt.status==='cancelled'?'failed':receipt.status):'interrupted';attempt.completedAt=receipt.completedAt||now();if(receipt.error)attempt.error=receipt.error;}
-        } catch(error) {attempt.observationError=String(error.message||error).slice(0,1000);}
+        } catch(error) {noteObservationError(run,command,attempt,error);}
       } else if (attempt.kind==='remote') {
         // Do not consume the initial recovery observation when this runtime
         // cannot look up the missing reference. A later capable runtime must
@@ -1074,14 +1083,21 @@ function createDevicePipelineService(options = {}) {
             const retryStaleObservation =
               (observedAt < lastObservation || observedAt - lastObservation >= 60_000);
             if (!attempt.remoteReceiptReady && !retryStaleObservation) continue;
-            if (attempt.observationError && observedAt >= lastObservation && observedAt - lastObservation < 60_000) continue;
+            // A running step keeps the one-minute read. An interrupted attempt that
+            // keeps failing the same way (its runner refuses, or its reference lost
+            // its binding) was read every minute for days: 60,000 refused relay
+            // calls a day on Mike (2026-12-22). Space those reads out to ten
+            // minutes; the runner's receipt event still prompts an immediate read.
+            const errorWait = command.status === 'interrupted'
+              ? Math.min(600_000, 60_000 * 2 ** Math.min(4, (attempt.observationFailures || 1) - 1)) : 60_000;
+            if (attempt.observationError && observedAt >= lastObservation && observedAt - lastObservation < errorWait) continue;
           }
           attempt.lastRemoteObservationAt = observedAt;
         }
         if (sendCancellation && attempt.execution) try {
           if (await bounded(options.executionAdapter.cancel(clone(attempt.execution)),"Remote cancellation")) attempt.remoteCancellationSent = true;
         } catch (error) {
-          attempt.observationError = String(error.message || error).slice(0, 1000);
+          noteObservationError(run,command,attempt,error);
         }
         // A restart can lose the runner's reply to an admission. Ask the runner
         // to fence that attempt: it returns the started work to observe, or
@@ -1097,7 +1113,7 @@ function createDevicePipelineService(options = {}) {
             instructionSha256:node.agent?digest(node.agent):undefined,
             receiptReadyId:attempt.remoteReceiptReady, cancelBeforeStart:sendCancellation||lostAdmission}),"Remote admission lookup")||undefined;
           if(attempt.execution)saveRun(run);
-        }catch(error){attempt.observationError=String(error.message||error).slice(0,1000);}
+        }catch(error){noteObservationError(run,command,attempt,error);}
         if(!attempt.execution){command.status=attempt.status='interrupted';attempt.completedAt??=now();attempt.error??='Remote admission outcome is uncertain; no command was replayed';continue;}
         if (!options.executionAdapter) continue;
         try {
@@ -1139,7 +1155,7 @@ function createDevicePipelineService(options = {}) {
             command.status='pending';for(const key of ['retryAt','reason','waitReason','capacityRetryAt','admissionNotStarted'])delete command[key];
           }
         } catch(error) {
-          attempt.observationError=String(error.message||error).slice(0,1000);
+          noteObservationError(run,command,attempt,error);
           if(attempt.execution.kind==='command'&&command.status==='running'){
             attempt.remoteObservationFailedAt??=Date.now();
             if(Date.now()-attempt.remoteObservationFailedAt>=5*60_000){
@@ -1180,7 +1196,7 @@ function createDevicePipelineService(options = {}) {
     if(node.employeeId||options.executionAdapter?.requiresRemote){
       if(!options.executionAdapter?.requiresRemote){command.waitReason='Registered employee runner resolution unavailable';return;}
       try { remote=await options.executionAdapter.requiresRemote({pipelineId:run.pipelineId,node:clone(node)})||remote; }
-      catch (error) { command.waitReason=runnerWaitReason(error)??'Original registered employee runner unavailable';command.admissionNotStarted=true;return; }
+      catch (error) { command.waitReason=runnerWaitReason(error)??'Original registered employee runner unavailable';command.admissionNotStarted=true;return 'not-admitted'; }
     }
     if(remote && !options.executionAdapter){command.waitReason='Required native runner unavailable';return;}
     if(!remote && node.agent && !options.agentAdapter){command.waitReason='Agent task runtime unavailable';return;}
@@ -1319,7 +1335,7 @@ function createDevicePipelineService(options = {}) {
         attempt.kind==='agent'&&(error.pipelineAdmissionNotStarted===true||error.pipelineAgentAdmissionNotStarted===true);
       if(beforeAdmission){
         dropAttempt(run,command);command.status='pending';command.admissionNotStarted=true;
-        command.waitReason=String(error.message||error).slice(0,1000);saveRun(run);return;
+        command.waitReason=String(error.message||error).slice(0,1000);saveRun(run);return 'not-admitted';
       }
       command.status=attempt.status='interrupted';attempt.closureConfirmed=!admissionStarted;
       attempt.completedAt=now();attempt.error=String(error.message||error).slice(0,1000);saveRun(run);
@@ -1563,8 +1579,21 @@ function createDevicePipelineService(options = {}) {
       if(admission?.waitingForLane&&waiting.has(node.branch)){
         command.waitReason='Waiting for the latest commit to take this platform';continue;
       }
-      await launch(run,node,command);
+      // A step its runner refuses before admission was offered again on every
+      // pass, each a relay round trip the runner refused (Agle logged 14-24 a
+      // minute, 2026-12-22). Offer it again after 5 s, doubling to one minute.
+      if(command.notAdmitted&&Date.now()<command.notAdmitted.retryAt)continue;
+      if(await launch(run,node,command)==='not-admitted'){
+        const count=(command.notAdmitted?.count||0)+1;
+        if(count===1||command.notAdmitted.reason!==command.waitReason)console.warn('[Pipelines] runner did not admit a step',{pipelineId:run.pipelineId,runId:run.id,
+          step:node.key,sourceCommit:run.sourceCommit.slice(0,12),employeeId:node.employeeId,reason:command.waitReason});
+        command.notAdmitted={since:command.notAdmitted?.since||now(),count,reason:command.waitReason,retryAt:Date.now()+Math.min(60_000,5000*2**Math.min(4,count-1))};
+      }else delete command.notAdmitted;
     }
+    // Ten minutes of refusals with nothing running is a blocked run, not a running
+    // one: Chrome extension sat "running" for 5 h with six unstarted steps.
+    const refused=run.commands.some(item=>item.status==='running')?undefined:run.commands.find(item=>item.status==='pending'&&!item.cancelRequestedAt&&
+      item.notAdmitted&&item.waitReason===item.notAdmitted.reason&&Date.now()-Date.parse(item.notAdmitted.since)>=600_000);
     if(run.commands.every(item=>['succeeded','failed','interrupted','skipped'].includes(item.status)&&!unsettled(item)&&!item.retryAt)){
       run.status=run.commands.every(item=>item.status==='succeeded')?'succeeded'
         :run.commands.some(item=>item.status==='interrupted')?'interrupted'
@@ -1577,7 +1606,9 @@ function createDevicePipelineService(options = {}) {
       run.status='waiting';run.waitReason='Waiting for execution result';
     }else if(openRuns.isParkedRun(value,run,{isRunPromoted,isRepairActive})){
       run.status='waiting';run.waitReason='Waiting at a gate; newer commits keep building';
-    }
+    }else if(refused){
+      run.status='waiting';run.waitReason=('Waiting to start '+refused.id+': '+refused.waitReason).slice(0,1000);
+    }else if(run.waitReason?.startsWith('Waiting to start '))delete run.waitReason; // the step started or its reason changed
     saveRun(run);save();
   }
   // Candidate index per stage: commit id + subject, how it got there, and its

@@ -1054,7 +1054,6 @@ type NewTaskDialogProps = {
   open: boolean;
   creating: boolean;
   parentTasks: UITask[];
-  agentName: string;
   employeeName: string;
   currentUserEmail?: string | null;
   notificationRecipientOptions: TaskNotificationRecipientOption[];
@@ -1077,7 +1076,6 @@ export const NewTaskDialog = React.memo(function NewTaskDialog({
   open,
   creating,
   parentTasks,
-  agentName,
   employeeName,
   currentUserEmail,
   notificationRecipientOptions,
@@ -1193,7 +1191,7 @@ export const NewTaskDialog = React.memo(function NewTaskDialog({
   };
 
   return createPortal(
-    <Dialog isOpen onClose={() => { if (!creating) onClose(); }} title={'New task'} description={`Compose a task-backed chat for ${agentName} in ${employeeName}. Target: ${defaultColumnLabel}.`}
+    <Dialog isOpen onClose={() => { if (!creating) onClose(); }} title={'New task'} description={`New task for ${employeeName}. Target: ${defaultColumnLabel}.`}
       showHeaderIcon={false} maxWidth="6xl" zIndex={100010}
       contentScrollable={false} contentClassName="flex min-h-0 flex-1 flex-col p-0">
         <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
@@ -3878,7 +3876,6 @@ export const TasksPage = React.memo(function TasksPage({ active = true, showWork
         open={newTaskDialogOpen}
         parentTasks={parentTasksQuery.data ?? []}
         creating={creatingTask}
-        agentName={tasksAgentName}
         employeeName={taskEmployeeName || 'this employee'}
         currentUserEmail={currentUserEmail}
         notificationRecipientOptions={notificationRecipientOptions}

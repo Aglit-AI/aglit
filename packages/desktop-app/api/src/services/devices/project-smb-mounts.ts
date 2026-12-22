@@ -192,8 +192,6 @@ export class ProjectSmbMounts {
         let message = 'Project volume is unavailable. Open the project to retry.';
         if (reason === 'Project source identity changed' || reason === 'Project owner or enrollment changed')
           message = 'Check that this computer and the project source are both approved for the project team.';
-        else if (reason === 'Project source declined the SMB connection')
-          message = 'The source computer declined the share. Check the original project folder and sharing settings.';
         else if (reason === 'Windows SMB mapping timed out' || reason === 'Windows project connection timed out')
           message = 'The Windows project connection timed out. Check the source computer and retry.';
         else if (reason === 'Opening this project requires the Windows SMB client with alternate TCP port support (Windows 11 24H2 or later).' ||

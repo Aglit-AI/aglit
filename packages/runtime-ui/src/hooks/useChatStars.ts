@@ -273,7 +273,13 @@ function readRemoteStarChoices(accountKey: string, targetKey: string, viewerEmai
       ? readLegacyStarSource(viewerEmail)
       : Promise.resolve(readStarSnapshot(legacySnapshots, viewerEmail) ?? [])).then(
       choices => ({ choices, failed: false }),
-      () => ({ choices: readStarSnapshot(legacySnapshots, viewerEmail) ?? [], failed: true })
+      error => {
+        console.warn('[ChatStars] Account star read failed', {
+          status: (error as { status?: unknown } | null)?.status,
+          reason: error instanceof Error ? error.message : String(error),
+        });
+        return { choices: readStarSnapshot(legacySnapshots, viewerEmail) ?? [], failed: true };
+      }
     );
     const runtime = getRuntimeAPI();
     const deviceChoices: Choice[] = [];
@@ -310,6 +316,13 @@ function readRemoteStarChoices(accountKey: string, targetKey: string, viewerEmai
           // that is not a failed load; the account-level stars still apply.
           const status = (error as { status?: unknown } | null)?.status;
           if (status === 404) return;
+          console.warn('[ChatStars] Device star read failed', {
+            deviceId: target.deviceId,
+            employeeId: target.employeeId,
+            chatId,
+            status,
+            reason: error instanceof Error ? error.message : String(error),
+          });
           if (status === 401 || status === 403) {
             deniedDevices.add(key);
           } else {
@@ -441,12 +454,11 @@ export function useChatStars(
       setState({ accountKey, choices: [...next.values()], ready: true });
       if (hydrationNeedsRetry.current) setHydrationRevision(revision => revision + 1);
       const { failedDevices, legacyFailed } = response;
-      const failedSources = [
-        failedDevices.size ? `${failedDevices.size} ${failedDevices.size === 1 ? 'device' : 'devices'}` : '',
-        legacyFailed ? 'account stars' : '',
-      ].filter(Boolean);
-      setError(failedSources.length ? `Star refresh paused: ${failedSources.join(', ')}.` : null);
-      if (!failedSources.length) {
+      // Stars from the sources that answered are shown. The rest retry below
+      // without a notice: the user has nothing to act on. Only a read where
+      // every source failed and nothing is loaded is reported.
+      setError(failedDevices.size && legacyFailed && !next.size ? 'Star refresh paused.' : null);
+      if (!failedDevices.size && !legacyFailed) {
         retryAttempt.current = 0;
       } else {
         // One slow or reconnecting device is usually back within seconds.

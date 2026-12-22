@@ -12,7 +12,8 @@ function documentationHelp(section, { optional = false } = {}) {
     if (match) {
       const next = headings.find(heading => heading.index > match.index && heading[1].length <= match[1].length);
       markdown = readme.slice(match.index, next?.index);
-    } else if (!optional) throw Error('CLI help section is missing: ' + section);
+    } else if (optional) return null;
+    else throw Error('CLI help section is missing: ' + section);
   }
   let inCode = false;
   const lines = [];
@@ -187,7 +188,6 @@ async function createUi(interactive, prompts) {
         return { deviceId: computer.deviceId, code: code.trim() };
       } finally { activeSpinner?.start('Verify Anywhere Access connection'); }
     },
-    anywhereAccess: () => answer(p.confirm({message:'Enable Anywhere Access so you can control this computer from another device?',initialValue:true,active:'Yes',inactive:'Not now'})),
     async unsignedWindows({version}) {
       activeSpinner?.stop('Desktop release selected');
       try {

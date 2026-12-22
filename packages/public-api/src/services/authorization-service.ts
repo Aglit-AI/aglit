@@ -613,14 +613,6 @@ export class AuthorizationService {
     scopes?: string[];
   } | null> {
     try {
-      console.log('🔍 [AuthService] Token exchange parameters:', {
-        hasCode: !!authorizationCode,
-        codeLength: authorizationCode?.length,
-        clientIdLength: clientId?.length,
-        hasClientSecret: !!clientSecret,
-        redirectUri: redirectUri,
-      });
-
       // Exchange authorization code for access token
       const tokenParams = new URLSearchParams({
         code: authorizationCode,
@@ -2541,13 +2533,6 @@ export class AuthorizationService {
       }
 
       const emailVerified = payload.email_verified === true || payload.email_verified === 'true';
-
-      console.log('✅ [AuthService] Apple identity token verified', {
-        sub: payload.sub.substring(0, 8) + '...',
-        email: payload.email,
-        emailVerified,
-        matchedClientId: payload.aud,
-      });
 
       return {
         id: payload.sub,

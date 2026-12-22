@@ -1,5 +1,27 @@
 version: 1
 name: Web
+# The website and Console read most workspace packages (shared UI, the CLI
+# README behind /docs, store screenshots), so every package stays watched. Commits
+# that only change docs, the root README or agent notes no longer start a run.
+watch:
+  - /packages
+  - /ee
+  - /assets
+  - /skills
+  - /LICENSE
+  - /nx.json
+  - /scripts
+  - /patches
+  - /package.json
+  - /pnpm-lock.yaml
+  - /pnpm-workspace.yaml
+  - /.npmrc
+  - /tsconfig.base.json
+  - /.env
+  - /.env.shared
+  - /.env.example
+  - /.env.development.macos
+  - /.gitattributes
 stages:
   - id: build
     name: Build

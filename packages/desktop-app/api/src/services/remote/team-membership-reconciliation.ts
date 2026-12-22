@@ -30,6 +30,8 @@ export async function verifySoleTeamComputer(storage: FileStorageManager, device
 }
 
 const reads = new WeakMap<FileStorageManager, { requestId: string; at: number; pending: Promise<ApprovedEnrollmentTeam | undefined> }>();
+// Fresh reads that overlap share one signed request. A settled result is never reused.
+const freshReads = new WeakMap<FileStorageManager, Map<string, Promise<ApprovedEnrollmentTeam | undefined>>>();
 /** Piggyback on actual use/reconnect, never poll. Server membership can only remove
  * keys approved locally; it cannot introduce keys, replace them, or erase client pins.
  */
@@ -37,6 +39,9 @@ export function reconcileTeamMembership(storage: FileStorageManager, deviceId: s
   team: ApprovedEnrollmentTeam, fresh: boolean | 'required' = false): Promise<ApprovedEnrollmentTeam | undefined> {
   const last = reads.get(storage);
   if (!fresh && last?.requestId === team.requestId && Date.now() - last.at < 30000) return last.pending;
+  const freshKey = `${fresh}:${deviceId}:${team.requestId}`;
+  const inFlight = fresh ? freshReads.get(storage)?.get(freshKey) : undefined;
+  if (inFlight) return inFlight;
   const invalidateCachedRoster = () => {
     if (reads.get(storage)?.requestId === team.requestId) reads.delete(storage);
   };
@@ -79,5 +84,11 @@ export function reconcileTeamMembership(storage: FileStorageManager, deviceId: s
   // A strict read deliberately fails closed on transport errors. Its result
   // cannot replace the approval used by ordinary reads during a brief outage.
   if (!fresh) reads.set(storage, { requestId: team.requestId, at: Date.now(), pending });
+  else {
+    const shared = freshReads.get(storage) ?? new Map<string, Promise<ApprovedEnrollmentTeam | undefined>>();
+    freshReads.set(storage, shared.set(freshKey, pending));
+    const settled = () => { if (shared.get(freshKey) === pending) shared.delete(freshKey); };
+    pending.then(settled, settled);
+  }
   return pending;
 }

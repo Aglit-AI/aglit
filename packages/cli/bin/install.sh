@@ -43,7 +43,7 @@ install_aglit() {
       esac
       if [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" != 1 ]; then
         reason=UNSUPPORTED_ARCH
-        printf '%s\n' 'Aglit Computer Use requires an Apple silicon Mac, a Windows x64 PC or a Linux x64/ARM64 computer.' >&2
+        printf '%s\n' 'Aglit Computer Use requires an Apple silicon Mac or a Windows x64 PC.' >&2
         return 1
       fi
       cpu=arm64 ;;
@@ -64,11 +64,20 @@ install_aglit() {
       fi ;;
     *)
       reason=UNSUPPORTED_OS
-      printf '%s\n' 'Aglit Computer Use requires an Apple silicon Mac, a Windows x64 PC or a Linux x64/ARM64 computer.' >&2
+      printf '%s\n' 'Aglit Computer Use requires an Apple silicon Mac or a Windows x64 PC.' >&2
       return 1 ;;
   esac
   if [ "$family" = linux ]; then
     tag=$shared_tag-linux-$cpu
+    # No Linux release is published yet. Say so before downloading anything.
+    # Only a definite "no such release" stops here, so this passes unchanged
+    # once the tag exists; remove it then.
+    if [ "$(curl -sS --proto '=https' --max-time 20 -o /dev/null -w '%{http_code}' "https://registry.npmjs.org/@aglit-ai%2fcli/$tag" 2>/dev/null || :)" = 404 ]; then
+      # Stage stays PLATFORM: the help page only accepts unsupported-OS reports from that stage.
+      reason=UNSUPPORTED_OS
+      printf '%s\n' 'Aglit for Linux is not available yet. Aglit currently runs on Apple silicon Macs and Windows x64 PCs.' >&2
+      return 1
+    fi
   else
     tag=$shared_tag-darwin-arm64
   fi

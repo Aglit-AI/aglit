@@ -72,7 +72,7 @@ export function HomeSharedDesktop({ platform, humanControls, showComposer = true
           <StreamParticipantCursor label="Maya (SI)" color="var(--viewer-cursor)" />
         </div>
         <div className="home-tour-desktop-cursor home-tour-desktop-cursor--human">
-          <StreamParticipantCursor label="mike@aglit.ai" color="var(--human-cursor)" />
+          <StreamParticipantCursor label="sam@example.com" color="var(--human-cursor)" />
         </div>
       </div>
     </div>

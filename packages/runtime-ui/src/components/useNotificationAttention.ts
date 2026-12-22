@@ -16,12 +16,13 @@ export type AttentionEntry =
   | { kind: 'invitation'; key: string; row: TeamInvitationsState['invitations'][number] }
   | { kind: 'ownership'; key: string; row: TeamInvitationsState['ownershipRequests'][number] };
 
-type TaskNotice = Extract<AttentionEntry, { kind: 'stuck' | 'review' }>;
+type TaskNotice = Extract<AttentionEntry, { kind: 'stuck' | 'review' | 'operational' }>;
 const dismissalLimit = 200;
 const dismissalStorageKey = (scope: string) => 'aglit.task-notification-dismissals.v1:' + scope;
 // Keep the existing per-account dismissal format even as the queue distinguishes
 // separate stops in the same chat.
-const taskNoticeKey = (entry: TaskNotice) =>
+// An operational key already names its run or offline period, so a new failure shows again.
+const taskNoticeKey = (entry: TaskNotice) => entry.kind === 'operational' ? entry.key :
   JSON.stringify([entry.kind === 'stuck' ? stoppedChatKey(entry.row) : entry.key,
     entry.row.raisedAt ?? entry.row.lastReplyAt ?? entry.row.finishedAt ?? null]);
 
@@ -123,7 +124,7 @@ export function useNotificationAttention(
     ...requests.filter(undecidable).map(request),
   ];
   const visible = dismissedKeys.size === 0 ? arrived : arrived.filter(entry =>
-    (entry.kind !== 'stuck' && entry.kind !== 'review') || !dismissedKeys.has(taskNoticeKey(entry)));
+    (entry.kind !== 'stuck' && entry.kind !== 'review' && entry.kind !== 'operational') || !dismissedKeys.has(taskNoticeKey(entry)));
   const { queue: attention, shown: onScreen } = useSteadyQueue(visible, handled, isOpen);
   return { attention, onScreen, handled, pendingActions, retryRequests, setResolved, setHiddenTasks,
     dismissTaskNotice, invitations, actionCount: visible.length };

@@ -11,13 +11,21 @@ const EMAIL_LOGIN_CHALLENGE_MAX_ATTEMPTS = 3;
 const EMAIL_LOGIN_REQUEST_WINDOW_SECONDS = 5 * 60;
 const EMAIL_LOGIN_MAX_REQUESTS_PER_EMAIL_WINDOW = 5;
 const EMAIL_LOGIN_MAX_REQUESTS_PER_IP_WINDOW = 20;
+// Each request can send mail to an address its owner did not ask for, so one address gets few a day.
+const EMAIL_LOGIN_MAX_REQUESTS_PER_EMAIL_DAY = 20;
+// A repeat request this soon keeps the code already mailed instead of sending another.
+const EMAIL_LOGIN_RESEND_AFTER_SECONDS = 60;
 const EMAIL_LOGIN_VERIFY_WINDOW_SECONDS = 5 * 60;
 const EMAIL_LOGIN_MAX_VERIFY_ATTEMPTS_PER_IP_WINDOW = 30;
 // Three guesses on each of three codes. This also bounds guesses at a fixed review code.
 const EMAIL_LOGIN_MAX_VERIFY_ATTEMPTS_PER_EMAIL_WINDOW = 10;
-// A review code is fixed, so wrong guesses are also bounded per day. Correct sign-ins do not count.
-const REVIEW_LOGIN_MAX_WRONG_CODES_PER_DAY = 30;
-const REVIEW_LOGIN_WINDOW_SECONDS = 24 * 60 * 60;
+// A review code is fixed, so wrong guesses at it are also bounded per day. Correct sign-ins do not count.
+// Mailed codes need no such cap: three guesses per code and the daily request limit already bound them,
+// and a per-address guess cap would let anyone lock a person out of email sign-in.
+const EMAIL_LOGIN_MAX_WRONG_CODES_PER_DAY = 30;
+const EMAIL_LOGIN_DAY_SECONDS = 24 * 60 * 60;
+export const X_REQUEST_TOKEN_WINDOW_SECONDS = 5 * 60;
+const X_REQUEST_TOKEN_MAX_PER_IP_WINDOW = 20;
 const EMAIL_LOGIN_CHALLENGE_PREFIX = 'email-login:challenge:';
 const EMAIL_LOGIN_RATE_PREFIX = 'email-login:rate:';
 const EMAIL_LOGIN_ADDRESS_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -85,7 +93,7 @@ export const isValidEmailLoginCode = (value: string): boolean => EMAIL_LOGIN_COD
 const challengeKeyForEmail = (email: string): string => `${EMAIL_LOGIN_CHALLENGE_PREFIX}${email}`;
 
 const rateLimitKey = (
-  scope: 'request_ip' | 'request_email' | 'verify_ip' | 'verify_email' | 'review_email',
+  scope: 'request_ip' | 'request_email' | 'request_day_email' | 'verify_ip' | 'verify_email' | 'review_email' | 'x_request_token_ip',
   identifier: string,
   windowSeconds: number
 ): string => {
@@ -105,6 +113,11 @@ const incrementRateLimit = async (
   return next;
 };
 
+/** Count one Sign in with X start for this client address (best-effort KV counter). */
+export const xRequestTokenLimitExceeded = async (env: { USER_SESSIONS: KVNamespace }, clientIp: string): Promise<boolean> =>
+  (await incrementRateLimit(env.USER_SESSIONS,
+    rateLimitKey('x_request_token_ip', clientIp, X_REQUEST_TOKEN_WINDOW_SECONDS), X_REQUEST_TOKEN_WINDOW_SECONDS)) > X_REQUEST_TOKEN_MAX_PER_IP_WINDOW;
+
 /**
  * Count one request or guess for this email. The account authority serializes the count, so
  * parallel requests cannot all pass. With checkOnly the count is read, not raised. Deployments without it keep the best-effort KV counter.
@@ -112,7 +125,7 @@ const incrementRateLimit = async (
 const emailWindowExceeded = async (
   env: EmailLoginEnv,
   email: string,
-  kind: 'request' | 'verify' | 'review',
+  kind: 'request' | 'request_day' | 'verify' | 'review',
   max: number,
   windowSeconds: number,
   checkOnly = false
@@ -284,8 +297,33 @@ export const requestEmailLoginChallengeCode = async (
     };
   }
 
-  const code = generateEmailLoginCode();
   const now = Date.now();
+  const liveRaw = await env.USER_SESSIONS.get(challengeKeyForEmail(normalizedEmail), 'text');
+  if (liveRaw) {
+    let live: Partial<EmailLoginChallengeRecord> | null = null;
+    try { live = JSON.parse(liveRaw) as Partial<EmailLoginChallengeRecord>; } catch { live = null; }
+    if (typeof live?.createdAt === 'number' && typeof live.expiresAt === 'number' &&
+        now >= live.createdAt && now - live.createdAt < EMAIL_LOGIN_RESEND_AFTER_SECONDS * 1000) {
+      return {
+        success: true,
+        codeSent: true,
+        expiresInSeconds: Math.max(1, Math.floor((live.expiresAt - now) / 1000)),
+        delivery: 'gmail-service-account',
+      };
+    }
+  }
+
+  if (await emailWindowExceeded(env, normalizedEmail, 'request_day',
+    EMAIL_LOGIN_MAX_REQUESTS_PER_EMAIL_DAY, EMAIL_LOGIN_DAY_SECONDS)) {
+    console.warn('[EmailLogin] Code request refused', { reason: 'daily_request_limit', status: 429 });
+    throw new EmailLoginError(429, {
+      error: 'Too Many Requests',
+      message: 'Too many code requests for this email today. Please try again tomorrow.',
+      retryAfterSeconds: EMAIL_LOGIN_DAY_SECONDS,
+    });
+  }
+
+  const code = generateEmailLoginCode();
   const expiresAt = now + EMAIL_LOGIN_CODE_TTL_SECONDS * 1000;
   const challenge: EmailLoginChallengeRecord = {
     email: normalizedEmail,
@@ -358,17 +396,21 @@ export const verifyEmailLoginChallengeCode = async (
     });
   }
 
+  // Counts a wrong guess at the fixed review code toward its daily cap; a correct code only checks the cap.
+  const refuseOverDailyWrongCodes = async (correct: boolean): Promise<void> => {
+    if (!(await emailWindowExceeded(env, normalizedEmail, 'review',
+      EMAIL_LOGIN_MAX_WRONG_CODES_PER_DAY, EMAIL_LOGIN_DAY_SECONDS, correct))) return;
+    console.warn('[EmailLogin] Sign-in refused', { reason: 'daily_wrong_code_limit', status: 429 });
+    throw new EmailLoginError(429, {
+      error: 'Too Many Requests',
+      message: 'Too many verification attempts today. Please try again tomorrow.',
+      retryAfterSeconds: EMAIL_LOGIN_DAY_SECONDS,
+    });
+  };
+
   if (isFixedReviewLoginEmail(env, normalizedEmail)) {
     const correct = isFixedReviewLoginCode(env, normalizedEmail, normalizedCode);
-    if (await emailWindowExceeded(env, normalizedEmail, 'review',
-      REVIEW_LOGIN_MAX_WRONG_CODES_PER_DAY, REVIEW_LOGIN_WINDOW_SECONDS, correct)) {
-      console.warn('[EmailLogin] Review sign-in refused', { reason: 'daily_wrong_code_limit', status: 429 });
-      throw new EmailLoginError(429, {
-        error: 'Too Many Requests',
-        message: 'Too many verification attempts today. Please try again tomorrow.',
-        retryAfterSeconds: REVIEW_LOGIN_WINDOW_SECONDS,
-      });
-    }
+    await refuseOverDailyWrongCodes(correct);
     if (correct) return;
     console.warn('[EmailLogin] Review sign-in refused', { reason: 'wrong_code', status: 401 });
     throw new EmailLoginError(401, { error: 'Unauthorized', message: 'Invalid or expired verification code.' });

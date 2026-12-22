@@ -262,39 +262,6 @@ export class SubdomainManagementService {
   }
 
   /**
-   * Revoke a subdomain
-   */
-  async revoke(subdomainHash: string): Promise<APIResponse> {
-    try {
-      const registration = await this.storage.get<SubdomainRegistration>(
-        'subdomain-registry',
-        subdomainHash
-      );
-
-      if (!registration) {
-        return this.createErrorResponse('Subdomain not found', 404);
-      }
-
-      // Note: Authorization now relies on cryptographic verification rather than userId
-
-      registration.status = 'revoked';
-      // Don't refresh TTL for revoked registrations - let them expire naturally
-      await this.storage.put('subdomain-registry', subdomainHash, registration);
-
-      this.log(`✅ Revoked: ${subdomainHash}`);
-
-      return this.createSuccessResponse({
-        subdomainHash,
-        status: 'revoked',
-        revokedAt: new Date().toISOString(),
-      });
-    } catch (error) {
-      this.log(`❌ Revocation error: ${error}`);
-      return this.createErrorResponse('Internal server error', 500);
-    }
-  }
-
-  /**
    * Unregister a subdomain with RSA signature verification
    */
   async unregister(request: SubdomainUnregistrationRequest): Promise<APIResponse> {

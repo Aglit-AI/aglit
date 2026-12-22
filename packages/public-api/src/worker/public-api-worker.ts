@@ -690,6 +690,21 @@ app.use('*', async (c, next) => {
   }
 });
 
+// Registered before the authentication boundaries so their denials carry the same headers.
+app.use('*', async (c, next) => {
+  await next();
+  if(c.res.status===101)return;
+  // Local Dev passes Vite pages and assets through unchanged.
+  if (c.env.ENVIRONMENT === 'development' && (c.req.method === 'GET' || c.req.method === 'HEAD') &&
+      buildDevRemoteSurfaceProxyUrl(new URL(c.req.url), c.env)) return;
+  ensureMutableResponse(c);
+  Object.entries(SECURITY_HEADERS).forEach(([key, value]) => {
+    if (!c.res.headers.has(key)) {
+      c.res.headers.set(key, value);
+    }
+  });
+});
+
 app.use(
   '*',
   createRequestObservabilityMiddleware({
@@ -827,17 +842,6 @@ app.use('*', async (c, next) => {
       redirect: 'manual',
     })
   );
-});
-
-app.use('*', async (c, next) => {
-  await next();
-  if(c.res.status===101)return;
-  ensureMutableResponse(c);
-  Object.entries(SECURITY_HEADERS).forEach(([key, value]) => {
-    if (!c.res.headers.has(key)) {
-      c.res.headers.set(key, value);
-    }
-  });
 });
 
 // Keep the public URL and cookie/auth origin stable for the encrypted
@@ -1301,11 +1305,14 @@ const sendDemoRequestNotificationEmail = async (env: Env, record: DemoRequestRec
 
 const DEMO_REQUESTS_PER_ADDRESS = 5;
 const DEMO_REQUEST_WINDOW_SECONDS = 60 * 60;
+// The team is emailed each request; the stored copy only merges repeats.
+const DEMO_REQUEST_RECORD_TTL_SECONDS = 90 * 24 * 60 * 60;
 
 /** Each request emails the team, so one address may send only a few an hour. */
 async function demoRequestLimitExceeded(c: any): Promise<boolean> {
+  // Without the edge header, trust only the entry the installation's own proxy appended last.
   const address = c.req.header('cf-connecting-ip')?.trim() ||
-    c.req.header('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
+    c.req.header('x-forwarded-for')?.split(',').pop()?.trim() || 'unknown';
   const addressHash = createHash('sha256').update(address).digest('hex').slice(0, 32);
   const window = Math.floor(Date.now() / (DEMO_REQUEST_WINDOW_SECONDS * 1000));
   const key = `demo-request-rate:${addressHash}:${window}`;
@@ -1378,7 +1385,7 @@ async function handleDemoRequest(c: any) {
     requestType,
   };
 
-  await c.env.DEMO_REQUESTS.put(key, JSON.stringify(record));
+  await c.env.DEMO_REQUESTS.put(key, JSON.stringify(record), { expirationTtl: DEMO_REQUEST_RECORD_TTL_SECONDS });
   try {
     await sendDemoRequestNotificationEmail(c.env, record);
   } catch {
@@ -1434,15 +1441,14 @@ app.onError((err, c) => {
     Object.entries(SECURITY_HEADERS).forEach(([key, value]) => response.headers.set(key, value));
     return response;
   }
-  console.error('Public API error:', err);
   Object.entries(SECURITY_HEADERS).forEach(([key, value]) => c.header(key, value));
-  return c.json(
-    {
-      error: 'Internal Server Error',
-      message: err.message,
-    },
-    500
-  );
+  // A body that fails to parse is the caller's fault, not a server fault.
+  if (err instanceof SyntaxError && c.req.method !== 'GET' && c.req.method !== 'HEAD') {
+    console.warn('[PublicApi] Request refused', { reason: 'invalid_json_body', status: 400, method: c.req.method, path: c.req.path, error: err.message });
+    return c.json({ error: 'Bad Request', message: 'Invalid JSON body' }, 400);
+  }
+  console.error('Public API error:', { method: c.req.method, path: c.req.path, status: 500 }, err);
+  return c.json({ error: 'Internal Server Error', message: 'Request failed.' }, 500);
 });
 
 export default app;

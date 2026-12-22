@@ -2,6 +2,7 @@ import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 
 import {
   Children,
+  type ComponentProps,
   type CSSProperties,
   type ReactNode,
   memo,
@@ -46,6 +47,7 @@ import {
   isSessionImageLink,
   normalizeMarkdownSessionUri,
 } from './markdownMediaIdentity';
+import { HorizontalScrollbar } from './shared/HorizontalScrollbar';
 import { ExpandableSecureImage, ExpandableSecureVideo } from './shared/ExpandableSecureMedia';
 import { isAnySessionAssetUri, SecureAudio } from './shared/SecureMedia';
 
@@ -626,6 +628,37 @@ const resolveImageSrc = (src: string | undefined): string | undefined => {
   return src;
 };
 
+// Native scrollbars are hidden app-wide, so wide code and tables get the shared
+// bar for mouse users. It hides itself when nothing overflows.
+function MarkdownPre({ className, children, ...props }: ComponentProps<'pre'>) {
+  const viewport = useRef<HTMLPreElement>(null);
+  return (
+    <div className="relative my-3 [&>.aglit-horizontal-scrollbar]:absolute [&>.aglit-horizontal-scrollbar]:bottom-0 [&>.aglit-horizontal-scrollbar]:left-0 [&>.aglit-horizontal-scrollbar:disabled]:hidden">
+      <pre className={cn('overflow-x-auto rounded-xl tool-preview-text p-4', className)} {...props} ref={viewport} style={{ margin: 0 }}>
+        {children}
+      </pre>
+      <HorizontalScrollbar target={viewport} label="Scroll code" />
+    </div>
+  );
+}
+
+function MarkdownTable({ className, children, ...props }: ComponentProps<'table'>) {
+  const viewport = useRef<HTMLDivElement>(null);
+  return (
+    <div className="my-4 overflow-hidden rounded-lg border tool-preview-border [&>.aglit-horizontal-scrollbar:disabled]:hidden">
+      <div ref={viewport} className="overflow-x-auto">
+        <table
+          className={cn('w-full min-w-max border-collapse text-sm table-auto', className)}
+          {...props}
+        >
+          {children}
+        </table>
+      </div>
+      <HorizontalScrollbar target={viewport} label="Scroll table" />
+    </div>
+  );
+}
+
 const baseComponents: Components = {
   // Custom image component to handle session asset URLs
   img: ({ src, alt, title, className, style: rawStyle, ...props }) => {
@@ -690,11 +723,7 @@ const baseComponents: Components = {
       {children}
     </li>
   ),
-  pre: ({ className, children, ...props }) => (
-    <pre className={cn('overflow-x-auto rounded-xl tool-preview-text p-4', className)} {...props}>
-      {children}
-    </pre>
-  ),
+  pre: MarkdownPre,
   code: ({ node, inline, className, children, ...props }: any) => {
     const startLine = (node as any)?.position?.start?.line;
     const endLine = (node as any)?.position?.end?.line;
@@ -776,16 +805,7 @@ const baseComponents: Components = {
       {children}
     </a>
   ),
-  table: ({ className, children, ...props }) => (
-    <div className="my-4 overflow-x-auto rounded-lg border tool-preview-border tool-preview-border">
-      <table
-        className={cn('w-full min-w-max border-collapse text-sm table-auto', className)}
-        {...props}
-      >
-        {children}
-      </table>
-    </div>
-  ),
+  table: MarkdownTable,
   thead: ({ className, children, ...props }) => (
     <thead className={cn('tool-preview-code-surface', className)} {...props}>
       {children}

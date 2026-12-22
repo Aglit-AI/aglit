@@ -42,6 +42,7 @@ const PERF_ENABLED = process.env.AGLIT_PERF_LOGGING === '1';
 const ABNORMAL_RUNTIME_LOG_MAX_BYTES = 1024 * 1024;
 const HEAP_SAMPLING_INTERVAL_BYTES = 1024 * 1024;
 const HEAP_PROFILE_MAX_BYTES = 25 * 1024 * 1024;
+const HEAP_PROFILES_KEPT_FROM_EARLIER_PROCESSES = 6;
 const autoHeapProfileThresholdValue = process.env.AGLIT_AUTO_HEAP_PROFILE_RSS_MB;
 const parsedAutoHeapProfileThreshold =
   autoHeapProfileThresholdValue === undefined ? 1024 : Number(autoHeapProfileThresholdValue);
@@ -84,7 +85,6 @@ export class PerformanceMetricsService extends EventEmitter {
   private maxMemorySnapshots = 100;
   private isEnabled = PERF_ENABLED;
   private readonly eventLoopDelay = monitorEventLoopDelay({ resolution: 20 });
-  private previousEventLoopUtilization = performance.eventLoopUtilization();
   private abnormalLogWrite: Promise<void> = Promise.resolve();
   private heapSamplingSession: Session | null = null;
   private heapSamplingReady: Promise<void> | null = null;
@@ -143,15 +143,12 @@ export class PerformanceMetricsService extends EventEmitter {
       }
       this.emit('memory', snapshot);
     }
-    const elu = performance.eventLoopUtilization(this.previousEventLoopUtilization);
-    this.previousEventLoopUtilization = performance.eventLoopUtilization();
     const p99DelayMs = this.eventLoopDelay.percentile(99) / 1_000_000;
     const maxDelayMs = this.eventLoopDelay.max / 1_000_000;
     this.eventLoopDelay.reset();
     const rssMb = memUsage.rss / 1024 / 1024;
     const heapUsedMb = memUsage.heapUsed / 1024 / 1024;
-    const isAbnormal =
-      rssMb >= 1024 || heapUsedMb >= 768 || p99DelayMs >= 100 || elu.utilization >= 0.9;
+    const isAbnormal = rssMb >= 1024 || heapUsedMb >= 768 || p99DelayMs >= 100;
     if (this.isEnabled || isAbnormal) {
       const diagnostic = {
         timestamp: new Date(snapshot.timestamp).toISOString(),
@@ -162,7 +159,6 @@ export class PerformanceMetricsService extends EventEmitter {
         heapTotalMb: Number((memUsage.heapTotal / 1024 / 1024).toFixed(1)),
         externalMb: Number((memUsage.external / 1024 / 1024).toFixed(1)),
         arrayBuffersMb: Number((memUsage.arrayBuffers / 1024 / 1024).toFixed(1)),
-        eventLoopUtilization: Number(elu.utilization.toFixed(3)),
         eventLoopDelayP99Ms: Number(p99DelayMs.toFixed(1)),
         eventLoopDelayMaxMs: Number(maxDelayMs.toFixed(1)),
       };
@@ -253,10 +249,32 @@ export class PerformanceMetricsService extends EventEmitter {
       this.heapProfileCaptured = true;
       this.lastHeapProfileHeapMb = heapUsedMb;
       console.warn(`[RuntimePerformance] Sampled heap profile written to ${profilePath}`);
+      await this.pruneEarlierHeapProfiles(logsDirectory);
     } catch (error) {
       console.warn('[RuntimePerformance] Sampled heap profile capture failed:', error);
     } finally {
       this.heapProfileCaptureInFlight = false;
+    }
+  }
+
+  /** Each process keeps its own two profiles; earlier processes keep only the newest few. */
+  private async pruneEarlierHeapProfiles(logsDirectory: string): Promise<void> {
+    try {
+      const own = `heap-sampling-${process.pid}-`;
+      const earlier = await Promise.all(
+        (await fs.readdir(logsDirectory))
+          .filter(name => /^heap-sampling-\d+-(\d+|latest)\.heapprofile$/.test(name) && !name.startsWith(own))
+          .map(async name => {
+            const filePath = path.join(logsDirectory, name);
+            return { filePath, modified: await fs.stat(filePath).then(stat => stat.mtimeMs, () => 0) };
+          })
+      );
+      earlier.sort((a, b) => b.modified - a.modified);
+      await Promise.all(
+        earlier.slice(HEAP_PROFILES_KEPT_FROM_EARLIER_PROCESSES).map(entry => fs.rm(entry.filePath, { force: true }))
+      );
+    } catch (error) {
+      console.warn('[RuntimePerformance] Failed to remove earlier heap profiles:', error);
     }
   }
 

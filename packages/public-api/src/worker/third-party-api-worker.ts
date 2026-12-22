@@ -5,6 +5,7 @@ import {
   verifyThirdPartyDeviceRequest,
   type ThirdPartyDeviceAuthEnv,
 } from './third-party-api/device-signature-auth';
+import { enrolledComputerIdentity } from './computer-identity';
 import type { R2Bucket } from '@cloudflare/workers-types';
 
 type ThirdPartyAPIWorkerEnv = CartesiaProxyEnv &
@@ -85,13 +86,6 @@ export default {
             ok: true,
             worker: '3PAPIWorker',
             services: ['cartesia', 'meshy', 'xai'],
-            cartesiaConfigured: Boolean(env.CARTESIA_API_KEY?.trim()),
-            meshyConfigured: Boolean(env.MESHY_API_KEY?.trim()),
-            xaiConfigured: Boolean(
-              env.XAI_API_KEY?.trim() ||
-                env.XAI_OAUTH_TOKEN?.trim() ||
-                env.XAI_OAUTH_REFRESH_TOKEN?.trim()
-            ),
           })
         );
       }
@@ -130,7 +124,18 @@ export default {
         env,
       });
       if (!auth.ok) {
+        console.warn('[3PAPIWorker] Request refused', {
+          reason: auth.code, status: auth.status, method: request.method, path: url.pathname,
+          deviceId: request.headers.get('x-aglit-device-id')?.trim() || null,
+        });
         return withCors(jsonError(auth.status, auth.code, auth.message));
+      }
+      // Paid upstreams serve only a computer whose enrollment is currently enabled.
+      if (!agleNarration && !(await enrolledComputerIdentity(env, auth.deviceId, { requireEnabled: true }))) {
+        console.warn('[3PAPIWorker] Request refused', {
+          reason: 'device_not_enabled', status: 403, method: request.method, path: url.pathname, deviceId: auth.deviceId,
+        });
+        return withCors(jsonError(403, 'device_not_enabled', 'This computer is not enabled for 3P API access.'));
       }
 
       if (!env.AGLIT_ARTIFACTS) {
@@ -152,6 +157,11 @@ export default {
       }
 
       const response = await service.handle(request, body);
+      // Paid upstream use, attributed to the signing computer and its owner.
+      console.log('[3PAPIWorker] Request served', {
+        deviceId: auth.deviceId, ownerUserId: auth.ownerUserId ?? null,
+        method: request.method, path: url.pathname, status: response.status,
+      });
       return withCors(response);
     } catch (error) {
       console.error('[3PAPIWorker] Request failed', {

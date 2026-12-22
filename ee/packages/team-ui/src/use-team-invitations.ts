@@ -2,12 +2,15 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo } from 'react';
 import type { PublicApiRouteOutput } from '@aglit-ai/public-api-client';
 import { isElectronDesktopContext } from '../../../../packages/runtime-ui/src/config/electron-desktop-context';
-import { createDesktopPublicApiClient } from '../../../../packages/runtime-ui/src/lib/publicApiClient';
+import { createDesktopPublicApiClient, describeFailure } from '../../../../packages/runtime-ui/src/lib/publicApiClient';
+import { reportLoadFailure } from '../../../../packages/runtime-ui/src/utils/failureLog';
 import { useWebChatDockStore } from '../../../../packages/runtime-ui/src/stores/webChatDockStore';
 
 import { invitationStreamEvent } from '../../../../packages/runtime-ui/src/hooks/useUserNotificationAttention';
 import type { TeamInvitationsState } from '../../../../packages/runtime-ui/src/edition';
 import { teamOwnershipChangedEvent } from '../../../../packages/runtime-ui/src/management/teams/ownership-events';
+
+let lastReportedFailureAt = 0;
 
 /** Account invitations remain available before a computer is connected. */
 export function useTeamInvitations(onAccepted?: () => void): TeamInvitationsState {
@@ -46,7 +49,7 @@ export function useTeamInvitations(onAccepted?: () => void): TeamInvitationsStat
   const query = useQuery({
     queryKey: ['team-invitations', account],
     enabled: Boolean(account),
-    retry: false,
+    retry: 1,
     queryFn: async ({ signal }) => {
       const desktop = isElectronDesktopContext() ? window.electronAPI : undefined;
       signal.throwIfAborted();
@@ -57,6 +60,13 @@ export function useTeamInvitations(onAccepted?: () => void): TeamInvitationsStat
       return result.invitations.filter(invitation => invitation.status === 'pending');
     },
   });
+  // One line per failed load, after its retry; a refetch that fails again reports again.
+  // Several components share this query, so the failure time keeps it to one line.
+  useEffect(() => {
+    if (!query.error || query.errorUpdatedAt === lastReportedFailureAt) return;
+    lastReportedFailureAt = query.errorUpdatedAt;
+    reportLoadFailure({ what: 'team-invitations', reason: describeFailure(query.error) });
+  }, [query.error, query.errorUpdatedAt]);
   return {
     hasAccount: Boolean(account),
     invitations: account ? query.data ?? [] : [],

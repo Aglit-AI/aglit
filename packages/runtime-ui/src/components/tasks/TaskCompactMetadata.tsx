@@ -237,7 +237,7 @@ export function TaskCompactMetadata({
             {assigneeName ? <span className={person}><Bot className={icon} aria-hidden="true" /><HoverScrollTitle>{assigneeName}</HoverScrollTitle></span> : null}
           </div>
         ) : null}
-        {showDuration || usage ? <div className="flex min-w-0 items-center overflow-x-auto whitespace-nowrap border-y border-neutral-200 py-2 tabular-nums dark:border-neutral-700 [scrollbar-width:none]">
+        {showDuration || usage ? <div className="flex min-w-0 flex-wrap items-center gap-y-1 whitespace-nowrap border-y border-neutral-200 py-2 tabular-nums dark:border-neutral-700">
           {showDuration ? <span className={metric} title={showLiveDuration ? 'Task time including current elapsed time' : recordedDuration === '—' ? 'No recorded task time' : 'Recorded task time'}>
             <Clock3 className={icon} aria-hidden="true" />
             {showLiveDuration ? <LiveRunDuration key={startedAt} startedAt={startedAt} recordedMs={typeof recordedMs === 'number' && recordedDuration !== '—' ? recordedMs : 0} /> : recordedDuration}

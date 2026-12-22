@@ -1,5 +1,27 @@
 version: 1
 name: Public API
+# The Staging deploy ships the API, the Console, the Pipeline UI and the phone
+# web update, so every package stays watched. Commits that only change docs, the
+# root README or agent notes no longer start a build and a Staging slot switch.
+watch:
+  - /packages
+  - /ee
+  - /assets
+  - /skills
+  - /LICENSE
+  - /nx.json
+  - /scripts
+  - /patches
+  - /package.json
+  - /pnpm-lock.yaml
+  - /pnpm-workspace.yaml
+  - /.npmrc
+  - /tsconfig.base.json
+  - /.env
+  - /.env.shared
+  - /.env.example
+  - /.env.development.macos
+  - /.gitattributes
 stages:
   # Mike builds the candidate and stages those same bytes over its configured SSH route to Milly
   # (moved off Agle 2026-11-24: Agle is memory-constrained). Production also deploys from Mike

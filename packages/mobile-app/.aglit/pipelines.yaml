@@ -1,5 +1,34 @@
 version: 1
 name: Mobile
+# Only commits that touch what the phone app is built from start a run: this
+# package, the workspace packages Metro bundles (metro.config.js watchFolders),
+# the store listing images, root scripts and root build inputs. Docs, the website
+# and Desktop no longer cost an iOS and Android build per commit. Add a path here
+# when the Mobile build starts reading it.
+watch:
+  - /packages/mobile-app
+  - /packages/crypto
+  - /packages/desktop-app/shared
+  - /packages/host-setup-shared
+  - /packages/pipeline-app
+  - /packages/public-api-client
+  - /packages/runtime-api
+  - /packages/store-screenshots
+  - /packages/types
+  - /ee/packages
+  - /assets
+  - /scripts
+  - /patches
+  - /package.json
+  - /pnpm-lock.yaml
+  - /pnpm-workspace.yaml
+  - /.npmrc
+  - /tsconfig.base.json
+  - /.env
+  - /.env.shared
+  - /.env.example
+  - /.env.development.macos
+  - /.gitattributes
 stages:
   - parallel:
       ios:

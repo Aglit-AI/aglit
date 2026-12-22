@@ -282,7 +282,6 @@ function parseScopedMobileChatUrl(url: string): ScopedMobileChatTarget | null {
           sessionId: target.sessionId,
           audit: target.audit,
           loginToken: target.loginToken,
-          pendingLaunchMessage: target.followUp,
         }
       : {}),
   };
@@ -794,7 +793,12 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
           return false;
         }
       }
-      console.log('[DeepLink] Selected scoped mobile chat route', target);
+      console.log('[DeepLink] Selected scoped mobile chat route', {
+        deviceId: target.deviceId,
+        employeeId: target.employeeId,
+        sessionId: target.sessionId ?? null,
+        surface: target.surface,
+      });
       return true;
     };
 

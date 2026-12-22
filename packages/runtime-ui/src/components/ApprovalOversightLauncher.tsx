@@ -65,9 +65,11 @@ export function ApprovalOversightLauncher({
   // They must not turn a verified phone chat inventory into a failed check.
   const live = visible && !privatePhone;
   const releases = usePipelineNotices(live);
-  const pipelines = privatePhone ? { notices: [], checking: false, incomplete: false } : releases;
-  const pipelineNotice = pipelines.checking ? 'Checking release notifications…'
-    : pipelines.incomplete ? 'Some release notifications couldn’t be checked. Retrying automatically.' : '';
+  const pipelines = privatePhone ? { notices: [], checking: false, incomplete: false, failedNames: [] } : releases;
+  // A check in progress is not a notice: nobody can act on it.
+  const pipelineNotice = !pipelines.incomplete || pipelines.checking ? ''
+    : pipelines.failedNames.length ? `Couldn’t check release notifications on ${pipelines.failedNames.join(', ')}. Retrying automatically.`
+      : 'Some release notifications couldn’t be checked. Retrying automatically.';
   const checkNotice = [
     rosterNotice,
     pipelineNotice,
@@ -79,7 +81,8 @@ export function ApprovalOversightLauncher({
   const teamInvitations = useTeamInvitations();
   const health = useQuery({
     queryKey: ['notification-fleet', scope], enabled: live && hasDevices && teamInvitations.hasAccount,
-    staleTime: 60_000, refetchInterval: live ? 120_000 : false, retry: false,
+    // The only use here is the offline notice, which needs five minutes offline anyway.
+    staleTime: 60_000, refetchInterval: live ? 300_000 : false, retry: false,
     queryFn: ({ signal }) => readFleet(undefined, AbortSignal.any([signal, AbortSignal.timeout(60_000)])),
   });
   const snapshot = health.isError ? undefined : health.data?.snapshot;
@@ -129,7 +132,7 @@ export function ApprovalOversightLauncher({
             document.activeElement.blur();
           }
           countTiming.current?.cancel();
-          countWasReady.current = (hasConfirmedCount || !hasDevices) && teamInvitations.resolved && !pipelineNotice;
+          countWasReady.current = (hasConfirmedCount || !hasDevices) && teamInvitations.resolved && !pipelines.checking && !pipelineNotice;
           countTiming.current = startOperationsTiming('notification_count', 30_000);
           setDialogFailed(false);
           setOpen(true);

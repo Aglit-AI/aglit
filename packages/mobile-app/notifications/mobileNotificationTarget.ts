@@ -306,7 +306,7 @@ export function readMobileNotificationAction(
     }
     return { kind: 'reply', target, text };
   }
-  return { kind: 'open', target, followUp: sameChat ? linkedChat.followUp ?? null : null };
+  return { kind: 'open', target, followUp: null };
 }
 
 export function prepareMobileNotificationChatRequest(

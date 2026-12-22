@@ -5497,6 +5497,23 @@ const handleProxyRequest = async (
       });
       return;
     }
+    // A signed POST is accepted once. The Worker signs every POST afresh and
+    // never resends one; its GET retries reuse a nonce and stay allowed.
+    if (req.method === 'POST') {
+      const workerId = singleHeader(req.headers, 'x-aglit-worker-id');
+      const nonceKey = `dispatch:${workerId}:${singleHeader(req.headers, 'x-aglit-request-nonce')}`;
+      const now = Date.now();
+      if ((runtimeState.localDispatchNonces.get(nonceKey) ?? 0) > now) {
+        console.warn('[ModelProxy] Dispatch replay refused', { dispatchId, workerId, status: 409 });
+        json(res, 409, { error: 'Conflict', message: 'Dispatch was already accepted.' });
+        return;
+      }
+      for (const [key, expiry] of runtimeState.localDispatchNonces) {
+        if (expiry <= now) runtimeState.localDispatchNonces.delete(key);
+      }
+      runtimeState.localDispatchNonces.set(nonceKey,
+        Date.parse(singleHeader(req.headers, 'x-aglit-request-timestamp')!) + DISPATCH_SIGNATURE_TOLERANCE_SECONDS * 1000);
+    }
   }
 
   const teamDispatch = singleHeader(req.headers, 'x-aglit-signature-version') === TEAM_POOL_SIGNATURE_VERSION;

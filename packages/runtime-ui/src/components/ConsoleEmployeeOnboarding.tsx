@@ -4,6 +4,7 @@ import installerCommands from '../../../web-app/src/installerCommands.json';
 import analyticsService from '../analytics';
 import { useTeamInvitations } from '../edition';
 import { useRemoteBootstrapStore } from '../stores/remoteBootstrapStore';
+import { reportActionFailure } from '../utils/failureLog';
 import { ApprovalOversightDialog } from './ApprovalOversightDialog';
 
 const actionClassName = 'inline-flex min-h-10 items-center justify-center rounded-lg border border-[var(--aglit-color-border)] px-4 py-2 text-sm font-medium hover:bg-[var(--aglit-color-raised)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2';
@@ -40,7 +41,8 @@ function ComputerSetup({ account }: { account: string | null }) {
       await navigator.clipboard.writeText(command);
       setCopyStatus('copied');
       track('console_setup_command_copied', { setup_platform: platform });
-    } catch {
+    } catch (failure) {
+      reportActionFailure({ what: 'copy-setup-command', reason: failure instanceof Error ? failure.message : String(failure) });
       setCopyStatus('failed');
       track('console_setup_command_copy_failed', { setup_platform: platform });
     }
@@ -111,6 +113,7 @@ function SendToComputer() {
     } catch (error) {
       // Closing the share sheet is a choice, not a failure.
       if (error instanceof DOMException && error.name === 'AbortError') return;
+      reportActionFailure({ what: 'share-setup-link', reason: error instanceof Error ? error.message : String(error) });
       setStatus('failed');
     }
   };
@@ -170,7 +173,8 @@ export function ConsoleEmployeeOnboarding({ onEmployeesChanged, checkForComputer
   const [signOutFailed, setSignOutFailed] = useState(false);
   const [checking, setChecking] = useState(false);
   const hasInvitations = invitationState.invitations.length > 0;
-  const showSetup = !hasInvitations && invitationState.resolved;
+  // Invitations are optional: a failed invitation check must not hide the setup steps.
+  const showSetup = !hasInvitations && (invitationState.resolved || Boolean(invitationState.error));
   const [onPhone] = useState(isPhoneBrowser);
 
   const reportedShown = useRef(false);
@@ -213,19 +217,23 @@ export function ConsoleEmployeeOnboarding({ onEmployeesChanged, checkForComputer
         <button type="button" className={actionClassName} onClick={() => setNotificationsDismissed(false)}>
           Open Notifications
         </button>
-      ) : invitationState.resolved ? (
+      ) : showSetup ? (
+        <>
         <ConsoleFirstComputerSetup account={account} onPhone={onPhone} autoCheck={Boolean(checkForComputer)} checking={checking}
           onCheck={async () => {
             setChecking(true);
             track('console_setup_check_clicked');
             try { await onEmployeesChanged(); } finally { setChecking(false); }
           }} />
-      ) : invitationState.error && !invitationState.loading ? (
-        <>
-          <p role="status">{invitationState.error}</p>
-          <button type="button" className={actionClassName} onClick={() => void invitationState.refresh()}>
-            Try again
-          </button>
+        {invitationState.error ? (
+          <p role="status" className="text-[13px] opacity-75">
+            {invitationState.error}{' '}
+            <button type="button" className={quietLinkClassName} disabled={invitationState.loading}
+              onClick={() => void invitationState.refresh()}>
+              {invitationState.loading ? 'Checking…' : 'Try again'}
+            </button>
+          </p>
+        ) : null}
         </>
       ) : <p role="status">Checking for team invitations…</p>}
 
@@ -236,7 +244,10 @@ export function ConsoleEmployeeOnboarding({ onEmployeesChanged, checkForComputer
             setSigningOut(true);
             setSignOutFailed(false);
             try { await signOut(); }
-            catch { setSignOutFailed(true); }
+            catch (failure) {
+              reportActionFailure({ what: 'sign-out', reason: failure instanceof Error ? failure.message : String(failure) });
+              setSignOutFailed(true);
+            }
             finally { setSigningOut(false); }
           }}>
             {signingOut ? 'Signing out…' : 'Sign out'}

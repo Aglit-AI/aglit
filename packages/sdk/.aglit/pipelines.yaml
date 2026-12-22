@@ -1,5 +1,25 @@
 version: 1
 name: SDK
+# Only commits that touch the SDK's own release inputs start a run (the same
+# packages scripts/build-production.js binds the build to), plus root scripts and
+# root build inputs. Add a path here when the SDK build starts reading it.
+watch:
+  - /packages/sdk
+  - /packages/crypto
+  - /packages/public-api-client
+  - /packages/types
+  - /scripts
+  - /patches
+  - /package.json
+  - /pnpm-lock.yaml
+  - /pnpm-workspace.yaml
+  - /.npmrc
+  - /tsconfig.base.json
+  - /.env
+  - /.env.shared
+  - /.env.example
+  - /.env.development.macos
+  - /.gitattributes
 stages:
   - id: build
     name: Build standalone package

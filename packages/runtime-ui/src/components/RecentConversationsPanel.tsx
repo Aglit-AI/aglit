@@ -1249,10 +1249,24 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           x_aglit_ai_tool_reason: 'Resolve recent task title from Console',
           ...(summary.employeeId ? { employeeId: summary.employeeId } : {}),
           ...(deviceId ? { deviceId } : {}),
-        }).then(result => result.success ? {
-          metadata: readPersistedTaskPresentationMetadata(result.data?.task),
-          filters: recentChatTaskMetadata(result.data?.task),
-        } : null).catch(() => null);
+        }).then(result => {
+          if (!result.success) throw new Error(result.error || 'p1_task get was unsuccessful');
+          return {
+            metadata: readPersistedTaskPresentationMetadata(result.data?.task),
+            filters: recentChatTaskMetadata(result.data?.task),
+          };
+        }).catch(error => {
+          console.warn('[RecentConversations] Task title read failed', {
+            taskId,
+            deviceId,
+            employeeId: summary.employeeId,
+            reason: error instanceof Error ? error.message : String(error),
+          });
+          // Forget the failure after a pause so a later list refresh reads again
+          // without re-requesting an unreachable computer on every refresh.
+          window.setTimeout(() => taskPresentationReads.current.delete(lookupKey), 60_000);
+          return null;
+        });
         taskPresentationReads.current.set(lookupKey, read);
       }
       pending.set(JSON.stringify([lookupKey, summary.id]), { sessionId: summary.id, read });

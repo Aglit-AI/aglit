@@ -11686,8 +11686,10 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
     if (isCustomerVmOnlyHost() && !isCustomerAuthenticationUrl(url)) return { action: 'deny' };
     if (!isCustomerVmOnlyHost()) console.log('🔗 Intercepting window.open for URL:', url);
     // Open in native browser
-    const { shell } = require('electron');
-    shell.openExternal(url);
+    if (isExternalBrowserUrl(url, 'window-open')) {
+      const { shell } = require('electron');
+      shell.openExternal(url);
+    }
     // Prevent creating new Electron windows
     return { action: 'deny' };
   });
@@ -11697,6 +11699,7 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
     if (!isCustomerVmOnlyHost()) console.log('🔗 Intercepting new-window for URL:', navigationUrl);
     event.preventDefault();
     if (isCustomerVmOnlyHost() && !isCustomerAuthenticationUrl(navigationUrl)) return;
+    if (!isExternalBrowserUrl(navigationUrl, 'new-window')) return;
     const { shell } = require('electron');
     shell.openExternal(navigationUrl);
   });
@@ -11717,6 +11720,7 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
     if (!isCustomerVmOnlyHost()) console.log('🔗 Redirecting external navigation to native browser:', navigationUrl);
     event.preventDefault();
     if (isCustomerVmOnlyHost() && !isCustomerAuthenticationUrl(navigationUrl)) return;
+    if (!isExternalBrowserUrl(navigationUrl, 'will-navigate')) return;
     const { shell } = require('electron');
     shell.openExternal(navigationUrl);
   });
@@ -13590,6 +13594,18 @@ function isCustomerAuthenticationUrl(value: unknown): boolean {
   } catch { return false; }
 }
 
+// The system opens whatever scheme it is handed (file:, smb:, app handlers),
+// so links from the app window reach it only as web or email addresses.
+function isExternalBrowserUrl(value: unknown, source: string): boolean {
+  let protocol = 'invalid';
+  try {
+    protocol = new URL(typeof value === 'string' ? value : '').protocol;
+  } catch { /* Reported below. */ }
+  if (protocol === 'https:' || protocol === 'http:' || protocol === 'mailto:') return true;
+  console.warn(`[ExternalLink] Refused to open link source=${source} scheme=${protocol} reason=scheme_not_allowed`);
+  return false;
+}
+
 function setupExternalUrlHandlers() {
   console.log('🌐 Setting up external URL IPC handlers...');
   try {
@@ -13602,6 +13618,8 @@ function setupExternalUrlHandlers() {
     if (isCustomerVmOnlyHost() && (!mainWindow || event.sender !== mainWindow.webContents ||
         event.senderFrame !== mainWindow.webContents.mainFrame || !isCustomerAuthenticationUrl(url)))
       return { success: false, error: 'Authentication navigation unavailable' };
+    if (!isExternalBrowserUrl(url, 'ipc-openExternal'))
+      return { success: false, error: 'Only web and email links can be opened' };
     try {
       if (!isCustomerVmOnlyHost()) console.log('📖 Main process: Opening external URL');
       const { shell } = require('electron');

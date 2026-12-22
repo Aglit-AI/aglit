@@ -7,9 +7,7 @@
 
 import {
   DeviceTunnelTokenApiResponse,
-  SubdomainRegistration,
   SubdomainRegistrationRequest,
-  SubdomainUnregistrationRequest,
 } from '@aglit-ai/types';
 import { Context, Hono } from 'hono';
 import { CloudflareKVStorage } from '../core/cloudflare-kv-storage';
@@ -44,8 +42,7 @@ type Variables = {
 
 type SubdomainManagementHono = Hono<{ Bindings: Env; Variables: Variables }>;
 
-// Create Hono app with type safety
-const app: SubdomainManagementHono = new Hono();
+// Mounted by the Public API worker; there is no standalone worker.
 export const publicSubdomainManagementApp: SubdomainManagementHono = new Hono();
 
 type CloudflareApiResponse<T> = {
@@ -370,7 +367,6 @@ const installManagementServiceMiddleware = (target: SubdomainManagementHono): vo
   });
 };
 
-installManagementServiceMiddleware(app);
 installManagementServiceMiddleware(publicSubdomainManagementApp);
 
 // Routes
@@ -473,11 +469,7 @@ const handleSubdomainRegistration = async (c: Context<{ Bindings: Env; Variables
   }
 };
 
-// POST /register-chat - Register a new chat subdomain
-app.post('/register-chat', handleSubdomainRegistration);
-
 // POST /register-device - Register a signed device and return its scoped named tunnel token
-app.post('/register-device', handleSubdomainRegistration);
 publicSubdomainManagementApp.post('/register-device', handleSubdomainRegistration);
 
 // The signed registration selects a device, and a separate challenge proves that
@@ -530,166 +522,3 @@ publicSubdomainManagementApp.get('/device-health', async c => {
     return c.json({ success: true, route: observation.route }, 200, { 'Cache-Control': 'no-store' });
   } catch { return c.json({ error: 'device_transport_unavailable' }, 503); }
 });
-
-// POST /unregister-chat - Unregister a chat subdomain
-app.post('/unregister-chat', async c => {
-  try {
-    const managementService = c.get('managementService');
-    const requestData = (await c.req.json()) as SubdomainUnregistrationRequest;
-    const result = await managementService.unregister(requestData);
-    return c.json(result, result.success ? 200 : 400);
-  } catch (error) {
-    console.error('Unregister chat subdomain error:', error);
-    return c.json(
-      {
-        error: 'Internal Server Error',
-        message: error instanceof Error ? error.message : 'Unknown error',
-      },
-      500
-    );
-  }
-});
-
-// POST /revoke-chat - Revoke a chat subdomain without requiring RSA unregistration payload
-app.post('/revoke-chat', async c => {
-  try {
-    const managementService = c.get('managementService');
-    const requestData = (await c.req.json()) as { subdomainHash?: string };
-    const subdomainHash =
-      typeof requestData?.subdomainHash === 'string' ? requestData.subdomainHash.trim() : '';
-    const result = await managementService.revoke(subdomainHash);
-    return c.json(result, result.success ? 200 : 400);
-  } catch (error) {
-    console.error('Revoke chat subdomain error:', error);
-    return c.json(
-      {
-        error: 'Internal Server Error',
-        message: error instanceof Error ? error.message : 'Unknown error',
-      },
-      500
-    );
-  }
-});
-
-// GET /health - Health check
-app.get('/health', async c => {
-  return c.json({
-    status: 'ok',
-    timestamp: new Date().toISOString(),
-    service: 'subdomain-management',
-    version: '1.0.0',
-  });
-});
-
-// Subdomain proxy handler - catch all other routes for subdomain access
-app.get('*', async c => {
-  const hostname = new URL(c.req.url).hostname;
-
-  // Extract subdomain hash from hostname
-  let subdomainHash: string;
-  if (hostname.endsWith('.aglit.ai')) {
-    subdomainHash = hostname.replace('.aglit.ai', '');
-  } else {
-    return c.json(
-      {
-        error: 'Invalid domain',
-        hostname,
-        allowedDomains: ['*.aglit.ai'],
-      },
-      400
-    );
-  }
-
-  // Check if subdomain exists and is active
-  try {
-    const storage = new CloudflareKVStorage({
-      namespace: 'SUBDOMAIN_REGISTRY',
-      accountId: c.env.CLOUDFLARE_ACCOUNT_ID,
-      // Workers use KV bindings directly; no Cloudflare API token required.
-      apiToken: '',
-      kv: c.env.SUBDOMAIN_REGISTRY,
-    });
-    const registration = await storage.get<SubdomainRegistration>(
-      'subdomain-registry',
-      `${subdomainHash}`
-    );
-
-    if (!registration || registration.status !== 'active') {
-      return c.json(
-        {
-          error: 'Subdomain not found or inactive',
-          subdomainHash,
-          status: registration?.status || 'not_found',
-          message: registration
-            ? `Subdomain status: ${registration.status}`
-            : 'Subdomain not registered',
-        },
-        404
-      );
-    }
-
-    // Return agent access portal page
-    const html = `
-      <!DOCTYPE html>
-      <html>
-        <head>
-          <title>Agent Access - ${subdomainHash}.aglit.ai</title>
-          <meta charset="utf-8">
-          <style>
-            body { font-family: system-ui, -apple-system, sans-serif; margin: 40px; line-height: 1.6; }
-            .container { max-width: 600px; margin: 0 auto; }
-            .status { color: #10b981; font-weight: bold; }
-            .subdomain { color: #6366f1; font-family: monospace; }
-          </style>
-        </head>
-        <body>
-          <div class="container">
-            <h1>🤖 Agent Access Portal</h1>
-            <p>Subdomain: <span class="subdomain">${subdomainHash}.aglit.ai</span></p>
-            <p>Status: <span class="status">Active</span></p>
-            <p>This subdomain is registered and active. Agent access is available through this endpoint.</p>
-            <p><em>Registered on: ${new Date(registration.registeredAt).toLocaleDateString()}</em></p>
-          </div>
-        </body>
-      </html>
-    `;
-
-    return c.html(html);
-  } catch (error) {
-    console.error('Subdomain lookup error:', error);
-    return c.json(
-      {
-        error: 'Failed to verify subdomain',
-        subdomainHash,
-        message: error instanceof Error ? error.message : 'Unknown error',
-      },
-      500
-    );
-  }
-});
-
-// 404 handler
-app.notFound(c => {
-  return c.json(
-    {
-      error: 'Not found',
-      path: c.req.path,
-      method: c.req.method,
-    },
-    404
-  );
-});
-
-// Error handler
-app.onError((err, c) => {
-  console.error('Hono error:', err);
-  return c.json(
-    {
-      error: 'Internal Server Error',
-      message: err.message,
-    },
-    500
-  );
-});
-
-export default app;

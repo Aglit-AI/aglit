@@ -46,7 +46,7 @@ def tailnet_suffix():
 
 
 def default_hosts():
-    return 'local aglit@mike.%s aglit@miki.%s brian.%s milly.%s aglit@iris.%s joe.%s allens-windows.%s' % ((tailnet_suffix(),) * 7)
+    return 'local aglit@mike.%s aglit@miki.%s aglit@brian.%s aglit@milly.%s aglit@iris.%s allen@joe.%s shiki@eglit.%s' % ((tailnet_suffix(),) * 7)
 TERMINAL = ('succeeded', 'failed', 'skipped', 'cancelled', 'interrupted', 'superseded')
 
 

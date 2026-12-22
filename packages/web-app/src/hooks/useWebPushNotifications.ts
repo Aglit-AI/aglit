@@ -96,11 +96,8 @@ export function useWebPushNotifications(enabled = true): void {
         return;
       }
 
-      let permission = Notification.permission;
-      if (permission === 'default') {
-        permission = await Notification.requestPermission();
-      }
-      if (cancelled || permission !== 'granted') {
+      // The website never asks for notification permission on page load.
+      if (cancelled || Notification.permission !== 'granted') {
         return;
       }
 

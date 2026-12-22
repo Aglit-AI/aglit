@@ -457,6 +457,15 @@ const staticRoutes: SeoRoute[] = [
     },
   },
   {
+    routePath: '/accessibility',
+    title: 'Accessibility | Aglit AI',
+    description: 'How Aglit AI supports keyboard, screen reader and reduced-motion use, and how to report an accessibility problem.',
+    canonicalUrl: 'https://aglit.ai/accessibility',
+    robots: DEFAULT_ROBOTS,
+    ogImage: HOME_OG_IMAGE,
+    ogImageAlt: 'Aglit AI accessibility statement',
+  },
+  {
     routePath: '/blog',
     title: 'Aglit AI Blog | Real Computer Automation',
     description:
@@ -710,6 +719,11 @@ const buildSitemap = (): string => {
       changefreq: 'monthly',
       priority: '0.5',
     },
+    {
+      loc: 'https://aglit.ai/accessibility',
+      changefreq: 'monthly',
+      priority: '0.3',
+    },
   ];
 
   const xmlEntries = entries
@@ -779,6 +793,7 @@ const main = async (): Promise<void> => {
 
   const docsMarkdown = path.join(distDir, 'docs', 'index.md');
   await fs.copyFile(new URL('../../cli/README.md', import.meta.url), docsMarkdown);
+  await fs.appendFile(docsMarkdown, '\n' + await fs.readFile(new URL('../src/content/selfHosting.md', import.meta.url), 'utf8'));
   if (SOURCE_REPO_PUBLIC) {
     await fs.appendFile(docsMarkdown, '\n' + await fs.readFile(new URL('../src/content/openSource.md', import.meta.url), 'utf8'));
   }

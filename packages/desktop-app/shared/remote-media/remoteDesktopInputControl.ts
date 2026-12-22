@@ -292,7 +292,9 @@ export const formatRemoteDesktopControlBanner = (
       state.ownerViewerSessionId === state.viewerSessionId)
   );
   if (!viewerOwnsControl) {
-    if (owner) {
+    // Another session of the viewer's own account holds control: its address says nothing new.
+    const ownAccount = owner?.toLowerCase() === normalizeRemoteDesktopViewerEmail(state.viewerEmail)?.toLowerCase();
+    if (owner && !ownAccount) {
       return {
         viewerCount,
         viewerEmails: connectedEmails,
@@ -301,7 +303,7 @@ export const formatRemoteDesktopControlBanner = (
         compactWarning: `${shortenControlBannerOwner(owner)} is in control`,
       };
     }
-    if (connectedViewerCount > 1) {
+    if (owner || connectedViewerCount > 1) {
       return {
         viewerCount,
         viewerEmails: connectedEmails,

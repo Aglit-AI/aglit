@@ -18,8 +18,9 @@ The CLI is licensed under the [Apache License 2.0](./LICENSE). Use of Aglit cust
    `irm -UseBasicParsing https://aglit.ai/install.ps1 | iex`. If you prefer
    not to use a terminal, download Aglit Setup from
    [aglit.ai/download](https://aglit.ai/download/).
-2. **Finish guided setup.** Choose **Sign in to Aglit**, answer **Yes** to
-   **Anywhere Access**, then allow the screen permissions it asks for. Run
+2. **Finish guided setup.** Choose **Sign in to Aglit**, approve
+   **Anywhere Access** in the dialog on that computer, then allow the screen
+   permissions it asks for. Run
    `aglit` to resume setup at any time. [Set up or edit this computer](#set-up-or-edit-this-computer)
    explains each step.
 3. **Open the Console.** When **Anywhere Access connected** appears, setup opens
@@ -102,7 +103,10 @@ with the steps below. For a virtual machine, select a guest OS instead, or
 run `aglit setup --os linux`, `aglit setup --os macos` or `aglit setup --os windows`
 on a supported host. See `aglit vm --help` for requirements.
 
-1. Choose **Sign in to Aglit** and enable **Anywhere Access** when prompted.
+1. Choose **Sign in to Aglit**, then approve **Anywhere Access** in the system
+   dialog on this computer. Setup always includes both. Only you and the
+   teammates you invite can control this computer, and remote session traffic
+   is end-to-end encrypted.
    Only choose a company server if your team gave you its HTTPS address.
 2. When asked, keep the suggested computer name or enter your own. Choose an AI provider
    or select **Choose a model later**. You can run `aglit models setup` later.
@@ -111,25 +115,25 @@ on a supported host. See `aglit vm --help` for requirements.
    and mouse. Return to Terminal after each approval. If macOS asks you to quit
    and reopen, run `aglit init` again.
 4. Follow the Chrome extension instructions and keep Chrome open until it connects.
+   Setup still finishes if Chrome is not ready; run `aglit browser setup` later.
 
 Look for **Anywhere Access connected**. Run
 `aglit status` to check. With Anywhere Access connected, guided setup opens
 the Console in your browser. Run `aglit console` to reopen it.
 
-### Set up with an SI agent
+### Set up with an AI agent
 
 Give your agent this prompt:
 
 ```text
-Help me set up Aglit on this computer. Read https://aglit.ai/docs/index.md. Run aglit if it is already installed. Otherwise, use the installer for my operating system. Let me handle account sign-in, provider selection, and permission prompts. Leave the Anywhere Access setting as it is unless I ask to change it. When setup is complete, run aglit status --json and summarize what is configured.
+Help me set up Aglit on this computer. Read https://aglit.ai/docs/index.md. Run aglit if it is already installed. Otherwise, use the installer for my operating system. Let me handle account sign-in, the Anywhere Access approval, provider selection, and permission prompts. When setup is complete, run aglit status --json and summarize what is configured.
 ```
 
 ### Use Aglit from your coding agent
 
 Setup adds an Aglit skill for Claude Code and Codex when they are on the
-computer. It teaches them to find your computers, send the same work to many
-of them, wait for results and read them. Restart the agent after setup, then
-ask it, for example, to check the Chrome version on all your computers. Running
+computer. It teaches them to install Aglit, run guided setup and point you to
+the Console or the phone app. Restart the agent after setup to load it. Running
 `aglit` again updates the skill. A skill file you wrote yourself is never
 replaced. Other agents can read it at https://aglit.ai/skill.md.
 
@@ -552,6 +556,7 @@ aglit console
 aglit status
 aglit status --json
 aglit status --transport --json
+aglit rename --name "Studio Mac"
 aglit uninstall
 aglit account reset
 ```
@@ -566,6 +571,7 @@ aglit account reset
   the computer or inside the VM you want to inspect. The gateway can use a
   shared relay or a private tunnel while WebRTC uses direct ICE or TURN.
   The command reports negotiating and unknown sessions separately.
+- `aglit rename --name NAME` changes this computer's name.
 - `aglit uninstall` removes this installation and its local history.
 - `aglit account reset` clears a stuck sign-in on this computer without asking
   the account server: it turns off Anywhere Access, signs out locally, forgets
@@ -573,6 +579,21 @@ aglit account reset
   settings and device keys are kept. Run `aglit init` afterwards to sign in.
   Use it when the computer still looks signed in but the server rejects it
   (for example, "account session expired" or "request denied (401)").
+
+### Updates
+
+```sh
+aglit update --check
+aglit update
+aglit updates status
+aglit updates status --json
+```
+
+Aglit updates itself while it runs. `aglit update --check` reports the
+installed and available CLI and runtime versions without changing anything.
+`aglit update` installs the newest release now. `aglit updates status` shows
+whether automatic updates are on, whether the update worker is running and
+whether an update is staged and waiting for a restart.
 
 ### Repair an existing computer
 
@@ -929,7 +950,12 @@ exit code. A successful check does not grant permission to transfer.
 
 Use enrollment to verify this computer's access to its assigned team. Request a
 security code, then save the selected computer ID and its code in a private
-JSON file.
+JSON file: one object that maps the computer ID to its code. The file must be
+readable only by your OS account (`chmod 600` on a Mac).
+
+```json
+{ "COMPUTER_ID": "123456" }
+```
 
 #### Team Autopilot
 
@@ -1109,6 +1135,8 @@ only, and `--reason TEXT` to record why.
 aglit models setup
 aglit models list --json
 aglit models accounts
+aglit models prefer CONNECTION_ID
+aglit models test --model MODEL_ID --connection CONNECTION_ID
 ```
 
 Use `models setup` to choose the provider account and model for this
@@ -1117,7 +1145,9 @@ prompt to Desktop’s AI Models settings. `models list` shows model
 connections, including those available through enrolled devices, and the local
 employee’s configured `default_chat_model`. A `null` value means no model is
 explicitly configured.
-`models accounts` shows the connected local accounts. On the original computer, use the account’s local connection ID and the enrolled recipient’s device ID and SHA-256 key fingerprint to grant or revoke use on that computer.
+`models prefer` saves the connection this computer uses; `models prefer auto`
+clears the saved choice. `models test` checks one model on a connection.
+`models accounts` shows the connected local accounts. On the original computer, use the account’s local connection ID and the enrolled recipient’s device ID and SHA-256 key fingerprint to grant or revoke use on that computer. The local connection ID starts with `local:`. For a row whose `id` starts with `account:`, use its `routing_connection_id` from `aglit models accounts --json`.
 
 ```sh
 aglit models grant LOCAL_CONNECTION_ID --device DEVICE_ID --fingerprint SHA256
@@ -1130,14 +1160,10 @@ Aglit discovers a signed-in Codex account from the usual local Codex home.
 
 **Account pools**
 
-```sh
-```
-
-Use the local connection IDs from `aglit models accounts`. Pool members
-must use the same provider. To use a pool for an employee, select the pool
-as the model connection in that employee’s AI Model settings. Aglit
-distributes requests among eligible accounts and keeps related requests
-on the same account when possible.
+The CLI has no account-pool command. Pool members must use the same provider. To use a pool for an
+employee, select the pool as the model connection in that employee’s AI Model
+settings. Aglit distributes requests among eligible accounts and keeps related
+requests on the same account when possible.
 
 **Custom chat endpoints**
 
@@ -1209,6 +1235,7 @@ with the same filters for the next page.
 ```sh
 aglit chats list --employee EMPLOYEE_ID --limit 20
 aglit chats get CHAT_ID --employee EMPLOYEE_ID --last 3 --json
+aglit chats view --chat CHAT_ID
 aglit chats wait CHAT_ID --employee EMPLOYEE_ID --timeout 120 --json
 aglit chats wait --any --timeout 120 --json
 aglit chats wait --any --employee EMPLOYEE_ID --employee OTHER_EMPLOYEE_ID
@@ -1226,6 +1253,9 @@ on the target to see available models. Follow-ups use the existing chat's model.
 `chats get` shows the newest visible assistant replies (one by default), execution
 status, and todo summary. Use `--last N` for up to 100 replies and `--json` for
 structured output. Omit `--employee` to read a chat on the local employee.
+
+`chats view --chat CHAT_ID` shows a chat's status, provider, model and its
+recent messages from both sides.
 
 `chats wait CHAT_ID [--employee EMPLOYEE_ID] [--timeout SECONDS] [--json]`
 listens for execution status changes without sending a message. The timeout
@@ -1264,11 +1294,9 @@ aglit approvals reject APPROVAL_ID --chat CHAT_ID --reason "Use the staging bran
 ```
 
 `approvals list` shows a chat's pending tool approvals and questions with their
-IDs. CLI approval changes are unavailable: its profile-wide SDK credential does
-not establish the originating agent chat or prove a human decision. Use the
-original Console approval UI, or the native `p1_approvals` tool with its genuine
-caller context. Native self-approval and any required authentication still apply;
-a caller-supplied chat ID or environment variable is not approval authority.
+IDs. `approvals approve` and `approvals reject` answer them for a chat on this
+computer; a rejection needs `--reason`, which the agent receives. A chat cannot
+approve its own request: answer it from another chat, a terminal or the Console.
 
 ### Passwords
 

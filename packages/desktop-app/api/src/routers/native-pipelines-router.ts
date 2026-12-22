@@ -28,7 +28,8 @@ export function createNativePipelinesRouter(): Router {
         console.warn('[NativePipelines] Runner controller cannot start', error.message);
         return res.status(503).json({ error: error.message });
       }
-      console.error('[NativePipelines] Protected operation denied', error);
+      // One line: the stack is always the controller IPC peer, which keeps the real cause in its own log.
+      console.error('[NativePipelines] Protected operation denied', { route: req.path, status: 403, reason: String(error?.message || error) });
       return res.status(403).json({ error: 'Native pipeline authorization or custody denied' });
     }); };
   router.use((req, res, next) => {

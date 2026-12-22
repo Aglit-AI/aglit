@@ -10,7 +10,8 @@
   background: transparent;
 }
 
-.aglit-horizontal-scrollbar:not(:disabled):is(:hover, :focus-visible, :active) {
+.aglit-horizontal-scrollbar:not(:disabled):is(:hover, :focus-visible, :active),
+:is(:hover, :focus-within) > .aglit-horizontal-scrollbar:not(:disabled) {
   opacity: 1;
 }
 
@@ -49,4 +50,3 @@
 }
 
 .aglit-input-options > .aglit-horizontal-scrollbar:disabled { display: none; }
-.aglit-input-options:is(:hover, :focus-within) > .aglit-horizontal-scrollbar { opacity: 1; }

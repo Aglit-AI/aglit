@@ -8,6 +8,7 @@ import {
 } from '../utils/pendingApprovalGroups';
 import { resolveSessionTaskId } from '../utils/persistedTaskTitle';
 import { ticketLabelFromSession } from '../utils/sessionParticipants';
+import { reportLoadFailure } from '../utils/failureLog';
 
 export function usePendingApprovalGroups(
   targets: ApprovalChatTarget[],
@@ -90,8 +91,10 @@ export function usePendingApprovalGroups(
           items.push(...rows);
           setState({ identity: snapshot.identity, items: [...items], loading: true, error: '' });
         }
-      } catch {
+      } catch (failure) {
         failures++;
+        if (active()) reportLoadFailure({ what: 'pending-requests', deviceId, employeeId: targets[0]?.employeeId,
+          reason: failure instanceof Error ? failure.message : String(failure) });
       }
     }));
     if (active())
