@@ -170,9 +170,13 @@ if ($context.Account.Type -ne 'ServicePrincipal' -or
     Set-EnvironmentSigningCredential $CredentialTarget
     $credentialOptions.ExcludeAzurePowerShellCredential = $true
   }
+  # One call signs the whole list. A call per file restarted SignTool and its
+  # dependency checks each time (5.0 s a file instead of 3.2 s). Catalog paths
+  # never contain a comma, the module's list separator.
+  Invoke-TrustedSigning @credentialOptions -Endpoint $Endpoint -CodeSigningAccountName $Account -CertificateProfileName $CertificateProfile `
+    -Files ($files -join ',') -FileDigest SHA256 -TimestampRfc3161 'http://timestamp.acs.microsoft.com' -TimestampDigest SHA256 `
+    -Timeout ([Math]::Max(300, $files.Count * 60)) | Out-Host
   foreach ($file in $files) {
-    Invoke-TrustedSigning @credentialOptions -Endpoint $Endpoint -CodeSigningAccountName $Account -CertificateProfileName $CertificateProfile `
-      -Files $file -FileDigest SHA256 -TimestampRfc3161 'http://timestamp.acs.microsoft.com' -TimestampDigest SHA256 | Out-Host
     $s = Get-AuthenticodeSignature -LiteralPath $file
     if ($s.Status -ne 'Valid') { throw "Signing did not produce a valid signature ($($s.Status)): $file" }
   }

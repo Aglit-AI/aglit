@@ -114,9 +114,15 @@ function buildInside(packageName,platform,policy,reservation){
     const nativeOutput=path.join(workspace,'desktop-openvmm');
     const pin=env.AGLIT_DESKTOP_WINDOWS_VM_NATIVE_INPUT_SHA256;
     need(/^[a-f0-9]{64}$/.test(pin||''),'Windows Desktop VM native input must be pinned in the Desktop runner descriptor');
-    run(['scripts/deploy/build-desktop-windows-vm.cjs',source,nativeOutput,env.AGLIT_DESKTOP_WINDOWS_VM_NATIVE_INPUT,pin],
+    // The staging identity of this same commit already built these inputs; they
+    // do not depend on the identity. admit() checks the source and every file.
+    const earlier=env.AGLIT_DESKTOP_WINDOWS_VM_REUSE;delete env.AGLIT_DESKTOP_WINDOWS_VM_REUSE;
+    let reused=false;
+    if(earlier)try{require('./build-desktop-windows-vm.cjs').admit(earlier,source);reused=true;}
+     catch(error){fs.writeSync(log,'Earlier Windows VM build not reused: '+error.message+'\n');}
+    if(!reused)run(['scripts/deploy/build-desktop-windows-vm.cjs',source,nativeOutput,env.AGLIT_DESKTOP_WINDOWS_VM_NATIVE_INPUT,pin],
       env,'desktop-native-vm');
-    env.AGLIT_DESKTOP_WINDOWS_VM_BUILD=nativeOutput;
+    env.AGLIT_DESKTOP_WINDOWS_VM_BUILD=reused?earlier:nativeOutput;
    }
    if(platform==='win'&&(process.env.AGLIT_BUNDLE_RUNTIME_TOOLS||'').trim()!=='0')require('../../packages/desktop-app/scripts/utils/windows-claude-package.cjs').prepareWindowsClaude({projectRoot:root,packageNodeModules:path.join(root,'packages/desktop-app/node_modules')});
    // The normal deploy command requires production configuration. Public builds
