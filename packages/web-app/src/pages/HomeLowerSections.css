@@ -97,8 +97,8 @@
 }
 .home-wire-cipher mark { background: transparent; color: inherit; }
 .home-wire-cipher mark[data-changed] { border-radius: 3px; background: #fca5a5; color: #3b0a0a; box-shadow: 0 0 0 3px #fca5a5; }
-.home-wire-relay-foot { display: flex; align-items: end; justify-content: space-between; gap: 20px; }
-.home-wire-relay-foot p { font-size: 13px; line-height: 1.45; }
+.home-wire-relay-foot { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 12px 20px; }
+.home-wire-relay-foot p { flex: 1 1 9em; font-size: 13px; line-height: 1.45; }
 .home-wire-relay-foot button {
   flex: none;
   min-height: 44px;
@@ -109,7 +109,8 @@
   font-weight: 600;
   transition: background-color 150ms;
 }
-.home-wire-relay-foot button:hover { background: color-mix(in srgb, var(--relay-ink) 10%, transparent); }
+.home-wire-relay-foot button:disabled { opacity: .45; cursor: default; }
+.home-wire-relay-foot button:hover:not(:disabled) { background: color-mix(in srgb, var(--relay-ink) 10%, transparent); }
 .home-wire-relay-foot button:focus-visible { outline-color: var(--relay-accent); }
 .home-wire-foot { display: flex; flex-wrap: wrap; gap: 8px 26px; margin-top: 26px; font-size: 14px; }
 .home-wire-foot p { margin-right: auto; }
@@ -192,12 +193,9 @@
 
 /* Closing: the hero's terrain comes back under the last command. */
 .home-main:has(.home-closing) { padding-bottom: 0; }
-.home-closing { display: flex; flex-direction: column; align-items: center; padding-bottom: 0; text-align: center; }
-.home-closing > p { max-width: 50ch; margin-top: 20px; font-size: clamp(16px, 1.5vw, 19px); }
-.home-page #try-aglit.home-closing .home-hero-command { width: fit-content; min-width: min(100%, 44rem); max-width: 100%; margin-top: 34px; text-align: left; }
-.home-page #try-aglit.home-closing .home-hero-setup-download { margin-top: 10px; }
-.home-closing > a { margin-top: 18px; }
-.home-closing-demo { display: grid; grid-template-columns: minmax(0, 1fr) max-content; align-items: center; gap: 4px 32px; width: 100%; margin-top: clamp(56px, 7vw, 92px); padding-block: 26px; border-block: 1px solid var(--lower-line); text-align: left; }
+.home-closing { display: flex; flex-direction: column; align-items: center; padding-block: clamp(40px, 5vw, 64px) 0; text-align: center; }
+.home-closing-demo { display: grid; grid-template-columns: minmax(0, 1fr) max-content; align-items: center; gap: 4px 32px; width: 100%; padding-bottom: 26px; border-bottom: 1px solid var(--lower-line); text-align: left; }
+.home-closing-demo h2 { max-width: none; font-size: 19px; font-weight: 650; letter-spacing: -.025em; line-height: 1.3; }
 .home-closing-demo p { grid-column: 1; }
 .home-closing-demo button { grid-area: 1 / 2 / span 2; }
 .home-closing .home-hero-terrain { flex: none; margin-top: 28px; }

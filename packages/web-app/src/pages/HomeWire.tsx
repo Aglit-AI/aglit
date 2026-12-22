@@ -106,13 +106,15 @@ export function HomeWire() {
               {carried.ciphertext.slice(TAMPERED_AT + 1)}
             </p>
           ) : <p className="home-wire-cipher">{t('webApp.homeWire.sealing')}</p>}
-          <div className="home-wire-relay-foot">
-            <p>{t('webApp.homeWire.relayMeta', { bytes })}</p>
-            <button type="button" disabled={!carried} aria-pressed={tampered}
-              onClick={() => { touched.current = true; setTampered(value => !value); }}>
-              {t(tampered ? 'webApp.homeWire.restore' : 'webApp.homeWire.tamper')}
-            </button>
-          </div>
+          {failed ? null : (
+            <div className="home-wire-relay-foot">
+              <p>{carried ? t('webApp.homeWire.relayMeta', { bytes }) : null}</p>
+              <button type="button" disabled={!carried}
+                onClick={() => { touched.current = true; setTampered(value => !value); }}>
+                {t(tampered ? 'webApp.homeWire.restore' : 'webApp.homeWire.tamper')}
+              </button>
+            </div>
+          )}
         </div>
         <div className="home-wire-end home-wire-end--computer">
           <h3>{t('webApp.homeWire.computer')}</h3>

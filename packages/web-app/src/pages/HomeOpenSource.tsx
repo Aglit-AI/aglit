@@ -44,7 +44,7 @@ export function HomeOpenSource() {
           <p>{t('webApp.homeSelfHostPreview')}</p>
           <Link to="/docs/#self-host-on-your-tailnet">{t('webApp.openSource.selfHostLink')}</Link>
         </div>
-        <pre tabIndex={0} aria-label={t('webApp.openSource.selfHostLink')}><code>{'aglit server init local\naglit server validate local\naglit server start local'}</code></pre>
+        <pre tabIndex={0} role="region" aria-label={t('webApp.homeSelfHostCommands')}><code>{'aglit server init local\naglit server validate local\naglit server start local'}</code></pre>
       </div>
     </section>
   );
