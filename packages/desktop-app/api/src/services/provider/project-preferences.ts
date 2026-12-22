@@ -122,6 +122,8 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
       ? {challenge_id: args.challenge_id, code: args.code} : undefined;
     const foreground = isOwner && Boolean(authentication || args.request_pairing);
     const askOwner = 'Ask the owner of this computer to open the project and confirm it with the source.';
+    // Opens took 4–34 s on a Windows computer with no record of which step waited.
+    const openStarted = Date.now();
     const {registry, record} = await sync.account.admission(args.project_id, {
       foreground, authentication,
       checkRecord: candidate => {
@@ -141,6 +143,7 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
         ? `The project source must confirm this computer. Read the code with "aglit access codes" on the source computer, then open the project again with challenge_id ${challengeId} and that code.`
         : 'The project source must confirm this computer. Open the project again to request a security code.');
     });
+    const sourceCheckMs = Date.now() - openStarted;
     // Zero trust: confirm the member's current team access right before the mount opens.
     if (memberTeam && !await checkTeamEmailAccess(storage, String(callerEmail).trim().toLowerCase()).catch(() => false))
       throw Error('Current team access to this computer is required.');
@@ -172,11 +175,14 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
       // refusal. The code was consumed by the catalog, never replay it on SMB.
       if (foreground) sync.mounts.sourceConfirmed(record);
       selected = await sync.mounts.open(record).catch((error: unknown) => {
+        console.warn(`[Project Sync] Open of ${args.project_id} for ${employeeId} failed after ${Date.now() - openStarted}ms (source check ${sourceCheckMs}ms): ${error instanceof Error ? error.message : String(error)}`);
         if (!isOwner && sync.mounts.status(record).failure?.requiresPairing)
           throw Error(askOwner);
         throw error;
       });
     }
+    const openMs = Date.now() - openStarted;
+    if (openMs >= 5000) console.warn(`[Project Sync] Slow open of ${args.project_id} for ${employeeId} (${record.folder.role}): ${openMs}ms, source check ${sourceCheckMs}ms`);
     if (memberTeam && !await checkTeamEmailAccess(storage, String(callerEmail).trim().toLowerCase()).catch(() => false))
       throw Error('Current team access to this computer is required.');
     await assertOwner();

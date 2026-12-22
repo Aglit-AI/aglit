@@ -312,28 +312,32 @@ module.exports = function createSessionLifecycle(database, runTransaction = fn =
   const readBenchmarkRows = input => {
     const since = Number(input?.since);
     if (!Number.isSafeInteger(since) || since < 0) throw new Error('Benchmark rows require a since timestamp');
+    // Drive every join from the few active chats through each counter's primary key
+    // (CROSS JOIN keeps that order). Left to the planner, each query walked its whole
+    // counter table (1.5 million turn rows on Mike) inside one storage call: 9-34 s
+    // every refresh, during which chat list and task board reads waited behind it.
     benchmarkQueries ??= {
       events: database.prepare(`SELECT events.employee_id AS employeeId, events.session_id AS sessionId,
-        events.kind AS kind, COUNT(*) AS count FROM chat_session_usage_events AS events
-        JOIN (${benchmarkSessions}) AS active USING (employee_id, session_id)
+        events.kind AS kind, COUNT(*) AS count FROM (${benchmarkSessions}) AS active
+        CROSS JOIN chat_session_usage_events AS events USING (employee_id, session_id)
         GROUP BY events.employee_id, events.session_id, events.kind`),
       usage: database.prepare(`SELECT usage.employee_id AS employeeId, usage.session_id AS sessionId, ${modelUsageColumns}
-        FROM chat_session_model_usage AS usage JOIN (${benchmarkSessions}) AS active USING (employee_id, session_id)
+        FROM (${benchmarkSessions}) AS active CROSS JOIN chat_session_model_usage AS usage USING (employee_id, session_id)
         GROUP BY usage.employee_id, usage.session_id, ${usageGroups}`),
       time: database.prepare(`SELECT turns.employee_id AS employeeId, turns.session_id AS sessionId,
         COUNT(*) AS timedTurns, SUM(MAX(0, turns.ended_at - turns.started_at - turns.waiting_ms)) AS workingMs,
         -- A reply that takes longer than an hour means nobody was there; count at most an hour of waiting per turn.
-        SUM(MIN(turns.waiting_ms, 3600000)) AS waitingMs FROM chat_session_turn_time AS turns
-        JOIN (${benchmarkSessions}) AS active USING (employee_id, session_id)
+        SUM(MIN(turns.waiting_ms, 3600000)) AS waitingMs FROM (${benchmarkSessions}) AS active
+        CROSS JOIN chat_session_turn_time AS turns USING (employee_id, session_id)
         WHERE turns.ended_at IS NOT NULL GROUP BY turns.employee_id, turns.session_id`),
       turnWindows: database.prepare(`SELECT turns.employee_id AS employeeId, turns.session_id AS sessionId,
         turns.turn_id AS turnId, turns.started_at AS startedAt, turns.ended_at AS endedAt, turns.state
-        FROM chat_session_turn_time AS turns JOIN (${benchmarkSessions}) AS active USING (employee_id, session_id)
+        FROM (${benchmarkSessions}) AS active CROSS JOIN chat_session_turn_time AS turns USING (employee_id, session_id)
         WHERE turns.ended_at >= @since AND turns.turn_id NOT LIKE 'backfill:%'
         ORDER BY turns.started_at`),
       questionEvents: database.prepare(`SELECT events.employee_id AS employeeId, events.session_id AS sessionId,
         events.turn_id AS turnId, events.event_id AS itemId
-        FROM chat_session_usage_events AS events JOIN (${benchmarkSessions}) AS active USING (employee_id, session_id)
+        FROM (${benchmarkSessions}) AS active CROSS JOIN chat_session_usage_events AS events USING (employee_id, session_id)
         WHERE events.kind = 'question'`),
       stuck: database.prepare(`SELECT runs.session_id AS sessionId, COUNT(*) AS count FROM task_runtime_runs AS runs
         WHERE runs.session_id IN (SELECT session_id FROM (${benchmarkSessions})) AND (runs.state = 'failed' OR EXISTS (
@@ -341,8 +345,8 @@ module.exports = function createSessionLifecycle(database, runTransaction = fn =
             ('run.failed', 'run.initial_persistence_failed', 'run.recovered', 'run.provider_restart_requested')))
         GROUP BY runs.session_id`),
       tools: database.prepare(`SELECT tools.employee_id AS employeeId, tools.session_id AS sessionId, tools.tool AS tool,
-        tools.action AS action, COUNT(*) AS calls, SUM(tools.failed) AS failures FROM chat_session_tool_usage AS tools
-        JOIN (${benchmarkSessions}) AS active USING (employee_id, session_id)
+        tools.action AS action, COUNT(*) AS calls, SUM(tools.failed) AS failures FROM (${benchmarkSessions}) AS active
+        CROSS JOIN chat_session_tool_usage AS tools USING (employee_id, session_id)
         GROUP BY tools.employee_id, tools.session_id, tools.tool, tools.action`),
       // Same chats as the joins above, named the way the reader expects (employeeId, sessionId).
       sessions: database.prepare(`SELECT employee_id AS employeeId, session_id AS sessionId, updated_at AS updatedAt

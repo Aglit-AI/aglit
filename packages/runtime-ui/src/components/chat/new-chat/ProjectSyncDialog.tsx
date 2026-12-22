@@ -158,7 +158,7 @@ export function ProjectSyncDialog({ employeeId, deviceId, teamId, path, projectL
           items={projectViews.map(label => ({ id: label, label }))}>
       {error}{review}
       {!employeeId && <p role="status" className="px-4 py-4 text-sm text-[var(--aglit-color-secondary)] sm:px-6">Connecting to your projects…</p>}
-      {employeeId && !path && !preferenceError && <p className="px-4 py-4 text-sm text-[var(--aglit-color-secondary)] sm:px-6">Select a project to see its views.</p>}
+      {employeeId && !path && !preferenceError && <p role="status" className="px-4 py-4 text-sm text-[var(--aglit-color-secondary)] sm:px-6">{projectLabel ? `Opening ${projectLabel}…` : 'Select a project to see its views.'}</p>}
       {employeeId && path && projectView === 'Setup' && <DevSwarmSetup key={`setup:${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path}
         onStartProjectChat={onPrefillProjectChat} onOpenView={setProjectView} />}
       {employeeId && path && projectView === 'Setup' && ownsDevice && <ProjectRemoval key={`remove:${employeeId}:${deviceId ?? ''}:${path}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} path={path} name={projectLabel || projectName(path)} />}
