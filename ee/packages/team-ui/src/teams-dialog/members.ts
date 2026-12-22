@@ -164,6 +164,13 @@ export const members: TeamPeopleUi['members'] = (context, team, snapshot, search
       const badge = statusBadge(member.status === 'pending' ? 'Invited' : 'Revoked', 'access-status');
       badge.dataset.memberStatus = member.status;
       append(acceptance, badge);
+      // An invitation is not access. Say whether this person's account is there yet, so
+      // an administrator can tell a reserved identity from one that has been signed into.
+      const account = member.status !== 'pending' ? undefined
+        : member.accountState === 'active' ? 'Has an account — not accepted yet'
+        : member.accountState === 'invited' ? 'Account reserved — never signed in'
+        : undefined;
+      if (account) append(acceptance, el('small', account));
     } else if (member.acceptedAt) {
       append(acceptance, el('small', new Date(member.acceptedAt).toLocaleDateString()));
     }

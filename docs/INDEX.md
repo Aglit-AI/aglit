@@ -42,7 +42,7 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Fast GitHub installer releases](agent-guidance/github-package-releases.md) — Desktop builds, inspects and publishes through its original native Pipelines.
 - [Host native source closure](agent-guidance/host-cd-native-source-closure.md) — The Host package's normal build command includes the authored vendor-bootstrap schema and both Swift sources in an older sparse checkout before native input…
 - [Shared Host platform adapter](agent-guidance/host-platform-adapter.md) — Mac and Windows migrate to packages/host-setup-shared/src/contracts/customer-host-platform-adapter.ts.
-- [Host store distribution](agent-guidance/host-store-distribution.md) — packages/host-app owns the native Host and remains the Store build source.
+- [Host store distribution](agent-guidance/host-store-distribution.md) — The Mac App Store remains a Host distribution channel.
 - [Hosted New build stage plans](agent-guidance/hosted-new-build-stage-plan.md) — The Public API New build endpoint accepts the two fixed hosted plans, [default] and [default, verify-production], for its existing Public API and Web targets.
 - [Hosted production verification polling](agent-guidance/hosted-verification-polling.md) — Public API, Web and Model Proxy production verification failures wait at the same verify-production stage when the actual package command has positively clos…
 - [iOS CocoaPods version admission](agent-guidance/ios-cocoapods-version-probe.md) — prepareIosPods checks the pinned CocoaPods 1.16.2 before starting pod install --deployment.
@@ -67,7 +67,7 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Shared recovery parent for Model verification archives](agent-guidance/model-verification-archive-parent.md) — The existing native recovery parent can be owner-controlled 0755 inside the required private 0700 state directory.
 - [Native application development](agent-guidance/native-development.md) — Use the root pnpm dev entry for the shared local journey: local Public API and loopback proxy, local Console, and the native application owner.
 - [Native VM permission release contract](agent-guidance/native-elicitation-release-contract.md) — A deployed native browser download request (download_browser_files) was declined by Aglit's native RPC handler because the handler recognized only browser-or…
-- [Native Mac development](agent-guidance/native-mac-development.md) — pnpm dev, Host pnpm dev, and Desktop's Mac entry start the actual signed Apple Development Host.
+- [Native Mac development](agent-guidance/native-mac-development.md) — From the synced project checkout, start the normal Desktop Electron app with its Vite renderer and embedded API:
 - [Native MCP generation ownership](agent-guidance/native-mcp-generation-lifecycle.md) — Native MCP bookkeeping is owned by the child process that emitted the invocation items.
 - [Native MCP records without creator ownership](agent-guidance/native-mcp-missing-ownership-recovery.md) — Missing functions cells, tool records, PID observations, elapsed time and disposition without a predecessor link do not prove native completion.
 - [Native Windows source development](agent-guidance/native-windows-development.md) — Use the existing root development entry on the trusted Windows developer machine.
@@ -134,6 +134,10 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 
 - [GA4 Funnel Report](analytics/ga-funnel-report.md) — > Tool contract update — November 4, 2026: legacy tool calls and acceptance procedures below are historical where they conflict with current runtime tools an…
 
+## app-review
+
+- [App Review access](app-review/README.md) — > Demo Team access works (verified 2026-12-20).
+
 ## architecture
 
 - [Agent execution and hourly task auditing](architecture/agent-task-auditing.md) — Replies end the current provider turn.
@@ -172,6 +176,7 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Stopped Mac host build recovery](architecture/pipeline-stopped-host-build-recovery.md) — The normal Pipeline history action Reconcile stopped host build can inspect an uncertain Mac host-controller build which has no sealed build or host installa…
 - [Private device-hosted sites](architecture/private-device-sites.md) — > Readable guide: Private sites.
 - [Private session asset reads](architecture/private-session-assets.md) — Markdown may contain /session-assets/<agent>/<session>/<path> references.
+- [Production onto OpenOrange](architecture/production-openorange-migration.md) — Status: plan, written 2026-12-06.
 - [Public API profile and model capability boundaries](architecture/public-api-profile-security.md) — The authenticated profile update routes (PUT /api/users/me and the root PUT /me compatibility route) accept only firstName and lastName.
 - [Public Console inside the native host](architecture/public-console-native-host.md) — The native host opens the public Console as its primary UI.
 - [Remote route state precedence](architecture/remote-route-state-precedence.md) — Remote-scoped web and mobile routes use one deterministic precedence order.
@@ -198,23 +203,30 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Shared appearance colors](development/appearance.md) — > Readable guide: Appearance.
 - [Backend HMR by registered path](development/backend-hot-reload.md) — A module is live when it is part of the loaded import graph.
 - [CLI update staging and retention](development/cli-update-staging.md) — An npm update keeps a newly allocated download directory after the CLI pointer or the pending Desktop update record has been saved.
-- [Computer Use application updates](development/computer-use-application-updates.md) — The Miki Mac Desktop Pipeline signs and notarizes each native release.
+- [Computer Use application updates](development/computer-use-application-updates.md) — The Desktop and CLI pipeline builds both Staging and Production packages for each platform in the Build step.
 - [Computer Use setup and completion](development/computer-use-setup.md) — Use the same aglit init flow for an installed Desktop and an explicitly selected isolated source profile.
 - [Private team credentials](development/credential-sharing.md) — p1_passwords reads configured AI account credentials from local private files.
 - [Shared device enrollment](development/cross-device-enrollment.md) — An accepted team member starts enrollment.
 - [Unattended deployment secrets](development/deploy-secrets.md) — Deploy automation reads local credentials through scripts/dev/deployer-secrets.cjs.
 - [Desktop environment identities](development/desktop-environment-identities.md) — The opt-in packages/desktop-app/electron-builder.environment.config.cjs selects an explicit AGLIT_DESKTOP_ENVIRONMENT=dev or staging.
 - [Dev backend flip contract](development/dev-backend-flip-contract.md) — Many agents share Agle's dev servers.
+- [Dev reliability: what runs where, how fast it updates, how to check and repair it](development/dev-reliability.md) — Dev is the place to test a change within minutes.
 - [Why agents get blocked verifying in Dev, and what we do about it](development/dev-verification-reliability.md) — Evidence comes from Agle's private-web logs (~/.aglit-ai/pipelines/development/mobile-client/logs/private-web.log), about 80 agent transcripts from 2026-11-1…
 - [Device-owned Pipeline handoffs](development/device-owned-pipeline-handoffs.md) — Each step or workflow consumes work from its predecessor’s device.
 - [Disposable build storage budgets](development/disposable-build-storage.md) — Allen requested permanent disk-growth prevention on November 6, 2026.
 - [Account authentication SPI and enterprise self-hosting](development/enterprise-self-hosting.md) — Account login and model-provider access are different boundaries.
 - [Dev and staging account-provider registration](development/environment-auth-registration.md) — Keep all existing aglit.app and production registrations.
-- [Fast Production path for Dev-verified fixes](development/fast-production-path.md) — Measured Desktop and CLI release timings and the hotfix run (`aglit pipelines hotfix`); G1, G2 and G5 approved.
+- [Fast Production path for Dev-verified fixes](development/fast-production-path.md) — Proposal, 2026-12-17.
 - [Shared project files](development/folder-sync.md) — > Readable guide: Project files.
 - [Frontend refresh continuity](development/frontend-hot-refresh.md) — The React root remains mounted for ordinary component edits.
 - [Git on a newly enrolled device](development/git-onboarding.md) — Enrollment can sync project source.
 - [Aglit-managed Headscale for optional SSH](development/headscale-ssh-evaluation.md) — Subsequent decision: use standard SSH over the existing private Cloudflare WebSocket path to avoid an additional coordinator/relay fleet.
+- [Host sunset inventory (phase 1)](development/host-sunset-inventory.md) — File-by-file inventory for Sunset the Host app.
+- [Host sunset, phase 2: a computer signs in and registers itself](development/host-sunset-phase-2.md) — Part of the Host sunset plan.
+- [Sunset the Host app: one Desktop app, two kinds of computer](development/host-sunset-plan.md) — Status: approved by Allen on 2026-11-25 ("Do the refactor ...
+- [Invited accounts: the identity exists before the person signs in](development/invited-accounts.md) — An owner invites someone by email address.
+- [Linux support](development/linux-support.md) — Goal: install and use Aglit on Linux (x64 and ARM64, glibc, X11 first) with the same curl … | sh installer, CLI and Desktop runtime as on macOS.
+- [Live Dev checkout — EFTO-451](development/live-dev-checkout.md) — Dev serves the project host's shared folder.
 - [Local API authorization](development/local-api-authorization.md) — Local routes require the app credential.
 - [Local employee management](development/local-employee-management.md) — Creation and deletion are native device capabilities.
 - [Mobile browser execution lifetime](development/mobile-background-browser.md) — Browser visibility and permission to execute are separate.
@@ -238,6 +250,7 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Employee task reassignment](development/task-reassignment.md) — > Readable guide: Tasks.
 - [Team device 2FA](development/team-device-2fa.md) — Teams expose Require device 2FA inside each expanded team card.
 - [Tool preview translation protocol](development/tool-preview-translation-protocol.md) — Status: proposed v1 contract; runtime implementation is separate.
+- [Verified chat sender attribution](development/verified-chat-sender.md) — An enrolled key authenticates a device, not an instruction from its owner.
 
 ## flows
 
@@ -263,9 +276,11 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 ## operations
 
 - [Agle pipeline disk budget](operations/agle-disk-budget.md) — The pipeline must reuse one source, dependency install and cache per target/ABI, under the existing lane lock.
+- [Device reservation log](operations/device-reservations.md) — Append-only log of physical-device, phone, simulator and input reservations (acquire / release / pending) written by agent chats.
 - [Managed deployment health diagnostics](operations/managed-deploy-health-diagnostics.md) — The managed deployment sampler records healthStatus and generationHealth alongside HTTP status, timing, and availability.
 - [Merged worktree retention on the Dev Box](operations/merged-worktree-retention.md) — scripts/deploy/prune-merged-worktrees.py inventories local Git worktrees.
 - [Windows Artifact Signing (Smart App Control)](operations/windows-artifact-signing.md) — Windows Smart App Control (SAC) and WDAC check every PE image Windows loads, including executables, DLLs, .node and .pyd files.
+- [Windows terminal read timing, 14 December 2026](operations/windows-terminal-timing.md) — EFTO-1498 measured Windows PowerShell in one Eglit Staging chat terminal on 5.0.25444.0 with 156.857 GiB free on C:.
 
 ## performance
 
@@ -294,7 +309,7 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [OAuth browser sessions and desktop streams](remote-access/oauth-websocket-session.md) — Desktop viewers use authenticated HTTP for Realtime session creation and a cookie-authenticated WebSocket for publisher discovery.
 - [Persistent desktop stream control plane](remote-access/persistent-desktop-stream-control-plane.md) — The native host uses the existing authenticated local access bridge: an owner-bound private VM connection exposed to the Console main frame through declared…
 - [Persistent viewer heartbeat retention](remote-access/persistent-viewer-heartbeat-retention.md) — A viewer's attachment record is negotiation state, not proof that its tab is still alive.
-- [Sunsetting polling: push and replay (design)](remote-access/polling-sunset.md) — Status: design, November 23, 2026.
+- [Sunsetting polling: push and replay (design)](remote-access/polling-sunset.md) — Status: migration in progress.
 - [Route continuity during reconnects](remote-access/route-reconnect-continuity.md) — The address-bar device/workspace route owns navigation.
 - [Runtime generation request routing](remote-access/runtime-generation-request-routing.md) — > Tool contract update — November 4, 2026: legacy tool calls and acceptance procedures below are historical where they conflict with current runtime tools an…
 - [Scoped navigation authentication](remote-access/scoped-navigation-login.md) — The public authentication boundary checks scoped document requests before dispatching to a device tunnel, bootstrap, cached fallback, or app shell.
@@ -350,7 +365,7 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Mobile on-device computer](mobile-on-device-computer.md) — The local computer opens a Linux-like desktop with three apps: Terminal, Files and Browser.
 - [Shared Aglit subscriptions](mobile-store-billing.md) — Store in-app purchases are disabled by the bundled purchasesEnabled: false policy.
 - [Mobile WebView recovery](mobile-webview-recovery.md) — The authenticated mobile shell mounts the shared web application as its primary WebView (isRemoteSurface: false).
-- [Model proxying and device inference](model-proxy-inference-routing.md) — Current contract, November 2, 2026.
+- [Model proxying and device inference](model-proxy-inference-routing.md) — Current contract, December 1, 2026.
 - [Native mobile voice transport ownership](native-mobile-voice-lifecycle.md) — > Readable guide: Voice.
 - [New-chat voice capture](new-chat-voice-capture.md) — > Readable guide: Voice.
 - [Notifications](notifications.md) — The authenticated attention stream is per user, not per device.
@@ -382,9 +397,11 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 
 - [agent-configuration](../skills/agent-configuration/SKILL.md) — Create or improve agent prompts, skills, and configuration using comparable task runs and inspected generated outputs.
 - [agentic-dev-swarm](../skills/agentic-dev-swarm/SKILL.md) — Set up development on one device or multiple authorized devices over a company private network or Tailscale, verify hot reload, and publish one dev-swarm branch with code-linked…
+- [aglit-avatar-emotions](../skills/aglit-avatar-emotions/SKILL.md) — List and use available avatar emotions and animations when avatar mode is enabled.
 - [aglit-backfill](../skills/aglit-backfill/SKILL.md) — Apply approved prompt, schedule or configuration changes to existing Aglit device records, preserving concurrent edits and verifying live behavior.
 - [aglit-branding](../skills/aglit-branding/SKILL.md) — Replace Aglit brand artwork across repository icons, app and browser assets, social profiles, and Google login branding; deliver upload-ready files for services with unavailable…
 - [aglit-computer-cleanup](../skills/aglit-computer-cleanup/SKILL.md) — Perform guarded device maintenance and reclaim obsolete worktrees, application generations, build payloads and diagnostic artifacts.
+- [aglit-connect-devices](../skills/aglit-connect-devices/SKILL.md) — Set up, connect and repair Aglit computer and browser control. Use for Mac or Windows enrollment, CLI readiness, missing desktop or browser permissions, phones or simulators, an…
 - [aglit-corporate-email-login](../skills/aglit-corporate-email-login/SKILL.md) — Complete or debug Aglit corporate email-code login for a whitelisted account on web or physical mobile, including generated local-development codes. Use for sign-in and whitelis…
 - [aglit-custom-tools](../skills/aglit-custom-tools/SKILL.md) — Implement or debug Aglit custom tools, including API execution, browser proof, recovery, and tool-specific invariants.
 - [aglit-deploy-device-identity](../skills/aglit-deploy-device-identity/SKILL.md) — Deploy authorized Aglit releases or repair managed-device identity, aliases, tunnels, and platform rollout boundaries.
@@ -410,6 +427,7 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [aglit-standup-progress](../skills/aglit-standup-progress/SKILL.md) — Run and improve Aglit team standups that advance existing backlog, verify accepted work and send accurate updates; compare versioned standup prompts without duplicate dispatch.
 - [aglit-storage-design](../skills/aglit-storage-design/SKILL.md) — Design or review Aglit SQL schemas, storage-manager access paths, caches, and realtime subscriptions. Use when adding persisted resources, list APIs, background runtime state, o…
 - [aglit-store-screenshots](../skills/aglit-store-screenshots/SKILL.md) — Create high-quality Aglit store screenshots, website preview assets, and descriptions for iPhone, iPad, Android, Mac, and Windows, using real desktop streams, multiple chats, an…
+- [aglit-storybook-avatar](../skills/aglit-storybook-avatar/SKILL.md) — Create transparent GIF avatars, improve speech-reactive mouths, and customize Aglit voice-mode GIF/image/VRM scenes using an available authenticated avatar tool.
 - [aglit-team-standup](../skills/aglit-team-standup/SKILL.md) — Quickly start ready work, accept verified completions and email meaningful team updates.
 - [aglit-tool-preview-design](../skills/aglit-tool-preview-design/SKILL.md) — Design or change Aglit tool previews with consistent density, heights, file and diff typography, terminal colors, and evidence presentation.
 - [aglit-visual-proof](../skills/aglit-visual-proof/SKILL.md) — Select, capture and inspect Aglit completion proof for phone viewing, including UI fixes, PR publication and file inspection, and evolve guidance from real task experiments.
@@ -418,6 +436,7 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [employee-email-setup](../skills/employee-email-setup/SKILL.md) — Set up or recover an employee's Google mailbox OAuth, group sender address, and email tools; verify real sending and reply routing.
 - [frontend-design](../skills/frontend-design/SKILL.md) — Guidance for distinctive, intentional visual design when building new UI or reshaping an existing one. Helps with aesthetic direction, typography, and making choices that don't…
 - [google-group-email-sender](../skills/google-group-email-sender/SKILL.md) — Aglit workspace procedure for onboarding teams to Gmail sending from Google Group aliases, including consumer Gmail and external domains; recover Send-as and OAuth failures.
+- [karpathy-guidelines](../skills/karpathy-guidelines/SKILL.md) — Behavioral guidelines to reduce common LLM coding mistakes. Use when writing, reviewing, or refactoring code to avoid overcomplication, make surgical changes, surface assumption…
 - [project-wiki](../skills/project-wiki/SKILL.md) — Write and update a project's .aglit/wiki pages in the OpenWiki page shape with Aglit markdown, and where the project Wiki tab shows them.
 - [revenuecat-paywall-design](../skills/revenuecat-paywall-design/SKILL.md) — Must invoke for any request to create, edit, evaluate, understand, or improve a RevenueCat
 - [staging-cost-measurement](../skills/staging-cost-measurement/SKILL.md) — Measure Aglit Staging usage and production-equivalent costs by service, including one-hour or before-and-after deploy windows, without adding instrumentation to the request path…

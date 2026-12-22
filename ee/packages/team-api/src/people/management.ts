@@ -1,7 +1,9 @@
 // Copyright (c) 2024-2026 Aglit AI, Inc. Licensed under the Aglit Enterprise License (ee/LICENSE).
 // Team administration routes that need a second person: owner changes, members' sign-ins, squads and membership.
+import type { DurableObjectNamespace, KVNamespace } from '@cloudflare/workers-types';
 import type { Context } from 'hono';
 import { isTeamRole } from '@aglit-ai/types';
+import { invitedAccount } from '../../../../../packages/public-api/src/core/services/user-information-service';
 import { listActiveAccountSessions } from '../../../../../packages/public-api/src/services/passkey-service';
 import type { TeamDirectoryActor } from '../../../../../packages/public-api/src/worker/account-team-directory';
 import { accountTeams, teamDefinition, type TeamDefinition } from '../../../../../packages/public-api/src/worker/team-access-catalog';
@@ -14,15 +16,46 @@ import { manageTeamOwner, readOwnerRequest, readOwnershipRequest } from '../owne
 import { deliverTeamInvitation } from './invitations';
 import { registeredTeamInvitationUrl } from './links';
 
+/** Invited rows checked for an account in one view; the rest are shown without the line. */
+const MAX_ACCOUNT_STATE_LOOKUPS = 25;
+type AccountLookupEnv = { EMAIL_TO_USER_ID?: KVNamespace; TEAM_ACCESS_STATE?: DurableObjectNamespace };
+
+/**
+ * Which invited people already have an Aglit identity, so the roster can say so.
+ *
+ * `active` is an account that has been signed into; `invited` is the identity reserved
+ * for the address when the invitation was sent, which carries no access until that
+ * person accepts. Administrators only: it tells the reader whether an address is in use.
+ */
+async function memberAccountStates(env: TeamViewEnv, policy: TeamPolicyView) {
+  const { EMAIL_TO_USER_ID: directory, TEAM_ACCESS_STATE: accounts } = env as TeamViewEnv & AccountLookupEnv;
+  const invited = policy.members.filter(member => member.status === 'pending').map(member => member.email);
+  if (!policy.canManage || !invited.length || !directory || !accounts) return undefined;
+  const states: Record<string, 'invited' | 'active'> = {};
+  const pending = invited.slice(0, MAX_ACCOUNT_STATE_LOOKUPS);
+  for (let start = 0; start < pending.length; start += 5) {
+    await Promise.all(pending.slice(start, start + 5).map(async email => {
+      // A missing answer leaves the row without the line; it never claims there is no account.
+      const state = await (async () => await directory.get(email, 'text')
+        ? 'active' as const
+        : await invitedAccount(accounts, email) ? 'invited' as const : undefined)().catch(() => undefined);
+      if (state) states[email] = state;
+    }));
+  }
+  return Object.keys(states).length ? states : undefined;
+}
+
 /** The people part of one team's management view. */
 export async function teamDetails(env: TeamViewEnv, team: TeamDefinition, actor: TeamDirectoryActor, policy: TeamPolicyView) {
-  const [ownershipRequest, inviteLinkUrl] = await Promise.all([
+  const [ownershipRequest, inviteLinkUrl, memberAccounts] = await Promise.all([
     team.ownerUserId ? readOwnershipRequest(env, team, actor).catch(() => null) : null,
     policy.inviteLinkEnabled ? registeredTeamInvitationUrl(env, team.teamId) : undefined,
+    memberAccountStates(env, policy),
   ]);
   return {
     ...(inviteLinkUrl ? { inviteLinkUrl, inviteLinkRole: policy.inviteLinkRole } : {}),
     ...(ownershipRequest ? { ownershipRequest } : {}),
+    ...(memberAccounts ? { memberAccounts } : {}),
   };
 }
 

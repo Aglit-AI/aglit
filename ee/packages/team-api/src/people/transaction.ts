@@ -172,7 +172,11 @@ export async function committed(env: TeamAccessEnv, team: TeamDefinition, operat
     if (!env.USER_REGISTRY || !env.EMAIL_TO_USER_ID) throw Error('Invited account storage unavailable');
     const email = normalizedEmail(operation.value);
     const users = new UserInformationService(env.USER_REGISTRY, env.EMAIL_TO_USER_ID);
-    if (!await users.getUserByEmail(email)) await pendingAccountStore(namespace, email).pendingAccount(email, 'reserve');
+    // The identity is reserved, never the access: this person still has to accept the
+    // invitation from an authenticated session before any computer answers to them.
+    if (!await users.getUserByEmail(email)) await pendingAccountStore(namespace, email).pendingAccount(email, 'reserve', undefined, {
+      invitedBy: normalizedEmail(operation.email), teamId: team.teamId, companyId: team.companyId,
+    });
   }
   if (response.headers.get('x-invitation-changed') === '1' && env.USER_NOTIFICATION_EVENTS &&
       env.USER_REGISTRY && env.EMAIL_TO_USER_ID) {

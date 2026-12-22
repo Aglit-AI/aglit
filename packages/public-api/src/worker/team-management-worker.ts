@@ -60,6 +60,8 @@ export async function inspectTeam(env: TeamViewEnv, team: TeamDefinition, email:
     readTeamDeviceNames(env, team, deviceIds),
     teamExtension()?.management.details(env, team, { userId, email }, policy),
   ]);
+  // The people view states invited accounts per member; the rest of it is team-wide.
+  const { memberAccounts, ...peopleView } = (people ?? {}) as { memberAccounts?: Record<string, 'invited' | 'active'> };
   return {
     companyId: team.companyId, kind: team.kind ?? 'managed', canManage: policy.canManage,
     canLeave: !policy.canManage,
@@ -70,7 +72,7 @@ export async function inspectTeam(env: TeamViewEnv, team: TeamDefinition, email:
     teamId: team.teamId, teamName: team.teamName, revision: policy.accessRevision ?? 0,
     taskIds: { prefix: taskIds.prefix, nextNumber: taskIds.nextNumber, revision: taskIds.revision },
     ...(policy.canManage ? { inviteLink: policy.inviteLink ?? defaultTeamInviteLinkPolicy } : {}),
-    ...people,
+    ...peopleView,
     agents: deviceIds.map(deviceId => ({ deviceId,
       name: currentDeviceNames.get(deviceId) ?? team.deviceNames?.[deviceId] ?? deviceId })),
     members: policy.members.map(member => ({ scope: 'team', isSelf: member.email === email,
@@ -79,6 +81,7 @@ export async function inspectTeam(env: TeamViewEnv, team: TeamDefinition, email:
       ...(member.invitedBy ? { invitedBy: member.invitedBy } : {}),
       ...(member.acceptedAt ? { acceptedAt: member.acceptedAt } : {}),
       ...(member.delivery ? { delivery: member.delivery } : {}),
+      ...(memberAccounts?.[member.email] ? { accountState: memberAccounts[member.email] } : {}),
     })),
   };
 }
