@@ -52,6 +52,10 @@ function ReadyNativeComputerHostPage({ browserLink, onBrowserLinkHandled, author
   }, []);
   const androidBottomInset = Platform.OS === 'android' && frameHeight > 0 && !keyboardVisible
     ? Math.max(0, frameHeight - nativeWindow.height) : 0;
+  // The computer's taskbar must stay above the navigation bar. Keep the last measured
+  // inset while the keyboard is open so its screen is not resized during typing.
+  const desktopBottomInset = useRef(0);
+  if (!keyboardVisible && frameHeight > 0) desktopBottomInset.current = androidBottomInset;
   const employeeToolRef = useRef(employeeTool);
   employeeToolRef.current = employeeTool;
   const employeeToolProxy = useRef<Props['employeeTool']>(undefined);
@@ -298,7 +302,7 @@ function ReadyNativeComputerHostPage({ browserLink, onBrowserLinkHandled, author
         surfaceSize.current = { width, height };
         const tag = findNodeHandle(desktopView.current);
         if (tag && width > 0 && height > 0) host.setDesktopSurface({ tag, width, height, input: (input, signal) => inputSurface.current?.dispatch(input, undefined, signal) ?? Promise.resolve(false) });
-      }} style={showDesktop ? StyleSheet.absoluteFill : { position: 'absolute', left: 0, top: 0, width: 1280, height: 800 }} pointerEvents={showDesktop ? 'auto' : 'none'} accessibilityElementsHidden={!showDesktop} importantForAccessibility={showDesktop ? 'auto' : 'no-hide-descendants'}>
+      }} style={showDesktop ? [StyleSheet.absoluteFill, { bottom: desktopBottomInset.current }] : { position: 'absolute', left: 0, top: 0, width: 1280, height: 800 }} pointerEvents={showDesktop ? 'auto' : 'none'} accessibilityElementsHidden={!showDesktop} importantForAccessibility={showDesktop ? 'auto' : 'no-hide-descendants'}>
         <DesktopInputSurface ref={inputSurface} surfaceRef={desktopView} getInputBounds={input => {
           const { width, height } = surfaceSize.current;
           const scale = 'coordinateSystem' in input && input.coordinateSystem === 'viewport' ? Math.min(2, 1024 / Math.max(width, height)) : 1;

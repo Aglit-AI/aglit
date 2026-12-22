@@ -35,6 +35,11 @@ const inventoryCache = new Map<string, StreamDeviceInventory>();
 const emptyInventory = (scopeKey: string): StreamDeviceInventory =>
   inventoryCache.get(scopeKey) ?? { scopeKey, devices: [], participants: [] };
 
+const computerDescriptor = (deviceId: string, name?: string | null): RegisteredDeviceDescriptor => ({
+  deviceId, kind: 'laptop', displayName: name || 'Computer', availability: 'unknown',
+  capabilities: ['screen_view', 'pointer_input', 'text_input'],
+});
+
 /** Backend-resolved device owner, independent of the conversation's agent. */
 export function useDeviceDesktopEmployeeId(scope: {
   deviceId?: string | null;
@@ -152,10 +157,7 @@ export function useAssignedStreamDevices(scope: {
                   .find(device => device.deviceId === deviceId);
                 if ((error as { status?: number })?.status === 403 && header &&
                     /Original native device owner required/.test((error as Error)?.message ?? '')) {
-                  const primary: RegisteredDeviceDescriptor = { deviceId, kind: 'laptop',
-                    displayName: header.deviceName || 'Computer', availability: 'unknown',
-                    capabilities: ['screen_view', 'pointer_input', 'text_input'] };
-                  return { devices: [primary], participants: [],
+                  return { devices: [computerDescriptor(deviceId, header.deviceName)], participants: [],
                     assignment: { employeeId, primaryLaptopDeviceId: deviceId } };
                 }
                 // A chat lookup cannot hide the employee's own saved registry.
@@ -190,8 +192,21 @@ export function useAssignedStreamDevices(scope: {
         if (inventoryCache.size > 32) inventoryCache.delete(inventoryCache.keys().next().value as string);
         setInventory(next);
         setError(null);
-      } catch {
-        if (!controller.signal.aborted) setError('Assigned devices are unavailable');
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        console.warn('[AssignedStreamDevices] Device list failed', { deviceId, employeeId, sessionId,
+          status: (error as { status?: number })?.status, error: error instanceof Error ? error.message : String(error) });
+        // The list only adds phones and other devices. The selected computer is
+        // known and may be streaming, so keep naming it while the list is missing.
+        const header = useRemoteBootstrapStore.getState().remoteHeaderDevices
+          .find(device => device.deviceId === deviceId);
+        if (deviceId && header) {
+          setInventory(current => current.scopeKey === scopeKey && current.devices.length > 0 ? current : {
+            scopeKey, participants: [], primaryLaptopDeviceId: deviceId,
+            devices: [computerDescriptor(deviceId, header.deviceName)],
+          });
+        }
+        setError('Assigned devices are unavailable');
       } finally {
         running = false;
         if (pending && !controller.signal.aborted) {
