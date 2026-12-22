@@ -8,7 +8,7 @@
 
 <p align="center">
   Connect your devices so agentic swarms can build, test, and run work where it belongs.<br>
-  Open-source remote desktop for teams: watch live and take control of any enrolled Mac or Windows PC from your phone or browser.
+  Open-core remote desktop for teams: watch live and take control of any enrolled Mac or Windows PC from your phone or browser.
 </p>
 
 <p align="center">
@@ -64,7 +64,7 @@ Aglit connects a team's Macs, Windows PCs and phones into one shared workspace.
 Anyone on the team can open a shared machine from their own laptop, phone or
 browser, and hand work to agents that run on those machines.
 
-It is an open-source remote desktop built for teams whose AI agents do the
+It is an open-core remote desktop built for teams whose AI agents do the
 work: a self-hosted alternative to TeamViewer, AnyDesk or Chrome Remote Desktop
 where an agent can use the computer and a person can watch and take over.
 
@@ -213,7 +213,7 @@ for sign-in and writes a profile like
 
 ### Free for one person, paid for teams
 
-Aglit is open source and open core: the core is AGPL-3.0, the CLI and SDK are
+Aglit is open core: the core is AGPL-3.0, the CLI and SDK are
 Apache-2.0, and the team features in `ee/` use the Aglit Enterprise License.
 One person can use it on up to five devices for free.
 Teams pay per seat.
