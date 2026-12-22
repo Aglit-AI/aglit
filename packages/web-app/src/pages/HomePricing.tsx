@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { Minus, Plus } from 'lucide-react';
 
 import { SEAT_CONTACT, SEAT_PRICE_USD } from '../content/homePricing';
 import { useTypedTranslation } from '../i18n';
+import { useHomeArrival } from './HomeArrival';
 import './HomeLowerSections.css';
 
 const MAX_PEOPLE = 50;
@@ -13,26 +14,32 @@ const JOIN_AT = 300;
 const SEATS_AT = 650;
 
 const dollars = (amount: number) => `$${Number.isInteger(amount) ? amount : amount.toFixed(2)}`;
+const lineY = (index: number) => FIRST_LINE + index * LINE_GAP;
 
 /** One line per person: free alone, joined for a 30-day trial, then a paid seat each. */
 function PeopleLines({ people }: { people: number }) {
-  const lines = Math.min(people, MAX_LINES);
+  const lines = Array.from({ length: Math.min(people, MAX_LINES) }, (_, index) => lineY(index));
+  const team = people > 1;
   return (
-    <svg className="home-pricing-lines" viewBox="0 0 1000 214" preserveAspectRatio="none" aria-hidden="true">
-      <path className="home-pricing-agent" d="M0 26H1000" />
-      {Array.from({ length: lines }, (_, index) => {
-        const y = FIRST_LINE + index * LINE_GAP;
-        const start = index === 0
-          ? `M0 ${y}H${SEATS_AT}`
-          : `M${JOIN_AT} ${FIRST_LINE}C${JOIN_AT + 55} ${FIRST_LINE} ${JOIN_AT + 35} ${y} ${JOIN_AT + 100} ${y}H${SEATS_AT}`;
-        return (
-          <g key={index}>
-            <path className="home-pricing-person home-pricing-join" d={start} />
-            <path className={`home-pricing-after ${people > 1 ? 'home-pricing-seat' : 'home-pricing-person'}`} d={`M${SEATS_AT} ${y}H1000`} />
-          </g>
-        );
-      })}
-    </svg>
+    <>
+      <svg className="home-pricing-lines" viewBox="0 0 1000 214" preserveAspectRatio="none" aria-hidden="true">
+        <path className="home-pricing-agent" d="M0 26H1000" />
+        {lines.map((y, index) => {
+          const start = index === 0
+            ? `M0 ${y}H${SEATS_AT}`
+            : `M${JOIN_AT} ${FIRST_LINE}C${JOIN_AT + 55} ${FIRST_LINE} ${JOIN_AT + 35} ${y} ${JOIN_AT + 100} ${y}H${SEATS_AT}`;
+          return (
+            <g key={y}>
+              <path className="home-pricing-person home-pricing-join" d={start} />
+              {team ? <path className="home-pricing-after home-pricing-glow" d={`M${SEATS_AT} ${y}H1000`} /> : null}
+              <path className={`home-pricing-after ${team ? 'home-pricing-seat' : 'home-pricing-person'}`} d={`M${SEATS_AT} ${y}H1000`} />
+            </g>
+          );
+        })}
+      </svg>
+      {/* The plot is 214px tall, like the drawing, so these sit exactly on the line ends and stay round. */}
+      {lines.map(y => <i key={y} className="home-pricing-end" style={{ top: y }} aria-hidden="true" />)}
+    </>
   );
 }
 
@@ -40,6 +47,8 @@ export function HomePricing() {
   const { t } = useTypedTranslation();
   const section = useRef<HTMLElement>(null);
   const [people, setPeople] = useState(4);
+  const [roll, setRoll] = useState(0);
+  useHomeArrival(section);
 
   // The demos above load late and push this section down, so a link to #pricing
   // keeps its place until they settle or the visitor scrolls.
@@ -62,6 +71,10 @@ export function HomePricing() {
   const [selfHosted, setSelfHosted] = useState(false);
   const team = people > 1;
   const price = SEAT_PRICE_USD;
+  const changePeople = (step: 1 | -1) => {
+    setRoll(step);
+    setPeople(value => Math.min(MAX_PEOPLE, Math.max(1, value + step)));
+  };
   const stages = [
     { key: 'start', title: t('webApp.homePricing.stageStart'), body: t('webApp.homePricing.stageStartBody') },
     team
@@ -79,9 +92,10 @@ export function HomePricing() {
     { label: t('webApp.homePricing.seat'), value: t('webApp.homePricing.seatValue'), paid: true },
   ];
   return (
-    <section ref={section} id="pricing" className="home-lower home-pricing" aria-labelledby="home-pricing-title">
+    <section ref={section} id="pricing" className="home-lower home-pricing" aria-labelledby="home-pricing-title"
+      style={{ '--roll': roll } as CSSProperties}>
       <header className="home-lower-heading">
-        <h2 id="home-pricing-title">{t('webApp.homePricing.title')}</h2>
+        <h2 id="home-pricing-title" data-arrives>{t('webApp.homePricing.title')}</h2>
         <p>{t('webApp.homePricing.intro')}</p>
       </header>
 
@@ -89,10 +103,10 @@ export function HomePricing() {
         <div className="home-pricing-people" role="group" aria-label={t('webApp.homePricing.people')}>
           <span>{t('webApp.homePricing.people')}</span>
           <button type="button" aria-label={t('webApp.homePricing.fewer')} disabled={people === 1}
-            onClick={() => setPeople(value => Math.max(1, value - 1))}><Minus size={18} aria-hidden="true" /></button>
-          <output>{people}</output>
+            onClick={() => changePeople(-1)}><Minus size={18} aria-hidden="true" /></button>
+          <output><b key={people} className="home-pricing-roll">{people}</b></output>
           <button type="button" aria-label={t('webApp.homePricing.more')} disabled={people === MAX_PEOPLE}
-            onClick={() => setPeople(value => Math.min(MAX_PEOPLE, value + 1))}><Plus size={18} aria-hidden="true" /></button>
+            onClick={() => changePeople(1)}><Plus size={18} aria-hidden="true" /></button>
         </div>
         <div className="home-pricing-where" role="radiogroup" aria-label={t('webApp.homePricing.where')}>
           {[false, true].map(value => (
@@ -104,7 +118,7 @@ export function HomePricing() {
         </div>
       </div>
 
-      <div className="home-pricing-chart">
+      <div className="home-pricing-chart" data-arrives data-team={team || undefined}>
         <ol className="home-pricing-stages">
           {stages.map(stage => (
             <li key={stage.key}><strong>{stage.title}</strong><span>{stage.body}</span></li>
@@ -122,19 +136,19 @@ export function HomePricing() {
       <div className="home-pricing-bill">
         <div className="home-pricing-total" role="status">
           {!team ? (
-            <><strong>{t('webApp.homePricing.totalAlone')}</strong><p>{t('webApp.homePricing.totalAloneBody')}</p></>
+            <><strong key={people} className="home-pricing-roll">{t('webApp.homePricing.totalAlone')}</strong><p>{t('webApp.homePricing.totalAloneBody')}</p></>
           ) : price !== null ? (
-            <><strong>{t('webApp.homePricing.totalTeamPrice', { total: dollars(price * people) })}</strong>
+            <><strong key={people} className="home-pricing-roll">{t('webApp.homePricing.totalTeamPrice', { total: dollars(price * people) })}</strong>
               <p>{t('webApp.homePricing.totalTeamBody', { price: dollars(price) })}</p></>
           ) : (
-            <><strong>{t('webApp.homePricing.totalTeam', { count: people })}</strong>
+            <><strong key={people} className="home-pricing-roll">{t('webApp.homePricing.totalTeam', { count: people })}</strong>
               <p>{t(selfHosted ? 'webApp.homePricing.totalTeamSelfHosted' : 'webApp.homePricing.totalTeamHosted')}</p></>
           )}
           {team && price === null ? <a href={SEAT_CONTACT}>{t('webApp.homePricing.askPrice')}</a> : null}
         </div>
         <div>
           <h3>{t('webApp.homePricing.ledgerTitle')}</h3>
-          <dl>
+          <dl data-arrives>
             {bill.map(row => (
               <div key={row.label} data-paid={row.paid || undefined}><dt>{row.label}</dt><dd>{row.value}</dd></div>
             ))}

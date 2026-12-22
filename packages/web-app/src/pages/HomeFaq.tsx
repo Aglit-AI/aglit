@@ -1,15 +1,18 @@
-import type { ReactNode } from 'react';
+import { useRef, type ReactNode } from 'react';
 import { Plus } from 'lucide-react';
 
 import { SEAT_CONTACT } from '../content/homePricing';
 import { showOpenSource } from '../content/openSource';
 import { useTypedTranslation } from '../i18n';
+import { useHomeArrival } from './HomeArrival';
 import './HomeLowerSections.css';
 
 type Answer = { id: string; question: string; body: ReactNode };
 
 export function HomeFaq() {
   const { t } = useTypedTranslation();
+  const section = useRef<HTMLElement>(null);
+  useHomeArrival(section);
   const answers: Answer[] = [
     { id: 'control', question: t('webApp.homeFaq.controlQ'), body: <>
       <p>{t('webApp.homeFaq.controlA')}</p><p>{t('webApp.homeFaq.controlA2')}</p>
@@ -32,16 +35,16 @@ export function HomeFaq() {
       <p>{t('webApp.homeFaq.removeA')}</p><code>aglit uninstall</code><p>{t('webApp.homeFaq.removeA2')}</p></> },
   ];
   return (
-    <section id="faq" className="home-lower home-faq" aria-labelledby="home-faq-title">
+    <section ref={section} id="faq" className="home-lower home-faq" aria-labelledby="home-faq-title">
       <header className="home-lower-heading">
-        <h2 id="home-faq-title">{t('webApp.homeFaq.title')}</h2>
+        <h2 id="home-faq-title" data-arrives>{t('webApp.homeFaq.title')}</h2>
         <p>{t('webApp.homeFaq.intro')}</p>
         <a href="/docs/">{t('webApp.homeFaq.docs')}</a>
       </header>
       <div className="home-faq-list">
         {answers.map((answer, index) => (
           <details key={answer.id} id={`faq-${answer.id}`} open={index === 0}>
-            <summary><h3>{answer.question}</h3><Plus size={22} aria-hidden="true" /></summary>
+            <summary><h3>{answer.question}</h3><Plus size={18} aria-hidden="true" /></summary>
             <div className="home-faq-answer">{answer.body}</div>
           </details>
         ))}
