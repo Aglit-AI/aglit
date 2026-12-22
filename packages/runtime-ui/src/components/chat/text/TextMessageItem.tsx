@@ -21,12 +21,12 @@ import {
   ChevronRight,
   CircleAlert,
   CheckCircle2,
+  Download,
   ListChecks,
   FileText,
   ImageIcon,
   Music,
   Maximize2,
-  Paperclip,
   Play,
   RotateCcw,
   Video,
@@ -43,7 +43,7 @@ import MarkdownRenderer, {
   getSessionMediaIdentitiesFromMarkdown,
   getSessionMediaIdentity,
 } from '../../MarkdownRenderer';
-import { ExpandableSecureVideo, openExpandableMediaDialog } from '../../shared/ExpandableSecureMedia';
+import { ExpandableSecureImage, ExpandableSecureVideo, openExpandableMediaDialog } from '../../shared/ExpandableSecureMedia';
 import { SecureAudio, SecureImage } from '../../shared/SecureMedia';
 import { FormattedToolRequestAndResponse, hasFormattedView } from '../FormattedToolRequestAndResponse';
 import { stripPastedTags } from '../PastedContentInput';
@@ -631,30 +631,80 @@ export const formatWorkedDuration = (durationMs: number): string => {
   return `${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`;
 };
 
+const ATTACHMENT_CARD_CLASS =
+  'w-full overflow-hidden rounded-xl border border-[var(--aglit-line-soft)] bg-[var(--aglit-color-surface)] text-left text-xs text-[var(--aglit-color-text)] no-underline';
+const ATTACHMENT_ROW_CLASS =
+  'flex max-w-sm items-center gap-3 p-2 pr-3 transition-colors hover:bg-[var(--aglit-color-raised)] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--aglit-color-focus)]';
+const ATTACHMENT_ICON_CLASS =
+  'flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-[var(--aglit-color-raised)] text-[var(--aglit-color-secondary)]';
+
 const AttachmentList = ({
   session,
   scope,
   attachments,
   collapseMedia = false,
+  showImages = false,
 }: {
   session: SessionConversation;
   scope: SessionResourceScope;
   attachments: SessionMessageAttachment[];
   collapseMedia?: boolean;
+  /** Show images as pictures, as assistant messages do, instead of file rows. */
+  showImages?: boolean;
 }) => {
   if (!attachments.length) return null;
 
+  const images = showImages
+    ? attachments.flatMap((attachment, index) => {
+        const src = isImageAttachment(attachment) ? formatAttachmentUrl(session, attachment) : undefined;
+        return src ? [{ attachment, src, name: resolveAttachmentDisplayName(attachment, index) }] : [];
+      })
+    : [];
+  const pictured = new Set(images.map(image => image.attachment));
+
   return (
-    <div className="mt-3">
-      <div className="flex flex-col gap-2">
+    <div className="mt-3 space-y-2">
+      {images.length === 1 ? (
+        <ExpandableSecureImage
+          src={images[0].src}
+          alt={images[0].name}
+          dialogTitle={images[0].name}
+          containerClassName="w-fit border border-[var(--aglit-line-soft)]"
+          className="block h-auto max-h-80 w-auto max-w-full object-contain"
+          loading="lazy"
+          fallback={<span className="block h-40 w-60 max-w-full bg-[var(--aglit-color-raised)]" aria-hidden="true" />}
+        />
+      ) : images.length > 1 ? (
+        <div className={`grid gap-2 ${images.length === 2 || images.length === 4 ? 'grid-cols-2' : 'grid-cols-3'}`}>
+          {images.map(({ src, name }, index) => (
+            <ExpandableSecureImage
+              key={`${src}:${index}`}
+              src={src}
+              alt={name}
+              dialogTitle={name}
+              title={name}
+              containerClassName="aspect-[4/3] w-full border border-[var(--aglit-line-soft)]"
+              className="block h-full w-full object-cover object-top"
+              loading="lazy"
+              fallback={<span className="block h-full w-full bg-[var(--aglit-color-raised)]" aria-hidden="true" />}
+            />
+          ))}
+        </div>
+      ) : null}
+      <div className="flex flex-col gap-2 empty:hidden">
         {attachments.map((attachment, attachmentIdx) => {
+          if (pictured.has(attachment)) return null;
           const href = formatAttachmentUrl(session, attachment);
           const previewHref =
             formatAttachmentPreviewUrl(session, attachment) ??
             (resolveAttachmentRenderKind(attachment) === 'image' ? href : undefined);
           const displayName = resolveAttachmentDisplayName(attachment, attachmentIdx);
           const sizeLabel = formatAttachmentSize(attachment.size);
-          const metaLabel = [sizeLabel, attachment.mimeType].filter(Boolean).join(' · ');
+          const extension = displayName.includes('.') ? getAttachmentExtension({ name: displayName }) : '';
+          const typeLabel = /^[a-z0-9]{1,8}$/.test(extension)
+            ? extension.toUpperCase()
+            : attachment.mimeType;
+          const metaLabel = [typeLabel, sizeLabel].filter(Boolean).join(' · ');
           const renderKind = resolveAttachmentRenderKind(attachment);
           const isPlayable = renderKind !== 'file' && renderKind !== 'model3d';
           const Icon =
@@ -666,14 +716,35 @@ const AttachmentList = ({
                   ? Video
                   : renderKind === 'model3d'
                     ? Box
-                    : renderKind === 'html'
-                      ? FileText
-                      : Paperclip;
+                    : FileText;
           const key =
             attachment.sessionAssetUri ??
             attachment.relativePath ??
             attachment.url ??
             attachmentIdx;
+          const rowContent = (
+            <>
+              <span className={ATTACHMENT_ICON_CLASS}>
+                {previewHref && renderKind !== 'audio' ? (
+                  <SecureImage
+                    src={previewHref}
+                    alt=""
+                    className="h-full w-full object-cover"
+                    loading="lazy"
+                    fallback={<Icon size={16} />}
+                  />
+                ) : (
+                  <Icon size={16} />
+                )}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-medium">{displayName}</span>
+                {metaLabel ? (
+                  <span className="block truncate text-[11px] text-[var(--aglit-color-secondary)]">{metaLabel}</span>
+                ) : null}
+              </span>
+            </>
+          );
 
           // Some p1_chat messages carry only a local path. Use the same explicit
           // user-initiated read as a Markdown file link, never fetch the path as a URL.
@@ -682,8 +753,8 @@ const AttachmentList = ({
             if (parseLocalFileLink(path)) {
               return (
                 <LocalFileLink key={JSON.stringify([scope, path, key])} href={path} scope={scope}
-                  className="break-all text-sm underline">
-                  {displayName}
+                  className={`${ATTACHMENT_CARD_CLASS} ${ATTACHMENT_ROW_CLASS}`}>
+                  {rowContent}
                 </LocalFileLink>
               );
             }
@@ -700,24 +771,10 @@ const AttachmentList = ({
                   event.stopPropagation();
                   if (href) openExpandableMediaDialog({ src: href, kind: 'image', title: displayName });
                 }}
-                className="flex w-full items-center gap-2 overflow-hidden rounded-xl border border-slate-700/60 bg-slate-950/40 px-3 py-2 text-left text-xs text-slate-200 hover:bg-slate-800/60 disabled:opacity-50"
+                className={`${ATTACHMENT_CARD_CLASS} ${ATTACHMENT_ROW_CLASS} disabled:opacity-50`}
               >
-                <span className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-slate-700/60 bg-slate-900">
-                  <SecureImage
-                    src={previewHref}
-                    alt=""
-                    className="h-full w-full object-cover"
-                    loading="lazy"
-                    fallback={<ImageIcon size={16} className="text-slate-300" />}
-                  />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate font-medium">{displayName}</span>
-                  {metaLabel ? (
-                    <span className="block truncate text-[10px] text-slate-400">{metaLabel}</span>
-                  ) : null}
-                </span>
-                <Maximize2 size={13} className="shrink-0 text-slate-400" />
+                {rowContent}
+                <Maximize2 size={14} className="shrink-0 text-[var(--aglit-color-secondary)]" />
               </button>
             );
           }
@@ -762,48 +819,17 @@ const AttachmentList = ({
                 key={key}
                 open={!collapseMedia && renderKind === 'video'}
                 data-prevent-assistant-dialog
-                className="overflow-hidden rounded-xl border border-slate-700/60 bg-slate-950/40 text-xs"
+                className={ATTACHMENT_CARD_CLASS}
               >
-                <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-slate-200 hover:bg-slate-800/60 [&::-webkit-details-marker]:hidden">
-                  <span className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-slate-700/60 bg-slate-900">
-                    {previewHref && renderKind !== 'audio' ? (
-                      <SecureImage
-                        src={previewHref}
-                        alt=""
-                        className="h-full w-full object-cover"
-                        loading="lazy"
-                        fallback={<Icon size={16} className="text-slate-300" />}
-                      />
-                    ) : (
-                      <Icon size={16} className="text-slate-300" />
-                    )}
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate font-medium">{displayName}</span>
-                    {metaLabel ? (
-                      <span className="block truncate text-[10px] text-slate-400">{metaLabel}</span>
-                    ) : null}
-                  </span>
-                  <Play size={13} className="shrink-0 text-slate-400" />
+                <summary className={`${ATTACHMENT_ROW_CLASS} !max-w-none cursor-pointer list-none [&::-webkit-details-marker]:hidden`}>
+                  {rowContent}
+                  <Play size={14} className="shrink-0 text-[var(--aglit-color-secondary)]" />
                 </summary>
                 {mediaBody}
               </details>
             );
           }
 
-          const pillClass = [
-            'inline-flex w-fit items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors',
-            href ? 'chat-message-attachment-pill' : 'chat-message-attachment-pill-disabled',
-          ].join(' ');
-          const commonContent = (
-            <>
-              <Paperclip size={11} className="text-slate-400" />
-              <span className="font-medium">
-                {displayName.length > 24 ? `${displayName.slice(0, 21)}…` : displayName}
-              </span>
-              {metaLabel ? <span className="text-[10px] text-slate-400">{metaLabel}</span> : null}
-            </>
-          );
           if (href) {
             return (
               <a
@@ -811,7 +837,7 @@ const AttachmentList = ({
                 href={href}
                 rel="noreferrer"
                 download
-                className={pillClass}
+                className={`${ATTACHMENT_CARD_CLASS} ${ATTACHMENT_ROW_CLASS}`}
                 title={`Download ${displayName}`}
                 onClick={event => {
                   if (openExternalUrl(href)) {
@@ -819,14 +845,15 @@ const AttachmentList = ({
                   }
                 }}
               >
-                {commonContent}
+                {rowContent}
+                <Download size={14} className="shrink-0 text-[var(--aglit-color-secondary)]" />
               </a>
             );
           }
           return (
-            <span key={key} className={pillClass} title={`${displayName} (unavailable)`}>
-              {commonContent}
-            </span>
+            <div key={key} className={`${ATTACHMENT_CARD_CLASS} flex max-w-sm items-center gap-3 p-2 opacity-60`} title={`${displayName} (unavailable)`}>
+              {rowContent}
+            </div>
           );
         })}
       </div>
@@ -1524,6 +1551,7 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
             scope={resourceScope}
             attachments={visibleAttachments}
             collapseMedia={isRespondToUserReply}
+            showImages={message.role === 'user'}
           />
 
           {(() => {

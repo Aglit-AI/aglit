@@ -18,19 +18,73 @@ import {
   type TeamTaskIdOperation,
 } from './team-access-state';
 
+/** How long an invited account keeps its reserved identity before nobody has claimed it. */
+export const INVITED_ACCOUNT_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000;
+
+/**
+ * The identity reserved for an invited address before that person has ever signed in.
+ *
+ * It carries no access of its own: team access is accepted membership, which only the
+ * invited person can create from an authenticated session. This record exists so the
+ * sign-in that follows lands on the same account, and so the team's administrators can
+ * see that the identity is there.
+ */
+export type InvitedAccountRecord = {
+  email: string;
+  userId: string;
+  /** Who invited the person, and to which team, for the roster and the access audit. */
+  invitedBy?: string;
+  teamId?: string;
+  companyId?: string;
+  invitedAt?: string;
+  /** An unclaimed reservation past this moment is discarded; see pendingAccount. */
+  expiresAt?: number;
+};
+
 /** Private namespace RPC wrapper over the original state, with no public route. */
 export class TeamAccessDurableObject extends DurableObject {
-  async pendingAccount(email: string, action: 'reserve' | 'lookup' | 'activate', expectedId?: string) {
+  /**
+   * Reserve, read or claim the identity held for one invited address.
+   *
+   * An unclaimed reservation expires, so whoever owns that address next inherits
+   * nothing: they sign up to a new account with a new identifier. A repeat invitation
+   * renews the window and keeps the identifier already promised to the address.
+   */
+  async pendingAccount(
+    email: string,
+    action: 'reserve' | 'lookup' | 'activate' | 'read',
+    expectedId?: string,
+    invitation?: { invitedBy?: string; teamId?: string; companyId?: string }
+  ) {
     return this.ctx.storage.transaction(async transaction => {
-      const record = await transaction.get<{ email: string; userId: string }>('pending-account');
-      if (record && record.email !== email) throw Error('Pending account mismatch');
+      const stored = await transaction.get<InvitedAccountRecord>('pending-account');
+      if (stored && stored.email !== email) throw Error('Pending account mismatch');
+      const expired = stored !== undefined && stored.expiresAt !== undefined && stored.expiresAt <= Date.now();
+      if (stored && expired) await transaction.delete('pending-account');
+      let record = expired ? undefined : stored;
+      // Reservations written before this record had an expiry start their window now,
+      // rather than keeping the address promised to an invitation nobody answered.
+      if (record && record.expiresAt === undefined && action !== 'activate') {
+        record = { ...record, expiresAt: Date.now() + INVITED_ACCOUNT_LIFETIME_MS };
+        await transaction.put('pending-account', record);
+      }
       if (action === 'activate') {
         if (record?.userId === expectedId && record) await transaction.delete('pending-account');
         return null;
       }
-      if (record || action === 'lookup') return record?.userId ?? null;
-      const userId = crypto.randomUUID();
-      await transaction.put('pending-account', { email, userId });
+      if (action === 'read') return record ?? null;
+      if (action === 'lookup') return record?.userId ?? null;
+      const userId = record?.userId ?? crypto.randomUUID();
+      await transaction.put('pending-account', {
+        ...record,
+        email,
+        userId,
+        ...(invitation?.invitedBy ? { invitedBy: invitation.invitedBy } : {}),
+        ...(invitation?.teamId ? { teamId: invitation.teamId } : {}),
+        ...(invitation?.companyId ? { companyId: invitation.companyId } : {}),
+        invitedAt: record?.invitedAt ?? new Date().toISOString(),
+        expiresAt: Date.now() + INVITED_ACCOUNT_LIFETIME_MS,
+      } satisfies InvitedAccountRecord);
       return userId;
     });
   }

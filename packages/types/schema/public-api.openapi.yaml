@@ -7321,6 +7321,14 @@ components:
               invitedBy: { type: string }
               acceptedAt: { type: string }
               delivery: { type: string, enum: [not_sent, sending, sent, failed, uncertain] }
+              accountState:
+                type: string
+                enum: [invited, active]
+                description: >-
+                  Whether an invited person already has an Aglit identity: reserved for the
+                  address when the invitation was sent (invited), or an account that has been
+                  signed into (active). A reserved identity carries no access of its own.
+                  Present for team administrators only, and only while the row is pending.
     TeamRole:
       type: string
       enum: [team_admin, operator, delegator, viewer]

@@ -15,7 +15,7 @@ import type {
 
 // Import Cloudflare Workers types
 import type { DurableObjectNamespace, KVNamespace } from '@cloudflare/workers-types';
-import type { TeamAccessDurableObject } from '../../worker/team-access-durable-object';
+import type { InvitedAccountRecord, TeamAccessDurableObject } from '../../worker/team-access-durable-object';
 
 import { parsePublicUserProfileUpdate } from './public-user-profile';
 
@@ -23,6 +23,19 @@ import { NEW_ACCOUNT_TRIAL_POLICY, NEW_ACCOUNT_TRIAL_DURATION_MS } from './accou
 
 export function pendingAccountStore(namespace: DurableObjectNamespace, email: string) {
   return namespace.get(namespace.idFromName(`pending-account:v1:${email}`)) as unknown as Pick<TeamAccessDurableObject, 'pendingAccount'>;
+}
+
+/**
+ * The identity reserved for an invited address, or null when there is none.
+ *
+ * One RPC answers with the reserved id, the whole record or nothing depending on the
+ * action, so the read action's own shape is asserted here instead of at each caller.
+ */
+export async function invitedAccount(
+  namespace: DurableObjectNamespace,
+  email: string
+): Promise<InvitedAccountRecord | null> {
+  return (await pendingAccountStore(namespace, email).pendingAccount(email, 'read')) as InvitedAccountRecord | null;
 }
 
 export class UserInformationService {
@@ -81,7 +94,8 @@ export class UserInformationService {
     const now = new Date().toISOString();
     const internalId = this.generateInternalId(provider, externalId);
     const pending = emailVerified && this.accounts ? pendingAccountStore(this.accounts, email) : undefined;
-    const reservedId = await pending?.pendingAccount(email, 'lookup');
+    // One RPC answers with the reserved id, the whole record or nothing, by action.
+    const reservedId = (await pending?.pendingAccount(email, 'lookup')) as string | null | undefined;
     const publicUserId = reservedId ?? this.generatePublicUserId();
 
     const user: User = {

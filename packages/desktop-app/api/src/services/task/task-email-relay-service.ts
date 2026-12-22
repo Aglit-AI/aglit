@@ -145,6 +145,8 @@ export interface EmailInboundMessage {
   }>;
   fromEmail: string;
   fromName?: string;
+  /** Google's own SPF/DKIM/DMARC verdict for the From domain. Undefined when the transport has none. */
+  senderVerified?: boolean;
   replyToEmail?: string;
   toEmails: string[];
   ccEmails: string[];
@@ -1188,6 +1190,44 @@ function parseHeaderMap(
   return map;
 }
 
+/**
+ * Whether Google authenticated the From domain. Only the topmost Authentication-Results
+ * header written by Google counts; a sender can add their own further down. Comments and
+ * quoted text are removed because they can carry sender-controlled values.
+ */
+function isGmailSenderVerified(
+  headers: Array<{ name?: string; value?: string }> | undefined,
+  fromEmail: string
+): boolean {
+  const domain = getEmailDomain(fromEmail);
+  const header = (headers ?? []).find(
+    entry => entry?.name?.trim().toLowerCase() === 'authentication-results'
+  )?.value;
+  if (!domain || !header) return false;
+  const [server, ...results] = header
+    .replace(/"[^"]*"/g, '')
+    .replace(/\([^()]*\)/g, '')
+    .toLowerCase()
+    .split(';')
+    .map(part => part.trim());
+  if (server !== 'mx.google.com') return false;
+  return results.some(result => {
+    const properties = result.split(/\s+/);
+    return (
+      (properties[0] === 'dmarc=pass' && properties.includes(`header.from=${domain}`)) ||
+      (properties[0] === 'dkim=pass' && properties.includes(`header.i=@${domain}`))
+    );
+  });
+}
+
+function triggerRestrictsSenders(trigger: EmailTrigger): boolean {
+  return (
+    Boolean(normalizeEmailAddress(trigger.from)) ||
+    normalizeEmailPatternList(trigger.allowedFromEmailPatterns).length > 0 ||
+    normalizeEmailTriggerAllowPolicy(trigger.allowPolicy) !== 'match_only'
+  );
+}
+
 function decodeBase64Url(data: string | undefined): string {
   if (!data) {
     return '';
@@ -1433,6 +1473,7 @@ export class TaskEmailRelayService {
     string,
     { backoffUntil: number; consecutive429Count: number }
   >();
+  private readonly reportedUnverifiedMessageIds = new Set<string>();
   private readonly gmailMessageCache = new Map<
     string,
     { expiresAt: number; message: EmailInboundMessage }
@@ -1854,9 +1895,24 @@ export class TaskEmailRelayService {
         }
         const matchesTrigger = matchesInboundEmailTrigger(message, trigger);
         const mappedSessionId = await this.resolveSessionForInbound(message);
-        if (matchesTrigger || mappedSessionId) {
-          inbound.push(message);
+        if (!matchesTrigger && !mappedSessionId) {
+          continue;
         }
+        // A From address alone can be forged. Never let an unverified one pass a sender
+        // restriction, continue a chat or answer a pending approval.
+        if (
+          message.senderVerified === false &&
+          (mappedSessionId || triggerRestrictsSenders(trigger))
+        ) {
+          if (!this.reportedUnverifiedMessageIds.has(message.messageId)) {
+            this.reportedUnverifiedMessageIds.add(message.messageId);
+            console.warn(
+              `⚠️ [TaskEmailRelay] Ignored email with an unverified sender mailbox=${mailbox} messageId=${message.messageId} from=${message.fromEmail}`
+            );
+          }
+          continue;
+        }
+        inbound.push(message);
       }
     }
 
@@ -3376,6 +3432,7 @@ export class TaskEmailRelayService {
       attachments,
       fromEmail: from.email,
       fromName: from.name,
+      senderVerified: isGmailSenderVerified(message.payload?.headers, from.email),
       replyToEmail: replyTo.email ?? undefined,
       toEmails,
       ccEmails,
