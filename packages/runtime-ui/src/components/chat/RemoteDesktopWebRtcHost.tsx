@@ -2,6 +2,7 @@ import { DESKTOP_VIDEO_DEMAND, desktopEncodingLimit } from './live-stream/deskto
 import { readVoiceScreen } from './voiceScreen';
 import { DesktopCaptureRegistry, withOwnedDesktopCaptureTimeout, type SharedDesktopCapture } from './remoteDesktopCaptureOwnership';
 import { acquireDesktopDisplayMedia, DesktopDisplayMediaPendingError, isDesktopDisplayMediaAcquisitionPending } from './desktopDisplayMediaAcquisition';
+import { measureRemoteInputDelayMs } from '../../../../desktop-app/shared/remote-media/remoteInputClock';
 import { requireDirectWebRtcMedia } from '../../../../desktop-app/shared/remote-media/remote-media-transport-policy';
 import { useCallback, useEffect, useRef } from 'react';
 
@@ -423,7 +424,7 @@ const getInputAgeMs = (message: WebRtcInputMessage, now = Date.now()): number | 
   if (sentAt === undefined) {
     return undefined;
   }
-  return Math.max(0, now - sentAt);
+  return measureRemoteInputDelayMs(message.target.webrtcSessionId ?? message.target.streamId ?? '', sentAt, now);
 };
 
 const canRunLocalWebRtcHost = (): boolean =>

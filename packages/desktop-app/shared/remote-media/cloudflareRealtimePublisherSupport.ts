@@ -9,6 +9,7 @@ import type {
   CloudflareRealtimeDisconnectDiagnostic,
 } from './cloudflareRealtimeProtocol';
 import { INPUT_HEARTBEAT_TIMEOUT_MS } from './cloudflareRealtimeProtocol';
+import { measureRemoteInputDelayMs } from './remoteInputClock';
 import { getRemoteDesktopInputMaxAgeMs } from './cloudflareRealtimeReconnectPolicy';
 import {
   collectCloudflareRealtimePeerStats,
@@ -41,6 +42,7 @@ export const sendInputControlReady = (channel: RTCDataChannel): void => {
 };
 
 export const getPacketAgeMs = (
+  viewerSessionId: string,
   packet: RemoteDesktopInputPacket,
   now = Date.now()
 ): number | null => {
@@ -50,7 +52,9 @@ export const getPacketAgeMs = (
       : typeof packet.sentAt === 'number'
         ? packet.sentAt
         : null;
-  return sentAt === null || !Number.isFinite(sentAt) ? null : Math.max(0, now - sentAt);
+  return sentAt === null || !Number.isFinite(sentAt)
+    ? null
+    : measureRemoteInputDelayMs(viewerSessionId, sentAt, now);
 };
 
 export const isVolatileRemoteDesktopInput = (type: unknown): boolean =>
