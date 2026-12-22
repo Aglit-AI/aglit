@@ -73,6 +73,8 @@ export async function verifyTeamSecurityAuthorization(storage: FileStorageManage
       throw Error('Invalid committed team security proof');
     return {team,identity};
   }
+  // Device approvals do not expire, but an old request to change team security must not be replayed.
+  if (certificate.expiresAt <= Date.now()) throw Error('Team security request expired');
   const target = await verifyClientEnrollment(certificate, { account: certificate.account, signingPublicKey: certificate.signingPublicKey,
     encryptionPublicKey: certificate.encryptionPublicKey, targetDeviceId: deviceId, issuerFingerprint: fingerprint }, {
     sha256: bytes => createHash('sha256').update(bytes).digest('hex'),

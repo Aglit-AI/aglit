@@ -34,8 +34,10 @@ A key revoked on a computer still needs that computer’s own code.
 The client retains its signed certificate and supplies it with a fresh possession
 proof on connect or reconnect. The approving computer does not contact peers or
 retry historical enrollment deliveries. This works with the approving computer offline. No private
-keys transit the relay. Certificates expire after 30 days and bind exact recipient
-computer identities. Native CLI client signing and ECDH private keys persist in
+keys transit the relay. Certificates bind exact recipient
+computer identities and do not expire: a device stays approved until it is removed or
+signs out. The `expiresAt` they carry only satisfies versions released before 2026-12-22,
+which still refuse certificates older than 30 days. Requests to change team security do expire. Native CLI client signing and ECDH private keys persist in
 its original private account/profile; enabling Anywhere Access is not required to
 create a client identity.
 

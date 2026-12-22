@@ -170,16 +170,14 @@ export async function requestPrivateDevice(deps: {
   const sourceGrant = options?.employeeSource && viewerRecovery && approved &&
     approved.certificate.issuerDeviceId === deps.endpoint.device_id &&
     approved.certificate.signingPublicKey === deviceIdentity.publicKey &&
-    approved.certificate.account === owner.email.trim().toLowerCase() &&
-    approved.certificate.expiresAt > Date.now();
+    approved.certificate.account === owner.email.trim().toLowerCase();
   const recovery = sourceGrant ? undefined : viewerRecovery;
   const chosen = recovery ?? approved;
   const savedNative = chosen ? null : await deps.nativePairing?.(owner.ownerId);
   const matchesDevice = (certificate: RemoteClientEnrollment) =>
     certificate.issuerDeviceId === deps.endpoint.device_id &&
     certificate.signingPublicKey === deviceIdentity.publicKey &&
-    certificate.account === owner.email.trim().toLowerCase() &&
-    certificate.expiresAt > Date.now();
+    certificate.account === owner.email.trim().toLowerCase();
   let native = savedNative && matchesDevice(savedNative.certificate) ? savedNative : undefined;
   // A team approval can be issued directly to this computer's registered key.
   // Keep the native session slot shared with the project stream. Never substitute

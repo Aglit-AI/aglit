@@ -87,8 +87,6 @@ export async function verifyEnrollmentRequest(input: {
   if (certificate.teamId !== trusted.teamId) throw new Error('Enrollment team changed');
   const issuer = trusted.computers.find(computer => computer.deviceId === certificate.issuerDeviceId);
   if (!issuer) throw new Error('Enrollment issuer is not locally trusted');
-  // Same outcome as the signature check below; named so a refusal can be diagnosed.
-  if (typeof certificate.expiresAt === 'number' && certificate.expiresAt <= Date.now()) throw new Error('Enrollment grant expired');
   if (!Array.isArray(certificate.computers) || !certificate.computers.some(computer => computer.deviceId === input.deviceId))
     throw new Error('Enrollment grant does not include this computer');
   const fingerprint = (value: string) => createHash('sha256').update(Buffer.from(value, 'base64')).digest('hex');

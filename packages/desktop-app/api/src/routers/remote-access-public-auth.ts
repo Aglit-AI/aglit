@@ -72,7 +72,6 @@ const ENROLLMENT_DENIAL_CAUSES: Record<string, string> = {
   'Team enrollment identity unavailable': 'own_identity_not_in_roster',
   'Enrollment team changed': 'team_changed',
   'Enrollment issuer is not locally trusted': 'issuer_not_in_roster',
-  'Enrollment grant expired': 'grant_expired',
   'Enrollment grant does not include this computer': 'computer_not_in_grant',
   'Device enrollment verification failed': 'grant_invalid',
   'Enrollment destination changed': 'computer_key_changed',

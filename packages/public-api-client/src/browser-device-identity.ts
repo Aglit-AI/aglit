@@ -34,19 +34,16 @@ function readPairingPreferences(account: string): PairingPreference[] {
 }
 // Viewer tabs consult grants on every render and bootstrap check. The stored
 // roster can be hundreds of KB, so reuse the validated result while the exact
-// stored text is unchanged and no certificate in it has expired yet.
-const enrollmentReadCache = new Map<string, { raw: string; validUntil: number; valid: RemoteClientEnrollment[] }>();
+// stored text is unchanged.
+const enrollmentReadCache = new Map<string, { raw: string; valid: RemoteClientEnrollment[] }>();
 function cachedEnrollments(account: string): RemoteClientEnrollment[] {
   let raw: string | null = null;
   try { raw = localStorage.getItem(enrollmentKey(account)); } catch { /* handled below */ }
   const memo = enrollmentReadCache.get(account);
-  if (raw && memo && memo.raw === raw && Date.now() < memo.validUntil) return memo.valid.slice();
+  if (raw && memo && memo.raw === raw) return memo.valid.slice();
   enrollmentReadCache.delete(account);
   const valid = parseCachedEnrollments(account, raw);
-  if (raw && valid.length) {
-    const validUntil = Math.min(...valid.map(item => typeof item.expiresAt === 'number' ? item.expiresAt : 0));
-    enrollmentReadCache.set(account, { raw, validUntil, valid });
-  }
+  if (raw && valid.length) enrollmentReadCache.set(account, { raw, valid });
   return valid.slice();
 }
 function parseCachedEnrollments(account: string, raw: string | null): RemoteClientEnrollment[] {
@@ -62,15 +59,11 @@ function parseCachedEnrollments(account: string, raw: string | null): RemoteClie
       logRemoteAuthDiagnostic('grant_cache_rejected', { reason: 'cache_invalid_shape' });
       return [];
     }
-    let expired = 0;
     const valid = values.filter(value => {
-      try { enrollmentData(value); return value.account === account; } catch {
-        if (typeof value?.expiresAt === 'number' && value.expiresAt <= Date.now()) expired += 1;
-        return false;
-      }
+      try { enrollmentData(value); return value.account === account; } catch { return false; }
     });
     if (valid.length !== values.length) logRemoteAuthDiagnostic('grant_cache_rejected', {
-      reason: 'cache_entries_rejected', candidates: values.length, rejected: values.length - valid.length, expired,
+      reason: 'cache_entries_rejected', candidates: values.length, rejected: values.length - valid.length,
     });
     return valid;
   } catch {
@@ -106,7 +99,6 @@ export function readRemoteEnrollmentClientId(account: string | null | undefined,
   if (!account) return null;
   const normalizedAccount = account.trim().toLowerCase();
   const candidates = cachedEnrollments(normalizedAccount).filter(certificate =>
-    certificate.expiresAt > Date.now() &&
     readVerifiedDeviceFingerprint(certificate.issuerDeviceId,
       JSON.stringify([normalizedAccount, certificate.issuerDeviceId])));
   // Keep a browser's selected identity stable when another approved tab refreshes

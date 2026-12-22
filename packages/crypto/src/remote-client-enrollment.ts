@@ -3,6 +3,8 @@ import { sha256 } from '@noble/hashes/sha256';
 import { deviceIdentityFingerprint, type DeviceIdentityCrypto } from './device-identity';
 
 export type { RemoteClientEnrollment, RemoteClientEnrollmentRequest, TeamEnrollmentProposal };
+/** Written into each approval because older versions refuse a longer window. Nothing here
+ * enforces it: an approved device stays approved until it is removed or signs out. */
 export const ENROLLMENT_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000;
 const reject = () => new Error('Device enrollment verification failed');
 const exact = (value: unknown, keys: string[]): value is Record<string, any> =>
@@ -50,8 +52,7 @@ export function enrollmentData(value: unknown, now = Date.now()): string {
     !key(value.signingPublicKey) || !key(value.encryptionPublicKey) ||
     !['Ed25519', 'RSA-SHA256'].includes(value.signingKeyAlgorithm) ||
     !Number.isSafeInteger(value.issuedAt) || !Number.isSafeInteger(value.expiresAt) ||
-    value.issuedAt > now + 30000 || value.expiresAt <= now || value.expiresAt <= value.issuedAt ||
-    value.expiresAt - value.issuedAt > ENROLLMENT_LIFETIME_MS ||
+    value.issuedAt > now + 30000 || value.expiresAt <= value.issuedAt ||
     !Array.isArray(value.computers) || !value.computers.length || value.computers.length > 50 ||
     !key(value.signature)) throw reject();
   const ids = new Set<string>();
