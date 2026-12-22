@@ -1,15 +1,15 @@
 import type { CallToolResult } from '@aglit-ai/types';
 
 import { BaseTool } from '../../base-tool';
+import { readLocalSdkAuthorizationToken } from '../../../../sdk/local-sdk-authorization';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
 
 const DEFAULT_TIMEOUT_MS = 30000;
 const MAX_TIMEOUT_MS = 60000;
-// Bridge server port (defaults to 49120, override with ELECTRON_BRIDGE_PORT).
-const DEFAULT_BRIDGE_PORT = 49120;
+// Bridge server port (defaults to 49121, override with ELECTRON_BRIDGE_PORT).
+const DEFAULT_BRIDGE_PORT = 49121;
 const BRIDGE_PORT = Number(process.env.ELECTRON_BRIDGE_PORT || DEFAULT_BRIDGE_PORT);
 const BRIDGE_HOST = '127.0.0.1';
-const BRIDGE_TOKEN = (process.env.AGLIT_ELECTRON_BRIDGE_TOKEN || '').trim();
 
 /**
  * Execute JavaScript in the Aglit AI desktop app's renderer process.
@@ -79,7 +79,7 @@ Returns the result of the expression.`;
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          ...(BRIDGE_TOKEN ? { 'x-aglit-bridge-token': BRIDGE_TOKEN } : {}),
+          'x-aglit-bridge-token': readLocalSdkAuthorizationToken() ?? '',
         },
         body: JSON.stringify({
           code,

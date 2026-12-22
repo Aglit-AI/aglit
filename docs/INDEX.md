@@ -215,6 +215,7 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Frontend refresh continuity](development/frontend-hot-refresh.md) — The React root remains mounted for ordinary component edits.
 - [Git on a newly enrolled device](development/git-onboarding.md) — Enrollment can sync project source.
 - [Aglit-managed Headscale for optional SSH](development/headscale-ssh-evaluation.md) — Subsequent decision: use standard SSH over the existing private Cloudflare WebSocket path to avoid an additional coordinator/relay fleet.
+- [Local API authorization](development/local-api-authorization.md) — Local routes require the app credential.
 - [Local employee management](development/local-employee-management.md) — Creation and deletion are native device capabilities.
 - [Mobile browser execution lifetime](development/mobile-background-browser.md) — Browser visibility and permission to execute are separate.
 - [On-device browser debugging](development/mobile-browser-debugging.md) — The mobile mini computer uses the existing in-process Vitre transport on iOS (WebKit) and Android (System WebView).

@@ -1,4 +1,5 @@
 import { isDesktopAppQuitting } from '../../utils/desktop-app-quitting';
+import { getLocalAppAuthorizationHeaders } from '../sdk/local-sdk-authorization';
 import { avatarEmotionHint } from '@aglit-ai/runtime-api/node/avatar/avatar-emotion-hint';
 import { resolveAvatarChatSessionId } from '../tool/first-party-providers/avatar/avatar-session-scope';
 import { nativeHistoryRequestBinding } from '../../middleware/native-history-routing';
@@ -1509,6 +1510,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           headers: {
             'Content-Type': 'application/json',
             Accept: 'text/event-stream',
+            ...getLocalAppAuthorizationHeaders(),
           },
           body: JSON.stringify({
             employeeId,

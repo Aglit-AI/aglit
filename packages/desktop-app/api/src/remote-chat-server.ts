@@ -528,66 +528,6 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
     res.type('text/plain').send('User-agent: *\nAllow: /');
   });
 
-  // Proxy /public/* endpoints to the main server (used by mobile app and other clients)
-  // The main server has routes like /agents, /chats, etc. - we strip the /public prefix
-  app.use('/public', async (req: any, res: any) => {
-    if (req.method === 'OPTIONS') {
-      res.status(200).end();
-      return;
-    }
-
-    try {
-      // Use req.path (not req.originalUrl) to strip the /public prefix
-      // e.g., /public/agents -> /agents
-      const targetPath = req.path || '/';
-      const queryString = req.originalUrl.includes('?')
-        ? req.originalUrl.substring(req.originalUrl.indexOf('?'))
-        : '';
-      const targetUrl = `${getMainServerUrl()}${targetPath}${queryString}`;
-
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-        Accept: 'application/json, text/plain, */*',
-      };
-      if (req.headers.authorization) {
-        headers.Authorization = req.headers.authorization;
-      }
-      console.log(
-        `🔀 [RemoteChat] Proxying /public request: ${req.method} ${req.originalUrl} -> ${targetUrl}`
-      );
-
-      const response = await fetch(targetUrl, {
-        method: req.method,
-        headers,
-        body: ['GET', 'HEAD', 'OPTIONS'].includes(req.method)
-          ? undefined
-          : JSON.stringify(req.body),
-      });
-
-      res.status(response.status);
-      response.headers.forEach((value: string, key: string) => {
-        if (!['content-encoding', 'transfer-encoding'].includes(key.toLowerCase())) {
-          res.setHeader(key, value);
-        }
-      });
-
-      const contentType = response.headers.get('content-type') ?? '';
-      if (contentType.includes('application/json')) {
-        const data = await response.json();
-        res.json(data);
-      } else {
-        const buffer = await response.arrayBuffer();
-        res.end(Buffer.from(buffer));
-      }
-    } catch (error) {
-      console.error('❌ [RemoteChat] Failed to proxy /public request to main server:', error);
-      res.status(502).json({
-        error: 'proxy_error',
-        message: error instanceof Error ? error.message : 'Failed to proxy request',
-      });
-    }
-  });
-
   app.use((req, res) => {
     res.status(404).json({
       error: 'Not Found',

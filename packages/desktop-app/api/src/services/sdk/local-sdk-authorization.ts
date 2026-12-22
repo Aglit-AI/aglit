@@ -14,6 +14,8 @@ export const isAuthenticatedLocalSdkRequest = (request: object): boolean =>
   authenticatedRequests.has(request);
 
 export const LOCAL_SDK_HTTP_AUTHORIZATION_HEADER = 'x-aglit-sdk-authorization';
+/** Sent by the app's own window and by requests the app forwards to its local API. */
+export const LOCAL_APP_AUTHORIZATION_HEADER = 'x-aglit-app-authorization';
 
 export const resolveLocalSdkConfigPath = (): string =>
   resolveSdkConfigPath(process.env.AGLIT_API_SDK_IPC_CONFIG_PATH?.trim());
@@ -107,11 +109,16 @@ export const readLocalSdkAuthorizationToken = (configPath = resolveLocalSdkConfi
   }
 };
 
-export const hasValidLocalSdkHttpAuthorization = (headers: IncomingHttpHeaders): boolean => {
-  const raw = headers[LOCAL_SDK_HTTP_AUTHORIZATION_HEADER];
+const matchesCredential = (
+  headers: IncomingHttpHeaders,
+  header: string,
+  readExpected: () => string | null
+): boolean => {
+  const raw = headers[header];
   const provided = (Array.isArray(raw) ? raw[0] : raw)?.trim() ?? '';
-  const expected = readLocalSdkAuthorizationToken();
-  if (!provided || !expected) return false;
+  if (!provided) return false;
+  const expected = readExpected();
+  if (!expected) return false;
   const providedBuffer = Buffer.from(provided, 'utf8');
   const expectedBuffer = Buffer.from(expected, 'utf8');
   return (
@@ -119,6 +126,33 @@ export const hasValidLocalSdkHttpAuthorization = (headers: IncomingHttpHeaders):
     crypto.timingSafeEqual(providedBuffer, expectedBuffer)
   );
 };
+
+export const hasValidLocalSdkHttpAuthorization = (headers: IncomingHttpHeaders): boolean =>
+  matchesCredential(headers, LOCAL_SDK_HTTP_AUTHORIZATION_HEADER, readLocalSdkAuthorizationToken);
+
+// Derived from the SDK token, so every runtime generation and the supervisor agree on it.
+// It proves only that the app sent or forwarded the request. It is never accepted where a
+// route requires the SDK credential, which carries operator powers.
+const readLocalAppAuthorization = (): string | null => {
+  const token = readLocalSdkAuthorizationToken();
+  return token ? crypto.createHmac('sha256', token).update('aglit-local-app-v1').digest('base64url') : null;
+};
+
+export const hasValidLocalAppAuthorization = (headers: IncomingHttpHeaders): boolean =>
+  matchesCredential(headers, LOCAL_APP_AUTHORIZATION_HEADER, readLocalAppAuthorization);
+
+/** Empty when no credential is published yet; the local API then refuses and logs the request. */
+export const getLocalAppAuthorizationHeaders = (): Record<string, string> => {
+  const value = readLocalAppAuthorization();
+  return value ? { [LOCAL_APP_AUTHORIZATION_HEADER]: value } : {};
+};
+
+/** Marks an authenticated forwarded request. A value supplied by the original caller is replaced. */
+export const withLocalAppAuthorization = (headers: Record<string, string>): Record<string, string> => ({
+  ...Object.fromEntries(Object.entries(headers).filter(([name]) =>
+    name.toLowerCase() !== LOCAL_APP_AUTHORIZATION_HEADER)),
+  ...getLocalAppAuthorizationHeaders(),
+});
 
 export const getLocalSdkAuthorizationHeaders = (): Record<string, string> => {
   const token = readLocalSdkAuthorizationToken();

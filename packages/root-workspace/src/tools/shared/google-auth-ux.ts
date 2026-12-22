@@ -1,3 +1,4 @@
+import { localAppRequestHeaders } from '../shared-runtime/runtime';
 import { googleOauthBaseUrls } from './google-oauth-endpoint';
 import {
   parseGoogleBrowserNavigateResponse,
@@ -105,7 +106,9 @@ const withTimeout = async <T>(promise: Promise<T>, timeoutMs: number): Promise<T
 const fetchGoogleOauthUrl = async (): Promise<OauthUrlLookup> => {
   for (const baseUrl of OAUTH_BASE_CANDIDATES) {
     try {
-      const response = await withTimeout(fetch(`${baseUrl}/oauth/google/auth-url`), 3_000);
+      const response = await withTimeout(fetch(`${baseUrl}/oauth/google/auth-url`, {
+        headers: localAppRequestHeaders(baseUrl),
+      }), 3_000);
       if (!response.ok) continue;
       const payload = (await response.json()) as Record<string, unknown>;
       const authUrl = toNonEmptyString(payload?.authUrl);

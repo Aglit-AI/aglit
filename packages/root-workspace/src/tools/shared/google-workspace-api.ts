@@ -1,4 +1,4 @@
-import { readGoogleWorkspaceToken } from '../shared-runtime/runtime';
+import { localAppRequestHeaders, readGoogleWorkspaceToken } from '../shared-runtime/runtime';
 import { googleOauthBaseUrls } from './google-oauth-endpoint';
 export type GoogleWorkspaceMethodSpec = {
   action: string;
@@ -247,7 +247,10 @@ const fetchGoogleOauthUrl = async (
         requestUrl.searchParams.set('scopes', normalizedScopes.join(','));
       }
       if (preferredEmail) requestUrl.searchParams.set('email', preferredEmail);
-      const response = await fetch(requestUrl.toString(), { signal: AbortSignal.timeout(5_000) });
+      const response = await fetch(requestUrl.toString(), {
+        headers: localAppRequestHeaders(baseUrl),
+        signal: AbortSignal.timeout(5_000),
+      });
       if (!response.ok) continue;
       const payload = (await response.json().catch(() => ({}))) as Record<string, unknown>;
       const authUrl = toNonEmptyString(payload.authUrl);

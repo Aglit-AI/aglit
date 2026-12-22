@@ -62,7 +62,8 @@ import { TryCloudflareTunnelProvider } from '../remote/tunnel-providers/try-clou
 import { FileStorageManager } from '../core/file-storage-manager';
 import { publishLocalSdkConfigForGeneration, reconcileLocalSdkConfigForGeneration } from '../sdk/local-sdk-generation-config';
 import { readCustomerGuestLocalOwner, matchesCustomerGuestLocalConfigurationReceipt } from '../user/customer-guest-local-owner';
-import { hasValidLocalSdkHttpAuthorization, getLocalSdkAuthorizationHeaders } from '../sdk/local-sdk-authorization';
+import { hasValidLocalSdkHttpAuthorization, getLocalAppAuthorizationHeaders, getLocalSdkAuthorizationHeaders } from '../sdk/local-sdk-authorization';
+import { getLocalRequestRefusal, hasLocalApiCredential, isBrowserOauthRequest, logLocalRequestRefusal } from '../../middleware/local-api-guard';
 import { parsePersistentPublisherOrchestrationRequest, type PersistentPublisherOrchestrationRequest } from '../remote/persistent-publisher-orchestrator';
 import { getDesktopBuildInfo } from '../../build-info';
 import {preparePublicDesktopActivation,consumePublicDesktopActivation,holdPublicDesktopWindowsWorker,readmitPublicDesktopWindowsWorker,discardPublicDesktopActivation,closePublicDesktopActivation,bindPublicDesktopActivationManifest,qualifyInitialWindowsDesktopBaseline,hasPublicDesktopPreparation,type PublicDesktopBuild} from '../core/public-desktop-activation';
@@ -3245,7 +3246,7 @@ export class RuntimeGenerationSupervisor {
       const response = await fetch(`http://${host}:${activeGeneration.mainPort}/app/focus`, {
         method: 'POST',
         signal: controller.signal,
-        headers: { Accept: 'application/json' },
+        headers: { Accept: 'application/json', ...getLocalAppAuthorizationHeaders() },
       });
       return response.ok;
     } catch (error) {
@@ -8052,14 +8053,35 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     });
   }
 
+  /**
+   * Requests bound for a generation's local API follow the local rules here, because the
+   * proxy replaces their Host. Remote access traffic keeps its own public hosts and its own
+   * authentication in the generation. The generation also checks every local route.
+   */
+  private getLocalRefusal(
+    req: http.IncomingMessage,
+    pathname: string
+  ): { status: 401 | 403; reason: string } | null {
+    const needsCredential = requiresLocalSdkAuthorization(pathname);
+    if (!needsCredential && req.socket.localPort !== this.options.stableMainPort) return null;
+    const reason = getLocalRequestRefusal(req, pathname);
+    if (reason) return { status: 403, reason };
+    if (!needsCredential || isBrowserOauthRequest(req.method, pathname)) return null;
+    const authorized = pathname.toLowerCase().startsWith(CONTROL_PREFIX)
+      ? hasValidLocalSdkHttpAuthorization(req.headers)
+      : hasLocalApiCredential(req.headers);
+    return authorized ? null : { status: 401, reason: 'credential_required' };
+  }
+
   private async handleRequest(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     if (this.forwardingController) return this.forwardingController.handleRequest(req, res);
     const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
-    if (
-      requiresLocalSdkAuthorization(url.pathname) &&
-      !hasValidLocalSdkHttpAuthorization(req.headers)
-    ) {
-      jsonResponse(res, 401, { error: 'local_sdk_unauthorized' });
+    const refusal = this.getLocalRefusal(req, url.pathname);
+    if (refusal) {
+      logLocalRequestRefusal('supervisor', req, url.pathname, refusal.reason);
+      jsonResponse(res, refusal.status, {
+        error: refusal.status === 401 ? 'local_sdk_unauthorized' : refusal.reason,
+      });
       return;
     }
     if (this.isStandby && url.pathname !== `${CONTROL_PREFIX}/status`) {
@@ -8332,11 +8354,10 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       return this.forwardingController.handleUpgrade(req, socket, head);
     const connection = protectUpgradeSocket(socket);
     const pathname = new URL(req.url || '/', 'http://127.0.0.1').pathname;
-    if (
-      requiresLocalSdkAuthorization(pathname) &&
-      !hasValidLocalSdkHttpAuthorization(req.headers)
-    ) {
-      socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+    const refusal = this.getLocalRefusal(req, pathname);
+    if (refusal) {
+      logLocalRequestRefusal('supervisor', req, pathname, refusal.reason);
+      socket.write(`HTTP/1.1 ${refusal.status} ${refusal.status === 401 ? 'Unauthorized' : 'Forbidden'}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
       socket.destroy?.();
       return;
     }
