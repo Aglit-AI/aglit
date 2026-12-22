@@ -1,10 +1,13 @@
 /**
  * Edition boundary between the AGPL core and the commercial `ee/` packages.
  *
- * Core code reads team features through this package. Hosted Workers start from
- * an `ee/` entry point, and each app has one optional loader (README.md), so
- * `registerEdition()` runs before any core module reads `edition()`. A build
- * without `ee/` gets the defaults below: one person, up to five computers.
+ * The cloud API and the Desktop API read team features through this package.
+ * Hosted Workers start from an `ee/` entry point and the Desktop API has one
+ * optional loader, so `registerEdition()` runs before any core module reads
+ * `edition()`. The shared UI and the phone app do not use this registry: their
+ * loaders import `ee/` by file path when the folder exists at build time
+ * (README.md). A build without `ee/` gets the defaults below: one person, up to
+ * five computers.
  */
 
 /** Paid features. Each one is present only when an `ee/` package registers it. */
@@ -62,7 +65,7 @@ export interface EditionPolicy {
 
 export type EditionRegistration = {
   policy?: EditionPolicy;
-  /** Area-specific extensions (`publicApi`, `desktop`, `ui`, `mobile`), typed by the core package that reads them. */
+  /** Area-specific extensions (`publicApi`, `desktop`), typed by the core package that reads them. The shared UI and phone app extensions are not registered here. */
   extensions?: Record<string, unknown>;
 };
 

@@ -1,3 +1,4 @@
+// Copyright (c) 2024-2026 Aglit AI, Inc. Licensed under the Aglit Enterprise License (ee/LICENSE).
 import { teamRoleLabel } from '@aglit-ai/types';
 import type { TeamPeopleUi } from '../../../../../packages/runtime-ui/src/management/teams/people';
 

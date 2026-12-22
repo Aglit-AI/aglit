@@ -1,3 +1,4 @@
+// Copyright (c) 2024-2026 Aglit AI, Inc. Licensed under the Aglit Enterprise License (ee/LICENSE).
 import { useRef, useState } from 'react';
 
 import { Check, Copy, Plus, Trash2 } from 'lucide-react';

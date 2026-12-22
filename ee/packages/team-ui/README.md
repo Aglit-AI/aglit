@@ -3,6 +3,8 @@
 Screens in the shared Console and desktop UI that only mean something once a
 **second person** exists.
 
+Licensed under the [Aglit Enterprise License](../../LICENSE).
+
 | File | Screen |
 | --- | --- |
 | `TeamInvitationPage.tsx` | Opening an invitation link: join, decline or switch account |

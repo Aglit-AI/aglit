@@ -3,6 +3,8 @@
 What an Aglit computer does only when **another person** uses it. One person's
 own computers never load anything from here.
 
+Licensed under the [Aglit Enterprise License](../../LICENSE).
+
 | File | Feature |
 | --- | --- |
 | `invite-link.ts` | Mirrors the team's signed invite-link policy onto the computer |

@@ -136,6 +136,8 @@ Deployment is managed with the **Wrangler CLI** (Workers + routes via the `wrang
 2. `pnpm install` completed in the monorepo.
 3. Latest TypeScript bundles produced with `pnpm run build`.
 
+`pnpm run build` is Aglit's release build: it requires a clean checkout of `origin/master` and the team features in `ee/`. In a checkout without `ee/`, run `pnpm run build:prerequisites:raw`, then `pnpm run prepare-chat` (it fills `remote-access-dist`, which the Worker config requires), then `pnpm run build:compile:raw`. The last command skips the `ee/` type-check and builds the AGPL core Worker into `dist/core/public-api`; the hosted build keeps writing `dist/bundle/public-api`. The deploy scripts publish Aglit's hosted bundle only.
+
 ### Required environment variables
 
 Set the following variables before running `pnpm run deploy` (these are Worker runtime configuration values, not Wrangler auth).

@@ -1,3 +1,4 @@
+// Copyright (c) 2024-2026 Aglit AI, Inc. Licensed under the Aglit Enterprise License (ee/LICENSE).
 import { PublicApiClientError } from '@aglit-ai/public-api-client';
 import { isTeamRole, teamRoleDescription, teamRoleLabel } from '@aglit-ai/types';
 import { NotificationActions } from '../../../../packages/runtime-ui/src/components/notifications/NotificationActions';

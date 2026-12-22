@@ -1,3 +1,4 @@
+// Copyright (c) 2024-2026 Aglit AI, Inc. Licensed under the Aglit Enterprise License (ee/LICENSE).
 import { scopedMobileStorageKey } from '../../../../packages/mobile-app/config/mobileStorageKeys';
 import { Platform } from 'react-native';
 import { getInitialMobileLaunchURL, mobileBrowserLinkURL } from '../../../../packages/mobile-app/on-device-computer/browserLinks';
