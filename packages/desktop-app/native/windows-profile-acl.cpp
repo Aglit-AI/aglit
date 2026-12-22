@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: LicenseRef-Aglit AND MIT
+// SPDX-License-Identifier: AGPL-3.0-only AND MIT
+// The MIT license below covers only the Node-API declarations copied from Node.js.
 // Fresh Windows directory ACL verification. No process launch, mutation or ACL cache.
 // The minimal Node-API v1 declarations below were checked against Electron 43.4.1
 // include/node/{node_api.h,js_native_api.h,js_native_api_types.h} (Node.js project).
