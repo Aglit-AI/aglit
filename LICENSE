@@ -35,10 +35,13 @@ in that subdirectory.
    Files written by third parties keep their original licenses, as stated in
    the LICENSE, NOTICE or header of the file or of its directory.
 
-5. Earlier releases
-   Versions released before the first release that includes this file remain
-   under the license they were distributed with (the "Aglit License"). That
-   release and later releases are under the terms in this file.
+5. Earlier versions
+   This file applies only to the versions that contain it. Nothing in it
+   grants rights to an earlier version, including earlier commits in this
+   repository's history. Those versions are proprietary to Aglit AI, Inc.
+   and stay under the terms they were distributed with, such as the "Aglit
+   License". Where an earlier version has no license file, all rights are
+   reserved. Third-party material keeps its own license.
 
 6. Trademarks
    None of these licenses grants rights to the Aglit(TM) name or logo, which
