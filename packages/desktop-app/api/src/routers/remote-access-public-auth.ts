@@ -83,6 +83,17 @@ const ENROLLMENT_DENIAL_CAUSES: Record<string, string> = {
   'Enrollment account denied': 'account_denied',
   'Enrollment session unavailable': 'session_unavailable',
 };
+/** Closed code for a refusal: a known cause, a timeout, or the error class name (never its text). */
+function enrollmentDenialCause(error: unknown): string {
+  if (!(error instanceof Error)) return 'other';
+  const known = ENROLLMENT_DENIAL_CAUSES[error.message];
+  if (known) return known;
+  if (error.name === 'TimeoutError' || error.name === 'AbortError' ||
+      (error as { code?: unknown }).code === 'ETIMEDOUT') return 'timeout';
+  // Subclasses that never set `name` still report 'Error'; their constructor names the class.
+  const name = error.name !== 'Error' ? error.name : error.constructor?.name ?? '';
+  return /^[A-Za-z]\w{0,39}$/.test(name) && name !== 'Error' ? 'other:' + name : 'other';
+}
 
 export const PUBLIC_API_REMOTE_AUTH_SESSION_COOKIE = 'aglit_public_chat_session';
 export const PUBLIC_API_REMOTE_AUTH_SESSION_HEADER = 'x-aglit-public-chat-session';
@@ -1022,7 +1033,14 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
         if(!certificate)recordNativeMemoryEnrollmentRefresh(storage,'certificate');
         void rememberNativeMemoryClientEnrollment(storage,session,certificate,reason=>recordNativeMemoryEnrollmentRefresh(storage,`remember_${reason}`));
         return certificate;
-      })().catch(() => { recordNativeMemoryEnrollmentRefresh(getStorageManager(),enrollmentStage); console.warn('[RemoteAccessAuth] session_enrollment_refresh_deferred'); return null; });
+      })().catch(error => {
+        recordNativeMemoryEnrollmentRefresh(getStorageManager(),enrollmentStage);
+        // Closed stage and cause codes plus public identifiers; no exception text.
+        console.warn('[RemoteAccessAuth] session_enrollment_refresh_deferred:' + enrollmentStage, {
+          at: Date.now(), cause: enrollmentDenialCause(error), deviceId,
+          keyFingerprint: presentedKeyFingerprint(session.signingPublicKey) });
+        return null;
+      });
       // Reuse the completed 2FA grant; never mint a session or replace its keys.
       res.json({ ...buildRemoteSessionAuthSuccessPayload(session, resume.sessionToken,
         await resolveScopedOwnerSessionPayload(req)),
@@ -1153,7 +1171,7 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
       if (!(error instanceof EnrollmentRosterCoolingDown)) console.error('[RemoteAccessAuth] enrollment_restore_' +
         (unavailable ? 'unavailable:' : 'denied:') + (revoked ? 'revoked' : stage), {
           at: Date.now(), status: unavailable ? 503 : 401, requiresTwoFactor: !unavailable,
-          cause: error instanceof Error ? ENROLLMENT_DENIAL_CAUSES[error.message] ?? 'other' : 'other',
+          cause: revoked ? 'revoked' : enrollmentDenialCause(error),
           expired: typeof body.enrollment?.certificate?.expiresAt === 'number' &&
             body.enrollment.certificate.expiresAt <= Date.now(),
           explicitTeam: Boolean(body.teamEnrollment),

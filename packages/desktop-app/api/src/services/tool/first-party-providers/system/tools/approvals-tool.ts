@@ -1,7 +1,9 @@
+import * as fs from 'fs';
 import * as path from 'path';
 import type { CallToolResult, NativeUserInputAnswers } from '@aglit-ai/types';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseTool } from '../../base-tool';
+import { PathManager } from '../../../../../utils/path-manager';
 import type {
   PausedToolService,
   PendingApprovalEntry,
@@ -111,7 +113,9 @@ export class ApprovalsTool extends BaseTool {
 
     switch (args.action) {
       case 'list':
-        return this.listPendingApprovals(sessionId);
+        // 'hidden' is not a chat id; it lists across chats and is never "another computer's chat".
+        return this.listPendingApprovals(sessionId,
+          this.normalizeTargetSessionId(args.sessionId) !== null && args.sessionId !== context?.sessionId);
       case 'approve':
         return this.approveTool(
           sessionId,
@@ -195,6 +199,20 @@ export class ApprovalsTool extends BaseTool {
         : 'Agents cannot approve_all for their own pending tool executions in the same session.',
       { windowId: 'system' }
     );
+  }
+
+  /** True when any employee on this computer stores a chat with this id. */
+  private chatExistsOnThisComputer(sessionId: string): boolean {
+    const id = sessionId.trim();
+    if (!id || id !== path.basename(id) || id === '.' || id === '..') return false;
+    const userDataPath = PathManager.getUserDataPath();
+    if (fs.existsSync(path.join(userDataPath, 'sessions', id))) return true;
+    const agents = path.join(userDataPath, 'agents');
+    try {
+      return fs.readdirSync(agents).some(employee => fs.existsSync(path.join(agents, employee, 'sessions', id)));
+    } catch {
+      return false;
+    }
   }
 
   private async loadPendingApprovalsForSession(sessionId: string): Promise<PendingApprovalEntry[]> {
@@ -293,10 +311,20 @@ export class ApprovalsTool extends BaseTool {
   /**
    * List all pending tool approvals for the session
    */
-  private async listPendingApprovals(sessionId: string): Promise<CallToolResult> {
+  private async listPendingApprovals(sessionId: string, namedChat = false): Promise<CallToolResult> {
     try {
       const { sessionId: effectiveSessionId, pendingApprovals } =
         await this.resolveSessionScopedPendingApprovals({ sessionId });
+
+      // Approvals are read on the computer that owns the chat. An empty answer for a
+      // chat this computer does not hold looked like "nothing is waiting".
+      if (namedChat && pendingApprovals.length === 0 && !this.chatExistsOnThisComputer(sessionId)) {
+        console.warn('[ApprovalsTool] list refused: chat not on this computer', { sessionId: sessionId.slice(0, 128) });
+        return this.createErrorResult(
+          `No chat on this computer matches ${sessionId.slice(0, 128)}. Run this on the computer that owns the chat.`,
+          { windowId: 'system' }
+        );
+      }
 
       const summaries = pendingApprovals.map(entry => ({
         id: entry.id,

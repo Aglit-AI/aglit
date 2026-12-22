@@ -43,13 +43,16 @@ function createAssetResponder(directory,artifact,mime){
   const body=!verifiedBytes&&immutable&&!req.headers.range&&quality.gzip>0&&quality.gzip>=quality.identity?await compressed(file,absolute,{size}):null;
   if(!body&&quality.identity===0){res.writeHead(406,{'cache-control':'no-store',...(immutable?{'vary':'Accept-Encoding'}:{})});res.end();return;}
   const etag='"'+(body?crypto.createHash('sha256').update(body).digest('hex'):hash)+'"';
-  const headers={'content-type':mime[path.extname(file)]||'application/octet-stream','content-length':body?body.length:size,'x-content-type-options':'nosniff','cache-control':immutable?'public, max-age=31536000, immutable':html?'no-store':'no-cache','etag':etag,...(immutable?{'vary':'Accept-Encoding'}:{}),...(body?{'content-encoding':'gzip'}:{})};
+  const headers={'content-type':mime[path.extname(file)]||'application/octet-stream','content-length':body?body.length:size,'x-content-type-options':'nosniff','cache-control':immutable?'public, max-age=31536000, immutable':html?'no-store':'no-cache','etag':etag,...(immutable?{'vary':'Accept-Encoding'}:{}),...(body?{'content-encoding':'gzip'}:{}),...(html?documentSecurityHeaders:{})};
   const matches=String(req.headers['if-none-match']||'').split(',').map(value=>value.trim().replace(/^W\//,'')).some(value=>value==='*'||value===etag);
   if(immutable&&matches){delete headers['content-length'];res.writeHead(304,headers);res.end();return;}
   res.writeHead(200,headers);
   if(req.method==='HEAD')res.end();else if(body||verifiedBytes)res.end(body??verifiedBytes);else fs.createReadStream(absolute).once('error',()=>res.destroy()).pipe(res);
  };
 }
+// Same values the hosted Worker sends (public-api http-security.ts). The policy carries only
+// frame-ancestors: the Worker's full policy needs a per-response script nonce in the page.
+const documentSecurityHeaders={'strict-transport-security':'max-age=31536000; includeSubDomains','content-security-policy':"frame-ancestors 'none'",'x-frame-options':'DENY','referrer-policy':'strict-origin-when-cross-origin'};
 function resolveStaticFile(artifact,pathname,req,origin='http://localhost'){
  if(!['GET','HEAD'].includes(req.method))return null;
  const relative=pathname.startsWith('/remote-access/')?pathname.slice('/remote-access/'.length):pathname.slice(1);

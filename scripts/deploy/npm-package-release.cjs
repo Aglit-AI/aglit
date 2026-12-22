@@ -184,8 +184,14 @@ function prepare(directory, {revision, bootstrap = false, typescript} = {}) {
   }
   const manifestFile = path.join(directory, 'package.json');
   const manifest = JSON.parse(fs.readFileSync(manifestFile));
-  const allowed = ['name', 'version', 'description', 'license', 'type', 'bin', 'files', 'engines', 'os', 'cpu', 'dependencies', 'devDependencies', 'publishConfig', 'scripts'];
+  const allowed = ['name', 'version', 'description', 'license', 'keywords', 'homepage', 'bugs', 'repository', 'type', 'bin', 'files', 'engines', 'os', 'cpu', 'dependencies', 'devDependencies', 'publishConfig', 'scripts'];
   need(Object.keys(manifest).every(key => allowed.includes(key)) && manifest.name === '@aglit-ai/cli' && /^\d+\.\d+\.\d+$/.test(manifest.version), 'RELEASE_SOURCE_MANIFEST');
+  // npm listing links are published as written: admit only the exact public
+  // project coordinates, never another host, account or contact.
+  need((manifest.keywords === undefined || Array.isArray(manifest.keywords) && manifest.keywords.length <= 16 && manifest.keywords.every(word => typeof word === 'string' && /^[a-z0-9][a-z0-9-]{0,31}$/.test(word))) &&
+    (manifest.homepage === undefined || manifest.homepage === 'https://aglit.ai/docs') &&
+    (manifest.bugs === undefined || JSON.stringify(manifest.bugs) === '{"url":"https://github.com/Aglit-AI/monorepo/issues"}') &&
+    (manifest.repository === undefined || JSON.stringify(manifest.repository) === '{"type":"git","url":"git+https://github.com/Aglit-AI/monorepo.git","directory":"packages/cli"}'), 'RELEASE_SOURCE_MANIFEST_LINKS');
   need(manifest.license === undefined || ['SEE LICENSE IN LICENSE', 'Apache-2.0'].includes(manifest.license), 'RELEASE_LICENSE_UNKNOWN');
   need(manifest.license === undefined || selectedFiles.includes('LICENSE'), 'RELEASE_LICENSE_MISSING');
   need(manifest.os === undefined && manifest.cpu === undefined || JSON.stringify(manifest.os) === '["darwin"]' && JSON.stringify(manifest.cpu) === '["arm64"]' || JSON.stringify(manifest.os) === '["darwin","win32"]' && JSON.stringify(manifest.cpu) === '["arm64","x64"]', 'RELEASE_SUPPORTED_PLATFORMS');

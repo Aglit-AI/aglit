@@ -3,6 +3,22 @@
   "version": "1.0.20",
   "description": "Install and manage Aglit Computer Use",
   "license": "Apache-2.0",
+  "keywords": [
+    "aglit",
+    "computer-use",
+    "ai-agents",
+    "remote-desktop",
+    "cli"
+  ],
+  "homepage": "https://aglit.ai/docs",
+  "bugs": {
+    "url": "https://github.com/Aglit-AI/monorepo/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Aglit-AI/monorepo.git",
+    "directory": "packages/cli"
+  },
   "type": "commonjs",
   "bin": {
     "aglit": "bin/aglit.cjs",

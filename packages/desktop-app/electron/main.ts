@@ -624,8 +624,10 @@ const isSelfAutomationEnabled = (): boolean => {
     `${process.env.AGLIT_ELECTRON_AUTOMATION ?? process.env.AGLIT_SELF_AUTOMATION ?? ''}`
       .trim()
       .toLowerCase();
-  const isDisabled = envVal === '0' || envVal === 'false' || envVal === 'off';
-  return !isDisabled && (envVal === '' || envVal === '1' || envVal === 'true' || envVal === 'on');
+  // Chromium's debugging port has no authentication. An installed Production app opens
+  // it only when asked to; Dev and Staging keep it for host-page diagnostics.
+  if (envVal === '') return !app?.isPackaged || Boolean(desktopEnvironment);
+  return envVal === '1' || envVal === 'true' || envVal === 'on';
 };
 const SELF_AUTOMATION_DEFAULT_PORT = 45315;
 const SELF_AUTOMATION_PORT_MIN = 42001;

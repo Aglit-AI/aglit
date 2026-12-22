@@ -5,7 +5,10 @@ import type { LiveStream, P1ChatInput, ProviderModelSettings } from '@aglit-ai/t
 import analyticsService from '../../../analytics';
 import { executeTool } from '../../../hooks/useToolsAPI';
 import { usePageStore } from '../../../stores/pageStore';
-import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
+import {
+  selectScopedConversation,
+  useSessionConversationStore,
+} from '../../../stores/sessionConversationStore';
 import type { ToolSummaryItem } from '../shared/ToolSummaryRow';
 import { ChatSessionSettingsDialog } from './ChatSessionSettingsDialog';
 import type {
@@ -121,8 +124,15 @@ export function ChatSettingsDialogPortal({
   const updateSession = useChatSettingsStore(state => state.updateSession);
   const currentSession = useSessionConversationStore(
     useCallback(
-      state => (resolvedSessionId ? (state.conversations[resolvedSessionId] ?? null) : null),
-      [resolvedSessionId]
+      state =>
+        resolvedSessionId
+          ? (state.conversations[resolvedSessionId] ??
+            // Remote scope keeps no bare session-id entry: read by device and employee.
+            (deviceId
+              ? selectScopedConversation(state.conversations, resolvedSessionId, { deviceId, employeeId })
+              : null))
+          : null,
+      [resolvedSessionId, deviceId, employeeId]
     )
   );
   const updateConversation = useSessionConversationStore(state => state.updateConversation);
