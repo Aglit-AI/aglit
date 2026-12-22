@@ -32,7 +32,7 @@
     "pack:safe": "node scripts/pack.cjs"
   },
   "dependencies": {
-    "ws": "8.21.0"
+    "ws": "8.23.0"
   },
   "devDependencies": {
     "dotenv": "16.6.1",

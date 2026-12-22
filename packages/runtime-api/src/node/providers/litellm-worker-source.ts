@@ -9,7 +9,7 @@
  *   {"id":n,"end":0|1}. The concatenated bodies equal the single-request stream.
  *   Credentials stay per request; only process-global SDK switches are refused
  *   here (the caller keeps those requests on a dedicated interpreter). */
-export const LITELLM_VERSION = '1.106.6';
+export const LITELLM_VERSION = '1.106.12';
 export const litellmWorkerSource = String.raw`
 import asyncio, contextlib, importlib.metadata, json, logging, os, sys
 wire = sys.stdout
@@ -49,7 +49,7 @@ litellm = None
 def load():
     global litellm
     if litellm is not None: return
-    if importlib.metadata.version('litellm') != '1.106.6' or importlib.metadata.version('mcp') != '2.3.0':
+    if importlib.metadata.version('litellm') != '1.106.12' or importlib.metadata.version('mcp') != '2.3.0':
         raise RuntimeError()
     import litellm as sdk
     sdk.suppress_debug_info = True

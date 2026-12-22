@@ -1,5 +1,5 @@
 # MIT-licensed SDK only. No LiteLLM enterprise modules or public proxy server.
-litellm==1.106.6
+litellm==1.106.12
 # The Responses path imports MCP types even when all tools belong to Codex.
 mcp==2.3.0
 # MCP requires pywin32 on Windows; pin it for hash-checked packaging.

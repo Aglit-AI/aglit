@@ -48,7 +48,7 @@
   },
   "devDependencies": {
     "npm": "11.21.1",
-    "terser": "5.47.1",
+    "terser": "5.51.3",
     "typescript": "5.9.3"
   },
   "publishConfig": {
