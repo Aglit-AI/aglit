@@ -409,6 +409,15 @@ export class ToolsProviderService extends ToolRegistry {
       ((destructiveTaskControl && !isTaskPauseAction(args)) ||
         (toolId === 'p1_system' && args?.action === 'stop_session'))
     ) {
+      console.warn('[ToolsProvider] Agent lifecycle control refused', {
+        code: 'agent_lifecycle_control_denied',
+        toolId,
+        action: args?.action,
+        taskId: args?.task_id ?? args?.id,
+        targetSessionId: args?.complete_session_id ?? args?.session_id,
+        callerSessionId: enrichedContext?.sessionId,
+        employeeId: enrichedContext?.employeeId,
+      });
       return {
         isError: true,
         content: [
