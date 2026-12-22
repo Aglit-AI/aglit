@@ -5,7 +5,7 @@ description: Reuse Aglit checkouts, manage source ownership and integration, or 
 
 # Workspace conventions
 
-Apply AGENTS.md's shared safety and ownership rules. Author `Aglit-AI/monorepo` changes in Agle's verified shared `/Users/allen/Projects/monorepo` checkout, even when the agent runs elsewhere. An unavailable authorized connection is a blocker, not permission to edit the caller's local checkout. Use this skill when editing or integrating source; read only the relevant detail:
+Apply AGENTS.md's shared safety and ownership rules. Author `Aglit-AI/aglit` changes in Agle's verified shared `/Users/allen/Projects/monorepo` checkout, even when the agent runs elsewhere. An unavailable authorized connection is a blocker, not permission to edit the caller's local checkout. Use this skill when editing or integrating source; read only the relevant detail:
 
 - [Git ownership and integration](references/git-ownership.md): branch synchronization, dirty-checkout reconciliation, concurrent edits and review.
 - [Optional sparse worktrees and dependencies](references/sparse-worktrees.md): only for a worktree explicitly requested by the user.

@@ -7,7 +7,7 @@ export interface SocialLink {
 }
 
 // Public source repository. Placeholder name until the open-source repo is created.
-export const AGLIT_SOURCE_REPO_URL = 'https://github.com/Aglit-AI/monorepo';
+export const AGLIT_SOURCE_REPO_URL = 'https://github.com/Aglit-AI/aglit';
 
 export const SOCIAL_LINKS: readonly SocialLink[] = [
   {

@@ -310,7 +310,7 @@ One person on up to five devices is free, including self-hosted. A second person
 <p align="center">
   <a href="https://aglit.ai"><img src="docs/readme/logo.png" alt="Aglit" width="40" height="40"></a>
   &nbsp;&nbsp;
-  <a href="https://github.com/Aglit-AI/monorepo"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/github-dark.svg"><img src="docs/readme/github-light.svg" alt="Aglit on GitHub" width="40" height="40"></picture></a>
+  <a href="https://github.com/Aglit-AI/aglit"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/github-dark.svg"><img src="docs/readme/github-light.svg" alt="Aglit on GitHub" width="40" height="40"></picture></a>
 </p>
 
 <p align="center">
@@ -320,7 +320,7 @@ One person on up to five devices is free, including self-hosted. A second person
   &nbsp;·&nbsp;
   <a href="https://console.aglit.ai">Console</a>
   &nbsp;·&nbsp;
-  <a href="https://github.com/Aglit-AI/monorepo">GitHub</a>
+  <a href="https://github.com/Aglit-AI/aglit">GitHub</a>
   &nbsp;·&nbsp;
   <a href="https://www.youtube.com/@aglit-ai">YouTube</a>
 </p>
