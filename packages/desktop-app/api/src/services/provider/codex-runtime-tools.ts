@@ -49,7 +49,7 @@ const DEFERRED_TOOL_IDS: ReadonlySet<string> = new Set([
 ]);
 
 export async function createCodexRuntimeTools(employeeId: string, sessionId: string, taskRunIdentity?: Readonly<{taskId:string;runId:string;ownerId:string}>,
-  options: Readonly<{ nativeRead?: boolean; managedImageModel?: string }> = {}) {
+  options: Readonly<{ nativeRead?: boolean; managedImageModel?: string; managedImageConnection?: string }> = {}) {
   const sessionPath = resolveSessionPath(container.resolve<FileStorageManager>('StorageManager'), { employeeId, sessionId });
   // This identity comes only from the provider route's validated durable launch,
   // never the mutable session projection or a model-supplied tool argument.
@@ -111,8 +111,8 @@ export async function createCodexRuntimeTools(employeeId: string, sessionId: str
   // an Aglit tool only after the orchestrator admits native image/file access.
   const managedImageModel = visible.has('p1_file') ? options.managedImageModel : undefined;
   const imageModule = managedImageModel ? await import('./managed-pool-image') : undefined;
-  const generate = imageModule && managedImageModel ? await imageModule.createManagedImageTool(
-    container.resolve<FileStorageManager>('StorageManager'), employeeId, sessionId, managedImageModel) : undefined;
+  const generate = imageModule && managedImageModel && options.managedImageConnection ? await imageModule.createManagedImageTool(
+    container.resolve<FileStorageManager>('StorageManager'), employeeId, sessionId, managedImageModel, options.managedImageConnection) : undefined;
   if (imageModule && generate) definitions[0].tools.push(imageModule.managedImageTool);
   const nativeMemoryBackend = await ensureCodexNativeMemoryBackend(
     container.resolve<FileStorageManager>('StorageManager')).catch(() => undefined);
