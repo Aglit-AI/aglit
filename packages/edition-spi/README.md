@@ -6,7 +6,8 @@ The boundary between Aglit's AGPL core and the commercial [`ee/`](../../ee/READM
   deleted.** Core code reads team features only through the areas below.
 - **One optional loader per app names `ee/`** and does nothing when the folder is
   absent: `packages/desktop-app/api/src/edition/load.ts`,
-  `packages/runtime-ui/src/edition/index.ts` and
+  `packages/runtime-ui/src/edition/index.ts` (plus `InvitationRoute.tsx` beside it,
+  which the website also uses) and
   `packages/mobile-app/edition/index.ts`. The cloud API is the other way round:
   a hosted build starts from `ee/packages/team-api`, and
   `packages/server` builds it with `--edition ee`.

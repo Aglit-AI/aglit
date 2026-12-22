@@ -1,4 +1,3 @@
-import { lazy } from 'react';
 import type { TeamUiExtension } from '../../../../packages/runtime-ui/src/edition';
 import { mountTeamInviteLink } from './invite-link';
 import { memberSessions } from './member-sessions';
@@ -11,7 +10,6 @@ import { squads } from './teams-dialog/squads';
 import { useTeamInvitations } from './use-team-invitations';
 
 export default {
-  InvitationPage: lazy(() => import('./TeamInvitationPage').then(module => ({ default: module.TeamInvitationPage }))),
   useTeamInvitations,
   TeamRequestCard,
   SessionParticipantsTab,
