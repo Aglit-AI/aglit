@@ -201,6 +201,10 @@ aglit pipelines hotfix PIPELINE_ID --source FULL_COMMIT [--to mac|windows] [--re
 - The commit's normal run still builds and deploys Staging. If the hotfix
   shipped first, that run's Build does not build the production identity
   again, and its Production step finds the commit already published.
+- Lanes do not wait for each other on a runner. Each lane has its own checkout,
+  so the Windows Publish CLI runs on Brian while a Mac Build or Verify is
+  running. Steps of the same lane, or of the same package (the two Publish CLI
+  steps, which move the same npm tags), still take turns.
 - Every other run keeps its manual approval. Real-device checks still apply:
   read the hotfix run's step logs on Mike and the npm readback, as for any
   Production release.

@@ -16,6 +16,12 @@ Constraints kept: a human approves every Production release (`manualApproval`
 stays); no cloud Pipeline state, GitHub Actions or external CI; no new
 Cloudflare resources; no automated test runners.
 
+Update, 2026-12-22: option F is done without a light-job slot. The runner treated
+every step of this definition as sharing one checkout, although each lane has its
+own, so the Windows Publish CLI queued behind Mac steps on Brian. In run fea15e4d
+its Staging publish waited 8.9 min for 28 s of work. Lanes no longer wait for each
+other; two steps of the same package still take turns.
+
 ## 1. Measured timings
 
 Source: Mike's Staging controller run records
