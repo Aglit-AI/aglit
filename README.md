@@ -26,6 +26,15 @@
 </p>
 
 <p align="center">
+  <b>Mac (Apple silicon):</b> <code>curl -fsSL https://aglit.ai/install.sh | sh</code><br>
+  <b>Windows x64 (PowerShell):</b> <code>irm -UseBasicParsing https://aglit.ai/install.ps1 | iex</code>
+</p>
+
+<p align="center">
+  If this is useful, a star helps others find it.
+</p>
+
+<p align="center">
   <a href="#get-started"><img alt="Runs on macOS and Windows" src="https://img.shields.io/badge/runs%20on-macOS%20%7C%20Windows-111111?style=flat-square"></a>
   <a href="#from-your-phone"><img alt="Phone app for iOS and Android" src="https://img.shields.io/badge/phone-iOS%20%7C%20Android-111111?style=flat-square"></a>
   <a href="#use-aglit-from-your-coding-agent"><img alt="Works with Claude, GPT, Grok, Gemini and any other model" src="https://img.shields.io/badge/works%20with-Claude%20%7C%20GPT%20%7C%20Grok%20%7C%20Gemini%20%7C%20any%20model-111111?style=flat-square"></a>
