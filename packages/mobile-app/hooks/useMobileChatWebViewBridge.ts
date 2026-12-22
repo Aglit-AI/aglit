@@ -217,6 +217,8 @@ export function useMobileChatWebViewBridge(props: any) {
   // Settings can run for a minute, so they are counted apart from chat reads and approvals.
   const nativeDeviceSettingsCountRef = useRef(0);
   const nativeDeviceSettingsCancelRef = useRef(new Map<string, AbortController>());
+  // Requests the page may have posted twice (postUntilAnswered in useMobileWebViewBridgeScript).
+  const receivedRequestsRef = useRef(new Set<string>());
   nativeCryptoContextRef.current = () => {
     const scope = nativeSessionScopeRef?.current;
     const candidate = scope?.deviceId ? remoteSessionByDeviceRef?.current?.[scope.deviceId] : null;
@@ -365,6 +367,16 @@ export function useMobileChatWebViewBridge(props: any) {
 
       if (!parsed || typeof parsed !== 'object' || typeof parsed.type !== 'string') {
         return;
+      }
+
+      if ((parsed.type === 'signRequest' || parsed.type === 'remoteSessionCrypto') &&
+          typeof parsed.id === 'string') {
+        // Signing ids restart in a new document, so the nonce tells them apart.
+        const key = `${parsed.type}:${parsed.id}:${typeof parsed.nonce === 'string' ? parsed.nonce : ''}`;
+        const seen = receivedRequestsRef.current;
+        if (seen.has(key)) return;
+        seen.add(key);
+        if (seen.size > 500) seen.delete(seen.values().next().value as string);
       }
 
       if (event.nativeEvent.data.length >= 64 * 1024 && (parsed.type === 'signRequest' ||

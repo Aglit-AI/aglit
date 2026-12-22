@@ -154,6 +154,22 @@ export function buildMobileWebViewBridgeScript(params: any): string {
       sessionId: window.__AGLIT_REMOTE_SESSION_ID__ || window.__AGLIT_RESTORED_REMOTE_SESSION_ID__ || null
     };
   };
+  // On iOS the WebView removes its message receiver for a moment each time this script changes,
+  // for example when a new chat opens. A message posted then is lost without an error, so post
+  // an unanswered request again. Native ignores the copies it has already received.
+  var postUntilAnswered = function (message, isPending) {
+    var post = function () { window.ReactNativeWebView.postMessage(message); };
+    var repeat = function (delay, left) {
+      setTimeout(function () {
+        if (!isPending()) return;
+        try { post(); } catch (_) { return; }
+        if (left > 1) repeat(delay * 4, left - 1);
+      }, delay);
+    };
+    post();
+    // Native needs longer to read a large message.
+    repeat(400 + Math.ceil(message.length / 1000) * 1.5, 2);
+  };
   if (!window.__AGLIT_MOBILE_CRYPTO_REQUEST__) {
     var cryptoPending = {};
     var cryptoCounter = 0;
@@ -177,7 +193,7 @@ export function buildMobileWebViewBridgeScript(params: any): string {
         }, 10000 + Math.ceil(message.length / 1000) * 30);
         cryptoPending[id] = { resolve: resolve, reject: reject, timeout: timeout };
         try {
-          window.ReactNativeWebView.postMessage(message);
+          postUntilAnswered(message, function () { return Boolean(cryptoPending[id]); });
         } catch (error) {
           clearTimeout(timeout);
           delete cryptoPending[id];
@@ -451,7 +467,7 @@ export function buildMobileWebViewBridgeScript(params: any): string {
                   reject(new Error('ReactNativeWebView bridge missing'));
                   return;
                 }
-                bridge.postMessage(
+                postUntilAnswered(
                   JSON.stringify({
                     type: 'signRequest',
                     scopeId: window.__AGLIT_NATIVE_SESSION_SCOPE__,
@@ -460,7 +476,8 @@ export function buildMobileWebViewBridgeScript(params: any): string {
                     bodyJson: payload && payload.bodyJson ? payload.bodyJson : '{}',
                     nonce: payload && payload.nonce ? payload.nonce : '',
                     dataToSign: payload && payload.dataToSign ? payload.dataToSign : null,
-                  })
+                  }),
+                  function () { return Boolean(pending[id]); }
                 );
               } catch (error) {
                 window.clearTimeout(timeoutId);
