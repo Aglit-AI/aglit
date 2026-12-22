@@ -89,7 +89,17 @@ function run(program, args, options = {}) {
     args = [require('./npm-publishing-client.cjs').entry(path.join(root, 'packages/cli')), ...args];
     program = process.execPath;
   }
-  const result = spawnSync(program, args, {encoding: 'utf8', timeout: 60000, maxBuffer: 4 * 1024**2, stdio: 'pipe', ...options});
+  const start = () => spawnSync(program, args, {encoding: 'utf8', timeout: 60000, maxBuffer: 4 * 1024**2, stdio: 'pipe', ...options});
+  const npmCode = value => /^npm (?:error|ERR!) code ([A-Z][A-Z0-9_]{1,30})\r?$/m.exec(String(value.stderr || ''))?.[1] ??
+    /"code":\s*"([A-Z][A-Z0-9_]{1,30})"/.exec(String(value.stdout || ''))?.[1] ?? null;
+  let result = start();
+  // npm refuses a tag change (E409) while another release saves the same package document.
+  // Nothing was changed, and setting a tag twice is harmless, so wait and ask again.
+  for (let conflicts = 1; label === 'npm dist-tag' && result.status !== 0 && npmCode(result) === 'E409' && conflicts <= 8; conflicts++) {
+    console.warn(JSON.stringify({phase: 'npm-dist-tag-conflict', retry: conflicts}));
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5000 + Math.floor(Math.random() * 10000));
+    result = start();
+  }
   if (result.status !== 0 && ['python', 'python3'].includes(program) && args[0] === path.join(__dirname, 'scan-npm-release.py')) {
     const reason = /^npm release privacy rejected: ([a-z-]{1,80})\s*$/.exec(result.stderr || '')?.[1];
     need(false, reason ? 'RELEASE_PRIVACY_' + reason.toUpperCase().replaceAll('-', '_') : 'RELEASE_PRIVACY_INSPECTION_FAILED');
@@ -100,6 +110,7 @@ function run(program, args, options = {}) {
     const local = /^git (show|rev-parse|rev-list|ls-tree|ls-files|status|cat-file)$/.test(label);
     console.error(JSON.stringify({releaseCommandFailed: {command: label, status: result.status ?? null,
       signal: result.signal ?? null, error: result.error?.code ?? null,
+      ...(label.startsWith('npm ') ? {code: npmCode(result)} : {}),
       ...(local ? {detail: String(result.stderr || '').split('\n')[0].slice(0, 200)} : {})}}));
   }
   need(!result.error && !result.signal && result.status === 0, 'RELEASE_COMMAND_FAILED');
