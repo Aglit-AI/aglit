@@ -28,6 +28,7 @@ import { DurableTaskRuntimeStore } from '../../../../../runtime/desktop-task-run
 import { stripPastedTags } from '@aglit-ai/runtime-api/node/conversations/history-text-utils';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseTool } from '../../base-tool';
+import { desktopTeamExtension, TEAM_UNAVAILABLE_MESSAGE } from '../../../../../edition';
 
 type ChatHistoryAction =
   | 'list'
@@ -1095,12 +1096,11 @@ export class ChatHistoryTool extends BaseTool {
     if (!email) {
       return this.createErrorResult('email is required for add_participant.');
     }
+    const team = desktopTeamExtension();
+    if (!team) return this.createErrorResult(TEAM_UNAVAILABLE_MESSAGE);
     try {
-      const participantEmails = await this.chatHistoryService.addSessionParticipantEmail(
-        employeeId,
-        sessionId,
-        email
-      );
+      const participantEmails = await team.changeChatParticipant(this.chatHistoryService,
+        { action: 'add', employeeId, sessionId, email });
       return this.createSuccessResult(
         {
           success: true,
@@ -1128,12 +1128,11 @@ export class ChatHistoryTool extends BaseTool {
     if (!email) {
       return this.createErrorResult('email is required for remove_participant.');
     }
+    const team = desktopTeamExtension();
+    if (!team) return this.createErrorResult(TEAM_UNAVAILABLE_MESSAGE);
     try {
-      const participantEmails = await this.chatHistoryService.removeSessionParticipantEmail(
-        employeeId,
-        sessionId,
-        email
-      );
+      const participantEmails = await team.changeChatParticipant(this.chatHistoryService,
+        { action: 'remove', employeeId, sessionId, email });
       return this.createSuccessResult(
         {
           success: true,

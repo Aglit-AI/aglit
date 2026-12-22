@@ -141,6 +141,43 @@ try {
     console.log('[build-api] Minified runtime API; reflection names preserved.');
   }
 
+  // The edition boundary ships as an ES module. Keep a CommonJS copy inside the
+  // API, which also runs unpacked, outside the rest of the application.
+  const editionDir = path.join(transpileOutDir, 'src', 'edition');
+  require('esbuild').buildSync({ entryPoints: [path.resolve(packageDir, '../edition-spi/index.js')],
+    outfile: path.join(editionDir, 'spi.js'), bundle: true, platform: 'node', format: 'cjs', target: 'node20', sourcemap: false });
+  const rewrite = (name, from, to) => {
+    const file = path.join(editionDir, name), text = fs.readFileSync(file, 'utf8');
+    if (!text.includes(from)) throw new Error('packages/desktop-app/api/src/edition/' + name + ' changed; update build-api.js');
+    fs.writeFileSync(file, text.replace(from, to));
+  };
+  rewrite('index.js', '../../../../edition-spi/index.js', './spi.js');
+  // The team edition is a separate source tree. Compile it beside the module that
+  // loads it, so the packaged layout has no path outside the API. Without ee/ the
+  // loader finds nothing and the core product runs alone.
+  const teamSrcDir = path.resolve(packageDir, '../../ee/packages/team-desktop/src');
+  if (fs.existsSync(teamSrcDir)) {
+    const esbuild = require('esbuild');
+    const teamOutDir = path.join(editionDir, 'ee');
+    const minify = process.env.AGLIT_BUILD_RUNTIME_RELEASE === '1';
+    fs.mkdirSync(teamOutDir, { recursive: true });
+    for (const name of fs.readdirSync(teamSrcDir).filter(file => file.endsWith('.ts'))) {
+      const source = fs.readFileSync(path.join(teamSrcDir, name), 'utf8')
+        .replaceAll('../../../../packages/desktop-app/api/src/', '../../')
+        .replaceAll('../../../../packages/desktop-app/', '../../../../')
+        .replaceAll('../../../../packages/edition-spi/index.js', '../spi.js');
+      fs.writeFileSync(path.join(teamOutDir, name.replace(/\.ts$/, '.js')), esbuild.transformSync(source, {
+        loader: 'ts', format: 'cjs', target: 'node20', minify, keepNames: minify, sourcemap: false,
+        supported: { 'dynamic-import': false },
+      }).code);
+    }
+    // The loader accepts only its own missing file, so keep the name it checks for.
+    fs.mkdirSync(path.join(teamOutDir, 'team-desktop', 'src'), { recursive: true });
+    fs.writeFileSync(path.join(teamOutDir, 'team-desktop', 'src', 'register.js'), "require('../../register');\n");
+    rewrite('load.js', '../../../../../ee/packages/team-desktop/src/register', './ee/team-desktop/src/register');
+    console.log('[build-api] Team edition compiled.');
+  } else console.log('[build-api] Core build: no team edition in this checkout.');
+
   // The SQLite worker loads this classifier by its explicit .cjs filename.
   // Preserve the resource beside that worker in both API build layouts.
   const storageRequestScope = 'services/core/sqlite-storage-request-scope.cjs';
@@ -223,8 +260,6 @@ if (buildApiDirectToDistElectron) {
 // copying TypeScript source would leave packaged Node unable to load them.
 try {
   const sharedWorkerEntries = [
-    'team-invitation-scope-shared',
-    'team-welcome-email',
     'third-party-api/device-signature-auth',
   ];
   const sharedWorkerRoot = path.resolve(packageDir, '../public-api/src/worker');

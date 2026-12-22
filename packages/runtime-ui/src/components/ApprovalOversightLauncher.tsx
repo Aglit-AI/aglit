@@ -10,7 +10,7 @@ import { Bell } from 'lucide-react';
 import { runtimeAPI } from '../api/runtime-api';
 import { useDocumentVisibility } from '../hooks/useDocumentVisibility';
 import { useNotificationActionCount, type NotificationDevice } from '../hooks/useNotificationActionCount';
-import { useTeamInvitations } from '../hooks/useTeamInvitations';
+import { useTeamInvitations } from '../edition';
 import { CountBadge } from './CountBadge';
 import { Dialog } from './Dialog';
 import { useNotificationAttention } from './useNotificationAttention';

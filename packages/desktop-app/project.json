@@ -43,6 +43,8 @@
       "{workspaceRoot}/packages/root-workspace/**/*",
       "{workspaceRoot}/packages/runtime-api/**/*",
       "{projectRoot}/api/src/**/*",
+      "{workspaceRoot}/packages/edition-spi/**/*",
+      "{workspaceRoot}/ee/packages/**/*",
       "{projectRoot}/package.json",
       "{projectRoot}/tsconfig.electron.json",
       "{projectRoot}/api/tsconfig.json",
@@ -115,6 +117,8 @@
       "!{workspaceRoot}/packages/**/node_modules/**",
       "!{workspaceRoot}/packages/**/.cache/**",
       "{projectRoot}/api/src/**/*",
+      "{workspaceRoot}/packages/edition-spi/**/*",
+      "{workspaceRoot}/ee/packages/**/*",
       "{workspaceRoot}/packages/sdk/src/**/*",
       "{workspaceRoot}/packages/types/schema/**/*",
       "{projectRoot}/scripts/utils/**/*"

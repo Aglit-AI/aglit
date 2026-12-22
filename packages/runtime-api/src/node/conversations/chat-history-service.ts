@@ -5613,29 +5613,10 @@ ${toolsList}
     return participantEmails;
   }
 
-  async addSessionParticipantEmail(
-    employeeId: string,
-    sessionId: string,
-    email: string
-  ): Promise<string[]> {
+  /** People recorded on a chat. */
+  sessionParticipantEmails(sessionId: string): string[] {
     const sessionPath = resolveSessionPath(this.storageManager, { sessionId });
-    const existing = normalizeParticipantEmails(readSessionConfig(sessionPath)?.participantEmails);
-    return this.updateSessionParticipantEmails(employeeId, sessionId, [...existing, email]);
-  }
-
-  async removeSessionParticipantEmail(
-    employeeId: string,
-    sessionId: string,
-    email: string
-  ): Promise<string[]> {
-    const sessionPath = resolveSessionPath(this.storageManager, { sessionId });
-    const normalized = normalizeParticipantEmails([email])[0];
-    const existing = normalizeParticipantEmails(readSessionConfig(sessionPath)?.participantEmails);
-    return this.updateSessionParticipantEmails(
-      employeeId,
-      sessionId,
-      existing.filter(value => value !== normalized)
-    );
+    return normalizeParticipantEmails(readSessionConfig(sessionPath)?.participantEmails);
   }
 
   /**

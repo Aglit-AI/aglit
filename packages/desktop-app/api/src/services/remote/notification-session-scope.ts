@@ -2,7 +2,7 @@ import { employeeStoragePath, readInstalledEmployeeIdentity, assertInstalledEmpl
 import * as fs from 'fs';
 import * as path from 'path';
 import { getLocalSessionDeviceId, readStoredSquadCreationScope, type StoredSquadCreationScope } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
-import { loadCurrentSquadRoster } from './squad-roster-client';
+import { desktopTeamExtension } from '../../edition';
 import { readRemoteDeviceIdentity } from './remote-device-identity';
 import { currentModelOwner } from '../provider/user-model-connections';
 
@@ -234,7 +234,7 @@ export async function resolveCurrentNotificationSessionScope(
   const recipients = scope.allowedNotificationRecipientEmails;
   if (!sources.size || !recipients?.length || (viewer && recipients.includes(viewer))) return scope;
   const rosters = await Promise.all([...sources].map(async ([id, sessionConfig]) => {
-    const roster = await loadCurrentSquadRoster({ sessionConfig, sessionId: id, userDataPath: storageManager.userDataPath });
+    const roster = await desktopTeamExtension()?.loadCurrentSquadRoster({ sessionConfig, sessionId: id, userDataPath: storageManager.userDataPath });
     if (onSquad && id === sessionId) {
       const proof = readStoredSquadCreationScope(sessionConfig, id);
       // A signed starter still needs proof when the squad is empty. The relay

@@ -164,10 +164,12 @@ export class EmployeeTool extends BaseTool {
       if (!validateGeneratedToolInput('p1_employee', args).ok || !context?.employeeId || context.employeeTaskDelegation ||
           (await container.resolve(EmployeeManagementService).getInstalledEmployee()).id !== context.employeeId)
         return this.createErrorResult('Original team computer and valid invite-link inputs required');
-      const { syncTeamInviteLink } = await import('../../../../remote/team-invite-link');
+      const { desktopTeamExtension, TEAM_UNAVAILABLE_MESSAGE } = await import('../../../../../edition');
+      const extension = desktopTeamExtension();
+      if (!extension) return this.createErrorResult(TEAM_UNAVAILABLE_MESSAGE);
       try {
         const deviceId = await container.resolve(RemoteAccessService).getRegisteredDeviceId();
-        const value = await syncTeamInviteLink(container.resolve<FileStorageManager>('StorageManager'),
+        const value = await extension.syncTeamInviteLink(container.resolve<FileStorageManager>('StorageManager'),
           deviceId, args.team_id as string, args.request_id as string);
         return this.createSuccessResult({ action: 'apply_team_invite_link', ...value });
       } catch (error) {

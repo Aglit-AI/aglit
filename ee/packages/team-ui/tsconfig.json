@@ -1,0 +1,13 @@
+{
+  "extends": "../../../packages/runtime-ui/tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "baseUrl": "../../../packages/runtime-ui"
+  },
+  "include": [
+    "../../../packages/runtime-ui/src/electron.d.ts",
+    "../../../packages/runtime-ui/src/types/global.d.ts",
+    "../../../packages/runtime-ui/src/i18n/console-locales.d.ts",
+    "src"
+  ]
+}

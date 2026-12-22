@@ -2,7 +2,7 @@
 
 "Aglit™", "Aglit AI™", the Aglit logo and related names and logos (the "Aglit
 Marks") are trademarks of Aglit AI, Inc. The software licenses in this
-repository (Aglit License, Apache-2.0 and the Aglit Enterprise License) cover the
+repository (AGPL-3.0, Apache-2.0 and the Aglit Enterprise License) cover the
 code. None of them grants any right to use the Aglit Marks.
 
 The Aglit Marks are used with the ™ symbol. They are not registered

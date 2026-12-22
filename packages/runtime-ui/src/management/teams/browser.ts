@@ -3,18 +3,11 @@ import type { TeamSecuritySnapshot } from './index';
 import { trackTopLoading } from '../../components/ui/top-loading-bar';
 import type { createTeamAccessClient } from '@aglit-ai/runtime-api/provider/teams';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
-import { teamOwnershipChangedEvent } from './ownership-events';
-import { DEFAULT_INVITE_ROLE, TEAM_ROLES, teamRoleLabel, teamRoleDescription, isTeamRole, isTeamRoleReduction, type TeamRole } from '@aglit-ai/types';
+import type { TeamMount, TeamOwnershipPrompt, TeamPeopleCard, TeamPeopleContext, TeamPeopleUi } from './people';
 
 import type { managementComponents } from '../../../../shared-ui/src/management/index';
 
-/** A pending owner change shown inline after "Owner: X", with its Accept/Reject (or Cancel) buttons. */
-export type TeamOwnershipPrompt = { text: string; actions: { label: string; primary?: boolean; run: () => Promise<void> }[] };
-
-type TeamMount = (host: HTMLElement, team: components['schemas']['TeamManagementTeam'], signal: AbortSignal) => void;
 type Team = components['schemas']['TeamManagementTeam'];
-type Squad = { id: string; name: string; memberEmails: string[] };
-type SquadSnapshot = { squads: Squad[]; eligibleMembers: string[]; canManage: boolean; revision: number };
 export type TeamPasswordCount = { count: number; incomplete: boolean };
 type DetailTab = 'members' | 'squads' | 'projects' | 'models' | 'passwords' | 'security' | 'settings';
 export type TeamDialogTabs = {
@@ -38,6 +31,8 @@ type TeamNavigation = {
   mountProjects?: TeamMount;
   mountSessions?: TeamMount;
   mountInviteLink?: TeamMount;
+  /** People, roles, squads and ownership. Present only with the team edition. */
+  people?: TeamPeopleUi;
   loadPasswordCount?: (team: Team, signal: AbortSignal) => TeamPasswordCount | Promise<TeamPasswordCount>;
   mountPasswords?: (host: HTMLElement, team: Team, signal: AbortSignal, onCount: (count: number | null, incomplete: boolean) => void) => { clear: () => void };
   securityStatus?: (team: Team) => Promise<TeamSecuritySnapshot>;
@@ -190,38 +185,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
     button.title = 'Use your passkey (Touch ID) or Google to manage teams in this browser';
     return button;
   };
-  const respondToOwnership = async (team: Team, action: 'accept' | 'reject' | 'cancel') => {
-    const pending = team.ownershipRequest;
-    if (!pending) return;
-    try {
-      await request({ action, teamId: team.teamId, requestId: pending.requestId }, '/api/team/owner');
-      window.dispatchEvent(new CustomEvent(teamOwnershipChangedEvent));
-      await load();
-      if (current()) message.textContent = action === 'accept' ? (pending.recipientEmail === team.members.find(member => member.isSelf)?.email
-        ? 'You now own ' + team.teamName + '.' : pending.recipientEmail + ' now owns ' + team.teamName + '.') : '';
-    } catch (error) {
-      if (current()) message.textContent = error instanceof Error ? error.message : 'Ownership could not be changed.';
-    }
-  };
-  const ownershipPrompt = (team: Team): TeamOwnershipPrompt | undefined => {
-    const pending = team.ownershipRequest;
-    if (!pending) return;
-    const self = team.members.find(member => member.isSelf)?.email;
-    const who = (email: string) => email === self ? 'You' : email;
-    if (pending.canRespond) {
-      const text = pending.requesterEmail === pending.recipientEmail
-        ? pending.requesterEmail + ' has requested to become the owner'
-        : who(pending.requesterEmail) + ' has requested to transfer ownership to you';
-      return { text, actions: [
-        { label: 'Accept', primary: true, run: () => respondToOwnership(team, 'accept') },
-        { label: 'Reject', run: () => respondToOwnership(team, 'reject') },
-      ] };
-    }
-    if (pending.canCancel) return { text: 'Waiting for ' + pending.approverEmail + ' to accept', actions: [
-      { label: 'Cancel request', run: () => respondToOwnership(team, 'cancel') },
-    ] };
-    return { text: who(pending.requesterEmail) + ' asked ' + who(pending.recipientEmail) + ' to become the owner', actions: [] };
-  };
+  const ownershipPrompt = (team: Team) => navigation?.people?.ownershipPrompt(people, team);
   const ownerLine = (team: Team, className: string, withActions = false) => {
     const text = ownerText(team);
     const line = el('div', undefined, className + ' team-owner-line');
@@ -487,6 +451,14 @@ export async function teamManagementBrowser(management: typeof managementCompone
     if (result instanceof Promise) void trackTopLoading(result, renderSignal).then(show, () => show({ count: 0, incomplete: true }));
     else show(result);
   };
+  const people: TeamPeopleContext = {
+    el, append, confirm, statusBadge, dialogFrame, dialogActions, scope, message, action, request, access, load, current,
+    isConfirmIdentityRequired, confirmButton,
+    close: async () => {
+      if (navigation) navigation.select(null);
+      else { location.hash = ''; await load(); }
+    },
+  };
   async function load() {
     const snapshot = await access.list() as components['schemas']['TeamManagementSnapshot'];
     if (!current()) return;
@@ -751,7 +723,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
     if (snapshot.partial) {
       const warning = el('p', 'Some team policies could not be read. Refresh before making changes; missing teams do not mean nobody has access.'); warning.setAttribute('role', 'alert'); append(root, warning);
     }
-    const cards: { controls: HTMLElement; table: HTMLElement; empty: HTMLElement; rows: { node: HTMLElement; text: string }[] }[] = [];
+    const cards: TeamPeopleCard[] = [];
     for (const team of [selectedTeam]) {
       const card = el('section'); card.className = 'access-team'; card.setAttribute('aria-label', team.teamName + ' access');
       const tabs: { id: DetailTab; label: string; panel: HTMLElement }[] = [];
@@ -774,167 +746,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
         const panel = addTab(id, label);
         lazyTabs.set(id, () => mountSection(panel, mount));
       };
-      addManagedTab('squads', 'Squads', (host, squadTeam, squadSignal) => {
-        // Only accepted people on this team are eligible for automatic chat sharing.
-        const section = el('section', undefined, 'team-roster team-humans team-squads');
-        const header = el('div', undefined, 'team-human-header');
-        const tools = el('div', undefined, 'team-human-tools');
-        const contents = el('div', undefined, 'team-squad-list');
-        const status = el('p', undefined, 'muted');
-        status.setAttribute('role', 'status');
-        append(header, el('h3', 'Squads'), tools);
-        append(section, header, contents, status);
-        append(host, section);
-        const personRole = (email: string) => {
-          const member = squadTeam.members.find(item => item.email === email);
-          return member ? (member.isOwner ? 'Owner' : teamRoleLabel[member.role] ?? 'Role unavailable') : 'Former member';
-        };
-        const avatarFor = (email: string) => {
-          const avatar = el('span', email.slice(0, 1).toUpperCase(), 'team-human-avatar');
-          avatar.setAttribute('aria-hidden', 'true');
-          return avatar;
-        };
-        const run = async (operation: object) => {
-          status.textContent = 'Loading squads…';
-          contents.inert = true;
-          try {
-            const result = await request({ ...operation, teamId: squadTeam.teamId }, '/api/team/squads') as unknown as SquadSnapshot;
-            if (squadSignal.aborted) return;
-            renderSquads(result);
-            status.textContent = '';
-          } catch (error) {
-            if (squadSignal.aborted) return;
-            status.textContent = error instanceof Error ? error.message : 'Squads unavailable';
-            append(status, action('Refresh', () => run({ action: 'list_squads' })));
-          } finally { contents.inert = false; }
-        };
-        const edit = (result: SquadSnapshot, squad?: Squad) => {
-          const { dialog, content } = dialogFrame(squad ? 'Edit squad' : 'New squad');
-          dialog.classList.add('team-squad-dialog');
-          const form = el('form');
-          const name = el('input');
-          name.value = squad?.name ?? '';
-          name.required = true; name.maxLength = 80; name.placeholder = 'For example, Design';
-          name.autocomplete = 'off';
-          const nameLabel = el('label', 'Squad name'); append(nameLabel, name);
-          const members = el('fieldset', undefined, 'team-squad-members');
-          append(members, el('legend', 'People'));
-          // Only accepted people on the team can join; a stale member stays listed so it can be removed.
-          const choices = [...result.eligibleMembers, ...(squad?.memberEmails ?? []).filter(email => !result.eligibleMembers.includes(email))];
-          if (!choices.length) append(members, el('p', 'No one has accepted an invitation to this team yet.', 'muted'));
-          for (const email of choices) {
-            const choice = el('label', undefined, 'team-squad-choice');
-            const checkbox = el('input');
-            checkbox.type = 'checkbox'; checkbox.name = 'member'; checkbox.value = email;
-            checkbox.checked = squad?.memberEmails.includes(email) ?? false;
-            const text = el('span', undefined, 'team-squad-choice-text');
-            append(text, el('strong', email), el('small', personRole(email)));
-            append(choice, checkbox, avatarFor(email), text);
-            append(members, choice);
-          }
-          const error = el('p', undefined, 'dialog-error'); error.setAttribute('role', 'alert');
-          const cancel = el('button', 'Cancel'); cancel.type = 'button'; cancel.onclick = () => dialog.close();
-          const save = el('button', 'Save'); save.type = 'submit'; save.className = 'primary';
-          const buttons: HTMLElement[] = [];
-          let saving = false;
-          const busy = (value: boolean, label?: string) => {
-            saving = value;
-            for (const control of form.querySelectorAll<HTMLInputElement | HTMLButtonElement>('input,button')) control.disabled = value;
-            save.textContent = label && value ? label : 'Save';
-          };
-          const submit = async (operation: object, pending: string) => {
-            if (saving) return;
-            busy(true, pending); error.textContent = '';
-            try {
-              const next = await request({ ...operation, teamId: squadTeam.teamId }, '/api/team/squads') as unknown as SquadSnapshot;
-              if (squadSignal.aborted) return;
-              // A squad mutation also advances the Members tab's access revision.
-              // Never adopt a revision that can include someone else's edits.
-              if (team.revision === result.revision && next.revision === result.revision + 1) {
-                team.revision = next.revision;
-              }
-              busy(false); dialog.close(); renderSquads(next);
-            } catch (failure) {
-              busy(false);
-              error.textContent = failure instanceof Error ? failure.message : 'The squad could not be saved. Refresh and try again.';
-              if (isConfirmIdentityRequired(failure)) {
-                const verify = confirmButton();
-                verify.type = 'button';
-                error.append(' ', verify);
-              }
-            }
-          };
-          if (squad) {
-            const remove = el('button', 'Delete squad', 'team-squad-delete'); remove.type = 'button';
-            remove.onclick = async () => {
-              if (saving) return;
-              const detail = el('p', 'This removes the squad. Its people stay on the team.');
-              if (await confirm('Delete ' + squad.name + '?', detail, 'Delete squad'))
-                await submit({ action: 'delete_squad', squadId: squad.id, expectedRevision: result.revision }, 'Deleting…');
-            };
-            buttons.push(remove);
-          }
-          buttons.push(cancel, save);
-          const footer = dialogActions(...buttons); footer.classList.add('team-squad-footer');
-          append(form, nameLabel, members, error, footer);
-          form.onsubmit = event => {
-            event.preventDefault();
-            const trimmed = name.value.trim();
-            if (!trimmed) { error.textContent = 'Give the squad a name.'; name.focus(); return; }
-            void submit({ action: 'save_squad', expectedRevision: result.revision, squadId: squad?.id,
-              name: trimmed, memberEmails: new FormData(form).getAll('member') }, 'Saving…');
-          };
-          append(content, form);
-          append(scope instanceof Document ? scope.body : scope, dialog);
-          dialog.addEventListener('cancel', event => { if (saving) event.preventDefault(); });
-          const abort = () => dialog.close();
-          squadSignal.addEventListener('abort', abort, { once: true });
-          dialog.addEventListener('close', () => { squadSignal.removeEventListener('abort', abort); dialog.remove(); }, { once: true });
-          dialog.showModal(); name.focus();
-        };
-        const renderSquads = (result: SquadSnapshot) => {
-          tools.replaceChildren();
-          contents.replaceChildren();
-          if (result.canManage) {
-            const create = el('button', 'New squad', 'primary'); create.type = 'button';
-            create.onclick = () => edit(result);
-            append(tools, create);
-          }
-          if (!result.squads.length) {
-            append(contents, el('p', 'No squads yet. A squad is a group of people on this team who share chats and notifications.', 'team-squad-empty'));
-            return;
-          }
-          append(contents, el('p', 'New chats automatically include people who share a squad with the starter on this team. They receive updates according to their notification settings.', 'team-squad-empty'));
-          const list = el('ul', undefined, 'team-squad-rows');
-          list.setAttribute('aria-label', squadTeam.teamName + ' squads');
-          for (const squad of result.squads) {
-            const row = el('li', undefined, 'team-squad-row');
-            const summary = el('div', undefined, 'team-squad-summary');
-            const count = squad.memberEmails.length;
-            append(summary, el('strong', squad.name), el('small', count === 1 ? '1 person' : count + ' people'));
-            const people = el('ul', undefined, 'team-squad-people');
-            people.setAttribute('aria-label', 'People in ' + squad.name);
-            if (!count) append(people, el('li', 'No people yet', 'muted'));
-            for (const email of squad.memberEmails) {
-              const person = el('li', undefined, 'team-human-identity');
-              const text = el('div');
-              append(text, el('strong', email), el('small', personRole(email)));
-              append(person, avatarFor(email), text);
-              append(people, person);
-            }
-            append(row, summary, people);
-            if (result.canManage) {
-              const editButton = el('button', 'Edit', 'team-squad-edit'); editButton.type = 'button';
-              editButton.setAttribute('aria-label', 'Edit ' + squad.name);
-              editButton.onclick = () => edit(result, squad);
-              append(row, editButton);
-            }
-            append(list, row);
-          }
-          append(contents, list);
-        };
-        void run({ action: 'list_squads' });
-      });
+      addManagedTab('squads', 'Squads', navigation?.people?.squads(people, team));
       addManagedTab('projects', 'Projects', navigation?.mountProjects);
       addManagedTab('models', 'Models', navigation?.mountModels);
       const passwordsPanel = navigation?.mountPasswords ? addTab('passwords', 'Passwords') : undefined;
@@ -1055,14 +867,9 @@ export async function teamManagementBrowser(management: typeof managementCompone
         security.field);
       let passwords = passwordsPanel && !navigation?.loadPasswordCount ? mountPasswords(team, passwordsPanel) : undefined;
       if (passwordsPanel && navigation?.loadPasswordCount) lazyTabs.set('passwords', () => { passwords = mountPasswords(team, passwordsPanel); });
-      const people = el('section', undefined, 'team-roster team-humans');
-      const peopleHeader = el('div', undefined, 'team-human-header');
-      const peopleTools = el('div', undefined, 'team-human-tools');
-      search.placeholder = 'Find by email';
-      append(peopleTools, search);
-      append(peopleHeader, el('h3', 'Humans'), peopleTools);
-      append(people, peopleHeader);
-      append(membersPanel, people);
+      const humans = navigation?.people?.members(people, team, snapshot, search);
+      if (humans) append(membersPanel, humans.section);
+      else append(membersPanel, el('p', 'Inviting people is a team feature. It is not included in this build.', 'muted'));
       const agentRoster = aiRoster(team);
       append(membersPanel, agentRoster);
       // Only the source team owner can approve; the server lists nothing to anyone else.
@@ -1085,252 +892,10 @@ export async function teamManagementBrowser(management: typeof managementCompone
         if (navigation) navigation.select(null);
         else { location.hash = ''; await load(); }
       }));
-      if (team.canLeave) append(settingsPanel, action('Leave team', async () => {
-        if (!await confirm('Leave ' + team.teamName + '?', el('p', 'You will lose access to this team and its computers.'), 'Leave team')) return;
-        await request({ action: 'leave', teamId: team.teamId, expectedRevision: team.revision }, '/api/team/membership');
-        if (!current()) return;
-        if (navigation) navigation.select(null);
-        else { location.hash = ''; await load(); }
-      }));
-      const write = async (body: Record<string, unknown>, revision = team.revision) => access.update({ ...body, teamId: team.teamId, expectedRevision: revision } as Parameters<typeof access.update>[0]) as Promise<Team>;
-      const updateMember = async (member: Team['members'][number], next: TeamRole | 'revoked', notice: string) => {
-        let failure: unknown;
-        try {
-          await write(next === 'revoked' ? { action: 'revoke', email: member.email }
-            : { action: 'set_role', email: member.email, role: next });
-        } catch (error) {
-          if (isConfirmIdentityRequired(error)) throw error;
-          failure = error;
-        }
-        const refreshed = await load().catch(() => undefined);
-        if (!current() || (refreshed && refreshed.teamId !== team.teamId)) return;
-        const saved = refreshed?.members.find(row => row.email === member.email);
-        if (!saved) throw Error('Could not confirm access for ' + member.email + '. Refresh Members before trying again.');
-        const confirmed = next === 'revoked' ? saved.status === 'revoked'
-          : saved.status === member.status && saved.role === next;
-        if (!confirmed) throw failure ?? Error('Access changed. Review the current role and status in Members.');
-        message.textContent = notice;
-      };
-      let sending = false;
-      const sendInvitation = async (recipient: string, action: 'invite' | 'resend_invitation', role: TeamRole) => {
-        if (sending) return;
-        sending = true;
-        message.textContent = 'Inviting ' + recipient + '…';
-        try {
-          const result = await write({ action, email: recipient, ...(action === 'invite' ? { role } : {}) });
-          await load();
-          if (current()) {
-            const updated = result.members.find(member => member.email === recipient);
-            message.textContent = result.invitationWarning ?? (!result.emailDeliveryAvailable
-              ? 'Invitation available in Notifications → For You when ' + recipient + ' signs in.'
-              : updated?.delivery === 'sent'
-              ? 'Invitation sent to ' + recipient + ' as ' + teamRoleLabel[role] + '.'
-              : 'The invitation email could not be confirmed. Refresh before using Resend.');
-          }
-        } catch (error) {
-          // A delivery or readback failure can follow a committed invitation.
-          // Report the refreshed grant without assuming that email was sent.
-          const refreshed = await load().catch(() => undefined);
-          if (!current() || (refreshed && refreshed.teamId !== team.teamId)) return;
-          const saved = refreshed?.members.find(member => member.email === recipient);
-          if (saved?.status === 'pending' && !isConfirmIdentityRequired(error)) {
-            const delivery = action === 'invite' && saved.delivery === 'sent'
-              ? 'The email was sent.'
-              : 'Email delivery is unconfirmed. Check the inbox before resending.';
-            message.textContent = 'Pending invitation for ' + recipient + ' as ' + teamRoleLabel[saved.role] + '. ' + delivery;
-          } else {
-            message.textContent = error instanceof Error ? error.message : 'Invitation could not finish. Refresh before using Resend.';
-          }
-        } finally { sending = false; }
-      };
-      if (team.canManage) {
-        const invite = el('button', 'Invite person', 'primary');
-        invite.type = 'button';
-        invite.setAttribute('aria-expanded', 'false');
-        append(peopleTools, invite);
-        const form = el('form', undefined, 'team-human-invite');
-        form.id = 'team-human-invite';
-        form.hidden = true;
-        invite.setAttribute('aria-controls', form.id);
-        const email = el('input'); email.type = 'email'; email.required = true; email.maxLength = 254; email.setAttribute('aria-label', team.teamName + ' email');
-        const address = el('label', 'Email address');
-        append(address, email);
-        const roleLabel = el('label', 'Team role');
-        const role = el('select');
-        for (const value of TEAM_ROLES) role.add(new Option(teamRoleLabel[value], value));
-        role.value = DEFAULT_INVITE_ROLE;
-        append(roleLabel, role);
-        const detail = el('p', undefined, 'team-invite-grant');
-        detail.id = 'team-access-warning-' + team.teamId;
-        detail.setAttribute('aria-live', 'polite');
-        role.setAttribute('aria-describedby', detail.id);
-        const save = el('button', undefined, 'primary');
-        save.type = 'submit';
-        const notice = el('p', 'If device verification is on, they’ll need a code from a team computer.', 'muted');
-        let chosen: TeamRole = DEFAULT_INVITE_ROLE;
-        const showGrant = () => {
-          const existing = team.members.find(member => member.email === email.value.trim().toLowerCase());
-          const pending = existing?.status === 'pending';
-          const saved = pending || existing?.status === 'accepted';
-          const value = saved ? existing.role : chosen;
-          role.value = value;
-          role.disabled = saved;
-          save.disabled = saved && !(pending && team.emailDeliveryAvailable);
-          save.textContent = saved && !pending ? 'Already a member' :
-            (pending ? 'Resend as ' : 'Invite as ') + teamRoleLabel[value];
-          detail.replaceChildren(el('strong', teamRoleLabel[value] + ' · '), teamRoleDescription[value]);
-          if (saved) detail.append(' Change this role in Members.');
-        };
-        role.onchange = () => { if (isTeamRole(role.value)) chosen = role.value; showGrant(); };
-        email.oninput = showGrant;
-        append(form, address, roleLabel, detail, notice, save);
-        append(people, form);
-        let suggestedEmail = '';
-        invite.onclick = () => {
-          form.hidden = !form.hidden;
-          invite.setAttribute('aria-expanded', String(!form.hidden));
-          if (form.hidden) {
-            chosen = DEFAULT_INVITE_ROLE;
-            return;
-          }
-          if (email.value === suggestedEmail || !email.value) {
-            const candidate = search.value.trim();
-            const query = candidate.toLowerCase();
-            const hasMatch = team.members.some(member => member.email.toLowerCase().includes(query));
-            email.value = !hasMatch && candidate.length <= email.maxLength && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(candidate) ? candidate : '';
-            if (email.validity.typeMismatch) email.value = '';
-            suggestedEmail = email.value;
-          }
-          showGrant();
-          email.focus();
-        };
-        form.onsubmit = async event => {
-          event.preventDefault();
-          const recipient = email.value.trim().toLowerCase();
-          const existing = team.members.find(member => member.email === recipient);
-          if (existing?.status === 'accepted') { message.textContent = 'This person already has team access.'; return; }
-          if (existing?.status === 'pending' && !team.emailDeliveryAvailable) { message.textContent = 'This invitation is already available in Notifications → For You after sign-in.'; return; }
-          if (sending) return;
-          const pending = existing?.status === 'pending';
-          const selected = pending ? existing.role : chosen;
-          if (selected === 'team_admin' && !pending &&
-              !await confirm('Invite ' + recipient + ' as Admin?', el('p', teamRoleDescription.team_admin), 'Invite as Admin')) return;
-          email.disabled = role.disabled = save.disabled = true;
-          save.textContent = 'Sending…';
-          try {
-            await sendInvitation(recipient, pending ? 'resend_invitation' : 'invite', selected);
-          } finally { email.disabled = false; showGrant(); }
-        };
-      }
-      const tableWrap = el('div'); tableWrap.className = 'access-table-wrap';
-      const table = el('table'); table.className = 'access-table'; table.setAttribute('aria-label', team.teamName + ' members');
-      const head = el('tr'); append(head, el('th', 'Person'), el('th', 'Access'), el('th', 'Actions'));
-      const thead = el('thead'); append(thead, head); const tbody = el('tbody'); append(table, thead, tbody); append(tableWrap, table); append(people, tableWrap);
-      const rows: { node: HTMLElement; text: string }[] = [];
-      for (const member of team.members) {
-        const row = el('tr'), person = el('td');
-        const identity = el('div', undefined, 'team-human-identity');
-        const avatar = el('span', member.email.slice(0, 1).toUpperCase(), 'team-human-avatar');
-        avatar.setAttribute('aria-hidden', 'true');
-        const personText = el('div');
-        append(personText, el('strong', member.email), el('small', member.isOwner ? 'Owner' : teamRoleLabel[member.role] ?? 'Role unavailable'));
-        append(identity, avatar, personText);
-        append(person, identity);
-        const acceptance = el('td');
-        if (member.status !== 'accepted') {
-          const badge = statusBadge(member.status === 'pending' ? 'Invited' : 'Revoked', 'access-status');
-          badge.dataset.memberStatus = member.status;
-          append(acceptance, badge);
-        } else if (member.acceptedAt) {
-          append(acceptance, el('small', new Date(member.acceptedAt).toLocaleDateString()));
-        }
-        append(row, person, acceptance);
-        const controls = el('td');
-        // Admins (and the owner) pick the owner straight from an accepted member's role, including their own.
-        const canPickOwner = team.canManage && !snapshot.partial &&
-          !member.isOwner && member.status === 'accepted';
-        const canSetRole = team.canManage && !member.isSelf && !member.isOwner && member.status !== 'revoked';
-        if (canSetRole || canPickOwner) {
-          const role = el('select');
-          role.setAttribute('aria-label', 'Role for ' + member.email);
-          const roleLabel = el('span', teamRoleLabel[member.role]);
-          roleLabel.setAttribute('aria-hidden', 'true');
-          for (const value of canSetRole ? TEAM_ROLES : [member.role]) {
-            const option = el('option', teamRoleLabel[value] + ' — ' + teamRoleDescription[value]);
-            option.value = value;
-            role.append(option);
-          }
-          if (canPickOwner) {
-            const option = el('option', 'Owner — Admin who owns the team and its computers');
-            option.value = 'owner';
-            role.append(option);
-          }
-          role.value = member.role;
-          role.onchange = async () => {
-            const selected = role.value as TeamRole | 'owner';
-            role.disabled = true;
-            try {
-              if (selected === 'owner') {
-                const previous = team.members.find(person => person.isOwner);
-                const who = member.isSelf ? 'yourself' : member.email;
-                if (!await confirm('Make ' + who + ' the owner?', el('p', (member.isSelf
-                    ? (previous?.email ?? 'The owner') + ' will be asked to accept. '
-                    : member.email + ' will be asked to accept. ') +
-                    (previous ? (previous.isSelf ? 'You' : previous.email) + ' will stay an admin. ' : '') +
-                    'Team computers stay in the team and keep working as they are.'), 'Send request')) {
-                  role.value = member.role;
-                  return;
-                }
-                await request({ action: 'request', teamId: team.teamId, ownerEmail: member.email, expectedRevision: team.revision }, '/api/team/owner');
-                window.dispatchEvent(new CustomEvent(teamOwnershipChangedEvent));
-                await load();
-                if (current()) message.textContent = member.isSelf
-                  ? 'Asked ' + (previous?.email ?? 'the owner') + ' to accept.'
-                  : 'Asked ' + member.email + ' to accept ownership.';
-                return;
-              }
-              if (selected === member.role) return;
-              const reduced = member.status === 'accepted' && isTeamRoleReduction(member.role, selected);
-              const impact = reduced ? ' Computers will end previous sessions when they sync. The member may need to pair again.' : '';
-              if (!await confirm('Change ' + member.email + ' from ' + teamRoleLabel[member.role] + ' to ' + teamRoleLabel[selected] + '?',
-                  el('p', teamRoleDescription[selected] + impact), 'Change role')) {
-                role.value = member.role;
-                return;
-              }
-              await updateMember(member, selected,
-                teamRoleLabel[selected] + ' saved.' + impact);
-            }
-            catch (error) {
-              role.value = member.role;
-              roleLabel.textContent = teamRoleLabel[member.role];
-              if (current()) {
-                message.textContent = error instanceof Error ? error.message : 'Unable to change role.';
-                if (isConfirmIdentityRequired(error)) message.append(' ', confirmButton());
-              }
-            } finally { role.disabled = false; }
-          };
-          const roleSelect = el('span', undefined, 'team-role-select');
-          append(roleSelect, roleLabel, role);
-          append(controls, roleSelect);
-        }
-        if (team.canManage && team.emailDeliveryAvailable && member.status === 'pending') append(controls, action('Resend as ' + teamRoleLabel[member.role], async () => {
-          await sendInvitation(member.email, 'resend_invitation', member.role);
-        }));
-        if (team.canManage && !member.isSelf && !member.isOwner && member.status !== 'revoked' && !(member.role === 'team_admin' && team.members.filter(person => person.role === 'team_admin' && person.status === 'accepted').length === 1)) append(controls, action('Revoke', async () => {
-          if (await confirm('Revoke team access?', el('p', 'Remove ' + member.email + ' from ' + team.teamName + ' and all its agents?'), 'Revoke access')) {
-            await updateMember(member, 'revoked', member.status === 'pending' ? 'Invitation revoked.'
-              : 'Team access revoked. Computers will end previous sessions when they sync.');
-          }
-        }));
-        controls.className = 'team-human-actions';
-        append(row, controls); append(tbody, row); rows.push({ node: row, text: member.email.toLowerCase() });
-      }
-      const controls = el('div');
-      const empty = el('p');
-      empty.setAttribute('role', 'status');
-      append(people, empty, controls);
+      const leave = navigation?.people?.leaveButton(people, team);
+      if (leave) append(settingsPanel, leave);
       append(root, card);
-      cards.push({ rows, controls, table: tableWrap, empty });
+      if (humans) cards.push(humans.card);
       activate(tabs.some(tab => tab.id === activeTab) ? activeTab : 'members');
     }
     const filter = () => {

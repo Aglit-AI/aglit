@@ -14,6 +14,7 @@ import { container } from 'tsyringe';
 // Fix Python venv configs for cross-platform compatibility (macOS venvs on Windows, etc.)
 
 // Service imports - using correct paths from index.ts
+import { loadTeamEdition } from './edition/load';
 import { OAuthManager } from './services/tool/auth/oauth-manager';
 import { FacebookOAuthProvider } from './services/tool/auth/facebook-oauth-provider';
 import { LinkedInOAuthProvider } from './services/tool/auth/linkedin-oauth-provider';
@@ -108,6 +109,7 @@ let isInitialized = false;
  * This function is idempotent - calling it multiple times returns the same result.
  */
 export async function bootstrapServices(options: BootstrapOptions = {}): Promise<BootstrapResult> {
+  loadTeamEdition();
   if (isInitialized && bootstrapResult) {
     console.log('[Bootstrap] Services already initialized, returning cached result');
     return bootstrapResult;

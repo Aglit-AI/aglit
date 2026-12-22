@@ -5,14 +5,13 @@ import { readModelUsage, withLatestTurnFailures } from '../services/task/task-se
 import { assertNativeHistoryRequestAccess, isNativeHistoryIpcRequest, nativeHistoryRequestBinding, normalizeNativeHistorySelectors, projectNativeActivity, projectNativeHistoryResponse, readNativeActivityThreadId } from '../middleware/native-history-routing';
 import { subscribeSessionEvents, sessionEventReplayState } from '../services/chat/chat-orchestrator-service';
 import { customerPhoneScope } from '../services/devices/customer-phone-scope';
-import { isAuthorizedSimulatorViewer, isSharedSimulator, sharedSimulatorDeviceIds } from '../middleware/shared-simulator-viewer';
+import { desktopTeamExtension } from '../edition';
 import { isSourceDevelopmentSdkOperator, isSourceDevelopmentSdkRuntime } from '../../source-development-sdk-operator';
 import { isAuthenticatedLocalSdkRequest } from '../services/sdk/local-sdk-authorization';
 import { customerGuestConsoleReceipt } from '../services/sdk/customer-guest-console-principal';
 import { resolveInitSessionEmployeeId } from '../services/chat/session-init-agent-resolver';
 import { createChatViewedUpdateHandler } from './chat-viewed-update-handler';
 import { createChatStarPreferencesHandler } from './chat-star-preferences-handler';
-import { loadCurrentSquadRoster } from '../services/remote/squad-roster-client';
 import { findNotificationPresentation } from '../services/remote/notification-presentation-journal';
 import { approvalOversightDecisionBlock, createApprovalOversightHandlers } from './approval-oversight-handler';
 import { createCodexNativeVoiceHandler, prepareInitializedNativeVoice } from './codex-native-voice-handler';
@@ -1470,7 +1469,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         // Only the selected delivery thread inherits the signed chat's audience.
         if (context.nativeSelected === true && typeof context.nativeSourceSessionId === 'string') {
           const sessionConfig = readSessionConfig(getAgentSessionPath(storageManager, nativeEmployeeId, sourceId, { ensureParent: false }));
-          const squad = await loadCurrentSquadRoster({
+          const squad = await desktopTeamExtension()?.loadCurrentSquadRoster({
             userDataPath: storageManager.userDataPath, sessionId: sourceId, sessionConfig,
           });
           if (squad?.length) conversation.sessionContext = { ...context, squadParticipantEmails: squad };
@@ -1712,7 +1711,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       if (ownsDelivery && sessionPath) {
         const config = readSessionConfig(sessionPath);
         if (config) {
-          const squad = await loadCurrentSquadRoster({
+          const squad = await desktopTeamExtension()?.loadCurrentSquadRoster({
             userDataPath: storageManager.userDataPath, sessionId: deliverySessionId, sessionConfig: config,
           });
           const directory = config.workingDirectorySource === 'user' || config.syncedProject || config.reassignedProject
@@ -2378,16 +2377,17 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       const local = await customerPhoneScope(storageManager, employeeId);
       if (local?.personalOwner) {
         const remote = req as RemoteAccessRequest;
+        const sharing = desktopTeamExtension()?.simulators;
         const owner = originalOperator ||
           remote.remoteUser?.email?.trim().toLowerCase() === local.personalOwner.email.trim().toLowerCase();
-        if (!owner && (remote.employeeId !== employeeId || !isAuthorizedSimulatorViewer(remote))) {
+        if (!owner && (remote.employeeId !== employeeId || !sharing?.isAuthorizedViewer(remote))) {
           return res.status(403).json({ error: 'Authorized desktop viewer required' });
         }
         await local.scope.assertCurrent();
         const inventory = resolveEmployeeDeviceInventory(local.registry, local.assignments, local.scope);
         if (owner) return res.json({ ...inventory, participants: [] });
-        const sharedIds = sharedSimulatorDeviceIds(storageManager.userDataPath);
-        const simulators = inventory.devices.filter(device => isSharedSimulator(device, primaryLaptopDeviceId, sharedIds));
+        const sharedIds = sharing?.sharedDeviceIds(storageManager.userDataPath) ?? new Set<string>();
+        const simulators = inventory.devices.filter(device => sharing?.isShared(device, primaryLaptopDeviceId, sharedIds) === true);
         // An authorized team viewer without shared simulators still watches the
         // primary computer; the owner's private registry stays out of the reply.
         return res.json({

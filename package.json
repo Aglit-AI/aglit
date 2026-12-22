@@ -2,7 +2,7 @@
   "name": "@aglit-ai/monorepo",
   "version": "5.0.79",
   "description": "Aglit AI Desktop - Intelligent Development Assistant",
-  "license": "SEE LICENSE IN LICENSE",
+  "license": "AGPL-3.0-only",
   "author": "Aglit AI <support@aglit.ai>",
   "private": true,
   "packageManager": "pnpm@12.6.0",

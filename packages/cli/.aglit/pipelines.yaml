@@ -6,9 +6,11 @@ name: Desktop and CLI
 # Docs, wiki notes and other apps no longer cost a ~45 min Mac and multi-hour
 # Windows build. Add a path here when the Desktop build starts reading it.
 watch:
+  - /ee/packages
   - /packages/cli
   - /packages/crypto
   - /packages/desktop-app
+  - /packages/edition-spi
   - /packages/host-app
   - /packages/host-setup-shared
   - /packages/pipeline-app

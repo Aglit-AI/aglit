@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "description": "Shared Aglit React renderer for desktop and browser runtime shells",
-  "license": "SEE LICENSE IN LICENSE",
+  "license": "AGPL-3.0-only",
   "exports": {
     "./*": "./src/*",
     "./homepage-demo": "./src/homepage-demo.ts",

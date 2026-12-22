@@ -1,0 +1,10 @@
+{
+  "extends": "../../../packages/mobile-app/tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "baseUrl": "../../../packages/mobile-app"
+  },
+  "include": [
+    "src"
+  ]
+}

@@ -88,7 +88,7 @@ import {
 } from './stores/webChatDockStore';
 import './utils/debugHelpers';
 import { syncRemoteScopedUrlForView } from './utils/remoteScopedNavigation';
-const TeamInvitationPage = lazy(() => import('./components/settings/TeamInvitationPage').then(module => ({ default: module.TeamInvitationPage })));
+const TeamInvitationPage = lazy(() => import('./edition/InvitationRoute'));
 const ConsoleEmployeeOnboarding = lazy(() => import('./components/ConsoleEmployeeOnboarding').then(module => ({ default: module.ConsoleEmployeeOnboarding })));
 import { buildRemoteWorkspaceHomepageLoginUrl } from './utils/remoteWorkspaceAuthRedirect';
 import { type SetupStepKey } from './utils/setupChecks';

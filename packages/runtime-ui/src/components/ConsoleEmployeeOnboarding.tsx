@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { HOME_ORIGIN } from '../../../web-app/src/config';
 import installerCommands from '../../../web-app/src/installerCommands.json';
 import analyticsService from '../analytics';
-import { useTeamInvitations } from '../hooks/useTeamInvitations';
+import { useTeamInvitations } from '../edition';
 import { useRemoteBootstrapStore } from '../stores/remoteBootstrapStore';
 import { ApprovalOversightDialog } from './ApprovalOversightDialog';
 

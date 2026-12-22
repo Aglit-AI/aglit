@@ -16,7 +16,7 @@ const plugin={name:'native-test-boundaries',setup(build){
  'react-native':`import React from 'react';export const SafeAreaView=({children})=>React.createElement('div',null,children);export const ScrollView=SafeAreaView;export const Text=({children,accessibilityRole})=>React.createElement('span',{role:accessibilityRole},children);export const TouchableOpacity=({children,onPress,disabled})=>React.createElement('button',{onClick:onPress,disabled},children);export const ActivityIndicator=()=>React.createElement('span',null,'Loading');export const StyleSheet={create:v=>v};`
  }[a.path]}));
 }};
-for(const [src,out] of [['hooks/usePendingTeamInvitation.ts','hook'],['components/pages/MobileTeamInvitationPage.tsx','page']])await esbuild.build({entryPoints:[root+'/packages/mobile-app/'+src],outfile:path.join(output, out+'.cjs'),bundle:true,platform:'node',format:'cjs',jsx:'automatic',nodePaths,plugins:[plugin],logLevel:'silent'});
+for(const [src,out] of [['usePendingTeamInvitation.ts','hook'],['MobileTeamInvitationPage.tsx','page']])await esbuild.build({entryPoints:[root+'/ee/packages/team-mobile/src/'+src],outfile:path.join(output, out+'.cjs'),bundle:true,platform:'node',format:'cjs',jsx:'automatic',nodePaths,plugins:[plugin],logLevel:'silent'});
 const {JSDOM}=require('jsdom'); const dom=new JSDOM('<!doctype html><html><body></body></html>',{url:'https://console.aglit.ai'});global.window=dom.window;global.document=dom.window.document;global.HTMLElement=dom.window.HTMLElement;Object.defineProperty(global,'navigator',{value:dom.window.navigator,configurable:true});
 const React=require('react'),{renderHook,render,waitFor,act,screen,fireEvent,cleanup}=require('@testing-library/react');
 const {usePendingTeamInvitation}=require(path.join(output,'hook.cjs'));

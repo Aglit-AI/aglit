@@ -1,19 +1,16 @@
 import { NotificationCardHeader, NotificationCardShell, NotificationHeaderContext, notificationAgeLabel } from './notifications/NotificationCardShell';
 import { Loader2 } from 'lucide-react';
 import { hasNativeNotificationAttention } from '@aglit-ai/public-api-client/browser-native-bootstrap';
-import { PublicApiClientError } from '@aglit-ai/public-api-client';
-import { getPublicAppOrigin } from '../config/service-endpoints';
 import { NotificationActions, NotificationActionsContext } from './notifications/NotificationActions';
 import { buildEmployeeChatPath, isNativeApprovalPausedAction, type LiveStream, type SessionConversation, type SessionPausedAction } from '@aglit-ai/types';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Bell, ChevronLeft, ChevronRight, Inbox, PartyPopper, Rocket, Settings } from 'lucide-react';
 import { DialogTabs } from './DialogTabs';
-import type { useTeamInvitations } from '../hooks/useTeamInvitations';
+import { teamUi, type TeamInvitationsState } from '../edition';
 
 import { tools } from '../generated/tool-client';
 import { runtimeAPI } from '../api/runtime-api';
 import { NotificationChatLink, NotificationChatTitleLink } from './NotificationChatLink';
-import { isTeamRole, teamRoleLabel, teamRoleDescription } from '@aglit-ai/types';
 import { useNotificationAttention, type AttentionEntry } from './useNotificationAttention';
 import { pendingApprovalItems } from '../utils/pendingApprovalGroups';
 import { CountBadge } from './CountBadge';
@@ -54,7 +51,7 @@ export interface ApprovalOversightDialogProps {
   todoChats?: readonly OpenTodoChat[];
   /** Computers are still answering, so an empty list is not final yet. */
   loading?: boolean;
-  teamInvitations?: ReturnType<typeof useTeamInvitations>;
+  teamInvitations?: TeamInvitationsState;
   notice?: string;
   phoneOnly?: boolean;
   onRetryChecks?: () => void;
@@ -297,37 +294,13 @@ export function NotificationAttentionDialog({
   const [sendingReply, setSendingReply] = useState(false);
   const [invitationBusy, setInvitationBusy] = useState<string | null>(null);
   const [invitationError, setInvitationError] = useState<ReactNode>('');
-  const decideOwnership = async (request: { teamId: string; requestId: string }, action: 'accept' | 'reject') => {
+  const answerTeamRequest = async (id: string, answer: () => Promise<void>, explain: (failure: unknown) => ReactNode) => {
     if (inFlight.current || !teamInvitations) return;
     inFlight.current = true;
-    setInvitationBusy(request.requestId);
+    setInvitationBusy(id);
     setInvitationError('');
-    try { await teamInvitations.decideOwnership(request, action); }
-    catch (failure) { setInvitationError(failure instanceof Error ? failure.message : 'Unable to answer this ownership request. Reopen Notifications and try again.'); }
-    finally { inFlight.current = false; setInvitationBusy(null); }
-  };
-  const decideInvitation = async (teamId: string, action: 'accept' | 'reject') => {
-    if (inFlight.current || !teamInvitations) return;
-    inFlight.current = true;
-    setInvitationBusy(teamId);
-    setInvitationError('');
-    try { await teamInvitations.decide(teamId, action); }
-    catch (failure) {
-      if (failure instanceof PublicApiClientError && failure.status === 403 &&
-          failure.payload && typeof failure.payload === 'object' && 'code' in failure.payload &&
-          failure.payload.code === 'human_team_session_required') {
-        setInvitationError(<>Your invitation is still pending. Open <a className="underline" href={`${getPublicAppOrigin()}/chats?settings=teams`} target="_blank" rel="noopener noreferrer">Team settings</a>, choose “Confirm it’s you”, then return to Notifications in that browser to accept or reject.</>);
-        return;
-      }
-      if (failure instanceof PublicApiClientError && failure.status === 409) {
-        void teamInvitations.refresh();
-        setInvitationError('The invitation changed. Review the current role before accepting.');
-        return;
-      }
-      // Show the account server's reason (for example, the team's computers are offline).
-      const reason = failure instanceof Error && failure.message.trim() ? failure.message.trim() : '';
-      setInvitationError(reason ? 'Could not ' + action + ' this invitation: ' + reason : 'Unable to resolve this invitation. Reopen Notifications and try again.');
-    }
+    try { await answer(); }
+    catch (failure) { setInvitationError(explain(failure)); }
     finally { inFlight.current = false; setInvitationBusy(null); }
   };
   const { selected, index: selectedIndex, currentKey, adjacent: adjacentRequest, select: setSelectedKey } =
@@ -498,41 +471,11 @@ export function NotificationAttentionDialog({
               </NotificationActions>
             </NotificationCardShell>;
           }
-          if (selected.kind === 'invitation') {
-            const invitation = selected.row;
-            return <NotificationCardShell key={selected.key}>
-              <NotificationCardHeader
-                title={<span className="block truncate">{invitation.conversation?.ticketId ? `${invitation.conversation.ticketId} · ` : ''}{invitation.teamName}</span>}
-                status="Invited you" identity={invitation.invitedBy || invitation.managerName} scope={invitation.conversation}
-                at={invitation.invitedAt} />
-              <p className="text-sm leading-6">{invitation.invitedBy || invitation.managerName} invited you to join <span className="font-medium">{invitation.teamName}</span>.</p>
-              <p className="text-sm leading-6">{isTeamRole(invitation.role)
-                ? <><strong>Your role · {teamRoleLabel[invitation.role]}</strong> {teamRoleDescription[invitation.role]}</>
-                : 'Role unavailable. Refresh your invitations to check your role.'}</p>
-              <NotificationActions><div className="flex flex-wrap gap-2">
-                <button type="button" className={primaryButton} disabled={!isTeamRole(invitation.role) || Boolean(invitationBusy || busy || sendingReply)} onClick={() => void decideInvitation(invitation.teamId, 'accept')}>{isTeamRole(invitation.role) ? 'Join as ' + teamRoleLabel[invitation.role] : 'Role unavailable'}</button>
-                <button type="button" className={button} disabled={Boolean(invitationBusy || busy || sendingReply)} onClick={() => void decideInvitation(invitation.teamId, 'reject')}>Reject invitation</button>
-              </div>
-              {invitationBusy === invitation.teamId && <p role="status" className="text-xs text-[var(--aglit-color-secondary)]">Saving decision…</p>}
-              </NotificationActions>
-            </NotificationCardShell>;
-          }
-          if (selected.kind === 'ownership') {
-            const request = selected.row;
-            const text = request.requesterEmail === request.recipientEmail
-              ? `${request.requesterEmail} has requested to become the owner of ${request.teamName}.`
-              : `${request.requesterEmail} has requested to transfer ownership of ${request.teamName} to you.`;
-            return <NotificationCardShell key={selected.key}>
-              <NotificationCardHeader title={<span className="block truncate">{request.teamName}</span>}
-                status="Team ownership" identity={request.requesterEmail} at={request.requestedAt} />
-              <p className="text-sm leading-6">{text} The previous owner stays an admin.</p>
-              <NotificationActions><div className="flex flex-wrap gap-2">
-                <button type="button" className={button} disabled={Boolean(invitationBusy || busy || sendingReply)} onClick={() => void decideOwnership(request, 'accept')}>Accept</button>
-                <button type="button" className={button} disabled={Boolean(invitationBusy || busy || sendingReply)} onClick={() => void decideOwnership(request, 'reject')}>Reject</button>
-              </div>
-              {invitationBusy === request.requestId && <p role="status" className="text-xs text-[var(--aglit-color-secondary)]">Saving decision…</p>}
-              </NotificationActions>
-            </NotificationCardShell>;
+          if (selected.kind === 'invitation' || selected.kind === 'ownership') {
+            const TeamRequestCard = teamUi()?.TeamRequestCard;
+            return TeamRequestCard && teamInvitations ? <TeamRequestCard key={selected.key} entry={selected} invitations={teamInvitations}
+              busy={invitationBusy} disabled={Boolean(invitationBusy || busy || sendingReply)} answer={answerTeamRequest}
+              buttonClass={button} primaryButtonClass={primaryButton} /> : null;
           }
           const onSend: SendNotificationAction = (work, label, retryKey) => sendInBackground(selected, work, label, retryKey);
           const chat = <NotificationChatLink compact {...selected.row} onOpen={close} href={selected.kind === 'request' ? selected.row.chatPath

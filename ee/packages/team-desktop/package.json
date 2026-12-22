@@ -1,0 +1,10 @@
+{
+  "name": "@aglit-ai/ee-team-desktop",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Desktop half of Aglit's team features: what a computer does when another person uses it.",
+  "license": "SEE LICENSE IN ../../LICENSE",
+  "scripts": {
+    "type-check": "node ../../../node_modules/typescript/bin/tsc -p tsconfig.json"
+  }
+}

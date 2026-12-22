@@ -278,6 +278,30 @@ const WINDOWS_INSPECTION_INPUTS=Object.freeze([
  'packages/desktop-app/resources/assets/icons',
  'packages/pipeline-app/scripts/package-pipeline-config.cjs',
  'packages/desktop-app/api/src/services/tool/shared/tool-git.ts',
+ // The team edition the API loads at startup, and the types it is given.
+ 'packages/desktop-app/api/src/edition',
+ 'packages/edition-spi',
+ 'ee/packages/team-desktop',
+ 'packages/desktop-app/api/src/services/chat/chat-history-service.ts',
+ 'packages/desktop-app/api/src/services/core/file-storage-manager.ts',
+ 'packages/desktop-app/api/src/services/remote/remote-client-enrollment.ts',
+ 'packages/desktop-app/api/src/services/remote/remote-session-service.ts',
+ 'packages/desktop-app/api/src/config/remote-config.ts',
+ 'packages/desktop-app/api/src/middleware/remote-channel-principal.ts',
+ 'packages/desktop-app/api/src/routers/model-connections-router.ts',
+ 'packages/desktop-app/api/src/services/auth/team-email-access.ts',
+ 'packages/desktop-app/api/src/services/chat/project-directory.ts',
+ 'packages/desktop-app/api/src/services/devices/task-reassignment-project.ts',
+ 'packages/desktop-app/api/src/services/provider/model-connection-broker.ts',
+ 'packages/desktop-app/api/src/services/provider/user-model-connections.ts',
+ 'packages/desktop-app/api/src/services/remote/personal-device-enrollment.ts',
+ 'packages/desktop-app/api/src/services/remote/remote-device-identity.ts',
+ 'packages/desktop-app/api/src/services/remote/remote-request-replay-guard.ts',
+ 'packages/desktop-app/api/src/services/remote/team-enrollment-route.ts',
+ 'packages/desktop-app/api/src/services/remote/team-enrollment-state.ts',
+ 'packages/desktop-app/api/src/services/remote/team-enrollment-trust.ts',
+ 'packages/desktop-app/api/src/utils/remote-worker-identity.ts',
+ 'packages/desktop-app/electron/codex-account-quota.ts',
  'packages/desktop-app/api/src/remote-access-server.ts',
  'packages/desktop-app/api/src/utils/desktop-startup-phase.ts',
  'packages/desktop-app/api/src/utils/browser-extension-runtime.ts',
@@ -420,7 +444,7 @@ function releaseInputs(packageName,platform,readManifest){
   paths.add('packages/desktop-app/api/src/services/user/account-server-service.ts');
   paths.add('packages/desktop-app/api/src/services/computers/control.ts');
   // Native runtime/workspace inputs already watched by normal package CD.
-  for(const relative of ['packages/edition-spi','packages/public-api/src/services/company-scope-access-service.ts','packages/public-api/src/worker','packages/public-api/src/core/google-analytics-events.ts','packages/public-api/src/auth/deployment.ts','packages/public-api/src/core/services/user-information-service.ts','packages/public-api/src/core/services/public-user-profile.ts','packages/public-api/src/core/services/account-trial-policy.ts','packages/public-api/src/services/passkey-service.ts','packages/public-api/src/services/session-authority.ts','packages/host-app/electron','packages/desktop-app/scripts/compile-store-controller.cjs','packages/public-api/infra/scripts/verify-remote-ui.cjs','packages/desktop-app/store-controller/managed-viewer-route-policy.ts','packages/host-app/schema/customer-windows-guest-credential-policy.schema.json','packages/host-app/schema/host-generation.schema.json','packages/model-proxy-service/src','packages/host-setup-shared/src/contracts/oauth-proxy-release.cjs','packages/host-setup-shared/src/contracts/oauth-proxy-release.d.cts'])paths.add(relative);
+  for(const relative of ['packages/edition-spi','ee/packages/edition','ee/packages/team-desktop','ee/packages/team-ui','packages/public-api/src/services/company-scope-access-service.ts','packages/public-api/src/worker','packages/public-api/src/core/google-analytics-events.ts','packages/public-api/src/auth/deployment.ts','packages/public-api/src/core/services/user-information-service.ts','packages/public-api/src/core/services/public-user-profile.ts','packages/public-api/src/core/services/account-trial-policy.ts','packages/public-api/src/services/passkey-service.ts','packages/public-api/src/services/session-authority.ts','packages/host-app/electron','packages/desktop-app/scripts/compile-store-controller.cjs','packages/public-api/infra/scripts/verify-remote-ui.cjs','packages/desktop-app/store-controller/managed-viewer-route-policy.ts','packages/host-app/schema/customer-windows-guest-credential-policy.schema.json','packages/host-app/schema/host-generation.schema.json','packages/model-proxy-service/src','packages/host-setup-shared/src/contracts/oauth-proxy-release.cjs','packages/host-setup-shared/src/contracts/oauth-proxy-release.d.cts'])paths.add(relative);
   if(platform==='win')for(const relative of [
    'scripts/deploy/app-store-connect-credential.cjs',
    'scripts/deploy/apple-subscription-review.cjs',

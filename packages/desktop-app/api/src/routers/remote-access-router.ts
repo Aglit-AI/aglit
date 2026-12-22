@@ -42,9 +42,7 @@ import { PausedToolService } from '../runtime/desktop-approvals';
 import { updateSessionVoiceMode } from '../services/chat/chat-history-service';
 import { isSessionActive } from '../services/chat/chat-orchestrator-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
-import { TaskService } from '../services/task/task-service';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
-import { invitationConversationHandler } from './invitation-conversation-router';
 import { notificationRecipientHandler } from './notification-recipient-router';
 import { SystemSettingsService } from '../services/system-settings-service';
 import { LiveStreamEventStore } from '../runtime/desktop-streams';
@@ -1026,20 +1024,6 @@ const createSurfaceApiRouter = (): Router => {
   router.post('/notification-recipients', notificationRecipientHandler(
     () => container.resolve<FileStorageManager>('StorageManager')
   ));
-  router.post(
-    '/invitation-conversations',
-    invitationConversationHandler({
-      localDeviceId: getLocalSessionDeviceId,
-      sendInvitation: async (input, deps) => {
-        const { sendInvitationEmail } = await import('../services/chat/invitation-email-sender');
-        return sendInvitationEmail(input, deps.storage);
-      },
-      dependencies: () => ({
-        storage: container.resolve<FileStorageManager>('StorageManager'),
-        tasks: container.resolve(TaskService),
-      }),
-    })
-  );
   router.use((req, _res, next) => {
     if (req.path === '/chats/init') {
       logRemoteAccessInfo('[RemoteAccessRouter] chats/init:incoming', {

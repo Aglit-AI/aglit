@@ -14,11 +14,12 @@ import { managementComponents } from '../../../../shared-ui/src/management';
 import { teamManagementShell } from '../../management/teams';
 import { mountPasswordList } from './password-list';
 import { countTeamPasswords, downloadTeamPasswordFile, listTeamPasswords, revealSettingsPassword, saveTeamPassword, updateSettingsPassword } from './password-settings-source';
-import { teamManagementBrowser, type TeamDialogTabs, type TeamOwnershipPrompt, type TeamPasswordCount } from '../../management/teams/browser';
+import { teamManagementBrowser, type TeamDialogTabs, type TeamPasswordCount } from '../../management/teams/browser';
+import type { TeamOwnershipPrompt } from '../../management/teams/people';
 import { mountTeamAccountPool } from './TeamAccountPoolSettings';
 import { mountTeamProjects } from './TeamProjectsSettings';
 import { mountTeamSessions } from './TeamSessionsSettings';
-import { mountTeamInviteLink } from './TeamInviteLinkSettings';
+import { teamUi } from '../../edition';
 import { pipelineShell } from '../../management/pipelines';
 import { pipelineBrowser } from '../../management/pipelines/browser';
 import { mountPipelineRemote } from '../../management/pipelines/remote-browser.mjs';
@@ -218,7 +219,8 @@ export function ManagementSettings({ view, pipelineProjectId, pipelineDeviceId, 
         },
         mountProjects: mountTeamProjects,
         mountSessions: mountTeamSessions,
-        mountInviteLink: mountTeamInviteLink,
+        mountInviteLink: teamUi()?.mountInviteLink,
+        people: teamUi()?.people,
         loadPasswordCount: (team, signal) => {
           const cached = passwordCounts.get(team.teamId);
           if (countsCurrent() && cached?.roster === rosterKey(team) && cached.expires > performance.now()) return cached.value;

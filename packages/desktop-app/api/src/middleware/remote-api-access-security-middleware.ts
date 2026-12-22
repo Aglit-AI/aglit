@@ -4,9 +4,8 @@ import { isNativeHistoryIpcRequest } from './native-history-routing';
 import { customerPhoneScope } from '../services/devices/customer-phone-scope';
 import { isAuthenticatedLocalSdkRequest } from '../services/sdk/local-sdk-authorization';
 import { getAuthenticatedRemoteChannel } from './remote-channel-principal';
-import { isAuthorizedSimulatorViewer, isDesktopWebRtcRequest, isSharedSimulator, sharedSimulatorDeviceIds } from './shared-simulator-viewer';
+import { desktopTeamExtension } from '../edition';
 import { customerGuestConsoleReceipt } from '../services/sdk/customer-guest-console-principal';
-import { memberTeamProjectDirectory } from '../services/devices/team-project-chat-access';
 import { admitRemoteTerminalOperation, getTerminalOperation } from './terminal-operation-admission';
 import { authenticateManagedDeviceChannel, requireAuthenticatedRemoteChannel } from './remote-channel-admission';
 import { assertCanonicalChatScope } from '@aglit-ai/runtime-api/node/conversations/canonical-chat-scope';
@@ -774,8 +773,9 @@ export async function registeredDeviceScopeMiddleware(
       }
       if (!owner) {
         const registered = local.registry.devices.find(entry => entry.descriptor.deviceId === selectedDeviceId);
-        if (!personal || !registered || !isDesktopWebRtcRequest(req) || !isAuthorizedSimulatorViewer(req) ||
-            !isSharedSimulator(registered.descriptor, requestedDeviceId, sharedSimulatorDeviceIds(storage.userDataPath))) {
+        const simulators = desktopTeamExtension()?.simulators;
+        if (!personal || !registered || !simulators?.isStreamRequest(req) || !simulators.isAuthorizedViewer(req) ||
+            !simulators.isShared(registered.descriptor, requestedDeviceId, simulators.sharedDeviceIds(storage.userDataPath))) {
           throw new Error('Original authenticated device owner required');
         }
       }
@@ -1604,7 +1604,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
             const memberDirectory = isProjectChatInit && mode === 'remote' && actorEmail &&
               actorEmail !== WORKER_API_KEY_IDENTITY_EMAIL && getAuthenticatedRemoteChannel(req)?.kind === 'viewer' &&
               requestedDeviceId === originalDeviceId && employeeId
-              ? await memberTeamProjectDirectory(attentionStorage, employeeId, actorEmail, body.workingDirectory) : null;
+              ? await desktopTeamExtension()?.memberTeamProjectDirectory(attentionStorage, employeeId, actorEmail, body.workingDirectory) : null;
             if (!memberDirectory) {
               res.status(403).json({ error: 'The original employee device owner is required.' });
               return;

@@ -1,0 +1,10 @@
+{
+  "name": "@aglit-ai/ee-team-mobile",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Phone half of Aglit's team features: opening and answering a team invitation.",
+  "license": "SEE LICENSE IN ../../LICENSE",
+  "scripts": {
+    "type-check": "node ../../../node_modules/typescript/bin/tsc -p tsconfig.json"
+  }
+}

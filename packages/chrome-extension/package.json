@@ -3,7 +3,7 @@
   "version": "1.2.79",
   "private": true,
   "description": "Combined Aglit browser extension and Chrome Web Store review pipeline",
-  "license": "SEE LICENSE IN LICENSE",
+  "license": "AGPL-3.0-only",
   "scripts": {
     "submission:prepare": "node scripts/pipeline-prepare.cjs review",
     "publication:prepare": "node scripts/pipeline-prepare.cjs publish",

@@ -6,6 +6,7 @@ module.exports = {
     files: [
     "./index.html",
     "../runtime-ui/src/**/*.{ts,tsx,js,jsx}",
+    "../../ee/packages/team-ui/src/**/*.{ts,tsx}",
     "../shared-ui/src/**/*.{ts,tsx,js,jsx}",
     "../host-setup-shared/src/ui/**/*.{ts,tsx,js,jsx}"
     ],

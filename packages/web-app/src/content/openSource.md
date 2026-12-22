@@ -2,7 +2,7 @@
 
 Aglit is open core. The source is at [github.com/Aglit-AI/monorepo](https://github.com/Aglit-AI/monorepo).
 
-- **Core:** everything not listed below is licensed under [Aglit License](https://github.com/Aglit-AI/monorepo/blob/master/LICENSE).
+- **Core:** everything not listed below is licensed under [AGPL-3.0-only](https://github.com/Aglit-AI/monorepo/blob/master/LICENSE).
 - **Client tools and libraries:** `packages/cli`, `packages/sdk`, `packages/types`, `packages/crypto` and `packages/public-api-client` are licensed under [Apache-2.0](https://github.com/Aglit-AI/monorepo/blob/master/packages/cli/LICENSE).
 - **Team features:** `ee/` (seats, invites, team management and roles) uses the commercial [Aglit Enterprise License](https://github.com/Aglit-AI/monorepo/blob/master/ee/LICENSE). Its source is published so you can read and audit it, but it is not open source.
 

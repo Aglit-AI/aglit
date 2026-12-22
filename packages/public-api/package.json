@@ -2,7 +2,7 @@
   "name": "@aglit-ai/public-api",
   "version": "1.0.0",
   "description": "Public API endpoints for subdomain verification and tunnel management",
-  "license": "SEE LICENSE IN LICENSE",
+  "license": "AGPL-3.0-only",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "aglitPipeline": { "retryScripts": ["build:raw", "deploy:verify-production"] },

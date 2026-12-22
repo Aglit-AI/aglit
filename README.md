@@ -30,7 +30,7 @@
   <a href="#from-your-phone"><img alt="Phone app for iOS and Android" src="https://img.shields.io/badge/phone-iOS%20%7C%20Android-111111?style=flat-square"></a>
   <a href="#use-aglit-from-your-coding-agent"><img alt="Works with Claude Code and Codex" src="https://img.shields.io/badge/works%20with-Claude%20Code%20%7C%20Codex-111111?style=flat-square"></a>
   <a href="#self-host-on-your-tailnet"><img alt="Self-host on Tailscale" src="https://img.shields.io/badge/self--host-Tailscale-111111?style=flat-square"></a>
-  <a href="#license"><img alt="License: Aglit License core, Apache-2.0 clients, Aglit Enterprise License for ee/" src="https://img.shields.io/badge/license-Aglit%20License%20%2F%20Apache--2.0%20%2F%20Enterprise-111111?style=flat-square"></a>
+  <a href="#license"><img alt="License: AGPL-3.0 core, Apache-2.0 clients, Aglit Enterprise License for ee/" src="https://img.shields.io/badge/license-AGPL--3.0%20%2F%20Apache--2.0%20%2F%20Enterprise-111111?style=flat-square"></a>
 </p>
 
 <p align="center">
@@ -210,7 +210,7 @@ for sign-in and writes a profile like
 
 ### Free for one person, paid for teams
 
-Aglit is open core: the core is under the Aglit License, the CLI and SDK are
+Aglit is open source and open core: the core is AGPL-3.0, the CLI and SDK are
 Apache-2.0, and the team features in `ee/` use the Aglit Enterprise License.
 One person can use it on up to five devices for free.
 Teams pay per seat.
@@ -275,9 +275,9 @@ Aglit is open core:
 
 | Path | License |
 | --- | --- |
-| Everything not listed below (the core) | [Aglit License](LICENSE) |
+| Everything not listed below (the core) | [AGPL-3.0-only](LICENSE) |
 | `packages/cli`, `packages/sdk`, `packages/types`, `packages/crypto`, `packages/public-api-client` | [Apache-2.0](packages/cli/LICENSE) |
-| `ee/` (team features: seats, invites, team management, roles) | [Aglit Enterprise License](ee/LICENSE) |
+| `ee/` (team features: invitations, members, roles, squads, access for other people) | [Aglit Enterprise License](ee/LICENSE) |
 
 One person on up to five devices is free, including self-hosted. A second person starts a 30-day team trial, then each person needs a seat. The hosted service is also covered by the [Terms of Service](https://aglit.ai/terms/). Details are in [LICENSE](LICENSE). "Aglit" and the Aglit logo are trademarks of Aglit AI, Inc. ([TRADEMARKS.md](TRADEMARKS.md)).
 

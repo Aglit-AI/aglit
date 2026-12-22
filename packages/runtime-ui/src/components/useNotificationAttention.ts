@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { useTeamInvitations } from '../hooks/useTeamInvitations';
+import type { TeamInvitationsState } from '../edition';
 import { oversightKey, type OpenTodoChat, type OversightItem, type ReviewChat } from './approvalOversightModel';
 import type { ApprovalOversightDialogProps } from './ApprovalOversightDialog';
 import type { OperationalNotice } from './notifications/operationalNotices';
@@ -13,8 +13,8 @@ export type AttentionEntry =
   | { kind: 'stuck'; key: string; row: OpenTodoChat }
   | { kind: 'review'; key: string; row: ReviewChat }
   | { kind: 'operational'; key: string; row: OperationalNotice }
-  | { kind: 'invitation'; key: string; row: ReturnType<typeof useTeamInvitations>['invitations'][number] }
-  | { kind: 'ownership'; key: string; row: ReturnType<typeof useTeamInvitations>['ownershipRequests'][number] };
+  | { kind: 'invitation'; key: string; row: TeamInvitationsState['invitations'][number] }
+  | { kind: 'ownership'; key: string; row: TeamInvitationsState['ownershipRequests'][number] };
 
 type TaskNotice = Extract<AttentionEntry, { kind: 'stuck' | 'review' }>;
 const dismissalLimit = 200;

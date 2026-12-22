@@ -22,7 +22,7 @@ import {
 import { FileStorageManager } from '../core/file-storage-manager';
 import { ComputerMetricsService } from '../core/computer-metrics-service';
 import { fetchTeamEnergySummary } from '../provider/team-energy-service';
-import { loadCurrentSquadRoster } from '../remote/squad-roster-client';
+import { desktopTeamExtension } from '../../edition';
 import { getConfiguredTeamId } from '../remote/configured-team';
 import { teamTaskIds } from './team-task-ids';
 import { broadcastSessionEventGlobally, emitEventToSession } from '../chat/chat-orchestrator-service';
@@ -1826,7 +1826,7 @@ export class TaskService {
       }
       const config = cached.config;
       if (includeSquads && config?.squadCreationScope) {
-        const squad = await loadCurrentSquadRoster({
+        const squad = await desktopTeamExtension()?.loadCurrentSquadRoster({
           userDataPath: this.storageManager.userDataPath,
           sessionId: getTaskChatSessionId(current) ?? '', sessionConfig: config,
         });

@@ -2871,6 +2871,7 @@ import { RemoteAccessService } from "../api/src/services/remote/remote-access-se
 import { RouteRegistry } from "../api/src/utils/route-registry";
 import { setupCSRFMiddleware } from "../api/src/middleware/csrf-middleware";
 import { startRemoteAccessServer } from "../api/src/remote-access-server";
+import { loadTeamEdition } from "../api/src/edition/load";
 import { startRemoteWebhookServer } from "../api/src/remote-webhook-server";
 import { StreamStateRepository } from "../api/src/runtime/desktop-streams";
 import { SubscriptionProxyService as SubscriptionService } from "../api/src/services/subscription/subscription-proxy-service";
@@ -7995,6 +7996,7 @@ const resetMacPermissionsOnDevStart = async (): Promise<void> => {
 };
 
 async function initializeServices() {
+  loadTeamEdition();
   const sourceSdkConfigPath = process.env.AGLIT_API_SDK_IPC_CONFIG_PATH ||
     path.join(PathManager.getUserDataPath(), 'ipc', 'sdk-ipc.json');
   configureSourceDevelopmentSdkOperator(PathManager.getUserDataPath(), sourceSdkConfigPath);

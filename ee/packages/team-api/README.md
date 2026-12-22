@@ -3,7 +3,7 @@
 Multi-person team features for the public-api Cloudflare Worker, under the
 [Aglit Enterprise License](../../LICENSE).
 
-The core (`packages/public-api`) never imports this package. It calls the
+The AGPL core (`packages/public-api`) never imports this package. It calls the
 typed extension in `packages/public-api/src/worker/team-extension.ts`, which
 `src/extension.ts` here fills. Without it, core answers
 `403 {"code":"team_features_unavailable"}`.

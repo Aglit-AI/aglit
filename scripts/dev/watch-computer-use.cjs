@@ -687,7 +687,7 @@ async function rebuild(){
  }
 }
 // Renderer changes remain on Vite Fast Refresh; server/native changes compile before normal reload.
-const roots=[...prerequisiteRoots,'packages/pipeline-app/src','scripts/dev','packages/desktop-app/api','packages/desktop-app/electron','packages/desktop-app/shared','packages/desktop-app/scripts','packages/runtime-api','packages/crypto/src','packages/types/src','packages/types/schema','packages/public-api-client/src','packages/sdk/src','packages/host-setup-shared/src'];
+const roots=[...prerequisiteRoots,'packages/pipeline-app/src','scripts/dev','packages/desktop-app/api','packages/desktop-app/electron','packages/desktop-app/shared','packages/desktop-app/scripts','packages/runtime-api','packages/edition-spi','ee/packages/team-desktop/src','packages/crypto/src','packages/types/src','packages/types/schema','packages/public-api-client/src','packages/sdk/src','packages/host-setup-shared/src'];
 const chokidar=require('chokidar');
 const watchedPaths=roots.map(p=>path.join(source,p));
 if(!ownsGitCheckout)watchedPaths.push(sourceRevisionPath);

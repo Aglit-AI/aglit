@@ -1,11 +1,11 @@
 import type { components, operations } from '@aglit-ai/types/generated/public-api-types';
 import { managementComponents } from '../../../../shared-ui/src/management';
 import { createDesktopPublicApiClient } from '../../lib/publicApiClient';
+import { teamUi } from '../../edition';
 import { beginTopLoading } from '../ui/top-loading-bar';
 
 type Team = components['schemas']['TeamManagementTeam'];
 type OwnSession = operations['get_api_users_me_sessions']['responses'][200]['content']['application/json']['sessions'][number];
-type MemberSessions = operations['team_sessions']['responses'][200]['content']['application/json']['members'][number];
 type Scope = 'mine' | 'everyone';
 
 const describeTimes = (session: { createdAt?: string; lastActivityAt?: string }) =>
@@ -15,7 +15,7 @@ const describe = (session: { app?: string; platform?: string; approximateLocatio
   [session.app, session.platform, session.approximateLocation].filter(Boolean).join(' · ');
 
 /**
- * Administrators see active sign-ins for accepted members and can switch to their own sessions for sign-out;
+ * Everyone manages their own sign-ins here. With the team edition, administrators see active sign-ins for accepted members and can switch to their own sessions for sign-out;
  * the server re-checks administrator authority on each read and never returns session ids.
  */
 export function mountTeamSessions(host: HTMLElement, team: Team, signal: AbortSignal) {
@@ -26,7 +26,8 @@ export function mountTeamSessions(host: HTMLElement, team: Team, signal: AbortSi
   const refresh = el('button', 'Refresh'); refresh.type = 'button';
   append(heading, title, refresh);
   append(host, heading);
-  let scope: Scope = team.canManage ? 'everyone' : 'mine';
+  const memberSessions = team.canManage ? teamUi()?.memberSessions : undefined;
+  let scope: Scope = memberSessions ? 'everyone' : 'mine';
   const toggle = el('div', undefined, 'team-session-scope');
   toggle.setAttribute('role', 'radiogroup');
   toggle.setAttribute('aria-label', 'Whose sessions to show');
@@ -44,7 +45,7 @@ export function mountTeamSessions(host: HTMLElement, team: Team, signal: AbortSi
     scope = scope === 'mine' ? 'everyone' : 'mine';
     void render().then(() => scopeButtons.find(entry => entry.value === scope)?.button.focus());
   };
-  if (team.canManage) append(host, toggle);
+  if (memberSessions) append(host, toggle);
   const status = el('p', undefined, 'muted'); status.setAttribute('role', 'status');
   const actions = el('div', undefined, 'team-pool-actions');
   const list = el('ul', undefined, 'team-folder-list team-session-list');
@@ -100,29 +101,6 @@ export function mountTeamSessions(host: HTMLElement, team: Team, signal: AbortSi
     }
   };
 
-  const renderEveryone = async (request: number) => {
-    const result = await client.invoke('/team/sessions', { teamId: team.teamId },
-      { signal: AbortSignal.any([signal, AbortSignal.timeout(20000)]) });
-    if (request !== generation) return;
-    const members = (result.members ?? []) as MemberSessions[];
-    const total = members.reduce((sum, member) => sum + member.sessions.length, 0);
-    const unavailable = members.filter(member => !member.available).length;
-    status.textContent = `${total} active ${total === 1 ? 'sign-in' : 'sign-ins'} across ${members.length} ${members.length === 1 ? 'member' : 'members'}.` +
-      (unavailable ? ` ${unavailable} could not be read.` : '');
-    for (const member of members) {
-      const group = el('li', undefined, 'team-session-member');
-      const label = el('strong', member.email);
-      const sessions = el('ul', undefined, 'team-folder-list team-session-list');
-      append(group, label, sessions);
-      if (!member.available) append(sessions, el('li', 'Sign-ins unavailable right now.', 'muted'));
-      else if (!member.sessions.length) append(sessions, el('li', 'No active sessions found.', 'muted'));
-      for (const session of member.sessions)
-        append(sessions, row(session.deviceName || session.app || 'Unknown device', describe(session),
-          describeTimes(session)));
-      append(list, group);
-    }
-  };
-
   const render = async (message?: string) => {
     const request = ++generation;
     for (const entry of scopeButtons) {
@@ -134,7 +112,12 @@ export function mountTeamSessions(host: HTMLElement, team: Team, signal: AbortSi
     refresh.disabled = true;
     const endLoading = beginTopLoading(signal);
     try {
-      await (scope === 'everyone' && team.canManage ? renderEveryone(request) : renderMine(request));
+      if (scope === 'everyone' && memberSessions) {
+        const view = await memberSessions(client, host, team, signal, { row, describe, describeTimes });
+        if (request !== generation) return;
+        status.textContent = view.summary;
+        append(list, ...view.groups);
+      } else await renderMine(request);
       if (message && request === generation) status.textContent = message + ' ' + status.textContent;
     } catch (error) {
       if (!signal.aborted && request === generation)
