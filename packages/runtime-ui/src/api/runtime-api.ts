@@ -460,10 +460,12 @@ const encryptRequestPayload = async (payload: unknown, sessionId?: string | null
       !(await computerOpensSealedContent(sessionId ?? undefined, signal))) return encryptPayload(payload);
   return remoteSecurity().encryptPayloadWithSealedContent(json);
 };
-/** A slow phone or a silent computer is not a broken session, so do not repair it and start over. */
-const largeSendFailure = (error: unknown): Error | null =>
+/** A slow phone or a silent computer is not a broken session, so do not repair it and start over.
+ * A small message is never slow to encrypt: its request was lost, so let the caller send it again. */
+const largeSendFailure = (error: unknown, payload: unknown): Error | null =>
   error instanceof Error && (error as { code?: unknown }).code === 'large_message_check_failed' ? error
-  : error instanceof Error && error.message === 'Native encryption bridge timed out'
+  : error instanceof Error && error.message === 'Native encryption bridge timed out' &&
+    JSON.stringify(payload ?? {}).length >= 64 * 1024
     ? Object.assign(new Error('This phone took too long to encrypt the message, so it was not sent. Try again, or send a smaller file.'),
         { code: 'native_encryption_timeout' })
     : null;
@@ -2443,7 +2445,7 @@ const makeRequest = async <T>(
       assertRequestScope();
       throwIfRequestAborted(options?.signal);
       console.warn('[RuntimeAPI] Failed to encrypt request payload:', encryptError);
-      const sendFailure = largeSendFailure(encryptError);
+      const sendFailure = largeSendFailure(encryptError, originalPayload);
       if (sendFailure) throw sendFailure;
       if (!remoteDecryptRecoveryAttempted) {
         const repaired = await repairRemoteSessionAuth(context, 'no_encryption_key', path).catch(
@@ -3213,7 +3215,7 @@ const makeRawRequest = async (
       assertRequestScope();
       throwIfRequestAborted(options?.signal);
       console.warn('[RuntimeAPI] Failed to encrypt raw request payload:', encryptError);
-      const sendFailure = largeSendFailure(encryptError);
+      const sendFailure = largeSendFailure(encryptError, originalPayload);
       if (sendFailure) throw sendFailure;
       if (!selfRevocation && !remoteDecryptRecoveryAttempted) {
         const repaired = await repairRemoteSessionAuth(context, 'no_encryption_key', path).catch(
