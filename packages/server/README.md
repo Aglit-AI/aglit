@@ -2,11 +2,11 @@
 
 Self-hosted, single-instance Aglit Console UI, API/auth gateway and device routing. Runs on Unix with Node 24+, listening only on loopback. Put your HTTPS reverse proxy in front. Configure company-owned OIDC servers or a company-owned Google OAuth web client; no Aglit Google, Stripe or Cloudflare credentials are needed. Storage stays in the supplied private state directory. No Cloudflare deployment or resource provisioning occurs.
 
-Staging prereleases are distributed through the explicit npm `staging` tag. Pin the resolved prerelease version in your deployment lockfile. Updated clients include company endpoint selection and OIDC login. Existing released apps require a release containing these changes. Native Desktop starts the outbound company relay after the user enables Anywhere Access through its existing local OS-authenticated settings.
+Updated clients include company endpoint selection and OIDC login. Existing released apps require a release containing these changes. Native Desktop starts the outbound company relay after the user enables Anywhere Access through its existing local OS-authenticated settings.
 
 ## Quick start: company endpoint and login
 
-1. Install the staging prerelease with `npm install --save-exact @aglit-ai/server@staging`. Reviewed local archives remain available for private qualification.
+1. Build the package from this repository, as described under [Publisher build and inspection](#publisher-build-and-inspection), and install the resulting archive. `@aglit-ai/server` is not on npm yet.
 2. Copy `node_modules/@aglit-ai/server/examples/server.json` to `/etc/aglit/server.json`. Set `publicOrigin` to your HTTPS origin, such as `https://aglit.company.com`, or supply `AGLIT_APP_ORIGIN=https://aglit.company.com` in the environment for both `check` and `start`. The environment variable takes precedence over the JSON field.
 3. Set your company OIDC issuer, client ID, provider name and HTTPS icon URL. For Google, use `node_modules/@aglit-ai/server/examples/google.json` with your own Google Web OAuth application.
 4. Register `https://aglit.company.com/auth/providers/work/callback` with your identity provider. Each additional provider, including Google, uses its own configured ID and callback.

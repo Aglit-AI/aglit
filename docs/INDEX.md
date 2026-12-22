@@ -276,7 +276,7 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 ## operations
 
 - [Agle pipeline disk budget](operations/agle-disk-budget.md) — The pipeline must reuse one source, dependency install and cache per target/ABI, under the existing lane lock.
-- [Device reservation log](operations/device-reservations.md) — Append-only log of physical-device, phone, simulator and input reservations (acquire / release / pending) written by agent chats.
+- Device reservation log (kept on our computers) — Append-only log of physical-device, phone, simulator and input reservations (acquire / release / pending) written by agent chats.
 - [Managed deployment health diagnostics](operations/managed-deploy-health-diagnostics.md) — The managed deployment sampler records healthStatus and generationHealth alongside HTTP status, timing, and availability.
 - [Merged worktree retention on the Dev Box](operations/merged-worktree-retention.md) — scripts/deploy/prune-merged-worktrees.py inventories local Git worktrees.
 - [Windows Artifact Signing (Smart App Control)](operations/windows-artifact-signing.md) — Windows Smart App Control (SAC) and WDAC check every PE image Windows loads, including executables, DLLs, .node and .pyd files.

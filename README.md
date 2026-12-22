@@ -80,7 +80,7 @@ where an agent can use the computer and a person can watch and take over.
     </td>
     <td width="33%" valign="top">
       <h3>Your machines, your rules</h3>
-      <p>Work stays on the machines you connect, and each one checks access itself. Use the hosted service or run the server on your own tailnet.</p>
+      <p>Files and apps stay on the machines you connect, and each one checks access itself. Agents send what they need to the model provider you choose. Use the hosted service or run the server on your own tailnet.</p>
     </td>
   </tr>
 </table>
@@ -193,6 +193,9 @@ network (your tailnet), and sign in with Tailscale. You need no public domain, r
 wildcard DNS, or Apple, Google or other sign-in account. Each computer serves
 itself at its own tailnet name, such as `https://my-laptop.your-tailnet.ts.net:9443`.
 
+**Preview:** the server package is not on npm yet, so step 3 needs a server built from
+this repository, and Node.js 24 on Linux or macOS. See [packages/server](packages/server/README.md).
+
 1. In the Tailscale admin console, turn on MagicDNS and HTTPS certificates.
 2. Sign in to Tailscale on the server and on every computer and phone you will use.
 3. On the server, with the Aglit CLI installed:
@@ -222,7 +225,8 @@ pnpm install
 pnpm run dev
 ```
 
-You need Node.js 24 and pnpm 12.
+You need Node.js 24 and pnpm 12. `pnpm run dev` stops whatever is already listening on the
+development ports it uses.
 
 <details>
 <summary><b>Linux</b>: build tools and window utilities</summary>

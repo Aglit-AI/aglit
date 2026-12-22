@@ -62,14 +62,14 @@ that You conspicuously mark or otherwise designate in writing as "Not a
 Contribution."
 
 **2. Grant of Copyright License.** Subject to the terms of this agreement, You
-grant to Aglit and to recipients of software distributed by Aglit a
+grant to Aglit and its successors and assigns a
 perpetual, worldwide, non-exclusive, no-charge, royalty-free, irrevocable
 copyright license to reproduce, prepare derivative works of, publicly display,
 publicly perform, sublicense and distribute Your Contributions and such
 derivative works.
 
 **3. Grant of Patent License.** Subject to the terms of this agreement, You
-grant to Aglit and to recipients of software distributed by Aglit a
+grant to Aglit and its successors and assigns a
 perpetual, worldwide, non-exclusive, no-charge, royalty-free, irrevocable
 (except as stated in this section) patent license to make, have made, use,
 offer to sell, sell, import and otherwise transfer the Work, where such

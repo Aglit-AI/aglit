@@ -21,9 +21,7 @@ The paid-mode implementation guidance below applies only when the bundled policy
 
 - Aglit iOS/Android: `packages/mobile-app/components/MobileSubscriptionGate.tsx` owns purchase/restore and server verification; `MobileSubscriptionPage.tsx` owns presentation. Shared copy is `packages/host-setup-shared/src/ui/subscription-copy.json`. Read [billing architecture and configured products](../../docs/mobile-store-billing.md) for current identity, trials and server boundaries.
 - Aglit Mac Store: `SharedSubscriptionSettings.tsx`, Host's existing StoreKit bridge and the canonical account entitlement. Direct-download Mac must not expose an unavailable StoreKit purchase path. Preserve free personal app/local-computer use and the single cross-platform Aglit account entitlement for Pro Anywhere Access. Enterprise use requires a license; Mini Computer disclosures point to support@aglit.ai. Do not apply this personal-use model to Persona or Buddy products.
-- Astra, Faith, Verso, Disco and Macho: canonical repository `/Users/allen/Projects/personas`, shared `packages/base/src/PersonaAccessGate.tsx` and `billing.ts`, per-app `release/subscription.json`. Read its `docs/paid-access.md`: US$4.99 permanent unlock OR an eligible one-week trial then US$1.99/month, free download. Products and verified ownership remain per app. Gizmo is excluded.
 
-- Aglit Buddies: canonical repository `/Users/allen/Projects/avatar` (the active branch is currently `codex/avatar-poc`), app `6827839825`, bundle `ai.aglit.avatar`. `src/purchase.html`/`purchase.js` own its dedicated unpaid window; `src/purchases.cjs` and the signed StoreKit bridge own verified access. Products are `ai.aglit.avatar.monthly` (US$1.99/month, eligible seven-day store trial) and `ai.aglit.avatar.lifetime` (US$4.99 once). Preserve its original Brian build/signing custody and source-bound upload journal; read `docs/pipeline.md` and `docs/store-upload.md` in that repository before packaging or upload.
 
 Do not hard-code a localized checkout price or invent trial eligibility. Store catalog and verified entitlement determine the offer. Never assert paid ownership from local flags, an unverified receipt, client-decoded JWS, pending payment or cancellation. Finish transactions only after the owning verification boundary accepts them. Keep existing immutable account binding and schema validation.
 
@@ -75,5 +73,5 @@ References: [Apple IAP submission](https://developer.apple.com/help/app-store-co
 
 Before starting, skim [AGENTS.md](../../AGENTS.md) (map + hard rules) and the
 [docs topic map](../../docs/README.md). Find this skill's topic in
-[docs/INDEX.md](../../docs/INDEX.md) and check [memories](../../docs/agent-guidance/memories.md)
+[docs/INDEX.md](../../docs/INDEX.md) and check memories (kept on our computers)
 for known pitfalls. Add new durable findings to memories, not to AGENTS.md.
