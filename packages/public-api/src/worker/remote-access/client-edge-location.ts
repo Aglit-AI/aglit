@@ -40,7 +40,7 @@ const toBase64Url = (value: string): string => {
   return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 };
 
-// Tailscale assigns TAILNET_IP/10 and fd7a:115c:a1e0::/48. Staging is reached over the tailnet
+// Tailscale assigns 100.64.0.0/10 and fd7a:115c:a1e0::/48. Staging is reached over the tailnet
 // (MagicDNS points staging.aglit.ai at the Staging host), where the device can name the sender.
 const tailnetAddress = (value: string | null | undefined): string | undefined => {
   const candidate = value?.trim().toLowerCase();

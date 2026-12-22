@@ -12,7 +12,7 @@ A device is never shown the code for its own sign-in request. The requester can 
 
 - its bound session has the challenge's device fingerprint;
 - its bound session's fingerprint recomputes from the challenge's client instance ID;
-- its session and the challenge share a Tailscale address (TAILNET_IP/10 or `fd7a:115c:a1e0::/48`). Public addresses are never compared, because NAT shares them.
+- its session and the challenge share a Tailscale address (100.64.0.0/10 or `fd7a:115c:a1e0::/48`). Public addresses are never compared, because NAT shares them.
 
 The phone checks again on its side. The sealed challenge carries `requesterClientHash`, the SHA-256 of the requester's client instance ID. The app drops a code whose hash matches its own ID. It also shows no code while its WebView reports that the verification page is open (`deviceVerificationActive`, renewed every minute with a 90-second expiry).
 
