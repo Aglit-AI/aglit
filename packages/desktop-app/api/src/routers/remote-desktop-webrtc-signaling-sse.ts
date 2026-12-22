@@ -1,6 +1,7 @@
 import type { Response } from 'express';
 import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
 import type { RemoteDesktopWebRtcService } from '../services/core/desktop/remote-desktop-webrtc-service';
+import { recheckLiveViewerTeamRemoval } from '../services/remote/team-removal-live-recheck';
 import { writeRemoteSseComment, writeRemoteSseData } from './remote-access-sse';
 
 type Session = NonNullable<ReturnType<RemoteDesktopWebRtcService['getSession']>>;
@@ -45,7 +46,14 @@ export function streamRemoteDesktopSignaling(
 
   const unsubscribe = signaling.onChange(() => publish());
   // Keep the existing signaling lease alive without any requests from the viewer.
-  const heartbeat = setInterval(() => publish(true), 15_000);
+  const heartbeat = setInterval(() => {
+    // Nothing re-admits the viewer during this renewal, so apply team removals here.
+    // A removed account's revocation deletes the session, which ends this stream.
+    // Deleting a session notifies nobody, so look again as soon as the check finishes.
+    if (role === 'viewer') void recheckLiveViewerTeamRemoval(session.viewerEmail ?? req.remoteUser?.email)
+      .then(() => publish(), () => undefined);
+    publish(true);
+  }, 15_000);
   heartbeat.unref();
   res.once('close', () => {
     clearInterval(heartbeat);

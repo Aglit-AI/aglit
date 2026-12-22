@@ -470,10 +470,14 @@ export class RemoteDesktopWebRtcService {
     // device client session; the viewer email is the only binding those sessions carry.
     container.resolve(RemoteSessionService).onAccountRevoked((email, cutoffMs) => {
       this.syncSessions();
+      const closed: string[] = [];
       for (const session of this.sessions.values()) {
-        if (session.createdAt <= cutoffMs && session.viewerEmail?.trim().toLowerCase() === email)
-          this.deleteSession(session.sessionId);
+        if (session.createdAt <= cutoffMs && session.viewerEmail?.trim().toLowerCase() === email &&
+            this.deleteSession(session.sessionId)) closed.push(session.sessionId);
       }
+      // The account is named in the client-key audit journal entry for this cutoff.
+      if (closed.length) console.warn('[RemoteDesktopWebRtc] account_revoked_streams_closed', {
+        at: Date.now(), cutoff: new Date(cutoffMs).toISOString(), streams: closed.length, sessionIds: closed });
     });
     if (this.explicitProcessStartedAt) {
       this.sessions.clear();

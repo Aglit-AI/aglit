@@ -1036,8 +1036,21 @@ export const useChatInputStream = (
                     }
                   : previous
               );
+              const refusedStatus = error instanceof ProviderInvocationHttpError ? error.status : null;
+              console.warn('[ChatDialogController] The computer refused a chat message', {
+                status: refusedStatus,
+                code: (error as { code?: unknown } | null)?.code ?? null,
+                sessionId: resolvedSessionId,
+                employeeId: normalizedInvocationEmployeeId,
+                deviceId: invocationDeviceId ?? null,
+              });
               reportDeliveryFailure({
-                reason: error instanceof Error && error.message ? error.message : 'The computer rejected the message.',
+                // A remote refusal carries only its status line ("REST API error: 403 Forbidden").
+                // A chat that can be read but not written is usually a role limit.
+                reason: refusedStatus === 403 && /^REST API error: 403(?: Forbidden)?\s*$/i.test((error as Error).message)
+                  ? 'This computer refused your message. Your team role may not allow sending messages.'
+                  : error instanceof Error && error.message ? error.message
+                  : 'The computer rejected the message.',
                 sessionId: resolvedSessionId,
                 employeeId: normalizedInvocationEmployeeId,
               });

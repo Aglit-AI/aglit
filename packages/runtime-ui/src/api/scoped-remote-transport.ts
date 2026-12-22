@@ -658,11 +658,15 @@ async function requestScopedRemote<T>(
       return requestScopedRemote<T>(scope, path, method, body, options, true, transientRetry);
     }
   }
+  // A team Viewer reads a chat but is refused a message. Drop the connection, and keep the
+  // chat on screen so its composer can say "Not sent": only a refused read revokes the chat,
+  // and the read that follows a failed send still does.
+  const messageRefused = method === 'POST' && /\/chats\/stream\/?$/.test(pathname);
   const invalidateForbiddenConnection = () => {
     if (response.status !== 403 || !diskId) return;
     if (sessions.get(key) === pending) {
       sessions.delete(key);
-      if (runtimeSessionId) revokeWarmChatRead(`email:${account}`, scope.deviceId, runtimeSessionId);
+      if (runtimeSessionId && !messageRefused) revokeWarmChatRead(`email:${account}`, scope.deviceId, runtimeSessionId);
     }
     void deleteScopedConnectionCache(diskId);
   };
