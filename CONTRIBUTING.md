@@ -46,9 +46,9 @@ different licenses. Details: [`LICENSE`](./LICENSE), [`ee/README.md`](./ee/READM
 
 ## Checking your change
 
-This project has **no automated test suite, test runners or formatters**, and
-we don't accept pull requests that add them. Instead, every change is checked
-two ways:
+We don't use an automated test suite or formatters to accept changes, and we
+don't take pull requests that add them. A few older test files remain in the
+tree. Every change is checked two ways:
 
 1. **Targeted compile checks.** Type-check only the packages you touched, for
    example:

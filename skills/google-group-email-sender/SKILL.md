@@ -43,5 +43,5 @@ Record verified results and concrete unresolved steps in the existing task. For 
 
 Before starting, skim [AGENTS.md](../../AGENTS.md) (map + hard rules) and the
 [docs topic map](../../docs/README.md). Find this skill's topic in
-[docs/INDEX.md](../../docs/INDEX.md) and check [memories](../../docs/agent-guidance/memories.md)
+[docs/INDEX.md](../../docs/INDEX.md) and check memories (kept on our computers)
 for known pitfalls. Add new durable findings to memories, not to AGENTS.md.
