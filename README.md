@@ -35,12 +35,8 @@
 </p>
 
 <p align="center">
-  <a href="https://aglit.ai">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="docs/readme/hero-console-mobile-dark.webp">
-      <img src="docs/readme/hero-console-mobile.webp" alt="The Aglit Console in a browser and the Aglit phone app, side by side on the same live Mac desktop. The Console shows its top bar, the streamed screen, the new-chat composer and agent chats, one of them working in Chrome; the phone shows the same desktop above its composer." width="100%">
-    </picture>
-  </a>
+  <img src="docs/readme/demo-take-over.webp" alt="Demo: an agent types tests in a terminal on a Mac, then a person takes over. They edit a headline on a live Mac, tick off tasks on a live Windows PC, and move the pointer on that PC from a phone." width="100%">
+  <br><sub>Real recordings of a demo project, edited for length.</sub>
 </p>
 
 <p align="center">
@@ -68,6 +64,15 @@ The full guide lives at **[aglit.ai/docs](https://aglit.ai/docs)**.
 | [Self-hosting](https://aglit.ai/docs#self-hosting) | Run your own Aglit server |
 
 ## Why Aglit
+
+<p align="center">
+  <a href="https://aglit.ai">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/readme/hero-console-mobile-dark.webp">
+      <img src="docs/readme/hero-console-mobile.webp" alt="The Aglit Console in a browser and the Aglit phone app, side by side on the same live Mac desktop. The Console shows its top bar, the streamed screen, the new-chat composer and agent chats, one of them working in Chrome; the phone shows the same desktop above its composer." width="100%">
+    </picture>
+  </a>
+</p>
 
 Aglit connects a team's Macs, Windows PCs and phones into one shared workspace.
 Anyone on the team can open a shared machine from their own laptop, phone or
