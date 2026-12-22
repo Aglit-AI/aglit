@@ -27,7 +27,14 @@ export function HomeOpenSource() {
       <header className="home-lower-heading">
         <h2 id="open-source-title" data-arrives>{t('webApp.openSource.title')}</h2>
         <p>{t('webApp.openSource.intro')}</p>
-        <a href={AGLIT_SOURCE_REPO_URL} target="_blank" rel="noopener noreferrer" className="home-hero-action-button">
+        <a
+          href={AGLIT_SOURCE_REPO_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="home-hero-action-button"
+          data-analytics-event="github_source_click"
+          data-analytics-label="open_source_section"
+        >
           <SocialBrandIcon linkKey="github" />
           {t('webApp.openSource.viewSource')}
         </a>

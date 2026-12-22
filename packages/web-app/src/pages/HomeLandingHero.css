@@ -316,10 +316,19 @@
   .home-page .home-hero-action-button { transition: none; }
 }
 
+.home-hero-source-link{display:inline-flex;align-items:center;gap:6px;color:var(--aglit-color-secondary,#535d6e);font-size:14px;line-height:1.4;text-decoration:none}
+.home-hero-source-link:hover{color:var(--aglit-color-text,#111217);text-decoration:underline;text-underline-offset:3px}
+.home-hero-source-link.home-hero-source-wide{margin-top:16px}
+.home-hero-source-link.home-hero-source-narrow{display:none}
+@media (max-width: 680px) {
+  .home-hero-source-link.home-hero-source-wide { display: none; }
+  .home-hero-source-link.home-hero-source-narrow { display: inline-flex; grid-column: 1 / span 2; grid-row: 2; min-height: 44px; justify-self: center; padding-inline: 12px; }
+}
 .home-landing-brand img{max-width:100px;height:auto}
 @media (max-width: 440px) {
   .home-page .home-hero-action-button { padding-inline: 4px; }
   .home-hero-navigation svg { display: none; }
+  .home-hero-navigation .home-hero-source-link svg { display: block; }
 }
 .home-next-section{display:grid;place-items:center;width:38px;height:38px;grid-column:1/-1;justify-self:center;border:1px solid #c9d5e5;border-radius:50%;background:#fff;color:#223b65;transition:background .2s, transform .2s}
 .home-next-section:hover{transform:translateY(3px);background:#e9f1ff}
@@ -330,11 +339,12 @@
 #try-aglit .home-hero-command{margin:0;width:100%;min-width:0}
 /* Aglit Setup download: a quiet text link under the copy-command box. */
 .home-hero-setup-download{margin:10px auto 0;color:var(--aglit-color-secondary,#535d6e);font-size:14px;line-height:1.4}
+/* Keeps the install command to two lines on phones. */
+@media (max-width: 440px) { .home-hero-command { gap: 8px; } .home-hero-command code { font-size: clamp(10px, 3vw, 12px); } }
 .home-hero-setup-download a{color:inherit;text-decoration:underline;text-underline-offset:3px}
 .home-hero-setup-download a:hover{color:var(--aglit-color-text,#111217)}
 #try-aglit .home-hero-setup-download{margin:0}
 /* Signed-out phone visitors: sign-up button in the command box's place, at the same width as the buttons below it. */
-.home-page .home-hero-signup-button{width:min(100%,29rem);min-height:48px;margin-top:clamp(25px,4.6svh,46px)}
 .home-footer-spacer{height:calc(57px + env(safe-area-inset-bottom));flex:none}
 .home-page .aglit-home-footer{background:#08090c;color:white;border-color:#ffffff24;padding:8px 0 max(8px,env(safe-area-inset-bottom))}
 .home-page .aglit-home-footer .home-page__footer,.home-page .aglit-home-footer a{color:#e4e7ef}
