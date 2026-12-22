@@ -279,7 +279,7 @@ Aglit is open core:
 | `packages/cli`, `packages/sdk`, `packages/types`, `packages/crypto`, `packages/public-api-client` | [Apache-2.0](packages/cli/LICENSE) |
 | `ee/` (team features: invitations, members, roles, squads, access for other people) | [Aglit Enterprise License](ee/LICENSE) |
 
-One person on up to five devices is free, including self-hosted. A second person starts a 30-day team trial, then each person needs a seat. The hosted service is also covered by the [Terms of Service](https://aglit.ai/terms/). Details are in [LICENSE](LICENSE). "Aglit" and the Aglit logo are trademarks of Aglit AI, Inc. ([TRADEMARKS.md](TRADEMARKS.md)).
+One person on up to five devices is free, including self-hosted. A second person starts a 30-day team trial, then each person needs a seat. The hosted service is also covered by the [Terms of Service](https://aglit.ai/terms/). Details are in [LICENSE](LICENSE). Earlier commits stay under the license files in that commit: before December 21, 2026 this code was proprietary, and the licenses above do not apply to those versions. "Aglit" and the Aglit logo are trademarks of Aglit AI, Inc. ([TRADEMARKS.md](TRADEMARKS.md)).
 
 <p align="center">
   <a href="https://aglit.ai"><img src="docs/readme/logo.png" alt="Aglit" width="40" height="40"></a>
