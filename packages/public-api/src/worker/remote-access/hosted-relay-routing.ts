@@ -1,5 +1,6 @@
 import type { DurableObjectNamespace, Response as WorkerResponse } from '@cloudflare/workers-types';
 import frames from '../../../../host-setup-shared/src/remote-relay/http-frames.cjs';
+import flow from '../../../../host-setup-shared/src/remote-relay/http-flow.cjs';
 import { enrolledComputerIdentity, type ComputerIdentityEnv } from '../computer-identity';
 import { forwardRelayHttpRequest, forwardRelayWebSocket } from './hosted-relay-http';
 
@@ -30,6 +31,7 @@ async function openRelay(
   fingerprint: string,
   path: '/connect' | '/request' | '/probe',
   nonce?: string,
+  window?: string,
 ): Promise<WorkerResponse> {
   const namespace = env.AGLIT_HOSTED_RELAY;
   if (!namespace) return new Response(null, { status: 503 }) as unknown as WorkerResponse;
@@ -37,6 +39,7 @@ async function openRelay(
   const headers = new Headers({ 'x-aglit-relay-owner': ownerUserId, 'x-aglit-relay-fingerprint': fingerprint });
   if (path !== '/probe') headers.set('Upgrade', 'websocket');
   if (nonce) headers.set('x-aglit-relay-nonce', nonce);
+  if (window) headers.set(flow.WINDOW_HEADER, window);
   return stub.fetch('https://relay.internal' + path, { headers });
 }
 
@@ -52,7 +55,7 @@ export function hostedRelayAllowed(env: HostedRelayBindings, deviceId: string): 
 }
 
 export async function connectHostedRelay(env: HostedRelayEnv, deviceId: string, ownerUserId: string,
-  fingerprint: string, nonce: string, upgrade: boolean) {
+  fingerprint: string, nonce: string, upgrade: boolean, window?: string) {
   if (!hostedRelayAllowed(env, deviceId)) return new Response(null, { status: 403 });
   if (!hostedRelaySelected(env, deviceId)) {
     // A tunnel computer's relay was never given its enrollment at registration. Record the
@@ -62,7 +65,7 @@ export async function connectHostedRelay(env: HostedRelayEnv, deviceId: string, 
       return new Response(null, { status: 403 });
     await putRelayEnrollment(env, deviceId, ownerUserId, fingerprint);
   }
-  return await openRelay(env, deviceId, ownerUserId, fingerprint, upgrade ? '/connect' : '/probe', nonce) as unknown as Response;
+  return await openRelay(env, deviceId, ownerUserId, fingerprint, upgrade ? '/connect' : '/probe', nonce, window) as unknown as Response;
 }
 
 /** Whether the computer's Desktop holds its shared-relay socket right now. A relay
@@ -109,5 +112,5 @@ export async function fetchHostedRelayIfConnected(env: HostedRelayEnv, deviceId:
   if (!connection.webSocket) return optional ? null : connection as unknown as Response;
   return request.headers.get('Upgrade')?.toLowerCase() === 'websocket'
     ? forwardRelayWebSocket(request, connection.webSocket)
-    : forwardRelayHttpRequest(request, connection.webSocket);
+    : forwardRelayHttpRequest(request, connection.webSocket, flow.relayWindow(connection.headers.get(flow.WINDOW_HEADER)));
 }

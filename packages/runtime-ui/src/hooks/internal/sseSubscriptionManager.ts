@@ -1,4 +1,4 @@
-import { deviceFetch } from '../../api/device-channel';
+import { deviceFetch, largeUploadInFlight } from '../../api/device-channel';
 import { mobileNativeRuntimeBridge } from '../../api/private-native-runtime';
 import { isMobileAppBackgrounded } from '../../utils/mobileAppLifecycle';
 import {isCustomerHostGuestView} from '../../api/customer-host-transport';
@@ -1658,7 +1658,8 @@ class SSESubscriptionManager {
 
     // Only an explicit local send may bridge a stale/absent provider snapshot. The bound
     // recovers missed confirmations; ordinary tool activity never creates this override.
-    for (const [sessionId, pending] of this.localPendingTurns) {
+    // A large file can take longer than that to reach the computer; its own request reports failure.
+    if (!largeUploadInFlight()) for (const [sessionId, pending] of this.localPendingTurns) {
       if (Date.now() - pending.startedAt >= 180_000) this.localPendingTurns.delete(sessionId);
     }
 

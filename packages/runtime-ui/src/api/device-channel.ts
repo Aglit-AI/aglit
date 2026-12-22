@@ -268,22 +268,37 @@ async function waitForChannel(channel: Channel, signal?: AbortSignal): Promise<v
 }
 
 const SLOW_UPLOAD_MS = 10_000;
+// The computer's connection dropped or stopped responding while it was receiving the file.
+const UPLOAD_INTERRUPTED_STATUSES = new Set([502, 503, 504]);
+let largeUploads = 0;
+
+/** A large file is still on its way to a computer, so its message is not lost yet. */
+export const largeUploadInFlight = (): boolean => largeUploads > 0;
 
 /** Send a large body on the same authenticated HTTPS route, and record slow or failed uploads. */
 async function uploadOverHttps(request: Request, url: URL, bytes: number, signal?: AbortSignal): Promise<Response> {
   const startedAt = performance.now();
   const details = () => ({ method: request.method, path: url.pathname, bytes,
     elapsedMs: Math.round(performance.now() - startedAt) });
+  largeUploads += 1;
   try {
     const response = await fetch(request, { signal });
     if (!response.ok || performance.now() - startedAt >= SLOW_UPLOAD_MS)
       console.warn('[device-channel] large upload', { ...details(), status: response.status });
+    if (UPLOAD_INTERRUPTED_STATUSES.has(response.status) && readRelayDesktopUpdateDelay(response) === null) {
+      void response.body?.cancel().catch(() => undefined);
+      throw Object.assign(
+        new Error('The connection to the computer was interrupted while your file was uploading. Check the chat, then send it again if it is missing.'),
+        { status: response.status });
+    }
     return response;
   } catch (error) {
     if (!signal?.aborted) console.error('[device-channel] large upload failed', {
       ...details(), error: error instanceof Error ? error.message : String(error),
     });
     throw error;
+  } finally {
+    largeUploads -= 1;
   }
 }
 

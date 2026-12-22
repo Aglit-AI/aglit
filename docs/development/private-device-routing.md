@@ -60,6 +60,14 @@ loopback device API. Before cutting over a guest, exercise Console sign-in,
 live video, keyboard and mouse input, and reconnect. Private SSH and viewer
 WebSocket upgrades are outside this transport's scope.
 
+The relay moves bodies in acknowledged 64 KB frames. A computer announces how many
+it accepts before the first acknowledgement in `x-aglit-relay-window` when it
+connects (16 today). A computer that announces nothing runs an older version and
+gets one frame at a time, so either side can be released first. For a slow or
+failed upload, compare `[HostedRelay] Upload ...` in the Worker log (round trip per
+frame) with `[DeviceRelay] Upload ...` on the computer (local write time per frame).
+Every dropped connection logs `[DeviceRelay] Relay disconnected` with its cause.
+
 ## Requirements and migration
 
 - Workers VPC is beta. The connector must be cloudflared 2025.7.0 or newer and

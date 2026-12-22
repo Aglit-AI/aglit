@@ -3,9 +3,9 @@ import frames, { type RelayBytes } from '../../../../host-setup-shared/src/remot
 import flow from '../../../../host-setup-shared/src/remote-relay/http-flow.cjs';
 
 const {
-  Kind, frame, headerFrame, readHeaders, validFrame, headerEntries, endToEndHeaders, messageFrames, messageAssembler, closeFrame, readClose,
+  CHUNK_BYTES, Kind, frame, headerFrame, readHeaders, validFrame, headerEntries, endToEndHeaders, messageFrames, messageAssembler, closeFrame, readClose,
 } = frames;
-const { relaySender } = flow;
+const { RELAY_WINDOW, relaySender } = flow;
 // Longest silence allowed before the response starts. Each acknowledged upload chunk restarts it,
 // so a large attachment on a slow link is cut off only when the computer stops taking data.
 const HEADER_TIMEOUT_MS = 30_000;
@@ -13,7 +13,8 @@ const HEADER_TIMEOUT_MS = 30_000;
 const LOGGED_UPLOAD_BYTES = 1024 * 1024;
 const BODYLESS = new Set([204, 205, 304]);
 
-export function forwardRelayHttpRequest(request: Request, socket: WorkerWebSocket): Promise<Response> {
+/** `window` is how many upload frames the computer accepts before it acknowledges the first. */
+export function forwardRelayHttpRequest(request: Request, socket: WorkerWebSocket, window = 1): Promise<Response> {
   if (request.signal.aborted) {
     socket.close(1000, 'Request cancelled');
     return Promise.resolve(new Response(null, { status: 499 }));
@@ -25,7 +26,7 @@ export function forwardRelayHttpRequest(request: Request, socket: WorkerWebSocke
   let receivedHeaders = false;
   let endReceived = false;
   let expectingBody = false;
-  let chunk: Uint8Array<ArrayBuffer> | undefined;
+  const chunks: Uint8Array<ArrayBuffer>[] = [];
   let pull: (() => void) | undefined;
   let body: ReadableStreamDefaultController<Uint8Array>;
   let inputReader: ReadableStreamDefaultReader<Uint8Array> | undefined;
@@ -35,10 +36,10 @@ export function forwardRelayHttpRequest(request: Request, socket: WorkerWebSocke
   let uploadFinished = false;
   // Metadata only: no path, identifiers, headers or content.
   const uploadDetails = () => ({ method: request.method, bytes: uploadedBytes,
-    elapsedMs: Date.now() - uploadStartedAt });
+    elapsedMs: Date.now() - uploadStartedAt, ...sender.timing() });
 
   const send = (bytes: RelayBytes) => socket.send(bytes);
-  const sender = relaySender(send);
+  const sender = relaySender(send, window);
 
   const abort = () => close(new Error('Relay request cancelled'), 499);
   const startTimeout = () => setTimeout(() => close(new Error('Desktop response timed out'), 504), HEADER_TIMEOUT_MS);
@@ -75,10 +76,10 @@ export function forwardRelayHttpRequest(request: Request, socket: WorkerWebSocke
   function flush() {
     if (!pull) return;
     const pending = pull;
+    const chunk = chunks.shift();
     if (chunk) {
       pull = undefined;
       body.enqueue(chunk);
-      chunk = undefined;
       send(frame(Kind.ack));
       pending();
     } else if (endReceived) {
@@ -125,8 +126,8 @@ export function forwardRelayHttpRequest(request: Request, socket: WorkerWebSocke
         endReceived = true;
         if (expectingBody) flush();
         else close();
-      } else if (kind === Kind.data && expectingBody && !chunk) {
-        chunk = bytes.subarray(1);
+      } else if (kind === Kind.data && expectingBody && chunks.length < RELAY_WINDOW) {
+        chunks.push(bytes.subarray(1));
         flush();
       } else {
         throw new Error('Unexpected relay response');
@@ -135,8 +136,8 @@ export function forwardRelayHttpRequest(request: Request, socket: WorkerWebSocke
       close(new Error('Invalid desktop response'));
     }
   });
-  socket.addEventListener('close', () => {
-    if (!endReceived) close(new Error('Desktop disconnected'));
+  socket.addEventListener('close', event => {
+    if (!endReceived) close(new Error(event.reason || 'Desktop disconnected'));
   });
   socket.addEventListener('error', () => close(new Error('Relay connection failed')));
   request.signal.addEventListener('abort', abort, { once: true });
@@ -149,17 +150,36 @@ export function forwardRelayHttpRequest(request: Request, socket: WorkerWebSocke
       method: request.method,
       path: url.pathname + url.search,
       headers: endToEndHeaders(headerEntries(request.headers)),
+      // Older computers ignore this and send the response one frame at a time.
+      window: RELAY_WINDOW,
     }));
     if (request.body) {
       uploadStartedAt = Date.now();
       inputReader = request.body.getReader();
       try {
+        // Workers hands a body over in 4 KB reads. Fill each frame, or every 4 KB costs a round trip.
+        const pending = new Uint8Array(CHUNK_BYTES);
+        let filled = 0;
+        const flushPending = async () => {
+          if (!filled) return;
+          const bytes = filled;
+          filled = 0;
+          await sender.write(pending.slice(0, bytes));
+          uploadedBytes += bytes;
+        };
         for (;;) {
           const { value, done } = await inputReader.read();
           if (done) break;
-          await sender.write(value);
-          uploadedBytes += value.byteLength;
+          for (let offset = 0; offset < value.byteLength;) {
+            const part = value.subarray(offset, offset + CHUNK_BYTES - filled);
+            pending.set(part, filled);
+            filled += part.byteLength;
+            offset += part.byteLength;
+            if (filled === CHUNK_BYTES) await flushPending();
+          }
         }
+        await flushPending();
+        await sender.drain();
         uploadFinished = true;
         if (uploadedBytes >= LOGGED_UPLOAD_BYTES) console.log('[HostedRelay] Upload delivered', uploadDetails());
       } finally {

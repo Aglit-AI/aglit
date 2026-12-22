@@ -334,10 +334,10 @@ const REMOTE_CHAT_PROXY_EVENT_STREAM_CONNECT_TIMEOUT_MS = 30_000;
 // overlapping 30s holds on the device tunnel.
 const REMOTE_CHAT_PROXY_LONG_POLL_TIMEOUT_MS = 45_000;
 // The relay sends an upload in acknowledged 64 KB chunks, so a large attachment can outlast the
-// response deadline while it is still arriving. Allow one second per chunk on top of that deadline;
+// response deadline while it is still arriving. Allow four seconds per chunk on top of that deadline;
 // the relay itself ends an upload that stops making progress.
 const uploadAllowanceMs = (bodyBytes: number): number =>
-  bodyBytes > 65_536 ? Math.ceil(bodyBytes / 65_536) * 1_000 : 0;
+  bodyBytes > 65_536 ? Math.ceil(bodyBytes / 65_536) * 4_000 : 0;
 const isTransientTunnelStatus = (status: number): boolean => TRANSIENT_TUNNEL_STATUSES.has(status);
 
 const isRetryableRemoteProxyFetchError = (error: unknown): boolean => {
