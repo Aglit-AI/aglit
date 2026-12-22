@@ -2,10 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { BookOpen, Box, Check, ChevronDown, Copy, Terminal } from 'lucide-react';
 import { DesktopPlatformIcon } from '../../../runtime-ui/src/components/chat/shared/DesktopPlatformIcon';
 import androidPlatformIcon from '../assets/android-platform.svg?inline';
-import { AGLIT_SOURCE_REPO_URL } from '@aglit-ai/types';
 import { CustomerDownloadButton } from './CustomerDownloadButton';
-import { SocialBrandIcon } from './Footer';
-import { showOpenSource } from '../content/openSource';
 import { CUSTOMER_STORE_LINKS, DESKTOP_SETUP_URL, useCustomerDownload } from '../hooks/useCustomerDownload';
 import { downloadMarketing } from '../content/marketingSeo';
 import { CLI_INSTALL_COMMAND, installerCommand, setupDownloadUrl } from '../publicWebEnvironment';
@@ -108,12 +105,6 @@ export function HomeHeroNavigation({ consoleHref, consolePending, onConsoleInten
         <BookOpen size={16} aria-hidden="true" />
         Docs
       </a>
-      {showOpenSource && (
-        <a href={AGLIT_SOURCE_REPO_URL} target="_blank" rel="noopener noreferrer" className="home-hero-action-button">
-          <SocialBrandIcon linkKey="github" />
-          GitHub
-        </a>
-      )}
       <a
         href={consolePending ? undefined : consoleHref}
         role="link"
