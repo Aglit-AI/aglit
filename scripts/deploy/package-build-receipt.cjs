@@ -105,16 +105,18 @@ function unpublishableCandidates(candidates,environment,newestPublished,current)
 // newer one go as soon as nothing has them open:
 // - Staging keeps its newest version.
 // - Production keeps its newest version and its two most recently built
-//   candidates (a newer build whose Staging check fails, or a backfill).
+//   candidates (a newer build whose Staging check fails, or a backfill), but
+//   none older than a Production release already published from this computer.
 // This build's own source is never retired.
 const byVersion=(a,b)=>a.built.version.localeCompare(b.built.version,'en',{numeric:true});
-function supersededCandidates(candidates,environment,current){
+function supersededCandidates(candidates,environment,current,newestPublished){
   if(!current)return [];
   const live=candidates.filter(c=>!c.orphaned),keep=new Set();
+  const released=c=>typeof newestPublished==='string'&&c.built.version.localeCompare(newestPublished,'en',{numeric:true})<0;
   const newest=live.slice().sort((a,b)=>byVersion(b,a)||b.modified-a.modified);
   if(newest.length)keep.add(newest[0]);
   if(environment?.environment!=='staging')for(const c of live.slice().sort((a,b)=>b.modified-a.modified).slice(0,2))keep.add(c);
-  return live.filter(c=>!keep.has(c)&&c.built.source!==current);
+  return live.filter(c=>(!keep.has(c)||released(c))&&c.built.source!==current);
 }
 function pendingSelectorBudget(sourceRoot,platform,environment,options={}) {
   const directory=path.join(sourceRoot,'.deploy-state'),suffix=(environment?'-'+environment.environment:'')+'-package.json';
@@ -172,7 +174,7 @@ function pendingSelectorBudget(sourceRoot,platform,environment,options={}) {
     }
     if(platform==='mac'&&process.platform==='darwin'){
       const allocation=require('./package-output-allocation.cjs');
-      for(const candidate of supersededCandidates(candidates,environment,current)){
+      for(const candidate of supersededCandidates(candidates,environment,current,newestPublished)){
         try{
           if(fs.existsSync(candidate.built.directory))allocation.assertOutputsIdle([path.dirname(candidate.built.directory)]);
           retireSupersededCandidate(directory,candidate,'A newer '+(environment?.environment||'production')+' Desktop candidate superseded this one, so its run no longer needs the payload. Rebuild this commit before promoting it.');
