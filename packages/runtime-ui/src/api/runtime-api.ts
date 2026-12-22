@@ -1672,6 +1672,16 @@ const repairRemoteSessionAuth = async (
   }
 
   const deviceId = getRemoteDeviceId();
+  if (!deviceId) {
+    // The bootstrap is bound to one computer and cannot be committed without it. Sent
+    // unnamed, the account server picks the last computer used, which may not be the one
+    // this page shows. Wait until the page has resolved its computer.
+    console.debug('[RuntimeAPI] Remote session auth repair skipped: no computer selected', {
+      reason,
+      path: sourcePath,
+    });
+    return false;
+  }
   const clientInstanceId = getRemoteSessionClientId();
   const repairBindingKey = getRepairBindingKey();
   const credentialSnapshot = `${getRemoteSessionId() ?? ''}\u0000${getRemoteSessionToken() ?? ''}`;

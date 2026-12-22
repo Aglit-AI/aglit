@@ -3223,6 +3223,11 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
       return;
     }
 
+    // The session is bound to one computer. Without it the request would reach
+    // whichever computer was used last, and its answer could never be committed.
+    if (!deviceId) {
+      throw new Error('Failed to establish remote session.');
+    }
     const clientInstanceId = getRemoteSessionClientId();
 
     console.log('[NewChatPage] ensureRemoteScopedSession:authenticate:start', {
