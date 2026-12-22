@@ -6765,6 +6765,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             onDeliveryFailure: () => {
               if (timing && existingSessionId) finishChatTiming(existingSessionId, 'unhealthy', 'message delivery failed');
               restoreAttachmentsAfterFailedSend();
+              // The text goes back to the input, so its local row must not stay in the transcript.
+              if (sendClientMessageId) {
+                const failedClientMessageId = sendClientMessageId;
+                clearTimeout(localOptimisticTextMessageTimersRef.current[failedClientMessageId]);
+                delete localOptimisticTextMessageTimersRef.current[failedClientMessageId];
+                setLocalOptimisticTextMessages(previous => previous.filter(entry =>
+                  entry.message.clientMessageId !== failedClientMessageId));
+              }
             },
           });
         }
