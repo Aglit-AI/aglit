@@ -1,6 +1,6 @@
 import {readOriginalGuestDisk,assertOriginalGuestDiskAdmin,resizeOriginalGuestFilesystem,shutdownOriginalGuestForResize,type OriginalGuestDiskTransport} from '../controller-support/customer-mac-guest-disk-growth';
 import {readCustomerMacStoreEnrollment} from './customer-mac-store-enrollment';
-import {readMacDiskGrowthState,queueOriginalMacDiskGrowth,applyPendingMacDiskGrowth,assertMacDiskGrowthSettled,completeMacDiskFilesystem,finalizeOriginalMacDiskGrowth,pendingMacDiskFilesystem} from '../controller-support/customer-mac-disk-growth';
+import {readMacDiskGrowthState,queueOriginalMacDiskGrowth,applyPendingMacDiskGrowth,assertMacDiskGrowthSettled,completeMacDiskFilesystem,finalizeOriginalMacDiskGrowth,pendingMacDiskFilesystem,settledMacDiskBackups,retireMacDiskGrowthBackups} from '../controller-support/customer-mac-disk-growth';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -58,6 +58,7 @@ export interface MacStoreConsumerDependencies {
 export class CustomerMacStoreConsumer {
   private readonly root:string;
   private diskOperation=false;
+  private retiringDiskBackups=false;
   get diskOperationPending(){return this.diskOperation}
   private readonly children=new Set<ChildProcess>();
   private cancellation=new AbortController();private closed=false;private busy=false;
@@ -341,8 +342,17 @@ export class CustomerMacStoreConsumer {
     }
     if(disk.pendingDiskGB||disk.diskGB<diskGB)throw Error(`Requested macOS VM disk size could not be verified (wanted ${diskGB} GB, have ${disk.diskGB} GB${disk.pendingDiskGB?`, ${disk.pendingDiskGB} GB pending`:''})${reason?`: ${reason}`:''}`);
   }
+  // Runs beside startup: a guest that is slow to answer must not delay or fail the start.
+  private retireDiskBackups(record:Readonly<MacStoreGuestRecord>){
+    const owner=this.diskOwner(record);if(this.retiringDiskBackups||record.state!=='enrolled'||!settledMacDiskBackups(owner).length)return;
+    this.retiringDiskBackups=true;
+    void (async()=>{const guest=await this.diskGuest(record);return retireMacDiskGrowthBackups({...owner,assertOriginal:()=>this.assertLive(record)},()=>readOriginalGuestDisk(guest))})()
+      .then(count=>{if(count)console.info(`[mac-vm] deleted ${count} disk resize recovery copies for ${record.vmId}`)},
+        error=>console.warn(`[mac-vm] disk resize recovery copy kept for ${record.vmId}: ${error instanceof Error?error.message:String(error)}`))
+      .finally(()=>{this.retiringDiskBackups=false});
+  }
   private async finishDiskGrowth(record:Readonly<MacStoreGuestRecord>){
-    const owner=this.diskOwner(record),operationId=pendingMacDiskFilesystem(owner);if(!operationId)return;
+    const owner=this.diskOwner(record),operationId=pendingMacDiskFilesystem(owner);if(!operationId){this.retireDiskBackups(record);return}
     if(this.diskOperation)throw denied();this.diskOperation=true;
     try{const guest=await this.diskGuest(record);this.deps.progress({vmId:record.vmId,phase:'Growing the Mac filesystem'});
       await completeMacDiskFilesystem({...owner,assertOriginal:()=>this.assertLive(record)},{observe:()=>readOriginalGuestDisk(guest),resize:(id,container,bytes)=>resizeOriginalGuestFilesystem(guest,id,container,bytes)});
