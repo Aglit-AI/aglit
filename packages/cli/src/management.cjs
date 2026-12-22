@@ -322,6 +322,24 @@ function rememberEmployees(configPath, known, rows) {
     fs.renameSync(temporary,file);
   } catch { /* A missing cache only makes the next failure message less specific. */ }
 }
+// One hidden chat per employee records this CLI's task follow-ups. Each follow-up used to
+// leave its own chat folder on the sending computer (hundreds on a busy one). The runtime
+// only uses that chat to record the tool call, so it is reused until it holds this many.
+const FOLLOW_UP_SOURCE_CHAT_USES = 100;
+function followUpSourceChatPath(configPath) { return require('node:path').join(require('node:path').dirname(configPath),'follow-up-source-chats.json'); }
+function readFollowUpSourceChats(configPath) {
+  try {
+    const value = JSON.parse(require('node:fs').readFileSync(followUpSourceChatPath(configPath),'utf8'));
+    return value?.version === 1 && value.chats && typeof value.chats === 'object' ? value.chats : {};
+  } catch { return {}; }
+}
+function rememberFollowUpSourceChat(configPath, chats, employee, sessionId, uses) {
+  try {
+    const fs = require('node:fs'), file = followUpSourceChatPath(configPath), temporary = file+'.'+process.pid+'.tmp';
+    fs.writeFileSync(temporary,JSON.stringify({version:1,chats:{...chats,[employee]:{sessionId,uses}}}),{mode:0o600});
+    fs.renameSync(temporary,file);
+  } catch { /* Without the record the next follow-up starts a new source chat, as before. */ }
+}
 async function resolveEmployeeDevice(call, configPath, target) {
   const known = readKnownEmployees(configPath), delays = [0,1500,4000];
   let roster, rows = [], attempts = 0;
@@ -461,9 +479,25 @@ async function managementCommand(configPath, control, command, argument, values,
       if (origin.success !== true || !origin.conversation) throw Error('Original caller-owned source chat is unavailable.');
       return;
     }
+    // A created task reports back into its own source chat, so only follow-ups share one.
+    const reusable = title === 'CLI task follow-up';
+    const chats = reusable ? readFollowUpSourceChats(configPath) : {};
+    const kept = Object.hasOwn(chats,employee) ? chats[employee] : undefined;
+    if (typeof kept?.sessionId === 'string' && /^[A-Za-z0-9-]{8,128}$/.test(kept.sessionId) &&
+        Number.isInteger(kept.uses) && kept.uses > 0 && kept.uses < FOLLOW_UP_SOURCE_CHAT_USES) {
+      // Read before sessionId is set, so the check itself is not recorded in the chat.
+      const origin = await call('p1_chat',{action:'get',employee_id:employee,session_id:kept.sessionId,
+        include_messages:false,include_tool_executions:false,include_full_tool_data:false}).catch(() => null);
+      if (origin?.success === true && origin.conversation?.id === kept.sessionId) {
+        sessionId = kept.sessionId;
+        rememberFollowUpSourceChat(configPath,chats,employee,sessionId,kept.uses + 1);
+        return;
+      }
+    }
     const session = await request({method:'POST',path:'/chats/init',body:{employeeId:employee,focus:false,context:title}});
     sessionId = id(session.sessionId,'source session');
     await call('p1_system',{action:'set_chat_title',title,createTask:false},10);
+    if (reusable) rememberFollowUpSourceChat(configPath,chats,employee,sessionId,1);
   }
 
   async function forwardHeldPipelineCommand() {

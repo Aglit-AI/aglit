@@ -45,6 +45,25 @@ async function startResidentController({ stateRoot, createSupervisor, adoptCandi
   let transition = Promise.resolve(), retiring = false;
   const resolveCurrent = () => current?.connection.connected() ? current.options : undefined;
   const status = () => ({ hostPid: process.pid, ...supervisor?.inspect() });
+  // A replaced host used to stay alive after closing its listener whenever any handle was
+  // left open: five hosts from retired runtimes ran for days on one computer and pinned
+  // their runtime folders. Once the successor is asked for, this process ends itself, but
+  // only when its own supervisor proves the worker closed without owners and has exited.
+  async function retire() {
+    let closeError;
+    try { await listener.close(); } catch (error) { closeError = error; }
+    const { phase, workerPid } = supervisor.inspect();
+    const runtime = /[\\/]runtimes[\\/](\d+\.\d+\.\d+)-/.exec(process.argv[1] || '')?.[1] || process.argv[1];
+    const identity = `pid=${process.pid}, runtime=${runtime}`;
+    if (closeError) console.warn(`[Pipelines] Retired resident controller could not close its listener (${identity}):`, closeError);
+    if (phase !== 'closed' || workerPid !== undefined) {
+      process.exitCode = 1;
+      console.warn(`[Pipelines] Retired resident controller stays alive: its worker still owns work (${identity}, phase=${phase}, workerPid=${workerPid})`);
+      return;
+    }
+    console.info(`[Pipelines] Resident controller exiting: a newer generation owns the controller and this host holds no lease, run or step (${identity})`);
+    process.exit(closeError ? 1 : 0);
+  }
 
   const listener = await listenForControllerClients({ stateRoot, dispatch: async (connection, method, args) => {
     if (retiring) throw Error('Pipeline host is retiring');
@@ -90,7 +109,7 @@ async function startResidentController({ stateRoot, createSupervisor, adoptCandi
           throw Error('Original Desktop Pipeline attachment required');
         if (await adoptCandidate(supervisor, args[0]) === 'replace-host') {
           retiring = true;
-          setImmediate(() => { void listener.close().catch(() => { process.exitCode = 1; }); });
+          setImmediate(() => { void retire(); });
         }
         return status();
       });
