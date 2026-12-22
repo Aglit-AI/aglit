@@ -1,7 +1,8 @@
+// Copyright (c) 2024-2026 Aglit AI, Inc. Licensed under the Aglit Enterprise License (ee/LICENSE).
 import { createHash } from 'node:crypto';
 import { createManagedDeviceRequestHeaders, readManagedDeviceIdentity } from '@aglit-ai/crypto/managed-device-request';
-import { readStoredSquadCreationScope } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
-import { getAppBaseUrl } from '../../config/remote-config';
+import { readStoredSquadCreationScope } from '../../../../packages/desktop-app/api/src/edition/host';
+import { getAppBaseUrl } from '../../../../packages/desktop-app/api/src/config/remote-config';
 
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 

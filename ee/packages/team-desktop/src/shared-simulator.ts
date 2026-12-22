@@ -1,10 +1,11 @@
+// Copyright (c) 2024-2026 Aglit AI, Inc. Licensed under the Aglit Enterprise License (ee/LICENSE).
 import fs from 'node:fs';
 import path from 'node:path';
 import { matchRoute, RuntimeApiEndpoint, type RuntimeApiEndpointType } from '@aglit-ai/types';
 import type { RegisteredDeviceDescriptor } from '@aglit-ai/types/device-registration';
-import { getRestrictedTeamRole, getVerifiedRemoteWorkerEmail } from '../routers/remote-worker-api-gate';
-import { getAuthenticatedRemoteChannel } from './remote-channel-principal';
-import type { RemoteAccessRequest } from './remote-api-access-security-middleware';
+import { getRestrictedTeamRole, getVerifiedRemoteWorkerEmail } from '../../../../packages/desktop-app/api/src/routers/remote-worker-api-gate';
+import { getAuthenticatedRemoteChannel } from '../../../../packages/desktop-app/api/src/middleware/remote-channel-principal';
+import type { RemoteAccessRequest } from '../../../../packages/desktop-app/api/src/middleware/remote-api-access-security-middleware';
 
 const MAX_SHARE_CONFIG_BYTES = 8192;
 const shareConfigByProfile = new Map<string, ReadonlySet<string>>();

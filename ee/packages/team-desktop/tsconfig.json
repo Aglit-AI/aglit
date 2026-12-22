@@ -1,0 +1,9 @@
+{
+  "extends": "../../../packages/desktop-app/api/tsconfig.typecheck.json",
+  "compilerOptions": {
+    "baseUrl": "../../../packages/desktop-app/api",
+    "rootDir": "../../..",
+    "tsBuildInfoFile": "../../../packages/desktop-app/.cache/tsc/ee-team-desktop.tsbuildinfo"
+  },
+  "include": ["src"]
+}

@@ -2,8 +2,10 @@
 
 The boundary between Aglit's core and the commercial [`ee/`](../../ee/README.md) packages.
 
-- **Core imports only this package.** No core file imports `ee/`, so the core
-  builds and runs as a complete single-person product with `ee/` deleted.
+- **Core imports only this package.** The core builds and runs as a complete
+  single-person product with `ee/` deleted. The desktop app has one optional
+  loader (`packages/desktop-app/api/src/edition/load.ts`) that starts the team
+  edition when the folder is present.
 - **Defaults are the free tier:** one person on up to five computers. Actions
   that need a second person return `403 {"error":"team_features_unavailable"}`.
 - **`ee/` entry points** call `registerEdition({ policy, extensions })` before

@@ -1,12 +1,13 @@
+// Copyright (c) 2024-2026 Aglit AI, Inc. Licensed under the Aglit Enterprise License (ee/LICENSE).
 import { signedManagedDeviceRequest } from '@aglit-ai/crypto/managed-device-request';
-import type { FileStorageManager } from '../core/file-storage-manager';
-import { getPublicApiBaseUrl } from '../../config/remote-config';
-import { readRemoteDeviceIdentity } from './remote-device-identity';
-import { approvedEnrollmentTeam } from './team-enrollment-state';
-import { personalDeviceEnrollmentTeam } from './personal-device-enrollment';
-import { teamRemovedMembersPath } from './team-enrollment-route';
-import type { RemoteSessionService } from './remote-session-service';
-import type { EnrollmentTeam } from './remote-client-enrollment';
+import type { FileStorageManager } from '../../../../packages/desktop-app/api/src/services/core/file-storage-manager';
+import { getPublicApiBaseUrl } from '../../../../packages/desktop-app/api/src/config/remote-config';
+import { readRemoteDeviceIdentity } from '../../../../packages/desktop-app/api/src/services/remote/remote-device-identity';
+import { approvedEnrollmentTeam } from '../../../../packages/desktop-app/api/src/services/remote/team-enrollment-state';
+import { personalDeviceEnrollmentTeam } from '../../../../packages/desktop-app/api/src/services/remote/personal-device-enrollment';
+import { teamRemovedMembersPath } from '../../../../packages/desktop-app/api/src/services/remote/team-enrollment-route';
+import type { RemoteSessionService } from '../../../../packages/desktop-app/api/src/services/remote/remote-session-service';
+import type { EnrollmentTeam } from '../../../../packages/desktop-app/api/src/services/remote/remote-client-enrollment';
 
 const namespace = 'security/team-member-removals';
 const cutoffNamespace = 'security/team-member-removal-cutoffs';

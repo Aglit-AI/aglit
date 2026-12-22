@@ -404,6 +404,11 @@ async function build() {
     if (mutableRuntimeImports.length)
       throw new Error('Shared runtime modules must be bundled into the selected generation');
     assertNoPrivateManagedData(mainBuild.metafile);
+    // A checkout with the team edition must ship it. Otherwise existing teams
+    // would lose invitations and member access without any build error.
+    if (!sourceApi && entryPoints.main && fs.existsSync(path.resolve(packageDir, '../../ee/packages/team-desktop/src/register.ts'))
+        && !Object.keys(mainBuild.metafile.inputs).some(file => file.replaceAll('\\', '/').endsWith('ee/packages/team-desktop/src/register.ts')))
+      throw new Error('The team edition is in this checkout but not in the Electron main bundle.');
     if (controlPlaneOnly) {
       // The supervisor pair is bundled together. Publish only their own files;
       // keep main, preload, renderer and API outputs intact. This compiles artifacts

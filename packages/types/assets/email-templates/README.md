@@ -22,7 +22,7 @@ The product uses Gmail for these transactional messages. Keep each message limit
 | Trigger | Content and source | Recipient |
 | --- | --- | --- |
 | Email sign-in request | Login code from `email-login-shared.ts` | Address entered for sign-in |
-| Team administrator invites a member | Current and legacy invitations from `team-welcome-email.ts` | Invited member |
+| Team administrator invites a member | Current and legacy invitations from `ee/packages/team-api/src/people/welcome-email.ts` | Invited member |
 | Demo or access request | Internal summary from `public-api-worker.ts` | Configured request inbox |
 | Task update or reply | Task HTML and plain text from `task-email-relay-service.ts` | Requested notification recipient or inbound thread |
 | Android pipeline failure | Failure alert from `android-pipeline-failure-email.ts` | Owner who enabled alerts |

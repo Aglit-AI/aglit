@@ -2,7 +2,8 @@ import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/install
 import { customerGuestConsoleReceipt } from '../sdk/customer-guest-console-principal';
 import { isAuthenticatedLocalSdkRequest } from '../sdk/local-sdk-authorization';
 import { getAuthenticatedRemoteChannel } from '../../middleware/remote-channel-principal';
-import { admitRestrictedTeamReadToolRequest } from './restricted-team-tool-request';
+import { desktopTeamExtension, teamUnavailableBody } from '../../edition';
+import { getRestrictedTeamRole } from '../../routers/remote-worker-api-gate';
 import { isDesktopRendererRequest } from '../../utils/desktop-renderer-request';
 import type { RemoteAccessRequest } from '../../middleware/remote-api-access-security-middleware';
 import { Request, Response } from 'express';
@@ -75,7 +76,11 @@ export async function executeEmployeeTool(this: ToolExecutionRequestContext, req
     let requestedChatTitle: string | null = null;
     let tool: ProviderTool | null | undefined;
 
-    if (!admitRestrictedTeamReadToolRequest(req, res)) return res;
+    if (getRestrictedTeamRole(req)) {
+      const extension = desktopTeamExtension();
+      if (!extension) return res.status(403).json(teamUnavailableBody);
+      if (!extension.admitRestrictedTeamReadToolRequest(req, res)) return res;
+    }
 
     // Extract _meta at function scope so it's accessible in catch block
     const _meta: AglitToolRequestMeta = (req.body as any)?._meta ?? {};

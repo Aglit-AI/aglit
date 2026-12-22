@@ -1,3 +1,4 @@
+import { loadTeamEdition } from './edition/load';
 import { resolveAuthenticatedMessageAuthor } from './services/chat/authenticated-message-author';
 import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { createCustomerGuestConsoleRouter } from './routers/customer-guest-console-router';
@@ -507,6 +508,7 @@ export interface RemoteAccessServerConfig {
  * Create and configure the remote access Express server
  */
 export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {}): Application {
+  loadTeamEdition();
   const app = express();
   // Keep the signed bytes even when empty: a JSON-typed bodiless DELETE parses to `{}`.
   const captureRawBody = (req: express.Request, _res: express.Response, buf: Buffer): void => {

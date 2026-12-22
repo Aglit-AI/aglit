@@ -1,9 +1,10 @@
+// Copyright (c) 2024-2026 Aglit AI, Inc. Licensed under the Aglit Enterprise License (ee/LICENSE).
 import { signedManagedDeviceRequest } from '@aglit-ai/crypto/managed-device-request';
 import { DEFAULT_INVITE_ROLE, isTeamInviteLinkRole } from '@aglit-ai/types';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
-import { getPublicApiBaseUrl } from '../../config/remote-config';
-import type { FileStorageManager } from '../core/file-storage-manager';
-import { readRemoteDeviceIdentity } from './remote-device-identity';
+import { getPublicApiBaseUrl } from '../../../../packages/desktop-app/api/src/config/remote-config';
+import type { FileStorageManager } from '../../../../packages/desktop-app/api/src/services/core/file-storage-manager';
+import { readRemoteDeviceIdentity } from '../../../../packages/desktop-app/api/src/services/remote/remote-device-identity';
 
 type Policy = components['schemas']['TeamInviteLinkPolicy'];
 const ledger = 'security/team-security';

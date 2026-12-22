@@ -1653,14 +1653,6 @@ const routes = [
     "sdkSecured": false
   },
   {
-    "operationId": "prepareInvitationConversation",
-    "method": "POST",
-    "expressPath": "/invitation-conversations",
-    "params": [],
-    "nativeMainOnly": false,
-    "sdkSecured": false
-  },
-  {
     "operationId": "getEncryptedNotificationAsset",
     "method": "GET",
     "expressPath": "/notification-assets/:assetId",

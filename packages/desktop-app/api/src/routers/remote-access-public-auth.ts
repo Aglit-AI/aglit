@@ -7,7 +7,7 @@ import { issueClientEnrollment, refreshClientEnrollmentRoster, verifyEnrollmentR
 import { currentEnrollmentTeam } from '../services/remote/team-enrollment-trust';
 import { personalDeviceEnrollmentTeam } from '../services/remote/personal-device-enrollment';
 import { EnrollmentRosterCoolingDown, EnrollmentRosterRestoreGate } from '../services/remote/enrollment-roster-restore-gate';
-import { enrollmentPredatesRemoval, reconcileRemovedTeamMembers } from '../services/remote/team-member-removal';
+import { desktopTeamExtension, TEAM_UNAVAILABLE_MESSAGE } from '../edition';
 import { broadcastClientKeyRevocation } from '../services/remote/device-trust-revocation';
 import { Response } from 'express';
 import { createHash } from 'node:crypto';
@@ -675,6 +675,13 @@ async function isCurrentEmailAllowed(
   return check;
 }
 
+/** Another person can only sign in here with the team edition, which ends sessions after a removal. */
+const requireTeamExtension = () => {
+  const extension = desktopTeamExtension();
+  if (!extension) throw new Error(TEAM_UNAVAILABLE_MESSAGE);
+  return extension;
+};
+
 const handleDeviceRemoteRouteAuthState = async (
   req: RemoteAccessRequest,
   res: Response
@@ -989,7 +996,7 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
       const approvedTeam = await approvedEnrollmentTeam(storage) ?? await personalDeviceEnrollmentTeam(storage, deviceId);
       if (approvedTeam?.account && approvedTeam.account.trim().toLowerCase() !== trustedOAuthEmail) {
         stage = 'team_removal';
-        await reconcileRemovedTeamMembers(storage, deviceId, service, approvedTeam);
+        await requireTeamExtension().reconcileRemovedTeamMembers(storage, deviceId, service, approvedTeam);
         // The original approval can predate a restored session. Recheck the stored
         // grant after applying cutoffs, before issuing any renewed certificate.
         if (!await service.getSessionById(session.sessionId))
@@ -1105,10 +1112,10 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
         const roster = team.account ? team : await approvedEnrollmentTeam(rosterStorage);
         if (!roster?.account || roster.teamId !== team.teamId) throw new Error('Enrollment team changed');
         if (roster.account.trim().toLowerCase() !== trustedOAuthEmail)
-          await reconcileRemovedTeamMembers(rosterStorage, deviceId, getRemoteSessionService(), roster);
+          await requireTeamExtension().reconcileRemovedTeamMembers(rosterStorage, deviceId, getRemoteSessionService(), roster);
       }
       const removedSinceApproval = team !== null && team.account !== trustedOAuthEmail &&
-        await enrollmentPredatesRemoval(getStorageManager(), team.teamId, trustedOAuthEmail, certificate.issuedAt);
+        await desktopTeamExtension()?.enrollmentPredatesRemoval(getStorageManager(), team.teamId, trustedOAuthEmail, certificate.issuedAt);
       unavailableOnError = false;
       if (!accountAllowed || removedSinceApproval) throw new Error('Enrollment account denied');
 

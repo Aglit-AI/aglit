@@ -6,6 +6,7 @@ const APPLICATION_ROOTS = [
   'packages/runtime-ui/', 'packages/desktop-app/src/', 'packages/desktop-app/api/src/',
   'packages/desktop-app/electron/', 'packages/types/schema/', 'packages/types/src/',
   'packages/sdk/src/', 'packages/crypto/src/', 'packages/public-api-client/src/',
+  'packages/edition-spi/', 'ee/packages/',
   'packages/shared-ui/src/', 'packages/root-workspace/src/', 'packages/default-workspace/src/',
 ];
 // Measured in the 17471 compiled native supervisor/entry closure. These are

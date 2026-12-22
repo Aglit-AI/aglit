@@ -86,11 +86,6 @@ x-aglit-browser-routes:
     queryParams: [employeeId, sessionId, deviceId]
 components:
   securitySchemes:
-    invitationWorkerSignature:
-      type: apiKey
-      in: header
-      name: x-aglit-worker-identity-signature
-      description: Private public-worker signature binding the authenticated approver, method, path, nonce, timestamp and complete approved reservation body. Generic user proxy signing is prohibited for this route.
     employeeDeviceSignature:
       type: apiKey
       in: header
@@ -616,72 +611,6 @@ paths:
         '401': { description: Authenticated encrypted viewer session required }
         '403': { description: Account-bound viewer session required }
         '503': { description: Recipient persistence unavailable }
-  /invitation-conversations:
-    post:
-      operationId: prepareInvitationConversation
-      summary: Private approved invitation conversation bootstrap and persisted readback
-      security:
-        - invitationWorkerSignature: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              required:
-                [
-                  action,
-                  companyId,
-                  teamId,
-                  recipientEmail,
-                  deviceId,
-                  employeeId,
-                  sessionId,
-                  invitationId,
-                  inviterEmail,
-                  inviterName,
-                  welcome,
-                ]
-              properties:
-                action: { type: string, enum: [read, prepare] }
-                companyId: { type: string }
-                teamId: { type: string }
-                recipientEmail: { type: string, format: email }
-                deviceId: { type: string }
-                employeeId: { type: string }
-                sessionId: { type: string, format: uuid }
-                invitationId: { type: string, format: uuid }
-                inviterEmail: { type: string, format: email }
-                inviterName: { type: string, maxLength: 120 }
-                welcome: { type: string, minLength: 1, maxLength: 10000 }
-      responses:
-        '200':
-          description: Persisted canonical conversation readback, or null before preparation
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [conversation]
-                properties:
-                  conversation:
-                    type: [object, 'null']
-                    properties:
-                      companyId: { type: string }
-                      teamId: { type: string }
-                      recipientEmail: { type: string }
-                      deviceId: { type: string }
-                      employeeId: { type: string }
-                      sessionId: { type: string }
-                      taskId: { type: string }
-                      ticketId: { type: string }
-                      welcomeClientMessageId: { type: string }
-                      welcomeReady: { type: boolean }
-        '400': { description: Invalid or unknown inputs }
-        '401': { description: Authentication required }
-        '403': { description: Approved private worker signature or canonical target required }
-        '409': { description: Conflicting persisted conversation }
-        '503': { description: Runtime persistence unavailable }
   /assets/read:
     $ref: runtime-api.openapi.yaml#/paths/~1assets~1read
 

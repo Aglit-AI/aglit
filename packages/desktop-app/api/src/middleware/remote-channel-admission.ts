@@ -1,7 +1,7 @@
 import { authenticateAccountFolderExchange } from './account-folder-sync-auth';
 import { authenticateNativePipelineChannel } from './native-pipeline-channel-auth';
 import { authenticateTeamEnrollmentBroadcast } from './team-enrollment-broadcast-auth';
-import { serveTeamModelPoolDispatch } from './team-model-pool-host';
+import { desktopTeamExtension } from '../edition';
 import type { NextFunction, Request, Response } from 'express';
 import { getAuthenticatedRemoteChannel } from './remote-channel-principal';
 import { requireTwoFactorSession } from '../routers/remote-access-two-factor-middleware';
@@ -22,7 +22,7 @@ export async function authenticateManagedDeviceChannel(
 ): Promise<boolean> {
   if (getAuthenticatedRemoteChannel(req)?.kind === 'managed-device') return true;
   // Aglit Account Pool: a Worker-signed team-v1 dispatch, served and answered in full here.
-  if (await serveTeamModelPoolDispatch(req, res)) return true;
+  if (await desktopTeamExtension()?.serveTeamModelPoolDispatch(req, res)) return true;
   if (await authenticateAccountFolderExchange(req, res)) return true;
   if (await authenticateTeamEnrollmentBroadcast(req, res)) return true;
   if (!(await authenticateNativePipelineChannel(req, res))) return false;

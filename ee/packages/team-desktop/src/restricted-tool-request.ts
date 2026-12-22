@@ -1,5 +1,6 @@
+// Copyright (c) 2024-2026 Aglit AI, Inc. Licensed under the Aglit Enterprise License (ee/LICENSE).
 import type { Request, Response } from 'express';
-import { getRestrictedTeamRole } from '../../routers/remote-worker-api-gate';
+import { getRestrictedTeamRole } from '../../../../packages/desktop-app/api/src/routers/remote-worker-api-gate';
 
 const READ_ACTIONS: Readonly<Record<string, readonly string[]>> = {
   p1_chat: ['get', 'list', 'search', 'list_pending_requests'],

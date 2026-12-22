@@ -1,12 +1,13 @@
+// Copyright (c) 2024-2026 Aglit AI, Inc. Licensed under the Aglit Enterprise License (ee/LICENSE).
 import type { Request, Response } from 'express';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import { container } from 'tsyringe';
-import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
-import { FileStorageManager } from '../services/core/file-storage-manager';
-import { RemoteRequestReplayGuard } from '../services/remote/remote-request-replay-guard';
-import { verifyWorkerIdentitySignature } from '../utils/remote-worker-identity';
+import { getLocalSessionDeviceId, loadCodexModelCatalog } from '../../../../packages/desktop-app/api/src/edition/host';
+import { FileStorageManager } from '../../../../packages/desktop-app/api/src/services/core/file-storage-manager';
+import { RemoteRequestReplayGuard } from '../../../../packages/desktop-app/api/src/services/remote/remote-request-replay-guard';
+import { verifyWorkerIdentitySignature } from '../../../../packages/desktop-app/api/src/utils/remote-worker-identity';
 
 /**
  * Aglit Account Pool host. The account server derives the requesting computer's team from
@@ -203,7 +204,7 @@ export async function serveTeamModelPoolDispatch(req: Request, res: Response): P
     try {
       const body = JSON.parse(raw.toString('utf8'));
       if (body?.catalog === 'hosted' && Object.keys(body).length === 1) {
-        const { userModelConnections } = await import('../services/provider/user-model-connections');
+        const { userModelConnections } = await import('../../../../packages/desktop-app/api/src/services/provider/user-model-connections');
         const service = await boundedRead(() => userModelConnections(storage));
         const pool = await boundedRead(() => service.hostedPool(hosting.connectionId));
         const models = pool.models.filter(model => /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(model.id))
@@ -223,8 +224,8 @@ export async function serveTeamModelPoolDispatch(req: Request, res: Response): P
           body.client_version !== undefined && (typeof body.client_version !== 'string' ||
             !/^[A-Za-z0-9.+_-]{1,80}$/.test(body.client_version)))
         return deny(res, 400, 'team_pool_request_invalid', 'Invalid team pool catalog request.');
-      const { userModelConnections } = await import('../services/provider/user-model-connections');
-      const { readCodexBackendModelCatalog } = await import('@aglit-ai/runtime-api/provider/codex-model-catalog');
+      const { userModelConnections } = await import('../../../../packages/desktop-app/api/src/services/provider/user-model-connections');
+      const { readCodexBackendModelCatalog } = await loadCodexModelCatalog();
       const service = await boundedRead(() => userModelConnections(storage));
       const credential = await boundedRead(() => service.accessCredential(body.models[0], hosting.connectionId, nonce));
       if (credential.provider !== 'codex' || credential.baseUrl !== 'https://chatgpt.com/backend-api/codex' ||
@@ -283,7 +284,7 @@ export async function serveTeamModelPoolDispatch(req: Request, res: Response): P
   let body: Record<string, unknown>;
   try {
     body = JSON.parse(raw.toString('utf8'));
-    const { validateNativeModelResponse } = await import('../routers/model-connections-router');
+    const { validateNativeModelResponse } = await import('../../../../packages/desktop-app/api/src/routers/model-connections-router');
     const { connection_id: _ignored, team_id: _team, ...request } = body;
     validateNativeModelResponse(request);
     if ((request.metadata as { aglit_protocol?: string } | undefined)?.aglit_protocol === 'anthropic-messages' &&
@@ -296,10 +297,10 @@ export async function serveTeamModelPoolDispatch(req: Request, res: Response): P
   const cancellation = new AbortController();
   const close = () => { if (!res.writableEnded) cancellation.abort(); };
   res.once('close', close);
-  let result: Awaited<ReturnType<Awaited<ReturnType<typeof import('../services/provider/user-model-connections').userModelConnections>>['dispatch']>> | undefined;
+  let result: Awaited<ReturnType<Awaited<ReturnType<typeof import('../../../../packages/desktop-app/api/src/services/provider/user-model-connections').userModelConnections>>['dispatch']>> | undefined;
   try {
-    const { prepareSelectedUserModelConnection } = await import('../services/provider/model-connection-broker');
-    const { userModelConnections } = await import('../services/provider/user-model-connections');
+    const { prepareSelectedUserModelConnection } = await import('../../../../packages/desktop-app/api/src/services/provider/model-connection-broker');
+    const { userModelConnections } = await import('../../../../packages/desktop-app/api/src/services/provider/user-model-connections');
     await prepareSelectedUserModelConnection(storage);
     const service = await userModelConnections(storage);
     result = hosting.connectionId.startsWith('local:team-pool:')
@@ -332,7 +333,7 @@ export async function serveTeamModelPoolDispatch(req: Request, res: Response): P
       // No pool account can run this model now (usage limit reached or signed out). Name the
       // model and, when known, the reset, so the requester stops retrying and can switch model.
       const model = typeof body.model === 'string' ? body.model : 'this model';
-      const { earliestExhaustedCodexQuotaReset } = await import('../../../electron/codex-account-quota');
+      const { earliestExhaustedCodexQuotaReset } = await import('../../../../packages/desktop-app/electron/codex-account-quota');
       const resetAt = /^gpt-/.test(model) ? earliestExhaustedCodexQuotaReset() : undefined;
       if (resetAt !== undefined && !res.headersSent) res.setHeader('Retry-After', String(Math.ceil((resetAt - Date.now()) / 1000)));
       deny(res, 429, 'team_pool_model_exhausted', 'Every Aglit Account Pool account that can run ' + model +

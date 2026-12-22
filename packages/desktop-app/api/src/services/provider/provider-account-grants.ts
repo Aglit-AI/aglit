@@ -13,6 +13,7 @@ import { approvedEnrollmentTeam } from '../remote/team-enrollment-state';
 import { readPrivateDriveRecord, writePrivateDriveRecord } from '../devices/aglit-project-drive.cjs';
 import { currentModelOwner } from './user-model-connections';
 import { createBearerAuthHeaders, createDesktopPublicApiClient } from '../../utils/public-api-client';
+import { desktopTeamExtension } from '../../edition';
 
 const route = '/remote-access/api/models/provider-accounts/sync';
 const leaseMs = 10 * 60_000;
@@ -155,7 +156,7 @@ export async function syncProviderGrants(storage: FileStorageManager, owner: Own
   const scope = replicaScope(owner,peer.device_id,peer.identity_fingerprint,identity.fingerprint,teamId);
   const opened = openManagedDeviceEnvelope(envelope,identity.key.export({type:'pkcs8',format:'pem'}).toString(),{method:'POST',path:route});
   const payload = opened.payload as GrantPayload;
-  if(payload?.team!==teamId || !payload?.owner || (!approved && payload.owner!==owner.ownerId) ||
+  if(payload?.team!==teamId || !payload?.owner || (payload.owner!==owner.ownerId && !(approved && desktopTeamExtension())) ||
     !Array.isArray(payload.accounts) || payload.accounts.length>128 || payload.accounts.some(account => account.binding.ownerId !== payload.owner))throw denied();
   const catalog = projectCatalog(payload.catalog);
   const projection: LocalProjection = {packet,...(teamId ? {catalog,enrollment:approved?.requestId ?? null} : {}),accounts:payload.accounts.map(({id,binding})=>({
@@ -221,7 +222,7 @@ export async function localGrantedCredential(storage: FileStorageManager, owner:
   const opened = openManagedDeviceEnvelope(packet.envelope,grant.identity.key.export({type:'pkcs8',format:'pem'}).toString(),{method:'POST',path:route});
   const payload = opened.payload as GrantPayload;
   const binding = payload.accounts.find(row=>row.id===account)?.binding;
-  if(payload.team!==teamId || (!teamId && payload.owner!==owner.ownerId) || !binding || binding.ownerId!==payload.owner ||
+  if(payload.team!==teamId || (payload.owner!==owner.ownerId && !(teamId && desktopTeamExtension())) || !binding || binding.ownerId!==payload.owner ||
     !binding.models.some(entry=>entry.id===model))throw denied();
   const expiresAt = Math.min(packet.expiresAt,binding.expiresAt??Infinity);
   await assertOwner();

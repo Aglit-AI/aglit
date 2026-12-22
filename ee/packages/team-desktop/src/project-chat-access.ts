@@ -1,9 +1,10 @@
-import type { FileStorageManager } from '../core/file-storage-manager';
-import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
-import { checkTeamEmailAccess } from '../auth/team-email-access';
-import { resolveProjectDirectory } from '../chat/project-directory';
-import { currentEnrollmentTeam } from '../remote/team-enrollment-trust';
-import { findSyncedProjectForDirectory } from './task-reassignment-project';
+// Copyright (c) 2024-2026 Aglit AI, Inc. Licensed under the Aglit Enterprise License (ee/LICENSE).
+import type { FileStorageManager } from '../../../../packages/desktop-app/api/src/services/core/file-storage-manager';
+import { getLocalSessionDeviceId } from '../../../../packages/desktop-app/api/src/edition/host';
+import { checkTeamEmailAccess } from '../../../../packages/desktop-app/api/src/services/auth/team-email-access';
+import { resolveProjectDirectory } from '../../../../packages/desktop-app/api/src/services/chat/project-directory';
+import { currentEnrollmentTeam } from '../../../../packages/desktop-app/api/src/services/remote/team-enrollment-trust';
+import { findSyncedProjectForDirectory } from '../../../../packages/desktop-app/api/src/services/devices/task-reassignment-project';
 
 /** The folder a team member (not the computer owner) may start a chat in, or null.
  * Folder: the realpath of the request (symlinks and .. resolved) must lie inside an enabled

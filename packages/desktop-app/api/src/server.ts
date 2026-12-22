@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { loadTeamEdition } from './edition/load';
 import { createLocalModelConnectionsRouter } from './routers/local-model-connections-router';
 import { createFolderSyncCatalogRouter } from './routers/folder-sync-catalog-router';
 import { createCustomerGuestConsoleRouter } from './routers/customer-guest-console-router';
@@ -319,6 +320,7 @@ export async function createApp(
   services: BootstrapResult,
   options: { hotSwap?: RouterHotSwap } = {}
 ): Promise<Express> {
+  loadTeamEdition();
   const app = express();
   if (!processErrorLoggingInstalled) {
     processErrorLoggingInstalled = true;
