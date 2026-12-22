@@ -1,5 +1,0 @@
-#!/usr/bin/env sh
-
-# Keep pre-push lightweight. CI runs full checks.
-exit 0
-

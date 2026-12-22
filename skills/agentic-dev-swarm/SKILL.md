@@ -50,7 +50,7 @@ For coding work add a todo to checkpoint the owned changes on `dev-swarm` and
 verify the commit in the rolling PR. Include a `Guide: stable-key | Feature or fix`
 line in the commit body, after the subject's blank line. Follow it with a short
 review overview and `* repo/relative/path` entries with two-space-indented
-summaries. Keep lines within the commitlint limits. Reuse the exact key and title
+summaries. Reuse the exact key and title
 on follow-up commits in the same chapter; repeat only summaries that changed.
 Write the guide before submitting the PR so Code can read it from git without
 running another model. Keep proof and chat links in the standard PR proof comment.

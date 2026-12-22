@@ -1,6 +1,0 @@
-#!/usr/bin/env sh
-. "$(dirname -- "$0")/_/husky.sh"
-
-# Runs after `git pull --rebase` / rebases. Keep env bundles in sync with the repo state.
-node scripts/dev/env-manager.js download dev
-
