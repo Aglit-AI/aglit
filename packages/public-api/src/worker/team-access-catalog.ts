@@ -7,6 +7,7 @@ import { countRequestCall, forgetRequestDeviceTeams, readRequestDeviceCheck, rem
 import { heldChannelRead } from './remote-access/channel-session-hold';
 import { MAX_ENROLLMENT_CHECK_BATCH, type EnrollmentIdentityLookup } from './team-access-catalog-shared';
 import type { TeamDefinition } from './team-access-catalog-shared';
+import { publishAccountRevision, type NotificationEventEnv } from './notification-event-state';
 export type { TeamDefinition } from './team-access-catalog-shared';
 
 function accountDirectoryStub(env: TeamAccessEnv) {
@@ -18,6 +19,25 @@ function accountDirectoryStub(env: TeamAccessEnv) {
 // Lookups that change nothing. Inside one device-channel socket their answers are reused
 // for a few seconds (see channel-session-hold); everywhere else they are read fresh.
 const DIRECTORY_READS = new Set(['device', 'email', 'get', 'list']);
+// Lookups and sign-in bookkeeping that never change which computers a team holds.
+// A computer repeats its own registration whenever it refreshes presence; the registration
+// route announces the ones that really add a computer.
+const DIRECTORY_QUIET = new Set([...DIRECTORY_READS, 'get_default', 'login_personal', 'index_members', 'invitation',
+  'register_personal', 'migrate_personal']);
+
+/** Computers keep their team roster until told it changed, so every change to a team is
+ * announced on the account stream of each account with a computer in it. Best effort: a
+ * computer that misses a notice re-reads when its stream reconnects on a newer revision. */
+export async function announceTeamChange(env: TeamAccessEnv, teams: readonly Pick<TeamDefinition, 'ownerUserId' | 'enrollmentOwners'>[],
+  alsoUserId?: string): Promise<void> {
+  const accounts = new Set<string>(alsoUserId ? [alsoUserId] : []);
+  for (const team of teams) {
+    if (team.ownerUserId) accounts.add(team.ownerUserId);
+    for (const owner of Object.values(team.enrollmentOwners ?? {})) accounts.add(owner);
+  }
+  await Promise.all([...accounts].slice(0, 200).map(userId =>
+    publishAccountRevision(env as NotificationEventEnv, userId, 'devices')));
+}
 export async function accountTeamDirectory(env: TeamAccessEnv, operation: TeamDirectoryOperation) {
   const directory = accountDirectoryStub(env);
   const call = () => { countRequestCall('TEAM_DIRECTORY/' + operation.action); return directory.directory(operation); };
@@ -28,6 +48,8 @@ export async function accountTeamDirectory(env: TeamAccessEnv, operation: TeamDi
     : await heldChannelRead('directory\n' + JSON.stringify(operation),
       async () => await call()) as Awaited<ReturnType<typeof directory.directory>>;
   if (!Array.isArray(teams) || teams.length > 100) throw Error('Account team directory limit exceeded');
+  if (!DIRECTORY_QUIET.has(operation.action))
+    await announceTeamChange(env, teams, (operation as { actor?: TeamDirectoryActor }).actor?.userId);
   return teams;
 }
 export async function computerTransferDirectory(env: TeamAccessEnv, operation: TransferDirectoryOperation): Promise<TransferDirectoryResult> {

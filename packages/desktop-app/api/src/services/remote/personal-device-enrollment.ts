@@ -3,7 +3,7 @@ import type { FileStorageManager } from '../core/file-storage-manager';
 import { currentModelOwner } from '../provider/user-model-connections';
 import { createDesktopPublicApiClient, createBearerAuthHeaders } from '../../utils/public-api-client';
 import { readRemoteDeviceIdentity } from './remote-device-identity';
-import { followAccountRevisions } from './account-notification-revisions';
+import { accountDevicesWatch, followAccountRevisions } from './account-notification-revisions';
 import type { EnrollmentTeam } from './remote-client-enrollment';
 
 export type EnrolledAccountDevice = {
@@ -19,7 +19,9 @@ export type EnrolledAccountDevice = {
 
 
 type RosterOwner = Awaited<ReturnType<typeof currentModelOwner>>;
-type PendingRoster = { scope: string; devices: Promise<EnrolledAccountDevice[]>; expiresAt: number; completedAt?: number };
+type PendingRoster = { scope: string; devices: Promise<EnrolledAccountDevice[]>; expiresAt: number; completedAt?: number;
+  /** The account stream was connected at this devices epoch when the read started. */
+  epoch?: number };
 // Model sync, employee tools and folder transfers read this roster for every
 // private-device channel step. It is read once and kept until it changes: the
 // account notice stream (devices_changed, a reconnect's devices_ready, a new
@@ -29,6 +31,11 @@ type PendingRoster = { scope: string; devices: Promise<EnrolledAccountDevice[]>;
 // refreshOnce and invalidateAccountDeviceRoster force a new read, and failures
 // are never reused.
 const ROSTER_REUSE_MS = 60_000;
+// The server now announces every team and computer change on the account stream. A roster
+// read while that stream is connected stays current until its devices revision moves, so
+// it is kept that long instead of being refetched every minute; this cap only bounds a
+// notice the server failed to send.
+const ANNOUNCED_ROSTER_REUSE_MS = 10 * 60_000;
 // Several checks force a refresh at once (health monitor, team admission, a key
 // mismatch retry). A read that finished this recently already answers them; the
 // server shares one roster snapshot per account for 30 s anyway.
@@ -77,7 +84,12 @@ function followRosterChanges(storage: FileStorageManager): void {
   if (rosterFollowers.has(storage)) return;
   rosterFollowers.add(storage);
   // Shares this computer's one account event stream (folder sync already follows it).
+  let devicesRevision: number | undefined;
   followAccountRevisions(storage, notice => {
+    // A reconnect repeats the current revision; only a new one means the list changed.
+    if (notice.revision?.topic === 'devices' && notice.revision.revision === devicesRevision) return;
+    if (notice.revision?.topic === 'devices') devicesRevision = notice.revision.revision;
+    if (!notice.revision) devicesRevision = undefined;
     if (!notice.revision || notice.revision.topic === 'devices') invalidateAccountDeviceRoster();
   });
 }
@@ -99,12 +111,15 @@ export async function readEnrolledAccountDevices(storage: FileStorageManager, si
   const view = options.view ?? 'full';
   const url = rosterUrl(view), scope = rosterScope(storage, owner, url);
   const pendingRoster = pendingRosters.get(view);
-  let entry = pendingRoster?.scope === scope && pendingRoster.expiresAt > Date.now() &&
+  const watch = accountDevicesWatch(storage);
+  const announced = (roster: PendingRoster) => watch.live && roster.epoch === watch.epoch &&
+    roster.completedAt !== undefined && Date.now() - roster.completedAt < ANNOUNCED_ROSTER_REUSE_MS;
+  let entry = pendingRoster?.scope === scope && (pendingRoster.expiresAt > Date.now() || announced(pendingRoster)) &&
     !(options.refreshOnce && pendingRoster.expiresAt !== Number.POSITIVE_INFINITY &&
       Date.now() - (pendingRoster.completedAt ?? 0) >= FORCED_REFRESH_REUSE_MS) ? pendingRoster : undefined;
   if (!entry) {
     const devices = fetchEnrolledAccountDevices(storage, owner, url, scope, view);
-    entry = { scope, devices, expiresAt: Number.POSITIVE_INFINITY };
+    entry = { scope, devices, expiresAt: Number.POSITIVE_INFINITY, ...(watch.live ? { epoch: watch.epoch } : {}) };
     pendingRosters.set(view, entry);
     const admitted = entry;
     // Reuse starts when the read completes; a failed read leaves at once.
