@@ -199,6 +199,15 @@ it, for example, to check the Chrome version on all your computers. Gemini
 CLI, Grok and any other agent can read the same skill at
 <https://aglit.ai/skill.md>.
 
+To add the skill yourself, without running setup, use the
+[skills](https://github.com/vercel-labs/skills) installer:
+
+```sh
+npx skills add Aglit-AI/aglit-skill
+```
+
+The skill's source is at <https://github.com/Aglit-AI/aglit-skill>.
+
 ### Self-host on your tailnet
 
 Run your own self-hosted Aglit server inside your [Tailscale](https://tailscale.com)
