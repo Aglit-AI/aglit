@@ -19,7 +19,7 @@ contributions. There is no bot: a maintainer checks for your line before
 merging.
 
 We use a CLA rather than a Developer Certificate of Origin because Aglit
-offers the code under several licenses (Aglit License, Apache-2.0 and the Aglit
+offers the code under several licenses (AGPL-3.0, Apache-2.0 and the Aglit
 Enterprise License) and must be able to relicense contributions. You keep the
 copyright in your work.
 
@@ -27,7 +27,7 @@ copyright in your work.
 
 | Path | License |
 | --- | --- |
-| Everything not listed below (the core) | Aglit License |
+| Everything not listed below (the core) | AGPL-3.0-only |
 | `packages/cli`, `packages/sdk`, `packages/types`, `packages/crypto`, `packages/public-api-client` | Apache-2.0 |
 | `ee/` (team features: seats, invites, team management, roles) | Aglit Enterprise License |
 

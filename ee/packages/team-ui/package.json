@@ -1,0 +1,10 @@
+{
+  "name": "@aglit-ai/ee-team-ui",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Shared UI half of Aglit's team features: people, roles, squads and invitations.",
+  "license": "SEE LICENSE IN ../../LICENSE",
+  "scripts": {
+    "type-check": "node ../../../node_modules/typescript/bin/tsc -p tsconfig.json"
+  }
+}

@@ -34,7 +34,7 @@ import {
 } from './utils/seoLocalization';
 
 const CustomerHostConsolePage=lazy(()=>import('./pages/CustomerHostConsolePage'));
-const TeamInvitationPage = lazy(() => import('../../runtime-ui/src/components/settings/TeamInvitationPage').then(module => ({ default: module.TeamInvitationPage })));
+const TeamInvitationPage = lazy(() => import('../../runtime-ui/src/edition/InvitationRoute'));
 
 const BlogIndexPage = lazy(() =>
   import('./pages/BlogIndexPage').then(module => ({ default: module.BlogIndexPage }))

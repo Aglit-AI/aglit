@@ -3,6 +3,7 @@ import type { components } from '@aglit-ai/types/generated/public-api-types';
 import type { RegisteredDeviceDescriptor } from '@aglit-ai/types/device-registration';
 import { editionExtension, TEAM_FEATURES_UNAVAILABLE } from '../../../../edition-spi/index.js';
 import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
+import type { ChatHistoryService } from '../services/chat/chat-history-service';
 import type { FileStorageManager } from '../services/core/file-storage-manager';
 import type { EnrollmentTeam } from '../services/remote/remote-client-enrollment';
 import type { RemoteSessionService } from '../services/remote/remote-session-service';
@@ -34,6 +35,9 @@ export type DesktopTeamExtension = {
     isShared(device: RegisteredDeviceDescriptor, hostDeviceId: string, sharedIds: ReadonlySet<string>): boolean;
     sharedDeviceIds(profile: string): ReadonlySet<string>;
   };
+  /** Add or remove another person on a chat. Returns everyone now recorded on it. */
+  changeChatParticipant(chats: ChatHistoryService, change: { action: 'add' | 'remove'; employeeId: string;
+    sessionId: string; email: string }): Promise<string[]>;
   /** People who share a squad with the person who started this chat. */
   loadCurrentSquadRoster(input: { sessionId: string; sessionConfig: Record<string, unknown> | null | undefined;
     userDataPath: string }): Promise<string[] | undefined>;

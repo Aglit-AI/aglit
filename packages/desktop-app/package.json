@@ -2,7 +2,7 @@
   "name": "@aglit-ai/desktop-app",
   "version": "5.0.100",
   "description": "Aglit Desktop - Intelligent Development Assistant",
-  "license": "SEE LICENSE IN LICENSE",
+  "license": "AGPL-3.0-only",
   "author": "Aglit AI <support@aglit.ai>",
   "private": true,
   "main": "electron-bootstrap.js",

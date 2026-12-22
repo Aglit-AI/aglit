@@ -81,8 +81,7 @@ import { MobileAppModal } from './components/common/MobileAppModal';
 import { MobileSignInCodeDialog } from './components/dialogs/MobileSignInCodeDialog';
 import { readMobileSignInChallenge, isOwnDeviceVerificationActive, isOwnSignInRequest, onOwnDeviceVerificationActive, type MobileSignInChallenge } from './notifications/mobileSignInChallenge';
 import { MobileLoginPage } from './components/pages/MobileLoginPage';
-import { MobileTeamInvitationPage } from './components/pages/MobileTeamInvitationPage';
-import { usePendingTeamInvitation } from './hooks/usePendingTeamInvitation';
+import { MobileTeamInvitationPage, usePendingTeamInvitation } from './edition';
 import type { PublicApiSchema } from '@aglit-ai/types';
 import {
   ACTIVE_REMOTE_CHAT_TARGET_STORAGE_KEY,
@@ -4174,7 +4173,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         sourceUrl={`${NATIVE_RUNTIME_UI_HOST_URL.replace(/\/+$/, '')}/setup/local-employee?client=mobile`}
         onClose={localComputers.close} /></BrowserAccount.Provider>
     </View>}
-    {invitationVisible && pendingInvitation.teamId && <View style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, zIndex: 2, backgroundColor: palette.canvas }}>
+    {MobileTeamInvitationPage && invitationVisible && pendingInvitation.teamId && <View style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, zIndex: 2, backgroundColor: palette.canvas }}>
       <MobileTeamInvitationPage key={pendingInvitation.teamId} teamId={pendingInvitation.teamId}
         email={userEmail} client={invitationClient} onSignIn={handleReturnToSignIn} onDecline={pendingInvitation.clear} onContinue={continueFromInvitation} />
     </View>}

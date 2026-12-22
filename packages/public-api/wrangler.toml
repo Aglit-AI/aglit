@@ -1,5 +1,5 @@
 name = "aglit-public-api"
-# Aglit's hosted build includes the team features in ee/. The core alone starts from
+# Aglit's hosted build includes the team features in ee/. The AGPL core alone starts from
 # src/worker/public-api-worker.ts (`pnpm run build:worker-public-api:core`).
 main = "../../ee/packages/team-api/src/public-api-worker.ts"
 compatibility_date = "2024-09-23"

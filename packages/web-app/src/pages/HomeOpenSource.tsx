@@ -14,7 +14,7 @@ export function HomeOpenSource() {
   const { t } = useTypedTranslation();
   if (!showOpenSource) return null;
   const licenses = [
-    { name: 'Aglit License', path: 'LICENSE', title: t('webApp.openSource.coreTitle'), body: t('webApp.openSource.coreBody') },
+    { name: 'AGPL-3.0-only', path: 'LICENSE', title: t('webApp.openSource.coreTitle'), body: t('webApp.openSource.coreBody') },
     { name: 'Apache-2.0', path: 'packages/cli/LICENSE', title: t('webApp.openSource.clientsTitle'), body: t('webApp.openSource.clientsBody') },
     { name: 'Aglit Enterprise License', path: 'ee/LICENSE', title: t('webApp.openSource.teamTitle'), body: t('webApp.openSource.teamBody') },
   ];

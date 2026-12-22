@@ -9,9 +9,9 @@ Copyright (c) 2024-2026 Aglit AI, Inc. All rights reserved.
 This license applies to everything in the "ee/" directory of the Aglit source
 repository, and to any other file or directory that contains a notice naming
 this license (the "Enterprise Software"). It does not apply to other parts of
-the repository, which are licensed under the Aglit License
-in the root LICENSE file or the Apache License 2.0 as each part states. The
-core sets no limit on people or devices; the limits below apply only to
+the repository, which are licensed under the GNU Affero General Public License
+v3.0 only or the Apache License 2.0 as stated in the root LICENSE file. The
+AGPL core sets no limit on people or devices; the limits below apply only to
 the Enterprise Software.
 
 The Enterprise Software is source-available. It is not open source.
@@ -110,7 +110,7 @@ Aglit, you may not:
     Aglit;
 
 4.5 copy the Enterprise Software, or substantial portions of it, into code
-    licensed under any other license, including the Aglit License or Apache-2.0
+    licensed under any other license, including the AGPL-3.0 or Apache-2.0
     parts of the repository; or
 
 4.6 use the Enterprise Software in production beyond the free tier, trial

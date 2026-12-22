@@ -12,6 +12,7 @@ own computers never load anything from here.
 | `shared-simulator.ts` | Shows teammates the simulators the owner shares |
 | `model-pool-host.ts` | Serves a team's model requests from this computer's shared accounts |
 | `squad-roster.ts` | Reads who shares a squad with the person who started a chat |
+| `chat-participants.ts` | Shares one chat with another person |
 | `register.ts` | Registers the above as the `desktop` edition extension |
 
 The core side is [`packages/desktop-app/api/src/edition`](../../../packages/desktop-app/api/src/edition/index.ts).

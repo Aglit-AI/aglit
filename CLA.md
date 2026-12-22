@@ -21,7 +21,7 @@ later contributions to any Aglit project. Maintainers check for your line
 before merging.
 
 Why a CLA: Aglit offers parts of its software under different licenses
-(Aglit License, Apache-2.0 and the Aglit Enterprise License) and may change those
+(AGPL-3.0, Apache-2.0 and the Aglit Enterprise License) and may change those
 licenses in the future. The CLA lets Aglit include your contribution in any of
 them while you keep the copyright in your work.
 

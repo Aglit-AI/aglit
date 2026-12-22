@@ -1424,7 +1424,7 @@ function resolveWorkerConfigPath(worker) {
   }
 
   if (worker.name === 'public-api' && !fs.existsSync(path.join(REPO_ROOT, 'ee/packages/team-api'))) {
-    // Without ee/ the core runs on its own.
+    // Without ee/ the AGPL core runs on its own.
     source = source.replace(/^main = .*$/m, 'main = "src/worker/public-api-worker.ts"');
     changed = true;
   }

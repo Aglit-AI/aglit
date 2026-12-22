@@ -203,6 +203,8 @@ config.watchFolders = Array.from(
     hostSetupSharedPackageRoot,
     runtimeApiPackageRoot,
     cryptoPackageRoot,
+    // The team edition is optional; a core checkout has no ee/ folder.
+    ...[path.resolve(monorepoRoot, 'ee/packages/team-mobile')].filter(folder => fs.existsSync(folder)),
     // The native FIDO bridge shares its request validator with the web viewer.
     path.resolve(monorepoRoot, 'packages/desktop-app/shared'),
     ...dependencySearchPaths,

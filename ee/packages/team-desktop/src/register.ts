@@ -2,6 +2,7 @@
 // The desktop half of the team edition. packages/desktop-app/api/src/edition loads this file when a build contains ee/.
 import { registerEdition } from '../../../../packages/edition-spi/index.js';
 import type { DesktopTeamExtension } from '../../../../packages/desktop-app/api/src/edition';
+import { changeChatParticipant } from './chat-participants';
 import { syncTeamInviteLink } from './invite-link';
 import { enrollmentPredatesRemoval, reconcileRemovedTeamMembers } from './member-removal';
 import { serveTeamModelPoolDispatch } from './model-pool-host';
@@ -20,5 +21,6 @@ const desktop: DesktopTeamExtension = {
   simulators: { isAuthorizedViewer: isAuthorizedSimulatorViewer, isStreamRequest: isDesktopWebRtcRequest,
     isShared: isSharedSimulator, sharedDeviceIds: sharedSimulatorDeviceIds },
   loadCurrentSquadRoster,
+  changeChatParticipant,
 };
 registerEdition({ extensions: { desktop } });

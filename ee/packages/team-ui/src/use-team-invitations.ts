@@ -1,15 +1,16 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo } from 'react';
 import type { PublicApiRouteOutput } from '@aglit-ai/public-api-client';
-import { isElectronDesktopContext } from '../config/electron-desktop-context';
-import { createDesktopPublicApiClient } from '../lib/publicApiClient';
-import { useWebChatDockStore } from '../stores/webChatDockStore';
+import { isElectronDesktopContext } from '../../../../packages/runtime-ui/src/config/electron-desktop-context';
+import { createDesktopPublicApiClient } from '../../../../packages/runtime-ui/src/lib/publicApiClient';
+import { useWebChatDockStore } from '../../../../packages/runtime-ui/src/stores/webChatDockStore';
 
-import { invitationStreamEvent } from './useUserNotificationAttention';
-import { teamOwnershipChangedEvent } from '../management/teams/ownership-events';
+import { invitationStreamEvent } from '../../../../packages/runtime-ui/src/hooks/useUserNotificationAttention';
+import type { TeamInvitationsState } from '../../../../packages/runtime-ui/src/edition';
+import { teamOwnershipChangedEvent } from '../../../../packages/runtime-ui/src/management/teams/ownership-events';
 
 /** Account invitations remain available before a computer is connected. */
-export function useTeamInvitations(onAccepted?: () => void) {
+export function useTeamInvitations(onAccepted?: () => void): TeamInvitationsState {
   const account = useWebChatDockStore(state => state.accountScopeKey);
   const client = useMemo(() => createDesktopPublicApiClient(), [account]);
   const cache = useQueryClient();

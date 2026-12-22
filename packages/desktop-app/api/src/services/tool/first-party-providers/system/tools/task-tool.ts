@@ -36,6 +36,7 @@ import { container } from 'tsyringe';
 
 import { PathManager } from '../../../../../utils/path-manager';
 import { EmployeeManagementService } from '../../../../agent/employee-management-service';
+import { desktopTeamExtension, TEAM_UNAVAILABLE_MESSAGE } from '../../../../../edition';
 import { ChatHistoryService, readSessionConfig } from '../../../../chat/chat-history-service';
 import {
   getAutomaticProviderCapacity,
@@ -2766,6 +2767,8 @@ this.notifyTaskCreated(
     if (!args.task_id || !email) {
       return this.createErrorResult('task_id and email are required for add_participant');
     }
+    const team = desktopTeamExtension();
+    if (!team) return this.createErrorResult(TEAM_UNAVAILABLE_MESSAGE);
     const task = await this.resolveAccessibleTask(args.task_id, args, { requireExecutable: true });
     if (!task) return this.createErrorResult(`Task not found: ${args.task_id}`);
     const target = materializeTaskForOutput(task).chatTarget;
@@ -2774,9 +2777,8 @@ this.notifyTaskCreated(
         'Participant access requires an existing task chat on its owning device.'
       );
     }
-    const participants = await container
-      .resolve(ChatHistoryService)
-      .addSessionParticipantEmail(target.employeeId, target.sessionId, email);
+    const participants = await team.changeChatParticipant(container.resolve(ChatHistoryService),
+      { action: 'add', employeeId: target.employeeId, sessionId: target.sessionId, email });
     return this.createSuccessResult(
       {
         success: true,

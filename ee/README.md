@@ -1,36 +1,41 @@
 # `ee/`: Aglit team features
 
-> The team code is moving here in steps. The cloud API has moved; the desktop app and
-> shared UI pieces follow. See "Packages" below.
-
 Everything in `ee/` is under the **Aglit Enterprise License** ([`LICENSE`](./LICENSE)),
 a commercial, source-available license. The rest of the repository is
-Aglit License, with the CLI, SDK and SDK support packages under Apache-2.0 (see the
+AGPL-3.0-only, with the CLI, SDK and SDK support packages under Apache-2.0 (see the
 root [`LICENSE`](../LICENSE)).
 
 ## What belongs here
 
-Code that exists only because more than one person uses Aglit together:
+Code that only does something once a **second person** exists:
 
-- **Seats**: seat counts, seat assignment, seat enforcement, the team trial
-  timer, and license-key checks for self-hosted installations.
-- **Invites**: inviting people to a team, accepting and revoking invites.
-- **Team management**: creating and administering teams, membership, shared
-  team computers, projects and resources.
-- **Roles and permissions** between people: admin/member roles, per-person
-  access to shared devices, projects and approvals.
-- Other features whose value depends on multiple people (shared
-  notifications, cross-person task assignment and similar), as decided case
-  by case.
+- **Invitations**: inviting people, invite links, accepting and declining.
+- **Membership**: member roles, removing people, leaving, ownership transfer
+  between people.
+- **Restricted access**: the Delegator and Viewer roles, and a teammate's access
+  to a computer, simulator, project chat or single chat.
+- **Squads**, and notifications one person gets about another person's chats.
+- **Shared model accounts**: granting models from one person's accounts to
+  teammates.
+- **Seats**: the seat, trial and self-host license policy. Nothing is billed or
+  enforced yet: limits are only logged.
 
 ## What does not belong here
 
-- Anything a single person needs to use Aglit fully on their own devices.
-  **The core must build and run as a complete single-person product
-  without `ee/`.** Core code must not import from `ee/`; `ee/` may depend on
-  the core.
+- Anything one person needs to use Aglit fully on their own devices. **The AGPL
+  core builds and runs as a complete single-person product without `ee/`.**
+  A "team" in the core is a group of one person's own computers: creating and
+  naming it, adding computers, projects, passwords and device security stay
+  there. So does the plain display of who owns or belongs to a team.
+- Checks that refuse access, such as the watch-only check, and all security and
+  data-safety code. Without `ee/` they refuse everyone but the owner.
+- Reading stored team data, so a computer can move between builds safely.
 - The CLI, SDK and their support packages (Apache-2.0).
-- Security fixes and data-safety code, which stay in the core.
+
+Core never depends on `ee/`. Four optional loaders name it, and each one yields
+the core product when this folder is absent. They are listed in
+[`packages/edition-spi`](../packages/edition-spi/README.md). `ee/` may depend on
+the core.
 
 ## Using it
 
@@ -47,13 +52,15 @@ Contact licensing@aglit.ai for seats or self-host license keys.
 
 Core reads everything here only through
 [`packages/edition-spi`](../packages/edition-spi/README.md), whose defaults are
-the free tier. `ee/` code is loaded by separate entry points, so the core builds
-and runs with this directory deleted.
+the free tier, so the core builds and runs with this directory deleted.
 
 | Package | What it holds |
 | --- | --- |
 | [`packages/edition`](./packages/edition/README.md) | The seat, trial and self-host license policy |
 | [`packages/team-api`](./packages/team-api/README.md) | Cloud API: invitations, membership, roles, ownership transfer, squads, teammate computer access, shared model grants |
+| [`packages/team-desktop`](./packages/team-desktop/README.md) | Desktop app: member removal, invite-link policy, restricted roles, shared simulators, member project chats, chat participants, squad rosters, team model host |
+| [`packages/team-ui`](./packages/team-ui/README.md) | Console and desktop UI: invitations, members, roles, squads, ownership, invite link, chat participants, member sign-ins |
+| [`packages/team-mobile`](./packages/team-mobile/README.md) | Phone app: opening and answering an invitation |
 
 ## Contributing
 

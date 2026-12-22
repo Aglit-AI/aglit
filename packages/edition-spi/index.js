@@ -1,5 +1,6 @@
-// Edition boundary between the core and the commercial `ee/` packages.
-// Types and contract: index.d.ts. Core imports only this file; core never imports `ee/`.
+// Edition boundary between the AGPL core and the commercial `ee/` packages.
+// Types and contract: index.d.ts. Core reads team features through this boundary;
+// one optional loader per app names `ee/` (README.md).
 
 export const FREE_MAX_PEOPLE = 1;
 export const FREE_MAX_DEVICES = 5;

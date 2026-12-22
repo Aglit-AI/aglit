@@ -27,6 +27,7 @@ const reactDomPath = fs.realpathSync(path.resolve(__dirname, '../../node_modules
 const monorepoNodeModulesPath = path.resolve(__dirname, '../../node_modules');
 const customerHostSourceRoots = [
   path.resolve(__dirname, '..'),
+  ...[path.resolve(__dirname, '../../ee/packages')].filter(folder => fs.existsSync(folder)),
   monorepoNodeModulesPath,
   // Isolated checkouts can reuse dependencies through a symlink. Vite
   // resolves asset requests to the real directory before checking access.
@@ -487,7 +488,7 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
     // stays in development mode; JSX self metadata must not reference CJS exports.
     ...(command === 'build' ? { oxc: { jsx: { development: false } } } : {}),
     plugins: [consoleLocales(), devFlipResilience(), lastGoodModules({ name: 'desktop' }), ...(operatorEnvPlugin ? [operatorEnvPlugin] : []),
-      ...(obfuscate ? [firstPartyObfuscation(__dirname, [path.resolve(__dirname, 'src'), path.resolve(__dirname, '../runtime-ui/src')])] : []),
+      ...(obfuscate ? [firstPartyObfuscation(__dirname, [path.resolve(__dirname, 'src'), path.resolve(__dirname, '../runtime-ui/src'), path.resolve(__dirname, '../../ee/packages/team-ui/src')])] : []),
       ...(command === 'serve'
         ? [rewriteViteClientHmrForPublicHttpsOrigin(), ...(sourceHostUi || env.AGLIT_DEV_COMPUTER_USE_ROOT ? [] : [localSdkToolExecutionBridge()])]
         : []),

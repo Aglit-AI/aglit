@@ -1,11 +1,12 @@
-import { scopedMobileStorageKey } from '../config/mobileStorageKeys';
+import { scopedMobileStorageKey } from '../../../../packages/mobile-app/config/mobileStorageKeys';
 import { Platform } from 'react-native';
-import { getInitialMobileLaunchURL, mobileBrowserLinkURL } from '../on-device-computer/browserLinks';
+import { getInitialMobileLaunchURL, mobileBrowserLinkURL } from '../../../../packages/mobile-app/on-device-computer/browserLinks';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import * as Linking from 'expo-linking';
 import * as SecureStore from 'expo-secure-store';
 import { isTeamInvitationId, parseTeamInvitationUrl } from '@aglit-ai/types';
-import { parseDeepLink } from '../links/mobileDeepLinks';
+import type { PendingTeamInvitation } from '../../../../packages/mobile-app/edition';
+import { parseDeepLink } from '../../../../packages/mobile-app/links/mobileDeepLinks';
 
 const STORAGE_KEY = scopedMobileStorageKey('aglit.pendingTeamInvitation');
 const nativeInvitationTarget = (address: string): string | null => {
@@ -14,7 +15,7 @@ const nativeInvitationTarget = (address: string): string | null => {
 };
 
 /** Persist routing intent across native sign-in; server auth still selects the recipient. */
-export function usePendingTeamInvitation() {
+export function usePendingTeamInvitation(): PendingTeamInvitation {
   const [teamId, setTeamId] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
   const revision = useRef(0);

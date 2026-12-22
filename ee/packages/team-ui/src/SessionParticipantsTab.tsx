@@ -2,24 +2,21 @@ import { useRef, useState } from 'react';
 
 import { Check, Copy, Plus, Trash2 } from 'lucide-react';
 
-import { buildRemoteAccessViewPath } from '../../../config/api';
-import { executeTool } from '../../../hooks/useToolsAPI';
-import { selectScopedConversation, useSessionConversationStore } from '../../../stores/sessionConversationStore';
-import { useWebChatDockStore } from '../../../stores/webChatDockStore';
+import { buildRemoteAccessViewPath } from '../../../../packages/runtime-ui/src/config/api';
+import type { TeamUiExtension } from '../../../../packages/runtime-ui/src/edition';
+import { executeTool } from '../../../../packages/runtime-ui/src/hooks/useToolsAPI';
+import { selectScopedConversation, useSessionConversationStore } from '../../../../packages/runtime-ui/src/stores/sessionConversationStore';
+import { useWebChatDockStore } from '../../../../packages/runtime-ui/src/stores/webChatDockStore';
 import {
   normalizeParticipantEmail,
   normalizeParticipantEmails,
   participantDisplayName,
   participantsFromSession,
   requesterEmailFromSession,
-} from '../../../utils/sessionParticipants';
+} from '../../../../packages/runtime-ui/src/utils/sessionParticipants';
 
-export function SessionParticipantsTab({ sessionId, employeeId, deviceId, taskId }: {
-  sessionId?: string | null;
-  employeeId?: string | null;
-  deviceId?: string | null;
-  taskId?: string | null;
-}) {
+/** People invited to one chat. */
+export const SessionParticipantsTab: TeamUiExtension['SessionParticipantsTab'] = ({ sessionId, employeeId, deviceId, taskId }) => {
   const conversation = useSessionConversationStore(state => sessionId && employeeId
     ? selectScopedConversation(state.conversations, sessionId, { employeeId, deviceId }) : null);
   const emails = normalizeParticipantEmails(conversation?.sessionContext?.participantEmails);
@@ -142,4 +139,4 @@ export function SessionParticipantsTab({ sessionId, employeeId, deviceId, taskId
       </button>
     </div>
   );
-}
+};

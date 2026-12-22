@@ -4,10 +4,10 @@ import { PublicApiClientError } from '@aglit-ai/public-api-client';
 import { buildNativeTeamInvitationUrl, buildEmployeeChatPath, isTeamRole, teamRoleDescription, teamRoleLabel } from '@aglit-ai/types';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 
-import { CompanyEmailLoginDialog } from '../CompanyEmailLoginDialog';
-import { createDesktopPublicApiClient } from '../../lib/publicApiClient';
-import { clearPublicChatAuthSessionId, clearRemoteUserEmail } from '../../config/api-auth-storage';
-import { buildRemoteWorkspaceHomepageLoginUrl } from '../../utils/remoteWorkspaceAuthRedirect';
+import { CompanyEmailLoginDialog } from '../../../../packages/runtime-ui/src/components/CompanyEmailLoginDialog';
+import { createDesktopPublicApiClient } from '../../../../packages/runtime-ui/src/lib/publicApiClient';
+import { clearPublicChatAuthSessionId, clearRemoteUserEmail } from '../../../../packages/runtime-ui/src/config/api-auth-storage';
+import { buildRemoteWorkspaceHomepageLoginUrl } from '../../../../packages/runtime-ui/src/utils/remoteWorkspaceAuthRedirect';
 import './team-invitation.css';
 
 type Invitation = components['schemas']['PublicApiTeamInvitation'];

@@ -1,8 +1,8 @@
 import { TEAM_LINK_ROLES, isTeamInviteLinkRole, teamRoleLabel, teamRoleDescription } from '@aglit-ai/types';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
-import { managementComponents } from '../../../../shared-ui/src/management';
-import { executeTool } from '../../hooks/useToolsAPI';
-import { createDesktopPublicApiClient } from '../../lib/publicApiClient';
+import { managementComponents } from '../../../../packages/shared-ui/src/management';
+import { executeTool } from '../../../../packages/runtime-ui/src/hooks/useToolsAPI';
+import { createDesktopPublicApiClient } from '../../../../packages/runtime-ui/src/lib/publicApiClient';
 
 type Team = components['schemas']['TeamManagementTeam'];
 

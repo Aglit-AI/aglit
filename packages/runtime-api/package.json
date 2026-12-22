@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "description": "Platform-neutral provider runtime; native transport and authorization stay with the host",
-  "license": "SEE LICENSE IN LICENSE",
+  "license": "AGPL-3.0-only",
   "exports": {
     "./provider/model-account-identity": {
       "types": "./provider/model-account-identity.d.cts",

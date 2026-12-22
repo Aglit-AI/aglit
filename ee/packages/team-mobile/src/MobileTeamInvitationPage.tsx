@@ -2,8 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { type PublicApiSchema, isTeamRole, teamRoleLabel, teamRoleDescription } from '@aglit-ai/types';
 import { PublicApiClientError } from '@aglit-ai/public-api-client';
-import { useDevicePalette } from '../../styles/devicePalette';
-import type { createMobilePublicApiClient } from '../../lib/publicApiClient';
+import { useDevicePalette } from '../../../../packages/mobile-app/styles/devicePalette';
+import type { createMobilePublicApiClient } from '../../../../packages/mobile-app/lib/publicApiClient';
 
 type Invitation = PublicApiSchema.components['schemas']['PublicApiTeamInvitation'];
 type Props = {

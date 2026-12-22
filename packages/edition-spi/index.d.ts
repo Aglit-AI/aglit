@@ -1,10 +1,10 @@
 /**
- * Edition boundary between the core and the commercial `ee/` packages.
+ * Edition boundary between the AGPL core and the commercial `ee/` packages.
  *
- * Core code imports only this package. Nothing in core imports `ee/`. The
- * official (hosted) builds start from an `ee/` entry point that calls
- * `registerEdition()` before any core module reads `edition()`. A build without
- * `ee/` gets the defaults below: one person, up to five computers.
+ * Core code reads team features through this package. Hosted Workers start from
+ * an `ee/` entry point, and each app has one optional loader (README.md), so
+ * `registerEdition()` runs before any core module reads `edition()`. A build
+ * without `ee/` gets the defaults below: one person, up to five computers.
  */
 
 /** Paid features. Each one is present only when an `ee/` package registers it. */

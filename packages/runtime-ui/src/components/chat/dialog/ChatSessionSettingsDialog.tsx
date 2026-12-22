@@ -17,7 +17,7 @@ import type { ToolSummaryItem } from '../shared/ToolSummaryRow';
 import { SessionDetailsTab, type SessionConfigSummary } from './SessionDetailsTab';
 import { SessionTypeTab } from './SessionTypeTab';
 import { SessionNameTab } from './SessionNameTab';
-import { SessionParticipantsTab } from './SessionParticipantsTab';
+import { teamUi } from '../../../edition';
 import type { ProfileSecurityData, SessionProfilesSummary } from './SessionSecurityTab';
 
 // Re-export types for backwards compatibility
@@ -131,6 +131,8 @@ export type ChatSettingsParticipant = {
   thumbnailUri?: string | null;
   isActive?: boolean;
 };
+
+const SessionParticipantsTab = teamUi()?.SessionParticipantsTab;
 
 export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog({
   isOpen,
@@ -333,8 +335,8 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
           ) : null}
           {selectedTab === 'participants' ? (
             <div className="space-y-4">
-              <SessionParticipantsTab key={`${deviceId}:${identity.employeeId}:${sessionId}`}
-                sessionId={sessionId} employeeId={identity.employeeId} deviceId={deviceId} taskId={identity.taskId} />
+              {SessionParticipantsTab && <SessionParticipantsTab key={`${deviceId}:${identity.employeeId}:${sessionId}`}
+                sessionId={sessionId} employeeId={identity.employeeId} deviceId={deviceId} taskId={identity.taskId} />}
               {participants.length > 0 ? (
                 participants.map(participant => (
                   <div
@@ -367,7 +369,9 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
                     />
                   </div>
                 ))
-              ) : null}
+              ) : SessionParticipantsTab ? null : (
+                <p className="text-xs text-neutral-500">Inviting people is a team feature. It is not included in this build.</p>
+              )}
             </div>
           ) : null}
           {selectedTab === 'approval' ? (
