@@ -640,23 +640,6 @@ html .aglit-header-segment .aglit-count-badge.aglit-notification-count-badge,
   color: #171717;
 }
 
-.chat-message-attachment-pill {
-  border-color: rgb(71 85 105 / 0.6);
-  background: rgb(15 23 42 / 0.58);
-  color: rgb(226 232 240 / 0.96);
-}
-
-.chat-message-attachment-pill:hover {
-  border-color: rgb(14 165 233 / 0.6);
-  color: rgb(224 242 254 / 1);
-}
-
-.chat-message-attachment-pill-disabled {
-  border-color: rgb(100 116 139 / 0.3);
-  background: rgb(30 41 59 / 0.52);
-  color: rgb(148 163 184 / 0.82);
-}
-
 .chat-dialog-sticky-theme {
   background: linear-gradient(180deg, rgb(2 6 23 / 0), rgb(2 6 23 / 0.18) 36%, rgb(2 6 23 / 0.52));
 }
@@ -771,16 +754,6 @@ html .aglit-header-segment .aglit-count-badge.aglit-notification-count-badge,
       rgb(var(--aglit-theme-secondary-rgb, 59 130 246) / 0.055)
     ),
     rgb(15 23 42 / 0.68);
-}
-
-.workspace-chat-theme-active .chat-message-attachment-pill {
-  border-color: rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.14);
-  color: rgb(226 232 240 / 0.96);
-}
-
-.workspace-chat-theme-active .chat-message-attachment-pill:hover {
-  border-color: rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.52);
-  color: rgb(var(--aglit-theme-primary-rgb, 224 242 254) / 0.98);
 }
 
 .stream-window-shell {
