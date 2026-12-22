@@ -26,11 +26,23 @@ async function request(url, options = {}) {
 }
 async function manifest(selector, signal) {
   need(typeof selector === 'string' && /^[a-zA-Z0-9.-]{1,180}$/.test(selector), 'NPM_RUNTIME_SELECTOR');
-  const response = await request(registry + '@aglit-ai%2fcli/' + encodeURIComponent(selector) + '?readback=' + Date.now(), {signal});
-  if (response.status === 404) return null;
-  need(response.ok && response.body, 'NPM_RUNTIME_REGISTRY_UNAVAILABLE');
-  let size = 0; const chunks = [];
-  for await (const chunk of response.body) { size += chunk.length; need(size <= 2 * 1024 ** 2, 'NPM_RUNTIME_METADATA_SIZE'); chunks.push(chunk); }
+  let chunks;
+  for (let attempt = 0; ; attempt++) {
+    const response = await request(registry + '@aglit-ai%2fcli/' + encodeURIComponent(selector) + '?readback=' + Date.now(), {signal});
+    if (response.status === 404) return null;
+    need(response.ok && response.body, 'NPM_RUNTIME_REGISTRY_UNAVAILABLE');
+    let size = 0; chunks = [];
+    // The request deadline also covers the body, and request() has returned by
+    // then. A reply that stalls midway is read again like a failed connection.
+    try {
+      for await (const chunk of response.body) { size += chunk.length; need(size <= 2 * 1024 ** 2, 'NPM_RUNTIME_METADATA_SIZE'); chunks.push(chunk); }
+      break;
+    } catch (error) {
+      signal?.throwIfAborted();
+      if (!(error instanceof TypeError || ['TimeoutError', 'AbortError'].includes(error?.name))) throw error;
+      if (attempt === 2) throw Object.assign(Error('NPM_RUNTIME_REGISTRY_UNAVAILABLE'), {code:'NPM_RUNTIME_REGISTRY_UNAVAILABLE'});
+    }
+  }
   const value = JSON.parse(Buffer.concat(chunks).toString('utf8'));
   need(value.name === '@aglit-ai/cli' && value._npmUser?.name === 'aglit-ai-dev' && value._npmUser?.email === 'developers@aglit.ai' && /^sha512-[A-Za-z0-9+/]{86}==$/.test(value.dist?.integrity), 'NPM_RUNTIME_COMPANY_PUBLISHER');
   if (/^\d+\./.test(selector)) need(value.version === selector, 'NPM_RUNTIME_SELECTED_VERSION');
