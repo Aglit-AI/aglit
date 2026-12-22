@@ -85,6 +85,8 @@ export type NativeDeviceAssetContext = {
   headers: Record<string, string>;
   runtimeBaseUrl: string;
   signal?: AbortSignal;
+  /** The computer answered 401 to a request signed with this session. */
+  onSessionRejected?(deviceId: string, session: RemoteSessionRecord, reason: string | null): void;
 };
 
 // Thumbnails and attention reads fan out on the React Native JS thread. Reuse
@@ -184,7 +186,7 @@ async function consumeVerifiedDeviceStream(response: Response, nonce: string, ke
 
 /** Native callers construct closed operation requests; never expose this as a WebView HTTP proxy. */
 export async function performVerifiedMobileDeviceRequest(
-  scopeId: string, deviceId: string, request: { method: 'GET' | 'POST'; path: string; body?: unknown; timeoutMs?: number; sessionId?: string },
+  scopeId: string, deviceId: string, request: { method: 'GET' | 'POST' | 'PUT' | 'DELETE'; path: string; body?: unknown; timeoutMs?: number; sessionId?: string },
   getContext: () => NativeDeviceAssetContext, observe?: NativeDeviceReadObserver, receive?: VerifiedStreamConsumer
 ): Promise<Record<string, unknown>> {
   const measured=async<T,>(phase:NativeDeviceReadObservation['phase'],action:()=>Promise<T>):Promise<T>=>{
@@ -257,9 +259,11 @@ export async function performVerifiedMobileDeviceRequest(
   };
   const openPayload: Parameters<typeof prepareEncryptedRemoteSessionRequest>[2] = (openKey, envelope) =>
     openSessionPayloadInTurns(openKey, envelope, assertCurrent);
+  // A DELETE without a body stays bodiless, as in the browser transport.
+  const hasBody = request.method !== 'GET' && !(request.method === 'DELETE' && request.body === undefined);
   let prepared: ReturnType<typeof prepareSignedRemoteSessionRequest>;
   try {
-    if (request.method === 'GET') {
+    if (!hasBody) {
       const signed = prepareSignedRemoteSessionRequest(request.body ?? {}, provider);
       prepared = { ...signed, decryptResponse: createRemoteSessionResponseDecoder(key, signed.headers['x-aglit-request-nonce'], openPayload) };
     } else {
@@ -283,7 +287,7 @@ export async function performVerifiedMobileDeviceRequest(
       const send = receive ? (await import('expo/fetch')).fetch as unknown as typeof fetch : fetch;
       response = await send(transportUrl, {
         method: request.method, headers: { ...prepared.headers, 'Content-Type': 'application/json', Accept: receive ? 'text/event-stream' : 'application/json' },
-        ...(request.method === 'POST' ? { body: JSON.stringify(prepared.jsonBody) } : {}), signal: controller.signal,
+        ...(hasBody ? { body: JSON.stringify(prepared.jsonBody) } : {}), signal: controller.signal,
         ...(receive ? { redirect: 'error' as const } : {}),
       });
     } catch (error) {
@@ -307,6 +311,7 @@ export async function performVerifiedMobileDeviceRequest(
           }
         }
       } catch { /* Preserve the HTTP status when an error body is unavailable. */ }
+      if (response.status === 401) context.onSessionRejected?.(deviceId, session, diagnostic);
       throw Object.assign(denied(`native_asset_read_failed_${response.status}`, response.status), { diagnostic });
     }
     if (receive) {

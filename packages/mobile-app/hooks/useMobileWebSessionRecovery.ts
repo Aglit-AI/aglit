@@ -3,13 +3,18 @@ import { injectSafeMobileJavaScript } from '../utils/mobileInjectedJavaScript';
 
 type RecoveryResult = { id?: unknown; available?: unknown; repaired?: unknown };
 
-/** A missing shared runtime permits native fallback; a running repair never does. */
+/**
+ * null: no shared runtime. false: its repair ended without a session. Both permit native
+ * fallback. 'timeout': the repair may still be running, which never does.
+ */
+type RepairOutcome = boolean | null | 'timeout';
+
 export function useMobileWebSessionRecovery(webViewRef: any) {
-  const pending = useRef(new Map<string, (result: boolean | null) => void>());
+  const pending = useRef(new Map<string, (result: RepairOutcome) => void>());
   const sequence = useRef(0);
   useEffect(
     () => () => {
-      for (const resolve of pending.current.values()) resolve(false);
+      for (const resolve of pending.current.values()) resolve('timeout');
       pending.current.clear();
     },
     []
@@ -19,18 +24,18 @@ export function useMobileWebSessionRecovery(webViewRef: any) {
     pending.current.get(result.id)?.(result.available === false ? null : result.repaired === true);
   }, []);
   const request = useCallback(
-    (deviceId: string, reason: string): Promise<boolean | null> => {
+    (deviceId: string, reason: string): Promise<RepairOutcome> => {
       if (!webViewRef.current?.injectJavaScript) return Promise.resolve(null);
       const id = `remote-repair-${++sequence.current}`;
       return new Promise(resolve => {
-        const finish = (result: boolean | null) => {
+        const finish = (result: RepairOutcome) => {
           clearTimeout(timer);
           pending.current.delete(id);
           resolve(result);
         };
         // A suspended or stalled document cannot safely authorize a competing
-        // repair. Return failure and let a later user retry resume the runtime.
-        const timer = setTimeout(() => finish(false), 20_000);
+        // repair. Report the timeout and let a later user retry resume the runtime.
+        const timer = setTimeout(() => finish('timeout'), 20_000);
         pending.current.set(id, finish);
         injectSafeMobileJavaScript(
           webViewRef.current,

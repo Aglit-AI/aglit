@@ -39,6 +39,8 @@ export type RemoteDesktopDevice = {
 export type RemoteSessionRecord = {
   sessionId: string;
   sessionToken: string;
+  /** When the computer issued sessionToken, on the computer's own clock. Orders renewals of one session. */
+  tokenIssuedAt?: number;
   serverPublicKey?: string;
   verifiedIdentityFingerprint?: string;
   verifiedIdentityPublicKey?: string;

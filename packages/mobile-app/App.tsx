@@ -35,7 +35,7 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { PublicApiClientError } from '@aglit-ai/public-api-client';
-import { cancelMobileNativeDeviceTask, listMobileNativeDeviceTasks, parseMobileNativeTaskCancel, parseMobileNativeTaskList, readMobileNativeDeviceRequest, type NativeDeviceAssetContext } from './utils/mobileNativeDeviceAssetRead';
+import { cancelMobileNativeDeviceTask, listMobileNativeDeviceTasks, parseMobileNativeDeviceSettings, parseMobileNativeTaskCancel, parseMobileNativeTaskList, readMobileNativeDeviceRequest, requestMobileNativeDeviceSettings, type NativeDeviceAssetContext } from './utils/mobileNativeDeviceAssetRead';
 import { executeMobileNotificationDeviceAction, parseMobileNotificationDeviceAction } from './utils/mobileNotificationDeviceAction';
 import type WebView from 'react-native-webview';
 
@@ -153,8 +153,12 @@ import type { RemoteSessionRecord } from './remote-access/deviceSessionSelection
 import { revokeMobileEnrollment } from './remote-access/revokeMobileEnrollment';
 import { buildMobilePublicAuthHeaders } from './remote-access/mobilePublicAuthHeaders';
 import {
+  isOlderRemoteSession,
+  keepNewestRemoteSessions,
   mergeMobileWebSessionMaterial,
   readMobileWebSessionSnapshot,
+  readTokenIssuedAt,
+  type ReplacedRemoteTokens,
 } from './remote-access/mobileWebSessionSync';
 import {
   isMobileWebLoginUrl,
@@ -236,6 +240,7 @@ function pickStoredDeviceId(
 type ScopedMobileChatTarget = ActiveChatTarget & { deviceId: string };
 /** Set on verified data whose envelope expired; such a tap may only navigate. */
 const EXPIRED_NOTIFICATION_MARKER = '__aglitNotificationExpired';
+const NATIVE_REPAIR_FALLBACK_COOLDOWN_MS = 30_000;
 
 function normalizeDurableMobileChatSessionId(value: string | null | undefined): string | undefined {
   const normalized = value?.trim();
@@ -1049,7 +1054,9 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       }
     }
     for (const [deviceId, cached] of notificationBootstrapSessionsRef.current) {
-      if (cached.accountId === recipient.userEmail) targets.set(deviceId, cached);
+      // A copy of the viewer's own session can hold an older token than the map.
+      if (cached.accountId === recipient.userEmail &&
+          targets.get(deviceId)?.session.sessionId !== cached.session.sessionId) targets.set(deviceId, cached);
     }
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 8000);
@@ -1250,15 +1257,45 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     { enabled: shouldShowNativeLogin }
   );
 
+  const replacedRemoteTokensRef = useRef<ReplacedRemoteTokens>(new Map());
+  useEffect(() => {
+    replacedRemoteTokensRef.current.clear();
+  }, [hasSession, userEmail]);
+
+  // Every session writer goes through here, so none of them can bring back an older token.
+  // Returns the stored map: a refused writer finds the newer session there instead of its own.
   const persistRemoteSessionMap = useCallback(
-    (nextMap: Record<string, RemoteSessionRecord>) => {
+    (requestedMap: Record<string, RemoteSessionRecord>): Record<string, RemoteSessionRecord> => {
+      const nextMap = keepNewestRemoteSessions(
+        remoteSessionByDeviceRef.current, requestedMap, replacedRemoteTokensRef.current);
+      for (const [deviceId, session] of Object.entries(requestedMap)) {
+        if (nextMap[deviceId] !== session) {
+          console.warn('[mobile-web-shell] Kept the newer remote session', { reason: 'older_token',
+            deviceId, sessionId: nextMap[deviceId].sessionId, refusedSessionId: session.sessionId });
+        }
+      }
       remoteSessionByDeviceRef.current = nextMap;
       setRemoteSessionByDevice(nextMap);
       void SecureStore.setItemAsync(REMOTE_SESSION_MAP_STORAGE_KEY, JSON.stringify(nextMap)).catch(
         error => console.warn('[mobile-web-shell] Failed to persist remote session map', error)
       );
+      return nextMap;
     },
     [remoteSessionByDeviceRef, setRemoteSessionByDevice]
+  );
+
+  // Notification code keeps its own session copies. When a copy is the viewer's own session, both
+  // use its newest token: renewing it for one would otherwise disconnect the other a minute later.
+  const followViewerSession = useCallback(
+    (deviceId: string, session: RemoteSessionRecord): RemoteSessionRecord => {
+      let viewer = remoteSessionByDeviceRef.current[deviceId];
+      if (!viewer?.sessionToken || viewer.sessionToken === session.sessionToken ||
+          viewer.sessionId !== session.sessionId || viewer.verifiedAccountId !== session.verifiedAccountId) return session;
+      if (!isOlderRemoteSession(deviceId, viewer, session, replacedRemoteTokensRef.current))
+        viewer = persistRemoteSessionMap({ ...remoteSessionByDeviceRef.current, [deviceId]: session })[deviceId];
+      return { ...session, sessionToken: viewer.sessionToken, tokenIssuedAt: viewer.tokenIssuedAt };
+    },
+    [persistRemoteSessionMap, remoteSessionByDeviceRef]
   );
 
   const applyRemoteSessionForDevice = useCallback(
@@ -1509,6 +1546,29 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       setNativeVerificationRevision(value => value + 1);
     }
   }, [remoteEmployeeAccount]);
+  // Only the user can approve a changed computer identity or changed client keys. Drop the
+  // rejected session and keep the account, device pin and both native client keys.
+  const requireDeviceVerification = useCallback(async (
+    deviceId: string, rejected: RemoteSessionRecord | undefined, assertCurrent: () => void
+  ) => {
+    if (remoteSessionByDeviceRef.current[deviceId] !== rejected) return;
+    const next = { ...remoteSessionByDeviceRef.current };
+    delete next[deviceId];
+    await SecureStore.setItemAsync(REMOTE_SESSION_MAP_STORAGE_KEY, JSON.stringify(next));
+    assertCurrent();
+    persistRemoteSessionMap(next);
+    nativeVerificationRequiredRef.current.add(deviceId);
+    setNativeVerificationRevision(value => value + 1);
+    if (activeRemoteDeviceIdRef.current === deviceId) {
+      remoteSessionIdRef.current = null;
+      remoteSessionTokenRef.current = null;
+      derivedAesKeyRef.current = null;
+      await Promise.all([
+        SecureStore.deleteItemAsync(REMOTE_SESSION_ID_STORAGE_KEY),
+        SecureStore.deleteItemAsync(REMOTE_SESSION_TOKEN_STORAGE_KEY),
+      ]);
+    }
+  }, [persistRemoteSessionMap]);
   const [remoteSettingsRevision, setRemoteSettingsRevision] = useState(0);
   const pendingRemoteSettings = useRef<{ account: string; deviceId: string; employeeId: string } | null>(null);
   const nativeEmployeeToolRef = useRef<ReturnType<typeof createMobileEmployeeTool> | undefined>(undefined);
@@ -1891,6 +1951,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   const sessionRepairInflightRef = useRef<{ scopeId: string; promise: Promise<boolean> } | null>(
     null
   );
+  const nativeRepairFallbackRef = useRef<{ scopeId: string; retryAt: number } | null>(null);
   const acceptedWebSessionScopeRef = useRef<string | null>(null);
   const mobileWebBridgeScript = useMemo(
     () =>
@@ -1935,6 +1996,12 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       encryptionKeysRef.current?.publicKeyBase64,
     ]
   );
+  // The token in the script the page last received. The page installs a new script in its own
+  // effect, which React runs before this one.
+  const pageSessionTokenRef = useRef<string | null>(null);
+  useEffect(() => {
+    pageSessionTokenRef.current = mobileWebRemoteSession?.sessionToken ?? null;
+  }, [mobileWebRemoteSession]);
 
   useEffect(() => {
     const cached = webViewSourceCacheRef.current;
@@ -2070,13 +2137,45 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       const keys = encryptionKeysRef.current;
       const signingKeys = signingKeysRef.current;
       if (!keys?.privateKeyBase64 || !keys.publicKeyBase64 || !signingKeys?.publicKeyBase64 || !scope.accountId) return false;
-      const scopeIsCurrent = () => !accountSwitchInFlightRef.current &&
+      const { deviceId } = snapshot;
+      const sessionAtStart = remoteSessionByDeviceRef.current[deviceId];
+      const computerIsListed = () =>
+        readRemoteDevices(scope.accountId!)?.some(device => device.deviceId === deviceId);
+      const listedAtStart = computerIsListed();
+      // Removing a computer deletes its session first and reloads the list afterwards. A changed
+      // identity also deletes the session, but waits for exactly this kind of commit.
+      const computerWasRemoved = () => (listedAtStart !== false && computerIsListed() === false) ||
+        Boolean(sessionAtStart && !remoteSessionByDeviceRef.current[deviceId] &&
+          !nativeVerificationRequiredRef.current.has(deviceId));
+      const bindingIsCurrent = () => !accountSwitchInFlightRef.current &&
         notificationRevokedAccountRef.current !== scope.accountId &&
-        nativeSessionScopeRef.current.scopeId === scope.scopeId &&
         nativeSessionScopeRef.current.accountId === scope.accountId &&
-        activeRemoteDeviceIdRef.current === snapshot.deviceId &&
         encryptionKeysRef.current?.privateKeyBase64 === keys.privateKeyBase64 &&
-        signingKeysRef.current?.publicKeyBase64 === signingKeys.publicKeyBase64;
+        signingKeysRef.current?.publicKeyBase64 === signingKeys.publicKeyBase64 &&
+        !computerWasRemoved();
+      const scopeIsCurrent = () => bindingIsCurrent() &&
+        nativeSessionScopeRef.current.scopeId === scope.scopeId &&
+        activeRemoteDeviceIdRef.current === deviceId;
+      const tokenIssuedAt = readTokenIssuedAt(sessionAtStart, snapshot.sessionToken, snapshot.deviceIdentityProof);
+      const isOlder = () => isOlderRemoteSession(deviceId, remoteSessionByDeviceRef.current[deviceId],
+        { sessionId: snapshot.sessionId, sessionToken: snapshot.sessionToken, tokenIssuedAt,
+          verifiedAccountId: scope.accountId! }, replacedRemoteTokensRef.current);
+      const refuseOlderToken = async (): Promise<false> => {
+        console.warn('[mobile-web-shell] Refused a remote session from the page', { reason: 'older_token',
+          deviceId, sessionId: snapshot.sessionId, currentSessionId: remoteSessionByDeviceRef.current[deviceId]?.sessionId });
+        // Without the current token the page would keep using the old one until it expires. Reply
+        // only after the page has it: a script from before the next render still has the old one.
+        const pageIsCurrent = () =>
+          pageSessionTokenRef.current === remoteSessionByDeviceRef.current[deviceId]?.sessionToken;
+        for (let waited = 0; scopeIsCurrent() && !pageIsCurrent() && waited < 2000; waited += 50)
+          await new Promise(resolve => setTimeout(resolve, 50));
+        const current = remoteSessionByDeviceRef.current[deviceId];
+        if (scopeIsCurrent() && current?.serverPublicKey)
+          applyRemoteSessionForDevice(deviceId, { ...current, serverPublicKey: current.serverPublicKey },
+            { reloadWebView: false, updateWebView: pageIsCurrent() });
+        return false;
+      };
+      if (isOlder()) return refuseOlderToken();
       const registeredDeviceFingerprint = readRemoteDevices(scope.accountId)?.find(device =>
         device.deviceId === snapshot.deviceId && device.enabled !== false
       )?.publicKeyFingerprint;
@@ -2093,9 +2192,16 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         clientEnrollment: snapshot.clientEnrollment,
         verifiedIdentityFingerprint: snapshot.verifiedIdentityFingerprint,
         identityVerifiedByUser: snapshot.identityVerifiedByUser,
-        isScopeCurrent: scopeIsCurrent,
+        isScopeCurrent: bindingIsCurrent,
+      }).catch(async error => {
+        // Native repair must not accept what this check has just refused.
+        if ((error as { code?: string })?.code === 'MOBILE_DEVICE_IDENTITY_CHANGED') {
+          console.warn('[mobile-web-shell] Refused a remote session from the page', {
+            reason: 'identity_changed', deviceId, sessionId: snapshot.sessionId });
+          await requireDeviceVerification(deviceId, sessionAtStart, () => { if (!bindingIsCurrent()) throw error; });
+        }
+        throw error;
       });
-      if (!scopeIsCurrent()) return false;
       // Notification storage is enrolled separately after the verified session commit.
       // Its native Keychain failures must not reject the desktop connection.
       let aesKey: ReturnType<typeof deriveAESKey>;
@@ -2107,11 +2213,34 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       const session = {
         sessionId: snapshot.sessionId,
         sessionToken: snapshot.sessionToken,
+        tokenIssuedAt,
         serverPublicKey: snapshot.serverPublicKey,
         verifiedIdentityFingerprint,
         verifiedIdentityPublicKey: snapshot.deviceIdentityProof.identityPublicKey,
         verifiedAccountId: scope.accountId,
       };
+      // Null when the page may still commit. Checked again after every wait below.
+      const refuse = (): Promise<false> | null => {
+        if (isOlder()) return refuseOlderToken();
+        if (scopeIsCurrent()) return null;
+        // The computer has already replaced this phone's previous token. If only the displayed
+        // document changed, keep the verified session so the connection survives that token.
+        const keep = bindingIsCurrent() && computerIsListed() === true &&
+          !nativeVerificationRequiredRef.current.has(deviceId) &&
+          remoteSessionByDeviceRef.current[deviceId]?.sessionToken === sessionAtStart?.sessionToken;
+        if (keep) {
+          const kept = mergeMobileWebSessionMaterial(remoteSessionByDeviceRef.current, deviceId, deviceId, session);
+          if (kept) persistRemoteSessionMap(kept);
+          // The new document gets the session from its own bridge script.
+          if (activeRemoteDeviceIdRef.current === deviceId)
+            applyRemoteSessionForDevice(deviceId, session, { reloadWebView: false, updateWebView: false });
+        }
+        console.warn('[mobile-web-shell] Refused a remote session from the page', {
+          reason: keep ? 'document_changed' : 'scope_changed', kept: keep, deviceId, sessionId: session.sessionId });
+        return Promise.resolve(false);
+      };
+      let refusal = refuse();
+      if (refusal) return refusal;
       const committedEncryptionKeys = { ...keys, serverPublicKeyBase64: session.serverPublicKey };
       // Verification is complete only after the exact native identity and session
       // survive a cold launch. Never acknowledge a failed or pending vault write.
@@ -2119,7 +2248,8 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         SecureStore.setItemAsync(SIGNING_KEYS_STORAGE_KEY, JSON.stringify(signingKeys)),
         SecureStore.setItemAsync(ENCRYPTION_KEYS_STORAGE_KEY, JSON.stringify(committedEncryptionKeys)),
       ]);
-      if (!scopeIsCurrent()) return false;
+      refusal = refuse();
+      if (refusal) return refusal;
       const committedMap = mergeMobileWebSessionMaterial(
         remoteSessionByDeviceRef.current, snapshot.deviceId, activeRemoteDeviceIdRef.current, session
       ) ?? remoteSessionByDeviceRef.current;
@@ -2128,7 +2258,8 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         SecureStore.setItemAsync(REMOTE_SESSION_ID_STORAGE_KEY, session.sessionId),
         SecureStore.setItemAsync(REMOTE_SESSION_TOKEN_STORAGE_KEY, session.sessionToken),
       ]);
-      if (!scopeIsCurrent()) return false;
+      refusal = refuse();
+      if (refusal) return refusal;
       if (nativeVerificationRequiredRef.current.delete(snapshot.deviceId)) setNativeVerificationRevision(value => value + 1);
       // Publish the complete durable binding together, without another await.
       remoteSessionIdRef.current = session.sessionId;
@@ -2145,7 +2276,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       if (next) persistRemoteSessionMap(next);
       return true;
     },
-    [persistRemoteSessionMap, readRemoteDevices]
+    [applyRemoteSessionForDevice, persistRemoteSessionMap, readRemoteDevices, requireDeviceVerification]
   );
 
   const repairMobileWebRemoteSessionAuthNative = useCallback(
@@ -2161,8 +2292,18 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         });
         return false;
       }
+      // Only the user can clear a changed identity or changed keys, by verifying the computer again.
+      if (nativeVerificationRequiredRef.current.has(deviceId)) {
+        console.warn('[mobile-web-shell] Remote session repair needs device verification', {
+          deviceId,
+          reason,
+        });
+        return false;
+      }
+      const repairIsCurrent = () => scopeIsCurrent() && deviceId === activeRemoteDeviceIdRef.current &&
+        !nativeVerificationRequiredRef.current.has(deviceId);
 
-      const existingSession = remoteSessionByDeviceRef.current[deviceId];
+      let existingSession: RemoteSessionRecord | undefined = remoteSessionByDeviceRef.current[deviceId];
       const existingSigningKeys = signingKeysRef.current;
       let existingEncryptionKeys = encryptionKeysRef.current;
       if (existingEncryptionKeys?.privateKeyBase64) {
@@ -2224,16 +2365,22 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         });
         const accountId = nativeSessionScopeRef.current.accountId?.trim().toLowerCase();
         if (!accountId) return false;
-        const bootstrap = () => bootstrapVerifiedMobileDeviceSession({
-          accountId, deviceId, clientInstanceId, previousSession: existingSession,
-          signing: { privateKeyBase64: signingKeys.privateKeyBase64,
-            publicKeyBase64: signingKeys.publicKeyBase64, algorithm: signingKeyAlgorithm },
-          encryption: { privateKeyBase64: encryptionKeys.privateKeyBase64,
-            publicKeyBase64: encryptionKeys.publicKeyBase64 },
-          headers,
-          isCurrent: () => scopeIsCurrent() && deviceId === activeRemoteDeviceIdRef.current,
-          authenticate: requestRemoteAuthenticate,
-        });
+        const bootstrap = () => {
+          // Another writer may have renewed the session since the first attempt.
+          existingSession = remoteSessionByDeviceRef.current[deviceId];
+          return bootstrapVerifiedMobileDeviceSession({
+            accountId, deviceId, clientInstanceId, previousSession: existingSession,
+            inventoryDeviceFingerprint: readRemoteDevices(accountId)?.find(device =>
+              device.deviceId === deviceId && device.enabled !== false)?.publicKeyFingerprint,
+            signing: { privateKeyBase64: signingKeys.privateKeyBase64,
+              publicKeyBase64: signingKeys.publicKeyBase64, algorithm: signingKeyAlgorithm },
+            encryption: { privateKeyBase64: encryptionKeys.privateKeyBase64,
+              publicKeyBase64: encryptionKeys.publicKeyBase64 },
+            headers,
+            isCurrent: repairIsCurrent,
+            authenticate: requestRemoteAuthenticate,
+          });
+        };
         let verifiedSession: Awaited<ReturnType<typeof bootstrapVerifiedMobileDeviceSession>>;
         try {
           verifiedSession = await bootstrap();
@@ -2243,7 +2390,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
           await refreshAccessTokenSafely();
           verifiedSession = await bootstrap();
         }
-        if (!scopeIsCurrent() || deviceId !== activeRemoteDeviceIdRef.current) return false;
+        if (!repairIsCurrent()) return false;
         if (!verifiedSession.serverPublicKey || !verifiedSession.verifiedIdentityFingerprint) return false;
         const session = { sessionId: verifiedSession.sessionId,
           sessionToken: verifiedSession.sessionToken,
@@ -2282,19 +2429,23 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
           })
         );
 
-        if (!scopeIsCurrent() || deviceId !== activeRemoteDeviceIdRef.current) return false;
-        persistRemoteSessionMap({
+        if (!repairIsCurrent()) return false;
+        const stored = persistRemoteSessionMap({
           ...remoteSessionByDeviceRef.current,
           [deviceId]: verifiedSession,
-        });
+        })[deviceId];
         // Refresh transport in the retained document, including pending native requests.
-        applyRemoteSessionForDevice(deviceId, session, {
+        applyRemoteSessionForDevice(deviceId, {
+          sessionId: stored.sessionId,
+          sessionToken: stored.sessionToken,
+          serverPublicKey: stored.serverPublicKey ?? session.serverPublicKey,
+        }, {
           reloadWebView: false,
         });
         console.log('[mobile-web-shell] Remote session repair succeeded', {
           deviceId,
           reason,
-          sessionId: session.sessionId,
+          sessionId: stored.sessionId,
         });
         return true;
       } catch (error) {
@@ -2303,6 +2454,11 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
           reason,
           error,
         });
+        if ((error as { code?: string })?.code === 'MOBILE_DEVICE_IDENTITY_CHANGED')
+          await requireDeviceVerification(deviceId, existingSession, () => {
+            if (!repairIsCurrent()) throw error;
+          }).catch(failure => console.warn('[mobile-web-shell] Failed to require device verification', {
+            deviceId, reason, error: failure }));
         return false;
       }
     },
@@ -2316,8 +2472,10 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       encryptionKeysRef,
       mobileWebChatDeviceId,
       persistRemoteSessionMap,
+      readRemoteDevices,
       refreshAccessTokenSafely,
       remoteSessionByDeviceRef,
+      requireDeviceVerification,
       signingKeysRef,
     ]
   );
@@ -2351,13 +2509,33 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
             hasVaultIdentity = false;
           }
         }
+        const webReason = reason ?? 'missing_session';
+        const tokenAtStart = remoteSessionByDeviceRef.current[scope.deviceId!]?.sessionToken;
         const webResult =
           AppState.currentState === 'active' && hasVaultIdentity && reason !== 'native_material'
-            ? await webSessionRecovery.request(scope.deviceId!, reason ?? 'missing_session')
+            ? await webSessionRecovery.request(scope.deviceId!, webReason)
             : null;
         if (nativeSessionScopeRef.current.scopeId !== scope.scopeId) return false;
-        if (webResult !== null) return webResult;
-        return repairMobileWebRemoteSessionAuthNative(reason);
+        if (webResult === true) return true;
+        if (webResult === null) return repairMobileWebRemoteSessionAuthNative(reason);
+        // Another writer renewed the session meanwhile, which can be why the page's own was refused.
+        const tokenNow = remoteSessionByDeviceRef.current[scope.deviceId!]?.sessionToken;
+        if (tokenNow && tokenNow !== tokenAtStart) return true;
+        const coolingDown = nativeRepairFallbackRef.current?.scopeId === scope.scopeId &&
+          nativeRepairFallbackRef.current.retryAt > Date.now();
+        // The page could not replace a dead session, so native tries with its own pairing. The
+        // phone often cannot tell a revoked session from an invalid one; the computer refuses
+        // revoked keys. A page that timed out may still be repairing, so never compete with it.
+        const canFallBack = webResult === false && !coolingDown &&
+          ['missing_session', 'invalid_session', 'expired'].includes(webReason);
+        console.warn('[mobile-web-shell] The page did not repair the remote session', {
+          deviceId: scope.deviceId, reason: webReason,
+          outcome: webResult === false ? 'failed' : webResult, coolingDown, nativeFallback: canFallBack });
+        if (!canFallBack) return false;
+        const repaired = await repairMobileWebRemoteSessionAuthNative(reason);
+        nativeRepairFallbackRef.current = repaired ? null
+          : { scopeId: scope.scopeId, retryAt: Date.now() + NATIVE_REPAIR_FALLBACK_COOLDOWN_MS };
+        return repaired;
       })().finally(() => {
         if (sessionRepairInflightRef.current?.promise === promise)
           sessionRepairInflightRef.current = null;
@@ -2445,9 +2623,10 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         const isCurrent = () => authenticationIsCurrent() && !employeeController.signal.aborted &&
           notificationCatalogRef.current.deviceIds.has(deviceId);
         // Pairing can replace a viewer session without changing the computer's identity pin.
-        const viewer = remoteSessionByDeviceRef.current[deviceId];
+        let viewer = remoteSessionByDeviceRef.current[deviceId];
         const bootstrap = async (preferEnrollment = false) => {
-          const session = await bootstrapVerifiedMobileDeviceSession({
+          viewer = remoteSessionByDeviceRef.current[deviceId];
+          const verified = await bootstrapVerifiedMobileDeviceSession({
             accountId, deviceId, clientInstanceId, signing: clientSigning, encryption: clientEncryption,
             previousSession: viewer, preferEnrollment,
             headers: buildAuthHeaders(), signal: employeeController.signal, isCurrent,
@@ -2457,6 +2636,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
               { ...options, credentials: 'omit' }),
           });
           if (!isCurrent()) throw Object.assign(new Error('Notification enrollment scope changed'), { status: 403 });
+          const session = followViewerSession(deviceId, verified);
           notificationBootstrapSessionsRef.current.set(deviceId, {
             accountId, authentication, session, viewerSessionId: viewer?.sessionId,
           });
@@ -2471,7 +2651,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
             cached.authentication.clientInstanceId === clientInstanceId &&
             cached.authentication.signing.publicKeyBase64 === clientSigning.publicKeyBase64 &&
             cached.authentication.encryption.publicKeyBase64 === clientEncryption.publicKeyBase64
-            ? cached.session : await bootstrap();
+            ? followViewerSession(deviceId, cached.session) : await bootstrap();
           let refreshed = false;
           for (;;) {
             if (!isCurrent()) return;
@@ -2564,7 +2744,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   }, [appBackgrounded, registeredRecipient, notificationIdentityPinsKey, userEmail, hasSession,
     remoteAuthBootstrapReady, isRestoringSession, isPublicLoginRequired,
     remoteDevicesAccountId, notificationDeviceIdsKey, notificationAvailabilityKey,
-    accessTokenVersion, buildAuthHeaders, notificationEnrollmentRevision]);
+    accessTokenVersion, buildAuthHeaders, notificationEnrollmentRevision, followViewerSession]);
 
   useEffect(() => {
     const subscription = AppState.addEventListener('change', state => {
@@ -2597,7 +2777,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       const catalog = notificationCatalogRef.current;
       if (catalog.accountId !== accountId || !catalog.deviceIds.has(deviceId)) return null;
       const background = notificationBootstrapSessionsRef.current.get(deviceId);
-      const candidates = [background?.accountId === accountId ? background.session : null,
+      const candidates = [background?.accountId === accountId ? followViewerSession(deviceId, background.session) : null,
         remoteSessionByDeviceRef.current[deviceId]];
       return candidates.find(session => session?.verifiedAccountId === accountId &&
         /^[0-9a-f]{64}$/.test(session.verifiedIdentityFingerprint ?? '') &&
@@ -2840,7 +3020,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
               !encryptionKeys?.privateKeyBase64 || !encryptionKeys.publicKeyBase64) {
             throw new Error('Notification action credentials are unavailable');
           }
-          remoteSession = await bootstrapVerifiedMobileDeviceSession({
+          remoteSession = followViewerSession(deviceId, await bootstrapVerifiedMobileDeviceSession({
             accountId, deviceId, clientInstanceId,
             signing: { ...signingKeys, privateKeyBase64: signingKeys.privateKeyBase64, publicKeyBase64: signingKeys.publicKeyBase64 },
             encryption: { privateKeyBase64: encryptionKeys.privateKeyBase64, publicKeyBase64: encryptionKeys.publicKeyBase64 },
@@ -2849,7 +3029,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
             isCurrent: () => isCurrent() && clientInstanceIdRef.current === clientInstanceId &&
               signingKeysRef.current === signingKeys && encryptionKeysRef.current === encryptionKeys,
             authenticate: (target, options) => requestRemoteAuthenticate(target, { ...options, credentials: 'omit' }),
-          });
+          }));
         }
         if (!isCurrent() || signingKeysRef.current !== signingKeys || encryptionKeysRef.current !== encryptionKeys ||
             !remoteSession?.sessionToken || remoteSession.verifiedAccountId !== accountId ||
@@ -3159,6 +3339,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     leaveLocalComputer,
     receiveTaskNotification,
     pendingPhoneResponses,
+    followViewerSession,
   ]);
 
   const repairMobileWebRemoteSessionAuthViaBindings = useCallback(
@@ -3320,6 +3501,8 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     headers: buildAuthHeaders(),
     runtimeBaseUrl: resolveRemoteRuntimeBaseUrlForDevice(null),
   };
+  // Sessions a computer has just verified. ensureSession checks any other one before using it.
+  const nativeEmployeeSessions = useRef(new WeakSet<object>());
   const getNativeDeviceReadContext = useCallback((): NativeDeviceAssetContext => ({
       ...nativeDeviceReadContextRef.current,
       scopeId: nativeSessionScopeRef.current.scopeId,
@@ -3327,6 +3510,11 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       sessions: remoteSessionByDeviceRef.current,
       signing: signingKeysRef.current,
       encryption: encryptionKeysRef.current,
+      onSessionRejected: (deviceId, session, reason) => {
+        nativeEmployeeSessions.current.delete(session);
+        console.warn('[mobile-device-session] Computer rejected the session', {
+          deviceId, sessionId: session.sessionId, status: 401, reason });
+      },
     }), []);
   // Manager operations follow the account and pairing, independently of the
   // remote document currently displayed for approvals or computer control.
@@ -3360,7 +3548,6 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     if (!mobileEmployeeComputers || !("selectRemote" in mobileEmployeeComputers)) throw new Error("Employee verification unavailable");
     await mobileEmployeeComputers.selectRemote({ id: deviceId });
   };
-  const nativeEmployeeSessions = useRef(new WeakSet<object>());
   // Session setup for one computer runs one at a time. Two features asking at once each made a new
   // session, replacing the one the other's request was using, which then failed native_asset_scope_changed.
   const nativeEmployeeSessionSetups = useRef(new Map<string, Promise<unknown>>());
@@ -3421,31 +3608,14 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
           authenticate: (target, options) => requestRemoteAuthenticate(target, { ...options, credentials: 'omit' }),
         });
         assertCurrent();
-        nativeEmployeeSessions.current.add(session);
-        persistRemoteSessionMap({ ...remoteSessionByDeviceRef.current, [deviceId]: session });
+        // Trust only the session just checked. If a newer one was kept, the next call checks it.
+        if (persistRemoteSessionMap({ ...remoteSessionByDeviceRef.current, [deviceId]: session })[deviceId] === session)
+          nativeEmployeeSessions.current.add(session);
       } catch (error) {
         // A changed computer identity needs the same re-verification as changed client keys.
         if (['MOBILE_DEVICE_SESSION_KEY_MISMATCH', 'MOBILE_DEVICE_IDENTITY_CHANGED'].includes((error as { code?: string })?.code ?? '')) {
           assertCurrent();
-          if (remoteSessionByDeviceRef.current[deviceId] === old) {
-            const next = { ...remoteSessionByDeviceRef.current };
-            delete next[deviceId];
-            // Preserve the account, device pin and both native client keys.
-            await SecureStore.setItemAsync(REMOTE_SESSION_MAP_STORAGE_KEY, JSON.stringify(next));
-            assertCurrent();
-            persistRemoteSessionMap(next);
-            nativeVerificationRequiredRef.current.add(deviceId);
-            setNativeVerificationRevision(value => value + 1);
-            if (activeRemoteDeviceIdRef.current === deviceId) {
-              remoteSessionIdRef.current = null;
-              remoteSessionTokenRef.current = null;
-              derivedAesKeyRef.current = null;
-              await Promise.all([
-                SecureStore.deleteItemAsync(REMOTE_SESSION_ID_STORAGE_KEY),
-                SecureStore.deleteItemAsync(REMOTE_SESSION_TOKEN_STORAGE_KEY),
-              ]);
-            }
-          }
+          await requireDeviceVerification(deviceId, old, assertCurrent);
           if (interactive) await openNativeEmployeeVerificationRef.current(deviceId);
           throw verificationRequired();
         }
@@ -3462,7 +3632,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       try { await setup; }
       finally { if (nativeEmployeeSessionSetups.current.get(deviceId) === setup) nativeEmployeeSessionSetups.current.delete(deviceId); }
     }
-  ) : undefined, [remoteEmployeeAccount, getNativeEmployeeContext, persistRemoteSessionMap, readRemoteDevices]);
+  ) : undefined, [remoteEmployeeAccount, getNativeEmployeeContext, persistRemoteSessionMap, readRemoteDevices, requireDeviceVerification]);
   nativeEmployeeToolRef.current = nativeEmployeeTool;
   const nativeBrowserSessionBridge = useMemo(() => {
     const origin = browserAccountOrigin(REMOTE_SURFACE_HOST_URL);
@@ -3476,8 +3646,8 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         if (context.accountId !== remoteEmployeeAccount || !context.deviceIds.includes(deviceId) ||
             context.sessions[deviceId] !== previous) return false;
         const next = mergeMobileWebSessionMaterial(context.sessions, deviceId, deviceId, session);
-        nativeEmployeeSessions.current.add(next?.[deviceId] ?? previous);
-        if (next) persistRemoteSessionMap(next);
+        if (next && persistRemoteSessionMap(next)[deviceId] !== session) return false;
+        nativeEmployeeSessions.current.add(next ? session : previous);
         return true;
       },
     });
@@ -3485,13 +3655,14 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   useEffect(() => nativeBrowserSessionBridge?.retain(), [nativeBrowserSessionBridge]);
 
   const nativeDeviceRefreshRef = useRef(new Map<string, Promise<void>>());
-  const onNativeDeviceRead = useCallback(async (message: unknown, fromPhone = false) => {
+  const onNativeDeviceRead = useCallback(async (message: unknown, fromPhone = false, cancelled?: AbortSignal) => {
+    const messageType = (message as { type?: unknown })?.type;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 15000);
+    // Settings can wait for a model catalog; the page allows them the same 60 s.
+    const timer = setTimeout(() => controller.abort(), messageType === 'nativeDeviceSettings' ? 60000 : 15000);
     const getRequestContext = () => ({ ...(fromPhone ? getNativeEmployeeContext() : getNativeDeviceReadContext()), signal: controller.signal });
     let visibility: ReturnType<typeof AppState.addEventListener> | undefined;
     try {
-    const messageType = (message as { type?: unknown })?.type;
     if (messageType === 'nativeNotificationDeviceAction') {
       const action = parseMobileNotificationDeviceAction(message);
       const readOnly = action.operation === 'chatMetadata' || action.operation === 'presentation' ||
@@ -3551,6 +3722,43 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       return list
         ? await listMobileNativeDeviceTasks(action as ReturnType<typeof parseMobileNativeTaskList>, getRequestContext)
         : await cancelMobileNativeDeviceTask(action as ReturnType<typeof parseMobileNativeTaskCancel>, getRequestContext);
+    }
+    if (messageType === 'nativeDeviceSettings') {
+      const action = parseMobileNativeDeviceSettings(message);
+      // A read stops when the app is hidden or the page gives up; a save keeps going.
+      if (action.read) {
+        visibility = watchVisibleRead(controller);
+        cancelled?.addEventListener('abort', () => controller.abort());
+      }
+      const original = getRequestContext();
+      if (!nativeEmployeeTool || original.scopeId !== action.scopeId || !original.deviceIds.includes(action.deviceId)) {
+        throw Object.assign(new Error('Verified device settings unavailable'), { status: 403 });
+      }
+      let used: RemoteSessionRecord | undefined;
+      const send = async (rejected?: RemoteSessionRecord) => {
+        // Replace the session only if it is still the rejected one. A second replacement
+        // would cancel the call that is already running on the first.
+        for (let pending; (pending = nativeEmployeeSessionSetups.current.get(action.deviceId));) await pending.catch(() => undefined);
+        used = remoteSessionByDeviceRef.current[action.deviceId];
+        await nativeEmployeeTool.ensureSession(action.deviceId, controller.signal, false,
+          Boolean(rejected) && used === rejected);
+        const current = getRequestContext();
+        if (current.accountId !== original.accountId || current.scopeId !== original.scopeId ||
+            current.signing !== original.signing || current.encryption !== original.encryption) {
+          throw Object.assign(new Error('Verified device settings account changed'), { status: 403 });
+        }
+        used = current.sessions[action.deviceId];
+        return await requestMobileNativeDeviceSettings(action, getRequestContext);
+      };
+      try { return await send(); }
+      catch (error) {
+        // A 401 means the computer did not accept the request, so even a save is safe to send once more.
+        // A read can also be sent again when another feature replaced its session meanwhile.
+        const retry = (error as { status?: unknown })?.status === 401 ||
+          (action.read && remoteSessionByDeviceRef.current[action.deviceId] !== used);
+        if (controller.signal.aborted || !used || !retry) throw error;
+        return await send(used);
+      }
     }
     visibility = watchVisibleRead(controller);
     const target = message as { deviceId?: unknown; scopeId?: unknown };

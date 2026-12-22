@@ -47,6 +47,8 @@ const PRIVATE_IPV4_PREFIXES = ['10.', '127.', '169.254.', '192.168.'];
 
 type StoredSession = RemoteClientSession & {
   tokenHash: string;
+  /** The user agent deviceFingerprint was computed from. userAgent follows the latest request. */
+  fingerprintUserAgent?: string | null;
   approvalIssuedAt?: number;
   previousTokenHashes?: Array<{
     tokenHash: string;
@@ -389,6 +391,9 @@ export class RemoteSessionService {
           privateKey: session.encryptionServerPrivateKey,
         };
         const reusedToken = this.rotateStoredSessionToken(session, nowIso);
+        // An enrolled client's fingerprint was computed from this user agent, so this also fills in
+        // sessions stored before the field existed. A pairing code can be entered from another one.
+        if (!locallyReapproved) session.fingerprintUserAgent = this.sanitizeUserAgent(context.userAgent);
         session.lastAccessedAt = nowIso;
         session.expiresAt = this.calculateSessionExpiry();
         this.markDirty();
@@ -452,6 +457,7 @@ export class RemoteSessionService {
       userEmail: normalizedEmail,
       deviceFingerprint: context.deviceFingerprint,
       deviceLabel: this.buildDeviceLabel(context.deviceLabel ?? summary),
+      fingerprintUserAgent: sanitizedUA,
       userAgent: sanitizedUA,
       userAgentSummary: summary,
       ipAddress: normalizedIp ?? null,
@@ -529,6 +535,18 @@ export class RemoteSessionService {
     const ua = this.sanitizeUserAgent(userAgent)?.toLowerCase() ?? 'unknown';
     const clientId = typeof clientInstanceId === 'string' ? clientInstanceId.trim() : '';
     return this.hash(`${normalizedEmail}|${ua}|${clientId}`);
+  }
+
+  /**
+   * Whether this is the client instance the session was created for. A phone's native code and
+   * its web view share one instance and one session but send different user agents, so the
+   * latest user agent alone would refuse the client's own session.
+   */
+  isOriginalClientInstance(sessionId: string, clientInstanceId: string): boolean {
+    const session = this.sessions.get(sessionId);
+    if (!session) return false;
+    return [session.fingerprintUserAgent, session.userAgent].some(userAgent =>
+      this.computeDeviceFingerprint(session.userEmail, userAgent, clientInstanceId) === session.deviceFingerprint);
   }
 
   /**
@@ -2506,6 +2524,7 @@ export class RemoteSessionService {
     const {
       tokenHash: _tokenHash,
       approvalIssuedAt: _approvalIssuedAt,
+      fingerprintUserAgent: _fingerprintUserAgent,
       encryptionServerPrivateKey: _privateKey,
       ...clientSession
     } = session;

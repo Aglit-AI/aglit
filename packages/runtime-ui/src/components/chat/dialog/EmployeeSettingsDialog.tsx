@@ -260,9 +260,14 @@ const EmployeeSettingsDialogContent = memo(function EmployeeSettingsDialogConten
         setLoadedSettings({ key: skillsScope, generation });
       } catch (failure) {
         if (!isCurrent()) return;
-        const pairingRequired = Boolean(targetDeviceId && (failure as { code?: string })?.code === 'device_pairing_required');
+        const { code, status, name, message } = (failure ?? {}) as { code?: string; status?: number; name?: string; message?: string };
+        const pairingRequired = Boolean(targetDeviceId && code === 'device_pairing_required');
+        // A failure with a code already explains itself, such as a computer that is updating.
+        const unreachable = name === 'TimeoutError' || (!code && [408, 502, 503, 504].includes(status ?? 0));
+        console.warn('[EmployeeSettings] could not load', { employeeId, deviceId: targetDeviceId, status, code, reason: message });
         setNeedsPairing(pairingRequired || allowPairing);
         setError(pairingRequired ? 'Pair this computer to view Employee Settings.'
+          : unreachable ? 'This computer isn’t responding. Check that it is on and online, then try again.'
           : failure instanceof Error ? failure.message : 'Couldn’t load agent settings.');
       } finally {
         controller.abort();

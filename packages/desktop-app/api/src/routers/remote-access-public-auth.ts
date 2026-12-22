@@ -1019,7 +1019,7 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
       res.locals.clientEnrollment = await (async () => {
         const clientInstanceId = typeof signedBody.clientInstanceId === 'string' ? signedBody.clientInstanceId.trim() : '';
         if (!clientInstanceId || clientInstanceId.length > 256 ||
-            service.computeDeviceFingerprint(trustedOAuthEmail, session.userAgent, clientInstanceId) !== session.deviceFingerprint)
+            !service.isOriginalClientInstance(session.sessionId, clientInstanceId))
           throw Error('Original paired client instance required');
         enrollmentStage='team';
         const team = await currentEnrollmentTeam(storage, deviceId, true);
