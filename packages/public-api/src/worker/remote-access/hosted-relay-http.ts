@@ -6,6 +6,8 @@ const {
   Kind, frame, headerFrame, readHeaders, validFrame, headerEntries, endToEndHeaders, messageFrames, messageAssembler, closeFrame, readClose,
 } = frames;
 const { relaySender } = flow;
+// Longest silence allowed before the response starts. Each acknowledged upload chunk restarts it,
+// so a large attachment on a slow link is cut off only when the computer stops taking data.
 const HEADER_TIMEOUT_MS = 30_000;
 const BODYLESS = new Set([204, 205, 304]);
 
@@ -30,7 +32,13 @@ export function forwardRelayHttpRequest(request: Request, socket: WorkerWebSocke
   const sender = relaySender(send);
 
   const abort = () => close(new Error('Relay request cancelled'), 499);
-  const timeout = setTimeout(() => close(new Error('Desktop response timed out'), 504), HEADER_TIMEOUT_MS);
+  const startTimeout = () => setTimeout(() => close(new Error('Desktop response timed out'), 504), HEADER_TIMEOUT_MS);
+  let timeout = startTimeout();
+  const noteUploadProgress = () => {
+    if (closed || receivedHeaders) return;
+    clearTimeout(timeout);
+    timeout = startTimeout();
+  };
 
   function close(error?: Error, status = 502) {
     if (closed) return;
@@ -87,6 +95,7 @@ export function forwardRelayHttpRequest(request: Request, socket: WorkerWebSocke
       const kind = bytes[0];
       if (kind === Kind.ack) {
         sender.acknowledge();
+        noteUploadProgress();
       } else if (kind === Kind.cancel) {
         close(new Error('Desktop request interrupted'));
       } else if (kind === Kind.headers && !receivedHeaders) {
