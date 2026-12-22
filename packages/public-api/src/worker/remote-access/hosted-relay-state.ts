@@ -2,16 +2,21 @@ import type { DurableObjectState, WebSocket as WorkerWebSocket } from '@cloudfla
 import frames from '../../../../host-setup-shared/src/remote-relay/http-frames.cjs';
 import flow from '../../../../host-setup-shared/src/remote-relay/http-flow.cjs';
 
-const { PROTOCOL, ROUTE_BYTES, MAX_FRAME_BYTES, Kind, frame, routeFrame, readRoute, validFrame } = frames;
+const { PROTOCOL, ROUTE_BYTES, MAX_FRAME_BYTES, Kind, frame, headerFrame, routeFrame, readRoute, validFrame } = frames;
 const { WINDOW_HEADER, relayWindow } = flow;
 const WINDOW_TAG = 'window:';
 // HTTP requests and upgraded WebSockets (voice, SSH, sync) share this bound.
 const MAX_REQUESTS_PER_DEVICE = 64;
 const NONCE_LIFETIME_MS = 10 * 60 * 1_000;
-const MAX_RECENT_NONCES = 128;
+// A computer retries every 2-4 seconds. This must exceed the retries of one nonce lifetime,
+// or a computer that is refused for a while is then refused for its retries too.
+const MAX_RECENT_NONCES = 512;
+const LIVENESS_TIMEOUT_MS = 3_000;
 type RelayEnrollment = { ownerUserId: string; fingerprint: string | null };
 
 export class HostedRelayState {
+  private readonly livenessChecks = new Map<WorkerWebSocket, () => void>();
+
   constructor(private readonly state: DurableObjectState) {}
 
   async fetch(request: Request): Promise<Response> {
@@ -38,6 +43,11 @@ export class HostedRelayState {
       if (!nonce || (!/^[A-Za-z0-9_-]{32}$/.test(nonce) && !legacyProbeNonce)) {
         return new Response(null, { status: 400 });
       }
+      // A connection that dies without a close can stay open here for many minutes. Check it before
+      // refusing the same computer, and outside the lock, which would hold back its answer.
+      const holder = probe ? undefined : this.desktopSocket();
+      const holderAnswers = holder?.deserializeAttachment() === fingerprint &&
+        await this.hasEnrollment(ownerUserId, fingerprint) && await this.answers(holder);
       return this.state.blockConcurrencyWhile(async () => {
         if (!await this.hasEnrollment(ownerUserId, fingerprint)) return new Response(null, { status: 428 });
         const desktop = this.desktopSocket(true);
@@ -49,9 +59,13 @@ export class HostedRelayState {
         recent.push([nonce, now + NONCE_LIFETIME_MS]);
         await this.state.storage.put('connect-nonces', recent);
         if (probe) return Response.json({ sharedRelay: true }, { headers: { 'Cache-Control': 'no-store' } });
-        if (desktop?.readyState === 1 && desktop.deserializeAttachment() === fingerprint)
-          return new Response(null, { status: 409 });
-        if (desktop) this.disconnectDesktop(desktop);
+        if (desktop?.readyState === 1 && desktop.deserializeAttachment() === fingerprint) {
+          // Another reconnect may have taken over while this one waited.
+          if (holderAnswers || desktop !== holder) return new Response(null, { status: 409 });
+          console.warn('[HostedRelay] Replacing a computer connection that stopped answering',
+            { requests: this.state.getWebSockets('request').length });
+          this.disconnectDesktop(desktop, 'Desktop reconnected');
+        } else if (desktop) this.disconnectDesktop(desktop);
         const pair = new WebSocketPair();
         const server = pair[1] as unknown as WorkerWebSocket;
         this.state.acceptWebSocket(server, ['desktop', WINDOW_TAG + relayWindow(request.headers.get(WINDOW_HEADER))]);
@@ -91,6 +105,7 @@ export class HostedRelayState {
     }
     const bytes = new Uint8Array(message);
     if (desktop) {
+      this.livenessChecks.get(socket)?.();
       if (this.desktopSocket() !== socket) return;
       try {
         const [id, payload] = readRoute(bytes);
@@ -170,9 +185,25 @@ export class HostedRelayState {
     return sockets.find(peer => peer.readyState === 1) ?? (includeClosing ? sockets[0] : undefined);
   }
 
-  private disconnectDesktop(socket: WorkerWebSocket): void {
-    for (const request of this.state.getWebSockets('request')) this.close(request, 1011, 'Desktop enrollment changed');
-    this.close(socket, 1008, 'Desktop enrollment changed');
+  /** Whether a computer still answers. Every installed version replies to a request, with any status. */
+  private async answers(desktop: WorkerWebSocket): Promise<boolean> {
+    // One more request would exceed what a computer accepts, and it would close the connection.
+    if (this.state.getWebSockets('request').length >= MAX_REQUESTS_PER_DEVICE - 1) return false;
+    const id = crypto.randomUUID();
+    try { desktop.send(routeFrame(id, headerFrame({ method: 'HEAD', path: '/', headers: [] }))); }
+    catch { return false; }
+    const answered = await new Promise<boolean>(resolve => {
+      const timer = setTimeout(() => resolve(false), LIVENESS_TIMEOUT_MS);
+      this.livenessChecks.set(desktop, () => { clearTimeout(timer); resolve(true); });
+    });
+    this.livenessChecks.delete(desktop);
+    try { desktop.send(routeFrame(id, frame(Kind.cancel))); } catch { /* Already closed. */ }
+    return answered;
+  }
+
+  private disconnectDesktop(socket: WorkerWebSocket, reason = 'Desktop enrollment changed'): void {
+    for (const request of this.state.getWebSockets('request')) this.close(request, 1011, reason);
+    this.close(socket, 1008, reason);
   }
 
   private close(socket: WorkerWebSocket, code: number, reason: string): void {

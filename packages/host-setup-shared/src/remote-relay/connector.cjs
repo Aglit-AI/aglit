@@ -28,7 +28,7 @@ function startDeviceRelay(config){
   socket.on('pong',heard);socket.on('message',heard);
   socket.on('open',()=>{if(stopping)return socket.terminate();owned.pipe=config.shared ? attachHttpRelay(socket,config.localPort) : channel(socket,{initiator:false,target:config.localPort});connected=true;openedAt=Date.now();clearTimeout(deadline);resolveReady();config.onState?.(true);});
   socket.on('error',error=>{cause??=error.code||error.message;});
-  socket.on('unexpected-response',(_request,response)=>{response.resume();socket.terminate();});
+  socket.on('unexpected-response',(_request,response)=>{cause='refused_'+response.statusCode;response.resume();socket.terminate();});
   socket.on('close',(code,reason)=>{clearInterval(liveness);if(!stopping)console.warn('[DeviceRelay] Relay disconnected '+JSON.stringify({code,reason:String(reason||''),cause,connectedMs:openedAt?Date.now()-openedAt:null,requests:owned.pipe?.active??0,unsentBytes:socket.bufferedAmount}));owned.pipe?.close();if(current===owned){connected=false;config.onState?.(false);if(!stopping){retry=setTimeout(attempt,2000+Math.floor(Math.random()*2000));retry.unref?.();}}});
  }
  attempt();return {ready,done,stop,get connected(){return connected;}};
