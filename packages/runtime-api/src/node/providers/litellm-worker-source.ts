@@ -157,15 +157,22 @@ async def handle(envelope, reply):
     result = await litellm.aresponses(**request, **kwargs)
     if request.get('stream'):
         final = None
+        items = []
         async for event in result:
             value = event.model_dump(mode='json', exclude_none=True) if hasattr(event, 'model_dump') else dict(event)
             if streaming:
                 if not reply.started: reply.begin(200, True)
                 reply.data(value)
+            if value.get('type') == 'response.output_item.done' and isinstance(value.get('item'), dict):
+                items.append(value['item'])
             if value.get('type') == 'response.completed':
                 final = value.get('response')
         if final is None:
             raise RuntimeError()
+        # Codex can send finished items only as output_item.done events and
+        # complete with an empty output. Keep them for non-streaming callers.
+        if not streaming and isinstance(final, dict) and not final.get('output') and items:
+            final['output'] = items
         if streaming:
             if not reply.started: raise RuntimeError()
             reply.write('data: [DONE]\n\n')

@@ -81,11 +81,13 @@ function assertOutputsIdle(paths){
  for(let i=0;i<64&&pid>0&&!ancestors.has(pid);i++){ancestors.add(pid);pid=rows.find(row=>row.pid===pid)?.parent??0;}
  need(!paths.some(p=>rows.some(row=>!ancestors.has(row.pid)&&row.args.includes(p))||names.some(name=>name===p||name.startsWith(p+path.sep))),'Package output is in native use');
 }
-// New builds retire older outputs from the same package and environment only.
+// Finished builds retire older outputs from the same package and environment
+// only. A failed build sweeps too, keeping its own output and the newest two
+// complete ones, so repeated failures cannot pile up superseded outputs.
 function retireSuperseded(a){
  const root=path.dirname(a.capsule), operation=p=>JSON.parse(files.read(path.join(p,'operation.json')).bytes);
  const current=operation(a.capsule);
- need(current.state==='built'&&current.id===a.id&&current.allocationSha256,'Completed replacement build required');
+ need(['built','build-attention'].includes(current.state)&&current.id===a.id&&current.allocationSha256,'Finished replacement build required');
  unchanged(a);
  const scope=JSON.stringify(current.aglitDesktopEnvironment??null);
  const receipts=fs.readdirSync(root).flatMap(id=>{
@@ -271,4 +273,4 @@ function releasedDirectory(directory,sourceRoot,source){
  need(terminal.state==='closed'&&terminal.nativeRecordedProcessGroupsClosedVerified===true&&terminal.nativeDescendantClosureVerified===false&&lifecycle.inspectGroups(c).closed,'Original package native groups remain unclosed');
  return {allocation:a,original:r,originalSha256:raw.sha256};
 }
-module.exports={configuration,plan,original,unchanged,allocate,retireSuperseded,retireBuildTools,directoryIdentity,device,assertCustomerOutput,assertControllerOutput,assertTimingsFile,releasedDirectory};
+module.exports={configuration,plan,original,unchanged,allocate,retireSuperseded,retireBuildTools,assertOutputsIdle,directoryIdentity,device,assertCustomerOutput,assertControllerOutput,assertTimingsFile,releasedDirectory};

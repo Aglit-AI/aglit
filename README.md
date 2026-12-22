@@ -4,11 +4,11 @@
   </a>
 </p>
 
-<h1 align="center">The control plane for the SI era.</h1>
+<h1 align="center">AI agents work on your Mac or PC. You watch and take over from your phone.</h1>
 
 <p align="center">
-  Connect your devices so agentic swarms can build, test, and run work where it belongs.<br>
-  Open-core remote desktop for teams: watch live and take control of any enrolled Mac or Windows PC from your phone or browser.
+  Aglit is an open-core remote desktop for teams and their AI agents. Open any enrolled Mac or Windows PC from your phone or browser,<br>
+  give an agent work on it, answer its approvals and take control whenever you want. <i>The control plane for the SI era.</i>
 </p>
 
 <p align="center">
@@ -26,11 +26,12 @@
 </p>
 
 <p align="center">
-  <a href="#get-started"><img alt="Runs on macOS and Windows" src="https://img.shields.io/badge/runs%20on-macOS%20%7C%20Windows-111111?style=flat-square"></a>
-  <a href="#from-your-phone"><img alt="Phone app for iOS and Android" src="https://img.shields.io/badge/phone-iOS%20%7C%20Android-111111?style=flat-square"></a>
-  <a href="#use-aglit-from-your-coding-agent"><img alt="Works with Claude, GPT, Grok, Gemini and any other model" src="https://img.shields.io/badge/works%20with-Claude%20%7C%20GPT%20%7C%20Grok%20%7C%20Gemini%20%7C%20any%20model-111111?style=flat-square"></a>
-  <a href="#self-host-on-your-tailnet"><img alt="Self-host on Tailscale" src="https://img.shields.io/badge/self--host-Tailscale-111111?style=flat-square"></a>
-  <a href="#license"><img alt="License: AGPL-3.0 core, Apache-2.0 clients, Aglit Enterprise License for ee/" src="https://img.shields.io/badge/license-AGPL--3.0%20%2F%20Apache--2.0%20%2F%20Enterprise-111111?style=flat-square"></a>
+  <b>Mac (Apple silicon):</b> <code>curl -fsSL https://aglit.ai/install.sh | sh</code><br>
+  <b>Windows x64 (PowerShell):</b> <code>irm -UseBasicParsing https://aglit.ai/install.ps1 | iex</code>
+</p>
+
+<p align="center">
+  If this is useful, a star helps others find it.
 </p>
 
 <p align="center">
@@ -40,6 +41,14 @@
       <img src="docs/readme/hero-console-mobile.webp" alt="The Aglit Console in a browser and the Aglit phone app, side by side on the same live Mac desktop. The Console shows its top bar, the streamed screen, the new-chat composer and agent chats, one of them working in Chrome; the phone shows the same desktop above its composer." width="100%">
     </picture>
   </a>
+</p>
+
+<p align="center">
+  <a href="#get-started"><img alt="Runs on macOS and Windows" src="https://img.shields.io/badge/runs%20on-macOS%20%7C%20Windows-111111?style=flat-square"></a>
+  <a href="#from-your-phone"><img alt="Phone app for iOS and Android" src="https://img.shields.io/badge/phone-iOS%20%7C%20Android-111111?style=flat-square"></a>
+  <a href="#use-aglit-from-your-coding-agent"><img alt="Works with Claude, GPT, Grok, Gemini and any other model" src="https://img.shields.io/badge/works%20with-Claude%20%7C%20GPT%20%7C%20Grok%20%7C%20Gemini%20%7C%20any%20model-111111?style=flat-square"></a>
+  <a href="#self-host-on-your-tailnet"><img alt="Self-host on Tailscale" src="https://img.shields.io/badge/self--host-Tailscale-111111?style=flat-square"></a>
+  <a href="#license"><img alt="License: AGPL-3.0 core, Apache-2.0 clients, Aglit Enterprise License for ee/" src="https://img.shields.io/badge/license-AGPL--3.0%20%2F%20Apache--2.0%20%2F%20Enterprise-111111?style=flat-square"></a>
 </p>
 
 ## Documentation
@@ -189,6 +198,15 @@ them, wait for results and read them. Restart the agent after setup, then ask
 it, for example, to check the Chrome version on all your computers. Gemini
 CLI, Grok and any other agent can read the same skill at
 <https://aglit.ai/skill.md>.
+
+To add the skill yourself, without running setup, use the
+[skills](https://github.com/vercel-labs/skills) installer:
+
+```sh
+npx skills add Aglit-AI/aglit-skill
+```
+
+The skill's source is at <https://github.com/Aglit-AI/aglit-skill>.
 
 ### Self-host on your tailnet
 

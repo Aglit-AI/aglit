@@ -8,11 +8,11 @@ import { resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/ses
 import { aglitAccountPoolConnections, AGLIT_ACCOUNT_POOL_CONNECTION_ID } from './aglit-account-pool-connection';
 import { admitCodexConnectorCall } from './codex-connector-admission';
 import { CODEX_IMAGE_TOOL } from './codex-native-lifecycle-hooks';
-import { currentModelOwner } from './user-model-connections';
+import { currentModelOwner, userModelConnections } from './user-model-connections';
 
 export const managedImageTool = {
   type: 'function', name: 'imagegen',
-  description: 'Generate an image or edit a reference through Aglit Account Pool. For edits supply the original image in this chat. ' +
+  description: 'Generate an image or edit a reference through this chat’s model account pool. For edits supply the original image in this chat. ' +
     'The model redraws the whole picture, so for a local edit (move, remove or add something) also give change_area: ' +
     'every original pixel outside it is kept exactly and the result keeps the original size. Returns a preview and the full PNG path. Inspect before sharing.',
   inputSchema: {
@@ -63,7 +63,7 @@ async function readReference(root: string, value: string) {
 }
 
 async function imageResult(response: Response): Promise<Buffer> {
-  if (!response.ok || !response.body) throw Error('Aglit Account Pool image request failed (HTTP ' + response.status + ').');
+  if (!response.ok || !response.body) throw Error('Pool image request failed (HTTP ' + response.status + ').');
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
@@ -77,7 +77,7 @@ async function imageResult(response: Response): Promise<Buffer> {
   } finally { await reader.cancel().catch(() => {}); }
   let result: { status?: string; output?: Array<{ type?: string; result?: string; status?: string }> };
   try { result = JSON.parse(Buffer.concat(chunks).toString('utf8')); }
-  catch { throw Error('Invalid image response from Aglit Account Pool.'); }
+  catch { throw Error('Invalid image response from the model account pool.'); }
   const item = Array.isArray(result?.output) && result.output.find(value => value?.type === 'image_generation_call');
   if (!item || result.status !== 'completed' || item.status !== 'completed' ||
       typeof item.result !== 'string' || !item.result || item.result.length > maxImage * 4 / 3 ||
@@ -123,7 +123,8 @@ async function keepOutside(original: Buffer, edited: Buffer, area: Area): Promis
   return sharp(output, { raw: { width, height, channels: 3 } }).png().toBuffer();
 }
 
-export async function createManagedImageTool(storage: FileStorageManager, employeeId: string, sessionId: string, model: string) {
+export async function createManagedImageTool(storage: FileStorageManager, employeeId: string, sessionId: string, model: string,
+  connectionId: string) {
   const identity = async () => {
     const { ownerId, sessionId: login } = await currentModelOwner(storage);
     return JSON.stringify([ownerId, login]);
@@ -148,10 +149,17 @@ export async function createManagedImageTool(storage: FileStorageManager, employ
     if (!await admitCodexConnectorCall({ employeeId, sessionId, signal, readOnly: false, destructive: false,
       hook: { tool_name: CODEX_IMAGE_TOOL, tool_use_id: callId, tool_input: args } }))
       throw Error('Image request was not approved.');
-    const [pool] = await aglitAccountPoolConnections({ userDataPath: storage.userDataPath, assertOwner,
-      connectionIds: [AGLIT_ACCOUNT_POOL_CONNECTION_ID] });
+    // Use the chat's own pool: the Aglit Account Pool or the team's pool.
+    const pool = connectionId === AGLIT_ACCOUNT_POOL_CONNECTION_ID
+      ? (await aglitAccountPoolConnections({ userDataPath: storage.userDataPath, assertOwner,
+        connectionIds: [AGLIT_ACCOUNT_POOL_CONNECTION_ID] }))[0]
+      : await (await userModelConnections(storage)).hostedPool(connectionId, model).catch((error: unknown) => {
+        console.warn('[PoolImage] team pool unavailable', connectionId, model, error instanceof Error ? error.message : String(error));
+        return undefined;
+      });
+    await assertOwner();
     if (!pool?.available || !pool.models.some(m => m.id === model && m.provider === 'codex'))
-      throw Error('The selected Codex model is unavailable in Aglit Account Pool.');
+      throw Error('The selected Codex model is unavailable in this chat’s model account pool (' + connectionId + ').');
     const referenceImage = typeof reference === 'string' ? await readReference(root, reference) : undefined;
     const content = [{ type: 'input_text', text: prompt },
       ...(referenceImage ? [{ type: 'input_image', image_url: referenceImage.url }] : [])];

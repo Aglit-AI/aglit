@@ -200,9 +200,10 @@ export class ProviderProcessManagerService {
       };
       const runtimeTools = await timed('runtime-tools', () => createCodexRuntimeTools(options.codexNative.employeeId, options.codexNative.sessionId, options.codexNative.taskRunIdentity,
         { nativeRead: env.AGLIT_CODEX_NATIVE_READ_ENABLED === '1' && env.AGLIT_CODEX_NATIVE_IO_ENABLED !== '1',
-          managedImageModel: env.AGLIT_CODEX_IMAGE_GENERATION_ENABLED === '1' &&
-            env.AGLIT_MODEL_CONNECTION_ID === 'local:aglit-account-pool' && env.AGLIT_NATIVE_CODEX_OAUTH !== '1'
-            ? options.codexNative.input.turnModel?.model : undefined }));
+          ...(env.AGLIT_CODEX_IMAGE_GENERATION_ENABLED === '1' && env.AGLIT_NATIVE_CODEX_OAUTH !== '1' &&
+            (env.AGLIT_MODEL_CONNECTION_ID === 'local:aglit-account-pool' ||
+              /^local:team-pool:[a-f0-9]{32}$/.test(env.AGLIT_MODEL_CONNECTION_ID ?? ''))
+            ? { managedImageModel: options.codexNative.input.turnModel?.model, managedImageConnection: env.AGLIT_MODEL_CONNECTION_ID } : {}) }));
       const nativeOptions: CodexNativeInvocationOptions = {
         command, args, cwd, displayCommand, cleanupFn, terminateFn,
         env: { HOME: process.env.HOME ?? process.env.USERPROFILE, PATH: buildPathEnv(), ...env },
