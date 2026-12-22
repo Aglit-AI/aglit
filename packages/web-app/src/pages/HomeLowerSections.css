@@ -1,17 +1,40 @@
 /* The sections after the product tour: relay demo, pricing, source, FAQ, closing.
-   Ruled ledgers and line drawings, in the terrain's language, instead of cards. */
+   One line runs through them: a wire, then people, then a commit graph, then the terrain.
+   Everything is complete without motion. All movement is in the no-preference block below,
+   and while a part waits to arrive only decoration is fully hidden, never text or controls. */
+
+/* body and .home-page both clip sideways, which makes them scroll containers and stops the FAQ
+   heading from sticking. The document scrolls, so release them here. A dialog that locks
+   scrolling sets another inline value on body, and that still wins. */
+body[style*='overflow: auto']:has(.home-faq) { overflow: visible !important; }
+.home-page:has(.home-faq) { overflow-x: clip; overflow-y: visible; }
+
 .home-lower {
   --lower-ink: var(--aglit-color-text);
   --lower-muted: var(--aglit-color-secondary);
   --lower-line: var(--aglit-color-border);
   --lower-accent: var(--aglit-color-accent);
+  --lower-ease: cubic-bezier(.2, .75, .2, 1);
+  --lower-spring: cubic-bezier(.3, 1.5, .5, 1);
+  --lower-black: #111214;
+  --lower-black-edge: #2c2d31;
+  position: relative;
   width: 100%;
   max-width: 1108px;
-  padding-block: clamp(68px, 8.6vw, 124px);
+  padding-block: clamp(76px, 9.4vw, 140px);
   color: var(--lower-ink);
   scroll-margin-top: 8px;
 }
-.home-lower + .home-lower { border-top: 1px solid var(--lower-line); }
+.dark .home-lower { --lower-black: #0c0c0d; }
+/* The rule between sections fades out at both ends. */
+.home-lower + .home-lower::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--lower-line) 14%, var(--lower-line) 86%, transparent);
+  pointer-events: none;
+}
 .home-lower :is(h2, h3, p, dl, dd, ol, ul) { margin: 0; padding: 0; list-style: none; }
 .home-lower h2 {
   max-width: 13ch;
@@ -28,33 +51,52 @@
 .home-lower :is(a, button, summary, input, textarea, pre):focus-visible { outline: 2px solid var(--aglit-color-focus); outline-offset: 3px; }
 .home-lower-heading > p { max-width: 54ch; margin-top: 22px; font-size: clamp(16px, 1.5vw, 19px); }
 
-/* Relay demo */
+/* Relay demo: two ends, a black box between them, and the wire that joins all three. */
 .home-wire .home-lower-heading h2 { max-width: 15ch; }
 .home-wire-path {
+  --wire-gap: clamp(56px, 7.6vw, 92px);
+  --wire-fold: 0 1;
+  --wire-drop: 0, 46px;
   position: relative;
+  isolation: isolate;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) var(--wire-gap) minmax(0, 1.5fr) var(--wire-gap) minmax(0, 1fr);
   align-items: center;
-  margin-top: clamp(40px, 5vw, 68px);
+  margin-top: clamp(44px, 5.4vw, 76px);
 }
+/* A dotted field behind the diagram, fading out toward its edges. */
+.home-wire-path::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: -34px 0;
+  background: radial-gradient(circle, color-mix(in srgb, var(--lower-muted) 42%, transparent) 1px, transparent 1.5px) 50% 50% / 22px 22px;
+  -webkit-mask: radial-gradient(ellipse 52% 50% at 50% 50%, #000 20%, transparent);
+  mask: radial-gradient(ellipse 52% 50% at 50% 50%, #000 20%, transparent);
+  pointer-events: none;
+}
+.home-wire-path > * { grid-row: 1; }
 .home-wire-end {
+  position: relative;
+  z-index: 1;
+  grid-column: 1;
   display: grid;
   grid-template-rows: auto 1fr;
   height: 268px;
-  padding: 24px;
+  padding: 22px;
   border: 1px solid var(--lower-line);
-  border-radius: 20px 0 0 20px;
-  border-right: 0;
+  border-radius: 20px;
   background: var(--aglit-color-surface);
-  transition: border-color 200ms, background-color 200ms;
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--lower-ink) 7%, transparent), 0 26px 44px -34px rgb(0 0 0 / .5);
 }
-.home-wire-end--computer { grid-template-rows: auto 1fr auto; border: 1px solid var(--lower-line); border-left: 0; border-radius: 0 20px 20px 0; }
+.home-wire-end:focus-within { border-color: var(--lower-accent); }
+.home-wire-end--computer { grid-column: 5; grid-template-rows: auto 1fr auto; }
 .home-wire-path h3 { font-size: 15px; font-weight: 600; letter-spacing: -.01em; }
 .home-wire-end textarea, .home-wire-opened {
   width: 100%;
-  margin-top: 18px !important;
+  margin-top: 16px !important;
   color: var(--lower-ink) !important;
-  font-size: clamp(21px, 2.1vw, 27px);
+  font-size: clamp(21px, 2.1vw, 26px);
   font-weight: 550;
   letter-spacing: -.035em;
   line-height: 1.2 !important;
@@ -69,34 +111,79 @@
 }
 .home-wire-opened { overflow: hidden; }
 .home-wire-result { min-height: 3.1em; font-size: 14px; }
+.home-wire-path[data-refused] .home-wire-end--computer { border-color: color-mix(in srgb, var(--aglit-color-danger) 60%, var(--lower-line)); }
 .home-wire-path[data-refused] .home-wire-end--computer .home-wire-opened { color: var(--aglit-color-danger) !important; }
+
+/* Ports, where the wire meets each station. */
+.home-wire-end::after, .home-wire-relay::before, .home-wire-relay::after {
+  content: '';
+  position: absolute;
+  top: calc(50% - 5px);
+  right: -5px;
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--lower-accent);
+  border-radius: 50%;
+  background: var(--aglit-color-canvas);
+  pointer-events: none;
+}
+.home-wire-end--computer::after, .home-wire-relay::before { right: auto; left: -5px; }
+.home-wire-path[data-refused] .home-wire-end--computer::after { border-color: var(--aglit-color-danger); }
+
+/* The relay keeps its own dark colors in both themes. */
 .home-wire-relay {
   --relay-ink: #dcdce1;
   --relay-muted: #a8a8b0;
   --relay-accent: #7da7ef;
+  --relay-danger: #fca5a5;
+  position: relative;
+  z-index: 1;
+  grid-column: 3;
   display: grid;
-  grid-template-rows: auto 1fr auto;
-  height: 348px;
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+  height: 404px;
   padding: 26px 28px;
-  border-radius: 20px;
-  background: #111214;
+  border: 1px solid var(--lower-black-edge);
+  border-radius: 24px;
+  background: radial-gradient(ellipse 90% 60% at 50% 0, #1b1d22, transparent) var(--lower-black);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .07), 0 34px 60px -34px rgb(0 0 0 / .7);
   color: var(--relay-ink);
 }
-.dark .home-wire-relay { background: #ececef; --relay-ink: #171717; --relay-muted: #525252; --relay-accent: #1f55c4; }
 .home-wire-relay p { color: var(--relay-muted); }
 .home-wire-relay .home-wire-cipher {
   align-self: center;
-  max-height: 190px;
+  max-height: 100%;
   overflow: hidden;
+  padding-block: 4px;
   color: var(--relay-ink);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: clamp(17px, 1.85vw, 25px);
+  font-size: clamp(16px, 1.7vw, 22px);
   line-height: 1.42;
   overflow-wrap: anywhere;
   word-break: break-all;
 }
 .home-wire-cipher mark { background: transparent; color: inherit; }
-.home-wire-cipher mark[data-changed] { border-radius: 3px; background: #fca5a5; color: #3b0a0a; box-shadow: 0 0 0 3px #fca5a5; }
+.home-wire-cipher mark[data-changed] { display: inline-block; border-radius: 3px; background: var(--relay-danger); color: #3b0a0a; box-shadow: 0 0 0 3px var(--relay-danger); }
+/* One bar per sealed byte, as tall as the byte's value. */
+.home-wire-trace {
+  display: flex;
+  align-items: flex-end;
+  gap: 1px;
+  height: 40px;
+  margin-block: 12px 16px;
+  border-bottom: 1px solid rgb(255 255 255 / .16);
+}
+.home-wire-trace i {
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 18px;
+  height: 100%;
+  border-radius: 1px 1px 0 0;
+  background: linear-gradient(var(--relay-accent), rgb(125 167 239 / .3));
+  transform: scaleY(var(--byte, .05));
+  transform-origin: 50% 100%;
+}
+.home-wire-trace i[data-changed] { background: var(--relay-danger); }
 .home-wire-relay-foot { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 12px 20px; }
 .home-wire-relay-foot p { flex: 1 1 9em; font-size: 13px; line-height: 1.45; }
 .home-wire-relay-foot button {
@@ -107,32 +194,55 @@
   border-radius: 10px;
   font-size: 14px;
   font-weight: 600;
-  transition: background-color 150ms;
+  touch-action: manipulation;
 }
 .home-wire-relay-foot button:disabled { opacity: .45; cursor: default; }
 .home-wire-relay-foot button:hover:not(:disabled) { background: color-mix(in srgb, var(--relay-ink) 10%, transparent); }
-.home-wire-relay-foot button:focus-visible { outline-color: var(--relay-accent); }
-.home-wire-foot { display: flex; flex-wrap: wrap; gap: 8px 26px; margin-top: 26px; font-size: 14px; }
+.home-lower .home-wire-relay-foot button:focus-visible { outline-color: var(--relay-accent); }
+
+/* The wire spans both gaps and passes behind the relay, so a capsule disappears into it and comes out again. */
+.home-wire-track { position: relative; grid-column: 2 / 5; height: 44px; pointer-events: none; }
+.home-wire-leg { position: absolute; top: calc(50% - 1px); left: 0; width: var(--wire-gap); height: 2px; transform-origin: 0 50%; }
+.home-wire-leg--out { left: auto; right: 0; }
+/* Each leg is two halves. They read as one wire until the second leg breaks. */
+.home-wire-leg::before, .home-wire-leg::after { content: ''; position: absolute; inset: 0 50% 0 0; background: color-mix(in srgb, var(--lower-accent) 55%, var(--lower-line)); transform-origin: 0 50%; }
+.home-wire-leg::after { inset: 0 0 0 50%; transform-origin: 100% 50%; }
+.home-wire-path[data-refused] .home-wire-leg--out::before { transform: rotate(18deg) scaleX(.74); background: var(--aglit-color-danger); }
+.home-wire-path[data-refused] .home-wire-leg--out::after { transform: rotate(-18deg) scaleX(.74); background: var(--aglit-color-danger); }
+/* Capsules and the scan light only exist while they move. */
+.home-wire-packet, .home-wire-scan { display: none; }
+.home-wire-foot { display: flex; flex-wrap: wrap; gap: 8px 26px; margin-top: 34px; font-size: 14px; }
 .home-wire-foot p { margin-right: auto; }
 
 /* Pricing */
 .home-pricing-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 18px; margin-top: clamp(40px, 5vw, 68px); }
 .home-pricing-people { display: flex; align-items: center; gap: 10px; font-weight: 600; }
 .home-pricing-people > span { margin-right: 6px; }
-.home-pricing-people output { min-width: 2ch; font-size: 28px; font-weight: 650; letter-spacing: -.04em; text-align: center; font-variant-numeric: tabular-nums; }
-.home-pricing-people button { display: grid; place-items: center; width: 44px; height: 44px; border: 1px solid var(--lower-line); border-radius: 50%; background: var(--aglit-color-surface); transition: background-color 150ms, border-color 150ms; }
+.home-pricing-people output { min-width: 2ch; overflow: clip; font-size: 38px; font-weight: 400; letter-spacing: -.05em; line-height: 44px; text-align: center; font-variant-numeric: tabular-nums; }
+.home-pricing-people output b { display: block; font-weight: inherit; }
+.home-pricing-people button { display: grid; place-items: center; width: 44px; height: 44px; border: 1px solid var(--lower-line); border-radius: 50%; background: var(--aglit-color-surface); touch-action: manipulation; }
 .home-pricing-people button:hover:not(:disabled) { border-color: var(--lower-ink); }
 .home-pricing-people button:disabled { opacity: .4; }
-.home-pricing-where { display: flex; padding: 4px; border: 1px solid var(--lower-line); border-radius: 12px; background: var(--aglit-color-surface); }
+.home-pricing-where { position: relative; display: grid; grid-template-columns: 1fr 1fr; padding: 4px; border: 1px solid var(--lower-line); border-radius: 13px; background: var(--aglit-color-raised); }
 .home-pricing-where input { position: absolute; opacity: 0; pointer-events: none; }
-.home-pricing-where label { position: relative; display: grid; }
-.home-pricing-where span { display: block; white-space: nowrap; padding: 9px 15px; border-radius: 8px; color: var(--lower-muted); font-size: 14px; font-weight: 600; cursor: pointer; }
-.home-pricing-where input:checked + span { background: var(--aglit-color-primary); color: var(--aglit-color-on-primary); }
+.home-pricing-where label { position: relative; display: grid; text-align: center; }
+.home-pricing-where span { display: grid; place-items: center; min-height: 44px; white-space: nowrap; padding: 0 16px; border-radius: 9px; color: var(--lower-muted); font-size: 14px; font-weight: 600; cursor: pointer; }
+.home-pricing-where label:hover span { color: var(--lower-ink); }
+.home-pricing-where label input:checked + span { background: var(--aglit-color-primary); color: var(--aglit-color-on-primary); }
 .home-pricing-where input:focus-visible + span { outline: 2px solid var(--aglit-color-focus); outline-offset: 2px; }
-.home-pricing-chart { margin-top: 34px; }
+/* Where :has() works, one thumb slides between the two choices instead. */
+@supports selector(:has(*)) {
+  .home-pricing-where::before { content: ''; position: absolute; inset: 4px auto 4px 4px; width: calc(50% - 4px); border-radius: 9px; background: var(--aglit-color-primary); }
+  .home-pricing-where:has(label:last-child input:checked)::before { translate: 100% 0; }
+  .home-pricing-where label input:checked + span { background: transparent; }
+}
+.home-pricing-chart { position: relative; isolation: isolate; margin-top: 34px; }
+/* A light wash over the paid period. It is off for one person, who never pays. */
+.home-pricing-chart::before { content: ''; position: absolute; z-index: -1; inset: 0 0 0 65%; background: linear-gradient(color-mix(in srgb, var(--lower-accent) 13%, transparent), transparent); opacity: 0; pointer-events: none; }
+.home-pricing-chart[data-team]::before { opacity: 1; }
 .home-pricing-stages { display: grid; grid-template-columns: minmax(0, 30fr) minmax(0, 35fr) minmax(0, 35fr); }
-.home-pricing-stages li { display: grid; gap: 3px; align-content: start; padding: 0 14px 18px; border-left: 1px solid var(--lower-line); }
-.home-pricing-stages strong { font-size: clamp(16px, 1.7vw, 21px); font-weight: 650; letter-spacing: -.03em; line-height: 1.2; }
+.home-pricing-stages li { display: grid; gap: 4px; align-content: start; padding: 14px 14px 22px; border-left: 1px solid var(--lower-line); }
+.home-pricing-stages strong { font-size: clamp(16px, 1.9vw, 24px); font-weight: 650; letter-spacing: -.035em; line-height: 1.2; }
 .home-pricing-stages span { color: var(--lower-muted); font-size: 14px; line-height: 1.4; }
 .home-pricing-plot {
   position: relative;
@@ -142,94 +252,279 @@
 }
 .home-pricing-lines { display: block; width: 100%; height: 214px; overflow: visible; }
 .home-pricing-lines path { fill: none; vector-effect: non-scaling-stroke; stroke-linecap: round; }
-.home-pricing-agent { stroke: var(--lower-muted); stroke-width: 1.5; stroke-dasharray: 1 7; }
-.home-pricing-person { stroke: var(--lower-ink); stroke-width: 1.75; }
-.home-pricing-seat { stroke: var(--lower-accent); stroke-width: 5; }
+.home-pricing-lines .home-pricing-agent { stroke: var(--lower-muted); stroke-width: 1.5; stroke-dasharray: 1 7; }
+.home-pricing-lines .home-pricing-person { stroke: var(--lower-ink); stroke-width: 1.75; }
+.home-pricing-lines .home-pricing-seat { stroke: var(--lower-accent); stroke-width: 4; }
+.home-pricing-lines .home-pricing-glow { stroke: var(--lower-accent); stroke-width: 15; stroke-linecap: butt; opacity: .14; }
+.home-pricing-end { position: absolute; right: 0; width: 13px; height: 13px; margin-top: -6.5px; border: 3px solid var(--lower-ink); border-radius: 50%; background: var(--aglit-color-canvas); pointer-events: none; }
+.home-pricing-chart[data-team] .home-pricing-end { border-color: var(--lower-accent); }
 .home-pricing-agent-label, .home-pricing-more { position: absolute; color: var(--lower-muted); font-size: 13px; line-height: 20px; }
 .home-pricing-agent-label { top: 0; left: calc(30% + 14px); }
 .home-pricing-more { right: 0; bottom: -4px; }
-.home-pricing-bill { display: grid; grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr); gap: clamp(32px, 6vw, 84px); margin-top: clamp(38px, 5vw, 64px); }
-.home-pricing-total { display: grid; align-content: start; justify-items: start; gap: 10px; }
-.home-pricing-total strong { font-size: clamp(46px, 6vw, 78px); font-weight: 350; letter-spacing: -.065em; line-height: 1; font-variant-numeric: tabular-nums; }
+.home-pricing-bill { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); gap: clamp(32px, 6vw, 84px); margin-top: clamp(38px, 5vw, 64px); }
+.home-pricing-total { display: grid; align-content: start; justify-items: start; gap: 14px; min-width: 0; }
+.home-pricing-total strong { max-width: 100%; font-size: clamp(54px, 7.4vw, 96px); font-weight: 350; letter-spacing: -.06em; line-height: 1; font-variant-numeric: tabular-nums; text-wrap: balance; }
 .home-pricing-total p { max-width: 30ch; font-size: 17px; }
-.home-pricing-bill dl { margin-top: 12px; border-top: 1px solid var(--lower-ink); }
-.home-pricing-bill dl > div { display: flex; justify-content: space-between; gap: 24px; padding-block: 13px; border-bottom: 1px solid var(--lower-line); }
-.home-pricing-bill dd { flex: none; max-width: 50%; color: var(--lower-muted); text-align: right; }
-.home-pricing-bill [data-paid] { font-weight: 650; }
+.home-pricing-bill dl { position: relative; margin-top: 12px; }
+.home-pricing-bill dl::before { content: ''; position: absolute; inset: 0 0 auto; height: 1px; background: var(--lower-ink); transform-origin: 0 50%; }
+.home-pricing-bill dl > div { display: flex; align-items: baseline; gap: 12px; padding-block: 14px; }
+/* Dotted leaders carry the eye from the item to its amount. */
+.home-pricing-bill dl > div::before { content: ''; order: 1; flex: 1 1 24px; min-width: 16px; border-bottom: 2px dotted color-mix(in srgb, var(--lower-muted) 55%, transparent); }
+.home-pricing-bill dt { flex: 0 1 auto; }
+.home-pricing-bill dd { order: 2; flex: 0 0 auto; max-width: 50%; color: var(--lower-muted); text-align: right; }
+.home-pricing-bill dl > [data-paid] { margin-top: 6px; padding-block: 16px; border-block: 1px solid var(--lower-ink); font-weight: 650; }
 .home-pricing-bill [data-paid] dd { color: var(--lower-accent); }
 .home-pricing-lapse { margin-top: 16px !important; font-size: 14px; }
 
-/* Source */
+/* Source: the licenses as a commit graph. Filled nodes are open source, the hollow one is not. */
 .home-source .home-lower-heading .home-hero-action-button { margin-top: 26px; }
-.home-source-licenses { margin-top: clamp(40px, 5vw, 64px) !important; border-top: 1px solid var(--lower-ink); }
-.home-source-licenses li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr) 190px; align-items: baseline; gap: 6px 36px; padding-block: 24px; border-bottom: 1px solid var(--lower-line); }
-.home-source-licenses h3 { font-size: 22px; }
-.home-source-licenses code { grid-area: 2 / 1; color: var(--lower-muted); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
-.home-source-licenses p { grid-area: 1 / 2 / span 2; }
-.home-source-licenses a { grid-area: 1 / 3; justify-self: end; }
-.home-source-host { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: clamp(28px, 5vw, 72px); margin-top: clamp(40px, 5vw, 64px); }
+.home-source-licenses { margin-top: clamp(40px, 5vw, 64px) !important; }
+.home-source-licenses li {
+  --gutter: 52px;
+  --node: 7px;
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr) 210px;
+  align-items: start;
+  gap: 10px 36px;
+  padding: 30px 0 30px var(--gutter);
+  background: linear-gradient(var(--lower-line), var(--lower-line)) var(--gutter) 100% / calc(100% - var(--gutter)) 1px no-repeat;
+}
+.home-source-licenses li::before { content: ''; position: absolute; top: 0; bottom: 0; left: calc(var(--node) + 7px); width: 2px; background: var(--lower-line); transform-origin: 50% 0; }
+.home-source-licenses li:first-child::before { top: 44px; }
+.home-source-licenses li:last-child::before { bottom: auto; height: 44px; }
+.home-source-licenses li::after { content: ''; position: absolute; top: 36px; left: var(--node); width: 16px; height: 16px; border: 2px solid var(--lower-ink); border-radius: 50%; background: var(--aglit-color-canvas); box-shadow: 0 0 0 5px var(--aglit-color-canvas); }
+.home-source-licenses li[data-open]::after { background: var(--lower-ink); }
+.home-source-licenses li:is(:hover, :focus-within)::after { border-color: var(--lower-accent); }
+.home-source-licenses li[data-open]:is(:hover, :focus-within)::after { background: var(--lower-accent); }
+.home-source-licenses h3 { font-size: 24px; letter-spacing: -.04em; line-height: 28px; }
+.home-source-licenses code { grid-area: 2 / 1; justify-self: start; padding: 4px 9px; border-radius: 8px; background: var(--aglit-color-raised); color: var(--lower-muted); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.home-source-licenses p { grid-area: 1 / 2 / span 2; line-height: 1.6; }
+.home-source-licenses a { grid-area: 1 / 3; justify-self: end; line-height: 28px; }
+.home-source-host { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: clamp(28px, 5vw, 72px); margin-top: clamp(48px, 6vw, 80px); }
 .home-source-host h3 { font-size: clamp(24px, 2.6vw, 34px); letter-spacing: -.045em; line-height: 1.1; }
 .home-source-host p { margin-block: 12px 16px; }
-.home-source-host pre { overflow-x: auto; padding: 24px; border-radius: 14px; background: #111214; color: #dcdce1; font-size: 15px; line-height: 2; }
-.dark .home-source-host pre { background: #0c0c0d; box-shadow: inset 0 0 0 1px var(--lower-line); }
+.home-source-host pre {
+  overflow-x: auto;
+  margin: 0;
+  padding: 28px;
+  border: 1px solid var(--lower-black-edge);
+  border-radius: 18px;
+  background: radial-gradient(ellipse 90% 70% at 50% 0, #1b1d22, transparent) var(--lower-black);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .07), 0 30px 50px -34px rgb(0 0 0 / .6);
+  color: #dcdce1;
+  font-size: 15px;
+  line-height: 2.1;
+}
+.home-lower .home-source-host pre:focus-visible { outline-offset: 3px; }
+/* Generated, so copying the commands leaves the prompt behind. */
+.home-source-line::before { content: '$ '; content: '$ ' / ''; color: #7da7ef; }
 
 /* FAQ */
 .home-faq { display: grid; grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr); align-items: start; gap: clamp(32px, 6vw, 84px); interpolate-size: allow-keywords; }
 .home-faq .home-lower-heading { position: sticky; top: 56px; }
 .home-faq .home-lower-heading h2 { font-size: clamp(38px, 5vw, 64px); }
 .home-faq .home-lower-heading a { display: inline-block; margin-top: 18px; }
-.home-faq-list { border-top: 1px solid var(--lower-ink); }
-.home-faq details { border-bottom: 1px solid var(--lower-line); scroll-margin-top: 24px; }
-.home-faq summary { display: flex; align-items: center; justify-content: space-between; gap: 20px; min-height: 68px; padding-block: 18px; list-style: none; cursor: pointer; }
+.home-faq-list { border-top: 1px solid var(--lower-line); }
+.home-faq details { position: relative; border-bottom: 1px solid var(--lower-line); scroll-margin-top: 24px; }
+/* An ink rule over the open question. */
+.home-faq details::before { content: ''; position: absolute; inset: -1px 0 auto; height: 1px; background: var(--lower-ink); scale: 0 1; transform-origin: 0 50%; pointer-events: none; }
+.home-faq details[open]::before { scale: 1 1; }
+.home-faq summary { display: flex; align-items: center; justify-content: space-between; gap: 20px; min-height: 76px; padding-block: 20px; list-style: none; cursor: pointer; touch-action: manipulation; }
 .home-faq summary::-webkit-details-marker { display: none; }
-.home-faq summary h3 { font-size: clamp(18px, 1.8vw, 22px); }
-.home-faq summary svg { flex: none; color: var(--lower-muted); transition: rotate 220ms ease; }
-.home-faq details[open] summary svg { rotate: 45deg; }
-.home-faq summary:hover svg { color: var(--lower-ink); }
-.home-faq details::details-content { height: 0; overflow: clip; transition: height 260ms cubic-bezier(.2, .7, .2, 1), content-visibility 260ms allow-discrete; }
+.home-faq summary h3 { font-size: clamp(18px, 1.9vw, 24px); letter-spacing: -.035em; }
+.home-faq summary svg { flex: none; box-sizing: content-box; padding: 9px; border: 1px solid var(--lower-line); border-radius: 50%; color: var(--lower-muted); }
+.home-faq summary svg path { transform-box: view-box; transform-origin: 50% 50%; }
+.home-faq summary:hover svg { border-color: var(--lower-ink); color: var(--lower-ink); }
+.home-faq details[open] summary svg { border-color: var(--lower-ink); background: var(--lower-ink); color: var(--aglit-color-canvas); }
+/* The plus's upright lies down on its crossbar: a minus. */
+.home-faq details[open] summary svg path:last-child { transform: rotate(90deg); }
+.home-faq details::details-content { height: 0; overflow: clip; }
 .home-faq details[open]::details-content { height: auto; }
-.home-faq-answer { display: grid; justify-items: start; gap: 12px; max-width: 60ch; padding: 0 42px 26px 0; }
+.home-faq-answer { display: grid; justify-items: start; gap: 12px; max-width: 60ch; padding: 0 58px 30px 0; }
+.home-faq .home-faq-answer > p:first-child { color: var(--lower-ink); font-size: 17px; }
 .home-faq-answer code { padding: 9px 14px; border-radius: 8px; background: var(--aglit-color-raised); font-size: 15px; }
 
-/* Closing: the hero's terrain comes back under the last command. */
+/* Closing: the hero's terrain comes back, taller, under the last request. */
 .home-main:has(.home-closing) { padding-bottom: 0; }
-.home-closing { display: flex; flex-direction: column; align-items: center; padding-block: clamp(40px, 5vw, 64px) 0; text-align: center; }
-.home-closing-demo { display: grid; grid-template-columns: minmax(0, 1fr) max-content; align-items: center; gap: 4px 32px; width: 100%; padding-bottom: 26px; border-bottom: 1px solid var(--lower-line); text-align: left; }
-.home-closing-demo h2 { max-width: none; font-size: 19px; font-weight: 650; letter-spacing: -.025em; line-height: 1.3; }
-.home-closing-demo p { grid-column: 1; }
-.home-closing-demo button { grid-area: 1 / 2 / span 2; }
-.home-closing .home-hero-terrain { flex: none; margin-top: 28px; }
-
-@media (prefers-reduced-motion: no-preference) {
-  .home-pricing-lines g path { transform-box: view-box; animation: home-line-draw 420ms cubic-bezier(.3, .6, .2, 1) both; }
-  .home-pricing-lines .home-pricing-join { transform-origin: 300px 0; }
-  .home-pricing-lines .home-pricing-after { transform-origin: 650px 0; animation-delay: 240ms; }
-  @keyframes home-line-draw { from { transform: scaleX(0); } to { transform: none; } }
+.home-closing { display: flex; flex-direction: column; align-items: center; padding-block: clamp(84px, 10.5vw, 156px) 0; text-align: center; }
+.home-closing-demo { position: relative; z-index: 1; display: grid; justify-items: center; max-width: 100%; }
+.home-closing-demo h2 { max-width: none; font-size: clamp(44px, 8.2vw, 110px); letter-spacing: -.06em; line-height: .96; }
+.home-closing-demo p { max-width: 46ch; margin-top: 26px; font-size: clamp(16px, 1.6vw, 20px); }
+.home-page .home-closing .home-closing-demo button.home-hero-action-button {
+  min-height: 54px;
+  margin-top: 32px;
+  padding-inline: 28px;
+  border-color: var(--aglit-color-primary);
+  border-radius: 13px;
+  background: var(--aglit-color-primary);
+  color: var(--aglit-color-on-primary);
+  font-size: 16px;
 }
-@media (prefers-reduced-motion: reduce) {
-  .home-faq details::details-content, .home-faq summary svg, .home-wire-end { transition: none; }
+.home-page .home-closing .home-closing-demo button.home-hero-action-button:hover {
+  background: color-mix(in srgb, var(--aglit-color-primary) 88%, var(--aglit-color-surface));
+  color: var(--aglit-color-on-primary);
+}
+.home-closing .home-hero-terrain { flex: none; height: clamp(190px, 38svh, 360px); margin-top: clamp(12px, 3vw, 40px); }
+
+@media (max-width: 900px) {
+  /* The diagram turns upright, and so does its wire. */
+  .home-wire-path {
+    --wire-gap: 58px;
+    --wire-fold: 1 0;
+    --wire-drop: 46px, 10px;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto var(--wire-gap) auto var(--wire-gap) auto;
+    max-width: 620px;
+    margin-inline: auto;
+  }
+  .home-wire-path > * { grid-column: 1; }
+  .home-wire-end { height: auto; min-height: 150px; margin-inline: 12px; padding: 20px; box-shadow: inset 0 1px 0 color-mix(in srgb, var(--lower-ink) 7%, transparent); }
+  .home-wire-end textarea { height: 78px; }
+  .home-wire-relay { grid-row: 3; height: 372px; padding: 24px 22px; box-shadow: inset 0 1px 0 rgb(255 255 255 / .07); }
+  .home-wire-end--computer { grid-row: 5; min-height: 172px; }
+  .home-wire-track { grid-row: 2 / 5; justify-self: center; align-self: stretch; width: 100px; height: auto; }
+  .home-wire-end::after, .home-wire-relay::after { top: auto; right: auto; bottom: -5px; left: calc(50% - 5px); }
+  .home-wire-end--computer::after, .home-wire-relay::before { top: -5px; right: auto; bottom: auto; left: calc(50% - 5px); }
+  .home-wire-leg { top: 0; left: calc(50% - 1px); width: 2px; height: var(--wire-gap); transform-origin: 50% 0; }
+  .home-wire-leg--out { top: auto; right: auto; bottom: 0; }
+  .home-wire-leg::before { inset: 0 0 50%; transform-origin: 50% 0; }
+  .home-wire-leg::after { inset: 50% 0 0; transform-origin: 50% 100%; }
+  .home-wire-path[data-refused] .home-wire-leg--out::before { transform: rotate(-18deg) scaleY(.74); }
+  .home-wire-path[data-refused] .home-wire-leg--out::after { transform: rotate(18deg) scaleY(.74); }
 }
 @media (max-width: 820px) {
-  .home-wire-path { grid-template-columns: minmax(0, 1fr); }
-  .home-wire-end, .home-wire-end--computer { height: auto; min-height: 150px; margin-inline: 12px; border: 1px solid var(--lower-line); }
-  .home-wire-end { border-bottom: 0; border-radius: 18px 18px 0 0; padding: 20px; }
-  .home-wire-end--computer { min-height: 172px; border-top: 0; border-radius: 0 0 18px 18px; }
-  .home-wire-end textarea { height: 78px; }
-  .home-wire-relay { height: 330px; padding: 22px 20px; }
-  .home-wire-relay-foot { flex-direction: column; align-items: stretch; gap: 12px; }
   .home-wire-foot p { width: 100%; }
   .home-pricing-bill, .home-faq, .home-source-host { grid-template-columns: minmax(0, 1fr); }
   .home-faq .home-lower-heading { position: static; }
-  .home-source-licenses li { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .home-source-licenses li { grid-template-columns: minmax(0, 1fr); }
   .home-source-licenses li > * { grid-area: auto !important; justify-self: start; }
 }
 @media (max-width: 560px) {
+  .home-wire-relay { height: 396px; }
+  .home-wire-relay-foot { flex-direction: column; align-items: stretch; gap: 12px; }
+  .home-wire-relay-foot p { flex: none; }
   .home-pricing-controls { align-items: stretch; flex-flow: column nowrap; }
-  .home-pricing-where label { flex: 1; text-align: center; }
-  .home-pricing-stages li { padding: 0 8px 14px; }
+  .home-pricing-people > span { margin-right: auto; }
+  .home-pricing-where span { padding-inline: 8px; }
+  .home-pricing-stages li { padding: 12px 8px 16px; }
   .home-pricing-stages strong { font-size: 15px; }
   .home-pricing-stages span { font-size: 13px; }
-  .home-closing-demo { grid-template-columns: minmax(0, 1fr); gap: 10px; }
-  .home-closing-demo button { grid-area: auto; justify-self: start; }
+  .home-pricing-agent-label { left: calc(30% + 8px); }
+  .home-source-licenses li { --gutter: 38px; --node: 0px; }
+  .home-source-host pre { padding: 22px; font-size: 14px; }
   .home-faq-answer { padding-right: 0; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* Touch and hover */
+  .home-lower button, .home-page .home-lower .home-hero-action-button { transition: scale 160ms var(--lower-ease), background-color 160ms, border-color 160ms, color 160ms; }
+  .home-lower button:active:not(:disabled), .home-page .home-lower .home-hero-action-button:active { scale: .96; }
+  .home-wire-end { transition: border-color 240ms; }
+  .home-wire-leg::before, .home-wire-leg::after { transition: transform 420ms cubic-bezier(.3, 1.7, .5, 1), background-color 200ms; }
+  .home-wire-trace i { transition: transform 260ms var(--lower-ease), background-color 200ms; }
+  .home-pricing-where::before { transition: translate 320ms var(--lower-spring); }
+  .home-pricing-where span { transition: color 200ms; }
+  .home-pricing-chart::before { transition: opacity 300ms; }
+  .home-faq details::before { transition: scale 460ms var(--lower-ease); }
+  .home-faq details::details-content { transition: height 320ms var(--lower-ease), content-visibility 320ms allow-discrete; }
+  .home-faq summary svg { transition: background-color 200ms, border-color 200ms, color 200ms; }
+  .home-faq summary svg path { transition: transform 320ms var(--lower-spring); }
+  .home-faq details[open] .home-faq-answer { animation: home-rise 420ms var(--lower-ease) backwards; }
+  .home-source-licenses li::after { transition: border-color 200ms, background-color 200ms; }
+
+  /* Arrivals. While waiting, text and controls stay readable: they only sit a little low and pale. */
+  .home-lower + .home-lower[data-arrive='wait']::before { scale: 0 1; }
+  .home-lower + .home-lower[data-arrive='in']::before { animation: home-draw-x 1100ms var(--lower-ease) backwards; }
+  .home-lower :is(h2, .home-closing-demo, pre)[data-arrive='wait'] { opacity: .4; translate: 0 18px; }
+  .home-lower :is(h2, .home-closing-demo, pre)[data-arrive='in'] { animation: home-settle 720ms var(--lower-ease) backwards; }
+
+  /* Relay: stations land in the order a message meets them, then the wire reaches out. */
+  .home-wire-path[data-arrive='wait'] :is(.home-wire-end, .home-wire-relay) { opacity: .4; translate: 0 18px; }
+  .home-wire-path[data-arrive='wait'] .home-wire-leg { scale: var(--wire-fold); }
+  .home-wire-path[data-arrive='in'] :is(.home-wire-end, .home-wire-relay) { animation: home-settle 640ms var(--lower-ease) backwards; }
+  .home-wire-path[data-arrive='in'] .home-wire-relay { animation-delay: 140ms; }
+  .home-wire-path[data-arrive='in'] .home-wire-end--computer { animation-delay: 280ms; }
+  .home-wire-path[data-arrive='in'] .home-wire-leg { animation: home-wire-extend 360ms ease-out 260ms backwards; }
+  .home-wire-path[data-arrive='in'] .home-wire-leg--out { animation-delay: 480ms; }
+
+  /* A capsule's trip. HomeWire.tsx delivers the message 700ms into these 950ms. */
+  .home-wire-packet {
+    position: absolute;
+    top: 50%;
+    left: -4%;
+    display: block;
+    padding: 3px 7px;
+    border-radius: 7px;
+    background: var(--lower-accent);
+    color: var(--aglit-color-on-accent);
+    font: 600 11px/16px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    white-space: nowrap;
+    translate: -50% -50%;
+    animation: home-wire-travel-x 950ms linear both;
+  }
+  .home-wire-packet[data-broken] { animation: home-wire-snag-x 950ms linear both, home-wire-drop 950ms ease-in both; }
+  .home-wire-scan { position: absolute; inset: 0; display: block; overflow: hidden; border-radius: inherit; pointer-events: none; }
+  .home-wire-scan::before { content: ''; position: absolute; inset: 0 auto 0 0; width: 34%; border-right: 1px solid color-mix(in srgb, var(--relay-accent) 70%, transparent); background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--relay-accent) 17%, transparent)); translate: -101% 0; animation: home-wire-scan 460ms ease-in-out 300ms; }
+  .home-wire-scan[data-broken]::before { --relay-accent: #fca5a5; }
+  .home-wire-cipher mark[data-changed] { animation: home-pop 380ms cubic-bezier(.3, 1.8, .5, 1); }
+  .home-wire-path[data-refused] .home-wire-opened { animation: home-wire-refuse 340ms ease-out; }
+  @media (max-width: 900px) {
+    .home-wire-packet { top: -4%; left: 50%; animation-name: home-wire-travel-y; }
+    .home-wire-packet[data-broken] { animation-name: home-wire-snag-y, home-wire-drop; }
+  }
+
+  /* Pricing: a playhead crosses the timeline once and leaves the lines behind it. */
+  .home-pricing-chart[data-arrive='wait'] .home-pricing-lines { clip-path: inset(-12px 100% -12px -12px); }
+  .home-pricing-chart[data-arrive='wait'] .home-pricing-end { scale: 0; }
+  .home-pricing-chart[data-arrive='in'] .home-pricing-lines { animation: home-chart-sweep 1500ms cubic-bezier(.45, .05, .35, 1) 120ms backwards; }
+  .home-pricing-chart[data-arrive='in']::after { content: ''; position: absolute; inset: 0 auto 0 0; width: 2px; background: var(--lower-accent); opacity: 0; pointer-events: none; animation: home-chart-playhead 1500ms cubic-bezier(.45, .05, .35, 1) 120ms; }
+  .home-pricing-chart[data-arrive='in'] .home-pricing-end { transition: scale 360ms cubic-bezier(.3, 1.8, .5, 1) 1450ms; }
+  .home-pricing-end { animation: home-pop 320ms var(--lower-spring) 480ms backwards; }
+  /* A person added later draws their own line. */
+  .home-pricing-lines g path { transform-box: view-box; animation: home-line-draw 420ms cubic-bezier(.3, .6, .2, 1) both; }
+  .home-pricing-lines .home-pricing-join { transform-origin: 300px 0; }
+  .home-pricing-lines .home-pricing-after { transform-origin: 650px 0; animation-delay: 240ms; }
+  .home-pricing-roll { animation: home-roll 300ms var(--lower-ease); }
+  .home-pricing-bill dl[data-arrive='wait']::before { scale: 0 1; }
+  .home-pricing-bill dl[data-arrive='in']::before { animation: home-draw-x 800ms var(--lower-ease) backwards; }
+
+  /* Source: the trunk grows down to each node. */
+  .home-source-licenses li[data-arrive='wait'] > * { opacity: .4; translate: 0 18px; }
+  .home-source-licenses li[data-arrive='wait']::before { scale: 1 0; }
+  .home-source-licenses li[data-arrive='wait']::after { scale: 0; }
+  .home-source-licenses li[data-arrive='in'] > * { animation: home-settle 560ms var(--lower-ease) 120ms backwards; }
+  .home-source-licenses li[data-arrive='in']::before { animation: home-draw-y 700ms var(--lower-ease) backwards; }
+  .home-source-licenses li[data-arrive='in']::after { animation: home-pop 380ms cubic-bezier(.3, 1.8, .5, 1) 140ms backwards; }
+
+  @keyframes home-settle { from { opacity: .4; translate: 0 18px; } }
+  @keyframes home-rise { from { opacity: 0; translate: 0 14px; } }
+  @keyframes home-draw-x { from { scale: 0 1; } }
+  @keyframes home-draw-y { from { scale: 1 0; } }
+  @keyframes home-pop { from { scale: 0; } }
+  @keyframes home-roll { from { opacity: 0; translate: 0 calc(var(--roll, 0) * 45%); } }
+  @keyframes home-line-draw { from { transform: scaleX(0); } to { transform: none; } }
+  @keyframes home-chart-sweep { from { clip-path: inset(-12px 100% -12px -12px); } to { clip-path: inset(-12px); } }
+  @keyframes home-chart-playhead { from { left: 0; opacity: 1; } 92% { opacity: 1; } to { left: 100%; opacity: 0; } }
+  @keyframes home-wire-extend { from { scale: var(--wire-fold); } }
+  /* Slow in the gaps, where it can be read, and quick behind the relay. */
+  @keyframes home-wire-travel-x { 0% { left: -4%; } 34% { left: 16%; } 44% { left: 84%; } 74%, 100% { left: 104%; } }
+  @keyframes home-wire-snag-x { 0% { left: -4%; } 42% { left: 16%; } 56% { left: 84%; } 74%, 100% { left: 92.5%; } }
+  @keyframes home-wire-travel-y { 0% { top: -4%; } 34% { top: 13%; } 44% { top: 87%; } 74%, 100% { top: 104%; } }
+  @keyframes home-wire-snag-y { 0% { top: -4%; } 42% { top: 13%; } 56% { top: 87%; } 74%, 100% { top: 93.5%; } }
+  @keyframes home-wire-drop {
+    0%, 48% { background: var(--lower-accent); color: var(--aglit-color-on-accent); }
+    52%, 74% { background: #fca5a5; color: #3b0a0a; transform: none; opacity: 1; }
+    100% { background: #fca5a5; color: #3b0a0a; transform: translate(var(--wire-drop)) rotate(24deg); opacity: 0; }
+  }
+  @keyframes home-wire-scan { from { translate: -101% 0; } to { translate: 300% 0; } }
+  @keyframes home-wire-refuse { 20% { translate: -6px 0; } 45% { translate: 5px 0; } 70% { translate: -3px 0; } }
+}
+
+@media print {
+  .home-lower *, .home-lower *::before, .home-lower *::after { animation: none !important; transition: none !important; }
+  .home-lower [data-arrive], .home-wire-path[data-arrive] :is(.home-wire-end, .home-wire-relay), .home-source-licenses li[data-arrive] > * { opacity: 1 !important; translate: none !important; }
+  .home-pricing-chart[data-arrive] .home-pricing-lines { clip-path: none !important; }
+  .home-lower + .home-lower::before, .home-pricing-bill dl::before, .home-source-licenses li::before, .home-source-licenses li::after, .home-pricing-end, .home-wire-leg { scale: 1 !important; }
+  .home-wire-packet, .home-wire-scan { display: none !important; }
 }
