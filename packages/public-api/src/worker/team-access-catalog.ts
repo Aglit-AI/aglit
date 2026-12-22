@@ -4,7 +4,6 @@ import type { TeamAccessEnv } from './team-access-state';
 import type { TeamDirectoryActor, TeamDirectoryOperation } from './account-team-directory';
 import type { TransferDirectoryOperation, TransferDirectoryResult } from './account-computer-transfers';
 import { readRequestDeviceCheck } from './request-kv';
-import { heldChannelRead } from './remote-access/channel-session-hold';
 import { MAX_ENROLLMENT_CHECK_BATCH, type EnrollmentIdentityLookup } from './team-access-catalog-shared';
 import type { TeamDefinition } from './team-access-catalog-shared';
 export type { TeamDefinition } from './team-access-catalog-shared';
@@ -15,15 +14,8 @@ function accountDirectoryStub(env: TeamAccessEnv) {
 }
 
 /** Definitions are account registrations. Deployment inventory never supplies teams. */
-// Lookups that change nothing. Inside one device-channel socket their answers are reused
-// for a few seconds (see channel-session-hold); everywhere else they are read fresh.
-const DIRECTORY_READS = new Set(['device', 'email', 'get', 'list']);
 export async function accountTeamDirectory(env: TeamAccessEnv, operation: TeamDirectoryOperation) {
-  const directory = accountDirectoryStub(env);
-  const teams = DIRECTORY_READS.has(operation.action)
-    ? await heldChannelRead('directory\n' + JSON.stringify(operation),
-      async () => await directory.directory(operation)) as Awaited<ReturnType<typeof directory.directory>>
-    : await directory.directory(operation);
+  const teams = await accountDirectoryStub(env).directory(operation);
   if (!Array.isArray(teams) || teams.length > 100) throw Error('Account team directory limit exceeded');
   return teams;
 }
@@ -34,12 +26,11 @@ export async function computerTransferDirectory(env: TeamAccessEnv, operation: T
 }
 
 // Every device-signed request checks that its computer was not transferred away from
-// this owner. Checks are shared within one request, and for a few seconds within one
-// device-channel socket (see channel-session-hold); otherwise they are read fresh.
+// this owner. Checks are read fresh and shared only within one request.
 function readTransfer(env: TeamAccessEnv, key: string, load: () => Promise<string | null>) {
   const namespace = env.TEAM_ACCESS_STATE;
   if (!namespace) throw Error('Account team directory unavailable');
-  return readRequestDeviceCheck(namespace, key, () => heldChannelRead('transfer\n' + key, load));
+  return readRequestDeviceCheck(namespace, key, load);
 }
 
 export function transferredEnrollment(env: TeamAccessEnv, ownerId: string, deviceId: string, fingerprint: string) {
