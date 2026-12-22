@@ -9,8 +9,10 @@ function exited(pid) { try { return !updates.live(pid); } catch { return false; 
 function errorReason(error) {
   return String(error?.message || error || 'unknown').replace(/\s+/g, ' ').slice(0, 300);
 }
+// stderr is updater.log: every line says when it happened.
+const log = message => process.stderr.write(new Date().toISOString() + ' ' + message + '\n');
 function reportDeferred(error) {
-  process.stderr.write('Aglit automatic update deferred (' + errorReason(error) + '); current runtime and profile preserved.\n');
+  log('Aglit automatic update deferred (' + errorReason(error) + '); current runtime and profile preserved.');
 }
 const config = path.join(installation.profile, 'ipc/sdk-ipc.json');
 const productionInterval = 15 * 60000;
@@ -71,7 +73,7 @@ function clearUpdateRestart(pid) {
 // `admit`, when given, is asked once the update lock is free and the runtime is
 // about to be started; returning false leaves it stopped.
 async function relaunchAfterUpdateRestart(expectedPid, crash = false, admit = () => true) {
-  const note = message => process.stderr.write('Aglit Desktop ' + expectedPid + (crash ? ' stopped without being asked to quit; ' : ' left for an update and was not relaunched; ') + message + '\n');
+  const note = message => log('Aglit Desktop ' + expectedPid + (crash ? ' stopped without being asked to quit; ' : ' left for an update and was not relaunched; ') + message);
   let recovered = {};
   try { recovered = await updates.recoverActivation(); }
   catch (error) { note('staged update not applied (' + String(error?.message || error).replace(/\s+/g, ' ').slice(0, 300) + ')'); }
@@ -137,7 +139,7 @@ async function main() {
             nextRelaunch = Date.now() + RELAUNCH_RETRY_MS;
             const recent = recentCrashRelaunches();
             if (recent.length >= CRASH_LIMIT) {
-              process.stderr.write('Aglit Desktop ' + expectedPid + ' stopped without being asked to quit; not relaunched again (' + recent.length + ' relaunches in the last ' + CRASH_WINDOW_MS / 60000 + ' min). Run aglit ui to start it.\n');
+              log('Aglit Desktop ' + expectedPid + ' stopped without being asked to quit; not relaunched again (' + recent.length + ' relaunches in the last ' + CRASH_WINDOW_MS / 60000 + ' min). Run aglit ui to start it.');
               return;
             }
             // Counted just before the start, so a start that kills this worker still
@@ -180,7 +182,7 @@ async function main() {
           // rollback, and keep probing Desktop liveness between attempts.
           if (error?.code === 'ENOSPC' || error?.cause?.code === 'ENOSPC') {
             nextCheck = Date.now() + diskRetry;
-            process.stderr.write('Aglit updater ran out of disk space. Retrying in ' + diskRetry / 60000 + ' min.\n');
+            log('Aglit updater ran out of disk space. Retrying in ' + diskRetry / 60000 + ' min.');
             diskRetry = Math.min(2 * diskRetry, productionInterval);
           } else {
             diskRetry = checkInterval;
@@ -196,6 +198,6 @@ async function main() {
   }
 }
 main().catch(error => {
-  process.stderr.write('Aglit updater stopped (' + errorReason(error) + '); run aglit update to inspect or retry.\n');
+  log('Aglit updater stopped (' + errorReason(error) + '); run aglit update to inspect or retry.');
   process.exitCode = 1;
 });

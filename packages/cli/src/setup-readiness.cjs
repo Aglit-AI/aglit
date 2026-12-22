@@ -41,6 +41,7 @@ async function completeAnywhereAccess(control, ui, state, {interactive, delay = 
   if (enabling) {
     if (state.nativeAccessApprovalVersion !== 1)
       throw Error('Update Aglit Desktop before enabling Anywhere Access from the terminal.');
+    ui.info('Anywhere Access lets you use this computer from the Console and your phone. Only you and the teammates you invite can control it, and remote session traffic is end-to-end encrypted.');
     ui.info('Approve Anywhere Access in the local system dialog on this computer. For a VM, the dialog appears inside the guest.');
     state = await ui.step('Request local Anywhere Access approval', () => control('enable', { requireTwoFactor: 'true' }));
     checkIdentity(state);
@@ -50,7 +51,8 @@ async function completeAnywhereAccess(control, ui, state, {interactive, delay = 
     }
   }
   return ui.step('Check Anywhere Access readiness', async () => {
-    const deadline = Date.now() + (enabling ? 30_000 : 15_000);
+    // A first registration on a cold or busy computer can take over a minute.
+    const deadline = Date.now() + (enabling ? 180_000 : 15_000);
     const readStatus = async () => {
       const remaining = Math.max(1, Math.min(30000, deadline - Date.now()));
       const current = await control('status', {}, undefined, remaining);

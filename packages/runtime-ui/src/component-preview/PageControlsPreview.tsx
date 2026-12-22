@@ -54,7 +54,6 @@ export default function PageControlsPreview() {
             open
             creating={false}
             parentTasks={[]}
-            agentName="Preview Agent"
             employeeName="Preview Agent"
             currentUserEmail="team@example.com"
             notificationRecipientOptions={[]}

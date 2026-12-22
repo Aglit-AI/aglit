@@ -133,7 +133,7 @@ async function modelCommand(control, command, id, values, question, selectChoice
   validateModelCommand(command,id,values);
   if(command==='grant'||command==='revoke') {
     if(!/^local:[A-Za-z0-9._:-]{1,180}$/.test(id)||!/^[A-Za-z0-9._:-]{1,180}$/.test(values.device||'')||!/^[a-f0-9]{64}$/.test(values.fingerprint||''))
-      throw Error('Use aglit models '+command+' LOCAL_CONNECTION_ID --device DEVICE_ID --fingerprint SHA256');
+      throw Error('Use aglit models '+command+' LOCAL_CONNECTION_ID --device DEVICE_ID --fingerprint SHA256. LOCAL_CONNECTION_ID starts with "local:". For an "account:" row in aglit models accounts --json, use its routing_connection_id.');
     return control('models-'+command,{connection_id:id,device_id:values.device,identity_fingerprint:values.fingerprint});
   }
   if(command==='import')return control('models-import',{provider_id:id,home:values.home,name:values.name});

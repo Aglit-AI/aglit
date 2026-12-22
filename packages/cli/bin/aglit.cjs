@@ -33,11 +33,14 @@ function parseCommandLine() {
   return { ...result, nativeCodexArguments: native?.codex };
 }
 let parsedArguments;
-try { parsedArguments = parseCommandLine(); require('../src/environment.cjs').configure(parsedArguments.values.environment); } catch { process.stderr.write('Invalid command or environment selection. Run aglit --help.\n'); process.exit(1); }
+try { parsedArguments = parseCommandLine(); require('../src/environment.cjs').configure(parsedArguments.values.environment); } catch (error) { process.stderr.write('Invalid command or environment selection: ' + error.message + '\nRun aglit --help.\n'); process.exit(1); }
 const installation = require('../src/installation.cjs');
 const updates = require('../src/updates.cjs');
 const { createUi, documentationHelp } = require('../src/ui.cjs');
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+// The command this environment installs. Help and errors written with "aglit" name it.
+const launcher = installation.environment.name === 'production' ? 'aglit' : 'aglit-' + installation.environment.name;
+const withLauncher = text => launcher === 'aglit' ? text : text.replace(/\baglit(?= [a-z-])/g, launcher);
 function assertSetupRuntime(state) {
   if (!Number.isSafeInteger(state.setupVersion) || state.setupVersion < 2)
     throw Error('This CLI requires a newer Aglit Computer Use runtime. Run aglit update, then rerun aglit init.');
@@ -70,23 +73,30 @@ async function main(setup) {
   }
   if (values.help || positionals[0] === 'help' || !positionals.length && !interactive) {
     const topic = positionals[0] === 'help' ? positionals[1] : positionals[0];
-    const command = installation.environment.name === 'production' ? 'aglit' : 'aglit-' + installation.environment.name;
+    const summary = [
+      'Aglit Computer Use', '',
+      '  ' + launcher + '              Start or resume guided setup',
+      '  ' + launcher + ' status       Check this computer',
+      '  ' + launcher + ' console      Open the web Console',
+      '  ' + launcher + ' init --help  See the setup steps',
+      '  ' + launcher + ' vm --help    Choose and manage a virtual machine',
+      '  ' + launcher + ' help all     Read the full command guide', '',
+      'https://aglit.ai/docs/', '',
+    ].join('\n');
     if (!topic && !installation.miniComputer) {
-      process.stdout.write([
-        'Aglit Computer Use', '',
-        '  ' + command + '              Start or resume guided setup',
-        '  ' + command + ' status       Check this computer',
-        '  ' + command + ' console      Open the web Console',
-        '  ' + command + ' init --help  See the setup steps',
-        '  ' + command + ' vm --help    Choose and manage a virtual machine',
-        '  ' + command + ' help all     Read the full command guide', '',
-        'https://aglit.ai/docs/', '',
-      ].join('\n'));
+      process.stdout.write(summary);
       return;
     }
     const sections = new Map([['init', 'Set up or edit this computer'], ['setup', 'Set up or edit this computer'],
-      ['install', 'Install Aglit'], ['status', 'Local app'], ['all', undefined]]);
-    process.stdout.write(documentationHelp(sections.has(topic) ? sections.get(topic) : topic, { optional: true }));
+      ['install', 'Install Aglit'], ['status', 'Local app'], ['uninstall', 'Local app'], ['account', 'Local app'],
+      ['rename', 'Local app'], ['ui', 'Local app'], ['update', 'Updates'], ['updates', 'Updates'], ['all', undefined]]);
+    const help = documentationHelp(sections.has(topic) ? sections.get(topic) : topic, { optional: true });
+    if (help === null) {
+      process.stderr.write('No help for ' + JSON.stringify(topic) + '.\n\n' + summary);
+      process.exitCode = 1;
+      return;
+    }
+    process.stdout.write(withLauncher(help));
     return;
   }
   const delegated = installation.development ? null : updates.delegate(__filename);
@@ -514,8 +524,9 @@ async function main(setup) {
     if (!state.email && !installation.miniComputer)
       throw Error('This computer is not signed in to Aglit. Open a terminal and run aglit init to sign in, or rerun with --account EMAIL to sign in through this computer\'s browser.');
     if (setup.stage) setup.stage = 'ACCESS';
-    const requestedAnywhereAccess = Boolean(state.email) &&
-      (values['anywhere-access'] === true || state.enabled === true || interactive && await ui.anywhereAccess());
+    // Anywhere Access is part of setup for every signed-in computer; its local
+    // approval dialog is the consent. --anywhere-access stays accepted for scripts.
+    const requestedAnywhereAccess = Boolean(state.email);
     if (requestedAnywhereAccess && !installation.miniComputer) await requestSetupPermissions();
     if (requestedAnywhereAccess) {
       if (setup.stage) setup.stage = 'ACCESS';
@@ -566,7 +577,6 @@ async function main(setup) {
     await ui.step('Save computer settings', () => control('configure', { name,
       ...(selected?.connectionId ? { model_connection_id: selected.connectionId,
         ...(selected.modelId ? {model_id:selected.modelId,provider:selected.provider} : {}) } : !selected.unavailable && values.provider && values.provider !== 'auto' ? { provider: values.provider } : {}) }));
-    if (!requestedAnywhereAccess) await requestSetupPermissions();
     setup.stage = 'VERIFY';
     state = await control('status');
     if (!installation.development) updates.rememberStatus(state);
@@ -600,11 +610,11 @@ async function main(setup) {
     }
     if (agentSkill?.agents.length) state = { ...state, agentSkill };
     ui.result(state);
-    if (agentSkill?.agents.length) ui.info('Added the Aglit skill for ' + agentSkill.agents.join(' and ') + '. Ask your agent to work on your other computers.');
+    if (agentSkill?.agents.length) ui.info('Added the Aglit skill for ' + agentSkill.agents.join(' and ') + '. Restart the agent to load it.');
     if (state.setup.complete) await require('../src/browser-setup.cjs').showSetupNextSteps(control, ui, {
       interactive, connected: useAnywhereAccess, environment: installation.development ? 'dev' : installation.environment.name,
     });
-    ui.finish(useAnywhereAccess ? 'Anywhere Access connected' : accessPending ? 'Anywhere Access setup pending' : 'Ready for local use');
+    ui.finish(useAnywhereAccess ? 'Anywhere Access connected' : 'Anywhere Access setup pending');
     return;
   }
 
@@ -654,7 +664,14 @@ function run() {
     // it would hide the wait from Pipelines, which requires the frame to be last.
     if (!error.cancelled && error.exitCode !== 75) {
       if (setup.stage) require('../src/runtime-download.cjs').reportInstallIssue(setup.stage, error);
-      else process.stderr.write(`aglit: ${error.message}\n`);
+      else {
+        // The native control socket is gone or refuses: Desktop is not running.
+        const stopped = error.code === 'ECONNREFUSED' || error.code === 'ENOENT' &&
+          (error.syscall === 'connect' || String(error.path || '').endsWith('sdk-ipc.json'));
+        const message = withLauncher(stopped
+          ? 'Aglit is installed but not running. Run aglit to start it. (' + error.code + ')' : String(error.message));
+        process.stderr.write(`aglit: ${message}\n`);
+      }
     }
     // 75 (EX_TEMPFAIL) is a capacity wait from a release recipe; Pipelines
     // treats it as waiting and retries. Every other failure stays 1.

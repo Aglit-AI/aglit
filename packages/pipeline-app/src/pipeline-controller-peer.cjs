@@ -29,6 +29,20 @@ function createControllerPeer({endpoint,channel,dispatch,timeoutMs=180000}){
    const out={};for(const [key,item]of Object.entries(value)){if(['__proto__','constructor','prototype'].includes(key))throw Error('Reserved controller IPC key');out[key]=decode(item,depth+1);}return out;
   }return value;
  };
+ // A refused observation or admission repeats until its cause is fixed (about
+ // 60,000 identical lines with stacks a day on Mike, 2026-12-22). Log each
+ // distinct failure of a method once, then one count line every ten minutes; keep
+ // the stack only for a failure the runner did not answer with a plain refusal.
+ const failures=new Map();
+ function logFailure(method,error){
+  const reason=String(error?.message||error),key=method+'\n'+reason,at=Date.now(),last=failures.get(key);
+  if(last&&at>=last.at&&at-last.at<600000){last.repeats++;return;}
+  const expected=/^Managed-device Realtime request failed \(\d{3}\): |^Native pipeline observation reference unavailable\.$/.test(reason);
+  console.error('[Pipelines] Controller operation '+method+' failed'+(last?.repeats?' ('+last.repeats+' more since the last line)':'')+': '+
+   (expected?reason:String(error?.stack||reason)));
+  failures.delete(key);failures.set(key,{at,repeats:0});
+  if(failures.size>256)failures.delete(failures.keys().next().value);
+ }
  function send(message){if(stopped||!endpoint.connected)throw Error('Controller IPC disconnected');const size=Buffer.byteLength(JSON.stringify(message));if(size>contract.MAX_BYTES)throw Error('Controller IPC payload exceeds bound');endpoint.send(message,error=>{if(error)stop();});}
  function call(method,args=[]){
   if(stopped||!endpoint.connected||pending.size>=contract.MAX_PENDING)return Promise.reject(Object.assign(Error('Controller IPC unavailable or busy'),{pipelineControllerRequestNotSent:true}));
@@ -55,7 +69,7 @@ function createControllerPeer({endpoint,channel,dispatch,timeoutMs=180000}){
    send({version:1,channel,id:frame.id,type:'return',value:encode(value)});
   }catch(error){
    // Only the generic sentence crosses IPC; the device keeps the real cause in its own log.
-   console.error('[Pipelines] Controller operation '+frame.method+' failed: '+String(error?.stack||error?.message||error));
+   logFailure(frame.method,error);
    // A fixed terminal reply keeps the SDK from retrying a cancellation as a controller drain.
    const cancelled=frame.method==='readNativeCliAcceptanceProjection'&&error?.pipelinePublicationCancelled===true;
    const notStarted=error?.pipelineAdmissionNotStarted===true;

@@ -5253,15 +5253,6 @@ components:
       in: cookie
       name: __Host-aglit-site
       description: Exact-site session, canonical Aglit authentication and live accepted team membership required before content, assets, API or streams.
-    packageCdRunnerToken:
-      type: http
-      scheme: bearer
-      description: Dedicated random queue credential, SHA-256 digest stored under its fixed server-owned Eglit record. Only Eglit report POST and own gate GET; no user/device/dispatch/release or gate-write authority.
-    pipelineRunnerToken:
-      type: http
-      scheme: bearer
-      description: Dedicated pipeline runner credential. Build credential is
-        restricted to build jobs; device credential cannot claim builds.
     managedDeviceSignature:
       type: apiKey
       in: header

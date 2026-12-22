@@ -138,6 +138,11 @@ export const buildSecurityHeaders = (
           .join(' ')
       : '';
 
+  // Local Dev hostnames are allowed only when the installation lists a Dev origin.
+  const devHostConnectSrc = isDev
+    ? ' https://console.aglit.test https://*.aglit.test https://console.aglit.app:* https://*.aglit.app:* https://*.aglit.app wss://*.aglit.test wss://console.aglit.test wss://*.aglit.app wss://console.aglit.app:*'
+    : '';
+
   // For script-src: add dev origins so Vite HMR scripts can load cross-origin
   const extraScriptSrc = devOrigins.length > 0 ? ' ' + devOrigins.join(' ') : '';
 
@@ -153,14 +158,14 @@ export const buildSecurityHeaders = (
       "default-src 'self'",
       "media-src 'self' blob: data:",
       `script-src 'self' 'wasm-unsafe-eval' blob: 'nonce-${nonce}' https://accounts.google.com https://apis.google.com https://static.cloudflareinsights.com https://www.googletagmanager.com${extraScriptSrc}`,
-      `connect-src 'self' blob: https://console.aglit.ai https://console.aglit.test https://*.aglit.test https://console.aglit.app:* https://*.aglit.app:* https://api.github.com https://accounts.google.com https://oauth2.googleapis.com https://www.googleapis.com https://*.aglit.ai https://*.aglit.app https://*.trycloudflare.com https://cloudflareinsights.com https://www.google-analytics.com https://region1.google-analytics.com https://stats.g.doubleclick.net https://www.googletagmanager.com wss://*.aglit.ai wss://*.aglit.test wss://console.aglit.test wss://*.aglit.app wss://console.aglit.app:* wss://*.trycloudflare.com${extraConnectSrc}`,
+      `connect-src 'self' blob: https://console.aglit.ai https://api.github.com https://accounts.google.com https://oauth2.googleapis.com https://www.googleapis.com https://*.aglit.ai https://*.trycloudflare.com https://cloudflareinsights.com https://www.google-analytics.com https://region1.google-analytics.com https://stats.g.doubleclick.net https://www.googletagmanager.com wss://*.aglit.ai wss://*.trycloudflare.com${devHostConnectSrc}${extraConnectSrc}`,
       "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
       "font-src 'self' https://fonts.gstatic.com data:",
       // Allow https images so markdown/rendered content can load external assets
       `img-src 'self' data: blob: https: https://lh3.googleusercontent.com https://lh4.googleusercontent.com https://lh5.googleusercontent.com https://lh6.googleusercontent.com https://console.aglit.ai https://www.google-analytics.com${extraImgSrc}`,
       "frame-src 'self' https://accounts.google.com",
       `frame-ancestors ${frameAncestors}`,
-      "base-uri 'self' https://*.aglit.ai https://*.trycloudflare.com",
+      "base-uri 'self'",
       "form-action 'self' https://accounts.google.com",
       "object-src 'none'",
       // Only upgrade insecure requests in production (no dev origins)

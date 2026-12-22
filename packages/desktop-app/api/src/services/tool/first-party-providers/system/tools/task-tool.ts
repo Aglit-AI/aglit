@@ -3254,7 +3254,8 @@ this.notifyTaskCreated(
 
     if (terminatingSession && taskEmployeeId) {
       const resolution = args.resolution === 'duplicate' || args.resolution === 'wont_do' ? args.resolution : 'cancelled';
-      const reason = 'Terminated from Notifications; remaining work was cancelled.';
+      // Only the task's own chat reaches here; a cancel from Notifications is the operator path above.
+      const reason = 'Cancelled; remaining work was cancelled.';
       await releaseProviderInvocationsForSession(terminatingSession, { reason, pausedByUser: true });
       const todos = container.resolve(SessionTodoService);
       const summary = await todos.getSummary(taskEmployeeId, terminatingSession);

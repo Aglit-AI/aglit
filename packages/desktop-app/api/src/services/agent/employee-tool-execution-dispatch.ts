@@ -320,6 +320,10 @@ export async function dispatchEmployeeTool(
           parentExecutionId: executeToolsParentExecutionId,
         }
       : {}),
+    // The stored record must show that the team setting, not a person, let this call run.
+    ...(approvalBypassReason === 'team_autopilot'
+      ? { approvalStatus: approvalStatusForMetadata, approvalBypassReason }
+      : {}),
   };
   state.baseMetadataForNonStreaming = baseMetadata;
 

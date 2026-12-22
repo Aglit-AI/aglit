@@ -57,8 +57,9 @@ const MAX_SESSIONS = 3000;
 const MAX_GROUPS = 300;
 const MAX_TOOLS_PER_GROUP = 25;
 const COMPLETED_RESOLUTIONS = new Set([undefined, null, 'completed', 'merged']);
-// The fleet dialog asks every computer at once; one answer serves everyone who opens it within a minute.
-const RESULT_TTL_MS = 60_000;
+// The Notifications bell reads fleet health every two minutes from every open Console, and this
+// aggregation can take over ten seconds. The figures cover a 24-hour window, so one answer serves 15 minutes.
+const RESULT_TTL_MS = 15 * 60_000;
 const TIMELINE_PROJECTION_CONCURRENCY = 4;
 const EVENT_FIELDS: Record<string, keyof ModelBenchmark> = {
   turn: 'turns', question: 'questions', failedTurn: 'failed_turns',

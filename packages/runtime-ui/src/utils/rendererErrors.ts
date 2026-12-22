@@ -1,9 +1,12 @@
+import analyticsService from '../analytics';
 import { isElectronDesktopContext } from '../config/electron-desktop-context';
+import { redactErrorMessage } from './handledErrors';
 
 type ErrorKind = 'uncaught_exception' | 'unhandled_rejection' | 'render_error';
 
 const errorNames = new Set(['Error', 'TypeError', 'RangeError', 'ReferenceError', 'SyntaxError', 'URIError', 'EvalError']);
 const fingerprints = new Set<string>();
+const renderErrorSignatures = new Set<string>();
 
 function frame(location: string, line: string, column: string): string | undefined {
   try {
@@ -31,14 +34,17 @@ export function isResizeObserverNotice(message: unknown): boolean {
 
 // Keep only bounded locations in app bundles. Error messages and stack headers
 // may include user content, credentials, URLs, or local paths.
-function errorFrames(error: unknown, limit: number): string[] {
+function stackFrames(stack: string, limit: number): string[] {
   const frames: string[] = [];
-  const stack = error instanceof Error ? error.stack?.slice(0, 4096) ?? '' : '';
-  for (const match of stack.matchAll(/((?:https?:\/\/|file:\/\/)[^\s()]+):(\d+):(\d+)/g)) {
+  for (const match of stack.slice(0, 4096).matchAll(/((?:https?:\/\/|file:\/\/)[^\s()]+):(\d+):(\d+)/g)) {
     const location = frame(match[1], match[2], match[3]);
     if (location && frames.length < limit) frames.push(location);
   }
   return frames;
+}
+
+function errorFrames(error: unknown, limit: number): string[] {
+  return stackFrames(error instanceof Error ? error.stack ?? '' : '', limit);
 }
 
 /**
@@ -71,6 +77,32 @@ export function reportRendererError(kind: ErrorKind, error: unknown, fallbackFra
   void import('electron-log/renderer').then(({ default: log }) => {
     log.error('[Desktop renderer] ' + kind, { error_type: name, stack });
   }).catch(() => {});
+}
+
+/**
+ * A render error from React's root hooks. The JavaScript stack of a commit-phase
+ * error holds only React frames, so the component stack is what names the caller.
+ * Supplying onUncaughtError replaces React's own window 'error' report, so this
+ * sends the analytics event that the window handler would have sent.
+ */
+export function reportRenderError(error: unknown, componentStack: string | undefined, caughtByBoundary: boolean): void {
+  reportRendererError('render_error', error);
+  console.error(error, componentStack);
+  try {
+    const message = redactErrorMessage(error instanceof Error ? error.message : String(error ?? '')) || 'Unknown render error';
+    const component_stack = stackFrames(componentStack ?? '', 4).join(' < ').slice(0, 100) || undefined;
+    const signature = message + '/' + component_stack;
+    if (renderErrorSignatures.has(signature) || renderErrorSignatures.size >= 20) return;
+    renderErrorSignatures.add(signature);
+    analyticsService.trackEvent('app_unhandled_error', {
+      message,
+      call_site: rendererErrorCallSite(error),
+      component_stack,
+      caught_by_boundary: caughtByBoundary,
+    });
+  } catch {
+    // Reporting must never break error handling.
+  }
 }
 
 export function installRendererErrorLogging(): void {

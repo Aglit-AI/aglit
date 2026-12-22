@@ -5,7 +5,8 @@ import { buildNativeTeamInvitationUrl, buildEmployeeChatPath, isTeamRole, teamRo
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 
 import { CompanyEmailLoginDialog } from '../../../../packages/runtime-ui/src/components/CompanyEmailLoginDialog';
-import { createDesktopPublicApiClient } from '../../../../packages/runtime-ui/src/lib/publicApiClient';
+import { createDesktopPublicApiClient, describeFailure } from '../../../../packages/runtime-ui/src/lib/publicApiClient';
+import { reportActionFailure, reportLoadFailure } from '../../../../packages/runtime-ui/src/utils/failureLog';
 import { clearPublicChatAuthSessionId, clearRemoteUserEmail } from '../../../../packages/runtime-ui/src/config/api-auth-storage';
 import { buildRemoteWorkspaceHomepageLoginUrl } from '../../../../packages/runtime-ui/src/utils/remoteWorkspaceAuthRedirect';
 import './team-invitation.css';
@@ -34,8 +35,9 @@ export function TeamInvitationPage({ teamId }: { teamId: string }) {
       if (!signal?.aborted && generation.current === current) setScreen({ kind: 'invitation', invitation });
     } catch (failure) {
       if (signal?.aborted || generation.current !== current) return;
-      if (failure instanceof PublicApiClientError && failure.status === 401) setScreen({ kind: 'sign-in' });
-      else setScreen({ kind: unavailable(failure) ? 'unavailable' : 'error' });
+      if (failure instanceof PublicApiClientError && failure.status === 401) { setScreen({ kind: 'sign-in' }); return; }
+      reportLoadFailure({ what: 'team-invitation', reason: `team ${teamId}: ${describeFailure(failure)}` });
+      setScreen({ kind: unavailable(failure) ? 'unavailable' : 'error' });
     }
   }, [teamId]);
 
@@ -61,6 +63,7 @@ export function TeamInvitationPage({ teamId }: { teamId: string }) {
       }
     } catch (failure) {
       if (generation.current !== current) return;
+      reportActionFailure({ what: accept ? 'accept-team-invitation' : 'decline-team-invitation', reason: `team ${teamId}: ${describeFailure(failure)}` });
       if (failure instanceof PublicApiClientError && failure.status === 401) setScreen({ kind: 'sign-in' });
       else if (failure instanceof PublicApiClientError && failure.status === 409) {
         setBusy(false);
@@ -86,7 +89,8 @@ export function TeamInvitationPage({ teamId }: { teamId: string }) {
       clearPublicChatAuthSessionId();
       clearRemoteUserEmail();
       window.location.replace('/invitations/' + encodeURIComponent(teamId));
-    } catch {
+    } catch (failure) {
+      reportActionFailure({ what: 'switch-invitation-account', reason: `team ${teamId}: ${describeFailure(failure)}` });
       setError('Couldn’t switch accounts. Try again.');
       setBusy(false);
     }

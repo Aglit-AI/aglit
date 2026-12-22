@@ -165,7 +165,7 @@ function unwrap(response, requestId) {
   const result = response.result;
   if (!result || typeof result !== 'object') throw Error('Invalid tool response.');
   const text = result.content?.filter(item => item.type === 'text').map(item => item.text).join('\n') || '';
-  if (result.isError) throw Error(text || 'Tool action failed.');
+  if (result.isError) throw Error(text.replace(/\n\n\[Tool Execution ID: [^\]]+\]\s*$/, '') || 'Tool action failed.');
   let value = result._meta?.result ?? result.structuredContent;
   if (value === undefined) {
     try { value = JSON.parse(text.replace(/\n\n\[Tool Execution ID: [^\]]+\]\s*$/, '')); }
@@ -942,9 +942,12 @@ async function managementCommand(configPath, control, command, argument, values,
     return {success:true,employeeId:args.employee_id,characters:text.length};
   }
   if (['tasks-get','tasks-list'].includes(command)) {
-    if (command === 'tasks-get') return values.employee && values.employee !== employee
-      ? call('p1_employee',{action:'list_tasks',employee_id:values.employee,search:argument,read_task:true})
-      : call('p1_task',{action:'get',taskId:argument});
+    if (command === 'tasks-get') {
+      if (!values.employee || values.employee === employee) return call('p1_task',{action:'get',taskId:argument});
+      const found = await call('p1_employee',{action:'list_tasks',employee_id:values.employee,search:argument,read_task:true});
+      // Same top-level field as a local read; the list envelope stays for existing scripts.
+      return found.tasks?.length === 1 ? {...found,task:found.tasks[0].task_details || found.tasks[0]} : found;
+    }
     const filters = Object.fromEntries(['search','status','cursor'].filter(key => values[key] !== undefined).map(key => [key,values[key]]));
     if (values.limit !== undefined) filters.limit = Number(values.limit);
     return values.employee && values.employee !== employee
@@ -966,6 +969,10 @@ async function managementCommand(configPath, control, command, argument, values,
     return {source_session_id:sessionId,queued:result.decision === 'continued' && result.followUpQueued === true,result};
   }
   throw Error('Unknown management command.');
+}
+function launcherName() {
+  const {name} = require('./environment.cjs').current();
+  return name === 'production' ? 'aglit' : 'aglit-'+name;
 }
 function format(command,value) {
   if (command.startsWith('passwords-')) return require('./passwords.cjs').formatPasswords(command,value);
@@ -1018,7 +1025,7 @@ function format(command,value) {
   else if (command === 'chats-get') lines = ['Chat: '+clean(value.sessionId),'Status: '+clean(value.executionStatus),
     ...(value.waiting ? ['Waiting on '+value.waiting.kind+' '+clean(value.waiting.approvalId)+(value.waiting.tool ? ' ('+clean(value.waiting.tool)+')' : '')+
       (value.waiting.question ? ': '+clean(value.waiting.question) : ''),
-      '  Details: aglit approvals list --chat '+clean(value.sessionId)] : []),
+      '  Details: '+launcherName()+' approvals list --chat '+clean(value.sessionId)] : []),
     'Todos: '+(value.todoSummary ? JSON.stringify(value.todoSummary) : 'none'),
     ...(value.history?.truncated ? ['History truncated ('+value.history.reason+'); older replies may remain unread.'] : []),
     ...(value.messages.length ? value.messages.map(message => '\n'+message.content) : [value.history?.truncated ? 'No assistant replies read before the history limit.' : 'No assistant messages.'])];

@@ -363,9 +363,6 @@ html .aglit-remote-workspace-header.has-chat-search {
 .aglit-chat-picker-stars > .aglit-horizontal-scrollbar:disabled {
   display: none;
 }
-.aglit-chat-picker-stars:is(:hover, :focus-within) > .aglit-horizontal-scrollbar:not(:disabled) {
-  opacity: 1;
-}
 .aglit-header-chat-panel :is(.aglit-chat-picker-stars, :has(> [data-chat-picker-row])) button[aria-pressed='true']:has(svg.lucide-star) {
   color: inherit;
 }

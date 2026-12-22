@@ -94,7 +94,7 @@ export class ApprovalsTool extends BaseTool {
     // sidestep the native self-approval boundary. Read-only listing remains available.
     if (args.action !== 'list' && context?.metadata?.localSdkOperator === true) {
       return this.createErrorResult(
-        'Local SDK approval changes require an authenticated originating caller. Use the original Console approval UI or the native p1_approvals tool from its genuine caller chat.',
+        'Local SDK approval changes require an authenticated originating caller. Approve or reject in the Console (Notifications or the chat itself), or from another employee\'s chat.',
         { windowId: 'system' }
       );
     }
@@ -306,6 +306,9 @@ export class ApprovalsTool extends BaseTool {
         employeeId: entry.employeeId,
         sessionId: this.normalizeTargetSessionId(entry.sessionId) ?? effectiveSessionId,
         kind: entry.userInputRequest ? 'question' : 'approval',
+        ...(typeof entry.approvalRequest === 'string' && entry.approvalRequest.trim()
+          ? { approvalRequest: entry.approvalRequest.trim().slice(0, 500) }
+          : {}),
         ...(entry.userInputRequest
           ? {
               questions: entry.userInputRequest.questions.map(question => ({
@@ -322,7 +325,7 @@ export class ApprovalsTool extends BaseTool {
       const message =
         pendingApprovals.length === 0
           ? 'No pending tool approvals for this session.'
-          : `Found ${pendingApprovals.length} pending approval(s):\n${summaries.map((s, i) => `${i + 1}. ${s.displayName} (ID: ${s.id})${s.questions ? ` asks: ${s.questions.map(q => `[${q.id}] ${q.question}`).join(' ')}` : ''}`).join('\n')}`;
+          : `Found ${pendingApprovals.length} pending approval(s):\n${summaries.map((s, i) => `${i + 1}. ${s.displayName} (ID: ${s.id})${s.approvalRequest ? `: ${s.approvalRequest}` : ''}${s.questions ? ` asks: ${s.questions.map(q => `[${q.id}] ${q.question}`).join(' ')}` : ''}`).join('\n')}`;
 
       return this.createSuccessResult(
         {

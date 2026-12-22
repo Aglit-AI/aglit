@@ -33,9 +33,15 @@ async function setupBrowser(control, ui, interactive, options = {}) {
   });
 }
 async function setupOptionalBrowser(control, ui, interactive, options) {
-  // Keep the existing init entrypoint, but require confirmed browser readiness.
-  // A failed setup must not be followed by a successful init result.
-  return setupBrowser(control, ui, interactive, options);
+  // Browser control is one capability. Without it the computer is still set up,
+  // so init reports it as not connected and goes on to the Console.
+  try { return await setupBrowser(control, ui, interactive, options); }
+  catch (error) {
+    if (error?.cancelled) throw error;
+    const command = options?.environment && options.environment !== 'production' ? `aglit-${options.environment}` : 'aglit';
+    ui.info(`Browser control is not set up yet: ${error.message} Setup continues; run ${command} browser setup when Chrome is ready.`);
+    return {connected: false, error: error.message, nextAction: `${command} browser setup`};
+  }
 }
 async function openConsole(control, environment, {employee, device} = {}) {
   const targeted = employee !== undefined || device !== undefined;
@@ -63,7 +69,7 @@ async function showSetupNextSteps(control, ui, {interactive, connected, environm
   if (!interactive) return;
   const command = environment === 'production' ? 'aglit' : `aglit-${environment}`;
   if (!connected) {
-    ui.info(`To connect a phone later, run ${command} init, sign in and enable Anywhere Access.`);
+    ui.info(`To use this computer from the Console or a phone, run ${command} init and sign in.`);
     return;
   }
   if (openBrowser) {

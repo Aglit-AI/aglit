@@ -32,7 +32,7 @@ export function HomeTeamPreview({ kind, compact = false }: { kind: 'team-managem
         {!compact && <SecuritySectionCard variant="settings" className="home-team-preview-card home-team-preview-front"
           title={teams ? 'Access by invitation' : 'Ready on your agents'}
           icon={teams ? <ShieldCheck size={18} /> : <Check size={18} />}>
-          <div className="home-team-preview-detail">{teams ? 'You choose who joins your team.' : 'Agle · Brian · Mike'}</div>
+          <div className="home-team-preview-detail">{teams ? 'You choose who joins your team.' : 'MacBook Pro · Windows PC · Mac mini'}</div>
           <div className="home-team-preview-detail">{teams ? 'Manage membership. Revoke access anytime.' : 'Project files and selected credentials.'}</div>
         </SecuritySectionCard>}
       </div>

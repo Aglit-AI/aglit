@@ -3,21 +3,25 @@
 Use the same `aglit init` flow for an installed Desktop and an explicitly selected
 isolated source profile. Starting Electron or loading a renderer only establishes
 that the app launched. Setup completion requires a saved name, a selected and
-available model connection, the required screen/input permissions, and (when
-requested) a signed-in, enrolled and connected Anywhere Access device.
+available model connection, the required screen/input permissions, and a
+signed-in, enrolled and connected Anywhere Access device.
 
-Run `aglit init --anywhere-access` to request remote setup explicitly. The native
+Setup always signs in and requests Anywhere Access; there is no local-only
+ending and no question to decline. `--anywhere-access` is still accepted, and
+with it a pending approval is a nonzero exit. The native
 Desktop settings window owns OS authentication. Interactive setup waits for that
 approval and checks the connection. Unattended `--json` setup reports
-`setup.complete: false`, the required local action and a nonzero exit status while
-approval is pending. It never supplies an OS credential or enables access through
+`setup.complete: false` and the required local action while approval is pending;
+the exit status is nonzero only with `--anywhere-access`. It never supplies an OS credential or enables access through
 a settings write. Rerun the same command after approval; saved account and model
 configuration are reused and revalidated.
 
 The final setup result includes `setup.scope`, `setup.modelConnectionId` and
 `setup.endToEndAcceptance`. Readback is configuration acceptance. A real model
 request, viewer action and bidirectional project sync still need their respective
-runtime checks. Local-only setup does not enable Anywhere Access.
+runtime checks. Browser control is not part of completion: when the Chrome
+extension does not connect, init reports `browser.connected: false` with
+`aglit browser setup` as the next action and still finishes.
 
 ## Screen Control permission ownership
 

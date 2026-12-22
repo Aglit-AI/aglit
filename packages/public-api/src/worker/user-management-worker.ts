@@ -7,7 +7,7 @@ import { deploymentPolicy, secureAuthUrl, selfHostedIdentityProvisioningAllowed,
 import { confirmHumanSession, gatePasskeyLogin, handlePasskeyPublic, handlePasskeyAccount } from './passkey-routes';
 import { accountPasskeyPolicy, accountSessionCutoff, listActiveAccountSessions, revokeOtherAccountSessions, truncateIpAddress, updateAccountOAuthRefreshBinding, type SessionActivity } from '../services/passkey-service';
 import { summarizeClientEdgeLocation } from './remote-access/client-edge-location';
-import { EmailLoginError, requestEmailLoginChallengeCode, verifyEmailLoginChallengeCode, normalizeEmailAddress, isValidEmailLoginCode } from './email-login-shared';
+import { EmailLoginError, requestEmailLoginChallengeCode, verifyEmailLoginChallengeCode, normalizeEmailAddress, isValidEmailLoginCode, xRequestTokenLimitExceeded, X_REQUEST_TOKEN_WINDOW_SECONDS } from './email-login-shared';
 import { enrolledComputerIdentities, enrolledComputerIdentity, isProjectPhoneDeviceId } from './computer-identity';
 import { getTeamManagementActor, hasHumanAccountSession } from './team-management-access';
 import { isDeviceHeartbeat } from './device-telemetry';
@@ -2557,8 +2557,7 @@ export const requireAuth = async (c: WorkerContext, next: () => Promise<void>) =
     return c.json(
       {
         error: 'Unauthorized',
-        message:
-          'Missing authentication. Provide session cookie or Authorization: Bearer <google_access_token> header.',
+        message: 'Sign in required',
       },
       401
     );
@@ -2902,17 +2901,9 @@ const resolveClientIp = (req: WorkerContext['req']): string => {
   if (cfIp) {
     return cfIp;
   }
-  const forwarded = req.header('x-forwarded-for');
-  if (forwarded) {
-    const first = forwarded
-      .split(',')
-      .map(part => part.trim())
-      .find(Boolean);
-    if (first) {
-      return first;
-    }
-  }
-  return 'unknown';
+  // Without the edge header, trust only the entry the installation's own proxy appended last;
+  // earlier entries are whatever the caller sent.
+  return req.header('x-forwarded-for')?.split(',').pop()?.trim() || 'unknown';
 };
 
 const deriveEmailLoginNames = (email: string): { firstName: string; lastName: string } => {
@@ -3114,14 +3105,12 @@ app.post('/oauth/meta/exchange', async c => {
       200
     );
   } catch (error) {
+    if (error instanceof SyntaxError) {
+      console.warn('[OAuth] Meta exchange refused', { reason: 'invalid_json_body', status: 400, error: error.message });
+      return c.json({ error: 'Bad Request', message: 'Invalid JSON body' }, 400);
+    }
     console.error('Meta OAuth exchange error:', error);
-    return c.json(
-      {
-        error: 'Internal Server Error',
-        message: error instanceof Error ? error.message : 'Unknown error',
-      },
-      500
-    );
+    return c.json({ error: 'Internal Server Error', message: 'Request failed.' }, 500);
   }
 });
 
@@ -3212,6 +3201,13 @@ app.get('/oauth/x/request-token', async c => {
       );
     }
 
+    // Each call below is signed with the shared consumer key, so one address may start only a few.
+    if (await xRequestTokenLimitExceeded(c.env, resolveClientIp(c.req))) {
+      console.warn('[OAuth] X request token refused', { reason: 'address_limit', status: 429 });
+      c.header('Retry-After', String(X_REQUEST_TOKEN_WINDOW_SECONDS));
+      return c.json({ error: 'Too Many Requests', message: 'Too many sign-in attempts. Please wait before trying again.' }, 429);
+    }
+
     const requestToken = await authService.createXRequestToken(
       callbackUrl,
       consumerKey,
@@ -3231,13 +3227,7 @@ app.get('/oauth/x/request-token', async c => {
     return c.json(requestToken);
   } catch (error) {
     console.error('X request token error:', error);
-    return c.json(
-      {
-        error: 'Internal Server Error',
-        message: error instanceof Error ? error.message : 'Unknown error',
-      },
-      500
-    );
+    return c.json({ error: 'Internal Server Error', message: 'Request failed.' }, 500);
   }
 });
 
@@ -4538,11 +4528,11 @@ app.post('/create-with-oauth', async c => {
         .updateUser(user.id, userUpdatePayload)
         .then(() => {
           if (userAlreadyExists) {
-            infoLog(`✅ [Hono] Updated existing user profile from ${provider} OAuth:`, user.email);
+            infoLog(`✅ [Hono] Updated existing user profile from ${provider} OAuth:`, user.id);
           }
         })
         .catch(error => {
-          console.warn('[Hono] Failed to persist OAuth profile for user', user.email, error);
+          console.warn('[Hono] Failed to persist OAuth profile for user', user.id, error);
         });
 
       if (executionCtx && typeof executionCtx.waitUntil === 'function') {
@@ -4561,7 +4551,7 @@ app.post('/create-with-oauth', async c => {
       })
       .catch(error => {
         if (c.env.__aglitNativeBuiltin) throw Error('native_session_persistence_failed');
-        console.warn('[Hono] Failed to persist session tokens for user', user.email, error);
+        console.warn('[Hono] Failed to persist session tokens for user', user.id, error);
       });
 
     if (executionCtx && typeof executionCtx.waitUntil === 'function') {
@@ -6427,15 +6417,14 @@ app.notFound(c => {
 
 // Error handler
 app.onError((err, c) => {
-  console.error('User management error:', err);
   Object.entries(SECURITY_HEADERS).forEach(([key, value]) => c.header(key, value));
-  return c.json(
-    {
-      error: 'Internal Server Error',
-      message: err.message,
-    },
-    500
-  );
+  // A body that fails to parse is the caller's fault, not a server fault.
+  if (err instanceof SyntaxError && c.req.method !== 'GET' && c.req.method !== 'HEAD') {
+    console.warn('[UserManagement] Request refused', { reason: 'invalid_json_body', status: 400, method: c.req.method, path: c.req.path, error: err.message });
+    return c.json({ error: 'Bad Request', message: 'Invalid JSON body' }, 400);
+  }
+  console.error('User management error:', { method: c.req.method, path: c.req.path, status: 500 }, err);
+  return c.json({ error: 'Internal Server Error', message: 'Request failed.' }, 500);
 });
 
 export default app;

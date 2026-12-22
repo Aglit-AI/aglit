@@ -9,6 +9,7 @@ import { MarkdownRenderer } from './MarkdownRenderer';
 import { ChatInputPanel } from './chat/shared/ChatInputPanel';
 import { useAttachmentStorageKey } from '../stores/attachmentStore';
 import type { OversightItem } from './approvalOversightModel';
+import { reportActionFailure, reportLoadFailure } from '../utils/failureLog';
 
 type Reply = Extract<OversightItem, { kind: 'reply' }>;
 
@@ -62,7 +63,10 @@ export function OversightReply({ row, onBusyChange, onAnswered, onSkip, onSend }
         (item.messageType === 'message' || item.finalized === true));
       setReply({ deviceId, employeeId, sessionId, content: latest?.content ?? '' });
     }).catch(failure => {
-      if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : 'Could not load this reply request.');
+      if (controller.signal.aborted) return;
+      const reason = failure instanceof Error ? failure.message : 'Could not load this reply request.';
+      reportLoadFailure({ what: 'notification-reply-request', reason, deviceId, employeeId, sessionId });
+      setError(reason);
     });
     return () => controller.abort();
   }, [deviceId, employeeId, sessionId]);
@@ -108,7 +112,9 @@ export function OversightReply({ row, onBusyChange, onAnswered, onSkip, onSend }
       files.clear();
       onAnswered();
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : 'Could not send your reply.');
+      const reason = failure instanceof Error ? failure.message : 'Could not send your reply.';
+      reportActionFailure({ what: 'notification-reply', reason, ticket: row.ticketId, deviceId, employeeId, sessionId });
+      setError(reason);
     } finally {
       sending.current = false;
       setBusy(false);

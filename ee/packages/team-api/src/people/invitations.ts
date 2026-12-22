@@ -113,8 +113,14 @@ export const invitationRoutes = {
     const user = c.get('authenticatedUser')!;
     const invitations = [];
     for (const team of await teamsForEmail(c.env, user.email)) {
-      const invitation = await requestTeamPolicy(c.env, team, { action: 'mine', email: user.email });
-      if (invitation) invitations.push(invitation);
+      // One unreachable team must not hide the invitations from every other team.
+      try {
+        const invitation = await requestTeamPolicy(c.env, team, { action: 'mine', email: user.email });
+        if (invitation) invitations.push(invitation);
+      } catch (failure) {
+        console.warn('[team-invitations] Team skipped', { teamId: team.teamId, userId: user.id,
+          reason: failure instanceof Error ? failure.message : String(failure) });
+      }
     }
     return c.json({ invitations });
   },

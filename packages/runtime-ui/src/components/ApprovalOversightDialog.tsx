@@ -42,6 +42,7 @@ import { resolveApprovalPreview } from './chat/dialog/approvalPreview';
 import { ApprovalCard } from './approvals/ApprovalCard';
 import { resolveSessionAssetSrc } from './shared/SecureMedia';
 import { appendSessionAssetDeviceScope } from './shared/secureMediaRouting';
+import { reportActionFailure, reportLoadFailure } from '../utils/failureLog';
 
 export interface ApprovalOversightDialogProps {
   isOpen: boolean;
@@ -152,10 +153,11 @@ function useTeammateNotice(keys: readonly string[], currentKey: string | undefin
   const [notice, setNotice] = useState('');
   const shown = useRef<string | undefined>(undefined);
   const timer = useRef<number | undefined>(undefined);
-  const flash = (text: string) => {
+  /** A failure stays (`keep`) until the next notice or action; anything else clears itself. */
+  const flash = (text: string, keep = false) => {
     setNotice(text);
     if (timer.current) window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => setNotice(''), 4_000);
+    timer.current = keep || !text ? undefined : window.setTimeout(() => setNotice(''), 4_000);
   };
   const keyList = keys.join('\n');
   useEffect(() => {
@@ -222,7 +224,12 @@ function OversightRequest({ row, busy, chrome, onClose, onDecision, onReplyBusyC
     // A retry must not reuse the failed or outdated read.
     readPendingRequest(row, retry > 0).then(
       value => { if (current) setRead(value); },
-      failure => { if (current) setError(failure instanceof Error ? failure.message : 'Unable to load the request.'); },
+      failure => {
+        if (!current) return;
+        const reason = failure instanceof Error ? failure.message : 'Unable to load the request.';
+        reportLoadFailure({ what: `notification-${kind}-request`, reason, ticket: row.ticketId, deviceId, employeeId, sessionId });
+        setError(reason);
+      },
     );
     return () => { current = false; };
     // row is identified by these fields.
@@ -370,6 +377,7 @@ export function NotificationAttentionDialog({
     const requestId = (retry && retryRequests.current.get(retry)) || crypto.randomUUID();
     if (retry) retryRequests.current.set(retry, requestId);
     hideCard(entry);
+    attentionNotice.flash('');
     void Promise.resolve().then(() => work(requestId)).then(() => {
       pendingActions.current.delete(key);
       if (retry) retryRequests.current.delete(retry);
@@ -379,7 +387,10 @@ export function NotificationAttentionDialog({
       handled.current.delete(key);
       hiddenSetter(entry)(previous => { const next = new Set(previous); next.delete(key); return next; });
       const ticket = entry.row.ticketId?.trim().toUpperCase();
-      attentionNotice.flash(`${failureLabel}${ticket ? ` (${ticket})` : ''}: ${failure instanceof Error ? failure.message : 'Unknown error'}`);
+      const reason = failure instanceof Error ? failure.message : 'Unknown error';
+      const { deviceId, employeeId, sessionId } = entry.row;
+      reportActionFailure({ what: `notification-${entry.kind}: ${failureLabel}`, reason, ticket, deviceId, employeeId, sessionId });
+      attentionNotice.flash(`${failureLabel}${ticket ? ` (${ticket})` : ''}: ${reason}`, true);
     });
   };
 
@@ -462,13 +473,19 @@ export function NotificationAttentionDialog({
               <NotificationCardHeader title={<span className="break-words">{row.title}</span>}
                 status={notificationReasonLabel(row.kind)} at={row.requestedAt} attributes={notificationDataAttributes(row)} />
               <p className="break-words text-sm leading-6">{row.detail}</p>
-              <NotificationActions>
+              <NotificationActions><div className="flex flex-wrap items-center gap-2">
                 <a className={`inline-flex items-center ${button}`} href={row.href} onClick={event => {
                   if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
                   close();
                   if (row.open) { event.preventDefault(); row.open(); }
                 }}>{row.action}</a>
-              </NotificationActions>
+                <button type="button" className={button} onClick={() => {
+                  if (onScreen.current?.key !== selected.key) return;
+                  dismissTaskNotice(selected);
+                  setSelectedKey(adjacentRequest(1)?.key);
+                  attentionNotice.flash('Notification dismissed on this device.');
+                }}>Dismiss notification</button>
+              </div></NotificationActions>
             </NotificationCardShell>;
           }
           if (selected.kind === 'invitation' || selected.kind === 'ownership') {

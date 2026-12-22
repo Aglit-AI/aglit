@@ -38,7 +38,7 @@ function createAssetResponder(directory,artifact,mime){
   const hash=artifact.files[file];
   if(!hash){res.writeHead(503,{'cache-control':'no-store'});res.end('Server renderer unavailable');return;}
   const absolute=path.join(directory,file),size=verifiedBytes?.length??fs.statSync(absolute).size,html=file.endsWith('.html');
-  const immutable=/^assets\/assets\/[A-Za-z0-9_-]{8}\.(?:js|css)$/.test(file);
+  const immutable=/^(?:assets\/assets\/|website\/assets\/[^/]+-)[A-Za-z0-9_-]{8}\.(?:js|css)$/.test(file);
   const quality=qualities(req.headers['accept-encoding']);
   const body=!verifiedBytes&&immutable&&!req.headers.range&&quality.gzip>0&&quality.gzip>=quality.identity?await compressed(file,absolute,{size}):null;
   if(!body&&quality.identity===0){res.writeHead(406,{'cache-control':'no-store',...(immutable?{'vary':'Accept-Encoding'}:{})});res.end();return;}

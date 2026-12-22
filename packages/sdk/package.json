@@ -15,8 +15,6 @@
     "site-worker.js",
     "README.md",
     "LICENSE",
-    "examples/*.js",
-    "examples/site-game.ts",
     "NOTICE"
   ],
   "scripts": {

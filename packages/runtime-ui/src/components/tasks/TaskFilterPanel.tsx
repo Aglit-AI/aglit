@@ -53,7 +53,7 @@ export function TaskFilterPanel(props: Props) {
       <fieldset className="grid min-w-0 grid-cols-[6rem_minmax(0,1fr)] items-start gap-2">
         <legend className="sr-only">Columns to show</legend>
         <span aria-hidden="true" className="pt-1.5 text-sm font-medium text-neutral-700">Columns</span>
-        <div className="min-w-0 [&>.aglit-horizontal-scrollbar:disabled]:hidden [&:is(:hover,:focus-within)>.aglit-horizontal-scrollbar:not(:disabled)]:opacity-100">
+        <div className="min-w-0 [&>.aglit-horizontal-scrollbar:disabled]:hidden">
           <div ref={columnsViewport} className="overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             <div className="flex w-max items-center gap-1.5 p-0.5">
               {props.columnOptions.map(option => (

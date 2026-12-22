@@ -50,15 +50,20 @@ export function deploymentPolicy(env: DeploymentEnv) {
   if (new Set(builtinIds).size !== builtinIds.length || builtinIds.some(id => !BUILTIN_AUTH_IDS.includes(id as BuiltinAuthId)))
     throw Error('Invalid AGLIT_AUTH_BUILTIN_PROVIDERS');
   if (!selfHosted && !builtinIds.includes('google')) throw Error('Hosted Aglit requires Google login');
-  // Local Dev can run without optional social registrations. Omit unavailable
-  // adapters from discovery as well as installation validation.
-  if (env.ENVIRONMENT === 'development') {
+  // Discovery lists only providers that can sign in. Hosted installations and local Dev omit
+  // optional social adapters with no registration; a self-hosted list stays as written, so
+  // installation validation still reports what it is missing.
+  const development = env.ENVIRONMENT === 'development';
+  if (development || !selfHosted) {
     const values = env as Record<string, unknown>;
     const configured = (...keys: string[]) => keys.some(key => typeof values[key] === 'string' && (values[key] as string).trim());
     builtinIds = builtinIds.filter(id =>
       // Legacy Dev aliases (app.aglit.app) keep their original settings, which
       // have no Google registration; only dev.aglit.ai receives the Dev clients.
-      (id !== 'google' || (configured('GOOGLE_LOGIN_CLIENT_ID') && configured('GOOGLE_LOGIN_CLIENT_SECRET'))) &&
+      // Outside Dev, Google stays listed so a missing registration fails validation.
+      (id !== 'google' || !development || (configured('GOOGLE_LOGIN_CLIENT_ID') && configured('GOOGLE_LOGIN_CLIENT_SECRET'))) &&
+      (id !== 'facebook' || (configured('FACEBOOK_LOGIN_APP_ID') && configured('FACEBOOK_LOGIN_APP_SECRET')) ||
+        (configured('FACEBOOK_APP_ID') && configured('FACEBOOK_APP_SECRET'))) &&
       (id !== 'microsoft' || configured('MICROSOFT_LOGIN_CLIENT_ID', 'MICROSOFT_CLIENT_ID', 'AZURE_CLIENT_ID')) &&
       (id !== 'x' || configured('X_CLIENT_ID') || (configured('X_CONSUMER_KEY') && configured('X_CONSUMER_SECRET'))));
   }

@@ -783,7 +783,16 @@ export async function executeEmployeeTool(this: ToolExecutionRequestContext, req
         stableId !== 'p1_pipeline' && stableId !== 'p1_pipelines' &&
         !(stableId === 'p1_system' && (operation === 'execute_tools' || operation === 'update_agent_settings')) &&
         await teamApprovesTools(this.ports.storageManager, employeeId);
-      if (teamApproved) requiresApproval = false;
+      if (teamApproved) {
+        requiresApproval = false;
+        console.info('[EmployeeManagementService] Team Autopilot approval used', {
+          toolName,
+          operation: operation ?? null,
+          employeeId,
+          sessionId: requestSessionId,
+          riskScore: normalizedToolRiskScore,
+        });
+      }
 
       // Prefer sessionPath from _meta if provided (e.g., from MCP stdio server)
       // as it contains the correct path for dev/prod environments.

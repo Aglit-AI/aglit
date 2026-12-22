@@ -35,6 +35,8 @@ function blockedReason(pipeline: PipelineSnapshot) {
   if (waits.includes('Awaiting manual approval')) return 'Waiting for approval';
   if (waits.includes('Stage paused') || run.waitReason?.startsWith('Waiting at a gate')) return 'Waiting at a gate';
   if (waits.some(reason => deviceInventoryWaits.has(reason) || deviceWait.test(reason))) return 'Waiting for an eligible device';
+  // The controller marks a run this way after its runner has refused a step for ten minutes.
+  if (run.status === 'waiting' && run.waitReason?.startsWith('Waiting to start ')) return 'Waiting for a device';
 }
 
 export function collectBlockedPipelines(pipelines: readonly PipelineSnapshot[]) {

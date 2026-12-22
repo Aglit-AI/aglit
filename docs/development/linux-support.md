@@ -6,8 +6,11 @@ the same `curl … | sh` installer, CLI and Desktop runtime as on macOS.
 Status as of 2026-12-21: the installer, CLI, runtime install, Desktop start,
 X11 capture and input, autostart and the self-hosted server were checked in a
 Debian 13 ARM64 XFCE VM on Mike (QEMU, `scripts/vm/linux/preview.py`).
-Linux CLI and runtime packages are **not published to npm yet**, so the public
-installer still stops at the release download on Linux.
+Linux CLI and runtime packages are **not published to npm yet**. Until the
+`<channel>-linux-<arch>` tag exists, `install.sh` asks the registry for it first
+and stops with "Aglit for Linux is not available yet" before downloading Node.
+Remove that check, and restore Linux in the unsupported-platform message, when
+the tags are published.
 
 ## How the Linux runtime is made
 

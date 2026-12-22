@@ -123,13 +123,29 @@ const bootstrapLogPath =
   (computerUseRequested ? path.join(computerUseRoot, 'bootstrap.log') : process.env.AGLIT_BOOTSTRAP_LOG_PATH) ||
   (process.env.APPDATA ? path.join(process.env.APPDATA, 'Aglit AI', 'bootstrap.log') : null);
 
+// Each launch appends here. Once the log passes 4 MB keep only its last 1 MB,
+// and keep it readable by the owner only.
+if (bootstrapLogPath) {
+  try {
+    fs.chmodSync(bootstrapLogPath, 0o600);
+    const size = fs.statSync(bootstrapLogPath).size;
+    if (size > 4 * 1024 * 1024) {
+      const tail = Buffer.alloc(1024 * 1024);
+      const descriptor = fs.openSync(bootstrapLogPath, 'r');
+      try { fs.readSync(descriptor, tail, 0, tail.length, size - tail.length); }
+      finally { fs.closeSync(descriptor); }
+      fs.writeFileSync(bootstrapLogPath, tail.subarray(tail.indexOf(10) + 1));
+    }
+  } catch { /* No log yet; logging is diagnostic only. */ }
+}
+
 function writeBootstrapLog(message) {
   if (!bootstrapLogPath) {
     return;
   }
   try {
     fs.mkdirSync(path.dirname(bootstrapLogPath), { recursive: true });
-    fs.appendFileSync(bootstrapLogPath, `[${new Date().toISOString()}] ${message}\n`, 'utf8');
+    fs.appendFileSync(bootstrapLogPath, `[${new Date().toISOString()}] ${message}\n`, { encoding: 'utf8', mode: 0o600 });
   } catch {
     // Bootstrap logging is diagnostic only and must not block startup.
   }
@@ -333,31 +349,6 @@ try {
     return originalResolveFilename.call(this, request, parent, isMain, options);
   };
 
-  let requireTraceCount = 0;
-  const originalLoad = Module._load;
-  Module._load = function tracedBootstrapLoad(request, parent, isMain) {
-    requireTraceCount += 1;
-    const parentFile = parent?.filename || '';
-    if (requireTraceCount <= 400) {
-      writeBootstrapLog(
-        `require_start count=${requireTraceCount} request=${request} parent=${parentFile}`
-      );
-    }
-    try {
-      const result = originalLoad.apply(this, arguments);
-      if (requireTraceCount <= 400) {
-        writeBootstrapLog(`require_end count=${requireTraceCount} request=${request}`);
-      }
-      return result;
-    } catch (error) {
-      writeBootstrapLog(
-        `require_error count=${requireTraceCount} request=${request} error=${
-          error?.stack || error?.message || String(error)
-        }`
-      );
-      throw error;
-    }
-  };
   if (preferredNodePathEntries.length > 0) {
     process.env.NODE_PATH = [...preferredNodePathEntries, existingNodePath]
       .filter(Boolean)

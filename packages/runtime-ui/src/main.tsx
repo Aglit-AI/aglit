@@ -5,7 +5,7 @@ import { getCustomerLocalSetupBridge } from './components/setup/customerSetupBri
 import { installMobileDevRefresh } from './config/mobile-dev-refresh';
 import { mobileNativeRuntimeBridge, privateNativeRuntimeBridge } from './api/private-native-runtime';
 import { startStartupTiming, reportStartupTiming } from './utils/startupTiming';
-import { installRendererErrorLogging, reportRendererError } from './utils/rendererErrors';
+import { installRendererErrorLogging, reportRenderError } from './utils/rendererErrors';
 import { Suspense, lazy, useSyncExternalStore } from 'react';
 import ReactDOM from 'react-dom/client';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
@@ -316,8 +316,12 @@ const isDirectSessionAsset = /^\/session-assets\/[^/]+\/[^/]+\//.test(window.loc
 installRendererErrorLogging();
 const root = ReactDOM.createRoot(document.getElementById('root')!, {
   onCaughtError(error, info) {
-    reportRendererError('render_error', error);
-    console.error(error, info.componentStack);
+    reportRenderError(error, info.componentStack, true);
+  },
+  onUncaughtError(error, info) {
+    reportRenderError(error, info.componentStack, false);
+    // Local QA reads this list; React no longer raises a window 'error' for these.
+    (window as any).__AGLIT_ERROR_LOG__?.push({ type: 'error', message: error instanceof Error ? error.message : String(error) });
   },
 });
 

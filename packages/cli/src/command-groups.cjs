@@ -11,7 +11,7 @@ function commandGroups(positionals) {
     const needsId = group === 'tasks' && ['get','send'].includes(action) || group === 'chats' && ['get','wait'].includes(action);
     if (management[group].includes(action) && (positionals.length === (needsId ? 3 : 2) || group === 'chats' && action === 'wait' && positionals.length === 2))
       return [group+'-'+action, ...(argument ? [argument] : [])];
-    throw Error('Use aglit '+group+' '+(group === 'access' ? [...management[group], 'codes'] : management[group]).join('|')+(group === 'tasks' ? ' [TASK_ID]' : '')+'. Run aglit --help.');
+    throw Error('Use aglit '+group+' '+(group === 'access' ? [...management[group], 'codes'] : group === 'tasks' ? management[group].filter(name => name !== 'send') : management[group]).join('|')+(group === 'tasks' ? ' [TASK_ID]' : '')+'. Run aglit --help.');
   }
   if (group === 'passwords') {
     if (['list','fill'].includes(action) && positionals.length === 2) return ['passwords-'+action];

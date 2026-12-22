@@ -12,6 +12,5 @@ export {
 // export { UserInformationService } from './user-information-service'; // Temporarily disabled due to missing types
 
 // Workers
-export { default as SubdomainManagementWorker } from './worker/subdomain-management-worker';
 export { default as UserManagementWorker } from './worker/user-management-worker';
 export { default as ThirdPartyAPIWorker } from './worker/third-party-api-worker';

@@ -67,9 +67,14 @@ export const handleRemoteDesktopTurnCredentials = async (
   try {
     const iceServers = await issueRemoteDesktopTurnServers(env);
     if (iceServers === null) return c.json({ iceServers: [], configured: false });
+    // Relay use is billed to Aglit; this line attributes each credential to a viewer and computer.
+    console.log('[RemoteDesktopTurn] Credential issued', {
+      userId: context.principal.user.id, deviceId, ttlSeconds: TURN_CREDENTIAL_TTL_SECONDS,
+    });
     return c.json({ iceServers, ttlSeconds: TURN_CREDENTIAL_TTL_SECONDS, configured: true });
   } catch (error) {
     console.error('[RemoteDesktopTurn] Credential issue failed', {
+      userId: context.principal.user.id, deviceId, status: 503,
       error: error instanceof Error ? error.message : String(error),
     });
     // Viewers keep their direct and host routes; a relay outage must not block them.

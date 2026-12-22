@@ -71,18 +71,29 @@ const resolveUserDataPath = (): string => {
     }
     return override;
   }
-  // Fallback: use Electron's standard userData path (macOS: ~/Library/Application Support/...).
-  // Development runtimes set AGLIT_USER_DATA_PATH, but retain the explicit NODE_ENV check for
-  // standalone dev callers. An unset/test NODE_ENV must resolve to the packaged supervisor:
-  // defaulting those callers to "Aglit AI (Dev)" can strand mutating SDK calls on a stale dev
-  // generation after local dev exits.
-  const appName = process.env.NODE_ENV === 'development' ? 'Aglit AI (Dev)' : 'Aglit AI';
-  if (process.platform === 'darwin') {
-    return path.join(os.homedir(), 'Library', 'Application Support', appName);
-  } else if (process.platform === 'win32') {
-    return path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), appName);
+  // Fallback: the profile of the CLI-installed Production runtime (the same folder the CLI
+  // resolves in packages/cli/src/installation.cjs). Development runtimes set
+  // AGLIT_USER_DATA_PATH, but retain the explicit NODE_ENV check for standalone dev callers.
+  // An unset/test NODE_ENV must resolve to the installed Production runtime: defaulting those
+  // callers to "Aglit AI (Dev)" can strand mutating SDK calls on a stale dev generation after
+  // local dev exits. Staging and Dev installs are reached with AGLIT_SDK_IPC_CONFIG_PATH.
+  const base =
+    process.platform === 'darwin'
+      ? path.join(os.homedir(), 'Library', 'Application Support')
+      : process.platform === 'win32'
+        ? process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming')
+        : path.join(os.homedir(), '.config');
+  if (process.env.NODE_ENV === 'development') {
+    return path.join(base, 'Aglit AI (Dev)');
   }
-  return path.join(os.homedir(), '.config', appName);
+  // Windows Production installs live in a separate runtime root unless an earlier install
+  // already owns the shared one.
+  const root =
+    process.platform === 'win32' &&
+    !fs.existsSync(path.join(base, 'Aglit Computer Use', 'installation.json'))
+      ? 'Aglit Computer Use Runtime'
+      : 'Aglit Computer Use';
+  return path.join(base, root, 'profile');
 };
 
 const resolveConfigPath = (override?: string): string => {
@@ -101,7 +112,7 @@ const loadConfig = (configPath?: string): LocalSdkIpcConfig => {
   const resolvedPath = resolveConfigPath(configPath);
   if (!fs.existsSync(resolvedPath)) {
     throw new Error(
-      `Local SDK IPC config not found at ${resolvedPath}. Is the desktop app running?`
+      `Local SDK IPC config not found at ${resolvedPath}. Is Aglit running? For a Staging or Dev install, set AGLIT_SDK_IPC_CONFIG_PATH to that install's ipc/sdk-ipc.json.`
     );
   }
   const raw = fs.readFileSync(resolvedPath, 'utf8');

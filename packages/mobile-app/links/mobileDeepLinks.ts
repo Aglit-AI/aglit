@@ -54,7 +54,6 @@ export type DeepLinkTarget =
       deviceId?: string | null;
       audit?: boolean;
       loginToken?: string | null;
-      followUp?: string | null;
     }
   | {
       type: 'task';
@@ -111,7 +110,6 @@ export function parseDeepLink(url: string): DeepLinkTarget {
     const deviceId = readQueryParam(queryParams.deviceId) ?? null;
     const audit = readQueryParam(queryParams.audit) === '1';
     const loginToken = readQueryParam(queryParams.loginToken) ?? null;
-    const followUp = readQueryParam(queryParams.followup) ?? null;
     const taskId = readQueryParam(queryParams.taskId) ?? null;
 
     if (host === 'dashboard' && queryParams.settings === 'pipelines') {
@@ -163,7 +161,7 @@ export function parseDeepLink(url: string): DeepLinkTarget {
     if (chat) {
       const { employeeId, sessionId, deviceId: chatDeviceId } = chat;
       if (sessionId) return employeeId
-        ? { type: 'session', employeeId, sessionId, mode, deviceId: chatDeviceId, audit, loginToken, followUp }
+        ? { type: 'session', employeeId, sessionId, mode, deviceId: chatDeviceId, audit, loginToken }
         : null;
       return { type: 'start', employeeId, deviceId: chatDeviceId, mode: mode ?? DEFAULT_TEXT_CHAT_MODE };
     }
@@ -172,7 +170,7 @@ export function parseDeepLink(url: string): DeepLinkTarget {
       const employeeId = pathParts[0].trim();
       const sessionId = pathParts[2]?.trim();
       if (!employeeId || (pathParts.length === 3 && !sessionId)) return null;
-      if (sessionId) return { type: 'session', employeeId, sessionId, mode, deviceId, audit, loginToken, followUp };
+      if (sessionId) return { type: 'session', employeeId, sessionId, mode, deviceId, audit, loginToken };
       return { type: 'start', employeeId, deviceId, mode: mode ?? DEFAULT_TEXT_CHAT_MODE };
     }
 
@@ -205,7 +203,6 @@ export function parseDeepLink(url: string): DeepLinkTarget {
       deviceId,
       audit,
       loginToken,
-      followUp,
     };
   } catch {
     return null;

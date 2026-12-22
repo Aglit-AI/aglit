@@ -50,7 +50,7 @@ export class PasskeyState {
     // Email sign-in codes: KV cannot count concurrent requests, so the account's serialized
     // authority owns the per-email request and guess windows.
     if (path === '/email-login/limit') {
-      const kind = ['request', 'verify', 'review'].includes(body.kind as string) ? body.kind as string : null;
+      const kind = ['request', 'request_day', 'verify', 'review'].includes(body.kind as string) ? body.kind as string : null;
       const windowMs = Number(body.windowMs), max = Number(body.max);
       if (!kind || !Number.isInteger(windowMs) || windowMs < 1000 || windowMs > 86_400_000 || !Number.isInteger(max) || max < 1)
         return json({ error: 'invalid_email_login_limit' }, 400);

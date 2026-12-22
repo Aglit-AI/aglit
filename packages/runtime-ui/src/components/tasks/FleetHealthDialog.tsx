@@ -54,7 +54,7 @@ const usd = (value?: number, partial?: boolean) => value === undefined
   ? partial ? 'Unpriced' : '–'
   : `${value.toLocaleString(undefined, { style: 'currency', currency: 'USD', maximumFractionDigits: value < 10 ? 2 : 0 })}${partial ? '+' : ''}`;
 
-type Registered = { deviceId?: string; deviceName?: string; isHealthy?: boolean; enabled?: boolean; registrationType?: string; localOnly?: boolean };
+type Registered = { deviceId?: string; deviceName?: string; isHealthy?: boolean; enabled?: boolean; localOnly?: boolean };
 
 function replyError(reply: unknown): string {
   const value = reply as { error?: unknown; content?: Array<{ text?: unknown }>; data?: { error?: unknown; message?: unknown } };
@@ -77,7 +77,7 @@ export async function readFleet(deviceId: string | undefined, signal: AbortSigna
     const registry = await createDesktopPublicApiClient().invoke('/users/me/devices', {}, { signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]) });
     for (const device of (registry.devices ?? []) as Registered[])
       if (device.deviceId && device.deviceId !== deviceId && device.isHealthy === true && device.enabled !== false &&
-          device.registrationType === 'personal' && !device.localOnly) candidates.push({ id: device.deviceId, name: device.deviceName });
+          !device.localOnly) candidates.push({ id: device.deviceId, name: device.deviceName });
   } catch { /* the Tasks computer alone is still worth asking */ }
   const failures: string[] = [];
   for (const candidate of candidates.slice(0, 4)) {

@@ -2,12 +2,10 @@
 
 SDK for building against the Aglit AI desktop API and tool runtime. The SDK is licensed under the [Apache License 2.0](./LICENSE), which permits commercial use, modification and redistribution. The Aglit name and logo are trademarks of Aglit AI, Inc. and are not covered by that license.
 
-- Requires the Aglit AI desktop app/API running locally
-- Type-safe `fetch` wrapper for the desktop API
-- JSON-RPC tool executor with a required `x_aglit_ai_tool_reason`
-- OpenAPI specs for Desktop + Tool Builder + Provider SPI APIs
-
-> You must have the Aglit AI desktop app/API running locally (localhost). Set `SERVER_PORT`/`PORT`/`AGLIT_DESKTOP_BASE_URL` as needed.
+- Requires Aglit running on the same computer
+- JSON-RPC tool executor over local IPC with a required `x_aglit_ai_tool_reason`
+- `createChat` to start a chat as an agent
+- OpenAPI specs for the Desktop and Tool Builder APIs
 
 ## Encrypted private website content
 
@@ -189,7 +187,7 @@ peer; create a new surface after restoring the authorized runtime session.
 Offer creation and local SDP readiness are bounded separately inside the full
 60-second startup deadline, matching the web viewer's browser compatibility path.
 
-See `examples/site-game.ts` for the minimal game wrapper.
+See [`examples/site-game.ts`](https://github.com/Aglit-AI/monorepo/blob/master/packages/sdk/examples/site-game.ts) for the minimal game wrapper.
 
 ## Install
 
@@ -201,17 +199,9 @@ pnpm add @aglit-ai/sdk
 ## Quick Start (TypeScript)
 
 ```ts
-import { createDesktopClient, executeTool } from '@aglit-ai/sdk';
+import { executeTool } from '@aglit-ai/sdk';
 
-const SERVER_PORT = process.env.SERVER_PORT ?? '49117';
-const baseUrl = `http://127.0.0.1:${SERVER_PORT}`;
 const employeeId = 'root-agent';
-
-const desktop = createDesktopClient({ baseUrl });
-
-// Call REST endpoints (typed from OpenAPI)
-const tasks = await desktop.GET('/tasks');
-console.log(tasks.data?.tasks?.length);
 
 // Execute tools via IPC with a user-facing reason and assessed risk score
 const response = await executeTool({
@@ -268,8 +258,11 @@ const { executeTool } = require('@aglit-ai/sdk');
 ## IPC Tool Execution
 
 Local tool execution runs over the IPC broker so there is no unauthenticated HTTP surface on loopback.
-If you store the IPC configuration somewhere custom, set `AGLIT_SDK_IPC_CONFIG_PATH` accordingly (default:
-`<user-data>/ipc/sdk-ipc.json`, where `<user-data>` is `~/Library/Application Support/Aglit AI/` on macOS).
+The SDK reads the IPC configuration from `<profile>/ipc/sdk-ipc.json`. By default `<profile>` is the
+installed Production runtime's profile: `~/Library/Application Support/Aglit Computer Use/profile` on macOS,
+`~/.config/Aglit Computer Use/profile` on Linux, and `%APPDATA%\Aglit Computer Use Runtime\profile` on
+Windows. For a Staging or Dev install, or any other location, set `AGLIT_SDK_IPC_CONFIG_PATH` to that
+install's `sdk-ipc.json`. Scripts started from an Aglit chat terminal already have it set.
 
 On macOS, the SDK routes requests through a signed helper into an XPC broker. The broker only accepts
 requests from trusted apps and will prompt in the desktop app if a new app requests access. The socket
@@ -290,8 +283,10 @@ explicit request `_meta.sessionId` takes precedence.
 
 ## Examples
 
-The SDK ships ready-to-run examples for common automation surfaces. Include the reason
-and risk score for each action, as shown below.
+Include the reason and risk score for each action, as shown below. Runnable versions of these
+examples are in the
+[`examples` folder of the repository](https://github.com/Aglit-AI/monorepo/tree/master/packages/sdk/examples);
+they are not part of the npm package.
 
 ### Terminal Commands
 
@@ -359,40 +354,23 @@ await call({ action: 'execute_javascript', tabId: nav.tabId, code: 'document.tit
 ### Create Chat Sessions
 
 ```ts
-import { createDesktopClient } from '@aglit-ai/sdk';
+import { createChat } from '@aglit-ai/sdk';
 
-const desktop = createDesktopClient({ baseUrl });
-
-const chat = await desktop.POST('/chats', {
-  body: {
-    employeeId: 'root-agent',
-    initialText: 'Say hello from the SDK',
-  },
+// Chats are created with the `p1_chat` tool over IPC, not over HTTP.
+const chat = await createChat({
+  executorEmployeeId: 'root-agent',
+  initialText: 'Say hello from the SDK',
+  x_aglit_ai_tool_reason: 'SDK example: create chat',
 });
-console.log('chat id', chat.data?.chat?.id);
+console.log('chat session id', chat.sessionId);
 ```
-
-## Run the Bundled Examples
-
-Make sure the desktop app/API is running locally, then:
-
-```bash
-pnpm --filter @aglit-ai/sdk run build        # if you haven't built yet
-pnpm --filter @aglit-ai/sdk run test:examples
-```
-
-Configure via environment:
-- `AGLIT_DESKTOP_BASE_URL` (overrides host/port)
-- `SERVER_PORT` or `PORT` (default 49117 prod; 49217 for local dev)
-- `AGLIT_EMPLOYEE_ID` (default `root-agent`)
 
 ## OpenAPI Specs
 
-The SDK resolves the current OpenAPI source files from `@aglit-ai/types`:
+The npm package bundles copies of two OpenAPI source files and exports their paths:
 
-- Desktop API: `@aglit-ai/types/schema/api.openapi.yaml`
-- Tool Builder API: `@aglit-ai/types/schema/tools-api.openapi.yaml`
-- Provider SPI API: `@aglit-ai/types/schema/provider-spi.openapi.yaml`
+- Desktop API: `dist/schema/api.openapi.yaml` (`DESKTOP_API_OPENAPI_PATH`)
+- Tool Builder API: `dist/schema/tools-api.openapi.yaml` (`TOOLS_API_OPENAPI_PATH`)
 
 ## Native control migration
 
@@ -429,5 +407,7 @@ fail. Encoded recording and some legacy desktop-only APIs have no native equival
 
 Run `pnpm run build` before `pnpm run deploy`. Deploy requires the compiled
 entrypoints and bundled OpenAPI schemas, then publishes the already built SDK
-using the version committed in `package.json` and existing registry credentials.
-Deploy does not rebuild, bump versions or launch an interactive registry login.
+with existing registry credentials. A manual deploy uses the version committed
+in `package.json`; a release Pipeline run assigns the published version from its
+source commit, so the npm version is normally ahead of `package.json`.
+Deploy does not rebuild or launch an interactive registry login.

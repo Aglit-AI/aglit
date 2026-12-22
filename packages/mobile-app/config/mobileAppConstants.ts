@@ -1,6 +1,8 @@
 import type { NotificationResponse } from 'expo-notifications';
 import { type BuilderShortcutKey, type RootAgentContextId } from '@aglit-ai/types';
+import * as Application from 'expo-application';
 import Constants from 'expo-constants';
+import { requireOptionalNativeModule } from 'expo-modules-core';
 import { NativeModules, Platform, StatusBar as RNStatusBar } from 'react-native';
 
 import { API_BASE_URL } from './mobileRuntimeConfig';
@@ -15,6 +17,23 @@ export const APP_VERSION =
   ((Constants.manifest2?.extra as { expoClient?: { version?: string } } | undefined)?.expoClient
     ?.version ??
     '0.1.0');
+
+// One line for the Account sheet: which native build and which JavaScript update is running.
+// Read the updates module's constants directly: a build without it must still start.
+export const APP_BUILD_LABEL = (() => {
+  const build = `Version ${Application.nativeApplicationVersion ?? APP_VERSION} (${Application.nativeBuildVersion ?? 'unknown build'})`;
+  try {
+    const updates = requireOptionalNativeModule<{ updateId?: unknown; runtimeVersion?: unknown; commitTime?: unknown }>('ExpoUpdates');
+    const updateId = typeof updates?.updateId === 'string' && updates.updateId ? updates.updateId.toLowerCase() : null;
+    const runtime = typeof updates?.runtimeVersion === 'string' && updates.runtimeVersion ? updates.runtimeVersion : 'unknown';
+    const commitTime = updates?.commitTime;
+    const created = typeof commitTime === 'string' || typeof commitTime === 'number' ? new Date(commitTime) : null;
+    const createdLabel = created && Number.isFinite(created.getTime()) ? ` (${created.toISOString()})` : '';
+    return [build, `runtime ${runtime}`, updateId ? `update ${updateId}${createdLabel}` : 'built-in JavaScript'].join(' · ');
+  } catch {
+    return build;
+  }
+})();
 
 export const HOME_RESOURCE_SCOPE_ALL_VALUE = '__all_resources__';
 
