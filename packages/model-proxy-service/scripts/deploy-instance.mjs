@@ -693,10 +693,7 @@ cat > "$plist" <<PLIST
   <key>RunAtLoad</key>
   <true/>
   <key>KeepAlive</key>
-  <dict>
-    <key>SuccessfulExit</key>
-    <false/>
-  </dict>
+  <true/>
   <key>WorkingDirectory</key>
   <string>$SERVICE_DIR/current</string>
   <key>ProgramArguments</key>
