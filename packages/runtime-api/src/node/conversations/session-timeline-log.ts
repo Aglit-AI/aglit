@@ -50,6 +50,8 @@ type ReadTimelineOptions = {
   /** Use manifest role counts to skip chunks that cannot contain a requested entry. */
   roles?: Array<keyof TimelineRoleCounts>;
   predicate?: (entry: SessionTimelineLogEntry) => boolean;
+  /** Stop after this many chunks, so a rare match never parses a whole long session. */
+  maxChunks?: number;
 };
 
 type SessionTimelineChangedListener = (sessionPath: string) => void;
@@ -1088,6 +1090,7 @@ export const readRecentSessionTimelineEntriesAsync = async (
       requestedRoles.includes(entry.role as keyof TimelineRoleCounts)) &&
     (!options.predicate || options.predicate(entry));
   let skipped = 0;
+  let chunksRead = 0;
 
   for (let chunkIndex = manifest.chunks.length - 1; chunkIndex >= 0; chunkIndex -= 1) {
     const chunk = manifest.chunks[chunkIndex];
@@ -1097,6 +1100,8 @@ export const readRecentSessionTimelineEntriesAsync = async (
     if (requestedRoles?.length && requestedRoles.every(role => (chunk.counts[role] ?? 0) <= 0)) {
       continue;
     }
+    if (options.maxChunks !== undefined && chunksRead >= options.maxChunks) break;
+    chunksRead += 1;
     const chunkPath = getSessionTimelineChunkPath(sessionPath, chunk.chunkId);
 
     const neededFromChunk = Number.isFinite(target)
@@ -1139,6 +1144,19 @@ export const readRecentSessionTimelineEntriesAsync = async (
   }
 
   return options.newestFirst ? collected : collected.reverse();
+};
+
+/** Bytes of session history on disk, from chunk sizes only. */
+export const getSessionTimelineBytesAsync = async (sessionPath: string): Promise<number> => {
+  const manifest = await loadSessionTimelineManifestAsync(sessionPath);
+  let bytes = 0;
+  for (const chunk of manifest.chunks) {
+    const stat = await fs.promises
+      .stat(getSessionTimelineChunkPath(sessionPath, chunk.chunkId))
+      .catch(() => null);
+    bytes += stat?.size ?? 0;
+  }
+  return bytes;
 };
 
 export const getSessionTimelineRoleCountsAsync = async (
