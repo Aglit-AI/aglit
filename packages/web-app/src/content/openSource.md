@@ -12,6 +12,8 @@ One person on up to five devices is free, including self-hosted. A second person
 
 Run your own Aglit server inside your [Tailscale](https://tailscale.com) network (your tailnet) and sign in with Tailscale. You need no public domain, reverse proxy or wildcard DNS.
 
+**Preview:** the server package is not on npm yet, so the commands below work only after you build it from source. [packages/server/README.md](https://github.com/Aglit-AI/monorepo/blob/master/packages/server/README.md) has the steps.
+
 1. In the Tailscale admin console, turn on MagicDNS and HTTPS certificates.
 2. Sign in to Tailscale on the server and on every computer and phone you will use.
 3. On the server, with the Aglit CLI installed, run the commands below. In the wizard, choose Tailscale, then the tsidp sign-in preset.
