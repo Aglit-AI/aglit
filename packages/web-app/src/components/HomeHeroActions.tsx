@@ -7,6 +7,9 @@ import { CUSTOMER_STORE_LINKS, DESKTOP_SETUP_URL, useCustomerDownload } from '..
 import { downloadMarketing } from '../content/marketingSeo';
 import { CLI_INSTALL_COMMAND, installerCommand, setupDownloadUrl } from '../publicWebEnvironment';
 import { trackEvent } from '../utils/analytics';
+import { AGLIT_SOURCE_REPO_URL } from '@aglit-ai/types';
+import { showOpenSource } from '../content/openSource';
+import { SocialBrandIcon } from './Footer';
 
 export function HomeHeroInstallCommand({ command = CLI_INSTALL_COMMAND, analyticsLabel }: {
   command?: string;
@@ -50,8 +53,8 @@ export function HomeHeroInstallCommand({ command = CLI_INSTALL_COMMAND, analytic
 
 type SetupPlatform = 'mac' | 'windows';
 
-/** Phones and tablets cannot run the install command. */
-export function isPhoneVisitor(): boolean {
+/** Phones and tablets cannot use the desktop setup download. */
+function isPhoneVisitor(): boolean {
   return /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && navigator.platform === 'MacIntel');
 }
 
@@ -84,6 +87,34 @@ export function SetupDownloadLink({ platform: chosen, surface }: { platform?: Se
         {platform === 'mac' ? 'download for Mac' : 'download for Windows'}
       </a>
     </p>
+  );
+}
+
+/** Quiet link to the source, placed below the main actions. */
+function GitHubSourceLink({ className }: { className: string }) {
+  if (!showOpenSource) return null;
+  return (
+    <a
+      href={AGLIT_SOURCE_REPO_URL}
+      target="_blank"
+      rel="noopener noreferrer"
+      className={`home-hero-source-link ${className}`}
+      data-analytics-event="github_source_click"
+      data-analytics-label="home_hero"
+    >
+      <SocialBrandIcon linkKey="github" />
+      View source code on GitHub
+    </a>
+  );
+}
+
+/** The homepage install command, with the source link below it on wide screens. */
+export function HomeHeroInstall() {
+  return (
+    <>
+      <HomeHeroInstallCommand />
+      <GitHubSourceLink className="home-hero-source-wide" />
+    </>
   );
 }
 
@@ -134,6 +165,8 @@ export function HomeHeroNavigation({ consoleHref, consolePending, onConsoleInten
         <Terminal size={16} aria-hidden="true" />
         {consolePending ? 'Opening Console…' : 'Console'}
       </a>
+      {/* Narrow screens stack these buttons under the hero copy, so the link goes below them there. */}
+      {onConsoleClick && <GitHubSourceLink className="home-hero-source-narrow" />}
     </div>
   );
 }

@@ -5,7 +5,7 @@ and hand work to AI employees that run on those computers. Share computers with
 your team and pick up the same chats from anywhere.
 
 Aglit is open core. The source is at
-[github.com/Aglit-AI/monorepo](https://github.com/Aglit-AI/monorepo).
+[github.com/Aglit-AI/aglit](https://github.com/Aglit-AI/aglit).
 
 You need an Apple silicon Mac with macOS 12 or later, or an x64 PC with
 Windows 10 or later. Browser control uses Google Chrome. The installer includes

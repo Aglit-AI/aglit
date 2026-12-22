@@ -46,7 +46,7 @@ import { HomePricing } from './HomePricing';
 import { showPricing } from '../content/homePricing';
 import { HomeWire } from './HomeWire';
 import { HomeSectionDepth } from './HomeSectionDepth';
-import { HomeHeroInstallCommand, HomeHeroNavigation, HomeNextSection, isPhoneVisitor, SetupDownloadLink } from '../components/HomeHeroActions';
+import { HomeHeroInstall, HomeHeroNavigation, HomeNextSection } from '../components/HomeHeroActions';
 import {
   APP_CHAT_BASE_URL,
   API_BASE_URL,
@@ -432,7 +432,6 @@ function MarketingHomePage() {
     checkAuth,
   } = useAuth();
   const [consolePending, setConsolePending] = useState(false);
-  const [phoneVisitor] = useState(isPhoneVisitor);
   const consolePendingRef = useRef(false);
   const consoleEligibilityRef = useRef<{
     user: typeof user;
@@ -1882,25 +1881,7 @@ function MarketingHomePage() {
               <p className="home-hero-description">
                 {homeMarketing.description}
               </p>
-              {phoneVisitor && !user && !isAuthenticated ? (
-                // A phone cannot run the install command; signed-out phone visitors get the account action instead.
-                <button
-                  type="button"
-                  className="home-hero-action-button home-hero-console-button home-hero-signup-button"
-                  data-analytics-skip="true"
-                  onClick={() => {
-                    trackEvent('signup_click', { surface: 'home_hero_phone' });
-                    void handleConsoleClick();
-                  }}
-                >
-                  Sign up
-                </button>
-              ) : (
-                <>
-                  <HomeHeroInstallCommand />
-                  <SetupDownloadLink surface="home_hero" />
-                </>
-              )}
+              <HomeHeroInstall />
             </div>
             <HomeHeroNavigation
               consoleHref={getAppEntryUrl()}

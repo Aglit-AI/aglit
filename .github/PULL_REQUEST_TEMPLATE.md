@@ -13,10 +13,10 @@
 
 ## Checklist
 
-- [ ] I signed the [Contributor License Agreement](https://github.com/Aglit-AI/monorepo/blob/master/CLA.md): my line is in [`CLA-SIGNATURES.md`](https://github.com/Aglit-AI/monorepo/blob/master/CLA-SIGNATURES.md), added in this pull request or an earlier one.
+- [ ] I signed the [Contributor License Agreement](https://github.com/Aglit-AI/aglit/blob/master/CLA.md): my line is in [`CLA-SIGNATURES.md`](https://github.com/Aglit-AI/aglit/blob/master/CLA-SIGNATURES.md), added in this pull request or an earlier one.
 - [ ] One fix or feature, with no unrelated changes.
-- [ ] Each commit has a `Guide:` block ([CONTRIBUTING.md](https://github.com/Aglit-AI/monorepo/blob/master/CONTRIBUTING.md#commit-messages)).
+- [ ] Each commit has a `Guide:` block ([CONTRIBUTING.md](https://github.com/Aglit-AI/aglit/blob/master/CONTRIBUTING.md#commit-messages)).
 - [ ] No code moved between directories under different licenses (core, Apache-2.0 packages, `ee/`), and core code does not import from `ee/`.
 - [ ] Any third-party code keeps its license notice, and its source and license are named above.
 - [ ] No test suites, test runners, formatters or CI workflows added.
-- [ ] This is not a security fix for an undisclosed vulnerability (those go through [SECURITY.md](https://github.com/Aglit-AI/monorepo/blob/master/SECURITY.md)).
+- [ ] This is not a security fix for an undisclosed vulnerability (those go through [SECURITY.md](https://github.com/Aglit-AI/aglit/blob/master/SECURITY.md)).

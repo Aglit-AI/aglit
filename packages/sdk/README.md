@@ -187,7 +187,7 @@ peer; create a new surface after restoring the authorized runtime session.
 Offer creation and local SDP readiness are bounded separately inside the full
 60-second startup deadline, matching the web viewer's browser compatibility path.
 
-See [`examples/site-game.ts`](https://github.com/Aglit-AI/monorepo/blob/master/packages/sdk/examples/site-game.ts) for the minimal game wrapper.
+See [`examples/site-game.ts`](https://github.com/Aglit-AI/aglit/blob/master/packages/sdk/examples/site-game.ts) for the minimal game wrapper.
 
 ## Install
 
@@ -285,7 +285,7 @@ explicit request `_meta.sessionId` takes precedence.
 
 Include the reason and risk score for each action, as shown below. Runnable versions of these
 examples are in the
-[`examples` folder of the repository](https://github.com/Aglit-AI/monorepo/tree/master/packages/sdk/examples);
+[`examples` folder of the repository](https://github.com/Aglit-AI/aglit/tree/master/packages/sdk/examples);
 they are not part of the npm package.
 
 ### Terminal Commands

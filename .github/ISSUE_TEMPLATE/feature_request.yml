@@ -6,7 +6,7 @@ body:
     attributes:
       value: |
         For anything bigger than a small fix, an issue comes before a pull request so we can agree on the approach.
-        Open-ended ideas and questions fit better in [Discussions](https://github.com/Aglit-AI/monorepo/discussions).
+        Open-ended ideas and questions fit better in [Discussions](https://github.com/Aglit-AI/aglit/discussions).
   - type: textarea
     id: problem
     attributes:
