@@ -32,7 +32,7 @@ type controlReply struct {
 }
 
 var (
-	tailnetIPv4 = netip.MustParsePrefix("TAILNET_IP/10")
+	tailnetIPv4 = netip.MustParsePrefix("100.64.0.0/10")
 	tailnetIPv6 = netip.MustParsePrefix("fd7a:115c:a1e0::/48")
 )
 

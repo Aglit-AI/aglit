@@ -94,7 +94,7 @@ export function parseDurableWaitUntil(input: unknown): { until: DurableWaitUntil
   if (type === 'url_ok') {
     const url = text(raw.url, 2000);
     if (!url || !allowedWaitUrl(url))
-      return { error: 'until.url must be http(s) on loopback, *.localhost, the tailnet (*.ts.net, TAILNET_IP/10) or *.aglit.ai.' };
+      return { error: 'until.url must be http(s) on loopback, *.localhost, the tailnet (*.ts.net, 100.64.0.0/10) or *.aglit.ai.' };
     const expectStatus = raw.expect_status === undefined ? undefined : Number(raw.expect_status);
     if (expectStatus !== undefined && !(Number.isInteger(expectStatus) && expectStatus >= 100 && expectStatus <= 599))
       return { error: 'until.expect_status must be an HTTP status code.' };

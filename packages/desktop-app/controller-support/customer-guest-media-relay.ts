@@ -46,7 +46,7 @@ const inRange = (address: string, base: string, bits: number): boolean => {
 // link-local (169.254/16), loopback and IPv6 addresses are never used.
 export const isViewerReachableRelayAddress = (address: string): boolean =>
   net.isIPv4(address) && (inRange(address, '10.0.0.0', 8) || inRange(address, '172.16.0.0', 12) ||
-    inRange(address, '192.168.0.0', 16) || inRange(address, 'TAILNET_IP', 10));
+    inRange(address, '192.168.0.0', 16) || inRange(address, '100.64.0.0', 10));
 
 export function hostMediaRelayAddresses(guestIp: string): string[] {
   const addresses = new Set<string>();

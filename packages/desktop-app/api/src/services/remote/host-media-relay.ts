@@ -33,7 +33,7 @@ const inRange = (address: string, base: string, bits: number): boolean => {
 // Only RFC 1918 private and tailnet (100.64/10) IPv4 addresses are ever advertised.
 const isRelayAddress = (address: string): boolean =>
   net.isIPv4(address) && (inRange(address, '10.0.0.0', 8) || inRange(address, '172.16.0.0', 12) ||
-    inRange(address, '192.168.0.0', 16) || inRange(address, 'TAILNET_IP', 10));
+    inRange(address, '192.168.0.0', 16) || inRange(address, '100.64.0.0', 10));
 
 /** Reads a file only if it is a regular file owned by this user, mode 0600 and small. */
 function readOwnedPrivateFile(file: string): string | null {

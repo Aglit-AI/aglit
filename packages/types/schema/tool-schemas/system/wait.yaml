@@ -78,7 +78,7 @@ $defs:
             description: 'Short human label shown in Notifications, e.g. "Dev on the build computer is healthy".'
           url:
             type: string
-            description: 'url_ok: http(s) URL on loopback, *.localhost, the tailnet (*.ts.net, TAILNET_IP/10) or *.aglit.ai.'
+            description: 'url_ok: http(s) URL on loopback, *.localhost, the tailnet (*.ts.net, 100.64.0.0/10) or *.aglit.ai.'
           expect_status:
             type: number
             description: 'url_ok: exact HTTP status to require.'
