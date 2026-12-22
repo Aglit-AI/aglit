@@ -13,7 +13,7 @@ import { getTeamManagementActor, hasHumanAccountSession } from './team-managemen
 import { isDeviceHeartbeat } from './device-telemetry';
 import { accountLoginAllowed } from './account-login-access';
 import { createPublicKey, createHash } from 'node:crypto';
-import { accountTeamDirectory, accountTeams, computerTransferDirectory, defaultAccountTeam, type TeamDefinition } from './team-access-catalog';
+import { accountTeamDirectory, accountTeams, computerTransferDirectory, defaultAccountTeam, type TeamDefinition, announceTeamChange, teamsForDevice } from './team-access-catalog';
 import { cancelStripeForDeletion } from './stripe-web-billing';
 import { hostedRelayDesktopConnected, updateHostedRelayEnrollment, type HostedRelayBindings } from './remote-access/hosted-relay-routing';
 import { registeredTailscaleOrigin, type PrivateDeviceTransportEnv } from './remote-access/private-device-transport';
@@ -5997,6 +5997,9 @@ app.post('/me/devices', requireAuth, clearSharedDeviceLists, async c => {
     }
     // Repeat registrations returned above; this write changed the list.
     await publishDevicesChanged(c.env, authenticatedUser.id);
+    // Other accounts with computers in the same team keep their roster until told.
+    await teamsForDevice(c.env, deviceId).then(teams => announceTeamChange(c.env, teams), error =>
+      console.warn('[UserManagement] Team change notice failed', { deviceId, error: error instanceof Error ? error.message : String(error) }));
     if (existingIndex < 0) {
       sendServerFunnelEvent(c, 'computer_registered', {
         platform: String(body.platform ?? 'unknown'),

@@ -10,6 +10,38 @@ type Notice = { scope: string; revision?: Revision };
 type Listener = (notice: Notice) => void;
 type Follower = { abort: AbortController; listeners: Set<Listener>; scope?: string; revisions: Map<Topic, Revision> };
 const followers = new WeakMap<FileStorageManager, Follower>();
+
+/**
+ * Whether this computer would have heard about a change to its account's computers or
+ * teams. While the account stream is connected and has reported its devices revision,
+ * `live` is true and `epoch` only moves when that revision or the account changes, so a
+ * roster read at the same epoch is still current. While the stream is down `live` is
+ * false and readers fall back to their short time limits. A reconnect on the same
+ * revision missed nothing and keeps the epoch.
+ */
+type DevicesWatch = { live: boolean; epoch: number; revision?: number };
+const devicesWatches = new WeakMap<FileStorageManager, DevicesWatch>();
+export function accountDevicesWatch(storage: FileStorageManager): Readonly<DevicesWatch> {
+  let watch = devicesWatches.get(storage);
+  if (!watch) {
+    watch = { live: false, epoch: 0 };
+    devicesWatches.set(storage, watch);
+    const state = watch;
+    // Kept for the life of the process, like the folder-sync follower it shares a stream with.
+    followAccountRevisions(storage, notice => {
+      if (!notice.revision) { state.live = false; state.revision = undefined; state.epoch += 1; return; }
+      if (notice.revision.topic !== 'devices') return;
+      if (state.revision !== notice.revision.revision) state.epoch += 1;
+      state.revision = notice.revision.revision;
+      state.live = true;
+    });
+  }
+  return watch;
+}
+function streamEnded(storage: FileStorageManager): void {
+  const watch = devicesWatches.get(storage);
+  if (watch) watch.live = false;
+}
 const streamUrl = () => createDesktopPublicApiClient().resolveUrl('/users/me/push/notifications/stream', {});
 const accountScope = (owner: Owner, url: string) => JSON.stringify([url, owner.ownerId, owner.sessionId]);
 
@@ -82,6 +114,8 @@ async function follow(storage: FileStorageManager, follower: Follower): Promise<
     } catch {
       if (signal.aborted) return;
     }
+    // Until the next connection reports its revision, a change could go unheard.
+    streamEnded(storage);
     const healthy = connectedAt !== undefined && Date.now() - connectedAt >= 25_000;
     failures = healthy ? 0 : Math.min(7, failures + 1);
     const delay = Math.min(60_000, 500 * 2 ** failures) + Math.random() * 500;

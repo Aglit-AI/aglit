@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import type { DurableObjectNamespace, DurableObjectState, KVNamespace } from '@cloudflare/workers-types';
 import { uniqueNamesGenerator } from 'unique-names-generator';
 import type { TeamDefinition } from './team-access-catalog';
+import { announceTeamChange } from './team-access-catalog';
 import type { TeamAccessDurableObject } from './team-access-durable-object';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 import { syncTeamOwner, type TeamOwnershipInput } from './team-ownership-policy';
@@ -701,14 +702,18 @@ export class TeamAccessState {
 }
 /** Which of a person's computers a team lets them reach changes nothing, so inside one
  * device-channel socket the answer is reused for a few seconds (see channel-session-hold). */
+const POLICY_READS = new Set(['authorize', 'authorize_devices', 'authorize_notification', 'view', 'mine', 'list_squads',
+  'view_ownership_request', 'preview_invitation', 'read']);
 export function requestTeamPolicy<T = TeamPolicy>(
   env: TeamAccessEnv,
   team: TeamDefinition,
   operation: TeamOperation
 ): Promise<T> {
-  return operation.action === 'authorize_devices'
-    ? heldChannelRead('policy\n' + JSON.stringify([team, operation]), () => sendTeamPolicy<T>(env, team, operation))
-    : sendTeamPolicy<T>(env, team, operation);
+  if (operation.action === 'authorize_devices')
+    return heldChannelRead('policy\n' + JSON.stringify([team, operation]), () => sendTeamPolicy<T>(env, team, operation));
+  if (POLICY_READS.has(operation.action)) return sendTeamPolicy<T>(env, team, operation);
+  // Membership, role and ownership changes decide which computers a member may reach.
+  return sendTeamPolicy<T>(env, team, operation).finally(() => announceTeamChange(env, [team]));
 }
 async function sendTeamPolicy<T>(
   env: TeamAccessEnv,

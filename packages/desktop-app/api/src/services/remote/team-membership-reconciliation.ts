@@ -2,6 +2,7 @@ import { signedManagedDeviceRequest } from '@aglit-ai/crypto/managed-device-requ
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { getPublicApiBaseUrl } from '../../config/remote-config';
 import { readRemoteDeviceIdentity } from './remote-device-identity';
+import { accountDevicesWatch } from './account-notification-revisions';
 import { approvedEnrollmentTeam, pruneEnrollmentTeam, restorableEnrollmentComputers, restoreEnrollmentComputers,
   type ApprovedEnrollmentTeam } from './team-enrollment-state';
 
@@ -30,6 +31,12 @@ export async function verifySoleTeamComputer(storage: FileStorageManager, device
 }
 
 const reads = new WeakMap<FileStorageManager, { requestId: string; at: number; pending: Promise<ApprovedEnrollmentTeam | undefined> }>();
+// The server announces every team change on the account stream. A roster the server
+// confirmed while that stream was connected is current until the devices revision moves,
+// so it answers ordinary and fresh reads alike without another signed request. The cap
+// only bounds a notice the server failed to send.
+const ANNOUNCED_ROSTER_REUSE_MS = 10 * 60_000;
+const confirmed = new WeakMap<FileStorageManager, { key: string; epoch: number; at: number; team: ApprovedEnrollmentTeam }>();
 // Fresh reads that overlap share one signed request. A settled result is never reused.
 const freshReads = new WeakMap<FileStorageManager, Map<string, Promise<ApprovedEnrollmentTeam | undefined>>>();
 /** Piggyback on actual use/reconnect, never poll. Server membership can only remove
@@ -37,6 +44,12 @@ const freshReads = new WeakMap<FileStorageManager, Map<string, Promise<ApprovedE
  */
 export function reconcileTeamMembership(storage: FileStorageManager, deviceId: string,
   team: ApprovedEnrollmentTeam, fresh: boolean | 'required' = false): Promise<ApprovedEnrollmentTeam | undefined> {
+  const watch = accountDevicesWatch(storage);
+  const confirmedKey = `${deviceId}:${team.requestId}:${team.computers.length}`;
+  const known = confirmed.get(storage);
+  if (known && watch.live && known.epoch === watch.epoch && known.key === confirmedKey &&
+      Date.now() - known.at < ANNOUNCED_ROSTER_REUSE_MS) return Promise.resolve(known.team);
+  const startedLive = watch.live, startedEpoch = watch.epoch;
   const last = reads.get(storage);
   if (!fresh && last?.requestId === team.requestId && Date.now() - last.at < 30000) return last.pending;
   const freshKey = `${fresh}:${deviceId}:${team.requestId}`;
@@ -66,6 +79,10 @@ export function reconcileTeamMembership(storage: FileStorageManager, deviceId: s
       const reconciled = await pruneEnrollmentTeam(storage, team, deviceIds);
       if (reconciled?.requestId !== team.requestId) return;
       if (reconciled?.computers.length !== team.computers.length) invalidateCachedRoster();
+      // Only an unchanged roster the server just confirmed is kept, and only if no change
+      // was announced while the request was in flight.
+      else if (reconciled && startedLive && watch.live && watch.epoch === startedEpoch)
+        confirmed.set(storage, { key: confirmedKey, epoch: startedEpoch, at: Date.now(), team: reconciled });
       return reconciled;
     } catch (error) {
       if ((error as { status?: number })?.status === 403) {
