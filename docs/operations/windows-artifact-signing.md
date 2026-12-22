@@ -191,3 +191,13 @@ and `.ps1`, wired into `electron-builder.config.cjs` by `configure()`.
   unsigned and SAC still blocks them. Copies of the bundled, now-signed Python keep
   their signatures. Packages a Python runtime installs on its own need either
   vendor-signed wheels or a prebuilt venv that gets signed during the build.
+
+## Build time
+
+Signing waits on Microsoft's service for about 3 seconds per file. The signer
+sends each list in one call and keeps every verified signed file under
+`~/.aglit-ai/pipelines/signed-files/<signer>/<hash of the unsigned image>`.
+A later build uses a kept copy only when it equals the new file apart from the
+signature and Windows still reports our publisher and a timestamp; otherwise it
+signs again. Copies unused for 30 days are removed, and the folder can be deleted
+at any time. The build log reports `signed N, reused M` and a `sign-tree` timing.

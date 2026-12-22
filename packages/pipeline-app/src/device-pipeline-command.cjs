@@ -166,7 +166,7 @@ async function supervise(file) {
         args=[...manager.args,'--dir',plan.cwd,'run',plan.script];
       }
       const config=storage.configuration(plan.buildDirectory,plan.nativeEnvironment?.AGLIT_PACKAGE_CD_STATE_DIRECTORY||plan.stateDirectory);
-      const stoppable=process.platform!=='win32'&&!plan.shellCommand&&STOPPABLE_SCRIPTS.has(plan.script)&&plan.cliAcceptanceControlPath===undefined;
+      const stoppable=!plan.shellCommand&&STOPPABLE_SCRIPTS.has(plan.script)&&plan.cliAcceptanceControlPath===undefined;
       if(stoppable){
         const cancelFile=path.join(path.dirname(plan.receiptPath),CANCEL_FILE);
         cancelWatch=setInterval(()=>{

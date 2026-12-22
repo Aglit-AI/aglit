@@ -14,6 +14,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const crypto = require('node:crypto');
 const {execFileSync, spawnSync} = require('node:child_process');
 const pe = require('./pe-authenticode.cjs');
 
@@ -126,8 +127,74 @@ function verifyPublisher(files, value) {
   if (wrong.length) fail('unexpected signature after signing:\n' + wrong.map(row => `  ${row.status} ${row.subject || '-'} ${row.path}`).join('\n'));
 }
 
+// Most shipped PE files (Python, ffmpeg, native addons) are byte-identical in
+// both Desktop identities and in every release. Keep each verified signed copy
+// under the hash of its unsigned image. A copy is used only when it equals the
+// file apart from the signature and Windows still reports our publisher and a
+// timestamp, so the store itself is never trusted.
+const SIGNED_COPY_DAYS = 30;
+const SIGNED_COPY_MAX_BYTES = 128 * 1024 * 1024;
+const signedCopyPath = (file, bytes, value) => path.join(os.homedir(), '.aglit-ai', 'pipelines', 'signed-files',
+  crypto.createHash('sha256').update(JSON.stringify([value.accountName, value.certificateProfileName, value.publisherProfileEku ?? null, value.publisherSubject ?? null])).digest('hex').slice(0, 16),
+  pe.unsignedImageSha256(bytes) + path.extname(file).toLowerCase());
+
+/** Sign from earlier verified copies; returns the files that are now signed. */
+function reuseSignedCopies(files, value) {
+  const originals = new Map();
+  const restore = file => { fs.writeFileSync(file, originals.get(file)); originals.delete(file); };
+  try {
+    for (const file of files) {
+      const bytes = fs.readFileSync(file);
+      if (bytes.length > SIGNED_COPY_MAX_BYTES) continue;
+      const copy = signedCopyPath(file, bytes, value);
+      if (!fs.existsSync(copy)) continue;
+      const signed = fs.readFileSync(copy);
+      let same = false;
+      try { same = pe.isSignedCopyOf(signed, bytes); } catch { /* A damaged copy is signed again and replaced. */ }
+      if (!same) continue;
+      originals.set(file, bytes);
+      fs.writeFileSync(file, signed);
+      const now = new Date();
+      fs.utimesSync(copy, now, now);
+    }
+    const candidates = [...originals.keys()];
+    const rows = inspect(candidates);
+    candidates.forEach((file, index) => { if (!rows[index].timestamped || !matchesPublisher(rows[index], value)) restore(file); });
+    return new Set(originals.keys());
+  } catch (error) {
+    // Signing from scratch is always available, so start from the original bytes.
+    for (const file of [...originals.keys()]) restore(file);
+    console.warn('[windows-artifact-signing] Earlier signed copies not used: ' + String(error?.message || error).slice(0, 300));
+    return new Set();
+  }
+}
+
+/** Keep verified signed files for later builds and drop copies nobody used for 30 days. */
+function keepSignedCopies(files, value) {
+  try {
+    let directory;
+    for (const file of files) {
+      const bytes = fs.readFileSync(file);
+      if (bytes.length > SIGNED_COPY_MAX_BYTES) continue;
+      const copy = signedCopyPath(file, bytes, value);
+      directory = path.dirname(copy);
+      fs.mkdirSync(directory, {recursive: true});
+      const pending = copy + '.' + process.pid + '.tmp';
+      fs.writeFileSync(pending, bytes);
+      fs.renameSync(pending, copy);
+    }
+    if (!directory) return;
+    const oldest = Date.now() - SIGNED_COPY_DAYS * 24 * 60 * 60 * 1000;
+    for (const name of fs.readdirSync(directory)) {
+      const copy = path.join(directory, name);
+      if (/^[a-f0-9]{64}(?:\.[a-z0-9.]+)?$/.test(name) && fs.statSync(copy).mtimeMs < oldest) fs.rmSync(copy);
+    }
+  } catch (error) { console.warn('[windows-artifact-signing] Signed copies not kept: ' + String(error?.message || error).slice(0, 300)); }
+}
+
 const signedHere = new Set();
 function signFiles(files, value) {
+  const startedAt = Date.now();
   const pending = [...new Set(files.map(file => path.resolve(file)))].filter(file => {
     if (!pe.isPeFile(file)) fail('not a PE image: ' + file);
     const bytes = fs.readFileSync(file);
@@ -135,7 +202,9 @@ function signFiles(files, value) {
     return pe.signatureSize(bytes) === 0;
   });
   if (!pending.length) return [];
-  let unsigned = pending;
+  const reused = reuseSignedCopies(pending, value);
+  const fresh = pending.filter(file => !reused.has(file));
+  let unsigned = fresh;
   for (let attempt = 1; unsigned.length > 0; attempt++) {
     try {
       run('Sign', unsigned, value);
@@ -157,8 +226,10 @@ function signFiles(files, value) {
       }
     }
   }
-  verifyPublisher(pending, value);
+  verifyPublisher(fresh, value);
+  keepSignedCopies(fresh, value);
   for (const file of pending) signedHere.add(file);
+  console.log(`[windows-artifact-signing] signed ${fresh.length}, reused ${reused.size} verified signed copies in ${((Date.now() - startedAt) / 1000).toFixed(1)}s`);
   return pending;
 }
 
@@ -182,6 +253,13 @@ function walk(root) {
  * require a valid signature on every PE file in the tree.
  */
 async function signTree(appOutDir, value) {
+  let finish = () => {};
+  try { finish = require('../../../../scripts/deploy/build-stage.cjs').startStage('desktop-windows', 'sign-tree'); } catch { /* Timing never decides signing. */ }
+  let status = 'failed';
+  try { signTreeFiles(appOutDir, value); status = 'succeeded'; }
+  finally { try { finish(status); } catch { /* Timing never decides signing. */ } }
+}
+function signTreeFiles(appOutDir, value) {
   const files = walk(appOutDir);
   const signed = signFiles(files, value);
   const rows = inspect(files);

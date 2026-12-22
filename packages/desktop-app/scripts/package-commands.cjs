@@ -308,6 +308,20 @@ async function main() {
         return built.source === source && deletedAfterPublish(built, 'stable');
       } catch { return false; }
     };
+    // The production identity reuses what the staging identity of this same
+    // commit just prepared on Windows: the installed dependencies and the VM
+    // inputs. Only a staging build made by this command counts; a retained one
+    // may be from an earlier checkout state.
+    const stagingState = receiptCustody.stateFileFor(root, 'desktop-app', source, require('../shared/desktop-environment.cjs').descriptor('staging'));
+    const stagingReceipt = () => { try { return receiptFiles.read(stagingState); } catch { return null; } };
+    const retainedStaging = stagingReceipt()?.sha256;
+    const preparedByStaging = child => {
+      if (platform !== 'win' || hotfix || child[0] !== 'build') return {};
+      const held = stagingReceipt();
+      if (!held || held.sha256 === retainedStaging) return {};
+      return { AGLIT_WINDOWS_DESKTOP_DEPENDENCIES_ROOT: root,
+        AGLIT_DESKTOP_WINDOWS_VM_REUSE: path.join(path.dirname(JSON.parse(held.bytes).directory), 'desktop-openvmm') };
+    };
     const reportStaging = !hotfix && platform === 'win' && process.env.AGLIT_PIPELINE_DESKTOP_RELEASE_SNAPSHOT === '1';
     for (const child of children) {
       if (!hotfix && child[0] === 'build' && productionShipped()) {
@@ -317,7 +331,7 @@ async function main() {
       const startedAtMs = Date.now();
       execFileSync(process.execPath, [__filename, ...child], {
         cwd: path.dirname(__dirname), stdio: 'inherit', windowsHide: true,
-        env: { ...process.env, AGLIT_DESKTOP_PAIRED_RESULT: reportStaging ? 'staging' : undefined },
+        env: { ...process.env, ...preparedByStaging(child), AGLIT_DESKTOP_PAIRED_RESULT: reportStaging ? 'staging' : undefined },
       });
       console.log(JSON.stringify({phase: 'desktop-build-child', platform, identity: child[0] === 'build-staging' ? 'staging' : 'production',
         startedAtMs, elapsedMs: Date.now() - startedAtMs}));
