@@ -53,20 +53,31 @@ const cleanHeaders = (): Headers => new Headers({ 'Cache-Control': 'no-store' })
 // A failed plaintext response is relay-controlled, so its text never reaches the
 // UI. Only the status picks one of these fixed, locally written explanations.
 const REJECTION_BY_STATUS: Array<[(status: number) => boolean, string, string]> = [
-  [s => s === 401 || s === 403, 'not_authorized', 'This device connection needs to be verified again.'],
+  // Not a request to verify the device: that has its own prompt, shown only when the team requires it.
+  [s => s === 401 || s === 403, 'not_authorized',
+    'The connection was refused. Try again, or sign in again if it keeps happening.'],
   [s => s === 404, 'not_found', 'This item is not available on the device.'],
   [s => s === 408 || s === 429, 'busy', 'The device is busy. Retry shortly.'],
   [s => s === 503, 'temporarily_unavailable', 'The device connection is temporarily unavailable. Retry shortly.'],
   [s => s === 502 || s === 504 || (s >= 520 && s <= 530), 'device_unreachable',
     'The device is not reachable right now. Check that Aglit is running on it, then retry.'],
 ];
-export function remoteChannelRejection(status: number): { error: string; code: string; message: string } {
+/** The relay's stale-token refusal is the one plaintext reason callers can repair. It is matched
+ * against closed values and only lets them refresh the token and retry; its text is not shown. */
+const isCsrfRefusal = (status: number, body: unknown): boolean => {
+  if (status !== 403 || !body || typeof body !== 'object') return false;
+  const { error, code, message } = body as Record<string, unknown>;
+  return error === 'csrf_invalid' || code === 'csrf_invalid' || message === 'Invalid CSRF token';
+};
+export function remoteChannelRejection(status: number, body?: unknown): { error: string; code: string; message: string } {
+  if (isCsrfRefusal(status, body)) return { error: 'Remote channel request rejected', code: 'csrf_invalid',
+    message: 'Your sign-in needs a refresh. Try again.' };
   const [, code, message] = REJECTION_BY_STATUS.find(([matches]) => matches(status)) ??
     [null, 'rejected', 'The device connection rejected this request.'];
   return { error: 'Remote channel request rejected', code, message };
 }
-const rejected = (status: number): Response =>
-  new Response(JSON.stringify(remoteChannelRejection(status)), {
+const rejected = (status: number, body?: unknown): Response =>
+  new Response(JSON.stringify(remoteChannelRejection(status, body)), {
     status,
     headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
   });
@@ -145,7 +156,7 @@ export async function decodeRemoteHttpResponse(
     return refused();
   }
   if (!crypto.isEnvelope(value)) {
-    if (!response.ok) return rejected(status);
+    if (!response.ok) return rejected(status, value);
     return refused();
   }
   const payload = unwrapRemoteResponse<any>(
