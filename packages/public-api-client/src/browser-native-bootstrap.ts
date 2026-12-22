@@ -316,8 +316,19 @@ export async function requestNativeDeviceSettings<T>(
   if ((window as any).__AGLIT_NATIVE_DEVICE_SETTINGS_VERSION__ !== 1) {
     throw Object.assign(new Error('Close and reopen the Aglit app to finish updating it, then try again.'), { status: 426 });
   }
+  const send = () => requestNativeDeviceRead(input, { ...request, type: 'nativeDeviceSettings' }, access) as Promise<T>;
   try {
-    return await requestNativeDeviceRead(input, { ...request, type: 'nativeDeviceSettings' }, access) as T;
+    try { return await send(); }
+    catch (error) {
+      // The phone can drop a computer's good reply, for example when that computer's session is
+      // replaced meanwhile. A read changes nothing, so ask once more. A code means the reason is
+      // known, and a status of 408 or above means waiting again would not help.
+      const { status, code, message } = error as { status?: number; code?: string; message?: string };
+      if (access !== 'read' || input.signal?.aborted || code || (status ?? 0) >= 408) throw error;
+      console.warn('[native-device-settings] read failed, asking again', { deviceId: input.deviceId,
+        method: request.method, path: request.path, status, reason: message });
+      return await send();
+    }
   } catch (error) {
     const timedOut = input.signal?.reason?.name === 'TimeoutError';
     if (input.signal?.aborted && !timedOut) throw error;
