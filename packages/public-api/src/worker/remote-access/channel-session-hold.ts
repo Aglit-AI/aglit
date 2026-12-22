@@ -57,6 +57,9 @@ export async function heldChannelRead<T>(key: string, read: () => Promise<T>): P
   return value;
 }
 
+/** Whether the current request arrived over a device-channel socket. */
+export const inChannelSocket = (): boolean => holds.getStore() !== undefined;
+
 /** A sign-out, revocation or any change sent through this socket must not be answered from the hold. */
 export function forgetChannelSessions(): void {
   holds.getStore()?.clear();
