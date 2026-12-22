@@ -4,6 +4,9 @@ Aglit lets you control your Macs and Windows PCs from a phone or any browser,
 and hand work to AI employees that run on those computers. Share computers with
 your team and pick up the same chats from anywhere.
 
+Aglit is open core. The source is at
+[github.com/Aglit-AI/monorepo](https://github.com/Aglit-AI/monorepo).
+
 You need an Apple silicon Mac with macOS 12 or later, or an x64 PC with
 Windows 10 or later. Browser control uses Google Chrome. The installer includes
 the command-line tools you need.

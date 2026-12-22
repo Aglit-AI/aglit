@@ -84,6 +84,7 @@ async function showSetupNextSteps(control, ui, {interactive, connected, environm
   ui.info('On your phone, sign in to Aglit AI with the same account. Choose this computer, open a chat and tap Open desktop.');
   ui.info('iPhone and iPad: https://apps.apple.com/app/id6754395814');
   ui.info('Android: https://play.google.com/store/apps/details?id=ai.aglit.mobile');
+  ui.info('Aglit is open core. If you find it useful, a star helps others find it: https://github.com/Aglit-AI/monorepo');
 }
 
 module.exports = {setupBrowser, setupOptionalBrowser, openConsole, showSetupNextSteps};
