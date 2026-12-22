@@ -7,6 +7,8 @@ import { useCallback, useEffect, useRef, type MutableRefObject } from 'react';
 import { AppState, DeviceEventEmitter, NativeEventEmitter, Platform } from 'react-native';
 import type { WebViewMessageEvent } from 'react-native-webview';
 
+import * as ExpoCrypto from 'expo-crypto';
+import { keepScreenOnForLargeSend } from '../utils/largeSendKeepAwake';
 import * as Notifications from 'expo-notifications';
 import * as SecureStore from 'expo-secure-store';
 import { readChatSessionTarget } from '@aglit-ai/types';
@@ -362,6 +364,11 @@ export function useMobileChatWebViewBridge(props: any) {
         return;
       }
 
+      if (event.nativeEvent.data.length >= 64 * 1024 && (parsed.type === 'signRequest' ||
+          (parsed.type === 'remoteSessionCrypto' && parsed.operation === 'encrypt'))) {
+        keepScreenOnForLargeSend(event.nativeEvent.data.length);
+      }
+
       if (parsed.type === 'mobileExternalRouteApplied') {
         onMobileExternalRouteApplied?.(parsed);
         return;
@@ -387,7 +394,8 @@ export function useMobileChatWebViewBridge(props: any) {
 
       if (parsed.type === 'remoteSessionCrypto') {
         const id = typeof parsed.id === 'string' ? parsed.id : null;
-        if (!id || !responseWebViewRef.current) return;
+        const destination = responseWebViewRef.current;
+        if (!id || !destination) return;
         let result: unknown = null;
         let error: string | null = null;
         try {
@@ -402,12 +410,13 @@ export function useMobileChatWebViewBridge(props: any) {
             }
             result = true;
           } else {
-            result = nativeCryptoRef.current!.request(parsed);
+            result = await nativeCryptoRef.current!.request(parsed);
           }
         } catch (failure) {
           error = failure instanceof Error ? failure.message : 'native_crypto_failed';
         }
-        injectSafeMobileJavaScript(responseWebViewRef.current, 'native-crypto-response',
+        if (responseWebViewRef.current !== destination) return;
+        injectSafeMobileJavaScript(destination, 'native-crypto-response',
           `window.__AGLIT_HANDLE_MOBILE_CRYPTO_RESPONSE__ && window.__AGLIT_HANDLE_MOBILE_CRYPTO_RESPONSE__(${JSON.stringify({ id, result, error })}); true;`);
         return;
       }
@@ -1383,6 +1392,14 @@ export function useMobileChatWebViewBridge(props: any) {
           }
         }
 
+        // The system hashes a large body in the background. In JavaScript it takes longer
+        // than encrypting it, and nothing else in the app can run meanwhile.
+        const bodySha256 = bodyJson.length >= 64 * 1024
+          ? await ExpoCrypto.digestStringAsync(ExpoCrypto.CryptoDigestAlgorithm.SHA256, bodyJson).catch(error => {
+              console.warn('[native signing] System SHA-256 failed:', error);
+              return undefined;
+            })
+          : undefined;
         if (nativeSessionScopeRef?.current?.scopeId !== signingScope.scopeId) {
           rejectStaleSigningRequest();
           return;
@@ -1410,7 +1427,7 @@ export function useMobileChatWebViewBridge(props: any) {
             } else {
             signature = signVerifiedMobileDeviceRequest({
               accountId: signingScope.accountId, deviceId: signingScope.deviceId, session: currentSession,
-              signing: signingKeys, dataToSign: dataToSign ?? '', nonce: nonce ?? '', bodyJson,
+              signing: signingKeys, dataToSign: dataToSign ?? '', nonce: nonce ?? '', bodyJson, bodySha256,
             }, signRawWithKey);
             }
             if (signature === null) signature = signRawWithKey(signingKeys.privateKeyBase64, dataToSign, signingKeys.algorithm ?? 'Ed25519');

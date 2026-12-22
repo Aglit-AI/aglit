@@ -1200,6 +1200,7 @@ function FormattedToolRequestAndResponseComponent({
                 _meta={componentPreviewMeta}
                 employeeId={executionEmployeeId}
                 sessionId={executionSessionId}
+                awaitingApproval={showApprovalFallback}
               />
             );
           }

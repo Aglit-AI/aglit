@@ -1011,9 +1011,12 @@ export const useChatInputStream = (
               }
             }
 
+            // A phone that could not encrypt the file in time sent nothing. Hand it back now
+            // instead of encrypting the whole file again.
             const explicitlyRejected =
-              error instanceof ProviderInvocationHttpError &&
-              [400, 401, 403, 404, 405, 413, 415, 422].includes(error.status);
+              (error as { code?: unknown } | null)?.code === 'native_encryption_timeout' ||
+              (error instanceof ProviderInvocationHttpError &&
+                [400, 401, 403, 404, 405, 413, 415, 422].includes(error.status));
             if (explicitlyRejected && !receivedStreamEvent && userMessageRecord?.clientMessageId) {
               const rejectedId = userMessageRecord.clientMessageId;
               removeMessageFromSessionEvents(resolvedSessionId, rejectedId);

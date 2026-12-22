@@ -148,7 +148,7 @@ export const remoteSessionEncodeUtf8 = (value: string): Uint8Array => {
   return new Uint8Array(utf8);
 };
 
-const decodeUtf8 = (bytes: Uint8Array): string => {
+export const remoteSessionDecodeUtf8 = (bytes: Uint8Array): string => {
   if (typeof TextDecoder !== 'undefined') {
     return new TextDecoder().decode(bytes);
   }
@@ -255,7 +255,7 @@ export const decryptRemoteSessionPayload = (
   const ciphertext = remoteSessionBase64ToBytes(envelope.ciphertext);
   const cipher = gcm(normalizeBytes(aesKey), nonce);
   const plaintext = cipher.decrypt(ciphertext);
-  return JSON.parse(decodeUtf8(plaintext));
+  return JSON.parse(remoteSessionDecodeUtf8(plaintext));
 };
 
 export const isRemoteSessionEncryptedPayload = (
@@ -309,7 +309,10 @@ export type PreparedRemoteSessionRequest = {
   headers: Record<string, string>; jsonBody: unknown; decryptResponse?: RemoteSessionResponseDecoder;
 };
 
-/** Capture the request's own key and nonce so concurrent device switches cannot rebind a response. */
+/**
+ * Capture the request's own key and nonce so concurrent device switches cannot rebind a response.
+ * The decoder returns a promise only when `openPayload` does.
+ */
 export function createRemoteSessionResponseDecoder(
   material: RemoteSessionEcdhMaterial | Uint8Array | ArrayBuffer,
   requestNonce: string,
@@ -323,7 +326,11 @@ export function createRemoteSessionResponseDecoder(
     consumed = true;
     try {
       if (!isRemoteSessionEncryptedPayload(envelope)) throw new Error('Encrypted remote response required');
-      return unwrapRemoteResponse(openPayload(key, envelope), requestNonce, httpStatus);
+      const opened = openPayload(key, envelope);
+      const unwrap = (value: unknown) => unwrapRemoteResponse(value, requestNonce, httpStatus);
+      // The phone opens a large reply in slices, from its own copy of the key.
+      return typeof (opened as PromiseLike<unknown> | null)?.then === 'function'
+        ? (opened as PromiseLike<unknown>).then(unwrap) : unwrap(opened);
     } finally { key.fill(0); }
   };
 }

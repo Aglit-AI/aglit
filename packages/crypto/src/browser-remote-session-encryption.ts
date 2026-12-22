@@ -491,6 +491,43 @@ export async function encryptPayload(payload: unknown): Promise<EncryptedPayload
   );
 }
 
+const blobToBase64 = (blob: Blob): Promise<string> => new Promise((resolve, reject) => {
+  const reader = new FileReader();
+  reader.onload = () => {
+    const url = String(reader.result);
+    resolve(url.slice(url.indexOf(',') + 1));
+  };
+  reader.onerror = () => reject(reader.error ?? new Error('Could not encode encrypted content'));
+  reader.readAsDataURL(blob);
+});
+
+/**
+ * Encrypt a large body here with a one-time key, then have the session key encrypt only
+ * that key. Web Crypto works off the JavaScript thread and nothing large crosses the
+ * phone bridge. The session key stays native: this page only knows the key for bytes it
+ * already holds. Use it only for a computer that reports `sealedRequestContent`.
+ */
+export async function encryptPayloadWithSealedContent(
+  payloadJson: string
+): Promise<EncryptedPayloadEnvelope & { content: string }> {
+  const rawKey = crypto.getRandomValues(new Uint8Array(32));
+  const nonce = crypto.getRandomValues(new Uint8Array(AES_GCM_NONCE_LENGTH));
+  try {
+    const key = await crypto.subtle.importKey('raw', rawKey, 'AES-GCM', false, ['encrypt']);
+    const content = await crypto.subtle.encrypt(
+      { name: 'AES-GCM', iv: nonce }, key, new TextEncoder().encode(payloadJson)
+    );
+    const envelope = await encryptPayload({
+      _aglitSealedContent: 1,
+      key: remoteSessionBytesToBase64(rawKey),
+      nonce: remoteSessionBytesToBase64(nonce),
+    });
+    return { ...envelope, content: await blobToBase64(new Blob([content])) };
+  } finally {
+    rawKey.fill(0);
+  }
+}
+
 async function decryptBrowserPayload(
   aesKey: CryptoKey,
   envelope: EncryptedPayloadEnvelope
@@ -505,12 +542,79 @@ async function decryptBrowserPayload(
   return JSON.parse(new TextDecoder().decode(plaintext));
 }
 
+// Native decrypts a large reply from an older computer slowly and gives each request a time
+// limit. Post such replies one at a time, so photos that arrive together do not all run out
+// of time. A much smaller one does not wait: native finishes the shortest first.
+const LARGE_REPLY_CHARS = 64 * 1024;
+const largeRepliesPosted: number[] = [];
+const largeRepliesWaiting: Array<{ size: number; post: () => void }> = [];
+
+function postLargeReplies(): void {
+  largeRepliesWaiting.sort((a, b) => a.size - b.size);
+  while (largeRepliesWaiting.length > 0 &&
+      largeRepliesPosted.every(size => largeRepliesWaiting[0].size * 2 <= size)) {
+    const next = largeRepliesWaiting.shift()!;
+    largeRepliesPosted.push(next.size);
+    next.post();
+  }
+}
+
+const nativeSessionScope = (): string => {
+  const page = window as any;
+  return JSON.stringify([page.__AGLIT_NATIVE_SESSION_SCOPE__, page.__AGLIT_REMOTE_DEVICE_ID__,
+    page.__AGLIT_REMOTE_SESSION_ID__ || page.__AGLIT_RESTORED_REMOTE_SESSION_ID__]);
+};
+
+async function openWithNative(
+  openWithSessionKey: (envelope: EncryptedPayloadEnvelope) => Promise<any>,
+  envelope: EncryptedPayloadEnvelope
+): Promise<any> {
+  const size = envelope.ciphertext.length;
+  if (size < LARGE_REPLY_CHARS) return openWithSessionKey(envelope);
+  const scope = nativeSessionScope();
+  await new Promise<void>(post => {
+    largeRepliesWaiting.push({ size, post });
+    postLargeReplies();
+  });
+  try {
+    // The bridge adds the current computer to the request, so do not send another one's reply.
+    if (nativeSessionScope() !== scope) throw new Error('Remote encryption scope changed');
+    return await openWithSessionKey(envelope);
+  } finally {
+    largeRepliesPosted.splice(largeRepliesPosted.indexOf(size), 1);
+    postLargeReplies();
+  }
+}
+
+/**
+ * Open a reply in the phone app. A large one carries `content`, encrypted with a one-time
+ * key that is inside the envelope: native opens only that key, and Web Crypto opens the
+ * content here. The page learns a key only for bytes it is about to read anyway.
+ */
+async function openNativeReply(
+  openWithSessionKey: (envelope: EncryptedPayloadEnvelope) => Promise<any>,
+  reply: EncryptedPayloadEnvelope & { content?: unknown }
+): Promise<any> {
+  const { content, ...envelope } = reply;
+  const opened = await openWithNative(openWithSessionKey, envelope);
+  const sealed = opened?._aglitSealedReply === 1;
+  if (!sealed && content === undefined) return opened;
+  if (!sealed || typeof content !== 'string' ||
+      typeof opened.key !== 'string' || typeof opened.nonce !== 'string') {
+    throw new Error('Sealed reply is incomplete');
+  }
+  const key = await crypto.subtle.importKey(
+    'raw', base64ToArrayBuffer(opened.key), 'AES-GCM', false, ['decrypt']
+  );
+  return decryptBrowserPayload(key, { ...envelope, nonce: opened.nonce, ciphertext: content });
+}
+
 /**
  * Decrypt a payload using the device's encryption key.
  */
 export async function decryptPayload(envelope: EncryptedPayloadEnvelope): Promise<any> {
   const bridge = nativeCrypto();
-  if (bridge) return bridge({ operation: 'decrypt', envelope });
+  if (bridge) return openNativeReply(value => bridge({ operation: 'decrypt', envelope: value }), envelope);
   return decryptBrowserPayload(await getDerivedAesKey(), envelope);
 }
 
@@ -528,7 +632,8 @@ export async function captureRemoteSessionCrypto(): Promise<{
     }
     return {
       encrypt: payload => bridge({ operation: 'encrypt', payload, keyHandle }),
-      decrypt: envelope => bridge({ operation: 'decrypt', envelope, keyHandle }),
+      decrypt: envelope => openNativeReply(
+        value => bridge({ operation: 'decrypt', envelope: value, keyHandle }), envelope),
     };
   }
   const key = Uint8Array.from(await getDerivedAesKeyBytes());
@@ -553,7 +658,8 @@ export async function decryptPayloadWithAesKeyBase64(
   if (normalizedKey.startsWith('native:')) {
     const bridge = nativeCrypto();
     if (!bridge) throw new Error('Native key handle cannot be used outside its vault');
-    return bridge({ operation: 'decrypt', envelope, keyHandle: normalizedKey });
+    return openNativeReply(
+      value => bridge({ operation: 'decrypt', envelope: value, keyHandle: normalizedKey }), envelope);
   }
   if (!normalizedKey) {
     return decryptPayload(envelope);

@@ -110,6 +110,7 @@ import { useLiveStreamStore } from '../stores/liveStreamStore';
 import {
   hasRemoteNewChatLaunchContent,
   matchesRemoteNewChatLaunchScope,
+  runRemoteNewChatLaunchSend,
   useRemoteNewChatLaunchStore,
 } from '../stores/remoteNewChatLaunchStore';
 import { useRemoteResolvedContextStore } from '../stores/remoteResolvedContextStore';
@@ -5203,15 +5204,13 @@ function ResolvedRemoteChatPage({
           launchEmployeeId,
           agent?.name ?? launchEmployeeId
         );
-        const sendResult = await runtimeApi.sendMessage(
-          launch.message,
-          launchEmployeeId,
-          normalizedSessionId,
-          {
+        const sendResult = await runRemoteNewChatLaunchSend(normalizedSessionId, signal =>
+          runtimeApi.sendMessage(launch.message, launchEmployeeId, normalizedSessionId, {
             attachments: launch.attachments ?? undefined,
             clientMessageId,
             deviceId: launch.deviceId,
-          }
+            signal,
+          })
         );
         if (sendResult.success === false) {
           throw new Error('Failed to send pending launch message');
@@ -5235,13 +5234,18 @@ function ResolvedRemoteChatPage({
       } catch (error) {
         const errorMessage = error instanceof Error ? error.message : String(error);
         rollbackTurn?.();
+        // Stopped by the person: nothing is queued any more.
+        if (!useRemoteNewChatLaunchStore.getState().peekLaunch(normalizedSessionId)) return;
         const failedAttemptCount =
           (pendingRemoteNewChatLaunchRetryAttemptsRef.current.get(normalizedSessionId) ?? 0) + 1;
         pendingRemoteNewChatLaunchRetryAttemptsRef.current.set(
           normalizedSessionId,
           failedAttemptCount
         );
-        const retryDelayMs = getRemoteNewChatLaunchRetryDelay(failedAttemptCount);
+        // Encrypting the same file again right away would only time out again.
+        const retryDelayMs = (error as { code?: unknown } | null)?.code === 'native_encryption_timeout'
+          ? null
+          : getRemoteNewChatLaunchRetryDelay(failedAttemptCount);
         console.error('[RemoteChatPage] Failed to send pending remote new-chat launch message:', {
           sessionId: normalizedSessionId,
           employeeId: launch.employeeId ?? agent?.id ?? employeeId ?? null,
@@ -5263,7 +5267,7 @@ function ResolvedRemoteChatPage({
         }
         setError(
           retryDelayMs === null
-            ? `${errorMessage}. Reload this chat to retry the queued message.`
+            ? `${errorMessage}. Keep this chat open. The message is sent again when you leave the app and return.`
             : `${errorMessage}. Retrying the queued message...`
         );
       } finally {

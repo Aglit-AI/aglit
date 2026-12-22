@@ -4,6 +4,7 @@ import {
   deriveAESKey as portableDerive, signRaw as portableSign,
   decryptRemoteSessionPayload as portableOpen,
 } from '@aglit-ai/public-api-client/mobile-remote-session-client';
+import { decryptSessionJsonInSlices, SLICED_MIN_CHARS } from './slicedSessionEncryption';
 
 // Only the app's native request code uses this adapter. Keep authorization,
 // nonce creation, payload framing and pin verification in the existing callers.
@@ -63,6 +64,14 @@ export const openSessionPayload: typeof portableOpen = (key, envelope) => {
     bytes.fill(0);
   }
 };
+
+/** Without the built-in decryption (Android), a large reply opens in slices and returns a promise. */
+export const openSessionPayloadInTurns = (
+  key: Uint8Array | ArrayBuffer, envelope: Parameters<typeof portableOpen>[1], assertCurrent: () => void
+): unknown =>
+  cryptoKit?.openSessionGCM || envelope.ciphertext.length < SLICED_MIN_CHARS
+    ? openSessionPayload(key, envelope)
+    : decryptSessionJsonInSlices(envelope, new Uint8Array(key), assertCurrent);
 
 // Capture the same pair as the request provider. Do not retain a derived
 // key across requests. Missing material still fails in the shared client.

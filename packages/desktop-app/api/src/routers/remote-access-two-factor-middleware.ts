@@ -14,8 +14,10 @@ import {
   RemoteSessionService,
 } from '../services/remote/remote-session-service';
 import { bindRemoteResponse, createRemoteFrameEncoder } from '@aglit-ai/crypto/remote-channel-binding';
+import { SEALED_REPLY_NONCE_PREFIX } from '@aglit-ai/crypto/request-proof';
 import { admitPreparedRemoteChannel, prepareRemoteChannelResponse } from '../middleware/remote-channel-principal';
 import { RemoteAccessAssetsServer } from './remote-access-assets-server';
+import { isOwnerSessionEventRelay } from './session-events-owner-relay';
 
 /** Viewer endpoint adapter: validate one session and device proof, then admit its channel.
  * Bootstrap handlers live outside the protected router and never enter this adapter.
@@ -245,7 +247,11 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
     remoteReq.encryptionKey = encryption.key;
     remoteReq.encryptionKeyAlgorithm = encryption.algorithm as EncryptionKeyAlgorithm;
     const requestNonce = proof.nonce;
-    const seal = (payload: unknown) => service.encryptPayloadWithKey(encryption.key, payload);
+    // Another runtime on this computer reads a relayed event stream with the session key only.
+    const sealReplies = requestNonce.startsWith(SEALED_REPLY_NONCE_PREFIX) && !isOwnerSessionEventRelay(req);
+    const seal = (payload: unknown) => sealReplies
+      ? service.sealReplyWithKey(encryption.key, payload)
+      : service.encryptPayloadWithKey(encryption.key, payload);
     prepareRemoteChannelResponse(req, res, {
       kind: 'viewer', requestNonce,
       sealResponse: (payload, status) => seal(bindRemoteResponse(payload, requestNonce, status)),
@@ -277,9 +283,18 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
     if (encrypted) {
       // No alternate key, inferred session, plaintext error, or in-request repair is permitted.
       try {
-        req.body = service.decryptPayloadWithKey(encryption.key, req.body);
+        req.body = service.openRequestBody(encryption.key, req.body);
         (remoteReq as RemoteAccessRequest & { decryptedBody?: unknown }).decryptedBody = req.body;
-      } catch { res.destroy(); return; }
+      } catch (error) {
+        // A JSON error quotes decrypted text, so log only its kind.
+        console.error('[RemoteAccessAuth] request_body_open_failed', {
+          method: requestMethod, path: req.baseUrl + req.path,
+          sealedContentChars: typeof req.body?.content === 'string' ? req.body.content.length : null,
+          reason: error instanceof SyntaxError ? 'invalid_json' : error instanceof Error ? error.message : 'unknown',
+        });
+        res.destroy();
+        return;
+      }
     }
     admitPreparedRemoteChannel(req);
     if (chatReadStartedAt !== undefined) {

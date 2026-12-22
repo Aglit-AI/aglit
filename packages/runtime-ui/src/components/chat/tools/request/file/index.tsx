@@ -9,7 +9,7 @@ import { type ReactNode, memo } from 'react';
 import { FileText, Search, ShieldAlert } from 'lucide-react';
 
 import { sanitizeDiffDisplayText } from '../../../live-stream/SplitDiffPreview';
-import { FilePreviewSurface } from '../../../shared/FilePreviewSurface';
+import { FilePreviewSurface, inferPreviewKind, readsWholeFileForPreview } from '../../../shared/FilePreviewSurface';
 import { ScreenshotPreview } from '../../../tool-previews/screenshot-preview';
 import { KeyValueGrid } from '../../browserPreviewUtils';
 import { ToolPreviewHeader } from '../../components/ToolPreviewHeader';
@@ -101,7 +101,9 @@ function resolvePreviewImageUrl(candidates: Array<string | undefined>): string |
 
 // p1_file_view
 export const FileViewRequest = memo(
-  ({ args, result, _meta, employeeId, sessionId }: ToolRequestProps) => {
+  ({
+    args, result, _meta, employeeId, sessionId, awaitingApproval = false,
+  }: ToolRequestProps & { awaitingApproval?: boolean }) => {
     const filePath =
       typeof args.path === 'string'
         ? args.path
@@ -178,7 +180,11 @@ export const FileViewRequest = memo(
     return (
       <FileActionRequest title="Viewing file" path={filePath}>
         {metadataRows.length > 0 ? <KeyValueGrid rows={metadataRows} /> : null}
-        <FilePreviewSurface filePath={filePath} sourceUrl={previewUrl} mimeType={previewMimeType} />
+        {/* These previews download the whole file, and the response shows its content anyway.
+            An approval has no response, and the person needs to see what they allow. */}
+        {!awaitingApproval && readsWholeFileForPreview(inferPreviewKind(filePath, previewMimeType)) ? null : (
+          <FilePreviewSurface filePath={filePath} sourceUrl={previewUrl} mimeType={previewMimeType} />
+        )}
       </FileActionRequest>
     );
   }

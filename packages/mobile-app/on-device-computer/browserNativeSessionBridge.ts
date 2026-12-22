@@ -64,11 +64,13 @@ const BROWSER_ACCOUNT_BOOTSTRAP_SOURCE = String.raw`function(config) {
     clearTimeout(entry.timer); pending.delete(id);
     if (error) entry.reject(error); else entry.resolve(result);
   }
-  function rpc(message) {
+  function rpc(message, characters = 0) {
     return new Promise((resolve, reject) => {
       const id = 'browser-' + (++sequence);
       message.id = id;
-      const timer = setTimeout(() => finish(id, new Error('Native session request timed out')), 15000);
+      const timer = setTimeout(() => finish(id, new Error('Native session request timed out')),
+        // Native works on large bodies in slices and allows itself the same time.
+        Math.max(15000, 10000 + characters * 0.03));
       pending.set(id, { resolve, reject, timer });
       try { post(message); }
       catch { finish(id, new Error('Native session unavailable')); }
@@ -92,7 +94,7 @@ const BROWSER_ACCOUNT_BOOTSTRAP_SOURCE = String.raw`function(config) {
       deviceId: w.__AGLIT_REMOTE_DEVICE_ID__ || w.__AGLIT_REMOTE_SESSION_DEVICE_ID__,
       sessionId: w.__AGLIT_REMOTE_SESSION_ID__ || w.__AGLIT_RESTORED_REMOTE_SESSION_ID__ || null };
     for (const key of ['payload', 'envelope', 'dataBase64', 'keyHandle']) if (request[key] !== undefined) message[key] = request[key];
-    return rpc(message);
+    return rpc(message, JSON.stringify(message).length);
   };
   function hello() {
     post({ type: 'browserAccountHello' });
@@ -326,7 +328,7 @@ export function createBrowserNativeSessionBridge(options: Options) {
               verifiedAccountId: options.accountId,
             })) throw new Error('Native browser bootstrap changed');
             result = true;
-          } else result = crypto.request(message as MobileNativeCryptoRequest);
+          } else result = await crypto.request(message as MobileNativeCryptoRequest);
         } catch { error = 'Native device session unavailable; verify this computer in Aglit'; }
         sameDocument();
         if (message.type === 'requestRemoteSessionMaterial') return 'if(window.__AGLIT_BROWSER_NATIVE_DOCUMENT__===' +
