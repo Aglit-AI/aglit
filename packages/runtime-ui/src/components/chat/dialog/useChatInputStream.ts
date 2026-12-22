@@ -23,7 +23,7 @@ import { resolveInvocationEmployeeId, resolveSessionActionEmployeeId } from './r
 import { resolveSessionActionDeviceId } from './resolveSessionActionDeviceId';
 import { streamSessionProviderInvocation } from './streamSessionProviderInvocation';
 import { resolveRuntimeChatConversation } from './runtimeChatResponse';
-import { notifyChatSendFailure } from '../shared/chatSendFailure';
+import { classifySendRefusal, notifyChatSendFailure, SEND_REFUSED_BY_ROLE_REASON } from '../shared/chatSendFailure';
 
 // A send that fails in transport (dropped connection, network change, release swap,
 // busy gateway) is re-posted with the same message ID. The owning device recognizes
@@ -538,6 +538,22 @@ export const useChatInputStream = (
           console.error('❌ Failed to initialise session', error);
           setLoading(false);
           isSendingRef.current = false;
+          // A team Viewer's send from a chat they can read is refused here when it has to
+          // start a session first (POST /chats/init). The answer is the fixed 403 wording,
+          // which blames the connection; a readable chat means sign-in works, so name the role.
+          const refusal = classifySendRefusal(error);
+          const readableSessionId = activeSessionId ?? forkedFromSessionId ?? null;
+          if (refusal.byRole && readableSessionId) {
+            console.warn('[ChatDialogController] The computer refused a chat message', {
+              status: refusal.status,
+              code: refusal.code,
+              sessionId: readableSessionId,
+              employeeId: employeeId ?? null,
+              deviceId: invocationDeviceId ?? deviceId ?? null,
+            });
+            reportDeliveryFailure({ reason: SEND_REFUSED_BY_ROLE_REASON, sessionId: readableSessionId });
+            return;
+          }
           reportDeliveryFailure({
             reason: error instanceof Error && error.message ? error.message : 'The chat could not be started.',
           });
@@ -1036,19 +1052,19 @@ export const useChatInputStream = (
                     }
                   : previous
               );
-              const refusedStatus = error instanceof ProviderInvocationHttpError ? error.status : null;
+              const refusal = classifySendRefusal(error);
               console.warn('[ChatDialogController] The computer refused a chat message', {
-                status: refusedStatus,
-                code: (error as { code?: unknown } | null)?.code ?? null,
+                status: refusal.status,
+                code: refusal.code ?? (error as { code?: unknown } | null)?.code ?? null,
                 sessionId: resolvedSessionId,
                 employeeId: normalizedInvocationEmployeeId,
                 deviceId: invocationDeviceId ?? null,
               });
               reportDeliveryFailure({
-                // A remote refusal carries only its status line ("REST API error: 403 Forbidden").
-                // A chat that can be read but not written is usually a role limit.
-                reason: refusedStatus === 403 && /^REST API error: 403(?: Forbidden)?\s*$/i.test((error as Error).message)
-                  ? 'This computer refused your message. Your team role may not allow sending messages.'
+                // A remote refusal carries only its status line ("REST API error: 403 Forbidden")
+                // or the fixed 403 code. A chat that can be read but not written is a role limit.
+                reason: refusal.byRole
+                  ? SEND_REFUSED_BY_ROLE_REASON
                   : error instanceof Error && error.message ? error.message
                   : 'The computer rejected the message.',
                 sessionId: resolvedSessionId,

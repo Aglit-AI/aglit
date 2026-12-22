@@ -806,35 +806,60 @@ const lastRemoteRefusalLogAt = new Map<string, number>();
 
 /**
  * A viewer only learns that its request was refused, so the computer keeps the reason.
- * Logs fixed error codes and the route, never identities, tokens or request bodies.
+ * Logs fixed error codes, the route, the restricted team role and the refused tool action
+ * name, never identities, tokens or other request content.
  */
 const logRemoteRefusals = (req: RemoteAccessRequest, res: Response): void => {
   const refusal = res as Response & { aglitRefusalLogged?: boolean };
   if (refusal.aglitRefusalLogged) return;
   refusal.aglitRefusalLogged = true;
   let reason = '';
-  const sendJson = res.json.bind(res);
-  res.json = (body?: unknown) => {
-    if ((res.statusCode === 401 || res.statusCode === 403) && body && typeof body === 'object') {
-      const { error, code, reason: detail } = body as Record<string, unknown>;
-      reason = [error, code, detail]
-        .filter((value): value is string => typeof value === 'string' && !value.includes('@'))
-        .join(' / ')
-        .slice(0, 200);
-    }
-    return sendJson(body);
-  };
+  // The encrypted channel is installed after this and replaces res.json with a writer that
+  // seals the body, so a wrapper placed here once only ever saw ciphertext ('not given').
+  // Keep reading the handler's own body however many writers are assigned later; the first
+  // refusal body is the plain one, and the sealed copy that follows carries no reason.
+  let writeJson: Response['json'] = res.json;
+  Object.defineProperty(res, 'json', {
+    configurable: true,
+    enumerable: true,
+    get: () => {
+      const current = writeJson;
+      return ((body?: unknown) => {
+        if (!reason && (res.statusCode === 401 || res.statusCode === 403) && body && typeof body === 'object') {
+          const { error, code, reason: detail } = body as Record<string, unknown>;
+          reason = [error, code, detail]
+            .filter((value): value is string => typeof value === 'string' && !value.includes('@'))
+            .join(' / ')
+            .slice(0, 200);
+        }
+        return current.call(res, body);
+      }) as Response['json'];
+    },
+    set: (next: Response['json']) => { writeJson = next; },
+  });
   res.once('finish', () => {
     if (res.statusCode !== 401 && res.statusCode !== 403) return;
     const route = (req.originalUrl || req.path || '').split('?')[0]
       .replace(/[^/]*(?:[0-9a-f]{12,}|@|%40)[^/]*/gi, ':id').slice(0, 160);
-    const key = `${res.statusCode} ${req.method} ${route} ${reason}`;
+    // A watch-only or delegating teammate is limited to read tools. Name the role and the
+    // refused tool action (fixed identifiers only), so the rule that refused it is on record.
+    const detail: { teamRole?: string; tool?: string } = {};
+    const teamRole = (req as unknown as { restrictedTeamRole?: unknown }).restrictedTeamRole;
+    if (typeof teamRole === 'string' && /^[a-z_]{1,32}$/.test(teamRole)) detail.teamRole = teamRole;
+    if (req.method === 'POST' && /\/tools\/execute\/?$/.test(route)) {
+      const params = (req.body as { params?: { name?: unknown; arguments?: unknown } } | undefined)?.params;
+      const action = (params?.arguments as { action?: unknown } | undefined)?.action;
+      const fixed = (value: unknown) => typeof value === 'string' && /^[a-z0-9_]{1,64}$/i.test(value) ? value : null;
+      const name = fixed(params?.name);
+      if (name) detail.tool = fixed(action) ? `${name}.${fixed(action)}` : name;
+    }
+    const key = `${res.statusCode} ${req.method} ${route} ${reason} ${detail.teamRole ?? ''} ${detail.tool ?? ''}`;
     const now = Date.now();
     if (now - (lastRemoteRefusalLogAt.get(key) ?? 0) < REMOTE_REFUSAL_LOG_INTERVAL_MS) return;
     if (lastRemoteRefusalLogAt.size >= 200) lastRemoteRefusalLogAt.clear();
     lastRemoteRefusalLogAt.set(key, now);
     console.warn('[RemoteAccessSec] Remote request refused', {
-      status: res.statusCode, method: req.method, route, reason: reason || 'not given',
+      status: res.statusCode, method: req.method, route, reason: reason || 'not given', ...detail,
     });
   });
 };

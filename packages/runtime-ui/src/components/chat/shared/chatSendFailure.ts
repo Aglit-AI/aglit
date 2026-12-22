@@ -12,6 +12,32 @@ export type ChatSendFailureIds = {
 };
 type Listener = (reason: string) => void;
 
+/** Shown when a computer lets this person read a chat but refuses their message. */
+export const SEND_REFUSED_BY_ROLE_REASON =
+  'This computer refused your message. Your team role may not allow sending messages.';
+
+const STATUS_LINE_403 = /^REST API error: 403(?: Forbidden)?\s*$/i;
+
+/**
+ * Reads the status and code of a failed send. `byRole` is true only for a plain 403 refusal:
+ * the fixed 'not_authorized' answer, the team role answer, or a bare status line. A 401, a
+ * stale sign-in token (csrf_invalid) and every other code keep their own wording. Callers
+ * use `byRole` only for a chat they could already read, where sign-in is known to work.
+ */
+export function classifySendRefusal(error: unknown): { status: number | null; code: string | null; byRole: boolean } {
+  const record = error && typeof error === 'object'
+    ? (error as { status?: unknown; code?: unknown; body?: unknown; message?: unknown }) : null;
+  const status = typeof record?.status === 'number' ? record.status : null;
+  const body = record?.body && typeof record.body === 'object' ? (record.body as Record<string, unknown>) : null;
+  const code = typeof record?.code === 'string' ? record.code
+    : typeof body?.code === 'string' ? body.code
+    : body?.error === 'team_role_forbidden' ? 'team_role_forbidden'
+    : null;
+  const byRole = status === 403 && (code === 'not_authorized' || code === 'team_role_forbidden' ||
+    (code === null && typeof record?.message === 'string' && STATUS_LINE_403.test(record.message)));
+  return { status, code, byRole };
+}
+
 const listeners = new Map<string, Set<Listener>>();
 
 /** Logs one `[aglit-send-failed]` line. Returns false when no composer is showing that chat. */
