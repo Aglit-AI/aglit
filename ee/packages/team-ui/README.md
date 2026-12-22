@@ -16,7 +16,8 @@ Screens in the shared Console and desktop UI that only mean something once a
 | `register.ts` | The extension object core reads |
 
 The core side is [`packages/runtime-ui/src/edition`](../../../packages/runtime-ui/src/edition/index.ts).
-Vite includes `register.ts` when this folder exists. Without it, Teams shows one
+Vite includes `register.ts` when this folder exists; `InvitationRoute.tsx` there loads
+`TeamInvitationPage.tsx` on its own, because the website uses it too. Without it, Teams shows one
 person's own computers and says that inviting people is not included.
 
 Check it with `pnpm --dir ee/packages/team-ui run type-check`.

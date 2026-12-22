@@ -28,7 +28,6 @@ export type TeamRequestEntry =
 
 /** Screens that only mean something once a second person exists. Implemented in ee/packages/team-ui. */
 export type TeamUiExtension = {
-  InvitationPage: ComponentType<{ teamId: string }>;
   useTeamInvitations: (onAccepted?: () => void) => TeamInvitationsState;
   TeamRequestCard: ComponentType<{
     entry: TeamRequestEntry;
@@ -56,7 +55,7 @@ export type TeamUiExtension = {
   people: TeamPeopleUi;
 };
 
-// The one place in the shared UI that names ee/. Vite resolves this at build
+// This and InvitationRoute.tsx are the only places in the shared UI that name ee/. Vite resolves this at build
 // time: without the folder the list is empty and the UI is the core product.
 const editions = import.meta.glob('../../../../ee/packages/team-ui/src/register.ts', { eager: true, import: 'default' });
 
