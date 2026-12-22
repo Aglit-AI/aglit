@@ -1,3 +1,5 @@
 /install.sh https://unpkg.com/@aglit-ai/cli@latest/bin/install.sh 302
 /install.ps1 https://unpkg.com/@aglit-ai/cli@latest/bin/install.ps1 302
 /skill.md https://unpkg.com/@aglit-ai/cli@latest/src/agent-skill.md 302
+/blog/jepa-world-models /blog/ 301
+/blog/jepa-world-models/ /blog/ 301
