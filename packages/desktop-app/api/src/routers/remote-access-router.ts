@@ -61,6 +61,7 @@ import {
 } from './remote-access-public-auth';
 import { RemoteAccessAssetsServer } from './remote-access-assets-server';
 import { parsePublicBundledAssetPath } from '../utils/public-bundled-asset-path';
+import { withLocalAppAuthorization } from '../services/sdk/local-sdk-authorization';
 import { buildDesktopLiveStreamStartTimeoutResult } from './remote-access-timeouts';
 import {
   isApprovalInRequestedScope,
@@ -1342,10 +1343,14 @@ export function createRemoteAccessRouter(options: { renderBootstrapShell: Reques
   apiRouter.use(createSurfaceApiRouter());
   apiRouter.use(async (req, res, next) => {
     try {
+      if (!getAuthenticatedRemoteChannel(req as RemoteAccessRequest)) {
+        res.status(401).json({ error: 'Encrypted remote session required' });
+        return;
+      }
       const targetUrl = `${getMainServerUrl()}${req.url}`;
       const upstream = await fetch(targetUrl, {
         method: req.method,
-        headers: buildProxyHeaders(req),
+        headers: withLocalAppAuthorization(buildProxyHeaders(req)),
         body: buildProxyBody(req),
       });
       await forwardProxyResponse(upstream, res, req as RemoteAccessRequest);

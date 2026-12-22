@@ -187,6 +187,17 @@ const callLocalHttp = async (
     : new Error(`Local SDK HTTP transport failed: ${String(lastError)}`);
 };
 
+/** The app credential for a request to the local app. Never sent to any other host. */
+export const localAppRequestHeaders = (baseUrl: string): Record<string, string> => {
+  try {
+    const url = new URL(baseUrl);
+    if (url.protocol !== 'http:' || !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)) return {};
+    return { [SDK_HTTP_AUTH_HEADER]: loadIpcConfig(resolveIpcConfigPath()).token.trim() };
+  } catch {
+    return {}; // The local app refuses and logs a request without its credential.
+  }
+};
+
 /** Narrow authenticated read for connected Google Workspace credentials. */
 export const readGoogleWorkspaceToken = async (scopes: string[], email?: string): Promise<unknown> => {
   const query = new URLSearchParams({ scopes: scopes.join(',') });

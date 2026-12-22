@@ -69,7 +69,7 @@ import {
   RemoteAccessService,
 } from './services/remote/remote-access-service';
 import { buildPersistentPublisherSupervisorUrl } from './services/remote/persistent-publisher-supervisor';
-import { getLocalSdkAuthorizationHeaders, hasValidLocalSdkHttpAuthorization } from './services/sdk/local-sdk-authorization';
+import { getLocalSdkAuthorizationHeaders, hasValidLocalSdkHttpAuthorization, withLocalAppAuthorization } from './services/sdk/local-sdk-authorization';
 import { RemoteSessionService } from './services/remote/remote-session-service';
 import { PushNotificationService } from './services/remote/push-notification-service';
 import { PausedToolService } from './runtime/desktop-approvals';
@@ -1393,7 +1393,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
             : undefined
         : undefined;
 
-      const response = await fetch(targetUrl, { method: req.method, headers, body });
+      const response = await fetch(targetUrl, { method: req.method, headers: withLocalAppAuthorization(headers), body });
 
       res.status(response.status);
       response.headers.forEach((value, key) => {
@@ -1935,7 +1935,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
             : undefined
         : undefined;
 
-      const response = await fetch(targetUrl, { method: req.method, headers, body });
+      const response = await fetch(targetUrl, { method: req.method, headers: withLocalAppAuthorization(headers), body });
 
       res.status(response.status);
       response.headers.forEach((value, key) => {
@@ -2323,7 +2323,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
         const response = await fetch(url, {
           method: 'PATCH',
-          headers,
+          headers: withLocalAppAuthorization(headers),
           body: JSON.stringify(req.body ?? {}),
         });
 
@@ -2367,7 +2367,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
         const response = await fetch(url, {
           method: 'GET',
-          headers,
+          headers: withLocalAppAuthorization(headers),
         });
 
         const contentType = response.headers.get('content-type');

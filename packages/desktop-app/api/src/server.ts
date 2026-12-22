@@ -22,10 +22,11 @@ import helmet from 'helmet';
 import { WebSocketServer } from 'ws';
 import http from 'http';
 import { getAllowedLocalAppOrigins } from '@aglit-ai/types';
+import { createLocalApiAuthorization, createLocalRequestGuard } from './middleware/local-api-guard';
 
 import { bootstrapServices, type BootstrapResult } from './bootstrap';
 import { setupCSRFMiddleware } from './middleware/csrf-middleware';
-import { localApiPrefixAuthorization, runtimeApiAuthorization } from './middleware/local-sdk-http-authorization';
+import { runtimeApiAuthorization } from './middleware/local-sdk-http-authorization';
 import { admitLocalSdkVoiceUpgrade } from './middleware/local-sdk-voice-authorization';
 import { BaseRouter } from './utils/base-router';
 import { RouteRegistry } from './utils/route-registry';
@@ -338,6 +339,8 @@ export async function createApp(
     });
   }
 
+  app.use(createLocalRequestGuard('api', getAllowedLocalAppOrigins()));
+
   const DEBUG_LOGS = process.env.DEBUG_LOGS === 'true';
 
   // Request logging middleware
@@ -404,7 +407,6 @@ export async function createApp(
           'http://localhost:3000',
           'http://127.0.0.1:3000',
           ...getAllowedLocalAppOrigins(),
-          'https://playground.ai.cloudflare.com',
         ])
       ),
       credentials: true,
@@ -429,7 +431,8 @@ export async function createApp(
 
   // OpenAPI security declarations are enforced globally before any runtime router.
   app.use(runtimeApiAuthorization);
-  app.use(localApiPrefixAuthorization);
+  // Every other local route needs a credential, declared or not.
+  app.use(createLocalApiAuthorization('api'));
   app.use('/', createCustomerGuestConsoleRouter());
 
   // CSRF middleware

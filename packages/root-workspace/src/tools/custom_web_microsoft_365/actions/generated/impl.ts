@@ -1,4 +1,5 @@
 import { runTool, sleep, unwrapToolResult } from '../../../web-sdk';
+import { localAppRequestHeaders } from '../../../shared-runtime/runtime';
 import type { GeneratedActionContext, GeneratedActionResult } from './types';
 import {
   MICROSOFT_LOGIN_URL,
@@ -122,7 +123,7 @@ class MicrosoftAuthExperience {
       try {
         const response = await fetch(`${baseUrl}/user/oauth/microsoft/start`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', ...localAppRequestHeaders(baseUrl) },
           body: JSON.stringify({}),
         });
         const payload = (await response.json().catch(() => ({}))) as Record<string, unknown>;

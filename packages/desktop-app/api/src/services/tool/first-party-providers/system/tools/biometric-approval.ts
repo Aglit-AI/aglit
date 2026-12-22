@@ -1,4 +1,5 @@
 import { getFetch } from '../../../../../utils/fetch';
+import { readLocalSdkAuthorizationToken } from '../../../../sdk/local-sdk-authorization';
 
 /**
  * Set only by the tool dispatcher, on a request from the app window's own renderer
@@ -48,12 +49,15 @@ const attemptElectronPrompt = async (reason: string): Promise<boolean> => {
 };
 
 const attemptBridgePrompt = async (reason: string): Promise<boolean> => {
-  const port = process.env.ELECTRON_BRIDGE_PORT || '49120';
+  const port = process.env.ELECTRON_BRIDGE_PORT || '49121';
   const fetch = await getFetch();
   try {
     const response = await fetch(`http://127.0.0.1:${port}/bridge/touch-id`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'x-aglit-bridge-token': readLocalSdkAuthorizationToken() ?? '',
+      },
       body: JSON.stringify({ reason }),
     });
     if (!response.ok) {

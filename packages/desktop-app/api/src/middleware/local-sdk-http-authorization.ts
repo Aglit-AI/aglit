@@ -37,32 +37,6 @@ const isRespelledDeclaredRoute = (method: string, path: string): boolean => {
   return declaredRouteSpellings.some(route => route.method === method && route.pattern.test(localPath));
 };
 
-// The local HTTP API serves settings, security sessions, tool files and account state under
-// these prefixes, mostly on routes the OpenAPI does not declare (runtimeApiAuthorization passes
-// those through). The runtime supervisor already demands the local SDK credential for the same
-// prefixes on its stable port (requiresLocalSdkAuthorization); a generation's own port and
-// unsupervised Dev must not answer them without it. The app window uses IPC, never this path.
-const LOCAL_SDK_PREFIXES = /^\/(?:system|user|agents|api\/agents)(?:\/|$)/i;
-// Browser redirects carry no credential; their OAuth state is the check.
-const BROWSER_OAUTH_PATHS = /^\/user\/oauth\/[^/]+\/(?:authorize|callback)\/*$/i;
-
-/** Mount on the local API servers only, after runtimeApiAuthorization. Not the remote server. */
-export const localApiPrefixAuthorization = (req: Request, res: Response, next: NextFunction): void => {
-  if (req.method.toUpperCase() === 'OPTIONS' || isAuthenticatedLocalSdkRequest(req) ||
-      !LOCAL_SDK_PREFIXES.test(req.path) || BROWSER_OAUTH_PATHS.test(req.path)) {
-    next();
-    return;
-  }
-  if (!hasValidLocalSdkHttpAuthorization(req.headers)) {
-    console.warn('[LocalSDK] Refused an unauthenticated local API request', { method: req.method, path: req.path });
-    res.status(401).json({ error: 'local_sdk_unauthorized' });
-    return;
-  }
-  // Only a presence check. Do not mark the request: handlers that grant SDK-operator powers
-  // keep relying on runtimeApiAuthorization's scoped admission for declared routes.
-  next();
-};
-
 /** Enforces OpenAPI-declared runtime security schemes before any matching route handler. */
 export const runtimeApiAuthorization = (req: Request, res: Response, next: NextFunction): void => {
   const context = req.path.startsWith(REMOTE_ACCESS_API_PREFIX) ? 'remote' : undefined;

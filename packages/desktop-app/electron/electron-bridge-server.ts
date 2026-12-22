@@ -5,6 +5,9 @@
  * This runs inside the Electron main process and exposes native features
  * that the standalone API server can call via HTTP.
  *
+ * Every route except /bridge/health requires the local app credential in
+ * x-aglit-bridge-token, and the server answers only loopback hosts.
+ *
  * Endpoints:
  * - POST /bridge/notification - Show native notification
  * - POST /bridge/dialog - Show native dialog
@@ -26,6 +29,10 @@ import {
   parsePersistentPublisherOrchestrationRequest,
   type PersistentPublisherOrchestrationRequest,
 } from '../api/src/services/remote/persistent-publisher-orchestrator';
+import { getLocalRequestRefusal, logLocalRequestRefusal } from '../api/src/middleware/local-api-guard';
+
+// Links the app may hand to the operating system.
+const EXTERNAL_URL_PROTOCOLS = new Set(['http:', 'https:', 'mailto:']);
 
 // Use 49121 to avoid conflict with Remote Access Server (49118), Remote Chat Server (49119),
 // and Remote Webhook Server (49120).
@@ -76,11 +83,8 @@ export async function startElectronBridgeServer(
   const orchestratePersistentPublisher = options.orchestratePersistentPublisher;
   const executeJsBridgeEnabled =
     !app.isPackaged || (process.env.AGLIT_ENABLE_EXECUTE_JS_BRIDGE || '').trim() === '1';
-  const executeJsBridgeToken = (process.env.AGLIT_ELECTRON_BRIDGE_TOKEN || '').trim();
 
   const bridgeApp = express();
-  bridgeApp.use(express.json());
-
   const hasValidLocalBridgeToken = (req: Request): boolean => {
     const expected = options.getLocalBridgeToken?.()?.trim() || '';
     const received = String(req.headers['x-aglit-bridge-token'] || '').trim();
@@ -92,6 +96,24 @@ export async function startElectronBridgeServer(
       timingSafeEqual(expectedBuffer, receivedBuffer)
     );
   };
+
+  bridgeApp.use((req: Request, res: Response, next) => {
+    // Only local processes call this server, so a request from any web page is refused.
+    const refusal = getLocalRequestRefusal(req, req.path) ?? (req.headers.origin ? 'foreign_origin' : null);
+    if (refusal) {
+      logLocalRequestRefusal('bridge', req, req.path, refusal);
+      res.status(403).json({ success: false, error: refusal });
+      return;
+    }
+    const isHealth = ['GET', 'HEAD'].includes(req.method) && req.path === '/bridge/health';
+    if (!isHealth && !hasValidLocalBridgeToken(req)) {
+      logLocalRequestRefusal('bridge', req, req.path, 'credential_required');
+      res.status(401).json({ success: false, error: 'Unauthorized' });
+      return;
+    }
+    next();
+  });
+  bridgeApp.use(express.json());
 
   // Health check
   bridgeApp.get('/bridge/health', (req: Request, res: Response) => {
@@ -109,10 +131,6 @@ export async function startElectronBridgeServer(
   bridgeApp.post(
     '/bridge/persistent-publisher/orchestrate',
     async (req: Request, res: Response) => {
-      if (!hasValidLocalBridgeToken(req)) {
-        res.status(401).json({ success: false, error: 'Unauthorized' });
-        return;
-      }
       if (!orchestratePersistentPublisher) {
         res.status(503).json({ success: false, error: 'Publisher lifecycle unavailable' });
         return;
@@ -407,8 +425,14 @@ export async function startElectronBridgeServer(
   // Open external URL
   bridgeApp.post('/bridge/open-external', async (req: Request, res: Response) => {
     try {
-      const { url } = req.body;
-      await shell.openExternal(url);
+      let target: URL | null = null;
+      try { target = new URL(String(req.body?.url ?? '')); } catch { /* Refused below. */ }
+      if (!target || !EXTERNAL_URL_PROTOCOLS.has(target.protocol)) {
+        logLocalRequestRefusal('bridge', req, req.path, 'unsupported_url_protocol');
+        res.status(400).json({ success: false, error: 'Only http, https and mailto links can be opened' });
+        return;
+      }
+      await shell.openExternal(target.href);
       res.json({ success: true });
     } catch (error: any) {
       res.status(500).json({
@@ -516,16 +540,6 @@ export async function startElectronBridgeServer(
         success: false,
         error: 'execute-js bridge is disabled in packaged builds',
       });
-    }
-
-    if (executeJsBridgeToken) {
-      const requestToken = String(req.headers['x-aglit-bridge-token'] || '').trim();
-      if (!requestToken || requestToken !== executeJsBridgeToken) {
-        return res.status(401).json({
-          success: false,
-          error: 'Invalid bridge token',
-        });
-      }
     }
 
     try {

@@ -23,7 +23,8 @@ import { openComputerUseSetupTerminal } from './computer-use-setup-terminal';
 import { executeComputerUseControl, COMPUTER_USE_CONTROL_PATH } from '../api/src/services/sdk/computer-use-control';
 import { configureSourceDevelopmentSdkOperator, isSourceDevelopmentSdkRuntime } from '../api/source-development-sdk-operator';
 import { mountSourceDevelopmentModelCatalog } from '../api/source-development-model-catalog';
-import { localApiPrefixAuthorization, runtimeApiAuthorization } from '../api/src/middleware/local-sdk-http-authorization';
+import { runtimeApiAuthorization } from '../api/src/middleware/local-sdk-http-authorization';
+import { createLocalApiAuthorization, createLocalRequestGuard } from '../api/src/middleware/local-api-guard';
 import { admitLocalSdkVoiceUpgrade } from '../api/src/middleware/local-sdk-voice-authorization';
 import { createCustomerGuestConsoleRouter } from '../api/src/routers/customer-guest-console-router';
 import { isProviderMediaFanoutEnabled } from '../shared/remote-media/remote-media-transport-policy';
@@ -56,7 +57,7 @@ import {
 } from './local-mac-guest';
 import { exec, execFile, spawn, spawnSync } from 'child_process';
 import { matchRoute as matchTerminalControlRoute, RUNTIME_API_ROUTE_DEFS } from '@aglit-ai/types';
-import { getLocalSdkAuthorizationHeaders, hasValidLocalSdkHttpAuthorization, markAuthenticatedLocalSdkRequest } from '../api/src/services/sdk/local-sdk-authorization';
+import { getLocalAppAuthorizationHeaders, getLocalSdkAuthorizationHeaders, hasValidLocalSdkHttpAuthorization, LOCAL_APP_AUTHORIZATION_HEADER, markAuthenticatedLocalSdkRequest } from '../api/src/services/sdk/local-sdk-authorization';
 import { randomBytes, randomInt, randomUUID } from 'crypto';
 import * as dotenv from 'dotenv';
 import dns from 'dns';
@@ -5656,6 +5657,7 @@ const activateEmergencyKillSwitchFromTray = async (): Promise<void> => {
     const port = getServerPortNumber();
     const response = await fetch(`http://localhost:${port}/system/emergency-kill-switch`, {
       method: 'POST',
+      headers: getLocalSdkAuthorizationHeaders(),
     });
     if (!response.ok) {
       const errorBody = await response.text().catch(() => '');
@@ -8350,7 +8352,20 @@ async function initializeServices() {
       const helmet = require('helmet');
 
       expressApp = express();
+      // The desktop window in Dev loads from 127.0.0.1 or the Vite dev server, a different
+      // origin from this API. It is listed here; shared routers no longer echo any origin.
+      const desktopWindowOrigins = [
+        `http://127.0.0.1:${process.env.VITE_DESKTOP_APP_PORT || '5174'}`,
+        `http://127.0.0.1:${process.env.VITE_APP_PORT || '6173'}`,
+        `http://${process.env.VITE_DESKTOP_APP_HOST || '127.0.0.1'}:${process.env.VITE_DESKTOP_APP_PORT || '5174'}`,
+        process.env.VITE_DEV_SERVER_URL,
+      ].flatMap(value => {
+        try { return value ? [new URL(value).origin] : []; } catch { return []; }
+      });
+      expressApp.use(createLocalRequestGuard('desktop', desktopWindowOrigins));
       expressApp.use(customerVmHostHttpBoundary);
+      // Bundled interface files, the only content served without a credential.
+      let publicUi: any = null;
       // A page load of a client route (/chats, /tasks, ...) is a document request, not an
       // API call. Serve the renderer before API routing: /chats also names the "list chats"
       // API, so reloading a chat page returned {"error":"local_sdk_unauthorized"}. Only the
@@ -8512,16 +8527,6 @@ async function initializeServices() {
       console.log(
         `🔧 [CORS] Configuring CORS for web app on port: ${webAppPort} (from env: ${process.env.VITE_APP_PORT})`
       );
-      // The desktop window in Dev loads from 127.0.0.1 or the Vite dev server, a different
-      // origin from this API. It is listed here; shared routers no longer echo any origin.
-      const desktopWindowOrigins = [
-        `http://127.0.0.1:${desktopAppPort}`,
-        `http://127.0.0.1:${webAppPort}`,
-        `http://${process.env.VITE_DESKTOP_APP_HOST || '127.0.0.1'}:${desktopAppPort}`,
-        process.env.VITE_DEV_SERVER_URL,
-      ].flatMap(value => {
-        try { return value ? [new URL(value).origin] : []; } catch { return []; }
-      });
       expressApp.use(
         cors({
           origin: [
@@ -8532,7 +8537,6 @@ async function initializeServices() {
             'http://localhost:6173', // Explicit fallback for web app
             'http://localhost:5173', // Landing page
             'http://localhost:3000',
-            'https://playground.ai.cloudflare.com',
           ],
           credentials: true,
         })
@@ -8547,8 +8551,8 @@ async function initializeServices() {
       expressApp.use(express.urlencoded({ extended: true, limit: '50mb' }));
       // Match standalone guest admission before all local HTTP routers. IPC remains separate.
       expressApp.use(runtimeApiAuthorization);
-      // Settings, security and account routes need the local SDK credential, declared or not.
-      expressApp.use(localApiPrefixAuthorization);
+      // Every other local route needs a credential, declared or not.
+      expressApp.use(createLocalApiAuthorization('desktop', () => publicUi));
       expressApp.use('/', createCustomerGuestConsoleRouter());
 
       // Log request bodies for POST/PUT requests (after body parsing) - only in debug mode
@@ -9279,6 +9283,9 @@ async function initializeServices() {
       // CSS/JS must not enter the private session-asset authorization middleware.
       const customerDevelopmentRenderer=mountCustomerDevelopmentRenderer(expressApp);
       mountDesktopBundledAssets(expressApp, resolveDesktopDistDir(), app?.isPackaged === true);
+      const bundledUi = express.Router();
+      mountCustomerDevelopmentRenderer(bundledUi);
+      mountDesktopBundledAssets(bundledUi, resolveDesktopDistDir(), app?.isPackaged === true);
       validateAndMountRouter('/assets', privateAssetsRouter, 'Private Assets');
       validateAndMountRouter('/session-assets', sessionAssetsRouter, 'Session Assets');
       validateAndMountRouter(
@@ -9621,7 +9628,7 @@ async function initializeServices() {
       const distDir = resolveDesktopDistDir();
       console.log(`📁 [STATIC] Serving static assets from: ${distDir}`);
 
-      expressApp.get('/remote-desktop-host', (_req: any, res: any, next: any) => {
+      const serveRemoteDesktopHostPage = (_req: any, res: any, next: any) => {
         const indexPath = path.join(resolveDesktopDistDir(), 'index.html');
         try {
           if (fs.existsSync(indexPath)) {
@@ -9633,7 +9640,9 @@ async function initializeServices() {
           console.warn('[RemoteDesktopWebRtc] Failed to serve isolated host page:', error);
         }
         next();
-      });
+      };
+      expressApp.get('/remote-desktop-host', serveRemoteDesktopHostPage);
+      bundledUi.get('/remote-desktop-host', serveRemoteDesktopHostPage);
 
       // In packaged app, serve from the unpacked directory FIRST for large binary files (VRM, FBX models)
       // These are extracted via asarUnpack in electron-builder config to avoid streaming issues with asar
@@ -9641,25 +9650,7 @@ async function initializeServices() {
       if (app?.isPackaged && distDir.includes('.asar')) {
         const unpackedDistDir = distDir.replace('.asar', '.asar.unpacked');
         console.log(`📁 [STATIC] Serving unpacked assets (priority) from: ${unpackedDistDir}`);
-        expressApp.use(
-          '/',
-          express.static(unpackedDistDir, {
-            maxAge: 0,
-            setHeaders: (res: any) => {
-              res.set('Access-Control-Allow-Origin', '*');
-              res.set('Access-Control-Allow-Methods', 'GET');
-              res.set('Access-Control-Allow-Headers', 'Content-Type');
-              res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
-              res.set('Pragma', 'no-cache');
-            },
-          })
-        );
-      }
-
-      // Serve from the main dist directory (inside asar for packaged app)
-      expressApp.use(
-        '/',
-        express.static(distDir, {
+        const unpackedUiFiles = express.static(unpackedDistDir, {
           maxAge: 0,
           setHeaders: (res: any) => {
             res.set('Access-Control-Allow-Origin', '*');
@@ -9668,8 +9659,25 @@ async function initializeServices() {
             res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
             res.set('Pragma', 'no-cache');
           },
-        })
-      );
+        });
+        expressApp.use('/', unpackedUiFiles);
+        bundledUi.use('/', unpackedUiFiles);
+      }
+
+      // Serve from the main dist directory (inside asar for packaged app)
+      const uiFiles = express.static(distDir, {
+        maxAge: 0,
+        setHeaders: (res: any) => {
+          res.set('Access-Control-Allow-Origin', '*');
+          res.set('Access-Control-Allow-Methods', 'GET');
+          res.set('Access-Control-Allow-Headers', 'Content-Type');
+          res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+          res.set('Pragma', 'no-cache');
+        },
+      });
+      expressApp.use('/', uiFiles);
+      bundledUi.use('/', uiFiles);
+      publicUi = bundledUi;
 
       const serveRendererIndex = (req: any, res: any, next: any) => {
         if(customerDevelopmentRenderer){void customerDevelopmentRenderer(req,res);return;}
@@ -11987,6 +11995,20 @@ if (shouldRunRuntimeSupervisor) {
               Object.assign(details.requestHeaders, getLocalSdkAuthorizationHeaders());
             }
           }
+          // The app's own window identifies itself on its other local requests. Page content
+          // can neither read nor choose this value.
+          const localApiTarget = ['http:', 'ws:'].includes(target.protocol) &&
+            ((['127.0.0.1', 'localhost'].includes(target.hostname) && target.port === String(port)) ||
+              target.origin === devApiOrigin);
+          for (const key of Object.keys(details.requestHeaders)) {
+            if (key.toLowerCase() === LOCAL_APP_AUTHORIZATION_HEADER) delete details.requestHeaders[key];
+          }
+          if (localApiTarget && !target.username && !target.password) {
+            const contents = require('electron').webContents.fromId(details.webContentsId);
+            if (isOwnedLocalProductFrame(contents, details.frame) || isOriginalCaptureHostFrame(contents, details.frame)) {
+              Object.assign(details.requestHeaders, getLocalAppAuthorizationHeaders());
+            }
+          }
         } catch {
           // No credential is injected when the owned frame or local runtime is unavailable.
         }
@@ -12986,7 +13008,7 @@ async function handleDeepLink(url: string): Promise<void> {
         const serverPort = process.env.SERVER_PORT || '49117';
         const response = await fetch(`http://localhost:${serverPort}/oauth/apple/callback`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', ...getLocalAppAuthorizationHeaders() },
           body: JSON.stringify({
             idToken: appleIdToken,
             authorizationCode: appleCode || undefined,

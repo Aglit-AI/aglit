@@ -1,4 +1,5 @@
 import { readCustomerModelCatalog } from '../provider/customer-model-catalog';
+import { getLocalAppAuthorizationHeaders } from '../sdk/local-sdk-authorization';
 import { normalizeCodexCompatibleModel } from '../provider/codex-model-compat';
 import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { prepareNativeHistoryExecutionHome, prepareNativeSessionHistory, persistNativeSessionHistory } from '../provider/codex-session-history';
@@ -4313,6 +4314,7 @@ export async function invokeSessionHidden(
             'Content-Type': 'application/json',
             Accept: 'text/event-stream',
             [INTERNAL_PROVIDER_DISPATCH_HEADER]: dispatchTicket,
+            ...getLocalAppAuthorizationHeaders(),
           },
           body: JSON.stringify(requestBody),
         }
@@ -4582,6 +4584,7 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
             'Content-Type': 'application/json',
             Accept: 'text/event-stream',
             [INTERNAL_PROVIDER_DISPATCH_HEADER]: dispatchTicket,
+            ...getLocalAppAuthorizationHeaders(),
             ...(resolvedUserToken ? { 'x-aglit-user-token': resolvedUserToken } : {}),
           },
           dispatcher: INTERNAL_FETCH_DISPATCHER,

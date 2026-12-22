@@ -11,6 +11,7 @@
  * Optional:
  *   --bridgePort 49221
  *   --host 127.0.0.1
+ *   --sdkConfig <userData>/ipc/sdk-ipc.json   (defaults to AGLIT_SDK_IPC_CONFIG_PATH, then the installed app)
  */
 
 const DEFAULT_HOST = process.env.ELECTRON_BRIDGE_HOST || '127.0.0.1';
@@ -54,6 +55,17 @@ function parseDeepLink(deepLink) {
 
   const sessionId = decodeURIComponent((rawSessionId || '').trim());
   return { employeeId, sessionId, mode };
+}
+
+// The bridge requires the local app credential of the app that owns the port.
+async function readBridgeHeaders(args) {
+  const { resolveLocalSdkConfigPath } = await import('@aglit-ai/sdk');
+  const configPath = resolveLocalSdkConfigPath(
+    typeof args.sdkConfig === 'string' ? args.sdkConfig : undefined
+  );
+  const { readFileSync } = await import('node:fs');
+  const { token } = JSON.parse(readFileSync(configPath, 'utf8'));
+  return { 'content-type': 'application/json', 'x-aglit-bridge-token': token };
 }
 
 async function main() {
@@ -113,6 +125,7 @@ async function main() {
     process.exit(1);
   }
 
+  const bridgeHeaders = await readBridgeHeaders(args);
   const openChatPayload = {
     employeeId,
     sessionId,
@@ -123,7 +136,7 @@ async function main() {
 
   const { res: openChatRes } = await tryFetch('/bridge/open-chat', {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: bridgeHeaders,
     body: JSON.stringify(openChatPayload),
   });
 
@@ -158,7 +171,7 @@ async function main() {
 
   const { res } = await tryFetch('/bridge/execute-js', {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: bridgeHeaders,
     body: JSON.stringify({ code, timeout: 30000, targetWindow: 'main' }),
   });
 

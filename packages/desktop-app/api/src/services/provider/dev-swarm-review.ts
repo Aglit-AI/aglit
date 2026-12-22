@@ -16,7 +16,7 @@ const isMergeCommit = (commit: Commit) => (commit.parents?.length ?? 0) > 1;
 type File = { filename: string; additions: number; deletions: number; patch?: string };
 type RangeComparison = { merge_base_commit: { sha: string }; files: File[] };
 type SwarmComparison = RangeComparison & { commits: Commit[]; total_commits: number };
-type Comment = { id: number; body?: string };
+type Comment = { id: number; body?: string; author_association?: string };
 type Proof = { title: string; url: string; kind: 'image' | 'video' | 'audio' | 'artifact' };
 type Evidence = { chat_url?: string; comment_url: string; proofs: Proof[] };
 type GuideChapter = {
@@ -289,9 +289,14 @@ function httpsUrl(value: unknown): URL | undefined {
   } catch { /* Ignore malformed comment metadata. */ }
 }
 
+// Proof is recorded by people who can write to the repository. Agents post from their
+// team member's account, so they carry the same association.
+const proofAuthors = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
+
 function readEvidence(comments: Comment[], prUrl: string) {
   const evidence = new Map<string, Evidence>();
   for (const comment of comments) {
+    if (!proofAuthors.has(comment.author_association ?? '')) continue;
     for (const match of (comment.body ?? '').matchAll(/<!-- aglit-todo-proof (\{[^\r\n]{1,12000}\}) -->/g)) {
       try {
         const item = JSON.parse(match[1]);
