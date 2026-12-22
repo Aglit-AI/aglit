@@ -1766,10 +1766,11 @@ export class AuthorizationService {
     if (!signedSession) {
       return null;
     }
-    // Only the full default check is held, and only within one device-channel socket.
+    // Only the full default check is held, and only within one Staging/Dev channel socket.
+    const environment = this.passkeyEnv?.ENVIRONMENT;
     const holdable = !options.allowUnverifiedPasskey && !options.readPasskeyPolicy;
     if (holdable) {
-      const held = heldChannelSession<AuthSession>(sessionId);
+      const held = heldChannelSession<AuthSession>(environment, sessionId);
       if (held) {
         if (this.sessionTiming) this.sessionTiming.held = 1;
         return { ...held };
@@ -1805,7 +1806,7 @@ export class AuthorizationService {
         return null;
       }
       if (!options.allowUnverifiedPasskey) await this.observeSession(signedSession);
-      if (holdable) holdChannelSession(sessionId, signedSession);
+      if (holdable) holdChannelSession(environment, sessionId, signedSession);
       return signedSession;
     }
     const observation = this.passkeyEnv && !options.allowUnverifiedPasskey && this.sessionActivity ? {
@@ -1845,11 +1846,11 @@ export class AuthorizationService {
     );
     if (cachedSigned) {
       logAuthorizationKvMetric('isolate');
-      if (holdable) holdChannelSession(sessionId, signedSession);
+      if (holdable) holdChannelSession(environment, sessionId, signedSession);
       return signedSession;
     }
     cacheSessionValidation(this.sessions, signedSession);
-    if (holdable) holdChannelSession(sessionId, signedSession);
+    if (holdable) holdChannelSession(environment, sessionId, signedSession);
     return signedSession;
   }
 

@@ -1,5 +1,4 @@
 import type { NotificationEventEnv } from './notification-event-state';
-import { heldChannelRead } from './remote-access/channel-session-hold';
 import { createHash } from 'node:crypto';
 import type { DurableObjectNamespace, DurableObjectState, KVNamespace } from '@cloudflare/workers-types';
 import { uniqueNamesGenerator } from 'unique-names-generator';
@@ -697,18 +696,7 @@ export class TeamAccessState {
     }
   }
 }
-/** Which of a person's computers a team lets them reach changes nothing, so inside one
- * device-channel socket the answer is reused for a few seconds (see channel-session-hold). */
-export function requestTeamPolicy<T = TeamPolicy>(
-  env: TeamAccessEnv,
-  team: TeamDefinition,
-  operation: TeamOperation
-): Promise<T> {
-  return operation.action === 'authorize_devices'
-    ? heldChannelRead('policy\n' + JSON.stringify([team, operation]), () => sendTeamPolicy<T>(env, team, operation))
-    : sendTeamPolicy<T>(env, team, operation);
-}
-async function sendTeamPolicy<T>(
+export async function requestTeamPolicy<T = TeamPolicy>(
   env: TeamAccessEnv,
   team: TeamDefinition,
   operation: TeamOperation
