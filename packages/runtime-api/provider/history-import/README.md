@@ -13,7 +13,7 @@ thread through official Codex read/resume/list, and writes a verified binding
 receipt alongside the imported rollout:
 
 ```sh
-node scripts/migrations/import-provider-codex.cjs \
+node packages/runtime-api/provider/history-import/import-provider-codex.cjs \
   --plan /absolute/path/to/owner-plan.json \
   --upstream-source /absolute/path/to/reviewed/session-migrate-source \
   --python /absolute/path/to/python3 \
@@ -39,7 +39,7 @@ their existing authorized owner, never infer ownership from an import receipt.
 For a dry run with no native process or history writes:
 
 ```sh
-python3 scripts/migrations/import-provider-codex.py \
+python3 packages/runtime-api/provider/history-import/import-provider-codex.py \
   --plan /absolute/path/to/owner-plan.json \
   --upstream-source /absolute/path/to/reviewed/session-migrate-source
 ```

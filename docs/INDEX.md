@@ -24,7 +24,6 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Controller source preparation diagnostics](agent-guidance/controller-source-preparation-diagnostics.md) — Controller generations materialize the Package CD scripts, report parser and types, package manifest, shared source/install/deploy helpers and six package ma…
 - [Conversational progress](agent-guidance/conversational-progress.md) — Text chats show a transient filler card after 1.2 seconds without current-turn output.
 - [Current runtime tools and chat continuity](agent-guidance/current-runtime-tools.md) — This is the operational contract for prompt and documentation authors.
-- [Aglit guidance](agent-guidance/custom-tool-invariants.md) — This guide now lives in the aglit-custom-tools skill.
 - [Protected Host chat read observations](agent-guidance/customer-host-protected-chat-diagnostics.md) — The Mac thin Host records bounded, content-free summaries for ordinary and protected exact getChat requests, plus one fixed startup writer-health summary.
 - [Shared customer installers and managed VM rollout](agent-guidance/customer-installer-release.md) — The official mutable Mac Codex download now serves version 26.1013.40934 (build 20770), 787,907,132 bytes, SHA-256 37bd7189ec7d0580b265f3f3cba5ffba9cae90a0d7…
 - [Native local account detection and VM copy](agent-guidance/customer-local-account-copy.md) — Local desktop account import partitions the protected account vault by the native installation UUID.
@@ -152,7 +151,6 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Desktop-stream FIDO2 installation and mobile acceptance](architecture/desktop-stream-webauthn-installation.md) — Goal: a user opens a streamed desktop on web or mobile, approves the named website's credential request, and completes the normal local authenticator prompt.
 - [Desktop stream passkeys and security keys](architecture/desktop-stream-webauthn.md) — The desktop stream's Use this device's passkeys action enables FIDO2/WebAuthn registration and sign-in using an authenticator available to the viewing device.
 - [Employee coordination receipts](architecture/employee-coordination-contract.md) — Desktop and the on-phone computer retain the original delegated task, run and chat identities.
-- [Host app handoff to Mike](architecture/host-app-implementation-handoff.md) — Allen requested Mike and his team take over completion on October 15, 2026.
 - [Host VM controls](architecture/host-vm-controls.md) — The ordinary customer Host exposes a Mini computers native menu on Windows and macOS.
 - [Impersonation cookie mutations](architecture/impersonation-cookie-csrf.md) — requireAuth treats aglit_spoof_token cookies as ambient credentials.
 - [Independent customer guest releases](architecture/independent-customer-guest-releases.md) — The host controller and the desktop runtime have separate release identities.
@@ -367,7 +365,6 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Saved skills and Codex discovery](saved-skills-codex.md) — > Readable guide: Skills.
 - [Session recovery and execution ownership](session-recovery-ownership.md) — A session identifier scopes data.
 - [Session resource links](session-resource-links.md) — Agents can reference an existing live stream with ordinary Markdown:
-- [Shared development environment](shared-development-environment.md) — Use the development-validation skill and its development-configuration reference for selected settings and authenticated validation.
 - [Shared task data during local development](shared-development-task-data.md) — Development uses isolated task data by default.
 - [SQLite runtime contention](sqlite-runtime-contention.md) — Task-board pagination uses a connection-local TEMP snapshot index.
 - [Standup project email updates](standup-project-email-updates.md) — Manager standups may send proactive project/task digests under the user's existing notification authorization.

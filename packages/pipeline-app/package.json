@@ -9,7 +9,6 @@
     "scripts",
     "dist",
     "src/device-pipeline-resource-repair.schema.json",
-    "src/legacy-pipeline-execution-version.schema.json",
     "src/pipeline-automatic-repair.cjs",
     "src/pipeline-automatic-repair.schema.json",
     "src/pipeline-agent-acceptance.cjs",
