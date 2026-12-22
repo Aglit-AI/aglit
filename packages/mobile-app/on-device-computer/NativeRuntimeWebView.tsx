@@ -14,7 +14,7 @@ import { createComputerDocumentBridge } from './computerDocumentBridge';
 import { MOBILE_WEB_SURFACE_CSS } from '../utils/mobileWebSurface';
 import type { MobileComputersBridge } from '../../host-setup-shared/src/contracts/mobile-computers';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, AppState, BackHandler, DeviceEventEmitter, Keyboard, Linking, NativeEventEmitter, NativeModules, Platform, StyleSheet, View } from 'react-native';
+import { Alert, AppState, BackHandler, DeviceEventEmitter, findNodeHandle, Keyboard, Linking, NativeEventEmitter, NativeModules, Platform, StyleSheet, TextInput, UIManager, View } from 'react-native';
 import * as WebRTC from 'react-native-webrtc';
 import { LocalCodexNativeVoice } from '../voice/localCodexNativeVoice';
 import type { NativeWebRTCModule } from '../voice/nativeRealtimeVoiceEnvironment';
@@ -264,6 +264,18 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
   }, []);
   // The desktop and approval sheet cover the retained chat without an OS transition.
   useEffect(() => { syncAppState(); }, [active]);
+  // Keyboard.dismiss() only reaches a focused native text field, never one in this page. Android
+  // also keeps a keyboard that showForFocusedWebView() opened after the page's field blurs, so
+  // send a native field its blur command: that hides the window's keyboard whoever opened it.
+  const keyboardField = useRef<TextInput>(null);
+  const dismissPageKeyboard = () => {
+    ref.current?.injectJavaScript('document.activeElement&&document.activeElement.blur&&document.activeElement.blur();true;');
+    Keyboard.dismiss();
+    const field = Platform.OS === 'android' ? findNodeHandle(keyboardField.current) : null;
+    if (field) UIManager.dispatchViewManagerCommand(field, 'blur', []);
+  };
+  // Another screen covers the retained chat: its keyboard must not stay over that screen.
+  useEffect(() => { if (!active) dismissPageKeyboard(); }, [active]);
   useEffect(() => onProjectSyncRequested?.(() => {
     if (authority.current.runtime !== nativeRuntime || !authority.current.authorized || AppState.currentState !== 'active') return;
     ref.current?.injectJavaScript("window.dispatchEvent(new Event('aglit-native-projects-changed'));true;");
@@ -499,7 +511,7 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
     if (record(value) && Object.keys(value).length === 1 &&
         (value.type === 'mobileNewChatKeyboardRequest' || value.type === 'mobileNewChatKeyboardDismiss')) {
       if (!activeRef.current || !state.document) return;
-      if (value.type === 'mobileNewChatKeyboardDismiss') Keyboard.dismiss();
+      if (value.type === 'mobileNewChatKeyboardDismiss') dismissPageKeyboard();
       else {
         ref.current?.requestFocus();
         if (Platform.OS === 'android') (NativeModules.MobileKeyboard as { showForFocusedWebView?: () => void } | undefined)?.showForFocusedWebView?.();
@@ -780,6 +792,8 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
     allowFileAccess={false} allowFileAccessFromFileURLs={false} allowUniversalAccessFromFileURLs={false}
     mixedContentMode="never" setSupportMultipleWindows={false} allowsBackForwardNavigationGestures={false}
   />
+    {Platform.OS === 'android' && <TextInput ref={keyboardField} editable={false} focusable={false} pointerEvents="none"
+      accessible={false} importantForAccessibility="no-hide-descendants" style={{ position: 'absolute', width: 0, height: 0, padding: 0, opacity: 0 }} />}
     {active && startupError && <View style={{ ...StyleSheet.absoluteFillObject, justifyContent: 'center', backgroundColor: palette.canvas }}>
       <MobileStartupStatus stage="Opening Aglit" error={startupError} onRetry={() => {
         setStartupError(null);
