@@ -2402,7 +2402,38 @@ export const handleCreatePublicRouteAuthSession = async (
     const { chatConfig } = await RemoteAccessAssetsServer.loadChatResources(employeeId);
     await createPublicRouteAuthSession(req, res, chatConfig, body, employeeId);
   } catch (error) {
-    console.error('❌ [RemoteAccessAuth] Failed to create session:', error);
+    // A request addressed to another computer (named in the request, or derived from the
+    // page it came from) is refused, not a fault here. Answer exactly like an enrollment
+    // sent to the wrong destination, so the viewer asks for pairing or another computer.
+    let wrongDestination = false;
+    let namedInRequest = false;
+    try {
+      const requestedDeviceId = extractExpectedDeviceId(req, body ?? null);
+      if (requestedDeviceId) {
+        const localDeviceId = await getRemoteAccessService().getRegisteredDeviceId();
+        wrongDestination = Boolean(localDeviceId) && requestedDeviceId !== localDeviceId;
+        // False when the destination was only derived from the requesting page.
+        namedInRequest = [req.params?.deviceId, req.query?.deviceId, body?.deviceId]
+          .some(value => typeof value === 'string' && value.trim().length > 0);
+      }
+    } catch {
+      // The local identity could not be read: report the original failure below.
+    }
+    if (wrongDestination && !res.headersSent) {
+      // Closed reason only: no accounts, device ids, keys or exception text. Logged as
+      // an error because the device log keeps only errors.
+      console.error('[RemoteAccessAuth] session_create_denied:destination', {
+        at: Date.now(), status: 401, requiresTwoFactor: true, namedInRequest,
+        cause: enrollmentDenialCause(error),
+      });
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(401).json({ authenticated: false, requiresTwoFactor: true, reason: 'enrollment_pairing_required',
+        message: 'Pair this computer using its local code.' });
+      return;
+    }
+    console.error('❌ [RemoteAccessAuth] Failed to create session:', {
+      at: Date.now(), status: 500, errorClass: enrollmentDenialCause(error),
+    }, error);
     res.status(500).json({
       error: 'session_creation_failed',
       message: 'Failed to create remote chat session',

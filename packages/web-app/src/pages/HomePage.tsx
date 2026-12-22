@@ -423,6 +423,7 @@ function MarketingHomePage() {
     isAuthenticated,
     isLoading: authLoading,
     authCheckUnavailable,
+    authCheckSkipped,
     signIn,
     signInWithFacebook,
     signInWithX,
@@ -508,6 +509,12 @@ function MarketingHomePage() {
       document.body.classList.remove(className);
     };
   }, [isDemoModalOpen, isLoginDialogOpen]);
+
+  useEffect(() => {
+    // Anonymous website views skip the session check. Someone signed in on the
+    // Console only is recognized here, as soon as they ask to sign in.
+    if (isLoginDialogOpen && authCheckSkipped) void checkAuth();
+  }, [authCheckSkipped, checkAuth, isLoginDialogOpen]);
 
   const loginDialogBrandLogo = '/logo-icon-white.png';
   const loginDialogCompanyName = t('webApp.brandName');

@@ -59,6 +59,7 @@ export function recordRuntimeLiveness(root: string, pid: number, state: 'running
 }
 
 const UPDATER_WATCHDOG_FIRST_MS = 2 * 60_000, UPDATER_WATCHDOG_INTERVAL_MS = 15 * 60_000;
+const UPDATE_WAIT_REPORT_MS = 24 * 60 * 60_000;
 function liveProcess(pid: unknown): boolean {
   if (!Number.isSafeInteger(pid) || (pid as number) <= 0) return false;
   try { process.kill(pid as number, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === 'EPERM'; }
@@ -77,7 +78,30 @@ function readSmallJson(file: string): any {
 // uninstall in progress is left alone.
 export function startUpdaterWatchdog(root: string): () => void {
   let running = false;
+  // The CLI holds a staged update while this app hosts a running VM, and each
+  // newer build restarts the clock in its record. Keep the first time this
+  // process saw a staged update and name a wait of a day or more in main.log,
+  // once a day, so a computer that stays on old software says why.
+  let stagedSince = 0, stagedReportedAt = 0;
+  const reportLongStagedWait = () => {
+    try {
+      const file = path.join(root, 'pending-update.json');
+      const pending = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null;
+      if (pending?.kind !== 'aglit-cli-pending-update-v1') { stagedSince = 0; return; }
+      // A newer build is written without an activation while the CLI prepares it; keep the clock.
+      if (pending.activation !== 'next-launch') return;
+      const now = Date.now(), recorded = Date.parse(pending.waiting?.since);
+      stagedSince = Math.min(stagedSince || now, Number.isFinite(recorded) ? recorded : now);
+      if (now - stagedSince < UPDATE_WAIT_REPORT_MS || now - stagedReportedAt < UPDATE_WAIT_REPORT_MS) return;
+      stagedReportedAt = now;
+      console.warn('[ComputerUseUpdate] Update ' + String(pending.runtimeVersion ?? 'unknown').slice(0, 40) +
+        ' has been staged since ' + new Date(stagedSince).toISOString() + ' and this app (PID ' + process.pid +
+        ') still runs the older build; waiting for ' +
+        String(pending.waiting?.reason ?? 'the next Desktop launch').replace(/\s+/g, ' ').slice(0, 200));
+    } catch { /* The CLI is replacing its record; the next check reads it. */ }
+  };
   const check = () => {
+    reportLongStagedWait();
     if (running) return;
     try {
       if (['uninstalling.json', 'updater-stop.json'].some(name => fs.existsSync(path.join(root, name)))) return;

@@ -23,6 +23,8 @@ interface UseAuthResult {
   user: User | null;
   isLoading: boolean;
   authCheckUnavailable: boolean;
+  /** The mount-time session check was skipped for an anonymous website visitor. */
+  authCheckSkipped: boolean;
   isAuthenticated: boolean;
   signIn: (loginHint?: string) => void;
   signInWithFacebook: () => void;
@@ -35,6 +37,10 @@ interface UseAuthResult {
 const OAUTH_STATE_COOKIE_NAME = 'oauth_state';
 const OAUTH_STATE_TTL_SECONDS = 5 * 60;
 const X_REQUEST_TOKEN_SECRET_STORAGE_KEY = 'oauth_x_request_token_secrets';
+// Not a credential: only says this browser signed in before. The website host
+// cannot read the Console's session cookie, so it reads this instead.
+const SESSION_HINT_COOKIE_NAME = 'aglit_session_hint';
+const SESSION_HINT_TTL_SECONDS = 400 * 24 * 60 * 60;
 
 // Google OAuth configuration - loaded from env (root .env.shared), falls back to production
 export const GOOGLE_CLIENT_ID = publicWebSetting('VITE_GOOGLE_WEB_CLIENT_ID') || privateDevAccountValue('googleLoginClientId',
@@ -287,6 +293,20 @@ const isSignOutReturn = () => {
   return params.get('login') !== '1' && (intent === '1' || intent === 'pending');
 };
 
+// The Console host, local development and any sign-in, sign-out or return flow
+// always check the session. A plain website view checks only with the hint.
+const mayHaveSession = (): boolean => {
+  const params = new URLSearchParams(window.location.search);
+  return (
+    isLocalWebAppHost(window.location.hostname) ||
+    isLocalWebDevHost(window.location.hostname) ||
+    params.get('login') === '1' ||
+    params.has('finishSignOut') ||
+    params.has('redirectTo') ||
+    readCookie(SESSION_HINT_COOKIE_NAME) !== null
+  );
+};
+
 const signOutRequestOptions = () =>
   isSignOutReturn() ? { signal: AbortSignal.timeout(15_000) } : undefined;
 
@@ -294,6 +314,7 @@ export function useAuth(): UseAuthResult {
   const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [authCheckUnavailable, setAuthCheckUnavailable] = useState(false);
+  const [authCheckSkipped, setAuthCheckSkipped] = useState(false);
 
   const clearAuth = useCallback(() => {
     setWebRemoteAuthenticatedAccount(null);
@@ -302,6 +323,7 @@ export function useAuth(): UseAuthResult {
   }, []);
 
   const checkAuth = useCallback(async () => {
+    setAuthCheckSkipped(false);
     try {
       const data = (await webPublicApiClient.invoke('/users/me', {}, signOutRequestOptions())) as PublicApiUserResponse;
       setAuthCheckUnavailable(false);
@@ -309,13 +331,18 @@ export function useAuth(): UseAuthResult {
         setWebRemoteAuthenticatedAccount(data.user.email);
         setUser(data.user);
         setAnalyticsUserIdentity(data.user.id);
+        writeCookie(SESSION_HINT_COOKIE_NAME, '1', SESSION_HINT_TTL_SECONDS);
         return;
       }
 
+      deleteCookie(SESSION_HINT_COOKIE_NAME);
       clearAuth();
     } catch (error) {
-      console.error('Auth check failed:', error);
-      setAuthCheckUnavailable((error as { status?: number } | null)?.status !== 401);
+      const status = (error as { status?: number } | null)?.status;
+      console.error('Auth check failed:', { status, error });
+      setAuthCheckUnavailable(status !== 401);
+      // Only a definite signed-out answer drops the hint; an outage keeps it.
+      if (status === 401) deleteCookie(SESSION_HINT_COOKIE_NAME);
       clearAuth();
     } finally {
       setIsLoading(false);
@@ -473,6 +500,14 @@ export function useAuth(): UseAuthResult {
       return;
     }
 
+    if (!mayHaveSession()) {
+      // Anonymous website visitor: no session request. HomePage runs the check
+      // when the sign-in dialog opens.
+      setAuthCheckSkipped(true);
+      setIsLoading(false);
+      return;
+    }
+
     checkAuth();
   }, [checkAuth]);
 
@@ -480,6 +515,7 @@ export function useAuth(): UseAuthResult {
     user,
     isLoading,
     authCheckUnavailable,
+    authCheckSkipped,
     isAuthenticated: user !== null,
     signIn,
     signInWithFacebook,

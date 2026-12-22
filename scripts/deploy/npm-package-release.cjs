@@ -658,6 +658,18 @@ async function main() {
     }
     const members = sourceFiles(preparation.revision);
     if (installers.every(name => members.includes(name))) {
+      // Pin each terminal installer to this exact version and to the bytes of the
+      // bootstrap published beside it (never minified). Sources from before the
+      // pin have no empty assignments and stay byte for byte as committed.
+      const digest = createHash('sha256').update(fs.readFileSync(path.join(stage, 'src/runtime-download.cjs'))).digest('hex');
+      for (const [name, version, sha256] of [['bin/install.sh', "bootstrap_version=''", "bootstrap_sha256=''"],
+        ['bin/install.ps1', "$bootstrapVersion = ''", "$bootstrapSha256 = ''"]]) {
+        const file = path.join(stage, name), text = fs.readFileSync(file, 'utf8');
+        if (!text.includes(version) && !text.includes(sha256)) continue;
+        need(text.split(version).length === 2 && text.split(sha256).length === 2, 'RELEASE_INSTALLER_PIN');
+        fs.writeFileSync(file, text.replace(version, () => version.slice(0, -1) + manifest.version + "'")
+          .replace(sha256, () => sha256.slice(0, -1) + digest + "'"));
+      }
       await bundleVendors(stage, manifest, preparation.revision);
       members.push(vendorFile);
     }

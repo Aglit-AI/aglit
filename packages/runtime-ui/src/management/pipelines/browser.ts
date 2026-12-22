@@ -714,7 +714,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
         read.onclick = async () => {
           if (needsSignIn || !visible()) return;
           read.disabled = true;
-          try { const value = await api('run', undefined, '', { runId: run.id }) as RunDetail; if (value.run.id !== run.id || value.run.pipelineId !== id || !Array.isArray(value.attempts) || value.attempts.some(attempt => attempt.runId !== run.id)) throw Error('Saved run could not be confirmed.'); if (runDetails.size >= 32) runDetails.delete(runDetails.keys().next().value!); runDetails.set(run.id, value); if (row.isConnected) show(value); }
+          try { const value = await api('run', undefined, '', { pipelineId: id, runId: run.id }) as RunDetail; if (value.run.id !== run.id || value.run.pipelineId !== id || !Array.isArray(value.attempts) || value.attempts.some(attempt => attempt.runId !== run.id)) throw Error('Saved run could not be confirmed.'); if (runDetails.size >= 32) runDetails.delete(runDetails.keys().next().value!); runDetails.set(run.id, value); if (row.isConnected) show(value); }
           catch (error) { content.textContent = error instanceof Error ? error.message : 'Run history unavailable.'; }
           finally { read.disabled = false; }
         };

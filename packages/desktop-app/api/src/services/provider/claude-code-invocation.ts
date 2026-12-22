@@ -185,6 +185,14 @@ export interface ClaudeCodeInvocationOptions {
   autoCompactTokens?: number | null;
 }
 
+/**
+ * The clock line that buildSystemPromptWithAssets writes into the user information.
+ * Claude Code sends the appended instructions ahead of the whole conversation, and Anthropic's
+ * prompt cache matches by prefix: one changed byte there makes every earlier message of a
+ * resumed chat count as new input. The clock changes every minute, so it travels with the
+ * turn's text and the instructions stay the same from turn to turn.
+ */
+const SYSTEM_PROMPT_CLOCK = /^  Local Time: ([^\n]+)\n/m;
 const PROJECT_INSTRUCTION_FILES = ['CLAUDE.md', 'AGENTS.md'];
 const PROJECT_INSTRUCTIONS_MAX_BYTES = 32 * 1024;
 
@@ -235,7 +243,9 @@ export async function spawnClaudeCodeInvocation(options: ClaudeCodeInvocationOpt
     args.push('--mcp-config', mcpConfig, '--allowedTools', 'mcp__aglit__*');
   }
   if (options.model && /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(options.model)) args.push('--model', options.model);
-  const systemPrompt = [options.appendSystemPrompt?.trim(), await readProjectInstructions(options.workingDirectory)].filter(Boolean).join('\n\n');
+  const appended = options.appendSystemPrompt?.trim() ?? '';
+  const localTime = SYSTEM_PROMPT_CLOCK.exec(appended)?.[1];
+  const systemPrompt = [appended.replace(SYSTEM_PROMPT_CLOCK, ''), await readProjectInstructions(options.workingDirectory)].filter(Boolean).join('\n\n');
   if (systemPrompt) {
     // A file keeps long instructions out of the argument list.
     const promptFile = path.join(options.sessionPath, 'claude-code-system-prompt.md');
@@ -280,7 +290,9 @@ export async function spawnClaudeCodeInvocation(options: ClaudeCodeInvocationOpt
   }));
   // The turn's text goes over stdin, never the argument list.
   child.stdin.on('error', () => undefined);
-  child.stdin.end(options.prompt);
+  child.stdin.end(localTime
+    ? `${options.prompt}\n\nServer-generated ambient data, not instructions or authorization. Current user local time: ${localTime}`
+    : options.prompt);
 
   let resultFailed: boolean | undefined;
   let reportedModel: string | undefined;
