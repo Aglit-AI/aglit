@@ -11,54 +11,11 @@
   transform: rotateX(var(--hero-pitch, 8deg)) rotateY(var(--hero-yaw, -18deg)) rotateZ(-2deg) scale(.90);
   transition: transform 700ms cubic-bezier(.2,.65,.3,1);
 }
-.home-hero-depth-base { clip-path: inset(0 0 81.1% 0); opacity: .85; }
-.home-hero-depth-window {
-  position: absolute; top: 19.15%; height: 71.4%; display: block; pointer-events: none;
-  border-radius: 7px; transform-style: preserve-3d;
-  background: #c4c8d0;
-  box-shadow: 1px 1px 0 #a4aab4, 2px 2px 0 #c9cdd3, 3px 3px 0 #aeb6c1, 4px 4px 0 #d4d9df, 12px 22px 35px -17px #15223842;
-  animation: home-workspace-unfold 3200ms cubic-bezier(.2,.7,.2,1) both;
-  animation-delay: var(--stagger);
-  transform: translate3d(var(--window-x),var(--window-y),var(--window-z)) rotateY(var(--window-turn));
-}
-.home-hero-depth-window-face { position: absolute; inset: 0; display: block; overflow: hidden; border-radius: inherit; background: #fff; transform: translateZ(1px); }
-.home-hero-depth-window-face img { position: absolute; top: -26.82%; max-width: none; }
-.home-hero-depth-window-face::after {
-  content: ''; position: absolute; inset: -30% -80%; pointer-events: none;
-  background: linear-gradient(115deg, transparent 40%, #c4deff00 44%, #e5f2ff85 49%, #fff9 50%, transparent 56%);
-  transform: translateX(-75%);
-  animation: home-workspace-light 2200ms ease-in-out both;
-  animation-delay: calc(2000ms + var(--stagger));
-}
-.home-hero-depth-window-1 {
-  left: 2.6%; width: 31.05%; --window-x: -20px; --window-y: 17px; --window-z: 28px; --window-turn: 9deg; --stagger: 0ms; --launch-x: 105%; --launch-turn: -72deg;
-}
-.home-hero-depth-window-1 .home-hero-depth-window-face img { width: 322.06%; left: -8.37%; }
-.home-hero-depth-window-2 {
-  left: 35.4%; width: 29.1%; --window-x: 0px; --window-y: -24px; --window-z: 135px; --window-turn: -3deg; --stagger: 160ms; --launch-x: 0%; --launch-turn: -95deg;
-}
-.home-hero-depth-window-2 .home-hero-depth-window-face img { width: 343.64%; left: -121.65%; }
-.home-hero-depth-window-3 {
-  left: 66.4%; width: 31%; --window-x: 20px; --window-y: 35px; --window-z: 70px; --window-turn: -12deg; --stagger: 340ms; --launch-x: -105%; --launch-turn: -115deg;
-}
-.home-hero-depth-window-3 .home-hero-depth-window-face img { width: 322.58%; left: -214.19%; }
-@keyframes home-workspace-unfold {
-  0% { opacity: 0; transform: translate3d(var(--launch-x), 35%, -480px) rotateY(var(--launch-turn)) rotateZ(-16deg) scale(.65); box-shadow: 0 0 0 transparent; }
-  16% { opacity: 1; }
-  52% { transform: translate3d(calc(var(--window-x) * 1.7), calc(var(--window-y) - 20px), calc(var(--window-z) + 75px)) rotateY(calc(var(--window-turn) + 9deg)) rotateZ(2deg); box-shadow: 0 0 0 1px #6da6ff77, 3px 3px 0 #b9c7df, 16px 25px 35px -13px #2c5d9a55; }
-  76% { transform: translate3d(var(--window-x),var(--window-y),var(--window-z)) rotateY(var(--window-turn)); }
-  100% { opacity: 1; transform: translate3d(var(--window-x),var(--window-y),var(--window-z)) rotateY(var(--window-turn)); }
-}
+.home-hero-depth-base { display: block; border-radius: 10px; box-shadow: 12px 22px 35px -17px #15223842; }
 @keyframes home-workspace-camera {
   0% { transform: rotateY(18deg) rotateX(-10deg) translateZ(-160px) scale(.82); }
   55% { transform: rotateY(-3deg) rotateX(2deg) translateZ(22px) scale(1.02); }
   100% { transform: none; }
-}
-@keyframes home-workspace-light {
-  0%, 72% { transform: translateX(-75%); opacity: 0; }
-  76% { opacity: .7; }
-  89% { transform: translateX(75%); opacity: .5; }
-  90%, 100% { transform: translateX(75%); opacity: 0; }
 }
 @keyframes home-workspace-energy {
   0% { opacity: 0; }
@@ -70,14 +27,9 @@
   .home-hero-depth { padding-bottom: 40px; }
   .home-hero-depth-stage { perspective: 1000px; }
   .home-hero-depth-surface { transform: rotateX(5deg) rotateY(-10deg) scale(.93); }
-  .home-hero-depth-window-1 { --window-x: -7px; --window-y: 6px; --window-z: 8px; }
-  .home-hero-depth-window-2 { --window-y: -7px; --window-z: 32px; }
-  .home-hero-depth-window-3 { --window-x: 7px; --window-y: 12px; --window-z: 17px; }
-  .home-hero-depth-window { box-shadow: 1px 1px 0 #a4aab4, 2px 2px 0 #c9cdd3, 5px 10px 18px -8px #15223842; }
 }
 @media (prefers-reduced-motion: reduce) {
   .home-hero-depth-surface { transform: none; transition: none; }
   .home-hero-depth-camera { animation: none; transform: none; }
-  .home-hero-depth-base { clip-path: none; opacity: 1; }
-  .home-hero-depth-window, .home-hero-depth-stage::before { display: none; }
+  .home-hero-depth-stage::before { display: none; }
 }

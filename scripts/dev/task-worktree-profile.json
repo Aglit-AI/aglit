@@ -72,19 +72,7 @@
         "packages/cli",
         "patches",
         "scripts",
-        "packages/store-screenshots/images/apple/mac/01-multiple-chats.webp",
-        "packages/store-screenshots/images/apple/mac/02-desktop-controls.webp",
-        "packages/store-screenshots/images/apple/mac/03-recent-chats.webp",
-        "packages/store-screenshots/images/apple/mac/04-computers.webp",
-        "packages/store-screenshots/images/apple/mac/05-files.webp",
-        "packages/store-screenshots/images/apple/mac/06-terminal.webp",
-        "packages/store-screenshots/images/apple/mac/07-task-board.webp",
-        "packages/store-screenshots/images/apple/mac/08-notifications.webp",
-        "packages/store-screenshots/images/apple/mac/09-wide-chat.webp",
-        "packages/store-screenshots/images/apple/iphone/07-tasks.webp",
-        "packages/store-screenshots/images/apple/iphone/08-notifications.webp",
-        "packages/store-screenshots/images/apple/iphone/01-markets.webp",
-        "packages/store-screenshots/images/apple/iphone/04-computers.webp"
+        "packages/store-screenshots/images/captures/mac/live-desktop.webp"
       ],
       "publicApiRequiredSources": [
         "packages/host-setup-shared/package.json",
@@ -93,19 +81,7 @@
         "packages/mobile-app/package.json",
         "packages/model-proxy-service/package.json"],
       "consoleRequiredSources": [
-        "packages/store-screenshots/images/apple/mac/01-multiple-chats.webp",
-        "packages/store-screenshots/images/apple/mac/02-desktop-controls.webp",
-        "packages/store-screenshots/images/apple/mac/03-recent-chats.webp",
-        "packages/store-screenshots/images/apple/mac/04-computers.webp",
-        "packages/store-screenshots/images/apple/mac/05-files.webp",
-        "packages/store-screenshots/images/apple/mac/06-terminal.webp",
-        "packages/store-screenshots/images/apple/mac/07-task-board.webp",
-        "packages/store-screenshots/images/apple/mac/08-notifications.webp",
-        "packages/store-screenshots/images/apple/mac/09-wide-chat.webp",
-        "packages/store-screenshots/images/apple/iphone/07-tasks.webp",
-        "packages/store-screenshots/images/apple/iphone/08-notifications.webp",
-        "packages/store-screenshots/images/apple/iphone/01-markets.webp",
-        "packages/store-screenshots/images/apple/iphone/04-computers.webp"
+        "packages/store-screenshots/images/captures/mac/live-desktop.webp"
       ]
     }
   }

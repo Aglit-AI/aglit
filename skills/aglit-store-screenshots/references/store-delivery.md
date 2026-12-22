@@ -22,7 +22,7 @@ For Duo recognition, follow [Duo readiness and recognition](duo.md). An uploaded
 
 Inspect Google Play phone/tablet groups separately, the actual locale and listing, saved order and pending publishing state. Replace login-only material with useful app-in-use scenes. Do not treat saved metadata as published.
 
-Complete Google Play's asset-specific [AI-content declaration](https://support.google.com/googleplay/android-developer/answer/17262077) truthfully for generated or edited artwork. Select only the new affected assets; preserve unrelated icon and feature-graphic declarations. The asset-label dialog's Submit action can finish a metadata save without sending the listing for review. Read the actual dialog and final saved state; distinguish it from Send for review in Publishing overview. Confirm every requested phone/tablet group's saved count, order and processing state after the save, then re-open the listing overview for durable readback.
+Our screenshots are real captures, so they need no AI-content label. If an older saved asset still carries generated artwork, replace it and answer Google Play's asset-specific [AI-content declaration](https://support.google.com/googleplay/android-developer/answer/17262077) truthfully. Select only the new affected assets; preserve unrelated icon and feature-graphic declarations. The asset-label dialog's Submit action can finish a metadata save without sending the listing for review. Read the actual dialog and final saved state; distinguish it from Send for review in Publishing overview. Confirm every requested phone/tablet group's saved count, order and processing state after the save, then re-open the listing overview for durable readback.
 
 Google’s [API concurrency rules](https://developers.google.com/android-publisher/concurrency-considerations) state that committing an API edit also submits pending Console changes. If an authorized API fallback is necessary, first verify the original release command is closed and stop Console mutations. Use the original account, preserve tracks and AI labels, and set `changesInReviewBehavior=ERROR_IF_IN_REVIEW` so a concurrent review is preserved. Keep the edit ID and commit receipt; compare each group’s returned hashes with the reviewed files. Do not create another edit or replay a commit after an unknown outcome.
 
@@ -38,16 +38,16 @@ and compare the actual images and order with the reviewed pack. Asset Library
 upload without product-page placement is incomplete.
 
 Final approved upload assets belong in `packages/store-screenshots/images/`, with
-their exact destinations, order and captions in `images/catalog.json`. This is a
-functional store-asset directory, not a QA capture archive. Keep raw captures,
-prompts, credentials and receipts in the owning task/artifact space outside Git.
+their exact destinations, order and captions in `images/catalog.json`. Each one names
+the real capture it frames, stored in `images/captures/`. This is a functional
+store-asset directory, not a QA capture archive: keep unused captures, credentials and
+receipts in the owning task/artifact space outside Git.
 The Mobile and Host Pipeline `store-screenshots` workflows are disabled as of
 2026-11-19; prepare these images on the matching store release draft through
 Agle by running the workflow's steps directly. Follow `packages/store-screenshots/README.md` for exact
 candidate binding, per-group receipts and continuation of locked placements.
-Use the catalog's approved artwork faithfully, including explicitly authorized
-reuse across platform listings; retain edited-artwork provenance and never treat
-it as native platform acceptance. A newly merged definition is not proof that the
+Use the catalogued captures as they are and never treat them as native platform
+acceptance. A newly merged definition is not proof that the
 installed controller has discovered or executed it.
 
 ## Handoff

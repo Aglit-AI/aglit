@@ -1,4 +1,4 @@
 interface:
   display_name: "Aglit Store Previews"
-  short_description: "Real app screenshots, polished artwork, and store copy"
+  short_description: "Real app captures, plain framing, and store copy"
   default_prompt: "Use $aglit-store-screenshots to create store previews and descriptions from real Aglit desktop streams, multiple chats, and useful workflows for the requested platforms."

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "artworkKind": "edited-shared-ui-marketing",
+  "artworkKind": "framed-real-captures",
   "targets": [
     {
       "id": "ios-iphone-en-us",
@@ -10,90 +10,32 @@
       "group": "ios-iphone",
       "images": [
         {
-          "file": "apple/iphone/01-markets.png",
-          "caption": "Stock updates. Live previews. Useful files.",
-          "web": {
-            "file": "apple/iphone/01-markets.webp",
-            "sourceSha256": "0a0ef4c8e7e3931a13f1346a14ef9d9fb44d002cff8d94fb93850386506a56db"
-          },
-          "storeFile": "polished/ios/ios-01-markets.png"
+          "file": "apple/iphone/phone-live-desktop.png",
+          "capture": "captures/iphone/live-desktop.png",
+          "headline": "Your computer, in your pocket.",
+          "caption": "See the live desktop and tell your agent what to do.",
+          "captureSha256": "06a4e6b7b8ceb664bc43eb99a5e425bd659f2e26262f91ba23b41db25b2936c7"
         },
         {
-          "file": "apple/iphone/02-finances.png",
-          "caption": "Create dashboards, spreadsheets, and useful files.",
-          "storeFile": "polished/ios/ios-02-finances.png"
+          "file": "apple/iphone/phone-full-screen-stream.png",
+          "capture": "captures/iphone/full-screen-stream.png",
+          "headline": "Full screen. Full control.",
+          "caption": "Open the desktop, take control, type and annotate.",
+          "captureSha256": "1a2eb948407e8e7b2ebd67939d3404e0916b943d553491eacaef1bc648e03aff"
         },
         {
-          "file": "apple/iphone/03-recent-chats.png",
-          "caption": "Recent chats, saved context, and one tap to continue.",
-          "storeFile": "polished/ios/ios-03-recent-chats.png"
+          "file": "apple/iphone/phone-team-computers.png",
+          "capture": "captures/iphone/team-computers.png",
+          "headline": "Every computer, one tap away.",
+          "caption": "Switch between your team’s Mac and Windows computers.",
+          "captureSha256": "a547c5eb10755619531b2d9eb81d443f9285b4cfa674b0328ccd3dd850e3bbdf"
         },
         {
-          "file": "apple/iphone/04-computers.png",
-          "caption": "Switch assistants. Open a remote computer.",
-          "web": {
-            "file": "apple/iphone/04-computers.webp",
-            "sourceSha256": "0b6aff9aec64e31375df7e00d69b11fecafc60946a01e548ff3ba3e52627bc15"
-          },
-          "storeFile": "polished/ios/ios-04-computers.png"
-        },
-        {
-          "file": "apple/iphone/05-desktop-controls.png",
-          "caption": "Expand the desktop stream, type, and use its real control rail."
-        },
-        {
-          "file": "apple/iphone/06-multiple-chats.png",
-          "caption": "Keep markets, money, and website projects in separate chat windows."
-        },
-        {
-          "file": "apple/iphone/07-tasks.png",
-          "caption": "Track progress and keep work moving.",
-          "web": {
-            "file": "apple/iphone/07-tasks.webp",
-            "sourceSha256": "2cf4e0be8c63c01b877252a8cb0f5c4456e404797962ebd4e75c39ad848d3f32"
-          },
-          "storeFile": "polished/ios/ios-07-tasks.png"
-        },
-        {
-          "file": "apple/iphone/08-notifications.png",
-          "caption": "New replies stay easy to find.",
-          "web": {
-            "file": "apple/iphone/08-notifications.webp",
-            "sourceSha256": "94c936bf93f35db40a602dfeaca41699d2faefa02f99c03f2da5ae050cfbdcf2"
-          },
-          "storeFile": "polished/ios/ios-08-notifications.png"
-        }
-      ]
-    },
-    {
-      "id": "ios-ipad-en-us",
-      "store": "apple",
-      "appId": "6754395814",
-      "locale": "en-US",
-      "group": "ios-ipad",
-      "images": [
-        {
-          "file": "apple/ipad/01-monthly-budget.png",
-          "caption": "Create dashboards, spreadsheets, and useful files.",
-          "storeFile": "polished/ipad/ipad-01-monthly-budget.png"
-        },
-        {
-          "file": "apple/ipad/07-tasks.png",
-          "caption": "From planned work to finished results.",
-          "storeFile": "polished/ipad/ipad-07-tasks.png"
-        },
-        {
-          "file": "apple/ipad/08-notifications.png",
-          "caption": "Keep conversations and new replies in view.",
-          "storeFile": "polished/ipad/ipad-08-notifications.png"
-        },
-        {
-          "file": "polished/ipad/ipad-05-desktop-controls.png",
-          "caption": "Open the desktop. Click, type, and take over."
-        },
-        {
-          "file": "polished/ipad/ipad-06-multiple-chats.png",
-          "caption": "Keep conversations, previews, and files side by side."
+          "file": "apple/iphone/phone-chat-result.png",
+          "capture": "captures/iphone/chat-result.png",
+          "headline": "Results, right in the chat.",
+          "caption": "See what your agent made and reply from your phone.",
+          "captureSha256": "77e1b5802c635952def6bd3aa48638e9fabd1d75d24e63cb22df89fe398e08c3"
         }
       ]
     },
@@ -105,85 +47,36 @@
       "group": "mac",
       "images": [
         {
-          "file": "apple/mac/01-multiple-chats.png",
-          "caption": "Keep separate conversations, previews, and files side by side.",
+          "file": "apple/mac/console-live-desktop.png",
+          "capture": "captures/mac/live-desktop.png",
+          "headline": "See your agent’s computer, live.",
+          "caption": "Watch the work as it happens and step in when you need to.",
           "web": {
-            "file": "apple/mac/01-multiple-chats.webp",
-            "sourceSha256": "4465c25011b462f383a2095dcab4e4ae2085dbbe2837472e49a439ccc9da0cfa"
+            "file": "captures/mac/live-desktop.webp",
+            "sourceSha256": "95036e8f39935296b5333c75f7ec3861fe9e07f6ebb68597f246c2172134c3df"
           },
-          "storeFile": "polished/mac/mac-01-multiple-chats.png"
+          "captureSha256": "95036e8f39935296b5333c75f7ec3861fe9e07f6ebb68597f246c2172134c3df"
         },
         {
-          "file": "apple/mac/02-desktop-controls.png",
-          "caption": "Open the desktop. Click, type, and take over.",
-          "web": {
-            "file": "apple/mac/02-desktop-controls.webp",
-            "sourceSha256": "043a668f25bf718afe6ddf6528e46abdc6e139c5b0ede571ea9f54fb89c3edca"
-          },
-          "storeFile": "polished/mac/mac-02-desktop-controls.png"
+          "file": "apple/mac/console-chats-beside-desktop.png",
+          "capture": "captures/mac/chats-beside-desktop.png",
+          "headline": "Run several chats at once.",
+          "caption": "Each chat keeps its own work, beside the live desktop.",
+          "captureSha256": "e77d2716f03791757ec34e615a19e6b46e150dcaa642bb0d5d155effcc4158a6"
         },
         {
-          "file": "apple/mac/03-recent-chats.png",
-          "caption": "Return to your conversations, previews, and saved results.",
-          "web": {
-            "file": "apple/mac/03-recent-chats.webp",
-            "sourceSha256": "2b249106e0befb22045f9c983789dac73fe55495f9006d7561a5f0d26cbcdf4f"
-          },
-          "storeFile": "polished/mac/mac-03-recent-chats.png"
+          "file": "apple/mac/console-stream-controls.png",
+          "capture": "captures/mac/stream-controls.png",
+          "headline": "Take control any time.",
+          "caption": "Click, type, speak and annotate on the remote computer.",
+          "captureSha256": "45b9f3d846ffe23ed08a957012de1035ee0f1fc45076b82b29e5ef502131fae5"
         },
         {
-          "file": "apple/mac/04-computers.png",
-          "caption": "Switch between your assistants and their computers.",
-          "web": {
-            "file": "apple/mac/04-computers.webp",
-            "sourceSha256": "1b548358f88bd7f41825a9d812fb9e5deb5b5d080be88def67dc487f6d0920e5"
-          },
-          "storeFile": "polished/mac/mac-04-computers.png"
-        },
-        {
-          "file": "apple/mac/05-files.png",
-          "caption": "Keep the brief and the spreadsheet with the conversation.",
-          "web": {
-            "file": "apple/mac/05-files.webp",
-            "sourceSha256": "6ec5132f8f22bed847a9988a0a434bbd7b478654112ee43259c171f81a47ff60"
-          },
-          "storeFile": "polished/mac/mac-05-files.png"
-        },
-        {
-          "file": "apple/mac/06-terminal.png",
-          "caption": "Inspect commands and their recorded results.",
-          "web": {
-            "file": "apple/mac/06-terminal.webp",
-            "sourceSha256": "28e0dc07bec77a7e13e02d8eabc4a352cd3cc7e653c72214957f16f51617c0f9"
-          },
-          "storeFile": "polished/mac/mac-06-terminal.png"
-        },
-        {
-          "file": "apple/mac/07-task-board.png",
-          "caption": "Follow work from the first plan to the finished result.",
-          "web": {
-            "file": "apple/mac/07-task-board.webp",
-            "sourceSha256": "be717c8b0ffa64731c3aa1cc66498262b40745f4ad39e82d53613f6c9efdf32c"
-          },
-          "storeFile": "polished/mac/mac-07-task-board.png"
-        },
-        {
-          "file": "apple/mac/08-notifications.png",
-          "caption": "Keep unread conversations and new replies in view.",
-          "web": {
-            "file": "apple/mac/08-notifications.webp",
-            "sourceSha256": "828f3d9e1bb82b24df922b4fb537135ee2c298d11a48ac28676271c054cf31bf"
-          },
-          "storeFile": "polished/mac/mac-08-notifications.png"
-        },
-        {
-          "file": "apple/mac/09-wide-chat.png",
-          "caption": "Keep the desktop stream and the conversation in one view.",
-          "web": {
-            "file": "apple/mac/09-wide-chat.webp",
-            "sourceSha256": "26f67d0e32ed6871da20ba5b79892795267cc1ed6de5bd6299881a6d904b65ff"
-          },
-          "storeFile": "polished/mac/mac-09-wide-chat.png"
+          "file": "apple/mac/console-team-computers.png",
+          "capture": "captures/mac/team-computers.png",
+          "headline": "Your team’s computers in one place.",
+          "caption": "Switch between Mac and Windows computers from the same screen.",
+          "captureSha256": "e16831bda93c5da415c0bfa71e85404dbdd73daf5045f23e130e1331c1f57463"
         }
       ]
     },
@@ -195,152 +88,25 @@
       "group": "android-phone",
       "images": [
         {
-          "file": "google-play/phone/05-desktop-controls.png",
-          "caption": "Expand the desktop stream, type, and use its real control rail."
+          "file": "google-play/phone/phone-live-desktop.png",
+          "capture": "captures/android/live-desktop.png",
+          "headline": "Your computer, in your pocket.",
+          "caption": "See the live desktop and tell your agent what to do.",
+          "captureSha256": "5ec1b04237131a1c8997220ea28d57753135aa1a720a170bf15364004deae8c8"
         },
         {
-          "file": "google-play/phone/06-multiple-chats.png",
-          "caption": "Keep markets, money, and website projects in separate chat windows."
+          "file": "google-play/phone/phone-full-screen-stream.png",
+          "capture": "captures/android/full-screen-stream.png",
+          "headline": "Full screen. Full control.",
+          "caption": "Open the desktop, take control and annotate.",
+          "captureSha256": "869aedf657a5ded1c47303e24b996d0eff19ca6cf5871dd6d072e09a5191187b"
         },
         {
-          "file": "google-play/phone/03-recent-chats.png",
-          "caption": "Recent chats, saved context, and one tap to continue.",
-          "storeFile": "polished/android/android-03-recent-chats.png"
-        },
-        {
-          "file": "google-play/phone/02-finances.png",
-          "caption": "Create dashboards, spreadsheets, and useful files.",
-          "storeFile": "polished/android/android-02-finances.png"
-        },
-        {
-          "file": "google-play/phone/01-markets.png",
-          "caption": "Stock updates. Live previews. Useful files.",
-          "storeFile": "polished/android/android-01-markets.png"
-        },
-        {
-          "file": "google-play/phone/07-tasks.png",
-          "caption": "Track progress and keep work moving.",
-          "storeFile": "polished/android/android-07-tasks.png"
-        },
-        {
-          "file": "google-play/phone/08-notifications.png",
-          "caption": "New replies stay easy to find.",
-          "storeFile": "polished/android/android-08-notifications.png"
-        },
-        {
-          "file": "polished/android/android-04-computers.png",
-          "caption": "Switch assistants. Open a remote computer."
-        }
-      ]
-    },
-    {
-      "id": "android-tablet-7-en-us",
-      "store": "google-play",
-      "appId": "ai.aglit.mobile",
-      "locale": "en-US",
-      "group": "android-tablet-7",
-      "images": [
-        {
-          "file": "google-play/tablet/05-desktop-controls.png",
-          "caption": "Open the desktop. Click, type, and take over.",
-          "storeFile": "polished/android-tablet/android-tablet-05-desktop-controls.png"
-        },
-        {
-          "file": "google-play/tablet/06-multiple-chats.png",
-          "caption": "Keep conversations, previews, and files side by side.",
-          "storeFile": "polished/android-tablet/android-tablet-06-multiple-chats.png"
-        },
-        {
-          "file": "google-play/tablet/07-tasks.png",
-          "caption": "From planned work to finished results.",
-          "storeFile": "polished/android-tablet/android-tablet-07-tasks.png"
-        },
-        {
-          "file": "google-play/tablet/08-notifications.png",
-          "caption": "Keep conversations and new replies in view.",
-          "storeFile": "polished/android-tablet/android-tablet-08-notifications.png"
-        },
-        {
-          "file": "polished/android-tablet/android-tablet-01-monthly-budget.png",
-          "caption": "Create dashboards, spreadsheets, and useful files."
-        }
-      ]
-    },
-    {
-      "id": "android-tablet-10-en-us",
-      "store": "google-play",
-      "appId": "ai.aglit.mobile",
-      "locale": "en-US",
-      "group": "android-tablet-10",
-      "images": [
-        {
-          "file": "google-play/tablet/05-desktop-controls.png",
-          "caption": "Open the desktop. Click, type, and take over.",
-          "storeFile": "polished/android-tablet/android-tablet-05-desktop-controls.png"
-        },
-        {
-          "file": "google-play/tablet/06-multiple-chats.png",
-          "caption": "Keep conversations, previews, and files side by side.",
-          "storeFile": "polished/android-tablet/android-tablet-06-multiple-chats.png"
-        },
-        {
-          "file": "google-play/tablet/07-tasks.png",
-          "caption": "From planned work to finished results.",
-          "storeFile": "polished/android-tablet/android-tablet-07-tasks.png"
-        },
-        {
-          "file": "google-play/tablet/08-notifications.png",
-          "caption": "Keep conversations and new replies in view.",
-          "storeFile": "polished/android-tablet/android-tablet-08-notifications.png"
-        },
-        {
-          "file": "polished/android-tablet/android-tablet-01-monthly-budget.png",
-          "caption": "Create dashboards, spreadsheets, and useful files."
-        }
-      ]
-    },
-    {
-      "id": "windows-desktop-en-us",
-      "store": "microsoft",
-      "appId": "9NXF276M579P",
-      "locale": "en-US",
-      "group": "windows-desktop",
-      "images": [
-        {
-          "file": "polished/windows/windows-01-multiple-chats.png",
-          "caption": "Cross-platform Aglit workspace. Keep separate conversations, previews, and files side by side. Remote Mac imagery shown."
-        },
-        {
-          "file": "polished/windows/windows-02-desktop-controls.png",
-          "caption": "Cross-platform Aglit workspace. Open the desktop. Click, type, and take over. Remote Mac imagery shown."
-        },
-        {
-          "file": "polished/windows/windows-03-recent-chats.png",
-          "caption": "Cross-platform Aglit workspace. Return to your conversations, previews, and saved results. Remote Mac imagery shown."
-        },
-        {
-          "file": "polished/windows/windows-04-computers.png",
-          "caption": "Cross-platform Aglit workspace. Switch between your assistants and their computers. Remote Mac imagery shown."
-        },
-        {
-          "file": "polished/windows/windows-05-files.png",
-          "caption": "Cross-platform Aglit workspace. Keep the brief and the spreadsheet with the conversation. Remote Mac imagery shown."
-        },
-        {
-          "file": "polished/windows/windows-06-terminal.png",
-          "caption": "Cross-platform Aglit workspace. Inspect commands and their recorded results. Remote Mac imagery shown."
-        },
-        {
-          "file": "polished/windows/windows-07-task-board.png",
-          "caption": "Cross-platform Aglit workspace. Follow work from the first plan to the finished result. Edited shared UI."
-        },
-        {
-          "file": "polished/windows/windows-08-notifications.png",
-          "caption": "Cross-platform Aglit workspace. Keep unread conversations and new replies in view. Edited shared UI."
-        },
-        {
-          "file": "polished/windows/windows-09-wide-chat.png",
-          "caption": "Cross-platform Aglit workspace. Keep the desktop stream and the conversation in one view. Remote Mac imagery shown."
+          "file": "google-play/phone/phone-type-on-computer.png",
+          "capture": "captures/android/type-on-computer.png",
+          "headline": "Type on it from anywhere.",
+          "caption": "Use your phone’s keyboard on the remote computer.",
+          "captureSha256": "7260ed2968254ea26e30bae49520f61747f661d3abfe008d31352ffba502df13"
         }
       ]
     }

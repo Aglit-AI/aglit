@@ -39,12 +39,12 @@ const images = path.join(output,'listing'); fs.mkdirSync(images);
 fs.copyFileSync(path.join(repo,'assets/icons/icon-128x128.png'),path.join(images,'store-icon-128.png'));
 const catalog = JSON.parse(fs.readFileSync(path.join(repo,'packages/store-screenshots/images/catalog.json')));
 const mac = catalog.targets.find(row=>row.id==='mac-en-us');
-const selected = ['01-multiple-chats.png','02-desktop-controls.png','04-computers.png','05-files.png','09-wide-chat.png'];
+// The Chrome Web Store listing accepts at most five screenshots.
+const selected = (mac?.images || []).slice(0,5);
+if (!selected.length) throw Error('Canonical desktop screenshots missing');
 const sources = [];
-for (const name of selected) {
-  const row = mac.images.find(row=>row.file==='apple/mac/'+name);
-  if (!row) throw Error('Canonical desktop screenshot missing: '+name);
-  const sourceFile = row.storeFile || row.file;
+for (const row of selected) {
+  const sourceFile = row.file, name = path.basename(sourceFile);
   const source = path.join(repo,'packages/store-screenshots/images',sourceFile), target = path.join(images,name);
   execFileSync('/usr/bin/sips',['-z','800','1280',source,'--out',target],{stdio:'pipe'});
   sources.push({file:name,source:sourceFile,sourceSha256:crypto.createHash('sha256').update(fs.readFileSync(source)).digest('hex'),caption:row.caption});
