@@ -2732,11 +2732,17 @@ type RendererRateWindow = {
 const rendererRateWindows = new Map<string, RendererRateWindow>();
 
 const attachWebContentsConsoleLogging = (webContents: WebContents | undefined, label: string) => {
-  if (!shouldForwardRendererConsole) {
+  if (!webContents) {
     return;
   }
 
-  if (!webContents) {
+  if (!shouldForwardRendererConsole) {
+    if (label === 'remote-desktop-host') {
+      // Dropped input is otherwise invisible: keep its rate-limited reason in the log file.
+      webContents.on('console-message', (_event: any, _level: number, message: string) => {
+        if (message.startsWith('[RemoteDesktopWebRtcHost] Ignored viewer input:')) log.warn(message);
+      });
+    }
     return;
   }
 
