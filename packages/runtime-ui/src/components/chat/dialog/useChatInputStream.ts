@@ -10,7 +10,7 @@ import analyticsService from '../../../analytics';
 import { sessionEventsManager } from '../../../hooks/internal/sessionEventsManager';
 import { sseSubscriptionManager } from '../../../hooks/internal/sseSubscriptionManager';
 import { ProviderInvocationHttpError } from '../../../hooks/useProviderInvocationStream';
-import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
+import { scopedConversationKey, useSessionConversationStore } from '../../../stores/sessionConversationStore';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import { ENABLE_SESSION_DEBUG_LOGS, sessionDebugLog } from '../../../utils/debugFlags';
 import {
@@ -1029,19 +1029,34 @@ export const useChatInputStream = (
 
             // A phone that could not encrypt the file in time sent nothing. Hand it back now
             // instead of encrypting the whole file again.
+            // A plain 403 on a chat this person can read is a role refusal whichever error
+            // class the transport used for it.
+            const refusal = classifySendRefusal(error);
+            const refusedByRole = !receivedStreamEvent && refusal.byRole &&
+              !runtimeAPI.isTransientRemoteTunnelError(error);
             const explicitlyRejected =
               (error as { code?: unknown } | null)?.code === 'native_encryption_timeout' ||
               (error instanceof ProviderInvocationHttpError &&
-                [400, 401, 403, 404, 405, 413, 415, 422].includes(error.status));
+                [400, 401, 403, 404, 405, 413, 415, 422].includes(error.status)) ||
+              refusedByRole;
             if (explicitlyRejected && !receivedStreamEvent && userMessageRecord?.clientMessageId) {
               const rejectedId = userMessageRecord.clientMessageId;
               removeMessageFromSessionEvents(resolvedSessionId, rejectedId);
               pendingClientMessagesRef.current[resolvedSessionId] = (
                 pendingClientMessagesRef.current[resolvedSessionId] ?? []
               ).filter((message: SessionMessage) => message.clientMessageId !== rejectedId);
-              useSessionConversationStore
-                .getState()
-                .removeMessageByClientId(resolvedSessionId, rejectedId);
+              const conversationStore = useSessionConversationStore.getState();
+              conversationStore.removeMessageByClientId(resolvedSessionId, rejectedId);
+              // A remote reader keeps the chat only under its device and employee key.
+              if (invocationDeviceId) {
+                conversationStore.removeMessageByClientId(
+                  scopedConversationKey(resolvedSessionId, {
+                    deviceId: invocationDeviceId,
+                    employeeId: normalizedInvocationEmployeeId,
+                  }),
+                  rejectedId
+                );
+              }
               setCurrentSession((previous: SessionConversation | null) =>
                 previous?.id === resolvedSessionId
                   ? {
@@ -1052,7 +1067,6 @@ export const useChatInputStream = (
                     }
                   : previous
               );
-              const refusal = classifySendRefusal(error);
               console.warn('[ChatDialogController] The computer refused a chat message', {
                 status: refusal.status,
                 code: refusal.code ?? (error as { code?: unknown } | null)?.code ?? null,
@@ -1075,10 +1089,22 @@ export const useChatInputStream = (
             if (!hasRetryRemaining) {
               if (!receivedStreamEvent) {
                 reportDeliveryFailure({
-                  reason: error instanceof Error && error.message ? error.message : 'The computer did not answer.',
+                  reason: refusedByRole ? SEND_REFUSED_BY_ROLE_REASON
+                    : error instanceof Error && error.message ? error.message : 'The computer did not answer.',
                   sessionId: resolvedSessionId,
                   employeeId: normalizedInvocationEmployeeId,
                 });
+              }
+              if (refusedByRole) {
+                // The model never ran, so this is not a provider error. Sending it through
+                // handleError would raise the provider account dialog for the "403" in its text.
+                setSlowTextFillerPending(false);
+                setSlowTextFillerText('');
+                updateStreamingOutput(() => '');
+                clearStopLatch();
+                setLoading(false);
+                markSessionActive(resolvedSessionId, { isStreaming: false, lastActivity: Date.now() });
+                break;
               }
               handleError(error);
               break;
