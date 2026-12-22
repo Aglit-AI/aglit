@@ -27,7 +27,7 @@ function copy(source, destination) {
       copy(path.join(source, name), path.join(destination, name));
     }
   } else {
-    need(info.isFile() && info.size <= 32 * 1024 ** 2 && /\.(?:js|ts|yaml|md)$|^LICENSE$/.test(path.basename(source)), 'Unexpected SDK release input');
+    need(info.isFile() && info.size <= 32 * 1024 ** 2 && /\.(?:js|ts|yaml|md)$|^(?:LICENSE|NOTICE)$/.test(path.basename(source)), 'Unexpected SDK release input');
     if (fs.existsSync(destination)) need(fs.lstatSync(destination).isFile() && !fs.lstatSync(destination).isSymbolicLink() && fs.readFileSync(source).equals(fs.readFileSync(destination)), 'SDK version already has different staged bytes; preserve it and allocate a new source version');
     else fs.copyFileSync(source, destination, fs.constants.COPYFILE_EXCL);
   }
@@ -75,11 +75,11 @@ function prepare(directory, {check = false} = {}) {
   for (const name of ['index.d.ts', 'browser.d.ts']) {
     need(!fs.readFileSync(path.join(root, 'dist', name), 'utf8').includes('@aglit-ai/'), 'SDK declarations still depend on a private workspace');
   }
-  for (const name of ['dist', 'README.md', 'LICENSE', 'browser.js', 'browser.d.ts', 'site-worker.js']) copy(path.join(root, name), path.join(directory, name));
+  for (const name of ['dist', 'README.md', 'LICENSE', 'NOTICE', 'browser.js', 'browser.d.ts', 'site-worker.js']) copy(path.join(root, name), path.join(directory, name));
   const manifest = Object.fromEntries(['name', 'version', 'description', 'license', 'main', 'types', 'type', 'engines', 'keywords', 'homepage', 'bugs', 'repository'].filter(key => source[key] !== undefined).map(key => [key, source[key]]));
   manifest.dependencies = Object.fromEntries(Object.entries(source.dependencies || {}).filter(([name]) => !name.startsWith('@aglit-ai/')));
   need(Object.values(manifest.dependencies).every(value => typeof value === 'string' && !/^(?:workspace:|file:|link:)/.test(value)), 'SDK release dependency must resolve from the public registry');
-  manifest.files = ['dist', 'README.md', 'LICENSE', 'browser.js', 'browser.d.ts', 'site-worker.js'];
+  manifest.files = ['dist', 'README.md', 'LICENSE', 'NOTICE', 'browser.js', 'browser.d.ts', 'site-worker.js'];
   manifest.publishConfig = {access: 'public'};
   const publicManifest = JSON.stringify(manifest, null, 2) + '\n', manifestFile = path.join(directory, 'package.json');
   if (fs.existsSync(manifestFile)) need(fs.readFileSync(manifestFile, 'utf8') === publicManifest, 'SDK staged manifest differs; allocate a new source version');
