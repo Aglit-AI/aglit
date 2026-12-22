@@ -21,7 +21,9 @@ import {
 import { resolveSessionActionEmployeeId } from './resolveInvocationEmployeeId';
 import { resolveSessionActionDeviceId } from './resolveSessionActionDeviceId';
 import { resolveRuntimeChatConversation } from './runtimeChatResponse';
-import { type ChatSendFailureIds, notifyChatSendFailure } from '../shared/chatSendFailure';
+import {
+  type ChatSendFailureIds, classifySendRefusal, notifyChatSendFailure, SEND_REFUSED_BY_ROLE_REASON,
+} from '../shared/chatSendFailure';
 
 const QUEUED_MESSAGE_DEDUPE_WINDOW_MS = 3000;
 const QUEUED_MESSAGE_DELIVERY_TIMEOUT_MS = 15000;
@@ -36,6 +38,10 @@ class QueueDeliveryAcknowledgementError extends Error {
     this.name = 'QueueDeliveryAcknowledgementError';
   }
 }
+
+/** The transport error behind an unconfirmed acknowledgement, which carries the status. */
+const queueRefusalCause = (error: unknown): unknown =>
+  error instanceof QueueDeliveryAcknowledgementError ? error.originalError ?? error : error;
 
 const shouldRetryQueueDelivery = (error: unknown): boolean =>
   error instanceof QueueDeliveryAcknowledgementError ||
@@ -373,8 +379,20 @@ export const useChatInputQueue = (runtime: any) => {
         });
         rollbackLocalTurn();
         console.error('❌ [ChatDialog] Queued message retry exhausted:', error);
+        // This chat was readable, so a plain 403 on the follow-up is a role limit.
+        const refusal = classifySendRefusal(queueRefusalCause(error));
+        if (refusal.byRole) {
+          console.warn('[ChatDialogController] The computer refused a chat message', {
+            status: refusal.status,
+            code: refusal.code,
+            sessionId: activeSessionId,
+            employeeId: activeEmployeeId,
+            deviceId: actionDeviceId ?? null,
+          });
+        }
         reportNotSent(
-          error instanceof Error && error.message ? error.message : 'The computer did not accept the message.',
+          refusal.byRole ? SEND_REFUSED_BY_ROLE_REASON
+            : error instanceof Error && error.message ? error.message : 'The computer did not accept the message.',
           { sessionId: activeSessionId, employeeId: activeEmployeeId, deviceId: actionDeviceId }
         );
       };
@@ -490,7 +508,12 @@ export const useChatInputQueue = (runtime: any) => {
           markQueuedMessageDelivered(options.toast);
           return true;
         }
-        if (persistedDelivery === null || shouldRetryQueueDelivery(error)) {
+        // The chat was read back without this message and the answer was a plain 403: the
+        // computer refused it. Retrying cannot help and would leave the row queued for good.
+        const refusedCause = queueRefusalCause(error);
+        const refused = persistedDelivery === false && classifySendRefusal(refusedCause).byRole &&
+          !runtimeAPI.isTransientRemoteTunnelError(refusedCause);
+        if (!refused && (persistedDelivery === null || shouldRetryQueueDelivery(error))) {
           console.warn('[ChatDialogController] Queue delivery acknowledgement delayed', {
             sessionId: activeSessionId,
             clientMessageId,
