@@ -4,7 +4,7 @@ This file is the map. It is loaded into every agent (`CLAUDE.md`, `GEMINI.md`,
 `QWEN.md` link here), so keep it short: **link to docs, never append logs or
 session notes here.** Device reservations go in
 `docs/operations/device-reservations.md` (kept on our computers, ignored by Git);
-durable facts go in [docs/agent-guidance/memories.md](docs/agent-guidance/memories.md).
+durable facts go in `docs/agent-guidance/memories.md` (also ignored by Git).
 
 ## Get up to speed in 5 minutes
 
@@ -14,7 +14,7 @@ durable facts go in [docs/agent-guidance/memories.md](docs/agent-guidance/memori
    (devices, credentials, browser/computer use, releases, Dev/Staging…). It is the full
    former AGENTS.md text and still authoritative.
 4. Use the matching skill in [`skills/`](skills/) (`.agents/skills/` are discovery links).
-5. Check [memories](docs/agent-guidance/memories.md) for hard-won facts from past sessions.
+5. Check `docs/agent-guidance/memories.md` for hard-won facts from past sessions.
 
 ## Hard rules (full text in standing policies)
 

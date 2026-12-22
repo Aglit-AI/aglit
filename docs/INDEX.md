@@ -52,7 +52,6 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Aglit guidance](agent-guidance/managed-deploy-and-device-identity.md) — Managed Mac startup runs Tart with --no-graphics; the Aglit host app owns the visible device view and input.
 - [Administrative legacy Mac VM config pin recovery](agent-guidance/managed-mac-config-pin-recovery.md) — Normal enrollment still requires the original raw config pin, or an already installed matching canonical pin.
 - [MCP input discovery and validation](agent-guidance/mcp-schema-registration.md) — The local stdio catalog builds permitted first-party action contracts with exactActionSchema; SSE decorates the generated catalog with addFrameworkParamsToSc…
-- [Agent memories (durable facts)](agent-guidance/memories.md) — Short, verified facts that save the next agent time.
 - [Standalone mobile allocation source](agent-guidance/mobile-allocation-source-closure.md) — Mobile package worktrees include the root release helpers and omit the Pipelines controller package.
 - [Mobile CD versions and review cadence](agent-guidance/mobile-cd-version-cadence.md) — Package CD selects its marketing version from the exact admitted source: the authored mobile-app version plus the complete Git commit count in its patch comp…
 - [Mobile app display name](agent-guidance/mobile-display-name.md) — The installed iOS and Android app uses Aglit beneath its Home Screen or launcher icon.
@@ -134,10 +133,6 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 ## analytics
 
 - [GA4 Funnel Report](analytics/ga-funnel-report.md) — > Tool contract update — November 4, 2026: legacy tool calls and acceptance procedures below are historical where they conflict with current runtime tools an…
-
-## app-review
-
-- [App Review access](app-review/README.md) — > NOT READY FOR APP REVIEW.
 
 ## architecture
 
@@ -422,7 +417,6 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [employee-email-setup](../skills/employee-email-setup/SKILL.md) — Set up or recover an employee's Google mailbox OAuth, group sender address, and email tools; verify real sending and reply routing.
 - [frontend-design](../skills/frontend-design/SKILL.md) — Guidance for distinctive, intentional visual design when building new UI or reshaping an existing one. Helps with aesthetic direction, typography, and making choices that don't…
 - [google-group-email-sender](../skills/google-group-email-sender/SKILL.md) — Aglit workspace procedure for onboarding teams to Gmail sending from Google Group aliases, including consumer Gmail and external domains; recover Send-as and OAuth failures.
-- [karpathy-guidelines](../skills/karpathy-guidelines/SKILL.md) — Behavioral guidelines to reduce common LLM coding mistakes. Use when writing, reviewing, or refactoring code to avoid overcomplication, make surgical changes, surface assumption…
 - [project-wiki](../skills/project-wiki/SKILL.md) — Write and update a project's .aglit/wiki pages in the OpenWiki page shape with Aglit markdown, and where the project Wiki tab shows them.
 - [revenuecat-paywall-design](../skills/revenuecat-paywall-design/SKILL.md) — Must invoke for any request to create, edit, evaluate, understand, or improve a RevenueCat
 - [staging-cost-measurement](../skills/staging-cost-measurement/SKILL.md) — Measure Aglit Staging usage and production-equivalent costs by service, including one-hour or before-and-after deploy windows, without adding instrumentation to the request path…

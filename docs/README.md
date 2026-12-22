@@ -25,7 +25,7 @@ The lists below are the working notes: procedures, devices, and credentials.
 
 ## Start here
 - [Standing policies](agent-guidance/standing-policies.md) — full rules (former AGENTS.md body)
-- [Memories](agent-guidance/memories.md) — durable facts from past sessions
+- Memories (`docs/agent-guidance/memories.md`, kept on Aglit computers only) — durable facts from past sessions
 - [Operational reference](agent-guidance/operational-reference.md)
 - [Product and tool architecture](agent-guidance/product-and-tool-architecture.md) · [Architecture overview](../architecture.md)
 - [Tool preview translation protocol](development/tool-preview-translation-protocol.md) — proposed request, result and evidence contract
