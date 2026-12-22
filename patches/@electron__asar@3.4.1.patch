@@ -1,0 +1,135 @@
+diff --git a/lib/asar.js b/lib/asar.js
+index fd94e84..4046ec0 100644
+--- a/lib/asar.js
++++ b/lib/asar.js
+@@ -208,6 +208,7 @@ async function createPackageFromStreams(dest, streams) {
+                     streamGenerator: stream.streamGenerator,
+                     link: undefined,
+                     mode: stream.stat.mode,
++                    size: stream.stat.size,
+                     unpack: stream.unpacked,
+                 });
+                 return filesystem.insertFile(filename, stream.streamGenerator, stream.unpacked, {
+@@ -231,15 +232,16 @@ async function createPackageFromStreams(dest, streams) {
+         await wrapped_fs_1.default.mkdirp(path.dirname(dest));
+         return disk.streamFilesystem(dest, filesystem, { files, links });
+     };
+-    const streamQueue = streams.slice();
+-    const next = async function (stream) {
+-        if (!stream) {
+-            return insertsDone();
++    // Entries claim their place in order before their first await; only hashing overlaps.
++    // Follows the thread pool so low-resource builds stay serial.
++    const workers = Math.max(1, Math.min(16, Number(process.env.UV_THREADPOOL_SIZE) || 4));
++    let index = 0;
++    await Promise.all(Array.from({ length: workers }, async () => {
++        while (index < streams.length) {
++            await handleFile(streams[index++]);
+         }
+-        await handleFile(stream);
+-        return next(streamQueue.shift());
+-    };
+-    return next(streamQueue.shift());
++    }));
++    return insertsDone();
+ }
+ function statFile(archivePath, filename, followLinks = true) {
+     const filesystem = disk.readFilesystemSync(archivePath);
+diff --git a/lib/disk.js b/lib/disk.js
+index 2a47772..4716cf3 100644
+--- a/lib/disk.js
++++ b/lib/disk.js
+@@ -91,34 +91,54 @@ async function writeFilesystem(dest, filesystem, lists, metadata) {
+     const out = await createFilesystemWriteStream(filesystem, dest);
+     return writeFileListToStream(dest, filesystem, out, lists, metadata);
+ }
++// Small archived files are read ahead, a few at once, and still written in order.
++const READ_AHEAD_BYTES = 1024 * 1024;
++async function readWhole(readStream) {
++    const chunks = [];
++    for await (const chunk of readStream) {
++        chunks.push(chunk);
++    }
++    return Buffer.concat(chunks);
++}
+ async function streamFilesystem(dest, filesystem, lists) {
+-    var _a, e_1, _b, _c;
+     const out = await createFilesystemWriteStream(filesystem, dest);
+     const { files, links } = lists;
+-    try {
+-        for (var _d = true, files_1 = __asyncValues(files), files_1_1; files_1_1 = await files_1.next(), _a = files_1_1.done, !_a; _d = true) {
+-            _c = files_1_1.value;
+-            _d = false;
+-            const file = _c;
+-            // the file should not be packed into archive
+-            if (file.unpack) {
+-                const targetFile = path.join(`${dest}.unpacked`, file.filename);
+-                await wrapped_fs_1.default.mkdirp(path.dirname(targetFile));
+-                const writeStream = wrapped_fs_1.default.createWriteStream(targetFile, { mode: file.mode });
+-                await pipeline(file.streamGenerator(), writeStream);
++    // Follows the thread pool so low-resource builds stay serial.
++    const workers = Math.max(1, Math.min(16, Number(process.env.UV_THREADPOOL_SIZE) || 4));
++    // files that are not packed into the archive
++    const unpacked = files.filter((file) => file.unpack);
++    let nextUnpacked = 0;
++    const writeUnpacked = Array.from({ length: workers }, async () => {
++        while (nextUnpacked < unpacked.length) {
++            const file = unpacked[nextUnpacked++];
++            const targetFile = path.join(`${dest}.unpacked`, file.filename);
++            await wrapped_fs_1.default.mkdirp(path.dirname(targetFile));
++            const writeStream = wrapped_fs_1.default.createWriteStream(targetFile, { mode: file.mode });
++            await pipeline(file.streamGenerator(), writeStream);
++        }
++    });
++    const writeArchive = async () => {
++        const archived = files.filter((file) => !file.unpack);
++        const ahead = new Map();
++        for (let i = 0; i < archived.length; i++) {
++            for (let next = i; next < archived.length && next < i + workers; next++) {
++                if (archived[next].size <= READ_AHEAD_BYTES && !ahead.has(next)) {
++                    const content = readWhole(archived[next].streamGenerator());
++                    content.catch(() => { }); // reported when its turn comes
++                    ahead.set(next, content);
++                }
++            }
++            if (ahead.has(i)) {
++                const content = await ahead.get(i);
++                ahead.delete(i);
++                await new Promise((resolve, reject) => out.write(content, (error) => (error ? reject(error) : resolve())));
+             }
+             else {
+-                await streamTransformedFile(file.streamGenerator(), out);
++                await streamTransformedFile(archived[i].streamGenerator(), out);
+             }
+         }
+-    }
+-    catch (e_1_1) { e_1 = { error: e_1_1 }; }
+-    finally {
+-        try {
+-            if (!_d && !_a && (_b = files_1.return)) await _b.call(files_1);
+-        }
+-        finally { if (e_1) throw e_1.error; }
+-    }
++    };
++    await Promise.all([...writeUnpacked, writeArchive()]);
+     for (const file of links.filter((f) => f.unpack && f.link)) {
+         // the symlink needs to be recreated outside in .unpacked
+         await createSymlink(dest, file.filename, file.link);
+diff --git a/lib/filesystem.js b/lib/filesystem.js
+index 6806832..65a4915 100644
+--- a/lib/filesystem.js
++++ b/lib/filesystem.js
+@@ -127,11 +127,12 @@ class Filesystem {
+         }
+         node.size = size;
+         node.offset = this.offset.toString();
++        // Claim this file's place before hashing, so later files can be hashed meanwhile.
++        this.offset += BigInt(size);
+         node.integrity = await (0, integrity_1.getFileIntegrity)(streamGenerator());
+         if (process.platform !== 'win32' && file.stat.mode & 0o100) {
+             node.executable = true;
+         }
+-        this.offset += BigInt(size);
+     }
+     insertLink(p, shouldUnpack, parentPath = wrapped_fs_1.default.realpathSync(path.dirname(p)), symlink = wrapped_fs_1.default.readlinkSync(p), // /var/tmp => /private/var
+     src = wrapped_fs_1.default.realpathSync(this.src)) {

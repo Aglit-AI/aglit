@@ -229,3 +229,114 @@ diff --git a/out/targets/nsis/nsisScriptGenerator.js b/out/targets/nsis/nsisScri
      }
      macro(name, lines) {
          this.lines.push(`!macro ${name}`, `  ${(Array.isArray(lines) ? lines : lines.lines).join("\n  ")}`, `!macroend\n`);
+diff --git a/out/asar/asarUtil.js b/out/asar/asarUtil.js
+index 50aa891..00817d6 100644
+--- a/out/asar/asarUtil.js
++++ b/out/asar/asarUtil.js
+@@ -11,7 +11,11 @@ const appFileCopier_1 = require("../util/appFileCopier");
+ const unpackDetector_1 = require("./unpackDetector");
+ const stream_1 = require("stream");
+ const os = require("os");
+-const resolvePath = async (file) => (file && (await (0, fs_1.exists)(file)) ? fs.realpath(file).catch(() => path.resolve(file)) : undefined);
++// Files checked at once. Follows the thread pool so low-resource builds stay serial.
++const PATH_CHECKS = Math.max(1, Math.min(16, Number(process.env.UV_THREADPOOL_SIZE) || 4));
++// The native call resolves the whole path at once; the JavaScript one stats every parent folder of every file.
++const realPath = (file) => new Promise((resolve, reject) => fs.realpath.native(file, (error, value) => (error ? reject(error) : resolve(value)))).catch(() => fs.realpath(file));
++const resolvePath = async (file) => (file && (await (0, fs_1.exists)(file)) ? realPath(file).catch(() => path.resolve(file)) : undefined);
+ const resolvePaths = async (filepaths) => {
+     return Promise.all(filepaths.map(resolvePath)).then(paths => paths.filter((it) => it != null));
+ };
+@@ -92,6 +96,23 @@ class AsarPackager {
+             }
+             return false;
+         };
++        // Every packed file must pass the path check. Run the checks together, before the ordered pass.
++        const toCheck = [];
++        for (const fileSet of fileSets) {
++            for (const [index, file] of fileSet.files.entries()) {
++                const stat = fileSet.metadata.get(file);
++                if ((stat.isFile() || stat.isSymbolicLink()) && ((_a = fileSet.transformedFiles) === null || _a === void 0 ? void 0 : _a.get(index)) == null) {
++                    toCheck.push(file);
++                }
++            }
++        }
++        const workspace = await resolvePath(await this.packager.info.getWorkspaceRoot());
++        let nextCheck = 0;
++        await Promise.all(Array.from({ length: PATH_CHECKS }, async () => {
++            while (nextCheck < toCheck.length) {
++                await this.protectSystemAndUnsafePaths(toCheck[nextCheck++], workspace);
++            }
++        }));
+         // First pass: process all files in order, ensuring parent directories exist
+         for (const fileSet of fileSets) {
+             // Don't use Promise.all, we need to retain order of execution/iteration through the already-ordered fileset
+@@ -184,8 +205,7 @@ class AsarPackager {
+                 stat: { mode: stat.mode, size },
+             };
+         }
+-        // verify that the file is not a direct link or symlinked to access/copy a system file
+-        await this.protectSystemAndUnsafePaths(file, await this.packager.info.getWorkspaceRoot());
++        // processFileSets already verified that the file does not lead to a system file
+         const baseConfig = {
+             path: destination,
+             streamGenerator: () => fs.createReadStream(file),
+@@ -260,10 +280,9 @@ class AsarPackager {
+         }
+         return false;
+     }
+-    async protectSystemAndUnsafePaths(file, workspaceRoot) {
++    async protectSystemAndUnsafePaths(file, workspace) {
+         const resolved = await resolvePath(file);
+         const logFields = { source: file, realPath: resolved };
+-        const workspace = await resolvePath(workspaceRoot);
+         // If in workspace, always safe
+         if (workspace && (resolved === null || resolved === void 0 ? void 0 : resolved.startsWith(workspace))) {
+             return;
+diff --git a/out/node-module-collector/moduleManager.js b/out/node-module-collector/moduleManager.js
+index ee1e713..eba03d1 100644
+--- a/out/node-module-collector/moduleManager.js
++++ b/out/node-module-collector/moduleManager.js
+@@ -34,12 +34,15 @@ class ModuleManager {
+         this.realPathMap = new Map();
+         this.existsMap = new Map();
+         this.lstatMap = new Map();
++        this.readdirMap = new Map();
+         this.packageDataMap = new Map();
+         this.logSummaryMap = new Map();
+         this.logSummary = this.createLogSummarySyncProxy();
+         this.exists = this.createAsyncProxy(this.existsMap, (p) => (0, builder_util_1.exists)(p));
+         this.json = this.createAsyncProxy(this.jsonMap, (p) => fs.readJson(p).catch(() => null));
+         this.lstat = this.createAsyncProxy(this.lstatMap, (p) => fs.lstat(p).catch(() => null));
++        // Packages missing on this platform search the same folders again and again.
++        this.readdir = this.createAsyncProxy(this.readdirMap, (p) => fs.readdir(p).catch(() => null));
+         this.packageData = this.createAsyncProxy(this.packageDataMap, (p) => this.locatePackageVersionFromCacheKey(p).catch(() => null));
+         this.realPath = this.createAsyncProxy(this.realPathMap, async (p) => {
+             const filePath = path.resolve(p);
+@@ -230,11 +233,8 @@ class ModuleManager {
+             if (depth > maxDepth) {
+                 continue;
+             }
+-            let entries;
+-            try {
+-                entries = await fs.readdir(dir);
+-            }
+-            catch {
++            const entries = await this.readdir[dir];
++            if (entries == null) {
+                 continue;
+             }
+             for (const entry of entries) {
+@@ -288,11 +288,8 @@ class ModuleManager {
+         if (!(await this.exists[scopePath]) || !((_a = (await this.lstat[scopePath])) === null || _a === void 0 ? void 0 : _a.isDirectory())) {
+             return null;
+         }
+-        let scopeEntries;
+-        try {
+-            scopeEntries = await fs.readdir(scopePath);
+-        }
+-        catch {
++        const scopeEntries = await this.readdir[scopePath];
++        if (scopeEntries == null) {
+             return null;
+         }
+         for (const sc of scopeEntries) {
