@@ -22,6 +22,9 @@ const MAX_SOCKET_AGE_MS = 5 * 60_000;
 // of sockets instead, and close the extra ones once they have been idle for a while.
 const MAX_REQUESTS_PER_SOCKET = 6;
 const SOCKET_IDLE_MS = 30_000;
+// One message holds a whole request body, base64-encoded, and blocks everything behind it on
+// the socket. The Public API refuses messages over 16 MB. Larger bodies use the HTTPS route.
+const MAX_CHANNEL_BODY_BYTES = 1024 * 1024;
 // A socket authenticates with the cookies of its handshake. The remote-session handshake
 // (HTTP) rotates the session cookie and its CSRF token, so each socket belongs to one CSRF
 // token, and an auth refusal retires its sockets so the next request carries fresh cookies.
@@ -234,7 +237,12 @@ const openChannel = (origin: string, key: string, retainIdle: boolean): Channel 
       }
     }
   });
-  socket.addEventListener('close', () => {
+  socket.addEventListener('close', event => {
+    if (pending.size > 0) {
+      console.warn('[device-channel] closed with requests in flight', {
+        code: event.code, reason: event.reason, requests: pending.size, ageMs: Date.now() - channel.openedAt,
+      });
+    }
     if (channel.idleTimer) clearTimeout(channel.idleTimer);
     removeFromPool(channel);
     failAll(channel, transportError());
@@ -259,6 +267,26 @@ async function waitForChannel(channel: Channel, signal?: AbortSignal): Promise<v
   }
 }
 
+const SLOW_UPLOAD_MS = 10_000;
+
+/** Send a large body on the same authenticated HTTPS route, and record slow or failed uploads. */
+async function uploadOverHttps(request: Request, url: URL, bytes: number, signal?: AbortSignal): Promise<Response> {
+  const startedAt = performance.now();
+  const details = () => ({ method: request.method, path: url.pathname, bytes,
+    elapsedMs: Math.round(performance.now() - startedAt) });
+  try {
+    const response = await fetch(request, { signal });
+    if (!response.ok || performance.now() - startedAt >= SLOW_UPLOAD_MS)
+      console.warn('[device-channel] large upload', { ...details(), status: response.status });
+    return response;
+  } catch (error) {
+    if (!signal?.aborted) console.error('[device-channel] large upload failed', {
+      ...details(), error: error instanceof Error ? error.message : String(error),
+    });
+    throw error;
+  }
+}
+
 /** Same contract as fetch() for device URLs. */
 export async function channelFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined) ?? undefined;
@@ -266,6 +294,12 @@ export async function channelFetch(input: RequestInfo | URL, init?: RequestInit)
   // Let the platform serialize every body type (JSON, FormData, Blob...) and its content type.
   const request = new Request(input instanceof Request ? input : resolveUrl(input), { ...init, signal: undefined });
   const url = new URL(request.url);
+  let body: Uint8Array | undefined;
+  if (request.method !== 'GET' && request.method !== 'HEAD') {
+    body = new Uint8Array(await request.clone().arrayBuffer());
+    if (signal?.aborted) throw abortError(signal);
+    if (body.byteLength > MAX_CHANNEL_BODY_BYTES) return uploadOverHttps(request, url, body.byteLength, signal);
+  }
   const markStartup = request.method === 'GET' ? savedChatStartupReporter(url) : undefined;
   const channelStartedAt = markStartup ? performance.now() : 0;
   // Scoped requests already bind this value before signing. The pool key only
@@ -288,15 +322,6 @@ export async function channelFetch(input: RequestInfo | URL, init?: RequestInit)
     if (signal?.aborted) throw abortError(signal);
     // The socket never dispatched this request. Use the same authenticated HTTP route.
     return fetch(request, { signal });
-  }
-  let body: Uint8Array | undefined;
-  try {
-    if (request.method !== 'GET' && request.method !== 'HEAD')
-      body = new Uint8Array(await request.arrayBuffer());
-    if (signal?.aborted) throw abortError(signal);
-  } catch (error) {
-    release(channel);
-    throw error;
   }
   const id = nextId++;
   const headers: [string, string][] = [];

@@ -25,6 +25,10 @@ const accountPage = /^\/(?:chats|tasks|pipelines|settings|agents|setup)(?:\/[^/.
 // requests for that long instead of failing them.
 const upstreamHoldMs = 30_000;
 const upstreamRetryMs = 250;
+const uploadStreamWindow = 8 * 1024 * 1024;
+const uploadSessionWindow = 16 * 1024 * 1024;
+const loggedUploadBytes = 1024 * 1024;
+const slowUploadMs = 10_000;
 const retryableConnect = new Set(['ECONNREFUSED', 'ECONNRESET', 'EPIPE']);
 const retryHeaders = {'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'retry-after': '2'};
 const hopHeaders = ['connection', 'keep-alive', 'proxy-connection', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailer', 'transfer-encoding', 'upgrade'];
@@ -61,6 +65,22 @@ function loadIngress(filename) {
     stagingTls: loadTls(config.stagingCertFile, config.stagingKeyFile, stagingHost),
     consoleTls: loadTls(config.consoleCertFile, config.consoleKeyFile, consoleHost),
   };
+}
+
+// Record large uploads that fail or crawl. Path only: never the query, headers or body.
+function logUpload(request, response, pathname) {
+  const bytes = Number(request.headers['content-length']) || 0;
+  if (bytes < loggedUploadBytes) return;
+  const startedAt = Date.now();
+  let receivedMs = null;
+  request.once('end', () => { receivedMs = Date.now() - startedAt; });
+  response.once('close', () => {
+    const failed = receivedMs === null || response.statusCode >= 400;
+    if (!failed && receivedMs < slowUploadMs) return;
+    console.log('Staging ingress upload ' + JSON.stringify({at: new Date().toISOString(), method: request.method,
+      path: pathname, bytes, receivedMs, status: response.headersSent ? response.statusCode : null,
+      elapsedMs: Date.now() - startedAt, outcome: failed ? 'failed' : 'slow'}));
+  });
 }
 
 function withoutHopHeaders(headers) {
@@ -216,10 +236,12 @@ function startIngress(config) {
   const server = http2.createSecureServer({
     cert: stagingTls.cert, key: stagingTls.key, minVersion: 'TLSv1.2', allowHTTP1: true,
     SNICallback: (hostname, callback) => callback(null, tlsFor(hostname).context),
-    settings: {maxConcurrentStreams: 128},
+    // Node's 64 KB default window caps uploads at 64 KB per round trip.
+    settings: {maxConcurrentStreams: 128, initialWindowSize: uploadStreamWindow},
   }, (request, response) => {
     const route = routeRequest(request);
     if (!route) { response.writeHead(421).end(); return; }
+    if (request.method !== 'GET' && request.method !== 'HEAD') logUpload(request, response, route.pathname);
     const close = () => {
       if (response.stream) response.stream.close(http2.constants.NGHTTP2_CANCEL);
       else response.destroy();
@@ -399,6 +421,7 @@ function startIngress(config) {
 
   server.headersTimeout = 15_000;
   server.on('session', session => {
+    session.setLocalWindowSize(uploadSessionWindow);
     sessions.add(session);
     session.once('close', () => sessions.delete(session));
   });
