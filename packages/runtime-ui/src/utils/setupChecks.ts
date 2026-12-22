@@ -110,8 +110,8 @@ async function fetchProviderSettingsSafe(): Promise<{
 }
 
 async function fetchCliStatusSafe(): Promise<ProviderCliStatus> {
-  const runtime = getRemoteRuntime();
-  if (runtime.enabled && !runtime.authReady) {
+  // A remote computer's API has no CLI sign-in route; asking only returns 404.
+  if (getRemoteRuntime().enabled) {
     return {
       claudeCodeLoggedIn: false,
       codexLoggedIn: false,
