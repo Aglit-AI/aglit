@@ -2092,6 +2092,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         setAuthResponseDiagnostic({ routeKey: bootstrapRouteKey, detail: result.diagnostic });
       }
     };
+    let recheckIfBindingWasReplaced = () => false;
     try {
       // Canonical Chats/Tasks URLs use device scope. Revalidating the
       // same backend-resolved scope must not tear down its chat or roster.
@@ -2134,7 +2135,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       };
 
       const probedRemoteSessionToken = getRemoteSessionToken();
-      const recheckIfBindingWasReplaced = () => {
+      recheckIfBindingWasReplaced = () => {
         const liveToken = getRemoteSessionToken();
         if (!liveToken || liveToken === probedRemoteSessionToken) return false;
         window.setTimeout(() => {
@@ -2729,6 +2730,8 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       // returning would clear initialization without a ready runtime, error,
       // or sign-in action and strand the employee switch on an empty shell.
       console.error('[RemoteSurface] Auth check failed:', authError);
+      // The phone refuses a token it has already replaced and gives this page the current one.
+      if (recheckIfBindingWasReplaced()) return;
       if (isAuthenticationRequiredError(authError)) {
         // A selected device's denial is not a public account logout.
         const accountEmail = await verifyAccount();

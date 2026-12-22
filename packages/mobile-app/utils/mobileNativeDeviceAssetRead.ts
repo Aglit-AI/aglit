@@ -1,6 +1,6 @@
 import schema from '@aglit-ai/types/schema/mobile-native-device-asset-read.schema.json';
 import recentSchema from '@aglit-ai/types/schema/mobile-native-device-recent-chats.schema.json';
-import { parseSessionAssetReference, privateAssetRequest, createRuntimeApiClient, RuntimeApiEndpoint } from '@aglit-ai/types';
+import { parseSessionAssetReference, privateAssetRequest, createRuntimeApiClient, deviceSettingsAccess, REMOTE_ACCESS_API_PREFIX, RuntimeApiEndpoint } from '@aglit-ai/types';
 import { performVerifiedMobileDeviceRequest, type NativeDeviceAssetContext } from './verifiedMobileDeviceRequest';
 export type { NativeDeviceAssetContext } from './verifiedMobileDeviceRequest';
 const denied = (message: string, status = 403) => Object.assign(new Error(message), { status });
@@ -94,6 +94,41 @@ export async function listMobileNativeDeviceTasks(input: ReturnType<typeof parse
     method: 'POST', path: client.url(RuntimeApiEndpoint.EXECUTE_TOOL_PUBLIC, {}, { query: { deviceId: input.deviceId } }),
     body: input.body,
   }, getContext);
+}
+
+/** Employee Settings on another verified device; only the closed list in deviceSettingsAccess, never a general proxy. */
+export function parseMobileNativeDeviceSettings(input: unknown) {
+  const value = record(input);
+  const { deviceId, scopeId, method, path, teamId } = value;
+  if (value.type !== 'nativeDeviceSettings' || !identifier(deviceId) || !identifier(scopeId) ||
+      Object.keys(value).some(key => !['type', 'id', 'scopeId', 'deviceId', 'method', 'path', 'teamId', 'body'].includes(key)) ||
+      typeof method !== 'string' || typeof path !== 'string' || (teamId !== undefined && typeof teamId !== 'string') ||
+      !deviceSettingsAccess({ method, path, teamId, body: value.body })) {
+    throw denied('invalid_device_settings_request', 400);
+  }
+  let body = value.body;
+  if (path === '/tools/execute') {
+    const call = record(body);
+    const params = record(call.params);
+    const context = record(call.context);
+    if (!identifier(call.id) || (context.employeeId !== undefined && !identifier(context.employeeId)))
+      throw denied('invalid_device_settings_request', 400);
+    body = {
+      jsonrpc: '2.0', id: call.id, method: 'tools/call',
+      params: { name: params.name, arguments: params.arguments },
+      context: { ...(context.employeeId ? { employeeId: context.employeeId } : {}), userHidden: context.userHidden !== false },
+      _meta: { source: 'user', stream: false, persistExecution: record(call._meta).persistExecution === true },
+    };
+  }
+  return { deviceId, scopeId, method: method as 'GET' | 'POST' | 'PUT' | 'DELETE', body,
+    read: deviceSettingsAccess({ method, path, teamId, body }) === 'read',
+    path: `${REMOTE_ACCESS_API_PREFIX}${path}?deviceId=${encodeURIComponent(deviceId)}${teamId ? `&teamId=${encodeURIComponent(teamId)}` : ''}` };
+}
+
+export async function requestMobileNativeDeviceSettings(input: ReturnType<typeof parseMobileNativeDeviceSettings>,
+  getContext: () => NativeDeviceAssetContext) {
+  return performVerifiedMobileDeviceRequest(input.scopeId, input.deviceId,
+    { method: input.method, path: input.path, body: input.body, timeoutMs: 60000 }, getContext);
 }
 
 /** This capability reads authorized images; it never exposes keys or a general HTTP proxy. */

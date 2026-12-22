@@ -9,11 +9,11 @@ import { getRemoteRuntime } from '../config/remote-runtime';
 import { bindScopedRemoteDevicePath, createScopedRemoteTransport, waitForScopedRequest } from './scoped-remote-transport';
 import { loadRegisteredDeviceFingerprint } from '../stores/remoteDeviceInventory';
 import {
-  hasNativeDeviceTaskCancel, hasNativeDeviceTaskList, hasNativeNotificationDeviceActions, isNativeRemoteSessionContext,
-  requestNativeDeviceTaskCancel, requestNativeDeviceTaskList, requestNativeNotificationDeviceAction,
+  hasNativeDeviceReads, hasNativeDeviceTaskCancel, hasNativeDeviceTaskList, hasNativeNotificationDeviceActions, isNativeRemoteSessionContext,
+  requestNativeDeviceSettings, requestNativeDeviceTaskCancel, requestNativeDeviceTaskList, requestNativeNotificationDeviceAction,
   type NativeNotificationDeviceOperation,
 } from '@aglit-ai/public-api-client/browser-native-bootstrap';
-import { buildRuntimeApiPath, RuntimeApiEndpoint } from '@aglit-ai/types';
+import { buildRuntimeApiPath, deviceSettingsAccess, REMOTE_ACCESS_API_PREFIX, RuntimeApiEndpoint } from '@aglit-ai/types';
 
 const transport = createScopedRemoteTransport({
   getRemotePublicApiAuthHeaders, getRemoteUserEmail,
@@ -73,6 +73,17 @@ function getNativeNotificationOperation(
   return null;
 }
 
+/** Employee Settings calls for another computer, or null for any other request. */
+function getNativeSettingsRequest(target: URL, method: string, body: unknown) {
+  if (target.origin !== window.location.origin || target.hash ||
+      [...target.searchParams.keys()].some(key => key !== 'deviceId' && key !== 'teamId')) return null;
+  const path = target.pathname.startsWith(`${REMOTE_ACCESS_API_PREFIX}/`)
+    ? target.pathname.slice(REMOTE_ACCESS_API_PREFIX.length) : target.pathname;
+  const request = { method, path, body, teamId: target.searchParams.get('teamId') ?? undefined };
+  const access = deviceSettingsAccess(request);
+  return access && { request, access };
+}
+
 export const requestScopedRemoteJson: typeof transport.requestScopedRemoteJson = async (
   scope, path, method, body, options
 ) => {
@@ -106,13 +117,15 @@ export const requestScopedRemoteJson: typeof transport.requestScopedRemoteJson =
   if (isNativeRemoteSessionContext() && (!assertCurrent || hasNativeNotificationDeviceActions())) {
     const target = new URL(bindScopedRemoteDevicePath(scope.deviceId, path, body, options?.headers), window.location.origin);
     const operation = getNativeNotificationOperation(target, method, body, options?.sessionId);
+    const settings = assertCurrent || !hasNativeDeviceReads() ? null : getNativeSettingsRequest(target, method, body);
+    const timeout = options?.timeoutMs ? AbortSignal.timeout(options.timeoutMs) : undefined;
+    const signal = options?.signal && timeout ? AbortSignal.any([options.signal, timeout]) : options?.signal ?? timeout;
     // The native app owns the verified device session for operator completions,
     // even when the selected employee is still changing in the WebView.
-    if (operation && (!assertCurrent || operation.operation === 'completeTask')) {
-      const timeout = options?.timeoutMs ? AbortSignal.timeout(options.timeoutMs) : undefined;
-      const signal = options?.signal && timeout ? AbortSignal.any([options.signal, timeout]) : options?.signal ?? timeout;
+    if (operation && (!assertCurrent || operation.operation === 'completeTask'))
       return requestNativeNotificationDeviceAction({ deviceId: scope.deviceId, signal }, operation);
-    }
+    // Another computer's settings open without changing the selected computer.
+    if (settings) return requestNativeDeviceSettings({ deviceId: scope.deviceId, signal }, settings.request, settings.access);
   }
   if (!assertCurrent) return transport.requestScopedRemoteJson(scope, path, method, body, options);
   path = bindScopedRemoteDevicePath(scope.deviceId, path, body, options?.headers);

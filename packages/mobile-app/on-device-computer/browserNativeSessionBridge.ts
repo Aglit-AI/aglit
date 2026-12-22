@@ -7,7 +7,7 @@ import * as SecureStore from 'expo-secure-store';
 import { validateNativeInput } from './schemaValidation';
 import { createMobileNativeCrypto, type MobileNativeCryptoRequest } from '../utils/mobileNativeCrypto';
 import { mobileDeviceIdentityStorageKey, verifyMobileDeviceIdentity } from '../utils/mobileDeviceIdentity';
-import { readMobileWebSessionSnapshot } from '../remote-access/mobileWebSessionSync';
+import { readMobileWebSessionSnapshot, readTokenIssuedAt } from '../remote-access/mobileWebSessionSync';
 import { deriveAESKey } from '../utils/mobileSessionCrypto';
 import type { RemoteSessionRecord } from '../remote-access/deviceSessionSelection';
 import { publicMobileSigningMaterial, publicMobileEncryptionMaterial } from '../utils/mobileWebViewSecurity';
@@ -323,6 +323,7 @@ export function createBrowserNativeSessionBridge(options: Options) {
             key.fill(0);
             if (!options.commitSession(deviceId, verified.session, {
               sessionId: snapshot.sessionId, sessionToken: snapshot.sessionToken,
+              tokenIssuedAt: readTokenIssuedAt(verified.session, snapshot.sessionToken, snapshot.deviceIdentityProof),
               serverPublicKey: snapshot.serverPublicKey, verifiedIdentityFingerprint: fingerprint,
               verifiedIdentityPublicKey: snapshot.deviceIdentityProof.identityPublicKey,
               verifiedAccountId: options.accountId,

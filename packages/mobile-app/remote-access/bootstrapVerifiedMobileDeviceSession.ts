@@ -22,6 +22,7 @@ import {
   prepareMobileClientEnrollment,
 } from '../utils/mobileDeviceIdentity';
 import type { RemoteSessionRecord } from './deviceSessionSelection';
+import { readTokenIssuedAt } from './mobileWebSessionSync';
 
 export type BootstrapVerifiedMobileDeviceSessionInput = {
   accountId: string;
@@ -40,6 +41,11 @@ export type BootstrapVerifiedMobileDeviceSessionInput = {
   previousSession?: RemoteSessionRecord;
   /** Trusted identity for a first foreground connection to a registered computer. */
   registeredDeviceFingerprint?: string;
+  /**
+   * The account inventory's identity for this computer, compared with the saved pin only.
+   * Unlike registeredDeviceFingerprint, it never permits a first connection.
+   */
+  inventoryDeviceFingerprint?: string;
   /** Prefer an already verified native certificate when repairing its publication receipt. */
   preferEnrollment?: boolean;
   signal?: AbortSignal;
@@ -285,7 +291,8 @@ export async function bootstrapVerifiedMobileDeviceSession(
     fingerprint = await verifyMobileDeviceIdentity({
       accountId,
       proof,
-      registeredDeviceFingerprint: hasRegisteredIdentity ? registeredFingerprint : undefined,
+      registeredDeviceFingerprint: hasRegisteredIdentity ? registeredFingerprint
+        : oldPin ? input.inventoryDeviceFingerprint : undefined,
       // The authenticated response may renew the team grant or its roster.
       // Verify and persist that certificate instead of re-saving the old one.
       clientEnrollment: (payload.clientEnrollment as RemoteClientEnrollment | undefined) ??
@@ -315,6 +322,7 @@ export async function bootstrapVerifiedMobileDeviceSession(
   return {
     sessionId: payload.sessionId,
     sessionToken: payload.sessionToken,
+    tokenIssuedAt: readTokenIssuedAt(previous, payload.sessionToken, proof),
     serverPublicKey: payload.serverEncryptionPublicKey,
     verifiedAccountId: accountId,
     verifiedIdentityFingerprint: fingerprint,

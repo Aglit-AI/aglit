@@ -607,8 +607,7 @@ export function useTasks(options?: {
     // On the phone, other computers' task lists go through the native-held session,
     // which serves only the bounded list call: no schema read and no sort, model or
     // assignee arguments. Asking would fall through to the WebView transport, which
-    // refuses on native ("This app version cannot open this device request") and
-    // failed every computer except the selected one.
+    // refuses on native and failed every computer except the selected one.
     if (isNativeRemoteSessionContext() && scope.deviceId !== getRemoteDeviceId()) return undefined;
     const key = ['task-list-filters', identity.key, scope.deviceId, scope.employeeId, 'board-v2'];
     const lastAttempt = queryClient.getQueryState(key);

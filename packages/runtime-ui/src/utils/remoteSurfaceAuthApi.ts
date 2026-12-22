@@ -353,7 +353,10 @@ export async function authenticateRemoteSurfaceSession({
         reason: response.payload?.authenticated === true ? 'authenticated' : response.payload?.reason,
         status: response.status, hadGrant: true, hasChallenge: Boolean(response.payload?.challenge),
       });
-      return isCurrent() && response.ok ? response.payload : null;
+      // The computer has already replaced the previous session token, so a newer view check must
+      // not discard this reply. The security manager still refuses it when the account, device,
+      // client or sign-out state changed, before it verifies and stores anything.
+      return response.ok ? response.payload : null;
     },
   });
   // A protected request can own the shared repair while this view is mounting.

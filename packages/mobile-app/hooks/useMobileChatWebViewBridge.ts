@@ -214,6 +214,9 @@ export function useMobileChatWebViewBridge(props: any) {
   } = runtime;
   const nativeCryptoContextRef = useRef<any>(null);
   const nativeDeviceReadCountRef = useRef(0);
+  // Settings can run for a minute, so they are counted apart from chat reads and approvals.
+  const nativeDeviceSettingsCountRef = useRef(0);
+  const nativeDeviceSettingsCancelRef = useRef(new Map<string, AbortController>());
   nativeCryptoContextRef.current = () => {
     const scope = nativeSessionScopeRef?.current;
     const candidate = scope?.deviceId ? remoteSessionByDeviceRef?.current?.[scope.deviceId] : null;
@@ -421,26 +424,49 @@ export function useMobileChatWebViewBridge(props: any) {
         return;
       }
 
+      if (parsed.type === 'nativeDeviceSettingsCancel') {
+        nativeDeviceSettingsCancelRef.current.get(parsed.id)?.abort();
+        return;
+      }
+
       if (parsed.type === 'nativeDeviceAssetRead' || parsed.type === 'nativeDeviceRecentChats' ||
           parsed.type === 'nativeDeviceTaskCancel' || parsed.type === 'nativeDeviceTaskList' ||
+          parsed.type === 'nativeDeviceSettings' ||
           parsed.type === 'nativeNotificationDeviceAction') {
         const destination = responseWebViewRef.current;
         if (!destination || typeof parsed.id !== 'string' || !/^[A-Za-z0-9-]{1,100}$/.test(parsed.id)) return;
         let result: unknown = null;
-        let error: { message: string; status: number } | null = null;
-        const admitted = nativeDeviceReadCountRef.current < 4;
-        if (admitted) nativeDeviceReadCountRef.current += 1;
+        let error: { message: string; status: number; code?: string } | null = null;
+        const settings = parsed.type === 'nativeDeviceSettings';
+        const count = settings ? nativeDeviceSettingsCountRef : nativeDeviceReadCountRef;
+        const admitted = count.current < 4;
+        if (admitted) count.current += 1;
+        const cancel = new AbortController();
+        if (settings) nativeDeviceSettingsCancelRef.current.set(parsed.id, cancel);
         try {
           if (!admitted) throw Object.assign(new Error('native_read_busy'), { status: 429 });
           if (typeof onNativeDeviceRead !== 'function') throw Object.assign(new Error('native_read_unavailable'), { status: 403 });
-          result = await onNativeDeviceRead(parsed);
+          result = await onNativeDeviceRead(parsed, false, cancel.signal);
         } catch (failure) {
           const status = Number((failure as { status?: unknown })?.status);
-          console.warn('[native-device-read] failed', parsed.type, status,
-            failure instanceof Error ? failure.message.slice(0, 160) : 'unknown');
+          const reason = failure instanceof Error ? failure.message.slice(0, 160) : 'unknown';
+          console.warn('[native-device-read] failed', parsed.type, status, reason,
+            typeof parsed.deviceId === 'string' ? parsed.deviceId.slice(0, 128) : 'unknown',
+            (failure as { diagnostic?: unknown } | null)?.diagnostic ?? '');
+          // The page may call a change refused only when the computer itself answered.
+          const code = !settings ? undefined
+            : status === 428 || /^(?:Device pairing required|verified_device_session_required|Device authentication failed HTTP 401\b)/.test(reason)
+            ? 'MOBILE_DEVICE_VERIFICATION_REQUIRED'
+            : reason === 'native_read_busy' ? 'native_request_not_sent'
+            : (failure as { diagnostic?: unknown } | null)?.diagnostic === 'reason=desktop_updating' ? 'desktop_updating'
+            : /^(?:native_asset_read_failed_|Device authentication failed HTTP )\d{3}\b/.test(reason) ? 'device_answered' : undefined;
           error = { message: parsed.type === 'nativeDeviceTaskCancel' ? 'Device action could not be confirmed' : 'Device read failed',
-            status: Number.isInteger(status) && status >= 400 && status <= 599 ? status : 403 };
-        } finally { if (admitted) nativeDeviceReadCountRef.current -= 1; }
+            status: Number.isInteger(status) && status >= 400 && status <= 599 ? status : 403,
+            ...(code ? { code } : {}) };
+        } finally {
+          if (admitted) count.current -= 1;
+          if (settings) nativeDeviceSettingsCancelRef.current.delete(parsed.id);
+        }
         if (responseWebViewRef.current !== destination) return;
         injectSafeMobileJavaScript(destination, 'native-device-read-response',
           `window.__AGLIT_HANDLE_NATIVE_DEVICE_READ_RESPONSE__ && window.__AGLIT_HANDLE_NATIVE_DEVICE_READ_RESPONSE__(${JSON.stringify({ id: parsed.id, result, error })}); true;`);

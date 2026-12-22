@@ -407,6 +407,7 @@ export * from './root-agent-contexts';
 export * from './example-phrase-filterer';
 export * from './runtime-api-client';
 export * from './session-asset-reference';
+export * from './device-settings-request';
 
 // Worker-safe exports (no Node.js dependencies)
 export type {
