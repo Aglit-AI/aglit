@@ -2072,7 +2072,9 @@ const TaskSettingsDialog = React.memo(function TaskSettingsDialog({
                   ))}
                 </select>
               </label>
-              {draft.status === 'cancelled' && taskRecord.resolutionNote?.trim() ? (
+              {draft.status === 'cancelled'
+              && typeof taskRecord.resolutionNote === 'string'
+              && taskRecord.resolutionNote.trim() ? (
                 <p className="text-xs opacity-70" data-testid="task-cancel-reason">
                   Reason: {taskRecord.resolutionNote.trim()}
                 </p>
