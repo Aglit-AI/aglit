@@ -231,7 +231,7 @@ export function OversightReviewChat({ row, chrome = {}, onCompleted, onUnavailab
     </div>}
     <NotificationActions>
     {(showDecisions || onDismissNotification) && <div className="space-y-2">
-      <div className="flex items-center justify-end gap-2">
+      <div className="flex flex-wrap items-center justify-end gap-2">
         <div className="mr-auto">{more.trigger}</div>
         {showDecisions && <>
           <button type="button" disabled={busy} aria-expanded={changesOpen} onClick={() => {

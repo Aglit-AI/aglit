@@ -3011,7 +3011,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                 </div>
               );
             })}
-            {starredSummaries.length === 0 && (stars.loading || stars.loadingSummaries) ? (
+            {starredSummaries.length === 0 && ((stars.loading && !stars.ready) || stars.loadingSummaries) ? (
               <p role="status" className="py-2 text-xs text-neutral-500">Loading starred chats…</p>
             ) : !oncallCard && stars.ready && starredSummaries.length === 0 && !stars.error ? (
               <p className="py-2 text-xs text-neutral-500">Star a chat to keep it here.</p>

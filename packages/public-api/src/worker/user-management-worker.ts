@@ -5362,23 +5362,38 @@ app.post('/me/delete-account', requireAuth, handleAccountDeletion);
 // Protected native-account bootstrap transport: never exposed as an agent credential tool.
 app.post('/me/web-handoff', requireAuth, async c => {
   c.header('Cache-Control', 'no-store');
+  let userId: string | undefined, deviceId: string | undefined;
+  const refuse = (status: 400 | 401 | 403 | 503, error: string, reason?: unknown) => {
+    console.warn('[web-handoff] Browser handoff refused', { status, error, userId, deviceId,
+      ...(reason === undefined ? {} : { reason: reason instanceof Error ? reason.message : String(reason) }) });
+    return c.json({ error }, status);
+  };
   try {
-    if (!c.env.AGLIT_ARTIFACTS) return c.json({ error: 'web_handoff_unavailable' }, 503);
-    if (Number(c.req.header('content-length') || 0) > 40000) return c.json({ error: 'invalid_request' }, 400);
+    if (!c.env.AGLIT_ARTIFACTS) return refuse(503, 'web_handoff_unavailable');
+    if (Number(c.req.header('content-length') || 0) > 40000) return refuse(400, 'invalid_request', 'request too large');
     const raw = await c.req.text();
-    if (raw.length > 40000) return c.json({ error: 'invalid_request' }, 400);
+    if (raw.length > 40000) return refuse(400, 'invalid_request', 'request too large');
     const body = JSON.parse(raw), user = c.get('authenticatedUser');
-    if (!user?.id) return c.json({ error: 'account_session_required' }, 401);
+    userId = user?.id;
+    if (typeof body?.deviceId === 'string') deviceId = body.deviceId.slice(0, 128);
+    if (!user?.id) return refuse(401, 'account_session_required');
     const identity = await enrolledComputerIdentity(c.env, body.deviceId, { requireEnabled: true });
-    if (!identity || identity.ownerUserId !== user.id) return c.json({ error: 'device_not_authorized' }, 403);
+    if (!identity || identity.ownerUserId !== user.id) return refuse(403, 'device_not_authorized');
     const origin = new URL(c.req.url).origin;
-    const value = validateWebHandoff(body, origin, identity.publicKey);
+    // The computer stamps expiresAt two minutes ahead on its own clock. Accept a clock up to
+    // a minute ahead of this server's (any amount ahead was refused before); a clock behind
+    // is accepted as before, while the stamp is still in this server's future.
+    const now = Date.now(), clockToleranceMs = 60000;
+    const clockAheadMs = Number(body.expiresAt) - 120000 - now;
+    if (clockAheadMs > clockToleranceMs || clockAheadMs <= -120000)
+      return refuse(400, 'computer_clock_differs', 'computer clock is ' + clockAheadMs + ' ms ahead of this server');
+    const value = validateWebHandoff(body, origin, identity.publicKey, now + Math.max(0, clockAheadMs));
     const auth = c.get('authService') as AuthorizationService;
     const sourceId = c.get('sessionId');
     const source = sourceId ? await auth.validateSession(sourceId) : null;
-    if (!source) return c.json({ error: 'account_session_required' }, 401);
+    if (!source) return refuse(401, 'account_session_required', 'session could not be validated');
     if (typeof source.principal === 'object' && source.principal.computerId !== body.deviceId)
-      return c.json({ error: 'device_not_authorized' }, 403);
+      return refuse(403, 'device_not_authorized', 'session belongs to another computer');
     const sourceSessionId = source.sessionId;
     const ticket = await issueWebHandoff(c.env.AGLIT_ARTIFACTS, value, {
       origin, ownerId: user.id, sourceSessionId, email: source.email,
@@ -5387,7 +5402,7 @@ app.post('/me/web-handoff', requireAuth, async c => {
       identityFingerprint: identity.publicKeyFingerprint,
     });
     return c.json({ ticket, expiresAt: value.expiresAt });
-  } catch { return c.json({ error: 'web_handoff_denied' }, 400); }
+  } catch (error) { return refuse(400, 'web_handoff_denied', error); }
 });
 app.post('/auth/web-handoff/redeem', async c => {
   c.header('Cache-Control', 'no-store'); c.header('Referrer-Policy', 'no-referrer');

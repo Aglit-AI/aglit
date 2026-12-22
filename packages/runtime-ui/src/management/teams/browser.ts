@@ -66,16 +66,31 @@ export async function teamManagementBrowser(management: typeof managementCompone
       signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(body ? 45000 : 30000)]) : AbortSignal.timeout(body ? 45000 : 30000), headers,
       body: body ? JSON.stringify(body) : undefined });
     const data = await response.json() as { error?: string; code?: string };
+    if (!response.ok) {
+      const sent = (body ?? {}) as { action?: unknown; teamId?: unknown };
+      console.warn('[Teams] Request refused', { route, status: response.status, code: data.code ?? null,
+        reason: data.error ?? null, action: sent.action ?? null, teamId: sent.teamId ?? null });
+    }
     // The server asks for "Confirm it's you" only when an action really needs it; keep the page.
     if (response.status === 403 && data.code === 'human_team_session_required')
       throw Object.assign(Error(data.error || 'Confirm it’s you to manage teams.'), { name: 'ConfirmIdentityRequired' });
     if (current() && (response.status === 401 || (response.status === 403 && clearOnForbidden))) root.replaceChildren();
     if (response.status === 401) throw Error('Sign in to manage your teams.');
-    if (!response.ok) throw Error(data.error || 'Unable to load teams.');
+    if (!response.ok) throw Object.assign(Error(data.error || 'Unable to load teams.'), { status: response.status });
     return data;
   };
   if (!createAccessClient) throw Error('Teams runtime API unavailable');
-  const access = createAccessClient(request);
+  const listed = createAccessClient(request);
+  // Revoke names one person. When the list on screen is older than the team (an invitation was
+  // accepted, a squad changed), read the current revision and send the same revoke once more.
+  const access: typeof listed = { ...listed, update: async body => {
+    try { return await listed.update(body); } catch (error) {
+      if (body.action !== 'revoke' || (error as { status?: number } | null)?.status !== 409) throw error;
+      const fresh = (await listed.list()).teams.find(team => team.teamId === body.teamId);
+      if (!fresh || fresh.revision === body.expectedRevision) throw error;
+      return listed.update({ ...body, expectedRevision: fresh.revision });
+    }
+  } };
   const isConfirmIdentityRequired = (error: unknown) => error instanceof Error &&
     (error.name === 'ConfirmIdentityRequired' || error.message === 'Confirm it’s you to manage teams.');
   const action = (label: string, run: () => Promise<void>) => actionButton(label, run, {

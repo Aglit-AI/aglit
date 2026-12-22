@@ -141,7 +141,6 @@ export function HoverScrollTitle({
       className={`block min-w-0 overflow-hidden whitespace-nowrap ${className}`}
       style={
         {
-          textOverflow: scrolling ? 'clip' : 'ellipsis',
           WebkitAppRegion: 'no-drag',
           ...(holdToScroll ? { userSelect: 'none', WebkitTouchCallout: 'none' } : {}),
         } as React.CSSProperties
@@ -171,7 +170,9 @@ export function HoverScrollTitle({
       }}
       onContextMenu={event => { if (holdToScroll && suppressClick.current) event.preventDefault(); }}
     >
-      <span ref={text} className="inline-block whitespace-nowrap">
+      {/* An inline-block is clipped without an ellipsis, so the text is its own clipped block
+          until it scrolls. Its scrollWidth is the full text width either way. */}
+      <span ref={text} className={`whitespace-nowrap ${scrolling ? 'inline-block' : 'block overflow-hidden text-ellipsis'}`}>
         {children}
       </span>
     </span>
