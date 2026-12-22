@@ -9,6 +9,8 @@ const { relaySender } = flow;
 // Longest silence allowed before the response starts. Each acknowledged upload chunk restarts it,
 // so a large attachment on a slow link is cut off only when the computer stops taking data.
 const HEADER_TIMEOUT_MS = 30_000;
+// Uploads this large are recorded with their size and duration, so a slow link shows in the logs.
+const LOGGED_UPLOAD_BYTES = 1024 * 1024;
 const BODYLESS = new Set([204, 205, 304]);
 
 export function forwardRelayHttpRequest(request: Request, socket: WorkerWebSocket): Promise<Response> {
@@ -27,6 +29,13 @@ export function forwardRelayHttpRequest(request: Request, socket: WorkerWebSocke
   let pull: (() => void) | undefined;
   let body: ReadableStreamDefaultController<Uint8Array>;
   let inputReader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+
+  let uploadedBytes = 0;
+  let uploadStartedAt = 0;
+  let uploadFinished = false;
+  // Metadata only: no path, identifiers, headers or content.
+  const uploadDetails = () => ({ method: request.method, bytes: uploadedBytes,
+    elapsedMs: Date.now() - uploadStartedAt });
 
   const send = (bytes: RelayBytes) => socket.send(bytes);
   const sender = relaySender(send);
@@ -48,6 +57,8 @@ export function forwardRelayHttpRequest(request: Request, socket: WorkerWebSocke
     const stop = error ?? new Error('Relay request completed');
     sender.abort(stop);
     void inputReader?.cancel(stop).catch(() => {});
+    if (error && uploadStartedAt && !receivedHeaders && status !== 499)
+      console.warn('[HostedRelay] Upload failed', { ...uploadDetails(), uploadFinished, status, reason: error.message });
     if (error) {
       if (expectingBody) {
         if (status === 499) body.close();
@@ -140,13 +151,17 @@ export function forwardRelayHttpRequest(request: Request, socket: WorkerWebSocke
       headers: endToEndHeaders(headerEntries(request.headers)),
     }));
     if (request.body) {
+      uploadStartedAt = Date.now();
       inputReader = request.body.getReader();
       try {
         for (;;) {
           const { value, done } = await inputReader.read();
           if (done) break;
           await sender.write(value);
+          uploadedBytes += value.byteLength;
         }
+        uploadFinished = true;
+        if (uploadedBytes >= LOGGED_UPLOAD_BYTES) console.log('[HostedRelay] Upload delivered', uploadDetails());
       } finally {
         inputReader.releaseLock();
         inputReader = undefined;

@@ -222,8 +222,17 @@ export function openDeviceChannel(
 
   socket.addEventListener('message', event => {
     if (!open) return;
+    if (typeof event.data === 'string' && event.data.length > MAX_MESSAGE_CHARS) {
+      // Refuse only this request; closing would fail every other request on the socket.
+      const id = Number(/^\{"t":"req","id":(\d{1,15}),/.exec(event.data.slice(0, 64))?.[1]);
+      console.warn('[DeviceChannel] Request too large', { chars: event.data.length, limit: MAX_MESSAGE_CHARS, id: id || null });
+      if (id) { send({ t: 'err', id, status: 413, message: 'Request is too large for the device channel' }); return; }
+    }
     const message = parseMessage(event.data);
-    if (!message) { shutdown(); socket.close(1008, 'Invalid channel message'); return; }
+    if (!message) {
+      console.warn('[DeviceChannel] Closing on an invalid message', {
+        type: typeof event.data, chars: typeof event.data === 'string' ? event.data.length : null, inFlight: inFlight.size });
+      shutdown(); socket.close(1008, 'Invalid channel message'); return; }
     if (message.t === 'cancel') { inFlight.get(message.id)?.abort(); return; }
     if (inFlight.has(message.id)) return;
     if (inFlight.size >= MAX_IN_FLIGHT) {
