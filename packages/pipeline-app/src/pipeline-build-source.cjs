@@ -229,9 +229,11 @@ async function prepareBuildSource({repository,directory,sourceCommit,sourcePaths
   const name=m[2];
   if(!name.includes('/')||selected.some(p=>p==='.'||name===p||name.startsWith(p+'/'))||manifestPatterns.some(p=>p.test(name)))blobs.add(m[1]);
  }
- // This enumerates local objects without triggering a lazy fetch on older Git.
- const available=new Set((await git(['cat-file','--batch-all-objects','--unordered','--batch-check=%(objectname)'],repository,{maxBuffer:32*1024*1024})).split('\n'));
- const missing=[...blobs].filter(oid=>!available.has(oid));
+ // Ask only about the selected tree. Listing every local object grows with all
+ // retained history, and a history rewrite pushed that list past its limit.
+ // --missing=print reports absent objects without triggering a lazy fetch.
+ const absent=new Set((await git(['rev-list','--objects','--missing=print',sourceCommit+'^{tree}'])).split('\n').filter(row=>row.startsWith('?')).map(row=>row.slice(1,41)));
+ const missing=[...blobs].filter(oid=>absent.has(oid));
  // Keep argv bounded on Windows; each fetch requests the exact selected blobs
  // without moving a ref, writing FETCH_HEAD or starting Git maintenance.
  // Partial clones may already have the containing commit. Advertising it as
