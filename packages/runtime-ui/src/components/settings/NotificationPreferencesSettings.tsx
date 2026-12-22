@@ -6,6 +6,10 @@ import {
   cacheUserNotificationPreferences,
 } from '../../config/notificationPreferences';
 import { createDesktopPublicApiClient } from '../../lib/publicApiClient';
+import {
+  enableWebPushNotifications,
+  getWebPushPermission,
+} from '../../hooks/useWebPushNotifications';
 
 const PUSH_NOTIFICATION_PREFERENCE_OPTIONS: Array<{
   key: keyof UserNotificationPreferences;
@@ -55,6 +59,33 @@ export function NotificationPreferencesSettings() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [browserPermission, setBrowserPermission] = useState(getWebPushPermission);
+  const [enablingBrowser, setEnablingBrowser] = useState(false);
+
+  const enableBrowserNotifications = async () => {
+    setEnablingBrowser(true);
+    setError(null);
+    try {
+      setBrowserPermission(await enableWebPushNotifications());
+    } catch (enableError) {
+      console.warn('[WebPush] Failed to turn on browser notifications', {
+        permission: getWebPushPermission(),
+        status:
+          enableError && typeof enableError === 'object' && 'status' in enableError
+            ? enableError.status
+            : undefined,
+        error: enableError,
+      });
+      setBrowserPermission(getWebPushPermission());
+      setError(
+        enableError instanceof Error
+          ? enableError.message
+          : 'Unable to turn on browser notifications.'
+      );
+    } finally {
+      setEnablingBrowser(false);
+    }
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -103,6 +134,30 @@ export function NotificationPreferencesSettings() {
 
   return (
     <div data-testid="user-notification-preferences">
+      {browserPermission === 'default' || browserPermission === 'denied' ? (
+        <div className="flex items-center justify-between gap-4 border-b border-neutral-200 py-3">
+          <span className="min-w-0">
+            <span className="block text-sm font-medium text-neutral-900">
+              Browser notifications
+            </span>
+            <span className="mt-0.5 block text-xs leading-5 text-neutral-600">
+              {browserPermission === 'denied'
+                ? 'Blocked for this site. Allow notifications in your browser settings.'
+                : 'Get notified in this browser when Aglit is in the background.'}
+            </span>
+          </span>
+          {browserPermission === 'default' ? (
+            <button
+              type="button"
+              disabled={enablingBrowser}
+              onClick={() => void enableBrowserNotifications()}
+              className="shrink-0 rounded-full border border-neutral-300 px-3 py-1.5 text-xs font-medium text-neutral-900 disabled:opacity-60"
+            >
+              {enablingBrowser ? 'Turning on…' : 'Turn on'}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
       {loading ? (
         <div className="flex justify-center py-10 text-neutral-600">
           <Loader2 size={18} className="animate-spin" aria-label="Loading notifications" />

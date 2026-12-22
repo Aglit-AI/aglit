@@ -270,9 +270,8 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
       const source = local ? await realpath(folder.local_path).catch(() => undefined) : folder.local_path;
       // A local source that no longer resolves (archived, deleted, broken temp alias) is not pickable.
       if (!source) { hiddenGroups.add(folder.account_group_id); continue; }
-      // Followers cannot read the source's .aglit-config without mounting it.
-      const hidden = folder.picker_hidden || !local && /\bcredentials\b/i.test(folder.name);
-      if (hidden || local && (/^(?:\/private)?\/(?:tmp|var\/folders)\//.test(source) || seenSources.has(source))) hiddenGroups.add(folder.account_group_id);
+      // picker_hidden already carries the shared name rule (isHiddenProjectName) for followed projects.
+      if (folder.picker_hidden || local && (/^(?:\/private)?\/(?:tmp|var\/folders)\//.test(source) || seenSources.has(source))) hiddenGroups.add(folder.account_group_id);
       else if (local) seenSources.add(source);
     }
   }

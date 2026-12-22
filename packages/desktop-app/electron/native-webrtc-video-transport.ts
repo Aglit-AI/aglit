@@ -136,10 +136,13 @@ export function createNativeWebRtcVideoTransport(resolveExecutable: () => string
     read: () => Promise<{done: boolean; bytes?: Buffer}>;
     busy: boolean;
     refresh: () => void;
-    close: () => void;
+    close: (reason: LeaseEnd) => void;
+    endedBy: () => LeaseEnd | undefined;
   }>();
   type Sender = IpcMainInvokeEvent['sender'];
-  const senders = new Map<Sender, { leases: Set<() => void>; close: () => void }>();
+  /** Why a lease ended. Only 'expired' and 'owner_gone' are faults a waiting read reports. */
+  type LeaseEnd = 'stopped' | 'expired' | 'owner_gone' | 'ended' | 'failed';
+  const senders = new Map<Sender, { leases: Set<(reason: LeaseEnd) => void>; close: () => void }>();
   const scope = (p: Request) => JSON.stringify([
     p.sessionId, p.chatSessionId, p.employeeId, p.streamId, p.streamType ?? 'desktop',
     p.registeredDeviceId, p.primaryLaptopDeviceId, p.displayId, p.windowId, p.appId,
@@ -172,8 +175,8 @@ export function createNativeWebRtcVideoTransport(resolveExecutable: () => string
       const sender = event.sender;
       let owner = senders.get(sender);
       if (!owner) {
-        const leases = new Set<() => void>();
-        owner = { leases, close: () => { for (const release of leases) release(); } };
+        const leases = new Set<(reason: LeaseEnd) => void>();
+        owner = { leases, close: () => { for (const release of leases) release('owner_gone'); } };
         senders.set(sender, owner);
         sender.once('destroyed', owner.close);
         sender.once('render-process-gone', owner.close);
@@ -182,8 +185,10 @@ export function createNativeWebRtcVideoTransport(resolveExecutable: () => string
       const id = randomUUID();
       shared.viewers++;
       let timer: ReturnType<typeof setTimeout>;
-      const close = () => {
+      let endedBy: LeaseEnd | undefined;
+      const close = (reason: LeaseEnd) => {
         if (!captures.delete(id)) return;
+        endedBy = reason;
         clearTimeout(timer);
         senderOwner.leases.delete(close);
         if (senderOwner.leases.size === 0) {
@@ -199,12 +204,13 @@ export function createNativeWebRtcVideoTransport(resolveExecutable: () => string
       };
       const refresh = () => {
         clearTimeout(timer);
-        timer = setTimeout(close, 35_000);
+        timer = setTimeout(() => close('expired'), 35_000);
         timer.unref();
       };
       captures.set(id, {
         sender: event.sender, frame: event.senderFrame, target: requestTarget,
         read: shared.subscribe(() => captures.has(id)), busy: false, refresh, close,
+        endedBy: () => endedBy,
       });
       refresh();
       senderOwner.leases.add(close);
@@ -214,7 +220,7 @@ export function createNativeWebRtcVideoTransport(resolveExecutable: () => string
     if (!capture || capture.sender !== event.sender || capture.frame !== event.senderFrame ||
         capture.target !== requestTarget) throw Error('Exact Screen Control video lease required');
     if (payload.operation === 'stop') {
-      capture.close();
+      capture.close('stopped');
       return {};
     }
     if (payload.operation !== 'read' || capture.busy) throw Error('One Screen Control video read is allowed');
@@ -223,12 +229,16 @@ export function createNativeWebRtcVideoTransport(resolveExecutable: () => string
       assertAuthorized();
       capture.refresh();
       const result = await capture.read();
+      // A viewer's own stop nearly always lands while its read waits for the next packet.
+      // That is the normal end of a stream: finish the read instead of reporting a capture error.
+      if (capture.endedBy() === 'stopped') return { done: true };
       assertAuthorized();
-      if (!captures.has(payload.captureId!)) throw Error('Screen Control video lease closed');
-      if (result.done) capture.close();
+      if (!captures.has(payload.captureId!))
+        throw Error('Screen Control video lease closed: ' + (capture.endedBy() ?? 'unknown'));
+      if (result.done) capture.close('ended');
       return result;
     } catch (error) {
-      capture.close();
+      capture.close('failed');
       throw error;
     } finally {
       capture.busy = false;

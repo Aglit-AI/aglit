@@ -2,6 +2,7 @@ import { getPublicAppOrigin } from '../config/service-endpoints';
 import { useEffect } from 'react';
 import { createPublicApiClient } from '@aglit-ai/public-api-client';
 import { getRemotePublicApiAuthHeaders } from '../config/api';
+import { isElectronDesktopContext } from '../config/electron-desktop-context';
 
 const SERVICE_WORKER_PATH = '/aglit-web-push-sw.js';
 const WEB_PUSH_DEVICE_ID_KEY = 'aglit_web_push_device_id';
@@ -80,56 +81,77 @@ const registerSubscription = async (subscription: PushSubscription): Promise<voi
   );
 };
 
+/** Browser push state for this page: 'unsupported' when it cannot be offered here. */
+export const getWebPushPermission = (): NotificationPermission | 'unsupported' => {
+  if (typeof window === 'undefined' || isElectronDesktopContext()) return 'unsupported';
+  if (
+    !('serviceWorker' in navigator) ||
+    !('PushManager' in window) ||
+    !('Notification' in window)
+  ) {
+    return 'unsupported';
+  }
+  if (window.location.protocol !== 'https:' && window.location.hostname !== 'localhost') {
+    return 'unsupported';
+  }
+  return Notification.permission;
+};
+
+/**
+ * Subscribes this browser once permission is granted. Never prompts.
+ * Returns false when the server does not offer web push.
+ */
+const subscribeWebPush = async (isCancelled: () => boolean = () => false): Promise<boolean> => {
+  const config = (await publicApiClient.invoke(
+    '/users/me/push/webpush-config',
+    {}
+  )) as WebPushConfigResponse;
+  if (!config?.supported || !config.publicKey) return false;
+  if (isCancelled()) return true;
+  const registration = await navigator.serviceWorker.register(SERVICE_WORKER_PATH, {
+    scope: '/',
+  });
+  const existing = await registration.pushManager.getSubscription();
+  const subscription =
+    existing ??
+    (await registration.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: urlBase64ToArrayBuffer(config.publicKey),
+    }));
+  if (!isCancelled()) {
+    await registerSubscription(subscription);
+  }
+  return true;
+};
+
+/**
+ * Asks for browser notification permission and subscribes. Call only from a
+ * click: browsers ignore or demote permission requests made without one.
+ */
+export const enableWebPushNotifications = async (): Promise<NotificationPermission> => {
+  if (getWebPushPermission() === 'unsupported') {
+    throw new Error('This browser does not support notifications.');
+  }
+  const permission = await Notification.requestPermission();
+  if (permission === 'granted' && !(await subscribeWebPush())) {
+    throw new Error('Browser notifications are not available right now.');
+  }
+  return permission;
+};
+
 export function useWebPushNotifications(enabled = true): void {
   useEffect(() => {
-    if (!enabled || typeof window === 'undefined') return;
-    if (
-      !('serviceWorker' in navigator) ||
-      !('PushManager' in window) ||
-      !('Notification' in window)
-    ) {
-      return;
-    }
-    if (window.location.protocol !== 'https:' && window.location.hostname !== 'localhost') {
-      return;
-    }
+    const permission = enabled ? getWebPushPermission() : 'unsupported';
+    if (permission === 'unsupported') return;
 
     let cancelled = false;
-    const setup = async () => {
-      const config = (await publicApiClient.invoke(
-        '/users/me/push/webpush-config',
-        {}
-      )) as WebPushConfigResponse;
-      if (cancelled || !config?.supported || !config.publicKey) {
-        return;
-      }
-
-      let permission = Notification.permission;
-      if (permission === 'default') {
-        permission = await Notification.requestPermission();
-      }
-      if (cancelled || permission !== 'granted') {
-        return;
-      }
-
-      const registration = await navigator.serviceWorker.register(SERVICE_WORKER_PATH, {
-        scope: '/',
+    // Page load only refreshes a subscription the person already allowed.
+    // Permission is requested from Notifications > Settings.
+    if (permission === 'granted') {
+      void subscribeWebPush(() => cancelled).catch(error => {
+        console.warn('[WebPush] Failed to register browser notifications', error);
       });
-      const existing = await registration.pushManager.getSubscription();
-      const subscription =
-        existing ??
-        (await registration.pushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey: urlBase64ToArrayBuffer(config.publicKey),
-        }));
-      if (!cancelled) {
-        await registerSubscription(subscription);
-      }
-    };
-
-    void setup().catch(error => {
-      console.warn('[WebPush] Failed to register browser notifications', error);
-    });
+    }
 
     const handleServiceWorkerMessage = (event: MessageEvent) => {
       const payload = event.data;

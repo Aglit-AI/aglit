@@ -2886,6 +2886,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         'device_unavailable', 'encrypted_bootstrap_required',
         'remote_worker_identity_invalid', 'remote_worker_identity_required',
         'remote_worker_identity_unavailable', 'device_pairing_scope_denied', 'email_not_allowed',
+        'session_creation_failed', 'identity_proof_unavailable', 'enrollment_unavailable',
       ].includes(code)) errorCodeCategory = code;
     }
 
@@ -2938,6 +2939,9 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         Object.keys(pairing).length === 3 && pairing.version === 1 &&
         typeof pairing.exchangeId === 'string' && typeof pairing.message === 'string');
     if (!metadataOnly) return reject();
+    // A well-formed refusal passes through. A computer's 5xx is its own fault, so record it:
+    // without this line the Worker tail shows only the status.
+    if (response.status >= 500) logUpstreamRefusal('unavailable');
     return new Response(bodyText, { status: response.status, headers: authHeaders(false) });
   };
 

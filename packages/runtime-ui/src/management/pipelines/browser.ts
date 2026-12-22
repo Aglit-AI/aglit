@@ -683,13 +683,22 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       status.textContent = selected.error || (selected.pending ? 'Reading run history…' : selected.loaded && !selected.runs.length ? 'No saved runs are available.' : '');
       more.disabled = selected.pending; more.hidden = selected.loaded && selected.next === null; more.textContent = selected.loaded ? 'Load more runs' : 'Load run history'; rows.replaceChildren();
       for (const run of selected.runs) {
-        const row = element('details'), summary = element('summary', short(run.sourceCommit) + ' · ' + run.status + ' · ' + date(run.startedAt || run.createdAt)); row.open = openRuns.has(run.id); row.ontoggle = () => { if (row.open) openRuns.add(run.id); else openRuns.delete(run.id); }; append(row, summary);
+        // A superseded run may still have deployed: name the last step that succeeded.
+        // The run list carries no step results, so this reads the saved run or the stage's deployed run.
+        const label = () => {
+          let reached = '';
+          const saved = run.status === 'superseded' ? runDetails.get(run.id) : undefined;
+          if (saved) { for (const step of saved.steps) if (saved.attempts.some(item => item.stepId === step.id && item.status === 'succeeded')) reached = stepName(step); }
+          else if (run.status === 'superseded') for (const step of view.definition.steps) if (view.management?.stageDeployed?.[step.id]?.runId === run.id) reached = stepName(step);
+          return short(run.sourceCommit) + ' · ' + (reached ? reached + ' succeeded, ' : '') + run.status + ' · ' + date(run.startedAt || run.createdAt);
+        };
+        const row = element('details'), summary = element('summary', label()); row.open = openRuns.has(run.id); row.ontoggle = () => { if (row.open) openRuns.add(run.id); else openRuns.delete(run.id); }; append(row, summary);
         if (run.historicalOnly) append(row, element('small',
           'Imported history' + (run.nativeRecordedStatus ? ' · Native recorded status: ' + run.nativeRecordedStatus : '') +
           (run.legacyHistoryComplete === true ? ' · Saved execution evidence retained.' : ' · History is incomplete; outcome is unknown.'), 'muted'));
         const content = element('div'), read = element('button', 'View step attempts'); append(row, content, read); append(rows, row);
         const show = (value: RunDetail) => {
-          content.replaceChildren();
+          content.replaceChildren(); summary.textContent = label();
           if (value.attemptsTruncated) append(content, element('p', 'Older command attempts are unavailable in this bounded run record.', 'muted'));
           for (const step of value.steps) {
             const attempt = value.attempts.filter(item => item.stepId === step.id).sort((a, b) => b.attempt - a.attempt)[0];
