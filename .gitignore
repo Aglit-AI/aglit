@@ -448,3 +448,7 @@ packages/web-app/.vite/
 # Local agent permissions and the internal device log never belong in the public repository.
 **/.claude/settings.local.json
 /docs/operations/device-reservations.md
+/docs/agent-guidance/memories.md
+/docs/app-review/
+/skills/karpathy-guidelines/
+/.agents/skills/karpathy-guidelines
