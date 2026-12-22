@@ -1,3 +1,4 @@
+// Copyright (c) 2024-2026 Aglit AI, Inc. Licensed under the Aglit Enterprise License (ee/LICENSE).
 import type { DesktopTeamExtension } from '../../../../packages/desktop-app/api/src/edition';
 
 /** Share one chat with another person, or stop sharing it. */

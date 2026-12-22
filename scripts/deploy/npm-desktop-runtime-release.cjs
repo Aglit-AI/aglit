@@ -291,8 +291,21 @@ function payload(directory, relative, bytes) {
   fs.writeFileSync(file, bytes, {flag: 'wx', mode: 0o644});
   return {path: relative, size: bytes.length, sha256: sha(bytes)};
 }
-function packageManifest(version, native, description, relative, extra = {}) {
-  return {name: '@aglit-ai/cli', version, description, license: 'UNLICENSED', files: [relative], os: [native === 'mac' ? 'darwin' : 'win32'], cpu: [native === 'mac' ? 'arm64' : 'x64'], ...extra, publishConfig: {access: 'public'}};
+// The runtime is the AGPL-3.0-only core plus the ee/ team features (Aglit
+// Enterprise License). npm versions are immutable: a package staged or published
+// with the former label keeps it.
+const runtimeLicense = '(AGPL-3.0-only AND LicenseRef-Aglit-Enterprise)', formerRuntimeLicense = 'UNLICENSED';
+const retainedLicense = manifest => manifest?.license === formerRuntimeLicense ? formerRuntimeLicense : runtimeLicense;
+// Chooses between the two known labels only; every other check of the staged manifest stays where it was.
+function stagedLicense(directory) {
+  try {
+    const file = path.join(directory, 'package.json');
+    const held = fs.lstatSync(file);
+    return held.isFile() && held.size <= 65536 ? retainedLicense(JSON.parse(fs.readFileSync(file, 'utf8'))) : runtimeLicense;
+  } catch { return runtimeLicense; }
+}
+function packageManifest(version, native, description, relative, extra = {}, license = runtimeLicense) {
+  return {name: '@aglit-ai/cli', version, description, license, files: [relative], os: [native === 'mac' ? 'darwin' : 'win32'], cpu: [native === 'mac' ? 'arm64' : 'x64'], ...extra, publishConfig: {access: 'public'}};
 }
 function savePackage(directory, role, manifest, content) {
   fs.writeFileSync(path.join(directory, 'package.json'), json(manifest), {flag: 'wx', mode: 0o644});
@@ -425,7 +438,7 @@ async function prepare(context, retainedOnly = false) {
       need(item.role === role && item.directory === path.join(plan.directory, role === 'descriptor' ? role : 'part-' + String(index).padStart(2, '0')), 'NPM_RUNTIME_RETAINED_PACKAGE');
       const part = plan.runtime.chunks[index], bytes = role === 'descriptor' ? Buffer.from(json(plan.runtime)) : null;
       const expected = role === 'descriptor' ? {path: 'runtime/desktop-runtime.json', size: bytes.length, sha256: sha(bytes)} : {path: part.file, size: part.size, sha256: part.sha256};
-      const manifest = role === 'descriptor' ? packageManifest(contract.descriptorVersion(plan.runtime), plan.runtime.platform, plan.runtime.windowsSigningPolicy ? 'Verified Aglit Desktop runtime' : 'Signed Aglit Desktop runtime', expected.path, {...(plan.runtime.aglitDesktopEnvironment ? {aglitDesktopEnvironment:plan.runtime.aglitDesktopEnvironment} : {}), dependencies: Object.fromEntries(plan.runtime.chunks.map(item => [item.installName, 'npm:@aglit-ai/cli@' + item.version]))}) : packageManifest(part.version, plan.runtime.platform, 'Aglit Desktop runtime archive part', expected.path);
+      const manifest = role === 'descriptor' ? packageManifest(contract.descriptorVersion(plan.runtime), plan.runtime.platform, plan.runtime.windowsSigningPolicy ? 'Verified Aglit Desktop runtime' : 'Signed Aglit Desktop runtime', expected.path, {...(plan.runtime.aglitDesktopEnvironment ? {aglitDesktopEnvironment:plan.runtime.aglitDesktopEnvironment} : {}), dependencies: Object.fromEntries(plan.runtime.chunks.map(item => [item.installName, 'npm:@aglit-ai/cli@' + item.version]))}, retainedLicense(item.manifest)) : packageManifest(part.version, plan.runtime.platform, 'Aglit Desktop runtime archive part', expected.path, {}, retainedLicense(item.manifest));
       need(same(item.manifest, manifest) && same(item.payloads, [expected]) && same(Object.keys(item.inputs).sort(), ['package.json', expected.path].sort()), 'NPM_RUNTIME_RETAINED_CONTENT');
       unchangedPackage(item);
     }
@@ -703,7 +716,9 @@ async function preparePackage(item, context, lost = false) {
     if (context.staging) require('./npm-package-release.cjs').registryMetadata({versions: {[metadata.version]: metadata}}, item.manifest, {integrity: metadata.dist.integrity}, null);
     const saved = path.join(item.directory, 'registry-source.tgz');
     if (!fs.existsSync(saved)) await download(metadata, saved);
-    const receipt = await scan(saved, item); unchangedPackage(item); need(receipt.integrity === metadata.dist.integrity, 'NPM_RUNTIME_EXISTING_CONTENT_DIFFERS');
+    // A version published with the former label is checked against the label it carries.
+    const published = metadata.license === formerRuntimeLicense && item.manifest.license !== formerRuntimeLicense ? {...item, manifest: {...item.manifest, license: formerRuntimeLicense}} : item;
+    const receipt = await scan(saved, published); unchangedPackage(item); need(receipt.integrity === metadata.dist.integrity, 'NPM_RUNTIME_EXISTING_CONTENT_DIFFERS');
     return {existing: {version: metadata.version, integrity: metadata.dist.integrity}};
   }
   const packStarted = Date.now();
@@ -1098,7 +1113,7 @@ async function finalizePublished(context, version, prepared, qpackage, retained)
     need(proof.runtimeVersion === version && proof.sourceCommit === context.built.source && isDeepStrictEqual(proof, qualification), 'NPM_RUNTIME_CLEANUP_PUBLIC_SOURCE_DIFFERS');
     const description = contract.isStagingBuildCustody(proof.inspection.kind) ?
       'Build-custody verified Aglit Desktop staging release' : 'Native-inspected Aglit Desktop npm release';
-    const qdir = path.join(directory,'qualification'), expectedManifest = packageManifest(version + '.qualification', context.built.platform, description, 'runtime/release-inspection.json', {aglitRuntimeQualification:qualification});
+    const qdir = path.join(directory,'qualification'), expectedManifest = packageManifest(version + '.qualification', context.built.platform, description, 'runtime/release-inspection.json', {aglitRuntimeQualification:qualification}, qpackage ? retainedLicense(qpackage.manifest) : stagedLicense(qdir));
     files.directory(qdir,true); files.directory(path.join(qdir,'runtime'),true);
     if (!qpackage) {
       const bytes = Buffer.from(json(qualification));

@@ -1,3 +1,4 @@
+// Copyright (c) 2024-2026 Aglit AI, Inc. Licensed under the Aglit Enterprise License (ee/LICENSE).
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 import { DEFAULT_INVITE_ROLE, TEAM_ROLES, teamRoleLabel, teamRoleDescription, isTeamRole, isTeamRoleReduction, type TeamRole } from '@aglit-ai/types';
 import { teamOwnershipChangedEvent } from '../../../../../packages/runtime-ui/src/management/teams/ownership-events';

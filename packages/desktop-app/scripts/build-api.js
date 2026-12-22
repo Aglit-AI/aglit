@@ -160,12 +160,23 @@ try {
     const esbuild = require('esbuild');
     const teamOutDir = path.join(editionDir, 'ee');
     const minify = process.env.AGLIT_BUILD_RUNTIME_RELEASE === '1';
+    // Only top-level .ts files are compiled. Fail when a subfolder holds source
+    // that would be left out of the build.
+    const holdsTsFiles = dir => fs.readdirSync(dir, { withFileTypes: true }).some(entry =>
+      entry.isDirectory() ? holdsTsFiles(path.join(dir, entry.name)) : entry.name.endsWith('.ts'));
+    for (const entry of fs.readdirSync(teamSrcDir, { withFileTypes: true })) {
+      if (entry.isDirectory() && holdsTsFiles(path.join(teamSrcDir, entry.name)))
+        throw new Error('ee/packages/team-desktop/src/' + entry.name + ' holds .ts files; build-api.js compiles only the top level');
+    }
     fs.mkdirSync(teamOutDir, { recursive: true });
     for (const name of fs.readdirSync(teamSrcDir).filter(file => file.endsWith('.ts'))) {
       const source = fs.readFileSync(path.join(teamSrcDir, name), 'utf8')
         .replaceAll('../../../../packages/desktop-app/api/src/', '../../')
         .replaceAll('../../../../packages/desktop-app/', '../../../../')
         .replaceAll('../../../../packages/edition-spi/index.js', '../spi.js');
+      // Every path into packages/ must be one of the three rewritten above.
+      if (source.includes('../../../../packages/'))
+        throw new Error('ee/packages/team-desktop/src/' + name + ' has a packages/ path build-api.js does not rewrite');
       fs.writeFileSync(path.join(teamOutDir, name.replace(/\.ts$/, '.js')), esbuild.transformSync(source, {
         loader: 'ts', format: 'cjs', target: 'node20', minify, keepNames: minify, sourcemap: false,
         supported: { 'dynamic-import': false },

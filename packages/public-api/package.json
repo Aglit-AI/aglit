@@ -45,7 +45,7 @@
     "tail": "wrangler tail",
     "types": "wrangler types",
     "build:compile": "node ../../scripts/deploy/verify-public-api-release-source.cjs && NX_DAEMON=false pnpm exec nx run @aglit-ai/public-api:build-compile --outputStyle=static --skip-nx-cache",
-    "build:compile:raw": "tsc && tsc -p ../../ee/packages/team-api/tsconfig.json && pnpm run build:workers"
+    "build:compile:raw": "tsc && node scripts/build-edition-workers.cjs"
   },
   "keywords": [
     "subdomain",

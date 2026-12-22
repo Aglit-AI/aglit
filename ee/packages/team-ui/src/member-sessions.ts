@@ -1,3 +1,4 @@
+// Copyright (c) 2024-2026 Aglit AI, Inc. Licensed under the Aglit Enterprise License (ee/LICENSE).
 import type { operations } from '@aglit-ai/types/generated/public-api-types';
 import { managementComponents } from '../../../../packages/shared-ui/src/management';
 import type { TeamUiExtension } from '../../../../packages/runtime-ui/src/edition';
