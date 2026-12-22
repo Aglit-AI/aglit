@@ -13,7 +13,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 
 import {
   type PublicApiCreateUserWithOAuthResponse,
@@ -38,8 +38,13 @@ import { HomeHeroTerrain } from './HomeHeroTerrain';
 import './HomeLandingHero.css';
 import './HomeAppearance.css';
 import aglitWordmark from '../../../runtime-ui/src/components/aglit/aglit-wordmark.svg?inline';
-import { cliSetup, homeMarketing, webMarketingHeadline } from '../content/marketingSeo';
+import { homeMarketing, webMarketingHeadline } from '../content/marketingSeo';
+import { HomeClosing } from './HomeClosing';
+import { HomeFaq } from './HomeFaq';
 import { HomeOpenSource } from './HomeOpenSource';
+import { HomePricing } from './HomePricing';
+import { showPricing } from '../content/homePricing';
+import { HomeWire } from './HomeWire';
 import { HomeSectionDepth } from './HomeSectionDepth';
 import { HomeHeroInstallCommand, HomeHeroNavigation, HomeNextSection, SetupDownloadLink } from '../components/HomeHeroActions';
 import {
@@ -1885,31 +1890,11 @@ function MarketingHomePage() {
 
         <Suspense fallback={null}><HomeProductTour onRequestDemo={() => openRequestDemoFlow('demo')} /></Suspense>
 
+        <HomeWire />
+        {showPricing && <HomePricing />}
         <HomeOpenSource />
-
-        <section id="try-aglit" aria-labelledby="try-aglit-title" className="w-full max-w-6xl px-4 pb-20 pt-10 sm:px-6">
-          <h2 id="try-aglit-title" className="home-try-title">Put your first virtual employee to work.</h2>
-          <p className="mb-7 mt-3 max-w-xl text-neutral-600">Choose where your employee works and what it can access.</p>
-          <div className="grid gap-4 md:grid-cols-2">
-            <div className="grid min-w-0 gap-4 rounded-2xl border border-black/10 bg-white p-6 md:col-span-2 md:grid-cols-[1fr_1.2fr] md:items-center md:p-8">
-              <div>
-                <h3 className="text-2xl font-semibold tracking-tight">Set up a virtual employee</h3>
-                <p className="mt-2 text-neutral-600">Run the Aglit CLI installer in Terminal on an Apple silicon Mac or PowerShell on a Windows x64 PC. Sign in to connect your phone.</p>
-                <Link to={cliSetup.href} className="mt-3 inline-block text-sm font-semibold underline underline-offset-4">{cliSetup.label}</Link>
-              </div>
-              <HomeHeroInstallCommand />
-            </div>
-            <div id="request-a-demo" className="flex flex-col items-start gap-4 rounded-2xl border border-black/10 bg-white p-6 md:col-span-2 md:p-8">
-              <h3 id="enterprise-solutions" className="text-2xl font-semibold tracking-tight">Request a custom demo</h3>
-              <p className="text-neutral-600">See how an operator can take control of a team computer while a teammate watches the live desktop. We’ll use sample data for the walkthrough.</p>
-              <Link to="/docs/#self-hosting" className="text-sm font-semibold underline underline-offset-4">Self-hosting guide</Link>
-              <button type="button" onClick={() => openRequestDemoFlow('demo')}
-                className="mt-auto rounded-lg border border-[var(--aglit-color-border)] px-4 py-2 text-sm font-semibold text-[var(--aglit-color-text)] hover:bg-[var(--aglit-color-raised)]">
-                Talk to us
-              </button>
-            </div>
-          </div>
-        </section>
+        <HomeFaq />
+        <HomeClosing onRequestDemo={() => openRequestDemoFlow('demo')} />
 
       </main>}
 

@@ -5,6 +5,7 @@
 import i18n from 'i18next';
 import { initReactI18next } from 'react-i18next';
 import { webTranslations } from '../../../runtime-ui/src/i18n/web-translations';
+import { webHomeEnglish } from './web-home';
 import {
   DEFAULT_LANGUAGE,
   PRIMARY_LANGUAGE_CODES,
@@ -137,17 +138,25 @@ i18n
     }
   });
 
+i18n.addResourceBundle(DEFAULT_LANGUAGE, 'translation', webHomeEnglish, true, true);
+
 export default i18n;
 
 // Re-export Trans component for complex translations with embedded components
 export { Trans } from 'react-i18next';
 // NOTE: useTranslation is intentionally NOT exported - use useTypedTranslation instead
 
-// Re-export TranslationKey type for type-safe translations
-export type { TranslationKey } from '@aglit-ai/types';
-
-import type { TranslationKey } from '@aglit-ai/types';
+import type { TranslationKey as SharedTranslationKey } from '@aglit-ai/types';
 import { useTranslation as useI18nTranslation } from 'react-i18next';
+
+type HomeTranslationKey = {
+  [Section in keyof typeof webHomeEnglish.webApp & string]: (typeof webHomeEnglish.webApp)[Section] extends string
+    ? `webApp.${Section}`
+    : `webApp.${Section}.${keyof (typeof webHomeEnglish.webApp)[Section] & string}`;
+}[keyof typeof webHomeEnglish.webApp & string];
+
+/** Shared keys plus the homepage's own. */
+export type TranslationKey = SharedTranslationKey | HomeTranslationKey;
 
 /**
  * Typed translation function that enforces valid translation keys at compile time.
