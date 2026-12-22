@@ -17,6 +17,7 @@ type Scope = {
   closed: boolean;
   dev: boolean;
   deviceChecks?: WeakMap<object, Map<string, Promise<string | null>>>;
+  deviceTeams: Map<string, unknown[]>;
 };
 // Development only: Dev's KV runs on one loaded Mac and its reads fail under load,
 // which every request's device authorization turned into authorization_unavailable.
@@ -37,6 +38,20 @@ export function countRequestCall(label: string): void {
 // A route template for the sampled log: every segment that could identify someone is dropped.
 const routeTemplate = (method: string, path: string) => (method + ' ' + path.split('/')
   .map(part => /^[a-z][a-z-]{0,30}$/.test(part) || part === '' ? part : ':id').join('/')).slice(0, 120);
+
+/** A computer's teams arrive in the same directory call as its transfer check. Later lookups for
+ * that computer in the same request use them; any directory change in the request drops them. */
+export function rememberRequestDeviceTeams(deviceId: string, teams: unknown[]): void {
+  const scope = scopes.getStore();
+  if (scope && !scope.closed && scope.deviceTeams.size < 16) scope.deviceTeams.set(deviceId, teams);
+}
+export function requestDeviceTeams<T>(deviceId: string): T[] | undefined {
+  const scope = scopes.getStore();
+  return scope && !scope.closed ? scope.deviceTeams.get(deviceId) as T[] | undefined : undefined;
+}
+export function forgetRequestDeviceTeams(): void {
+  scopes.getStore()?.deviceTeams.clear();
+}
 
 /** Eligible requests share one check for the same enrollment within that request. */
 export function readRequestDeviceCheck(
@@ -170,6 +185,7 @@ export const requestKvMiddleware = (): MiddlewareHandler => async (c, next) => {
     counts: new Map(),
     closed: false,
     dev: c.env?.ENVIRONMENT === 'development',
+    deviceTeams: new Map(),
     ...(sharesDeviceCheckReads ? { deviceChecks: new WeakMap() } : {}),
   };
   const env = { ...c.env };

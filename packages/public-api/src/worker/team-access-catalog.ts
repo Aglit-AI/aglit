@@ -3,7 +3,7 @@ import type { TeamAccessDurableObject } from './team-access-durable-object';
 import type { TeamAccessEnv } from './team-access-state';
 import type { TeamDirectoryActor, TeamDirectoryOperation } from './account-team-directory';
 import type { TransferDirectoryOperation, TransferDirectoryResult } from './account-computer-transfers';
-import { countRequestCall, readRequestDeviceCheck } from './request-kv';
+import { countRequestCall, forgetRequestDeviceTeams, readRequestDeviceCheck, rememberRequestDeviceTeams, requestDeviceTeams } from './request-kv';
 import { heldChannelRead } from './remote-access/channel-session-hold';
 import { MAX_ENROLLMENT_CHECK_BATCH, type EnrollmentIdentityLookup } from './team-access-catalog-shared';
 import type { TeamDefinition } from './team-access-catalog-shared';
@@ -21,15 +21,18 @@ const DIRECTORY_READS = new Set(['device', 'email', 'get', 'list']);
 export async function accountTeamDirectory(env: TeamAccessEnv, operation: TeamDirectoryOperation) {
   const directory = accountDirectoryStub(env);
   const call = () => { countRequestCall('TEAM_DIRECTORY/' + operation.action); return directory.directory(operation); };
-  const teams = DIRECTORY_READS.has(operation.action)
-    ? await heldChannelRead('directory\n' + JSON.stringify(operation),
-      async () => await call()) as Awaited<ReturnType<typeof directory.directory>>
-    : await call();
+  const changes = !DIRECTORY_READS.has(operation.action);
+  if (changes) forgetRequestDeviceTeams();
+  const teams = changes
+    ? await call().finally(forgetRequestDeviceTeams)
+    : await heldChannelRead('directory\n' + JSON.stringify(operation),
+      async () => await call()) as Awaited<ReturnType<typeof directory.directory>>;
   if (!Array.isArray(teams) || teams.length > 100) throw Error('Account team directory limit exceeded');
   return teams;
 }
 export async function computerTransferDirectory(env: TeamAccessEnv, operation: TransferDirectoryOperation): Promise<TransferDirectoryResult> {
-  const result = await accountDirectoryStub(env).directory(operation);
+  forgetRequestDeviceTeams();
+  const result = await accountDirectoryStub(env).directory(operation).finally(forgetRequestDeviceTeams);
   if (!result || Array.isArray(result) || 'blocked' in result) throw Error('Invalid computer transfer directory result');
   return result;
 }
@@ -43,35 +46,40 @@ function readTransfer(env: TeamAccessEnv, key: string, load: () => Promise<strin
   return readRequestDeviceCheck(namespace, key, () => heldChannelRead('transfer\n' + key, load));
 }
 
-export function transferredEnrollment(env: TeamAccessEnv, ownerId: string, deviceId: string, fingerprint: string) {
-  return readTransfer(env, ownerId + '\n' + deviceId + '\n' + fingerprint,
-    () => { countRequestCall('TEAM_DIRECTORY/transfer_check'); return accountDirectoryStub(env).transferredEnrollment(ownerId, deviceId, fingerprint); });
+/** One directory call answers both whether this enrollment was transferred away and which
+ * teams the computer is in. The teams are kept for later lookups in the same request. */
+async function readEnrollmentCheck(env: TeamAccessEnv, identity: EnrollmentIdentityLookup): Promise<string | null> {
+  const { ownerUserId, deviceId, publicKeyFingerprint } = identity;
+  let result: { teams: TeamDefinition[]; blocked: string | null };
+  try {
+    countRequestCall('TEAM_DIRECTORY/device_enrollment');
+    result = await accountDirectoryStub(env).deviceEnrollment(deviceId, ownerUserId, publicKeyFingerprint);
+  } catch (error) {
+    // A directory still on the previous build during a rolling deploy has no combined
+    // call. The separate read below fails closed if the directory is really unavailable.
+    console.warn('[TeamAccess] Combined device enrollment read unavailable; using separate reads:',
+      error instanceof Error ? error.message : String(error));
+    countRequestCall('TEAM_DIRECTORY/transfer_check');
+    return accountDirectoryStub(env).transferredEnrollment(ownerUserId, deviceId, publicKeyFingerprint);
+  }
+  if (!result || !Array.isArray(result.teams) || result.teams.length > 100 ||
+      (result.blocked !== null && (typeof result.blocked !== 'string' || !result.blocked)))
+    throw Error('Invalid device enrollment response');
+  rememberRequestDeviceTeams(deviceId, result.teams);
+  return result.blocked;
 }
 
-/** A signed computer's teams plus its transfer check, read fresh in one directory call.
- * The check joins the request's shared checks, so later lookups in the same request reuse it. */
+export function transferredEnrollment(env: TeamAccessEnv, ownerId: string, deviceId: string, fingerprint: string) {
+  return readTransfer(env, ownerId + '\n' + deviceId + '\n' + fingerprint,
+    () => readEnrollmentCheck(env, { ownerUserId: ownerId, deviceId, publicKeyFingerprint: fingerprint }));
+}
+
+/** A signed computer's teams plus its transfer check, from one directory call where possible. */
 export async function teamsForEnrolledDevice(env: TeamAccessEnv, identity: EnrollmentIdentityLookup) {
-  let teams: TeamDefinition[] | undefined;
   const { ownerUserId, deviceId, publicKeyFingerprint } = identity;
-  const blocked = await readTransfer(env, ownerUserId + '\n' + deviceId + '\n' + publicKeyFingerprint, async () => {
-    let result: { teams: TeamDefinition[]; blocked: string | null };
-    try {
-      countRequestCall('TEAM_DIRECTORY/device_enrollment');
-      result = await accountDirectoryStub(env).deviceEnrollment(deviceId, ownerUserId, publicKeyFingerprint);
-    } catch (error) {
-      // A directory still on the previous build during a rolling deploy has no combined
-      // call. The separate reads below fail closed if the directory is really unavailable.
-      console.warn('[TeamAccess] Combined device enrollment read unavailable; using separate reads:',
-        error instanceof Error ? error.message : String(error));
-      return accountDirectoryStub(env).transferredEnrollment(ownerUserId, deviceId, publicKeyFingerprint);
-    }
-    if (!result || !Array.isArray(result.teams) || result.teams.length > 100 ||
-        (result.blocked !== null && (typeof result.blocked !== 'string' || !result.blocked)))
-      throw Error('Invalid device enrollment response');
-    teams = result.teams;
-    return result.blocked;
-  });
-  return { teams: teams ?? await teamsForDevice(env, deviceId), blocked };
+  const blocked = await readTransfer(env, ownerUserId + '\n' + deviceId + '\n' + publicKeyFingerprint,
+    () => readEnrollmentCheck(env, identity));
+  return { teams: await teamsForDevice(env, deviceId), blocked };
 }
 
 export type EnrollmentTransferOperation = {
@@ -81,11 +89,11 @@ export type EnrollmentTransferOperation = {
 export type EnrollmentTransferResult = { blocked: (string | null)[] };
 
 async function readTransferBatch(env: TeamAccessEnv, identities: readonly EnrollmentIdentityLookup[]) {
-  const directory = accountDirectoryStub(env);
-  countRequestCall(identities.length === 1 ? 'TEAM_DIRECTORY/transfer_check' : 'TEAM_DIRECTORY/transfer_check_batch');
-  const result = identities.length === 1
-    ? { blocked: [await directory.transferredEnrollment(identities[0].ownerUserId, identities[0].deviceId, identities[0].publicKeyFingerprint)] }
-    : await directory.directory({ action: 'read_enrollment_transfers', identities });
+  // One or two computers (a request's source and target) are checked with the call that also
+  // returns their teams, which the same request asks for next.
+  if (identities.length <= 2) return Promise.all(identities.map(identity => readEnrollmentCheck(env, identity)));
+  countRequestCall('TEAM_DIRECTORY/transfer_check_batch');
+  const result = await accountDirectoryStub(env).directory({ action: 'read_enrollment_transfers', identities });
   const blocked = result && 'blocked' in result ? result.blocked : undefined;
   if (!Array.isArray(blocked) || blocked.length !== identities.length ||
       blocked.some(value => value !== null && (typeof value !== 'string' || !value))) {
@@ -130,7 +138,10 @@ export async function defaultAccountTeam(env: TeamAccessEnv, actor: TeamDirector
   }
 }
 export const teamsForEmail = (env: TeamAccessEnv, email: string) => accountTeamDirectory(env, { action: 'email', email });
-export const teamsForDevice = (env: TeamAccessEnv, deviceId: string) => accountTeamDirectory(env, { action: 'device', deviceId });
+export async function teamsForDevice(env: TeamAccessEnv, deviceId: string) {
+  const known = requestDeviceTeams<TeamDefinition>(deviceId);
+  return known ? structuredClone(known) : accountTeamDirectory(env, { action: 'device', deviceId });
+}
 export async function teamDefinition(env: TeamAccessEnv, teamId: string) {
   const teams = await accountTeamDirectory(env, { action: 'get', teamId });
   return teams.length === 1 ? teams[0] : undefined;
