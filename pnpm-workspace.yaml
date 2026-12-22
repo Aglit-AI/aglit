@@ -155,6 +155,7 @@ publicHoistPattern:
   - hermes-*
   - jsc-*
 patchedDependencies:
+  '@electron/asar@3.4.1': patches/@electron__asar@3.4.1.patch
   app-builder-lib@26.15.3: patches/app-builder-lib@26.15.3.patch
   expo-dev-launcher@6.0.21: patches/expo-dev-launcher@6.0.21.patch
   expo-modules-core: patches/expo-modules-core.patch
