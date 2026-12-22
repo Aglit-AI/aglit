@@ -13,8 +13,10 @@ export type MobileAnalyticsParams = Record<string, MobileAnalyticsParamValue>;
 
 const EVENT_NAME_MAX_LENGTH = 40;
 const PARAM_NAME_MAX_LENGTH = 40;
+const PARAM_VALUE_MAX_LENGTH = 100; // Firebase truncates or drops longer strings.
 // The native app may receive events from an older Console. Accept known categories
-// and counters only, even if the sender predates diagnostic redaction.
+// and counters only, even if the sender predates diagnostic redaction. The exceptions
+// are a failure's text and its reason code, which must always arrive (see failureText).
 const analyticsCategories = new Map<string, Set<string>>([
   ['mobile_platform', new Set(['android', 'ios'])],
   ['analytics_platform', new Set(['android', 'ios', 'web', 'desktop'])],
@@ -28,8 +30,6 @@ const analyticsCategories = new Map<string, Set<string>>([
   ['error_type', new Set(['provider_error', 'provider_quota_exceeded'])],
   ['error_class', new Set(['quota', 'rate_limit', 'timeout', 'auth', 'permission', 'not_found',
     'cancelled', 'network', 'invalid_request', 'server', 'other'])],
-  ['reason', new Set(['in_progress', 'internal_error', 'missing_facebook_app_id', 'not_available',
-    'play_services_unavailable', 'developer_error', 'service_invalid', 'unsupported_platform', 'unknown'])],
 ]);
 const analyticsCounters = new Set([
   'success', 'signed_in', 'has_session', 'granted', 'draftlength', 'error_status',
@@ -128,11 +128,37 @@ const sanitizeParamValue = (key: string, value: MobileAnalyticsParamValue): stri
   if (typeof value === 'string') {
     if (key === 'usage_country' && /^[A-Z]{2}$/.test(value) && value !== 'XX' && value !== 'ZZ') return value;
     if (key === 'app_version' && /^\d{1,6}(?:\.\d{1,6}){1,3}$/.test(value)) return value;
+    // A code such as ERR_REQUEST_UNKNOWN or PublicApiClientError, never a sentence.
+    if (key === 'reason') return /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,59}$/.test(value) && !/\d{5,}/.test(value) ? value : 'other';
     return analyticsCategories.get(key)?.has(value) ? value : undefined;
   }
   if (!analyticsCounters.has(key)) return undefined;
   if (typeof value === 'boolean') return value ? 1 : 0;
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+};
+
+/** Keep an error's wording and replace only what identifies a person, place or secret. */
+const redactErrorText = (text: string): string =>
+  text
+    .replace(/https?:\/\/[^\s"'<>)]+/g, '<url>')
+    .replace(/[^\s"'<>()]+@[^\s"'<>()]+/g, '<email>')
+    .replace(/\beyJ[\w-]+(?:\.[\w-]+)*/g, '<token>')
+    .replace(/\b(token|key|secret|code|password)=[^\s&]+/gi, '$1=<redacted>')
+    .replace(/(^|[\s"'(=])(?:~|[A-Za-z]:)?[\\/][^\n"',;:)]*/g, '$1<path>')
+    .replace(/\b[0-9a-f]{8,}(?:-[0-9a-f]+)*\b/gi, '<id>')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+/**
+ * Every event that reports a failure carries its text in error_message, so Analytics can
+ * say why people were stopped. Other events never do: their text may be chat content.
+ */
+const failureText = (eventName: string, params: MobileAnalyticsParams): string | undefined => {
+  if (!/error|fail|rejection/.test(eventName)) return undefined;
+  const causes = [params.error_message, params.error_text, params.message]
+    .filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
+    .map(value => value.trim());
+  return redactErrorText([...new Set(causes)].join(' | ')).slice(0, PARAM_VALUE_MAX_LENGTH) || undefined;
 };
 
 const normalizeParams = (params: MobileAnalyticsParams): FirebaseAnalyticsTypes.EventParams => {
@@ -235,14 +261,18 @@ export const trackMobileEvent = async (
     return;
   }
 
+  const errorMessage = failureText(sanitizeEventName(eventName), params);
   try {
     await logFirebaseAnalyticsEvent(
       analytics as any,
       sanitizeEventName(eventName),
-      normalizeParams({
-        mobile_platform: Platform.OS === 'android' ? 'android' : 'ios',
-        ...params,
-      })
+      {
+        ...normalizeParams({
+          mobile_platform: Platform.OS === 'android' ? 'android' : 'ios',
+          ...params,
+        }),
+        ...(errorMessage ? { error_message: errorMessage } : {}),
+      }
     );
   } catch {
     console.warn('[analytics] Failed to log Firebase event');
