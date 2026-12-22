@@ -133,7 +133,7 @@ const cases = [
     result: { content: [{ type: 'text', text: 'Hello, Aglit!\nProcess exited with code 0' }] } },
   { label: 'Browser screenshot', tool: 'p1_browser', action: 'view', name: 'Chrome',
     reason: 'Inspect the extension page.', args: {},
-    result: { _meta: { screenshotPath: '/remote-access/chrome-extension-step-extensions-page.png' } } },
+    result: { _meta: { screenshotPath: '/remote-access/logo-icon.png' } } },
 ];
 
 export default function ToolPreviewsPreview() {

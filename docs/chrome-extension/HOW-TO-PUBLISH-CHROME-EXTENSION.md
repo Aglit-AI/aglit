@@ -81,7 +81,8 @@ publisher-UI reconciliation before release. Preserve existing image placements
 unless an artwork update was requested; save and reopen actual placements when
 changing them. Browser content selected during tasks may be processed by the
 configured runtime and AI providers; do not claim no user data or local-only
-processing. The upstream browser-code redistribution license remains unverified.
+processing. The upstream browser code is Open Browser Use, under the MIT license in
+`packages/chrome-extension/OPEN-BROWSER-USE-LICENSE`.
 
 ## Candidate-only inspection
 

@@ -51,8 +51,8 @@ info:
     name: Aglit Support
     url: https://aglit.ai
   license:
-    name: Proprietary
-    url: https://aglit.ai/terms
+    name: Apache-2.0
+    url: https://www.apache.org/licenses/LICENSE-2.0
 
 servers:
   - url: http://127.0.0.1:{port}

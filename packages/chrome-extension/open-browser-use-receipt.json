@@ -9,9 +9,9 @@
     {
       "upstreamPath": "apps/chrome-extension/background.js",
       "path": "open-browser-use-background.js",
-      "bytes": 64999,
+      "bytes": 66076,
       "upstreamSha256": "cee121532e6ec6a3f52eb3ffd8ab2e36a1ce6ce5e750c2549d63f34de1633420",
-      "sha256": "21af6e416d4f9c2e6c6750684ce5f4673ea196ca720682efd6fa8fd5b52d66bd"
+      "sha256": "d02c8056cac42a16f5db47b04d69b2070f5feb9970c7e8a9e77e33e08f930b36"
     },
     {
       "upstreamPath": "apps/chrome-extension/content-cursor.js",
@@ -35,13 +35,6 @@
       "sha256": "106eedeb7602261f440bac43dd59f2981bc2df564932284bf88f9b1a077187a6"
     },
     {
-      "upstreamPath": "apps/chrome-extension/images/cursor-chat.png",
-      "path": "open-browser-use-cursor.png",
-      "bytes": 1843,
-      "upstreamSha256": "c575bc277bab1b09518433aa465be98a8c04b305fe78ed674bf016bfa350e491",
-      "sha256": "c575bc277bab1b09518433aa465be98a8c04b305fe78ed674bf016bfa350e491"
-    },
-    {
       "upstreamPath": "LICENSE",
       "path": "OPEN-BROWSER-USE-LICENSE",
       "bytes": 1060,
@@ -53,7 +46,7 @@
     "Aglit-owned native host name",
     "Exact-tab focus, nondestructive handoff and session-release adapters",
     "Owned input release during session cleanup",
-    "Aglit cursor asset path",
+    "Aglit-drawn cursor image in place of the upstream one",
     "Session-owned debugger-independent tab navigation, reload and close",
     "Protected foreign-extension frame diagnostics and debugger ownership denial"
   ]

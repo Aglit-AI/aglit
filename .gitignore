@@ -445,3 +445,6 @@ packages/web-app/.vite/
 # Local secrets stay on the device; never commit them.
 /.env
 /.env.shared
+# Local agent permissions and the internal device log never belong in the public repository.
+**/.claude/settings.local.json
+/docs/operations/device-reservations.md

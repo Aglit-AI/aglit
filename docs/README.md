@@ -37,7 +37,7 @@ The lists below are the working notes: procedures, devices, and credentials.
 - [Remote device auth](agent-guidance/remote-device-auth.md) · [Remote scope authorization](agent-guidance/remote-scope-authorization.md)
 - [SSH over the private tunnel](development/private-ssh-tunnel.md) · [Private device routing](development/private-device-routing.md)
 - [Chrome Remote Desktop access](agent-guidance/chrome-remote-desktop-access.md)
-- [Device reservations log](operations/device-reservations.md) — check before using shared phones/input
+- Device reservations log (`docs/operations/device-reservations.md`, kept on Aglit computers only) — check before using shared phones/input
 - [Daily device maintenance](agent-guidance/daily-device-maintenance.md) · [VM restart recovery](agent-guidance/vm-restart-recovery.md)
 
 ## Pipelines (build, release, deploy)

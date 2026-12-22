@@ -3,7 +3,7 @@
 This file is the map. It is loaded into every agent (`CLAUDE.md`, `GEMINI.md`,
 `QWEN.md` link here), so keep it short: **link to docs, never append logs or
 session notes here.** Device reservations go in
-[docs/operations/device-reservations.md](docs/operations/device-reservations.md);
+`docs/operations/device-reservations.md` (kept on our computers, ignored by Git);
 durable facts go in [docs/agent-guidance/memories.md](docs/agent-guidance/memories.md).
 
 ## Get up to speed in 5 minutes
