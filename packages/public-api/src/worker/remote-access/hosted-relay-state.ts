@@ -1,7 +1,10 @@
 import type { DurableObjectState, WebSocket as WorkerWebSocket } from '@cloudflare/workers-types';
 import frames from '../../../../host-setup-shared/src/remote-relay/http-frames.cjs';
+import flow from '../../../../host-setup-shared/src/remote-relay/http-flow.cjs';
 
 const { PROTOCOL, ROUTE_BYTES, MAX_FRAME_BYTES, Kind, frame, routeFrame, readRoute, validFrame } = frames;
+const { WINDOW_HEADER, relayWindow } = flow;
+const WINDOW_TAG = 'window:';
 // HTTP requests and upgraded WebSockets (voice, SSH, sync) share this bound.
 const MAX_REQUESTS_PER_DEVICE = 64;
 const NONCE_LIFETIME_MS = 10 * 60 * 1_000;
@@ -51,7 +54,7 @@ export class HostedRelayState {
         if (desktop) this.disconnectDesktop(desktop);
         const pair = new WebSocketPair();
         const server = pair[1] as unknown as WorkerWebSocket;
-        this.state.acceptWebSocket(server, ['desktop']);
+        this.state.acceptWebSocket(server, ['desktop', WINDOW_TAG + relayWindow(request.headers.get(WINDOW_HEADER))]);
         server.serializeAttachment(fingerprint);
         return new Response(null, {
           status: 101, webSocket: pair[0], headers: { 'Sec-WebSocket-Protocol': PROTOCOL },
@@ -74,7 +77,9 @@ export class HostedRelayState {
     const server = pair[1] as unknown as WorkerWebSocket;
     this.state.acceptWebSocket(server, ['request', id]);
     server.serializeAttachment(id);
-    return new Response(null, { status: 101, webSocket: pair[0] });
+    // Computers that connected before windows existed carry no tag and get one frame at a time.
+    const window = this.state.getTags(desktop).find(tag => tag.startsWith(WINDOW_TAG))?.slice(WINDOW_TAG.length);
+    return new Response(null, { status: 101, webSocket: pair[0], headers: { [WINDOW_HEADER]: String(relayWindow(window)) } });
   }
 
   webSocketMessage(socket: WorkerWebSocket, message: ArrayBuffer | string): void {
@@ -116,8 +121,9 @@ export class HostedRelayState {
     }
   }
 
-  webSocketClose(socket: WorkerWebSocket): void {
+  webSocketClose(socket: WorkerWebSocket, code?: number, reason?: string): void {
     if (this.state.getTags(socket).includes('desktop')) {
+      console.warn('[HostedRelay] Computer disconnected', { code, reason, requests: this.state.getWebSockets('request').length });
       if (!this.state.getWebSockets('desktop').some(peer => peer !== socket && peer.readyState === 1)) {
         for (const request of this.state.getWebSockets('request')) this.close(request, 1011, 'Desktop disconnected');
       }
@@ -131,8 +137,8 @@ export class HostedRelayState {
     this.close(socket, 1000, 'Relay closed');
   }
 
-  webSocketError(socket: WorkerWebSocket): void {
-    this.webSocketClose(socket);
+  webSocketError(socket: WorkerWebSocket, error?: unknown): void {
+    this.webSocketClose(socket, undefined, error instanceof Error ? error.message : 'socket error');
   }
 
   private async hasEnrollment(ownerUserId: string, fingerprint: string): Promise<boolean> {

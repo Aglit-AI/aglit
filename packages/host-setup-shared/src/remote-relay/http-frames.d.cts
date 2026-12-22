@@ -1,5 +1,6 @@
 export type RelayBytes = Uint8Array<ArrayBuffer>;
 export type RelayHeader = [string, string];
+export declare const CHUNK_BYTES: number;
 export declare const ROUTE_BYTES: number;
 export declare const MAX_FRAME_BYTES: number;
 export declare const PROTOCOL: string;

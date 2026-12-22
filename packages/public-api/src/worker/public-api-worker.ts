@@ -1018,7 +1018,8 @@ app.get('/api/devices/relay', async c => {
     if (!hostedRelayAllowed(c.env, proof.deviceId)) return c.json({ error: 'relay_not_selected' }, 403);
     if (!c.env.AGLIT_HOSTED_RELAY) return c.json({ error: 'relay_unavailable' }, 503);
     return connectHostedRelay(c.env, proof.deviceId, proof.ownerUserId, proof.publicKeyFingerprint,
-      c.req.header('x-aglit-request-nonce') ?? '', c.req.header('Upgrade')?.toLowerCase() === 'websocket');
+      c.req.header('x-aglit-request-nonce') ?? '', c.req.header('Upgrade')?.toLowerCase() === 'websocket',
+      c.req.header('x-aglit-relay-window'));
   }
   if(c.env.AGLIT_DEPLOYMENT_MODE!=='self-hosted'||!c.env.AGLIT_REVERSE_RELAY)return c.json({error:'relay_unavailable'},503);
   const proof=c.get('managedDeviceAuth');
