@@ -12,7 +12,7 @@ const INPUTS = [
   'tsconfig.json', 'tsconfig.base.json',
   'packages/pipeline-app', 'packages/root-workspace', 'packages/sdk',
   'packages/types', 'packages/crypto', 'packages/public-api-client',
-  'scripts/build', 'scripts/sync', 'scripts/tools', 'scripts/workspaces',
+  'scripts/build', 'scripts/sync', 'scripts/tools',
   'scripts/deploy/action-tools-artifact-cache.cjs',
 ];
 

@@ -21,7 +21,6 @@
         "{workspaceRoot}/packages/runtime-ui/tsconfig.management.json",
         "{workspaceRoot}/packages/runtime-ui/scripts/build-management.cjs",
         "{workspaceRoot}/scripts/sync/**/*",
-        "{workspaceRoot}/scripts/workspaces/**/*",
         "{workspaceRoot}/scripts/build/**/*",
         "{projectRoot}/project.json"
       ],
