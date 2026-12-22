@@ -475,12 +475,22 @@ function createExternalNodeService(deps,options){
     const definitionIdentity=pipelineDefinitionIdentity(grant.repositoryUrl,grant.configPath);
     let handle,originReadKind;
     try{
+      // A step key is '<lane>/<step>', and the lane is the node's branch.
+      const laneOf=item=>item.nodeKey.slice(0,Math.max(0,item.nodeKey.lastIndexOf('/')));
+      // Until its definition is read, a step carries the definition's package.
+      const packageKnown=item=>item.packageResolved===true||item.executionStarted===true;
       const retainedTarget=()=>index.active.find(id=>{
         if(id===row.id)return false;
         const active=readRow(id),activeGrant=authorization(active.authorizationId,true);
         // Desktop and CLI commands in one definition share its mutable checkout.
         // Retain that source even when consecutive steps use different packages.
-        const sharedSource=pipelineDefinitionIdentity(activeGrant.repositoryUrl,activeGrant.configPath)===definitionIdentity;
+        const sameDefinition=pipelineDefinitionIdentity(activeGrant.repositoryUrl,activeGrant.configPath)===definitionIdentity;
+        // Each parallel lane has its own checkout (cacheDirectory below), so a
+        // Windows Publish CLI does not wait for a Mac Build. Steps of one package
+        // still take turns: both lanes' Publish CLI steps move the same npm tags.
+        const otherLane=sameDefinition&&laneOf(active)!==laneOf(row);
+        const sharedSource=sameDefinition&&!otherLane;
+        const samePackage=active.packagePath===row.packagePath&&(!otherLane||packageKnown(active)&&packageKnown(row));
         // A newly queued request has not started source preparation. Preserve
         // FIFO order without letting it invalidate the owner already preparing.
         const queued=active.status==='waiting'||active.status==='preparing'&&!active.preparationStartedAt;
@@ -489,7 +499,7 @@ function createExternalNodeService(deps,options){
         const hotfix=item=>item.runOrigin==='hotfix';
         const earlier=hotfix(active)!==hotfix(row)?hotfix(active):index.active.indexOf(id)<index.active.indexOf(row.id);
         return (active.custodyReleasePending||!queued||earlier)&&
-          (sharedSource||active.packagePath===row.packagePath)&&deps.repositoryIdentity(activeGrant.repositoryUrl)===deps.repositoryIdentity(grant.repositoryUrl);
+          (sharedSource||samePackage)&&deps.repositoryIdentity(activeGrant.repositoryUrl)===deps.repositoryIdentity(grant.repositoryUrl);
       });
       const waitForTarget=()=>{
        const blockingId=retainedTarget();
@@ -535,8 +545,9 @@ function createExternalNodeService(deps,options){
         target.assertBinding(grant);
       }
       if(node.employeeId&&(!options.executionAdapter?.requiresRemote||await options.executionAdapter.requiresRemote({pipelineId:input.pipelineId,node:copy(node),destinationOnly:true})))throw Error('Frozen native employee differs from this registered destination');
-      if (row.packagePath !== packagePath) {
+      if (row.packagePath !== packagePath || row.packageResolved !== true) {
         row.packagePath = packagePath;
+        row.packageResolved = true;
         saveRow(row);
         if(waitForTarget())return publicReceipt(row);
       }
