@@ -1,6 +1,7 @@
 'use strict';
-// Preserve selector provenance before native allocation. Completed Mac builds
-// remove obsolete outputs within the same package and environment.
+// Preserve selector provenance before native allocation. Finished Mac builds
+// release superseded Desktop candidates and remove obsolete outputs within the
+// same package and environment.
 const fs = require('node:fs'), path = require('node:path'), os = require('node:os'), crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 const files = require('./package-receipt-files.cjs');
@@ -95,6 +96,26 @@ function unpublishableCandidates(candidates,environment,newestPublished,current)
   return candidates.filter(c=>c.built.source!==current&&(c.orphaned||environment?.environment==='staging'&&
     typeof newestPublished==='string'&&c.built.version.localeCompare(newestPublished,'en',{numeric:true})<0));
 }
+// Each Desktop run leaves a Staging and a Production candidate of about 2.6 GB.
+// The controller skips an older run's Staging verification once a newer build
+// succeeds, and an older run's Production promotion once a newer candidate
+// reaches it. Waiting for four pending candidates per environment and a
+// 90-minute quiet window kept up to ten outputs on Brian (2026-12-21) and
+// stopped Mac builds at the 10 GB disk reserve. Mac candidates superseded by a
+// newer one go as soon as nothing has them open:
+// - Staging keeps its newest version.
+// - Production keeps its newest version and its two most recently built
+//   candidates (a newer build whose Staging check fails, or a backfill).
+// This build's own source is never retired.
+const byVersion=(a,b)=>a.built.version.localeCompare(b.built.version,'en',{numeric:true});
+function supersededCandidates(candidates,environment,current){
+  if(!current)return [];
+  const live=candidates.filter(c=>!c.orphaned),keep=new Set();
+  const newest=live.slice().sort((a,b)=>byVersion(b,a)||b.modified-a.modified);
+  if(newest.length)keep.add(newest[0]);
+  if(environment?.environment!=='staging')for(const c of live.slice().sort((a,b)=>b.modified-a.modified).slice(0,2))keep.add(c);
+  return live.filter(c=>!keep.has(c)&&c.built.source!==current);
+}
 function pendingSelectorBudget(sourceRoot,platform,environment,options={}) {
   const directory=path.join(sourceRoot,'.deploy-state'),suffix=(environment?'-'+environment.environment:'')+'-package.json';
   const maximum=require('./package-output-slots.cjs').MAX,deadline=Date.now()+30000;
@@ -148,6 +169,18 @@ function pendingSelectorBudget(sourceRoot,platform,environment,options={}) {
         ?'The package directory of this candidate no longer exists, so it can no longer be published. Rebuild this commit before promoting it.'
         :'A newer Staging package ('+newestPublished+') was already published, so this Staging candidate can no longer be published. Rebuild this commit before promoting it.');
       candidates.splice(candidates.indexOf(candidate),1);pending--;
+    }
+    if(platform==='mac'&&process.platform==='darwin'){
+      const allocation=require('./package-output-allocation.cjs');
+      for(const candidate of supersededCandidates(candidates,environment,current)){
+        try{
+          if(fs.existsSync(candidate.built.directory))allocation.assertOutputsIdle([path.dirname(candidate.built.directory)]);
+          retireSupersededCandidate(directory,candidate,'A newer '+(environment?.environment||'production')+' Desktop candidate superseded this one, so its run no longer needs the payload. Rebuild this commit before promoting it.');
+          candidates.splice(candidates.indexOf(candidate),1);pending--;
+        }catch(error){
+          console.warn('[PackageOutput] Kept superseded Desktop candidate '+candidate.built.source.slice(0,10)+' ('+candidate.built.version+', '+(environment?.environment||'production')+'): '+String(error.message).slice(0,200));
+        }
+      }
     }
   }
   if(pending>=maximum&&options.retireSuperseded){
@@ -379,7 +412,23 @@ async function begin(options) {
       update({ state: success ? 'built' : 'build-attention', selectedReceiptPublished: published, finishedAt: new Date().toISOString(), nativeDescendantClosureVerified: false }); closed = true;
       try {
       if (success && published && sourceAdmission) sourcePolicy.selectBuild({sourceRoot, packageName, capsule, record, builtBytes:completedBytes});
-      if (success && allocation) {
+      // Release candidates this build superseded in both Desktop environments
+      // while the selection lock is still held, then remove their outputs. A
+      // failed build sweeps too: failures under disk pressure must not let
+      // older outputs pile up until the reserve stops every later build.
+      if (selectorLock && packageName === 'desktop-app' && platform === 'mac') {
+        try {
+          selectorLock.check();
+          for (const scope of [undefined, require('../../packages/desktop-app/shared/desktop-environment.cjs').descriptor('staging')]) {
+            try { pendingSelectorBudget(sourceRoot, platform, scope, { retireSuperseded: true }); }
+            catch (error) { if (error.code !== 'DESKTOP_PENDING_SELECTOR_CAPACITY') throw error; }
+          }
+          selectorLock.check();
+        } catch (error) {
+          console.warn('[PackageOutput] Superseded Desktop candidate cleanup deferred: '+String(error.message).slice(0,200));
+        }
+      }
+      if (allocation) {
         try {
           const removed = require('./package-output-allocation.cjs').retireSuperseded(allocation);
           if (removed) console.warn('[PackageOutput] Removed '+removed+' obsolete Mac build outputs.');
