@@ -716,22 +716,10 @@ async function managementCommand(configPath, control, command, argument, values,
       const result = await call('p1_chat',{action:'list',employee_id:employee,limit:Number(values.limit ?? 20)});
       const summaries = [];
       for (const row of result.summaries ?? []) {
-        let lastError = row.sessionContext?.providerTurnError ?? null;
-        if (row.hasErrors && !lastError) {
-          try {
-            const {errors} = await call('p1_chat',{action:'errors',employee_id:employee,session_id:row.id});
-            const latest = errors?.reduce((newest, error) => !newest || error.timestamp >= newest.timestamp ? error : newest, null);
-            if (latest) {
-              const result = latest.result;
-              const message = [result?.error?.message,result?.error,result?.message,result?.text,
-                result?.content?.find?.(item => item.type === 'text')?.text].find(value => typeof value === 'string' && value.trim());
-              const line = value => String(value).replace(/[\s\x00-\x1f\x7f-\x9f]+/g,' ').trim();
-              lastError = line(latest.toolName || 'Tool')+': '+line(message || 'Error details unavailable').slice(0,200);
-            }
-          } catch {
-            lastError = 'Error details unavailable';
-          }
-        }
+        // Each row carries its own latest error. Never read chats one by one here:
+        // that loaded whole histories for one line and crashed Desktop on a 1.2 GB chat.
+        const lastError = row.sessionContext?.providerTurnError ?? (row.hasErrors
+          ? row.sessionContext?.lastToolError ?? 'Error details unavailable' : null);
         summaries.push({...row,model:row.sessionContext?.providerSettings?.chatModel ?? null,lastError});
       }
       return {...result,summaries};

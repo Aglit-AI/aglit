@@ -1217,13 +1217,12 @@ export class ChatHistoryTool extends BaseTool {
       return this.createErrorResult('session_id and employee_id are required for errors.');
     }
 
-    const conversation = await this.chatHistoryService.getConversationById(sessionId, employeeId);
-    if (!conversation) {
+    const recent = await this.chatHistoryService.getRecentToolErrors(sessionId, employeeId);
+    if (!recent) {
       return this.createErrorResult(`Session not found: ${sessionId}`);
     }
 
-    const erroredTools = (conversation.toolExecutions ?? []).filter(tool => tool.isError);
-    const errors: ToolExecutionError[] = erroredTools.map(tool => ({
+    const errors: ToolExecutionError[] = recent.errors.map(tool => ({
       toolName: tool.toolName,
       timestamp: toIsoString(tool.timestamp) ?? new Date().toISOString(),
       arguments: tool.arguments ?? {},
@@ -1241,7 +1240,7 @@ export class ChatHistoryTool extends BaseTool {
         errors,
       },
       'system',
-      `Loaded ${errors.length} errored tool executions.`
+      `Loaded the ${errors.length} most recent errored tool executions.`
     );
   }
 }

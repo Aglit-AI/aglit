@@ -4,6 +4,8 @@ const {performance} = require('node:perf_hooks');
 const updates = require('./updates.cjs'), installation = require('./installation.cjs');
 const {control} = require('./control.cjs');
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+// An unreadable process counts as running: only a confirmed exit ends the wait early.
+function exited(pid) { try { return !updates.live(pid); } catch { return false; } }
 function errorReason(error) {
   return String(error?.message || error || 'unknown').replace(/\s+/g, ' ').slice(0, 300);
 }
@@ -34,7 +36,8 @@ const RELAUNCH_READY_MS = 120000, RELAUNCH_PROBE_MS = 5000;
 // mistaken for a crash.
 const livenessFile = path.join(installation.root, 'runtime-liveness.json');
 const crashFile = path.join(installation.root, 'crash-relaunches.json');
-const CRASH_GRACE_MS = 20000, CRASH_WINDOW_MS = 30 * 60000, CRASH_LIMIT = 3;
+// Long enough for a deliberate restart to answer first, short enough that a crash is a blip.
+const CRASH_GRACE_MS = 4000, CRASH_WINDOW_MS = 30 * 60000, CRASH_LIMIT = 3;
 function crashed(pid) {
   try {
     const value = updates.privateJson(livenessFile);
@@ -185,7 +188,8 @@ async function main() {
           reportDeferred(error);
         }
       }
-      for (let i = 0; i < 30 && !fs.existsSync(path.join(installation.root, 'updater-stop.json')); i++) await delay(1000);
+      // Wake as soon as the runtime is gone instead of sleeping out the interval.
+      for (let i = 0; i < 30 && !exited(expectedPid) && !fs.existsSync(path.join(installation.root, 'updater-stop.json')); i++) await delay(1000);
     }
   } finally {
     unlock(); if (replacement && !fs.existsSync(path.join(installation.root, 'updater-stop.json'))) updates.ensureWorker(replacement);

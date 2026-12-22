@@ -64,6 +64,7 @@ import {
 import {
   appendSessionTimelineEntry,
   ensureSessionTimeline,
+  getSessionTimelineBytesAsync,
   getSessionTimelineRoleCountsAsync,
   getSessionTimelineLastModified,
   hasSessionTimelineEntries,
@@ -1668,6 +1669,47 @@ export class ChatHistoryService {
     return result;
   }
 
+  /**
+   * The newest failed tool executions in a chat, oldest first. Reads backwards in chunks and
+   * keeps only the failures: loading a whole long chat to find them once crashed Desktop.
+   */
+  async getRecentToolErrors(
+    sessionId: string,
+    employeeId: string
+  ): Promise<{ employeeId: string; errors: ToolExecutionRecord[] } | null> {
+    const conversation = await this.getConversationById(sessionId, employeeId, {
+      includeMessages: false,
+      includeToolExecutions: false,
+    });
+    if (!conversation?.sessionPath) return null;
+    // Entries arrive newest first, so the first one seen for a tool call is its outcome.
+    // Its earlier entries are kept only when that outcome is a failure.
+    const failedById = new Map<string, boolean>();
+    const entries = await readRecentSessionTimelineEntriesAsync(conversation.sessionPath, {
+      roles: ['tool'],
+      limit: RECENT_TOOL_ERROR_ENTRY_LIMIT,
+      maxChunks: RECENT_TOOL_ERROR_CHUNK_LIMIT,
+      predicate: entry => {
+        const record = entry as unknown as Record<string, unknown>;
+        const failed = record.is_error === true || record.isError === true;
+        const id = String(record.tool_use_id ?? record.toolUseId ?? '').trim();
+        if (!id) return failed;
+        const known = failedById.get(id);
+        if (known !== undefined) return known;
+        failedById.set(id, failed);
+        return failed;
+      },
+    });
+    const executions = await this.loadToolExecutions(conversation.sessionPath, {
+      includeFullToolData: false,
+      entries,
+    });
+    return {
+      employeeId: conversation.employeeId,
+      errors: executions.filter(execution => execution.isError),
+    };
+  }
+
   private async loadConversationById(
     sessionId: string,
     employeeId?: string | null,
@@ -1732,6 +1774,20 @@ export class ChatHistoryService {
     if (!fs.existsSync(sessionPath) || !resolvedEmployeeId) {
       console.warn('[SessionHistoryService] Session not found:', sessionPath);
       return null;
+    }
+
+    // Copying a loaded chat of about 1 GB aborts the whole process, so an unpaged read of a
+    // chat that large must fail on its own instead.
+    if (
+      (hydrationOptions.includeMessages && hydrationOptions.messageLimit === undefined) ||
+      (hydrationOptions.includeToolExecutions && hydrationOptions.toolExecutionLimit === undefined)
+    ) {
+      const bytes = await getSessionTimelineBytesAsync(sessionPath);
+      if (bytes > MAX_UNPAGED_CHAT_BYTES) {
+        const reason = `Chat ${sessionId} is too large to load at once (${Math.round(bytes / 1e6)} MB); request a page with message and tool limits.`;
+        console.error(`[ChatHistory] Refused unpaged read: ${reason}`);
+        throw new Error(reason);
+      }
     }
 
     const metadata = await this.parseSessionMetadataAsync(sessionPath, resolvedEmployeeId, sessionId);
@@ -2375,6 +2431,7 @@ export class ChatHistoryService {
         titleSource,
         totalToolCalls: logScan.totalToolCalls,
         hasError: logScan.hasToolError,
+        ...(logScan.lastToolError ? { lastToolError: logScan.lastToolError } : {}),
         providerSettings,
         ...(Object.prototype.hasOwnProperty.call(extractedInfo, 'reasoningEffortOverride')
           ? { reasoningEffortOverride: extractedInfo.reasoningEffortOverride }
@@ -4874,7 +4931,8 @@ ${toolsList}
       let taskTitle: string | null = null;
       let hasUserMessage = false;
       let messageCount = 0;
-      const visibleToolsById = new Map<string, { timestampMs: number; isError: boolean }>();
+      const visibleToolsById = new Map<string, { timestampMs: number; isError: boolean; error?: string }>();
+      let lastErrorWithoutId: { timestampMs: number; error: string } | null = null;
       let visibleToolLineCountWithoutId = 0;
       let hasToolErrorWithoutId = false;
       let lastMessageActivityMs: number | null = null;
@@ -5005,12 +5063,16 @@ ${toolsList}
                 visibleToolsById.set(normalizedToolUseId, {
                   timestampMs: toolTimestampMs,
                   isError: isToolError,
+                  ...(isToolError ? { error: describeToolError(entry) } : {}),
                 });
               }
             } else {
               visibleToolLineCountWithoutId += 1;
               if (isToolError) {
                 hasToolErrorWithoutId = true;
+                if (!lastErrorWithoutId || toolTimestampMs >= lastErrorWithoutId.timestampMs) {
+                  lastErrorWithoutId = { timestampMs: toolTimestampMs, error: describeToolError(entry) };
+                }
               }
             }
 
@@ -5042,6 +5104,10 @@ ${toolsList}
       const hasToolError =
         hasToolErrorWithoutId ||
         Array.from(visibleToolsById.values()).some(record => record.isError);
+      let lastError: { timestampMs: number; error: string } | null = lastErrorWithoutId;
+      for (const { timestampMs, error } of visibleToolsById.values()) {
+        if (error && (!lastError || timestampMs >= lastError.timestampMs)) lastError = { timestampMs, error };
+      }
       const totalToolCalls = visibleToolsById.size + visibleToolLineCountWithoutId;
       // Responses (including provider errors) must not pin the preview over newer work.
       const latestPreviewCandidate = pickLatestPreviewCandidate(
@@ -5055,6 +5121,7 @@ ${toolsList}
         messageCount,
         totalToolCalls,
         hasToolError,
+        ...(lastError ? { lastToolError: lastError.error } : {}),
         lastMessageActivityMs,
         recentPreviewLatestMessage: latestPreviewCandidate?.text ?? null,
         recentPreviewLatestKind: latestPreviewCandidate?.kind ?? null,
@@ -6681,7 +6748,31 @@ export function appendSessionContext(
   return `${basePrompt}\n\n${contextBlock}`;
 }
 
-const LIGHTWEIGHT_TIMELINE_SCAN_CACHE_VERSION = 1;
+// 2 adds lastToolError.
+const LIGHTWEIGHT_TIMELINE_SCAN_CACHE_VERSION = 2;
+const RECENT_TOOL_ERROR_ENTRY_LIMIT = 100;
+const RECENT_TOOL_ERROR_CHUNK_LIMIT = 128;
+const MAX_UNPAGED_CHAT_BYTES = 256 * 1024 * 1024;
+
+/** One line naming the failed tool and why, for chat lists. */
+function describeToolError(entry: ConversationLogEntry): string {
+  const record = entry as unknown as Record<string, any>;
+  const result = record.content;
+  const message = [
+    result,
+    result?.error?.message,
+    result?.error,
+    result?.message,
+    result?.text,
+    Array.isArray(result?.content)
+      ? result.content.find((item: any) => item?.type === 'text')?.text
+      : undefined,
+  ].find(value => typeof value === 'string' && value.trim());
+  const line = (value: string) =>
+    value.slice(0, 2000).replace(/[\s\x00-\x1f\x7f-\x9f]+/g, ' ').trim().slice(0, 200);
+  return `${line(String(record.tool_name ?? record.toolName ?? 'Tool'))}: ${line(message || 'Error details unavailable')}`;
+}
+
 type LightweightTimelineScan = {
   firstUserMessage: string | null;
   taskTitle: string | null;
@@ -6689,6 +6780,7 @@ type LightweightTimelineScan = {
   messageCount: number;
   totalToolCalls: number;
   hasToolError: boolean;
+  lastToolError?: string;
   lastMessageActivityMs: number | null;
   recentPreviewLatestMessage: string | null;
   recentPreviewLatestKind: string | null;
