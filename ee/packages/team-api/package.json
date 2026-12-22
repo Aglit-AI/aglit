@@ -5,7 +5,7 @@
   "description": "Hosted public-api Worker entry with the Aglit team edition registered.",
   "license": "SEE LICENSE IN ../../LICENSE",
   "type": "module",
-  "main": "src/worker-entry.ts",
+  "main": "src/public-api-worker.ts",
   "scripts": {
     "type-check": "node ../../../node_modules/typescript/bin/tsc -p tsconfig.json"
   }

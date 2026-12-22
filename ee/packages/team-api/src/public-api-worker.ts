@@ -5,7 +5,8 @@
 // Durable Object classes (TeamAccessState, MobileSubscriptionExpiryState, ...)
 // re-exported under the same names, so wrangler migrations do not change.
 // The core entry (packages/public-api/src/worker/public-api-worker.ts) never
-// names this file.
+// names this file. The file keeps the core entry's name because Wrangler names the
+// bundle after it, and the release tools check for `public-api-worker.js`.
 import './register-edition';
 
 export { default } from '../../../../packages/public-api/src/worker/public-api-worker';

@@ -16,8 +16,7 @@ import type { Context, MiddlewareHandler } from 'hono';
 import { Hono } from 'hono';
 import type { EnrolledTeamEnv } from './enrolled-team';
 import { enrolledComputerIdentity, type ComputerIdentity } from './computer-identity';
-import { parseScope, squadWorkerPublicKey } from './remote-access/squad-roster-request';
-import { readCurrentSquadParticipantEmails } from './team-access-state';
+import { teamExtension } from './team-extension';
 
 import {
   type NotificationEventEnv,
@@ -221,27 +220,9 @@ const verifiedManagedPushSource = async (c: Context) => {
   }
 };
 
-// A personal computer may have no assigned employee. Only the original signed
-// computer, for this exact worker-created chat, may address its current squad.
-// Check again on send, even if discovery succeeded a moment ago.
-async function permitsSquadDelivery(
-  c: Context, source: ComputerIdentity | null, sessionId: unknown, emails: readonly string[]
-): Promise<boolean> {
-  const header = c.req.header('x-aglit-squad-proof');
-  if (!source || typeof sessionId !== 'string' || !sessionId || !header ||
-      header.length > 5462 || !/^[A-Za-z0-9_-]+$/.test(header) || !emails.length) return false;
-  try {
-    const scope = parseScope(Buffer.from(header, 'base64url'), sessionId, source.deviceId);
-    if (!scope) return false;
-    const roster = await readCurrentSquadParticipantEmails(c.env, {
-      deviceId: source.deviceId, sessionId, verifiedSignerFingerprint: source.publicKeyFingerprint,
-      includeStarter: true,
-    }, scope, squadWorkerPublicKey(c.env.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY));
-    return emails.every(email => roster.includes(email));
-  } catch {
-    return false;
-  }
-}
+/** Whether everyone addressed is in this chat's current squad. Without the team extension nobody else is. */
+const permitsSquadDelivery = async (c: Context, source: ComputerIdentity | null, sessionId: unknown, emails: readonly string[]) =>
+  await teamExtension()?.squads.permitsDelivery(c, source, sessionId, emails) ?? false;
 
 const hasSignedPushCiphertext = (
   value: unknown,

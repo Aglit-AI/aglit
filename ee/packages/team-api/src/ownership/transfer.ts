@@ -1,11 +1,13 @@
+// Copyright (c) 2024-2026 Aglit AI, Inc. Licensed under the Aglit Enterprise License (ee/LICENSE).
 import type { components, operations } from '@aglit-ai/types/generated/public-api-types';
-import { UserInformationService } from '../core/services/user-information-service';
-import type { TeamDirectoryActor } from './account-team-directory';
-import { accountTeamDirectory, teamDefinition } from './team-access-catalog';
-import { teamEnrollmentOwner, type TeamDefinition } from './team-access-catalog-shared';
-import { enrolledComputerIdentities, type ComputerIdentityEnv } from './computer-identity';
-import { isIndividualEmail, requestTeamPolicy, TeamPolicyError } from './team-access-state';
-import type { TeamOwnershipInput, TeamOwnershipPreparation } from './team-ownership-policy';
+import { UserInformationService } from '../../../../../packages/public-api/src/core/services/user-information-service';
+import type { TeamDirectoryActor } from '../../../../../packages/public-api/src/worker/account-team-directory';
+import { accountTeamDirectory, teamDefinition } from '../../../../../packages/public-api/src/worker/team-access-catalog';
+import { teamEnrollmentOwner, type TeamDefinition } from '../../../../../packages/public-api/src/worker/team-access-catalog-shared';
+import { enrolledComputerIdentities, type ComputerIdentityEnv } from '../../../../../packages/public-api/src/worker/computer-identity';
+import { isIndividualEmail, requestTeamPolicy, TeamPolicyError } from '../../../../../packages/public-api/src/worker/team-access-state';
+import type { TeamOwnershipInput } from '../../../../../packages/public-api/src/worker/team-ownership-policy';
+import type { TeamOwnershipPreparation } from './policy';
 
 type Request = operations['manage_team_owner']['requestBody']['content']['application/json'];
 type Receipt = components['schemas']['TeamOwnershipRequest'];

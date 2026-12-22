@@ -1,7 +1,6 @@
 import { Hono } from 'hono';
-import { loadStaticChatTemplate } from './remote-access/static-shell';
 import type { RemoteChatEnv } from './remote-access/contracts';
-import { isTeamInvitationId } from '@aglit-ai/types';
+import { teamExtension } from './team-extension';
 
 /** Exact public document/assets only. Invitations and acceptance still require user auth. */
 export const invitationPublicSurfaces = new Hono<{ Bindings: RemoteChatEnv }>();
@@ -16,12 +15,5 @@ for (const pathname of ['/.well-known/apple-app-site-association', '/.well-known
   });
 }
 invitationPublicSurfaces.on(['GET', 'HEAD'], '/invitations/:teamId', async c => {
-  if (!isTeamInvitationId(c.req.param('teamId'))) return notFound();
-  // Public application code only. Invitation details and acceptance stay on
-  // authenticated user-global APIs; never bootstrap an employee from this link.
-  c.header('Cache-Control', 'no-store');
-  c.header('Referrer-Policy', 'no-referrer');
-  return c.html(await loadStaticChatTemplate(c.env, {
-    allowViteDev: c.env.ENVIRONMENT === 'development',
-  }));
+  return teamExtension()?.routes.invitationPage(c) ?? notFound();
 });

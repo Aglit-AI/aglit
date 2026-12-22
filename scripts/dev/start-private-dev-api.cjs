@@ -61,7 +61,8 @@ async function start() {
     tsconfig: path.basename(tsconfigFile),
     // Wrangler watches the loaded API source graph and reloads this local Worker.
     // Signing keys, accounts and storage remain in the original private state.
-    main: path.join(packageRoot, 'src/worker/public-api-worker.ts'),
+    // Dev includes the team features in ee/, like Staging and Production.
+    main: path.join(root, 'ee/packages/team-api/src/public-api-worker.ts'),
     no_bundle: false,
     find_additional_modules: false,
     compatibility_date: original.compatibility_date,
@@ -638,7 +639,7 @@ async function start() {
   healthTimer.unref();
   initialHealthTimer = setTimeout(inspectHealth, 1000);
   initialHealthTimer.unref();
-  watcher = require('chokidar').watch([path.join(packageRoot, 'src'), path.join(root, 'packages/types/src'),
+  watcher = require('chokidar').watch([path.join(packageRoot, 'src'), path.join(root, 'ee/packages'), path.join(root, 'packages/edition-spi'), path.join(root, 'packages/types/src'),
     path.join(root, 'packages/types/schema/public-api.openapi.yaml'),
     path.join(packageRoot, 'wrangler.toml'), path.join(packageRoot, 'wrangler.public-api.dev.toml')],
     {ignoreInitial: true, ignored: (p) => /\.(test|spec)\.[cm]?[jt]sx?$|[\\/]__tests__[\\/]/.test(p)});

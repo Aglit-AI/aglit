@@ -58,7 +58,7 @@ async function prepare({reuseOnly=false}={}){
   require('../deploy/package-build-dependencies.cjs').ensurePackageDependencies(server);
   require('./server-output.cjs').resetGeneratedServerOutput(root);
   function run(file,args){const result=spawnSync(process.execPath,[file,...args],{cwd:root,stdio:'inherit',env:process.env});if(result.status!==0)throw Error('Canonical server build/pack failed; retained output requires inspection');}
-  run(path.join(server,'scripts/build.cjs'),['--qualification-only','--license-public-key',serverBuild.publisherPublicKeyFile]);
+  run(path.join(server,'scripts/build.cjs'),['--qualification-only','--edition','ee','--license-public-key',serverBuild.publisherPublicKeyFile]);
   const classification=JSON.parse(fs.readFileSync(path.join(serverDist,'build-classification.json'),'utf8'));
   if(classification.qualificationOnly!==true||classification.publisherKeySha256!==serverBuild.publisherKeySha256)throw Error('Server qualification classification differs');
   const packages=path.join(output,'server-package');fs.mkdirSync(packages,{recursive:true,mode:0o700});

@@ -1,6 +1,7 @@
 # `ee/`: Aglit team features
 
-> The team code is moving here in steps; see "Packages" below for what has moved.
+> The team code is moving here in steps. The cloud API has moved; the desktop app and
+> shared UI pieces follow. See "Packages" below.
 
 Everything in `ee/` is under the **Aglit Enterprise License** ([`LICENSE`](./LICENSE)),
 a commercial, source-available license. The rest of the repository is
@@ -52,6 +53,7 @@ and runs with this directory deleted.
 | Package | What it holds |
 | --- | --- |
 | [`packages/edition`](./packages/edition/README.md) | The seat, trial and self-host license policy |
+| [`packages/team-api`](./packages/team-api/README.md) | Cloud API: invitations, membership, roles, ownership transfer, squads, teammate computer access, shared model grants |
 
 ## Contributing
 

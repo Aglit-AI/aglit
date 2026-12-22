@@ -1,3 +1,4 @@
+// Copyright (c) 2024-2026 Aglit AI, Inc. Licensed under the Aglit Enterprise License (ee/LICENSE).
 import { verify, type KeyObject } from 'node:crypto';
 
 type SquadCreationClaims = Readonly<{

@@ -9,7 +9,9 @@ const {values}=parseArgs({options:{'license-public-key':{type:'string'},outdir:{
 const root=path.resolve(__dirname,'../../..'),pkg=path.resolve(__dirname,'..');
 async function main(){
  // --edition ee starts from the ee/ entry, which registers the team edition and
- // reads seats from a verified v2 license. The default core build never names ee/.
+ // reads seats from a verified v2 license. Aglit's own Staging server builds with it.
+ // The default core build never names ee/ and answers team requests with
+ // team_features_unavailable.
  const edition=values.edition??'core';
  if(!['core','ee'].includes(edition))throw Error('--edition must be core or ee');
  const entry=edition==='ee'?path.join(root,'ee/packages/team-api/src/server-worker-entry.ts'):path.join(pkg,'src/worker.ts');

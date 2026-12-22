@@ -1,17 +1,31 @@
 # @aglit-ai/ee-team-api
 
-Team features for the public-api Cloudflare Worker, under the
+Multi-person team features for the public-api Cloudflare Worker, under the
 [Aglit Enterprise License](../../LICENSE).
 
-- `src/worker-entry.ts` is the hosted Worker entry. It registers the hosted team
-  edition (`@aglit-ai/ee-edition`) and re-exports the core Worker and every
-  Durable Object class unchanged. Pointing a wrangler `main` at it changes no
-  route, binding or migration.
-- The core entry, `packages/public-api/src/worker/public-api-worker.ts`, never
-  imports this package. Built from the core entry, the Worker uses the free-tier
-  defaults in `packages/edition-spi`.
+The core (`packages/public-api`) never imports this package. It calls the
+typed extension in `packages/public-api/src/worker/team-extension.ts`, which
+`src/extension.ts` here fills. Without it, core answers
+`403 {"code":"team_features_unavailable"}`.
 
-Which deployments start here is switched one environment at a time (Dev first,
-then Staging, then Production with approval); see `ee/README.md`.
+| Path | What it holds |
+| --- | --- |
+| `src/people/` | Invitations, invite links and emails, acceptance, member roles, membership and removal, the team trial record |
+| `src/ownership/` | Ownership transfer between two people |
+| `src/squads/` | Squads and squad-shared chats |
+| `src/relay/` | Access to another person's shared computers, delegator and viewer limits |
+| `src/models/` | Model and account grants a team shares |
+| `src/companies/` | Company members, join requests and shared proposals |
+| `src/notifications.ts` | Notifications to other accepted members |
+
+## Entries
+
+- `src/public-api-worker.ts`: hosted Worker (`packages/public-api/wrangler.toml`
+  and Dev). Registers the hosted edition, then loads core.
+- `src/server-worker-entry.ts`: self-hosted server
+  (`packages/server/scripts/build.cjs --edition ee`). Seats come from the license.
+
+Both re-export every Durable Object class unchanged. Storage stays in core's
+`TeamAccessState`, so records remain readable by either build.
 
 Check it with `pnpm --dir ee/packages/team-api run type-check`.

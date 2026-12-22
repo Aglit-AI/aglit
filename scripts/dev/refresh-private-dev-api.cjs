@@ -15,7 +15,7 @@ async function refresh(){
  const state=path.join(os.homedir(),'.aglit-ai/development/private-dev-api');
  const projectConfig=path.join(state,'worker-project','wrangler.json');
  const config=JSON.parse(fs.readFileSync(fs.existsSync(projectConfig)?projectConfig:path.join(state,'wrangler.json'),'utf8'));
- if(config.name!=='aglit-private-development-api'||config.main!==path.join(root,'packages/public-api/src/worker/public-api-worker.ts')||config.no_bundle!==false)
+ if(config.name!=='aglit-private-development-api'||config.main!==path.join(root,'ee/packages/team-api/src/public-api-worker.ts')||config.no_bundle!==false)
   throw Error('Reload the original private Dev API launcher once to enable source watching');
  if(config.vars?.AGLIT_APP_ORIGIN!=='https://dev.aglit.ai')throw Error('Private Dev API origin must be https://dev.aglit.ai');
  const account=require('./private-dev-account-config.cjs').loadPrivateDevAccountConfig({optional:true});
