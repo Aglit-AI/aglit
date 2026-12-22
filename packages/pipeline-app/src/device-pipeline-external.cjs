@@ -198,6 +198,18 @@ function createExternalNodeService(deps,options){
     let created;try{created=fs.statSync(row.attemptDirectory).mtimeMs;}catch{created=Date.parse(row.startedAt);}
     return Number.isFinite(created)&&Date.now()-created>neverLaunchedGraceMs;
   }
+  // Outcomes of attempts that never launched but could not be written. They live
+  // only in the process that saw the preparation end, which is what proves it.
+  const unsavedClosures=new Map();
+  async function saveClosedOutcome(id){
+    const row=unsavedClosures.get(id);
+    if(held.has(id))row.custodyReleasePending=true;
+    saveRow(row);
+    console.log('[NativePipeline] Saved the outcome of a step that never launched',{receiptId:id,runId:row.runId,nodeKey:row.nodeKey,reason:row.reason});
+    if(await releaseParentCustody(row)){recordClosedCommand(row);save();}
+    // Forget it last, so a save that fails partway is repeated on the next tick.
+    unsavedClosures.delete(id);
+  }
   async function closeCapacityLimit(row){
     row.status='failed';row.reason='Native capacity admissions require operator reconciliation';
     row.executionStarted=false;row.closureConfirmed=true;row.completedAt=instant();
@@ -672,8 +684,19 @@ function createExternalNodeService(deps,options){
       const closed=error.pipelineNativeExecutionNotStarted===true||
         row.kind==='agent'&&(error.pipelineAdmissionNotStarted===true||error.pipelineAgentAdmissionNotStarted===true)||
         row.executionStarted!==true&&!error.nativeClosureUnconfirmed;
-      if(closed)row.executionStarted=false;row.status=closed?'failed':'interrupted';row.reason=String(error.message||error).slice(0,1000);row.closureConfirmed=closed;row.completedAt=instant();saveRow(row);
-      if(handle&&!held.has(row.id))held.set(row.id,handle);if(await observeRetainedRepair(row))return publicReceipt(row);
+      if(closed)row.executionStarted=false;row.status=closed?'failed':'interrupted';row.reason=String(error.message||error).slice(0,1000);row.closureConfirmed=closed;row.completedAt=instant();
+      if(handle&&!held.has(row.id))held.set(row.id,handle);
+      // The save can fail for the same reason the preparation did (a stalled
+      // Windows permission check). Keep the known outcome for the next tick;
+      // without it the row reads as uncertain and holds this runner's lane.
+      try{saveRow(row);}
+      catch(saveError){
+        if(closed)unsavedClosures.set(row.id,copy(row));
+        console.error('[NativePipeline] Step outcome could not be saved',{receiptId:row.id,runId:row.runId,nodeKey:row.nodeKey,
+          closed,reason:row.reason,error:String(saveError.message||saveError).slice(0,300)});
+        throw saveError;
+      }
+      if(await observeRetainedRepair(row))return publicReceipt(row);
       if(closed){if(await releaseParentCustody(row)){index.active=index.active.filter(id=>id!==row.id);save();}}
       return publicReceipt(row);
     }
@@ -723,7 +746,9 @@ function createExternalNodeService(deps,options){
   }
   async function getExternalNodeLog(id,verified){const receipt=await getExternalNodeReceipt(id,verified),row=readRow(receipt.id),snapshot=row.hostLog||(row.attemptDirectory?deps.read(path.join(row.attemptDirectory,'log.json'),null):null);
     return snapshot?{...snapshot,available:true}:{available:false,chunks:[],complete:false,truncated:false};}
-  async function tick(){init();deliverReceiptEvents();for(const id of [...index.active]){let row=readRow(id);await observe(row);
+  async function tick(){init();deliverReceiptEvents();for(const id of [...index.active]){
+    if(unsavedClosures.has(id)){await saveClosedOutcome(id);continue;}
+    let row=readRow(id);await observe(row);
     // A cancellation can fence an unstarted row while observation yields.
     // Re-read durable custody before reserving preparation; never revive it.
     if(!index.active.includes(id))continue;row=readRow(id);

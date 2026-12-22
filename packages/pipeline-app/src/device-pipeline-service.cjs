@@ -80,7 +80,16 @@ function windowsPrivate(file,create=false){
   const script="$ErrorActionPreference='Stop';$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User;$p='"+quoted+"';$a=Get-Acl -LiteralPath $p;"+
     (create?"$a.SetAccessRuleProtection($true,$false);foreach($r in @($a.Access)){[void]$a.RemoveAccessRuleAll($r)};$a.SetOwner($sid);$inherit=if((Get-Item -LiteralPath $p).PSIsContainer){[Security.AccessControl.InheritanceFlags]'ContainerInherit,ObjectInherit'}else{[Security.AccessControl.InheritanceFlags]::None};foreach($identity in @($sid,[Security.Principal.SecurityIdentifier]::new('S-1-5-18'))){$rule=New-Object Security.AccessControl.FileSystemAccessRule($identity,'FullControl',$inherit,'None','Allow');$a.AddAccessRule($rule)};Set-Acl -LiteralPath $p -AclObject $a;$a=Get-Acl -LiteralPath $p;":"")+
     "$o=$a.GetOwner([Security.Principal.SecurityIdentifier]).Value;if($o -ne $sid.Value){[Console]::Error.Write('owner '+$o+', expected '+$sid.Value);exit 3};foreach($r in $a.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($r.AccessControlType -eq 'Allow' -and $r.IdentityReference.Value -notin @($sid.Value,'S-1-5-18')){[Console]::Error.Write('extra allow rule for '+$r.IdentityReference.Value+', expected only '+$sid.Value+' and S-1-5-18');exit 3}}";
-  try{execFileSync(powershell,['-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(script,'utf16le').toString('base64')],{stdio:'pipe',windowsHide:true,timeout:15000,maxBuffer:4096,env:{...sessionCommandEnvironment({environment:process.env}),PSModulePath:path.join(path.dirname(powershell),'Modules')}});}
+  const check=timeout=>execFileSync(powershell,['-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(script,'utf16le').toString('base64')],{stdio:'pipe',windowsHide:true,timeout,maxBuffer:4096,env:{...sessionCommandEnvironment({environment:process.env}),PSModulePath:path.join(path.dirname(powershell),'Modules')}});
+  try{
+    try{check(15000);}
+    catch(error){
+      // PowerShell can take longer than this to start on a busy computer.
+      if(error?.code!=='ETIMEDOUT')throw error;
+      console.error('[Pipelines] Windows permission check timed out; trying once more',{file:path.basename(file)});
+      check(45000);
+    }
+  }
   catch(error){
     // Name the file and the actual owner, so a hand edit from an elevated shell is obvious.
     // An Administrators owner is fixed with: icacls <file> /setowner <app user>.
