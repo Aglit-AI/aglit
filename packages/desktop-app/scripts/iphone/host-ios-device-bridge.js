@@ -29,6 +29,7 @@ const {
   selectSupersededMetroProxyKeys,
 } = require('./iphone-bridge-reliability');
 const { AppiumIphoneBackend } = require('./appium-iphone-backend');
+const { IphoneTouchSessions, touchRequest } = require('./iphone-touch-session');
 const { openIphoneVideoStream } = require('./iphone-video-source');
 const {
   operation: iphoneVideoOperation,
@@ -139,6 +140,36 @@ const MAX_METRO_PROXY_LISTENERS = Math.max(
   Math.min(8, Number.parseInt(process.env.AGLIT_IOS_METRO_PROXY_MAX_LISTENERS || '4', 10) || 4)
 );
 let metroProxyRestoreStarted = false;
+const iphoneTouch = new IphoneTouchSessions({
+  python: path.isAbsolute(pymobiledevice3Bin) ? path.join(path.dirname(pymobiledevice3Bin), 'python') : 'python3',
+  tunnelPort: Number.parseInt(process.env.AGLIT_IOS_TUNNELD_PORT || '49151', 10),
+});
+
+// iOS 27 accepts touch and screen capture through CoreDevice. XCTest asks for
+// the iPhone passcode on every new automation session, so it is used on these
+// phones only when a caller sets allowXctest or a session is already running.
+async function usesCoreDeviceTouch(udid) {
+  if (!hasPymobiledevice3()) return false;
+  const device = (await listDevices()).devices?.find(entry => entry.udid === udid);
+  return Number.parseInt(device?.productVersion, 10) >= 27;
+}
+
+async function captureWithCoreDevice(udid, maxWidth) {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-iphone-'));
+  const file = path.join(directory, 'screen.png');
+  try {
+    const capture = await run('/usr/bin/xcrun',
+      ['devicectl', 'device', 'capture', 'screenshot', '--device', udid, '--destination', file], { timeoutMs: 12_000 });
+    if (capture.code !== 0 || !fs.existsSync(file)) {
+      return { ok: false, backend: 'coredevice', error: capture.stderr.trim() || 'CoreDevice did not return an iPhone screenshot' };
+    }
+    if (maxWidth) await run('/usr/bin/sips', ['--resampleWidth', String(Math.round(maxWidth)), file], { timeoutMs: 5_000 });
+    return { ok: true, backend: 'coredevice', pngBase64: fs.readFileSync(file).toString('base64') };
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+}
+
 const appiumIphoneBackend = new AppiumIphoneBackend({
   bootstrapWda: async (udid, readStatus) => {
     const start = () => withWdaRunner(udid, () => ({ ok: true }), '', readStatus);
@@ -152,7 +183,9 @@ const appiumIphoneBackend = new AppiumIphoneBackend({
         if (image.ok) result = await start();
       } else if (/ConnectionRefusedError|ConnectionResetError|IncompleteReadError/i.test(launcherError)) {
         // Only startup is retried. No tap, swipe, or text was sent.
-        await sleep(500);
+        // A used developer tunnel refuses new services until it is recreated.
+        if (/ConnectionRefusedError/i.test(launcherError)) await renewUsbDeveloperTunnel(udid);
+        else await sleep(500);
         result = await start();
       }
     }
@@ -1074,6 +1107,10 @@ async function getInputDisplayInfo(udid) {
 }
 
 async function pressHidButton(udid, button) {
+  if (await usesCoreDeviceTouch(udid)) {
+    const result = await iphoneTouch.send(udid, () => ({ action: 'button', button }), Math.max(HID_TIMEOUT_MS, 12_000));
+    return { ...result, stdout: '', stderr: result.error || '' };
+  }
   return resultPayload(
     await runPymobiledevice3(
       ['developer', 'core-device', 'hid', 'button', button, '--tunnel', udid],
@@ -1209,6 +1246,14 @@ async function pressRawHidKey(udid, usageCode) {
 }
 
 async function wakeDevice(udid) {
+  if (await usesCoreDeviceTouch(udid)) {
+    const state = await iphoneTouch.send(udid, () => ({ action: 'backlight' }), 12_000);
+    // The side button also locks an awake phone, so never press it on a guess.
+    if (!state.backlightState) return { ok: false, error: state.error || 'Could not tell whether the iPhone screen is on' };
+    if (!/off/i.test(state.backlightState)) return { ok: true, alreadyAwake: true, backlightState: state.backlightState };
+    const pressed = await pressHidButton(udid, 'lock');
+    return { ok: pressed.ok, alreadyAwake: false, pressed };
+  }
   const before = await getDisplayInfo(udid);
   const backlightState = before.info?.backlightState || null;
   if (backlightState && !/off/i.test(backlightState)) {
@@ -1593,6 +1638,18 @@ function exactUsbDeveloperTunnel(tunnels, udid) {
     return null;
   }
   return entry;
+}
+
+async function renewUsbDeveloperTunnel(udid) {
+  const base = `http://127.0.0.1:${Number.parseInt(process.env.AGLIT_IOS_TUNNELD_PORT || '49151', 10)}`;
+  const query = `udid=${encodeURIComponent(udid)}`;
+  try {
+    await fetch(`${base}/cancel?${query}`, { signal: AbortSignal.timeout(5_000) });
+    await sleep(1_000);
+    await fetch(`${base}/start-tunnel?${query}&connection_type=usbmux`, { signal: AbortSignal.timeout(12_000) });
+  } catch (error) {
+    console.warn('[host-ios-device-bridge] Could not renew the iPhone USB tunnel', { udid, error: error.message });
+  }
 }
 
 async function getWdaRsdArguments(udid) {
@@ -3277,6 +3334,11 @@ async function discoverDevices() {
   };
 }
 
+async function checkControlReadiness(udid) {
+  if (await usesCoreDeviceTouch(udid)) return { ready: true, state: 'ready', backend: 'coredevice-touch' };
+  return await appiumIphoneBackend.checkReadiness(udid);
+}
+
 async function getCapabilities(devices = []) {
   const devicectl = await run('/usr/bin/xcrun', ['-f', 'devicectl']);
   const pmd3 = hasPymobiledevice3();
@@ -3287,7 +3349,7 @@ async function getCapabilities(devices = []) {
     const tunnelReady = Array.isArray(tunnels) && tunnels.some(tunnel =>
       typeof tunnel?.['tunnel-address'] === 'string' && tunnel['tunnel-address'].trim());
     const control = pmd3 && tunnelReady
-      ? await appiumIphoneBackend.checkReadiness(device.udid)
+      ? await checkControlReadiness(device.udid)
       : { ready: false, state: 'tunnel-unavailable' };
     return { udid: device.udid, tunnelReady, ...control };
   }));
@@ -3343,15 +3405,17 @@ async function screenshot(payload, maxWidth) {
   }
   return await runDeviceOperation(udid, async () => {
     try {
-      const result = await appiumIphoneBackend.execute(udid, {
-        action: 'screenshot',
-        bundleId: payload.bundleId,
-        ...(maxWidth ? { maxWidth } : {}),
-      });
+      const result = await usesCoreDeviceTouch(udid)
+        ? await captureWithCoreDevice(udid, maxWidth)
+        : await appiumIphoneBackend.execute(udid, {
+          action: 'screenshot',
+          bundleId: payload.bundleId,
+          ...(maxWidth ? { maxWidth } : {}),
+        });
       if (!result?.ok || !result.pngBase64) {
         return {
           ok: false,
-          backend: 'appium-mcp',
+          backend: result?.backend || 'appium-mcp',
           error: result?.error || 'Appium did not return an iPhone screenshot',
         };
       }
@@ -3360,7 +3424,7 @@ async function screenshot(payload, maxWidth) {
         fs.mkdirSync(path.dirname(outputPath), { recursive: true });
         fs.writeFileSync(outputPath, Buffer.from(result.pngBase64, 'base64'));
       }
-      const cacheEntry = { at: Date.now(), pngBase64: result.pngBase64, backend: 'appium-mcp' };
+      const cacheEntry = { at: Date.now(), pngBase64: result.pngBase64, backend: result.backend };
       screenshotCacheByUdid.set(udid, cacheEntry);
       return { ...result, ...(outputPath ? { outputPath } : {}) };
     } catch (error) {
@@ -4300,6 +4364,17 @@ async function executeAppiumInteractiveAction(payload, deadline) {
   };
   const { udid, action } = payload;
   if (!APPIUM_INTERACTIVE_ACTIONS.has(action)) return null;
+  const buttonOnly = action === 'press' && (payload.x === undefined || payload.y === undefined) &&
+    /^(lock|power|sleep|volume[-_]up|volume[-_]down|mute|siri)$/i.test(String(payload.button || '').trim());
+  if (payload.allowXctest !== true && !buttonOnly && await usesCoreDeviceTouch(udid)) {
+    const request = touchRequest(payload);
+    if (request) return await iphoneTouch.send(udid, request, deadline?.remaining() || 25_000);
+    if (!appiumIphoneBackend.sessions.has(udid)) {
+      return { ok: false, backend: 'coredevice-touch', error: `iPhone ${action} needs XCTest, which asks for the iPhone passcode. ` +
+        'Use a screenshot and coordinates, or set allowXctest when someone can approve it on the phone.' };
+    }
+  }
+  if (payload.allowXctest === true) iphoneTouch.close(udid);
   try {
     if (action === 'tap') {
       if (typeof payload.selector === 'string' && payload.selector.trim()) {
@@ -4506,6 +4581,11 @@ async function mobileActionUnlocked(payload, deadline) {
     if (direction !== 'left' && direction !== 'right') {
       return { ok: false, error: 'rotate direction must be left or right' };
     }
+    if (await usesCoreDeviceTouch(udid)) {
+      const rotated = await run('/usr/bin/xcrun',
+        ['devicectl', 'device', 'orientation', 'rotate', '--device', udid, direction], { timeoutMs: 15_000 });
+      return { ...resultPayload(rotated), backend: 'coredevice-rotate', direction };
+    }
     const result = await runPymobiledevice3(
       ['developer', 'core-device', 'rotate', '--tunnel', udid, direction],
       { timeoutMs: Math.min(LAUNCH_TIMEOUT_MS, 30_000) }
@@ -4683,7 +4763,7 @@ const server = http.createServer(async (req, res) => {
             device.controlState = 'tunnel-unavailable';
             return;
           }
-          const control = await appiumIphoneBackend.checkReadiness(device.udid);
+          const control = await checkControlReadiness(device.udid);
           device.controlState = control.state;
         }));
       }

@@ -501,6 +501,9 @@ function installRuntimeFiles({ preserveVideoRuntime = false } = {}) {
   fs.chmodSync(appiumClientTarget, 0o755);
   fs.copyFileSync(appiumSecureServerSource, path.join(supportDir, 'appium-secure-server.mjs'));
   fs.chmodSync(path.join(supportDir, 'appium-secure-server.mjs'), 0o644);
+  for (const name of ['iphone-touch-session.js', 'iphone-touch-session.py']) {
+    fs.copyFileSync(path.join(__dirname, name), path.join(supportDir, name));
+  }
   fs.copyFileSync(appiumBackendSource, appiumBackendTarget);
   fs.chmodSync(appiumBackendTarget, 0o644);
   if (!simulatorsOnly) ensureAppiumMcpInstalled();
