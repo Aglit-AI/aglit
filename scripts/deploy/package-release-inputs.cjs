@@ -556,6 +556,8 @@ function releaseInputs(packageName,platform,readManifest){
   paths.add('packages/desktop-app/electron/mini-computer-host-access.ts');
   // prepare-signed-computer-use-container.cjs reads the macOS usage descriptions from this manifest.
   paths.add('packages/desktop-app/package.json');
+  // It also checks the Electron it copies against this reviewed file inventory.
+  paths.add('packages/desktop-app/scripts/customer-dev-electron-v43.8.1-darwin-arm64.json');
   if(platform==='mac'){
    paths.add('packages/desktop-app/native/mac-store-vm-engine.swift');
    paths.add('packages/desktop-app/electron-builder.customer.config.cjs');

@@ -2,9 +2,9 @@
   "kind": "aglit-public-vendor-provenance-v1",
   "source": {
     "vendor": "electron",
-    "version": "43.4.1",
-    "url": "https://github.com/electron/electron/releases/download/v43.4.1/electron-v43.4.1-darwin-arm64.zip",
-    "sha256": "fe3cac8cbfd9ba1739fac6c69166cf30848741f93cbe251d800ae6ef7cebb64b"
+    "version": "43.8.1",
+    "url": "https://github.com/electron/electron/releases/download/v43.8.1/electron-v43.8.1-darwin-arm64.zip",
+    "sha256": "01bb5d8756d220002ed5f8dccfb5a01391c4b919667af7156257cf5252e3e8ae"
   },
   "files": [
     {
@@ -16,10 +16,10 @@
       "cpu": 16777228,
       "subtype": 0,
       "machoKind": 6,
-      "originalBytes": 192517120,
-      "originalSha256": "abcecd5eaa418fe2cdbf3869a440378bec194640f2b897ea48356e79fb0d307e",
-      "codePrefixSha256": "73e44f698ab790abe7e3efecad8b6d0b6232d824448466cd05c6c67e8df67245",
-      "codePrefixBytes": 191024592
+      "originalBytes": 196361920,
+      "originalSha256": "873363d6982271e97bd05ef32b33b706dfa598fe903229bd4c0383ecd6f3e060",
+      "codePrefixSha256": "e6846f1fb844a6075c98da355ec756cad56ddf10fe61625535fc29cbac7afc84",
+      "codePrefixBytes": 194839568
     },
     {
       "format": "exact",
@@ -28,8 +28,8 @@
         "Aglit AI.app/Contents/Resources/LICENSES.chromium.html",
         "Aglit AI.app/Contents/Resources/licenses/electron/LICENSES.chromium.html"
       ],
-      "originalBytes": 19956019,
-      "originalSha256": "4fc0507a046b9ecd0738b2dd64119b5ec8bc29ac0221b63edb693fd5fd497c87"
+      "originalBytes": 19956022,
+      "originalSha256": "7ae82e97b8a60b9d97871e0e11a05285aea2d42bef665f93f6a4f415235839ed"
     },
     {
       "format": "exact",
@@ -37,8 +37,8 @@
       "paths": [
         "Aglit AI.app/Contents/Frameworks/Electron Framework.framework/Versions/A/Resources/icudtl.dat"
       ],
-      "originalBytes": 10876560,
-      "originalSha256": "bd8c145abdf3f8383276ce01dfa4ae48709bef9fef1c0711eb7c3fab4f6eb7c2"
+      "originalBytes": 10875024,
+      "originalSha256": "67c332a252ae56e300213753784e4256b201a6bd5156db9eb87a6afda20215f2"
     },
     {
       "format": "macho",
@@ -50,8 +50,8 @@
       "subtype": 0,
       "machoKind": 6,
       "originalBytes": 352864,
-      "originalSha256": "24ee582e27a436244cad6ea9751fcd3c7f58e6723e25750ae80f2ef344b7463c",
-      "codePrefixSha256": "c3f6ab78e1c7d960e748a8737cb7682be95b6cd9e9e230c385799c52a97c42d9",
+      "originalSha256": "e505d16837c9ea949c1e697e3cfacc35c108bf76ff4226d741d991864813f337",
+      "codePrefixSha256": "4d83b0c5f93a9838e3d38329c601ae4a9b785190401bcd0de1edc87134577674",
       "codePrefixBytes": 349984
     },
     {
@@ -64,8 +64,8 @@
       "subtype": 0,
       "machoKind": 2,
       "originalBytes": 125696,
-      "originalSha256": "901faa860d51e10cc23c25a337b7c77ffeed6609a09f6c1587a41485fdd7e96c",
-      "codePrefixSha256": "d463979c08534f8dd6074c23422d93a5c3826988f1109ac0d7c8c7560b24670a",
+      "originalSha256": "5e2eb85d3d18ed235a94ba78599cbff6e72915e62565b76996b9cab506e52ef1",
+      "codePrefixSha256": "d123ffe088f500952daa0d535ccc1eec7a3f62d4f1a3aa40c2ff3569975f2da3",
       "codePrefixBytes": 124576
     },
     {
@@ -78,8 +78,8 @@
       "subtype": 0,
       "machoKind": 6,
       "originalBytes": 145408,
-      "originalSha256": "d13883b9287550e233dce66546151f1442f53762aeb5f889db31ccfaeb9a7eb6",
-      "codePrefixSha256": "17dd3786e35a64e8348bff6810c41d60e80a0999422ea5c3bc02e40b2d9c8888",
+      "originalSha256": "ed1eca1c265e919bbbdd518dadad0ac98c00a9846084f69189474c95b7d33f9a",
+      "codePrefixSha256": "5d0305ad6f39f5f8523ccde99cd881e7d990d4b2c6388faffc5b886476c7b508",
       "codePrefixBytes": 144128
     },
     {
@@ -92,8 +92,8 @@
       "subtype": 0,
       "machoKind": 6,
       "originalBytes": 126544,
-      "originalSha256": "fe0ea4f3adf65381464789bbf5db6981555aa06fd7235763720232e3cc78b648",
-      "codePrefixSha256": "99de3847df46e1653b069f7d55070046c53bd7e50a295a125fc9724ebb1ee566",
+      "originalSha256": "acd2be8008045268dae4d7e86c8e425f2b522aa6c273a099c8aa380384c6f65e",
+      "codePrefixSha256": "24accc19c557e41c3a71c3cb08368f4b535dad8be2767db23e3e97dd49198029",
       "codePrefixBytes": 125424
     }
   ]

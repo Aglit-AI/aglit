@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const vm = require('node:vm');
-const PACKET_SHA256 = 'de4f30d7be3be1a3c0e5e8542fbc92bcfeda55c0827db3bfffcab91e136f2923';
+const PACKET_SHA256 = 'b6a86187b2fae64bc57de12333846765921332a7643d7ce974fa6133676f6a37';
 const MAX_HEADER = 32 * 1024 ** 2;
 const MAX_LOCK = 4 * 1024 ** 2;
 const sha = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
@@ -50,7 +50,7 @@ function sourceBinding(lock, patch) {
     need(edges.length === 1 && edges[0][0] === '      resedit: 1.7.2');
   }
   need([...text.matchAll(/^  resedit@1\.7\.2:\r?\n    dependencies:\r?\n      pe-library: 0\.4\.1\r?$/gm)].length === 1);
-  need(/^  electron@43\.4\.1:\r?$/m.test(text));
+  need(/^  electron@43\.8\.1:\r?$/m.test(text));
 }
 function verifiedModules(sources) {
   closed(sources, packet.modules.map(row => row.id));

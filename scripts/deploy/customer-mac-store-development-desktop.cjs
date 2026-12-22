@@ -57,7 +57,7 @@ function create({root,outputDirectory,fleet}) {
     execFileSync('/usr/bin/ditto',['-c','-k','--keepParent','--norsrc','--noextattr',app,archive],{stdio:'ignore',timeout:120000});fs.chmodSync(archive,0o600);
     const expandedBytes=Number(execFileSync('/usr/bin/python3',['-I','-S','-c','import sys,zipfile\nwith zipfile.ZipFile(sys.argv[1]) as z: print(sum(i.file_size for i in z.infolist()))',archive],{encoding:'utf8',timeout:30000}));
     const a=held(archive,512*1024**2,true);try{
-      const value=parse({kind:'aglit-customer-development-runtime-v1',electronVersion:'43.4.1',bundleId:'ai.aglit-dev.desktop',publisherTeamId:'8DVJD3J343',bytes:a.size,expandedBytes,sha256:a.sha256,entrySha256:crypto.createHash('sha256').update(fs.readFileSync(path.join(app,'Contents/Resources/app/dev-entry.cjs'))).digest('hex')});
+      const value=parse({kind:'aglit-customer-development-runtime-v1',electronVersion:'43.8.1',bundleId:'ai.aglit-dev.desktop',publisherTeamId:'8DVJD3J343',bytes:a.size,expandedBytes,sha256:a.sha256,entrySha256:crypto.createHash('sha256').update(fs.readFileSync(path.join(app,'Contents/Resources/app/dev-entry.cjs'))).digest('hex')});
       a.verify();fs.writeFileSync(path.join(outputDirectory,descriptorName),JSON.stringify(value),{flag:'wx',mode:0o600});return value;
     }finally{a.close();}
   }finally{fs.rmSync(temporary,{recursive:true,force:true});}

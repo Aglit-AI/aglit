@@ -5,7 +5,7 @@
   "required": ["kind", "electronVersion", "bundleId", "publisherTeamId", "bytes", "expandedBytes", "sha256", "entrySha256"],
   "properties": {
     "kind": {"const": "aglit-customer-development-runtime-v1"},
-    "electronVersion": {"const": "43.4.1"},
+    "electronVersion": {"const": "43.8.1"},
     "bundleId": {"const": "ai.aglit-dev.desktop"},
     "publisherTeamId": {"const": "8DVJD3J343"},
     "bytes": {"type": "integer", "minimum": 1, "maximum": 536870912},
