@@ -486,6 +486,9 @@ function reportInstallIssue(stage, error) {
     outcome = 'DISK'; hint = 'Free disk space and retry.';
   } else if (['EACCES', 'EPERM'].includes(error.code)) {
     outcome = 'DENIED'; hint = 'Check folder permissions and retry as your regular user.';
+  } else if (/^(Timed out waiting for the “[^”]+” window|Touch ID for “[^”]+” was not confirmed)/.test(error.message || '')) {
+    // Named approval-window errors carry no account, code or token; show them instead of the stage hint.
+    outcome = 'TIMEOUT'; hint = error.message;
   } else if (error.name === 'TimeoutError' || error.code === 'ETIMEDOUT' || error.message === 'Sign-in timed out. Run aglit init to resume.') {
     outcome = 'TIMEOUT';
   } else if (error.message === 'fetch failed' || error.message === 'terminated') {

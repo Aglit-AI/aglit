@@ -42,8 +42,19 @@ async function completeAnywhereAccess(control, ui, state, {interactive, delay = 
     if (state.nativeAccessApprovalVersion !== 1)
       throw Error('Update Aglit Desktop before enabling Anywhere Access from the terminal.');
     ui.info('Anywhere Access lets you use this computer from the Console and your phone. Only you and the teammates you invite can control it, and remote session traffic is end-to-end encrypted.');
-    ui.info('Approve Anywhere Access in the local system dialog on this computer. For a VM, the dialog appears inside the guest.');
-    state = await ui.step('Request local Anywhere Access approval', () => control('enable', { requireTwoFactor: 'true' }));
+    // Matches the 180-second timeoutMs for this window in computer-account-control.ts.
+    ui.info('A window titled “Enable Anywhere Access on this computer?” is now open on this computer\'s own desktop.');
+    ui.info('On a virtual machine it shows on the VM\'s own screen, not in this terminal. It waits 3 minutes; choose “Enable”.');
+    if (process.platform === 'darwin')
+      ui.info('If Touch ID approval is turned on, macOS then asks for Touch ID or your password and waits about 20 seconds.');
+    try {
+      state = await ui.step('Request local Anywhere Access approval', () => control('enable', { requireTwoFactor: 'true' }));
+    } catch (error) {
+      if (/Native command timed out/.test(error?.message || ''))
+        throw Error('Timed out waiting for the “Enable Anywhere Access on this computer?” window on this computer\'s own desktop. ' +
+          'On a virtual machine it opens on the VM\'s own screen. Open that screen, run aglit init again and choose “Enable”.');
+      throw error;
+    }
     checkIdentity(state);
     if (state.enabled !== true) {
       ui.info('Anywhere Access is still off. Run aglit access enable to request local approval again.');

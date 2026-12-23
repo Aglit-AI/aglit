@@ -27,6 +27,12 @@ export { COMPUTER_ACCOUNT_ACTIONS } from '../api/src/services/sdk/computer-use-c
 // Providers whose sign-in completes in this computer's own browser.
 const BROWSER_PROVIDERS = ['google', 'apple', 'microsoft'];
 
+// The CLI announces this wait before it starts (setup-team.cjs) and shows this
+// timeout text instead of a general hint, so keep the two in step.
+const LOCAL_SETUP_WAIT_MS = 120_000;
+// Window title and outcome only: no account, team, code or token.
+const logSetupApproval = (title: string, event: string) => console.info('[setup-approval] “' + title + '” window ' + event);
+
 // A parentless macOS alert runs its own modal loop and stalls the device relay,
 // including the desktop stream needed to see this prompt on a managed guest.
 async function confirmLocalSetup(caller: AbortSignal | undefined, prompt: {
@@ -36,8 +42,8 @@ async function confirmLocalSetup(caller: AbortSignal | undefined, prompt: {
   caller?.throwIfAborted();
   const controller = new AbortController();
   const cancel = () => controller.abort();
-  const deadline = Date.now() + 120_000;
-  const timer = setTimeout(cancel, 120_000);
+  const deadline = Date.now() + LOCAL_SETUP_WAIT_MS;
+  const timer = setTimeout(cancel, LOCAL_SETUP_WAIT_MS);
   caller?.addEventListener('abort', cancel, { once: true });
   app.once('before-quit', cancel);
   let owner: BaseWindow | undefined;
@@ -55,9 +61,19 @@ async function confirmLocalSetup(caller: AbortSignal | undefined, prompt: {
       type: 'question', title, message: prompt.message, detail: prompt.detail,
       buttons: ['Cancel', prompt.confirm], defaultId: 0, cancelId: 0,
     };
+    logSetupApproval(title, 'opened; waiting ' + LOCAL_SETUP_WAIT_MS / 60_000 + ' minutes');
     const choice = await (owner ? dialog.showMessageBox(owner, options) : dialog.showMessageBox(options));
-    if (Date.now() >= deadline) throw Error(prompt.action + ' timed out. Run aglit init to resume.');
-    if (controller.signal.aborted || choice.response !== 1) throw Error(prompt.action + ' cancelled.');
+    if (Date.now() >= deadline) {
+      logSetupApproval(title, 'timed out');
+      throw Error('Timed out waiting for the “' + prompt.message + '” window (' + title + ') on this computer\'s own desktop. ' +
+        'Nobody answered it within ' + LOCAL_SETUP_WAIT_MS / 60_000 + ' minutes. On a virtual machine it opens on the VM\'s own screen. ' +
+        'Open that screen, run aglit init again and choose “' + prompt.confirm + '”.');
+    }
+    if (controller.signal.aborted || choice.response !== 1) {
+      logSetupApproval(title, controller.signal.aborted ? 'closed because setup stopped' : 'answered: cancel');
+      throw Error(prompt.action + ' cancelled.');
+    }
+    logSetupApproval(title, 'answered: ' + prompt.confirm);
   } finally {
     clearTimeout(timer);
     caller?.removeEventListener('abort', cancel);
@@ -307,7 +323,8 @@ export function createComputerAccountControl(deps: {
           approvalSignal.throwIfAborted();
         };
         const approved = await confirmNativeAccessChange({ enable: true, email: original.email, settings,
-          approvalId: randomUUID(), beforeDecision, signal: approvalSignal });
+          // Three minutes, then Touch ID, stays inside the CLI's five-minute enable wait.
+          approvalId: randomUUID(), beforeDecision, signal: approvalSignal, timeoutMs: 180_000 });
         if (!approved) return { ...await status(), requiresLocalApproval: true };
         const { enableNativeComputerUseAccess } = await import('../api/src/services/sdk/computer-use-control');
         const result = await enableNativeComputerUseAccess(input.requireTwoFactor === 'true', async owner => {
