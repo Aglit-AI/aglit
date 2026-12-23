@@ -488,6 +488,7 @@ function reportInstallIssue(stage, error) {
     outcome = 'DENIED'; hint = 'Check folder permissions and retry as your regular user.';
   } else if (error.name === 'TimeoutError' || error.code === 'ETIMEDOUT' || error.message === 'Sign-in timed out. Run aglit init to resume.') {
     outcome = 'TIMEOUT';
+    if (stage === 'SIGNIN') hint = "Sign-in waits for “Agree and continue” in the Aglit sign-in window on this computer's own desktop. Open that screen, then run aglit init again.";
   } else if (error.message === 'fetch failed' || error.message === 'terminated') {
     outcome = 'NETWORK'; hint = 'Check your network connection and retry.';
   } else if (/^(No published verified Desktop runtime|A required verified Desktop runtime part is not published|The Aglit CLI npm release |No npm-free Aglit |Published npm CLI has no runtime)/.test(error.message)) {
