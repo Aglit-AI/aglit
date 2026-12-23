@@ -1239,6 +1239,7 @@ with the same filters for the next page.
 aglit chats list --employee EMPLOYEE_ID --limit 20
 aglit chats get CHAT_ID --employee EMPLOYEE_ID --last 3 --json
 aglit chats view --chat CHAT_ID
+aglit chats stop CHAT_ID --employee EMPLOYEE_ID
 aglit chats wait CHAT_ID --employee EMPLOYEE_ID --timeout 120 --json
 aglit chats wait --any --timeout 120 --json
 aglit chats wait --any --employee EMPLOYEE_ID --employee OTHER_EMPLOYEE_ID
@@ -1259,6 +1260,10 @@ structured output. Omit `--employee` to read a chat on the local employee.
 
 `chats view --chat CHAT_ID` shows a chat's status, provider, model and its
 recent messages from both sides.
+
+`chats stop CHAT_ID` stops a running or queued chat and pauses its task, then
+prints the chat's status. The chat and its history stay, and a new message
+starts it again. Omit `--employee` to stop a chat on this computer.
 
 `chats wait CHAT_ID [--employee EMPLOYEE_ID] [--timeout SECONDS] [--json]`
 listens for execution status changes without sending a message. The timeout

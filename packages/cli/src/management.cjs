@@ -22,6 +22,7 @@ const options = {
   'approvals-reject':['chat','reason','json'],
   'chats-get':['employee','last','json'],
   'chats-view':['employee','chat','json'],
+  'chats-stop':['employee','json'],
   'chats-wait':['any','all-employees','employee','timeout','json'],
   'chats-send':['employee','chat','message','file','request-id','source-session','provider','model','reasoning-effort','json'],
   'tasks-create':['employee','name','message','file','status','source-session','json'],
@@ -123,7 +124,7 @@ function validate(command, argument, values) {
   if (values['source-session'] !== undefined && !uuid.test(values['source-session']))
     throw Error('Provide the original local source-session UUID.');
   if (command === 'tasks-get') id(argument,'task');
-  if (command === 'chats-get' || command === 'chats-wait' && !values.any) id(argument,'chat');
+  if (['chats-get','chats-stop'].includes(command) || command === 'chats-wait' && !values.any) id(argument,'chat');
   if (values.timeout !== undefined && (!/^[0-9]+$/.test(values.timeout) || Number(values.timeout) < 1 || Number(values.timeout) > 86400))
     throw Error('--timeout must be an integer from 1 to 86400 seconds.');
   if (values.last !== undefined && (!/^[0-9]+$/.test(values.last) || Number(values.last) < 1 || Number(values.last) > 100))
@@ -637,6 +638,16 @@ async function managementCommand(configPath, control, command, argument, values,
     if (command === 'chats-wait') return values.any
       ? require('./chat-attention-wait.cjs').waitForAnyChat(configPath,request,employee,Number(values.timeout ?? 300),callInstalledTool)
       : waitForChat(configPath,request,employee,argument,Number(values.timeout ?? 300));
+    if (command === 'chats-stop') {
+      // The runtime accepts any ID, so confirm the chat exists before stopping it.
+      const {conversation} = await call('p1_chat',{action:'get',employee_id:employee,session_id:argument,
+        include_messages:false,include_tool_executions:false});
+      if (conversation?.id !== argument) throw Error('This computer does not have that chat.');
+      await call('p1_system',{action:'stop_session',sessionId:argument});
+      const {summaries} = await call('p1_chat',{action:'list',employee_id:employee,limit:100});
+      return {success:true,employeeId:employee,sessionId:argument,
+        executionStatus:summaries?.find(row => row.id === argument)?.executionStatus ?? null};
+    }
     if (command === 'chats-view') {
       const {conversation} = await call('p1_chat',{action:'get',employee_id:employee,session_id:values.chat,
         include_tool_executions:false,include_full_tool_data:false,message_limit:20});
@@ -1052,6 +1063,7 @@ function format(command,value) {
       : [])];
   else if (command === 'chats-list') lines = ['CHAT ID\tTITLE\tLAST ACTIVE\tMODEL\tLAST ERROR',...(value.summaries || []).map(row =>
     [row.id,row.title,row.lastActivity,row.model,row.lastError].map(clean).join('\t'))];
+  else if (command === 'chats-stop') lines = ['Stopped chat: '+clean(value.sessionId),'Status: '+clean(value.executionStatus ?? 'not listed')];
   else if (command === 'chats-wait') lines = value.kind
     ? ['Chat: '+clean(value.sessionId),'Title: '+clean(value.title),'Employee: '+clean(value.employeeId),
       'Kind: '+clean(value.kind),'Text: '+clean(value.text)]
