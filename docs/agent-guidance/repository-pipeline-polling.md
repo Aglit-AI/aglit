@@ -15,6 +15,8 @@ node packages/pipeline-app/scripts/poll-repository-pipelines.cjs \
 Omit `--once` to keep polling and advancing package runs. The service checks Git every 30 seconds, using
 the existing account's Git credential helper, SSH agent and known-host policy.
 Fetch updates origin refs without switching branches or changing working files.
+A repository under an admission hold is not fetched. Releasing the hold fetches it at
+once, and no run is admitted until that fetch succeeds.
 The command uses the device Pipeline catalog under `~/.aglit-ai/pipelines/device`;
 its exclusive owner lease refuses a second controller for that catalog.
 
