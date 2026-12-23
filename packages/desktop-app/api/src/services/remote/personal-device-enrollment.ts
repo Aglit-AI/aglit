@@ -133,6 +133,8 @@ export async function readEnrolledAccountDevices(storage: FileStorageManager, si
   return devices;
 }
 
+const confirmedMisses = new WeakMap<FileStorageManager, { key: string; epoch: number; at: number }>();
+
 /** Only enabled native keys owned by this account and assigned to the same team. No browser
  * key, provider endpoint, workspace assignment or claimed employee establishes trust. */
 export async function personalDeviceEnrollmentTeam(storage: FileStorageManager, deviceId: string,
@@ -142,8 +144,22 @@ export async function personalDeviceEnrollmentTeam(storage: FileStorageManager, 
   let own = enrolled.find(device => device.deviceId === deviceId);
   // Enrollment may change during a lookup; re-read a miss or key mismatch once.
   if (!devices && (!own || own.publicKeyFingerprint !== identity.fingerprint)) {
-    enrolled = await readEnrolledAccountDevices(storage, undefined, { refreshOnce: true, view: 'enrollment' });
-    own = enrolled.find(device => device.deviceId === deviceId);
+    // A miss the server confirmed while the account stream was connected stays a miss
+    // until the devices revision moves. Re-reading it on every lookup made a computer
+    // that is not in this account's list ask the server once a minute, all day.
+    const watch = accountDevicesWatch(storage);
+    const key = deviceId + '\n' + identity.fingerprint;
+    const miss = confirmedMisses.get(storage);
+    if (!(miss && watch.live && miss.key === key && miss.epoch === watch.epoch &&
+        Date.now() - miss.at < ANNOUNCED_ROSTER_REUSE_MS)) {
+      const startedLive = watch.live, startedEpoch = watch.epoch;
+      enrolled = await readEnrolledAccountDevices(storage, undefined, { refreshOnce: true, view: 'enrollment' });
+      own = enrolled.find(device => device.deviceId === deviceId);
+      if ((!own || own.publicKeyFingerprint !== identity.fingerprint) &&
+          startedLive && watch.live && watch.epoch === startedEpoch)
+        confirmedMisses.set(storage, { key, epoch: startedEpoch, at: Date.now() });
+      else confirmedMisses.delete(storage);
+    }
   }
   if (own?.owned !== true || !own.employeeTeam) return null;
   if (!own.publicKey || own.publicKeyFingerprint !== identity.fingerprint) throw Error('Original enrolled computer identity changed');
