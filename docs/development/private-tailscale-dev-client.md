@@ -30,7 +30,10 @@ explicit legacy DNS records are separate and are not changed by these helpers.
   bundle identifiers, app group, callback scheme, icon and pinned Metro URL.
   JavaScript source remains linked to the checkout. This does not build/upload.
 - `packages/mobile-app/scripts/start-development-client.cjs <prepared output>`:
-  starts a separate watching Metro on 57882 with development-only endpoints.
+  owns loopback port 57882 with development-only endpoints. The first client request
+  starts a watching Metro on a private port; it stops after 15 minutes without a client.
+  `/status` answers without starting it. The first live bundle after a stop can take
+  about two minutes; the Dev app keeps its built-in interface until then.
   Expo CLI 54.0.24 omits the actual bind host despite `--localhost`; this helper
   supplies loopback to its server in this process only. Revalidate the adapter
   when upgrading Expo. Verify the real listener, not just the advertised URL.
@@ -39,6 +42,9 @@ The private web runner defines `__AGLIT_HOSTED_LOCAL_APP__=true`. This selects
 public account bootstrap for the configured local app hostname, instead of the
 legacy Desktop-injected-device bootstrap. The default remains the existing
 local development behavior; this setting changes routing, not authorization.
+
+The private web runner starts each surface on first use. A surface with no connection
+for 30 minutes is left out through the same warm backend swap that bounds its memory.
 
 The installed launch agents are `ai.aglit.development.{tls-gateway,private-api,
 private-web,metro}`. Their logs and generated native outputs live under the

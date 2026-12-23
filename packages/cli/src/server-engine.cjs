@@ -82,7 +82,7 @@ function reclaimStaleLock(lockFile) {
   fs.unlinkSync(retired);
 }
 
-async function startEngine({ directory, engineBinary, publicEndpoint, signal, commandTimeoutMs }) {
+async function startEngine({ directory, engineBinary, publicEndpoint, signal, commandTimeoutMs, blockCacheBytes, nodePingIntervalMs }) {
   if (process.platform === 'win32') throw Error('The managed engine launcher requires Unix.');
   if (process.env.NODE_TLS_REJECT_UNAUTHORIZED === '0') throw Error('Managed engines refuse disabled TLS verification.');
   const endpoint = publicEndpoint === undefined ? undefined : new URL(publicEndpoint);
@@ -161,12 +161,15 @@ async function startEngine({ directory, engineBinary, publicEndpoint, signal, co
         // The 4 MiB default index/filter cache misses on almost every read once the store holds
         // a few GB, and each miss re-reads a whole ~19 MB SST (Staging: 46 MB/s, 2 CPUs, 4-15 s
         // device lists). Size both caches from this machine's memory.
-        RIVET__STORAGE__COLD_STORE__BLOCK_CACHE_BYTES: String(engineCacheBytes),
+        RIVET__STORAGE__COLD_STORE__BLOCK_CACHE_BYTES: String(blockCacheBytes ?? engineCacheBytes),
         RIVET__STORAGE__COLD_STORE__META_CACHE_BYTES: String(engineCacheBytes / 4),
         RIVET__STORAGE__WRITE_TO_COLD_AFTER_MS: '5000',
         // A store whose caches start cold can need longer than the engine's default command
         // deadline for its first writes; callers with large local stores raise it.
         ...(commandTimeoutMs ? { RIVET__STORAGE__COMMAND_TIMEOUT_MS: String(commandTimeoutMs) } : {}),
+        // How often a connected worker renews its registration (engine default 3 s; it counts
+        // as gone after 15 s).
+        ...(nodePingIntervalMs ? { RIVET__PEGBOARD__NODE_UPDATE_PING_INTERVAL: String(nodePingIntervalMs) } : {}),
         RIVET__STORAGE__STOP_TIMEOUT_MS: '6000', RIVET__STORAGE__STOP_TEARDOWN_MS: '2000',
         RIVET__RUNTIME__WORKER_SHUTDOWN_DURATION: '1',
         RIVET__RUNTIME__GUARD_SHUTDOWN_DURATION: '1', RIVET__RUNTIME__FORCE_SHUTDOWN_DURATION: '10',
