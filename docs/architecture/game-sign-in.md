@@ -23,8 +23,8 @@ to the game.
 2. Redirect 303 to GET /auth/game/start?target=world&state=STATE&challenge=HASH.
    Aglit reuses a live human session or offers existing login and registration
    without pairing a computer. Each deployment maps world to one exact reviewed
-   origin. Dev alone allows http://localhost:8781. Staging requires the hosting
-   team's HTTPS address. Production stays off pending approval for https://world.aglit.ai.
+   origin. Dev alone allows http://localhost:8781. Staging allows only
+   the Brian HTTPS host on port 8443 in the configured Staging tailnet. Dev login uses https://dev.aglit.ai. Production stays off pending approval for https://world.aglit.ai.
    Never accept a callback parameter or trust forwarded hosts.
 3. Aglit redirects 303 only to that origin's /auth/callback?state=STATE&code=CODE
    or /auth/callback?state=STATE&error=access_denied on cancel. A closed tab or

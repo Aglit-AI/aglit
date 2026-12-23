@@ -1,3 +1,4 @@
+import { gameGrants } from './game-grants';
 import type { DurableObjectState } from '@cloudflare/workers-types';
 
 export type SitesPrincipal = Readonly<{
@@ -36,6 +37,7 @@ export class SitesState {
 
   async fetch(request: Request): Promise<Response> {
     if (request.method !== 'POST') return new Response(null, { status: 405 });
+    if (new URL(request.url).pathname === '/game') return gameGrants(this.ctx, request);
     const text = await request.text();
     if (text.length > 16_384) return new Response(null, { status: 413 });
     let body: unknown;
