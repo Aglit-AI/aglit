@@ -20,6 +20,11 @@ const unwrapNestedLoginRedirect = (parsed: URL): URL | null => {
     }
     visited.add(serialized);
 
+    // Validate the complete game query before following any nested redirect.
+    if (current.pathname.startsWith('/auth/game/')) {
+      return current.pathname === '/auth/game/resume' && isWorldLoginReturn(serialized)
+        ? current : null;
+    }
     const nestedRedirect = current.searchParams.get('redirectTo');
     const isLoginEntry = current.pathname === '/' && current.searchParams.get('login') === '1';
     if (isLoginEntry && !nestedRedirect) {
@@ -49,6 +54,22 @@ const normalizeHostname = (hostname: string): string =>
     .toLowerCase()
     .replace(/^\[|\]$/g, '');
 
+// The login and resume endpoint must share the human session cookie.
+export const isWorldLoginReturn = (value: string | null | undefined): value is string => {
+  if (!value) return false;
+  const dev = DOMAIN_NAME === 'dev.aglit.ai';
+  if (!dev && DOMAIN_NAME !== 'aglit.ai') return false;
+  const origin = dev ? 'https://dev.aglit.ai' : 'https://console.aglit.ai';
+  if (!value.startsWith(origin + '/auth/game/resume?') || value.includes('#')) return false;
+  const q = new URL(value).searchParams;
+  const version = q.get('v');
+  if (version !== '2' && !(dev && version === null)) return false;
+  return Array.from(q).length === (version === null ? 3 : 4) &&
+    q.get('target') === 'world' &&
+    /^[A-Za-z0-9_-]{43}$/.test(q.get('state') || '') &&
+    /^[a-f0-9]{64}$/.test(q.get('challenge') || '');
+};
+
 const normalizeRedirectUrl = (
   parsed: URL,
   allowedLocalDevHostnames: readonly string[]
@@ -73,14 +94,8 @@ const normalizeRedirectUrl = (
       ? new URL(parsed.pathname === '/pipeline' ? '/' : parsed.pathname, parsed.origin).href
       : null;
   }
-  // The Dev API checks the human session here. Never post it to the game
-  // or rewrite this exact resume route to the Console.
   if (parsed.pathname === '/auth/game/resume') {
-    const q = parsed.searchParams;
-    return DOMAIN_NAME === 'dev.aglit.ai' && parsed.origin === 'https://dev.aglit.ai' &&
-      !parsed.hash && Array.from(q).length === 3 && q.get('target') === 'world' &&
-      /^[A-Za-z0-9_-]{43}$/.test(q.get('state') || '') &&
-      /^[a-f0-9]{64}$/.test(q.get('challenge') || '') ? parsed.href : null;
+    return isWorldLoginReturn(parsed.href) ? parsed.href : null;
   }
   // Sites authenticates with a separate host-only cookie and challenge flow.
   // Its gateway validates these inputs; never rewrite it to the console.

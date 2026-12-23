@@ -81,6 +81,7 @@ import {
 import {
   extractPostLoginRedirectFromSearch,
   hasOAuthCallbackParams,
+  isWorldLoginReturn,
   normalizePostLoginRedirect,
 } from '../utils/postLoginRedirect';
 import { getPinnedRemoteDeviceId, setPinnedRemoteDeviceId } from '../utils/remoteSessionApi';
@@ -809,7 +810,7 @@ function MarketingHomePage() {
     if (!provider) {
       setIsLoginDialogOpen(true);
       setIsLoginDialogEmailMode(params.get('gameEmail') === '1' &&
-        pendingPostLoginRedirect?.startsWith('https://dev.aglit.ai/auth/game/resume?') === true);
+        isWorldLoginReturn(pendingPostLoginRedirect));
       return;
     }
     if (provider !== 'google' && provider !== 'apple' && provider !== 'facebook' && provider !== 'x') return;
@@ -1279,8 +1280,8 @@ function MarketingHomePage() {
 
   const cancelLoginDialog = useCallback(() => {
     closeLoginDialog();
-    if (pendingPostLoginRedirect?.startsWith('https://dev.aglit.ai/auth/game/resume?') &&
-        window.location.origin === 'https://dev.aglit.ai') {
+    if (isWorldLoginReturn(pendingPostLoginRedirect) &&
+        new URL(pendingPostLoginRedirect).origin === window.location.origin) {
       const cancel = new URL(pendingPostLoginRedirect);
       cancel.pathname = '/auth/game/cancel';
       writeStoredPostLoginRedirect(null);
