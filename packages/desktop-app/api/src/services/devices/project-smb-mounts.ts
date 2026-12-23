@@ -1,9 +1,10 @@
 import { container } from 'tsyringe';
 import { SystemSettingsService } from '../system-settings-service';
-import { fork } from 'node:child_process';
+import { execFile, fork } from 'node:child_process';
+import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
 import { openSync, closeSync } from 'node:fs';
-import { mkdir, opendir, readFile, stat, writeFile } from 'node:fs/promises';
+import { mkdir, opendir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { PathManager } from '../../utils/path-manager';
@@ -130,9 +131,40 @@ export class ProjectSmbMounts {
     this.mounts.clear();
     this.failures.clear();
     this.failureCounts.clear();
+    const stopped = new Set<number>();
     for (const mount of mounts) {
       mount.closeWindows?.();
-      if (mount.workerPid) stopWorker(mount.workerPid);
+      if (mount.workerPid) {
+        stopWorker(mount.workerPid);
+        stopped.add(mount.workerPid);
+      }
+    }
+    if (process.platform !== 'darwin') return;
+    // A detached worker can predate startup or have no binding to adopt.
+    // Its PID file alone is never authority to signal a process group.
+    const root = this.profileDirectory();
+    const entries = await readdir(root, { withFileTypes: true }).catch(error => {
+      if (error.code === 'ENOENT') return [];
+      throw error;
+    });
+    const run = promisify(execFile);
+    for (const file of entries) {
+      const group = /^aglit-smb-([a-zA-Z0-9._-]+)\.worker\.json$/.exec(file.name)?.[1];
+      if (!file.isFile() || !group) continue;
+      const directory = path.join(root, 'aglit-smb-' + group);
+      const worker = await this.runningWorker(directory);
+      if (!worker || stopped.has(worker.pid)) continue;
+      const { pid, script } = worker;
+      if (!script || path.basename(script) !== 'project-mount-worker.cjs') continue;
+      const options = { encoding: 'utf8' as const, timeout: 3000 };
+      const info = await run('/usr/sbin/lsof', ['-nP', '-a', '-p', String(pid), '-d', '2', '-Fpgufn'], options)
+        .then(result => result.stdout.split('\n'), () => []);
+      if (!info.includes('p' + pid) || !info.includes('g' + pid) || !info.includes('u' + process.getuid?.()) ||
+          !info.includes('n' + directory + '.worker.log')) continue;
+      if ((await container.resolve(SystemSettingsService).getSettings()).projectSyncEnabled !== false) return;
+      const command = await run('/bin/ps', ['-ww', '-p', String(pid), '-o', 'command='], options)
+        .then(result => result.stdout.trim(), () => '');
+      if (command.endsWith(' ' + script)) stopWorker(pid);
     }
   }
   async open(record: FolderSyncRecord, authentication?: Authentication, foreground = false): Promise<string> {
@@ -240,9 +272,12 @@ export class ProjectSmbMounts {
     const script = this.workerScript();
     await mkdir(path.dirname(directory), { recursive: true, mode: 0o700 });
     // Name the current worker code; a worker on other code hands over at its next drop.
-    await writeFile(directory + '.worker.want', script, { mode: 0o600 });
     let adopted = await this.runningWorker(directory);
-    if (adopted && adopted.binding !== key)
+    // A source update can replace the script at the same path. An older
+    // worker must yield at disconnect even when its script name did not change.
+    const mismatch = adopted && adopted.binding !== key;
+    await writeFile(directory + '.worker.want', mismatch ? script + ':handoff' : script, { mode: 0o600 });
+    if (mismatch)
       throw Error('Existing mount has no matching project and source identity. Leave it in place until disconnected.');
     if (adopted && !adopted.script) {
       // Workers from before the hand-over (5.0.25152-5.0.25163) never read the want file:
@@ -320,9 +355,12 @@ export class ProjectSmbMounts {
     child.send({ binding: key, groupId: record.folder.account_group_id, directory, authentication, foreground, phase: failure?.phase });
     return ready;
   }
-  private fixedDirectory(record: FolderSyncRecord) {
+  private profileDirectory() {
     const profile = createHash('sha256').update(this.profile).digest('hex').slice(0, 12);
-    return path.join(os.homedir(), '.aglit-ai', 'project-mounts', profile, 'aglit-smb-' + record.folder.account_group_id);
+    return path.join(os.homedir(), '.aglit-ai', 'project-mounts', profile);
+  }
+  private fixedDirectory(record: FolderSyncRecord) {
+    return path.join(this.profileDirectory(), 'aglit-smb-' + record.folder.account_group_id);
   }
   private workerScript() {
     const source = process.env.NODE_ENV === 'development' && process.env.AGLIT_DEV_SOURCE_ROOT;
@@ -335,7 +373,7 @@ export class ProjectSmbMounts {
   private async runningWorker(directory: string): Promise<{ pid: number; binding?: string; script?: string } | undefined> {
     const recorded = await readFile(directory + '.worker.json', 'utf8').then(text => JSON.parse(text) as { pid?: unknown; binding?: unknown; script?: unknown }, () => undefined);
     const pid = Number(recorded?.pid);
-    if (!pid || !Number.isInteger(pid) || !alive(pid)) return undefined;
+    if (!Number.isSafeInteger(pid) || pid <= 1 || !alive(pid)) return undefined;
     return { pid, binding: typeof recorded?.binding === 'string' ? recorded.binding : undefined, script: typeof recorded?.script === 'string' ? recorded.script : undefined };
   }
   /** The adopted worker reconnects on its own; wait until its share answers at the fixed folder. */
