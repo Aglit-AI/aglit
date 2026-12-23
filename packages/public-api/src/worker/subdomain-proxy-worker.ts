@@ -40,6 +40,8 @@ interface Env {
   AGLIT_APP_ORIGIN?: string;
   REMOTE_DEMO_DOMAIN_ROOT?: string;
   MODELS_PROXY_TUNNEL_URL?: string;
+  /** Secret: exact https origin of the hosted Aglitica game. Unset = no redirect. */
+  WORLD_GAME_ORIGIN?: string;
   MODELS_PROXY_RESOLVE_OVERRIDE?: string;
   DEV_REMOTE_ACCESS_ORIGIN?: string;
   DEV_REMOTE_ACCESS_DEVICE_ID?: string;
@@ -455,6 +457,28 @@ const LOCAL_DESKTOP_API_EXACT_PATHS = new Set([
 ]);
 const LOCAL_WORKER_LOOPBACK_HOST = '127.0.0.1';
 const RETIRED_PRODUCTION_SUBDOMAINS = new Set(['aglit']);
+const WORLD_GAME_HOSTNAME = 'world.aglit.ai';
+
+/**
+ * The Aglitica game runs outside this Worker. Its address is a secret, so no
+ * host name is recorded in source. Anything but one exact https origin is
+ * ignored, and the host falls through to the ordinary not-found answer.
+ */
+const resolveWorldGameOrigin = (env: Env): string | null => {
+  const value = env.WORLD_GAME_ORIGIN?.trim();
+  if (!value) {
+    return null;
+  }
+  try {
+    const parsed = new URL(value);
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.origin !== value) {
+      return null;
+    }
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+};
 
 const isLocalDesktopApiPath = (pathname: string): boolean => {
   if (LOCAL_DESKTOP_API_EXACT_PATHS.has(pathname)) {
@@ -683,6 +707,19 @@ app.all('*', async c => {
       redirectUrl,
     });
     return Response.redirect(redirectUrl, 301);
+  }
+
+  // world.aglit.ai sends players to the hosted game. Only the front page is
+  // named: the path and query of the request are never passed to another host.
+  if ((c.env as Env).ENVIRONMENT === 'production' && hostname === WORLD_GAME_HOSTNAME) {
+    const worldGameOrigin = resolveWorldGameOrigin(c.env as Env);
+    if (worldGameOrigin) {
+      logEvent(c, 'WORLD_GAME_REDIRECT', { hostname });
+      return new Response(null, {
+        status: 302,
+        headers: { Location: `${worldGameOrigin}/`, 'Cache-Control': 'no-store' },
+      });
+    }
   }
 
   const productionDomainRoot = 'aglit.ai';
