@@ -120,8 +120,11 @@ export function worldProxy(dev = false) {
       return reject('path');
     const key = keyFor(req);
     const current = lookup(key);
-    if (req.method === 'POST') {
-      if (req.headers.origin !== origin || url.search) return reject('origin', 403);
+    const provider = url.searchParams.get('provider');
+    const alias = req.method === 'GET' && path === '/auth/login' &&
+      (provider === 'google' || provider === 'apple') && [...url.searchParams].length === 1;
+    if (alias || req.method === 'POST') {
+      if (!alias && (req.headers.origin !== origin || url.search)) return reject('origin', 403);
       if (path === '/auth/logout') {
         drop(key);
         setCookie(res, '', 0);
@@ -136,7 +139,7 @@ export function worldProxy(dev = false) {
         else setCookie(res, '', 0);
         return res.writeHead(204).end();
       }
-      if (!['/auth/start', '/auth/prepare', '/auth/popup'].includes(path)) return reject('post_path', 404);
+      if (!alias && !['/auth/start', '/auth/prepare', '/auth/popup'].includes(path)) return reject('post_path', 404);
       if (sessions.size >= 512) return reject('limit', 429);
       if (path === '/auth/prepare') {
         drop(key);
@@ -159,6 +162,11 @@ export function worldProxy(dev = false) {
       save(res, { state, verifier, frameKey }, 600);
       const start = new URL('/auth/game/start', login);
       start.search = new URLSearchParams({ target: 'world', state, challenge: hash(verifier) });
+      if (alias) {
+        const providerStart = new URL('/auth/providers/' + provider + '/start', login);
+        providerStart.searchParams.set('return_to', '/auth/game/resume' + start.search);
+        return redirect(providerStart.href);
+      }
       return redirect(start.href);
     }
     if (req.method !== 'GET') return reject('method', 405);
@@ -207,10 +215,11 @@ export function worldProxy(dev = false) {
       return res.end('<p>Return to Aglit World.</p><script nonce="' + nonce +
         '">window.opener?.postMessage("world-finished",location.origin);window.close()</script>');
     }
-    if (path === '/auth/session' || path === '/auth/status') {
+    if (path === '/auth/status') {
       res.writeHead(200, { 'content-type': 'application/json' });
       return res.end(JSON.stringify(current?.playerId
-        ? { playerId: current.playerId, displayName: current.displayName } : null));
+        ? { available: true, signedIn: true, name: current.displayName }
+        : { available: true, signedIn: false }));
     }
     if (path === '/health' || /^\/auth(?:\/|$)/i.test(path) || path.includes('%')) return reject('path', 404);
     res.setHeader('referrer-policy', 'same-origin');

@@ -65,7 +65,11 @@ Keep 58182 private. The proxy sends only GET and /ws upgrades there, with the
 exact validated Host and server-assigned X-World-Player-Id and
 X-World-Display-Name. Use these headers for both HTTP and WebSocket identity.
 Ignore client identity in messages. No forwarded credentials or cookies.
-GET /auth/status returns null or the same two fields. Render a same-origin
+GET /auth/status returns 200 no-store JSON with available=true and signedIn.
+Only signed-in responses add name (the alias). Never return playerId to JS.
+GET /auth/login?provider=google or provider=apple starts that existing
+provider in a normal tab with a fixed same-origin /auth/game/resume path.
+Use the proxy sign-in page in a frame. Render a same-origin
 POST /auth/logout form and offer sign-in again after socket expiry.
 
 In the Staging Console allow forms, scripts, same-origin, popups and escape
