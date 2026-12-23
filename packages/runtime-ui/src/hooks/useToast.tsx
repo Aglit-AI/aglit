@@ -22,9 +22,10 @@ export const useToastStore = create<ToastState>(set => ({
   addToast: (message: string, type: 'success' | 'error' | 'info' = 'success', duration = 8000) => {
     const id = Math.random().toString(36).substring(7);
     if (type === 'error') reportHandledError('toast', message);
-    set(state => ({
-      toasts: [...state.toasts, { id, message, type, duration }],
-    }));
+    // Two handlers can report one failure; show the same error once.
+    set(state => type === 'error' && state.toasts.some(t => t.type === 'error' && t.message === message)
+      ? state
+      : { toasts: [...state.toasts, { id, message, type, duration }] });
 
     // Auto-remove after duration
     setTimeout(() => {
