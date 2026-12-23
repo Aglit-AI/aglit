@@ -8,7 +8,7 @@ async function verifySetup(control, {name, connectionId, anywhereAccess = false,
   if (state.running !== true) throw Error('Desktop is not running. Rerun aglit init to resume.');
   if (name !== undefined && state.name !== name) throw Error('Computer name did not persist. Rerun aglit init.');
   const permissions = state.permissions?.permissions || state.permissions;
-  if (permissions?.supported && (permissions.screenRecording !== 'granted' || permissions.accessibility !== 'granted'))
+  if (anywhereAccess && permissions?.supported && (permissions.screenRecording !== 'granted' || permissions.accessibility !== 'granted'))
     throw Error('Screen Recording or Accessibility permission is missing. Grant it in System Settings and rerun aglit init.');
   if (anywhereAccess && (!state.email || state.enabled !== true || state.connected !== true || !state.deviceId))
     throw Error('Anywhere Access is not connected. Complete sign-in and use aglit access enable, then rerun aglit init.');

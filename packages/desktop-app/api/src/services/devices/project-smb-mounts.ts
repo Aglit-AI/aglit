@@ -1,3 +1,5 @@
+import { container } from 'tsyringe';
+import { SystemSettingsService } from '../system-settings-service';
 import { fork } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { openSync, closeSync } from 'node:fs';
@@ -8,7 +10,7 @@ import { PathManager } from '../../utils/path-manager';
 import type { FolderSyncRecord } from './project-share-registry.cjs';
 
 type Authentication = { challenge_id: string; code: string };
-type Mount = { ready: Promise<string>; directory?: string; volume?: number; closeWindows?: () => void; record: FolderSyncRecord };
+type Mount = { ready: Promise<string>; directory?: string; volume?: number; closeWindows?: () => void; workerPid?: number; record: FolderSyncRecord };
 type ChallengePhase = 'catalog' | 'transport';
 type Challenge = { message: string; requiresPairing?: boolean; challengeId?: string; consoleUrl?: string; phase?: ChallengePhase; until: number };
 
@@ -54,8 +56,15 @@ export class ProjectSmbMounts {
     return ['darwin','win32'].includes(process.platform) && record.folder.role === 'follow' &&
       Boolean(record.folder.account_group_id && record.folder.source);
   }
+  binding(record: FolderSyncRecord) {
+    const {scope, folder} = record;
+    const source = folder.source;
+    return createHash('sha256').update(JSON.stringify([scope.ownerId, scope.employeeId, scope.deviceId,
+      folder.account_group_id, folder.team_id, source?.device_id, source?.employee_id,
+      source?.folder_id, source?.identity_fingerprint])).digest('hex');
+  }
   private key(record: FolderSyncRecord) {
-    return JSON.stringify([record.scope, record.folder.account_group_id, record.folder.source]);
+    return this.binding(record);
   }
   /** True while a mount worker (connecting, mounted or reconnecting) owns this project share. */
   isOpen(record: FolderSyncRecord) {
@@ -114,7 +123,26 @@ export class ProjectSmbMounts {
     }
     return false;
   }
+  private generation = 0;
+  async stopAll() {
+    this.generation++;
+    const mounts = [...this.mounts.values()];
+    this.mounts.clear();
+    this.failures.clear();
+    this.failureCounts.clear();
+    for (const mount of mounts) {
+      mount.closeWindows?.();
+      if (mount.workerPid) stopWorker(mount.workerPid);
+    }
+  }
   async open(record: FolderSyncRecord, authentication?: Authentication, foreground = false): Promise<string> {
+    const generation = this.generation;
+    const assertEnabled = () => {
+      if (generation !== this.generation) throw Error('Project Sync stopped during mount');
+    };
+    if ((await container.resolve(SystemSettingsService).getSettings()).projectSyncEnabled === false)
+      throw Error('Project Sync is off');
+    assertEnabled();
     if (!this.supports(record) || !record.folder.enabled) throw Error('Enabled SMB project required');
     const key = this.key(record);
     const existing = this.mounts.get(key);
@@ -143,6 +171,7 @@ export class ProjectSmbMounts {
       }
       throw Error('Project share disconnected. Open it again.');
     }
+    assertEnabled();
     const failure = this.status(record).failure;
     if (failure && !authentication && (!foreground || failure.challengeId)) throw Error(failure.message);
     if (authentication && authentication.challenge_id !== failure?.challengeId) throw Error('Project confirmation expired');
@@ -154,6 +183,7 @@ export class ProjectSmbMounts {
         const driveFile = this.fixedDirectory(record) + '.drive';
         const preferred = await readFile(driveFile, 'utf8').then(text => text.trim(), () => undefined);
         const volume = await sshTunnels(this.storage).mountWindowsProject(record,authentication,foreground,preferred);
+        if (generation !== this.generation) { volume.close(); throw Error('Project Sync is off'); }
         const letter = volume.directory.slice(0, 2);
         if (letter !== preferred && /^[D-Z]:$/.test(letter)) {
           await mkdir(path.dirname(driveFile), { recursive: true, mode: 0o700 });
@@ -212,6 +242,8 @@ export class ProjectSmbMounts {
     // Name the current worker code; a worker on other code hands over at its next drop.
     await writeFile(directory + '.worker.want', script, { mode: 0o600 });
     let adopted = await this.runningWorker(directory);
+    if (adopted && adopted.binding !== key)
+      throw Error('Existing mount has no matching project and source identity. Leave it in place until disconnected.');
     if (adopted && !adopted.script) {
       // Workers from before the hand-over (5.0.25152-5.0.25163) never read the want file:
       // retire them once, so later fixes reach the share.
@@ -219,13 +251,15 @@ export class ProjectSmbMounts {
       for (let waited = 0; waited < 30_000 && alive(adopted.pid); waited += 500) await new Promise(resolve => setTimeout(resolve, 500));
       adopted = alive(adopted.pid) ? adopted : undefined;
     }
+    assertEnabled();
     if (adopted) {
       // A worker started by an earlier app (before a restart or update) still holds this share.
       const pid = adopted.pid;
       const ready = this.waitForMount(directory, pid).then(() => { mount.directory = directory; return directory; });
-      const mount: Mount = { ready, record };
+      const mount: Mount = { ready, record, workerPid: pid };
       this.mounts.set(key, mount);
       const watch = setInterval(() => {
+        if (this.mounts.get(key) !== mount) { clearInterval(watch); return; }
         if (!mount.directory || alive(pid)) return;
         clearInterval(watch);
         if (this.mounts.get(key) !== mount) return;
@@ -274,15 +308,16 @@ export class ProjectSmbMounts {
           const volume = await stat(message.directory);
           if (!volume.isDirectory() || volume.dev === (await stat(path.dirname(message.directory))).dev)
             throw Error('Project volume is unavailable');
+          assertEnabled();
           mount.directory = message.directory;
           this.failureCounts.delete(key);
           resolve(message.directory);
         } catch (error) { if (child.pid) stopWorker(child.pid); reject(error); }
       });
     });
-    const mount: Mount = { ready, record };
+    const mount: Mount = { ready, record, workerPid: child.pid };
     this.mounts.set(key, mount);
-    child.send({ groupId: record.folder.account_group_id, directory, authentication, foreground, phase: failure?.phase });
+    child.send({ binding: key, groupId: record.folder.account_group_id, directory, authentication, foreground, phase: failure?.phase });
     return ready;
   }
   private fixedDirectory(record: FolderSyncRecord) {
@@ -297,11 +332,11 @@ export class ProjectSmbMounts {
         'project-smb/client/project-mount-worker.cjs',
       );
   }
-  private async runningWorker(directory: string): Promise<{ pid: number; script?: string } | undefined> {
-    const recorded = await readFile(directory + '.worker.json', 'utf8').then(text => JSON.parse(text) as { pid?: unknown; script?: unknown }, () => undefined);
+  private async runningWorker(directory: string): Promise<{ pid: number; binding?: string; script?: string } | undefined> {
+    const recorded = await readFile(directory + '.worker.json', 'utf8').then(text => JSON.parse(text) as { pid?: unknown; binding?: unknown; script?: unknown }, () => undefined);
     const pid = Number(recorded?.pid);
     if (!pid || !Number.isInteger(pid) || !alive(pid)) return undefined;
-    return { pid, script: typeof recorded?.script === 'string' ? recorded.script : undefined };
+    return { pid, binding: typeof recorded?.binding === 'string' ? recorded.binding : undefined, script: typeof recorded?.script === 'string' ? recorded.script : undefined };
   }
   /** The adopted worker reconnects on its own; wait until its share answers at the fixed folder. */
   private async waitForMount(directory: string, pid: number) {

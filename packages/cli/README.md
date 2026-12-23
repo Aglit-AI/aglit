@@ -96,6 +96,13 @@ or `aglit-staging.cmd update`). Once updated, run the same `.cmd` launcher with
 
 ### Set up or edit this computer
 
+The tray and `aglit init` offer **Enable Remote Control** and **Enable Project Sync**.
+Both default to yes on first setup. Press Enter to keep each saved choice.
+Use `aglit init --remote-control off --project-sync on` for a client that can open
+the Console and mount team projects without accepting incoming connections.
+Each flag accepts `on` or `off`. Enabling access requires local approval.
+Turning off sync closes shares and mounts and keeps the files.
+
 ```sh
 aglit init
 ```
@@ -1163,10 +1170,17 @@ Aglit discovers a signed-in Codex account from the usual local Codex home.
 
 **Account pools**
 
-The CLI has no account-pool command. Pool members must use the same provider. To use a pool for an
-employee, select the pool as the model connection in that employee’s AI Model
-settings. Aglit distributes requests among eligible accounts and keeps related
-requests on the same account when possible.
+Choose **Model Account Pool** in the employee’s AI Model settings and select a
+model that at least two authorized accounts can serve. A chat pinned to an
+individual account keeps that choice. To check which models your computer can
+reach, run `aglit models list --json`.
+
+If a provider rejects a request because of a rate limit or expired sign-in,
+the team pool can try another eligible account for the same model before
+streaming starts. Claude Code logins and API credentials use different request
+formats and cannot substitute for each other. A stateful request tied to a
+previous response stays with its original account. If no eligible account
+remains, check the account sign-in or wait for quota to reset.
 
 **Custom chat endpoints**
 

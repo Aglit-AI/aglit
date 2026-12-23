@@ -394,7 +394,14 @@ export function createSystemRouter(
     if (!enableAnywhereAccess || (requireTwoFactor === true && !previouslyRequired && requireTwoFactorNow)) {
       const storage = deps?.storageManager || container.resolve<FileStorageManager>('FileStorageManager');
       const { sshTunnels } = await import('../services/remote/ssh-tunnel-service');
-      try { await sshTunnels(storage).stop(); }
+      try {
+        if (!enableAnywhereAccess) {
+          const shutdown = Promise.all([sshTunnels(storage).stopIncoming(), remoteAccessService.stopIncomingControl()]);
+          const { RemoteDesktopWebRtcService } = await import('../services/core/desktop/remote-desktop-webrtc-service');
+          container.resolve(RemoteDesktopWebRtcService).closeIncomingSessions();
+          await shutdown;
+        } else await sshTunnels(storage).stop();
+      }
       finally {
         await container.resolve(RemoteSessionService).revokeAllSessions(
           enableAnywhereAccess ? 'two_factor_enabled' : 'anywhere_access_disabled');
@@ -1470,7 +1477,8 @@ export function createSystemRouter(
             error: 'Agent learning and proactive recording settings are retired',
           });
         }
-        if (Object.prototype.hasOwnProperty.call(req.body ?? {}, 'enableAnywhereAccess') ||
+        if (Object.prototype.hasOwnProperty.call(req.body ?? {}, 'projectSyncEnabled') ||
+            Object.prototype.hasOwnProperty.call(req.body ?? {}, 'enableAnywhereAccess') ||
             Object.prototype.hasOwnProperty.call(req.body ?? {}, 'requireTwoFactor') ||
             Object.prototype.hasOwnProperty.call(req.body ?? {}, 'requireAnywhereAccessTwoFactor'))
           return res.status(403).json({ success: false, error: 'desktop_agent_settings_required' });
@@ -1855,6 +1863,9 @@ export function createSystemRouter(
       try {
         const { AnywhereAccessSettingError } = await import('../services/remote/anywhere-access-setting');
         try {
+          // Only the native approval flow supplies the owner-bound callback.
+          if (req.body?.enableAnywhereAccess === true)
+            return res.status(403).json({ success: false, error: 'local_approval_required' });
           res.json(await updateAnywhereAccess(req.body));
         } catch (error) {
           if (error instanceof AnywhereAccessSettingError)

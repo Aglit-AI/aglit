@@ -20,6 +20,7 @@ import { createCustomerGuestConsoleRouter } from './routers/customer-guest-conso
  */
 
 import cookieParser from 'cookie-parser';
+import { admitIncomingControl } from './services/system-settings-service';
 import express, { Application, NextFunction, Response, RequestHandler } from 'express';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -510,6 +511,13 @@ export interface RemoteAccessServerConfig {
 export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {}): Application {
   loadTeamEdition();
   const app = express();
+  app.use(async (req, res, next) => {
+    if (!await admitIncomingControl(req.socket)) {
+      res.set('Connection', 'close').status(403).json({ error: 'remote_control_disabled' });
+      return;
+    }
+    next();
+  });
   // Keep the signed bytes even when empty: a JSON-typed bodiless DELETE parses to `{}`.
   const captureRawBody = (req: express.Request, _res: express.Response, buf: Buffer): void => {
     (req as express.Request & { rawBody?: Buffer }).rawBody = Buffer.from(buf);
@@ -2560,6 +2568,10 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
 
       // Handle WebSocket upgrade requests
       server.on('upgrade', async (request, socket, head) => {
+        if (!await admitIncomingControl(socket)) {
+          socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+          return;
+        }
         const url = new URL(request.url || '', `http://${request.headers.host}`);
         const pathname = url.pathname;
 

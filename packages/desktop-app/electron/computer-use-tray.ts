@@ -5,6 +5,7 @@ type TrayEnvironment = 'dev' | 'staging' | null;
 export type ComputerUseTrayState = {
   email?: string;
   anywhereAccessEnabled: boolean;
+  projectSyncEnabled: boolean;
   consoleAvailable: boolean;
   setupIncomplete: boolean;
   browserDisconnected: boolean;
@@ -17,7 +18,7 @@ type TrayActions = {
   signIn(): void;
   finishSetup(): void;
   repairControls(): void;
-  setAnywhereAccess(enabled: boolean): void;
+  setLocalPreference(setting: 'remote-control' | 'project-sync', enabled: boolean): void;
   restartForUpdate(): void;
   quit(): void;
 };
@@ -82,8 +83,10 @@ export function configureComputerUseTray(
   if (warning) items.push({ label: warning, enabled: false });
   items.push(
     { label: 'Console', enabled: state?.consoleAvailable === true && !changingAccess, click: actions.openConsole },
-    { label: 'Anywhere Access', type: 'checkbox', checked: accessEnabled, icon: accessIndicator(accessEnabled),
-      enabled: Boolean(state?.email) && !changingAccess, click: () => actions.setAnywhereAccess(!accessEnabled) },
+    { label: 'Enable Remote Control', type: 'checkbox', checked: accessEnabled, icon: accessIndicator(accessEnabled),
+      enabled: Boolean(state?.email) && !changingAccess, click: () => actions.setLocalPreference('remote-control', !accessEnabled) },
+    { label: 'Enable Project Sync', type: 'checkbox', checked: state?.projectSyncEnabled === true,
+      enabled: Boolean(state?.email) && !changingAccess, click: () => actions.setLocalPreference('project-sync', !state?.projectSyncEnabled) },
     { type: 'separator' },
     { label: state?.email || (state ? 'Not signed in' : 'Account unavailable'), enabled: false },
   );

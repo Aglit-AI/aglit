@@ -1,4 +1,3 @@
-import { watch, type FSWatcher } from 'node:fs';
 import { projectRepositoryIdentity } from './project-pipeline-repository';
 import { ensureProjectCredentialFolder } from './credential-folder-files';
 import { projectFolderName, type AglitProjectDrive } from './aglit-project-drive.cjs';
@@ -64,16 +63,6 @@ const signInRequired = (error: unknown) =>
 const keyFingerprint=(key:string)=>createHash('sha256').update(createPublicKey(key).export({type:'spki',format:'der'})).digest('hex');
 
 const portableProjectKey=(name:string)=>projectFolderName(name).normalize('NFC').toLowerCase();
-function unusedDriveGroupId(ownerId:string,name:string,groups:readonly Group[]):string {
-  const occupied=new Set(groups.map(group=>group.id));
-  const seed='aglit-drive-v1\0'+ownerId+'\0'+portableProjectKey(name);
-  for(let attempt=0;attempt<=occupied.size;attempt++) {
-    const digest=createHash('sha256').update(seed+(attempt?'\0reuse\0'+attempt:'')).digest('hex');
-    const id=digest.slice(0,8)+'-'+digest.slice(8,12)+'-5'+digest.slice(13,16)+'-a'+digest.slice(17,20)+'-'+digest.slice(20,32);
-    if(!occupied.has(id))return id;
-  }
-  throw Error('A new project identity is unavailable');
-}
 function canonicalFolderSource(scope:FolderSyncScope,folder:Folder,group:Group,employeeId=scope.employeeId):Folder {
   const original=group.source.device_id===scope.deviceId&&group.source.employee_id===employeeId&&group.source.folder_id===folder.id;
   if(group.source.device_id===scope.deviceId&&!original)throw Error('The original project source is already registered on this computer');
@@ -448,72 +437,16 @@ export class AccountFolderSync {
       await this.announceChange();
       this.error=undefined;
   }
-  /** Ordinary filesystem copies/links are the drive's registration operation. */
-  private async discoverDrive(scope:FolderSyncScope,registry:Registry) {
-    const drive=this.drive!;
-    const {unfollowed}=await this.catalogState(scope.ownerId);
-    const unfollowedGroups=new Set(unfollowed);
-    const entries=await Promise.all((await drive.entries(scope.ownerId)).map(async entry=>({...entry,knownGroup:await drive.groupAt(scope.ownerId,entry.path)})));
-    // Apply retained-inode renames before a fresh folder reuses their old name.
-    entries.sort((a,b)=>Number(Boolean(b.knownGroup))-Number(Boolean(a.knownGroup)));
-    for(const entry of entries) {
-     // One drive folder that cannot be registered (a leftover copy of a project another
-     // record already owns here, a name two projects share) must not stop every other
-     // project from reconciling and make the picker report projects as unavailable.
-     try {
-      // Discovery must honor an explicit unfollow for a retained folder.
-      if(entry.knownGroup&&unfollowedGroups.has(entry.knownGroup))continue;
-      const name=projectFolderName(await drive.discoveredName(scope.ownerId,entry.knownGroup,entry));
-      const records=managementRecords(await this.engine.records(),scope);
-      const knownGroup=entry.knownGroup;
-      let existing=knownGroup ? records.find(record=>record.folder.account_group_id===knownGroup) : undefined;
-      if(!existing)for(const record of records) {
-        if(record.folder.account_group_id&&!knownGroup)continue;
-        try {if(await realpath(record.folder.path||this.engine.locations(record.employeeId,record.folder.id).source)===entry.path){existing=record;break;}}catch { /* A renamed directory is matched by its retained inode above. */ }
-      }
-      if(existing) {
-        const group=registry.groups.find(group=>group.id===existing!.folder.account_group_id);
-        const canonical=group?canonicalFolderSource(existing.scope,existing.folder,group,existing.employeeId):config(existing.folder);
-        const sourceMatches=existing.folder.role===canonical.role&&JSON.stringify(existing.folder.source??null)===JSON.stringify(canonical.source??null);
-        if(existing.folder.name===name && (!existing.folder.path||existing.folder.path===entry.path) && group && sourceMatches)continue;
-        const rename=name!==existing.folder.name&&(!group||name!==group.name);
-        const folders=records.map(record=>record===existing?{...canonical,name:rename?name:group?.name??name,...(record.folder.path?{path:entry.path}:{})}:config(record.folder));
-        await this.configureNow(scope,folders,undefined,existing.folder.account_group_id?{folderId:existing.folder.id,registration:!rename}:undefined);
-        registry=await this.snapshot();
-        continue;
-      }
-      // A retained folder is evidence of an earlier binding, not a new copy.
-      // Its source must still advertise the group before discovery can join it.
-      const retained=knownGroup ? registry.groups.find(group=>group.id===knownGroup) : undefined;
-      if(knownGroup&&(!retained||retained.team_id||retained.deleted||!retained.enabled||retained.source.device_id===scope.deviceId))continue;
-      const matching=retained?[retained]:registry.groups.filter(group=>!group.deleted&&!group.team_id&&projectFolderName(group.name).toLowerCase()===name.toLowerCase());
-      if(matching.length>1)throw Error('Two shared projects use the drive folder '+name);
-      const group=matching[0];
-      // Concurrent first copies select one account identity. The account service
-      // still admits the original source identity before publishing its bytes.
-      // Renames retain their ID, so an old name must skip that occupied ID.
-      // Identical current catalogs still converge on the same next free ID.
-      const groupId=group?.id??unusedDriveGroupId(scope.ownerId,name,registry.groups);
-      const folder:Folder={id:randomUUID(),account_group_id:groupId,name:group?.name??name,
-        enabled:group?.enabled??true,role:group&&group.source.device_id!==scope.deviceId?'follow':'share',
-        path:entry.path,excludes:group?.excludes??[],...(group&&group.source.device_id!==scope.deviceId?{source:group.source}:{})};
-      await this.configureNow(scope,[...records.map(record=>config(record.folder)),folder],undefined,{folderId:folder.id,registration:true});
-      registry=await this.snapshot();
-     } catch(error) {
-      if(!skippedNoted.has(entry.path)){skippedNoted.add(entry.path);console.warn('[account-folder-sync] drive folder skipped',{folder:basename(entry.path),error:error instanceof Error?error.message:String(error)});}
-      registry=await this.snapshot();
-     }
-    }
-  }
+  // Only explicit registration adds a local folder. Catalog discovery must
+  // never choose a source or replica by its display name.
   async reconcile(){
     return this.serialize(async()=>{
       const own=await this.localScope();
       const answered=await this.refreshPeers(await this.snapshot(true));
-      let registry=await this.snapshot(true);
-      if(this.drive) {
-        await this.discoverDrive(own,registry);
-        registry=await this.snapshot(true);
-      }
+      const registry=await this.snapshot(true);
+      const current = await this.localScope();
+      if (current.ownerId !== own.ownerId || current.deviceId !== own.deviceId ||
+          current.employeeId !== own.employeeId) throw Error('Project enrollment changed');
       const records=await this.engine.records();
       const {unfollowed}=await this.catalogState(own.ownerId);
       const batches=new Map<string,{scope:FolderSyncScope;folders:Folder[]}>();
@@ -555,6 +488,10 @@ export class AccountFolderSync {
         const registered=records.filter(r=>r.scope.ownerId===own.ownerId&&r.folder.account_group_id===group.id&&!retired.has(r.folder.id));
         // A teammate can introduce a new project, but an ID alone never lets
         // that teammate rename, disable or remove another source's project.
+        if (registered.some(({folder}) => folder.role === 'follow' && (
+          folder.team_id !== group.team_id || folder.source?.device_id !== group.source.device_id ||
+          folder.source.identity_fingerprint !== group.source.identity_fingerprint ||
+          folder.source.employee_id !== group.source.employee_id || folder.source.folder_id !== group.source.folder_id))) continue;
         if (!issuer.owned && registered.some(({folder}) =>
           folder.role !== 'follow' || folder.team_id !== group.team_id ||
           folder.source?.device_id !== group.source.device_id ||
@@ -640,6 +577,12 @@ export class AccountFolderSync {
           group && (!matches(group.source) || group.team_id !== record.folder.team_id))
         throw Error('Project source changed. Reopen the project.');
     }
+    if (record?.folder.role === 'follow' && group) {
+      const source = record.folder.source;
+      if (!source || group.team_id !== record.folder.team_id || source.device_id !== group.source.device_id ||
+          source.employee_id !== group.source.employee_id || source.folder_id !== group.source.folder_id ||
+          source.identity_fingerprint !== group.source.identity_fingerprint) throw Error('Project source changed');
+    }
     if(!record||!group?.enabled||group.deleted)throw Error('Project is unavailable from its registered source');
     if(group.team_id&&!registry.teams.some(team=>team.team_id===group.team_id&&team.device_ids.includes(scope.deviceId)))throw Error('Computer is not enrolled in the project team');
     return {registry,record};
@@ -650,7 +593,12 @@ export class AccountFolderSync {
       .then(service => service.syncPeerCatalogs(emptyLeases))
       .then(() => noteProviderSync(true), error => { noteProviderSync(false); throw error; });
   }
-  start() {
+  private refreshProjects?: () => void;
+  enrollmentChanged() {
+    this.invalidateSnapshot();
+    this.refreshProjects?.();
+  }
+  start(afterRefresh?: () => Promise<void>) {
     if (this.stopSync) return;
     let stopped = false;
     let scope: string | undefined;
@@ -658,10 +606,8 @@ export class AccountFolderSync {
     let devicesRevision: number | undefined;
     let providersRevision: number | undefined;
     let emptyProviderLeases = new Map<string, number>();
-    let discoveryTimer: ReturnType<typeof setTimeout> | undefined;
     let convergenceTimer: ReturnType<typeof setTimeout> | undefined;
     let fallback: ReturnType<typeof setInterval> | undefined;
-    let driveWatch: FSWatcher | undefined;
     const refreshTimers = new Set<ReturnType<typeof setTimeout>>();
     const coalesce = (refresh: () => Promise<unknown>, retries = true) => {
       let running = false;
@@ -713,7 +659,11 @@ export class AccountFolderSync {
       };
       return { request };
     };
-    const { request: refreshFolders } = coalesce(() => this.reconcile());
+    const { request: refreshFolders } = coalesce(async () => {
+      await this.reconcile();
+      if (!stopped) await afterRefresh?.();
+    });
+    this.refreshProjects = refreshFolders;
     const { request: refreshProviders } = coalesce(() => this.syncProviderCatalogs(emptyProviderLeases), false);
     serveProviderSyncDemand(() => this.syncProviderCatalogs(emptyProviderLeases));
     const startFallback = () => {
@@ -726,7 +676,7 @@ export class AccountFolderSync {
     };
     const unsubscribe = followAccountRevisions(this.storage, notice => {
       if (stopped) return;
-      if (scope !== notice.scope) {
+      if (scope !== notice.scope || notice.reconnected) {
         foldersRevision = undefined;
         devicesRevision = undefined;
         providersRevision = undefined;
@@ -779,26 +729,13 @@ export class AccountFolderSync {
       refreshTimers.clear();
       clearInterval(fallback);
       serveProviderSyncDemand(undefined);
-      clearTimeout(discoveryTimer);
+      this.refreshProjects = undefined;
       clearTimeout(convergenceTimer);
-      driveWatch?.close();
     };
     startFallback();
     refreshFolders();
     refreshProviders();
-    const drive = this.drive;
-    if (drive) void drive.entries('').then(() => {
-      if (stopped) return;
-      const watcher = watch(drive.root, { persistent: false }, () => {
-        clearTimeout(discoveryTimer);
-        discoveryTimer = setTimeout(refreshFolders, 500);
-        discoveryTimer.unref();
-      });
-      driveWatch = watcher;
-      watcher.on('error', () => { watcher.close(); if (driveWatch === watcher) driveWatch = undefined; });
-    }).catch(() => undefined);
   }
-
   stop() {
     this.stopSync?.();
     this.stopSync = undefined;

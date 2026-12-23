@@ -134,13 +134,14 @@ export class SshTunnelService {
     const owner = await this.owner(projectOnly);
     const settings = await container.resolve(SystemSettingsService).getSettings();
     let fingerprint: string | null = null;
-    if (settings.enableAnywhereAccess) fingerprint = (await readRemoteDeviceIdentity(this.storage.userDataPath)).fingerprint;
-    const enabled = settings.enableAnywhereAccess === true && sshHostingSupported();
+    const allowed = projectOnly ? settings.projectSyncEnabled !== false : settings.enableAnywhereAccess === true;
+    if (allowed) fingerprint = (await readRemoteDeviceIdentity(this.storage.userDataPath)).fingerprint;
+    const enabled = allowed && sshHostingSupported();
     if (enabled) {
       if (!settings.remoteAccessDeviceId) throw Error('SSH registered device required');
       await this.assertRegisteredOwner(owner, settings.remoteAccessDeviceId);
       const current = await container.resolve(SystemSettingsService).getSettings();
-      if (!current.enableAnywhereAccess || current.remoteAccessDeviceId !== settings.remoteAccessDeviceId)
+      if ((projectOnly ? current.projectSyncEnabled === false : !current.enableAnywhereAccess) || current.remoteAccessDeviceId !== settings.remoteAccessDeviceId)
         throw Error('Anywhere Access changed during SSH status');
     }
     return { supported: sshHostingSupported(), enabled,
@@ -174,6 +175,7 @@ export class SshTunnelService {
   async assertIncoming(email: string, token: string, expectedSession?: string, projectOnly = false) {
     const owner = await this.owner(projectOnly);
     const settings = await container.resolve(SystemSettingsService).getSettings();
+    if (projectOnly && settings.projectSyncEnabled === false) throw Error('Project Sync is off');
     if (!sshHostingSupported() || !settings.enableAnywhereAccess || (!projectOnly && email !== owner.email)) throw Error('SSH owner access denied');
     if (!settings.remoteAccessDeviceId) throw Error('SSH registered device required');
     await this.assertRegisteredOwner(owner, settings.remoteAccessDeviceId);
@@ -190,13 +192,19 @@ export class SshTunnelService {
       if (projectOnly && (!body.project_id || body.phone_proof ||
           (body.purpose !== 'project-smb' && body.purpose !== 'smb3')))
         throw Error('Authenticated project stream required');
+      const assertCurrent = async () => {
+        await this.assertIncoming(email, token, session, projectOnly);
+        if (body.project_id && (await container.resolve(SystemSettingsService).getSettings()).projectSyncEnabled === false)
+          throw Error('Project Sync is off');
+      };
+      if (body.project_id) await assertCurrent();
       if (body.purpose === 'project-smb') {
         if (!peerKey || !body.project_id || body.public_key) throw Error('Authenticated project stream required');
-        return this.incoming.openSmb(binding, async () => { await this.assertIncoming(email, token, session, projectOnly); },
+        return this.incoming.openSmb(binding, assertCurrent,
           () => openProjectShare(this.storage, body.project_id, peerKey, body.client_platform, email, body.phone_proof ? {proof:body.phone_proof,token} : undefined));
       }
       if (body.project_id && (body.purpose !== 'smb3' || !peerKey)) throw Error('Authenticated project viewer required');
-      return this.incoming.open(binding, body.public_key, async () => { await this.assertIncoming(email, token, session, projectOnly); },
+      return this.incoming.open(binding, body.public_key, assertCurrent,
         body.purpose, body.project_id ? () => openProjectShare(this.storage, body.project_id, peerKey!, body.client_platform, email) : undefined);
     }
     await this.incoming.close(body.tunnel_id, binding); return { closed: true };
@@ -215,7 +223,7 @@ export class SshTunnelService {
       const current = await this.owner();
       const settings = await container.resolve(SystemSettingsService).getSettings();
       if (current.ownerId !== record.scope.ownerId || current.sessionId !== owner.sessionId ||
-          !settings.enableAnywhereAccess || settings.remoteAccessDeviceId !== record.scope.deviceId)
+          settings.projectSyncEnabled === false || settings.remoteAccessDeviceId !== record.scope.deviceId)
         throw Error('Project owner or enrollment changed');
       await this.assertRegisteredOwner(current, record.scope.deviceId);
       return current;
@@ -265,6 +273,14 @@ export class SshTunnelService {
     const fingerprint = trustedSshFingerprint(input.device_id, team?.computers ?? []);
     if (input.identity_fingerprint !== undefined && input.identity_fingerprint !== fingerprint)
       throw Error('SSH target identity changed');
+    if (input.project_id) {
+      if (!projectOnly) throw Error('Project access requires an SMB tunnel');
+      const { folderSync } = await import('../devices/folder-sync-service');
+      const { record } = await folderSync(this.storage).account.admission(input.project_id);
+      if (record.folder.role !== 'follow' || record.folder.source?.device_id !== input.device_id ||
+          record.folder.source.identity_fingerprint !== fingerprint)
+        throw Error('Project source identity changed');
+    }
     const refreshed = await this.owner(projectOnly);
     if (refreshed.ownerId !== owner.ownerId || refreshed.sessionId !== owner.sessionId ||
         refreshed.email !== owner.email) throw Error('SSH account changed during identity resolution');
@@ -277,7 +293,7 @@ export class SshTunnelService {
         const settings = container.resolve(SystemSettingsService);
         const assertAccess = async () => {
           const access = await settings.getSettings();
-          if (!access.enableAnywhereAccess || access.remoteAccessDeviceId !== localDeviceId)
+          if ((projectOnly ? access.projectSyncEnabled === false : !access.enableAnywhereAccess) || access.remoteAccessDeviceId !== localDeviceId)
             throw Error('SSH account or Anywhere Access changed');
         };
         await assertAccess();
@@ -337,6 +353,7 @@ export class SshTunnelService {
       }
       const connection = await openPrivateSshWebSocket(deps, remoteId);
       socket = connection.socket;
+      await identity(true);
       const stream = connection.stream;
       stream.on('error', () => { /* Report connection failure on the next native read. */ });
       // A busy relay or source can answer one ping late. Two missed pongs (30 s)
@@ -410,6 +427,14 @@ export class SshTunnelService {
     this.outgoing.delete(id); entry.stopHeartbeat(); entry.stream.destroy();
     await entry.request('closeSshTunnel', { tunnel_id: entry.remoteId }).catch(() => undefined);
     await fs.rm(entry.directory, { recursive: true, force: true });
+  }
+  async stopIncoming() {
+    await this.incoming.closeAll();
+  }
+  async stopProjects() {
+    for (const socket of this.projectSockets) socket.terminate();
+    await Promise.all([this.incoming.closeProjects(), ...[...this.outgoing.values()]
+      .filter(entry => entry.projectId).map(entry => this.closeOutgoing(entry.id, 'Project Sync disabled'))]);
   }
   async stop() { for (const socket of this.projectSockets) socket.terminate(); this.registrationCheck = undefined; this.lastRegistration = undefined; await this.incoming.closeAll(); await Promise.all([...this.outgoing.keys()].map(id => this.closeOutgoing(id, 'app stopping'))); }
 }

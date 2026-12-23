@@ -50,7 +50,7 @@ async function verifySetupTeamEnrollment(control, ui, state, readStatus) {
 
   const assertIdentity = async () => {
     const current = await readStatus();
-    if (current.deviceId !== state.deviceId || current.enabled !== true || current.teamId !== state.teamId)
+    if (current.deviceId !== state.deviceId || (current.enabled !== true && current.clientEnrolled !== true) || current.teamId !== state.teamId)
       throw Object.assign(Error('The computer or its Anywhere Access settings changed. Rerun aglit init to continue.'), { setupIdentityChanged: true });
   };
   await assertIdentity();

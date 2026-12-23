@@ -175,6 +175,22 @@ export function createComputerAccountControl(deps: {
       key: JSON.stringify([origin, session.user.id, credentials.sessionId, deviceId]) };
   }
 
+  async function refreshProjects() {
+    if ((await settings.getSettings()).projectSyncEnabled === false) return;
+    const { folderSync } = await import('../api/src/services/devices/folder-sync-service');
+    folderSync(storage).account.enrollmentChanged();
+  }
+  async function verifyClient(owner: Awaited<ReturnType<typeof accessOwner>>, signal?: AbortSignal) {
+    const { readEnrolledAccountDevices } = await import('../api/src/services/remote/personal-device-enrollment');
+    const devices = await readEnrolledAccountDevices(storage, signal, { view: 'enrollment', refreshOnce: true });
+    const self = devices.filter(row => row.deviceId === owner.deviceId);
+    const identity = await readRemoteDeviceIdentity(storage.userDataPath);
+    if (self.length !== 1 || self[0].owned !== true || self[0].accountSignedOutAt ||
+        self[0].publicKeyFingerprint !== identity.fingerprint || (await accessOwner()).key !== owner.key)
+      throw Error('This account and computer signing key could not be verified.');
+    signal?.throwIfAborted();
+    return identity.fingerprint;
+  }
   async function assertDevice(expected: string) {
     if (await remote.getRegisteredDeviceId() !== expected || (await settings.getSettings()).remoteAccessDeviceId !== expected)
       throw Error('This is a different computer. Check the enrolled device ID with aglit access status.');
@@ -308,6 +324,38 @@ export function createComputerAccountControl(deps: {
               storage.userDataPath, getPublicApiBaseUrl(), deviceId);
           },
         });
+      case 'project-sync': {
+        if (!approvalSignal) throw Error('Use the local tray or terminal to change Project Sync.');
+        const original = await accessOwner();
+        const enabled = input.enabled === 'true';
+        if (enabled && (await settings.getSettings()).projectSyncEnabled === false) {
+          await confirmLocalSetup(approvalSignal, {
+            action: 'Project Sync', message: 'Enable Project Sync on this computer?',
+            detail: original.email + '\nResume registered project shares and mounts for this computer.',
+            confirm: 'Enable',
+          });
+        }
+        if ((await accessOwner()).key !== original.key) throw Error('The setup account or computer changed.');
+        approvalSignal.throwIfAborted();
+        const { folderSync } = await import('../api/src/services/devices/folder-sync-service');
+        await settings.updateSettings({ projectSyncEnabled: enabled });
+        await folderSync(storage).applyPreference();
+        return status();
+      }
+      case 'enroll-client': {
+        if (!approvalSignal) throw Error('Run setup on this computer.');
+        const owner = await accessOwner();
+        if ((await settings.getSettings()).enableAnywhereAccess !== false)
+          throw Error('Turn off Remote Control before client-only enrollment.');
+        approvalSignal.throwIfAborted();
+        await remote.enrollClient(owner.userId, owner.deviceId);
+        const fingerprint = await verifyClient(owner, approvalSignal);
+        await storage.put('computer-use', 'registration-owner', {
+          userId: owner.userId, deviceId: owner.deviceId, fingerprint,
+        });
+        await refreshProjects();
+        return status();
+      }
       case 'enable': {
         const original = await accessOwner();
         const permissions = await deps.permissions?.() as { supported?: boolean; screenRecording?: string; accessibility?: string } | undefined;
@@ -371,11 +419,19 @@ export function createComputerAccountControl(deps: {
       await assertDevice(deviceId);
       const current = await account();
       if (current.userId !== actor.userId || current.session !== actor.session || current.origin !== actor.origin ||
-          current.email !== input.accountEmail || !(await settings.getSettings()).enableAnywhereAccess)
+          current.email !== input.accountEmail)
         throw Error('The setup account or computer changed. Rerun aglit init to choose its team.');
       signal?.throwIfAborted();
     };
     await assertCurrent();
+    if (!(await settings.getSettings()).enableAnywhereAccess) {
+      const owner = await accessOwner();
+      const saved = await storage.get<{userId: string; deviceId: string}>('computer-use', 'registration-owner');
+      if (saved?.userId !== actor.userId || saved?.deviceId !== deviceId || owner.userId !== actor.userId)
+        throw Error('Verified client enrollment required.');
+      await verifyClient(owner, signal);
+      await assertCurrent();
+    }
     const team = await assignment(actor.userId, deviceId);
     const { teamId, teamName } = team;
     if ((input.teamId !== teamId && !(input.teamId === 'personal' && isPersonalTeam(team))) ||
@@ -426,6 +482,7 @@ export function createComputerAccountControl(deps: {
       throw Error('Could not verify this computer in the current team roster. Run aglit teams check. Do not repeat the transfer.');
     await assertCurrent();
     await storage.put('computer-use', 'team', { teamId, accountUserId: actor.userId });
+    await refreshProjects();
     return { teamId, teamName };
   }
 
@@ -511,6 +568,7 @@ export function createComputerAccountControl(deps: {
       await storage.put('security/team-client-grants', key, result.approvals[0]);
       await storage.delete('security/team-client-workflows', key);
     }
+    if (result.complete) await refreshProjects();
     return { complete: result.complete, activated: result.activated,
       requested: (result.requested ?? []).map(deviceId => ({ deviceId, name: workflow.computerNames[deviceId] || deviceId })),
       pending: result.pending.map(value => ({ computer: workflow.computerNames[value.deviceId] || value.deviceId, reason: value.reason })),

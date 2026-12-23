@@ -607,6 +607,7 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   private async startCompanyRelay(userId:string, origin:string): Promise<string> {
+    await this.requireIncoming();
     if (this.currentRelayOrigin() !== origin) throw Error('Account server changed before relay startup');
     if(this.companyRelay && (this.companyRelay.origin!==origin || this.companyRelay.userId!==userId))this.stopCompanyRelay();
     const generation=this.companyRelayGeneration;
@@ -618,6 +619,8 @@ export class RemoteAccessService extends EventEmitter {
       const identity=await this.getOrGenerateAppRSAKeypair();
       const deviceId=await this.getRegisteredDeviceId();
       if(this.currentRelayOrigin()!==origin||generation!==this.companyRelayGeneration)throw new Error('Account server changed during enrollment');
+      await this.requireIncoming();
+      if (generation !== this.companyRelayGeneration) throw Error('Relay startup cancelled');
       const key=crypto.createPrivateKey(identity.privateKey);
       const {startDeviceRelay}=require('../../../../../host-setup-shared/src/remote-relay/connector.cjs');
       const shared = this.privateRoutePolicy?.provider === 'relay' && this.privateRoutePolicy.shared === true;
@@ -627,6 +630,7 @@ export class RemoteAccessService extends EventEmitter {
     const owned=this.companyRelay;
     try { if(!owned.transport.connected) await owned.transport.ready; }
     catch(error){ if(this.companyRelay===owned)this.stopCompanyRelay(); throw error; }
+    if (this.companyRelay !== owned) throw Error('Relay startup cancelled');
     recordDesktopStartupPhase('remote_transport_ready');
     if (this.privateRoutePolicy?.provider === 'relay' && this.privateRoutePolicy.shared &&
         !await this.checkRegisteredDeviceHealth()) {
@@ -968,6 +972,29 @@ export class RemoteAccessService extends EventEmitter {
     this.log(`[UserRemoteAccessDiagnostics] ${JSON.stringify(payload)}`);
   }
 
+  // A disable invalidates in-flight work even when access is enabled again
+  // before an asynchronous provider or policy lookup completes.
+  private incomingGeneration = 0;
+  private incomingStopped = false;
+  private async requireIncoming(generation = this.incomingGeneration): Promise<void> {
+    if (!await this.isSystemAnywhereAccessEnabled() || this.incomingStopped || generation !== this.incomingGeneration)
+      throw Error('Remote Control is off');
+  }
+
+  public async stopIncomingControl(): Promise<void> {
+    this.incomingStopped = true;
+    this.incomingGeneration++;
+    this.stopCompanyRelay();
+    this.clearPendingUserTunnelVerification();
+    this.userRemoteAccessPendingReachabilityVerification = false;
+    for (const timer of this.agentHeartbeats.values()) clearInterval(timer);
+    this.agentHeartbeats.clear();
+    this.managedTunnelHealthVerifiedAt.clear();
+    const userId = this.userRemoteAccessUserId;
+    await Promise.all([this.stopUserRemoteAccessRuntime(), this.shutdownAllAgentTunnels(),
+      ...(userId ? [this.clearUserTunnelState(userId)] : [])]);
+  }
+
   private async isSystemAnywhereAccessEnabled(): Promise<boolean> {
     const systemSettingsService = await this.resolveSystemSettingsService();
     if (systemSettingsService) {
@@ -1225,6 +1252,7 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   private async ensureRemoteChatServer(): Promise<void> {
+    await this.requireIncoming();
     if (
       !this.remoteInfraConfig.features.publicChatEnabled &&
       !this.remoteInfraConfig.features.userChatEnabled
@@ -1295,6 +1323,7 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   private async ensureUserRemoteAccessForOwner(): Promise<void> {
+    if (this.incomingStopped || !await this.isSystemAnywhereAccessEnabled()) return;
     if (this.ensuringUserRemoteAccess) {
       return this.ensuringUserRemoteAccess;
     }
@@ -1606,7 +1635,7 @@ export class RemoteAccessService extends EventEmitter {
     reason: string,
     delayMs = USER_REMOTE_ACCESS_TUNNEL_RECOVERY_RETRY_MS
   ): void {
-    if (!this.remoteInfraConfig.features.tunnelsEnabled || !this.userRemoteAccessUserId) {
+    if (this.incomingStopped || !this.remoteInfraConfig.features.tunnelsEnabled || !this.userRemoteAccessUserId) {
       return;
     }
 
@@ -1647,6 +1676,7 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   private schedulePendingUserTunnelVerification(): void {
+    if (this.incomingStopped) return;
     if (!this.userRemoteAccessPendingReachabilityVerification) {
       this.clearPendingUserTunnelVerification();
       return;
@@ -2065,6 +2095,8 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   private async enablePrivateRouteAccess(userId: string, policy: NonNullable<RemoteAccessService['privateRoutePolicy']>): Promise<string> {
+    const generation = this.incomingGeneration;
+    await this.requireIncoming(generation);
     let phase = 'access-setting';
     try {
       if (!await this.getUserRemoteAccessSetting(userId)) throw Error('Anywhere Access is disabled for this user');
@@ -2083,6 +2115,7 @@ export class RemoteAccessService extends EventEmitter {
       if (policy.provider === 'tailscale') {
         phase = 'tailscale-transport';
         const {ensureTailscaleTransport} = require('../../../../shared/tailscale-private-transport.cjs');
+        await this.requireIncoming(generation);
         const {origin} = await ensureTailscaleTransport({tailnet: policy.tailnet, port: policy.port, remotePort: this.getUserRemoteAccessTunnelPort()});
         if (this.privateRoutePolicy?.origin !== policy.origin) throw Error('The Aglit account server changed during Tailscale setup');
         this.localTailscaleOrigin = origin;
@@ -2098,6 +2131,7 @@ export class RemoteAccessService extends EventEmitter {
       phase = 'registered-route-health';
       if (!await this.checkRegisteredDeviceHealth() || this.privateRoutePolicy?.origin !== policy.origin)
         throw Error('The configured device route could not be reached from the Aglit server');
+      await this.requireIncoming();
       this.privateDevelopmentReachable = true;
       this.privateRouteVerifiedAt = Date.now();
       recordDesktopStartupPhase('remote_access_connected');
@@ -5226,6 +5260,7 @@ export class RemoteAccessService extends EventEmitter {
                 },
                 heartbeatInterval: null as NodeJS.Timeout | null,
               };
+              if (this.incomingStopped || !await this.isSystemAnywhereAccessEnabled()) continue;
               this.agentTunnels.set(mapping.employeeId, tunnelEntry);
               verboseLog(
                 `🔄 [RemoteAccess] Restored tunnel entry with PID ${mapping.tunnelPid} for agent ${mapping.employeeId}`
@@ -5739,6 +5774,7 @@ export class RemoteAccessService extends EventEmitter {
    * Start tunnel and wait for URL - simple sequential approach
    */
   private async ensureAgentTunnelInitialized(employeeId: string): Promise<string> {
+    await this.requireIncoming();
     const existingStartup = this.agentTunnelStartupPromises.get(employeeId);
     if (existingStartup) {
       verboseLog(`⏳ [Tunnel] Reusing in-flight tunnel startup for ${employeeId}`);
@@ -5837,6 +5873,7 @@ export class RemoteAccessService extends EventEmitter {
    */
   private async startAgentTunnel(employeeId: string): Promise<TunnelInfo> {
     // Check if this is a dedicated tunnel (MCP/public chat) - allow even if global provisioning is disabled
+    const generation = this.incomingGeneration;
     const mapping = await this.getRemoteAccessMapping(employeeId);
     const isDedicatedTunnel = mapping && this.requiresDedicatedAgentTunnel(mapping);
 
@@ -5872,6 +5909,7 @@ export class RemoteAccessService extends EventEmitter {
 
     // Get the agent's Express app port from the mapping (before creating Promise)
     const agentPort = mapping?.expressPort || this.tunnelConfig.localPort;
+    await this.requireIncoming(generation);
 
     return new Promise((resolve, reject) => {
       const timeoutId = setTimeout(() => {
@@ -6063,6 +6101,7 @@ export class RemoteAccessService extends EventEmitter {
    * Heartbeat continues running for enabled agents even when tunnels die
    */
   private startAgentHeartbeat(employeeId: string): void {
+    if (this.incomingStopped) return;
     // Skip heartbeat if both public chat and remote MCP features are globally disabled
     if (
       !this.remoteInfraConfig.features.publicChatEnabled &&
@@ -6112,6 +6151,7 @@ export class RemoteAccessService extends EventEmitter {
    * Simplified tunnel monitoring: create tunnel if needed, register with Cloudflare, update storage
    */
   private async monitorAgentTunnel(employeeId: string): Promise<void> {
+    if (this.incomingStopped || !await this.isSystemAnywhereAccessEnabled()) return;
     try {
       console.log(`🔍 [Monitor] Starting tunnel monitoring for ${employeeId}`);
 
@@ -6785,6 +6825,8 @@ export class RemoteAccessService extends EventEmitter {
       status: 'active',
     };
 
+    try { await this.requireIncoming(); }
+    catch (error) { managedProcess?.kill?.('SIGTERM'); throw error; }
     this.userRemoteAccessTunnel = {
       process: managedProcess,
       info: tunnelInfo,
@@ -6823,6 +6865,7 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   private async ensureUserRemoteAccessTunnelInitialized(userId: string): Promise<TunnelInfo> {
+    await this.requireIncoming();
     if (this.userRemoteAccessTunnelStartupPromise) {
       verboseLog('⏳ [UserRemoteAccess] Reusing in-flight tunnel startup');
       return await this.userRemoteAccessTunnelStartupPromise;
@@ -6862,6 +6905,7 @@ export class RemoteAccessService extends EventEmitter {
           lastHeartbeat: nowIso,
           status: 'active',
         };
+        await this.requireIncoming();
         this.userRemoteAccessTunnel = {
           process: null,
           info: tunnelInfo,
@@ -6940,6 +6984,7 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   private async startUserRemoteAccessTunnelProcess(userId: string): Promise<TunnelInfo> {
+    const generation = this.incomingGeneration;
     const provider = this.getTunnelProviderOrThrow();
     const registeredDevice = await this.getRegisteredDeviceInfo();
     const dependenciesReady = await provider.ensureDependencies();
@@ -6953,6 +6998,7 @@ export class RemoteAccessService extends EventEmitter {
 
     const localPort = this.tunnelConfig.localPort;
     const normalizedUserId = userId || this.userRemoteAccessUserId || null;
+    await this.requireIncoming(generation);
 
     return await new Promise((resolve, reject) => {
       const timeoutId = setTimeout(() => {
@@ -7233,6 +7279,7 @@ export class RemoteAccessService extends EventEmitter {
    * Ensures the tunnel stays active and registration with the public API stays fresh.
    */
   private startUserRemoteAccessHeartbeat(): void {
+    if (this.incomingStopped) return;
     if (!this.userRemoteAccessUserId) {
       return;
     }
@@ -7263,6 +7310,7 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   private async monitorUserRemoteAccessTunnel(): Promise<void> {
+    if (this.incomingStopped || !await this.isSystemAnywhereAccessEnabled()) return;
     if (this.userRemoteAccessUserId) void this.ensureRemoteDesktopTurn(this.userRemoteAccessUserId);
     if (this.privateRoutePolicy && this.privateRoutePolicy.provider !== 'relay') {
       if (this.userRemoteAccessMonitorRunning || !this.userRemoteAccessUserId ||
@@ -7458,6 +7506,8 @@ export class RemoteAccessService extends EventEmitter {
 
       let publicUrl: string | undefined;
       if (enableAnywhereAccess) {
+        if (!await this.isSystemAnywhereAccessEnabled()) throw Error('Remote Control is off');
+        this.incomingStopped = false;
         await this.storageManager.put('remote-access/removed-employees',userId,{deviceId:null});
         // Account enrollment is independent of the optional network connector.
         await this.refreshUserRemoteAccessDevice(userId);
@@ -7498,7 +7548,9 @@ export class RemoteAccessService extends EventEmitter {
       } else {
         // Disable remote access - cleanup tunnels
         try {
-          await this.disableUserRemoteAccess(userId);
+          if (process.argv.includes('--computer-use')) {
+            if (!this.incomingStopped) await this.stopIncomingControl();
+          } else await this.disableUserRemoteAccess(userId);
           this.log(`✅ User remote access disabled and tunnels cleaned up`);
         } catch (cleanupError) {
           this.log(
@@ -7640,6 +7692,7 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   private async enableUserRemoteAccess(userId: string): Promise<string> {
+    await this.requireIncoming();
     if (!this.ensureWorkerModeEnabled('user remote access enable')) throw Error('Worker mode disabled');
     void this.ensureRemoteDesktopTurn(userId);
     recordDesktopStartupPhase('remote_discovery_started');
@@ -7744,7 +7797,7 @@ export class RemoteAccessService extends EventEmitter {
    * Cloud deletion is acknowledged separately before CLI uninstall destroys keys. */
   public async stopComputerUseRemoteAccess(): Promise<void> {
     if (!process.argv.includes('--computer-use')) throw new Error('Computer Use runtime required');
-    await this.stopUserRemoteAccessRuntime();
+    await this.stopIncomingControl();
   }
 
   /** Runtime reconciliation must never revoke the owner's enrolled identity.
@@ -7922,6 +7975,18 @@ export class RemoteAccessService extends EventEmitter {
   async refreshEmployeeRegistration(): Promise<void> {
     if (this.userRemoteAccessUserId)
       await this.refreshUserRemoteAccessDevice(this.userRemoteAccessUserId);
+  }
+
+  /** Publish the installed identity only. No connector, recovery timer or access flag. */
+  public async enrollClient(userId: string, deviceId: string): Promise<void> {
+    const registered = await this.getRegisteredDeviceInfo();
+    if (registered.deviceId !== deviceId || await this.isSystemAnywhereAccessEnabled())
+      throw Error('Computer or Remote Control setting changed.');
+    const { readRemoteDeviceIdentity } = await import('./remote-device-identity');
+    const key = path.join(this.storageManager.userDataPath, 'app-rsa-key.pem');
+    if (!fs.existsSync(key)) await this.getAppPublicKey();
+    await readRemoteDeviceIdentity(this.storageManager.userDataPath);
+    await this.refreshUserRemoteAccessDevice(userId, registered);
   }
 
   private async refreshUserRemoteAccessDevice(

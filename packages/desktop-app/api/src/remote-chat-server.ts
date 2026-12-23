@@ -1,5 +1,6 @@
 import type { Server } from 'http';
 import cookieParser from 'cookie-parser';
+import { admitIncomingControl } from './services/system-settings-service';
 import express, { Application, NextFunction, Response } from 'express';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -166,6 +167,13 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
   ensureCoreDependencies();
 
   const app = express();
+  app.use(async (req, res, next) => {
+    if (!await admitIncomingControl(req.socket)) {
+      res.set('Connection', 'close').status(403).json({ error: 'remote_control_disabled' });
+      return;
+    }
+    next();
+  });
   // Keep the signed bytes even when empty: a JSON-typed bodiless DELETE parses to `{}`.
   const captureRawBody = (req: express.Request, _res: express.Response, buf: Buffer): void => {
     (req as express.Request & { rawBody?: Buffer }).rawBody = Buffer.from(buf);

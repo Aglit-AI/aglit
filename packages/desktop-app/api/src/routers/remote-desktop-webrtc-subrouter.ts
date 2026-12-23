@@ -856,6 +856,10 @@ export function addRemoteDesktopWebRtcRoutes(
         const hostTarget = fanout
           ? { ...(requestedTarget ?? {}), fanoutOnly: true }
           : requestedTarget;
+        // Direct viewers may have no remote client binding. Recheck after
+        // target and ICE resolution, immediately before allocating the host.
+        if (!await container.resolve(SystemSettingsService).isAnywhereAccessEnabled() || req.socket?.destroyed)
+          return res.status(403).json({ error: 'remote_control_disabled' });
         const session = webrtc.createSession(
           hostContext.employeeId,
           hostContext.chatSessionId,
@@ -1052,6 +1056,10 @@ export function addRemoteDesktopWebRtcRoutes(
         const hostTarget = fanout
           ? { ...(requestedTarget ?? {}), fanoutOnly: true }
           : requestedTarget;
+        // Direct viewers may have no remote client binding. Recheck after
+        // target and ICE resolution, immediately before allocating the host.
+        if (!await container.resolve(SystemSettingsService).isAnywhereAccessEnabled() || req.socket?.destroyed)
+          return res.status(403).json({ error: 'remote_control_disabled' });
         const session = webrtc.createSession(
           requestEmployeeId,
           chatSessionId,

@@ -1,4 +1,4 @@
-import { inject, singleton } from 'tsyringe';
+import { container, inject, singleton } from 'tsyringe';
 import { FileStorageManager } from './core/file-storage-manager';
 import { assertLocalSessionDeviceId, setLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import {
@@ -37,6 +37,7 @@ export interface SystemSettings {
   preferredUIMode?: 'text' | 'voice';
   providerSettings?: ProviderModelSettings;
   enableAnywhereAccess?: boolean;
+  projectSyncEnabled?: boolean;
   remoteDesktopTailnetOnly?: boolean;
   requireAnywhereAccessTwoFactor?: boolean;
   /**
@@ -137,6 +138,28 @@ export const hasRetiredLearningSettings = (settings: object): boolean =>
 /**
  * Service for managing system-level settings (user-agnostic)
  */
+// Keep the same admission boundary across native handler reloads. Only the
+// incoming listeners register sockets here, never the local SDK or client.
+const incomingKey = Symbol.for('aglit.incoming-remote-control');
+type IncomingState = { onDisable?: () => void; generation: number; sockets: Set<import('node:stream').Duplex> };
+const incoming = (globalThis as typeof globalThis & { [incomingKey]?: IncomingState })[incomingKey]
+  ??= { generation: 0, sockets: new Set<import('node:stream').Duplex>() };
+export function onIncomingControlDisabled(closeHosts: () => void): void {
+  incoming.onDisable = closeHosts;
+}
+export async function admitIncomingControl(socket: import('node:stream').Duplex): Promise<boolean> {
+  const generation = incoming.generation;
+  try {
+    if (!await container.resolve(SystemSettingsService).isAnywhereAccessEnabled() ||
+        generation !== incoming.generation || socket.destroyed) return false;
+    if (!incoming.sockets.has(socket)) {
+      incoming.sockets.add(socket);
+      socket.once('close', () => incoming.sockets.delete(socket));
+    }
+    return true;
+  } catch { return false; }
+}
+
 @singleton()
 export class SystemSettingsService {
   private static readonly SETTINGS_DATABASE = 'system-settings';
@@ -245,14 +268,7 @@ export class SystemSettingsService {
         ...settings,
         installedAt: new Date().toISOString(),
       };
-      await this.storageManager.put(
-        SystemSettingsService.SETTINGS_DATABASE,
-        'settings',
-        updatedSettings
-      );
-      this.committedSettingsGeneration++;
-      this.cachedSettings = updatedSettings;
-      this.cacheExpiresAt = Date.now() + SystemSettingsService.SETTINGS_CACHE_TTL_MS;
+      await this.updateSettings({ installedAt: updatedSettings.installedAt });
     }
   }
 
@@ -267,7 +283,14 @@ export class SystemSettingsService {
   /**
    * Update one or more settings
    */
-  async updateSettings(updates: Partial<SystemSettings>): Promise<SystemSettings> {
+  // A concurrent, unrelated write must not restore a prior access preference.
+  private settingsWrites: Promise<void> = Promise.resolve();
+  updateSettings(updates: Partial<SystemSettings>): Promise<SystemSettings> {
+    const pending = this.settingsWrites.then(() => this.commitSettings(updates));
+    this.settingsWrites = pending.then(() => undefined, () => undefined);
+    return pending;
+  }
+  private async commitSettings(updates: Partial<SystemSettings>): Promise<SystemSettings> {
     if (Object.prototype.hasOwnProperty.call(updates, 'runInVirtualMachine')) throw new Error('VM preference is retired; use native VM setup');
     if (Object.prototype.hasOwnProperty.call(updates, 'selectedVmId')) throw new Error('Legacy VM selection is retired');
     if (Object.prototype.hasOwnProperty.call(updates, 'remoteAccessDeviceName')) throw new Error('Use the employee profile name');
@@ -324,6 +347,12 @@ export class SystemSettingsService {
     if (installedDeviceId) setLocalSessionDeviceId(installedDeviceId);
     this.committedSettingsGeneration++;
     this.cachedSettings = newSettings;
+    if (updates.enableAnywhereAccess === false) {
+      incoming.generation++;
+      for (const socket of incoming.sockets) socket.destroy();
+      incoming.sockets.clear();
+      incoming.onDisable?.();
+    }
     this.cacheExpiresAt = Date.now() + SystemSettingsService.SETTINGS_CACHE_TTL_MS;
 
     return { ...newSettings };
@@ -338,9 +367,7 @@ export class SystemSettingsService {
    */
   async isAnywhereAccessEnabled(): Promise<boolean> {
     const enabled = await this.getSetting<boolean>('enableAnywhereAccess');
-    // Default to enabled unless explicitly set to false so existing installs
-    // keep Anywhere Access without requiring a manual toggle.
-    return process.argv.includes('--computer-use') ? enabled === true : enabled !== false;
+    return enabled === true;
   }
 
   /**

@@ -350,6 +350,10 @@ export class SshTunnelStreams {
     await Promise.all([...this.closing.values()]
       .filter(entry => !activeBindings.has(entry.binding)).map(entry => entry.pending));
   }
+  async closeProjects() {
+    await Promise.all([...this.entries.values()].filter(entry => entry.project)
+      .map(entry => this.close(entry.id, entry.binding, 'requested')));
+  }
   async closeAll() { await Promise.all([
     ...[...this.entries.values()].map(entry => this.close(entry.id, entry.binding, 'app-stop')),
     ...[...this.closing.values()].map(value => value.pending),

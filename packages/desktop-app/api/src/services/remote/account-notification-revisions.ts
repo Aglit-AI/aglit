@@ -6,7 +6,7 @@ import { currentModelOwner } from '../provider/user-model-connections';
 type Owner = Awaited<ReturnType<typeof currentModelOwner>>;
 type Topic = 'devices' | 'folders' | 'providers';
 type Revision = { topic: Topic; phase: 'ready' | 'changed'; revision: number };
-type Notice = { scope: string; revision?: Revision };
+type Notice = { scope: string; revision?: Revision; reconnected?: boolean };
 type Listener = (notice: Notice) => void;
 type Follower = { abort: AbortController; listeners: Set<Listener>; scope?: string; revisions: Map<Topic, Revision> };
 const followers = new WeakMap<FileStorageManager, Follower>();
@@ -85,6 +85,7 @@ export function followAccountRevisions(storage: FileStorageManager, listener: Li
 async function follow(storage: FileStorageManager, follower: Follower): Promise<void> {
   const signal = follower.abort.signal;
   let failures = 0;
+  let lastConnectedScope: string | undefined;
   const emit = (notice: Notice) => {
     for (const listener of follower.listeners) listener(notice);
   };
@@ -119,6 +120,11 @@ async function follow(storage: FileStorageManager, follower: Follower): Promise<
         throw Error(`Account stream unavailable (HTTP ${response.status})`);
       }
       connectedAt = Date.now();
+      if (lastConnectedScope === scope) {
+        follower.revisions.clear();
+        emit({ scope, reconnected: true });
+      }
+      lastConnectedScope = scope;
       await readRevisions(response.body, async revision => {
         sessionSignal.throwIfAborted();
         if (accountScope(await currentModelOwner(storage), streamUrl()) !== scope) throw Error('Account stream scope changed');

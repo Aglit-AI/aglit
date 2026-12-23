@@ -75,7 +75,7 @@ export async function openComputerUseWeb(
     ? 'https://console.' + new URL(origin).hostname : origin;
   const account = await deps.account(), device = await deps.device();
   if (!device.enabled || device.ownerId !== account.userId || !device.deviceId)
-    throw Error('Sign in as this computer owner and enable Anywhere Access before running aglit console');
+    throw Error('Sign in as this computer owner and complete device enrollment before running aglit console');
   const transfer = await deps.sessionTransfer();
   if (!transfer.sessionId || !transfer.csrfToken) throw Error('Sign in to this environment before running aglit console');
   const handoffHeaders = { Cookie: 'aglit_session_id=' + encodeURIComponent(transfer.sessionId),
