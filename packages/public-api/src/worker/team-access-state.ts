@@ -702,8 +702,11 @@ export class TeamAccessState {
 }
 /** Which of a person's computers a team lets them reach changes nothing, so inside one
  * device-channel socket the answer is reused for a few seconds (see channel-session-hold). */
-const POLICY_READS = new Set(['authorize', 'authorize_devices', 'authorize_notification', 'view', 'mine', 'list_squads',
-  'view_ownership_request', 'preview_invitation', 'read']);
+/** The only team actions that change who is in a team or which computers a member may reach.
+ * Everything else, routine reads included, announces nothing: an announcement makes every
+ * computer of the team re-read its roster and re-sync with every other computer. */
+const POLICY_CHANGES = new Set(['accept', 'leave', 'revoke', 'set_role', 'retire', 'ownership_transfer', 'approve_invite',
+  'apply_invite_link', 'apply_autopilot']);
 export function requestTeamPolicy<T = TeamPolicy>(
   env: TeamAccessEnv,
   team: TeamDefinition,
@@ -711,7 +714,7 @@ export function requestTeamPolicy<T = TeamPolicy>(
 ): Promise<T> {
   if (operation.action === 'authorize_devices')
     return heldChannelRead('policy\n' + JSON.stringify([team, operation]), () => sendTeamPolicy<T>(env, team, operation));
-  if (POLICY_READS.has(operation.action)) return sendTeamPolicy<T>(env, team, operation);
+  if (!POLICY_CHANGES.has(operation.action)) return sendTeamPolicy<T>(env, team, operation);
   // Membership, role and ownership changes decide which computers a member may reach.
   return sendTeamPolicy<T>(env, team, operation).finally(() => announceTeamChange(env, [team]));
 }

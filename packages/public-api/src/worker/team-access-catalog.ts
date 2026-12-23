@@ -22,8 +22,9 @@ const DIRECTORY_READS = new Set(['device', 'email', 'get', 'list']);
 // Lookups and sign-in bookkeeping that never change which computers a team holds.
 // A computer repeats its own registration whenever it refreshes presence; the registration
 // route announces the ones that really add a computer.
-const DIRECTORY_QUIET = new Set([...DIRECTORY_READS, 'get_default', 'login_personal', 'index_members', 'invitation',
-  'register_personal', 'migrate_personal']);
+/** The only directory actions that change a team's computers or owner. The heartbeat's
+ * place_unassigned and sign-in's login_personal run all the time and must announce nothing. */
+const DIRECTORY_CHANGES = new Set(['save', 'retire', 'move_device', 'bring_in_device', 'transfer_ownership']);
 
 /** Computers keep their team roster until told it changed, so every change to a team is
  * announced on the account stream of each account with a computer in it. Best effort: a
@@ -48,7 +49,7 @@ export async function accountTeamDirectory(env: TeamAccessEnv, operation: TeamDi
     : await heldChannelRead('directory\n' + JSON.stringify(operation),
       async () => await call()) as Awaited<ReturnType<typeof directory.directory>>;
   if (!Array.isArray(teams) || teams.length > 100) throw Error('Account team directory limit exceeded');
-  if (!DIRECTORY_QUIET.has(operation.action))
+  if (DIRECTORY_CHANGES.has(operation.action))
     await announceTeamChange(env, teams, (operation as { actor?: TeamDirectoryActor }).actor?.userId);
   return teams;
 }
