@@ -105,7 +105,7 @@ process.once('message', async ({ groupId, directory: fixedDirectory, authenticat
       const failingFor = mounted ? Date.now() - lastMounted : 0;
       // A source restart drops every share at once. Spread the retries so they do not all
       // reach the source, which is still starting, in the same second.
-      const wait = Math.round((0.75 + Math.random() * 0.5) *
+      const wait = Math.round((0.5 + Math.random()) *
         Math.min(failingFor > FAST_RETRY_MS ? MAX_SLOW_DELAY_MS : MAX_FAST_DELAY_MS, 1000 * 2 ** attempt++));
       const waitStarted = Date.now();
       await delay(wait);

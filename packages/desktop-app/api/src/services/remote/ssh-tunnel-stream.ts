@@ -60,6 +60,8 @@ export async function readSshPublicKey(key: string) {
 type Entry = {
   project?: ProjectShareSession;
   rawProjectStream?: true;
+  /** Holds the share's loopback port from open until its process starts on claim. */
+  projectPort?: net.Server;
   pendingSshd?: { peer: net.Socket; config: string };
   windowsExec?: { username: string; publicKey: string; key: string };
   pendingWindowsSshd?: string;
@@ -102,7 +104,7 @@ export class SshTunnelStreams {
     if (!sshHostingSupported()) throw Error('Aglit SSH hosting requires Windows or a non-root macOS process.');
     if (!/^ssh-ed25519 [A-Za-z0-9+/]{68}$/.test(publicKey)) throw Error('Invalid SSH public key');
     let openedId: string | undefined;
-    let project: ProjectShareSession | undefined;
+    let project: ProjectShareSession | undefined, projectPort: net.Server | undefined;
     let directory: string | undefined, server: net.Server | undefined, socket: net.Socket | undefined, peerSocket: net.Socket | undefined;
     try {
       await assertCurrent();
@@ -117,7 +119,12 @@ export class SshTunnelStreams {
       // A file-sharing session can open the loopback SMB server only.
       // MaxSessions=0 also denies shell, command, and subsystem sessions.
       project = await openProject?.();
-      const smbTarget = '127.0.0.1:' + (project?.port ?? 445);
+      if (project) {
+        projectPort = net.createServer(peer => peer.destroy());
+        await new Promise<void>((resolve, reject) => { projectPort!.once('error', reject); projectPort!.listen(0, '127.0.0.1', resolve); });
+      }
+      const sharePort = projectPort && (projectPort.address() as net.AddressInfo).port;
+      const smbTarget = '127.0.0.1:' + (sharePort ?? 445);
       const keyOptions = smb ? `restrict,port-forwarding,permitopen="${smbTarget}"` : 'restrict,pty';
       await fs.writeFile(authorized, keyOptions + ' ' + publicKey + '\n', { mode: 0o600 });
       const configPath = (value: string) => quote(windows ? value.replace(/\\/g, '/') : value);
@@ -156,7 +163,7 @@ export class SshTunnelStreams {
       const id = randomUUID();
       const entry: Entry = { id, binding, directory, socket, pendingSshd: peerSocket && { peer: peerSocket, config },
         windowsExec, pendingWindowsSshd: windows && !windowsExec ? config : undefined,
-        project, closed: false, output: Buffer.alloc(0), touched: Date.now(), authorizedAt: Date.now(),
+        project, projectPort, closed: false, output: Buffer.alloc(0), touched: Date.now(), authorizedAt: Date.now(),
         assertCurrent: async () => { await assertCurrent(); await project?.assertCurrent(); }, checking: false, timer: undefined! };
       this.observe(entry);
       this.entries.set(id, entry); openedId = id;
@@ -164,10 +171,10 @@ export class SshTunnelStreams {
       console.info('[SshTunnel] opened', id);
       await assertCurrent();
       return { tunnel_id: id, username, host_key: await readSshPublicKey(key),
-        ...(project ? { project: { port: project.port, groupId: project.groupId, user: project.user, password: project.password } } : {}) };
+        ...(project ? { project: { port: sharePort, groupId: project.groupId, user: project.user, password: project.password } } : {}) };
     } catch (error) {
       if (openedId) await this.close(openedId, binding);
-      else await project?.close();
+      else { projectPort?.close(); await project?.close(); }
       server?.close(); socket?.destroy(); peerSocket?.destroy();
       if (directory) await fs.rm(directory, { recursive: true, force: true });
       throw error;
@@ -213,19 +220,45 @@ export class SshTunnelStreams {
     socket.on('error', () => { entry.closed = true; }); socket.on('close', () => { entry.closed = true; });
   }
 
+  /** The share process exists only while a viewer holds its tunnel. */
+  private async startProject(entry: Entry, project: ProjectShareSession) {
+    const live = () => this.entries.get(entry.id) === entry && !entry.closed;
+    const hold = entry.projectPort;
+    let port = 0;
+    if (hold) {
+      port = (hold.address() as net.AddressInfo).port;
+      entry.projectPort = undefined;
+      await new Promise<void>(resolve => { hold.close(() => resolve()); });
+    }
+    try { port = await project.start(port); }
+    catch (error) {
+      if (live()) console.warn('[SshTunnel] project share did not start', { tunnelId: entry.id, projectId: project.groupId,
+        reason: error instanceof Error ? error.message : 'unknown error' });
+      throw error;
+    }
+    // Access can end while the process starts.
+    await entry.assertCurrent();
+    if (!live()) throw Error('SSH stream unavailable');
+    if (!entry.rawProjectStream) return;
+    const socket = net.createConnection({ host: '127.0.0.1', port });
+    entry.socket = socket;
+    this.observeSocket(entry, socket);
+    await new Promise<void>((resolve, reject) => {
+      socket.once('connect', resolve); socket.once('error', reject);
+      socket.once('close', () => reject(Error('Project share handoff closed')));
+    });
+  }
+
   // The caller can select only an admitted registered project. The host
   // allocates both the share and its loopback port inside the owner session.
   async openSmb(binding: string, assertCurrent: () => Promise<void>, acquire: () => Promise<ProjectShareSession>) {
     let project: ProjectShareSession | undefined;
-    let socket: net.Socket | undefined;
     const id = randomUUID();
     try {
       await assertCurrent();
       project = await acquire();
-      socket = net.createConnection({ host: '127.0.0.1', port: project.port });
-      await new Promise<void>((resolve,reject) => { socket!.once('connect',resolve); socket!.once('error',reject); });
       const share = project;
-      const entry: Entry = { id, binding, socket, project, rawProjectStream: true, closed:false, output:Buffer.alloc(0),
+      const entry: Entry = { id, binding, project, rawProjectStream: true, closed:false, output:Buffer.alloc(0),
         touched:Date.now(), authorizedAt:Date.now(), checking:false, timer:undefined!,
         assertCurrent:async () => { await assertCurrent(); await share.assertCurrent(); } };
       this.observe(entry);
@@ -235,7 +268,7 @@ export class SshTunnelStreams {
       return { tunnel_id:id, project:{ groupId:share.groupId, user:share.user, password:share.password } };
     } catch (error) {
       if (this.entries.has(id)) await this.close(id,binding);
-      else { socket?.destroy(); await project?.close(); }
+      else await project?.close();
       throw error;
     }
   }
@@ -246,9 +279,11 @@ export class SshTunnelStreams {
     const entry = this.entries.get(id);
     if (!entry || entry.binding !== binding || entry.claimed || entry.closed) throw Error('SSH stream unavailable');
     entry.claimed = true;
+    entry.touched = Date.now();
     try {
       await entry.assertCurrent();
       if (this.entries.get(id) !== entry || entry.closed) throw Error('SSH stream unavailable');
+      if (entry.project) await this.startProject(entry, entry.project);
       if (entry.windowsExec && entry.pendingSshd) {
         const { key, username, publicKey } = entry.windowsExec;
         startWindowsSshExec(entry.pendingSshd.peer, key, username, publicKey, entry.assertCurrent,
@@ -299,7 +334,7 @@ export class SshTunnelStreams {
     if (entry.project) console.warn('[SshTunnel] closing project stream', { tunnelId: id, projectId: entry.project.groupId,
       cause, claimed: Boolean(entry.claimed), pid: process.pid, idleSeconds: Math.round((Date.now() - entry.touched) / 1000) });
     const pending = (async () => {
-      clearInterval(entry.timer); entry.socket?.destroy(); entry.pendingSshd?.peer.destroy();
+      clearInterval(entry.timer); entry.projectPort?.close(); entry.socket?.destroy(); entry.pendingSshd?.peer.destroy();
       await Promise.all([stopSshProcess(entry.child), entry.project?.close()]);
       if (entry.directory) await fs.rm(entry.directory, { recursive: true, force: true, maxRetries: windows ? 3 : 0 });
       console.info('[SshTunnel] closed', id);

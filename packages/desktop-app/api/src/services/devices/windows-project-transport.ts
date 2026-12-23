@@ -33,7 +33,7 @@ function projectWorkerPath(): string {
 // A synchronous file operation on a mapped drive blocks the Desktop event loop.
 // Its SMB connection must keep moving even while that caller waits on Windows.
 export function startWindowsProject(
-  prepare: () => Promise<PrivateStreamRequest>, identity: () => Promise<unknown>, project: WindowsProject,
+  prepare: () => Promise<{ request: PrivateStreamRequest; project: WindowsProject }>, identity: () => Promise<unknown>,
 ) {
   let worker: Worker | undefined;
   let stopping = false;
@@ -47,7 +47,9 @@ export function startWindowsProject(
     const release = await mappingTurn();
     try {
       if (stopping) throw Error('Project mount cancelled');
-      const request = await prepare();
+      // Open the tunnel only now: the source closes one that is not claimed within 30 s, so
+      // tunnels opened before this turn expired in the queue and every pass opened them again.
+      const { request, project } = await prepare();
       if (stopping) throw Error('Project mount cancelled');
       return await new Promise<Volume>((resolveVolume, reject) => {
         const active = worker = new Worker(projectWorkerPath(), { workerData: { request, project } });

@@ -221,30 +221,32 @@ export class SshTunnelService {
       return current;
     };
     await identity();
-    const team = await currentEnrollmentTeam(this.storage, record.scope.deviceId, 'required');
-    if (trustedSshFingerprint(source.device_id,team?.computers ?? []) !== source.identity_fingerprint)
-      throw Error('Project source identity changed');
-    // The project host matches the signing key to the enrolled computer.
-    const deps = {...privateAccountDeviceChannel(this.storage, source, undefined, async () => team),
-      nativeDeviceOnly:true, origin:getPublicApiBaseUrl(), consoleOrigin:getAppBaseUrl(), identity};
-    const response = await requestPrivateDevice(deps,'openSshTunnel',
-      {purpose:'project-smb',project_id:group,client_platform:'win32'},AbortSignal.timeout(25000),authentication,{foreground});
-    if (!response.ok) throw Error('Project source declined the SMB connection');
-    const {tunnel_id,project} = await response.json() as {tunnel_id:string; project?:{groupId:string;user:string;password:string}};
-    if (typeof tunnel_id !== 'string' || !/^[a-f0-9-]{36}$/.test(tunnel_id)) throw Error('Invalid project session');
-    let closing: Promise<void> | undefined;
-    const close = () => closing ??= requestPrivateDevice(deps,'closeSshTunnel',{tunnel_id},AbortSignal.timeout(10000)).then(() => {}, () => {});
-    try {
+    let closeTunnel: (() => Promise<void>) | undefined;
+    const prepare = async () => {
+      await identity();
+      const team = await currentEnrollmentTeam(this.storage, record.scope.deviceId, 'required');
+      if (trustedSshFingerprint(source.device_id,team?.computers ?? []) !== source.identity_fingerprint)
+        throw Error('Project source identity changed');
+      // The project host matches the signing key to the enrolled computer.
+      const deps = {...privateAccountDeviceChannel(this.storage, source, undefined, async () => team),
+        nativeDeviceOnly:true, origin:getPublicApiBaseUrl(), consoleOrigin:getAppBaseUrl(), identity};
+      const response = await requestPrivateDevice(deps,'openSshTunnel',
+        {purpose:'project-smb',project_id:group,client_platform:'win32'},AbortSignal.timeout(25000),authentication,{foreground});
+      if (!response.ok) throw Error('Project source declined the SMB connection');
+      const {tunnel_id,project} = await response.json() as {tunnel_id:string; project?:{groupId:string;user:string;password:string}};
+      if (typeof tunnel_id !== 'string' || !/^[a-f0-9-]{36}$/.test(tunnel_id)) throw Error('Invalid project session');
+      let closing: Promise<void> | undefined;
+      closeTunnel = () => closing ??= requestPrivateDevice(deps,'closeSshTunnel',{tunnel_id},AbortSignal.timeout(10000)).then(() => {}, () => {});
       if (project?.groupId !== group || project.user !== 'projectmember' || !/^[a-f0-9]{64}$/.test(project.password))
         throw Error('Invalid project credentials');
-      const transport = startWindowsProject(
-        () => preparePrivateSshWebSocket(deps, tunnel_id), identity,
-        { share: group, user: project.user, password: project.password, preferred: preferredDrive },
-      );
-      this.projectSockets.add(transport);
-      void transport.closed.then(() => { this.projectSockets.delete(transport); void close(); });
-      return await transport.ready;
-    } catch (error) { await close(); throw error; }
+      return { request: await preparePrivateSshWebSocket(deps, tunnel_id),
+        project: { share: group, user: project.user, password: project.password, preferred: preferredDrive } };
+    };
+    const transport = startWindowsProject(prepare, identity);
+    this.projectSockets.add(transport);
+    void transport.closed.then(() => { this.projectSockets.delete(transport); void closeTunnel?.(); });
+    try { return await transport.ready; }
+    catch (error) { await closeTunnel?.(); throw error; }
   }
   async connect(input: { device_id: string; identity_fingerprint?: string; challenge_id?: string; code?: string; purpose?: 'smb3' | 'exec'; project_id?: string; foreground?: 'true' }) {
     // No fixed tunnel count: idle tunnels close after 30 s and every open
