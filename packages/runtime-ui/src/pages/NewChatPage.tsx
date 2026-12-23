@@ -5645,7 +5645,11 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                 </div>
                 {showStreamChatWorkspaceActions && !employeeConnectionPending && !projectSurfaceExpanded ? (
                   <div ref={setStreamToolbar} data-stream-toolbar=""
-                    className="pointer-events-none absolute inset-x-2 top-2 z-[60] flex flex-wrap items-start justify-end gap-1.5 [html[data-aglit-mobile-layout=true]_&]:hidden"
+                    // The device puts its status and full-screen button here too: hide them behind the
+                    // project's page, and keep them clear of the switch while the device is shown.
+                    className={`pointer-events-none absolute inset-x-2 top-2 z-[60] flex flex-wrap items-start justify-end gap-1.5 [html[data-aglit-mobile-layout=true]_&]:hidden ${
+                      projectSurfaceShown ? '[&_[data-testid=webrtc-live-stream-status-banner]]:hidden [&_[data-testid=webrtc-live-stream-expand-button]]:hidden'
+                        : projectSurface && !projectSurfaceCovered ? 'pl-48' : ''}`}
                   >
                   <StreamChatWorkspaceActions
                     employeeId={installedLaunchEmployeeId || sessionLaunchEmployeeId || employeeId}
