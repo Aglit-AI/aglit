@@ -16,6 +16,7 @@ cp "$src"/{bridge.mjs,init} "$root"
 chmod 755 "$root" "$root/init"
 if [[ $# == 0 ]]; then
   mkdir "$root/game/server"
+  cp ./game-origin "$root/game/server/origin"
   cp "$src/echo.mjs" "$root/game/server/index.mjs"
 else
   # Only pass a reviewed credential-free distribution.

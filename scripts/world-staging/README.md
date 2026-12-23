@@ -39,7 +39,12 @@ The distribution needs server/index.mjs, static assets, no symlinks,
 credentials or development files, no runtime downloads and no writable
 storage. Listen on 127.0.0.1:8080 with GET /health, GET / and /ws. The
 game team must support host-authenticated identity and written fallback.
-No argument deploys the echo fixture. Failed readiness restores the last
+No argument deploys the echo fixture. First write the exact external HTTPS
+origin (including port, no trailing slash) to game-origin in the private
+runtime directory. Keep this value stable in the project surface. The game
+must omit X-Frame-Options, use frame-ancestors 'self' https://staging.aglit.ai
+on Staging, and accept only its own exact HTTPS Origin on /ws. Production
+needs a separate policy with only its own Console origin. Failed readiness restores the last
 image. Only deploy trusted builds. No public release until sign-in, real
 game load, update integrity and host security review pass.
 
