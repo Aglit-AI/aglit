@@ -72,7 +72,7 @@
     "@aglit-ai/runtime-ui": "workspace:*",
     "@cloudflare/workers-types": "^4.20250924.0",
     "@types/node": "^20.0.0",
-    "esbuild": "^0.23.0",
+    "esbuild": "^0.28.1",
     "eslint": "^9.37.0",
     "typescript": "^5.0.0",
     "wrangler": "4.113.0"

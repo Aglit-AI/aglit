@@ -106,9 +106,6 @@ export function getDeviceLanguage(): PrimaryLanguageCode {
 i18n
   .use(initReactI18next)
   .init({
-    // Synchronous initialization since resources are pre-loaded
-    initImmediate: true,
-
     // Load all translations from the centralized types package
     resources: translations,
 

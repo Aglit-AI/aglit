@@ -40,7 +40,7 @@
     "npm": "11.21.1",
     "@openapitools/openapi-generator-cli": "^2.25.2",
     "@types/node": "^20.19.39",
-    "esbuild": "^0.23.0",
+    "esbuild": "^0.28.1",
     "dts-bundle-generator": "9.5.1",
     "javascript-obfuscator": "^4.1.1",
     "openai": "^4.104.0",

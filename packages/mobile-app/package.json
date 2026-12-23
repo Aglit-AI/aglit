@@ -107,7 +107,7 @@
     "expo-updates": "~29.0.17",
     "expo-updates-interface": "~2.0.0",
     "expo-web-browser": "~15.0.0",
-    "i18next": "^24.2.3",
+    "i18next": "^26.3.4",
     "invariant": "2.2.4",
     "just-bash": "3.6.0",
     "lucide-react-native": "^0.555.0",

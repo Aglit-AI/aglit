@@ -62,7 +62,7 @@ function contract(desktop){
   const packagePath=desktop?'packages/desktop-app':toolchainPath();
   const own=createRequire(path.join(repo,packagePath,'package.json'));
   const relative=path.relative(repo,fs.realpathSync(own.resolve('esbuild')));
-  if(process.env.NODE_PATH||relative.startsWith('..')||path.isAbsolute(relative)||!relative.split(path.sep).includes('node_modules')||own('esbuild/package.json').version!=='0.23.1')failure();
+  if(process.env.NODE_PATH||relative.startsWith('..')||path.isAbsolute(relative)||!relative.split(path.sep).includes('node_modules')||own('esbuild/package.json').version!=='0.28.1')failure();
   const result=own('esbuild').buildSync({stdin:{contents:'export * from '+JSON.stringify(path.join(repo,contractPath))+';export {parseCustomerGuestBaseline} from '+JSON.stringify(path.join(repo,baselineContractPath))+';',resolveDir:repo,loader:'ts'},bundle:true,platform:'node',format:'cjs',write:false,logLevel:'silent'});
   const value=new Module(path.join(repo,contractPath),module);value.filename=path.join(repo,contractPath);value.paths=Module._nodeModulePaths(repo);
   value._compile(result.outputFiles[0].text,value.filename);return value.exports;
