@@ -1,0 +1,23 @@
+#!/bin/busybox sh
+set -eu
+/bin/busybox --install -s /bin
+export PATH=/bin
+mount -t devtmpfs devtmpfs /dev
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+ip link set lo up
+ip addr add 127.0.0.1/8 dev lo || true
+chmod 600 /dev/hvc0 /dev/console
+stty raw -echo < /dev/hvc0
+for m in virtio_blk fat vfat nls_cp437 nls_iso8859-1; do insmod "/modules/$m.ko"; done
+for n in 1 2 3 4 5; do test -b /dev/vda && break; sleep 1; done
+mkdir -p /jail/dev
+touch /jail/dev/null
+mount --bind /jail /jail
+mount -o remount,bind,ro,nosuid,nodev /jail /jail
+mount --bind /dev/null /jail/dev/null
+mount -t vfat -o nodev,nosuid,noexec,sync,iocharset=iso8859-1,uid=1001,gid=1001,umask=077 /dev/vda /jail/data || { dmesg | tail -5; exit 1; }
+mount -t proc -o ro,nosuid,nodev,noexec,hidepid=2 proc /jail/proc
+grep '/jail ' /proc/mounts
+grep '/jail/data ' /proc/mounts
+exec chroot /jail /usr/bin/node /bridge.mjs guest </dev/hvc0 >/dev/hvc0 2>&1

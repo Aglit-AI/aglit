@@ -1,51 +1,52 @@
-# World ingress decision
+# Aglitica access policy
 
-Internal echo uses Tailscale Serve HTTPS 8443 on Brian to 127.0.0.1:58182.
-Use the exact HTTPS origin from tailscale serve status on port 8443. Split DNS resolves
-world.staging.aglit.ai but the certificate did not cover that hostname.
-Private Sites require team sessions and do not transport this WebSocket.
+Dev and Staging stay on tailnet Serve for their entire lifetime. Never enable
+Funnel on either computer. No Cloudflare resources or shared ingress changes.
+The current private Staging preview bypasses sign-in. Anyone with tailnet
+access to that port can play. Keep the login experiment separate.
 
-## Sign-in cutover (coordinate with EFTO-1909)
+| Target | HTTPS | Gateway on loopback | Bridge on loopback |
+|---|---:|---:|---:|
+| dev | 8446 | 58284 | 58282 |
+| staging | 8443 | 58184 | 58182 |
+| production on a separate node | 8443 | 58384 | 58382 |
 
-Follow [game sign-in](../../docs/architecture/game-sign-in.md). Run
-scripts/dev/world-login.mjs on the host at 127.0.0.1:58183. Only after
-verification switch Serve 8443 to this listener. Handle /auth/start,
-/auth/callback and /auth/logout there. Keep exchange, cookies and expiry
-outside Linux. Proxy only approved game paths to the constant 58182.
-Require exact Origin and current session before /ws, close on expiry or
-logout. Rebuild request headers from an allowlist. Drop Authorization,
-Cookie, Tailscale identity, forwarding and client identity headers. Inject
-only validated X-World-Player-Id and X-World-Display-Name from host session.
-Reject absolute targets, CONNECT, arbitrary upgrades and redirects to private
-services. Filter response headers including Set-Cookie. The guest gets no
-outbound transport. The 10-minute echo check precedes five-minute auth expiry.
+Only the last row is eligible for public access. Use a clean dedicated
+Apple silicon Mac with at least 8 GiB RAM and 20 GiB free, no build,
+signing, demo, developer or control-plane role and its own device identity.
+No current candidate meets that separation. Brian signs releases, Mike
+runs Pipelines, Miki and Milly host demos or team services and Agle hosts
+source. Do not provision or spend without approval.
 
-## Approval proposal only
+## Cutover checklist for the coordinator
 
-1. Extending aglit-subdomain-proxy and its PUBLIC_API service binding
-   can gate an exact world.aglit.ai host before wildcard device routing.
-   A binding reaches another Worker, not this private VM. It still needs a
-   fixed WebSocket-capable origin. Do not route via a device API, Private
-   Sites, registry lookup, generic forwarder or a new Durable Object.
-2. Prefer one dedicated named Cloudflare Tunnel aglit-world with a restricted
-   connector outside the guest. Its only rule matches world.aglit.ai and
-   forwards HTTP and WS to the login proxy on 127.0.0.1:58183. End with
-   http_status:404. No private routes, host shares, SSH or alternate backends.
-   Create one proxied world CNAME to the assigned tunnel UUID.cfargotunnel.com
-   and a more specific world.aglit.ai/* no-script route to exclude the
-   wildcard Worker. Verify route precedence, WebSockets, rate limits and
-   anonymous denial before opening. Keep the connector token outside Linux.
+1. Obtain Allen's explicit approval for the Production release and separate
+   approval for system provisioning. Anonymous play is acceptable in principle.
+   Clear every release blocker in secure/OPERATIONS.md first. No public switch
+   is built into this package.
+2. Compare complete JSON from both Tailscale status commands against the
+   approved before state. Review all other ports, redirects, foreground
+   services, paths and flags. Keep the current 8443 route intact until private
+   migration is separately scheduled. At private migration the only allowed
+   difference is the exact game proxy destination in the table. Dev adds its
+   own listener. Retain the full reviewed post-migration private configuration
+   as private.json. Run node operator/secure/state.mjs ENV DNS private.
+3. Production starts private with exactly one HTTPS listener and a single /
+   handler pointing at its gateway. After review, only the coordinating session
+   may expose that Production listener. Before opening the gateway, run
+   node operator/secure/state.mjs production DNS public private.json.
+   Only the exact name:8443 AllowFunnel flag may change. Verify the real
+   forwarded address and marker from an outside client before admitting game
+   traffic. Keep the gateway disabled if either is unavailable or ambiguous.
+   After explicit approval set only the Production guard job's final argument
+   to public, reload that job, then remove disabled. All generated jobs start
+   private. Check both status outputs again. Test all other ports from outside.
+4. Emergency stop using the close command in secure/OPERATIONS.md. The
+   coordinator then removes only the Production mapping's public flag,
+   checks both full snapshots equal private.json and restores private guard
+   mode. Never reset shared Serve. Dev and Staging refuse public mode and
+   reject Funnel markers, missing or non-tailnet client addresses. Route
+   drift invalidates the watchdog lease within 15 seconds.
 
-Allen must approve the tunnel, DNS, route exclusion and Production release
-including login origin separately. Remove the public DNS and connector and
-restore wildcard routing for rollback with Production approval.
-
-[Workers pricing](https://developers.cloudflare.com/workers/platform/pricing/)
-at paid overage rates, one uninterrupted socket per player-hour, 2 ms CPU
-assumed total for a pass-through upgrade, costs $0.00000034 per hour
-($0.30/M requests + $0.02/M CPU ms times two). Routed frames cost zero
-requests even at 54,000/h. Twelve upgrades per hour cost $0.00000408.
-Direct Tunnel with Worker excluded adds $0 Worker cost and assumes standard
-free Tunnel, no paid add-ons. Both exclude assets, login, model, host and
-bandwidth costs. Avoid per-frame JS, KV, DO and payload logs. Revalidate
-pricing and session renewal before launch.
+Do not use the old raw bridge, a catch-all proxy, a login handler, a device
+API, console or workspace as a public target. No chargeable service requested.
