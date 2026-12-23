@@ -28,13 +28,18 @@ function buildOpenComputerUseWindows(arch, options = {}) {
   const go = [path.join(tools, 'bin', executable), path.join(tools, 'go', 'bin', executable)]
     .find(file => fs.existsSync(file)) || executable;
   fs.mkdirSync(path.dirname(destination), { recursive: true });
+  // Go has not run inside the Windows pipeline before. Give it its own cache
+  // folders so the build does not depend on the build account's profile.
+  const goHome = path.join(desktop, '.build', 'open-computer-use-windows', '.go');
+  fs.mkdirSync(goHome, { recursive: true });
   const temporary = fs.mkdtempSync(path.join(path.dirname(destination), '.build-'));
   try {
     const output = path.join(temporary, 'open-computer-use.exe');
     execFileSync(go, ['build', '-mod=readonly', '-trimpath', '-buildvcs=false',
       '-ldflags', `-s -w -X main.version=${pin.version}`, '-o', output, '.'], {
       cwd: path.join(desktop, 'native', 'open-computer-use-windows'),
-      env: { ...process.env, GOOS: 'windows', GOARCH: goarch, GOWORK: 'off', CGO_ENABLED: '0', GOTOOLCHAIN: 'local', GOFLAGS: '' },
+      env: { ...process.env, GOOS: 'windows', GOARCH: goarch, GOWORK: 'off', CGO_ENABLED: '0', GOTOOLCHAIN: 'local', GOFLAGS: '',
+        GOCACHE: path.join(goHome, 'cache'), GOPATH: path.join(goHome, 'path'), GOPROXY: 'off', GOTELEMETRY: 'off' },
       stdio: 'inherit',
     });
     const actual = sha256(output);
