@@ -187,7 +187,9 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
     if (memberTeam && !await checkTeamEmailAccess(storage, String(callerEmail).trim().toLowerCase()).catch(() => false))
       throw Error('Current team access to this computer is required.');
     await assertOwner();
-    const surface = await readProjectSurface(selected);
+    const read = await readProjectSurface(selected);
+    // A localhost page runs on the source computer, not on one that only mounts its files.
+    const surface = read?.local && record.folder.role !== 'share' ? null : read;
     return {action, success:true, selected, project_id:args.project_id, project_name:record.folder.name, projects:[selected],
       ...(surface ? {project_surface:surface} : {})};
   }

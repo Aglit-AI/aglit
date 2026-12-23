@@ -1,4 +1,8 @@
+import { createHash } from 'node:crypto';
 import { open } from 'node:fs/promises';
+import { container } from 'tsyringe';
+import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
+import { EmployeeManagementService } from '../agent/employee-management-service';
 import { join } from 'node:path';
 import type { ProjectSurface } from '@aglit-ai/types';
 
@@ -12,11 +16,21 @@ const READ_TIMEOUT_MS = 500;
 
 const ENVIRONMENTS = ['dev', 'staging', 'production'] as const;
 
+/** `http://localhost:<port>/…` is a page this computer serves; Aglit carries it to people who can open the computer. */
+export function localPagePort(value: string): number | null {
+  if (!URL.canParse(value)) return null;
+  const target = new URL(value);
+  if (target.protocol !== 'http:' || !['localhost', '127.0.0.1'].includes(target.hostname) || target.username || target.password) return null;
+  const port = Number(target.port);
+  return Number.isInteger(port) && port >= 1024 && port <= 65535 ? port : null;
+}
+
 function pageUrl(value: unknown, field: string): string {
   if (typeof value !== 'string' || value.length > MAX_URL_LENGTH || !URL.canParse(value)) throw Error(`needs a ${field}`);
   const target = new URL(value);
+  if (localPagePort(value)) return target.href;
   if (target.protocol !== 'https:' || target.username || target.password) {
-    throw Error(`needs an https ${field} without credentials`);
+    throw Error(`needs an https ${field} without credentials, or http://localhost with a port`);
   }
   return target.href;
 }
@@ -64,12 +78,27 @@ async function readSurface(projectDirectory: string): Promise<ProjectSurface | n
   }
 }
 
+/** Stable per computer and folder, so each project's page gets a browser origin of its own. */
+export const localPageId = (deviceId: string, projectDirectory: string): string =>
+  createHash('sha256').update(`${deviceId}\0${projectDirectory}`).digest('hex').slice(0, 32);
+
+export const surfaceUrls = (surface: ProjectSurface): string[] =>
+  surface.environments ? Object.values(surface.environments) : [surface.url];
+
+async function withLocalPage(surface: ProjectSurface, projectDirectory: string): Promise<ProjectSurface> {
+  if (!surfaceUrls(surface).some(url => localPagePort(url) !== null)) return surface;
+  const deviceId = getLocalSessionDeviceId();
+  const assignment = await container.resolve(EmployeeManagementService).getInstalledEmployeeScope(deviceId);
+  if (!assignment) throw Error('has a localhost page, but this computer has no installed employee');
+  return { ...surface, local: { id: localPageId(deviceId, projectDirectory), deviceId, employeeId: assignment.employeeId } };
+}
+
 /** The page a project asks the Console to show beside the live device, or null when it has none. */
 export async function readProjectSurface(projectDirectory: string): Promise<ProjectSurface | null> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
-      readSurface(projectDirectory),
+      readSurface(projectDirectory).then(surface => surface && withLocalPage(surface, projectDirectory)),
       new Promise<never>((_, reject) => {
         timer = setTimeout(() => reject(Error(`did not answer within ${READ_TIMEOUT_MS} ms`)), READ_TIMEOUT_MS);
       }),

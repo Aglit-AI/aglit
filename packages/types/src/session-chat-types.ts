@@ -317,6 +317,8 @@ export interface ProjectSurface {
   url: string;
   /** The project's page per environment, when it lists them. `url` is then the first of these. */
   environments?: { dev?: string; staging?: string; production?: string };
+  /** Set when an address is this computer's own `http://localhost` page, which Aglit carries to the viewer. */
+  local?: { id: string; deviceId: string; employeeId: string };
 }
 
 export interface SessionContext {

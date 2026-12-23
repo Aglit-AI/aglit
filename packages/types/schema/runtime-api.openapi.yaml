@@ -409,6 +409,17 @@ components:
           maxProperties: 20
           additionalProperties: { type: string, maxLength: 8192 }
         bodyBase64: { type: string, maxLength: 13981016 }
+    ProjectPageRequest:
+      type: object
+      additionalProperties: false
+      required: [method, path, headers]
+      properties:
+        method: { type: string, enum: [GET, HEAD] }
+        path: { type: string, minLength: 1, maxLength: 8192 }
+        headers:
+          type: object
+          maxProperties: 20
+          additionalProperties: { type: string, maxLength: 8192 }
     PrivateSiteHttpResponse:
       type: object
       additionalProperties: false
@@ -2509,6 +2520,36 @@ paths:
         '401': { description: Authenticated encrypted endpoint channel required }
         '403': { description: Original device or workspace scope denied }
         '503': { description: Original site server unavailable }
+  /project-pages/{page_id}/request:
+    post:
+      operationId: readProjectPage
+      summary: End-to-end encrypted read of a project's own web page on its source computer
+      description: The admitted viewer channel must belong to the computer's owner or a current member of the project's team. The device reads the port from the project folder and answers only when the local server opts in.
+      tags: [Sites]
+      x-aglit-reject-unknown-query: true
+      security:
+        - twoFactor: []
+          requestSigning: []
+          endpointEncryption: []
+      parameters:
+        - { name: page_id, in: path, required: true, schema: { type: string, pattern: '^[a-f0-9]{32}$' } }
+        - { name: deviceId, in: query, required: true, schema: { type: string } }
+        - { name: employeeId, in: query, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProjectPageRequest' }
+      responses:
+        '200':
+          description: The page's answer, sealed by the same endpoint channel
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PrivateSiteHttpResponse' }
+        '400': { description: Invalid or unknown inputs }
+        '401': { description: Authenticated encrypted endpoint channel required }
+        '403': { description: Project page is not available to this account on this computer }
+        '503': { description: The project's local server did not answer }
   /customer-guest/host-vm-control:
     post:
       operationId: exchangeCustomerHostVmControl

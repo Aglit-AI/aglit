@@ -24,6 +24,7 @@ import { usesPrivateDeviceTransport } from './remote-access/private-device-trans
 import { enrolledComputerIdentity } from './computer-identity';
 import { deviceHostedSiteHost, matchRemoteBrowserRoute } from '@aglit-ai/types';
 import { configuredPrivateSites } from './sites-catalog';
+import { projectPageHostResponse } from './project-page-host';
 
 // Import Cloudflare Workers types
 import type { AnalyticsEngineDataset, KVNamespace } from '@cloudflare/workers-types';
@@ -337,6 +338,8 @@ const app = new Hono<{ Bindings: Env; Variables: Variables }>();
 
 // Sites use the existing wildcard route and the Public API service binding.
 // Preserve its real URL/auth boundary; never fall back to a DNS-selected origin.
+app.use('*', async (c, next) => projectPageHostResponse(new URL(c.req.url)) ?? next());
+
 app.use('*', async (c, next) => {
   const url = new URL(c.req.url);
   if (url.hostname !== 'sites.aglit.ai' && !url.hostname.endsWith('.sites.aglit.ai')) {
