@@ -8,8 +8,8 @@ to the game.
 
 1. Same-origin POST /auth/start creates a ten-minute in-memory attempt indexed by
    a random 32-byte cookie id. Use __Host-world, Secure, HttpOnly, Path=/,
-   SameSite=Lax, no Domain (plain cookie on HTTP loopback only). Keep the return
-   path local and fixed, e.g. /play. Generate independent verifier and state.
+   SameSite=None, Partitioned, no Domain. Dev uses world_dev with the same
+   flags on localhost. The return path is fixed at /. Generate independent verifier and state.
    Example with Node 22 and node:crypto
 
    ```js
@@ -55,6 +55,31 @@ to the game.
    cookie on logout. Aglit stays signed in. Require fresh sign-in after five
    minutes at most. Revoked, disabled or deleted accounts cannot exchange or
    renew. Existing game sessions may last until that bound.
+
+## Console and game host
+
+Run Node 22 on the host with the reviewed Staging AGLIT_TAILSCALE_DOMAIN
+and `node scripts/dev/world-login.mjs`. Point private HTTPS Serve to
+127.0.0.1:58183 only after the API is live. Dev uses --dev on localhost:8781.
+Keep 58182 private. The proxy sends only GET and /ws upgrades there, with the
+exact validated Host and server-assigned X-World-Player-Id and
+X-World-Display-Name. Use these headers for both HTTP and WebSocket identity.
+Ignore client identity in messages. No forwarded credentials or cookies.
+GET /auth/status returns null or the same two fields. Render a same-origin
+POST /auth/logout form and offer sign-in again after socket expiry.
+
+In the Staging Console allow forms, scripts, same-origin, popups and escape
+from iframe sandboxing. Keep the game on its own origin. On a click the frame
+opens a blank popup and POSTs /auth/prepare. The response sets a partitioned
+attempt cookie and returns a one-use ticket. Submit it by form POST to
+/auth/popup in that window. The popup uses a separate __Host-world_popup
+cookie with the same flags. Its callback exchanges on the host and redirects
+to /auth/done. Only the string world-finished goes to the exact game origin.
+The frame checks origin and window, then POSTs /auth/finish with its original
+cookie. Polling also works if the provider severs the opener. A 202 means
+pending, a 204 rotates or clears the frame cookie. An abandoned attempt
+expires in ten minutes. If popups or embedded cookies are blocked, use
+Open World in a new tab for a separate first-party login.
 
 ## Errors
 

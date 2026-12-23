@@ -121,7 +121,7 @@ export default defineConfig(({ mode, command }) => {
       },
       // The Worker owns these browser redirects and verifies the installation
       // origin against the incoming host. A local upstream is transport only.
-      '^/auth/providers/[a-z][a-z0-9-]{0,47}/(?:start|callback)(?:\\?|$)': {
+      '^/auth/(?:providers/[a-z][a-z0-9-]{0,47}/(?:start|callback)|game/(?:start|resume|cancel))(?:\\?|$)': {
         target: localPublicApiTarget,
         changeOrigin: !['localhost', '127.0.0.1', '[::1]'].includes(new URL(localPublicApiTarget).hostname),
         secure: false,
