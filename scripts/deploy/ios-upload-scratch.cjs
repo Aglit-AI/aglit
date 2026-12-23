@@ -97,38 +97,36 @@ function inventory(work, deadline, hashes = true) {
   }
   return rows.sort((a, b) => a.relative.localeCompare(b.relative));
 }
-// Retire only the analyzer's regenerable output after a definitive exit.
-// Preserve ambiguous successes, interrupted commands and their payloads.
-function expiredAnalyzer(r) {
+const UNFINISHED = ['upload-failed', 'cleaning', 'cleanup-deferred'];
+function recordedFailure(r) {
   const t = r?.uploadTerminal;
-  return ['upload-failed', 'cleaning', 'cleanup-deferred'].includes(r?.state)
-    && r.source?.root === path.join(os.homedir(), '.aglit-ai/pipelines/mobile-app/operator-staging/source')
-    && t?.semanticSuccess === false && t.status === 1 && t.error === false && t.signal === null
+  return UNFINISHED.includes(r?.state) && t?.semanticSuccess === false
     && Number.isSafeInteger(t.childPid) && t.childPid > 0 && hash(json(t)) === r.uploadTerminalSha256
-    && Date.parse(r.createdAt) <= Date.parse(t.observedAt)
-    && Date.parse(t.observedAt) <= Date.now() - 30 * 86400000;
+    && Date.parse(r.createdAt) <= Date.parse(t.observedAt);
 }
-function verifyAnalyzer(entries, record) {
-  const file = entries.find(e => e.type === 'file');
-  need(entries.length === 2 && entries.some(e => e.relative === '' && e.type === 'directory')
-    && file && /^DTAppAnalyzerExtractorOutput-[A-F0-9]{8}-(?:[A-F0-9]{4}-){3}[A-F0-9]{12}\.zip$/.test(file.relative)
-    && file.bytes > 0 && file.identity[4] === '1'
-    && [6, 7, 8].every(i => {
-      const ms = Number(BigInt(file.identity[i]) / 1000000n);
-      return ms >= Date.parse(record.createdAt) && ms <= Date.parse(record.uploadTerminal.observedAt);
-    }), 'preserve-unverified-staging-cache');
+// The upload tool exited with an error or was stopped, so its temporary files are
+// useless: a retry starts over. The audit record keeps the failure.
+function failedUpload(r) {
+  const t = r?.uploadTerminal;
+  return recordedFailure(r) && (t.error === true || typeof t.signal === 'string' || Number.isSafeInteger(t.status) && t.status !== 0);
+}
+// Exit zero with a logged error is ambiguous until a receipt shows Apple processed it.
+function unprovenUpload(r) {
+  const t = r?.uploadTerminal;
+  return recordedFailure(r) && t.status === 0 && t.error === false && t.signal === null;
 }
 function inspectRoot(root, deadline) {
   files.directory(root, true); const capsules = fs.readdirSync(root).filter(name => !['.admission-lock', '.collection-cursor.json'].includes(name));
   need(capsules.length < LIMIT.capsules, 'scratch-capsule-bound');
-  let pending = 0, payloadBytes = 0, auditBytes = 0, entries = 0; const resumable = [], expired = [];
+  let pending = 0, payloadBytes = 0, auditBytes = 0, entries = 0; const resumable = [], failed = [], unproven = [];
   for (const name of capsules) {
     budget(deadline); need(UUID.test(name), 'unknown-scratch-capsule'); const capsule = path.join(root, name); files.directory(capsule, true);
     let record;
     try { record = JSON.parse(files.read(path.join(capsule, 'operation.json'))?.bytes); } catch { record = null; }
     const work = path.join(capsule, 'work'), isPending = !record || record.state !== 'cleaned' || !absent(work);
     if (isPending) pending++;
-    if (expiredAnalyzer(record)) expired.push(capsule);
+    if (failedUpload(record)) failed.push(capsule);
+    if (unprovenUpload(record)) unproven.push({ capsule, record });
     if (record && ['cleaning', 'cleanup-deferred', 'upload-succeeded'].includes(record.state) && record.uploadTerminal?.semanticSuccess === true) resumable.push(capsule);
     const stack = [capsule];
     while (stack.length) {
@@ -140,7 +138,7 @@ function inspectRoot(root, deadline) {
       need(payloadBytes <= LIMIT.pendingBytes && auditBytes <= LIMIT.journalBytes, 'scratch-pending-byte-bound');
     }
   }
-  return { capsules: capsules.length, pending, payloadBytes, auditBytes, resumable, expired };
+  return { capsules: capsules.length, pending, payloadBytes, auditBytes, resumable, failed, unproven };
 }
 function lockRoot(root, deadline) {
   const lock = path.join(root, '.admission-lock');
@@ -156,12 +154,14 @@ function lockRoot(root, deadline) {
 // The Apple client can log transient 500s, retry internally, then report a
 // successful delivery. Keep the original terminal record. A separate, closed
 // TestFlight receipt must bind the delivery and processing to this exact scope.
+const externalRoot = () => path.join(os.homedir(), 'Library/Application Support/Aglit Computer Use (Staging)/Aglit AI (Staging)/pipelines/external');
+const TESTFLIGHT_STEPS = ['ios/staging', 'ios/testflight'];
 function processedUpload(receiptId, root) {
   need(UUID.test(receiptId), 'invalid-testflight-receipt');
-  const external = path.join(os.homedir(), 'Library/Application Support/Aglit Computer Use (Staging)/Aglit AI (Staging)/pipelines/external');
+  const external = externalRoot();
   const receipt = readBounded(path.join(external, 'receipts', receiptId + '.json'), 1024 ** 2);
   const r = JSON.parse(receipt.bytes), attempt = path.basename(r.attemptDirectory);
-  need(r.id === receiptId && r.kind === 'command' && r.nodeKey === 'ios/testflight' &&
+  need(r.id === receiptId && r.kind === 'command' && TESTFLIGHT_STEPS.includes(r.nodeKey) &&
     r.packageName === '@aglit-ai/mobile-app' && r.status === 'succeeded' && r.exitCode === 0 &&
     r.executionStarted === true && r.closureConfirmed === true && UUID.test(attempt) &&
     r.attemptDirectory === path.join(external, 'commands', receiptId, attempt) &&
@@ -184,12 +184,14 @@ function processedUpload(receiptId, root) {
   const delivery = one(/^Delivery UUID: ([a-f0-9-]{36})$/i);
   const evidence = one(/Upload scratch cleanup preserved: upload-not-verified; original evidence: (.+)$/);
   const processed = one(/Found processed iOS build ([\d.]+) \((\d+)\)$/);
-  const finished = one(/iOS deployment complete! Version ([\d.]+) \(build (\d+)\)$/);
+  // Production prints the finished build number; Staging prints a fixed line.
+  const finished = one(r.nodeKey === 'ios/testflight' ? /iOS deployment complete! Version ([\d.]+) \(build (\d+)\)$/
+    : /^Pipeline completed staging internal TestFlight distribution$/);
   const id = path.basename(path.dirname(evidence.match[1]));
   need(UUID.test(id) && evidence.match[1] === path.join(root, id, 'operation.json') &&
     UUID.test(delivery.match[1].toLowerCase()) && success.index < delivery.index &&
     delivery.index < evidence.index && evidence.index < processed.index && processed.index < finished.index &&
-    processed.match[1] === finished.match[1] && processed.match[2] === finished.match[2] &&
+    (r.nodeKey === 'ios/staging' || processed.match[1] === finished.match[1] && processed.match[2] === finished.match[2]) &&
     !lines.some(line => /required agreement|ERROR:\s+\[altool\.|UPLOAD FAILED/i.test(line)) &&
     !lines.slice(success.index).some(line => /\bERROR\s*:/i.test(line)), 'unconfirmed-apple-processing');
   return { id, source: r.sourceCommit, startedAt: r.startedAt, completedAt: r.completedAt,
@@ -199,13 +201,51 @@ function processedUpload(receiptId, root) {
 function verifyProcessedTerminal(record, proof) {
   const t = record.uploadTerminal;
   need(proof.id === record.id && proof.source === record.source.revision &&
-    ['upload-failed', 'cleaning', 'cleanup-deferred'].includes(record.state) &&
+    UNFINISHED.includes(record.state) &&
     t?.semanticSuccess === false && t.status === 0 && !t.error && t.signal === null &&
     Number.isSafeInteger(t.childPid) && t.childPid > 0 && hash(json(t)) === record.uploadTerminalSha256 &&
     Date.parse(proof.startedAt) <= Date.parse(record.createdAt) &&
     Date.parse(record.createdAt) <= Date.parse(t.observedAt) &&
     Date.parse(t.observedAt) <= Date.parse(proof.completedAt) &&
     (!record.appleProcessing || same(record.appleProcessing, proof)), 'unmatched-testflight-terminal');
+}
+// The receipt of the pipeline step that ran this upload, matched by source and time.
+function findProof(record, root, deadline) {
+  const directory = path.join(externalRoot(), 'receipts');
+  if (absent(directory)) return null;
+  const created = Date.parse(record.createdAt), observed = Date.parse(record.uploadTerminal.observedAt);
+  for (const name of fs.readdirSync(directory)) {
+    budget(deadline);
+    const id = name.replace(/\.json$/, ''), file = path.join(directory, name);
+    // A receipt is last written after its step ended, so older files cannot match.
+    if (!UUID.test(id) || id === name || fs.lstatSync(file).mtimeMs < observed) continue;
+    try {
+      const r = JSON.parse(readBounded(file, 1024 ** 2).bytes);
+      if (!TESTFLIGHT_STEPS.includes(r.nodeKey) || r.sourceCommit !== record.source.revision ||
+        !(Date.parse(r.startedAt) <= created && observed <= Date.parse(r.completedAt))) continue;
+      const proof = processedUpload(id, root);
+      if (proof.id === record.id) return proof;
+    } catch { /* Not proof of this upload; keep looking. */ }
+  }
+  return null;
+}
+// Close every finished upload before counting, so old records cannot block a new one.
+// Anything unproven or changed stays. Leaves half the time budget for the upload itself.
+function closeFinishedUploads(root, device, deadline) {
+  const usage = inspectRoot(root, deadline), stop = Date.now() + Math.max(0, deadline - Date.now()) / 2;
+  const close = (capsule, failed, proof) => {
+    const result = reconcileCapsule(root, capsule, device, false, stop, failed, proof);
+    console.log('iOS upload scratch', path.basename(capsule), result.disposition, result.reason);
+  };
+  for (const capsule of usage.resumable) if (Date.now() < stop) close(capsule, false);
+  for (const capsule of usage.failed) if (Date.now() < stop) close(capsule, true);
+  for (const { capsule, record } of usage.unproven) {
+    if (Date.now() >= stop) break;
+    let proof = null;
+    try { proof = findProof(record, root, stop); } catch { /* Out of time; the next upload retries. */ }
+    if (proof) close(capsule, false, proof);
+  }
+  return usage.resumable.length || usage.failed.length || usage.unproven.length ? inspectRoot(root, deadline) : usage;
 }
 function inspectTestFlight(receiptId, collect) {
   need(process.platform === 'darwin', 'native-mac-required');
@@ -227,10 +267,10 @@ function inspectTestFlight(receiptId, collect) {
       pendingBefore: usage.pending, pendingAfter: inspectRoot(root, deadline).pending };
   } finally { release(); }
 }
-function validateRecord(root, capsule, record, device, analyzerOnly, proof) {
+function validateRecord(root, capsule, record, device, failed, proof) {
   need(record?.kind === 'aglit-ios-upload-scratch-v1' && record.version === 1 && UUID.test(record.id) && capsule === path.join(root, record.id) && record.work === path.join(capsule, 'work') && same(record.device, device) && record.workIdentity && record.owner?.uid === device.uid && Number.isSafeInteger(record.owner.pid) && record.owner.pid > 0 && typeof record.owner.birth === 'string' && record.owner.birth.length < 128 && /^[a-f0-9]{40}$/.test(record.source?.revision) && /^[a-f0-9]{64}$/.test(record.helperSha256), 'original-scratch-custody-unavailable');
   if (proof) verifyProcessedTerminal(record, proof);
-  else if (analyzerOnly) need(expiredAnalyzer(record), 'preserve-unverified-staging-cache');
+  else if (failed) need(failedUpload(record), 'original-upload-failure-unavailable');
   else need(record.uploadTerminal?.semanticSuccess === true && record.uploadTerminal.status === 0 && record.uploadTerminal.error === false && record.uploadTerminal.signal === null && Number.isSafeInteger(record.uploadTerminal.childPid) && record.uploadTerminal.childPid > 0 && hash(json(record.uploadTerminal)) === record.uploadTerminalSha256, 'original-upload-success-unavailable');
 }
 function validPlan(plan, record) {
@@ -243,11 +283,11 @@ function validPlan(plan, record) {
   }
   need(bytes <= LIMIT.payloadBytes && map.get('')?.type === 'directory' && same(map.get('').identity, record.workIdentity), 'original-scratch-intent-unavailable'); return map;
 }
-function reconcileCapsule(root, capsule, device, allowOwner, deadline, analyzerOnly = false, proof) {
+function reconcileCapsule(root, capsule, device, allowOwner, deadline, failed = false, proof) {
   const file = path.join(capsule, 'operation.json'); let expected = files.read(file), record = JSON.parse(expected.bytes), deleted = 0;
   const update = fields => { const next = updateOperation(capsule, record, expected, fields); record = next.record; expected = next.expected; };
   try {
-    validateRecord(root, capsule, record, device, analyzerOnly, proof); files.directory(capsule, true);
+    validateRecord(root, capsule, record, device, failed, proof); files.directory(capsule, true);
     const allowed = /^(?:operation\.json|delete-intent\.json|completion\.json|work|deletion-[a-f0-9-]{36}\.jsonl)$/;
     const entries = fs.readdirSync(capsule); need(entries.every(name => allowed.test(name)) && entries.filter(name => name.startsWith('deletion-')).length < 8, 'unknown-scratch-capsule-entry');
     if (!absent(record.work)) need(same(dirIdent(stat(record.work)), record.workIdentity), 'original-scratch-directory-changed');
@@ -256,11 +296,9 @@ function reconcileCapsule(root, capsule, device, allowOwner, deadline, analyzerO
     if (absent(intentFile)) {
       need(!record.deletePlanSha256 && !absent(record.work), 'original-scratch-intent-unavailable');
       intent = { kind: 'aglit-ios-upload-scratch-delete-v1', version: 1, id: record.id, device, workIdentity: record.workIdentity, uploadTerminalSha256: record.uploadTerminalSha256, entries: inventory(record.work, deadline) };
-      if (analyzerOnly) verifyAnalyzer(intent.entries, record);
       intentBytes = json(intent); need(intentBytes.length <= LIMIT.intentBytes, 'scratch-intent-byte-bound'); files.exclusive(intentFile, intentBytes);
     } else { const original = readBounded(intentFile, LIMIT.intentBytes); intentBytes = original.bytes; intent = JSON.parse(intentBytes); }
     const planSha256 = hash(intentBytes), plan = validPlan(intent, record); need(!record.deletePlanSha256 || record.deletePlanSha256 === planSha256, 'original-scratch-intent-changed');
-    if (analyzerOnly) verifyAnalyzer(intent.entries, record);
     const current = inventory(record.work, deadline);
     for (const entry of current) { const original = plan.get(entry.relative); need(original && original.type === entry.type && same(original.identity, entry.identity) && (entry.type === 'directory' || original.sha256 === entry.sha256), 'scratch-intent-tree-changed'); }
     update({ state: 'cleaning', deletePlanSha256: planSha256, ...(proof ? { appleProcessing: proof } : {}) });
@@ -285,9 +323,7 @@ function reconcileCapsule(root, capsule, device, allowOwner, deadline, analyzerO
     return { disposition: 'removed', reason: 'original-owned-scratch-closed', evidence: file, deletedEntries: deleted };
   } catch (error) {
     const reason = error.scratchReason || 'scratch-cleanup-unavailable';
-    if (!analyzerOnly || record.state === 'cleaning') {
-      try { update({ state: 'cleanup-deferred', cleanupReason: reason }); } catch { /* Preserve the original record and intent. */ }
-    }
+    try { update({ state: 'cleanup-deferred', cleanupReason: reason }); } catch { /* Preserve the original record and intent. */ }
     return { disposition: 'deferred', reason, evidence: file };
   }
 }
@@ -324,16 +360,8 @@ function checkStagingUploadCapacity() {
   files.directory(home); files.directory(path.dirname(root)); files.directory(root, true);
   const release = lockRoot(root, deadline);
   try {
-    let usage = inspectRoot(root, deadline);
-    const full = () => usage.pending >= LIMIT.pending || usage.payloadBytes >= LIMIT.pendingBytes;
-    if (!full()) return;
-    const success = usage.resumable[0], candidate = success || usage.expired[0];
-    if (candidate) {
-      const result = reconcileCapsule(root, candidate, machine(home, deadline), false, deadline, !success);
-      console.log('Staging scratch preflight', result.disposition, result.reason);
-      usage = inspectRoot(root, deadline);
-    }
-    need(!full(), 'ios-upload-scratch-admission-scratch-pending-capacity');
+    const usage = closeFinishedUploads(root, machine(home, deadline), deadline);
+    need(usage.pending < LIMIT.pending && usage.payloadBytes < LIMIT.pendingBytes, 'ios-upload-scratch-admission-scratch-pending-capacity');
   } finally { release(); }
 }
 async function prepareUploadScratch({ sourceRoot }) {
@@ -346,8 +374,7 @@ async function prepareUploadScratch({ sourceRoot }) {
     const revision = capture('git', ['-C', sourceRoot, '-c', 'core.fsmonitor=false', '-c', 'credential.interactive=false', 'rev-parse', 'HEAD'], deadline, 16384).trim(); need(/^[a-f0-9]{40}$/.test(revision), 'original-upload-source-unavailable');
     const device = machine(home, deadline), releaseRoot = path.join(home, '.aglit-ai/pipelines/release-artifacts'); files.canonical(releaseRoot); fs.mkdirSync(releaseRoot, { recursive: true, mode: 0o700 }); files.directory(releaseRoot);
     const root = path.join(releaseRoot, '.ios-upload-scratch'); await files.privateDirectory(root); release = lockRoot(root, deadline);
-    let usage = inspectRoot(root, deadline);
-    if (usage.resumable.length) { reconcileCapsule(root, usage.resumable[0], device, false, deadline); usage = inspectRoot(root, deadline); }
+    const usage = closeFinishedUploads(root, device, deadline);
     need(usage.pending < LIMIT.pending && usage.payloadBytes < LIMIT.pendingBytes, 'scratch-pending-capacity');
     const id = crypto.randomUUID(), capsule = path.join(root, id), work = path.join(capsule, 'work'); files.exclusiveDirectory(capsule);
     const ownerRow = processRows(deadline).get(process.pid); need(ownerRow.uid === process.getuid(), 'original-upload-owner-unavailable');
