@@ -4844,10 +4844,12 @@ export class TaskExecutionService {
       )
       .sort((a, b) => b.updatedAt - a.updatedAt)[0];
     if (!run) return null;
-    const task = await this.taskService.getTask(run.taskId);
+    // The execution lookup returns null for a saved task whose definition is no longer
+    // runnable. Pausing needs only the record, so that task can still be stopped.
+    const task = await this.taskService.getTaskForLifecycle(run.taskId);
     if (!task) {
-      // A task moved to another computer can leave its queued run here. Nothing can resume
-      // that run, so an explicit chat stop cancels it instead of leaving the chat "queued".
+      // Nothing can resume a run whose task record is gone, so an explicit chat stop
+      // cancels it instead of leaving the chat "queued".
       if (
         options.cancelRunIfTaskMissing &&
         (await cancelOrphanedDurableTaskRun(this.durableRuntime, run.taskId, run.id, this.leaseOwnerId))
