@@ -16,7 +16,7 @@ export interface GoogleAnalyticsEventsEnv {
   GA_MEASUREMENT_PROTOCOL_SECRET?: string;
 }
 
-export type ServerFunnelEvent = 'sign_up' | 'computer_signed_in' | 'computer_registered' | 'setup_email';
+export type ServerFunnelEvent = 'sign_up' | 'computer_signed_in' | 'computer_registered';
 type FunnelParams = Record<string, string | boolean>;
 
 // Who ran `aglit init` on a newly registered computer, so installs that came from
