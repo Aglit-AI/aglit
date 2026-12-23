@@ -52,7 +52,9 @@ const getClientMessageId = (message: SessionMessage): string | null => {
   const withClientId = message as SessionMessage & {
     [CLIENT_MESSAGE_ID_KEY]?: string;
   };
-  const clientMessageId = withClientId[CLIENT_MESSAGE_ID_KEY];
+  // Local sends carry only the official field; the hidden key exists on older rows. Reading
+  // just the hidden key made removal of a refused message a silent no-op here.
+  const clientMessageId = message.clientMessageId || withClientId[CLIENT_MESSAGE_ID_KEY];
   return typeof clientMessageId === 'string' && clientMessageId.length > 0 ? clientMessageId : null;
 };
 
