@@ -73,6 +73,15 @@ const normalizeRedirectUrl = (
       ? new URL(parsed.pathname === '/pipeline' ? '/' : parsed.pathname, parsed.origin).href
       : null;
   }
+  // The Dev API checks the human session here. Never post it to the game
+  // or rewrite this exact resume route to the Console.
+  if (parsed.pathname === '/auth/game/resume') {
+    const q = parsed.searchParams;
+    return DOMAIN_NAME === 'dev.aglit.ai' && parsed.origin === 'https://dev.aglit.ai' &&
+      !parsed.hash && Array.from(q).length === 3 && q.get('target') === 'world' &&
+      /^[A-Za-z0-9_-]{43}$/.test(q.get('state') || '') &&
+      /^[a-f0-9]{64}$/.test(q.get('challenge') || '') ? parsed.href : null;
+  }
   // Sites authenticates with a separate host-only cookie and challenge flow.
   // Its gateway validates these inputs; never rewrite it to the console.
   if (normalized === `sites.${DOMAIN_NAME}`) {

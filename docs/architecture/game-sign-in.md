@@ -32,11 +32,12 @@ only trusted services may use that host. A cookie prefix cannot isolate ports.
    Accept: application/json returns `{"location":"https://dev.aglit.ai/..."}`
    for top-level navigation under the game's form policy. Otherwise expect 303.
    No caller chooses a URL. The challenge is SHA-256 hex of the base64url verifier.
-2. Google and Apple use /auth/providers/{provider}/start with return_to set to
-   the encoded relative /auth/game/resume?target=world&state=STATE&challenge=HASH.
-   Email uses /auth/game/start with the same parameters, which reuses a session
-   or links to Aglit login and registration. Choose the six-digit email option
-   there. The game never receives an email code or asks for a computer.
+2. Use https://dev.aglit.ai/?login=1 with provider=google or provider=apple,
+   or gameEmail=1 for email. Set redirectTo to the encoded absolute URL
+   https://dev.aglit.ai/auth/game/resume?target=world&state=STATE&challenge=HASH.
+   Aglit reuses the existing session or opens its own login and registration.
+   The game never receives an email code or asks for a computer. The generic
+   /auth/game/start entry also accepts the three resume parameters.
 3. Aglit returns 303 to the configured callback with state and code, or state
    and error=access_denied from /auth/game/cancel or a signed-out resume.
    The callback checks the state against the cookie, consumes the attempt

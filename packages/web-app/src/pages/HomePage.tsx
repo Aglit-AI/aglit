@@ -808,7 +808,8 @@ function MarketingHomePage() {
     if (params.get('login') !== '1') return;
     if (!provider) {
       setIsLoginDialogOpen(true);
-      setIsLoginDialogEmailMode(false);
+      setIsLoginDialogEmailMode(params.get('gameEmail') === '1' &&
+        pendingPostLoginRedirect?.startsWith('https://dev.aglit.ai/auth/game/resume?') === true);
       return;
     }
     if (provider !== 'google' && provider !== 'apple' && provider !== 'facebook' && provider !== 'x') return;
@@ -1278,12 +1279,21 @@ function MarketingHomePage() {
 
   const cancelLoginDialog = useCallback(() => {
     closeLoginDialog();
+    if (pendingPostLoginRedirect?.startsWith('https://dev.aglit.ai/auth/game/resume?') &&
+        window.location.origin === 'https://dev.aglit.ai') {
+      const cancel = new URL(pendingPostLoginRedirect);
+      cancel.pathname = '/auth/game/cancel';
+      writeStoredPostLoginRedirect(null);
+      setPendingPostLoginRedirect(null);
+      window.location.assign(cancel.href);
+      return;
+    }
     if (isInvitationLogin) {
       writeStoredPostLoginRedirect(null);
       setPendingPostLoginRedirect(null);
     }
     if (isSignInPage) navigate('/', { replace: true });
-  }, [closeLoginDialog, isInvitationLogin, isSignInPage, navigate]);
+  }, [closeLoginDialog, isInvitationLogin, isSignInPage, navigate, pendingPostLoginRedirect]);
 
   const loginModalRef = useRef<HTMLDialogElement>(null);
   useEffect(() => {
