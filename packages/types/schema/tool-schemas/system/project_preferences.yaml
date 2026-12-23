@@ -83,6 +83,13 @@ $defs:
     properties:
       title: {type: string}
       url: {type: string}
+      environments:
+        type: object
+        additionalProperties: false
+        properties:
+          dev: {type: string}
+          staging: {type: string}
+          production: {type: string}
   P1SystemProjectPreferencesOutput:
     type: object
     additionalProperties: false

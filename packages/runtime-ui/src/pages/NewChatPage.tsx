@@ -5114,6 +5114,11 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
   const projectSurfaceCovered = showConversationTextOnly || companionPaneVisible || Boolean(fullscreenLiveStreamId || avatarMonitorTarget) ||
     employeeConnectionPending && Boolean(pairingRequired || remoteBootstrapError);
   const projectSurfaceShown = Boolean(projectSurface) && streamPaneView === 'project' && !projectSurfaceCovered;
+  const [projectExpandedUrl, setProjectExpandedUrl] = React.useState<string | null>(null);
+  const setProjectExpanded = React.useCallback((expanded: boolean) => {
+    setProjectExpandedUrl(expanded ? projectSurface?.url ?? null : null);
+  }, [projectSurface?.url]);
+  const projectSurfaceExpanded = projectSurfaceShown && projectExpandedUrl === projectSurface?.url;
   const showDesktopLauncher = Boolean(deferSelfPreview && !rightChatPanelOpen &&
     !participantPrimaryStream && !fullscreenLiveStreamId && !employeeConnectionPending && !companionPaneVisible);
   const hasVisibleStreamSurface =
@@ -5327,7 +5332,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
       hasConversation={Boolean(activeChatSessionId)}
       remoteDesktop={isRemoteLaunchedDesktopView}
       remoteDisplay={Boolean(vmDisplayVisible && isRemoteLaunchedDesktopView)}
-      fullscreen={Boolean(fullscreenLiveStreamId)}
+      fullscreen={Boolean(fullscreenLiveStreamId) || projectSurfaceExpanded}
       projects={isProjectsPage}
       usesWindowsDragRegions={usesWindowsDragRegions}
       overlay={streamAudit && streamAudit.deviceId === selectedLiveStreamDeviceId ? (
@@ -5340,7 +5345,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
           onClose={() => setStreamAudit(null)}
         />
       ) : null}
-      header={isProjectsPage || (!isRemoteLaunchedDesktopView && !fullscreenLiveStreamId) ? (
+      header={isProjectsPage || (!isRemoteLaunchedDesktopView && !fullscreenLiveStreamId && !projectSurfaceExpanded) ? (
           <EmployeePageHeader
             selector={null}
             recentChatDeviceId={runtimeDeviceId}
@@ -5435,11 +5440,11 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
           ) : (
             <ChatDesktopFrame
               dim={!isElectronDesktopContext() && !isMobileEmbeddedNewChat && !isMobileNativeRuntimeView() &&
-                !isRemoteLaunchedDesktopView && !fullscreenLiveStreamId}
+                !isRemoteLaunchedDesktopView && !fullscreenLiveStreamId && !projectSurfaceExpanded}
               native={isMobileNativeRuntimeView()}
               rightChatPanelOpen={rightChatPanelOpen}
               showConversationTextOnly={showConversationTextOnly}
-              fullscreen={Boolean(fullscreenLiveStreamId)}
+              fullscreen={Boolean(fullscreenLiveStreamId) || projectSurfaceExpanded}
               hasVisibleStreamSurface={hasVisibleStreamSurface}
               embeddedLiveStreamExpanded={embeddedLiveStreamExpanded}
               remoteDisplay={Boolean(vmDisplayVisible && isRemoteLaunchedDesktopView)}
@@ -5533,7 +5538,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                   <div
                     className={projectSurfaceCovered ? 'hidden' : projectSurfaceShown
                       // The phone's message box is fixed over the bottom of the stage; end the page above it.
-                      ? `absolute inset-0 z-[15] flex flex-col bg-[#000] ${showNewChatComposer ? '[html[data-aglit-mobile-layout=true]_&]:pb-[9.25rem]' : ''}`
+                      ? `absolute inset-0 z-[15] flex flex-col bg-[#000] ${showNewChatComposer && !projectSurfaceExpanded ? '[html[data-aglit-mobile-layout=true]_&]:pb-[9.25rem]' : ''}`
                       // Phones keep the stream's own buttons at the top left.
                       : 'pointer-events-none absolute left-0 top-0 z-[15] [html[data-aglit-mobile-layout=true]_&]:left-auto [html[data-aglit-mobile-layout=true]_&]:right-0'}
                   >
@@ -5542,6 +5547,8 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                       surface={projectSurface}
                       view={projectSurfaceCovered ? 'device' : streamPaneView}
                       onViewChange={setStreamPaneView}
+                      expanded={projectSurfaceExpanded}
+                      onExpandedChange={setProjectExpanded}
                       floating
                     />
                   </div>
@@ -5636,7 +5643,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                   </StreamToolbarContext.Provider>
                   )}
                 </div>
-                {showStreamChatWorkspaceActions && !employeeConnectionPending ? (
+                {showStreamChatWorkspaceActions && !employeeConnectionPending && !projectSurfaceExpanded ? (
                   <div ref={setStreamToolbar} data-stream-toolbar=""
                     className="pointer-events-none absolute inset-x-2 top-2 z-[60] flex flex-wrap items-start justify-end gap-1.5 [html[data-aglit-mobile-layout=true]_&]:hidden"
                   >

@@ -10,21 +10,42 @@ const MAX_URL_LENGTH = 2_048;
 // A synced project can sit on a network mount that stopped answering. Opening the chat must not wait for it.
 const READ_TIMEOUT_MS = 500;
 
+const ENVIRONMENTS = ['dev', 'staging', 'production'] as const;
+
+function pageUrl(value: unknown, field: string): string {
+  if (typeof value !== 'string' || value.length > MAX_URL_LENGTH || !URL.canParse(value)) throw Error(`needs a ${field}`);
+  const target = new URL(value);
+  if (target.protocol !== 'https:' || target.username || target.password) {
+    throw Error(`needs an https ${field} without credentials`);
+  }
+  return target.href;
+}
+
+function refuseUnknown(fields: Record<string, unknown>, where = ''): void {
+  const extra = Object.keys(fields);
+  if (extra.length) throw Error(`has unknown fields${where}: ${extra.join(', ')}`);
+}
+
+/** A project gives one `url`, or its page per environment. */
 export function parseProjectSurface(source: string): ProjectSurface {
   const config: unknown = JSON.parse(source);
   if (!config || typeof config !== 'object' || Array.isArray(config)) throw Error('must be a JSON object');
-  const { title, url, ...unknown } = config as Record<string, unknown>;
-  const extra = Object.keys(unknown);
-  if (extra.length) throw Error(`has unknown fields: ${extra.join(', ')}`);
+  const { title, url, environments, ...unknown } = config as Record<string, unknown>;
+  refuseUnknown(unknown);
   if (typeof title !== 'string' || !title.trim() || title.length > MAX_TITLE_LENGTH || /[\u0000-\u001f\u007f]/.test(title)) {
     throw Error(`needs a title of at most ${MAX_TITLE_LENGTH} characters`);
   }
-  if (typeof url !== 'string' || url.length > MAX_URL_LENGTH || !URL.canParse(url)) throw Error('needs a url');
-  const target = new URL(url);
-  if (target.protocol !== 'https:' || target.username || target.password) {
-    throw Error('needs an https url without credentials');
-  }
-  return { title: title.trim(), url: target.href };
+  if (environments === undefined) return { title: title.trim(), url: pageUrl(url, 'url') };
+  if (url !== undefined) throw Error('needs either url or environments, not both');
+  if (!environments || typeof environments !== 'object' || Array.isArray(environments)) throw Error('needs environments as an object');
+  const { dev, staging, production, ...others } = environments as Record<string, unknown>;
+  refuseUnknown(others, ' in environments');
+  const given = { dev, staging, production };
+  const pages: NonNullable<ProjectSurface['environments']> = {};
+  for (const name of ENVIRONMENTS) if (given[name] !== undefined) pages[name] = pageUrl(given[name], `${name} url`);
+  const first = pages.dev ?? pages.staging ?? pages.production;
+  if (!first) throw Error('needs at least one environment');
+  return { title: title.trim(), url: first, environments: pages };
 }
 
 async function readSurface(projectDirectory: string): Promise<ProjectSurface | null> {
