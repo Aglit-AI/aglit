@@ -6,6 +6,11 @@ const vm=guest?null:spawn('./boot',[],{stdio:['pipe','pipe','inherit']})
 const input=guest?process.stdin:vm.stdout, output=guest?process.stdout:vm.stdin
 const sockets=new Map()
 let child,id=0,pending='',last=Date.now()
+// Character replies. The game has no network: it may open a few streams over this line, and the host joins each one to the
+// reply service on its own loopback address and to nothing else. Without the host's token file there are no replies.
+const REPLY_GUEST=8790, REPLY_HOST=58190, FIRST_REPLY=1e12, REPLIES=4
+const token=()=>{try{const t=fs.readFileSync('reply-token','utf8').trim();return /^[a-f0-9]{48}$/.test(t)?t:''}catch{return ''}}
+let voice={},started=false
 function log(line){
   if(guest)return output.write('!'+line+'\n')
   if(fs.existsSync('events')&&fs.statSync('events').size>524288)fs.renameSync('events','events.old')
@@ -13,10 +18,11 @@ function log(line){
 }
 function start(){
   child=spawn('/usr/bin/node',['--max-old-space-size=160','server/index.mjs'],{
-    cwd:'/game',uid:1001,gid:1001,env:{PORT:'8080'},stdio:'ignore'})
+    cwd:'/game',uid:1001,gid:1001,env:{PORT:'8080',...voice},stdio:'ignore'})
   log('game '+child.pid)
   child.once('exit',(code,sig)=>{log('exit '+(sig||code));setTimeout(start,750)})
 }
+function begin(){if(!started){started=true;start()}}
 // One turn per ready socket. A blocked destination holds at most WINDOW
 // unacknowledged bytes, without stopping unrelated streams on the serial link.
 const WINDOW=65536, FRAME=8192, ready=new Set()
@@ -48,6 +54,7 @@ function wake(stream){
     schedule()
   }
 }
+const replies=()=>[...sockets.keys()].filter(k=>Number(k)>=FIRST_REPLY).length
 function attach(key,s){
   const stream={key,s,credit:WINDOW}
   sockets.set(key,stream)
@@ -59,7 +66,15 @@ function attach(key,s){
   s.on('readable',()=>wake(stream))
 }
 if(guest){
-  start()
+  let next=FIRST_REPLY
+  net.createServer(s=>{
+    if(replies()>=REPLIES)return s.destroy()
+    const key=String(next++)
+    output.write(key+':+\n')
+    attach(key,s)
+  }).listen(REPLY_GUEST,'127.0.0.1')
+  log('hello')
+  setTimeout(begin,2000)                                     // an older host does not answer
   setInterval(()=>{
     log('pulse')
     try {
@@ -92,10 +107,21 @@ input.on('data',data=>{
   for(const line of lines){
     if(guest&&line==='kill-game'){child.kill('SIGKILL');continue}
     if(!guest&&line==='!pulse'){last=Date.now();continue}
+    if(!guest&&line==='!hello'){output.write('voice '+token()+'\n');continue}
+    if(guest&&line.startsWith('voice ')){
+      if(!started&&line.length===54)voice={AGLIT_VOICE_URL:'http://127.0.0.1:'+REPLY_GUEST,AGLIT_VOICE_TOKEN:line.slice(6)}
+      begin()
+      continue
+    }
     const match=/^(\d+):(.*)$/.exec(line)
     if(!match){if(!guest)log(line);continue}
     const [,key,value]=match
     if(guest&&value==='+'){attach(key,net.connect(8080,'127.0.0.1'));continue}
+    if(!guest&&value==='+'){
+      if(Number(key)>=FIRST_REPLY&&!sockets.has(key)&&replies()<REPLIES&&token())attach(key,net.connect(REPLY_HOST,'127.0.0.1'))
+      else output.write(key+':-\n')
+      continue
+    }
     const stream=sockets.get(key)
     if(!stream)continue
     const {s}=stream
