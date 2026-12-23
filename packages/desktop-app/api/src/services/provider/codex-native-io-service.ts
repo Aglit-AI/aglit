@@ -266,11 +266,11 @@ export class CodexNativeIoService implements NativeIoBackend {
         executable: realpath(row.command),
         startedAtMs: sampledAtMs - row.elapsedSeconds! * 1000,
       }));
-      // Map each owned terminal to exactly one helper child: same shell executable and
-      // started within the dispatch window. Any ambiguity (two shells of one binary
-      // started together) holds both; a shell with its own children is never released.
-      const matchesByShell = new Map<number, string[]>();
-      const shellByOutput = new Map<string, (typeof shells)[number]>();
+      // Match each owned terminal to the helper children that can be its shell: same
+      // executable, started within the dispatch window. A shell with its own children
+      // is never released.
+      const candidatesByOutput = new Map<string, number[]>();
+      const outputsByShell = new Map<number, string[]>();
       for (const [processId, output] of this.outputs) {
         if (!output.terminalCommand || output.startedAtMs === undefined) return null;
         if (!['bash', 'zsh', 'sh', 'fish', 'dash', 'ksh', 'csh', 'tcsh'].includes(path.basename(output.terminalCommand))) return null;
@@ -279,20 +279,34 @@ export class CodexNativeIoService implements NativeIoBackend {
         const candidates = shells.filter(shell => shell.executable === executable &&
           shell.startedAtMs >= output.startedAtMs! - 2_000 &&
           shell.startedAtMs <= output.startedAtMs! + 15_000);
-        for (const shell of candidates) {
-          matchesByShell.set(shell.pid, [...(matchesByShell.get(shell.pid) ?? []), processId]);
-        }
-        if (candidates.length === 1) shellByOutput.set(processId, candidates[0]);
+        candidatesByOutput.set(processId, candidates.map(shell => shell.pid));
+        for (const shell of candidates)
+          outputsByShell.set(shell.pid, [...(outputsByShell.get(shell.pid) ?? []), processId]);
       }
-      // Opaque terminal IDs have no OS PID receipt. Require a complete bijection:
-      // an unmatched exec-replaced terminal or non-TTY job must not stand in for another shell.
-      if (shellByOutput.size !== this.outputs.size || shells.some(shell =>
-        (matchesByShell.get(shell.pid) ?? []).length !== 1)) return null;
+      // Opaque terminal IDs have no OS PID receipt. An unmatched exec-replaced terminal or
+      // non-TTY job must not stand in for another shell, so every one of them needs a match.
+      if ([...candidatesByOutput.values()].some(pids => pids.length === 0) ||
+          shells.some(shell => !outputsByShell.has(shell.pid))) return null;
+      // Terminals reopened together after an app restart match each other's shells. Which one
+      // is which does not matter when the group has as many terminals as shells and none of
+      // those shells has a child: every terminal in it is idle. Otherwise hold that group
+      // only. Holding every terminal instead kept all idle shells until the app restarted
+      // (2026-12-22: 0 of 17 released, 16 of them idle).
       const releasable = new Set<string>();
-      for (const [processId, shell] of shellByOutput) {
-        if ((matchesByShell.get(shell.pid) ?? []).length !== 1) continue;
-        if (parents.has(shell.pid)) continue;
-        releasable.add(processId);
+      const grouped = new Set<string>();
+      for (const first of candidatesByOutput.keys()) {
+        if (grouped.has(first)) continue;
+        const groupOutputs = new Set([first]);
+        const groupShells = new Set<number>();
+        for (const processId of groupOutputs) {
+          for (const pid of candidatesByOutput.get(processId)!) {
+            groupShells.add(pid);
+            for (const other of outputsByShell.get(pid)!) groupOutputs.add(other);
+          }
+        }
+        for (const processId of groupOutputs) grouped.add(processId);
+        if (groupOutputs.size !== groupShells.size || [...groupShells].some(pid => parents.has(pid))) continue;
+        for (const processId of groupOutputs) releasable.add(processId);
       }
       if (!available() || releasable.size === 0) return null;
       return { canRelease: terminal => {
