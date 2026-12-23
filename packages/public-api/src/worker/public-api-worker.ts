@@ -7,6 +7,7 @@ import { getAppBaseUrl } from './remote-access/http-security';
 import { isLoopbackHostname, loadStaticChatTemplate } from './remote-access/static-shell';
 import { desktopOAuthCallbackTarget } from '../../../host-setup-shared/src/contracts/desktop-oauth-callback.cjs';
 import type { MobileBillingEnv } from './mobile-subscription-service';
+import { gameSignIn } from './game-sign-in';
 import { handlePrivateSites, normalizeSitesLoginCookies } from './sites-integration';
 import { isSitesHostname } from './sites-catalog';
 import { teamManagementApp } from './team-management-worker';
@@ -221,7 +222,7 @@ const userManagementApiRoutes = [...userManagementApp.routes, ...userManagementA
 const SECURITY_HEADERS: Record<string, string> = {
   'Strict-Transport-Security': 'max-age=31536000; includeSubDomains; preload',
   'Content-Security-Policy':
-    "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline' blob: https://accounts.google.com https://apis.google.com https://appleid.cdn-apple.com https://static.cloudflareinsights.com https://www.googletagmanager.com; connect-src 'self' blob: https://console.aglit.ai https://api.github.com https://accounts.google.com https://oauth2.googleapis.com https://www.googleapis.com https://appleid.apple.com https://cloudflareinsights.com https://www.google-analytics.com https://region1.google-analytics.com https://analytics.google.com https://region1.analytics.google.com https://stats.g.doubleclick.net https://www.googletagmanager.com https://*.aglit.ai https://*.trycloudflare.com wss://*.aglit.ai wss://*.trycloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https: aglit-ai: https://lh3.googleusercontent.com https://lh4.googleusercontent.com https://lh5.googleusercontent.com https://lh6.googleusercontent.com https://www.google-analytics.com; media-src 'self' data: blob: https: aglit-ai:; frame-src 'self' https://accounts.google.com https://appleid.apple.com https://*.aglit.ai https://*.trycloudflare.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com https://appleid.apple.com https://*.aglit.ai https://*.trycloudflare.com; object-src 'none'; upgrade-insecure-requests",
+    "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline' blob: https://accounts.google.com https://apis.google.com https://appleid.cdn-apple.com https://static.cloudflareinsights.com https://www.googletagmanager.com; connect-src 'self' blob: https://console.aglit.ai https://api.github.com https://accounts.google.com https://oauth2.googleapis.com https://www.googleapis.com https://appleid.apple.com https://cloudflareinsights.com https://www.google-analytics.com https://region1.google-analytics.com https://analytics.google.com https://region1.analytics.google.com https://stats.g.doubleclick.net https://www.googletagmanager.com https://*.aglit.ai https://*.trycloudflare.com wss://*.aglit.ai wss://*.trycloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https: aglit-ai: https://lh3.googleusercontent.com https://lh4.googleusercontent.com https://lh5.googleusercontent.com https://lh6.googleusercontent.com https://www.google-analytics.com; media-src 'self' data: blob: https: aglit-ai:; frame-src 'self' https:; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com https://appleid.apple.com https://*.aglit.ai https://*.trycloudflare.com; object-src 'none'; upgrade-insecure-requests",
   'Referrer-Policy': 'strict-origin-when-cross-origin',
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',
@@ -613,6 +614,9 @@ const isAllowedCorsOrigin = (origin: string | undefined, env: Env): origin is st
 
 app.use('*', localKvUsageMiddleware('public-api'));
 app.use('*', requestKvMiddleware());
+
+// The game receives no management or device routes, even on malformed input.
+app.use('/auth/game/*', c => gameSignIn(c.req.raw, c.env));
 
 // Site authentication precedes CORS, assets, remote fallbacks and all device tunnels.
 app.use('*', async (c, next) => {

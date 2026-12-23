@@ -1,5 +1,6 @@
 import { DevSwarmReviewError, readDevSwarmReview } from './dev-swarm-review';
 import { isWikiPagePath, readProjectWiki } from './project-wiki';
+import { readProjectSurface } from './project-surface';
 import { dashboardRefreshStatus, explicitDashboardRefresh, listProjectDashboardLinks, refreshProjectDashboard } from './project-dashboard';
 import { getReviewFeedbackDraft, recordReviewPublication } from './dev-swarm-publication';
 import { inspectDevSwarmCheckout, mergeDevSwarmRange, rebuildDevRuntime, stressTestDevSwarm, syncDevSwarmCheckout } from './dev-swarm-checkout';
@@ -186,7 +187,9 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
     if (memberTeam && !await checkTeamEmailAccess(storage, String(callerEmail).trim().toLowerCase()).catch(() => false))
       throw Error('Current team access to this computer is required.');
     await assertOwner();
-    return {action, success:true, selected, project_id:args.project_id, project_name:record.folder.name, projects:[selected]};
+    const surface = await readProjectSurface(selected);
+    return {action, success:true, selected, project_id:args.project_id, project_name:record.folder.name, projects:[selected],
+      ...(surface ? {project_surface:surface} : {})};
   }
   if (incidentAction && byProjectId) {
     if (!isOwner) throw Error('Only the computer owner can read project incidents.');
@@ -497,8 +500,14 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
     return { action, success: true, projects: [], project_wiki };
   }
   if (action === 'get_team_projects') {
+    // Only local checkouts are read here. A mounted project returns its page when it is opened.
+    const localPaths = new Set(folders.filter(folder => folder.role === 'share').map(folder => folder.local_path));
+    const listedProjects = await Promise.all(teamProjects.map(async project => {
+      const surface = project.enabled && localPaths.has(project.path) ? await readProjectSurface(project.path) : null;
+      return surface ? {...project, surface} : project;
+    }));
     await assertOwner();
-    return {action,success:true,projects:[],team_projects:teamProjects,sync_unavailable:syncUnavailable,
+    return {action,success:true,projects:[],team_projects:listedProjects,sync_unavailable:syncUnavailable,
       ...(isOwner && syncUnavailable && syncError ? {sync_error:syncError} : {})};
   }
   if(action==='remove_project'){

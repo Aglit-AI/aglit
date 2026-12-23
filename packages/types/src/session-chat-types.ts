@@ -310,8 +310,17 @@ export interface SessionModelUsage {
   models: string[];
 }
 
+/** A page a project commits in `.aglit/surface.json` to show beside the live device. */
+export interface ProjectSurface {
+  title: string;
+  /** HTTPS page shown in an iframe. A display destination only: it grants no access. */
+  url: string;
+}
+
 export interface SessionContext {
   usage?: SessionModelUsage;
+  /** The project's own page, or null when the project has none. */
+  projectSurface?: ProjectSurface | null;
   /** Folder name for the saved project binding, or null when no project was selected. */
   projectFolderName?: string | null;
   /** The initial messages and latest tool preview were read together. */

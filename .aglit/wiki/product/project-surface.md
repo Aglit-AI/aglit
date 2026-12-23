@@ -1,0 +1,34 @@
+---
+type: feature
+title: Project surface
+description: Show a project's own page beside the live device, and switch between Project and Device.
+tags: [projects, screen]
+---
+
+A project can have two things to look at. **Device** is the shared computer: one screen that everyone watching sees, streamed as video. **Project** is the product itself: its page runs in your own browser, at full quality, and each person has their own copy.
+
+Add `.aglit/surface.json` to the project folder:
+
+```json
+{
+  "title": "Aglit World",
+  "url": "https://example.com/play/"
+}
+```
+
+Select the project on the Console's main screen, or open the computer view of a chat that uses it. A **Project / Device** switch appears at the top of the picture. An open chat shows its own project's page. It starts on Project and remembers your last choice in that browser. Switching to Device leaves the page loaded, so a game or a half-filled form is still there when you come back. Projects without the file look the same as before.
+
+## Rules
+
+- Both fields are required, and other fields are refused. The title has at most 80 characters.
+- The URL must use HTTPS and cannot contain credentials. The site must allow itself to be framed.
+- Aglit does not host the page. Publish it with the project's own Pipeline, or point the URL at a server your team can reach.
+- The URL is only an address. It gives the page no access to the chat, the device or your Aglit account, and it gives viewers no access to the page if the page needs its own sign-in.
+- The page may use sound, full screen, game controllers and mouse capture. It cannot use the camera or microphone, or move the Console to another address.
+- The file is read from the project folder when the project is listed or opened, and when a chat loads. Reload the Console after changing it. If the file is wrong, the switch does not appear and the computer's log says why.
+
+## Related
+
+- [The screen](screen.md)
+- [Projects](projects.md)
+- [Project dashboard definitions](project-dashboards.md)
