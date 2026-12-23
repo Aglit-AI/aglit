@@ -19,6 +19,7 @@ import { readEnrolledAccountDevices } from '../remote/personal-device-enrollment
 import { currentEnrollmentTeam } from '../remote/team-enrollment-trust';
 import { readRemoteDeviceIdentity } from '../remote/remote-device-identity';
 import { needsProjectPairing } from './project-smb-mounts';
+import { noteProviderSync, serveProviderSyncDemand } from '../provider/provider-sync-demand';
 import type { ProjectShareRegistry, FolderSyncScope, FolderSyncRecord } from './project-share-registry.cjs';
 
 type Group = RuntimeApi.AccountFolderGroup;
@@ -646,7 +647,8 @@ export class AccountFolderSync {
   private syncProviderCatalogs(emptyLeases: Map<string, number>) {
     return currentModelOwner(this.storage)
       .then(owner => userModelConnections(this.storage, owner.email))
-      .then(service => service.syncPeerCatalogs(emptyLeases));
+      .then(service => service.syncPeerCatalogs(emptyLeases))
+      .then(() => noteProviderSync(true), error => { noteProviderSync(false); throw error; });
   }
   start() {
     if (this.stopSync) return;
@@ -659,10 +661,9 @@ export class AccountFolderSync {
     let discoveryTimer: ReturnType<typeof setTimeout> | undefined;
     let convergenceTimer: ReturnType<typeof setTimeout> | undefined;
     let fallback: ReturnType<typeof setInterval> | undefined;
-    let grantRenewal: ReturnType<typeof setInterval> | undefined;
     let driveWatch: FSWatcher | undefined;
     const refreshTimers = new Set<ReturnType<typeof setTimeout>>();
-    const coalesce = (refresh: () => Promise<unknown>) => {
+    const coalesce = (refresh: () => Promise<unknown>, retries = true) => {
       let running = false;
       let pending = false;
       let failures = 0;
@@ -695,32 +696,26 @@ export class AccountFolderSync {
                 failures = 0;
                 foldersRevision = undefined;
                 providersRevision = undefined;
-                clearInterval(grantRenewal);
-                grantRenewal = undefined;
                 startFallback();
                 if (pending) continue;
                 break;
               }
               failures = Math.min(failures + 1, 5);
               // A revision invalidates a read; it does not acknowledge a failed read.
-              defer(Math.min(ACCOUNT_FALLBACK_MS, RETRY_BASE_MS * 2 ** (failures - 1)) + Math.floor(Math.random() * 5_000));
+              // Provider leases renew when a model is next listed or used, so an
+              // unreachable computer is not asked again on a clock.
+              if (retries) defer(Math.min(ACCOUNT_FALLBACK_MS, RETRY_BASE_MS * 2 ** (failures - 1)) + Math.floor(Math.random() * 5_000));
               break;
             }
           }
           running = false;
         })();
       };
-      // Stream rotation sends the same ready frame to the entire fleet. Keep
-      // one repair read for missed peers, spread across a minute. An active
-      // read or retry already covers it. New revisions still run immediately.
-      const reconnect = () => {
-        if (!running) defer(5_000 + Math.floor(Math.random() * 60_000));
-      };
-      return { request, reconnect };
+      return { request };
     };
-    const { request: refreshFolders, reconnect: recheckFolders } = coalesce(() => this.reconcile());
-    const { request: refreshProviders, reconnect: recheckProviders } =
-      coalesce(() => this.syncProviderCatalogs(emptyProviderLeases));
+    const { request: refreshFolders } = coalesce(() => this.reconcile());
+    const { request: refreshProviders } = coalesce(() => this.syncProviderCatalogs(emptyProviderLeases), false);
+    serveProviderSyncDemand(() => this.syncProviderCatalogs(emptyProviderLeases));
     const startFallback = () => {
       if (fallback) return;
       fallback = setInterval(() => {
@@ -737,8 +732,6 @@ export class AccountFolderSync {
         providersRevision = undefined;
         emptyProviderLeases = new Map();
         clearTimeout(convergenceTimer);
-        clearInterval(grantRenewal);
-        grantRenewal = undefined;
         startFallback();
         this.invalidateSnapshot();
         refreshFolders();
@@ -765,8 +758,6 @@ export class AccountFolderSync {
             refreshFolders();
           }, 65_000 + Math.random() * 5_000);
           convergenceTimer.unref();
-        } else if (notice.revision.phase === 'ready' && !convergenceTimer) {
-          recheckFolders();
         }
       }
       if (notice.revision?.topic === 'providers') {
@@ -774,12 +765,6 @@ export class AccountFolderSync {
           emptyProviderLeases = new Map();
           providersRevision = notice.revision.revision;
           refreshProviders();
-        } else if (notice.revision.phase === 'ready') {
-          recheckProviders();
-        }
-        if (!grantRenewal) {
-          grantRenewal = setInterval(refreshProviders, 5 * 60_000 + Math.floor(Math.random() * 20_000));
-          grantRenewal.unref();
         }
       }
       if (foldersRevision !== undefined && providersRevision !== undefined) {
@@ -793,7 +778,7 @@ export class AccountFolderSync {
       for (const timer of refreshTimers) clearTimeout(timer);
       refreshTimers.clear();
       clearInterval(fallback);
-      clearInterval(grantRenewal);
+      serveProviderSyncDemand(undefined);
       clearTimeout(discoveryTimer);
       clearTimeout(convergenceTimer);
       driveWatch?.close();

@@ -1,4 +1,5 @@
 import { readRemoteDeviceIdentity } from '../remote/remote-device-identity';
+import { demandProviderSync } from './provider-sync-demand';
 import { localGrantModels, localGrantedCredential, publishProviderAccountsChanged, syncProviderGrants } from './provider-account-grants';
 import { providerCatalogFolder } from './provider-catalog-folder';
 import { restoreConsumerVoiceAccounts, selectedConsumerVoiceConnection, prepareConsumerVoiceConnection } from './consumer-voice-connections';
@@ -94,8 +95,8 @@ export async function userModelConnections(storage: FileStorageManager, expected
     syncGrants: (endpoint, onEmptyLease) => syncProviderGrants(storage, owner, endpoint, assertOwner,
       body => requestPrivateDevice({...privateAccountDeviceChannel(storage,endpoint), identity}, 'syncProviderAccountFolder', body, AbortSignal.timeout(15000)),
       undefined, onEmptyLease),
-    grantModels: endpoint => localGrantModels(storage, owner, endpoint),
-    readGrant: (endpoint, account, model) => localGrantedCredential(storage, owner, endpoint, account, model, assertOwner),
+    grantModels: async endpoint => { await demandProviderSync(); return localGrantModels(storage, owner, endpoint); },
+    readGrant: async (endpoint, account, model) => { await demandProviderSync(); return localGrantedCredential(storage, owner, endpoint, account, model, assertOwner); },
     catalogFolder,
     originalEndpoint: async () => {
       const device = getLocalSessionDeviceId();
@@ -114,6 +115,7 @@ export async function userModelConnections(storage: FileStorageManager, expected
     endpoints: async () => { await assertOwner();const endpoints=await accountModelEndpoints(storage, 'owner');await assertOwner();return endpoints; },
     local,
     teamPool: async (connectionId, requestedModel) => {
+      await demandProviderSync();
       // Browser Voice bindings have no text models. Avoid a browser account check
       // on every text lookup and again at dispatch. Keep general and Voice discovery intact.
       const localMembers: typeof poolLocal = async ids => {
