@@ -60,6 +60,7 @@
     "build:windows-audio-capture-helper": "node scripts/build-windows-audio-capture-helper.js",
     "build:windows-window-enumeration-helper": "node scripts/build-windows-window-enumeration-helper.js",
     "build:windows-input-helper": "node scripts/build-windows-input-helper.js",
+    "build:open-computer-use-windows": "node scripts/build-open-computer-use-windows.cjs",
     "build:sdk-xpc-client": "node scripts/build-sdk-ipc-client.js",
     "build:sdk-xpc-broker": "node scripts/build-sdk-xpc-broker.js",
     "sync:runtime-scripts": "node scripts/sync-runtime-scripts.js",

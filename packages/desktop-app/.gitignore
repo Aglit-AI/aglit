@@ -30,3 +30,4 @@ resources/assets/kokoro/voices-v1.0.bin
 /.build/project-smb/arm64/project-smb
 /.build/project-smb/x64/project-smb
 /.build/remote-desktop-turn/
+/.build/open-computer-use-windows/
