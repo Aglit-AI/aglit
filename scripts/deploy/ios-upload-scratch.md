@@ -40,21 +40,26 @@ are preserved. A bound stops further allocation; no evidence is silently pruned.
 The audit count and byte limits are deliberate admission stops, not unlimited
 retention or authority to discard previous records.
 
-Before creating the upload journal, internal Staging checks capacity under
-the admission lock. At capacity it first tries a successful scope. Only when
-none is available may it reclaim one operator-staging analyzer cache after
-30 days. This requires a recorded exit 1 without a signal or spawn error,
-the original terminal digest and exactly one generated analyzer ZIP with all
-file timestamps inside that operation. The audit record retains the failure.
-Interrupted uploads, ambiguous zero exits and other payloads stay put.
-Allocation repeats the capacity checks. Existing upload journals are unchanged.
+Before each upload, both the Staging capacity check and allocation close every
+finished scope under the admission lock, then count what is left:
 
-If altool reported a transient error before a successful delivery, inspect the
-original closed TestFlight command on its Mac with
+- successful uploads whose cleanup was interrupted;
+- failed uploads: altool ran, then exited nonzero or was stopped. A retry starts
+  over, so the temporary files have no further use;
+- uploads that logged an error but exited zero, when the receipt and log of the
+  `ios/staging` or `ios/testflight` step show that Apple processed the build.
+
+The audit record keeps the original result. An exit of zero without that proof,
+and an upload with no recorded result, stay put and still count. Closing uses at
+most half of the time budget; the next upload continues with the rest.
+
+To check one receipt by hand, inspect the original closed TestFlight command on
+its Mac with
 `node scripts/deploy/ios-upload-scratch.cjs --inspect-testflight RECEIPT_UUID`.
 Use `--collect-testflight` with that same receipt only after verification.
 The helper requires a single successful delivery and exact scratch reference
-in the complete log, matching processed and finished build numbers, the
+in the complete log, a processed build (Production must also print the same
+finished build number), the
 original source and time range, and an intact zero-exit terminal record.
 It keeps that terminal record and the receipt and log digests alongside the
 delivery ID. Existing native closure and journal checks still apply. No
@@ -71,9 +76,9 @@ journal entry. No recursive removal command is used. The record sets
 `nativeDescendantClosureVerified: false`: these current inventories do not prove
 historic descendant genealogy.
 
-The next preparation can reconcile one original successful interrupted scope.
+The next preparation reconciles finished scopes.
 It requires the old owner to be absent, unchanged hardware/UID/volume, the
-original work identity, the original terminal-success binding and the exact
+original work identity, the original terminal-result binding and the exact
 private deletion intent. Missing entries from that intent can represent completed
 unlink operations; every remaining entry must still match, with no new entries.
 The same intent is retained rather than regenerated. Original journal segments
