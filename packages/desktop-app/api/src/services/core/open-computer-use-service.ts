@@ -27,7 +27,9 @@ type Session = {resourceId:string;agentSocket?:string;executable:string;worker:W
 const record=(value:unknown):Value=>value&&typeof value==='object'&&!Array.isArray(value)?value as Value:{};
 
 
-// Windows release signing changes the executable after the upstream hash check.
+// Windows runs Aglit's fork of the helper (native/open-computer-use-windows),
+// built reproducibly and pinned as windowsBuild in the release file.
+// Windows release signing changes the executable after the build's hash check.
 // Match the same PE image as the builder and verify the packaged app's signer.
 // The signer check starts PowerShell, which took over 20 s on a demo VM (Joe) and
 // made every Computer Use action fail there. The helper's bytes are hashed on each
@@ -77,6 +79,30 @@ if ($app.Status -ne 'Valid' -or $helper.Status -ne 'Valid' -or !$same) {
   return true;
 }
 
+/** The pinned fork build: the packaged resource, or in a source checkout the
+ * output of `pnpm run build:open-computer-use-windows` when it exists. */
+async function resolveWindowsForkHelper(resources: string | undefined): Promise<string | undefined> {
+  const pin = openComputerRelease.windowsBuild.files[process.arch === 'x64' ? 'amd64' : 'arm64'];
+  const built = path.join('.build', 'open-computer-use-windows', process.arch, 'open-computer-use.exe');
+  const candidates = resources ? [path.join(resources, 'bin', 'open-computer-use.exe')] : [
+    path.resolve(__dirname, '../../../..', built),
+    path.resolve(process.cwd(), 'packages/desktop-app', built),
+    path.resolve(process.cwd(), built),
+  ];
+  for (const file of candidates) {
+    let stat: fs.Stats;
+    try { stat = fs.lstatSync(file); } catch { continue; }
+    if (!stat.isFile() || stat.isSymbolicLink()) throw Error('Invalid Open Computer Use Windows helper.');
+    const bytes = fs.readFileSync(file);
+    const accepted = createHash('sha256').update(bytes).digest('hex') === pin ||
+      (resources !== undefined && await signedWindowsHelper(file, bytes, pin));
+    if (!accepted || !bytes.equals(fs.readFileSync(file))) throw Error('Open Computer Use Windows helper differs from the pinned build.');
+    return file;
+  }
+  if (resources) throw Error('Open Computer Use Windows helper is missing from this install.');
+  return undefined;
+}
+
 /** Resolve the exact published dependency or explicit packaged resource. No
  * proprietary plugin cache, PATH search, helper installation or automatic repair. */
 export async function resolveOpenComputerUseAssets():Promise<{root:string;repl:string;executable:string}>{
@@ -92,18 +118,17 @@ export async function resolveOpenComputerUseAssets():Promise<{root:string;repl:s
   let executable=process.platform==='darwin'?path.join(root,'dist/Open Computer Use.app/Contents/MacOS/OpenComputerUse'):
     path.join(root,'dist',process.platform==='win32'?'windows':'linux',process.arch==='x64'?'amd64':'arm64',process.platform==='win32'?'open-computer-use.exe':'open-computer-use');
   const nativePrefix=process.platform==='darwin'?'dist/Open Computer Use.app/':`dist/${process.platform==='win32'?'windows':'linux'}/${process.arch==='x64'?'amd64':'arm64'}/`;
+  // A source checkout without the fork build falls back to the published helper.
+  const windowsFork=process.platform==='win32'?await resolveWindowsForkHelper(root===packaged?resources:undefined):undefined;
+  if(windowsFork)executable=windowsFork;
   for(const [file,sha256] of Object.entries(openComputerRelease.files)){
     if(!file.startsWith(nativePrefix)&&!file.startsWith('scripts/node-repl/'))continue;
+    if(windowsFork&&file.startsWith(nativePrefix))continue;
     const target=path.join(root,file);
     const stat = fs.lstatSync(target);
     if (!stat.isFile() || stat.isSymbolicLink()) throw Error('Invalid Open Computer Use file: '+file);
     const bytes = fs.readFileSync(target);
     if (createHash('sha256').update(bytes).digest('hex') === sha256) continue;
-    if (process.platform === 'win32' && root === packaged && target === executable &&
-        await signedWindowsHelper(target, bytes, sha256)) {
-      const current = fs.lstatSync(target);
-      if (current.isFile() && !current.isSymbolicLink() && bytes.equals(fs.readFileSync(target))) continue;
-    }
     throw Error('Open Computer Use runtime differs from pinned published file: '+file);
   }
   if(process.platform==='darwin'){

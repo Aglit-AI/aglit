@@ -8,21 +8,33 @@ const relative='open-computer-use';
 function selected(platform,arch){
  if(!['darwin','win32','linux'].includes(platform)||!['arm64','x64'].includes(arch))throw Error('Unsupported Open Computer Use target');
  const native=platform==='darwin'?'dist/Open Computer Use.app/':`dist/${platform==='win32'?'windows':'linux'}/${arch==='x64'?'amd64':'arm64'}/`;
- return Object.keys(pin.files).filter(file=>file.startsWith(native)||file.startsWith('scripts/node-repl/')||['package.json','LICENSE','THIRD_PARTY_NOTICES.md'].includes(file));
+ // Windows runs Aglit's fork (native/open-computer-use-windows), shipped as
+ // windowsHelper below, so the published Windows executable is left out.
+ return Object.keys(pin.files).filter(file=>(file.startsWith(native)&&platform!=='win32')||file.startsWith('scripts/node-repl/')||['package.json','LICENSE','THIRD_PARTY_NOTICES.md'].includes(file));
 }
-// signedFrom: the pinned source tree. A Windows Artifact Signing build signs
-// the copied helper; admit a PE file whose only change from its pinned source
-// is that Authenticode signature.
-function inspect(root,platform=process.platform,arch=process.arch,signedFrom){
+const windowsHelper='bin/open-computer-use.exe';
+const sha256=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
+// builtFrom: the pinned build output. A Windows Artifact Signing build signs
+// the copied helper; admit a PE file whose only change from that output is
+// its Authenticode signature.
+function inspectWindowsHelper(resources,arch,builtFrom){
+ const expected=pin.windowsBuild.files[arch==='x64'?'amd64':'arm64'];
+ const target=path.join(resources,windowsHelper),stat=fs.lstatSync(target);
+ if(!stat.isFile()||stat.isSymbolicLink())throw Error('Invalid Open Computer Use Windows helper');
+ const bytes=fs.readFileSync(target);
+ if(sha256(bytes)===expected)return;
+ if(builtFrom){
+  const original=fs.readFileSync(builtFrom);
+  if(sha256(original)===expected&&require('./pe-authenticode.cjs').isSignedCopyOf(bytes,original))return;
+ }
+ throw Error('Open Computer Use Windows helper differs from the pinned build');
+}
+function inspect(root,platform=process.platform,arch=process.arch){
  const files=selected(platform,arch);
  for(const file of files){
   const target=path.join(root,file),stat=fs.lstatSync(target);
   const bytes=stat.isFile()&&!stat.isSymbolicLink()?fs.readFileSync(target):null;
-  if(bytes&&crypto.createHash('sha256').update(bytes).digest('hex')===pin.files[file])continue;
-  if(bytes&&signedFrom&&platform==='win32'){
-   const original=fs.readFileSync(path.join(signedFrom,file));
-   if(crypto.createHash('sha256').update(original).digest('hex')===pin.files[file]&&require('./pe-authenticode.cjs').isSignedCopyOf(bytes,original))continue;
-  }
+  if(bytes&&sha256(bytes)===pin.files[file])continue;
   throw Error(`Open Computer Use published file differs: ${file}`);
  }
  if(platform==='darwin'&&process.platform==='darwin')execFileSync('/usr/bin/codesign',['--verify','--deep','--strict','-R',
@@ -41,17 +53,23 @@ function configure(config,packageDirectory){
  const target=context=>({platform:context.electronPlatformName,arch:typeof context.arch==='string'?context.arch:({1:'x64',3:'arm64'})[context.arch]});
  const resources=context=>context.electronPlatformName==='darwin'?path.join(context.appOutDir,context.packager.appInfo.productFilename+'.app','Contents/Resources'):path.join(context.appOutDir,'resources');
  // Select at the actual packaging target boundary; the producer's OS/arch is not the target.
- config.beforePack=async context=>{const t=target(context);inspect(root,t.platform,t.arch);await before(context);inspect(root,t.platform,t.arch);};
+ const windowsBuild=require('../build-open-computer-use-windows.cjs');
+ config.win={...config.win,extraResources:[...(config.win?.extraResources||[]),{from:'.build/open-computer-use-windows/${arch}/open-computer-use.exe',to:windowsHelper}]};
+ config.beforePack=async context=>{const t=target(context);inspect(root,t.platform,t.arch);
+  if(t.platform==='win32')windowsBuild.buildOpenComputerUseWindows(t.arch);
+  await before(context);inspect(root,t.platform,t.arch);};
  config.afterPack=async context=>{
   await after(context);const t=target(context),proof=inspect(root,t.platform,t.arch);
   const destination=path.join(resources(context),relative);
   if(fs.existsSync(destination))throw Error('Open Computer Use resource destination already exists; preserved');
   for(const file of proof.files){const output=path.join(destination,file);fs.mkdirSync(path.dirname(output),{recursive:true});fs.copyFileSync(path.join(root,file),output,fs.constants.COPYFILE_EXCL);fs.chmodSync(output,fs.statSync(path.join(root,file)).mode&0o777);}
   inspect(root,t.platform,t.arch);inspect(destination,t.platform,t.arch);
+  if(t.platform==='win32')inspectWindowsHelper(resources(context),t.arch,artifactSigned?windowsBuild.builtPath(t.arch):undefined);
  };
  const artifactSigned=process.platform==='win32'&&!process.env.AGLIT_GITHUB_WINDOWS_SIGNING_POLICY&&require('./windows-artifact-signing.cjs').settings()!==null;
- config.afterSign=async context=>{await signed(context);const t=target(context);inspect(path.join(resources(context),relative),t.platform,t.arch,artifactSigned?root:undefined);};
+ config.afterSign=async context=>{await signed(context);const t=target(context);inspect(path.join(resources(context),relative),t.platform,t.arch);
+  if(t.platform==='win32')inspectWindowsHelper(resources(context),t.arch,artifactSigned?windowsBuild.builtPath(t.arch):undefined);};
  const previous=config.mac?.signIgnore;
  config.mac={...config.mac,signIgnore:[...(previous==null?[]:Array.isArray(previous)?previous:[previous]),'/Contents/Resources/open-computer-use/']};
 }
-module.exports={relative,selected,inspect,configure};
+module.exports={relative,windowsHelper,selected,inspect,inspectWindowsHelper,configure};

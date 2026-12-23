@@ -1,0 +1,2 @@
+# The build pins this folder byte for byte; runtime.ps1 is embedded in the executable.
+* -text
