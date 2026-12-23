@@ -321,13 +321,16 @@ export function useMobileOAuthRealtimeVoice(options: Options) {
         service.current!.outbox.resume(true);
         respond();
       } catch (error) {
-        reportMobileDevVoice('remote-start-failed', { message: error instanceof Error ? error.message : 'Unable to start Voice.' });
+        // Native modules can reject with objects that are not Errors; keep their text.
+        const detail = (error as { message?: unknown } | null)?.message;
+        const reason = typeof detail === 'string' && detail.trim() ? detail : 'Unable to start Voice.';
+        reportMobileDevVoice('remote-start-failed', { message: reason });
         if (owner.current === message.ownerId) {
           owner.current = null;
           activeScope.current = null;
           await service.current!.controller.stop();
         }
-        respond(error instanceof Error ? error.message : 'Unable to start Voice.');
+        respond(reason);
       }
     },
   };

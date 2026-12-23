@@ -15,12 +15,30 @@ export type NativeWebRTCModule = {
   MediaStream: new (tracks: RealtimeVoiceTrack[]) => RealtimeVoiceStream;
 };
 
+/**
+ * react-native-webrtc rejects with its own MediaStreamError, which is not an Error.
+ * iOS has no earlier permission check, so a blocked microphone first shows up here.
+ */
+function microphoneError(cause: unknown): Error {
+  if (cause instanceof Error) return cause;
+  const { name, message } = (cause ?? {}) as { name?: string; message?: string };
+  if (name === 'SecurityError' || name === 'NotAllowedError')
+    return new Error("Microphone access is off for Aglit. Turn it on in your phone's Settings, then start Voice again.");
+  return new Error(`The microphone could not be opened: ${message || name || 'unknown reason'}`);
+}
+
 export function createNativeRealtimeVoiceEnvironment(
   rtc: NativeWebRTCModule,
   answerOffer: RealtimeVoiceEnvironment['answerOffer']
 ): RealtimeVoiceEnvironment {
   return {
-    capture: constraints => rtc.mediaDevices.getUserMedia(constraints),
+    capture: async constraints => {
+      try {
+        return await rtc.mediaDevices.getUserMedia(constraints);
+      } catch (cause) {
+        throw microphoneError(cause);
+      }
+    },
     createPeer: () => new rtc.RTCPeerConnection() as RealtimeVoicePeer,
     incomingStream: event => event.streams[0] ?? new rtc.MediaStream([event.track]),
     answerOffer,

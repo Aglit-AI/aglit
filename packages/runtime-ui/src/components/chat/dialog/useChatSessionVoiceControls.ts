@@ -146,7 +146,8 @@ export const useChatVoiceControls = ({
       }
     } catch (error) {
       console.error('❌ Failed to start live chat:', error);
-      showError(`Failed to start live chat: ${error}`);
+      showError(error instanceof Error && error.message.trim()
+        ? error.message : 'Unable to start Voice. Please try again.');
       if (mode !== 'voice') {
         setIsVoiceMode(false);
       }
