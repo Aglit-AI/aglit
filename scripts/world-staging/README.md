@@ -1,7 +1,7 @@
-# Aglit World · internal network stand-in
+# Aglit World · isolated Staging host
 
 See [ingress and public cost](ROUTING.md) and [character replies](REPLIES.md).
-This is a disposable echo fixture. It accepts only short masked unfragmented
+The optional echo fixture accepts only short masked unfragmented
 frames up to 125 bytes. Never publish it or use it for authenticated play.
 
 ## Placement
@@ -49,3 +49,19 @@ image. Only deploy trusted builds. No public release until sign-in, real
 game load, update integrity and host security review pass.
 
 For rebuild details see [runtime](RUNTIME.md).
+
+## Bridge rollout and capacity
+
+Save the host bridge and image together. Install the host bridge in the
+private runtime and rebuild the guest from that same source. On the first
+protocol migration deploy echo first so the next game release can roll back
+to a compatible image. Restore both files if that first migration fails.
+
+Each direction allows 64 KiB outstanding per stream. Write callbacks return
+credit. Ready streams alternate in 8 KiB turns and respect serial backpressure.
+The 128 stream cap includes HTTP and health checks. Guest events sample RSS,
+available memory and CPU every three seconds. Compare idle and total deltas.
+
+Keep preview private. The host proxy must answer /auth/status, handle
+/auth/login and preserve validated Host on upgrades. Strip credentials before
+forwarding. Repack without preview before switching to authenticated play.

@@ -17,18 +17,59 @@ function start(){
   log('game '+child.pid)
   child.once('exit',(code,sig)=>{log('exit '+(sig||code));setTimeout(start,750)})
 }
-function attach(key,s){
-  sockets.set(key,s)
-  s.on('error',()=>s.destroy())
-  s.on('close',()=>{if(sockets.delete(key))output.write(key+':-\n')})
-  s.on('data',b=>{
-    if(output.writableLength>1048576)return s.destroy()
-    output.write(key+':'+b.toString('base64')+'\n')
+// One turn per ready socket. A blocked destination holds at most WINDOW
+// unacknowledged bytes, without stopping unrelated streams on the serial link.
+const WINDOW=65536, FRAME=8192, ready=new Set()
+let scheduled=false
+function schedule(){
+  if(scheduled||!ready.size||output.writableNeedDrain)return
+  scheduled=true
+  setImmediate(()=>{
+    scheduled=false
+    if(output.writableNeedDrain||!ready.size)return
+    const stream=ready.values().next().value
+    ready.delete(stream)
+    const {key,s,credit}=stream
+    if(!s.destroyed&&credit&&s.readableLength){
+      const b=s.read(Math.min(FRAME,credit,s.readableLength))
+      if(b){
+        stream.credit-=b.length
+        output.write(key+':'+b.toString('base64')+'\n')
+        wake(stream)
+      }
+    }
+    schedule()
   })
+}
+output.on('drain',schedule)
+function wake(stream){
+  if(stream.credit&&stream.s.readableLength&&!stream.s.destroyed){
+    ready.add(stream)
+    schedule()
+  }
+}
+function attach(key,s){
+  const stream={key,s,credit:WINDOW}
+  sockets.set(key,stream)
+  s.on('error',()=>s.destroy())
+  s.on('close',()=>{
+    ready.delete(stream)
+    if(sockets.delete(key))output.write(key+':-\n')
+  })
+  s.on('readable',()=>wake(stream))
 }
 if(guest){
   start()
-  setInterval(()=>log('pulse'),3000)
+  setInterval(()=>{
+    log('pulse')
+    try {
+      const rss=fs.readFileSync('/proc/'+child.pid+'/status','utf8').match(/^VmRSS:.*$/m)
+      const free=fs.readFileSync('/proc/meminfo','utf8').match(/^MemAvailable:.*$/m)
+      const ticks=fs.readFileSync('/proc/stat','utf8').split('\n')[0].trim().split(/\s+/).slice(1,9).map(Number)
+      const total=ticks.reduce((a,b)=>a+b,0)
+      if(rss&&free)log(rss[0]+' '+free[0]+' ticks '+total+' idle '+(ticks[3]+ticks[4]))
+    }catch{} // child restarting
+  },3000)
 }else{
   log('boot '+vm.pid)
   vm.on('exit',()=>process.exit(1))
@@ -37,7 +78,7 @@ if(guest){
   process.on('SIGUSR2',()=>output.write('kill-game\n'))
   setInterval(()=>{if(Date.now()-last>25000)process.exit(1)},5000)
   net.createServer(s=>{
-    if(sockets.size>=64)return s.destroy()
+    if(sockets.size>=128)return s.destroy()
     const key=String(++id)
     output.write(key+':+\n')
     attach(key,s)
@@ -55,9 +96,22 @@ input.on('data',data=>{
     if(!match){if(!guest)log(line);continue}
     const [,key,value]=match
     if(guest&&value==='+'){attach(key,net.connect(8080,'127.0.0.1'));continue}
-    const s=sockets.get(key)
-    if(!s)continue
-    if(value==='-'||s.writableLength>524288){sockets.delete(key);s.destroy()}
-    else s.write(Buffer.from(value,'base64'))
+    const stream=sockets.get(key)
+    if(!stream)continue
+    const {s}=stream
+    if(value==='-'){
+      ready.delete(stream)
+      sockets.delete(key)
+      s.destroySoon()
+    }else if(value.startsWith('@')){
+      const n=Number(value.slice(1))
+      if(!Number.isInteger(n)||n<=0||stream.credit+n>WINDOW)s.destroy()
+      else {stream.credit+=n;wake(stream)}
+    }else{
+      const data=Buffer.from(value,'base64')
+      s.write(data,err=>{
+        if(!err&&sockets.has(key))output.write(key+':@'+data.length+'\n')
+      })
+    }
   }
 })

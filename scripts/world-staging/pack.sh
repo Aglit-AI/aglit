@@ -4,6 +4,9 @@ set -euo pipefail
 src=$(cd "$(dirname "$0")" && pwd)
 root=$(mktemp -d "$PWD/image.XXXXXX")
 trap 'rm -rf "$root"' EXIT
+# Build a traversable guest filesystem inside the private runtime.
+hostmask=$(umask)
+umask 022
 mkdir -p "$root"/{dev,proc,sys,etc,game,tmp}
 for pkg in apk/*.apk; do
   case "$pkg" in *-dev-*) continue;; esac
@@ -25,6 +28,7 @@ else
   cp -R "$1/." "$root/game/"
 fi
 chmod -R a+rX,go-w "$root/game"
+umask "$hostmask"
 (cd "$root"; find . -print0 | cpio -0 -o -H newc --owner=0:0 | gzip -1) > candidate.gz
 gzip -t candidate.gz
 if [[ -f current.gz ]]; then cp current.gz previous.gz; fi
