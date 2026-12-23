@@ -11,7 +11,10 @@ const RETENTION_MS = 10 * 60_000;
 const AUDIT_RETENTION_MS = 30 * 24 * 60 * 60_000;
 export const NOTIFICATION_AUDIT_PREFIX = 'push-notification-audit:';
 export const NOTIFICATION_AUDIT_FALLBACK_PREFIX = 'push-notification-audit-fallback:';
-const CONNECTION_MS = 4 * 60_000;
+// Every reconnect is a billed request and re-checks the session. 4 minutes made
+// an idle computer reconnect 360 times a day; 15 minutes keeps the re-check
+// frequent while cutting that to 96.
+const CONNECTION_MS = 15 * 60_000;
 const isLiveAttention = (record: PushNotificationAuditRecord) =>
   typeof record.id === 'string' && record.id.startsWith('attention:');
 const encoder = new TextEncoder();
