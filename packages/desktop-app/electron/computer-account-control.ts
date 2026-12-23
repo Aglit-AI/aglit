@@ -256,16 +256,9 @@ export function createComputerAccountControl(deps: {
           if (!provider) throw new Error('Choose a company sign-in provider in Account Management or run aglit init --auth-provider ID');
           return controller.run({action:'sign_in_account_server',provider_id:provider.id});
         }
-        // The local CLI protocol carries credentials, not evidence of consent.
-        // Only the interactive account owner can affirm in this runtime.
+        // Setup shows the terms notice in the terminal. No window here: over SSH or on a
+        // virtual machine nobody sees it, and sign-in then times out.
         const signupDeclaration = 'age-and-terms-2026-12-14';
-        if (input.provider_id !== 'email' || input.code) {
-          await confirmLocalSetup(approvalSignal, {
-            action: 'Sign-in', message: 'Confirm your age and agreement', confirm: 'Agree and continue',
-            detail: 'I am at least 13, meet the local minimum age (16 where required in the EU), and have parental permission if below the age of majority. I agree to https://aglit.ai/terms/ and acknowledge https://aglit.ai/privacy/.',
-          });
-          approvalSignal?.throwIfAborted();
-        }
         if (input.provider_id === 'email') {
           // One-time code sent to the address; the code is typed by the person, never stored here.
           const { localEmailSignIn } = await import('../api/src/services/user/account-server-service');

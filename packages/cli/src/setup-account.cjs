@@ -116,7 +116,6 @@ async function setupAccount(control, ui, state, {
   }
   if (!state.email) {
     state = await ui.step('Sign in to Aglit in your browser', async () => {
-      if (interactive && !accountServer?.custom) ui.info('Review the sign-in prompt on this computer’s desktop before continuing in the browser.');
       const opened = await control('login', providerId ? { provider_id: providerId } : {});
       // A way forward when no browser window appears (for a VM, look at its own desktop).
       if (opened?.userCode) ui.info(`Enter this code on the sign-in page: ${opened.userCode}`);
