@@ -121,6 +121,7 @@ import type { StartReviewChat } from '../components/chat/new-chat/ReviewChatProg
 import { ASK_ONCALL_TITLE, prepareDeviceOncall, seedAskOncallPhrases } from '../components/chat/new-chat/AskOncallButton';
 import { seedChatComposerDraft } from '../components/chat/dialog/useChatDialogViewState';
 import { useNewChatProjectDirectory } from '../components/chat/new-chat/useNewChatProjectDirectory';
+import { ProjectSurfacePane, embeddableSurface, useStreamPaneView } from '../components/chat/dialog/ProjectSurfacePane';
 import { readNativeLocalDeviceId } from '../hooks/useNativeLocalDeviceId';
 import {
   buildSubmissionPreviewAttachments,
@@ -2132,7 +2133,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
   const projectDeviceId = isProjectsSurface || localPhone ? effectiveRemoteDeviceId : selectedLiveStreamDeviceId;
   const newChatProjectScope = JSON.stringify([submissionAccount, effectiveRemoteDeviceId ?? 'local', projectEmployeeId, isProjectsSurface ? projectEmployeeId : selectedEmployee.id]);
   const projectScopeKey = isProjectsSurface ? `code:${newChatProjectScope}` : newChatProjectScope;
-  const [selectedProjectDirectory, selectProjectDirectory, registeredProjects, projectPreferenceError, projectDirectoryLabel, clearDraftProject, registeredProjectId, registeredProjectSource, projectIdToRemember] = useNewChatProjectDirectory(projectScopeKey, {
+  const [selectedProjectDirectory, selectProjectDirectory, registeredProjects, projectPreferenceError, projectDirectoryLabel, clearDraftProject, registeredProjectId, registeredProjectSource, projectIdToRemember, selectedProjectSurface] = useNewChatProjectDirectory(projectScopeKey, {
     // A restored chat uses its saved workspace. Avoid probing every paired
     // computer for a hidden composer unless the user opens Projects.
     employeeId: localPhone && concreteRouteSessionId && !isProjectsSurface ? null : projectEmployeeId,
@@ -5098,10 +5099,25 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
       !fullscreenLiveStreamId &&
       !isMobileEmbeddedNewChat
   );
+  // An open chat shows its own project's page. Until its context arrives, keep the selected one running.
+  const activeChatContext = useSessionConversationStore(state => activeChatSessionId
+    ? (effectiveRemoteDeviceId
+        ? selectEmployeeConversation(state.conversations, activeChatSessionId, { deviceId: effectiveRemoteDeviceId })
+        : state.getConversation(activeChatSessionId))?.sessionContext
+    : undefined);
+  const projectSurface = embeddableSurface(
+    activeChatContext?.projectSurface !== undefined ? activeChatContext.projectSurface
+      : activeChatContext?.projectFolderName !== undefined ? null
+      : selectedProjectSurface);
+  const [streamPaneView, setStreamPaneView] = useStreamPaneView(projectSurface);
+  // Hidden, not closed: the page keeps its state while another view covers the stage.
+  const projectSurfaceCovered = showConversationTextOnly || companionPaneVisible || Boolean(fullscreenLiveStreamId || avatarMonitorTarget) ||
+    employeeConnectionPending && Boolean(pairingRequired || remoteBootstrapError);
+  const projectSurfaceShown = Boolean(projectSurface) && streamPaneView === 'project' && !projectSurfaceCovered;
   const showDesktopLauncher = Boolean(deferSelfPreview && !rightChatPanelOpen &&
     !participantPrimaryStream && !fullscreenLiveStreamId && !employeeConnectionPending && !companionPaneVisible);
   const hasVisibleStreamSurface =
-    showVmStreamStage && Boolean(hasPrimaryStreamStageSurface || participantPrimaryStream || showDesktopLauncher) && !showConversationTextOnly;
+    showVmStreamStage && Boolean(hasPrimaryStreamStageSurface || participantPrimaryStream || showDesktopLauncher || projectSurfaceShown) && !showConversationTextOnly;
   // Collapsed chats still leave a row of bars along the bottom that the composer must clear.
   const windowedChatsPresent = useWebChatDockStore(state => state.chats.length > 0);
   // Collapsed (minimized) windowed chats leave the stream free, so only expanded ones count.
@@ -5513,7 +5529,24 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                     )}
                   </div>
                 )}
-                <div className={`h-full min-h-0 w-full ${employeeConnectionPending ? 'invisible pointer-events-none' : ''}`} inert={employeeConnectionPending}>
+                {projectSurface ? (
+                  <div
+                    className={projectSurfaceCovered ? 'hidden' : projectSurfaceShown
+                      // The phone's message box is fixed over the bottom of the stage; end the page above it.
+                      ? `absolute inset-0 z-[15] flex flex-col bg-[#000] ${showNewChatComposer ? '[html[data-aglit-mobile-layout=true]_&]:pb-[9.25rem]' : ''}`
+                      // Phones keep the stream's own buttons at the top left.
+                      : 'pointer-events-none absolute left-0 top-0 z-[15] [html[data-aglit-mobile-layout=true]_&]:left-auto [html[data-aglit-mobile-layout=true]_&]:right-0'}
+                  >
+                    <ProjectSurfacePane
+                      key={projectSurface.url}
+                      surface={projectSurface}
+                      view={projectSurfaceCovered ? 'device' : streamPaneView}
+                      onViewChange={setStreamPaneView}
+                      floating
+                    />
+                  </div>
+                ) : null}
+                <div className={`h-full min-h-0 w-full ${employeeConnectionPending || projectSurfaceShown ? 'invisible pointer-events-none' : ''}`} inert={employeeConnectionPending || projectSurfaceShown}>
                   {showDesktopLauncher ? (
                     <div className="flex h-full w-full items-center justify-center bg-slate-900">
                       <p role="status" className="px-5 text-center text-sm text-white">

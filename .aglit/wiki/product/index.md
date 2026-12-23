@@ -42,6 +42,7 @@ flowchart TB
 | [Host](host.md) | A physical computer and the mini computers on it |
 | [Projects](projects.md) | A folder attached to the account, plus Review, Pipelines, and this Wiki |
 | [The screen](screen.md) | Watching and using that computer's display |
+| [Project surface](project-surface.md) | The product itself, shown beside the live device |
 | [Model proxy](model-proxy.md) | Chat models reached through an endpoint on the computer |
 
 ## From somewhere else

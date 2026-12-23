@@ -3,6 +3,7 @@ import { readDocumentVisibility } from '../../../hooks/useDocumentVisibility';
 import { subscribePhoneSync } from '../../../services/mobile-folder-sync';
 import { isVisibleProjectDirectory, isVisibleRegisteredProject, projectName } from './projectDirectory';
 import { useProjectEmployeeIdentity } from './useProjectEmployeeIdentity';
+import type { ProjectSurface } from '@aglit-ai/types';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { p1_systemTools } from '../../../generated/tool-client';
 import { useWebChatDockStore } from '../../../stores/webChatDockStore';
@@ -62,7 +63,7 @@ const readProjects = (scope: string): string[] => {
     return [...new Set([...(selected ? [selected] : []), ...saved])].slice(0, 20);
   } catch { const selected = readSelectedProject(scope); return selected ? [selected] : []; }
 };
-export type SharedProject = {id: string; name: string; path: string; enabled: boolean; hidden?: boolean; kind?: string; requires_mount?: boolean; mountedPath?: string; source_device_id?: string; source_employee_id?: string};
+export type SharedProject = {id: string; name: string; path: string; enabled: boolean; hidden?: boolean; kind?: string; requires_mount?: boolean; mountedPath?: string; source_device_id?: string; source_employee_id?: string; surface?: ProjectSurface};
 type ProjectContext = {employeeId?: string | null; deviceId?: string | null; teamId?: string; reviewOnly?: boolean; displayKey?: string};
 // The project last shown per account, computer and employee. An employee switch shows it
 // while the new connection authenticates instead of "Select project". Display only.
@@ -108,6 +109,9 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
   const catalog = useRef<{scope: string; projects: SharedProject[]}>({scope, projects: []});
   const rememberedChoice = useRef<{scope: string; path: string | null; id?: string; name?: string}>(readChoice(scope, reviewOnly));
   const registrations = useRef(new Map<string, Promise<void>>());
+  // The page each project shows beside the device. Kept apart from the catalog, which every
+  // refresh replaces: a running page must not close because a list reloaded or a mount failed.
+  const surfaces = useRef(new Map<string, ProjectSurface | null>());
   // Background restores that failed, with the reason shown next to the project's name.
   // Focus, visibility and phone-sync refreshes retry one only after REFUSAL_RETRY_MS, so a
   // short source outage heals by itself without a retry loop; picking it again retries now.
@@ -134,6 +138,10 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
       pending.current = null;
     }
   }, [identity, scope]);
+  const rememberSurface = useCallback((project: SharedProject, surface: ProjectSurface | undefined, mounted?: string) => {
+    for (const place of [`name:${project.name}`, pathKey(mounted ?? project.path)])
+      surfaces.current.set(JSON.stringify([identity, place]), surface ?? null);
+  }, [identity]);
   const selectionRef = useRef(selection);
   selectionRef.current = selection;
   const path = selection.scope === scope ? selection.path : null;
@@ -181,11 +189,13 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
     if (!result.success || typeof selected !== 'string' || !selected) throw Error(result.error || 'The shared project is unavailable.');
     const current = catalog.current.projects.find(item => item.id === project.id);
     if (current) current.mountedPath = selected;
+    rememberSurface(project, result.data && typeof result.data === 'object' && 'project_surface' in result.data
+      ? result.data.project_surface as ProjectSurface | undefined : undefined, selected);
     // Only a successful explicit mount should change the default for other sessions.
     if (intent && !reviewOnly) saveNewChatProjectChoice(account, employeeId, project.id, project.name);
     persist(selected, recentProjects(selected, catalog.current.projects, readProjects(scope), true));
     setFailure({scope, error:''});
-  }, [employeeId, deviceId, teamId, identity, persist, scope, account, reviewOnly]);
+  }, [employeeId, deviceId, teamId, identity, persist, scope, account, reviewOnly, rememberSurface]);
   // The source computer asked to confirm this computer again: offer the code entry
   // in the picker instead of the raw tool error.
   const offerConfirmation = useCallback((project: SharedProject, error: unknown) => {
@@ -284,6 +294,7 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
           return;
         }
         catalog.current = {scope, projects: shared};
+        for (const project of shared) if (!project.requires_mount) rememberSurface(project, project.surface);
         setSelection(previous => previous.scope === scope
           ? {...previous, projects: recentProjects(null, shared, readProjects(scope), true)}
           : {scope, path: null, projects: recentProjects(null, shared, readProjects(scope), true)});
@@ -388,7 +399,7 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
       document.removeEventListener('visibilitychange', wake);
       window.removeEventListener('aglitMobileAppStateChange', wake);
     };
-  }, [scope, employeeId, deviceId, teamId, identity, persist, refresh, openShared, offerConfirmation, reviewOnly, account]);
+  }, [scope, employeeId, deviceId, teamId, identity, persist, refresh, openShared, offerConfirmation, reviewOnly, account, rememberSurface]);
 
   const register = useCallback((next: string, version: number) => {
     if (!employeeId) { pending.current = {scope, next, version}; return; }
@@ -483,5 +494,7 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
   const source = project?.source_device_id && project.source_employee_id
     ? {device_id:project.source_device_id, employee_id:project.source_employee_id} : undefined;
   const projectIdToRemember = reviewOnly ? undefined : project?.id;
-  return [path, select, projects, failure.scope === scope ? failure.error : '', label, clearDraftProject, project?.id, source, projectIdToRemember] as const;
+  const surfacePlace = path ? pathKey(path) : currentLabel ? `name:${currentLabel}` : undefined;
+  const surface = surfacePlace ? surfaces.current.get(JSON.stringify([identity, surfacePlace])) ?? null : null;
+  return [path, select, projects, failure.scope === scope ? failure.error : '', label, clearDraftProject, project?.id, source, projectIdToRemember, surface] as const;
 }

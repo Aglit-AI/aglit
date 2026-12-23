@@ -5,6 +5,7 @@ import { PillButton } from '../components/PillButton';
 
 const EmployeePreviewsPreview = lazy(() => import('./EmployeePreviewsPreview'));
 const ProjectFolderPreview = lazy(() => import('./ProjectFolderPreview'));
+const ProjectSurfacePreview = lazy(() => import('./ProjectSurfacePreview'));
 const StorybookPreview = lazy(() => import('./StorybookPreview'));
 const ToolPreviewsPreview = lazy(() => import('./ToolPreviewsPreview'));
 
@@ -31,6 +32,8 @@ export function ComponentPreview() {
   if (new URLSearchParams(window.location.search).get('surface') === 'employee-previews') return <Suspense fallback={<p>Loading employee previews…</p>}><EmployeePreviewsPreview /></Suspense>;
 
   if (new URLSearchParams(window.location.search).get('surface') === 'project-folder') return <Suspense fallback={<p>Loading project picker…</p>}><ProjectFolderPreview /></Suspense>;
+
+  if (new URLSearchParams(window.location.search).get('surface') === 'project-surface') return <Suspense fallback={<p>Loading project page…</p>}><ProjectSurfacePreview /></Suspense>;
 
   if (new URLSearchParams(window.location.search).get('surface') === 'storybook') return <Suspense fallback={<p>Opening storybook…</p>}><StorybookPreview /></Suspense>;
 

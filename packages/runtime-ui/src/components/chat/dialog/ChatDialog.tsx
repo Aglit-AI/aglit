@@ -10,6 +10,7 @@ import { useCodexVoiceAvailability } from '../../../hooks/useCodexVoiceAvailabil
 import { isMobileNativeRuntimeView, isPrivateNativeRuntimeView, mobileNativeRuntimeBridge, mobileNativeRuntimeVoiceAvailable } from '../../../api/private-native-runtime';
 import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { SessionAudioPlayer } from './SessionAudioPlayer';
+import { ProjectSurfacePane, embeddableSurface, useStreamPaneView } from './ProjectSurfacePane';
 import { useSessionAudioPlayback } from './useSessionAudioPlayback';
 
 import {
@@ -5741,6 +5742,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const [expandedLiveStreamTarget, setExpandedLiveStreamTarget] = useState<HTMLDivElement | null>(
     null
   );
+  // Terminal and file pages keep the pane to themselves.
+  const projectSurface = isTerminalVisibleInPublicPane || isRemoteScopedWorkspaceFileEditorSurface
+    ? null
+    : embeddableSurface([conversationFromStore, currentSession, initialSession]
+        .find(candidate => candidate?.sessionContext?.projectSurface !== undefined)?.sessionContext?.projectSurface);
+  const [streamPaneView, setStreamPaneView] = useStreamPaneView(projectSurface);
+  const isProjectSurfaceShown = streamPaneView === 'project';
   const persistentLiveStreamHostRef = useRef<HTMLDivElement | null>(null);
   const setPersistentLiveStreamHostRef = useCallback((node: HTMLDivElement | null) => {
     persistentLiveStreamHostRef.current = node;
@@ -7664,7 +7672,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       onMouseDown={event => event.stopPropagation()}
       onPointerDown={event => event.stopPropagation()}
       className={`absolute top-2 inline-flex h-8 w-8 items-center justify-center rounded-full border border-white/15 bg-black/80 text-white shadow-xl backdrop-blur transition hover:border-white/30 hover:bg-black/95 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70 ${
-        livePublicPaneStream ? 'right-11' : 'right-2'
+        livePublicPaneStream && !isProjectSurfaceShown ? 'right-11' : 'right-2'
       }`}
       style={{ zIndex: 999 }}
       title={publicStreamPaneCloseLabel}
@@ -7714,7 +7722,20 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       {shouldRenderPublicSplitLayout ? mobileLandscapeStreamBackButton : null}
       {mobileStreamOnlyBackButton}
       {shouldRenderPublicSplitLayout ? closePublicStreamPaneButton : null}
-      {isRemoteScopedWorkspaceFileEditorSurface ? (
+      {projectSurface ? (
+        <ProjectSurfacePane
+          key={projectSurface.url}
+          surface={projectSurface}
+          view={streamPaneView}
+          onViewChange={setStreamPaneView}
+          onBack={
+            isProjectSurfaceShown && shouldRenderPublicStreamOnlyLayout && isMobileNativeRuntimeView()
+              ? handleClosePublicStreamPane
+              : undefined
+          }
+        />
+      ) : null}
+      {isProjectSurfaceShown ? null : isRemoteScopedWorkspaceFileEditorSurface ? (
         <RemoteFileEditorPage
           employeeId={employeeId ?? null}
           sessionId={sessionIdForStreams ?? sessionForTimeline.id ?? sessionId ?? null}
@@ -7747,7 +7768,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           useUniversalWindowedSizing={useUniversalWindowedSizing}
         />
       ) : livePublicPaneStream ? (
-        <div ref={setExpandedLiveStreamTarget} className="h-full min-h-0 w-full min-w-0" />
+        <div ref={setExpandedLiveStreamTarget} className="min-h-0 w-full min-w-0 flex-1" />
       ) : (
         <div className="flex h-full w-full items-center justify-center bg-black px-6 text-slate-200">
           <div className="flex max-w-sm flex-col items-center gap-3 text-center">

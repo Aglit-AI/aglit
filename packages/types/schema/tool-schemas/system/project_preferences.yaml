@@ -75,6 +75,14 @@ $defs:
       - if:
           properties: {action: {const: rename_project}}
         then: {required: [name]}
+  P1SystemProjectSurface:
+    type: object
+    description: 'The page a project shows beside the live device, from its .aglit/surface.json.'
+    additionalProperties: false
+    required: [title, url]
+    properties:
+      title: {type: string}
+      url: {type: string}
   P1SystemProjectPreferencesOutput:
     type: object
     additionalProperties: false
@@ -105,6 +113,8 @@ $defs:
             requires_mount: {type: boolean}
             source_device_id: {type: string}
             source_employee_id: {type: string}
+            surface: {$ref: '#/$defs/P1SystemProjectSurface'}
+      project_surface: {$ref: '#/$defs/P1SystemProjectSurface'}
       sync_unavailable: {type: boolean}
       sync_error: {type: string, description: 'Why account sync is unavailable on this computer, when known.'}
       merge_coordinator:

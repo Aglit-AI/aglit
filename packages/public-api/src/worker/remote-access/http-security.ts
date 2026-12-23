@@ -163,7 +163,8 @@ export const buildSecurityHeaders = (
       "font-src 'self' https://fonts.gstatic.com data:",
       // Allow https images so markdown/rendered content can load external assets
       `img-src 'self' data: blob: https: https://lh3.googleusercontent.com https://lh4.googleusercontent.com https://lh5.googleusercontent.com https://lh6.googleusercontent.com https://console.aglit.ai https://www.google-analytics.com${extraImgSrc}`,
-      "frame-src 'self' https://accounts.google.com",
+      // A project may show its own https page beside the live device (.aglit/surface.json).
+      "frame-src 'self' https:",
       `frame-ancestors ${frameAncestors}`,
       "base-uri 'self'",
       "form-action 'self' https://accounts.google.com",

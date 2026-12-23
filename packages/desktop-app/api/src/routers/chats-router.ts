@@ -72,6 +72,7 @@ import {
 import { persistSessionTerminalState } from '../runtime/desktop-conversation-lifecycle';
 import { withTaskLifecycleActor } from '../services/chat/task-lifecycle-context';
 import { readSessionConfig, updateSessionVoiceMode } from '../services/chat/chat-history-service';
+import { readProjectSurface } from '../services/provider/project-surface';
 import { PendingUserMessageService } from '../services/chat/pending-user-message-service';
 import { SessionTodoService } from '../services/chat/session-todo-service';
 import { WindowRecordingService } from '../services/core/window/window-recording-service';
@@ -1723,6 +1724,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
               ...conversation.sessionContext,
               ...(squad?.length ? { squadParticipantEmails: squad } : {}),
               projectFolderName: directory ? path.basename(directory) || null : null,
+              projectSurface: directory ? await readProjectSurface(directory) : null,
             },
           };
         }
