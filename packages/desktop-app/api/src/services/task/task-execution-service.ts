@@ -4833,7 +4833,8 @@ export class TaskExecutionService {
   /** Persist dormancy before provider release so recovery cannot mistake it for a crash. */
   public async pauseTaskRunForProviderRelease(
     sessionId: string,
-    reason: string
+    reason: string,
+    options: { cancelRunIfTaskMissing?: boolean } = {}
   ): Promise<DurableTaskRun | null> {
     const run = (await this.durableRuntime.list(500))
       .filter(
@@ -4844,7 +4845,23 @@ export class TaskExecutionService {
       .sort((a, b) => b.updatedAt - a.updatedAt)[0];
     if (!run) return null;
     const task = await this.taskService.getTask(run.taskId);
-    if (!task) throw new Error(`Cannot release provider: task ${run.taskId} is missing.`);
+    if (!task) {
+      // A task moved to another computer can leave its queued run here. Nothing can resume
+      // that run, so an explicit chat stop cancels it instead of leaving the chat "queued".
+      if (
+        options.cancelRunIfTaskMissing &&
+        (await cancelOrphanedDurableTaskRun(this.durableRuntime, run.taskId, run.id, this.leaseOwnerId))
+      ) {
+        appendTaskSchedulerDebugLog('durable_runtime.missing_task_run_cancelled', {
+          taskId: run.taskId,
+          runId: run.id,
+          sessionId,
+          reason,
+        });
+        return null;
+      }
+      throw new Error(`Cannot release provider: task ${run.taskId} is missing.`);
+    }
     if (run.state !== 'paused') {
       // The existing empty condition represents an explicit-resume wait. A previously
       // registered dependency remains authoritative; release must not erase it.

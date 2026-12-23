@@ -1744,6 +1744,8 @@ export const releaseProviderInvocationsForSession = async (
     pausedByUser?: boolean;
     /** Stop the process before returning. Defaults to pausedByUser; never marks a pause. */
     stopNow?: boolean;
+    /** Explicit chat stop: cancel a leftover run whose task no longer exists here. */
+    cancelRunIfTaskMissing?: boolean;
     gracefulTimeoutMs?: number;
     forceTimeoutMs?: number;
   } = {}
@@ -1810,7 +1812,9 @@ export const releaseProviderInvocationsForSession = async (
     const { TaskExecutionService } = await import('../task/task-execution-service');
     await container
       .resolve(TaskExecutionService)
-      .pauseTaskRunForProviderRelease(normalizedSessionId, releaseReason);
+      .pauseTaskRunForProviderRelease(normalizedSessionId, releaseReason, {
+        cancelRunIfTaskMissing: options.cancelRunIfTaskMissing === true,
+      });
   }
   const releaseStartedAt = new Date().toISOString();
   for (const [streamId, record] of recordsByStreamId) {

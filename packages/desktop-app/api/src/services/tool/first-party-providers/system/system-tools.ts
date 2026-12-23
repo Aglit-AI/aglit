@@ -4380,6 +4380,7 @@ export class SystemToolsProvider {
       const release = await releaseProviderInvocationsForSession(sessionId, {
         reason: 'stop_session',
         pausedByUser: true,
+        cancelRunIfTaskMissing: true,
       });
       // A provider can outlive its in-memory/persisted invocation lease across an
       // API restart or rollout. The chat stop route already sweeps those resident
