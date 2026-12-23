@@ -315,6 +315,8 @@ export interface ProjectSurface {
   title: string;
   /** HTTPS page shown in an iframe. A display destination only: it grants no access. */
   url: string;
+  /** The project's page per environment, when it lists them. `url` is then the first of these. */
+  environments?: { dev?: string; staging?: string; production?: string };
 }
 
 export interface SessionContext {

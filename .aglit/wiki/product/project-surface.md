@@ -16,12 +16,33 @@ Add `.aglit/surface.json` to the project folder:
 }
 ```
 
+If the project runs in more than one place, list its environments instead of `url`. Give any of the three:
+
+```json
+{
+  "title": "Aglit World",
+  "environments": {
+    "dev": "https://dev.example.com/play/",
+    "staging": "https://staging.example.com/play/",
+    "production": "https://example.com/play/"
+  }
+}
+```
+
+A menu beside the switch then picks Dev, Staging or Prod. It starts on the first one listed above and remembers your choice.
+
 Select the project on the Console's main screen, or open the computer view of a chat that uses it. A **Project / Device** switch appears at the top of the picture. An open chat shows its own project's page. It starts on Project and remembers your last choice in that browser. Switching to Device leaves the page loaded, so a game or a half-filled form is still there when you come back. Projects without the file look the same as before.
+
+## Buttons
+
+- **Full screen** hides the rest of the Console. Press the button again, or Escape, to return.
+- **Reload** restarts the page.
+- **Open in a new tab** and **Copy link** use the address of the environment you are looking at. Anyone you send it to still needs their own access to that address.
 
 ## Rules
 
-- Both fields are required, and other fields are refused. The title has at most 80 characters.
-- The URL must use HTTPS and cannot contain credentials. The site must allow itself to be framed.
+- Give a title and either `url` or `environments`. Other fields are refused. The title has at most 80 characters.
+- Every URL must use HTTPS and cannot contain credentials. The site must allow itself to be framed.
 - Aglit does not host the page. Publish it with the project's own Pipeline, or point the URL at a server your team can reach.
 - The URL is only an address. It gives the page no access to the chat, the device or your Aglit account, and it gives viewers no access to the page if the page needs its own sign-in.
 - The page may use sound, full screen, game controllers and mouse capture. It cannot use the camera or microphone, or move the Console to another address.
