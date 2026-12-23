@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import {target,visitor} from './policy.mjs'
 import {pathToFileURL} from 'node:url'
 
-export function gateway({env,origin,files,frames=[],port=target(env).bridge,allowed=()=>false}){
+export function gateway({env,origin,files,frames=[],publicMode=false,port=target(env).bridge,allowed=()=>false}){
   const host=new URL(origin).host
   if(new URL(origin).origin!==origin||!origin.startsWith('https://'))throw Error('bad origin')
   let reserved=0
@@ -19,6 +19,7 @@ export function gateway({env,origin,files,frames=[],port=target(env).bridge,allo
       else out.destroy()
     }
     const h=req.headers
+    if('tailscale-funnel-request' in h && !(env==='production'&&publicMode===true))return deny(403)
     if(!allowed()||fs.existsSync('draining'))return deny(503)
     const key=visitor(env,h)
     if(!key||socket.remoteAddress!=='127.0.0.1'||h.host!==host||
@@ -28,10 +29,10 @@ export function gateway({env,origin,files,frames=[],port=target(env).bridge,allo
     let c=clients.get(key)
     if(!c){
       if(clients.size>=4096)return deny(429)
-      clients.set(key,c={page:0,ws:0,start:now,n:0})
+      clients.set(key,c={page:0,ws:0,start:now,n:0,joins:0})
     }
-    if(now-c.start>=10000){c.n=0;c.start=now}
-    if(++c.n>180||c[kind]>=(ws?4:8)||counts[kind]>=(ws?80:32))return deny(429)
+    if(now-c.start>=10000){c.n=0;c.joins=0;c.start=now}
+    if((ws?++c.joins>12:++c.n>180)||c[kind]>=(ws?4:8)||counts[kind]>=(ws?(env==='production'?24:80):32))return deny(429)
     if(req.method!=='GET')return deny(405)
     const url=req.url
     const health=url==='/health'
@@ -134,5 +135,5 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
     }
     catch{return false}
   }
-  gateway({env,origin:config.origin,files:config.files,frames:config.frames,allowed}).listen(gate,'127.0.0.1')
+  gateway({env,origin:config.origin,files:config.files,frames:config.frames,publicMode:config.public,allowed}).listen(gate,'127.0.0.1')
 }

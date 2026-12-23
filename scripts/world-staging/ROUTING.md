@@ -11,13 +11,9 @@ access to that port can play. Keep the login experiment separate.
 | staging | 8443 | 58184 | 58182 |
 | production on a separate node | 8443 | 58384 | 58382 |
 
-Only the last row is eligible for public access. Use a clean dedicated
-Apple silicon Mac with at least 8 GiB RAM and 20 GiB free, no build,
-signing, demo, developer or control-plane role and its own device identity.
-No current candidate meets that separation. Brian signs releases, Mike
-runs Pipelines, Miki and Milly host demos or team services and Agle hosts
-source. Do not provision or spend without approval.
-
+Only Production is eligible for public access. See [Miki's offline rehearsal](secure/PLAYTEST.md)
+for the approved scope, installation prerequisites and restrictions on the
+existing private listener. No public activation is authorized.
 ## Cutover checklist for the coordinator
 
 1. Obtain Allen's explicit approval for the Production release and separate
@@ -31,8 +27,8 @@ source. Do not provision or spend without approval.
    difference is the exact game proxy destination in the table. Dev adds its
    own listener. Retain the full reviewed post-migration private configuration
    as private.json. Run node operator/secure/state.mjs ENV DNS private.
-3. Production starts private with exactly one HTTPS listener and a single /
-   handler pointing at its gateway. After review, only the coordinating session
+3. Production starts private with one game HTTPS listener and a single /
+   handler pointing at its gateway. Preserve the existing private 9443 mapping unchanged. After review, only the coordinating session
    may expose that Production listener. Before opening the gateway, run
    node operator/secure/state.mjs production DNS public private.json.
    Only the exact name:8443 AllowFunnel flag may change. Verify the real

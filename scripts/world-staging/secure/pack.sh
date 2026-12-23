@@ -23,6 +23,7 @@ for m in virtio_blk fat vfat nls_cp437 nls_iso8859-1; do
   test -s "$root/modules/$m.ko"
 done
 cp "$src/init" "$root/init"
+chmod 755 "$root/init"
 cp "$src/bridge.mjs" "$root/jail/bridge.mjs"
 chmod 755 "$root" "$root/init" "$root/jail"
 cp -R "$1/." "$root/jail/game/"

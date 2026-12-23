@@ -32,9 +32,11 @@ def verify_runtime(config):
 def manifest(root,cfg,image):
     game=json.loads((root/'server/hosted.json').read_text())
     require(game['origin']==cfg['origin'] and game['frame']==cfg['frames'])
-    require(game.get('environment',cfg['env'])==cfg['env'])
+    require(game.get('environment')==cfg['env'])
+    require(type(game.get('public',False)) is bool and (not game.get('public') or cfg['env']=='production'))
     if cfg['env']=='production':
         require(game.get('environment')=='production' and game.get('preview') is False)
+        require(game.get('forwarded') is True and game.get('public',False) is cfg.get('public',False))
     require(re.fullmatch('[a-f0-9]{7,40}',game['version']))
     require((root/'server/index.mjs').is_file())
     files={}
@@ -53,10 +55,12 @@ def manifest(root,cfg,image):
         files['/'+rel]=dict(sha256=digest(file),size=size,type=mimetypes.guess_type(rel)[0] or 'application/octet-stream')
     files['/']=files['/index.html']
     return dict(env=cfg['env'],origin=cfg['origin'],frames=cfg['frames'],version=game['version'],
-                hash=digest(image),runtime=cfg['runtime'],files=files)
+                hash=digest(image),runtime=cfg['runtime'],files=files,public=game.get('public',False))
 
 def safe(cfg,image,meta):
     require(meta['env']==cfg['env'] and meta['origin']==cfg['origin'] and meta['frames']==cfg['frames'])
+    require(meta.get('public',False) is cfg.get('public',False))
+    require(not meta.get('public') or cfg['env']=='production')
     require(meta['runtime']==cfg['runtime'] and digest(image)==meta['hash'])
     require(meta['hash'] in cfg['approved'] and meta['hash'] not in cfg['blocked'])
     require(meta['version'] not in cfg['blocked'])

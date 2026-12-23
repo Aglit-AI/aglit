@@ -36,6 +36,15 @@ export function checkState(env,state,dns,publicMode=false){
     JSON.stringify(handlers['/'])!==JSON.stringify({Proxy:'http://127.0.0.1:'+gate})||
     JSON.stringify(state.TCP?.[https])!=='{"HTTPS":true}')throw Error('unexpected game listener')
   if(state.Foreground||state.Services)throw Error('review additional services')
-  if(env==='production'&&(Object.keys(state.Web).length!==1||Object.keys(state.TCP).length!==1))
-    throw Error('dedicated Production node required')
+  if(env==='production'){
+    // Only the pre-existing private device listener may coexist with the playtest.
+    // guard.mjs also compares the complete reviewed private snapshot.
+    const other=dns+':9443'
+    if(Object.keys(state.Web).some(k=>k!==name&&k!==other)||
+       Object.keys(state.TCP).some(k=>k!==String(https)&&k!=='9443')||
+       Boolean(state.Web[other])!==Boolean(state.TCP[9443]))throw Error('unexpected listener')
+    if(state.Web[other]&&(JSON.stringify(state.TCP[9443])!=='{"HTTPS":true}'||
+       JSON.stringify(state.Web[other])!==JSON.stringify({Handlers:{'/':{Proxy:'http://127.0.0.1:59518'}}})))
+      throw Error('unexpected private mapping')
+  }
 }

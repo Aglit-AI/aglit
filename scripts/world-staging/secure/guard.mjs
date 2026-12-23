@@ -24,6 +24,8 @@ function refresh(){
     assert.equal(policy.origin,cfg.origin)
     assert.equal(policy.env,env)
     assert.equal(m.env,env)
+    assert.equal(m.public===true,mode==='public')
+    assert.equal(policy.public===true,mode==='public')
     assert.equal(m.origin,cfg.origin)
     assert.deepEqual(m.runtime,policy.runtime)
     assert.deepEqual(m.frames,policy.frames)
