@@ -1,89 +1,66 @@
-# Aglit World sign-in v1
+# Aglitica private Dev sign-in (v1)
 
-World owns gameplay and its short local session. No provider client, Aglit
-permission, email, account id, team, device information or Aglit token crosses
-to the game.
+Only the game server exchanges the one-use code. The game receives a stable
+opaque player id and a generated alias. It stores the player id with game
+data. No Aglit token, email, team, device information or API access is granted.
 
-## Browser journey
+## Deployment and browser
 
-1. Same-origin POST /auth/start creates a ten-minute in-memory attempt indexed by
-   a random 32-byte cookie id. Use __Host-world, Secure, HttpOnly, Path=/,
-   SameSite=None, Partitioned, no Domain. Dev uses world_dev with the same
-   flags on localhost. The return path is fixed at /. Generate independent verifier and state.
-   Example with Node 22 and node:crypto
+The API accepts the exact origin https://dev.aglit.ai in development. The
+callback is https://<AGLIT_GAME_DEV_HOST>.<AGLIT_TAILSCALE_DOMAIN>:8448/auth/callback
+with a default host label of agle. The deployment supplies both names. Never
+derive either from the request. No Staging callback or localhost exception.
+A future loopback move needs a reviewed setting change on both sides.
+Missing domain or signing key makes the API fail closed with 503.
 
-   ```js
-   const verifier = randomBytes(32).toString('base64url')
-   const state = randomBytes(32).toString('base64url')
-   const challenge = createHash('sha256').update(verifier).digest('hex')
-   const login = new URL('/auth/game/start', 'https://staging.aglit.ai')
-   login.search = new URLSearchParams({target:'world', state, challenge})
-   ```
+Run the private Dev game with its matching --origin and --data. The hosted
+entry point additionally requires devLogin and forwarded true, public false,
+and AGLIT_DATA_DIR. Only a trusted loopback proxy may supply visitor addresses.
+Keep Funnel off. In the Console frame open / in a new tab with noopener and
+noreferrer. Allow popups to escape the sandbox. Continue in that tab, including
+play, when third-party cookies are blocked. Do not transfer credentials across
+windows. The cookie __Host-aglitica-dev-login has Path=/, Secure, HttpOnly,
+SameSite=Lax and no Domain. All ports of one hostname share cookies, so
+only trusted services may use that host. A cookie prefix cannot isolate ports.
 
-2. Redirect 303 to GET /auth/game/start?target=world&state=STATE&challenge=HASH.
-   Aglit reuses a live human session or offers existing login and registration
-   without pairing a computer. Each deployment maps world to one exact reviewed
-   origin. Dev alone allows http://localhost:8781. Staging allows only
-   the Brian HTTPS host on port 8443 in the configured Staging tailnet. Dev login uses https://dev.aglit.ai. Production stays off pending approval for https://world.aglit.ai.
-   Never accept a callback parameter or trust forwarded hosts.
-3. Aglit redirects 303 only to that origin's /auth/callback?state=STATE&code=CODE
-   or /auth/callback?state=STATE&error=access_denied on cancel. A closed tab or
-   abandoned provider may give no callback. Expire attempts and allow a new one.
-   Require the matching live cookie and single state, reject duplicate parameters
-   and consume the attempt before exchange. Suppress query strings in access logs.
-4. Game server sends POST https://staging.aglit.ai/auth/game/exchange with
-   Content-Type application/json, no cookies, redirects disabled, five second
-   timeout. Uppercase placeholders stand for generated values.
+## HTTP flow
 
-   ```json
-   {"target":"world","code":"CODE","verifier":"VERIFIER"}
-   ```
-
-   CODE is 32 random bytes in unpadded base64url. Only its digest is stored,
-   bound to the target, origin and challenge and consumed atomically within
-   60 seconds. HTTP 200 JSON has exactly two strings, for example
-
-   ```json
-   {"playerId":"p_5d8f4c74c981351368b3291e67bba8714e9b4fc70c21ebf8f0af6b707ca84293","displayName":"Player 5D8F4C"}
-   ```
-
-   The id is opaque and game-specific. An alias avoids disclosing profile data.
-   Rotate the cookie id and redirect to a clean local path. Use no-store and
-   no-referrer throughout. Never trust identity from the browser.
-5. Require the game session and exact Origin on /ws. Close active sockets on
-   expiry or same-origin POST /auth/logout. Destroy game state and clear the
-   cookie on logout. Aglit stays signed in. Require fresh sign-in after five
-   minutes at most. Revoked, disabled or deleted accounts cannot exchange or
-   renew. Existing game sessions may last until that bound.
-
-## Console and game host
-
-Run Node 22 on the host with the reviewed Staging AGLIT_TAILSCALE_DOMAIN
-and `node scripts/dev/world-login.mjs`. Point private HTTPS Serve to
-127.0.0.1:58183 only after the API is live. Dev uses --dev on localhost:8781.
-Keep 58182 private. The proxy sends only GET and /ws upgrades there, with the
-exact validated Host and server-assigned X-World-Player-Id and
-X-World-Display-Name. Use these headers for both HTTP and WebSocket identity.
-Ignore client identity in messages. No forwarded credentials or cookies.
-GET /auth/status returns 200 no-store JSON with available=true and signedIn.
-Only signed-in responses add name (the alias). Never return playerId to JS.
-GET /auth/login?provider=google or provider=apple starts that existing
-provider in a normal tab with a fixed same-origin /auth/game/resume path.
-Use the proxy sign-in page in a frame. Render a same-origin
-POST /auth/logout form and offer sign-in again after socket expiry.
-
-In the Staging Console allow forms, scripts, same-origin, popups and escape
-from iframe sandboxing. Keep the game on its own origin. On a click the frame
-opens a blank popup and POSTs /auth/prepare. The response sets a partitioned
-attempt cookie and returns a one-use ticket. Submit it by form POST to
-/auth/popup in that window. The popup uses a separate __Host-world_popup
-cookie with the same flags. Its callback exchanges on the host and redirects
-to /auth/done. Only the string world-finished goes to the exact game origin.
-The frame checks origin and window, then POSTs /auth/finish with its original
-cookie. Polling also works if the provider severs the opener. A 202 means
-pending, a 204 rotates or clears the frame cookie. An abandoned attempt
-expires in ten minutes. If popups or embedded cookies are blocked, use
-Open World in a new tab for a separate first-party login.
+1. GET /auth/status returns 200 with no-store and
+   `{"available":true,"signedIn":false}`. Same-origin POST
+   /auth/login?provider=google (or apple or email) creates a ten-minute
+   in-memory attempt with independent 32-byte random state and verifier.
+   Accept: application/json returns `{"location":"https://dev.aglit.ai/..."}`
+   for top-level navigation under the game's form policy. Otherwise expect 303.
+   No caller chooses a URL. The challenge is SHA-256 hex of the base64url verifier.
+2. Google and Apple use /auth/providers/{provider}/start with return_to set to
+   the encoded relative /auth/game/resume?target=world&state=STATE&challenge=HASH.
+   Email uses /auth/game/start with the same parameters, which reuses a session
+   or links to Aglit login and registration. Choose the six-digit email option
+   there. The game never receives an email code or asks for a computer.
+3. Aglit returns 303 to the configured callback with state and code, or state
+   and error=access_denied from /auth/game/cancel or a signed-out resume.
+   The callback checks the state against the cookie, consumes the attempt
+   and redirects to / after cancellation or success. Closing halfway leaves
+   an attempt that expires. Begin again to replace it.
+4. Server-only POST https://dev.aglit.ai/auth/game/exchange with application/json
+   and `{"target":"world","code":"CODE","verifier":"VERIFIER"}` sends no
+   Cookie, Authorization or Origin. Dev v1 hashes codes and consumes them once
+   within 60 seconds in one process. Restart drops pending grants. Only session
+   references are retained. Check revocation and active account at exchange.
+   The reply has exactly playerId (p_ plus 64 lowercase hex digits) and
+   displayName (for example Player 82C4FA). A local session lasts five minutes.
+   Account changes after exchange take effect on the next login at latest.
+5. Signed-in status adds main, tag, name, journey and canLink, never playerId.
+   POST /auth/name with `{"main":"Sorrel"}` returns updated status including
+   a server-assigned tag, for example Sorrel#004217. The pair is unique.
+   For canLink ask before POST /auth/link with `{"confirm":true}`. This retires
+   guest keys and recovery. For a separate journey use POST /auth/journey
+   with `{"fresh":true}`. Never silently replace an existing save. Read
+   GET /save/status and GET /save first. Echo the status scope in X-Journey-Scope
+   on account PUT /save. On 412 reopen the journey. POST /auth/logout ends
+   only this game session. All writes require the exact game Origin.
+   The callback instead requires a matching one-time state. Per visitor the
+   game allows 120 status checks and 24 other auth requests per minute.
 
 ## Errors
 
