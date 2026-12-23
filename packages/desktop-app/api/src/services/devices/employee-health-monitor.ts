@@ -9,11 +9,16 @@ import { resolveLocalAttentionOwner } from '../remote/notification-session-scope
 import { readRemoteDeviceIdentity } from '../remote/remote-device-identity';
 import { readEnrolledAccountDevices, type EnrolledAccountDevice } from '../remote/personal-device-enrollment';
 
-const SAMPLE_MS = 60_000;
-const SUSTAINED_MS = 3 * SAMPLE_MS;
-// A computer is reported once it has been offline for 5 minutes.
-const OFFLINE_MS = 5 * SAMPLE_MS;
-const RETRY_MS = 5 * SAMPLE_MS;
+// Each sample is one device-list request, so the clock is as slow as the
+// promise allows: a computer is reported 5 to 10 minutes after it went offline.
+const SAMPLE_MS = 5 * 60_000;
+const SUSTAINED_MS = 2 * SAMPLE_MS;
+const OFFLINE_MS = 5 * 60_000;
+const RETRY_MS = 5 * 60_000;
+const LEASE_MS = 2 * SAMPLE_MS + 60_000;
+// A computer that is not first in line samples this often, only to take over
+// when the first one stops reporting.
+const STANDBY_SAMPLES = 3;
 const namespace = 'employee-health-notices';
 type Episode = {
   since: number; sampledAt: number; eventId: string;
@@ -28,7 +33,7 @@ function heartbeatAge(device: EnrolledAccountDevice, now: number): number | unde
 }
 
 function advance(previous: Episode | undefined, offline: boolean, now: number): Episode | undefined {
-  const continuous = previous && now >= previous.sampledAt && now - previous.sampledAt <= 3 * SAMPLE_MS;
+  const continuous = previous && now >= previous.sampledAt && now - previous.sampledAt <= (STANDBY_SAMPLES + 1) * SAMPLE_MS;
   if (!offline) {
     if (!previous || !previous.deliveredAt) return undefined;
     const healthySince = continuous ? previous.healthySince ?? now : now;
@@ -58,6 +63,7 @@ export function startEmployeeHealthMonitor(storage: FileStorageManager): void {
   running.add(storage);
   const leases = container.resolve(DurableTaskRuntimeStore);
   const leaseOwner = 'employee-health:' + process.pid + ':' + randomUUID();
+  let standby = 0;
   const schedule = () => {
     const timer = setTimeout(() => { void tick(); }, SAMPLE_MS);
     timer.unref?.();
@@ -69,16 +75,28 @@ export function startEmployeeHealthMonitor(storage: FileStorageManager): void {
       if (!identity || !deviceId) return;
       assertInstalledEmployeeOwner(identity, deviceId, (await readRemoteDeviceIdentity(storage.userDataPath)).fingerprint);
       const owner = (await resolveLocalAttentionOwner(storage, deviceId))?.trim().toLowerCase();
-      if (!owner || !await leases.acquireLease('monitor:employee-health', leaseOwner, 2 * SUSTAINED_MS)) return;
-      const devices = await readEnrolledAccountDevices(storage, undefined, { refreshOnce: true });
-      const now = Date.now();
-      const own = devices.find(device => device.deviceId === deviceId);
-      // Only this authenticated account's enrolled computers. A teammate's
-      // computer is not ours merely because the roster permits discovery.
-      if (!own?.owned || !own.employeeTeam?.id) return;
+      if (!owner || !await leases.acquireLease('monitor:employee-health', leaseOwner, LEASE_MS)) return;
       const teamOwner = (device: EnrolledAccountDevice) => device.employeeTeam?.ownerEmail?.trim().toLowerCase() || undefined;
-      const peers = devices.filter(device => device.owned && device.employeeTeam?.id === own.employeeTeam?.id);
-      const watched = devices.filter(device => peers.includes(device) || (!device.owned && device.employeeTeam?.id && teamOwner(device) === owner));
+      const select = (list: EnrolledAccountDevice[]) => {
+        const own = list.find(device => device.deviceId === deviceId);
+        // Only this authenticated account's enrolled computers. A teammate's
+        // computer is not ours merely because the roster permits discovery.
+        if (!own?.owned || !own.employeeTeam?.id) return undefined;
+        const peers = list.filter(device => device.owned && device.employeeTeam?.id === own.employeeTeam?.id);
+        const watched = list.filter(device => peers.includes(device) || (!device.owned && device.employeeTeam?.id && teamOwner(device) === owner));
+        return { own, peers, watched };
+      };
+      // The list kept since the last change says who there is to watch. Fresh
+      // heartbeats cost a request, so only a computer with someone to watch asks,
+      // and one that is not first in line asks at the slower standby pace.
+      const known = select(await readEnrolledAccountDevices(storage));
+      if (!known || !known.watched.some(device => device.deviceId !== deviceId)) return;
+      const first = known.peers.map(device => device.deviceId).sort((a, b) => a.localeCompare(b))[0];
+      if (first !== deviceId && ++standby % STANDBY_SAMPLES !== 0) return;
+      const selected = select(await readEnrolledAccountDevices(storage, undefined, { refreshOnce: true }));
+      if (!selected) return;
+      const { own, peers, watched } = selected;
+      const now = Date.now();
       // All observers use the same enrolled heartbeat roster to select one live
       // publisher. Local leases prevent overlapping app generations duplicating it.
       // Failover across different computers is best effort: no distributed lease
@@ -88,7 +106,7 @@ export function startEmployeeHealthMonitor(storage: FileStorageManager): void {
         return device.isHealthy !== false && age !== undefined && age <= 2 * SAMPLE_MS;
       }).sort((a, b) => a.deviceId.localeCompare(b.deviceId))[0];
       if (observer?.deviceId !== deviceId) return;
-      const key = createHash('sha256').update(JSON.stringify([owner, own.employeeTeam.id])).digest('hex');
+      const key = createHash('sha256').update(JSON.stringify([owner, own.employeeTeam?.id])).digest('hex');
       const saved = await storage.get<Record<string, Episode>>(namespace, key) ?? {};
       const episodes: Record<string, Episode> = {};
       const pending: Array<{ device: EnrolledAccountDevice; episode: Episode; key: string }> = [];
@@ -115,7 +133,7 @@ export function startEmployeeHealthMonitor(storage: FileStorageManager): void {
       for (const item of pending.slice(0, 5)) {
         if ((await resolveLocalAttentionOwner(storage, deviceId))?.trim().toLowerCase() !== owner ||
             JSON.stringify(readInstalledEmployeeIdentity(storage.userDataPath)) !== JSON.stringify(identity)) return;
-        if (!await leases.acquireLease('monitor:employee-health', leaseOwner, 2 * SUSTAINED_MS)) return;
+        if (!await leases.acquireLease('monitor:employee-health', leaseOwner, LEASE_MS)) return;
         // Reserve before network work; failed delivery retries at most every 5 min.
         episodes[item.key] = { ...item.episode, retryAt: Date.now() + RETRY_MS };
         await storage.put(namespace, key, episodes);

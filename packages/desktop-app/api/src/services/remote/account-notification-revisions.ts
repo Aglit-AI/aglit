@@ -42,6 +42,12 @@ function streamEnded(storage: FileStorageManager): void {
   const watch = devicesWatches.get(storage);
   if (watch) watch.live = false;
 }
+// One minute past the server's 15 minute stream lifetime: the server ends a
+// healthy stream first, and this only catches one that went silent.
+const STREAM_SESSION_MS = 16 * 60_000;
+// The server writes a keepalive every 25 seconds, so three missed ones mean the
+// connection is dead and a change could go unheard.
+const STREAM_SILENT_MS = 90_000;
 const streamUrl = () => createDesktopPublicApiClient().resolveUrl('/users/me/push/notifications/stream', {});
 const accountScope = (owner: Owner, url: string) => JSON.stringify([url, owner.ownerId, owner.sessionId]);
 
@@ -94,7 +100,16 @@ async function follow(storage: FileStorageManager, follower: Follower): Promise<
         follower.revisions.clear();
         emit({ scope });
       }
-      const sessionSignal = AbortSignal.any([signal, AbortSignal.timeout(5 * 60_000)]);
+      const silent = new AbortController();
+      let silence: ReturnType<typeof setTimeout> | undefined;
+      const heard = () => {
+        clearTimeout(silence);
+        silence = setTimeout(() => silent.abort(), STREAM_SILENT_MS);
+        silence.unref?.();
+      };
+      const sessionSignal = AbortSignal.any([signal, silent.signal, AbortSignal.timeout(STREAM_SESSION_MS)]);
+      sessionSignal.addEventListener('abort', () => clearTimeout(silence), { once: true });
+      heard();
       const response = await fetch(url, {
         headers: { ...createBearerAuthHeaders(owner.token), Accept: 'text/event-stream' },
         redirect: 'error', cache: 'no-store', signal: sessionSignal,
@@ -110,7 +125,7 @@ async function follow(storage: FileStorageManager, follower: Follower): Promise<
         sessionSignal.throwIfAborted();
         follower.revisions.set(revision.topic, revision);
         emit({ scope, revision });
-      });
+      }, heard);
     } catch {
       if (signal.aborted) return;
     }
@@ -123,7 +138,8 @@ async function follow(storage: FileStorageManager, follower: Follower): Promise<
   }
 }
 
-async function readRevisions(body: ReadableStream<Uint8Array>, onRevision: (revision: Revision) => Promise<void>) {
+async function readRevisions(body: ReadableStream<Uint8Array>, onRevision: (revision: Revision) => Promise<void>,
+  heard: () => void) {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
@@ -131,6 +147,7 @@ async function readRevisions(body: ReadableStream<Uint8Array>, onRevision: (revi
     for (;;) {
       const chunk = await reader.read();
       if (chunk.done) return;
+      heard();
       buffer += decoder.decode(chunk.value, { stream: true });
       let separator: RegExpExecArray | null;
       while ((separator = /\r?\n\r?\n/.exec(buffer))) {
