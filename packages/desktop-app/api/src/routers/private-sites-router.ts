@@ -44,7 +44,7 @@ export function validatePrivateSiteRequest(value: unknown): PrivateSiteRequest {
   };
 }
 
-async function readBounded(response: globalThis.Response): Promise<Buffer> {
+export async function readBounded(response: globalThis.Response): Promise<Buffer> {
   if (!response.body) return Buffer.alloc(0);
   const reader = response.body.getReader();
   const chunks: Buffer[] = [];

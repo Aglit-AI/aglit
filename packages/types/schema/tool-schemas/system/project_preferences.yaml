@@ -90,6 +90,14 @@ $defs:
           dev: {type: string}
           staging: {type: string}
           production: {type: string}
+      local:
+        type: object
+        additionalProperties: false
+        required: [id, deviceId, employeeId]
+        properties:
+          id: {type: string}
+          deviceId: {type: string}
+          employeeId: {type: string}
   P1SystemProjectPreferencesOutput:
     type: object
     additionalProperties: false

@@ -2,7 +2,7 @@
 // Packaging must verify every authoritative input SHA below before compiling.
 export const MANAGED_VIEWER_POLICY_INPUT_SHA256 = {
   "packages/types/schema/api.openapi.yaml": "6ae7d047cc52c6fceb5966c5081cfd6b1fb4506075f6aac693579c5c4b5cac10",
-  "packages/types/schema/runtime-api.openapi.yaml": "50f5c086338a937e55e0ce671a57e6ae2f4e180e75b0946daf0f051bf542d0a9",
+  "packages/types/schema/runtime-api.openapi.yaml": "afc9a8cbd74b97b78aae4499d6584585c332a3f3cb3b0ca7817a0cc64c12aa87",
   "packages/types/schema/remote-api.openapi.yaml": "2655837df63a9058e7cb8d839dbd9a9c5b201bc443c120ce1bdc1b0ebf5171cd",
   "scripts/sync/sync-runtime-api.js": "6266f08f124803646b7d8c4b1043eb5c4f2402d0b40e21161ec9a6887c5b0012",
   "scripts/sync/boolean-schema-type.js": "f43974b52d1808f50f437dbd032373775a995450867d7d875778684334d0791d",
@@ -145,6 +145,16 @@ const routes = [
     "expressPath": "/private-sites/:site_name/request",
     "params": [
       "site_name"
+    ],
+    "nativeMainOnly": false,
+    "sdkSecured": false
+  },
+  {
+    "operationId": "readProjectPage",
+    "method": "POST",
+    "expressPath": "/project-pages/:page_id/request",
+    "params": [
+      "page_id"
     ],
     "nativeMainOnly": false,
     "sdkSecured": false

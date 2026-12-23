@@ -4059,6 +4059,17 @@ export class RuntimeAPI {
     return { chats: filtered.slice(offset, offset + limit) };
   }
 
+  /** One file of a project's own page, read by its source computer. */
+  async readProjectPage(
+    scope: { page_id: string; deviceId: string; employeeId: string },
+    request: RuntimeApi.ProjectPageRequest
+  ) {
+    return this.requestEndpoint(RuntimeApiEndpoint.READ_PROJECT_PAGE, {
+      input: { ...scope, ...request },
+      transport: 'http',
+    });
+  }
+
   async listDeviceChatStars(scope: { deviceId: string; employeeId: string; after?: string; chatId?: string }) {
     return this.requestEndpoint(RuntimeApiEndpoint.LIST_DEVICE_CHAT_STARS, {
       input: scope,

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Check, ChevronLeft, Copy, ExternalLink, Maximize, Minimize, Monitor, RotateCw, Shapes, X } from 'lucide-react';
 import type { ProjectSurface } from '@aglit-ai/types';
 import { openExternalUrl } from '../../../utils/externalLinks';
+import { isLocalPage, localPageFrameUrl, localPageOrigin, useProjectPageRelay } from './projectPageRelay';
 
 export type StreamPaneView = 'project' | 'device';
 
@@ -31,14 +32,19 @@ export function useStreamPaneView(surface: ProjectSurface | null): [StreamPaneVi
 }
 
 /** A page on the Console's own origin could reach the Console through allow-same-origin. */
-function embeddable(page: string): boolean {
+function embeddable(page: string, local: ProjectSurface['local']): boolean {
   if (!URL.canParse(page)) return false;
+  if (isLocalPage(page)) return Boolean(localPageOrigin(local));
   const url = new URL(page);
   return url.protocol === 'https:' && url.origin !== window.location.origin;
 }
 
 export function embeddableSurface(surface: ProjectSurface | null | undefined): ProjectSurface | null {
-  return surface && embeddable(surface.url) ? surface : null;
+  if (!surface) return null;
+  // A localhost page only opens in Production; elsewhere start on the first environment that can be shown.
+  const url = [surface.url, surface.environments?.dev, surface.environments?.staging, surface.environments?.production]
+    .find(page => page && embeddable(page, surface.local));
+  return url ? url === surface.url ? surface : { ...surface, url } : null;
 }
 
 const ENVIRONMENT_LABELS = [['dev', 'Dev'], ['staging', 'Staging'], ['production', 'Prod']] as const;
@@ -72,12 +78,15 @@ export function ProjectSurfacePane({ surface, view, onViewChange, onBack, floati
 
   const environments = ENVIRONMENT_LABELS.flatMap(([id, label]) => {
     const url = surface.environments?.[id];
-    return url && embeddable(url) ? [{ id, label, url }] : [];
+    return url && embeddable(url, surface.local) ? [{ id, label, url }] : [];
   });
   const [environment, setEnvironment] = useState<string | null>(() => {
     try { return window.localStorage.getItem(environmentKey(surface.url)); } catch { return null; }
   });
   const page = environments.find(entry => entry.id === environment)?.url ?? surface.url;
+  const isLocal = isLocalPage(page);
+  const frameUrl = isLocal ? localPageFrameUrl(surface.local, page) ?? undefined : page;
+  useProjectPageRelay(frame, isLocal ? surface.local : undefined);
   const [copy, setCopy] = useState<{ page: string; ok: boolean } | null>(null);
   const copyResult = copy?.page === page ? copy : null;
   const copyLabel = !copyResult ? 'Copy link' : copyResult.ok ? 'Link copied' : 'Could not copy the link';
@@ -139,6 +148,8 @@ export function ProjectSurfacePane({ surface, view, onViewChange, onBack, floati
         </button>}
         <button type="button" className={barButton} onClick={() => setReload(value => value + 1)}
           aria-label={`Reload ${surface.title}`} title="Reload"><RotateCw size={16} aria-hidden="true" /></button>
+        {/* A localhost page has no address of its own to share: it only opens inside the Console. */}
+        {!isLocal && <>
         <a className={barButton} href={page} target="_blank" rel="noopener noreferrer"
           aria-label={`Open ${surface.title} in a new tab`} title="Open in a new tab"
           onClick={event => { if (openExternalUrl(page)) event.preventDefault(); }}>
@@ -157,11 +168,12 @@ export function ProjectSurfacePane({ surface, view, onViewChange, onBack, floati
           }}>
           {!copyResult ? <Copy size={16} aria-hidden="true" /> : copyResult.ok ? <Check size={16} aria-hidden="true" /> : <X size={16} aria-hidden="true" />}
         </button>
+        </>}
       </>}
     </div>
     {showProject && loaded !== `${page}:${reload}` && <p role="status"
       className="pointer-events-none absolute inset-x-0 top-1/2 z-10 text-center text-sm text-[#a3a3a3]">Loading {surface.title}…</p>}
-    {opened && <iframe ref={frame} key={`${page}:${reload}`} src={page} title={surface.title}
+    {opened && <iframe ref={frame} key={`${page}:${reload}`} src={frameUrl} title={surface.title}
       hidden={!showProject}
       onLoad={() => setLoaded(`${page}:${reload}`)}
       className={`min-h-0 w-full flex-1 border-0 bg-[#000] ${showProject ? 'block' : 'hidden'}`}
