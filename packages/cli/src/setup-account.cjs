@@ -99,8 +99,6 @@ async function setupAccount(control, ui, state, {
       // A mistyped code is retried here; only a third failure ends setup.
       for (let attempt = 1; !state?.email; attempt++) {
         const code = await ui.signInCode(email);
-        // The runtime asks for the age and terms confirmation in its own window and waits two minutes for it.
-        if (!accountServer?.custom) ui.info("Now click “Agree and continue” in the Aglit sign-in window on this computer's desktop within 2 minutes. Using SSH or a virtual machine? Open that computer's own screen.");
         try {
           state = await ui.step('Sign in to Aglit', () => control('login', { provider_id: 'email', email, code }));
           if (state?.email && !signedIn(state)) state = { ...state, email: null };
@@ -118,7 +116,6 @@ async function setupAccount(control, ui, state, {
   }
   if (!state.email) {
     state = await ui.step('Sign in to Aglit in your browser', async () => {
-      if (interactive && !accountServer?.custom) ui.info('Review the sign-in prompt on this computer’s desktop before continuing in the browser.');
       const opened = await control('login', providerId ? { provider_id: providerId } : {});
       // A way forward when no browser window appears (for a VM, look at its own desktop).
       if (opened?.userCode) ui.info(`Enter this code on the sign-in page: ${opened.userCode}`);
