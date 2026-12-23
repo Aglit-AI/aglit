@@ -1,19 +1,24 @@
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
-import type { DurableObjectNamespace, KVNamespace } from '@cloudflare/workers-types';
+import type { KVNamespace } from '@cloudflare/workers-types';
 import { createAuthorizationService } from '../services/authorization-service';
 
 type Environment = Parameters<typeof createAuthorizationService>[0] & {
   USER_REGISTRY: KVNamespace;
-  SITES_STATE?: DurableObjectNamespace;
+  AGLIT_GAME_DEV_HOST?: string;
   ENVIRONMENT: string;
   AGLIT_TAILSCALE_DOMAIN?: string;
 };
 
-// Reviewed deployment pairs. No fallback to a forwarded Host or production.
-const deployments = [
-  { env: 'development', login: 'https://dev.aglit.ai', world: 'http://localhost:8781' },
-  { env: 'staging', login: 'https://staging.aglit.ai', world: '' },
-];
+import { allowAttempt, consumeGrant, issueGrant } from './game-grants';
+
+// Deployment setting only. The browser never selects a host, port or return path.
+function gameOrigin(env: Environment) {
+  const domain = env.AGLIT_TAILSCALE_DOMAIN;
+  const host = env.AGLIT_GAME_DEV_HOST || 'agle';
+  if (!domain || !/^[a-z0-9-]+[.]ts[.]net$/.test(domain) ||
+      !/^[a-z0-9][a-z0-9-]{0,62}$/.test(host)) return null;
+  return 'https://' + host + '.' + domain + ':8448';
+}
 const token = /^[A-Za-z0-9_-]{43}$/;
 const digest = (s: string) => createHash('sha256').update(s).digest('hex');
 const headers = {
@@ -29,7 +34,7 @@ const redirect = (url: URL) => new Response(null, {
 export async function gameSignIn(request: Request, env: Environment) {
   const id = randomUUID();
   const url = new URL(request.url);
-  const config = deployments.find(row => row.env === env.ENVIRONMENT && row.login === url.origin);
+  const config = env.ENVIRONMENT === 'development' && url.origin === 'https://dev.aglit.ai';
   const log = (reason: string) => console.warn('[game sign-in]', { id, target: config ? 'world' : 'none', reason });
   const reject = (reason: string, status = 400, error = 'invalid_request') => {
     log(reason);
@@ -40,35 +45,22 @@ export async function gameSignIn(request: Request, env: Environment) {
   const denied = () => reject('account', 403, 'access_denied');
   if (!config) return reject('deployment');
   try {
-    const ns = env.SITES_STATE;
     const secret = env.SESSION_HMAC_SECRET;
-    if (!ns || !secret || secret.length < 32) return unavailable();
-    const domain = env.AGLIT_TAILSCALE_DOMAIN;
-    const world = config.world || (domain && /^tail[a-z0-9]+\.ts\.net$/.test(domain)
-      ? 'https://brian.' + domain + ':8443' : '');
-    if (!world) return unavailable();
+    const world = gameOrigin(env);
+    if (!world || !secret || secret.length < 32) return unavailable();
     const binding = 'world:' + world;
-    const stub = ns.get(ns.idFromName('game:v1:' + binding));
-    const call = (action: string, params: object) => stub.fetch('https://state/game', {
-      method: 'POST', body: JSON.stringify({ action, binding, ...params }),
-    });
-    const limit = await call('limit', { hash: digest(request.headers.get('CF-Connecting-IP') || 'shared') });
-    if (!limit.ok) return limit.status === 429 ? limited() : unavailable();
-
+    if (!allowAttempt(digest(request.headers.get('CF-Connecting-IP') || 'shared'))) return limited();
     const auth = createAuthorizationService(env);
-    const validate = async (value: string) => {
-      const session = await auth.validateSession(value, { throwOnUnavailable: true });
-      if (!session) return null;
-      if (session.principal && session.principal !== 'human') return false;
+    const active = async (userId: string, email?: string) => {
       const user = await env.USER_REGISTRY.get<{
         id: string; email: string; disabled?: boolean; disabledAt?: string;
         deletedAt?: string; active?: boolean; isActive?: boolean; status?: string;
-      }>('user:' + session.userId, 'json');
-      if (!user || user.id !== session.userId || user.disabled || user.disabledAt ||
+      }>('user:' + userId, 'json');
+      if (!user || user.id !== userId || user.disabled || user.disabledAt ||
           user.deletedAt || user.active === false || user.isActive === false ||
           (user.status && user.status !== 'active') ||
-          user.email.toLowerCase() !== session.email.toLowerCase()) return false;
-      return session.userId;
+          (email && user.email.toLowerCase() !== email.toLowerCase())) return false;
+      return true;
     };
 
     if (url.pathname === '/auth/game/exchange') {
@@ -81,14 +73,13 @@ export async function gameSignIn(request: Request, env: Environment) {
       if (!body || Object.keys(body).length !== 3 || body.target !== 'world' ||
           typeof body.code !== 'string' || !token.test(body.code) ||
           typeof body.verifier !== 'string' || !token.test(body.verifier)) return reject('exchange_input');
-      const result = await call('consume', { hash: digest(body.code), challenge: digest(body.verifier) });
-      if (result.status === 403) {
-        const { reason } = await result.json() as { reason: string };
-        return reject(reason, 400, 'invalid_grant');
-      }
-      if (!result.ok) return unavailable();
-      const grant = await result.json() as { session: string; userId: string };
-      if (await validate(grant.session) !== grant.userId) return denied();
+      const result = consumeGrant(digest(body.code), binding, digest(body.verifier));
+      if (!result.grant) return reject(result.reason, 400, 'invalid_grant');
+      const grant = result.grant;
+      const options = { throwOnUnavailable: true };
+      if (await auth.sessionIsRevoked(grant.sessionId, options) ||
+          (grant.parent && await auth.sessionIsRevoked(grant.parent, options)) ||
+          !await active(grant.userId)) return denied();
       const alias = createHmac('sha256', secret).update('game:v1:world\0' + grant.userId).digest('hex');
       return Response.json({ playerId: 'p_' + alias, displayName: 'Player ' + alias.slice(0, 6).toUpperCase() }, { headers });
     }
@@ -109,10 +100,11 @@ export async function gameSignIn(request: Request, env: Environment) {
     const cookies = request.headers.get('Cookie') || '';
     if (cookies.split(';').filter(c => c.trim().startsWith('aglit_session_id=')).length > 1)
       return reject('duplicate_session');
-    const session = auth.extractSessionFromCookie(cookies);
-    const userId = session ? await validate(session) : null;
-    if (userId === false) return denied();
-    if (!session || !userId) {
+    const cookie = auth.extractSessionFromCookie(cookies);
+    const session = cookie ? await auth.validateSession(cookie, { throwOnUnavailable: true }) : null;
+    if (session && ((session.principal && session.principal !== 'human') ||
+        !await active(session.userId, session.email))) return denied();
+    if (!session) {
       if (url.pathname === '/auth/game/resume') return cancel();
       const resume = new URL('/auth/game/resume', url.origin);
       resume.search = new URLSearchParams({ target: 'world', challenge, state }).toString();
@@ -127,8 +119,9 @@ export async function gameSignIn(request: Request, env: Environment) {
         { headers: { ...headers, 'Content-Type': 'text/html; charset=utf-8' } });
     }
     const code = randomBytes(32).toString('base64url');
-    const issued = await call('issue', { hash: digest(code), challenge, session, userId });
-    if (!issued.ok) return issued.status === 429 ? limited() : unavailable();
+    if (!issueGrant(digest(code), { binding, challenge, userId: session.userId,
+      sessionId: session.sessionId, parent: session.handoffFrom,
+      expires: Math.min(Date.now() + 60000, Date.parse(session.expiresAt)) })) return limited();
     callback.searchParams.set('code', code);
     return redirect(callback);
   } catch {

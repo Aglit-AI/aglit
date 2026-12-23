@@ -1,62 +1,49 @@
-import type { DurableObjectState } from '@cloudflare/workers-types';
-
+// Private Dev has one active API process. A restart drops outstanding attempts.
+// No await between checking and deleting a grant, so only one caller can win.
+// Never keep a cookie, signature or session bearer in this table.
 type Grant = {
-  challenge: string;
   binding: string;
-  session: string;
   userId: string;
+  sessionId: string;
+  parent?: string;
   expires: number;
+  challenge: string;
 };
-type Bucket = { minute: number; count: number };
+const grants = new Map<string, Grant>();
+const attempts = new Map<string, { until: number; count: number }>();
 
-// Called only by the private SitesState binding, in a dedicated game object.
-// No Sites principal or Sites session is minted. Reads and deletes share a transaction.
-export async function gameGrants(ctx: DurableObjectState, request: Request) {
-  const input = await request.json() as {
-    action: 'limit' | 'issue' | 'consume';
-    hash: string;
-    binding: string;
-    challenge: string;
-    session: string;
-    userId: string;
-  };
-  if (!/^[a-f0-9]{64}$/.test(input.hash)) return new Response(null, { status: 400 });
-  return ctx.storage.transaction(async tx => {
-    const now = Date.now();
-    if (input.action === 'limit') {
-      const minute = Math.floor(now / 60000);
-      // Bounded number of slots even under source address churn.
-      const key = 'rate:' + input.hash.slice(0, 4);
-      const prior = await tx.get<Bucket>(key);
-      const count = prior?.minute === minute ? prior.count + 1 : 1;
-      if (count > 120) return new Response(null, { status: 429 });
-      await tx.put(key, { minute, count });
-      return new Response(null, { status: 204 });
-    }
-    const key = 'game:' + input.hash;
-    if (input.action === 'issue') {
-      const grants = await tx.list<Grant>({ prefix: 'game:' });
-      let live = 0;
-      for (const [id, grant] of grants) {
-        if (grant.expires <= now) await tx.delete(id);
-        else live++;
-      }
-      if (live >= 128) return new Response(null, { status: 429 });
-      if (grants.has(key)) return new Response(null, { status: 409 });
-      const { challenge, binding, session, userId } = input;
-      await tx.put(key, { challenge, binding, session, userId, expires: now + 60000 });
-      return new Response(null, { status: 204 });
-    }
-    const grant = await tx.get<Grant>(key);
-    const reject = (reason: string) => Response.json({ reason }, { status: 403 });
-    if (input.action !== 'consume' || !grant) return reject('unknown_or_replayed');
-    if (grant.expires <= now) {
-      await tx.delete(key);
-      return reject('expired');
-    }
-    if (grant.binding !== input.binding) return reject('binding');
-    if (grant.challenge !== input.challenge) return reject('verifier');
-    await tx.delete(key);
-    return Response.json({ session: grant.session, userId: grant.userId });
-  });
+export function allowAttempt(key: string) {
+  const now = Date.now();
+  const bucket = attempts.get(key);
+  if (bucket && bucket.until > now) return ++bucket.count <= 120;
+  if (attempts.size >= 4096) {
+    for (const [id, b] of attempts) if (b.until <= now) attempts.delete(id);
+    if (attempts.size >= 4096) return false;
+  }
+  attempts.set(key, { until: now + 60000, count: 1 });
+  return true;
+}
+
+export function issueGrant(hash: string, grant: Grant) {
+  const now = Date.now();
+  for (const [id, g] of grants) if (g.expires <= now) grants.delete(id);
+  if (grants.size >= 128 || grants.has(hash) || !(grant.expires > now)) return false;
+  grants.set(hash, grant);
+  setTimeout(() => {
+    if (grants.get(hash) === grant) grants.delete(hash);
+  }, Math.min(60000, grant.expires - now));
+  return true;
+}
+
+export function consumeGrant(hash: string, binding: string, challenge: string) {
+  const grant = grants.get(hash);
+  if (!grant) return { reason: 'unknown_or_replayed' } as const;
+  if (grant.expires <= Date.now()) {
+    grants.delete(hash);
+    return { reason: 'expired' } as const;
+  }
+  if (grant.binding !== binding) return { reason: 'binding' } as const;
+  if (grant.challenge !== challenge) return { reason: 'verifier' } as const;
+  grants.delete(hash);
+  return { grant } as const;
 }

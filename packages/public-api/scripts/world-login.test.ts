@@ -3,34 +3,24 @@ import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { AuthorizationService } from '../src/services/authorization-service';
 import { gameSignIn } from '../src/worker/game-sign-in';
-import { gameGrants } from '../src/worker/game-grants';
+
 
 test('World sign-in uses one-time grants and a live human account', async t => {
   const email = 'test@example.invalid';
-  const human = { userId: 'fixture', email, principal: 'human' };
+  const human = { sessionId: 'reference', expiresAt: new Date(Date.now()+360000).toISOString(), userId: 'fixture', email, principal: 'human' };
   let account: object | null = { id: human.userId, email };
   const logs: unknown[] = [];
   t.mock.method(console, 'warn', (...args: unknown[]) => logs.push(args));
   t.mock.method(AuthorizationService.prototype, 'validateSession', async () => human);
-  const data = new Map();
-  const tx = {
-    get: (k: string) => data.get(k),
-    put: (k: string, v: unknown) => data.set(k, v),
-    delete: (k: string) => data.delete(k),
-    list: ({ prefix }: { prefix: string }) => new Map([...data].filter(([k]) => k.startsWith(prefix))),
-  };
-  let tail = Promise.resolve();
-  const ctx = { storage: { transaction: (work: Function) => {
-    const result = tail.then(() => work(tx));
-    tail = result.then(() => undefined);
-    return result;
-  } } };
-  const stub = { fetch: (url: string, init: RequestInit) =>
-    gameGrants(ctx as never, new Request(url, init)) };
+  let revoked = false;
+  t.mock.method(AuthorizationService.prototype, 'sessionIsRevoked', async (id: string) => {
+    assert.equal(id, 'reference');
+    return revoked;
+  });
   const env = {
     ENVIRONMENT: 'development', SESSION_HMAC_SECRET: randomBytes(32).toString('hex'),
     USER_REGISTRY: { get: async () => account },
-    SITES_STATE: { idFromName: String, get: () => stub },
+    AGLIT_TAILSCALE_DOMAIN: 'example.ts.net',
   };
   const base = 'https://dev.aglit.ai/auth/game/';
   const token = () => randomBytes(32).toString('base64url');
@@ -44,10 +34,10 @@ test('World sign-in uses one-time grants and a live human account', async t => {
     const res = await start();
     assert.equal(res.status, 303);
     const url = new URL(res.headers.get('location')!);
-    assert.equal(url.origin + url.pathname, 'http://localhost:8781/auth/callback');
+    assert.equal(url.origin + url.pathname, 'https://agle.example.ts.net:8448/auth/callback');
     assert.equal(url.searchParams.get('state'), state);
     const code = url.searchParams.get('code')!;
-    assert.ok(!JSON.stringify([...data]).includes(code));
+    assert.ok(code);
     return code;
   };
   const exchange = (code: string, proof = verifier) => {
@@ -59,7 +49,7 @@ test('World sign-in uses one-time grants and a live human account', async t => {
   assert.match(await (await request('start' + query)).text(), /create an Aglit account/);
   for (const path of ['cancel', 'resume']) {
     const cancel = await request(path + query);
-    assert.equal(cancel.headers.get('location'), 'http://localhost:8781/auth/callback?state=' + state + '&error=access_denied');
+    assert.equal(cancel.headers.get('location'), 'https://agle.example.ts.net:8448/auth/callback?state=' + state + '&error=access_denied');
   }
   assert.equal((await request('start' + query.replace('world', 'other'))).status, 400);
   assert.equal((await request('start' + query + '&target=world')).status, 400);
@@ -72,6 +62,10 @@ test('World sign-in uses one-time grants and a live human account', async t => {
   assert.match(identity.playerId, /^p_[a-f0-9]{64}$/);
   assert.match(identity.displayName, /^Player [A-F0-9]{6}$/);
   assert.deepEqual(await (await exchange(await issue())).json(), identity);
+  const abandoned = await issue();
+  revoked = true;
+  assert.equal((await exchange(abandoned)).status, 403);
+  revoked = false;
   const expiring = await issue();
   const now = Date.now();
   const clock = t.mock.method(Date, 'now', () => now + 60000);
@@ -86,7 +80,7 @@ test('World sign-in uses one-time grants and a live human account', async t => {
     account = active;
   }
   assert.equal((await gameSignIn(new Request(base + 'start' + query),
-    { ...env, SITES_STATE: undefined } as never)).status, 503);
+    { ...env, AGLIT_TAILSCALE_DOMAIN: undefined } as never)).status, 503);
   t.mock.method(Date, 'now', () => now + 120000);
   for (let i = 0; i < 120; i++) assert.equal((await request('start' + query)).status, 200);
   assert.equal((await start()).status, 429);
