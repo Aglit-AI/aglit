@@ -250,12 +250,14 @@ async function deliver(storage: FileStorageManager, deviceId: string) {
 }
 const recoveryCursor = new WeakMap<FileStorageManager, { signature: string; next: number; retryAt: number; privateRuns: number }>();
 
+const supersededRecovery = new WeakMap<FileStorageManager, string>();
 // Every committed change contains this device's acknowledgement. A returning
 // participant can obtain the complete proof from any current peer holding it.
 async function recoverPreparedSecurity(storage: FileStorageManager, deviceId: string, privateOnly: boolean) {
   const prepared = await storage.get<{ certificate: Certificate }>(database, 'prepared');
   if (!prepared) {
     recoveryCursor.delete(storage);
+    supersededRecovery.delete(storage);
     return;
   }
   const cert = prepared.certificate;
@@ -265,12 +267,29 @@ async function recoverPreparedSecurity(storage: FileStorageManager, deviceId: st
   const now = Date.now();
   const previous = recoveryCursor.get(storage);
   if (previous?.signature === cert.signature && previous.retryAt > now) return;
+  // A change prepared for a roster the server has since replaced can never commit with
+  // this roster. Once a signed read has shown that, asking again changes nothing until
+  // the locally approved roster does; without this a computer holding such a record
+  // read its membership from the server every 30 seconds, all day (Production, 2026-12-23).
+  const approvedKey = async () => {
+    const approved = await approvedEnrollmentTeam(storage);
+    return JSON.stringify([cert.signature, approved?.teamId ?? null, approved?.requestId ?? null, approved ? roster(approved.computers) : null]);
+  };
+  const superseded = supersededRecovery.get(storage);
+  if (superseded && superseded === await approvedKey()) return;
   const earlier = previous?.signature === cert.signature ? previous : undefined;
   const attempt = { signature: cert.signature, next: earlier?.next ?? 0,
     privateRuns: earlier?.privateRuns ?? 0, retryAt: now + 30_000 };
   recoveryCursor.set(storage, attempt);
   const team = await currentEnrollmentTeam(storage, deviceId, 'required');
-  if (!team || team.teamId !== cert.teamId || roster(team.computers) !== roster(cert.computers)) return;
+  if (!team || team.teamId !== cert.teamId || roster(team.computers) !== roster(cert.computers)) {
+    // The read above has reconciled the approved roster; remember that answer for it.
+    supersededRecovery.set(storage, await approvedKey());
+    console.warn('[TeamSecurity] Prepared security change does not match the current team roster; waiting for a roster change',
+      { teamId: cert.teamId, currentTeamId: team?.teamId ?? null });
+    return;
+  }
+  supersededRecovery.delete(storage);
   const originForPeer = await teamPeerOrigins(storage, cert.teamId);
   if (privateOnly && !originForPeer.privateRoutes) return;
   // Reuse one discovery on the private network. Keep the hosted relay's
