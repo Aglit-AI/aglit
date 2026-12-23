@@ -864,7 +864,9 @@ export class TaskTool extends BaseTool {
       // receipt supplied by the authenticated HTTP execution boundary.
       if (native) inputArgs._nativeConsoleAuthority = native;
       const requestedTask = requestedTaskId
-        ? action === 'get' || (action === 'update' && args.attention_reason !== undefined)
+        // A task whose saved definition is no longer runnable must still be readable,
+        // editable (including pause) and cancellable; only running it needs that check.
+        ? action === 'get' || action === 'update' || action === 'cancel'
           ? await this.taskService.getTaskForLifecycle(requestedTaskId)
           : await this.taskService.getTaskForExecution(requestedTaskId)
         : null;
