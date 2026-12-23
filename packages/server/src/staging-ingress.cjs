@@ -14,6 +14,7 @@ const {createGzip} = require('node:zlib');
 const {createPrivate, privateDirectory, readPrivate} = require('./private-files.cjs');
 const {loadPool, createPool, controlDrain} = require('./staging-upstreams.cjs');
 
+const world = require('./world-ingress.cjs');
 const stagingHost = 'staging.aglit.ai';
 const consoleHost = 'console.staging.aglit.ai';
 const stagingAuthority = /^(?:[a-z0-9-]+\.)?staging\.aglit\.ai(?::443)?$/;
@@ -48,6 +49,19 @@ function loadIngress(filename) {
   if (config.upstreamsFile !== undefined) {
     loadPool(config.upstreamsFile, config.tlsPort);
   }
+  // A missing or expired game certificate must never take down the Console.
+  function loadWorld() {
+    const file = path.join(path.dirname(filename), 'world-staging.json');
+    if (!fs.existsSync(file)) return null;
+    try {
+      const {certFile, keyFile, target} = JSON.parse(readPrivate(file, 4096));
+      if (typeof target !== 'string' || !/^brian[.]tail[a-z0-9]+[.]ts[.]net$/.test(target)) throw Error();
+      return {target, tls: loadTls(certFile, keyFile, world.host)};
+    } catch {
+      console.error('world_staging_route_disabled');
+      return null;
+    }
+  }
   function loadTls(certFile, keyFile, hostname) {
     const cert = readPrivate(certFile);
     const key = readPrivate(keyFile);
@@ -59,6 +73,7 @@ function loadIngress(filename) {
     return {cert, key, leaf, context: tls.createSecureContext({cert, key, minVersion: 'TLSv1.2'})};
   }
   return {
+    worldRoute: loadWorld(),
     tlsPort: config.tlsPort,
     stagingPort: config.stagingPort,
     upstreamsFile: config.upstreamsFile,
@@ -219,7 +234,8 @@ function startIngress(config) {
   const pool = createPool(config.upstreamsFile, stagingPort, config.tlsPort);
   const drain = createDrain(config.drainFile);
   const sockets = new Set(), sessions = new Set();
-  const tlsFor = hostname => hostname === consoleHost ? consoleTls : stagingTls;
+  const tlsFor = hostname => hostname === world.host && config.worldRoute
+    ? config.worldRoute.tls : hostname === consoleHost ? consoleTls : stagingTls;
   function routeRequest(request) {
     const authority = request.headers.host || request.headers[':authority'];
     if (typeof authority !== 'string' || !stagingAuthority.test(authority) ||
@@ -239,6 +255,7 @@ function startIngress(config) {
     // Node's 64 KB default window caps uploads at 64 KB per round trip.
     settings: {maxConcurrentStreams: 128, initialWindowSize: uploadStreamWindow},
   }, (request, response) => {
+    if (world.forward(request, response, config.worldRoute?.target)) return;
     const route = routeRequest(request);
     if (!route) { response.writeHead(421).end(); return; }
     if (request.method !== 'GET' && request.method !== 'HEAD') logUpload(request, response, route.pathname);
@@ -355,6 +372,7 @@ function startIngress(config) {
   });
 
   server.on('upgrade', (request, socket, head) => {
+    if (world.forward(request, socket, config.worldRoute?.target, head)) return;
     const route = routeRequest(request);
     socket.on('error', () => socket.destroy());
     if (!route) { socket.destroy(); return; }
