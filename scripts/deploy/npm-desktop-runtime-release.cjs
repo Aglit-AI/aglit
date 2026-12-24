@@ -305,7 +305,7 @@ function stagedLicense(directory) {
   } catch { return runtimeLicense; }
 }
 function packageManifest(version, native, description, relative, extra = {}, license = runtimeLicense) {
-  return {name: '@aglit-ai/cli', version, description, license, files: [relative], os: [native === 'mac' ? 'darwin' : 'win32'], cpu: [native === 'mac' ? 'arm64' : 'x64'], ...extra, publishConfig: {access: 'public'}};
+  return {name: '@aglit-ai/cli', version, description, license, files: [relative], os: [contract.targetFor(native).os], cpu: [contract.targetFor(native).cpu], ...extra, publishConfig: {access: 'public'}};
 }
 function savePackage(directory, role, manifest, content) {
   fs.writeFileSync(path.join(directory, 'package.json'), json(manifest), {flag: 'wx', mode: 0o644});
@@ -321,6 +321,8 @@ function splitArchive(archive, runtime, directory, staging = false) {
   const before = fs.lstatSync(archive, {bigint: true});
   need(before.isFile() && !before.isSymbolicLink() && before.nlink === 1n && before.size > 0n && before.size <= 2147483648n, 'NPM_RUNTIME_ARCHIVE_REQUIRED');
   const descriptor = {kind: runtime.windowsSigningPolicy ? 'aglit-cli-desktop-runtime-v4' : 'aglit-cli-desktop-runtime-v3', ...runtime, chunks: []}, packages = [];
+  if (contract.additionalTargets.includes(runtime.platform))
+    descriptor.platform = runtime.platform === 'darwin-x64' ? 'mac' : 'linux';
   const fd = fs.openSync(archive, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
   const digest = crypto.createHash('sha256'), digest512 = crypto.createHash('sha512'), buffer = Buffer.alloc(1024 ** 2); let position = 0;
   try {
@@ -365,7 +367,7 @@ function splitArchive(archive, runtime, directory, staging = false) {
   const dependencies = Object.fromEntries(descriptor.chunks.map(part => [part.installName, 'npm:@aglit-ai/cli@' + part.version]));
   const version = contract.runtimeVersion(runtime.version, runtime.platform, staging ? runtime.sourceCommit : undefined, runtime.aglitDesktopEnvironment);
   const content = payload(output, 'runtime/desktop-runtime.json', Buffer.from(json(descriptor)));
-  packages.push(savePackage(output, 'descriptor', packageManifest(version, runtime.platform, runtime.windowsSigningPolicy ? 'Verified Aglit Desktop runtime' : 'Signed Aglit Desktop runtime', content.path, {...(runtime.aglitDesktopEnvironment ? {aglitDesktopEnvironment:runtime.aglitDesktopEnvironment} : {}), dependencies}), content));
+  packages.push(savePackage(output, 'descriptor', packageManifest(version, runtime.platform, runtime.windowsSigningPolicy || runtime.platform.startsWith('linux-') ? 'Verified Aglit Desktop runtime' : 'Signed Aglit Desktop runtime', content.path, {...(runtime.aglitDesktopEnvironment ? {aglitDesktopEnvironment:runtime.aglitDesktopEnvironment} : {}), dependencies}), content));
   return {runtime: descriptor, packages};
 }
 function runtimeBase(context) {
@@ -428,7 +430,7 @@ async function prepare(context, retainedOnly = false) {
     const inspection = contract.runtimeEvidence(plan.inspection);
     need(context.staging && !context.pairedProduction || !contract.isStagingBuildCustody(inspection.kind), 'NPM_RUNTIME_STAGING_BUILD_CUSTODY');
     need(same(inspection.aglitDesktopEnvironment, context.built.aglitDesktopEnvironment) && same(plan.runtime.aglitDesktopEnvironment, context.built.aglitDesktopEnvironment), 'NPM_RUNTIME_RETAINED_ENVIRONMENT');
-    need(inspection.package === 'desktop-app' && inspection.sourceCommit === plan.sourceCommit && inspection.version === context.built.version && inspection.platform === context.built.platform && (inspection.windowsSigningPolicy || 'signed') === context.built.windowsSigningPolicy && (plan.runtime.windowsSigningPolicy || 'signed') === context.built.windowsSigningPolicy && plan.runtime.sourceCommit === plan.sourceCommit && plan.runtime.platform === inspection.platform && plan.runtime.version === inspection.version, 'NPM_RUNTIME_RETAINED_INSPECTION');
+    need(inspection.package === 'desktop-app' && inspection.sourceCommit === plan.sourceCommit && inspection.version === context.built.version && inspection.platform === context.built.platform && (inspection.windowsSigningPolicy || 'signed') === context.built.windowsSigningPolicy && (plan.runtime.windowsSigningPolicy || 'signed') === context.built.windowsSigningPolicy && plan.runtime.sourceCommit === plan.sourceCommit && contract.descriptorPlatform(plan.runtime) === inspection.platform && plan.runtime.version === inspection.version, 'NPM_RUNTIME_RETAINED_INSPECTION');
     const zip = inspection.assets.find(item => item.name.endsWith('.zip'));
     need(zip && ['size', 'sha256', 'sha512'].every(key => plan.runtime.archive[key] === zip[key]), 'NPM_RUNTIME_RETAINED_ARCHIVE');
     need(plan.directory === path.join(base, context.built.version) && plan.packages?.length === plan.runtime.chunks.length + 1, 'NPM_RUNTIME_RETAINED_DIRECTORY');
@@ -438,7 +440,7 @@ async function prepare(context, retainedOnly = false) {
       need(item.role === role && item.directory === path.join(plan.directory, role === 'descriptor' ? role : 'part-' + String(index).padStart(2, '0')), 'NPM_RUNTIME_RETAINED_PACKAGE');
       const part = plan.runtime.chunks[index], bytes = role === 'descriptor' ? Buffer.from(json(plan.runtime)) : null;
       const expected = role === 'descriptor' ? {path: 'runtime/desktop-runtime.json', size: bytes.length, sha256: sha(bytes)} : {path: part.file, size: part.size, sha256: part.sha256};
-      const manifest = role === 'descriptor' ? packageManifest(contract.descriptorVersion(plan.runtime), plan.runtime.platform, plan.runtime.windowsSigningPolicy ? 'Verified Aglit Desktop runtime' : 'Signed Aglit Desktop runtime', expected.path, {...(plan.runtime.aglitDesktopEnvironment ? {aglitDesktopEnvironment:plan.runtime.aglitDesktopEnvironment} : {}), dependencies: Object.fromEntries(plan.runtime.chunks.map(item => [item.installName, 'npm:@aglit-ai/cli@' + item.version]))}, retainedLicense(item.manifest)) : packageManifest(part.version, plan.runtime.platform, 'Aglit Desktop runtime archive part', expected.path, {}, retainedLicense(item.manifest));
+      const manifest = role === 'descriptor' ? packageManifest(contract.descriptorVersion(plan.runtime), contract.descriptorPlatform(plan.runtime), plan.runtime.windowsSigningPolicy || plan.runtime.platform === 'linux' ? 'Verified Aglit Desktop runtime' : 'Signed Aglit Desktop runtime', expected.path, {...(plan.runtime.aglitDesktopEnvironment ? {aglitDesktopEnvironment:plan.runtime.aglitDesktopEnvironment} : {}), dependencies: Object.fromEntries(plan.runtime.chunks.map(item => [item.installName, 'npm:@aglit-ai/cli@' + item.version]))}, retainedLicense(item.manifest)) : packageManifest(part.version, contract.descriptorPlatform(plan.runtime), 'Aglit Desktop runtime archive part', expected.path, {}, retainedLicense(item.manifest));
       need(same(item.manifest, manifest) && same(item.payloads, [expected]) && same(Object.keys(item.inputs).sort(), ['package.json', expected.path].sort()), 'NPM_RUNTIME_RETAINED_CONTENT');
       unchangedPackage(item);
     }
@@ -887,7 +889,7 @@ function runtimeQualification(plan, packages) {
   return contract.qualification({
     kind: 'aglit-npm-runtime-qualification-v1',
     runtimeVersion: contract.descriptorVersion(plan.runtime),
-    platform: plan.runtime.platform,
+    platform: contract.descriptorPlatform(plan.runtime),
     ...(plan.runtime.aglitDesktopEnvironment ? {aglitDesktopEnvironment: plan.runtime.aglitDesktopEnvironment} : {}),
     sourceCommit: plan.sourceCommit,
     archive: plan.runtime.archive,
@@ -1031,7 +1033,7 @@ async function publishPrepared(context, channel, prepared, token, earlyReadbacks
     const content = payload(qdir, 'runtime/release-inspection.json', Buffer.from(json(qualification)));
     const description = contract.isStagingBuildCustody(plan.inspection.kind) ?
       'Build-custody verified Aglit Desktop staging release' : 'Native-inspected Aglit Desktop npm release';
-    qpackage = savePackage(qdir, 'qualification', packageManifest(qualification.runtimeVersion + '.qualification', plan.runtime.platform, description, content.path, {aglitRuntimeQualification: qualification}), content);
+    qpackage = savePackage(qdir, 'qualification', packageManifest(qualification.runtimeVersion + '.qualification', contract.descriptorPlatform(plan.runtime), description, content.path, {aglitRuntimeQualification: qualification}), content);
   }
   const qualificationPackage = await publishPackage(qpackage, context, token, context.built.platform, context.staging);
   releaseRegistryWrites();

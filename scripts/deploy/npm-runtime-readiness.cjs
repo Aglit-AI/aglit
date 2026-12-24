@@ -62,16 +62,17 @@ async function archiveAvailable(manifest, signal) {
   }
 }
 async function qualifiedVersion(platform, selector, {requireArchives = false} = {}) {
+  const target = contract.targetFor(platform);
   const selected = await manifest(selector);
   need(selected, 'NPM_RUNTIME_CHANNEL_UNAVAILABLE');
   const attestation = await manifest(selected.version + '.qualification');
   need(attestation, qualificationUnavailable);
-  need(attestation.os?.length === 1 && attestation.os[0] === (platform === 'mac' ? 'darwin' : 'win32') && attestation.cpu?.length === 1 && attestation.cpu[0] === (platform === 'mac' ? 'arm64' : 'x64'), contract.diagnosticCode('QUALIFICATION_PLATFORM'));
+  need(attestation.os?.length === 1 && attestation.os[0] === target.os && attestation.cpu?.length === 1 && attestation.cpu[0] === target.cpu, contract.diagnosticCode('QUALIFICATION_PLATFORM'));
   const proof = contract.qualification(attestation.aglitRuntimeQualification);
   need(proof.platform === platform && proof.runtimeVersion === selected.version && proof.packages.at(-1).integrity === selected.dist.integrity, 'NPM_RUNTIME_QUALIFICATION_DIFFERS');
   need(contract.environmentName(selected.aglitDesktopEnvironment) === contract.environmentName(proof.aglitDesktopEnvironment), contract.diagnosticCode('QUALIFICATION_ENVIRONMENT'));
   const name = '@aglit-ai/desktop-runtime-' + contract.platformKey(platform);
-  need(selected.os?.length === 1 && selected.os[0] === (platform === 'mac' ? 'darwin' : 'win32') && selected.cpu?.length === 1 && selected.cpu[0] === (platform === 'mac' ? 'arm64' : 'x64') && selected.dependencies && Object.keys(selected.dependencies).length === proof.packages.length - 1, 'NPM_RUNTIME_PLATFORM_GRAPH');
+  need(selected.os?.length === 1 && selected.os[0] === target.os && selected.cpu?.length === 1 && selected.cpu[0] === target.cpu && selected.dependencies && Object.keys(selected.dependencies).length === proof.packages.length - 1, 'NPM_RUNTIME_PLATFORM_GRAPH');
   const parts = await Promise.allSettled(proof.packages.slice(0, -1).map(item => manifest(item.version)));
   for (const [index, result] of parts.entries()) {
     if (contract.isStagingBuildCustody(proof.inspection.kind) && result.status === 'fulfilled' && result.value === null)
@@ -79,6 +80,21 @@ async function qualifiedVersion(platform, selector, {requireArchives = false} = 
     need(result.status === 'fulfilled' && result.value && result.value.version === proof.packages[index].version && result.value.dist.integrity === proof.packages[index].integrity && !Object.keys(result.value.dependencies || {}).length, 'NPM_RUNTIME_PART_UNAVAILABLE');
     need(result.value.os?.length === 1 && result.value.os[0] === selected.os[0] && result.value.cpu?.length === 1 && result.value.cpu[0] === selected.cpu[0], 'NPM_RUNTIME_PART_PLATFORM');
     need(selected.dependencies[name + '-part-' + String(index).padStart(2, '0')] === 'npm:@aglit-ai/cli@' + result.value.version, 'NPM_RUNTIME_PART_ALIAS');
+  }
+  if (contract.additionalTargets.includes(platform)) {
+    // The app reads the descriptor inside the package. Verify those bytes
+    // against the public qualification before exposing the CLI tag.
+    const {packageFile, archiveParts} = require('../../packages/cli/src/runtime-download.cjs');
+    const descriptor = contract.descriptor(JSON.parse(await packageFile(selected, 'runtime/desktop-runtime.json', 65536)));
+    need(contract.descriptorPlatform(descriptor) === platform && contract.descriptorVersion(descriptor) === selected.version &&
+      descriptor.sourceCommit === proof.sourceCommit && !descriptor.aglitDesktopEnvironment &&
+      descriptor.chunks.length === parts.length &&
+      ['name', 'size', 'sha256', 'sha512'].every(key => descriptor.archive[key] === proof.archive[key]),
+    'NPM_RUNTIME_QUALIFICATION_DIFFERS');
+    if (requireArchives) {
+      // Stream each verified part once. Do not retain a second runtime on disk.
+      for await (const _part of archiveParts({descriptor, parts: parts.map(result => result.value)})) {}
+    }
   }
   if (requireArchives) {
     const availability = await Promise.all([selected, attestation, ...parts.map(result => result.value)].map(value => archiveAvailable(value)));
@@ -88,7 +104,7 @@ async function qualifiedVersion(platform, selector, {requireArchives = false} = 
     ...(contract.isStagingBuildCustody(proof.inspection.kind) ? {stagingBuildCustody: true} : {})};
 }
 async function ready(platform, channel, identity) {
-  const value = await qualifiedVersion(platform, contract.runtimeTag(platform, channel, identity));
+  const value = await qualifiedVersion(platform, contract.runtimeTag(platform, channel, identity), {requireArchives: contract.additionalTargets.includes(platform)});
   need(!value.stagingBuildCustody, 'NPM_RUNTIME_STAGING_BUILD_CUSTODY');
   need(contract.environmentName(value.aglitDesktopEnvironment) === contract.environmentName(identity), 'NPM_RUNTIME_CHANNEL_ENVIRONMENT');
   need(!/\.staging\.[a-f0-9]{12}$/.test(value.runtimeVersion), contract.diagnosticCode('PRODUCTION_DISTRIBUTION_REQUIRED'));
@@ -103,7 +119,7 @@ async function publishedInspection(platform, channel) {
   return proof.inspection;
 }
 async function assertLatestReady(platforms = ['mac', 'win']) {
-  need(Array.isArray(platforms) && platforms.length > 0 && platforms.length <= 2 && new Set(platforms).size === platforms.length && platforms.every(platform => ['mac', 'win'].includes(platform)), 'NPM_RUNTIME_REQUIRED_PLATFORMS');
+  need(Array.isArray(platforms) && platforms.length > 0 && platforms.length <= 2 && new Set(platforms).size === platforms.length && platforms.every(platform => ['mac', 'win'].includes(platform) || platforms.length === 1 && contract.additionalTargets.includes(platform)), 'NPM_RUNTIME_REQUIRED_PLATFORMS');
   const results = await Promise.allSettled(platforms.map(platform => ready(platform, 'stable')));
   const failures = results.flatMap((result, index) => result.status === 'fulfilled' ? [] : [{
     platform: platforms[index],
