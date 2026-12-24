@@ -8,7 +8,7 @@ async function confirmSetupTeam(control, ui, state, interactive) {
     if (catalog.partial || !Array.isArray(catalog.teams)) throw Error('Team catalog unavailable');
     assigned = catalog.teams.filter(team => team.agents.some(agent => agent.deviceId === state.deviceId));
   } catch {
-    throw Error('Could not verify the team assignment. Access was left on. Run aglit teams check before retrying init.');
+    throw Error('Could not verify the team assignment. Run aglit teams check before retrying init.');
   }
   if (assigned.length !== 1) throw Error('No unique assignment for this computer. Check its device ID in Teams.');
   const [{ teamId, kind, managerDeviceId, agents }] = assigned;

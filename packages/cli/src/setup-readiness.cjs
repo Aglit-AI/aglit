@@ -1,12 +1,23 @@
 'use strict';
 const {listModelConnections} = require('./model-connections.cjs');
 
+function isEnrolledClient(state) {
+  return Boolean(state.email && state.deviceId && state.accountSession) && state.clientEnrolled === true &&
+    state.remoteControlEnabled === false && state.enabled === false && state.connected === false;
+}
+
 // Read-only completion checks shared by installed and source setup. A running
 // process is not proof of a usable model or an enrolled remote connection.
-async function verifySetup(control, {name, connectionId, anywhereAccess = false, deferModelCheck = false, allowUnavailableDiscovery = false, localOnly = false} = {}) {
+async function verifySetup(control, {name, connectionId, anywhereAccess = false, enrolledClient, deferModelCheck = false, allowUnavailableDiscovery = false, localOnly = false} = {}) {
   const state = await control('status');
   if (state.running !== true) throw Error('Desktop is not running. Rerun aglit init to resume.');
   if (name !== undefined && state.name !== name) throw Error('Computer name did not persist. Rerun aglit init.');
+  if (enrolledClient) {
+    if (!isEnrolledClient(state) || state.deviceId !== enrolledClient.deviceId || state.email !== enrolledClient.email ||
+        state.accountSession !== enrolledClient.accountSession || state.projectSyncEnabled !== enrolledClient.projectSyncEnabled)
+      throw Error('Could not confirm client-only enrollment with Remote Control off.');
+    if (!connectionId) return {...state, setup: {complete: true, scope: 'client', endToEndAcceptance: 'not-checked'}};
+  }
   const permissions = state.permissions?.permissions || state.permissions;
   if (anywhereAccess && permissions?.supported && (permissions.screenRecording !== 'granted' || permissions.accessibility !== 'granted'))
     throw Error('Screen Recording or Accessibility permission is missing. Grant it in System Settings and rerun aglit init.');
@@ -17,7 +28,7 @@ async function verifySetup(control, {name, connectionId, anywhereAccess = false,
   if (!modelDeferred && (selection.status !== 'selected' || !selection.connection_id ||
       connectionId && selection.connection_id !== connectionId))
     throw Error('The saved model connection is not ready. Run aglit models list, reconnect the selected account, then rerun aglit init.');
-  return {...state, setup: {complete: true, scope: anywhereAccess ? 'anywhere-access' : 'local',
+  return {...state, setup: {complete: true, scope: enrolledClient ? 'client' : anywhereAccess ? 'anywhere-access' : 'local',
     ...(modelDeferred ? {modelStatus: 'deferred', modelConnectionId: connectionId ?? null} : {modelConnectionId: selection.connection_id}),
     endToEndAcceptance: 'not-checked'}};
 }
@@ -94,4 +105,4 @@ async function completeAnywhereAccess(control, ui, state, {interactive, delay = 
     return pendingAnywhereAccess(latest, latest.enabled !== true);
   });
 }
-module.exports = {verifySetup, completeAnywhereAccess};
+module.exports = {verifySetup, isEnrolledClient, completeAnywhereAccess};

@@ -7,7 +7,7 @@ type Dependencies = {
   profile: string;
   origin(): string;
   account(): Promise<{ userId: string; email: string; headers: Record<string, string> }>;
-  device(): Promise<{ deviceId: string; ownerId: string; enabled: boolean }>;
+  device(): Promise<{ deviceId: string; ownerId: string; enabled: boolean; clientOnly: boolean }>;
   sessionTransfer(): Promise<{ sessionId: string; csrfToken: string }>;
   sessions: RemoteSessionService;
   open(url: string): Promise<void>;
@@ -76,6 +76,28 @@ export async function openComputerUseWeb(
   const account = await deps.account(), device = await deps.device();
   if (!device.enabled || device.ownerId !== account.userId || !device.deviceId)
     throw Error('Sign in as this computer owner and complete device enrollment before running aglit console');
+  const deviceUrl = (deviceId: string) => new URL(buildRemoteBrowserRoutePath('deviceHome', { deviceId }), origin);
+  const localDeviceUrl = deviceUrl(device.deviceId);
+  const destination = target.employeeId
+    ? new URL(buildEmployeeChatPath(target.employeeId, { deviceId: target.deviceId }), origin)
+    : target.deviceId ? deviceUrl(target.deviceId)
+      : device.clientOnly ? new URL(buildRemoteBrowserRoutePath('employeeChat', {}), origin) : localDeviceUrl;
+  // A fullscreen stream opened on its own capture display creates a feedback loop.
+  if (target.employeeId && target.deviceId !== device.deviceId) {
+    destination.searchParams.set('desktopFullscreen', '1');
+  }
+  const destinationPath = destination.pathname + destination.search;
+  const consoleUrl = new URL(destinationPath, consoleOrigin).href;
+  // The handoff verifies a browser against this computer's incoming endpoint.
+  // An outbound client has no such endpoint. Use ordinary browser sign-in
+  // and let the selected target enforce its own device verification.
+  if (device.clientOnly) {
+    if (target.deviceId === device.deviceId)
+      throw Error('Remote Control is off on this computer. Choose another computer.');
+    await deps.open(consoleUrl);
+    return { opened: true, signed_in: false, browser: deps.browser ?? 'default', url: consoleUrl,
+      next: 'Sign in to the Console and verify the selected computer if prompted.' };
+  }
   const transfer = await deps.sessionTransfer();
   if (!transfer.sessionId || !transfer.csrfToken) throw Error('Sign in to this environment before running aglit console');
   const handoffHeaders = { Cookie: 'aglit_session_id=' + encodeURIComponent(transfer.sessionId),
@@ -91,16 +113,6 @@ export async function openComputerUseWeb(
   const pending = (await deps.sessions.getPendingChallengesForUser(account.email, true))
     .find(value => value.challengeId === challenge.challengeId);
   if (!pending?.code) throw Error('Local browser approval unavailable');
-  const deviceUrl = (deviceId: string) => new URL(buildRemoteBrowserRoutePath('deviceHome', { deviceId }), origin);
-  const localDeviceUrl = deviceUrl(device.deviceId);
-  const destination = target.employeeId
-    ? new URL(buildEmployeeChatPath(target.employeeId, { deviceId: target.deviceId }), origin)
-    : target.deviceId ? deviceUrl(target.deviceId) : localDeviceUrl;
-  // A fullscreen stream opened on its own capture display creates a feedback loop.
-  if (target.employeeId && target.deviceId !== device.deviceId) {
-    destination.searchParams.set('desktopFullscreen', '1');
-  }
-  const destinationPath = destination.pathname + destination.search;
   const key = randomBytes(32), iv = randomBytes(12);
   const payload = JSON.stringify({ version: 1, origin, expiresAt, deviceId: device.deviceId,
     account: account.email.trim().toLowerCase(), clientInstanceId, challengeId: challenge.challengeId,
@@ -131,7 +143,7 @@ export async function openComputerUseWeb(
   const timer = setTimeout(() => { void cleanup(); }, 125000); timer.unref();
   const current = await deps.account(), currentDevice = await deps.device();
   if (deps.origin() !== origin || current.userId !== account.userId || current.email !== account.email ||
-      currentDevice.deviceId !== device.deviceId || !currentDevice.enabled) {
+      currentDevice.deviceId !== device.deviceId || !currentDevice.enabled || currentDevice.clientOnly) {
     clearTimeout(timer); await cleanup(); throw Error('Account or device changed during browser authorization');
   }
   // The public homepage can be served by the marketing app in Dev. Start
@@ -152,7 +164,6 @@ export async function openComputerUseWeb(
     signedIn = !(await deps.sessions.getPendingChallengesForUser(account.email))
       .some(value => value.challengeId === challenge.challengeId);
   }
-  const consoleUrl = new URL(destinationPath, consoleOrigin).href;
   return { opened: true, signed_in: signedIn, browser: deps.browser ?? 'default', url: consoleUrl,
     next: signedIn
       ? 'This browser profile is signed in and verified by this computer. Open ' + new URL('/', consoleOrigin).href +

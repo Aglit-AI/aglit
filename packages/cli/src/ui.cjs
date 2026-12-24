@@ -248,6 +248,7 @@ async function createUi(interactive, prompts) {
       finally { activeSpinner = previous; }
     },
     result(value) {
+      const clientOnly = require('./setup-readiness.cjs').isEnrolledClient(value);
       if (value.transport) {
         const { api, media, error } = value.transport;
         const lines = [
@@ -256,7 +257,7 @@ async function createUi(interactive, prompts) {
           media?.status === 'observed' && ('Desktop  ' + media.direct + ' direct, ' + media.turn + ' TURN, ' +
             media.negotiating + ' negotiating, ' + media.unknown + ' unknown'),
           media?.status === 'unavailable' && 'Desktop  No active host observation',
-          value.browser && `Browser   ${browserStatus(value.browser)}`,
+          !clientOnly && value.browser && `Browser   ${browserStatus(value.browser)}`,
           error && clean(error),
         ];
         p.note(lines.filter(Boolean).join('\n'), 'Remote transport');
@@ -269,8 +270,8 @@ async function createUi(interactive, prompts) {
           value.registrationTeam && `Registered team  ${clean(value.registrationTeam.teamName)}`,
           `Runtime   ${value.running ? 'running' : value.installed ? 'stopped' : 'not installed'}`,
           value.mode && `Window    ${value.windowVisible ? 'open' : 'hidden'}`,
-          `Access    ${value.connected ? 'connected' : value.enabled ? 'connecting' : 'disabled'}`,
-          value.browser && `Browser   ${browserStatus(value.browser)}`,
+          `Access    ${clientOnly ? 'client only (incoming control off)' : value.connected ? 'connected' : value.enabled ? 'connecting' : 'disabled'}`,
+          !clientOnly && value.browser && `Browser   ${browserStatus(value.browser)}`,
           value.provider && `Provider  ${clean(value.provider)}`,
         ].filter(Boolean).join('\n'), 'This computer');
       } else if (Object.hasOwn(value, 'extensionId') && typeof value.installed === 'boolean') {

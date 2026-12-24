@@ -412,7 +412,8 @@ async function main(setup) {
   }
   if (command === 'models-accounts') { const view=await require('../src/model-connections.cjs').listModelConnections(control,true);ui.result({accounts:view.connections.filter(value=>value.kind==='local'&&!value.id.startsWith('local:team-pool:')),warnings:view.warnings||[]});ui.finish('Model accounts');return; }
   function withBrowserHint(browser) {
-    if (browser?.connected === true) return browser;
+    if (browser?.connected === true ||
+        command === 'status' && require('../src/setup-readiness.cjs').isEnrolledClient(state)) return browser;
     const cli = installation.development ? 'aglit-dev' : installation.environment.name === 'staging' ? 'aglit-staging' : 'aglit';
     const hint = 'Open Google Chrome in the original profile. Run ' + cli +
       ' browser setup to install or enable the Aglit AI extension. If enabled, open the extension, then verify with ' +
@@ -559,7 +560,8 @@ async function main(setup) {
       }
     };
     const requestedAnywhereAccess = Boolean(state.email && (installation.miniComputer || values['anywhere-access'] ||
-      await choice('remote-control', 'Enable Remote Control', savedRemoteOff ? false : state.remoteControlEnabled)));
+      await choice('remote-control', 'Allow remote control of this computer? Choose No to control other computers only.', savedRemoteOff ? false : state.remoteControlEnabled)));
+    let enrolledClient;
     if (!installation.miniComputer) {
       const projectSyncEnabled = await choice('project-sync', 'Enable Project Sync', savedSyncOff ? false : state.projectSyncEnabled);
       const account = state.accountSession;
@@ -576,7 +578,8 @@ async function main(setup) {
         throw Error('Local settings did not persist. Check the tray before retrying.');
       if (!requestedAnywhereAccess) {
         state = checkAccount(await control('enroll-client'));
-        if (!state.clientEnrolled) throw Error('Client enrollment was not verified.');
+        if (!require('../src/setup-readiness.cjs').isEnrolledClient(state)) throw Error('Client enrollment was not verified.');
+        enrolledClient = state;
       }
     }
     if (requestedAnywhereAccess && !installation.miniComputer) await requestSetupPermissions();
@@ -623,30 +626,33 @@ async function main(setup) {
       ? ui.step('Look for connected model accounts', () => require('../src/control.cjs').control(configPath, action, fields, undefined, 15_000))
       : control(action, fields);
     setup.stage = 'MODEL';
-    const selected = await require('../src/model-connections.cjs').chooseModelConnection(setupControl, { provider: values.provider, question: modelQuestion, allowDeferred: true, localOnly: !useAnywhereAccess, ...(interactive ? { selectChoice: ui.modelConnection } : {}) });
+    // An outbound client uses the target's models. Preserve any existing local selection.
+    const clientOnly = Boolean(enrolledClient);
+    const selected = clientOnly && !values.provider ? undefined
+      : await require('../src/model-connections.cjs').chooseModelConnection(setupControl, { provider: values.provider, question: modelQuestion, allowDeferred: true, localOnly: !useAnywhereAccess, ...(interactive ? { selectChoice: ui.modelConnection } : {}) });
     for (const warning of selected?.view.warnings || []) ui.info(warning);
     setup.stage = 'SETTINGS';
     await ui.step('Save computer settings', () => control('configure', { name,
       ...(selected?.connectionId ? { model_connection_id: selected.connectionId,
-        ...(selected.modelId ? {model_id:selected.modelId,provider:selected.provider} : {}) } : !selected.unavailable && values.provider && values.provider !== 'auto' ? { provider: values.provider } : {}) }));
+        ...(selected.modelId ? {model_id:selected.modelId,provider:selected.provider} : {}) } : values.provider && !selected?.unavailable && values.provider !== 'auto' ? { provider: values.provider } : {}) }));
     setup.stage = 'VERIFY';
     state = await control('status');
     if (!installation.development) updates.rememberStatus(state);
     if (useAnywhereAccess && (typeof state.deviceId !== 'string' || !state.deviceId)) throw Error('Registration returned no device ID. Check aglit status before retrying.');
     setup.stage = 'TEAM';
-    const registrationTeam = (useAnywhereAccess || (!requestedAnywhereAccess && state.clientEnrolled)) && !values['keep-team']
+    const registrationTeam = (useAnywhereAccess || (clientOnly && state.clientEnrolled)) && !values['keep-team']
       ? await require('../src/setup-team.cjs').confirmSetupTeam(control, ui, state, interactive) : undefined;
     setup.stage = 'SSH';
     const ssh = useAnywhereAccess ? await require('../src/ssh.cjs').setupSsh(control, ui) : undefined;
     setup.stage = 'BROWSER';
-    const browser = await require('../src/browser-setup.cjs').setupOptionalBrowser(control, ui, interactive, {environment: installation.development ? 'dev' : installation.environment.name});
+    const environment = installation.development ? 'dev' : installation.environment.name;
+    const browser = clientOnly ? undefined
+      : await require('../src/browser-setup.cjs').setupOptionalBrowser(control, ui, interactive, {environment});
     setup.stage = 'VERIFY';
     state = await require('../src/setup-readiness.cjs').verifySetup(setupControl, {
-      name, connectionId: selected.connectionId, anywhereAccess: useAnywhereAccess,
-      deferModelCheck: selected.unavailable === true, allowUnavailableDiscovery: true, localOnly: !useAnywhereAccess,
+      name, connectionId: selected?.connectionId, anywhereAccess: useAnywhereAccess, enrolledClient,
+      deferModelCheck: selected?.unavailable === true, allowUnavailableDiscovery: true, localOnly: !useAnywhereAccess,
     });
-    if (!requestedAnywhereAccess && (state.remoteControlEnabled !== false || state.enabled || !state.clientEnrolled))
-      throw Error('Could not confirm client-only enrollment with Remote Control off.');
     if (pendingAccess) {
       require('../src/runtime-download.cjs').reportInstallIssue('ACCESS');
       state.setup = { ...state.setup, ...pendingAccess.setup };
@@ -665,8 +671,8 @@ async function main(setup) {
     if (agentSkill?.agents.length) state = { ...state, agentSkill };
     ui.result(state);
     if (agentSkill?.agents.length) ui.info('Added the Aglit skill for ' + agentSkill.agents.join(' and ') + '. Restart the agent to load it.');
-    if (state.setup.complete && requestedAnywhereAccess) await require('../src/browser-setup.cjs').showSetupNextSteps(control, ui, {
-      interactive, connected: useAnywhereAccess, environment: installation.development ? 'dev' : installation.environment.name,
+    if (state.setup.complete) await require('../src/browser-setup.cjs').showSetupNextSteps(control, ui, {
+      interactive, connected: useAnywhereAccess, clientOnly, environment,
     });
     ui.finish(!requestedAnywhereAccess ? 'Client enrolled. Remote Control is off.' : useAnywhereAccess ? 'Remote Control connected' : 'Remote Control setup pending');
     return;
