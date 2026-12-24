@@ -36,7 +36,7 @@ async function verifySetupTeamEnrollment(control, ui, state, readStatus) {
   try {
     catalog = await control('teams');
   } catch {
-    ui.info('Could not look up computers for Anywhere Access verification. Rerun aglit init to retry.');
+    ui.info('Could not look up computers for Remote Control verification. Rerun aglit init to retry.');
     return false;
   }
   if (catalog.partial || !Array.isArray(catalog.teams) ||
@@ -51,7 +51,7 @@ async function verifySetupTeamEnrollment(control, ui, state, readStatus) {
   const assertIdentity = async () => {
     const current = await readStatus();
     if (current.deviceId !== state.deviceId || (current.enabled !== true && current.clientEnrolled !== true) || current.teamId !== state.teamId)
-      throw Object.assign(Error('The computer or its Anywhere Access settings changed. Rerun aglit init to continue.'), { setupIdentityChanged: true });
+      throw Object.assign(Error('The computer or its Remote Control settings changed. Rerun aglit init to continue.'), { setupIdentityChanged: true });
   };
   await assertIdentity();
   const enroll = codes => control('enroll-team', { teamId: team.teamId, codes: JSON.stringify(codes) });
@@ -65,7 +65,7 @@ async function verifySetupTeamEnrollment(control, ui, state, readStatus) {
   const { deviceId, code } = selected;
   await assertIdentity();
   const result = await enroll({ [deviceId]: code });
-  if (!result.complete) throw Error('Anywhere Access verification did not complete. Rerun aglit init to request a fresh code.');
+  if (!result.complete) throw Error('Remote Control verification did not complete. Rerun aglit init to request a fresh code.');
   return true;
 }
 

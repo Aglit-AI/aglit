@@ -241,7 +241,7 @@ export function createUserSettingsRouter(
    */
   const updateAnywhereAccessHandler = async (_req: AuthenticatedRequest, res: Response) => {
     res.status(403).json({ success: false, error: 'desktop_agent_settings_required',
-      message: 'Change Anywhere Access in user settings on the original desktop or host.' });
+      message: 'Change Remote Control in user settings on the original desktop or host.' });
   };
 
   /**

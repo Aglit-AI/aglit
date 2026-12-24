@@ -8,7 +8,7 @@ selects a provider or grants model access.
 ## Provider accounts
 
 An explicit **Codex** selection uses that device owner's existing Codex account
-and its current access token. Registering the device for Anywhere Access does
+and its current access token. Registering the device for Remote Control does
 not turn it into a managed employee or select the Aglit provider.
 
 Agents always select the actual provider and model. The user dialog's **Model

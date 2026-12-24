@@ -39,7 +39,7 @@ function commandGroups(positionals) {
   if (group === 'teams') {
     // Team management, including moving computers between teams, starts in Teams on the web.
     if (['assign', 'transfer'].includes(action))
-      throw Error('Leave Anywhere Access enabled. Run aglit teams check on this computer, then use Teams → Members → Transfer in the owner’s Console.');
+      throw Error('Leave Remote Control enabled. Run aglit teams check on this computer, then use Teams → Members → Transfer in the owner’s Console.');
     if (['init', 'invite'].includes(action)) throw Error(teamManagementMessage);
     if (action === 'check' && positionals.length === 2) return ['teams-check'];
     if (action === 'list' && positionals.length === 2) return ['teams'];

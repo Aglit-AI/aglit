@@ -18,7 +18,7 @@ const tourChapters = {
   workspace: { id: 'tour-workspace', label: 'Process Supervision' },
   tasks: { id: 'tour-tasks', label: 'Task Management' },
   team: { id: 'tour-desktop', label: 'Team Collaboration' },
-  phone: { id: 'tour-phone', label: 'Anywhere Access' },
+  phone: { id: 'tour-phone', label: 'Remote Control' },
   swarm: { id: 'tour-swarm', label: 'Dev Swarm' },
   pipelines: { id: 'pipelines', label: 'Continuous Deployment' },
 };

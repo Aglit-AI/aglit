@@ -374,9 +374,9 @@ export function createComputerAccountControl(deps: {
         const original = await accessOwner();
         const permissions = await deps.permissions?.() as { supported?: boolean; screenRecording?: string; accessibility?: string } | undefined;
         if (permissions?.supported && (permissions.screenRecording !== 'granted' || permissions.accessibility !== 'granted'))
-          throw new Error('Anywhere Access needs Screen Recording and Accessibility. Allow Aglit in System Settings → Privacy & Security, then run aglit access enable again.');
+          throw new Error('Remote Control needs Screen Recording and Accessibility. Allow Aglit in System Settings → Privacy & Security, then run aglit access enable again.');
         if ((await settings.getSettings()).enableAnywhereAccess === true) return status();
-        if (!approvalSignal) throw Error('Enable Anywhere Access from the local Aglit terminal.');
+        if (!approvalSignal) throw Error('Enable Remote Control from the local Aglit terminal.');
         const { confirmNativeAccessChange } = await import('../api/src/services/sdk/native-access-review');
         const beforeDecision = async () => {
           approvalSignal.throwIfAborted();
@@ -394,7 +394,7 @@ export function createComputerAccountControl(deps: {
             throw Error('The accepted approval belongs to a different account or computer.');
           await beforeDecision();
         }) as { success?: boolean; error?: string };
-        if (result?.success !== true) throw Error(result?.error || 'Anywhere Access change failed');
+        if (result?.success !== true) throw Error(result?.error || 'Remote Control change failed');
         return status();
       }
       case 'remote-codes': {
@@ -411,7 +411,7 @@ export function createComputerAccountControl(deps: {
         if (input.expectedDeviceId) await assertDevice(input.expectedDeviceId);
         const result = await BaseRouter.handleApiRequest({ method: 'PUT', path: '/system/settings/anywhere-access',
           body: { enableAnywhereAccess: false } }, { isIpc: true }) as { success?: boolean; error?: string };
-        if (result?.success !== true) throw Error(result?.error || 'Anywhere Access change failed');
+        if (result?.success !== true) throw Error(result?.error || 'Remote Control change failed');
         return status();
       }
       case 'open-teams': {
@@ -602,7 +602,7 @@ export function createComputerAccountControl(deps: {
           (await accessOwner()).key !== original.key)
         throw Error('The signed-in account or registered computer changed during host setup.');
     }) as { success?: boolean; error?: string };
-    if (result?.success !== true) throw Error(result?.error || 'Anywhere Access change failed');
+    if (result?.success !== true) throw Error(result?.error || 'Remote Control change failed');
     return status();
   }
 

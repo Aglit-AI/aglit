@@ -2010,7 +2010,7 @@ function ResolvedRemoteChatPage({
             );
           }
         } catch (error) {
-          console.warn('[RemoteChatPage] Failed to request native Anywhere Access dialog', error);
+          console.warn('[RemoteChatPage] Failed to request native Remote Control dialog', error);
         }
       }
     }
@@ -6519,7 +6519,7 @@ function ResolvedRemoteChatPage({
             <div className="flex items-center gap-2 text-neutral-800">
               <Monitor className="aglit-accent-icon h-4 w-4" />
               <p className="text-xs font-semibold uppercase tracking-[0.15em] text-neutral-500">
-                Anywhere Access setup
+                Remote Control setup
               </p>
             </div>
             <ol className="space-y-2 text-sm text-neutral-600">

@@ -11,7 +11,7 @@ names stay stable while visible product names distinguish the applications.
 flowchart LR
   CLI[aglit CLI] -->|native SDK token handshake| Control[Computer Use native controls]
   Control -->|current explicit account| Auth[Aglit login and team APIs]
-  Control -->|existing device identity and session services| Access[Anywhere Access]
+  Control -->|existing device identity and session services| Access[Remote Control]
   Viewer[Authenticated Console viewer] -->|existing device-bound encrypted transport| Access
   Access --> Desktop[This physical desktop]
   Mini[Mini Computer] --> Guest[Original guest VM]
@@ -35,7 +35,7 @@ already executing as that OS user. A remote session token, a device ID, a role o
 a `--team` selector is insufficient to invoke the native control operation.
 
 Enabling reuses the desktop handler's current explicit OAuth account, persistent
-device key and Anywhere Access checks. Disabling closes this installation's tunnel
+device key and Remote Control checks. Disabling closes this installation's tunnel
 and revokes its viewer sessions without writing an account-wide disable setting.
 Uninstall requires an acknowledged deletion of the exact user-owned registration
 before credentials are purged. It does not use a legacy account-wide deletion
@@ -104,7 +104,7 @@ sign in, name the computer, select its provider, grant OS permissions, then veri
 the account registration and remote viewer behavior above. Record the installed
 revision and outstanding acceptance in the existing task/chat.
 
-Anywhere Access requires a two-factor security code by default; an explicit off preference is preserved. In CLI headless mode, incoming connection requests display the code in a native window without opening the full app. This requires a logged-in graphical desktop session; an SSH-only/server environment cannot display the prompt. Codes are not printed to the terminal.
+Remote Control requires a two-factor security code by default; an explicit off preference is preserved. In CLI headless mode, incoming connection requests display the code in a native window without opening the full app. This requires a logged-in graphical desktop session; an SSH-only/server environment cannot display the prompt. Codes are not printed to the terminal.
 
 The CLI and its signed Desktop runtime are published through npm. Desktop Pipeline publication and public native-inspection readback use npm; they do not create or upload GitHub releases. Native signing, artifact privacy inspection and cohort tool verification remain required.
 

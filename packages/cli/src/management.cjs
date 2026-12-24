@@ -394,7 +394,7 @@ async function managementCommand(configPath, control, command, argument, values,
       throw Error('Device ID mismatch. No change made. Run aglit access status on the intended computer.');
     if (command === 'teams-check') {
       if (!before.deviceId || before.enabled !== true || before.connected !== true)
-        throw Error('This computer needs connected Anywhere Access for team verification. Check aglit access status.');
+        throw Error('This computer needs connected Remote Control for team verification. Check aglit access status.');
       const result = await control('teams',{expectedDeviceId:before.deviceId}).catch(error => {
         if (/Unknown Computer Use command or field/.test(error.message))
           throw Error('Update this computer’s Desktop to verify roster trust. Team assignment alone is available in aglit teams list.');
@@ -1031,7 +1031,7 @@ function format(command,value) {
     'Device: '+clean(value.deviceId), 'Assigned team: '+clean(value.teamName)+' ('+clean(value.teamId)+')',
     'Managing computer: '+(value.manager ? 'yes' : 'no'), 'Local registration: '+clean(value.registeredTeamId || (value.personal ? 'personal default' : 'missing')),
     'Native roster: '+clean(value.roster), value.verified ? 'Team verified.' : 'Unverified. '+clean(value.next)];
-  else if (command.startsWith('access-')) lines = ['Anywhere Access: '+(value.enabled ? 'enabled' : 'disabled')+(value.enabled ? value.connected ? ' (connected)' : ' (connecting)' : ''),
+  else if (command.startsWith('access-')) lines = ['Remote Control: '+(value.enabled ? 'enabled' : 'disabled')+(value.enabled ? value.connected ? ' (connected)' : ' (connecting)' : ''),
     value.name ? 'Computer: '+clean(value.name) : '', 'Device: '+clean(value.deviceId || 'unregistered'),
     value.teamId ? 'Registered team: '+clean(value.teamId) : ''].filter(Boolean);
   else if (command === 'employees-list') {

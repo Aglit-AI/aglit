@@ -789,7 +789,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
 
       if (hasSession && remoteAuthBootstrapReady && !hasCompleteRemoteSessionMaterial) {
         const repaired = await bootstrapOrRepairAnywhereAccessSession('missing_session');
-        console.log('[DeepLink] Anywhere Access scoped route repair result', {
+        console.log('[DeepLink] Remote Control scoped route repair result', {
           deviceId: target.deviceId,
           repaired,
         });

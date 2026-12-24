@@ -39,11 +39,11 @@ The consolidated parent middleware verifies its enrolled device signature; only
 that signing device can be probed. The endpoint accepts no query destination and
 returns a status-only result after reaching the actual device health handler.
 
-## Shared relay for Anywhere Access
+## Shared relay for Remote Control
 
 In a Cloudflare deployment, set `relayByDefault: true` in the main Worker's
 protected `routing.json` entry after approving use of the existing
-`HostedRelayState` namespace. Anywhere Access then enrolls eligible computers
+`HostedRelayState` namespace. Remote Control then enrolls eligible computers
 on the shared relay automatically. Every Worker preserves configured private
 tunnels. `relayDeviceIds` still supports a limited rollout or an explicit
 migration of a computer with a private tunnel.

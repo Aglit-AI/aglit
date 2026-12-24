@@ -8,10 +8,10 @@ function describeSshAccess(devices) {
     action: 'get_ssh_access', success: true,
     protocol: 'OpenSSH', public_ssh_ingress: false,
     transports: { development: 'Tailscale operator-configured device route', production: 'Cloudflare private VPC binding' },
-    setup: 'On each supported personal macOS computer, enable Anywhere Access with the signed-in owner account. This also enables private SSH. Disabling Anywhere Access closes private SSH sessions. Agents must not change Anywhere Access without user authorization.',
+    setup: 'Enable Remote Control on the target computer with local owner approval. An enrolled personal client can connect with Remote Control off. Agents must not change Remote Control without user authorization.',
     connect: 'aglit ssh DEVICE_ID [--command COMMAND]',
     fingerprint: 'The native command resolves the target key from this account enrolled Personal devices. No manual fingerprint is needed. Missing enrollment or mismatched identity fails closed.',
-    requirements: ['Same signed-in account on both personal computers', 'Anywhere Access enabled', 'Compatible macOS runtime and CLI', 'Complete the existing Remote Access security-code challenge if requested'],
+    requirements: ['Same signed-in account on both personal computers', 'Remote Control enabled on the target', 'Compatible macOS runtime and CLI', 'Complete the existing Remote Access security-code challenge if requested'],
     mobile: 'Discovery is available on mobile. Native SSH execution on the phone is not implemented; run the command on an eligible desktop computer. Production mobile access does not require a VPN setting change.',
     inventory_status: devices === undefined ? 'unavailable_in_this_runtime' : 'account_personal_candidates',
     devices: (devices ?? []).filter(value => value && value.owned === true && value.enabled !== false && !value.localOnly &&

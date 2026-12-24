@@ -45,11 +45,11 @@ proxying → Add endpoint → Load models from the real Apple Foundation Models
 loopback adapter → Save → close/reopen → Delete. The UI test caught and fixed a
 null endpoint_id sent during creation. Independent tool readback after deletion
 confirmed the temporary FM entry was gone and the original preferred connection
-and published model were retained. Anywhere Access was disconnected, so this
+and published model were retained. Remote Control was disconnected, so this
 check does not establish remote inference or native-phone acceptance.
 
 API-key entry, OAuth/account bootstrap, billing checkout/account deletion, and
-OS-authenticated Anywhere Access also use protected transports. Review those
+OS-authenticated Remote Control also use protected transports. Review those
 boundaries individually: do not turn their authentication or OS consent into a
 model-callable bypass. Local custom endpoint tools never accept provider secrets
 or enable remote access.

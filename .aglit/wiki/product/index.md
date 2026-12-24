@@ -49,7 +49,7 @@ flowchart TB
 
 | Feature | What you came for |
 | --- | --- |
-| [Anywhere Access](anywhere-access.md) | Letting other signed-in devices reach this computer |
+| [Remote Control](anywhere-access.md) | Letting other signed-in devices reach this computer |
 | [Console and site](console.md) | The browser Console and the public site |
 | [Mobile](mobile.md) | The iPhone and Android app |
 | [CLI](cli.md) | Setup and status from the terminal |

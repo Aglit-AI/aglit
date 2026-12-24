@@ -137,7 +137,7 @@ async function main(setup) {
     throw Error('This command is not available on a VM computer');
   if (installation.miniComputer && command === 'init' &&
       Object.keys(values).some(key => !['account','server','auth-provider','anywhere-access','keep-team','json','environment'].includes(key)))
-    throw Error('VM setup accepts account and Anywhere Access options. Use aglit vm VM_ID init on the host for guest installation and permissions.');
+    throw Error('VM setup accepts account and Remote Control options. Use aglit vm VM_ID init on the host for guest installation and permissions.');
   const options = {
     ...require('../src/management.cjs').options,
     'devices-discover': ['json'], 'devices-attached': ['json'], 'devices-interfaces': ['json'],
@@ -161,8 +161,8 @@ async function main(setup) {
     throw Error('Choose either --anywhere-access or --remote-control off.');
   const management = Object.hasOwn(require('../src/management.cjs').options,command);
   if (management) require('../src/management.cjs').validate(command,email,values);
-  if (values['allow-ssh'] !== undefined) throw Error('SSH follows Anywhere Access. Remove --allow-ssh and change Anywhere Access in local user settings.');
-  if (command === 'ssh' && ['on','off'].includes(email)) throw Error('SSH follows Anywhere Access. Change Anywhere Access in local user settings.');
+  if (values['allow-ssh'] !== undefined) throw Error('Remove --allow-ssh. Remote Control on the target computer allows incoming SSH.');
+  if (command === 'ssh' && ['on','off'].includes(email)) throw Error('To allow incoming SSH, enable Remote Control on the target computer. An enrolled client can connect with Remote Control off.');
   if (command === 'ssh' && (!email || (['on','off','status','list'].includes(email) ? values.fingerprint || values.command || ['smb-port','smb-share','smb-user','smb-project'].some(key => values[key] !== undefined) : !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(email) || values.json))) throw Error('Use aglit ssh status|list or aglit ssh DEVICE_ID [--command COMMAND].');
   if (installation.development && !management && !deviceManagement && !['devices-verify','desktop-capture','desktop-status','desktop-setup','codex','projects-mount','projects-list','projects-register','projects-rename','projects-remove','account-server','ssh','devices-list','models','status','init','models-accounts','ui','browser','teams','team-enroll','console','pipelines','pipelines-list','pipelines-init','access-codes'].includes(command)) throw Error('Source profile supports model/setup, teams, access and window commands; installed runtime management is separate');
   if (command === 'projects-rename' && !values.name) throw Error('Provide --name for the project');
@@ -391,7 +391,7 @@ async function main(setup) {
       const code = await ui.projectAccessCode();
       project = await control('projects-mount-source', { ...fields, challenge_id: project.challenge_id, code });
     }
-    if (project.authentication_required) throw Error('Open this project interactively to verify Anywhere Access on its source.');
+    if (project.authentication_required) throw Error('Open this project interactively to verify Remote Control on its source.');
     const port = values['smb-port'] || String(await require('../src/smb-project-mount.cjs').availablePort());
     await require('../src/ssh.cjs').sshCommand(control, project.device_id, { 'smb-project': email, 'smb-port': port }, interactive ? ui.projectAccessCode : undefined);
     return;
@@ -435,7 +435,7 @@ async function main(setup) {
     const result = await require('../src/setup-readiness.cjs').completeAnywhereAccess(control, ui, state, {interactive});
     ui.result(result);
     if (result.setup?.complete === false) process.exitCode = 1;
-    ui.finish(result.connected ? 'Anywhere Access connected' : 'Anywhere Access setup pending');
+    ui.finish(result.connected ? 'Remote Control connected' : 'Remote Control setup pending');
     return;
   }
   if (command === 'access-codes') {
@@ -542,7 +542,7 @@ async function main(setup) {
       interactive, expectedEmail: values.account, accountServer: server.accountServer, providerId: values['auth-provider'],
       accountChoice: server.accountChoice,
     });
-    if (values['anywhere-access'] && !state.email) throw Error('Sign in to Aglit before enabling Anywhere Access. Rerun aglit init --account EMAIL --anywhere-access.');
+    if (values['anywhere-access'] && !state.email) throw Error('Sign in to Aglit before enabling Remote Control. Rerun aglit init --account EMAIL --anywhere-access.');
     // Setup needs an Aglit account. Without one, saving the computer's settings failed minutes
     // later with "account session expired", though nobody had ever signed in. Say so now.
     if (!state.email && !installation.miniComputer)
@@ -605,7 +605,7 @@ async function main(setup) {
       if (!accessPending) await require('../src/browser-setup.cjs').showSetupNextSteps(control, ui, {
         interactive, connected, environment: installation.environment.name, openBrowser: false,
       });
-      ui.finish(accessPending ? 'Anywhere Access setup pending' : connected ? 'Anywhere Access connected' : state.email ? 'Signed in to Aglit' : 'VM is signed out');
+      ui.finish(accessPending ? 'Remote Control setup pending' : connected ? 'Remote Control connected' : state.email ? 'Signed in to Aglit' : 'VM is signed out');
       return;
     }
     const useAnywhereAccess = Boolean(requestedAnywhereAccess && state.email && state.enabled === true && state.connected === true && state.deviceId &&

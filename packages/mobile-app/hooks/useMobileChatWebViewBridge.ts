@@ -1240,7 +1240,7 @@ export function useMobileChatWebViewBridge(props: any) {
       }
 
       if (parsed.type === 'openAnywhereAccessDialog') {
-        console.log('[2FA] Opening native Anywhere Access dialog from WebView', {
+        console.log('[2FA] Opening native Remote Control dialog from WebView', {
           showAnywhereAccessDialog,
           renderedChatTargetKey,
         });

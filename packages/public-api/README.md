@@ -309,7 +309,7 @@ The public API uses a single Cloudflare Worker (`aglit-public-api`) that handles
 
 ### Local Remote Access Routing
 
-Local dev should emulate production routing for Anywhere Access. Remote chat,
+Local dev should emulate production routing for Remote Control. Remote chat,
 desktop, terminal, and session-asset API traffic must go through the public API
 and the deterministic device API host (`https://<deviceId>-api.aglit.ai/...`)
 instead of calling the local desktop runtime directly from web or mobile

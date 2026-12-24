@@ -146,7 +146,7 @@ website's setup fallback is an incomplete simulator setup. Native account deep
 links and direct handler invocation do not verify the user-icon navigation:
 capture the preceding shared screen and use real taps through Account and Google.
 Provider setup, Google-page startup, completed account login and authenticated
-Anywhere Access are separate checks.
+Remote Control are separate checks.
 The configured mini-computer screen's existing user icon is the acceptance
 entry; never add another icon to get around incomplete simulator setup.
 For retained documents, the native host publishes signed-in/out presentation

@@ -951,7 +951,7 @@ export const SettingsDialog = memo(function SettingsDialog({
             status: hasEffectiveAccount ? 'Signed in' : 'Signed out',
           },
           ...(!getRemoteRuntime().enabled && typeof window.electronAPI?.invoke === 'function' ? [{
-            id: 'devices-overview', label: 'Anywhere Access',
+            id: 'devices-overview', label: 'Remote Control',
             description: 'Manage access from your other devices.', Icon: Monitor,
           }] : []),
           { id: 'appearance', label: 'Appearance', description: '', Icon: Palette },
@@ -975,7 +975,7 @@ export const SettingsDialog = memo(function SettingsDialog({
           {
             id: 'devices-overview',
             label: 'Devices',
-            description: 'Devices this account can use for Anywhere Access.',
+            description: 'Devices this account can use for Remote Control.',
             Icon: Smartphone,
             status: builderAccessDeviceId ? '1 device' : undefined,
           },
@@ -1764,7 +1764,7 @@ export const SettingsDialog = memo(function SettingsDialog({
               <div className="min-w-0 flex-1">
                 <p className="text-sm font-medium text-neutral-950">Mobile Download</p>
                 <p className="mt-1 text-[11px] leading-5 text-neutral-600">
-                  Keep chats, tasks, approvals, and Anywhere Access close on iOS and Android.
+                  Keep chats, tasks, approvals, and Remote Control close on iOS and Android.
                 </p>
               </div>
             </div>
@@ -1816,7 +1816,7 @@ export const SettingsDialog = memo(function SettingsDialog({
             </div>
             <div className="mt-5 grid gap-2 text-xs text-slate-300 sm:grid-cols-2">
               <div className="rounded-lg border border-slate-700/50 bg-slate-950/40 px-3 py-2">
-                Anywhere Access: {builderAccessEnabled ? 'Enabled' : 'Disabled'}
+                Remote Control: {builderAccessEnabled ? 'Enabled' : 'Disabled'}
               </div>
               <div className="rounded-lg border border-slate-700/50 bg-slate-950/40 px-3 py-2">
                 Authentication: signed-in account and device signing

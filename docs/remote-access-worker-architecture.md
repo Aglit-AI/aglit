@@ -10,7 +10,7 @@ Every scoped request is denied by default before any tunnel lookup, fallback, as
 bootstrap payload, or application shell can expose metadata.
 
 The web and mobile application shell is the only user-facing remote-access surface. The desktop
-app remains the runtime bridge and must not expose a separate Anywhere Access settings page or
+app remains the runtime bridge and must not expose a separate Remote Control settings page or
 launcher entry. Device inventory belongs in the shared Devices surface; remote enablement and
 security remain backend/runtime capabilities rather than a parallel desktop product UI.
 

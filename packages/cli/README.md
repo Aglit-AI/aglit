@@ -21,12 +21,11 @@ The CLI is licensed under the [Apache License 2.0](./LICENSE). Use of Aglit cust
    `irm -UseBasicParsing https://aglit.ai/install.ps1 | iex`. If you prefer
    not to use a terminal, download Aglit Setup from
    [aglit.ai/download](https://aglit.ai/download/).
-2. **Finish guided setup.** Choose **Sign in to Aglit**, approve
-   **Anywhere Access** in the dialog on that computer, then allow the screen
-   permissions it asks for. Run
+2. **Finish guided setup.** Choose **Sign in to Aglit**. To allow incoming control,
+   approve **Remote Control** on that computer and grant the requested screen permissions. Run
    `aglit` to resume setup at any time. [Set up or edit this computer](#set-up-or-edit-this-computer)
    explains each step.
-3. **Open the Console.** When **Anywhere Access connected** appears, setup opens
+3. **Open the Console.** When **Remote Control connected** appears, setup opens
    the Console in your browser. Run `aglit console` to open it again. If you
    sign in to the Console before any computer is set up, it shows the same
    steps and opens your computer as soon as setup finishes.
@@ -57,7 +56,7 @@ Open a blank document on your computer, then use your phone to type a few words
 in it. Later in the week, try a task you’d normally need to return to your desk for.
 
 **At the end of the week**, decide whether you use remote access often enough
-to keep it. New accounts get 30 days of Anywhere Access from signup. The account
+to keep it. New accounts get 30 days of Remote Control from signup. The account
 trial doesn’t automatically start a subscription. After the trial, Anywhere
 Access requires Pro. Local personal use stays free. AI usage is billed separately.
 
@@ -113,8 +112,8 @@ with the steps below. For a virtual machine, select a guest OS instead, or
 run `aglit setup --os linux`, `aglit setup --os macos` or `aglit setup --os windows`
 on a supported host. See `aglit vm --help` for requirements.
 
-1. Choose **Sign in to Aglit**, then approve **Anywhere Access** in the system
-   dialog on this computer. Setup always includes both. Only you and the
+1. Choose **Sign in to Aglit**. Choose **Remote Control** and **Project Sync** separately.
+   To enable incoming control, approve the local system dialog. Only you and the
    teammates you invite can control this computer, and remote session traffic
    is end-to-end encrypted.
    Only choose a company server if your team gave you its HTTPS address.
@@ -127,8 +126,8 @@ on a supported host. See `aglit vm --help` for requirements.
 4. Follow the Chrome extension instructions and keep Chrome open until it connects.
    Setup still finishes if Chrome is not ready; run `aglit browser setup` later.
 
-Look for **Anywhere Access connected**. Run
-`aglit status` to check. With Anywhere Access connected, guided setup opens
+Look for **Remote Control connected**. Run
+`aglit status` to check. With Remote Control connected, guided setup opens
 the Console in your browser. Run `aglit console` to reopen it.
 
 ### Set up with an AI agent
@@ -136,7 +135,7 @@ the Console in your browser. Run `aglit console` to reopen it.
 Give your agent this prompt:
 
 ```text
-Help me set up Aglit on this computer. Read https://aglit.ai/docs/index.md. Run aglit if it is already installed. Otherwise, use the installer for my operating system. Let me handle account sign-in, the Anywhere Access approval, provider selection, and permission prompts. When setup is complete, run aglit status --json and summarize what is configured.
+Help me set up Aglit on this computer. Read https://aglit.ai/docs/index.md. Run aglit if it is already installed. Otherwise, use the installer for my operating system. Let me handle account sign-in, the Remote Control approval, provider selection, and permission prompts. When setup is complete, run aglit status --json and summarize what is configured.
 ```
 
 ### Use Aglit from your coding agent
@@ -155,7 +154,7 @@ to view and control an enrolled computer. On your phone, search for **Aglit AI**
 in the App Store or Google Play.
 
 1. Set up Aglit on the computer you want to control. Sign in, enable
-   **Anywhere Access**, and approve the device verification prompts.
+   **Remote Control**, and approve the device verification prompts.
 2. Sign in on your phone with the same Aglit account. Select the team and
    computer you have access to, then open a chat on that computer.
 3. Tap **Open desktop** to see the live stream. Open the viewer full screen
@@ -574,7 +573,7 @@ aglit account reset
 - `aglit console` opens the web Console.
 - `aglit status` checks whether Aglit is installed and running on this
   computer. When running, it reports the computer name, runtime version,
-  sign-in, provider, permissions, and Anywhere Access state. Use `--json`
+  sign-in, provider, permissions, and Remote Control state. Use `--json`
   for scripts and agents.
 - `aglit status --transport` checks the enrolled computer's gateway route and
   reports active desktop connections by their selected media path. Run it on
@@ -584,7 +583,7 @@ aglit account reset
 - `aglit rename --name NAME` changes this computer's name.
 - `aglit uninstall` removes this installation and its local history.
 - `aglit account reset` clears a stuck sign-in on this computer without asking
-  the account server: it turns off Anywhere Access, signs out locally, forgets
+  the account server: it turns off Remote Control, signs out locally, forgets
   the team registration and returns to the default account server. Chats,
   settings and device keys are kept. Run `aglit init` afterwards to sign in.
   Use it when the computer still looks signed in but the server rejects it
@@ -637,7 +636,7 @@ aglit browser setup
 aglit browser status --json
 ```
 
-In `aglit status --json`, `connected` describes Anywhere Access. Check
+In `aglit status --json`, `connected` describes Remote Control. Check
 `browser.connected` separately. Only `true` confirms the extension connection.
 When disconnected or unconfirmed, follow `browser.hint`. The tray shows a warning
 until the next successful check. Open its menu for the Chrome repair action.
@@ -661,7 +660,7 @@ aglit console --employee EMPLOYEE_ID --device DEVICE_ID
 ```
 
 `aglit console` opens your browser with device verification using the account
-signed in to Desktop. Enable Anywhere Access on this computer first. This
+signed in to Desktop. Enable Remote Control on this computer first. This
 computer supplies the device verification itself, so no code is typed. The
 result reports `signed_in` once the browser profile is ready and `browser`:
 `default` for your system browser or `automation` for the Chrome profile
@@ -683,7 +682,11 @@ aglit access disable --dry-run
 aglit access disable --expect-device DEVICE_ID
 ```
 
-Anywhere Access controls whether other devices can reach this computer.
+Remote Control lets other devices control this computer. Before signing in, uncheck
+**Enable Remote Control** in the tray to save Off. A checked setup default does
+not start a listener. Use **Enable Project Sync** separately for registered projects.
+For a client that only initiates connections, use `aglit init --remote-control off`.
+The target of an incoming SSH connection must have Remote Control enabled.
 The CLI opens the local system approval dialog on the computer being enabled.
 Approve it there, then wait for the terminal to verify the device connection.
 Run `aglit access codes` on that computer when another device requests a
@@ -784,7 +787,7 @@ aglit vm ssh VM_ID --command whoami
 aglit vm stop VM_ID
 ```
 
-- `aglit vm status [VM_ID]` reports the local VM state and queries the running guest for its Anywhere Access status when supported. Run it with the owning Desktop open. Confirm remote video separately in Console.
+- `aglit vm status [VM_ID]` reports the local VM state and queries the running guest for its Remote Control status when supported. Run it with the owning Desktop open. Confirm remote video separately in Console.
 - Windows setup shows the current step in the terminal. Check Desktop on
   the host for the license and guest sign-in prompt. Run `aglit vm list` or
   `aglit vm status VM_ID` to check progress. Desktop rejects overlapping
@@ -819,13 +822,13 @@ aglit vm stop VM_ID
   - `--account OWNER_EMAIL` signs the VM in to that Aglit account. A code is
     sent to the address; type it in the host terminal. A VM that is already
     signed in to another account is left unchanged and init stops.
-  - Anywhere Access is turned on for a signed-in VM. The host decides this
+  - Remote Control is turned on for a signed-in VM. The host decides this
     through its VM custody: it signs a short-lived grant with the SSH key the
     VM enrolled, and only that VM's host-installed runtime accepts it, so no
-    "Enable Anywhere Access" dialog appears in the guest. Physical computers
+    "Enable Remote Control" dialog appears in the guest. Physical computers
     still ask in their own local dialog.
   - `--anywhere-access` makes init fail unless the VM ends signed in, with
-    Anywhere Access connected, permissions granted and the Chrome extension
+    Remote Control connected, permissions granted and the Chrome extension
     connected. Without it, init reports what is still missing and the command
     to finish it.
   The app the host installs is the VM's only Aglit owner. If another Aglit
@@ -834,7 +837,7 @@ aglit vm stop VM_ID
   If the Mac host cannot reach a booted VM over SSH, check Aglit under
   System Settings > Privacy & Security > Local Network on the host, then
   retry setup with the same VM ID. A successful `init` does not enroll the VM
-  in a team. Windows VMs still sign in and enable Anywhere Access inside the
+  in a team. Windows VMs still sign in and enable Remote Control inside the
   guest, as described below.
 - `aglit vm view [VM_ID]` opens the running VM's virtual monitor on the
   physical host. You can open it during first boot, before guest enrollment
@@ -873,7 +876,7 @@ aglit access status --json
 aglit teams list
 ```
 
-Enter the emailed code in the terminal. Approve Anywhere Access in the guest's
+Enter the emailed code in the terminal. Approve Remote Control in the guest's
 system dialog when it appears. The Desktop runtime stays in the background.
 Sign in to Aglit on your own device and open Teams to create a team, move the
 computer, or invite a member. If device verification is required, follow the
@@ -1010,7 +1013,7 @@ Admin access.
 
 ### Move a computer to another team
 
-1. Leave Anywhere Access on. Run `aglit teams check` on the computer and
+1. Leave Remote Control on. Run `aglit teams check` on the computer and
    record its device ID. If it manages the source team, choose another computer.
 2. On your own device, open the destination in **Teams → Members → Transfer**.
    Use **Find computer** to check the enrolling account and the exact device ID.

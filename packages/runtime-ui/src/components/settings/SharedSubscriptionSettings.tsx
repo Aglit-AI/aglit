@@ -237,7 +237,7 @@ function PaidSubscriptionSettings({ userId, client, nativeStatus, openExternal, 
       Pro renews monthly until canceled. {status?.trialActive ? 'If you subscribe in the final 48 hours of your account trial, your first payment may be due immediately. ' : null}
       Check the first payment date in Stripe before subscribing.
     </p>
-    {!releasePolicy.paidAccessEnabled ? <p className="text-xs leading-5 text-[var(--aglit-color-secondary)]">Anywhere Access is currently available without a subscription.</p> : null}
+    {!releasePolicy.paidAccessEnabled ? <p className="text-xs leading-5 text-[var(--aglit-color-secondary)]">Remote Control is currently available without a subscription.</p> : null}
     <button className={planAction + ' bg-[var(--aglit-color-primary)] text-[var(--aglit-color-on-primary)] hover:opacity-90 disabled:opacity-50'} disabled={busy} onClick={() => void openStripe()}><Sparkles className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />{busy ? 'Connecting…' : 'Upgrade'}</button>
   </div>;
   const billingPeriod = catalog?.billingPeriod === 'year' ? 'year' : 'month';
@@ -245,11 +245,11 @@ function PaidSubscriptionSettings({ userId, client, nativeStatus, openExternal, 
   return <section className={planCard + ' border-[var(--aglit-color-accent-border)] bg-[var(--aglit-color-accent-surface)]'} aria-label={subscriptionCopy.title}>
     <div className="space-y-2">
       <h3 className="text-xl font-semibold tracking-tight">{subscriptionCopy.title}</h3>
-      <p className="leading-5 text-[var(--aglit-color-secondary)] sm:min-h-10">Control your computers remotely with Anywhere Access.</p>
+      <p className="leading-5 text-[var(--aglit-color-secondary)] sm:min-h-10">Control your computers remotely with Remote Control.</p>
     </div>
     {!userId ? <p>Sign in to check your subscription.</p> : checking ? <p role="status">Checking access…</p> : status?.hasSubscription ? <div role="status">
-      <p className="font-medium">{status.hasSubscription ? 'Pro Anywhere Access is active' : status.trialActive ? 'Anywhere Access account trial active' : 'Anywhere Access is active'}</p>
-      {status.hasSubscription && status.store ? <p className="mt-1 text-xs text-[var(--aglit-color-secondary)]">Managed through {storeNames[status.store]}. Anywhere Access is available on your devices with this Aglit account.</p> : null}
+      <p className="font-medium">{status.hasSubscription ? 'Pro Remote Control is active' : status.trialActive ? 'Remote Control account trial active' : 'Remote Control is active'}</p>
+      {status.hasSubscription && status.store ? <p className="mt-1 text-xs text-[var(--aglit-color-secondary)]">Managed through {storeNames[status.store]}. Remote Control is available on your devices with this Aglit account.</p> : null}
       {status.trialActive && status.trialExpiresAt ? <p className="mt-1 text-xs text-[var(--aglit-color-secondary)]">Account trial ends {new Date(status.trialExpiresAt).toLocaleDateString()}.</p> : null}
     </div> : bridge && releasePolicy.purchasesEnabled ? <div className="space-y-3">
       {!mac ? <fieldset className="flex flex-wrap gap-4" disabled={busy || checking || catalogBusy}>

@@ -142,7 +142,7 @@ export class SshTunnelService {
       await this.assertRegisteredOwner(owner, settings.remoteAccessDeviceId);
       const current = await container.resolve(SystemSettingsService).getSettings();
       if ((projectOnly ? current.projectSyncEnabled === false : !current.enableAnywhereAccess) || current.remoteAccessDeviceId !== settings.remoteAccessDeviceId)
-        throw Error('Anywhere Access changed during SSH status');
+        throw Error('Remote Control changed during SSH status');
     }
     return { supported: sshHostingSupported(), enabled,
       available: enabled, device_id: settings.remoteAccessDeviceId ?? null,

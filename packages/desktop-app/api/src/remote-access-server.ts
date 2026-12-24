@@ -872,10 +872,10 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       await getRemoteAccessService().getUserRemoteAccessInfo();
       next();
     } catch (error) {
-      console.error('❌ [RemoteAccess] Failed to verify anywhere access state:', error);
+      console.error('❌ [RemoteAccess] Failed to verify Remote Control state:', error);
       return res.status(500).json({
         error: 'anywhere_access_check_failed',
-        message: 'Unable to verify Anywhere Access status. Please retry shortly.',
+        message: 'Unable to verify Remote Control status. Please retry shortly.',
       });
     }
   };

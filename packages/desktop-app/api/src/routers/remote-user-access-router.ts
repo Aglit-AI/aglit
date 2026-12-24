@@ -203,11 +203,11 @@ export function createRemoteUserAccessRouter(
 
       if (!hasAnywhereAccess) {
         console.warn(
-          `🚫 [RemoteUserAccess] Anywhere Access disabled for ${targetEmail}; blocking request`
+          `🚫 [RemoteUserAccess] Remote Control disabled for ${targetEmail}; blocking request`
         );
         res.status(403).json({
           success: false,
-          error: 'Anywhere Access is disabled for this account. Enable it from the desktop app.',
+          error: 'Remote Control is disabled for this account. Enable it from the desktop app.',
         });
         return false;
       }
@@ -215,12 +215,12 @@ export function createRemoteUserAccessRouter(
       return true;
     } catch (error: any) {
       console.error(
-        `❌ [RemoteUserAccess] Failed to verify anywhere access for ${targetEmail}:`,
+        `❌ [RemoteUserAccess] Failed to verify Remote Control for ${targetEmail}:`,
         error
       );
       res.status(500).json({
         success: false,
-        error: error?.message || 'Failed to verify Anywhere Access setting',
+        error: error?.message || 'Failed to verify Remote Control setting',
       });
       return false;
     }

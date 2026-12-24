@@ -23,5 +23,5 @@ The Mac App Store Host lives in `packages/host-app`. Windows distributes Desktop
 ## Related
 
 - [Computer Use](computer-use.md)
-- [Anywhere Access](anywhere-access.md)
+- [Remote Control](anywhere-access.md)
 - [Packages](../code/packages.md)

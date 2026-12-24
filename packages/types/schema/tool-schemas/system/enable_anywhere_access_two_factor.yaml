@@ -8,7 +8,7 @@ $defs:
       action:
         type: string
         const: enable_anywhere_access_two_factor
-        description: Legacy action. Anywhere Access security codes are always required and cannot be configured.
+        description: Legacy action. Remote Control security codes are always required and cannot be configured.
   P1SystemEnableAnywhereAccessTwoFactorOutput:
     type: object
     required:

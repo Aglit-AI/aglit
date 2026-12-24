@@ -93,7 +93,7 @@ const enSetupWizardBatch1 = {
           recheckHint: 'If macOS just granted access, re-check here before continuing.',
         },
         anywhereAccessMobile: {
-          title: 'Download Anywhere Access mobile app',
+          title: 'Download Remote Control mobile app',
           subtitle: 'Optional. Install on iOS or Android, or press {{advanceLabel}} to skip.',
           markedComplete: 'Marked complete.',
           actions: {
@@ -272,7 +272,7 @@ export const manualLocalizationSetupWizardBatch1 = {
             recheckHint: '如果刚刚授予权限，请在继续前在此重新检查。',
           },
           anywhereAccessMobile: {
-            title: '下载 Anywhere Access 移动应用',
+            title: '下载 Remote Control 移动应用',
             subtitle: '可选。安装 iOS 或 Android 应用，或点击 {{advanceLabel}} 跳过。',
             markedComplete: '已标记完成。',
             actions: {
@@ -442,7 +442,7 @@ export const manualLocalizationSetupWizardBatch1 = {
             recheckHint: 'macOS で許可直後の場合は、続行前にここで再確認してください。',
           },
           anywhereAccessMobile: {
-            title: 'Anywhere Access モバイルアプリをダウンロード',
+            title: 'Remote Control モバイルアプリをダウンロード',
             subtitle:
               '任意です。iOS または Android にインストールするか、{{advanceLabel}} を押してスキップできます。',
             markedComplete: '完了として記録しました。',
@@ -618,7 +618,7 @@ export const manualLocalizationSetupWizardBatch1 = {
             recheckHint: 'macOS에서 방금 허용했다면 계속하기 전에 여기서 다시 확인하세요.',
           },
           anywhereAccessMobile: {
-            title: 'Anywhere Access 모바일 앱 다운로드',
+            title: 'Remote Control 모바일 앱 다운로드',
             subtitle:
               '선택 사항입니다. iOS/Android에 설치하거나 {{advanceLabel}}로 건너뛸 수 있습니다.',
             markedComplete: '완료로 표시되었습니다.',
@@ -795,7 +795,7 @@ export const manualLocalizationSetupWizardBatch1 = {
             recheckHint: 'यदि macOS ने अभी अनुमति दी है, तो आगे बढ़ने से पहले यहाँ फिर जांच लें।',
           },
           anywhereAccessMobile: {
-            title: 'Anywhere Access मोबाइल ऐप डाउनलोड करें',
+            title: 'Remote Control मोबाइल ऐप डाउनलोड करें',
             subtitle: 'वैकल्पिक। iOS/Android पर इंस्टॉल करें या {{advanceLabel}} दबाकर छोड़ दें।',
             markedComplete: 'पूर्ण के रूप में चिह्नित।',
             actions: {
@@ -973,7 +973,7 @@ export const manualLocalizationSetupWizardBatch1 = {
               'Si macOS acaba de conceder acceso, vuelve a comprobar aquí antes de continuar.',
           },
           anywhereAccessMobile: {
-            title: 'Descargar app móvil Anywhere Access',
+            title: 'Descargar app móvil Remote Control',
             subtitle: 'Opcional. Instala en iOS o Android, o pulsa {{advanceLabel}} para omitir.',
             markedComplete: 'Marcado como completado.',
             actions: {
@@ -1153,7 +1153,7 @@ export const manualLocalizationSetupWizardBatch1 = {
             recheckHint: 'Si macOS vient d’accorder l’accès, revérifiez ici avant de continuer.',
           },
           anywhereAccessMobile: {
-            title: 'Télécharger l’app mobile Anywhere Access',
+            title: 'Télécharger l’app mobile Remote Control',
             subtitle:
               'Optionnel. Installez sur iOS ou Android, ou appuyez sur {{advanceLabel}} pour ignorer.',
             markedComplete: 'Marqué comme terminé.',
@@ -1338,7 +1338,7 @@ export const manualLocalizationSetupWizardBatch1 = {
               'Wenn macOS den Zugriff gerade erteilt hat, prüfe hier erneut, bevor du fortfährst.',
           },
           anywhereAccessMobile: {
-            title: 'Anywhere Access Mobile App herunterladen',
+            title: 'Remote Control Mobile App herunterladen',
             subtitle:
               'Optional. Auf iOS oder Android installieren oder {{advanceLabel}} drücken, um zu überspringen.',
             markedComplete: 'Als erledigt markiert.',
@@ -1520,7 +1520,7 @@ export const manualLocalizationSetupWizardBatch1 = {
               'Se macOS ha appena concesso l’accesso, ricontrolla qui prima di continuare.',
           },
           anywhereAccessMobile: {
-            title: 'Scarica app mobile Anywhere Access',
+            title: 'Scarica app mobile Remote Control',
             subtitle:
               'Opzionale. Installa su iOS o Android, oppure premi {{advanceLabel}} per saltare.',
             markedComplete: 'Contrassegnato come completato.',
@@ -1703,7 +1703,7 @@ export const manualLocalizationSetupWizardBatch1 = {
               'Se o macOS acabou de conceder acesso, verifique novamente aqui antes de continuar.',
           },
           anywhereAccessMobile: {
-            title: 'Baixar app móvel Anywhere Access',
+            title: 'Baixar app móvel Remote Control',
             subtitle:
               'Opcional. Instale no iOS ou Android, ou pressione {{advanceLabel}} para pular.',
             markedComplete: 'Marcado como concluído.',
@@ -1884,7 +1884,7 @@ export const manualLocalizationSetupWizardBatch1 = {
               'Если macOS только что выдал доступ, проверьте здесь повторно перед продолжением.',
           },
           anywhereAccessMobile: {
-            title: 'Скачать мобильное приложение Anywhere Access',
+            title: 'Скачать мобильное приложение Remote Control',
             subtitle:
               'Необязательно. Установите на iOS/Android или нажмите {{advanceLabel}}, чтобы пропустить.',
             markedComplete: 'Отмечено как завершено.',
@@ -2064,7 +2064,7 @@ export const manualLocalizationSetupWizardBatch1 = {
               'Jeśli macOS właśnie przyznał dostęp, sprawdź tutaj ponownie przed kontynuacją.',
           },
           anywhereAccessMobile: {
-            title: 'Pobierz aplikację mobilną Anywhere Access',
+            title: 'Pobierz aplikację mobilną Remote Control',
             subtitle:
               'Opcjonalne. Zainstaluj na iOS/Android albo naciśnij {{advanceLabel}}, aby pominąć.',
             markedComplete: 'Oznaczono jako ukończone.',
@@ -2244,7 +2244,7 @@ export const manualLocalizationSetupWizardBatch1 = {
               'Als macOS zojuist toegang gaf, controleer hier opnieuw voordat je doorgaat.',
           },
           anywhereAccessMobile: {
-            title: 'Anywhere Access mobiele app downloaden',
+            title: 'Remote Control mobiele app downloaden',
             subtitle:
               'Optioneel. Installeer op iOS of Android, of druk op {{advanceLabel}} om over te slaan.',
             markedComplete: 'Gemarkeerd als voltooid.',
@@ -2420,7 +2420,7 @@ export const manualLocalizationSetupWizardBatch1 = {
             recheckHint: '如果你啱啱授權咗，繼續前請喺呢度再檢查一次。',
           },
           anywhereAccessMobile: {
-            title: '下載 Anywhere Access 手機 App',
+            title: '下載 Remote Control 手機 App',
             subtitle: '可選。安裝 iOS / Android，或者按 {{advanceLabel}} 跳過。',
             markedComplete: '已標記完成。',
             actions: {

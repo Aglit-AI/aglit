@@ -1,6 +1,6 @@
 # Account passkey verification
 
-Account login MFA is separate from Anywhere Access device approval and encryption pairing. Local computer setup and use remain account-free.
+Account login MFA is separate from Remote Control device approval and encryption pairing. Local computer setup and use remain account-free.
 
 Users enable passkey verification in Account Management after a recent account sign-in. Enrollment requires WebAuthn user verification. Browser hints prefer built-in or synced passkeys, then another device, with hardware security keys still available. Browsers that do not support hints use their normal authenticator picker. Up to eight passkeys can be registered; add a second passkey before signing out. Disabling verification requires a recent authenticated session. There is no email-only recovery bypass.
 

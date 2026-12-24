@@ -541,7 +541,7 @@ export const pl = {
       },
       remoteDevice: {
         title: 'Zatwierdź urządzenie zdalne',
-        enterCode: 'Wprowadź ten kod na {{device}}, aby zatwierdzić Anywhere Access.',
+        enterCode: 'Wprowadź ten kod na {{device}}, aby zatwierdzić Remote Control.',
         theRemoteDevice: 'urządzeniu zdalnym',
         userEmail: 'Email użytkownika',
         device: 'Urządzenie',

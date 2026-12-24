@@ -89,6 +89,6 @@ export const HOME_PAGE_COPY = {
   },
   emptyAgents: {
     title: 'No agents available',
-    description: 'Open the desktop app with Anywhere Access enabled to sync your agents here.',
+    description: 'Open the desktop app with Remote Control enabled to sync your agents here.',
   },
 } as const;

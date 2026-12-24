@@ -63,7 +63,7 @@ process.once('message', async ({ binding, groupId, directory: fixedDirectory, au
           ...(!mounted && phase === 'catalog' ? authentication : undefined),
         });
         if (source.authentication_required) {
-          throw Object.assign(Error('Verify Anywhere Access on the source computer to open this project.'), {
+          throw Object.assign(Error('Verify Remote Control on the source computer to open this project.'), {
             challengeId: source.challenge_id, consoleUrl: source.console_url,
           });
         }

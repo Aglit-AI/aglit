@@ -56,7 +56,7 @@ export function createNativePipelinesRouter(): Router {
     return res.status(403).json({ error: 'Account-owned native pipeline binding required' });
   }));
   router.post('/authorizations/revoke', (_req, res) =>
-    res.status(410).json({ error: 'Manage device access in Anywhere Access' }));
+    res.status(410).json({ error: 'Manage device access in Remote Control' }));
   router.post('/authorizations', handle(async (req, res) => {
     const principal = getAuthenticatedNativePipelineRequest(req);
     if (principal) {
@@ -69,7 +69,7 @@ export function createNativePipelinesRouter(): Router {
         targetDeviceId: principal.targetDeviceId,
       }));
     }
-    return res.status(403).json({ error: 'Authenticated Anywhere Access device required' });
+    return res.status(403).json({ error: 'Authenticated Remote Control device required' });
   }));
   router.post('/cli-acceptance', handle(async (req,res)=>{
     const principal=getAuthenticatedNativePipelineRequest(req);

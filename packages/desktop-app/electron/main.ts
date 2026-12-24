@@ -5483,7 +5483,7 @@ const refreshComputerUseTrayMenu = () => {
     if (statusTray !== tray) return;
     const actions = {
       openConsole: () => run(() => control({ action: 'open-web', environment: environment ?? 'production' }),
-        'Could not open Console. Check your sign-in and Anywhere Access settings.'),
+        'Could not open Console. Check your sign-in and Remote Control settings.'),
       signIn: () => run(async () => {
         const result = await control({ action: 'login' }) as { opened?: boolean };
         if (result.opened === false) throw new Error('Sign-in browser did not open');
@@ -8557,7 +8557,7 @@ async function initializeServices() {
             ...desktopWindowOrigins,
             `http://localhost:${desktopAppPort}`,
             'http://localhost:5174', // Explicit fallback for desktop app
-            `http://localhost:${webAppPort}`, // Web app (Anywhere Access iframe)
+            `http://localhost:${webAppPort}`, // Web app (Remote Control iframe)
             'http://localhost:6173', // Explicit fallback for web app
             'http://localhost:5173', // Landing page
             'http://localhost:3000',

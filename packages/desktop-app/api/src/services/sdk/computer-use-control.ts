@@ -24,7 +24,7 @@ export function registerComputerUseAccessControl(handler: NativeAccessControl): 
 }
 
 export function enableNativeComputerUseAccess(requireTwoFactor: boolean, check: AccessOwnerCheck): Promise<unknown> {
-  if (!state.accessControl) throw Error('The local Anywhere Access setting is unavailable.');
+  if (!state.accessControl) throw Error('The local Remote Control setting is unavailable.');
   return state.accessControl({ enableAnywhereAccess: true, ...(requireTwoFactor ? { requireTwoFactor: true } : {}) }, check);
 }
 
@@ -108,7 +108,7 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
   if (input.action.startsWith('ssh-')) {
     if (Object.values(input).some(value => typeof value !== 'string')) throw Error('SSH control fields must be strings');
     if (input.action === 'ssh-configure')
-      throw Error('SSH follows Anywhere Access. Change Anywhere Access instead of configuring SSH separately.');
+      throw Error('Incoming SSH uses Remote Control on the target computer. There is no separate SSH switch.');
     if (input.action === 'ssh-connect' && (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(input.device_id ?? '') ||
         input.identity_fingerprint !== undefined && !/^[a-f0-9]{64}$/.test(input.identity_fingerprint) ||
         input.project_id !== undefined && (input.purpose !== 'smb3' || !/^[0-9a-f-]{36}$/.test(input.project_id)) ||

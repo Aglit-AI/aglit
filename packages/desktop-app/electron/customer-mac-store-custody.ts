@@ -439,9 +439,9 @@ export class CustomerMacStoreCustody implements NativeCustomerGuestCustody {
     };
     if (action !== 'enable-access') return run(action, fields);
     const status = await run('status', {});
-    if (typeof status.email !== 'string' || !status.email) throw new VmUserFacingError('Sign in to Aglit in this VM before enabling Anywhere Access. Pass --account EMAIL to aglit vm init.');
+    if (typeof status.email !== 'string' || !status.email) throw new VmUserFacingError('Sign in to Aglit in this VM before enabling Remote Control. Pass --account EMAIL to aglit vm init.');
     if (status.enabled === true) return status;
-    if (status.hostAccessGrantVersion !== 1) throw new VmUserFacingError('Update the Aglit runtime in this VM before the host can enable Anywhere Access. Rerun aglit vm init after it updates.');
+    if (status.hostAccessGrantVersion !== 1) throw new VmUserFacingError('Update the Aglit runtime in this VM before the host can enable Remote Control. Rerun aglit vm init after it updates.');
     if (typeof status.miniComputerOwnerSha256 !== 'string') throw denied();
     const grant = createMiniComputerAccessGrant({ vmId: options.vmId, installationId: enrollment.owner.installationId,
       ownerSha256: status.miniComputerOwnerSha256, email: status.email,

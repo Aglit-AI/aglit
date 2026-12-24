@@ -3,9 +3,9 @@
   "marketingDescription": "Connect your devices so agentic swarms can build, test, and run work where it belongs. Watch live and take control of an enrolled device from your phone or browser.",
   "description": "Connect your devices so agents can build, test, and run work where it belongs. Watch live and take control of an enrolled device from your phone or browser.",
   "platformTitle": "Connect the computers you already use.",
-  "platformDescription": "Enroll a supported Mac or Windows PC to give agents access to its browser, files, and apps. Choose which devices agents can use and control them remotely with Anywhere Access.",
-  "personalPlanNotice": "Local use is free. Pro enables Anywhere Access, with a 30-day free trial for new accounts.",
-  "freeReleaseNotice": "Pro enables Anywhere Access. New accounts include a 30-day free trial.",
+  "platformDescription": "Enroll a supported Mac or Windows PC to give agents access to its browser, files, and apps. Choose which devices agents can use and control them remotely with Remote Control.",
+  "personalPlanNotice": "Local use is free. Pro enables Remote Control, with a 30-day free trial for new accounts.",
+  "freeReleaseNotice": "Pro enables Remote Control. New accounts include a 30-day free trial.",
   "supportLabel": "Individuals and teams use the same Pro plan. Questions? Contact",
   "supportEmail": "support@aglit.ai"
 }

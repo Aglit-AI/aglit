@@ -18,7 +18,7 @@ async function setupSsh(control, ui) {
 
 async function sshCommand(control, command, values, question, input, authentication, foreground = Boolean(question)) {
   if (command === 'list') return control('ssh-discover');
-  if (['on','off'].includes(command)) throw Error('SSH follows Anywhere Access. Change Anywhere Access in local user settings.');
+  if (['on','off'].includes(command)) throw Error('To allow incoming SSH, enable Remote Control on the target computer. An enrolled client can connect with Remote Control off.');
   if (command === 'status') return control('ssh-status');
   const windows = process.platform === 'win32';
   if (!windows && process.platform !== 'darwin') throw Error('Aglit SSH connections require a macOS or Windows client.');

@@ -49,7 +49,7 @@ async function readTailscaleHost(cli = tailscaleCli(process.env)) {
   // the tailnet keeps carrying traffic. Treating that flicker as signed out took the device's
   // private route, and every model account behind it, offline. Running + a tailnet name is enough.
   if (status.BackendState !== 'Running' || !/^[a-z0-9-]+\.[a-z0-9-]+\.ts\.net$/.test(dnsName || ''))
-    throw Error('Sign in to Tailscale on this computer before enabling Anywhere Access');
+    throw Error('Sign in to Tailscale on this computer before enabling Remote Control');
   return dnsName;
 }
 

@@ -1009,7 +1009,7 @@ export class RemoteAccessService extends EventEmitter {
       return settings?.enableAnywhereAccess === true;
     } catch (error) {
       this.log(
-        `⚠️ [RemoteAccess] Failed to read system Anywhere Access setting: ${
+        `⚠️ [RemoteAccess] Failed to read system Remote Control setting: ${
           error instanceof Error ? error.message : error
         }`
       );
@@ -1358,7 +1358,7 @@ export class RemoteAccessService extends EventEmitter {
       this.agentTunnelProvisioningAllowed = hasAnywhereAccess;
       if (!hasAnywhereAccess) {
         verboseLog(
-          `ℹ️ [RemoteAccess] User remote access is disabled for ${userId} and user does not have anywhere access enabled; skipping tunnel ensure`
+          `ℹ️ [RemoteAccess] User remote access is disabled for ${userId} and user does not have Remote Control enabled; skipping tunnel ensure`
         );
         await this.stopUserRemoteAccessRuntime();
         this.agentTunnelProvisioningAllowed = false;
@@ -1457,14 +1457,14 @@ export class RemoteAccessService extends EventEmitter {
           const enabled = await this.getUserRemoteAccessSetting(fallbackUserId);
           if (!enabled) {
             this.log(
-              'ℹ️ [RemoteAccess] UserInformationService unavailable; primary user lacks anywhere access flag'
+              'ℹ️ [RemoteAccess] UserInformationService unavailable; primary user lacks Remote Control flag'
             );
           }
           return enabled;
         }
 
         this.log(
-          'ℹ️ [RemoteAccess] UserInformationService unavailable and no primary user resolved; treating anywhere access as disabled'
+          'ℹ️ [RemoteAccess] UserInformationService unavailable and no primary user resolved; treating Remote Control as disabled'
         );
         return false;
       }
@@ -1490,7 +1490,7 @@ export class RemoteAccessService extends EventEmitter {
       return false;
     } catch (error) {
       this.log(
-        `⚠️ [RemoteAccess] Unable to determine anywhere access status: ${
+        `⚠️ [RemoteAccess] Unable to determine Remote Control status: ${
           error instanceof Error ? error.message : error
         }`
       );
@@ -2099,7 +2099,7 @@ export class RemoteAccessService extends EventEmitter {
     await this.requireIncoming(generation);
     let phase = 'access-setting';
     try {
-      if (!await this.getUserRemoteAccessSetting(userId)) throw Error('Anywhere Access is disabled for this user');
+      if (!await this.getUserRemoteAccessSetting(userId)) throw Error('Remote Control is disabled for this user');
       phase = 'subscription';
       await this.assertAnywhereAccessSubscription(userId);
       phase = 'local-server';
@@ -5324,7 +5324,7 @@ export class RemoteAccessService extends EventEmitter {
           await this.ensureUserRemoteAccessForOwner();
         } else {
           this.log(
-            'ℹ️ [RemoteAccess] No published agents or anywhere access enabled; skipping user tunnel provisioning'
+            'ℹ️ [RemoteAccess] No published agents or Remote Control enabled; skipping user tunnel provisioning'
           );
           await this.stopUserRemoteAccessRuntime();
         }
@@ -6854,14 +6854,14 @@ export class RemoteAccessService extends EventEmitter {
 
   async hasAnywhereAccessSubscription(userId: string): Promise<boolean> {
     const status = await this.callManagementService<{ userId: string; entitled: boolean }>('subscriptions/access', {}, 0, 'GET');
-    if (status.userId !== userId || !status.entitled) console.warn('[RemoteAccess] Anywhere Access not granted', {
+    if (status.userId !== userId || !status.entitled) console.warn('[RemoteAccess] Remote Control not granted', {
       entitled: status.entitled, accountMatches: status.userId === userId, hasAccount: Boolean(status.userId), hasExpected: Boolean(userId)});
     return status.userId === userId && status.entitled;
   }
 
   private async assertAnywhereAccessSubscription(userId: string): Promise<void> {
     if (!await this.hasAnywhereAccessSubscription(userId))
-      throw new RegistrationError('Anywhere Access requires an active Aglit account trial, a verified subscription, or accepted team membership.', false);
+      throw new RegistrationError('Remote Control requires an active Aglit account trial, a verified subscription, or accepted team membership.', false);
   }
 
   private async ensureUserRemoteAccessTunnelInitialized(userId: string): Promise<TunnelInfo> {
@@ -7498,7 +7498,7 @@ export class RemoteAccessService extends EventEmitter {
         }
       } catch (persistError) {
         this.log(
-          `⚠️ Failed to persist anywhere access flag for ${userId}: ${
+          `⚠️ Failed to persist Remote Control flag for ${userId}: ${
             persistError instanceof Error ? persistError.message : 'Unknown error'
           }`
         );
@@ -7739,7 +7739,7 @@ export class RemoteAccessService extends EventEmitter {
     const relayOrigin = this.privateRoutePolicy?.provider === 'relay' ? this.privateRoutePolicy.origin
       : accountOrigin && !this.privateEnvironmentOrigin() ? accountOrigin : null;
     if(relayOrigin){
-      if(!await this.getUserRemoteAccessSetting(userId))throw new Error('Anywhere access is not enabled for this user');
+      if(!await this.getUserRemoteAccessSetting(userId))throw new Error('Remote Control is not enabled for this user');
       await this.ensureRemoteChatServer();
       const url=await this.ensureCompanyRelay(userId, relayOrigin);
       if(!this.userRemoteAccessHeartbeat)this.startUserRemoteAccessHeartbeat();
@@ -7774,9 +7774,9 @@ export class RemoteAccessService extends EventEmitter {
     const anywhereEnabled = await this.getUserRemoteAccessSetting(userId);
     if (!anywhereEnabled) {
       this.log(
-        `ℹ️ Skipping user remote access tunnel setup for ${userId}; anywhere access flag is disabled`
+        `ℹ️ Skipping user remote access tunnel setup for ${userId}; Remote Control flag is disabled`
       );
-      throw new TunnelError('Anywhere access is not enabled for this user', userId);
+      throw new TunnelError('Remote Control is not enabled for this user', userId);
     }
 
     if (developmentOrigin) {

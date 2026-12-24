@@ -535,7 +535,7 @@ export const nl = {
       },
       remoteDevice: {
         title: 'Extern apparaat goedkeuren',
-        enterCode: 'Voer deze code in op {{device}} om Anywhere Access goed te keuren.',
+        enterCode: 'Voer deze code in op {{device}} om Remote Control goed te keuren.',
         theRemoteDevice: 'het externe apparaat',
         userEmail: 'Gebruikers-e-mail',
         device: 'Apparaat',

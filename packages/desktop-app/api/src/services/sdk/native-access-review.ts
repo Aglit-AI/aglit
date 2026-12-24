@@ -25,7 +25,7 @@ export async function confirmNativeAccessChange(input: {
   timeoutMs?: number;
 }): Promise<boolean> {
   const verb = input.enable ? 'Enable' : 'Disable';
-  const message = verb + ' Anywhere Access on this computer?';
+  const message = verb + ' Remote Control on this computer?';
   // Window and outcome only: never the signed-in account, a code or a token.
   const log = (event: string) => console.info('[setup-approval] “' + message + '” window ' + event);
   const controller = new AbortController();
@@ -60,11 +60,11 @@ export async function confirmNativeAccessChange(input: {
   }
   await input.beforeDecision();
   // Asks only on a Mac with Touch ID approval turned on; each attempt waits 20 seconds.
-  const biometric = await requireBiometricToolApproval({ cacheKey: input.approvalId, reason: verb + ' Anywhere Access',
+  const biometric = await requireBiometricToolApproval({ cacheKey: input.approvalId, reason: verb + ' Remote Control',
     systemSettingsService: input.settings });
   if (!biometric.success) {
     log('Touch ID check was not confirmed');
-    throw Error('Touch ID for “' + verb + ' Anywhere Access” was not confirmed on this computer. It waits about 20 seconds after you choose “' +
+    throw Error('Touch ID for “' + verb + ' Remote Control” was not confirmed on this computer. It waits about 20 seconds after you choose “' +
       verb + '”. Run the command again and confirm Touch ID or your password when macOS asks.');
   }
   await input.beforeDecision();
@@ -77,7 +77,7 @@ export async function prepareNativeAccessReview(contents: WebContents, ownsFrame
   const settings = container.resolve<SystemSettingsService>('SystemSettingsService');
   const employees = container.resolve<EmployeeManagementService>('EmployeeManagementService');
   const identity = async () => {
-    if (!ownsFrame()) throw Error('Open Anywhere Access in the original app window.');
+    if (!ownsFrame()) throw Error('Open Remote Control in the original app window.');
     const auth = await requireApplicationAuthorization(storage);
     const deviceId = (await settings.getSettings()).remoteAccessDeviceId;
     const owner = await storage.get<{ userId: string; deviceId: string }>('computer-use', 'registration-owner');
@@ -113,7 +113,7 @@ export async function prepareNativeAccessReview(contents: WebContents, ownsFrame
       });
     } catch {
       if (pending && approvals.getPendingApproval(entry.id) === pending)
-        await employees.rejectPendingTool(employeeId, entry.id, 'Anywhere Access was not approved in local settings.');
+        await employees.rejectPendingTool(employeeId, entry.id, 'Remote Control was not approved in local settings.');
     }
   };
 }
