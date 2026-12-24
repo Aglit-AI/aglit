@@ -238,6 +238,9 @@ module.exports = async function afterPack(context) {
     }
     log('Verified Windows elevation helper preparation before artifact targets.');
   }
+  if (macAppPath && (context.arch === 1 || context.arch === 'x64')) {
+    require('./utils/intel-mac-cloudflared.cjs').prepareIntelTunnel(resourcesPath);
+  }
   assertDesktopPackageContents({ resourcesPath, platform: context.electronPlatformName, arch: context.arch });
   log('Verified removed provider, duplicate and foreign native payloads are absent.');
   if (macAppPath) {

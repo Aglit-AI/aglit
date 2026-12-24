@@ -37,18 +37,21 @@ install_aglit() {
           major=mac_$product
           if [ "$product" -lt 12 ]; then
             reason=UNSUPPORTED_OS
-            printf '%s\n' 'Aglit Computer Use requires macOS 12 or later on an Apple silicon Mac.' >&2
+            printf '%s\n' 'Aglit Computer Use requires macOS 12 or later.' >&2
             return 1
+          elif [ "$product" -lt 14 ]; then
+            printf '%s\n' 'The CLI can install on this Mac. Remote Control requires macOS 14 or later.' >&2
           fi ;;
       esac
-      if [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" != 1 ]; then
-        reason=UNSUPPORTED_ARCH
-        printf '%s\n' 'Aglit Computer Use requires an Apple silicon Mac or a Windows x64 PC.' >&2
-        return 1
-      fi
-      cpu=arm64 ;;
+      # A translated Terminal reports x86_64 on Apple silicon.
+      if [ "$(sysctl -n hw.optional.arm64 2>/dev/null || :)" = 1 ]; then cpu=arm64; fi
+      case "$cpu" in
+        x64|arm64) tag=$shared_tag-darwin-$cpu ;;
+        *) reason=UNSUPPORTED_ARCH; printf '%s\n' 'Aglit requires a 64-bit Mac.' >&2; return 1 ;;
+      esac ;;
     Linux)
       family=linux
+      tag=$shared_tag-linux-$cpu
       kernel=$(uname -r)
       case "${kernel%%.*}" in [1-9]|[1-9][0-9]) major=kernel_${kernel%%.*} ;; esac
       if [ "$cpu" != x64 ] && [ "$cpu" != arm64 ]; then
@@ -64,22 +67,19 @@ install_aglit() {
       fi ;;
     *)
       reason=UNSUPPORTED_OS
-      printf '%s\n' 'Aglit Computer Use requires an Apple silicon Mac or a Windows x64 PC.' >&2
+      printf '%s\n' 'Public releases are available for Apple silicon Macs and Windows x64 PCs.' >&2
       return 1 ;;
   esac
-  if [ "$family" = linux ]; then
-    tag=$shared_tag-linux-$cpu
-    # No Linux release is published yet. Say so before downloading anything.
-    # Only a definite "no such release" stops here, so this passes unchanged
-    # once the tag exists; remove it then.
+  # Preview platforms require their own release. Avoid downloading Node
+  # or touching an existing installation when the tag is absent.
+  if [ "$family" = linux ] || [ "$cpu" = x64 ]; then
     if [ "$(curl -sS --proto '=https' --max-time 20 -o /dev/null -w '%{http_code}' "https://registry.npmjs.org/@aglit-ai%2fcli/$tag" 2>/dev/null || :)" = 404 ]; then
-      # Stage stays PLATFORM: the help page only accepts unsupported-OS reports from that stage.
       reason=UNSUPPORTED_OS
-      printf '%s\n' 'Aglit for Linux is not available yet. Aglit currently runs on Apple silicon Macs and Windows x64 PCs.' >&2
+      preview='Intel Macs'
+      if [ "$family" = linux ]; then preview=Linux; fi
+      printf 'Aglit for %s is not available yet on the %s channel.\n' "$preview" "$channel" >&2
       return 1
     fi
-  else
-    tag=$shared_tag-darwin-arm64
   fi
   stage=TERMINAL
   if ! ( : </dev/tty ) 2>/dev/null; then
@@ -114,10 +114,12 @@ install_aglit() {
   stage=NODE
   version=22.23.5
   node="$root/node-$version"
+  if [ "$family-$cpu" = macos-x64 ]; then node="$node-x64"; fi
   if [ ! -x "$node" ]; then
     printf '%s\n' 'Downloading and verifying the tools Aglit needs…' >&2
     # Checksums are pinned from https://nodejs.org/dist/v$version/SHASUMS256.txt.
     case "$family-$cpu" in
+      macos-x64) target=darwin-x64; digest=c53383238206b9ae4db23c5d8a63645e2e753bec8ab51a49cc81939aa64e9422 ;;
       macos-arm64) target=darwin-arm64; digest=e7131995759b61a0170b646010d2ad35a5d37b4cb0d471f3e8317eac6f742f3d ;;
       linux-x64) target=linux-x64; digest=c54118104acc524633b5abe106bbf44a53126ec8b4e5fa105cb92b5d7de8a1a1 ;;
       linux-arm64) target=linux-arm64; digest=8bd3dc69eee8f3f226315a80d7d1d4faccf217a4c8fae500168ac2e38f3bdba3 ;;
@@ -186,7 +188,7 @@ install_aglit() {
   else
     cat >"$work/command" <<AGLIT_COMMAND
 #!/bin/sh
-exec "\$HOME/Library/Application Support/Aglit CLI/$channel/node-$version" "\$HOME/Library/Application Support/Aglit CLI/$channel/$command.cjs" "\$@"
+exec "\$HOME/Library/Application Support/Aglit CLI/$channel/${node##*/}" "\$HOME/Library/Application Support/Aglit CLI/$channel/$command.cjs" "\$@"
 AGLIT_COMMAND
   fi
   chmod 755 "$work/command"

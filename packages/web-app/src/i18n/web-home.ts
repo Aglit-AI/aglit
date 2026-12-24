@@ -94,7 +94,7 @@ export const webHomeEnglish = {
       selfHostKey: 'Ask for a license key',
       selfHostLink: 'Self-hosting guide',
       platformsQ: 'Which computers and phones work?',
-      platformsA: 'Apple silicon Macs on macOS 14 or later, and x64 PCs on Windows 10 or later. Control them from an iPhone, an iPad, an Android phone or a browser. Intel Macs and Linux computers aren’t supported.',
+      platformsA: 'Apple silicon Macs on macOS 14 or later, and x64 PCs on Windows 10 or later. Control them from an iPhone, an iPad, an Android phone or a browser. Support for Intel Macs and Linux (x64 and ARM64) is in development.',
       removeQ: 'How do I remove it?',
       removeA: 'Run this on the computer. It ends that computer’s remote access first, then deletes the app and its local history.',
       removeA2: 'If it can’t confirm that access has ended, it stops and tells you instead of leaving a half-removed install.',
