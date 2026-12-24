@@ -214,7 +214,7 @@ export class SshTunnelService {
     return this.incoming.claim(JSON.stringify([email, sessionId, projectOnly]), tunnelId);
   }
   async mountWindowsProject(record: import('../devices/project-share-registry.cjs').FolderSyncRecord,
-      authentication?: {challenge_id:string; code:string}, foreground = false, preferredDrive?: string) {
+      authentication?: {challenge_id:string; code:string}, foreground = false) {
     const group = record.folder.account_group_id, source = record.folder.source;
     if (process.platform !== 'win32' || !group || !source || record.folder.role !== 'follow')
       throw Error('Registered Windows project required');
@@ -248,7 +248,7 @@ export class SshTunnelService {
       if (project?.groupId !== group || project.user !== 'projectmember' || !/^[a-f0-9]{64}$/.test(project.password))
         throw Error('Invalid project credentials');
       return { request: await preparePrivateSshWebSocket(deps, tunnel_id),
-        project: { share: group, user: project.user, password: project.password, preferred: preferredDrive } };
+        project: { share: group, user: project.user, password: project.password } };
     };
     const transport = startWindowsProject(prepare, identity);
     this.projectSockets.add(transport);

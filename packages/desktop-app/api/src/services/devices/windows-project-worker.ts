@@ -25,7 +25,7 @@ async function run({ request, project }: { request: PrivateStreamRequest; projec
     else if (socket.readyState === socket.OPEN) socket.ping();
   }, 5000);
   try {
-    const volume = await mapWindowsProject(stream, project.share, project.user, project.password, project.preferred);
+    const volume = await mapWindowsProject(stream, project.share, project.user, project.password);
     if (!stopped) port.postMessage({ directory: volume.directory });
     else volume.close();
     await volume.closed;
@@ -38,6 +38,6 @@ async function run({ request, project }: { request: PrivateStreamRequest; projec
 void run(workerData).catch(error => {
   const reason = error instanceof Error ? error.message : '';
   const safe = reason === 'Opening this project requires the Windows SMB client with alternate TCP port support (Windows 11 24H2 or later).' ||
-    /^(Windows SMB mapping timed out|Windows could not connect the encrypted project share( \(Windows error (\d{1,6}|0x[A-F0-9]{8})\))?|No drive letter is available for the Windows project share|Project stream disconnected)$/.test(reason);
+    /^(Windows SMB mapping timed out|Windows could not connect the encrypted project share( \(Windows error (\d{1,6}|0x[A-F0-9]{8})\))?|Project stream disconnected)$/.test(reason);
   port.postMessage({ error: safe ? reason : 'Windows project connection failed' });
 }).finally(() => port.close());

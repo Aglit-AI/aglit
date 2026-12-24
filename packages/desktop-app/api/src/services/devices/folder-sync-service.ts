@@ -6,7 +6,7 @@ import { AccountFolderSync } from './account-folder-sync';
 import { container } from 'tsyringe';
 import type { RuntimeApi } from '@aglit-ai/types';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
-import { canReadProjectDirectory, ProjectSmbMounts } from './project-smb-mounts';
+import { ProjectSmbMounts } from './project-smb-mounts';
 import { ProjectShareRegistry, type FolderSyncScope } from './project-share-registry.cjs';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { currentModelOwner } from '../provider/user-model-connections';
@@ -77,14 +77,18 @@ export class FolderSyncService {
       const installed = await container.resolve(EmployeeManagementService).getInstalledEmployeeScope(deviceId);
       if (!installed) return;
       const scope = await this.scope(installed.employeeId, deviceId);
-      const pending = (await this.engine.records()).filter(record =>
+      const records = await this.engine.records();
+      if (!this.keepMountedTimer) return;
+      await this.mounts.reconcileWindows(records, scope);
+      if (!this.keepMountedTimer) return;
+      const pending = records.filter(record =>
         record.scope.ownerId === scope.ownerId && record.scope.deviceId === scope.deviceId &&
         record.scope.employeeId === scope.employeeId && record.folder.enabled &&
-        this.mounts.supports(record) && !this.mounts.isOpen(record) && !this.mounts.status(record).failure);
+        this.mounts.supports(record) && (process.platform === 'win32' || !this.mounts.isOpen(record)) && !this.mounts.status(record).failure);
+      // Revalidate Windows mappings in place. A connected worker can outlive a broken link.
       // open() resolves once mounted; do not hold this pass while a slow share connects.
       for (const record of pending) {
-        void this.mounts.open(record).then(
-          directory => console.info('[Project Sync] Remounted ' + record.folder.account_group_id + ' at ' + directory),
+        void this.mounts.open(record).catch(
           error => console.warn('[Project Sync] Remount of ' + record.folder.account_group_id + ' failed: ' + (error?.message || error)));
       }
     } catch (error) {
@@ -151,9 +155,9 @@ export function folderSync(storage: FileStorageManager): FolderSyncService {
 }
 
 export async function hasCurrentWindowsProjectDrive(storage: FileStorageManager, employeeId: string, groupId: string,
-  teamId: string | undefined, directory: string): Promise<boolean> {
-  const ownsDrive = () => registry[registryKey]?.get(storage.userDataPath)?.mounts.hasWindowsDrive?.(employeeId, groupId, teamId, directory) === true;
-  return ownsDrive() && await canReadProjectDirectory(directory) && ownsDrive();
+  teamId: string | undefined, directory: string, subdirectory = ''): Promise<boolean> {
+  return registry[registryKey]?.get(storage.userDataPath)?.mounts.hasWindowsDrive?.(
+    employeeId, groupId, teamId, directory, subdirectory) ?? false;
 }
 
 /** Native source replacement must not interrupt the engine carrying its update. */

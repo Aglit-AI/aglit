@@ -3,12 +3,16 @@ import { isAbsolute, join, resolve } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import type { PrivateStreamRequest } from '../remote/private-ssh-stream';
 
-export type WindowsProject = { share: string; user: string; password: string; preferred?: string };
+export type WindowsProject = { share: string; user: string; password: string };
 type Volume = { directory: string; close: () => void; closed: Promise<void> };
 
-// Map one project at a time. The remount pass opens every project at once, and each
-// PowerShell picked the same "first free" letter, so all but one failed with Windows
-// error 85 (Eglit, 2026-12-10: EFTO-907's monorepo never mapped).
+// Accept only the root of the worker's isolated share, never an arbitrary UNC.
+export function isProjectUnc(directory: string, share: string) {
+  const match = /^\\\\(?:aglit-project-[a-f0-9]{16}\.localhost|(?:0{1,4}-){7}0{0,3}1\.ipv6-literal\.net)\\([a-f0-9-]{36})\\?$/.exec(directory);
+  return match?.[1] === share && Boolean(match);
+}
+
+// Serialize name selection and mapping until Windows owns the new session.
 let mappingTail: Promise<void> = Promise.resolve();
 function mappingTurn(): Promise<() => void> {
   let release!: () => void;
@@ -67,7 +71,7 @@ export function startWindowsProject(
         }, 55_000);
         active.on('message', (message: { directory?: string; error?: string }) => {
           clearTimeout(timeout);
-          if (!stopping && message.directory && /^[D-Z]:\\$/.test(message.directory)) {
+          if (!stopping && message.directory && isProjectUnc(message.directory, project.share)) {
             resolveVolume({ directory: message.directory, close: terminate, closed });
           } else {
             terminate();

@@ -4,14 +4,15 @@ import { execFile, fork } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
 import { openSync, closeSync } from 'node:fs';
-import { mkdir, opendir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
+import { WindowsProjectProjections } from './windows-project-projection';
+import { realpath, mkdir, opendir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { PathManager } from '../../utils/path-manager';
 import type { FolderSyncRecord } from './project-share-registry.cjs';
 
 type Authentication = { challenge_id: string; code: string };
-type Mount = { ready: Promise<string>; directory?: string; volume?: number; closeWindows?: () => void; workerPid?: number; record: FolderSyncRecord };
+type Mount = { ready: Promise<string>; directory?: string; volume?: number; remote?: string; closeWindows?: () => void; workerPid?: number; record: FolderSyncRecord };
 type ChallengePhase = 'catalog' | 'transport';
 type Challenge = { message: string; requiresPairing?: boolean; challengeId?: string; consoleUrl?: string; phase?: ChallengePhase; until: number };
 
@@ -45,7 +46,41 @@ export class ProjectSmbMounts {
   // Consecutive failed opens per share. The remount pass runs every minute; a fixed 5 s
   // block let it start a new worker (three tunnels and SMB logins) per failing share each pass.
   private failureCounts = new Map<string, number>();
-  constructor(private profile: string, private storage: import('../core/file-storage-manager').FileStorageManager) {}
+  constructor(private profile: string, private storage: import('../core/file-storage-manager').FileStorageManager) {
+    if (process.platform === 'win32') this.views = new WindowsProjectProjections(profile);
+  }
+  private readonly views?: WindowsProjectProjections;
+  private localViews = new Map<string,{stamp: string; record: FolderSyncRecord}>();
+
+  async reconcileWindows(records: FolderSyncRecord[], scope: FolderSyncRecord['scope']) {
+    if (!this.views) return;
+    const generation = this.generation;
+    const inScope = (r: FolderSyncRecord) => r.scope.ownerId === scope.ownerId &&
+      r.scope.employeeId === scope.employeeId && r.scope.deviceId === scope.deviceId;
+    const enabled = new Map(records.filter(r => inScope(r) && r.folder.enabled && r.folder.account_group_id)
+      .map(r => [this.key(r), r] as const));
+    for (const [key, mount] of this.mounts) {
+      if (!inScope(mount.record)) continue;
+      if (enabled.get(key)?.folder.name !== mount.record.folder.name) {
+        this.mounts.delete(key);
+        mount.closeWindows?.();
+      }
+    }
+    for (const [key, local] of this.localViews) {
+      if (inScope(local.record) && !enabled.has(key)) this.localViews.delete(key);
+    }
+    await this.views.prune(new Set([...this.mounts.keys(), ...this.localViews.keys()]));
+    for (const [key, record] of enabled) {
+      if (generation !== this.generation) return;
+      if (record.folder.role !== 'share' || !record.folder.path) continue;
+      if (!path.isAbsolute(record.folder.path) || record.folder.path.startsWith('\\\\')) continue;
+      const stamp = JSON.stringify([record.folder.name, record.folder.path]);
+      if (this.localViews.get(key)?.stamp === stamp) continue;
+      await this.views.show(record,key,record.folder.path).then(view => {
+        if (view && generation === this.generation) this.localViews.set(key,{stamp,record});
+      }, () => console.warn('[Aglit Drive] Local project link unavailable'));
+    }
+  }
 
   private rememberFailure(key: string, failure: Omit<Challenge, 'until'>, confirmation = Boolean(failure.challengeId)) {
     const count = (this.failureCounts.get(key) ?? 0) + 1;
@@ -114,13 +149,18 @@ export class ProjectSmbMounts {
     }
     return false;
   }
-  hasWindowsDrive(employeeId: string, groupId: string, teamId: string | undefined, directory: string): boolean {
-    if (process.platform !== 'win32' || !/^[D-Z]:\\$/i.test(directory)) return false;
-    const drive = directory.toLowerCase();
-    for (const mount of this.mounts.values()) {
-      if (mount.volume !== undefined && mount.directory?.toLowerCase() === drive &&
-          mount.record.scope.employeeId === employeeId && mount.record.folder.account_group_id === groupId &&
-          mount.record.folder.team_id === teamId) return true;
+  async hasWindowsDrive(employeeId: string, groupId: string, teamId: string | undefined, directory: string, subdirectory = '') {
+    if (!this.views) return false;
+    for (const [key,mount] of this.mounts) {
+      const { record, remote, directory: root } = mount;
+      if (!remote || !root || record.scope.employeeId !== employeeId ||
+          record.folder.account_group_id !== groupId || record.folder.team_id !== teamId) continue;
+      const parts = subdirectory ? subdirectory.split('/') : [];
+      if (parts.some(part => !part || part === '.' || part === '..' || /[:\\]/.test(part))) return false;
+      if (path.relative(path.join(root,...parts),directory) && path.relative(path.join(remote,...parts),directory)) continue;
+      const canonical = await realpath(directory).catch(() => undefined);
+      return !!canonical && !path.relative(path.join(remote,...parts),canonical) &&
+        await canReadProjectDirectory(directory) && this.mounts.get(key) === mount;
     }
     return false;
   }
@@ -131,6 +171,7 @@ export class ProjectSmbMounts {
     this.mounts.clear();
     this.failures.clear();
     this.failureCounts.clear();
+    this.localViews.clear();
     const stopped = new Set<number>();
     for (const mount of mounts) {
       mount.closeWindows?.();
@@ -139,6 +180,7 @@ export class ProjectSmbMounts {
         stopped.add(mount.workerPid);
       }
     }
+    await this.views?.prune(new Set());
     if (process.platform !== 'darwin') return;
     // A detached worker can predate startup or have no binding to adopt.
     // Its PID file alone is never authority to signal a process group.
@@ -157,7 +199,7 @@ export class ProjectSmbMounts {
       const { pid, script } = worker;
       if (!script || path.basename(script) !== 'project-mount-worker.cjs') continue;
       const options = { encoding: 'utf8' as const, timeout: 3000 };
-      const info = await run('/usr/sbin/lsof', ['-nP', '-a', '-p', String(pid), '-d', '2', '-Fpgufn'], options)
+      const info: string[] = await run('/usr/sbin/lsof', ['-nP', '-a', '-p', String(pid), '-d', '2', '-Fpgufn'], options)
         .then(result => result.stdout.split('\n'), () => []);
       if (!info.includes('p' + pid) || !info.includes('g' + pid) || !info.includes('u' + process.getuid?.()) ||
           !info.includes('n' + directory + '.worker.log')) continue;
@@ -185,7 +227,8 @@ export class ProjectSmbMounts {
         const [own, parent] = await Promise.all([stat(directory), stat(path.dirname(directory))])
           .then(([a, b]) => [a.dev, b.dev], () => [undefined, undefined]);
         if (own !== undefined && (process.platform === 'darwin' ? own !== parent : own === existing.volume)) {
-          if (existing.closeWindows && !await canReadProjectDirectory(directory)) break;
+          if (existing.closeWindows && !await this.hasWindowsDrive(record.scope.employeeId,
+              record.folder.account_group_id!,record.folder.team_id,directory)) break;
           if (this.mounts.get(key) !== existing) break;
           existing.volume = own;
           return directory;
@@ -195,7 +238,11 @@ export class ProjectSmbMounts {
         if (existing.closeWindows || this.mounts.get(key) !== existing || waited >= 30_000) break;
         await new Promise(resolve => setTimeout(resolve, 1000));
       }
-      if (this.mounts.get(key) !== existing) return this.open(record, authentication, foreground);
+      if (this.mounts.get(key) !== existing) {
+        assertEnabled();
+        if (existing.closeWindows && !this.mounts.has(key)) throw Error('Project mount changed');
+        return this.open(record, authentication, foreground);
+      }
       if (existing.closeWindows) {
         this.mounts.delete(key);
         existing.closeWindows();
@@ -211,27 +258,37 @@ export class ProjectSmbMounts {
     if (process.platform === 'win32') {
       const pending = Promise.resolve().then(async () => {
         const {sshTunnels} = await import('../remote/ssh-tunnel-service');
-        // Keep each project on the same drive letter across reconnects and app restarts.
-        const driveFile = this.fixedDirectory(record) + '.drive';
-        const preferred = await readFile(driveFile, 'utf8').then(text => text.trim(), () => undefined);
-        const volume = await sshTunnels(this.storage).mountWindowsProject(record,authentication,foreground,preferred);
-        if (generation !== this.generation) { volume.close(); throw Error('Project Sync is off'); }
-        const letter = volume.directory.slice(0, 2);
-        if (letter !== preferred && /^[D-Z]:$/.test(letter)) {
-          await mkdir(path.dirname(driveFile), { recursive: true, mode: 0o700 });
-          await writeFile(driveFile, letter, { mode: 0o600 }).catch(() => undefined);
-        }
-        void volume.closed.finally(() => { if (this.mounts.get(key) === mount) this.mounts.delete(key); }).catch(() => undefined);
+        if (this.mounts.get(key) !== mount) throw Error('Project mount cancelled');
+        const volume = await sshTunnels(this.storage).mountWindowsProject(record, authentication, foreground);
+        let view: Awaited<ReturnType<WindowsProjectProjections['show']>>;
+        const current = () => generation === this.generation && this.mounts.get(key) === mount;
+        const release = () => {
+          if (current()) this.mounts.delete(key);
+          void view?.close().catch(() => console.warn('[Aglit Drive] Link cleanup deferred'));
+        };
+        void volume.closed.then(release, release);
         mount.closeWindows = volume.close;
         try {
-          const stats = await stat(volume.directory);
-          if (!stats.isDirectory() || !await canReadProjectDirectory(volume.directory) || this.mounts.get(key) !== mount) throw Error('Project volume is unavailable');
+          if (!current() || !await canReadProjectDirectory(volume.directory) || !current())
+            throw Error('Project volume is unavailable');
+          view = await this.views!.show(record,key,volume.directory).catch(() => {
+            console.warn('[Aglit Drive] Project link unavailable');
+            return undefined;
+          });
+          const directory = view?.directory ?? volume.directory;
+          const stats = await stat(directory);
+          if (!stats.isDirectory() || path.relative(volume.directory,await realpath(directory)) || !current())
+            throw Error('Windows project target changed');
           mount.volume = stats.dev;
-          mount.directory = volume.directory;
+          mount.remote = volume.directory;
+          mount.directory = directory;
           this.failureCounts.delete(key);
+          return directory;
+        } catch (error) {
+          volume.close();
+          await view?.close().catch(() => undefined);
+          throw error;
         }
-        catch (error) { volume.close(); throw error; }
-        return volume.directory;
       });
       // A foreground open can join a background attempt. Publish the same
       // sanitized result to every waiter and count this failure only once.
@@ -239,7 +296,7 @@ export class ProjectSmbMounts {
         const {RemoteModelAuthenticationRequired} = await import('../provider/remote-model-connection-client');
         // A closed volume can already have a successor. Never delay that new mount.
         const current = this.mounts.get(key);
-        const remember = !current || current === mount;
+        const remember = generation === this.generation && current === mount;
         if (current === mount) this.mounts.delete(key);
         const challenge = error instanceof RemoteModelAuthenticationRequired ? error : undefined;
         if (needsProjectPairing(error)) {
@@ -257,7 +314,6 @@ export class ProjectSmbMounts {
         else if (reason === 'Windows SMB mapping timed out' || reason === 'Windows project connection timed out')
           message = 'The Windows project connection timed out. Check the source computer and retry.';
         else if (reason === 'Opening this project requires the Windows SMB client with alternate TCP port support (Windows 11 24H2 or later).' ||
-            reason === 'No drive letter is available for the Windows project share' ||
             /^Windows could not connect the encrypted project share( \(Windows error (\d{1,6}|0x[A-F0-9]{8})\))?$/.test(reason))
           message = reason;
         if (remember) this.rememberFailure(key, { message });

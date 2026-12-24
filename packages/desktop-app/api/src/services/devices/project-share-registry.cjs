@@ -177,6 +177,11 @@ class ProjectShareRegistry {
       // Removing a configuration disables it; source files and receipts are retained.
       await this.authorize(scope);
       await atomic(this.index,JSON.stringify([...others.map(r=>({employeeId:r.employeeId,folderId:r.folder.id})),...folders.map(f=>({employeeId:scope.employeeId,folderId:f.id}))]));
+      if (process.platform === 'win32') {
+        await this.mounts?.reconcileWindows?.(folders.map(folder => ({
+          employeeId:scope.employeeId, scope, folder
+        })), scope);
+      }
       this.onChange?.();
       return this.list(scope);
     });
