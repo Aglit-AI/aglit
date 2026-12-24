@@ -263,10 +263,21 @@ export class SshTunnelService {
   }
   private async connectPrepared(input: { device_id: string; identity_fingerprint?: string; challenge_id?: string; code?: string; purpose?: 'smb3' | 'exec'; project_id?: string; foreground?: 'true' }) {
     const projectOnly = input.purpose === 'smb3' && Boolean(input.project_id);
-    const owner = await this.owner(projectOnly), status = await this.connectionStatus(projectOnly);
-    if (!status.enabled || !status.available) throw Error('Enable Anywhere Access before using private SSH');
-    const localDeviceId = status.device_id;
+    const owner = await this.owner(projectOnly);
+    if (process.platform !== 'win32' && (process.platform !== 'darwin' || process.getuid?.() === 0))
+      throw Error('SSH requires a Windows or non-root macOS client.');
+    // Hosting is optional for an enrolled client. Project tunnels still require Project Sync.
+    const settings = container.resolve(SystemSettingsService);
+    const localDeviceId = (await settings.getSettings()).remoteAccessDeviceId;
     if (!localDeviceId) throw Error('SSH local registered device required');
+    const assertClientAccess = async () => {
+      const access = await settings.getSettings();
+      if (projectOnly && access.projectSyncEnabled === false) throw Error('Project Sync is off');
+      if (access.remoteAccessDeviceId !== localDeviceId) throw Error('SSH client device changed');
+    };
+    await assertClientAccess();
+    await this.assertRegisteredOwner(owner, localDeviceId);
+    await assertClientAccess();
     const team = input.project_id
       ? await currentEnrollmentTeam(this.storage, localDeviceId, 'required')
       : await personalDeviceEnrollmentTeam(this.storage, localDeviceId);
@@ -288,18 +299,11 @@ export class SshTunnelService {
     const identity = async (requireEnabled: boolean) => {
       const current = await this.owner(projectOnly);
       if (current.ownerId !== owner.ownerId || current.sessionId !== owner.sessionId || current.email !== owner.email)
-        throw Error('SSH account or Anywhere Access changed');
+        throw Error('SSH account changed');
       if (requireEnabled) {
-        const settings = container.resolve(SystemSettingsService);
-        const assertAccess = async () => {
-          const access = await settings.getSettings();
-          if ((projectOnly ? access.projectSyncEnabled === false : !access.enableAnywhereAccess) || access.remoteAccessDeviceId !== localDeviceId)
-            throw Error('SSH account or Anywhere Access changed');
-        };
-        await assertAccess();
-        // Wire exchanges need current authorization, not a new device fingerprint.
+        await assertClientAccess();
         await this.assertRegisteredOwner(current, localDeviceId);
-        await assertAccess();
+        await assertClientAccess();
       }
       return current;
     };
