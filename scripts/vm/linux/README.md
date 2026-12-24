@@ -26,6 +26,17 @@ Use `desktop click X Y`, `desktop type TEXT` and `desktop key Return` for input.
 The preview compiles Aglit's Linux desktop driver locally, then runs it over SSH
 inside the guest. No VNC listener or shared host folder is required.
 
+The default guest is ARM64 with hardware acceleration. For an x86-64 desktop,
+use `--arch x64` before every action, for example
+`./preview.py --arch x64 --name old-pc start` followed by
+`./preview.py --arch x64 --name old-pc desktop displays` and
+`./preview.py --arch x64 --name old-pc stop`. QEMU emulates a Nehalem CPU
+on Apple silicon. Allow extra time for software emulation, especially when
+installing XFCE. This preview uses a separate pinned Debian amd64 image,
+backing files, logs and guests under `~/.aglit-ai/linux-preview-x64/`.
+A successful preview checks the X11 driver only. It does not establish
+that a signed or published Desktop runtime exists.
+
 Each VM has two virtual CPUs, 2 GiB RAM, a sparse 12 GiB disk, and a private
 SSH key. The builder checks the Debian cloud image against its pinned SHA-512
 digest and installs packages from Debian mirrors. New guests only write changed

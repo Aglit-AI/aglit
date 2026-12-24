@@ -19,6 +19,9 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
 ROOT = Path.home() / ".aglit-ai/linux-preview"
 BASE = ROOT / "desktop.qcow2"
+ARCH = "arm64"
+QEMU = "qemu-system-aarch64"
+SERIAL = "ttyAMA0"
 DRIVER = REPO / "packages/desktop-app/api/src/services/tool/first-party-providers/desktop/platforms/linux/LinuxDesktopAutomation.ts"
 READY = 'export DISPLAY=:0; wmctrl -m | grep -qi xfwm && xset q >/dev/null'
 
@@ -42,7 +45,7 @@ ssh_pwauth: false
 ssh_deletekeys: true
 ssh_genkeytypes: [ed25519]
 runcmd:
-  - [sh, -c, 'echo AGLIT_HOST_KEY $(cat /etc/ssh/ssh_host_ed25519_key.pub) >/dev/ttyAMA0']
+  - [sh, -c, 'echo AGLIT_HOST_KEY $(cat /etc/ssh/ssh_host_ed25519_key.pub) >/dev/{SERIAL}']
   - [systemctl, restart, ssh]
 """)
     sp.run(["hdiutil", "makehybrid", "-iso", "-joliet", "-default-volume-name", "cidata",
@@ -59,7 +62,7 @@ def running(vm):
     if not value.isdigit():
         return False
     cmd = sp.run(["ps", "-ww", "-p", value, "-o", "command="], text=True, capture_output=True).stdout
-    return "qemu-system-aarch64" in cmd and f"file={vm}/aglit-linux.qcow2," in cmd
+    return QEMU in cmd and f"file={vm}/aglit-linux.qcow2," in cmd
 
 
 def remember_host(vm):
@@ -86,12 +89,14 @@ def qemu(vm, display, log, build=False):
     firmware = next((Path(prefix) / "share/qemu/edk2-aarch64-code.fd"
                      for prefix in ["/opt/homebrew", "/usr/local"]
                      if (Path(prefix) / "share/qemu/edk2-aarch64-code.fd").is_file()), None)
-    if not firmware or not shutil.which("qemu-system-aarch64") or not shutil.which("qemu-img"):
+    if (ARCH == "arm64" and not firmware) or not shutil.which(QEMU) or not shutil.which("qemu-img"):
         sys.exit("Install QEMU with brew install qemu before starting a Linux VM.")
-    args = ["qemu-system-aarch64", "-machine", "virt,accel=hvf,highmem=on,gic-version=3",
-            "-cpu", "host", "-bios", firmware, "-m", "2048", "-smp", "2",
+    machine = (["-machine", "q35,accel=tcg", "-cpu", "Nehalem", "-vga", "virtio"]
+               if ARCH == "x64" else
+               ["-machine", "virt,accel=hvf,highmem=on,gic-version=3", "-cpu", "host", "-bios", firmware, "-device", "virtio-gpu"])
+    args = [QEMU, *machine, "-m", "2048", "-smp", "2",
             "-drive", f"if=virtio,file={vm}/aglit-linux.qcow2,format=qcow2",
-            "-drive", f"if=virtio,file={vm}/seed.iso,format=raw", "-device", "virtio-gpu",
+            "-drive", f"if=virtio,file={vm}/seed.iso,format=raw",
             "-device", "virtio-rng-pci", "-monitor", "none", "-serial", f"file:{log}",
             "-display", "default" if display else "none"]
     if build:
@@ -107,11 +112,11 @@ def qemu(vm, display, log, build=False):
 
 def build_image():
     print("Preparing Debian 13 and XFCE. The first build takes several minutes.", file=sys.stderr)
-    sp.run(["/bin/bash", HERE / "linux-build.sh"], stdout=sys.stderr, check=True)
+    sp.run(["/bin/bash", HERE / "linux-build.sh", ARCH], stdout=sys.stderr, check=True)
 
 
 def start(vm, window, identity, label, background=False):
-    if not shutil.which("qemu-system-aarch64") or not shutil.which("qemu-img"):
+    if not shutil.which(QEMU) or not shutil.which("qemu-img"):
         sys.exit("Install QEMU with brew install qemu before starting a Linux VM.")
     if not BASE.exists():
         build_image()
@@ -146,7 +151,7 @@ def start(vm, window, identity, label, background=False):
             sp.run([*args, "-daemonize"], env=env, check=True, timeout=30)
     elif window and not background:
         sys.exit("Stop the running preview before opening it in a native window.")
-    deadline = time.monotonic() + 240
+    deadline = time.monotonic() + (900 if ARCH == "x64" else 240)
     while time.monotonic() < deadline:
         if not running(vm):
             sys.exit(f"VM exited. See {log}")
@@ -201,7 +206,9 @@ def select_vm(options):
 
 
 def main():
+    global ROOT, BASE, ARCH, QEMU, SERIAL
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--arch", choices=["arm64", "x64"], default="arm64")
     parser.add_argument("--name", default="default")
     parser.add_argument("--profile")
     parser.add_argument("--label")
@@ -210,6 +217,12 @@ def main():
     parser.add_argument("action", choices=["build", "build-guest", "init", "list", "start", "window", "view", "status", "ssh", "desktop", "screenshot", "stop"])
     parser.add_argument("args", nargs=argparse.REMAINDER)
     options = parser.parse_args()
+    if options.arch == "x64":
+        if options.profile:
+            parser.error("x64 is available only for local previews")
+        ARCH, QEMU, SERIAL = "x64", "qemu-system-x86_64", "ttyS0"
+        ROOT = ROOT.with_name("linux-preview-x64")
+        BASE = ROOT / "desktop.qcow2"
     if sys.platform != "darwin" or os.uname().machine != "arm64":
         sys.exit("The Linux preview requires an Apple silicon Mac.")
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,30}", options.name):
@@ -225,7 +238,7 @@ def main():
     action = options.action
     if action == "build-guest":
         args = qemu(Path(options.args[0]), False, ROOT / "build.log", build=True)
-        sp.run(args, check=True, timeout=1800)
+        sp.run(args, check=True, timeout=7200 if ARCH == "x64" else 1800)
         return
     if action in ("init", "start", "window", "build", "stop"):
         lock = (ROOT / "lifecycle.lock").open("a")
@@ -251,7 +264,7 @@ def main():
                check=True, stdout=sp.DEVNULL)
     elif action == "stop":
         connect(vm, "sudo -n /usr/bin/systemctl poweroff --no-block", timeout=10)
-        for _ in range(45):
+        for _ in range(180 if ARCH == "x64" else 45):
             if not running(vm):
                 break
             time.sleep(1)
