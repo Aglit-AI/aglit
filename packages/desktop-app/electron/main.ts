@@ -5484,12 +5484,6 @@ const refreshComputerUseTrayMenu = () => {
     const actions = {
       openConsole: () => run(() => control({ action: 'open-web', environment: environment ?? 'production' }),
         'Could not open Console. Check your sign-in and Remote Control settings.'),
-      signIn: () => run(async () => {
-        const result = await control({ action: 'login' }) as { opened?: boolean };
-        if (result.opened === false) throw new Error('Sign-in browser did not open');
-      }, 'Could not start sign-in. Run aglit init to choose a sign-in method.'),
-      repairControls: () => run(() => openComputerUseSetupTerminal(environment ?? 'production', true),
-        'Could not open control repair in Terminal. Run init --repair with the CLI for this installation.'),
       finishSetup: () => run(() => openComputerUseSetupTerminal(environment ?? 'production'),
         'Could not open setup in Terminal. Run aglit init for this installation.'),
       setLocalPreference: (setting: 'remote-control' | 'project-sync', enabled: boolean) => run(async () => {
@@ -5512,7 +5506,6 @@ const refreshComputerUseTrayMenu = () => {
       }, 'Could not restart for the update.'),
       quit: () => app.quit(),
     };
-    updateBrowserWarning(tray, state?.browserDisconnected);
     configureComputerUseTray(tray, environment, actions, state, changingTrayAccess);
   })().catch(error => {
     console.warn('[Tray] Could not build the Computer Use tray menu:', error);
