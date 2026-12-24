@@ -75,7 +75,7 @@ Mac lane's Publish CLI for the same commit.
 | Pipeline runners | Partial | Lane builds archives on Mike (Mac host). A native Linux runner is not needed for assembly; it would be needed for Linux-only binaries above. |
 | `packages/server` | Works | `@aglit-ai/server` refuses only win32; `workerd` has `linux-arm64`/`linux-64` builds. Started on Linux ARM64 with Node 24: `/health` 200, `/auth/providers` answers. |
 | tsidp (`aglit server init local`) | Supported | `server-tsidp.cjs` pins darwin/linux/freebsd arm64/x64 releases. Wizard runs on Linux; Tailscale enrollment itself not exercised. |
-| npm publication | Not wired | `scripts/deploy/npm-package-release.cjs` requires the shared CLI manifest `os` to be exactly `["darwin","win32"]` and maps only mac/win; `npm-runtime-contract.cjs`, `scan-npm-runtime.py`, `npm-desktop-runtime.schema.json` and `public_vendor_provenance.py` know only darwin/win32. Publishing needs: Linux runtime descriptor + parts (`X-runtime.linux-<arch>.environment-<env>`), `staging-linux-<arch>` CLI tags with a Linux runtime pin, and `"linux"` in `packages/cli/package.json` `os` at the same time as the release script change. |
+| npm publication | Manual CLI gates | The Linux x64 and ARM64 gates require the matching company-published production runtime and native inspection for the same source. The archive lane on Mike builds Staging only. Native Linux runtime publication still needs an admitted producer and verified vendor provenance. |
 | Install URL | Ready | `packages/server/src/worker.ts` serves `/install.sh` from the `staging-darwin-arm64` CLI; the script is platform-neutral, so Linux works once a CLI with the new script is published. |
 
 ## Known costs and limits

@@ -32,10 +32,14 @@ need published packages before these public commands can install them.
 - Build with target-native dependencies. For Intel, check the Electron helpers,
   screen and input helpers, SQLite, WebRTC, PTY, Sharp, provider binaries and
   tunnel inside the final signed app. The default Mac release remains ARM64.
-- Qualify the matching runtime and CLI through the device Pipeline. The npm
-  contract, source provenance, scanner and publication scripts still scope
-  release targets to darwin-arm64 and win32-x64. A shared package listing
-  darwin and x64 separately does not prove that it contains a darwin-x64 pin.
+- The manual production gates for `darwin-x64`, `linux-x64` and `linux-arm64`
+  publish the corresponding CLI on Brian only after a native producer has
+  published the matching inspected Desktop runtime. They check the source,
+  CPU, descriptor and every archive part. They leave the shared tag unchanged.
+  A local archive or a Staging build cannot satisfy a production gate.
+- Native production admission and vendor provenance still cover only Apple
+  silicon and Windows x64. Keep the new gates closed until the original
+  runner has completed native packaging, inspection and registry readback.
 - On a clean target run the installer, approve control and grant OS permissions.
   From another computer check live video, click, typing and scrolling. Reboot,
   reconnect, then update and verify the same device and profile reconnect.

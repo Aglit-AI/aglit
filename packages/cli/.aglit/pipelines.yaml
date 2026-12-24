@@ -130,3 +130,27 @@ stages:
           command: node scripts/linux/linux-runtime.cjs from-npm --arch x64 --output "$HOME/.aglit-ai/pipelines/release-artifacts/linux-desktop/$AGLIT_PIPELINE_RUN_ID-x64"
           workingDirectory: packages/desktop-app
           employeeId: 904b8eea-ec3b-4dc8-aa45-73bbb6be4610
+
+      # Publish each CLI only after its native production runtime, inspection
+      # and archive parts for this exact source are available in the registry.
+      darwin-x64:
+        - id: desktop-cli-production
+          name: Production (Intel Mac)
+          manualApproval: true
+          command: pnpm run prepare:release && node ../../scripts/deploy/npm-package-release.cjs --platform darwin-x64
+          workingDirectory: packages/cli
+          employeeId: 39469cef-b153-4de8-8975-ef881ec5c4ee
+      linux-x64:
+        - id: desktop-cli-production
+          name: Production (Linux x64)
+          manualApproval: true
+          command: pnpm run prepare:release && node ../../scripts/deploy/npm-package-release.cjs --platform linux-x64
+          workingDirectory: packages/cli
+          employeeId: 39469cef-b153-4de8-8975-ef881ec5c4ee
+      linux-arm64:
+        - id: desktop-cli-production
+          name: Production (Linux ARM64)
+          manualApproval: true
+          command: pnpm run prepare:release && node ../../scripts/deploy/npm-package-release.cjs --platform linux-arm64
+          workingDirectory: packages/cli
+          employeeId: 39469cef-b153-4de8-8975-ef881ec5c4ee
