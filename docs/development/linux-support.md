@@ -22,9 +22,11 @@ Staging runtime instead of a second full build:
 `packages/desktop-app/scripts/linux/linux-runtime.cjs`
 
 - `from-npm --source <commit> --arch arm64|x64 --output <new dir>` downloads
-  the Mac Staging runtime for that commit (company npm publisher, npm sha512
-  integrity, per-part and whole-archive sha256 from the runtime descriptor),
-  then runs `assemble`.
+  the exact Mac Staging CLI version derived from the commit and its Git
+  history. This keeps both CPU builds on the same source even if the Staging
+  tag advances. The builder checks the company publisher, npm integrity,
+  runtime descriptor, part and archive digests, and packaged build identity
+  before assembling the Linux app.
 - `assemble --resources <Mac .app/Contents/Resources> --arch … --output …`:
   1. official Electron for Linux at the Mac build's Electron version, checked
      against Electron's `SHASUMS256.txt`; the binary is renamed to the
@@ -40,6 +42,11 @@ Staging runtime instead of a second full build:
   5. writes `<output>/<id>/{Aglit.<env>-<version>-linux-<arch>.zip,
      built-package-receipt.json, operation.json}` — the same local build
      capsule shape `aglit install --build <receipt>` reads.
+
+The registered build also checks the Electron and cloudflared archive hashes
+against the release pins in `linux-runtime.cjs`. Update the pins for both CPUs
+when changing either dependency. The builder checks the ELF architecture of
+both executables and records the input archive hashes in the build receipt.
 
 The Pipeline lane `linux` in `packages/cli/.aglit/pipelines.yaml` runs
 `from-npm` for ARM64 then x64 on Mike. It is `manualApproval` (parked) and
