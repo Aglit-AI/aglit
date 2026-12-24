@@ -211,22 +211,25 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
   }
 
   readComputerUseTrayState = async () => {
-    const [config, permissions, browser, current] = await Promise.all([settings.getSettings(), setup.permissions(), getComputerUseBrowserStatus(), account().catch(error => {
+    const [config, current] = await Promise.all([settings.getSettings(), account().catch(error => {
       if (error?.status !== 401) throw error;
       return undefined;
     })]);
     const device = current && await readConsoleDevice(config);
     const consoleAvailable = Boolean(device?.enabled && device.deviceId && device.ownerId === current?.userId);
-    const missingPermissions = permissions.supported &&
-      (permissions.screenRecording !== 'granted' || permissions.accessibility !== 'granted');
+    // Client-only enrollment needs no browser connection or desktop control permissions.
+    let setupIncomplete = !consoleAvailable || config.enableAnywhereAccess === undefined;
+    if (consoleAvailable && config.enableAnywhereAccess === true) {
+      const [permissions, browser] = await Promise.all([setup.permissions(), getComputerUseBrowserStatus()]);
+      setupIncomplete = !browser.connected || (permissions.supported &&
+        (permissions.screenRecording !== 'granted' || permissions.accessibility !== 'granted'));
+    }
     return {
       email: current?.email,
       anywhereAccessEnabled: config.enableAnywhereAccess,
       projectSyncEnabled: config.projectSyncEnabled !== false,
       consoleAvailable,
-      setupIncomplete: missingPermissions || !browser.connected || Boolean(current && config.enableAnywhereAccess && !consoleAvailable),
-      browserDisconnected: !browser.connected,
-      desktopPermissionsMissing: missingPermissions,
+      setupIncomplete,
       stagedUpdateVersion: readStagedUpdateVersion(),
     };
   };
