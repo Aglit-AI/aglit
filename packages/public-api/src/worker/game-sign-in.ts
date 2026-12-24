@@ -59,7 +59,8 @@ export async function gameSignIn(request: Request, env: Environment) {
   // Dev keeps its private tailnet game. Everywhere else, sign-in stays off
   // until the reviewed game address is set for that environment.
   const config = dev ? url.origin === 'https://dev.aglit.ai'
-    : url.protocol === 'https:' && !!env.AGLIT_WORLD_ORIGIN;
+    : env.ENVIRONMENT === 'production' && url.origin === 'https://console.aglit.ai' &&
+      !!env.AGLIT_WORLD_ORIGIN;
   const log = (reason: string) => console.warn('[game sign-in]', { id, target: config ? 'world' : 'none', reason });
   let failed = () => {};
   const reject = (reason: string, status = 400, error = 'invalid_request') => {
@@ -74,7 +75,9 @@ export async function gameSignIn(request: Request, env: Environment) {
   try {
     const secret = env.SESSION_HMAC_SECRET;
     const world = dev ? devGameOrigin(env) : reviewedGameOrigin(env.AGLIT_WORLD_ORIGIN);
-    if (!world || !secret || secret.length < 32) return unavailable();
+    if (!world || (!dev && world !== 'https://world.aglit.ai') || !secret || secret.length < 32) {
+      return unavailable();
+    }
     // Player ids use their own key. Only Dev may fall back to the old
     // derivation, so private Dev identities stay the same.
     const playerKey = env.GAME_PLAYER_ID_SECRET || (dev ? secret : '');

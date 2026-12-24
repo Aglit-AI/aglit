@@ -102,10 +102,10 @@ test('Production sign-in needs a reviewed address and its own player key, and wo
   const playerKey = randomBytes(32).toString('hex');
   const env = {
     ENVIRONMENT: 'production', SESSION_HMAC_SECRET: randomBytes(32).toString('hex'),
-    GAME_PLAYER_ID_SECRET: playerKey, AGLIT_WORLD_ORIGIN: 'https://world.example.invalid',
+    GAME_PLAYER_ID_SECRET: playerKey, AGLIT_WORLD_ORIGIN: 'https://world.aglit.ai',
     USER_REGISTRY: { get: async () => account },
   };
-  const base = 'https://aglit.example.invalid/auth/game/';
+  const base = 'https://console.aglit.ai/auth/game/';
   const token = () => randomBytes(32).toString('base64url');
   const verifier = token(), state = token();
   const challenge = createHash('sha256').update(verifier).digest('hex');
@@ -124,7 +124,7 @@ test('Production sign-in needs a reviewed address and its own player key, and wo
     const res = await start();
     assert.equal(res.status, 303);
     const url = new URL(res.headers.get('location')!);
-    assert.equal(url.origin + url.pathname, 'https://world.example.invalid/auth/callback');
+    assert.equal(url.origin + url.pathname, 'https://world.aglit.ai/auth/callback');
     return url.searchParams.get('code')!;
   };
   const exchange = (code: string, extra: object = {}, proof = verifier) =>
