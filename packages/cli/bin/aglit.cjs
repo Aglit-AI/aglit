@@ -524,8 +524,8 @@ async function main(setup) {
     // Preserve a local opt-out across authentication and server selection.
     const savedRemoteOff = state.remoteControlEnabled === false;
     const savedSyncOff = state.projectSyncEnabled === false;
-    if (!installation.miniComputer && values['remote-control'] === 'off' && state.remoteControlEnabled === true) {
-      state = await control('disable', state.deviceId ? {expectedDeviceId: state.deviceId} : {});
+    if (!installation.miniComputer && values['remote-control'] === 'off' && state.remoteControlEnabled !== false) {
+      state = await control('disable', state.email && state.deviceId ? {expectedDeviceId: state.deviceId} : {});
       if (state.remoteControlEnabled !== false) throw Error('Remote Control could not be disabled before sign-in.');
     }
     // Before sign-in, so the computer's first registration can say whether an AI coding agent ran setup.

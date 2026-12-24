@@ -240,6 +240,20 @@ export function createComputerAccountControl(deps: {
   }
 
   async function run(input: Record<string, string>, approvalSignal?: AbortSignal): Promise<unknown> {
+    // A local opt-out before login only saves a preference. Never enroll or start a listener here.
+    const remoteOff = input.action === 'disable' && !input.expectedDeviceId;
+    const syncOff = input.action === 'project-sync' && input.enabled === 'false';
+    if (approvalSignal && (remoteOff || syncOff)) {
+      const signedIn = await account().catch(error => {
+        if (error?.status !== 401) throw error;
+        return null;
+      });
+      if (!signedIn) {
+        approvalSignal.throwIfAborted();
+        await settings.updateSettings(remoteOff ? { enableAnywhereAccess: false } : { projectSyncEnabled: false });
+        return status();
+      }
+    }
     switch (input.action) {
       case 'account-sign-out': {
         const { userId } = await account();

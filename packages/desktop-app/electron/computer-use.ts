@@ -221,7 +221,7 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
       (permissions.screenRecording !== 'granted' || permissions.accessibility !== 'granted');
     return {
       email: current?.email,
-      anywhereAccessEnabled: config.enableAnywhereAccess === true,
+      anywhereAccessEnabled: config.enableAnywhereAccess,
       projectSyncEnabled: config.projectSyncEnabled !== false,
       consoleAvailable,
       setupIncomplete: missingPermissions || !browser.connected || Boolean(current && config.enableAnywhereAccess && !consoleAvailable),
