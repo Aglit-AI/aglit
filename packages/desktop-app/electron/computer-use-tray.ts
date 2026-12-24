@@ -77,7 +77,7 @@ export function configureComputerUseTray(
   setDesktopTrayIdentity(tray, environment, warning ? ' — ' + warning : '');
   // Signed-out setup defaults to requesting approval. Only the preference is checked.
   const accessPreferred = state?.anywhereAccessEnabled ?? Boolean(state && !state.email);
-  const accessIcon = state?.email ? accessIndicator(state.anywhereAccessEnabled === true) : undefined;
+  const accessIcon = accessIndicator(accessPreferred);
   const items: MenuItemConstructorOptions[] = [];
   if (process.platform === 'win32' && environment === 'staging') {
     items.push({ label: 'STAGING', enabled: false }, { type: 'separator' });
@@ -89,6 +89,7 @@ export function configureComputerUseTray(
       enabled: (Boolean(state?.email) || accessPreferred) && !changingAccess,
       click: () => actions.setLocalPreference('remote-control', !accessPreferred) },
     { label: 'Enable Project Sync', type: 'checkbox', checked: state?.projectSyncEnabled === true,
+      icon: accessIndicator(state?.projectSyncEnabled === true),
       enabled: (Boolean(state?.email) || state?.projectSyncEnabled === true) && !changingAccess,
       click: () => actions.setLocalPreference('project-sync', !state?.projectSyncEnabled) },
     { type: 'separator' },
