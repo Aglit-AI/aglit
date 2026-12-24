@@ -37,7 +37,7 @@ import { ComposerDeviceSelector } from '@/components/chat/live-stream/ComposerDe
 import { StreamChatWorkspaceActions } from '@/components/chat/new-chat/StreamChatWorkspaceActions';
 import { useDesktopSourceDevice } from '@/components/chat/live-stream/useDesktopSourceDevice';
 import { isLocalDesktop } from '@/components/chat/live-stream/desktopVideoDemand';
-import { VmDisplayVisibilityContext } from '@/components/chat/live-stream/VmDisplayVisibilityContext';
+import { ChatSurfaceVisibleContext, VmDisplayVisibilityContext } from '@/components/chat/live-stream/VmDisplayVisibilityContext';
 import { isDemoDesktopStreamDevice } from '@/components/chat/live-stream/remoteDesktopInputControl';
 import {
   useAssignedStreamDevices,
@@ -1029,6 +1029,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
 });
 
 const NewChatComposerPage = React.memo(function NewChatComposerPage() {
+  const chatSurfaceVisible = React.useContext(ChatSurfaceVisibleContext);
   const { visible: vmDisplayVisible, setVisible: setVmDisplayVisible } = React.useContext(VmDisplayVisibilityContext);
   const [streamToolbar, setStreamToolbar] = React.useState<HTMLDivElement | null>(null);
   const [deviceSelectorHost, setDeviceSelectorHost] = React.useState<HTMLDivElement | null>(null);
@@ -5114,6 +5115,8 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
   const projectSurfaceCovered = showConversationTextOnly || companionPaneVisible || Boolean(fullscreenLiveStreamId || avatarMonitorTarget) ||
     employeeConnectionPending && Boolean(pairingRequired || remoteBootstrapError);
   const projectSurfaceShown = Boolean(projectSurface) && streamPaneView === 'project' && !projectSurfaceCovered;
+  // CSS visibility and inert leave the covered desktop decoding video. Release only its viewer.
+  const focusedStreamVisible = chatSurfaceVisible && !projectSurfaceShown;
   const [projectExpandedUrl, setProjectExpandedUrl] = React.useState<string | null>(null);
   const setProjectExpanded = React.useCallback((expanded: boolean) => {
     setProjectExpandedUrl(expanded ? projectSurface?.url ?? null : null);
@@ -5563,6 +5566,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                   ) : (
                   <StreamToolbarContext.Provider value={streamToolbar}>
                   <AssignedDeviceSelectorHostContext.Provider value={deviceSelectorHost}>
+                  <ChatSurfaceVisibleContext.Provider value={focusedStreamVisible}>
                     <NewChatFocusedStreamStage
                       avatarMonitorActive={Boolean(avatarMonitorTarget)}
                       connectionPending={employeeConnectionPending}
@@ -5639,6 +5643,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                         });
                       }}
                     />
+                  </ChatSurfaceVisibleContext.Provider>
                   </AssignedDeviceSelectorHostContext.Provider>
                   </StreamToolbarContext.Provider>
                   )}
