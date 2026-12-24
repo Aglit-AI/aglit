@@ -37,7 +37,7 @@ const DEVICE_PICKER_TRIGGER_CLASS = {
   dock: 'rounded-xl border-0 bg-transparent text-white shadow-none hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-white/80',
 } as const;
 
-export function AssignedDevicePicker({ devices, selectedId, onSelect, children, notice, onRetry, pending, groupHeaders, onOpenChange, showDevicePreviews, appearance = 'card' }: {
+export function AssignedDevicePicker({ devices, selectedId, onSelect, children, notice, onRetry, pending, groupHeaders, onOpenChange, showDevicePreviews, appearance = 'card', rotated = false }: {
   devices: readonly RegisteredDeviceDescriptor[];
   selectedId: string | null | undefined;
   onSelect(deviceId: string): void;
@@ -50,6 +50,8 @@ export function AssignedDevicePicker({ devices, selectedId, onSelect, children, 
   showDevicePreviews?: boolean;
   /** card on the composer; dock inside the dark stream toolbar. */
   appearance?: keyof typeof DEVICE_PICKER_TRIGGER_CLASS;
+  /** Square trigger turned with a rotated stream. */
+  rotated?: boolean;
 }) {
   const localDeviceId = useNativeLocalDeviceId();
   const registeredComputers = useRemoteBootstrapStore(state => state.remoteHeaderDevices);
@@ -71,7 +73,7 @@ export function AssignedDevicePicker({ devices, selectedId, onSelect, children, 
     <button ref={anchor} type="button" disabled={pending} aria-label="Assigned device" aria-haspopup="listbox"
       aria-expanded={open} aria-controls={open ? listId : undefined} title={selected ? nativeDeviceLabel(selected.displayName, selected.deviceId, localDeviceId) : undefined}
       data-appearance={appearance}
-      className={`flex h-10 min-h-10 min-w-0 items-center gap-1.5 px-3 text-left font-[inherit] text-xs focus-visible:outline-none ${DEVICE_PICKER_TRIGGER_CLASS[appearance]}`}
+      className={`flex min-w-0 items-center ${rotated ? 'h-11 w-11 shrink-0 rotate-90 justify-center' : 'h-10 min-h-10 gap-1.5 px-3 text-left'} font-[inherit] text-xs focus-visible:outline-none ${DEVICE_PICKER_TRIGGER_CLASS[appearance]}`}
       onPointerDown={preserveEditableFocus} onMouseDown={preserveEditableFocus}
       onClick={event => { keyboardOpen.current = event.detail === 0; setOpen(value => !value); }}
       onKeyDown={event => {
@@ -79,7 +81,7 @@ export function AssignedDevicePicker({ devices, selectedId, onSelect, children, 
           event.preventDefault(); keyboardOpen.current = true; setOpen(true);
         }
       }}>
-      {children}<ChevronDown className="h-3 w-3 shrink-0" aria-hidden="true" />
+      {children}{rotated ? null : <ChevronDown className="h-3 w-3 shrink-0" aria-hidden="true" />}
     </button>
     <AnchoredMenu isOpen={open} anchorRef={anchor} mobilePresentation="popover" align="start"
       onClose={() => { setOpen(false); if (keyboardOpen.current) anchor.current?.focus(); }}

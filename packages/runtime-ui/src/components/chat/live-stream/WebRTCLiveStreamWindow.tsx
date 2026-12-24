@@ -1654,7 +1654,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
           ? nativeDesktopPreviewKey : null}
         deviceSelector={deviceSelector}
         fullscreenDeviceSelector={showDeviceSelector && streamType === 'desktop' ? (
-          <FullscreenDeviceSelector deviceId={deviceId} employeeId={assignedDevices.ownerEmployeeId ?? employeeId}
+          <FullscreenDeviceSelector rotated={streamRotationEnabled} deviceId={deviceId} employeeId={assignedDevices.ownerEmployeeId ?? employeeId}
             devices={assignedDevices.devices} selectedId={registeredDeviceId ?? deviceId}
             onSelect={nextDeviceId => {
               assignedDevices.setSelectedId(nextDeviceId);
