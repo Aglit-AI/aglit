@@ -51,6 +51,20 @@ const parseOrigin = (origin: string): URL | null => {
 export const isBrowserOauthRequest = (method: string | undefined, pathname: string): boolean =>
   isReadMethod(method) && BROWSER_OAUTH_PATHS.some(pattern => pattern.test(pathname));
 
+// Browser OAuth redirects are document navigations too. Let the provider
+// validate the pending state before any renderer code can start a new login.
+export function shouldServeRendererDocument(
+  { method, headers }: Pick<IncomingMessage, 'method' | 'headers'>,
+  pathname: string
+): boolean {
+  return method === 'GET' &&
+    headers['sec-fetch-dest'] === 'document' &&
+    String(headers.accept || '').includes('text/html') &&
+    !isBrowserOauthRequest(method, pathname) &&
+    !pathname.endsWith('.html') &&
+    !/^\/(?:api|mcp|remote-access|health|__aglit|proxy|assets)(?:\/|$)/.test(pathname);
+}
+
 /** A credential for reaching local routes. It does not by itself grant SDK operator powers. */
 export const hasLocalApiCredential = (headers: IncomingHttpHeaders): boolean =>
   hasValidLocalAppAuthorization(headers) || hasValidLocalSdkHttpAuthorization(headers);
