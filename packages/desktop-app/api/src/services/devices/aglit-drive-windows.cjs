@@ -153,5 +153,9 @@ if ($driveLabel -eq 'Aglit Drive' -and $startupStatus -in @('created','unchanged
 }
 $status = if ($desktopStatus -eq 'collision' -or $startupStatus -in @('collision','unavailable')) { 'partial' } else { 'ready' }
 @{status=$status;drive=($letter+':\');root=$root;shortcut=$desktopStatus;startup=$startupStatus} | ConvertTo-Json -Compress
+} finally {
+ $mutex.ReleaseMutex()
+ $mutex.Dispose()
+}
 `;
 module.exports = {functions,script};
