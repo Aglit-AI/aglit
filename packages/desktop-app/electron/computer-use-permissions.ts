@@ -97,7 +97,7 @@ export async function requestComputerUsePermissions(options?: { icon?: NativeIma
       request.granted = true;
     }
     const permissions = await wait(status());
-    if (guide?.cancelled) throw new Error('Permission setup cancelled. Anywhere Access has not been enabled.');
+    if (guide?.cancelled) throw new Error('Permission setup cancelled. Remote Control has not been enabled.');
     if (guide && permissions.screenRecording === 'granted' && permissions.accessibility === 'granted') await wait(guide.finish());
     return { permissions, requests };
   } finally {

@@ -98,7 +98,7 @@ traffic.
 Device enrollment uses the signed-in owner's `/users/me/devices` registration,
 including the hosting device's public key. Managed-device membership is not
 required. The existing signed tunnel request proves possession of that key;
-viewer access still checks the owning account, E2E session and Anywhere Access
+viewer access still checks the owning account, E2E session and Remote Control
 security-code policy. A custom upstream provider stays configured on the host,
 and other devices register the host's verified model endpoint.
 

@@ -1136,6 +1136,14 @@ export class RemoteDesktopWebRtcService {
     return Math.max(now, lastTimestamp + 1);
   }
 
+  /** Direct desktop and browser viewers can lack a remote client session. */
+  closeIncomingSessions(): void {
+    this.syncSessions();
+    for (const id of this.sessions.keys()) revokeSessionTurn(id);
+    this.sessions.clear();
+    this.persistSessionsToDisk();
+  }
+
   deleteSession(sessionId: string): RemoteDesktopWebRtcSession | null {
     this.syncSessions();
     const session = this.sessions.get(sessionId) ?? null;

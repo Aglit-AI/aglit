@@ -258,7 +258,7 @@ function SingleDeviceVerification({ onComplete, onCancel, externalPublicKey, emb
         }} />}
       {stage === 'entry' && replacingIdentity && <label className="block space-y-2 text-sm text-[var(--aglit-color-text)]">
         <span className="font-medium">Computer fingerprint</span>
-        <span className="block text-xs text-[var(--aglit-color-secondary)]">Copy the fingerprint from Anywhere Access on the original computer.</span>
+        <span className="block text-xs text-[var(--aglit-color-secondary)]">Copy the fingerprint from Remote Control on the original computer.</span>
         <input type="text" aria-label="Computer fingerprint" value={fingerprint} onChange={event => setFingerprint(event.target.value)}
           disabled={busy} autoComplete="off" autoCapitalize="none" spellCheck={false} maxLength={100}
           className="w-full rounded-lg border border-[var(--aglit-line-soft)] p-2 font-mono text-sm" />

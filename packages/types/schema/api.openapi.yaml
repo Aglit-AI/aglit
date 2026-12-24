@@ -819,8 +819,8 @@ paths:
   /system/settings/anywhere-access:
     put:
       operationId: updateAnywhereAccess
-      summary: Update the authorized computer's Anywhere Access
-      description: Requires an authorized device session and the computer's active signed-in owner account. No additional local OS authentication is required. On supported personal computers, Anywhere Access also enables private SSH; disabling it closes private SSH sessions. Device enrollment verification remains required.
+      summary: Update the authorized computer's Remote Control
+      description: Requires an authorized device session and the computer's active signed-in owner account. No additional local OS authentication is required. On supported personal computers, Remote Control also enables private SSH; disabling it closes private SSH sessions. Device enrollment verification remains required.
       x-aglit-local-sdk-alternative: true
       security:
         - oauthBearer: []

@@ -24,7 +24,7 @@ Agents discover the connection convention using
 `p1_system {"action":"get_ssh_access"}`. The generated runtime API exposes
 `getSshAccess` (`GET /ssh/access`). Desktop/native CLI discovery (`aglit ssh list`)
 returns only candidates from the current authenticated account's personal-device
-inventory. A candidate is not proof that Anywhere Access is enabled on the target. Obtain the independently
+inventory. A candidate is not proof that Remote Control is enabled on the target. Obtain the independently
 verified target fingerprint from `aglit ssh status --json` before connecting.
 Discovery does not change settings, enroll a device or open a shell.
 
@@ -33,7 +33,7 @@ reporting `unavailable_in_this_runtime` for account inventory. The mobile native
 host currently has no injected Aglit account-inventory capability and no native
 SSH executor; it must not invent an inventory or claim phone SSH support. Managed
 or signed-out desktop agents can also read the convention without account data.
-Production mobile Anywhere Access keeps its current route and VPN settings.
+Production mobile Remote Control keeps its current route and VPN settings.
 
 This source implementation uses OpenSSH over a signed WebSocket forwarded by the
 existing Cloudflare private VPC transport. It does not install Headscale, provision
@@ -60,7 +60,7 @@ sequenceDiagram
   Target-->>Local: Signed device proof
   Note over Local: Verify independently obtained device fingerprint
   Local->>Target: Signed encrypted open + ephemeral SSH public key
-  Note over Target: Check current owner, Anywhere Access, personal enrollment, viewer session
+  Note over Target: Check current owner, Remote Control, personal enrollment, viewer session
   Target->>SSH: Private per-session configuration and loopback socket
   Target-->>Local: Encrypted SSH host key and stream ID
   Local->>Worker: One-use signed WebSocket upgrade
@@ -70,12 +70,11 @@ sequenceDiagram
   CLI->>SSH: Standard SSH through the stream
 ```
 
-The single setting is **Anywhere Access**, approved in local user settings with
-OS authentication. It also enables private SSH on supported personal computers;
-disabling it closes SSH sessions. Every connection remains bound to the current
+The target requires **Remote Control** with local owner approval. An enrolled personal
+client can initiate SSH with Remote Control off. Project tunnels require Project Sync. Every connection remains bound to the current
 authenticated owner and personal registration. A team invitation, employee signature, role, requested
 device ID or forwarded email is insufficient. Impersonation cannot open the Worker
-stream. Existing Anywhere Access security-code preferences remain in force.
+stream. Existing Remote Control security-code preferences remain in force.
 
 The Worker permits the SSH stream only over private device transport. It never
 uses the development public fallback for this route. The normal consolidated
@@ -92,7 +91,7 @@ not used to interpret commands or implement the SSH protocol.
 
 This inherits Aglit's account/authorization trust model. It authorizes an owner's
 authenticated viewer, not independently attested source hardware. A compromised
-owner account remains a risk after enabling Anywhere Access. Host verification and encryption do
+owner account remains a risk after enabling Remote Control. Host verification and encryption do
 not remove the need to protect the authorization service and endpoints.
 
 ## Host behavior and revocation
@@ -118,7 +117,7 @@ permanent grant. These intervals bound checks; they are not a production revocat
 latency guarantee. An abandoned prepared/stream session expires after 30 seconds
 without activity; the normal client uses WebSocket heartbeat activity.
 
-Disabling SSH/Anywhere Access, signing out, changing accounts or revoking the
+Disabling SSH/Remote Control, signing out, changing accounts or revoking the
 viewer closes the applicable connections. Cleanup waits for the exact owned sshd
 process, escalating only that process if necessary, and removes session key files.
 The per-profile service registry is shared across native/API bundles so open,
@@ -135,7 +134,7 @@ never SSH keys, security codes or shell contents.
 On both Macs, signed into the same Aglit account:
 
 ```sh
-aglit init                      # then approve Anywhere Access in local user settings
+aglit init                      # then approve Remote Control in local user settings
 ```
 
 On the destination:
@@ -160,8 +159,8 @@ subsystem sessions. The existing SSH enrollment and revocation checks still
 apply. Configure the SMB server to require SMB3 and authenticate the user for
 the specific share.
 
-SSH has no independent setup flag. Change Anywhere Access in local user settings
-to allow or revoke it. Normal `ssh user@public-host` is not introduced. This wrapper prepares the
+SSH has no independent setup flag. Change Remote Control in local user settings
+on the target to allow or revoke incoming SSH. Normal `ssh user@public-host` is not introduced. This wrapper prepares the
 private route and strict host verification before launching the standard client.
 
 Windows SSH hosting/client execution is not qualified or enabled by this source

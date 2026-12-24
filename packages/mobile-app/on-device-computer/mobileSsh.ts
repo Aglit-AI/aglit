@@ -17,11 +17,11 @@ type NativeSsh = {
 export function describeMobileSshAccess() {
   const available = Platform.OS === 'android' && !!NativeModules.MobileSsh;
   return { ...describeSshAccess(), mobile_native_client: available,
-    mobile: available ? 'Native SSH execution is available on this phone. Use p1_employee with ssh_execute and an exact paired device_id. The original host must opt in through Anywhere Access.' : 'This installed phone build does not include native SSH.',
+    mobile: available ? 'Native SSH execution is available on this phone. Use p1_employee with ssh_execute and an exact paired device_id. The original host must opt in through Remote Control.' : 'This installed phone build does not include native SSH.',
     mobile_connect: available ? 'ssh DEVICE_ID --command "COMMAND" in the phone terminal, or p1_employee request_json {"action":"ssh_execute","device_id":"DEVICE_ID","command":"COMMAND"}' : null };
 }
 
-export const mobileSshDescription = 'ssh_execute runs a real native SSH client on this phone through the existing paired-device tunnel. request_json: {"action":"ssh_execute","device_id":"EXACT_PAIRED_DEVICE_ID","command":"COMMAND","timeout_ms":30000}. The target must be the signed-in owner’s personal Mac with Anywhere Access enabled. SSH uses an ephemeral phone key and the host key received over the verified encrypted pairing; no passwords or arbitrary hosts/ports. Maximum 120 seconds and 1 MiB combined output. Commands have SSH exec semantics, not a persistent terminal. A timeout has an unknown outcome; inspect before retrying.';
+export const mobileSshDescription = 'ssh_execute runs a real native SSH client on this phone through the existing paired-device tunnel. request_json: {"action":"ssh_execute","device_id":"EXACT_PAIRED_DEVICE_ID","command":"COMMAND","timeout_ms":30000}. The target must be the signed-in owner’s personal Mac with Remote Control enabled. SSH uses an ephemeral phone key and the host key received over the verified encrypted pairing; no passwords or arbitrary hosts/ports. Maximum 120 seconds and 1 MiB combined output. Commands have SSH exec semantics, not a persistent terminal. A timeout has an unknown outcome; inspect before retrying.';
 
 async function pairedTransport(getContext: () => NativeDeviceAssetContext,
   ensureSession: (id: string, signal?: AbortSignal) => Promise<void>, deviceId: string, signal?: AbortSignal) {

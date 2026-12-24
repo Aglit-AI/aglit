@@ -97,7 +97,8 @@ export async function fillRevealedAndroidVerification(options: {
     if (!state?.success || state.appId !== sourceAppId || state.windowId !== sourceWindowId)
       throw Error('verification_source_unavailable');
     const values = texts(state.tree);
-    if (!values.includes('Enter this code on Aglit mobile to approve Anywhere Access.') || !values.includes(email))
+    if ((!values.includes('Enter this code on Aglit mobile to approve Remote Control.') &&
+        !values.includes('Enter this code on Aglit mobile to approve Anywhere Access.')) || !values.includes(email))
       throw Error('verification_source_not_revealed');
     const codes = [...new Set(values.filter(value => /^[0-9]{6}$/.test(value)))];
     if (codes.length !== 1) throw Error('verification_source_ambiguous');

@@ -24,7 +24,7 @@ export function registerComputerUseAccessControl(handler: NativeAccessControl): 
 }
 
 export function enableNativeComputerUseAccess(requireTwoFactor: boolean, check: AccessOwnerCheck): Promise<unknown> {
-  if (!state.accessControl) throw Error('The local Anywhere Access setting is unavailable.');
+  if (!state.accessControl) throw Error('The local Remote Control setting is unavailable.');
   return state.accessControl({ enableAnywhereAccess: true, ...(requireTwoFactor ? { requireTwoFactor: true } : {}) }, check);
 }
 
@@ -37,7 +37,7 @@ export function registerComputerUseNativeControl(handler: NativeControl): void {
 }
 /** Account, registration and team actions every computer runs from its own runtime
  * (electron/computer-account-control.ts), on this machine and on a VM computer. */
-export const COMPUTER_ACCOUNT_ACTIONS: readonly string[] = ['login', 'account-server', 'account-sign-out', 'account-reset', 'register-local-device', 'enable', 'disable',
+export const COMPUTER_ACCOUNT_ACTIONS: readonly string[] = ['login', 'account-server', 'account-sign-out', 'account-reset', 'register-local-device', 'enable', 'disable', 'project-sync', 'enroll-client',
   'open-teams', 'teams', 'register-team', 'enroll-team', 'remote-codes'];
 export function registerMiniComputerNativeControl(handler: NativeControl):void {
   if (!process.argv.includes('--aglit-mini-computer-cli') || process.env.AGLIT_LOCAL_GUEST !== '1')
@@ -70,7 +70,7 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
     'models-grant': ['connection_id','device_id','identity_fingerprint'], 'models-revoke': ['connection_id','device_id','identity_fingerprint'],
     'models-prefer': ['connection_id'], 'models-remove': ['connection_id'], 'models-publish': ['connection_id','model_id','published'], 'models-unpublish-all': [],
     'models-test': ['connection_id', 'model_id', 'harness'],
-    'register-local-device': [], enable: ['requireTwoFactor'], 'host-access-grant': ['grant', 'signature'], disable: ['expectedDeviceId'], teams: ['expectedDeviceId'], 'open-teams': [], 'register-team': ['teamId', 'sourceTeamId', 'deviceId', 'accountEmail'],
+    'register-local-device': [], 'project-sync': ['enabled'], 'enroll-client': [], enable: ['requireTwoFactor'], 'host-access-grant': ['grant', 'signature'], disable: ['expectedDeviceId'], teams: ['expectedDeviceId'], 'open-teams': [], 'register-team': ['teamId', 'sourceTeamId', 'deviceId', 'accountEmail'],
     'enroll-team': ['teamId', 'codes'], pipelines: [], 'open-pipelines': [], uninstall: [],
   };
   if (typeof input.action !== 'string' || !Object.hasOwn(fields, input.action) || Object.keys(input).some(key => key !== 'action' && !fields[input.action].includes(key)))
@@ -108,7 +108,7 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
   if (input.action.startsWith('ssh-')) {
     if (Object.values(input).some(value => typeof value !== 'string')) throw Error('SSH control fields must be strings');
     if (input.action === 'ssh-configure')
-      throw Error('SSH follows Anywhere Access. Change Anywhere Access instead of configuring SSH separately.');
+      throw Error('Incoming SSH uses Remote Control on the target computer. There is no separate SSH switch.');
     if (input.action === 'ssh-connect' && (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(input.device_id ?? '') ||
         input.identity_fingerprint !== undefined && !/^[a-f0-9]{64}$/.test(input.identity_fingerprint) ||
         input.project_id !== undefined && (input.purpose !== 'smb3' || !/^[0-9a-f-]{36}$/.test(input.project_id)) ||
@@ -137,6 +137,8 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
       : input.email !== undefined || input.code !== undefined;
     if (invalidProvider || invalidEmail) throw Error('Choose a sign-in provider; email sign-in needs an address and, to finish, its 6-digit code');
   }
+  if (input.action === 'project-sync' && !['true', 'false'].includes(input.enabled))
+    throw Error('Choose whether to enable project sync');
   if (input.action === 'enable' && input.requireTwoFactor !== undefined && input.requireTwoFactor !== 'true')
     throw new Error('Security codes are required and cannot be disabled');
   if (input.action.startsWith('models-') && Object.entries(input).some(([key,value]) => typeof value !== 'string' || value.length > (key === 'connection_ids' ? 8192 : key === 'home' ? 4096 : 512) || /[\x00-\x1f\x7f]/.test(value)))
@@ -205,7 +207,7 @@ export function executeComputerUseControl(request: ControlRequest, clientSignal?
   const command = state.commandTail.then(async () => {
     if (lifecycle || action === 'disable') clientSignal?.throwIfAborted();
     if (state.retiring) throw new Error('Computer Use is uninstalling');
-    const permissionSignal = action === 'permissions' || action === 'enable' || action === 'login' || action === 'register-team' ? clientSignal : undefined;
+    const permissionSignal = action === 'disable' || action === 'permissions' || action === 'project-sync' || action === 'enroll-client' || action === 'enable' || action === 'login' || action === 'register-team' ? clientSignal : undefined;
     permissionSignal?.throwIfAborted();
     const result = await dispatch(request, action === 'update-prepare' ? clientSignal : permissionSignal);
     if (action === 'uninstall') state.retiring = true;

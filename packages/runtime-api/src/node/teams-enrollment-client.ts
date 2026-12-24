@@ -27,7 +27,7 @@ export function nodeTeamEnrollmentAdapter(input: {
     async approve(proposal: TeamEnrollmentProposal, deviceId: string, code: string): Promise<RemoteClientEnrollment> {
       const state = await input.request(deviceId);
       const challengeId = state.challenge?.challengeId;
-      if (!challengeId) throw Error('Open Anywhere Access on this computer and retry.');
+      if (!challengeId) throw Error('Open Remote Control on this computer and retry.');
       const pairing = await startDevicePairingClient(code, { deviceId, authenticatedEmail: input.account,
         challengeId, clientInstanceId: input.clientInstanceId, clientSigningPublicKey: signingPublicKey,
         clientEncryptionPublicKey: input.encryptionPublicKey });

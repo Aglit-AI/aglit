@@ -32,7 +32,7 @@ export function SetupInstructions() {
           <SetupDownloadLink platform={platform} surface="download_page" />
         </div>
         <p className="mt-4 leading-6">
-          Choose <strong>Sign in to Aglit</strong> and enable <strong>Anywhere Access</strong>.
+          Choose <strong>Sign in to Aglit</strong> and enable <strong>Remote Control</strong>.
           Keep the computer online, then open <strong>Console</strong> with the same account.
         </p>
       </div>
@@ -45,7 +45,7 @@ export function SetupInstructions() {
       </p>
       <details className="mt-4 text-sm">
         <summary className="cursor-pointer py-3 font-semibold">Already see “Ready for local use”?</summary>
-        <p>Run <code>aglit init</code>, choose <strong>This computer</strong>, sign in and enable Anywhere Access. No reinstall needed.</p>
+        <p>Run <code>aglit init</code>, choose <strong>This computer</strong>, sign in and enable Remote Control. No reinstall needed.</p>
         <Link to={cliSetup.href} className="inline-block py-3 underline">Full setup guide</Link>
       </details>
     </section>

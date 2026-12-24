@@ -205,7 +205,7 @@ async function performModelProxy(args: Record<string, any>, context?: Parameters
   if (operation === 'publish') {
     if (typeof args.published !== 'boolean' || typeof args.expected_revision !== 'number' || typeof args.connection_id !== 'string') throw Error('Invalid publication');
     modelId(args.model_id);
-    if (args.published && !(await settings.getSettings()).enableAnywhereAccess) throw Error('Enable Anywhere Access in local settings before sharing models.');
+    if (args.published && !(await settings.getSettings()).enableAnywhereAccess) throw Error('Enable Remote Control in local settings before sharing models.');
     return {action:'model_proxy',snapshot:await service.publish({connection_id:args.connection_id,model_id:args.model_id,published:args.published,expected_revision:args.expected_revision})};
   }
   if (operation === 'register') {

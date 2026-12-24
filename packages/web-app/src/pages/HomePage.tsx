@@ -81,6 +81,7 @@ import {
 import {
   extractPostLoginRedirectFromSearch,
   hasOAuthCallbackParams,
+  isWorldLoginReturn,
   normalizePostLoginRedirect,
 } from '../utils/postLoginRedirect';
 import { getPinnedRemoteDeviceId, setPinnedRemoteDeviceId } from '../utils/remoteSessionApi';
@@ -808,7 +809,8 @@ function MarketingHomePage() {
     if (params.get('login') !== '1') return;
     if (!provider) {
       setIsLoginDialogOpen(true);
-      setIsLoginDialogEmailMode(false);
+      setIsLoginDialogEmailMode(params.get('gameEmail') === '1' &&
+        isWorldLoginReturn(pendingPostLoginRedirect));
       return;
     }
     if (provider !== 'google' && provider !== 'apple' && provider !== 'facebook' && provider !== 'x') return;
@@ -1278,12 +1280,21 @@ function MarketingHomePage() {
 
   const cancelLoginDialog = useCallback(() => {
     closeLoginDialog();
+    if (isWorldLoginReturn(pendingPostLoginRedirect) &&
+        new URL(pendingPostLoginRedirect).origin === window.location.origin) {
+      const cancel = new URL(pendingPostLoginRedirect);
+      cancel.pathname = '/auth/game/cancel';
+      writeStoredPostLoginRedirect(null);
+      setPendingPostLoginRedirect(null);
+      window.location.assign(cancel.href);
+      return;
+    }
     if (isInvitationLogin) {
       writeStoredPostLoginRedirect(null);
       setPendingPostLoginRedirect(null);
     }
     if (isSignInPage) navigate('/', { replace: true });
-  }, [closeLoginDialog, isInvitationLogin, isSignInPage, navigate]);
+  }, [closeLoginDialog, isInvitationLogin, isSignInPage, navigate, pendingPostLoginRedirect]);
 
   const loginModalRef = useRef<HTMLDialogElement>(null);
   useEffect(() => {

@@ -358,7 +358,7 @@ export class BaseRouter {
             const matched = matchRoute(request.method, BaseRouter.normalizeIpcRequestPath(request.path).split('?')[0]);
             if (matched && RUNTIME_API_ROUTE_DEFS[matched.operationId].desktopSettingsOnly) {
               if (!ownsSettingsFrame?.(event.sender, event.senderFrame))
-                throw new Error('Change Anywhere Access in local user settings.');
+                throw new Error('Change Remote Control in local user settings.');
               desktopSettingsRequests.add(request);
             }
             const args = request.body?.params?.arguments;

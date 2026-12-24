@@ -420,7 +420,7 @@ export function MobileAuthenticatedWebViewPage({
         {failureMessage}
       </Text>
       {openSubscriptionPlans ? <Pressable accessibilityRole="button" onPress={openSubscriptionPlans} style={{ padding: 16 }}>
-        <Text style={{ color: palette.link }}>Pro · Anywhere Access</Text>
+        <Text style={{ color: palette.link }}>Pro · Remote Control</Text>
       </Pressable> : null}
       <Pressable accessibilityRole="button" onPress={retryDocument} style={{ padding: 16 }}>
         <Text style={{ color: palette.link, fontWeight: '600' }}>Try again</Text>

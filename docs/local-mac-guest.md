@@ -1,6 +1,6 @@
 # Unmanaged Mac local guest
 
-The physical Mac runs the existing Electron application as a local bridge. A separate, user-owned same-OS Tart guest runs Aglit. This path is **not** managed-fleet enrollment or Anywhere Access. It does not clone a fleet image or assign a managed device ID. Existing managed runtimes continue to use their existing settings and remote-access defaults.
+The physical Mac runs the existing Electron application as a local bridge. A separate, user-owned same-OS Tart guest runs Aglit. This path is **not** managed-fleet enrollment or Remote Control. It does not clone a fleet image or assign a managed device ID. Existing managed runtimes continue to use their existing settings and remote-access defaults.
 
 **Activation is currently unavailable.** The host controller rejects guest start after input validation and before filesystem access, Tart invocation, SSH, or status transitions. No environment flag or renderer option bypasses this gate. The lifecycle sequence below describes the reserved implementation, not an enabled journey. Replace the gate only after protected host enrollment, private inference transport and owner-bound grants, preboot provisioning, and live publisher attestation have passing integration evidence. SSH shell environment and configuration-based health alone cannot authorize activation.
 

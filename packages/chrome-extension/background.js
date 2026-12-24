@@ -105,7 +105,9 @@ async function handleCommand(message) {
   if (message.type === 'ready' && keys(message, ['type', 'expectedVersion']) &&
       typeof message.expectedVersion === 'string' && /^\d+(\.\d+){2,3}$/.test(message.expectedVersion)) {
     if (chrome.runtime.getManifest().version !== message.expectedVersion) {
-      await detach(false); chrome.runtime.reload(); return;
+      await detach(false);
+      await backend.handOverAgentTabs().catch(() => undefined);
+      chrome.runtime.reload(); return;
     }
     connected = true;
     lastError = '';

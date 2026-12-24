@@ -8,7 +8,7 @@ $defs:
       action:
         type: string
         const: disable_anywhere_access
-        description: Disable Anywhere Access for the current signed-in desktop user.
+        description: Disable Remote Control for the current signed-in desktop user.
   P1SystemDisableAnywhereAccessOutput:
     type: object
     required:

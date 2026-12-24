@@ -983,7 +983,7 @@ const buildErrorHtml = (
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>${escapeHtml(content.title)} · Aglit Anywhere Access</title>
+    <title>${escapeHtml(content.title)} · Aglit Remote Control</title>
     <style>
       :root { color-scheme: dark; }
       body {
@@ -3819,7 +3819,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
           code: 'tunnel_unreachable',
           title: 'Connecting to desktop agent…',
           message: 'We couldn’t reach the remote tunnel for this agent.',
-          hint: 'Confirm the Aglit desktop app is running and that Anywhere Access is enabled, then retry.',
+          hint: 'Confirm the Aglit desktop app is running and that Remote Control is enabled, then retry.',
           actions: [{ label: 'Retry', href: c.req.url, primary: true }],
         },
         nonce

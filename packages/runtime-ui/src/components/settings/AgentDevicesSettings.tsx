@@ -209,7 +209,7 @@ export function AgentDevicesSettings({ employeeId }: { employeeId: string }) {
   return <div className="space-y-4 rounded-2xl border border-neutral-200 bg-white p-4 text-xs text-neutral-800 sm:p-5">
     <div>
       <h3 className="font-semibold text-neutral-950">Devices</h3>
-      <p className="mt-2 leading-5 text-neutral-500">Connect a phone by USB and approve its trust request, or select an existing iOS simulator or connected Android emulator on this computer’s original host. For another device, register its open control window below. Registered devices are available in the chat’s device menu and Anywhere Access. Start offline simulators on their host before viewing them.</p>
+      <p className="mt-2 leading-5 text-neutral-500">Connect a phone by USB and approve its trust request, or select an existing iOS simulator or connected Android emulator on this computer’s original host. For another device, register its open control window below. Registered devices are available in the chat’s device menu and Remote Control. Start offline simulators on their host before viewing them.</p>
     </div>
     {error && <p role="alert" className="text-amber-800">{error}</p>}
     {notice && <p role="status" className="text-neutral-600">{notice}</p>}

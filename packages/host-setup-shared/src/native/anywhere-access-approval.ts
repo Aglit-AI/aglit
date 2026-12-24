@@ -2,12 +2,12 @@ import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto
 
 export const ANYWHERE_ACCESS_APPROVAL_HEADER = 'x-aglit-local-settings-approval';
 export function anywhereAccessChange(value: unknown): string {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('Invalid Anywhere Access change');
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('Invalid Remote Control change');
   const body = value as Record<string, unknown>;
   if (Object.keys(body).some(key => !['enableAnywhereAccess', 'requireTwoFactor'].includes(key)) ||
     typeof body.enableAnywhereAccess !== 'boolean' ||
     body.requireTwoFactor !== undefined && body.requireTwoFactor !== true)
-    throw Error('Invalid Anywhere Access change');
+    throw Error('Invalid Remote Control change');
   return JSON.stringify([body.enableAnywhereAccess, body.requireTwoFactor ?? null]);
 }
 const mac = (secret: string, record: string) => createHmac('sha256', secret)
@@ -39,6 +39,6 @@ export function forwardAnywhereAccessApproval(hostSecret: string, guestSecret: s
 export function verifyAnywhereAccessApproval(secret: string, body: unknown, header: unknown) {
   const approval = readAnywhereAccessApproval(secret, header);
   if (approval.bodyHash !== createHash('sha256').update(anywhereAccessChange(body)).digest('hex'))
-    throw Error('Anywhere Access change does not match OS approval');
+    throw Error('Remote Control change does not match OS approval');
   return approval;
 }

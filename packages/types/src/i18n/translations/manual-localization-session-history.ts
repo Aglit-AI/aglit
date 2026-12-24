@@ -10,7 +10,7 @@ export const manualLocalizationSessionHistory = {
           dependencies: {
             chrome: 'Chrome',
             containers: '容器',
-            anywhereAccess: 'Anywhere Access',
+            anywhereAccess: 'Remote Control',
             mediaTools: '媒体工具',
             python: 'Python',
             speechRecognition: '语音识别',
@@ -103,7 +103,7 @@ export const manualLocalizationSessionHistory = {
           dependencies: {
             chrome: 'Chrome',
             containers: 'コンテナ',
-            anywhereAccess: 'Anywhere Access',
+            anywhereAccess: 'Remote Control',
             mediaTools: 'メディアツール',
             python: 'Python',
             speechRecognition: '音声認識',
@@ -198,7 +198,7 @@ export const manualLocalizationSessionHistory = {
           dependencies: {
             chrome: 'Chrome',
             containers: '컨테이너',
-            anywhereAccess: 'Anywhere Access',
+            anywhereAccess: 'Remote Control',
             mediaTools: '미디어 도구',
             python: 'Python',
             speechRecognition: '음성 인식',
@@ -291,7 +291,7 @@ export const manualLocalizationSessionHistory = {
           dependencies: {
             chrome: 'Chrome',
             containers: 'कंटेनर',
-            anywhereAccess: 'Anywhere Access',
+            anywhereAccess: 'Remote Control',
             mediaTools: 'मीडिया टूल्स',
             python: 'Python',
             speechRecognition: 'वॉइस रिकग्निशन',
@@ -385,7 +385,7 @@ export const manualLocalizationSessionHistory = {
           dependencies: {
             chrome: 'Chrome',
             containers: 'contenedores',
-            anywhereAccess: 'Anywhere Access',
+            anywhereAccess: 'Remote Control',
             mediaTools: 'herramientas multimedia',
             python: 'Python',
             speechRecognition: 'reconocimiento de voz',
@@ -485,7 +485,7 @@ export const manualLocalizationSessionHistory = {
           dependencies: {
             chrome: 'Chrome',
             containers: 'conteneurs',
-            anywhereAccess: 'Anywhere Access',
+            anywhereAccess: 'Remote Control',
             mediaTools: 'outils multimédia',
             python: 'Python',
             speechRecognition: 'reconnaissance vocale',
@@ -584,7 +584,7 @@ export const manualLocalizationSessionHistory = {
           dependencies: {
             chrome: 'Chrome',
             containers: 'Container',
-            anywhereAccess: 'Anywhere Access',
+            anywhereAccess: 'Remote Control',
             mediaTools: 'Medien-Tools',
             python: 'Python',
             speechRecognition: 'Spracherkennung',
@@ -683,7 +683,7 @@ export const manualLocalizationSessionHistory = {
           dependencies: {
             chrome: 'Chrome',
             containers: 'container',
-            anywhereAccess: 'Anywhere Access',
+            anywhereAccess: 'Remote Control',
             mediaTools: 'strumenti multimediali',
             python: 'Python',
             speechRecognition: 'riconoscimento vocale',
@@ -782,7 +782,7 @@ export const manualLocalizationSessionHistory = {
           dependencies: {
             chrome: 'Chrome',
             containers: 'contêineres',
-            anywhereAccess: 'Anywhere Access',
+            anywhereAccess: 'Remote Control',
             mediaTools: 'ferramentas de mídia',
             python: 'Python',
             speechRecognition: 'reconhecimento de fala',
@@ -880,7 +880,7 @@ export const manualLocalizationSessionHistory = {
           dependencies: {
             chrome: 'Chrome',
             containers: 'контейнеры',
-            anywhereAccess: 'Anywhere Access',
+            anywhereAccess: 'Remote Control',
             mediaTools: 'медиа-инструменты',
             python: 'Python',
             speechRecognition: 'распознавание речи',
@@ -978,7 +978,7 @@ export const manualLocalizationSessionHistory = {
           dependencies: {
             chrome: 'Chrome',
             containers: 'kontenery',
-            anywhereAccess: 'Anywhere Access',
+            anywhereAccess: 'Remote Control',
             mediaTools: 'narzędzia multimedialne',
             python: 'Python',
             speechRecognition: 'rozpoznawanie mowy',
@@ -1073,7 +1073,7 @@ export const manualLocalizationSessionHistory = {
           dependencies: {
             chrome: 'Chrome',
             containers: 'containers',
-            anywhereAccess: 'Anywhere Access',
+            anywhereAccess: 'Remote Control',
             mediaTools: 'mediatools',
             python: 'Python',
             speechRecognition: 'spraakherkenning',
@@ -1169,7 +1169,7 @@ export const manualLocalizationSessionHistory = {
           dependencies: {
             chrome: 'Chrome',
             containers: '容器',
-            anywhereAccess: 'Anywhere Access',
+            anywhereAccess: 'Remote Control',
             mediaTools: '媒體工具',
             python: 'Python',
             speechRecognition: '語音識別',

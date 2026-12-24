@@ -182,7 +182,7 @@ async function setupGuestAccount(configFile, id, values, log) {
   // Aglit always runs with Anywhere Access; the host's custody enables it for its own VM.
   if (state.enabled !== true) {
     state = await guest('enable-access');
-    log('Enabled Anywhere Access in the VM from this host.');
+    log('Enabled Remote Control in the VM from this host.');
   }
   const deadline = Date.now() + 90_000;
   while (state.connected !== true && Date.now() < deadline) {
@@ -203,7 +203,7 @@ async function setupGuestAccount(configFile, id, values, log) {
     throw Object.assign(Error(`Guest setup is incomplete. ${reason} Run aglit vm ${id} init on this host to repair it.`), { controlsIncomplete: true });
   }
   if (values['anywhere-access'] && !(state.enabled && state.connected && state.deviceId))
-    throw Error(`Anywhere Access is unconfirmed. Run aglit vm ${id} init on this host to recheck.`);
+    throw Error(`Remote Control is unconfirmed. Run aglit vm ${id} init on this host to recheck.`);
   return { email: state.email, deviceId: state.deviceId ?? null, anywhereAccess: state.enabled === true ? (state.connected === true ? 'connected' : 'connecting') : 'off',
     teamId: state.teamId ?? null, permissions: granted ? 'granted' : 'missing', browserExtension: browser.connected === true ? 'connected' : 'not-connected' };
 }
@@ -404,7 +404,7 @@ async function runVm(arguments_, values, installation, interactive) {
       if (status.disk) process.stdout.write('Virtual disk: ' + status.disk.diskGB + ' GB' +
         (status.disk.pendingDiskGB ? ' (' + status.disk.pendingDiskGB + ' GB pending)' : '') + '.\n');
       if (status.reason) process.stdout.write(status.reason + '\n');
-      if (status.guest) process.stdout.write((status.guest.reason ?? ('Guest reports Anywhere Access ' +
+      if (status.guest) process.stdout.write((status.guest.reason ?? ('Guest reports Remote Control ' +
         (status.guest.connected === true ? 'connected' : status.guest.connected === false ? 'disconnected' : 'unknown') + '.')) + '\n');
     }
     return;
@@ -468,7 +468,7 @@ async function runVm(arguments_, values, installation, interactive) {
   else {
     process.stdout.write(result.name + ' (' + result.id + ') is ' + result.status + '.\n');
     if (result.guest) process.stdout.write(result.guest.email
-      ? `Signed in as ${result.guest.email}. Anywhere Access: ${result.guest.anywhereAccess}. Permissions: ${result.guest.permissions}. Chrome extension: ${result.guest.browserExtension}.\n`
+      ? `Signed in as ${result.guest.email}. Remote Control: ${result.guest.anywhereAccess}. Permissions: ${result.guest.permissions}. Chrome extension: ${result.guest.browserExtension}.\n`
       : `${result.guest.reason} Run ${result.guest.nextAction} to finish setup from this host.\n`);
   }
 }

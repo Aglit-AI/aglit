@@ -7,7 +7,7 @@ tags: [screen, remote, desktop]
 
 Opening a computer shows its screen. You can click, type, and scroll as if you were sitting there. That picture comes from the Computer Use app on that machine. The Console and the phone are the windows. They are not a second copy of the desktop.
 
-Remote use works when [Anywhere Access](anywhere-access.md) is on for that installation, you are signed in, and your keys match that computer. The person at the computer turns the switch on. A remote viewer cannot turn it on for them.
+Remote use works when [Remote Control](anywhere-access.md) is on for that installation, you are signed in, and your keys match that computer. The person at the computer turns the switch on. A remote viewer cannot turn it on for them.
 
 ```mermaid
 flowchart LR
@@ -22,5 +22,5 @@ Touch, a trackpad, and a mouse all have to work on these shared screens. A wide 
 ## Related
 
 - [Computer Use](computer-use.md)
-- [Anywhere Access](anywhere-access.md)
+- [Remote Control](anywhere-access.md)
 - [Mobile](mobile.md)

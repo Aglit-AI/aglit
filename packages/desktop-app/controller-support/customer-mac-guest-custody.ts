@@ -979,7 +979,7 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
       throw new Error('Original factory desktop must be reverified before activation');
     await this.verifyPublisher(true);
     const result = await dialog.showMessageBox({ type: 'question', buttons: ['Cancel', 'Finish setup'], defaultId: 0, cancelId: 0,
-      message: 'Set up Aglit inside your mini computer?', detail: `Install the verified Aglit app into ${enrollment.options.vmId}. Any selected AI accounts are copied only after a separate confirmation. Anywhere Access stays off. This grants no control of your physical Mac.` });
+      message: 'Set up Aglit inside your mini computer?', detail: `Install the verified Aglit app into ${enrollment.options.vmId}. Any selected AI accounts are copied only after a separate confirmation. Remote Control stays off. This grants no control of your physical Mac.` });
     await this.assertLive(enrollment);
     if (enrollment.factoryProvenance && await this.factory.runtimeHandoff() !== this.factoryIssued?.runtime)
       throw new Error('Original factory desktop changed during confirmation');

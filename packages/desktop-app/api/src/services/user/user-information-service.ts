@@ -492,7 +492,7 @@ export class UserInformationService {
       const user = await this.storage.get<User>('users', userId);
       return user?.enableAnywhereAccess === true;
     } catch (error) {
-      console.error('❌ [UserInformationService] Failed to check anywhere access:', error);
+      console.error('❌ [UserInformationService] Failed to check Remote Control:', error);
       return false;
     }
   }

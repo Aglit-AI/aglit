@@ -2,7 +2,7 @@
 
 From the monorepo root, use `scripts/vm/linux/preview.py` with QEMU, Python 3.9+
 and the repository's installed esbuild. This is a local development preview.
-It is independent of the Desktop catalog, account enrollment and Anywhere Access.
+It is independent of the Desktop catalog, account enrollment and Remote Control.
 
 For an interactive desktop, double-click [Open Aglit Linux.command](Open%20Aglit%20Linux.command)
 in Finder. The first run builds the image if absent. Shut down from XFCE or use

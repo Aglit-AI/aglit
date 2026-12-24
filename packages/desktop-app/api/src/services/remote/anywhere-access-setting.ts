@@ -32,7 +32,7 @@ export async function requireAnywhereAccessOwner(
 export async function changeAnywhereAccessSetting(body: unknown, deps: AnywhereAccessSettingDependencies) {
   if (!body || typeof body !== 'object' || Array.isArray(body) ||
       Object.keys(body).some(key => key !== 'enableAnywhereAccess' && key !== 'requireTwoFactor'))
-    throw new AnywhereAccessSettingError(400, 'Unknown Anywhere Access setting');
+    throw new AnywhereAccessSettingError(400, 'Unknown Remote Control setting');
   const { enableAnywhereAccess, requireTwoFactor } = body as Record<string, unknown>;
   if (typeof enableAnywhereAccess !== 'boolean')
     throw new AnywhereAccessSettingError(400, 'Invalid enableAnywhereAccess. Must be a boolean');
@@ -42,6 +42,6 @@ export async function changeAnywhereAccessSetting(body: unknown, deps: AnywhereA
   await deps.beforeApply?.({ userId: account.userId, deviceId });
   if (deviceId !== undefined && enableAnywhereAccess) await deps.rememberOwner({ userId: account.userId, deviceId });
   const result = await deps.apply(account.userId, enableAnywhereAccess, requireTwoFactor as true | undefined);
-  return { success: true as const, message: 'Anywhere access setting updated successfully',
+  return { success: true as const, message: 'Remote Control setting updated successfully',
     enableAnywhereAccess, publicUrl: result.publicUrl, requireTwoFactor: result.requireTwoFactor };
 }

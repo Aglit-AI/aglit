@@ -21,6 +21,13 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 // top reports and recycle through the same warm flip above a ceiling.
 const MEMORY_CEILING_MB = Number(process.env.AGLIT_DEV_WEB_MAX_MB) || 1800;
 const MEMORY_CHECK_MS = 2 * 60_000;
+// A backend never unloads a surface: closed Vite graphs stay pinned. A surface with
+// no connection for this long is left out of the next backend, and starts again on
+// demand like any surface that was never opened.
+const SURFACE_IDLE_MS = 30 * 60_000;
+// Loaded surfaces that no client holds open or has used within the idle time.
+const idleSurfaces = (used, now, idleMs = SURFACE_IDLE_MS) => [...used]
+  .filter(([, use]) => !use.open && now - use.lastUsedAt >= idleMs).map(([surface]) => surface);
 const parseTopMemory = value => {
   const match = /^([\d.]+)([BKMG])/.exec(String(value || '').trim());
   if (!match) return undefined;
@@ -40,7 +47,7 @@ const footprintMb = pid => new Promise(resolve => {
 
 async function supervise({script, startupWaitMs = 12_000, warmDeadlineMs = 4 * 60_000}) {
   const alive = new Set();
-  const used = new Set();
+  const used = new Map();
   let current;
   let replacing;
   let recovering;
@@ -162,7 +169,11 @@ async function supervise({script, startupWaitMs = 12_000, warmDeadlineMs = 4 * 6
   const listeners = await Promise.all(SURFACES.map(([surface, port]) => new Promise((resolve, reject) => {
     const server = net.createServer({pauseOnConnect: true}, async socket => {
       socket.on('error', () => socket.destroy());
-      used.add(surface);
+      const use = used.get(surface) ?? {open: 0};
+      used.set(surface, use);
+      use.open++;
+      use.lastUsedAt = Date.now();
+      socket.once('close', () => {use.open--; use.lastUsedAt = Date.now();});
       const backend = await waitForCurrent(startupWaitMs);
       if (socket.destroyed) return;
       if (!backend || backend.exited) {unavailable(socket); return;}
@@ -211,10 +222,16 @@ async function supervise({script, startupWaitMs = 12_000, warmDeadlineMs = 4 * 6
     const backend = current;
     if (backend !== judged) {judged = backend; judgedSince = Date.now(); return;}
     if (!backend || replacing || stopping || Date.now() - judgedSince < 20 * 60_000) return;
+    const idle = idleSurfaces(used, Date.now());
+    if (idle.length) {
+      for (const surface of idle) used.delete(surface);
+      void replace(`releasing unused surfaces: ${idle.join(', ')}`);
+      return;
+    }
     const megabytes = await footprintMb(backend.child.pid);
     if (megabytes === undefined || megabytes < MEMORY_CEILING_MB || backend !== current || replacing) return;
     void replace(`memory ceiling (${Math.round(megabytes)} MB > ${MEMORY_CEILING_MB} MB)`);
   }, MEMORY_CHECK_MS).unref();
 }
 
-module.exports = {supervise, parseTopMemory};
+module.exports = {supervise, parseTopMemory, idleSurfaces};

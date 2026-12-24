@@ -1,0 +1,13 @@
+#!/bin/busybox sh
+set -e
+/bin/busybox --install -s /bin
+export PATH=/bin:/usr/bin
+mount -t devtmpfs devtmpfs /dev
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+ip link set lo up
+ip addr add 127.0.0.1/8 dev lo || true
+ip addr
+chmod 600 /dev/hvc0 /dev/console
+stty raw -echo < /dev/hvc0
+exec node /bridge.mjs guest </dev/hvc0 >/dev/hvc0 2>&1

@@ -27,14 +27,16 @@ async function treeFootprintMb(root) {
   return total;
 }
 
-// Supervise only the Metro child owned by the isolated Dev launcher.
-function superviseDevelopmentMetro(child, metroOrigin) {
+// Supervise only the Metro child owned by the isolated Dev launcher, on the private
+// port it was started with. Requests made here never count as client use.
+function superviseDevelopmentMetro(child, metroOrigin, port) {
+  const loopbackOrigin = `http://127.0.0.1:${port}`;
   const shutdown = new AbortController();
   const startedAt = Date.now();
   const origin = new URL(metroOrigin);
   let verifiedProjectRoot;
   let checking = false, failures = 0, restarting = false;
-  let warming = false, warmedSignedIOS = false, warmedLegacyIOS = false, nextWarmAt = 0;
+  let warming = false, warmed = false, nextWarmAt = 0;
   let forceStop, nextMemoryCheckAt = Date.now() + MEMORY_CHECK_MS;
   const recycle = reason => {
     restarting = true;
@@ -47,11 +49,11 @@ function superviseDevelopmentMetro(child, metroOrigin) {
   const signal = timeout => AbortSignal.any([shutdown.signal, AbortSignal.timeout(timeout)]);
 
   async function warmBundle() {
-    if (warming || warmedSignedIOS && warmedLegacyIOS || shutdown.signal.aborted || Date.now() < nextWarmAt) return;
+    if (warming || warmed || shutdown.signal.aborted || Date.now() < nextWarmAt) return;
     warming = true;
     const started = Date.now();
     try {
-      const manifest = await fetch('http://127.0.0.1:57882/', {
+      const manifest = await fetch(`${loopbackOrigin}/`, {
         headers: {'expo-platform': 'ios', accept: 'application/expo+json,application/json'},
         signal: signal(15000),
       });
@@ -59,32 +61,20 @@ function superviseDevelopmentMetro(child, metroOrigin) {
       const value = await manifest.json();
       const url = new URL(value.launchAsset?.url);
       if (url.origin !== origin.origin || !url.pathname.endsWith('.bundle')) throw Error('Unexpected development bundle');
-      const warm = async (target, variant) => {
-        const loopback = new URL('http://127.0.0.1:57882');
-        loopback.pathname = target.pathname;
-        loopback.search = target.search;
-        const bundle = await fetch(loopback, {
-          headers: {accept: 'application/javascript'}, signal: signal(300000),
-        });
-        if (!bundle.ok || !bundle.body) throw Error('Bundle unavailable');
-        let bytes = 0;
-        for await (const chunk of bundle.body) bytes += chunk.byteLength;
-        if (!bytes) throw Error('Empty development bundle');
-        console.info(`Dev Metro ${variant} bundle ready: ${bytes} bytes in ${Date.now() - started} ms`);
-      };
-      if (!warmedSignedIOS) {
-        // Match the signed native loader's complete, non-HMR launch bundle.
-        const signed = new URL(url);
-        const flags = {lazy: 'false', dev: 'false', hot: 'false', modulesOnly: 'false', runModule: 'true'};
-        for (const key of Object.keys(flags)) signed.searchParams.delete(key);
-        for (const [key, value] of Object.entries(flags)) signed.searchParams.append(key, value);
-        await warm(signed, 'signed iOS');
-        warmedSignedIOS = true;
-      }
-      if (!warmedLegacyIOS) {
-        await warm(url, 'legacy iOS');
-        warmedLegacyIOS = true;
-      }
+      // Match the signed native loader's complete, non-HMR launch bundle. Any other
+      // variant is a second full module graph, so it is built only when requested.
+      const flags = {lazy: 'false', dev: 'false', hot: 'false', modulesOnly: 'false', runModule: 'true'};
+      for (const key of Object.keys(flags)) url.searchParams.delete(key);
+      for (const [key, value] of Object.entries(flags)) url.searchParams.append(key, value);
+      const bundle = await fetch(loopbackOrigin + url.pathname + url.search, {
+        headers: {accept: 'application/javascript'}, signal: signal(300000),
+      });
+      if (!bundle.ok || !bundle.body) throw Error('Bundle unavailable');
+      let bytes = 0;
+      for await (const chunk of bundle.body) bytes += chunk.byteLength;
+      if (!bytes) throw Error('Empty development bundle');
+      warmed = true;
+      console.info(`Dev Metro signed iOS bundle ready: ${bytes} bytes in ${Date.now() - started} ms`);
     } catch (error) {
       if (!shutdown.signal.aborted) {
         nextWarmAt = Date.now() + 60000;
@@ -100,7 +90,7 @@ function superviseDevelopmentMetro(child, metroOrigin) {
       // The native compatibility proof reads its source inputs twice on each GET.
       // Establish the packager identity once, then check the same Metro status
       // middleware by its project-root header without allocating those buffers.
-      const response = await fetch('http://127.0.0.1:57882/status', {
+      const response = await fetch(`${loopbackOrigin}/status`, {
         method: verifiedProjectRoot ? 'HEAD' : 'GET', signal: signal(15000),
       });
       if (!response.ok) throw Error('Metro not ready');

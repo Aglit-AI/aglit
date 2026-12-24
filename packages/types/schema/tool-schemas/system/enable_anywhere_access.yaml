@@ -8,7 +8,7 @@ $defs:
       action:
         type: string
         const: enable_anywhere_access
-        description: Enable Anywhere Access for the current signed-in desktop user.
+        description: Enable Remote Control for the current signed-in desktop user.
   P1SystemEnableAnywhereAccessOutput:
     type: object
     required:

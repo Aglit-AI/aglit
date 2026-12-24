@@ -470,12 +470,12 @@ function reportInstallIssue(stage, error) {
     VERSION: 'Update Desktop and the CLI before retrying setup.',
     SERVER: 'Check the account server and sign-in provider, then retry setup.',
     SIGNIN: 'Retry setup interactively and complete sign-in with the intended account.',
-    ACCESS: 'Check Anywhere Access and any pending local approvals, then resume setup.',
+    ACCESS: 'Check Remote Control and any pending local approvals, then resume setup.',
     PERMISSIONS: 'Review screen capture and control permissions in system settings, then resume setup.',
     SETTINGS: 'Check your computer name and sign-in, then retry setup.',
     MODEL: 'Check connected accounts with the models list command or defer model setup.',
     TEAM: 'Check your team membership and retry setup.',
-    SSH: 'Check Anywhere Access and SSH status before retrying setup.',
+    SSH: 'Check Remote Control and SSH status before retrying setup.',
     BROWSER: 'Check Chrome and the browser extension, then retry browser setup.',
     VERIFY: 'Check Desktop status and permissions, then resume setup.',
   };
@@ -486,6 +486,9 @@ function reportInstallIssue(stage, error) {
     outcome = 'DISK'; hint = 'Free disk space and retry.';
   } else if (['EACCES', 'EPERM'].includes(error.code)) {
     outcome = 'DENIED'; hint = 'Check folder permissions and retry as your regular user.';
+  } else if (/^(Timed out waiting for the “[^”]+” window|Touch ID for “[^”]+” was not confirmed)/.test(error.message || '')) {
+    // Named approval-window errors carry no account, code or token; show them instead of the stage hint.
+    outcome = 'TIMEOUT'; hint = error.message;
   } else if (error.name === 'TimeoutError' || error.code === 'ETIMEDOUT' || error.message === 'Sign-in timed out. Run aglit init to resume.') {
     outcome = 'TIMEOUT';
   } else if (error.message === 'fetch failed' || error.message === 'terminated') {

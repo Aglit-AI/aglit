@@ -2878,7 +2878,7 @@ import { loadTeamEdition } from "../api/src/edition/load";
 import { startRemoteWebhookServer } from "../api/src/remote-webhook-server";
 import { StreamStateRepository } from "../api/src/runtime/desktop-streams";
 import { SubscriptionProxyService as SubscriptionService } from "../api/src/services/subscription/subscription-proxy-service";
-import { SystemSettingsService } from "../api/src/services/system-settings-service";
+import { onIncomingControlDisabled, SystemSettingsService } from "../api/src/services/system-settings-service";
 import { TaskExecutionService } from "../api/src/services/task/task-execution-service";
 import { TaskService } from "../api/src/services/task/task-service";
 import { TerminalService } from "../api/src/services/core/terminal/terminal-automation-service";
@@ -4377,6 +4377,17 @@ const remoteDesktopWebRtcRequestForwarder = createRemoteDesktopWebRtcRequestForw
   },
 });
 remoteDesktopWebRtcRequestForwarder.start();
+onIncomingControlDisabled(() => {
+  // Removing session metadata cannot disconnect an established peer-to-peer stream.
+  remoteDesktopWebRtcRequestForwarder.stop();
+  for (const host of collectRemoteDesktopHostWindows()) {
+    try {
+      if (host === remoteDesktopHostWindow && host !== mainWindow) host.destroy();
+      else host.webContents.reloadIgnoringCache();
+    } catch (error) { console.warn('[RemoteDesktopWebRtc] Host teardown failed', error); }
+  }
+  remoteDesktopWebRtcRequestForwarder.start();
+});
 let servicesInitialized = false;
 let supervisedGenerationKeepAliveInterval: NodeJS.Timeout | null = null;
 
@@ -5447,7 +5458,7 @@ const refreshComputerUseTrayMenu = () => {
   const environment = getTrayEnvironment();
   const control = (body: Record<string, string>) => executeComputerUseControl({
     method: 'POST', path: COMPUTER_USE_CONTROL_PATH, body,
-  });
+  }, new AbortController().signal);
   const run = (action: () => Promise<unknown>, errorMessage: string) => {
     void action().catch(() => showTrayNotification('Aglit', errorMessage));
   };
@@ -5472,7 +5483,7 @@ const refreshComputerUseTrayMenu = () => {
     if (statusTray !== tray) return;
     const actions = {
       openConsole: () => run(() => control({ action: 'open-web', environment: environment ?? 'production' }),
-        'Could not open Console. Check your sign-in and Anywhere Access settings.'),
+        'Could not open Console. Check your sign-in and Remote Control settings.'),
       signIn: () => run(async () => {
         const result = await control({ action: 'login' }) as { opened?: boolean };
         if (result.opened === false) throw new Error('Sign-in browser did not open');
@@ -5481,18 +5492,20 @@ const refreshComputerUseTrayMenu = () => {
         'Could not open control repair in Terminal. Run init --repair with the CLI for this installation.'),
       finishSetup: () => run(() => openComputerUseSetupTerminal(environment ?? 'production'),
         'Could not open setup in Terminal. Run aglit init for this installation.'),
-      setAnywhereAccess: (enabled: boolean) => run(async () => {
+      setLocalPreference: (setting: 'remote-control' | 'project-sync', enabled: boolean) => run(async () => {
         if (changingTrayAccess) return;
         changingTrayAccess = true;
         try {
           configureComputerUseTray(tray, environment, actions, state, true);
-          await control({ action: enabled ? 'enable' : 'disable' });
+          await control(setting === 'project-sync'
+            ? { action: 'project-sync', enabled: String(enabled) }
+            : { action: enabled ? 'enable' : 'disable' });
         } finally {
           changingTrayAccess = false;
           await computerUseTrayRefresh;
           await refreshStatusTrayMenu();
         }
-      }, 'Could not change Anywhere Access. Check your sign-in and computer permissions.'),
+      }, 'Could not change this setting. Check local approval and sign-in.'),
       restartForUpdate: () => run(async () => {
         const result = await control({ action: 'update-prepare' }) as { busy?: boolean; busyReason?: string };
         if (result.busy) showTrayNotification('Aglit', `The update waits for ${result.busyReason || 'running work'}.`);
@@ -8544,7 +8557,7 @@ async function initializeServices() {
             ...desktopWindowOrigins,
             `http://localhost:${desktopAppPort}`,
             'http://localhost:5174', // Explicit fallback for desktop app
-            `http://localhost:${webAppPort}`, // Web app (Anywhere Access iframe)
+            `http://localhost:${webAppPort}`, // Web app (Remote Control iframe)
             'http://localhost:6173', // Explicit fallback for web app
             'http://localhost:5173', // Landing page
             'http://localhost:3000',

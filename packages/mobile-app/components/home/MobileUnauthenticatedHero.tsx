@@ -143,7 +143,7 @@ export function MobileUnauthenticatedHero({
         ) : null}
         <Text style={styles.heroSubtitle}>{subtitle}</Text>
         {requirementNote ? <Text style={styles.requirementNote}>{requirementNote}</Text> : null}
-        {onViewPlans ? <TouchableOpacity accessibilityRole="button" onPress={onViewPlans} style={{ alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center' }}><Text style={styles.legalLink}>View Anywhere Access plans</Text></TouchableOpacity> : null}
+        {onViewPlans ? <TouchableOpacity accessibilityRole="button" onPress={onViewPlans} style={{ alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center' }}><Text style={styles.legalLink}>View Remote Control plans</Text></TouchableOpacity> : null}
 
         {authError ? <Text style={styles.errorText}>{authError}</Text> : null}
 

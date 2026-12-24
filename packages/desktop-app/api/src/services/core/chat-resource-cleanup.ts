@@ -7,6 +7,10 @@ const bindings = new Map<string, Binding>();
 const key = (kind: ChatResourceKind, id: string) => JSON.stringify([kind, id]);
 let timer: NodeJS.Timeout | undefined;
 let running = false;
+// When a retained resource was last examined. A pass examines a bounded number, so take the
+// ones examined longest ago first; always starting from the oldest let a full set of
+// protected resources keep every newer one from ever being examined.
+const examinedAt = new Map<string, number>();
 
 /** Persisted IDs never authorize closure. The owning service must revalidate its
  * live object, pending work, human viewers and handoffs immediately before release. */
@@ -20,8 +24,10 @@ export function bindChatResourceCleanup(kind: ChatResourceKind, id: string,
 }
 export function unbindChatResourceCleanup(kind: ChatResourceKind, id: string, owner: ChatResourceOwner): void {
   const identity = key(kind, id), binding = bindings.get(identity);
-  if (binding?.owner.employeeId === owner.employeeId && binding.owner.sessionId === owner.sessionId)
+  if (binding?.owner.employeeId === owner.employeeId && binding.owner.sessionId === owner.sessionId) {
     bindings.delete(identity);
+    examinedAt.delete(identity);
+  }
   if (!bindings.size && timer) { clearInterval(timer); timer = undefined; }
 }
 
@@ -61,12 +67,14 @@ export async function cleanupChatResources(options: {
       memoryMeasurement: 'Observed main-process RSS decrease only; child-process memory is not measured. Concurrent work may affect this value.' };
     const limit = Math.max(1, Math.min(50, options.maxResources ?? 20));
     let attempted = 0;
-    for (const record of records.sort((a, b) => a.lastUsedAt - b.lastUsedAt)) {
+    const examined = (record: ChatResourceRecord) => examinedAt.get(key(record.kind, record.resourceId)) ?? 0;
+    for (const record of records.sort((a, b) => examined(a) - examined(b) || a.lastUsedAt - b.lastUsedAt)) {
       const identity = key(record.kind, record.resourceId), binding = bindings.get(identity);
       if (!binding || binding.owner.employeeId !== record.employeeId || binding.owner.sessionId !== record.sessionId) {
         report.unavailable++; continue;
       }
       if (attempted++ >= limit) break;
+      examinedAt.set(identity, Date.now());
       try {
         if (!await eligible(record, mode) || bindings.get(identity) !== binding) { report.protected++; continue; }
         if (!await binding.closeUnused()) { report.protected++; continue; }

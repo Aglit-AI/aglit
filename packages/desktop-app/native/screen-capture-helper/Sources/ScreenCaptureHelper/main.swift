@@ -3472,7 +3472,7 @@ struct ScreenCaptureHelperMain {
             if CommandLine.arguments.dropFirst().first == "--authenticate-owner" {
                 let arguments = CommandLine.arguments
                 guard arguments.count == 3,
-                      arguments[2].range(of: "^(enable|disable) Anywhere Access( and require security codes| without requiring security codes)?$", options: .regularExpression) != nil else {
+                      arguments[2].range(of: "^(enable|disable) (Anywhere Access|Remote Control)( and require security codes| without requiring security codes)?$", options: .regularExpression) != nil else {
                     exit(1)
                 }
                 // A fresh OS-owned prompt supports Macs without enrolled Touch ID.
@@ -3510,7 +3510,7 @@ struct ScreenCaptureHelperMain {
                 }
                 deadline.resume()
                 DispatchQueue.main.async {
-                    context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: arguments[2]) { verified, failure in
+                    context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: arguments[2].replacingOccurrences(of: "Anywhere Access", with: "Remote Control")) { verified, failure in
                         DispatchQueue.main.async {
                             deadline.cancel()
                             if verified { print("verified") }

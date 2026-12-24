@@ -217,6 +217,11 @@ function createDevicePipelineService(options = {}) {
     const record=repo(id),revision=record.admissionHoldRevision??0;
     if(!Number.isSafeInteger(revision)||revision<0||revision>=Number.MAX_SAFE_INTEGER)throw Error('Invalid admission hold revision');
     if(expected&&(expected.expectedRevision!==revision||expected.expectedHold!==record.admissionHold))throw Object.assign(Error('Repository admission hold changed; refresh before releasing it'),{code:'PIPELINE_CONFLICT'});
+    if(reason===null&&record.admissionHold){
+      // A held repository is not fetched, so its last commit may be weeks old.
+      // Check it on the next tick, and admit nothing until that check succeeds.
+      record.sourceRefreshRequired=true;delete record.lastCheckedAt;
+    }
     if(reason===null)delete record.admissionHold;else record.admissionHold=reason;
     record.admissionHoldRevision=revision+1;record.updatedAt=now();save();return clone(record);
   }
@@ -394,7 +399,7 @@ function createDevicePipelineService(options = {}) {
     if (!commitId(commit)) throw Error('Invalid repository source commit');
     const unclassifiedRemoval=Object.values(state.pipelines).some(value=>value.repositoryId===record.id &&
       value.status==='configuration-error' && !value.removedSourceCommit && !record.pipelineIds.includes(value.id));
-    if (!force && record.sourceCommit===commit && !record.configurationErrors.length && !unclassifiedRemoval) { delete record.lastError; save(); return; }
+    if (!force && record.sourceCommit===commit && !record.configurationErrors.length && !unclassifiedRemoval) { delete record.lastError; delete record.sourceRefreshRequired; save(); return; }
     const definitions=(await discover(record,commit)).filter(value=>!record.selectedConfigPaths||
       record.selectedConfigPaths.some(configPath=>pipelineDefinitionIdentity(record.repositoryUrl,configPath)===
         pipelineDefinitionIdentity(record.repositoryUrl,value.configPath)));
@@ -417,7 +422,7 @@ function createDevicePipelineService(options = {}) {
       delete state.pipelines[current.id].removedSourceCommit;
       delete state.pipelines[current.id].retiredSourceNamespace;
     }
-    record.sourceCommit=commit; record.pipelineIds=definitions.map(value=>value.id); record.updatedAt=now(); record.lastError=undefined;
+    record.sourceCommit=commit; record.pipelineIds=definitions.map(value=>value.id); record.updatedAt=now(); record.lastError=undefined; delete record.sourceRefreshRequired;
     save();
   }
   function validateRepositorySelection(input) {
@@ -614,6 +619,7 @@ function createDevicePipelineService(options = {}) {
     if(value.preparationHold)return wait(value.preparationHold);
     const owner=repo(value.repositoryId);
     if(owner.admissionHold)return wait(owner.admissionHold);
+    if(owner.sourceRefreshRequired)return wait('Checking the newest commit after the admission hold was released');
     if(!value.nodes.some(node=>!node.needs.length&&(node.manualApproval===true||(value.gates[node.key]??node.enabledByDefault)!==false)))
       return wait('All initial Pipeline stages are paused');
     if (options.admissionPolicy) {
@@ -1876,6 +1882,9 @@ function createDevicePipelineService(options = {}) {
       return exclusive(async()=>{
       for(const record of state.controllerDrain?[]:Object.values(state.repositories)){
         if(closed)break;
+        // Nothing can be admitted under a hold, so there is no reason to fetch.
+        // Releasing the hold makes the next tick fetch at once.
+        if(record.admissionHold)continue;
         if(record.lastCheckedAt && Date.now()-Date.parse(record.lastCheckedAt)<30000)continue;
         record.lastCheckedAt=now();
         try{await refresh(record);}catch(error){record.lastError=String(error.message||error).slice(0,1000);save();}

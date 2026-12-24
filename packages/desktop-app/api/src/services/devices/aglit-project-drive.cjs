@@ -317,6 +317,12 @@ class AglitProjectDrive {
     for(const entry of await fs.readdir(this.root,{withFileTypes:true})) {
       if(entry.name.startsWith('.') || ['folder-sync','provider accounts'].includes(entry.name.toLowerCase()) || !entry.isDirectory()&&!entry.isSymbolicLink())continue;
       const visible=path.join(this.root,entry.name);
+      // Never follow an SMB projection during source discovery, even if a
+      // user moved it into the watched folder or the tunnel has gone away.
+      if(process.platform==='win32' && entry.isSymbolicLink()) {
+        const target=await fs.readlink(visible).catch(()=>null);
+        if(!target || target.startsWith('\\\\'))continue;
+      }
       if(compatibility.has(visible)&&entry.isSymbolicLink()) {
         const target=await fs.realpath(visible).catch(error=>{if(error.code==='ENOENT')return null;throw error;});
         if(bindings.some(saved=>saved.owner===owner&&(saved.aliases||[]).includes(visible)&&saved.source===target))continue;

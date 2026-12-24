@@ -528,7 +528,7 @@ export const zh = {
       },
       remoteDevice: {
         title: '批准远程设备',
-        enterCode: '在 {{device}} 上输入此代码以批准 Anywhere Access。',
+        enterCode: '在 {{device}} 上输入此代码以批准 Remote Control。',
         theRemoteDevice: '远程设备',
         userEmail: '用户邮箱',
         device: '设备',

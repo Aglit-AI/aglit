@@ -50,7 +50,7 @@ export const SYSTEM_DEPENDENCY_DEFINITIONS: SystemDependencyDefinition[] = [
   {
     id: 'cloudflared',
     name: 'Cloudflared',
-    description: 'TryCloudflare tunnel support for Anywhere Access and remote chats',
+    description: 'TryCloudflare tunnel support for Remote Control and remote chats',
     checkCommand: 'cloudflared --version',
     installerScript: 'install-cloudflared.js',
     required: true,

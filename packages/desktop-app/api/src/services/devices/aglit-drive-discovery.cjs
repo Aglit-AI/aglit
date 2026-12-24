@@ -17,7 +17,9 @@ function createDriveDiscovery(options = {}) {
  let pending;
  return function setup() {
   if (pending) return pending;
-  const {root, label} = drivePaths(home);
+  const layout = drivePaths(home);
+  const root = platform === 'win32' ? layout.explorerRoot : layout.root;
+  const label = platform === 'win32' ? 'Aglit Drive' : layout.label;
   pending = (async () => {
    if (!['win32','darwin'].includes(platform)) return {status:'skipped',reason:'unsupported-platform'};
    if (!options.home && (platform === 'darwin' && process.getuid?.() === 0 ||
@@ -26,6 +28,12 @@ function createDriveDiscovery(options = {}) {
    // Embedded Darwin runtimes are not necessarily a macOS desktop.
    if (platform === 'darwin' && options.platform === undefined) {
     try { await io.access('/usr/bin/osascript'); } catch { return {status:'skipped',reason:'no-native-desktop'}; }
+   }
+   if (platform === 'win32') {
+    const parent = path.dirname(root);
+    await io.mkdir(parent,{recursive:true,mode:0o700});
+    if ((await io.lstat(parent)).isSymbolicLink() || (await io.realpath(parent)).toLowerCase() !== parent.toLowerCase())
+     throw Error('Original drive parent required');
    }
    await io.mkdir(root,{recursive:true,mode:0o700});
    const stat = await io.lstat(root);

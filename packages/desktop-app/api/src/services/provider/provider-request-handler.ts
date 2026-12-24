@@ -3399,10 +3399,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           if (configuredWorkingDirectory) {
             const resolvedWorkingDirectory = path.resolve(configuredWorkingDirectory);
             sessionConfiguredWorkingDirectory = resolvedWorkingDirectory;
-            // A stale drive letter can block stat for longer than provider startup.
-            // The mount check below verifies ownership before reading a bound drive.
-            const boundDriveRoot = process.platform === 'win32' &&
-              typeof syncedBinding?.groupId === 'string' && /^[D-Z]:\\$/i.test(resolvedWorkingDirectory);
+            // A stale mapped letter, UNC or projection can block even on stat.
+            const boundDriveRoot = process.platform === 'win32' && typeof syncedBinding?.groupId === 'string';
             if (isAppBundleExecutableDirectory(resolvedWorkingDirectory)) {
               console.warn(
                 `[ProviderInvocationRouter] Ignoring app bundle executable directory from session-config workingDirectory: ${resolvedWorkingDirectory}`
@@ -3439,16 +3437,13 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         const groupId = syncedBinding.groupId;
         const directory = sessionConfigWorkingDirectory;
         const directoryRoot = directory ? path.parse(directory).root : undefined;
-        const [windowsServer, windowsShare] = process.platform === 'win32' && directoryRoot
-          ? directoryRoot.toLowerCase().split('\\').filter(Boolean) : [];
-        const legacyWindowsProjectDirectory = windowsShare === groupId.toLowerCase() &&
-          (windowsServer === '127.0.0.1' || /^(?:aglit-project-[a-f0-9]+\.localhost|(?:0{1,4}-){7}0{0,3}1\.ipv6-literal\.net)$/.test(windowsServer ?? ''));
-        // Check both project ownership and a live directory read before reusing a drive.
-        const currentWindowsDrive = directory && process.platform === 'win32' && directory === directoryRoot &&
-          await (await import('../devices/folder-sync-service')).hasCurrentWindowsProjectDrive(storageManager, employeeId, groupId,
-            typeof syncedBinding.teamId === 'string' ? syncedBinding.teamId : undefined, directory);
-        const missingProjectDirectory = !directory || (!currentWindowsDrive && directory === directoryRoot);
-        const needsReopen = legacyWindowsProjectDirectory || missingProjectDirectory || (mountRoot !== undefined &&
+        const savedSubdirectory = typeof syncedBinding.directory === 'string' ? syncedBinding.directory : '';
+        const missingProjectDirectory = process.platform === 'win32'
+          ? !directory || !await (await import('../devices/folder-sync-service')).hasCurrentWindowsProjectDrive(
+              storageManager, employeeId, groupId, typeof syncedBinding.teamId === 'string' ? syncedBinding.teamId : undefined,
+              directory, savedSubdirectory)
+          : !directory || directory === directoryRoot;
+        const needsReopen = missingProjectDirectory || (mountRoot !== undefined &&
           !await Promise.all([fs.promises.stat(mountRoot), fs.promises.stat(path.dirname(mountRoot))])
             .then(([mount, parent]) => mount.dev !== parent.dev, () => false));
         if (needsReopen) {
@@ -3461,13 +3456,15 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               directory: typeof syncedBinding.directory === 'string' ? syncedBinding.directory : '',
             });
             sessionConfigWorkingDirectory = reopened;
-            await patchSessionConfigFile(sessionConfigPath, () => ({ project: reopened, workingDirectory: reopened }));
-            appendSessionProviderDebugLog(sessionPath, 'synced_project_remounted', { previous: savedDirectory });
-            syncedProjectRemountNotice = [
-              'SYNCED PROJECT MOVED:',
-              `The synced project was reopened at ${reopened}.`,
-              'Use the new path for every command and file, including paths remembered from earlier in this chat.',
-            ].join('\n');
+            if (savedDirectory !== reopened) {
+              await patchSessionConfigFile(sessionConfigPath, () => ({ project: reopened, workingDirectory: reopened }));
+              appendSessionProviderDebugLog(sessionPath, 'synced_project_remounted', { previous: savedDirectory });
+              syncedProjectRemountNotice = [
+                'SYNCED PROJECT MOVED:',
+                `The synced project was reopened at ${reopened}.`,
+                'Use the new path for every command and file, including paths remembered from earlier in this chat.',
+              ].join('\n');
+            }
           } catch (error) {
             appendSessionProviderDebugLog(sessionPath, 'synced_project_remount_failed', {
               message: sanitizeProviderErrorDetail(error instanceof Error ? error.message : String(error)),

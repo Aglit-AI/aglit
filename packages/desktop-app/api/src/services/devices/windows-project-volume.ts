@@ -19,14 +19,9 @@ function ipv6LoopbackName(id: number): string {
   return fields.join('-') + '.ipv6-literal.net';
 }
 
-/**
- * Map the project share to a drive letter. `preferred` is the letter this project had
- * before: reusing it keeps a running agent's project path (for example `P:\`) valid
- * across reconnects and app restarts.
- */
-export async function mapWindowsProject(stream: Duplex, share: string, user: string, password: string, preferred?: string) {
+// The worker owns one deviceless, nonpersistent mapping for its tunnel.
+export async function mapWindowsProject(stream: Duplex, share: string, user: string, password: string) {
   if (!/^[a-f0-9-]{36}$/.test(share) || user !== 'projectmember' || !/^[a-f0-9]{64}$/.test(password)) throw Error('Invalid project session');
-  if (preferred !== undefined && !/^[D-Z]:$/.test(preferred)) preferred = undefined;
   if (process.platform !== 'win32') throw Error('Windows SMB mapping required');
   // Windows caches SMB credentials by server name across ports. Use a fresh
   // local name for each tunnel, because the project password changes on reconnect.
@@ -63,32 +58,19 @@ export async function mapWindowsProject(stream: Duplex, share: string, user: str
       "$remote = ([string][char]92) * 2 + $server + [char]92 + $request.share",
       "if (!(Get-Command New-SmbMapping).Parameters.ContainsKey('TcpPort')) { [Console]::WriteLine('PORT_UNSUPPORTED'); exit 1 }",
       "if (Get-SmbMapping -RemotePath $remote -ErrorAction SilentlyContinue) { throw 'Mapping already exists' }",
-      // A killed mount worker leaves its nonpersistent drive in the logon session.
-      // Reclaim only this share's disconnected, private loopback mappings after
-      // their one-use forward has neither a listener nor a remaining connection.
-      "$sharePattern = '^\\\\\\\\(?:aglit-project-[0-9a-f]{16}\\.localhost|(?:0{1,4}-){7}0{0,3}1\\.ipv6-literal\\.net)\\\\' + [regex]::Escape($remote.Split([char]92)[-1]) + '$'",
-      "$stale = @(Get-SmbMapping | Where-Object { [string]$_.Status -eq 'Disconnected' -and !$_.GlobalMapping -and $_.RequirePrivacy -and $_.LocalPath -match '^[D-Z]:$' -and $_.RemotePath -match $sharePattern -and $_.TcpPort -gt 0 })",
-      "if ($stale.Count) {",
-      "  $network = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties()",
-      "  $livePorts = @($network.GetActiveTcpListeners() | ForEach-Object Port) + @($network.GetActiveTcpConnections() | ForEach-Object { $_.LocalEndPoint.Port })",
-      "  foreach ($old in $stale) { if ($livePorts -notcontains $old.TcpPort) { Remove-SmbMapping -RemotePath $old.RemotePath -Confirm:$false -ErrorAction SilentlyContinue } }",
+      "$port = $request.port",
+      "try { New-SmbMapping -RemotePath $remote -UserName $request.user -Password $request.password -TcpPort $port -RequirePrivacy $true -Persistent $false -ErrorAction Stop | Out-Null }",
+      "catch {",
+      "  $native = [regex]::Match($_.FullyQualifiedErrorId, '^Windows System Error ([0-9]{1,6})(?:,|$)')",
+      "  $code = if ($native.Success) { $native.Groups[1].Value } else { '0x{0:X8}' -f $_.Exception.HResult }",
+      "  [Console]::WriteLine('SMB_ERROR:' + $code); exit 1",
       "}",
-      // Disconnected SMB mappings can still reserve a letter absent from GetLogicalDrives.
-      "$used = @([Environment]::GetLogicalDrives()) + @(Get-SmbMapping | Where-Object LocalPath | ForEach-Object { $_.LocalPath + [char]92 })",
-      "$letters = @($request.preferred) + @(90..68 | ForEach-Object { ([char]$_).ToString() + ':' })",
-      "$drive = $null",
-      "foreach ($letter in ($letters | Where-Object { $_ -and $used -notcontains ($_ + [char]92) } | Select-Object -Unique)) {",
-      "  try { New-SmbMapping -LocalPath $letter -RemotePath $remote -UserName $request.user -Password $request.password -TcpPort $request.port -RequirePrivacy $true -Persistent $false -ErrorAction Stop | Out-Null; $drive = $letter; break }",
-      "  catch {",
-      "    $native = [regex]::Match($_.FullyQualifiedErrorId, '^Windows System Error ([0-9]{1,6})(?:,|$)')",
-      // Another process may have claimed the letter after the inventory read.
-      "    if ($native.Success -and $native.Groups[1].Value -eq '85') { continue }",
-      "    $code = if ($native.Success) { $native.Groups[1].Value } else { '0x{0:X8}' -f $_.Exception.HResult }",
-      "    [Console]::WriteLine('SMB_ERROR:' + $code); exit 1",
+      "try { $request=$null; [Console]::WriteLine($remote); [void][Console]::ReadLine() } finally {",
+      "  $owned = @(Get-SmbMapping -RemotePath $remote -ErrorAction SilentlyContinue)",
+      "  if ($owned.Count -eq 1 -and !$owned[0].LocalPath -and !$owned[0].GlobalMapping -and $owned[0].RemotePath -ieq $remote -and $owned[0].TcpPort -eq $port -and $owned[0].RequirePrivacy) {",
+      "    $owned[0] | Remove-SmbMapping -Force -Confirm:$false",
       "  }",
       "}",
-      "if (!$drive) { [Console]::WriteLine('NO_DRIVE'); exit 1 }",
-      "try { $request=$null; [Console]::WriteLine($drive); [void][Console]::ReadLine() } finally { Get-SmbMapping -LocalPath $drive -ErrorAction SilentlyContinue | Where-Object { $_.RemotePath -eq $remote } | Remove-SmbMapping -Force -Confirm:$false }",
     ].join('\n');
     const child = spawn(powershell, ['-NoProfile','-NonInteractive','-Command',command], { windowsHide:true, stdio:['pipe','pipe','pipe'] });
     child.stderr.resume();
@@ -102,18 +84,16 @@ export async function mapWindowsProject(stream: Duplex, share: string, user: str
     try {
       if (stream.destroyed) throw Error('Project stream disconnected');
       const ready = once(reader,'line');
-      // Start with this listener's port. If Windows retained an old mapping after
-      // port reuse, offer a distinct name for every possible project drive (D–Z).
+      const seed = randomBytes(2).readUInt16LE();
       const servers = useLocalhost ? [serverName] :
-        Array.from({ length: 24 }, (_, offset) => ipv6LoopbackName(address.port + offset));
-      child.stdin.write(JSON.stringify({servers,share,port:address.port,user,password,preferred:preferred ?? null})+'\n');
+        Array.from({ length: 24 }, (_, offset) => ipv6LoopbackName(seed + offset));
+      child.stdin.write(JSON.stringify({servers,share,port:address.port,user,password})+'\n');
       const line = await Promise.race([ready.then(([line]) => line), closed.then(() => undefined), deadline]);
       if (line === 'PORT_UNSUPPORTED') throw Error('Opening this project requires the Windows SMB client with alternate TCP port support (Windows 11 24H2 or later).');
-      if (line === 'NO_DRIVE') throw Error('No drive letter is available for the Windows project share');
       const mappingError = /^SMB_ERROR:(\d{1,6}|0x[0-9A-F]{8})$/.exec(line ?? '');
       if (mappingError) throw Error('Windows could not connect the encrypted project share (Windows error ' + mappingError[1] + ')');
-      if (typeof line !== 'string' || !/^[D-Z]:$/.test(line)) throw Error('Windows could not connect the encrypted project share');
-      return {directory:line+'\\',closed,close:end};
+      if (typeof line !== 'string' || !servers.some(name => line === '\\\\' + name + '\\' + share)) throw Error('Windows could not connect the encrypted project share');
+      return {directory:path.win32.resolve(line),closed,close:end};
     } catch (error) { end(); throw error; }
     finally { clearTimeout(timer); reader.close(); }
   } catch (error) { stop(); stream.destroy(); throw error; }

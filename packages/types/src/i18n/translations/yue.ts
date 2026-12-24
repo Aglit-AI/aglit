@@ -528,7 +528,7 @@ export const yue = {
       },
       remoteDevice: {
         title: '批准遠端裝置',
-        enterCode: '喺 {{device}} 度輸入呢個代碼去批准 Anywhere Access。',
+        enterCode: '喺 {{device}} 度輸入呢個代碼去批准 Remote Control。',
         theRemoteDevice: '遠端裝置',
         userEmail: '用戶電郵',
         device: '裝置',

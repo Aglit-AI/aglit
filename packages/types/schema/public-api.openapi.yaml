@@ -652,7 +652,7 @@ paths:
     post:
       operationId: prepare_team_device_enrollment
       summary: Read a bounded candidate roster for local code approval
-      description: Requires authenticated accepted team membership. Returned identifiers and public keys do not grant peer trust. One trusted computer approves the client through Anywhere Access code pairing, then broadcasts signed enrollment using its existing decentralized team keys.
+      description: Requires authenticated accepted team membership. Returned identifiers and public keys do not grant peer trust. One trusted computer approves the client through Remote Control code pairing, then broadcasts signed enrollment using its existing decentralized team keys.
       requestBody:
         required: true
         content:
@@ -2771,7 +2771,7 @@ paths:
       security: [{ sessionCookie: [] }, { bearerAuth: [] }]
       responses:
         '200':
-          description: Authenticated Anywhere Access eligibility under the bundled release policy; paid ownership remains store-verified
+          description: Authenticated Remote Control eligibility under the bundled release policy; paid ownership remains store-verified
           content:
             application/json:
               schema:
@@ -2876,7 +2876,7 @@ paths:
       security: [{ sessionCookie: [] }, { bearerAuth: [] }]
       responses:
         '200':
-          description: Authenticated Anywhere Access eligibility under the bundled release policy; paid ownership remains store-verified
+          description: Authenticated Remote Control eligibility under the bundled release policy; paid ownership remains store-verified
           content:
             application/json:
               schema:

@@ -42,7 +42,7 @@ function parseProjectMounts(mountOutput) {
   const mounts = [];
   for (const line of String(mountOutput).split('\n')) {
     const match = line.match(/^\/\/[^@\s]+@(?:127\.0\.0\.1|aglit-project-[0-9a-f]{16}\.localhost):(\d+)\/\S* on (\/.*\/aglit-smb-[^/\s]+) \(smbfs\b/);
-    if (match) mounts.push({ port: Number(match[1]), directory: match[2] });
+    if (match) mounts.push({ port: Number(match[1]), directory: match[2], target: line.split(' on ')[0] });
   }
   return mounts;
 }
@@ -61,34 +61,31 @@ function forwardIsAlive(port) {
 // smbfs mount outlives the closed SSH forward. macOS then refuses every new mount of
 // that share ("synced project unavailable"). Force-eject only mounts whose forward is
 // gone; a live forward belongs to another running mount worker.
-async function clearStaleProjectMounts(log = message => process.stderr.write(message + '\n')) {
-  if (process.platform !== 'darwin') return [];
+async function projectMountAt(directory) {
   const lister = spawn('/sbin/mount', [], { stdio: ['ignore', 'pipe', 'ignore'], signal: AbortSignal.timeout(EJECT_TIMEOUT_MS) });
   let output = '';
   lister.stdout.on('data', chunk => { output += chunk; });
   lister.on('error', () => {});
-  await once(lister, 'close');
-  const cleared = [];
-  for (const { port, directory } of parseProjectMounts(output)) {
-    if (await forwardIsAlive(port)) continue;
-    const eject = spawn('/sbin/umount', ['-f', directory], { stdio: 'ignore', signal: AbortSignal.timeout(EJECT_TIMEOUT_MS) });
-    eject.on('error', () => {});
-    try {
-      const [code] = await once(eject, 'close');
-      if (code !== 0) { log('Could not eject stale project mount ' + directory + ' (exit ' + code + ')'); continue; }
-    } finally {
-      eject.unref();
-    }
-    // A project's fixed folder stays (sealed) for the worker that remounts there; old random folders go.
-    if (directory.includes('/project-mounts/')) await sealMountPoint(directory, true).catch(() => {});
-    else await releaseMountPoint(directory);
+  if ((await once(lister, 'close'))[0] !== 0) throw Error('Could not inspect project mounts');
+  return parseProjectMounts(output).find(entry => entry.directory === directory);
+}
+async function clearStaleProjectMounts(directory, share, user, log = message => process.stderr.write(message + '\n')) {
+  if (process.platform !== 'darwin' || !directory) return [];
+  const entry = await projectMountAt(directory);
+  if (entry) {
+    const { port, target } = entry;
+    if (!target.startsWith('//' + encodeURIComponent(user) + '@') ||
+        !target.endsWith('/' + encodeURIComponent(share))) throw Error('Unexpected project mount');
+    if (await forwardIsAlive(port)) throw Error('Project mount is already in use');
+    if (!(await forceEject(directory, target))) throw Error('Could not eject stale project mount');
     log('Ejected stale project mount ' + directory + ' (forward 127.0.0.1:' + port + ' closed)');
-    cleared.push(directory);
+    return [directory];
   }
-  return cleared;
+  return [];
 }
 
-async function forceEject(directory) {
+async function forceEject(directory, target) {
+  if (!target || (await projectMountAt(directory))?.target !== target) return false;
   const eject = spawn('/sbin/umount', ['-f', directory], { stdio: 'ignore', signal: AbortSignal.timeout(EJECT_TIMEOUT_MS) });
   eject.on('error', () => {});
   try { return (await once(eject, 'close'))[0] === 0; } finally { eject.unref(); }
@@ -100,7 +97,11 @@ async function forceEject(directory) {
 // The user-immutable flag makes those writes fail with EPERM. It is set only while the
 // share is unmounted between reconnects and cleared just before mount_smbfs runs.
 async function sealMountPoint(directory, sealed) {
-  const flags = spawn('/usr/bin/chflags', [sealed ? 'uchg' : 'nouchg', directory], { stdio: 'ignore', signal: AbortSignal.timeout(EJECT_TIMEOUT_MS) });
+  const point = await fs.lstat(directory);
+  if (!point.isDirectory() || point.uid !== process.getuid() ||
+      point.dev !== (await fs.stat(path.dirname(directory))).dev)
+    throw Error('Project mount point is occupied');
+  const flags = spawn('/usr/bin/chflags', ['-h', sealed ? 'uchg' : 'nouchg', directory], { stdio: 'ignore', signal: AbortSignal.timeout(EJECT_TIMEOUT_MS) });
   flags.on('error', () => {});
   const [code] = await once(flags, 'close');
   if (code !== 0) throw Error('Could not ' + (sealed ? 'seal' : 'unseal') + ' project mount point ' + directory);
@@ -109,7 +110,7 @@ async function sealMountPoint(directory, sealed) {
 // Never mount over local files: move anything written into an unmounted mount point
 // aside, loudly, so it can be recovered instead of silently disappearing under the share.
 async function setAsideStrandedWrites(directory, log = message => process.stderr.write(message + '\n')) {
-  const entries = await fs.readdir(directory).catch(() => []);
+  const entries = await fs.readdir(directory);
   if (!entries.length) return undefined;
   const aside = directory + '.stranded-' + new Date().toISOString().replace(/[:.]/g, '-');
   await sealMountPoint(directory, false);
@@ -129,20 +130,28 @@ async function releaseMountPoint(directory) {
 // mid-task with ENOTCONN and nothing remounted it). The result reports whether the
 // person ejected the volume ('ejected') or the connection dropped ('disconnected').
 async function mountProject(args, port, share, user, secretFile, reuseDirectory) {
-  await clearStaleProjectMounts().catch(error => process.stderr.write('Stale project mount check failed: ' + (error?.message || error) + '\n'));
   // Use a fresh, private directory so mounting cannot hide a replica or build outputs.
   let directory;
   if (reuseDirectory) {
     directory = reuseDirectory;
-    // A dropped session leaves a dead smbfs mount here; clear it before remounting.
-    await forceEject(directory).catch(() => false);
+    const profile = process.env.AGLIT_PROJECT_MOUNT_PROFILE;
+    if (!profile) throw Error('Project mount profile required');
+    const profileKey = require('node:crypto').createHash('sha256').update(profile).digest('hex').slice(0, 12);
+    const root = path.join(os.homedir(), '.aglit-ai', 'project-mounts', profileKey);
+    if (directory !== path.join(root, 'aglit-smb-' + share) || !/^[a-zA-Z0-9._-]+$/.test(share) ||
+        await fs.realpath(root) !== root) throw Error('Unexpected project directory');
+    const worker = JSON.parse(await fs.readFile(directory + '.worker.json', 'utf8'));
+    if (worker.pid !== process.pid || !worker.binding)
+      throw Error('Project mount ownership changed');
+    if (worker.groupId !== share) throw Error('Unexpected project share');
+    await clearStaleProjectMounts(directory, share, user);
     await fs.mkdir(directory, { recursive: true, mode: 0o700 });
     await sealMountPoint(directory, false);
     await setAsideStrandedWrites(directory);
   } else {
     directory = await fs.mkdtemp(path.join(os.tmpdir(), 'aglit-smb-'));
   }
-  let ssh, mount, mounted = false, reason = 'disconnected';
+  let ssh, mount, mountedTarget, reason = 'disconnected';
   const stop = () => { mount?.kill('SIGTERM'); ssh?.kill('SIGTERM'); };
   const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'];
   for (const signal of signals) process.once(signal, stop);
@@ -222,7 +231,7 @@ async function mountProject(args, port, share, user, secretFile, reuseDirectory)
         if (!forwardUp()) throw error;
         continue;
       }
-      mounted = true;
+      mountedTarget = target;
       const mountedAt = Date.now();
       const volume = (await fs.stat(directory)).dev;
       process.emit('aglit-project-mounted', directory);
@@ -250,7 +259,7 @@ async function mountProject(args, port, share, user, secretFile, reuseDirectory)
       if (Date.now() - mountedAt >= HELD_MOUNT_MS) failures = 0;
       if (++failures >= SAME_TUNNEL_MOUNTS) break;
       process.stderr.write('Project share session at ' + directory + ' stopped responding; remounting over the same tunnel\n');
-      if (!(await forceEject(directory).catch(() => false))) break;
+      if (!(await forceEject(directory, mountedTarget).catch(() => false))) break;
       await fs.mkdir(directory, { recursive: true, mode: 0o700 });
       await sealMountPoint(directory, true).catch(() => undefined);
       await delay(2000 * 2 ** (failures - 1));
@@ -260,26 +269,26 @@ async function mountProject(args, port, share, user, secretFile, reuseDirectory)
     }
   } finally {
     try {
-      if (mounted) {
+      if (mountedTarget && (await projectMountAt(directory))?.target === mountedTarget) {
         const [own, parent] = await Promise.all([respondingDevice(directory), respondingDevice(path.dirname(directory))]);
         // A dead session cannot be stat'ed; force-eject it so the folder can be reused.
         // A dropped forward cannot complete a polite eject; force it so reconnects are quick.
         if (own === undefined || (own !== parent && (ssh?.exitCode !== null || ssh?.signalCode))) {
-          if (!(await forceEject(directory).catch(() => false))) process.stderr.write('macOS could not eject ' + directory + '\n');
+          if (!(await forceEject(directory, mountedTarget).catch(() => false))) process.stderr.write('macOS could not eject ' + directory + '\n');
         } else if (own !== parent) {
           const eject = spawn('/sbin/umount', [directory], { stdio: 'ignore', signal: AbortSignal.timeout(EJECT_TIMEOUT_MS) });
           eject.on('error', () => {});
           let ok = false;
           // After abort, a stalled system eject must not retain the Dev mount worker.
           try { ok = (await once(eject, 'close'))[0] === 0; } finally { eject.unref(); }
-          if (!ok && !(await forceEject(directory).catch(() => false)))
+          if (!ok && !(await forceEject(directory, mountedTarget).catch(() => false)))
             process.stderr.write('macOS could not eject ' + directory + '\n');
         }
       }
     } finally {
       stop();
       for (const signal of signals) process.removeListener(signal, stop);
-      if (reuseDirectory || (mounted && reason === 'disconnected')) {
+      if (reuseDirectory || (mountedTarget && reason === 'disconnected')) {
         // A reconnect will remount here: keep the folder (an agent's `mkdir -p` would
         // recreate a removed one) and seal it until then. Never flag a live mount.
         const [own, parent] = await Promise.all([respondingDevice(directory), respondingDevice(path.dirname(directory))]);

@@ -48,7 +48,7 @@ export function MobileSubscriptionPage({ accountEmail, accessStatus, checking, b
     </View>
     <View style={s.section}>
       {accessStatus?.hasSubscription ? <>
-        <Text style={s.details}>{accessStatus.hasSubscription ? 'Pro Anywhere Access is active.' : accessStatus.trialActive ? 'Your Anywhere Access account trial is active.' : 'Anywhere Access is active.'}</Text>
+        <Text style={s.details}>{accessStatus.hasSubscription ? 'Pro Remote Control is active.' : accessStatus.trialActive ? 'Your Remote Control account trial is active.' : 'Remote Control is active.'}</Text>
         {accessStatus.trialActive && accessStatus.trialExpiresAt ? <Text style={s.details}>Account trial ends {new Date(accessStatus.trialExpiresAt).toLocaleDateString()}.</Text> : null}
       </> : <>{price ? <>
         <Text style={s.price}>{price} / month</Text>

@@ -66,6 +66,13 @@ export async function resolveClaudeCodeCli(minimum: string = CLAUDE_CODE_MINIMUM
   const candidates: Array<{ command: string; prefixArgs: string[]; source: 'bundled' }> = [];
   try {
     const bundled = PathManager.getClaudeCliPath();
+    // The package's JS launcher only waits for the native program beside it. Start that
+    // program directly: one process fewer per running chat, and a stop reaches Claude itself.
+    if (path.basename(bundled) === 'cli-wrapper.cjs') {
+      const native = path.join(path.dirname(bundled), '..', `claude-code-${process.platform}-${process.arch}`,
+        process.platform === 'win32' ? 'claude.exe' : 'claude');
+      if (fs.existsSync(native)) candidates.push({ command: native, prefixArgs: [], source: 'bundled' });
+    }
     candidates.push(/\.(?:c?js|mjs)$/i.test(bundled)
       ? { command: PathManager.getNodeExecutablePath(), prefixArgs: [bundled], source: 'bundled' }
       : { command: bundled, prefixArgs: [], source: 'bundled' });
@@ -337,14 +344,24 @@ export async function spawnClaudeCodeInvocation(options: ClaudeCodeInvocationOpt
     accounting = accounting.then(() => taskSessionLifecycle('set', { ...identity, state, now })).catch(warn);
   });
 
+  // The child leads its own process group. Signalling only the JS launcher left the real
+  // Claude and its tool server running without a parent, still working on the same chat.
+  const stop = (signal: NodeJS.Signals = 'SIGTERM') => {
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    if (process.platform !== 'win32' && child.pid) {
+      // macOS refuses a group that holds only an exiting process; signal the child itself then.
+      try { process.kill(-child.pid, signal); return; } catch { /* fall through */ }
+    }
+    child.kill(signal);
+  };
   return {
     provider: 'claude',
     stdout: child.stdout,
     stderr: child.stderr,
     onExit: listener => { child.once('close', (code, signal) => { void accounting.then(() => listener(code, signal)); }); },
     onError: listener => { child.once('error', listener); },
-    kill: signal => { if (child.exitCode === null && child.signalCode === null) child.kill(signal ?? 'SIGTERM'); },
-    cleanup: async () => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM'); },
+    kill: signal => stop(signal),
+    cleanup: async () => stop(),
     pid: child.pid,
     displayCommand: `claude ${args.slice(cli.prefixArgs.length).map(arg => (arg === '' ? '""' : arg)).join(' ')}`,
     requiresContainer: false,

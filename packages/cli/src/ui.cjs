@@ -142,7 +142,7 @@ async function createUi(interactive, prompts) {
     })),
     termsNotice: () => p.log.info('By continuing, you agree to the Terms of Service (https://aglit.ai/terms/) and acknowledge the Privacy Policy (https://aglit.ai/privacy/), including product usage analytics. You must be 13 or older.'),
     confirmAccountServerChange: () => answer(p.confirm({
-      message: 'Change servers? This signs out and removes this computer’s current Anywhere Access registration.',
+      message: 'Change servers? This signs out and removes this computer’s current Remote Control registration.',
       initialValue: false,
     })),
     aglitProvider: () => answer(p.select({
@@ -159,7 +159,7 @@ async function createUi(interactive, prompts) {
       validate: value => /^\d{6}$/.test(value?.trim() ?? '') ? undefined : 'Enter the 6-digit code.',
     })).then(value => value.trim()),
     projectAccessCode: () => answer(p.password({
-      message: 'Enter the Anywhere Access security code from the project’s source computer',
+      message: 'Enter the Remote Control security code from the project’s source computer',
       validate: value => /^[0-9]{4,12}$/.test(value?.trim() ?? '') ? undefined : 'Enter the security code shown on the source.',
     })).then(value => value.trim()),
     accountProvider: providers => answer(p.select({
@@ -171,10 +171,10 @@ async function createUi(interactive, prompts) {
         {value:'refresh',label:'Sign in again as '+clean(email),hint:'Keeps this computer’s pairings'},
         {value:'change',label:'Use a different account',hint:'Signs out; other computers ask for their code again'}] })),
     async enrollmentCode(computers) {
-      activeSpinner?.stop('Requested Anywhere Access verification');
+      activeSpinner?.stop('Requested Remote Control verification');
       try {
         const computer = await answer(p.select({
-          message: 'Verify Anywhere Access or continue with on-device models',
+          message: 'Verify Remote Control or continue with on-device models',
           options: [
             ...computers.map(computer => ({ value: computer, label: clean(computer.name), hint: clean(computer.deviceId) })),
             { value: null, label: 'Use on-device models for now' },
@@ -186,7 +186,7 @@ async function createUi(interactive, prompts) {
           validate: value => /^\d{6}$/.test(value.trim()) ? undefined : 'Enter a six-digit security code.',
         }));
         return { deviceId: computer.deviceId, code: code.trim() };
-      } finally { activeSpinner?.start('Verify Anywhere Access connection'); }
+      } finally { activeSpinner?.start('Verify Remote Control connection'); }
     },
     async unsignedWindows({version}) {
       activeSpinner?.stop('Desktop release selected');

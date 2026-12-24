@@ -34,7 +34,7 @@ export function AnywhereAccessSettings({ onChange, onSignInRequired, securityOnl
     setTailnetOnly(null);
     setError(null);
     void typedApi.call<AnywhereAccessSettingsReadback>({ method: 'GET', path: '/system/settings' }).then(result => {
-      if (!result.success) throw new Error('Unable to load Anywhere Access.');
+      if (!result.success) throw new Error('Unable to load Remote Control.');
       if (current) {
         setEnabled(result.settings?.enableAnywhereAccess === true);
         if (typeof result.settings?.remoteDesktopTailnetOnly === 'boolean') {
@@ -42,7 +42,7 @@ export function AnywhereAccessSettings({ onChange, onSignInRequired, securityOnl
         }
         onChange?.(result.settings?.enableAnywhereAccess === true);
       }
-    }).catch(() => { if (current) setError('Unable to load Anywhere Access.'); });
+    }).catch(() => { if (current) setError('Unable to load Remote Control.'); });
     return () => { current = false; };
   }, [user?.id, reload, onChange]);
   async function toggle() {
@@ -67,33 +67,33 @@ export function AnywhereAccessSettings({ onChange, onSignInRequired, securityOnl
         ...(review && { ...review, userHidden: false }),
         toolName: 'p1_system',
         args: { action: enabled ? 'disable_anywhere_access' : 'enable_anywhere_access' },
-        x_aglit_ai_tool_reason: 'Change Anywhere Access',
+        x_aglit_ai_tool_reason: 'Change Remote Control',
         x_aglit_ai_risk_score: 85,
         x_aglit_ai_approval_request: enabled
-          ? 'Disable Anywhere Access on this computer?'
-          : 'Enable Anywhere Access on this computer?',
+          ? 'Disable Remote Control on this computer?'
+          : 'Enable Remote Control on this computer?',
       });
       const result = execution.data as { success?: boolean; enabled?: boolean; requireTwoFactor?: boolean;
         approvalRejected?: boolean; x_aglit_user_msg?: string } | undefined;
       if (result?.approvalRejected && result.x_aglit_user_msg === 'Cancelled in local settings.') return;
       if (!execution.success || !result?.success || typeof result.enabled !== 'boolean')
-        throw new Error(execution.error || 'Unable to update Anywhere Access.');
+        throw new Error(execution.error || 'Unable to update Remote Control.');
       const readback = await typedApi.call<{ success: boolean; settings?: {
         enableAnywhereAccess?: boolean; requireTwoFactor?: boolean;
       } }>({ method: 'GET', path: '/system/settings', skipCache: true });
       if (!readback.success || readback.settings?.enableAnywhereAccess !== result.enabled ||
         readback.settings?.requireTwoFactor !== result.requireTwoFactor)
-        throw new Error('Unable to confirm the saved Anywhere Access setting.');
+        throw new Error('Unable to confirm the saved Remote Control setting.');
       setEnabled(readback.settings.enableAnywhereAccess);
       onChange?.(readback.settings.enableAnywhereAccess);
     } catch (failure) {
       const message = failure instanceof Error ? failure.message : '';
       if (/Aglit account session (?:expired|changed)|Not authenticated/i.test(message)) {
-        setError('Sign in to Aglit again, then retry Anywhere Access.');
+        setError('Sign in to Aglit again, then retry Remote Control.');
         if (onSignInRequired) await onSignInRequired();
         return;
       }
-      setError('Unable to update Anywhere Access. Please try again.');
+      setError('Unable to update Remote Control. Please try again.');
     }
     finally { setBusy(false); }
   }
@@ -135,7 +135,7 @@ export function AnywhereAccessSettings({ onChange, onSignInRequired, securityOnl
   return <section aria-labelledby={titleId} className="rounded-xl border border-neutral-200 bg-white p-5 text-sm text-neutral-950">
     <div className="flex items-center justify-between gap-5">
       <div className="min-w-0">
-        <h2 id={titleId} className="font-semibold">{securityOnly ? 'Team enrollment security' : 'Anywhere Access'}</h2>
+        <h2 id={titleId} className="font-semibold">{securityOnly ? 'Team enrollment security' : 'Remote Control'}</h2>
         <p id={descriptionId} className="mt-1 text-xs leading-5 text-neutral-500">
           {securityOnly ? 'New members verify access with a code from a team device.' : 'Connect to this computer from your other devices.'}
         </p>

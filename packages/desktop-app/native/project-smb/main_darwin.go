@@ -144,36 +144,71 @@ func (p *project) Times(raw string) (filesystem.FileTimes, error) {
         return times, err
     }
     stat := info.Sys().(*syscall.Stat_t)
-    timestamp := func(value syscall.Timespec) filesystem.Timestamp {
+    return fileTimes(unix.Timespec(stat.Atimespec), unix.Timespec(stat.Mtimespec), unix.Timespec(stat.Ctimespec), unix.Timespec(stat.Birthtimespec)), nil
+}
+func fileTimes(atime, mtime, ctime, btime unix.Timespec) filesystem.FileTimes {
+    timestamp := func(value unix.Timespec) filesystem.Timestamp {
         return filesystem.NewTimestamp(time.Unix(value.Sec, value.Nsec), time.Nanosecond)
     }
-    times.Atime = timestamp(stat.Atimespec)
-    times.Mtime = timestamp(stat.Mtimespec)
-    times.Ctime = timestamp(stat.Ctimespec)
-    times.Btime = timestamp(stat.Birthtimespec)
-    return times, nil
+    return filesystem.FileTimes{Atime: timestamp(atime), Mtime: timestamp(mtime), Ctime: timestamp(ctime), Btime: timestamp(btime)}
 }
 
-func(p *project)ListDir(raw string)([]filesystem.DirEntry,error){
- h,err:=p.open(raw,false);if err!=nil{return nil,err};defer h.file.Close()
- actual,_,err:=p.actual(h.file);if err!=nil||actual!=h.name{return nil,fs.ErrPermission}
- var result []filesystem.DirEntry
+// ListEntries reports the entries of one folder whose names match, with their metadata.
+// The SMB library asks for one name at a time as often as for a whole folder, and it used to
+// open every file twice, with a policy question each time, before it looked at the names: one
+// lookup among 1,129 files took 2,280 questions. Match first, then check and stat only matches.
+func(p *project)ListEntries(raw string,match func(string)bool,add func(string,filesystem.Stat,filesystem.FileTimes))error{
+ h,err:=p.open(raw,false);if err!=nil{return err};defer h.file.Close()
+ actual,_,err:=p.actual(h.file);if err!=nil||actual!=h.name{return fs.ErrPermission}
+ // Names only: ReadDir on a folder opened through os.Root also stats every entry.
+ var names []string
  for {
-  entries,err:=h.file.ReadDir(256);if err==io.EOF{break};if err!=nil{return nil,err}
-  paths:=make([]string,0,len(entries)); for _,e:=range entries{name:=path.Join(actual,e.Name());if e.IsDir(){name+="/"};paths=append(paths,name)}
-  allowed,err:=p.policy(paths);if err!=nil{return nil,err}
-  for i,e:=range entries{
+  batch,err:=h.file.Readdirnames(256)
+  for _,name:=range batch{if match(name){names=append(names,name)}}
+  if err==io.EOF{break};if err!=nil{return err}
+ }
+ for len(names)>0 {
+  batch:=names[:min(256,len(names))];names=names[len(batch):]
+  paths:=make([]string,0,len(batch));found:=make([]listed,0,len(batch))
+  for _,name:=range batch{
+   e:=listed{name:name}
+   // Through the folder that was already checked, and never through a link.
+   if unix.Fstatat(int(h.file.Fd()),name,&e.st,unix.AT_SYMLINK_NOFOLLOW)!=nil{continue}
+   full:=path.Join(actual,name);if e.st.Mode&unix.S_IFMT==unix.S_IFDIR{full+="/"}
+   paths=append(paths,full);found=append(found,e)
+  }
+  if len(found)==0{continue}
+  allowed,err:=p.policy(paths);if err!=nil{return err}
+  for i,e:=range found{
    if !allowed[i]{continue}
-   // Stat through the same checked path as a direct open before publishing a link.
-   if e.Type()&os.ModeSymlink!=0 {
-    st,err:=p.Stat("/"+paths[i]);if err!=nil{continue};_ = st
-   }
-   info,err:=p.root.Lstat(path.Join(actual,e.Name()));if err!=nil{continue}
-   typ:=uint8(1);if info.IsDir(){typ=2}
-   result=append(result,filesystem.NewDirEntry(info.Sys().(*syscall.Stat_t).Ino,e.Name(),typ))
+   st,times,err:=p.entry(h.file,actual,e);if err!=nil{continue}
+   add(e.name,st,times)
   }
  }
- return result,nil
+ return nil
+}
+type listed struct{name string;st unix.Stat_t}
+// entry hides what a direct open would refuse: special files, extra hard links and files
+// this user cannot read.
+func(p *project)entry(dir *os.File,parent string,e listed)(filesystem.Stat,filesystem.FileTimes,error){
+ st:=e.st;kind:=st.Mode&unix.S_IFMT
+ // A link is opened so the object it names is checked. It keeps its own times.
+ if kind==unix.S_IFLNK{
+  name:=path.Join(parent,e.name)
+  target,err:=p.Stat(name);if err!=nil{return nil,filesystem.FileTimes{},err}
+  times,err:=p.Times(name);return target,times,err
+ }
+ if kind!=unix.S_IFDIR&&(kind!=unix.S_IFREG||st.Nlink!=1){return nil,filesystem.FileTimes{},fs.ErrPermission}
+ if err:=unix.Faccessat(int(dir.Fd()),e.name,unix.R_OK,unix.AT_EACCESS);err!=nil{return nil,filesystem.FileTimes{},err}
+ return filesystem.NewStat(st.Mode,uint64(st.Size),st.Ino),fileTimes(st.Atim,st.Mtim,st.Ctim,st.Btim),nil
+}
+func(p *project)ListDir(raw string)([]filesystem.DirEntry,error){
+ var result []filesystem.DirEntry
+ err:=p.ListEntries(raw,func(string)bool{return true},func(name string,st filesystem.Stat,_ filesystem.FileTimes){
+  typ:=uint8(1);if st.Mode()&unix.S_IFMT==unix.S_IFDIR{typ=2}
+  result=append(result,filesystem.NewDirEntry(st.Inode(),name,typ))
+ })
+ return result,err
 }
 func(p *project)ReadFile(name string)([]byte,error){h,e:=p.open(name,false);if e!=nil{return nil,e};defer h.file.Close();st,e:=h.file.Stat();if e!=nil{return nil,e};if st.Size()>16<<20{return nil,fs.ErrInvalid};p.remember(h.name,h.file);return io.ReadAll(io.LimitReader(h.file,16<<20))}
 func(p *project)WriteFile(raw string,data []byte,mode os.FileMode)error{

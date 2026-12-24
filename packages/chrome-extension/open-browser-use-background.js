@@ -7,6 +7,11 @@ const HEARTBEAT_ALARM_NAME = "open-browser-use-heartbeat";
 // Kept in chrome.storage.session: Chrome reuses tab and group IDs after a
 // restart, so cleanup must never act on ownership from an earlier browser run.
 const AGENT_TAB_CLEANUP_KEY = "AGLIT_AGENT_TAB_CLEANUP";
+// An extension reload also clears chrome.storage.session, while its tabs stay
+// open. Aglit's own reloads leave the ownership record here for the next worker.
+// managed-update.js writes the same key and shape.
+const AGENT_TAB_HANDOVER_KEY = "AGLIT_AGENT_TAB_CLEANUP_HANDOVER";
+const AGENT_TAB_HANDOVER_MAX_AGE_MS = 60_000;
 const ABANDONED_TAB_GRACE_MS = 10 * 60_000;
 const RELEASED_TAB_CAP_GRACE_MS = 60_000;
 const MAX_IDLE_RELEASED_AGENT_TABS = 24;
@@ -354,6 +359,8 @@ class BrowserBackend {
     // A new service worker starts with a new native host, so no earlier
     // session has a live connection until its owner sends another request.
     void this.markSessionsDisconnected();
+    // Take over ownership left by a reload at once, before its handover expires.
+    void this.readAgentTabCleanup().catch((error) => console.error("Agent tab ownership unavailable", error));
     chrome.debugger.onDetach.addListener((source) => {
       if (typeof source.tabId === "number") {
         this.attachedTabs.delete(source.tabId);
@@ -634,7 +641,10 @@ class BrowserBackend {
     })), TAB_LIFECYCLE_STEP_TIMEOUT_MS);
     for (const id of ids) this.aglitPressedInputs?.delete(id);
     await settleWithin(this.detachMany(ids), TAB_LIFECYCLE_STEP_TIMEOUT_MS);
-    if (ids.length && chrome.tabs.ungroup) await chrome.tabs.ungroup(ids);
+    // Chrome rejects the whole batch when one tab has just closed. A tab left in
+    // the group would then look like one a person chose to keep.
+    if (ids.length && chrome.tabs.ungroup)
+      await chrome.tabs.ungroup(ids).catch(() => Promise.allSettled(ids.map((id) => chrome.tabs.ungroup(id))));
     for (const id of ids) this.cursorByTabId.delete(id);
     this.activeTabsBySession.delete(session.sessionId);
     await this.store.removeSession(session.sessionId);
@@ -656,10 +666,28 @@ class BrowserBackend {
     // Concurrent first readers must agree on one browser-run identity.
     this.cleanupInitialization ??= (async () => {
       const created = { browserRun: crypto.randomUUID(), abandoned: {} };
-      await this.saveAgentTabCleanup(created);
+      await this.saveAgentTabCleanup(await this.takeAgentTabHandover() ?? created);
     })().finally(() => { this.cleanupInitialization = undefined; });
     await this.cleanupInitialization;
     return (await chrome.storage.session.get(AGENT_TAB_CLEANUP_KEY))[AGENT_TAB_CLEANUP_KEY];
+  }
+
+  /** Call immediately before chrome.runtime.reload(). */
+  async handOverAgentTabs() {
+    const cleanup = await this.readAgentTabCleanup();
+    await chrome.storage.local.set({ [AGENT_TAB_HANDOVER_KEY]: { savedAt: Date.now(), cleanup } });
+  }
+
+  // Used once and only when fresh: after a browser restart the same tab IDs may
+  // belong to a person's tabs.
+  async takeAgentTabHandover() {
+    const handover = (await chrome.storage.local.get(AGENT_TAB_HANDOVER_KEY))[AGENT_TAB_HANDOVER_KEY];
+    if (handover === undefined) return null;
+    await chrome.storage.local.remove(AGENT_TAB_HANDOVER_KEY);
+    const age = Date.now() - handover?.savedAt;
+    const cleanup = handover?.cleanup;
+    return age >= 0 && age < AGENT_TAB_HANDOVER_MAX_AGE_MS && typeof cleanup?.browserRun === "string" &&
+      cleanup.abandoned && typeof cleanup.abandoned === "object" ? cleanup : null;
   }
 
   async saveAgentTabCleanup(cleanup) {
@@ -700,7 +728,9 @@ class BrowserBackend {
           delete cleanup.abandoned[key];
           continue;
         }
-        if (tab.audible || tab.status === "loading") continue;
+        // Sound protects a tab only if someone opened it after its release. A page
+        // that plays or loads endlessly in the background must still close.
+        if (tab.audible && (tab.lastAccessed ?? 0) > releasedAt) continue;
         const lastUsed = Math.max(releasedAt, tab.lastAccessed ?? 0);
         if (now - lastUsed < ABANDONED_TAB_GRACE_MS) {
           if (!tab.active) {

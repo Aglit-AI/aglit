@@ -10,7 +10,7 @@ export async function createAccountTeam(storage: FileStorageManager, settings: S
   request: (body: Record<string, unknown>) => Promise<unknown>) {
   const config = await settings.getSettings();
   if (!config.remoteAccessDeviceId || !config.enableAnywhereAccess)
-    throw Error('Enable Anywhere Access on the managing computer first.');
+    throw Error('Enable Remote Control on the managing computer first.');
   const installed = await container.resolve(EmployeeManagementService).getInstalledEmployeeScope(config.remoteAccessDeviceId);
   const identity = readInstalledEmployeeIdentity(storage.userDataPath);
   if (!installed || !identity || installed.employeeId !== identity.employeeId ||

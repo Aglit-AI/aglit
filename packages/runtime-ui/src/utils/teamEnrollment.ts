@@ -43,7 +43,7 @@ export async function enrollTeamComputers(proposal: TeamEnrollmentProposal, code
       await assertCurrent();
       const state = await checkRemoteSurfaceAuth({ deviceId, pairDevice: true, includeRemoteSessionToken: false, timeoutMs: 2000 });
       const challengeId = (state.payload?.challenge as { challengeId?: string })?.challengeId;
-      if (!challengeId) throw Error('Computer is unavailable. Open Anywhere Access there and retry.');
+      if (!challengeId) throw Error('Computer is unavailable. Open Remote Control there and retry.');
       const requestNonce = createRemoteBootstrapNonce();
       const outer = await authenticateRemoteDevicePairing({ code,
         binding: { deviceId, authenticatedEmail: account, challengeId, clientInstanceId: body.clientInstanceId,

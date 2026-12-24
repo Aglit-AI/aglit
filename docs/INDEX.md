@@ -99,7 +99,7 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Shared recent-chat history cache](agent-guidance/recent-chat-history-cache.md) — The hosted chat used by web and the mobile WebView shares one history-loading path.
 - [iOS release output ownership and cache retention](agent-guidance/release-artifact-retention.md) — New iOS deploys reserve an exclusive per-attempt directory under ~/.aglit-ai/release-artifacts/ios/<version>-<build>/<uuid>/.
 - [Local release credentials](agent-guidance/release-credentials.md) — Signing helpers read ~/.config/aglit/release-credentials.env.
-- [Anywhere Access authentication](agent-guidance/remote-device-auth.md) — Anywhere Access uses the signed-in app account, the destination installation’s persistent RSA identity, and the viewer’s signing and encryption keys.
+- [Remote Control authentication](agent-guidance/remote-device-auth.md) — Remote Control uses the signed-in app account, the destination installation’s persistent RSA identity, and the viewer’s signing and encryption keys.
 - [Remote scope authorization](agent-guidance/remote-scope-authorization.md) — The Public API pre-dispatch boundary and standalone remote worker share authorizeRemoteRequestScope.
 - [Aglit guidance](agent-guidance/remote-web-and-mobile.md) — Follow the project product philosophy.
 - [Repository Pipeline polling](agent-guidance/repository-pipeline-polling.md) — Pipeline definitions come from committed .aglit/pipelines.yaml files in the registered repository.
@@ -197,7 +197,7 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 
 ## development
 
-- [Account passkey verification](development/account-passkeys.md) — Account login MFA is separate from Anywhere Access device approval and encryption pairing.
+- [Account passkey verification](development/account-passkeys.md) — Account login MFA is separate from Remote Control device approval and encryption pairing.
 - [Shared appearance colors](development/appearance.md) — > Readable guide: Appearance.
 - [Backend HMR by registered path](development/backend-hot-reload.md) — A module is live when it is part of the loaded import graph.
 - [CLI update staging and retention](development/cli-update-staging.md) — An npm update keeps a newly allocated download directory after the CLI pointer or the pending Desktop update record has been saved.
@@ -320,7 +320,7 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 
 ## security
 
-- [Anywhere Access security review — November 4, 2026](security/anywhere-access-audit-2026-11-04.md) — Scope: source review of remote pairing, client enrollment, protected HTTP requests, private routing, and the SSH design.
+- [Remote Control security review — November 4, 2026](security/anywhere-access-audit-2026-11-04.md) — Scope: source review of remote pairing, client enrollment, protected HTTP requests, private routing, and the SSH design.
 - [Prompt injection boundaries](security/prompt-injection-boundaries.md) — Muse reference: Meta security architecture, reviewed October 29, 2026.
 
 ## tasks
@@ -407,8 +407,8 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [aglit-host-oauth-qa](../skills/aglit-host-oauth-qa/SKILL.md) — Validate Aglit Host AI-name and provider setup steps, OAuth account readiness, authorized model choices, and Codex harness computer use. Use for Host onboarding and model-settin…
 - [aglit-in-app-purchases](../skills/aglit-in-app-purchases/SKILL.md) — Implement or repair Aglit and Persona in-app purchases, subscription paywalls, store product metadata, restoration and App Review submissions. Use for billing-related Apple reje…
 - [aglit-managed-device-setup](../skills/aglit-managed-device-setup/SKILL.md) — Use when bootstrapping, hardening, or repairing Aglit managed devices or managed hosts, including Tailscale/SSH reachability, keep-awake power policy, host/guest separation, man…
-- [aglit-managed-mac-rollout](../skills/aglit-managed-mac-rollout/SKILL.md) — Use when deploying, starting, inspecting, debugging, or validating Aglit managed macOS demo/canary devices, Tart guests, Mac Anywhere Access, or Mac production desktop runtime.
-- [aglit-managed-windows-rollout](../skills/aglit-managed-windows-rollout/SKILL.md) — Use when deploying, starting, inspecting, debugging, or validating Aglit managed Windows demo/canary devices, Hyper-V guests, Windows Anywhere Access, or Windows production desk…
+- [aglit-managed-mac-rollout](../skills/aglit-managed-mac-rollout/SKILL.md) — Use when deploying, starting, inspecting, debugging, or validating Aglit managed macOS demo/canary devices, Tart guests, Mac Remote Control, or Mac production desktop runtime.
+- [aglit-managed-windows-rollout](../skills/aglit-managed-windows-rollout/SKILL.md) — Use when deploying, starting, inspecting, debugging, or validating Aglit managed Windows demo/canary devices, Hyper-V guests, Windows Remote Control, or Windows production desk…
 - [aglit-model-proxy-rollout](../skills/aglit-model-proxy-rollout/SKILL.md) — Use when deploying, versioning, smoke-testing, or debugging the Aglit model proxy service, trusted worker signing, Codex CLI backend, missing chat model responses, proving a dev…
 - [aglit-pr-delivery](../skills/aglit-pr-delivery/SKILL.md) — Review and integrate an Aglit task PR with focused evidence and existing repository protections.
 - [aglit-pr-template](../skills/aglit-pr-template/SKILL.md) — Prepare a concise, reviewable Aglit PR with proportionate evidence and honest remaining gates.

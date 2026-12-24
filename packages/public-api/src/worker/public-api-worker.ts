@@ -7,6 +7,7 @@ import { getAppBaseUrl } from './remote-access/http-security';
 import { isLoopbackHostname, loadStaticChatTemplate } from './remote-access/static-shell';
 import { desktopOAuthCallbackTarget } from '../../../host-setup-shared/src/contracts/desktop-oauth-callback.cjs';
 import type { MobileBillingEnv } from './mobile-subscription-service';
+import { gameSignIn } from './game-sign-in';
 import { handlePrivateSites, normalizeSitesLoginCookies } from './sites-integration';
 import { isSitesHostname } from './sites-catalog';
 import { teamManagementApp } from './team-management-worker';
@@ -613,6 +614,9 @@ const isAllowedCorsOrigin = (origin: string | undefined, env: Env): origin is st
 
 app.use('*', localKvUsageMiddleware('public-api'));
 app.use('*', requestKvMiddleware());
+
+// The game receives no management or device routes, even on malformed input.
+app.use('/auth/game/*', c => gameSignIn(c.req.raw, c.env));
 
 // Site authentication precedes CORS, assets, remote fallbacks and all device tunnels.
 app.use('*', async (c, next) => {

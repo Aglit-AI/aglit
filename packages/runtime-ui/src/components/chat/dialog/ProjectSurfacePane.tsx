@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, ChevronLeft, Copy, ExternalLink, Maximize, Minimize, Monitor, RotateCw, Shapes, X } from 'lucide-react';
+import { Check, ChevronDown, ChevronLeft, Copy, ExternalLink, Maximize, Minimize, Monitor, RotateCw, Shapes, X } from 'lucide-react';
 import type { ProjectSurface } from '@aglit-ai/types';
 import { openExternalUrl } from '../../../utils/externalLinks';
 import { isLocalPage, localPageFrameUrl, localPageOrigin, useProjectPageRelay } from './projectPageRelay';
@@ -50,7 +50,10 @@ export function embeddableSurface(surface: ProjectSurface | null | undefined): P
 const ENVIRONMENT_LABELS = [['dev', 'Dev'], ['staging', 'Staging'], ['production', 'Prod']] as const;
 const environmentKey = (url: string) => `aglit:project-surface-environment:${url}`;
 
-const barButton = 'inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-[#d4d4d4] hover:bg-[#262626] hover:text-[#ffffff] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80';
+const ENVIRONMENT_DOTS: Record<string, string> = { dev: 'bg-[#60a5fa]', staging: 'bg-[#fbbf24]', production: 'bg-[#4ade80]' };
+
+// Compact for a pointer, full touch size on phones.
+const barButton = 'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-[#a3a3a3] transition-colors hover:bg-[#ffffff]/10 hover:text-[#ffffff] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 [html[data-aglit-mobile-layout=true]_&]:h-11 [html[data-aglit-mobile-layout=true]_&]:w-11';
 
 /**
  * Device is the shared computer: one screen everyone sees. Project is the product itself,
@@ -113,35 +116,40 @@ export function ProjectSurfacePane({ surface, view, onViewChange, onBack, floati
   return <>
     {/* Everything starts at the left: the hosts keep their own buttons at the top right.
         Literal colors, because the bar stays dark while the theme remaps black and white. */}
-    <div ref={bar} className={`relative z-40 flex min-h-12 shrink-0 items-center gap-1 px-2 ${floating && !showProject ? '' : 'bg-[#000]'} ${
+    <div ref={bar} className={`relative z-40 flex min-h-12 shrink-0 items-center gap-1.5 px-2 ${floating && !showProject ? '' : 'border-b border-[#ffffff]/10 bg-[#171717]'} ${
       // On phones the floating switch sits at the right, clear of the stream's buttons. Keep it there in both views.
       floating ? '[html[data-aglit-mobile-layout=true]_&]:flex-row-reverse' : ''}`}
       style={{ paddingTop: 'max(var(--aglit-native-safe-area-top, 0px), env(safe-area-inset-top, 0px))' }}>
       {onBack && <button type="button" className={barButton} onClick={onBack} aria-label="Back" title="Back">
         <ChevronLeft size={20} aria-hidden="true" />
       </button>}
-      <div role="group" aria-label="Show" className={`pointer-events-auto flex shrink-0 rounded-lg p-0.5 ${showProject ? 'bg-[#262626]' : 'bg-[#171717]/80'}`}>
+      <div role="group" aria-label="Show" className={`pointer-events-auto flex shrink-0 rounded-lg p-0.5 ${showProject ? 'bg-[#ffffff]/[0.07]' : 'bg-[#171717]/80'}`}>
         {([['project', 'Project', Shapes], ['device', 'Device', Monitor]] as const).map(([id, label, Icon]) =>
           <button key={id} type="button" aria-pressed={view === id} aria-label={label} title={label} onClick={() => {
             onViewChange(id);
             if (id === 'project') frame.current?.focus();
           }}
-            className={`inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-[13px] [html[data-aglit-mobile-layout=true]_&]:h-10 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 ${
-              view === id ? 'bg-[#f5f5f5] text-[#171717]' : 'text-[#d4d4d4] hover:text-[#ffffff]'}`}>
+            className={`inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[13px] transition-colors [html[data-aglit-mobile-layout=true]_&]:h-10 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 ${
+              view === id ? 'bg-[#ffffff]/[0.16] text-[#ffffff]' : 'text-[#a3a3a3] hover:text-[#ffffff]'}`}>
             <Icon size={15} aria-hidden="true" />
             {/* A phone has no room for these words beside the environment menu. */}
             <span className={environments.length > 1 ? '[html[data-aglit-mobile-layout=true]_&]:hidden' : undefined}>{label}</span>
           </button>)}
       </div>
       {showProject && <>
-        {environments.length > 1 && <select value={environments.find(entry => entry.url === page)?.id} aria-label="Environment" title="Environment"
+        {environments.length > 1 && <div className="relative flex shrink-0 items-center">
+          <span aria-hidden="true" className={`pointer-events-none absolute left-2.5 h-1.5 w-1.5 rounded-full ${ENVIRONMENT_DOTS[environments.find(entry => entry.url === page)?.id ?? ''] ?? ''}`} />
+          <select value={environments.find(entry => entry.url === page)?.id} aria-label="Environment" title="Environment"
           onChange={event => {
             setEnvironment(event.target.value);
             try { window.localStorage.setItem(environmentKey(surface.url), event.target.value); } catch { /* Kept for this page only. */ }
           }}
-          className="h-9 shrink-0 rounded-lg border-0 bg-[#262626] px-2 text-[13px] font-medium text-[#f5f5f5] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 [html[data-aglit-mobile-layout=true]_&]:h-10">
-          {environments.map(entry => <option key={entry.id} value={entry.id}>{entry.label}</option>)}
-        </select>}
+          className="h-8 appearance-none rounded-lg border-0 bg-[#ffffff]/[0.07] bg-none pl-[22px] pr-7 text-[13px] font-medium text-[#f5f5f5] transition-colors hover:bg-[#ffffff]/[0.12] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 [html[data-aglit-mobile-layout=true]_&]:h-10">
+          {environments.map(entry => <option key={entry.id} value={entry.id} className="bg-[#171717] text-[#f5f5f5]">{entry.label}</option>)}
+          </select>
+          <ChevronDown size={14} aria-hidden="true" className="pointer-events-none absolute right-2 text-[#a3a3a3]" />
+        </div>}
+        <span aria-hidden="true" className="mx-0.5 h-4 w-px shrink-0 bg-[#ffffff]/15 [html[data-aglit-mobile-layout=true]_&]:hidden" />
         {(onExpandedChange || document.fullscreenEnabled) && <button type="button" className={barButton} onClick={() => setExpanded(!isExpanded)}
           aria-label={isExpanded ? 'Exit full screen' : 'Enter full screen'} title={isExpanded ? 'Exit full screen' : 'Enter full screen'}>
           {isExpanded ? <Minimize size={16} aria-hidden="true" /> : <Maximize size={16} aria-hidden="true" />}

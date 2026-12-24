@@ -35,14 +35,7 @@ async function readPolicy(root, name, cache) {
   } finally { await handle.close(); }
 }
 
-// One process and one SMB identity per admitted project. The caller owns the
-// session lifetime and supplies the local source from its project catalog.
-async function serveProject({ binary, root, share, user, password, excludes, platform, port = 0 }) {
-  if (process.platform !== 'darwin' || !['darwin','linux','win32','ios','android'].includes(platform) ||
-      !Array.isArray(excludes) || excludes.some(rule => typeof rule !== 'string') ||
-      !Number.isInteger(port) || (port !== 0 && port < 1024) || port > 65535 ||
-      !/^[a-z0-9-]{1,80}$/.test(share) || !/^[a-z0-9-]{1,64}$/.test(user) ||
-      typeof password !== 'string' || password.length < 32) throw Error('Invalid project share configuration');
+async function assertProjectRoot(root) {
   try {
     if (root === '/' || !path.isAbsolute(root) || await fs.realpath(root) !== root || !(await fs.stat(root)).isDirectory())
       throw Error('Original project directory required');
@@ -52,7 +45,21 @@ async function serveProject({ binary, root, share, user, password, excludes, pla
       throw Error('Project source directory missing', { cause: error });
     throw error;
   }
+}
+
+// One process and one SMB identity per admitted project. The caller owns the
+// session lifetime and supplies the local source from its project catalog.
+async function serveProject({ binary, root, share, user, password, excludes, platform, port = 0, signal }) {
+  if (process.platform !== 'darwin' || !['darwin','linux','win32','ios','android'].includes(platform) ||
+      !Array.isArray(excludes) || excludes.some(rule => typeof rule !== 'string') ||
+      !Number.isInteger(port) || (port !== 0 && port < 1024) || port > 65535 ||
+      !/^[a-z0-9-]{1,80}$/.test(share) || !/^[a-z0-9-]{1,64}$/.test(user) ||
+      typeof password !== 'string' || password.length < 32) throw Error('Invalid project share configuration');
+  await assertProjectRoot(root);
+  signal?.throwIfAborted();
   const child = spawn(binary, [], { stdio: ['pipe','pipe','inherit'] });
+  // Revoking the session ends the share even while it is still starting.
+  signal?.addEventListener('abort', () => child.kill(), { once: true });
   const closed = once(child, 'close');
   const cache = new Map();
   let previous, patterns;
@@ -89,4 +96,4 @@ async function serveProject({ binary, root, share, user, password, excludes, pla
   service.catch(() => child.kill());
   return { port: ready.port, closed, close: () => { child.kill(); return closed; } };
 }
-module.exports = { serveProject };
+module.exports = { serveProject, assertProjectRoot };

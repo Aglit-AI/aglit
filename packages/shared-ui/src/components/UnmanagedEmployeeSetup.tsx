@@ -112,7 +112,7 @@ export function UnmanagedEmployeeSetup({
     setError(null);
     if (executionTarget === 'none') return;
     if (executionTarget === 'host' && !onDeviceAvailable) {
-      setError('On Device requires a verified local runtime with Anywhere Access off.');
+      setError('On Device requires a verified local runtime with Remote Control off.');
       return;
     }
     if (!configurationAvailable || !selectedAccounts.length || !chosenModel) {
@@ -190,7 +190,7 @@ export function UnmanagedEmployeeSetup({
               role="status"
               className="mt-3 inline-flex rounded-full border border-neutral-300 bg-neutral-50 px-3 py-1 text-xs font-medium text-neutral-800"
             >
-              Local only · Anywhere Access off
+              Local only · Remote Control off
             </p>
           </div>
         </header>
@@ -216,7 +216,7 @@ export function UnmanagedEmployeeSetup({
                   <span className="font-normal text-neutral-500">(recommended)</span>
                 </span>
                 <span className="mt-1 block text-xs text-neutral-600">
-                  Run on a separate, same-OS local guest. This is the default; Anywhere Access stays
+                  Run on a separate, same-OS local guest. This is the default; Remote Control stays
                   off.
                 </span>
               </span>
@@ -274,7 +274,7 @@ export function UnmanagedEmployeeSetup({
             {executionTarget === 'host' && !onDeviceAvailable && (
               <p className="text-xs font-medium text-neutral-700">
                 On Device setup is unavailable until the host confirms its local runtime is ready
-                and Anywhere Access is off.
+                and Remote Control is off.
               </p>
             )}
           </fieldset>
@@ -519,7 +519,7 @@ export function UnmanagedEmployeeSetup({
               <footer className="flex flex-wrap items-center justify-between gap-4 border-t border-neutral-200 pt-6">
                 <div className="max-w-md space-y-1">
                   <p role="status" className="text-xs font-medium text-neutral-800">
-                    Local only · Anywhere Access off · Not published
+                    Local only · Remote Control off · Not published
                   </p>
                   <p className="text-xs text-neutral-600">
                     {configurationOnly

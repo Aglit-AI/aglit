@@ -44,7 +44,7 @@ export function createLocalModelConnectionsRouter(storage: FileStorageManager) {
     try {
       const settings = await container.resolve(SystemSettingsService).getSettings();
       if (req.body.published && !settings.enableAnywhereAccess) {
-        res.status(403).json({error:'Enable Anywhere Access on this computer before sharing models.'});return;
+        res.status(403).json({error:'Enable Remote Control on this computer before sharing models.'});return;
       }
       const service = await preparedService();
       res.json(await service.publish(req.body));

@@ -85,7 +85,7 @@ function ComputerSetup({ account }: { account: string | null }) {
           Choose <strong>Sign in to Aglit</strong>{account ? <> and sign in as <span className="break-all">{account}</span></> : null}.
         </li>
         <li>
-          Answer <strong>Yes</strong> to Anywhere Access, then allow the screen permissions it asks for.
+          Answer <strong>Yes</strong> to Remote Control, then allow the screen permissions it asks for.
         </li>
       </ol>
       <p className="text-[13px] opacity-75">
