@@ -24,7 +24,9 @@ function desktopOAuthCallbackTarget(href) {
   }
   const code = url.searchParams.get('code'), error = url.searchParams.get('error');
   if (Boolean(code) === Boolean(error)) throw Error('Invalid desktop OAuth callback');
-  const target = new URL('http://localhost:' + match[3] + '/oauth/' + match[2] + '/callback');
+  // Older desktops render /oauth/* document navigations as the app shell.
+  // The same state-validating router is mounted under /api on those builds.
+  const target = new URL('http://localhost:' + match[3] + '/api/' + match[2] + '/callback');
   for (const name of ['state', 'code', 'error', 'error_description', 'iss']) {
     const value = url.searchParams.get(name);
     if (value) target.searchParams.set(name, value);

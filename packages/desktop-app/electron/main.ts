@@ -24,7 +24,7 @@ import { executeComputerUseControl, COMPUTER_USE_CONTROL_PATH } from '../api/src
 import { configureSourceDevelopmentSdkOperator, isSourceDevelopmentSdkRuntime } from '../api/source-development-sdk-operator';
 import { mountSourceDevelopmentModelCatalog } from '../api/source-development-model-catalog';
 import { runtimeApiAuthorization } from '../api/src/middleware/local-sdk-http-authorization';
-import { createLocalApiAuthorization, createLocalRequestGuard, isBrowserOauthRequest } from '../api/src/middleware/local-api-guard';
+import { createLocalApiAuthorization, createLocalRequestGuard, shouldServeRendererDocument } from '../api/src/middleware/local-api-guard';
 import { admitLocalSdkVoiceUpgrade } from '../api/src/middleware/local-sdk-voice-authorization';
 import { createCustomerGuestConsoleRouter } from '../api/src/routers/customer-guest-console-router';
 import { isProviderMediaFanoutEnabled } from '../shared/remote-media/remote-media-transport-policy';
@@ -8389,15 +8389,7 @@ async function initializeServices() {
       // are also document navigations. Leave them to the provider's state-validating handler.
       let serveRendererDocument: ((req: any, res: any, next: any) => void) | null = null;
       expressApp.use((req: any, res: any, next: any) => {
-        if (
-          !serveRendererDocument ||
-          req.method !== 'GET' ||
-          req.headers['sec-fetch-dest'] !== 'document' ||
-          !String(req.headers.accept || '').includes('text/html') ||
-          isBrowserOauthRequest(req.method, req.path) ||
-          req.path.endsWith('.html') ||
-          /^\/(?:api|mcp|remote-access|health|__aglit|proxy|assets)(?:\/|$)/.test(req.path)
-        ) {
+        if (!serveRendererDocument || !shouldServeRendererDocument(req, req.path)) {
           return next();
         }
         return serveRendererDocument(req, res, next);
