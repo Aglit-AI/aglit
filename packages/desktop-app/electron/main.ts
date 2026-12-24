@@ -18,13 +18,13 @@ import { captureInterruptedComputerUseChats, initializeComputerUse, initializeCo
 import { setComputerUseWindowMode } from './computer-use-window';
 import { getComputerUsePermissionStatus, requestComputerUsePermissions } from './computer-use-permissions';
 import { getComputerUseBrowserStatus, refreshComputerUseBrowserRegistration } from './computer-use-browser-setup';
-import { browserWarningIcon, configureComputerUseTray, setDesktopTrayIdentity } from './computer-use-tray';
+import { configureComputerUseTray, needsComputerUseSetup, setDesktopTrayIdentity, trayWarningIcon } from './computer-use-tray';
 import { openComputerUseSetupTerminal } from './computer-use-setup-terminal';
 import { executeComputerUseControl, COMPUTER_USE_CONTROL_PATH } from '../api/src/services/sdk/computer-use-control';
 import { configureSourceDevelopmentSdkOperator, isSourceDevelopmentSdkRuntime } from '../api/source-development-sdk-operator';
 import { mountSourceDevelopmentModelCatalog } from '../api/source-development-model-catalog';
 import { runtimeApiAuthorization } from '../api/src/middleware/local-sdk-http-authorization';
-import { createLocalApiAuthorization, createLocalRequestGuard } from '../api/src/middleware/local-api-guard';
+import { createLocalApiAuthorization, createLocalRequestGuard, isBrowserOauthRequest } from '../api/src/middleware/local-api-guard';
 import { admitLocalSdkVoiceUpgrade } from '../api/src/middleware/local-sdk-voice-authorization';
 import { createCustomerGuestConsoleRouter } from '../api/src/routers/customer-guest-console-router';
 import { isProviderMediaFanoutEnabled } from '../shared/remote-media/remote-media-transport-policy';
@@ -5439,17 +5439,16 @@ const scheduleTrayMenuRefresh = () => {
 const getTrayEnvironment = () => desktopEnvironment?.environment ?? (isDevModeEarly() ? 'dev' : null);
 
 let computerUseTrayRefresh: Promise<void> | undefined;
-let browserWarningTray: typeof statusTray;
+let warningTray: typeof statusTray;
 let changingTrayAccess = false;
 
-function updateBrowserWarning(tray: typeof statusTray, disconnected?: boolean) {
-  const warn = disconnected !== false;
-  if (warn === (browserWarningTray === tray)) return;
-  const image = warn ? browserWarningIcon() : getTrayIconImage();
+function updateTrayWarning(tray: typeof statusTray, warn: boolean) {
+  if (warn === (warningTray === tray)) return;
+  const image = warn ? trayWarningIcon() : getTrayIconImage();
   if (!image) return;
   tray.setImage(image);
-  browserWarningTray = warn ? tray : null;
-  console.warn('[Tray] Chrome extension warning:', disconnected === undefined ? 'status unavailable' : warn ? 'disconnected' : 'cleared');
+  warningTray = warn ? tray : null;
+  console.info('[Tray]', miniComputerCliRuntime ? 'Chrome extension warning' : 'Setup warning', warn ? 'shown' : 'cleared');
 }
 
 const refreshComputerUseTrayMenu = () => {
@@ -5469,7 +5468,7 @@ const refreshComputerUseTrayMenu = () => {
       const { connected } = await getComputerUseBrowserStatus();
       if (statusTray !== tray) return;
       const label = connected ? 'Chrome extension connected' : 'Chrome extension disconnected';
-      updateBrowserWarning(tray, !connected);
+      updateTrayWarning(tray, !connected);
       tray.setToolTip('Aglit Mini Computer — ' + label);
       const items: Electron.MenuItemConstructorOptions[] = [{ label, enabled: false }];
       if (!connected) items.push({ label: 'Run aglit browser setup in this VM', enabled: false });
@@ -5506,6 +5505,7 @@ const refreshComputerUseTrayMenu = () => {
       }, 'Could not restart for the update.'),
       quit: () => app.quit(),
     };
+    updateTrayWarning(tray, needsComputerUseSetup(state));
     configureComputerUseTray(tray, environment, actions, state, changingTrayAccess);
   })().catch(error => {
     console.warn('[Tray] Could not build the Computer Use tray menu:', error);
@@ -8385,8 +8385,8 @@ async function initializeServices() {
       let publicUi: any = null;
       // A page load of a client route (/chats, /tasks, ...) is a document request, not an
       // API call. Serve the renderer before API routing: /chats also names the "list chats"
-      // API, so reloading a chat page returned {"error":"local_sdk_unauthorized"}. Only the
-      // static index.html is served here; API requests never send Sec-Fetch-Dest: document.
+      // API, so reloading a chat page returned {"error":"local_sdk_unauthorized"}. OAuth callbacks
+      // are also document navigations. Leave them to the provider's state-validating handler.
       let serveRendererDocument: ((req: any, res: any, next: any) => void) | null = null;
       expressApp.use((req: any, res: any, next: any) => {
         if (
@@ -8394,6 +8394,7 @@ async function initializeServices() {
           req.method !== 'GET' ||
           req.headers['sec-fetch-dest'] !== 'document' ||
           !String(req.headers.accept || '').includes('text/html') ||
+          isBrowserOauthRequest(req.method, req.path) ||
           req.path.endsWith('.html') ||
           /^\/(?:api|mcp|remote-access|health|__aglit|proxy|assets)(?:\/|$)/.test(req.path)
         ) {

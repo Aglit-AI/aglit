@@ -329,6 +329,8 @@ export function useTerminalStream({
 
   // Refs for SSE connection management
   const abortControllerRef = useRef<AbortController | null>(null);
+  // Only the stream advances this buffer. A delayed React effect must never
+  // replace newer PTY bytes with the previous render.
   const contentRef = useRef<string>('');
   const isFirstMessageRef = useRef<boolean>(true);
   const firstVisibleContentLoggedRef = useRef(false);
@@ -486,6 +488,8 @@ export function useTerminalStream({
           const encryptedStream = response.headers.get('x-aglit-encrypted') === '1';
           const reader = response.body.getReader();
           const decoder = new TextDecoder();
+          // Keep PTY bytes separate from an incomplete UTF-8 SSE frame.
+          const terminalDecoder = new TextDecoder();
           let buffer = '';
 
           const processSegment = async (segment: string) => {
@@ -551,6 +555,8 @@ export function useTerminalStream({
                 }
               }
 
+              // An old connection can finish decoding after switching terminals.
+              if (cancelled || controller.signal.aborted) return;
               if (!parsed || typeof parsed !== 'object') {
                 console.warn('[useTerminalStream] Ignoring non-object SSE payload');
                 return;
@@ -627,7 +633,7 @@ export function useTerminalStream({
                 const chunk = decodeTerminalPayloadChunk(
                   parsed.content ?? parsed.data ?? '',
                   parsed.encoding,
-                  decoder
+                  terminalDecoder
                 );
                 if (chunk.length > 0) {
                   if (isFirstMessageRef.current) {
@@ -725,11 +731,6 @@ export function useTerminalStream({
     hideUserActionsFromAgent,
     explicitScope,
   ]);
-
-  // Update content ref when content changes
-  useEffect(() => {
-    contentRef.current = capTerminalContentForVariant(content, TERMINAL_CONTENT_VARIANT);
-  }, [content]);
 
   // Note: User input logging to chat history was previously done via /chats/{sessionId}/user-message
   // but this endpoint has been removed. Terminal user input is now tracked via the terminal session

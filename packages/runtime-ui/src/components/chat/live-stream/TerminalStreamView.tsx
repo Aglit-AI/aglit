@@ -57,7 +57,6 @@ const OUTER_BASE_CLASSES =
 // overflow-hidden prevents terminal from overflowing container bounds
 const BODY_BASE_CLASSES = 'relative flex-1 min-h-0 overflow-hidden bg-neutral-950';
 const TERMINAL_HOST_BASE_CLASSES = 'h-full w-full min-w-0 overflow-hidden text-left';
-const COMPACT_PREVIEW_UPWARD_LINE_OFFSET = 5;
 
 const TERMINAL_THEME = {
   background: '#0a0a0a',
@@ -247,13 +246,10 @@ export const TerminalStreamView = memo(function TerminalStreamView({
   const [terminal, setTerminal] = useState<Terminal | null>(null);
   const terminalRef = useRef<Terminal | null>(null); // Keep ref for non-render usage
   const fitAddonRef = useRef<FitAddon | null>(null);
-  const previousContentRef = useRef<string>('');
-  const writeQueueRef = useRef<string[]>([]);
-  const rafHandleRef = useRef<number | null>(null);
+  const renderOutputRef = useRef<((text: string, chunk: string | null, revision: number) => void) | null>(null);
   const autoScrollRef = useRef<boolean>(autoScroll);
   const scrollDisposableRef = useRef<{ dispose: () => void } | null>(null);
   const inputDisposableRef = useRef<{ dispose: () => void } | null>(null);
-  const lastChunkRevisionRef = useRef<number>(0);
   const interactiveRef = useRef(interactive);
   const latestOnInputRef = useRef<typeof onInput>(onInput);
   const latestOnReadyRef = useRef<typeof onReady>(onReady);
@@ -262,15 +258,15 @@ export const TerminalStreamView = memo(function TerminalStreamView({
   const lastSyncedSizeRef = useRef<{ width: number; height: number } | null>(null);
   const isCompact = variant === 'compact';
   const normalizedContent = useMemo(() => {
+    if (isCompact) return '';
     const displayContent = sanitizeTerminalContentForDisplay(content);
-    const cappedContent = capTerminalContentForVariant(
-      isCompact ? trimTrailingInvisibleLines(displayContent) : displayContent,
-      variant
-    );
+    const cappedContent = capTerminalContentForVariant(displayContent, variant);
     return normalizeTerminalLineEndingsForXterm(cappedContent);
   }, [content, isCompact, variant]);
-  const memoizedContent = useMemo(() => normalizedContent, [normalizedContent]);
-  const compactPreviewContent = useMemo(() => getCompactTerminalPreviewContent(content), [content]);
+  const compactPreviewContent = useMemo(
+    () => isCompact ? getCompactTerminalPreviewContent(content) : '',
+    [content, isCompact]
+  );
   useLayoutEffect(() => {
     if (!isCompact) return;
     const preview = compactPreviewRef.current;
@@ -282,23 +278,6 @@ export const TerminalStreamView = memo(function TerminalStreamView({
     return () => observer.disconnect();
   }, [isCompact, compactPreviewContent, thumbnailCommand]);
   const resolvedStreamId = streamId ?? 'terminal';
-  const shouldLogPreviewDebug = useMemo(() => {
-    if (typeof window === 'undefined') {
-      return false;
-    }
-    return (
-      (window as unknown as { __AGLIT_DEBUG_TERMINAL_PREVIEW__?: boolean })
-        .__AGLIT_DEBUG_TERMINAL_PREVIEW__ === true
-    );
-  }, []);
-  const logPreviewDebug = useCallback(
-    (message: string, payload?: Record<string, unknown>) => {
-      if (!isCompact || !shouldLogPreviewDebug) return;
-      console.info(`[TerminalPreviewDebug:${resolvedStreamId}] ${message}`, payload ?? {});
-    },
-    [isCompact, resolvedStreamId, shouldLogPreviewDebug]
-  );
-
   const syncHostSizeFromParent = useCallback((temporary = false) => {
     const host = containerRef.current;
     if (!host) {
@@ -331,183 +310,101 @@ export const TerminalStreamView = memo(function TerminalStreamView({
     return null;
   }, []);
 
+  // The stream already folds every PTY chunk into content. A render can cover
+  // multiple events. Writing the last chunk separately can duplicate it or
+  // reset xterm while the preceding write is still waiting to be parsed.
   useEffect(() => {
-    lastChunkRevisionRef.current = 0;
+    if (!terminal || terminal !== terminalRef.current || isCompact) return;
+    let disposed = false;
+    let writing = false;
+    let applied = '';
+    let appliedRevision = 0;
+    let pending: { text: string; chunk: string | null; revision: number } | null = null;
+    let retry: ReturnType<typeof setTimeout> | undefined;
     hasScrolledToBottomOnceRef.current = false;
-    previousContentRef.current = '';
-    // Reset autoscroll state when stream changes to ensure new streams scroll to bottom
-    autoScrollRef.current = isCompact ? true : autoScroll;
-    logPreviewDebug('stream-reset', {
-      autoScrollProp: autoScroll,
-      forcedAutoScroll: isCompact ? true : autoScroll,
-    });
-  }, [resolvedStreamId, autoScroll, isCompact]);
 
-  useEffect(() => {
-    logPreviewDebug('content-normalized', {
-      rawLength: content.length,
-      normalizedLength: memoizedContent.length,
-      trimmedChars: Math.max(0, content.length - memoizedContent.length),
-      interactive,
-      disableScroll,
-    });
-  }, [content.length, memoizedContent.length, interactive, disableScroll, logPreviewDebug]);
-
-  useEffect(() => {
-    if (!terminal) {
-      return;
-    }
-
-    if (chunkRevision <= lastChunkRevisionRef.current || !chunk) {
-      return;
-    }
-
-    const previousContent = previousContentRef.current;
-    const displayChunk = sanitizeTerminalContentForDisplay(chunk);
-    const normalizedChunk = normalizeTerminalLineEndingsForXterm(displayChunk);
-    if (!normalizedChunk) {
-      lastChunkRevisionRef.current = chunkRevision;
-      return;
-    }
-    const nextContent = appendTerminalChunk(previousContent, normalizedChunk, variant);
-    const shouldScroll = isCompact || autoScrollRef.current || !hasScrolledToBottomOnceRef.current;
-
-    const applyLayoutAndScroll = () => {
-      const revertSize = syncHostSizeFromParent(true);
-      try {
-        fitAddonRef.current?.fit();
-        if (shouldScroll) {
-          const anchor = scrollToLatestMeaningfulLine(terminal, {
-            upwardLineOffset: isCompact ? COMPACT_PREVIEW_UPWARD_LINE_OFFSET : 0,
-          });
-          hasScrolledToBottomOnceRef.current = true;
-          logPreviewDebug('anchor-after-chunk', {
-            shouldScroll,
-            autoScrollRef: autoScrollRef.current,
-            oldContentLength: previousContent.length,
-            newContentLength: nextContent.length,
-            anchor,
-          });
-        }
-      } catch (error) {
-        console.warn('[TerminalStreamView] Failed to process terminal chunk:', error);
-      } finally {
-        revertSize?.();
+    const flush = (replay = false) => {
+      if (disposed || terminalRef.current !== terminal || writing || !pending) return;
+      const next = pending;
+      pending = null;
+      if (!replay && next.text === applied) {
+        appliedRevision = next.revision;
+        return;
       }
-    };
 
-    previousContentRef.current = nextContent;
-    lastChunkRevisionRef.current = chunkRevision;
+      let suffix: string | null = !replay && next.text.startsWith(applied)
+        ? next.text.slice(applied.length)
+        : null;
+      // Once the bounded history rolls over, only use a single contiguous
+      // chunk if it exactly reproduces the new screen history.
+      if (!replay && suffix === null && next.chunk && next.revision === appliedRevision + 1) {
+        const addition = normalizeTerminalLineEndingsForXterm(sanitizeTerminalContentForDisplay(next.chunk));
+        if (appendTerminalChunk(applied, addition, 'full') === next.text) suffix = addition;
+      }
 
-    try {
-      terminal.write(normalizedChunk, applyLayoutAndScroll);
-    } catch (error) {
-      console.warn('[TerminalStreamView] Failed to write chunk to terminal:', error);
-    }
-  }, [chunk, chunkRevision, isCompact, logPreviewDebug, syncHostSizeFromParent, terminal, variant]);
-
-  useEffect(() => {
-    if (!terminal) {
-      return;
-    }
-
-    const oldContent = previousContentRef.current;
-    if (memoizedContent === oldContent) {
-      return;
-    }
-
-    // Ensure view snaps to bottom after tool output when auto-scroll is enabled
-    // OR on the first content load (even if autoScroll is false, scroll to bottom once)
-    const shouldScroll = isCompact || autoScrollRef.current || !hasScrolledToBottomOnceRef.current;
-
-    const applyLayoutAndScroll = () => {
-      const revertSize = syncHostSizeFromParent(true);
-      try {
-        fitAddonRef.current?.fit();
-
-        // Scroll after fit so the latest non-empty output remains visible in previews.
+      const shouldScroll = autoScrollRef.current || !hasScrolledToBottomOnceRef.current;
+      const done = () => {
+        if (disposed || terminalRef.current !== terminal) return;
+        writing = false;
+        applied = next.text;
+        appliedRevision = next.revision;
+        if (pending && pending.text !== applied) {
+          flush();
+          return;
+        }
+        if (pending) {
+          appliedRevision = pending.revision;
+          pending = null;
+        }
+        // The ResizeObserver owns fitting. Avoid forced layout for every keystroke.
         if (shouldScroll) {
           try {
-            const anchor = scrollToLatestMeaningfulLine(terminal, {
-              upwardLineOffset: isCompact ? COMPACT_PREVIEW_UPWARD_LINE_OFFSET : 0,
-            });
+            scrollToLatestMeaningfulLine(terminal, { upwardLineOffset: 0 });
             hasScrolledToBottomOnceRef.current = true;
-            logPreviewDebug('anchor-after-write', {
-              shouldScroll,
-              autoScrollRef: autoScrollRef.current,
-              oldContentLength: oldContent.length,
-              newContentLength: memoizedContent.length,
-              anchor,
-            });
-          } catch (scrollError) {
-            console.warn(
-              '[TerminalStreamView] scrollToBottom failed after content update:',
-              scrollError
-            );
-            logPreviewDebug('anchor-error', {
-              error: scrollError instanceof Error ? scrollError.message : String(scrollError),
-            });
+          } catch (error) {
+            // A layout failure must not interrupt xterm's asynchronous write callback.
+            console.warn('[TerminalStreamView] Failed to scroll to output:', error);
           }
-        } else {
-          logPreviewDebug('anchor-skipped', {
-            shouldScroll,
-            autoScrollRef: autoScrollRef.current,
-            oldContentLength: oldContent.length,
-            newContentLength: memoizedContent.length,
-          });
         }
-      } catch (fitError) {
-        console.warn('[TerminalStreamView] fit() failed after content update', {
-          streamId: resolvedStreamId,
-          fitError,
-        });
-      } finally {
-        revertSize?.();
+      };
+
+      writing = true;
+      try {
+        if (suffix === null) terminal.reset();
+        const data = suffix ?? next.text;
+        if (data) terminal.write(data, done);
+        else done();
+      } catch (error) {
+        // Retry once from the latest complete frame, never a superseded one.
+        if (replay) {
+          writing = false;
+          applied = '';
+          console.warn('[TerminalStreamView] Failed to render terminal output:', error);
+          return;
+        }
+        pending = next;
+        retry = setTimeout(() => {
+          writing = false;
+          retry = undefined;
+          flush(true);
+        }, 100);
       }
     };
 
-    // Wrap terminal.write() calls in try-catch to handle racey xterm state during init/resize.
-    try {
-      const shouldReset =
-        memoizedContent.length < oldContent.length || !memoizedContent.startsWith(oldContent);
-      const nextChunk = shouldReset ? memoizedContent : memoizedContent.slice(oldContent.length);
+    renderOutputRef.current = (text, latestChunk, revision) => {
+      pending = { text, chunk: latestChunk, revision };
+      flush();
+    };
+    return () => {
+      disposed = true;
+      clearTimeout(retry);
+      renderOutputRef.current = null;
+    };
+  }, [terminal, isCompact]);
 
-      if (shouldReset) {
-        terminal.reset();
-        lastChunkRevisionRef.current = chunkRevision;
-      }
-      previousContentRef.current = memoizedContent;
-
-      // Wait until xterm has processed the write before fitting/scanning buffer lines.
-      if (nextChunk.length > 0) {
-        terminal.write(nextChunk, applyLayoutAndScroll);
-      } else {
-        applyLayoutAndScroll();
-      }
-    } catch (error) {
-      console.warn('[TerminalStreamView] Failed to write to terminal, will retry:', error);
-
-      setTimeout(() => {
-        try {
-          terminal.reset();
-          previousContentRef.current = memoizedContent;
-          terminal.write(memoizedContent, applyLayoutAndScroll);
-        } catch (retryError) {
-          console.error(
-            '[TerminalStreamView] Failed to write to terminal after retry:',
-            retryError
-          );
-        }
-      }, 100);
-    }
-  }, [
-    chunkRevision,
-    isCompact,
-    memoizedContent,
-    resolvedStreamId,
-    terminal,
-    syncHostSizeFromParent,
-  ]);
+  useEffect(() => {
+    renderOutputRef.current?.(normalizedContent, chunk, chunkRevision);
+  }, [terminal, normalizedContent, chunk, chunkRevision]);
 
   const outerClasses = useMemo(() => {
     const classes: string[] = [OUTER_BASE_CLASSES];
@@ -751,12 +648,6 @@ export const TerminalStreamView = memo(function TerminalStreamView({
       }
       scrollDisposableRef.current?.dispose();
       scrollDisposableRef.current = null;
-      if (rafHandleRef.current) {
-        window.cancelAnimationFrame(rafHandleRef.current);
-        rafHandleRef.current = null;
-      }
-      writeQueueRef.current = [];
-      previousContentRef.current = '';
       fitAddonRef.current = null;
       inputDisposableRef.current?.dispose();
       inputDisposableRef.current = null;
@@ -812,50 +703,6 @@ export const TerminalStreamView = memo(function TerminalStreamView({
     }
   }, [interactive]);
 
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- used in requestAnimationFrame callback
-  const flushQueue = () => {
-    rafHandleRef.current = null;
-    const terminal = terminalRef.current;
-    if (!terminal) {
-      writeQueueRef.current = [];
-      return;
-    }
-
-    // Process multiple chunks in a single frame for better performance
-    let processedAny = false;
-    const queue = writeQueueRef.current;
-
-    // Process up to 3 chunks per frame to reduce function call overhead
-    for (let i = 0; i < 3 && queue.length > 0; i++) {
-      const nextChunk = queue.shift();
-      if (nextChunk) {
-        terminal.write(nextChunk);
-        processedAny = true;
-      }
-    }
-
-    if (queue.length > 0) {
-      // Continue processing in next frame
-      rafHandleRef.current = window.requestAnimationFrame(flushQueue);
-    } else if (processedAny && autoScroll) {
-      // Only scroll if we actually processed something and autoScroll is enabled
-      const anchor = scrollToLatestMeaningfulLine(terminal, {
-        upwardLineOffset: isCompact ? COMPACT_PREVIEW_UPWARD_LINE_OFFSET : 0,
-      });
-      logPreviewDebug('flush-queue-anchor', { anchor });
-    }
-  };
-
-  useEffect(
-    () => () => {
-      if (rafHandleRef.current) {
-        window.cancelAnimationFrame(rafHandleRef.current);
-        rafHandleRef.current = null;
-      }
-    },
-    []
-  );
-
   const handleWheel = disableScroll
     ? (event: WheelEvent<HTMLDivElement>) => {
         event.preventDefault();
@@ -899,7 +746,7 @@ export const TerminalStreamView = memo(function TerminalStreamView({
         )}
         {/* Compact previews render a static <pre> and intentionally never create a terminal
             instance. Waiting for one there leaves completed/empty thumbnails spinning forever. */}
-        {!isCompact && !terminal && (!memoizedContent || memoizedContent.trim().length === 0) ? (
+        {!isCompact && !terminal && (!normalizedContent || normalizedContent.trim().length === 0) ? (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-slate-950/40 backdrop-blur-sm">
             <Loader2 className="h-5 w-5 animate-spin text-sky-300" />
           </div>

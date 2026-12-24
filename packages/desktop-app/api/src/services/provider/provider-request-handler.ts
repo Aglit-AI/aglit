@@ -12,6 +12,7 @@ import { hasUserModelConnectionBroker, prepareSelectedUserModelConnection, resol
 import { waitForModelAccountRoute } from './wait-for-model-account-route';
 import { userModelConnections } from './user-model-connections';
 import { isNativeCodexConnection } from './native-codex-connection';
+import { AGLIT_ACCOUNT_POOL_CONNECTION_ID } from './aglit-account-pool-connection';
 import { referenceCodexTranscriptEntry } from '@aglit-ai/runtime-api/node/conversations/codex-transcript-reader';
 import { INTERNAL_PROVIDER_DISPATCH_HEADER, consumeInternalProviderDispatch } from '../../utils/internal-provider-dispatch';
 import { isCustomerVmOnlyHost } from '../../middleware/customer-vm-host-boundary';
@@ -3262,29 +3263,18 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         });
       };
 
-      // PERF: Fetch agent config and provider settings in parallel
-      const endAgentFetch = timeStart('Agent config + provider settings (parallel)');
+      const endAgentFetch = timeStart('Agent config + provider settings');
       let agentConfig: AgentConfig | undefined;
-      let persistedProviderSettings: ProviderModelSettings | null = null;
       try {
-        const [fetchedAgent, fetchedSettings] = await Promise.all([
-          employeeManagementService.getAgent(employeeId).catch(agentLookupError => {
-            console.warn(
-              'âš ï¸ [ProviderInvocationRouter] Unable to fetch agent config for system prompt:',
-              agentLookupError
-            );
-            return null;
-          }),
-          getPersistedProviderSettings(employeeId),
-        ]);
-        agentConfig = fetchedAgent ?? undefined;
-        persistedProviderSettings = fetchedSettings;
+        agentConfig = (await employeeManagementService.getAgent(employeeId)) ?? undefined;
       } catch (error) {
-        console.warn(
-          'âš ï¸ [ProviderInvocationRouter] Failed to fetch agent config or settings:',
-          error
-        );
+        console.warn('[ProviderInvocationRouter] Unable to fetch agent config for system prompt:', error);
       }
+      // Hydrated employees already carry these settings. Only read the full
+      // persisted employee list if the lookup didn't supply them.
+      const persistedProviderSettings = agentConfig?.providerSettings == null
+        ? await getPersistedProviderSettings(employeeId)
+        : null;
 
       // Read session-config.json to check for explicit provider override (set by ChatTool)
       // This must happen before provider determination so session-level overrides take precedence
@@ -3606,17 +3596,18 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         providerSource === 'session' ? sessionConfigModel :
           providerSource === 'agent' ? agentModel : systemDefaultModel;
       const prepareConnectionsAt = performance.now();
-      // Chat creation already prepared the local providers. A saved Codex
-      // selection doesn't need another scan of unrelated provider accounts.
-      const localCodexChat = effectiveProviderForAgent === 'codex' && !!sourceModel &&
+      // Reuse only the device's current registration. A pinned pool still goes
+      // through the broker's live owner, model and team grant checks below.
+      const savedCodexChat = effectiveProviderForAgent === 'codex' && !!sourceModel &&
         !isProviderDefaultModelSelection(sourceModel) && sessionModelConnectionSource === 'device' &&
-        /^(?:account:[A-Za-z0-9._:-]+|local:codex(?::[A-Za-z0-9._-]+)?)$/.test(sessionChatEndpointId ?? '');
+        (/^(?:account:[A-Za-z0-9._:-]+|local:codex(?::[A-Za-z0-9._-]+)?)$/.test(sessionChatEndpointId ?? '') ||
+          (sessionConfigUseModelProxy === true && sessionChatEndpointId === AGLIT_ACCOUNT_POOL_CONNECTION_ID));
       // After idle the helper may have exited. Overlap its startup with account
       // selection. Process identity and ownership are still measured at binding.
       if (process.platform === 'win32' && effectiveProviderForAgent === 'codex' && !isPrewarmInvocation && !isSubInvocation) {
         prepareWindowsChildMeasurement();
       }
-      await prepareSelectedUserModelConnection(storageManager, localCodexChat ? 'codex' : undefined);
+      await prepareSelectedUserModelConnection(storageManager, savedCodexChat ? 'codex' : undefined);
       const connectionsPreparedAt = performance.now();
       // Persisted system-selected models are dispatched as sessions, but retain
       // the device's model connection unless the chat explicitly overrides it.

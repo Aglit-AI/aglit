@@ -393,8 +393,10 @@ async function managementCommand(configPath, control, command, argument, values,
     if (expected && before.deviceId !== expected)
       throw Error('Device ID mismatch. No change made. Run aglit access status on the intended computer.');
     if (command === 'teams-check') {
-      if (!before.deviceId || before.enabled !== true || before.connected !== true)
-        throw Error('This computer needs connected Remote Control for team verification. Check aglit access status.');
+      const { isEnrolledClient } = require('./setup-readiness.cjs');
+      const ready = isEnrolledClient(before) ? isEnrolledClient : state => state.enabled === true && state.connected === true;
+      if (!before.deviceId || !ready(before))
+        throw Error('Enroll this computer as a client or connect Remote Control before verifying its team. Check aglit access status.');
       const result = await control('teams',{expectedDeviceId:before.deviceId}).catch(error => {
         if (/Unknown Computer Use command or field/.test(error.message))
           throw Error('Update this computer’s Desktop to verify roster trust. Team assignment alone is available in aglit teams list.');
@@ -405,7 +407,7 @@ async function managementCommand(configPath, control, command, argument, values,
       const after = await control('status');
       verifyGuest?.(after);
       if (after.deviceId !== before.deviceId || after.email !== before.email || after.accountSession !== before.accountSession ||
-          after.connected !== true || after.enabled !== true || after.teamId !== before.teamId)
+          !ready(after) || after.teamId !== before.teamId)
         throw Error('The computer changed during verification. Run aglit teams check again.');
       const destination = !values.team || values.team === result.teamId;
       const registered = after.teamId === result.teamId || (after.teamId == null && result.personal === true);

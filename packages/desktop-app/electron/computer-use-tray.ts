@@ -47,7 +47,7 @@ export function setDesktopTrayIdentity(tray: Tray, environment: TrayEnvironment,
 }
 
 // Use a distinct silhouette even when Windows or macOS renders the tray at 16px.
-export function browserWarningIcon() {
+export function trayWarningIcon() {
   const size = 32;
   const pixels = Buffer.alloc(size * size * 4);
   for (let y = 2; y < 30; y++) {
@@ -59,6 +59,10 @@ export function browserWarningIcon() {
     }
   }
   return nativeImage.createFromBitmap(pixels, { width: size, height: size, scaleFactor: process.platform === 'darwin' ? 2 : 1 });
+}
+
+export function needsComputerUseSetup(state?: ComputerUseTrayState): boolean {
+  return !state?.email || state.setupIncomplete;
 }
 
 export function configureComputerUseTray(
@@ -88,7 +92,7 @@ export function configureComputerUseTray(
     { type: 'separator' },
   );
   if (state?.email) items.push({ label: state.email, enabled: false });
-  if (!state?.email || state.setupIncomplete) {
+  if (needsComputerUseSetup(state)) {
     items.push({ label: 'Setup incomplete — Open CLI…', click: actions.finishSetup });
   }
   items.push({ type: 'separator' });

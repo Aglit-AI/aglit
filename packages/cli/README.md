@@ -102,8 +102,12 @@ or `aglit-staging.cmd update`). Once updated, run the same `.cmd` launcher with
 
 The tray and `aglit init` offer **Enable Remote Control** and **Enable Project Sync**.
 Both default to yes on first setup. Press Enter to keep each saved choice.
-Use `aglit init --remote-control off --project-sync on` for a client that can open
-the Console and mount team projects without accepting incoming connections.
+To control other computers without letting them control this one, choose **No**
+when asked to allow remote control of this computer. You can also run
+`aglit init --remote-control off --project-sync off`. Choose `--project-sync on`
+if you want to sync team projects. The client skips local model selection,
+screen permissions and Chrome extension setup. Run `aglit console`, sign in
+if prompted and select an authorized computer. That computer still verifies access.
 Each flag accepts `on` or `off`. Enabling access requires local approval.
 Turning off sync closes shares and mounts and keeps the files.
 
@@ -131,9 +135,8 @@ on a supported host. See `aglit vm --help` for requirements.
 4. Follow the Chrome extension instructions and keep Chrome open until it connects.
    Setup still finishes if Chrome is not ready; run `aglit browser setup` later.
 
-Look for **Remote Control connected**. Run
-`aglit status` to check. With Remote Control connected, guided setup opens
-the Console in your browser. Run `aglit console` to reopen it.
+Look for **Client enrolled. Remote Control is off.** or **Remote Control connected**.
+Run `aglit status` to check. Guided setup opens the Console in your browser. Run `aglit console` to reopen it.
 
 ### Set up with an AI agent
 
@@ -664,16 +667,19 @@ aglit console --employee EMPLOYEE_ID
 aglit console --employee EMPLOYEE_ID --device DEVICE_ID
 ```
 
-`aglit console` opens your browser with device verification using the account
-signed in to Desktop. Enable Remote Control on this computer first. This
-computer supplies the device verification itself, so no code is typed. The
+On an enrolled client with Remote Control off, `aglit console` opens the
+Console in your browser. Choose a computer or specify a target with `--device`
+or `--employee`. Complete browser sign-in and target verification if prompted.
+
+With Remote Control on, `aglit console` uses the account signed in to Desktop.
+This computer supplies the device verification itself, so no code is typed. The
 result reports `signed_in` once the browser profile is ready and `browser`:
 `default` for your system browser or `automation` for the Chrome profile
 connected by `aglit browser setup`. An agent's terminal uses the automation
 profile, so tabs the agent opens afterwards are already signed in. Set
 `AGLIT_CONSOLE_BROWSER=automation` or `default` to choose.
 
-With no flags it opens this computer. Use `--employee` to open an employee on
+With Remote Control on and no flags it opens this computer. Use `--employee` to open an employee on
 the enrolled computer. When Desktop signs in with a computer credential,
 `--device` must match that computer. Sign in to the Console on your own device
 to switch between computers you can access.

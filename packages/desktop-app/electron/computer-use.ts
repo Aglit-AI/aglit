@@ -198,6 +198,7 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
   async function readConsoleDevice(config: Awaited<ReturnType<typeof settings.getSettings>>) {
     const owner = await storage.get<{ userId: string; deviceId: string }>('computer-use', 'registration-owner');
     return { deviceId: config.remoteAccessDeviceId || '', ownerId: owner?.userId || '',
+      clientOnly: config.enableAnywhereAccess === false,
       enabled: Boolean(owner && owner.deviceId === config.remoteAccessDeviceId) };
   }
 
@@ -522,7 +523,11 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
         // system default browser. Dev always signs that profile in. Staging does when
         // it is connected, and any environment does when the caller asks for it, so an
         // agent's own tabs share the sign-in. Decide before a handoff is issued.
-        const automationBrowser = input.environment === 'dev' ? true
+        // Outbound-only clients do not install browser control. Respect an explicit
+        // automation request, otherwise use the operator's normal browser.
+        const clientOnly = (await settings.getSettings()).enableAnywhereAccess === false;
+        const automationBrowser = clientOnly && input.browser !== 'automation' ? false
+          : input.environment === 'dev' ? true
           : input.browser === 'default' ? false
           : input.browser === 'automation' || input.environment === 'staging'
             ? await computerUseAutomationBrowserConnected(profile) : false;
