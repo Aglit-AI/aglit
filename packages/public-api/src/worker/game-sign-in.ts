@@ -73,20 +73,16 @@ export async function gameSignIn(request: Request, env: Environment) {
   const denied = () => reject('account', 403, 'access_denied');
   if (!config) return reject('deployment');
   try {
+    const secret = env.SESSION_HMAC_SECRET;
     const world = dev ? devGameOrigin(env) : reviewedGameOrigin(env.AGLIT_WORLD_ORIGIN);
-    if (!world || (!dev && world !== 'https://world.aglit.ai')) {
+    if (!world || (!dev && world !== 'https://world.aglit.ai') || !secret || secret.length < 32) {
       return unavailable();
     }
-    // Dev still requires its explicit secret and keeps its v1 player identities.
-    const devSecret = dev ? env.SESSION_HMAC_SECRET : undefined;
-    if (dev && (!devSecret || devSecret.length < 32)) return unavailable();
-    const playerKey = env.GAME_PLAYER_ID_SECRET || devSecret || '';
+    // Player ids use their own key. Only Dev may fall back to the old
+    // derivation, so private Dev identities stay the same.
+    const playerKey = env.GAME_PLAYER_ID_SECRET || (dev ? secret : '');
     if (playerKey.length < 32) return unavailable();
-    const auth = createAuthorizationService(env);
-    // Use the same session authority as the Console, including on installations
-    // without a standalone session secret. Never use the player ID key to sign in.
-    const sealKey = auth.worldGrantKey();
-    if (!sealKey) return unavailable();
+    const sealKey = createHmac('sha256', secret).update('game:v2:grant-seal').digest();
     const binding = 'world:' + world;
     const address = request.headers.get('CF-Connecting-IP') || (dev ? 'local' : '');
     if (!address) return reject('client');
@@ -96,6 +92,7 @@ export async function gameSignIn(request: Request, env: Environment) {
       if (!failuresAllowed('f:' + visitor)) return limited();
       failed = () => { allowAttempt('f:' + visitor); };
     } else if (!allowAttempt(visitor)) return limited();
+    const auth = createAuthorizationService(env);
     const active = async (userId: string, email?: string) => {
       const user = await env.USER_REGISTRY.get<{
         id: string; email: string; disabled?: boolean; disabledAt?: string;
