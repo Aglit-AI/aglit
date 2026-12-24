@@ -1,13 +1,13 @@
 {
   "title": "Pro",
-  "description": "Securely control your employees across devices with Anywhere Access.",
+  "description": "Securely control your employees across devices with Remote Control.",
   "aiCredits": "AI provider usage is billed separately.",
   "accountTrial": "New accounts include a 30-day free trial.",
-  "requiredAccess": "After your free trial, Pro is required for Anywhere Access. Personal use of the app stays free.",
+  "requiredAccess": "After your free trial, Pro is required for Remote Control. Personal use of the app stays free.",
   "personalUse": "Free for personal use.",
-  "proPlan": "Pro enables Anywhere Access.",
+  "proPlan": "Pro enables Remote Control.",
   "remoteLoginDescription": "Sign in to control your other computers.",
-  "remoteLoginRequirement": "Anywhere Access requires a subscription after your 30-day account trial.",
+  "remoteLoginRequirement": "Remote Control requires a subscription after your 30-day account trial.",
   "benefits": [
     "Control employees from desktop or mobile.",
     "Connect as many devices as you need.",

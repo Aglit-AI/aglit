@@ -39,6 +39,19 @@ function buildProjectSmb(arch) {
       '}',
     ].join('\n');
     fs.writeFileSync(creditFile,original.replace(anchor,canonicalWrite));
+    // A lookup of one name must not check and stat every file in its folder.
+    const library = path.dirname(creditFile);
+    fs.copyFileSync(path.join(source,'smb/listing.go'),path.join(library,'aglit_listing.go'));
+    for (const [name, start, use] of [
+      ['dir.go', 'func (c *conn) listDir(of *openFile, pattern string) ([]dirEntry, uint32) {',
+        'if lister, ok := of.share.fsys.(entryLister); ok { return listMatching(of.share.fsys, lister, of.path, pattern) }'],
+      ['casefold.go', 'func foldedMatch(fsys filesystem.Filesystem, dir, want string) (string, bool) {',
+        'if lister, ok := fsys.(entryLister); ok { return foldedName(lister, dir, want) }'],
+    ]) {
+      const file = path.join(library,name), text = fs.readFileSync(file,'utf8');
+      if (text.split(start).length !== 2) throw Error('Review folder listing in the pinned SMB dependency');
+      fs.writeFileSync(file,text.replace(start, () => start + '\n\t' + use));
+    }
     execFileSync(go,['build','-mod=vendor','-trimpath','-o',path.join(build,'project-smb'),'.'],{cwd:build,env,stdio:'inherit'});
     fs.renameSync(path.join(build, 'project-smb'), path.join(directory, 'project-smb'));
   } finally { fs.rmSync(build, { recursive: true, force: true }); }

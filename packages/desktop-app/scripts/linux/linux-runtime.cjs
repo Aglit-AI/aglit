@@ -141,7 +141,34 @@ function isMachO(file) {
   try { return fs.readSync(fd, head, 0, 4, 0) === 4 && machO.has(head.toString('hex')); } finally { fs.closeSync(fd); }
 }
 
-async function assemble({ resources, arch, output, electronVersion, cloudflaredVersion }) {
+// Exact vendor archives for the registered Pipeline. Keep local assembly
+// available for inspecting older releases with their vendor checksums.
+const releaseInputs = {
+  electron: {
+    version: '43.8.1',
+    arm64: '9b26d2a0a526ba136d5d6a3b3fa6365c00c982480afff0aac291e2adf1641369',
+    x64: '7e11ff34c837de9ffcdfad2a73be1905704a6c17eb6baf5763428f20e4975a79',
+  },
+  cloudflared: {
+    version: '2026.10.4',
+    arm64: '2b7203b4fb0ba28a0c1e12f8855ce2c25f76d266a8d5edafac5540b6812acff6',
+    x64: 'ae5e8add7884b0531d66bbca4570d1de491ff6da51e4ebe7eb160cdf241d9e42',
+  },
+};
+
+function checkLinuxExecutable(file, arch) {
+  const header = Buffer.alloc(20);
+  const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+  try {
+    need(fs.readSync(fd, header, 0, 20, 0) === 20 &&
+      header.subarray(0, 6).toString('hex') === '7f454c460201' &&
+      [2, 3].includes(header.readUInt16LE(16)) &&
+      header.readUInt16LE(18) === ({ arm64: 183, x64: 62 })[arch],
+    'Expected a Linux ' + arch + ' executable at ' + path.basename(file));
+  } finally { fs.closeSync(fd); }
+}
+
+async function assemble({ resources, arch, output, electronVersion, cloudflaredVersion, source, runtime }) {
   need(['arm64', 'x64'].includes(arch), 'Choose --arch arm64 or x64');
   need(path.isAbsolute(resources) && fs.existsSync(path.join(resources, 'app.asar')), 'Packaged Resources directory with app.asar required');
   need(path.isAbsolute(output) && !fs.existsSync(output), 'Output must be a new absolute directory');
@@ -152,6 +179,11 @@ async function assemble({ resources, arch, output, electronVersion, cloudflaredV
   const manifest = JSON.parse(readAsarFile(sourceAsar, path.join(resources, 'app.asar'), 'package.json').toString('utf8'));
   const info = JSON.parse(fs.readFileSync(path.join(resources, 'app.asar.unpacked/dist-electron/desktop-app/build-info.json'), 'utf8'));
   const descriptor = manifest.aglitDesktopEnvironment;
+  if (source) need(info.gitCommit === source, 'Desktop build does not match the requested source');
+  if (runtime) {
+    need(info.version === runtime.version, 'Desktop version differs from its runtime descriptor');
+    require('node:assert/strict').deepEqual(descriptor, runtime.aglitDesktopEnvironment);
+  }
   // installation.cjs linuxExecutableName: the product name, which Desktop startup checks.
   const executable = descriptor?.productName || 'Aglit AI';
   if (!electronVersion) {
@@ -167,11 +199,16 @@ async function assemble({ resources, arch, output, electronVersion, cloudflaredV
   const sums = (await download(electronBase + 'SHASUMS256.txt', 1024 ** 2)).toString('utf8');
   const expected = sums.split('\n').map(line => line.trim().split(/\s+\*?/)).find(parts => parts[1] === electronZip)?.[0];
   need(/^[a-f0-9]{64}$/.test(expected || ''), 'Electron checksum not published for ' + electronZip);
+  if (process.env.AGLIT_PIPELINE_RUN_ID) {
+    need(electronVersion === releaseInputs.electron.version && expected === releaseInputs.electron[arch],
+      'Linux Electron version or archive differs from the release pin');
+  }
   const electron = await download(electronBase + electronZip, 512 * 1024 ** 2);
   need(sha256(electron) === expected, 'Electron archive checksum differs');
   fs.writeFileSync(path.join(work, electronZip), electron);
   fs.mkdirSync(tree, { mode: 0o755 });
   execFileSync('unzip', ['-q', path.join(work, electronZip), '-d', tree]);
+  checkLinuxExecutable(path.join(tree, 'electron'), arch);
   fs.renameSync(path.join(tree, 'electron'), path.join(tree, executable));
   fs.rmSync(path.join(tree, 'resources/default_app.asar'), { force: true });
   log('linux-runtime-electron', { electronZip, sha256: expected });
@@ -241,15 +278,23 @@ async function assemble({ resources, arch, output, electronVersion, cloudflaredV
   }
   // 3d. cloudflared: the same release as the packaged binary, from GitHub with its published digest.
   const cloudflaredBinary = path.join(modules, 'cloudflared/bin/cloudflared');
+  if (process.env.AGLIT_PIPELINE_RUN_ID) {
+    need(fs.existsSync(cloudflaredBinary) && cloudflaredVersion === releaseInputs.cloudflared.version,
+      'Linux release requires the pinned tunnel version');
+  }
   if (fs.existsSync(cloudflaredBinary)) {
     need(/^\d{4}\.\d+\.\d+$/.test(cloudflaredVersion || ''), 'Pass --cloudflared-version (the packaged cloudflared --version)');
     const release = JSON.parse((await download('https://api.github.com/repos/cloudflare/cloudflared/releases/tags/' + cloudflaredVersion, 4 * 1024 ** 2)).toString('utf8'));
     const assetName = 'cloudflared-linux-' + (arch === 'x64' ? 'amd64' : arch); // cloudflared names x64 "amd64"
     const asset = release.assets?.find(item => item.name === assetName);
     need(asset && /^sha256:[a-f0-9]{64}$/.test(asset.digest || ''), 'cloudflared digest not published for ' + assetName);
+    if (process.env.AGLIT_PIPELINE_RUN_ID) {
+      need(asset.digest === 'sha256:' + releaseInputs.cloudflared[arch], 'Linux tunnel archive differs from the release pin');
+    }
     const bytes = await download(asset.browser_download_url, 256 * 1024 ** 2);
     need('sha256:' + sha256(bytes) === asset.digest, 'cloudflared checksum differs');
     fs.writeFileSync(cloudflaredBinary, bytes, { mode: 0o755 }); fs.chmodSync(cloudflaredBinary, 0o755);
+    checkLinuxExecutable(cloudflaredBinary, arch);
     ported.push({ package: 'cloudflared ' + cloudflaredVersion, files: assetName, digest: asset.digest });
   }
   for (const name of ['fsevents']) fs.rmSync(path.join(modules, name), { recursive: true, force: true });
@@ -284,6 +329,7 @@ async function assemble({ resources, arch, output, electronVersion, cloudflaredV
   for await (const chunk of fs.createReadStream(path.join(capsule, zipName))) zipHash.update(chunk);
   const built = { platform: 'linux', arch, version: info.version, source: info.gitCommit, linuxIntegrity: 'archive-sha256',
     ...(descriptor ? { aglitDesktopEnvironment: descriptor } : {}), electronVersion,
+    electronSha256: expected, ...(runtime ? { sourceArchiveSha256: runtime.archive.sha256 } : {}),
     assets: [{ name: zipName, size: zipBytes, sha256: zipHash.digest('hex') }], ported, unported: Object.fromEntries(unported) };
   const receiptBytes = Buffer.from(JSON.stringify(built, null, 1) + '\n');
   fs.writeFileSync(path.join(capsule, 'built-package-receipt.json'), receiptBytes, { mode: 0o600 });
@@ -304,43 +350,41 @@ async function companyManifest(name, version) {
     /^sha512-[A-Za-z0-9+/]{86}==$/.test(meta.dist?.integrity || ''), 'Company npm publisher and integrity required for ' + name + '@' + version);
   return meta;
 }
-async function companyFile(meta, file, limit, work) {
-  const bytes = await download(meta.dist.tarball, limit);
-  need('sha512-' + crypto.createHash('sha512').update(bytes).digest('base64') === meta.dist.integrity, 'npm integrity differs for ' + meta.version);
-  const directory = fs.mkdtempSync(path.join(work, 'part-'));
-  fs.writeFileSync(path.join(directory, 'p.tgz'), bytes);
-  execFileSync('tar', ['-xzf', 'p.tgz', 'package/' + file], { cwd: directory });
-  return path.join(directory, 'package', file);
-}
 async function stagingRuntimeVersion(source) {
   need(/^[a-f0-9]{40}$/.test(source || ''), 'Pass --source with a full commit');
-  const cli = JSON.parse((await download(registry + '@aglit-ai%2fcli/staging-darwin-arm64', 4 * 1024 ** 2)).toString('utf8'));
-  need(cli.version.includes('-staging.' + source.slice(0, 12) + '.'), 'The Mac Staging CLI for ' + source.slice(0, 12) + ' is not published yet (staging-darwin-arm64 is ' + cli.version + ')');
+  // Both Linux builds must still resolve their input after the next Mac
+  // publication moves staging-darwin-arm64. Use the publisher's exact version.
+  const root = path.resolve(__dirname, '../../../..');
+  const core = require('../../../../scripts/deploy/package-release-version.cjs').packageVersion(root, 'cli', source, true);
+  const version = require('../../../../scripts/deploy/npm-package-release.cjs').stagingVersion(core, source, 'mac');
+  const cli = await companyManifest('@aglit-ai/cli', version);
   const pin = cli.aglitDesktopRuntimeEnvironments?.staging?.['darwin-arm64'];
-  need(typeof pin === 'string', 'Mac Staging CLI has no runtime pin');
+  need(/^\d+\.\d+\.\d+-runtime\.darwin-arm64\.environment-staging$/.test(pin || ''), 'Mac Staging CLI has no staging runtime pin');
   return pin;
 }
-async function fromNpm(options) {
+
+async function runtimeInput(options) {
   const version = options.runtimeVersion || await stagingRuntimeVersion(options.source);
   need(/^\d+\.\d+\.\d+-runtime\.darwin-arm64(?:\.environment-(?:dev|staging))?$/.test(version), 'Unexpected runtime version ' + version);
+  const contract = require('../../../../scripts/deploy/npm-runtime-contract.cjs');
+  const { packageFile } = require('../../../cli/src/runtime-download.cjs');
+  const descriptor = await companyManifest('@aglit-ai/cli', version);
+  const runtime = contract.descriptor(JSON.parse(await packageFile(descriptor, 'runtime/desktop-runtime.json', 65536)));
+  need(runtime.platform === 'mac' && contract.descriptorVersion(runtime) === version, 'Unexpected Mac runtime descriptor');
+  if (options.source) need(runtime.sourceCommit === options.source, 'Mac runtime source differs from the requested commit');
+  const parts = await Promise.all(runtime.chunks.map(chunk => companyManifest(chunk.package, chunk.version)));
+  return { version, runtime, parts };
+}
+
+async function fromNpm(options) {
   need(path.isAbsolute(options.output || '') && !fs.existsSync(options.output), 'Output must be a new absolute directory');
   const download_ = path.join(path.dirname(options.output), path.basename(options.output) + '.mac-source');
   need(!fs.existsSync(download_), 'Remove the previous ' + download_ + ' first');
   fs.mkdirSync(download_, { mode: 0o700 });
   try {
-    const descriptor = await companyManifest('@aglit-ai/cli', version);
-    const runtime = JSON.parse(fs.readFileSync(await companyFile(descriptor, 'runtime/desktop-runtime.json', 4 * 1024 ** 2, download_), 'utf8'));
-    need(runtime.platform === 'mac' && Array.isArray(runtime.chunks) && runtime.archive?.name === 'desktop.zip', 'Unexpected Mac runtime descriptor');
-    const archive = path.join(download_, 'desktop.zip'), out = fs.openSync(archive, 'wx', 0o600), whole = crypto.createHash('sha256');
-    try {
-      for (const chunk of runtime.chunks) {
-        const part = await companyFile(await companyManifest(chunk.package, chunk.version), chunk.file, 96 * 1024 ** 2, download_);
-        const bytes = fs.readFileSync(part);
-        need(bytes.length === chunk.size && sha256(bytes) === chunk.sha256, 'Runtime part checksum differs: ' + chunk.version);
-        whole.update(bytes); fs.writeSync(out, bytes); fs.rmSync(path.resolve(part, '../../..'), { recursive: true });
-      }
-    } finally { fs.closeSync(out); }
-    need(whole.digest('hex') === runtime.archive.sha256, 'Runtime archive checksum differs');
+    const { version, runtime, parts } = await runtimeInput(options);
+    const archive = path.join(download_, 'desktop.zip');
+    await require('../../../cli/src/runtime-download.cjs').downloadArchive({ descriptor: runtime, parts, destination: archive });
     log('linux-runtime-mac-source', { version, sourceCommit: runtime.sourceCommit, archiveSha256: runtime.archive.sha256 });
     const mac = path.join(download_, 'mac');
     execFileSync(process.platform === 'darwin' ? 'ditto' : 'unzip', process.platform === 'darwin' ? ['-x', '-k', archive, mac] : ['-q', archive, '-d', mac]);
@@ -352,7 +396,7 @@ async function fromNpm(options) {
       const binary = path.join(resources, 'app.asar.unpacked/node_modules/cloudflared/bin/cloudflared');
       cloudflaredVersion = /version (\d{4}\.\d+\.\d+)/.exec(execFileSync(binary, ['--version'], { encoding: 'utf8', timeout: 30000 }))?.[1];
     }
-    return await assemble({ ...options, resources, cloudflaredVersion });
+    return await assemble({ ...options, resources, cloudflaredVersion, source: runtime.sourceCommit, runtime });
   } finally { fs.rmSync(download_, { recursive: true, force: true }); }
 }
 
@@ -368,4 +412,4 @@ if (require.main === module) {
   if (command === 'from-npm' && !options.runtimeVersion && !options.source) options.source = process.env.AGLIT_PIPELINE_SOURCE_COMMIT;
   (command === 'assemble' ? assemble(options) : fromNpm(options)).catch(error => { console.error(error.stack || error.message); process.exitCode = 1; });
 }
-module.exports = { assemble, fromNpm, readAsar, writeAsar, syncUnpacked };
+module.exports = { checkLinuxExecutable, assemble, fromNpm, runtimeInput, readAsar, writeAsar, syncUnpacked };

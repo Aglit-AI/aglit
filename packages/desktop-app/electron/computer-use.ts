@@ -198,7 +198,7 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
   async function readConsoleDevice(config: Awaited<ReturnType<typeof settings.getSettings>>) {
     const owner = await storage.get<{ userId: string; deviceId: string }>('computer-use', 'registration-owner');
     return { deviceId: config.remoteAccessDeviceId || '', ownerId: owner?.userId || '',
-      enabled: config.enableAnywhereAccess === true && owner?.deviceId === config.remoteAccessDeviceId };
+      enabled: Boolean(owner && owner.deviceId === config.remoteAccessDeviceId) };
   }
 
   function readStagedUpdateVersion(): string | undefined {
@@ -211,21 +211,25 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
   }
 
   readComputerUseTrayState = async () => {
-    const [config, permissions, browser, current] = await Promise.all([settings.getSettings(), setup.permissions(), getComputerUseBrowserStatus(), account().catch(error => {
+    const [config, current] = await Promise.all([settings.getSettings(), account().catch(error => {
       if (error?.status !== 401) throw error;
       return undefined;
     })]);
     const device = current && await readConsoleDevice(config);
     const consoleAvailable = Boolean(device?.enabled && device.deviceId && device.ownerId === current?.userId);
-    const missingPermissions = permissions.supported &&
-      (permissions.screenRecording !== 'granted' || permissions.accessibility !== 'granted');
+    // Client-only enrollment needs no browser connection or desktop control permissions.
+    let setupIncomplete = !consoleAvailable || config.enableAnywhereAccess === undefined;
+    if (consoleAvailable && config.enableAnywhereAccess === true) {
+      const [permissions, browser] = await Promise.all([setup.permissions(), getComputerUseBrowserStatus()]);
+      setupIncomplete = !browser.connected || (permissions.supported &&
+        (permissions.screenRecording !== 'granted' || permissions.accessibility !== 'granted'));
+    }
     return {
       email: current?.email,
-      anywhereAccessEnabled: config.enableAnywhereAccess === true,
+      anywhereAccessEnabled: config.enableAnywhereAccess,
+      projectSyncEnabled: config.projectSyncEnabled !== false,
       consoleAvailable,
-      setupIncomplete: missingPermissions || !browser.connected || Boolean(current && config.enableAnywhereAccess && !consoleAvailable),
-      browserDisconnected: !browser.connected,
-      desktopPermissionsMissing: missingPermissions,
+      setupIncomplete,
       stagedUpdateVersion: readStagedUpdateVersion(),
     };
   };
@@ -247,8 +251,8 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
   }
 
   async function status(includeRepairActivity = false) {
-    const [config, access, current, requireTwoFactor] = await Promise.all([
-      settings.getSettings(),
+    const config = await settings.getSettings();
+    const [access, current, requireTwoFactor] = await Promise.all([
       remote.getUserRemoteAccessInfo(),
       account().catch(() => null),
       settings.isAnywhereAccessTwoFactorRequired(),
@@ -256,6 +260,7 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
     const { email = null, userId = null, origin: accountOrigin = null, session: accountSession = null } = current ?? {};
     if (userId && config.remoteAccessDeviceId) recordDesktopStartupPhase('identity_restored');
     const employee = await container.resolve<EmployeeManagementService>('EmployeeManagementService').getInstalledEmployee();
+    const consoleDevice = await readConsoleDevice(config);
     const storedTeam = userId ? await storage.get<{ teamId?: string; accountUserId?: string }>('computer-use', 'team') : undefined;
     const teamOwner = storedTeam?.accountUserId ?? (storedTeam && (await storage.get<{ userId: string }>('computer-use', 'registration-owner'))?.userId);
     const teamId = teamOwner && teamOwner === userId ? storedTeam?.teamId : undefined;
@@ -282,6 +287,10 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
       setupRepair: { ...setupRepair, ...(includeRepairActivity ? { activity: await readRepairActivity() } : {}) }, permissionStepsVersion: 1, teamRegistrationVersion: 1, version: app.getVersion(), running: true, pid: process.pid,
       applicationSource: getDesktopBuildInfo()?.gitCommit || null,
       nativeAccessApprovalVersion: 1,
+      localPreferencesVersion: 1,
+      remoteControlEnabled: config.enableAnywhereAccess ?? null,
+      projectSyncEnabled: config.projectSyncEnabled !== false,
+      clientEnrolled: Boolean(userId && config.remoteAccessDeviceId && consoleDevice.enabled && consoleDevice.ownerId === userId),
       mode: 'headless', windowVisible: setup.windowVisible(),
       email, accountSession, name: employee.name, deviceId: config.remoteAccessDeviceId || null,
       teamId,
@@ -502,7 +511,7 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
         };
       }
       case 'ssh-status': return sshTunnels(storage).status();
-      case 'ssh-configure': throw Error('SSH follows Anywhere Access. Change Anywhere Access instead of configuring SSH separately.');
+      case 'ssh-configure': throw Error('Incoming SSH uses Remote Control on the target computer. There is no separate SSH switch.');
       case 'ssh-connect': return sshTunnels(storage).connect(input as Parameters<ReturnType<typeof sshTunnels>['connect']>[0]);
       case 'ssh-exchange': return sshTunnels(storage).exchangeOutgoing({ tunnel_id: input.tunnel_id, sequence: Number(input.sequence), data: input.data, eof: input.eof === 'true' });
       case 'ssh-close': await sshTunnels(storage).closeOutgoing(input.tunnel_id); return { closed: true };
@@ -546,6 +555,7 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
         return { mode: 'headless', windowVisible: setup.windowVisible() };
       }
       case 'projects-mount-source': {
+        if ((await settings.getSettings()).projectSyncEnabled === false) throw Error('Project Sync is off');
         await account();
         const { folderSync } = await import('../api/src/services/devices/folder-sync-service');
         const { RemoteModelAuthenticationRequired } = await import('../api/src/services/provider/remote-model-connection-client');
@@ -556,7 +566,7 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
             authentication: input.challenge_id ? { challenge_id: input.challenge_id, code: input.code } : undefined,
           });
           if (record.folder.role !== 'follow' || !record.folder.source) throw Error('Project already lives on this computer');
-          return { device_id: record.folder.source.device_id };
+          return { device_id: record.folder.source.device_id, binding: folderSync(storage).mounts.binding(record) };
         } catch (error) {
           if (!(error instanceof RemoteModelAuthenticationRequired)) throw error;
           return { authentication_required: true, challenge_id: error.challengeId, console_url: error.consoleUrl };
@@ -702,7 +712,7 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
       case 'models-publish': {
         if (!['true','false'].includes(input.published)) throw Error('Choose whether this model is published');
         const config = await settings.getSettings();
-        if (input.published === 'true' && (!config.enableAnywhereAccess || !config.remoteAccessDeviceId)) throw Error('Enable Anywhere Access before sharing this model');
+        if (input.published === 'true' && (!config.enableAnywhereAccess || !config.remoteAccessDeviceId)) throw Error('Enable Remote Control before sharing this model');
         const identity = input.published === 'true' ? await readRemoteDeviceIdentity(storage.userDataPath) : null;
         const service = await modelService(), view = await service.snapshot();
         const request = {connection_id:input.connection_id,model_id:input.model_id,published:input.published==='true',expected_revision:view.revision};
@@ -750,7 +760,7 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
       case 'uninstall': {
         const config = await settings.getSettings();
         if (config.enableAnywhereAccess)
-          throw new Error('Disable Anywhere Access before uninstalling.');
+          throw new Error('Disable Remote Control before uninstalling.');
         // Require the cloud revocation receipt before destroying credentials. On
         // network failure leave the installation available for a safe retry.
         await disable();

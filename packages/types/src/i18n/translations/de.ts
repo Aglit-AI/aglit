@@ -497,7 +497,7 @@ export const de = {
       },
       remoteDevice: {
         title: 'Remote-Gerät genehmigen',
-        enterCode: 'Geben Sie diesen Code auf {{device}} ein, um Anywhere Access zu genehmigen.',
+        enterCode: 'Geben Sie diesen Code auf {{device}} ein, um Remote Control zu genehmigen.',
         theRemoteDevice: 'dem Remote-Gerät',
         userEmail: 'Benutzer-E-Mail',
         device: 'Gerät',

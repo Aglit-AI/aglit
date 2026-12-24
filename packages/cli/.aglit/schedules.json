@@ -2,6 +2,10 @@
   "version": 1,
   "branches": {
     "mac": "Desktop and CLI (Mac)",
-    "windows": "Desktop and CLI (Windows)"
+    "windows": "Desktop and CLI (Windows)",
+    "linux": "Linux archive builds",
+    "darwin-x64": "Desktop and CLI (Intel Mac)",
+    "linux-x64": "Desktop and CLI (Linux x64)",
+    "linux-arm64": "Desktop and CLI (Linux ARM64)"
   }
 }

@@ -32,7 +32,7 @@ export function SetupInstructions() {
           <SetupDownloadLink platform={platform} surface="download_page" />
         </div>
         <p className="mt-4 leading-6">
-          Choose <strong>Sign in to Aglit</strong> and enable <strong>Anywhere Access</strong>.
+          Choose <strong>Sign in to Aglit</strong> and enable <strong>Remote Control</strong>.
           Keep the computer online, then open <strong>Console</strong> with the same account.
         </p>
       </div>
@@ -45,7 +45,7 @@ export function SetupInstructions() {
       </p>
       <details className="mt-4 text-sm">
         <summary className="cursor-pointer py-3 font-semibold">Already see “Ready for local use”?</summary>
-        <p>Run <code>aglit init</code>, choose <strong>This computer</strong>, sign in and enable Anywhere Access. No reinstall needed.</p>
+        <p>Run <code>aglit init</code>, choose <strong>This computer</strong>, sign in and enable Remote Control. No reinstall needed.</p>
         <Link to={cliSetup.href} className="inline-block py-3 underline">Full setup guide</Link>
       </details>
     </section>
@@ -63,7 +63,10 @@ export function DownloadPage() {
         <section className="mt-8 rounded-xl border border-current/15 p-5 text-left" aria-labelledby="setup-requirements">
           <h2 id="setup-requirements" className="text-lg font-semibold">Before you install</h2>
           <p className="mt-2 leading-6">
-            Use an Apple silicon Mac with macOS 14 or later, or an x64 PC with Windows 10 or later.
+            Remote Control supports Apple silicon Macs running macOS 14 or later and x64 PCs running Windows 10 or later.
+            Intel Mac and Linux (x64 and ARM64) builds are in development and unavailable for download.
+          </p>
+          <p className="mt-2 leading-6">
             On Windows, open PowerShell as your regular user. Administrator windows cannot run setup.
           </p>
           <details className="mt-2">

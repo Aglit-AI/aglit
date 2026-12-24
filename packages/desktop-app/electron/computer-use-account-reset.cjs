@@ -6,7 +6,7 @@
 // computer reconnects after the next sign-in.
 async function resetComputerAccount(deps) {
   const disabled = await deps.disable();
-  if (!await deps.isDisabled()) throw Error('Anywhere Access has not stopped; account state preserved');
+  if (!await deps.isDisabled()) throw Error('Remote Control has not stopped; account state preserved');
   await deps.deactivateSessions();
   await deps.forgetRegistration();
   await deps.resetAccountServer();

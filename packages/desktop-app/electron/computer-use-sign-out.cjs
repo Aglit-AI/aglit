@@ -6,7 +6,7 @@
 async function signOutComputerUse(deps) {
   const deviceId = await deps.registeredDevice();
   await deps.disable();
-  if (!await deps.isDisabled()) throw Error('Anywhere Access has not stopped; account preserved');
+  if (!await deps.isDisabled()) throw Error('Remote Control has not stopped; account preserved');
   let cloudRevocation = deviceId ? 'confirmed' : 'not-registered';
   if (deviceId) {
     try { await deps.revoke(deviceId); }

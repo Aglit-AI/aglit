@@ -24,7 +24,7 @@ function Select-AglitDrive([string]$root, [scriptblock]$query, [scriptblock]$lab
  }
  foreach ($letter in $letters) {
   $existingLabel = & $label $letter
-  if (-not (& $query $letter) -and (-not $existingLabel -or $existingLabel -eq $driveLabel)) { return $letter }
+  if ($reserved -notcontains ($letter + ':') -and -not (& $query $letter) -and (-not $existingLabel -or $existingLabel -eq $driveLabel)) { return $letter }
  }
  return $null
 }
@@ -78,28 +78,16 @@ $label = {param($letter)
  if (Test-Path -LiteralPath $key) { (Get-Item -LiteralPath $key).GetValue('') }
 }
 $subst = Join-Path $env:SystemRoot 'System32\subst.exe'
-# Retarget only our signed-in user's exact old mapping and owned startup link.
+# Serialize discovery across desktop, CLI and environments in this logon.
+$mutex = New-Object Threading.Mutex($false, ('Local\AglitDrive-' + $sid))
+try { $locked = $mutex.WaitOne(8000) } catch [Threading.AbandonedMutexException] { $locked = $true }
+if (!$locked) { throw 'Drive setup busy' }
+try {
+$reserved = @(Get-SmbMapping | ForEach-Object LocalPath)
 $startup = [Environment]::GetFolderPath('Startup')
-$startupFile = if ($startup) { Join-Path $startup ($driveLabel + '.lnk') }
-if ($startupFile -and (Test-Path -LiteralPath $startupFile -PathType Leaf)) {
- $owned = (New-Object -ComObject WScript.Shell).CreateShortcut($startupFile)
- $legacy = Join-Path $root 'folder-sync'
- if ($owned.Description -eq $driveLabel -and $owned.TargetPath -ieq $subst -and $owned.Arguments -match '^([SAGVWXYZ]): "([^"]+)"$' -and $matches[2] -ieq $legacy) {
-  $oldLetter = $matches[1]
-  $oldTarget = Get-AglitDriveTarget $oldLetter
-  if ($oldTarget -and $oldTarget.TrimEnd('\') -ieq ('\??\' + $legacy) -and (& $label $oldLetter) -eq $driveLabel) {
-   & $subst ($oldLetter + ':') /D | Out-Null
-   if ($LASTEXITCODE -ne 0) { throw 'Cannot replace old Aglit Drive mapping' }
-   & $subst ($oldLetter + ':') $root | Out-Null
-   if ($LASTEXITCODE -ne 0) { & $subst ($oldLetter + ':') $legacy | Out-Null; throw 'Cannot install flat Aglit Drive mapping' }
-  }
- }
-}
-$letter = Select-AglitDrive $root $query $label
 $desktop = [Environment]::GetFolderPath('Desktop')
-$desktopStatus = if ($desktop -and (Test-Path -LiteralPath $desktop -PathType Container)) {
- Set-AglitShortcut (Join-Path $desktop ($driveLabel + '.lnk')) $root ''
-} else { 'unavailable' }
+$letter = Select-AglitDrive $root $query $label
+$desktopStatus = 'unavailable'
 if (-not $letter) {
  @{status='partial';reason='no-free-drive-letter';shortcut=$desktopStatus;root=$root} | ConvertTo-Json -Compress; exit 0
 }
@@ -115,10 +103,46 @@ if (-not $priorLabel -or $priorLabel -eq $driveLabel) {
  New-Item -Path $labelKey -Force | Out-Null
  Set-Item -LiteralPath $labelKey -Value $driveLabel
 }
-$startup = [Environment]::GetFolderPath('Startup')
+# Migrate only shortcuts matching the old installer, including description,
+# exact target and arguments. SUBST has no reliable open-handle inventory.
+# Keep live DOS devices intact until logoff and retire their startup entries.
+$shell = New-Object -ComObject WScript.Shell
+function Update-LegacyLink($folder, $name, $base, $boot) {
+ if (!$folder) { return }
+ $file = Join-Path $folder ($name + '.lnk')
+ if (!(Test-Path -LiteralPath $file -PathType Leaf)) { return }
+ $item = Get-Item -LiteralPath $file -Force
+ if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return }
+ $link = $shell.CreateShortcut($file)
+ if ($link.Description -cne $name) { return }
+ $allowed = @($base, (Join-Path $base 'folder-sync'))
+ if ($boot) {
+  if ($link.TargetPath -ine $subst -or $link.Arguments -notmatch '^([SAGVWXYZ]): "([^"]+)"$') { return }
+  $old = $matches[1]; $source = $matches[2]
+  if ($allowed -notcontains $source -or (& $label $old) -cne $name) { return }
+  $device = Get-AglitDriveTarget $old
+  if ($device -and $device.TrimEnd('\') -ine ('\??\' + $source)) { return }
+ } elseif ($link.Arguments -or $allowed -notcontains $link.TargetPath) { return }
+ if ($name -ceq $driveLabel) {
+  if ($boot) { $link.Arguments = ($letter + ': "' + $root + '"') } else { $link.TargetPath = $root }
+  $link.Save()
+ } else { [IO.File]::Delete($file) }
+}
+$standard = Join-Path $env:AGLIT_DRIVE_HOME 'aglit-ai'
+Update-LegacyLink $startup $driveLabel $standard $true
+Update-LegacyLink $desktop $driveLabel $standard $false
+if ($desktop -and (Test-Path -LiteralPath $desktop -PathType Container)) {
+ $desktopStatus = Set-AglitShortcut (Join-Path $desktop ($driveLabel + '.lnk')) $root ''
+}
 $startupStatus = if ($startup -and (Test-Path -LiteralPath $startup -PathType Container)) {
  Set-AglitStartupShortcut (Join-Path $startup ($driveLabel + '.lnk')) $subst (($letter + ': "') + $root + '"') $root
 } else { 'unavailable' }
+foreach ($envName in @('Staging','Dev')) {
+ $name = 'Aglit Drive (' + $envName + ')'
+ $base = $standard + '-' + $envName.ToLowerInvariant()
+ if ($startupStatus -in @('created','unchanged','updated')) { Update-LegacyLink $startup $name $base $true }
+ if ($desktopStatus -in @('created','unchanged','updated')) { Update-LegacyLink $desktop $name $base $false }
+}
 # Retire only our exact previous manual prototype, never an unrelated Run value.
 $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $old = (Get-ItemProperty -LiteralPath $runKey -Name AglitDriveFolder -ErrorAction SilentlyContinue).AglitDriveFolder
@@ -129,5 +153,9 @@ if ($driveLabel -eq 'Aglit Drive' -and $startupStatus -in @('created','unchanged
 }
 $status = if ($desktopStatus -eq 'collision' -or $startupStatus -in @('collision','unavailable')) { 'partial' } else { 'ready' }
 @{status=$status;drive=($letter+':\');root=$root;shortcut=$desktopStatus;startup=$startupStatus} | ConvertTo-Json -Compress
+} finally {
+ $mutex.ReleaseMutex()
+ $mutex.Dispose()
+}
 `;
 module.exports = {functions,script};

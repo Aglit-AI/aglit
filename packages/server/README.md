@@ -2,7 +2,7 @@
 
 Self-hosted, single-instance Aglit Console UI, API/auth gateway and device routing. Runs on Unix with Node 24+, listening only on loopback. Put your HTTPS reverse proxy in front. Configure company-owned OIDC servers or a company-owned Google OAuth web client; no Aglit Google, Stripe or Cloudflare credentials are needed. Storage stays in the supplied private state directory. No Cloudflare deployment or resource provisioning occurs.
 
-Updated clients include company endpoint selection and OIDC login. Existing released apps require a release containing these changes. Native Desktop starts the outbound company relay after the user enables Anywhere Access through its existing local OS-authenticated settings.
+Updated clients include company endpoint selection and OIDC login. Existing released apps require a release containing these changes. Native Desktop starts the outbound company relay after the user enables Remote Control through its existing local OS-authenticated settings.
 
 ## Quick start: company endpoint and login
 
@@ -96,7 +96,7 @@ Successful built-in and OIDC account logins use the same disclosed unlicensed lo
 
 ## Connect a desktop
 
-In an updated native Desktop, select the company account server, sign in, then enable Anywhere Access in local settings and complete OS authentication. Configure the enrolled desktop with the device transport selected above.
+In an updated native Desktop, select the company account server, sign in, then enable Remote Control in local settings and complete OS authentication. Configure the enrolled desktop with the device transport selected above.
 
 The updated `aglit` CLI uses the same native account-provider controller:
 
@@ -106,7 +106,7 @@ aglit account-server --auth-provider work
 aglit account-server --json
 ```
 
-Sign out before changing servers. `--auth-provider` is the configured provider ID, including a company-owned Google OIDC provider. It is separate from AI model providers. These commands do not bypass local OS approval for Anywhere Access.
+Sign out before changing servers. `--auth-provider` is the configured provider ID, including a company-owned Google OIDC provider. It is separate from AI model providers. These commands do not bypass local OS approval for Remote Control.
 
 ## Local full runtime
 

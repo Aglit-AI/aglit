@@ -30,7 +30,7 @@ export async function resolveNativePipelinePeer(storage: FileStorageManager, sou
     throw Error('Native pipeline endpoint scope denied');
   if (scopeKind !== 'owner-account') throw Error('Account-owned native pipeline binding required');
   if (!await container.resolve(SystemSettingsService).isAnywhereAccessEnabled())
-    throw Error('Enable Anywhere Access on the Pipeline runner');
+    throw Error('Enable Remote Control on the Pipeline runner');
   {
     const owner = await resolveOwnerPipelineEndpoints(storage, [sourceDeviceId, targetDeviceId]);
     const privateKey = await fs.readFile(path.join(storage.userDataPath, 'app-rsa-key.pem'), 'utf8');

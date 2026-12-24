@@ -8,10 +8,10 @@ async function verifySetup(control, {name, connectionId, anywhereAccess = false,
   if (state.running !== true) throw Error('Desktop is not running. Rerun aglit init to resume.');
   if (name !== undefined && state.name !== name) throw Error('Computer name did not persist. Rerun aglit init.');
   const permissions = state.permissions?.permissions || state.permissions;
-  if (permissions?.supported && (permissions.screenRecording !== 'granted' || permissions.accessibility !== 'granted'))
+  if (anywhereAccess && permissions?.supported && (permissions.screenRecording !== 'granted' || permissions.accessibility !== 'granted'))
     throw Error('Screen Recording or Accessibility permission is missing. Grant it in System Settings and rerun aglit init.');
   if (anywhereAccess && (!state.email || state.enabled !== true || state.connected !== true || !state.deviceId))
-    throw Error('Anywhere Access is not connected. Complete sign-in and use aglit access enable, then rerun aglit init.');
+    throw Error('Remote Control is not connected. Complete sign-in and use aglit access enable, then rerun aglit init.');
   const selection = deferModelCheck ? null : (await listModelConnections(control, localOnly)).selection;
   const modelDeferred = !selection || allowUnavailableDiscovery && selection.status === 'discovery-unavailable';
   if (!modelDeferred && (selection.status !== 'selected' || !selection.connection_id ||
@@ -29,7 +29,7 @@ function pendingAnywhereAccess(state, requiresLocalApproval) {
 }
 
 async function completeAnywhereAccess(control, ui, state, {interactive, delay = ms => new Promise(resolve => setTimeout(resolve, ms))} = {}) {
-  if (!state.email) throw Error('Sign in to Aglit before setting up Anywhere Access.');
+  if (!state.email) throw Error('Sign in to Aglit before setting up Remote Control.');
   const ownerEmail = state.email;
   let deviceId = state.deviceId;
   const enabling = state.enabled !== true;
@@ -40,17 +40,28 @@ async function completeAnywhereAccess(control, ui, state, {interactive, delay = 
   };
   if (enabling) {
     if (state.nativeAccessApprovalVersion !== 1)
-      throw Error('Update Aglit Desktop before enabling Anywhere Access from the terminal.');
-    ui.info('Anywhere Access lets you use this computer from the Console and your phone. Only you and the teammates you invite can control it, and remote session traffic is end-to-end encrypted.');
-    ui.info('Approve Anywhere Access in the local system dialog on this computer. For a VM, the dialog appears inside the guest.');
-    state = await ui.step('Request local Anywhere Access approval', () => control('enable', { requireTwoFactor: 'true' }));
+      throw Error('Update Aglit Desktop before enabling Remote Control from the terminal.');
+    ui.info('Remote Control lets you use this computer from the Console and your phone. Only you and the teammates you invite can control it, and remote session traffic is end-to-end encrypted.');
+    // Matches the 180-second timeoutMs for this window in computer-account-control.ts.
+    ui.info('A window titled “Enable Remote Control on this computer?” is now open on this computer\'s own desktop.');
+    ui.info('On a virtual machine it shows on the VM\'s own screen, not in this terminal. It waits 3 minutes; choose “Enable”.');
+    if (process.platform === 'darwin')
+      ui.info('If Touch ID approval is turned on, macOS then asks for Touch ID or your password and waits about 20 seconds.');
+    try {
+      state = await ui.step('Request local Remote Control approval', () => control('enable', { requireTwoFactor: 'true' }));
+    } catch (error) {
+      if (/Native command timed out/.test(error?.message || ''))
+        throw Error('Timed out waiting for the “Enable Remote Control on this computer?” window on this computer\'s own desktop. ' +
+          'On a virtual machine it opens on the VM\'s own screen. Open that screen, run aglit init again and choose “Enable”.');
+      throw error;
+    }
     checkIdentity(state);
     if (state.enabled !== true) {
-      ui.info('Anywhere Access is still off. Run aglit access enable to request local approval again.');
+      ui.info('Remote Control is still off. Run aglit access enable to request local approval again.');
       return pendingAnywhereAccess(state, true);
     }
   }
-  return ui.step('Check Anywhere Access readiness', async () => {
+  return ui.step('Check Remote Control readiness', async () => {
     // A first registration on a cold or busy computer can take over a minute.
     const deadline = Date.now() + (enabling ? 180_000 : 15_000);
     const readStatus = async () => {
@@ -78,8 +89,8 @@ async function completeAnywhereAccess(control, ui, state, {interactive, delay = 
       await delay(Math.max(0, Math.min(1500, deadline - Date.now())));
     }
     ui.info(latest.enabled === true
-      ? 'Anywhere Access is connecting. Run aglit access status to check the device connection.'
-      : 'Anywhere Access is off. Run aglit access enable to request local approval.');
+      ? 'Remote Control is connecting. Run aglit access status to check the device connection.'
+      : 'Remote Control is off. Run aglit access enable to request local approval.');
     return pendingAnywhereAccess(latest, latest.enabled !== true);
   });
 }

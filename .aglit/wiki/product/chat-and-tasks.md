@@ -5,7 +5,7 @@ description: Employees work in chat. Larger outcomes are tracked as tasks on the
 tags: [chat, tasks, employees]
 ---
 
-[Chat](chat.md) is the conversation with an employee on a computer. The desktop app runs the tools that chat asks for. The Console and the mobile app open the same conversation when [Anywhere Access](anywhere-access.md) is on.
+[Chat](chat.md) is the conversation with an employee on a computer. The desktop app runs the tools that chat asks for. The Console and the mobile app open the same conversation when [Remote Control](anywhere-access.md) is on.
 
 A [task](tasks.md) is the record for a larger job: what has to be true when it is done, who owns it, and the proof. The chat linked to that task is where the work happens. Creating the record is not the same as the work having started. Split work when the piece is useful on its own. Ordinary steps stay in the current task.
 

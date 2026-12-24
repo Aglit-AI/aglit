@@ -15,7 +15,7 @@ flowchart TB
   Employee --> Work[Chat and tasks run on the computer]
 ```
 
-The list of devices is the computers enrolled for the account. You can narrow it to the devices assigned to one employee. Finding a phone nearby is not the same as attaching it. Attaching is the step that makes it available. Neither step lets another person drive the computer. That still depends on sign-in and [Anywhere Access](anywhere-access.md).
+The list of devices is the computers enrolled for the account. You can narrow it to the devices assigned to one employee. Finding a phone nearby is not the same as attaching it. Attaching is the step that makes it available. Neither step lets another person drive the computer. That still depends on sign-in and [Remote Control](anywhere-access.md).
 
 An employee belongs to a computer. A chat stays with that employee. Opening the Console for an employee opens that employee's computer, unless you pick a different enrolled computer you are allowed to open.
 
@@ -26,5 +26,5 @@ An employee belongs to a computer. A chat stays with that employee. Opening the 
 - [Employees](teams.md)
 - [Computer Use](computer-use.md)
 - [Host](host.md)
-- [Anywhere Access](anywhere-access.md)
+- [Remote Control](anywhere-access.md)
 - [Mobile](mobile.md)

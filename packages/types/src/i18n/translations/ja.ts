@@ -541,7 +541,7 @@ export const ja = {
       },
       remoteDevice: {
         title: 'リモートデバイスを承認',
-        enterCode: 'Anywhere Accessを承認するには、{{device}}でこのコードを入力してください。',
+        enterCode: 'Remote Controlを承認するには、{{device}}でこのコードを入力してください。',
         theRemoteDevice: 'リモートデバイス',
         userEmail: 'ユーザーメール',
         device: 'デバイス',

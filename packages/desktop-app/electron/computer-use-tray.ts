@@ -4,20 +4,17 @@ type TrayEnvironment = 'dev' | 'staging' | null;
 
 export type ComputerUseTrayState = {
   email?: string;
-  anywhereAccessEnabled: boolean;
+  anywhereAccessEnabled: boolean | undefined;
+  projectSyncEnabled: boolean;
   consoleAvailable: boolean;
   setupIncomplete: boolean;
-  browserDisconnected: boolean;
-  desktopPermissionsMissing: boolean;
   stagedUpdateVersion?: string;
 };
 
 type TrayActions = {
   openConsole(): void;
-  signIn(): void;
   finishSetup(): void;
-  repairControls(): void;
-  setAnywhereAccess(enabled: boolean): void;
+  setLocalPreference(setting: 'remote-control' | 'project-sync', enabled: boolean): void;
   restartForUpdate(): void;
   quit(): void;
 };
@@ -71,27 +68,28 @@ export function configureComputerUseTray(
   state?: ComputerUseTrayState,
   changingAccess = false,
 ): void {
-  const warning = !state ? 'Chrome extension status unavailable'
-    : state.browserDisconnected ? 'Chrome extension disconnected' : '';
-  setDesktopTrayIdentity(tray, environment, warning ? ' — ' + warning : '');
-  const accessEnabled = state?.anywhereAccessEnabled === true;
+  setDesktopTrayIdentity(tray, environment);
+  // Signed-out setup defaults to requesting approval. Only the preference is checked.
+  const accessPreferred = state?.anywhereAccessEnabled ?? Boolean(state && !state.email);
+  const accessIcon = accessIndicator(accessPreferred);
   const items: MenuItemConstructorOptions[] = [];
   if (process.platform === 'win32' && environment === 'staging') {
     items.push({ label: 'STAGING', enabled: false }, { type: 'separator' });
   }
-  if (warning) items.push({ label: warning, enabled: false });
   items.push(
     { label: 'Console', enabled: state?.consoleAvailable === true && !changingAccess, click: actions.openConsole },
-    { label: 'Anywhere Access', type: 'checkbox', checked: accessEnabled, icon: accessIndicator(accessEnabled),
-      enabled: Boolean(state?.email) && !changingAccess, click: () => actions.setAnywhereAccess(!accessEnabled) },
+    { label: 'Enable Remote Control', type: 'checkbox', checked: accessPreferred, icon: accessIcon,
+      enabled: (Boolean(state?.email) || accessPreferred) && !changingAccess,
+      click: () => actions.setLocalPreference('remote-control', !accessPreferred) },
+    { label: 'Enable Project Sync', type: 'checkbox', checked: state?.projectSyncEnabled === true,
+      icon: accessIndicator(state?.projectSyncEnabled === true),
+      enabled: (Boolean(state?.email) || state?.projectSyncEnabled === true) && !changingAccess,
+      click: () => actions.setLocalPreference('project-sync', !state?.projectSyncEnabled) },
     { type: 'separator' },
-    { label: state?.email || (state ? 'Not signed in' : 'Account unavailable'), enabled: false },
   );
-  if (!state?.email) items.push({ label: 'Sign In', click: actions.signIn });
-  if (state?.setupIncomplete) {
-    if (state.browserDisconnected) items.push({ label: 'Repair Chrome extension connection…', click: actions.repairControls });
-    if (state.desktopPermissionsMissing) items.push({ label: 'Repair desktop control permissions…', click: actions.repairControls });
-    items.push({ label: 'Setup not complete. Finish setup.', click: actions.finishSetup });
+  if (state?.email) items.push({ label: state.email, enabled: false });
+  if (!state?.email || state.setupIncomplete) {
+    items.push({ label: 'Setup incomplete — Open CLI…', click: actions.finishSetup });
   }
   items.push({ type: 'separator' });
   if (state?.stagedUpdateVersion) {

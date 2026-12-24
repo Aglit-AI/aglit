@@ -5,7 +5,7 @@ info:
   description: >-
     Private host transport behind the consolidated bridge authentication boundary.
     The caller must authorize the registered device assignment before resolving its
-    exact UDID. This contract is internal and is not an Anywhere Access route.
+    exact UDID. This contract is internal and is not an Remote Control route.
 security:
   - bridgeBearer: []
 x-aglit-trusted-transport-exception: >-

@@ -34,6 +34,12 @@
       return;
     }
     status.textContent = 'Updating the browser bridge…';
+    // Reloading clears session storage but keeps tabs open. Leave the agent tab
+    // ownership for the next worker (see AGENT_TAB_HANDOVER_KEY), or those tabs
+    // would never be closed. The old worker may predate this, so save it here.
+    const key = 'AGLIT_AGENT_TAB_CLEANUP';
+    const cleanup = (await chrome.storage.session.get(key))[key];
+    if (cleanup) await chrome.storage.local.set({ [`${key}_HANDOVER`]: { savedAt: Date.now(), cleanup } });
     chrome.runtime.reload();
   } catch (error) {
     status.textContent = `Browser bridge update failed: ${error.message}`;

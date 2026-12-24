@@ -187,6 +187,7 @@ export async function isSyncedProjectRegistered(storage: FileStorageManager, pro
 }
 
 export async function resolveReassignmentProject(storage: FileStorageManager, employeeId: string, project: ReassignmentProject) {
+  parseReassignmentProject(project);
   const sync = folderSync(storage);
   const scope = await sync.scope(employeeId, getLocalSessionDeviceId());
   const registry = await sync.account.snapshot();
@@ -221,8 +222,11 @@ export async function resolveReassignmentProject(storage: FileStorageManager, em
     const canonical = await realpath(resolved);
     const relative = path.relative(root, canonical);
     if (!inside(relative)) throw new ReassignmentProjectResolutionError('directory', 'The synced working directory leaves the registered project');
-    if (sync.mounts.hasWindowsDrive(employeeId, project.groupId, project.teamId, directory)) {
-      return path.join(directory, relative);
+    if (process.platform === 'win32' && match?.folder.role === 'follow') {
+      const selected = path.join(directory, relative);
+      if (!await sync.mounts.hasWindowsDrive(employeeId, project.groupId, project.teamId, selected, project.directory))
+        throw new ReassignmentProjectResolutionError('directory', 'The Windows project connection changed');
+      return selected;
     }
     return canonical;
   } catch (error) {

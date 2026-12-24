@@ -1,14 +1,18 @@
-import { fork } from 'node:child_process';
+import { container } from 'tsyringe';
+import { SystemSettingsService } from '../system-settings-service';
+import { execFile, fork } from 'node:child_process';
+import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
 import { openSync, closeSync } from 'node:fs';
-import { mkdir, opendir, readFile, stat, writeFile } from 'node:fs/promises';
+import { WindowsProjectProjections } from './windows-project-projection';
+import { realpath, mkdir, opendir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { PathManager } from '../../utils/path-manager';
 import type { FolderSyncRecord } from './project-share-registry.cjs';
 
 type Authentication = { challenge_id: string; code: string };
-type Mount = { ready: Promise<string>; directory?: string; volume?: number; closeWindows?: () => void; record: FolderSyncRecord };
+type Mount = { ready: Promise<string>; directory?: string; volume?: number; remote?: string; closeWindows?: () => void; workerPid?: number; record: FolderSyncRecord };
 type ChallengePhase = 'catalog' | 'transport';
 type Challenge = { message: string; requiresPairing?: boolean; challengeId?: string; consoleUrl?: string; phase?: ChallengePhase; until: number };
 
@@ -42,7 +46,41 @@ export class ProjectSmbMounts {
   // Consecutive failed opens per share. The remount pass runs every minute; a fixed 5 s
   // block let it start a new worker (three tunnels and SMB logins) per failing share each pass.
   private failureCounts = new Map<string, number>();
-  constructor(private profile: string, private storage: import('../core/file-storage-manager').FileStorageManager) {}
+  constructor(private profile: string, private storage: import('../core/file-storage-manager').FileStorageManager) {
+    if (process.platform === 'win32') this.views = new WindowsProjectProjections(profile);
+  }
+  private readonly views?: WindowsProjectProjections;
+  private localViews = new Map<string,{stamp: string; record: FolderSyncRecord}>();
+
+  async reconcileWindows(records: FolderSyncRecord[], scope: FolderSyncRecord['scope']) {
+    if (!this.views) return;
+    const generation = this.generation;
+    const inScope = (r: FolderSyncRecord) => r.scope.ownerId === scope.ownerId &&
+      r.scope.employeeId === scope.employeeId && r.scope.deviceId === scope.deviceId;
+    const enabled = new Map(records.filter(r => inScope(r) && r.folder.enabled && r.folder.account_group_id)
+      .map(r => [this.key(r), r] as const));
+    for (const [key, mount] of this.mounts) {
+      if (!inScope(mount.record)) continue;
+      if (enabled.get(key)?.folder.name !== mount.record.folder.name) {
+        this.mounts.delete(key);
+        mount.closeWindows?.();
+      }
+    }
+    for (const [key, local] of this.localViews) {
+      if (inScope(local.record) && !enabled.has(key)) this.localViews.delete(key);
+    }
+    await this.views.prune(new Set([...this.mounts.keys(), ...this.localViews.keys()]));
+    for (const [key, record] of enabled) {
+      if (generation !== this.generation) return;
+      if (record.folder.role !== 'share' || !record.folder.path) continue;
+      if (!path.isAbsolute(record.folder.path) || record.folder.path.startsWith('\\\\')) continue;
+      const stamp = JSON.stringify([record.folder.name, record.folder.path]);
+      if (this.localViews.get(key)?.stamp === stamp) continue;
+      await this.views.show(record,key,record.folder.path).then(view => {
+        if (view && generation === this.generation) this.localViews.set(key,{stamp,record});
+      }, () => console.warn('[Aglit Drive] Local project link unavailable'));
+    }
+  }
 
   private rememberFailure(key: string, failure: Omit<Challenge, 'until'>, confirmation = Boolean(failure.challengeId)) {
     const count = (this.failureCounts.get(key) ?? 0) + 1;
@@ -54,8 +92,15 @@ export class ProjectSmbMounts {
     return ['darwin','win32'].includes(process.platform) && record.folder.role === 'follow' &&
       Boolean(record.folder.account_group_id && record.folder.source);
   }
+  binding(record: FolderSyncRecord) {
+    const {scope, folder} = record;
+    const source = folder.source;
+    return createHash('sha256').update(JSON.stringify([scope.ownerId, scope.employeeId, scope.deviceId,
+      folder.account_group_id, folder.team_id, source?.device_id, source?.employee_id,
+      source?.folder_id, source?.identity_fingerprint])).digest('hex');
+  }
   private key(record: FolderSyncRecord) {
-    return JSON.stringify([record.scope, record.folder.account_group_id, record.folder.source]);
+    return this.binding(record);
   }
   /** True while a mount worker (connecting, mounted or reconnecting) owns this project share. */
   isOpen(record: FolderSyncRecord) {
@@ -104,17 +149,74 @@ export class ProjectSmbMounts {
     }
     return false;
   }
-  hasWindowsDrive(employeeId: string, groupId: string, teamId: string | undefined, directory: string): boolean {
-    if (process.platform !== 'win32' || !/^[D-Z]:\\$/i.test(directory)) return false;
-    const drive = directory.toLowerCase();
-    for (const mount of this.mounts.values()) {
-      if (mount.volume !== undefined && mount.directory?.toLowerCase() === drive &&
-          mount.record.scope.employeeId === employeeId && mount.record.folder.account_group_id === groupId &&
-          mount.record.folder.team_id === teamId) return true;
+  async hasWindowsDrive(employeeId: string, groupId: string, teamId: string | undefined, directory: string, subdirectory = '') {
+    if (!this.views) return false;
+    for (const [key,mount] of this.mounts) {
+      const { record, remote, directory: root } = mount;
+      if (!remote || !root || record.scope.employeeId !== employeeId ||
+          record.folder.account_group_id !== groupId || record.folder.team_id !== teamId) continue;
+      const parts = subdirectory ? subdirectory.split('/') : [];
+      if (parts.some(part => !part || part === '.' || part === '..' || /[:\\]/.test(part))) return false;
+      if (path.relative(path.join(root,...parts),directory) && path.relative(path.join(remote,...parts),directory)) continue;
+      const canonical = await realpath(directory).catch(() => undefined);
+      return !!canonical && !path.relative(path.join(remote,...parts),canonical) &&
+        await canReadProjectDirectory(directory) && this.mounts.get(key) === mount;
     }
     return false;
   }
+  private generation = 0;
+  async stopAll() {
+    this.generation++;
+    const mounts = [...this.mounts.values()];
+    this.mounts.clear();
+    this.failures.clear();
+    this.failureCounts.clear();
+    this.localViews.clear();
+    const stopped = new Set<number>();
+    for (const mount of mounts) {
+      mount.closeWindows?.();
+      if (mount.workerPid) {
+        stopWorker(mount.workerPid);
+        stopped.add(mount.workerPid);
+      }
+    }
+    await this.views?.prune(new Set());
+    if (process.platform !== 'darwin') return;
+    // A detached worker can predate startup or have no binding to adopt.
+    // Its PID file alone is never authority to signal a process group.
+    const root = this.profileDirectory();
+    const entries = await readdir(root, { withFileTypes: true }).catch(error => {
+      if (error.code === 'ENOENT') return [];
+      throw error;
+    });
+    const run = promisify(execFile);
+    for (const file of entries) {
+      const group = /^aglit-smb-([a-zA-Z0-9._-]+)\.worker\.json$/.exec(file.name)?.[1];
+      if (!file.isFile() || !group) continue;
+      const directory = path.join(root, 'aglit-smb-' + group);
+      const worker = await this.runningWorker(directory);
+      if (!worker || stopped.has(worker.pid)) continue;
+      const { pid, script } = worker;
+      if (!script || path.basename(script) !== 'project-mount-worker.cjs') continue;
+      const options = { encoding: 'utf8' as const, timeout: 3000 };
+      const info: string[] = await run('/usr/sbin/lsof', ['-nP', '-a', '-p', String(pid), '-d', '2', '-Fpgufn'], options)
+        .then(result => result.stdout.split('\n'), () => []);
+      if (!info.includes('p' + pid) || !info.includes('g' + pid) || !info.includes('u' + process.getuid?.()) ||
+          !info.includes('n' + directory + '.worker.log')) continue;
+      if ((await container.resolve(SystemSettingsService).getSettings()).projectSyncEnabled !== false) return;
+      const command = await run('/bin/ps', ['-ww', '-p', String(pid), '-o', 'command='], options)
+        .then(result => result.stdout.trim(), () => '');
+      if (command.endsWith(' ' + script)) stopWorker(pid);
+    }
+  }
   async open(record: FolderSyncRecord, authentication?: Authentication, foreground = false): Promise<string> {
+    const generation = this.generation;
+    const assertEnabled = () => {
+      if (generation !== this.generation) throw Error('Project Sync stopped during mount');
+    };
+    if ((await container.resolve(SystemSettingsService).getSettings()).projectSyncEnabled === false)
+      throw Error('Project Sync is off');
+    assertEnabled();
     if (!this.supports(record) || !record.folder.enabled) throw Error('Enabled SMB project required');
     const key = this.key(record);
     const existing = this.mounts.get(key);
@@ -125,7 +227,8 @@ export class ProjectSmbMounts {
         const [own, parent] = await Promise.all([stat(directory), stat(path.dirname(directory))])
           .then(([a, b]) => [a.dev, b.dev], () => [undefined, undefined]);
         if (own !== undefined && (process.platform === 'darwin' ? own !== parent : own === existing.volume)) {
-          if (existing.closeWindows && !await canReadProjectDirectory(directory)) break;
+          if (existing.closeWindows && !await this.hasWindowsDrive(record.scope.employeeId,
+              record.folder.account_group_id!,record.folder.team_id,directory)) break;
           if (this.mounts.get(key) !== existing) break;
           existing.volume = own;
           return directory;
@@ -135,7 +238,11 @@ export class ProjectSmbMounts {
         if (existing.closeWindows || this.mounts.get(key) !== existing || waited >= 30_000) break;
         await new Promise(resolve => setTimeout(resolve, 1000));
       }
-      if (this.mounts.get(key) !== existing) return this.open(record, authentication, foreground);
+      if (this.mounts.get(key) !== existing) {
+        assertEnabled();
+        if (existing.closeWindows && !this.mounts.has(key)) throw Error('Project mount changed');
+        return this.open(record, authentication, foreground);
+      }
       if (existing.closeWindows) {
         this.mounts.delete(key);
         existing.closeWindows();
@@ -143,6 +250,7 @@ export class ProjectSmbMounts {
       }
       throw Error('Project share disconnected. Open it again.');
     }
+    assertEnabled();
     const failure = this.status(record).failure;
     if (failure && !authentication && (!foreground || failure.challengeId)) throw Error(failure.message);
     if (authentication && authentication.challenge_id !== failure?.challengeId) throw Error('Project confirmation expired');
@@ -150,26 +258,37 @@ export class ProjectSmbMounts {
     if (process.platform === 'win32') {
       const pending = Promise.resolve().then(async () => {
         const {sshTunnels} = await import('../remote/ssh-tunnel-service');
-        // Keep each project on the same drive letter across reconnects and app restarts.
-        const driveFile = this.fixedDirectory(record) + '.drive';
-        const preferred = await readFile(driveFile, 'utf8').then(text => text.trim(), () => undefined);
-        const volume = await sshTunnels(this.storage).mountWindowsProject(record,authentication,foreground,preferred);
-        const letter = volume.directory.slice(0, 2);
-        if (letter !== preferred && /^[D-Z]:$/.test(letter)) {
-          await mkdir(path.dirname(driveFile), { recursive: true, mode: 0o700 });
-          await writeFile(driveFile, letter, { mode: 0o600 }).catch(() => undefined);
-        }
-        void volume.closed.finally(() => { if (this.mounts.get(key) === mount) this.mounts.delete(key); }).catch(() => undefined);
+        if (this.mounts.get(key) !== mount) throw Error('Project mount cancelled');
+        const volume = await sshTunnels(this.storage).mountWindowsProject(record, authentication, foreground);
+        let view: Awaited<ReturnType<WindowsProjectProjections['show']>>;
+        const current = () => generation === this.generation && this.mounts.get(key) === mount;
+        const release = () => {
+          if (current()) this.mounts.delete(key);
+          void view?.close().catch(() => console.warn('[Aglit Drive] Link cleanup deferred'));
+        };
+        void volume.closed.then(release, release);
         mount.closeWindows = volume.close;
         try {
-          const stats = await stat(volume.directory);
-          if (!stats.isDirectory() || !await canReadProjectDirectory(volume.directory) || this.mounts.get(key) !== mount) throw Error('Project volume is unavailable');
+          if (!current() || !await canReadProjectDirectory(volume.directory) || !current())
+            throw Error('Project volume is unavailable');
+          view = await this.views!.show(record,key,volume.directory).catch(() => {
+            console.warn('[Aglit Drive] Project link unavailable');
+            return undefined;
+          });
+          const directory = view?.directory ?? volume.directory;
+          const stats = await stat(directory);
+          if (!stats.isDirectory() || path.relative(volume.directory,await realpath(directory)) || !current())
+            throw Error('Windows project target changed');
           mount.volume = stats.dev;
-          mount.directory = volume.directory;
+          mount.remote = volume.directory;
+          mount.directory = directory;
           this.failureCounts.delete(key);
+          return directory;
+        } catch (error) {
+          volume.close();
+          await view?.close().catch(() => undefined);
+          throw error;
         }
-        catch (error) { volume.close(); throw error; }
-        return volume.directory;
       });
       // A foreground open can join a background attempt. Publish the same
       // sanitized result to every waiter and count this failure only once.
@@ -177,7 +296,7 @@ export class ProjectSmbMounts {
         const {RemoteModelAuthenticationRequired} = await import('../provider/remote-model-connection-client');
         // A closed volume can already have a successor. Never delay that new mount.
         const current = this.mounts.get(key);
-        const remember = !current || current === mount;
+        const remember = generation === this.generation && current === mount;
         if (current === mount) this.mounts.delete(key);
         const challenge = error instanceof RemoteModelAuthenticationRequired ? error : undefined;
         if (needsProjectPairing(error)) {
@@ -195,7 +314,6 @@ export class ProjectSmbMounts {
         else if (reason === 'Windows SMB mapping timed out' || reason === 'Windows project connection timed out')
           message = 'The Windows project connection timed out. Check the source computer and retry.';
         else if (reason === 'Opening this project requires the Windows SMB client with alternate TCP port support (Windows 11 24H2 or later).' ||
-            reason === 'No drive letter is available for the Windows project share' ||
             /^Windows could not connect the encrypted project share( \(Windows error (\d{1,6}|0x[A-F0-9]{8})\))?$/.test(reason))
           message = reason;
         if (remember) this.rememberFailure(key, { message });
@@ -210,8 +328,13 @@ export class ProjectSmbMounts {
     const script = this.workerScript();
     await mkdir(path.dirname(directory), { recursive: true, mode: 0o700 });
     // Name the current worker code; a worker on other code hands over at its next drop.
-    await writeFile(directory + '.worker.want', script, { mode: 0o600 });
     let adopted = await this.runningWorker(directory);
+    // A source update can replace the script at the same path. An older
+    // worker must yield at disconnect even when its script name did not change.
+    const mismatch = adopted && adopted.binding !== key;
+    await writeFile(directory + '.worker.want', mismatch ? script + ':handoff' : script, { mode: 0o600 });
+    if (mismatch)
+      throw Error('Existing mount has no matching project and source identity. Leave it in place until disconnected.');
     if (adopted && !adopted.script) {
       // Workers from before the hand-over (5.0.25152-5.0.25163) never read the want file:
       // retire them once, so later fixes reach the share.
@@ -219,13 +342,15 @@ export class ProjectSmbMounts {
       for (let waited = 0; waited < 30_000 && alive(adopted.pid); waited += 500) await new Promise(resolve => setTimeout(resolve, 500));
       adopted = alive(adopted.pid) ? adopted : undefined;
     }
+    assertEnabled();
     if (adopted) {
       // A worker started by an earlier app (before a restart or update) still holds this share.
       const pid = adopted.pid;
       const ready = this.waitForMount(directory, pid).then(() => { mount.directory = directory; return directory; });
-      const mount: Mount = { ready, record };
+      const mount: Mount = { ready, record, workerPid: pid };
       this.mounts.set(key, mount);
       const watch = setInterval(() => {
+        if (this.mounts.get(key) !== mount) { clearInterval(watch); return; }
         if (!mount.directory || alive(pid)) return;
         clearInterval(watch);
         if (this.mounts.get(key) !== mount) return;
@@ -274,20 +399,24 @@ export class ProjectSmbMounts {
           const volume = await stat(message.directory);
           if (!volume.isDirectory() || volume.dev === (await stat(path.dirname(message.directory))).dev)
             throw Error('Project volume is unavailable');
+          assertEnabled();
           mount.directory = message.directory;
           this.failureCounts.delete(key);
           resolve(message.directory);
         } catch (error) { if (child.pid) stopWorker(child.pid); reject(error); }
       });
     });
-    const mount: Mount = { ready, record };
+    const mount: Mount = { ready, record, workerPid: child.pid };
     this.mounts.set(key, mount);
-    child.send({ groupId: record.folder.account_group_id, directory, authentication, foreground, phase: failure?.phase });
+    child.send({ binding: key, groupId: record.folder.account_group_id, directory, authentication, foreground, phase: failure?.phase });
     return ready;
   }
-  private fixedDirectory(record: FolderSyncRecord) {
+  private profileDirectory() {
     const profile = createHash('sha256').update(this.profile).digest('hex').slice(0, 12);
-    return path.join(os.homedir(), '.aglit-ai', 'project-mounts', profile, 'aglit-smb-' + record.folder.account_group_id);
+    return path.join(os.homedir(), '.aglit-ai', 'project-mounts', profile);
+  }
+  private fixedDirectory(record: FolderSyncRecord) {
+    return path.join(this.profileDirectory(), 'aglit-smb-' + record.folder.account_group_id);
   }
   private workerScript() {
     const source = process.env.NODE_ENV === 'development' && process.env.AGLIT_DEV_SOURCE_ROOT;
@@ -297,11 +426,11 @@ export class ProjectSmbMounts {
         'project-smb/client/project-mount-worker.cjs',
       );
   }
-  private async runningWorker(directory: string): Promise<{ pid: number; script?: string } | undefined> {
-    const recorded = await readFile(directory + '.worker.json', 'utf8').then(text => JSON.parse(text) as { pid?: unknown; script?: unknown }, () => undefined);
+  private async runningWorker(directory: string): Promise<{ pid: number; binding?: string; script?: string } | undefined> {
+    const recorded = await readFile(directory + '.worker.json', 'utf8').then(text => JSON.parse(text) as { pid?: unknown; binding?: unknown; script?: unknown }, () => undefined);
     const pid = Number(recorded?.pid);
-    if (!pid || !Number.isInteger(pid) || !alive(pid)) return undefined;
-    return { pid, script: typeof recorded?.script === 'string' ? recorded.script : undefined };
+    if (!Number.isSafeInteger(pid) || pid <= 1 || !alive(pid)) return undefined;
+    return { pid, binding: typeof recorded?.binding === 'string' ? recorded.binding : undefined, script: typeof recorded?.script === 'string' ? recorded.script : undefined };
   }
   /** The adopted worker reconnects on its own; wait until its share answers at the fixed folder. */
   private async waitForMount(directory: string, pid: number) {

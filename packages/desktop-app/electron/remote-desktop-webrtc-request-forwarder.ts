@@ -196,6 +196,7 @@ export const createRemoteDesktopWebRtcRequestForwarder = (options: {
   };
 
   const stop = (): void => {
+    queued.length = 0;
     while (unsubscribers.length > 0) {
       unsubscribers.pop()?.();
     }

@@ -26,7 +26,7 @@ function nativePlatform() {
   return process.platform === 'darwin' ? 'mac' : process.platform === 'win32' ? 'win' : process.platform === 'linux' ? 'linux' : null;
 }
 function runtimePlatformKey(platform) {
-  return platform === 'mac' ? 'darwin-arm64' : platform === 'win' ? 'win32-x64' : 'linux-' + process.arch;
+  return platform === 'mac' ? 'darwin-' + process.arch : platform === 'win' ? 'win32-x64' : 'linux-' + process.arch;
 }
 // The Linux runtime's executable carries the product name, as on macOS; Desktop
 // startup (electron/computer-use-environment.ts) checks it for scoped installs.
@@ -528,7 +528,7 @@ async function install(channel, acceptUnsignedWindows = false, confirmUnsignedWi
   if (typeof acceptUnsignedWindows !== 'boolean' || acceptUnsignedWindows && process.platform !== 'win32') throw Error('Explicit Windows acceptance requires Windows');
   if (channel !== undefined && !['latest', 'embedded', 'staging'].includes(channel)) throw Error('Invalid npm channel');
   if (fs.existsSync(path.join(root, 'uninstalling.json'))) throw Error('Finish aglit uninstall before reinstalling');
-  if (!environments.runtimePlatforms.includes(process.platform + '-' + process.arch)) throw Error('Computer Use releases support Apple silicon Macs, Windows x64 and Linux x64/ARM64');
+  if (!environments.runtimePlatforms.includes(process.platform + '-' + process.arch)) throw Error('Unsupported platform. Public releases are available for Apple silicon Macs and Windows x64 PCs.');
   const release=miniComputer?require('./updates.cjs').lock(path.join(miniComputer.parent,'cli-installing.lock')):null;
   if(miniComputer&&!release)throw Error('The original mini computer installation is still active; check its status before retrying');
   try {

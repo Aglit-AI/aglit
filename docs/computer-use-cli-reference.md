@@ -12,7 +12,7 @@ accounts remain owned by the user; uninstall does not delete their original logi
 
 Setup saves the computer name and AI provider, requests the required OS
 permissions, and offers the Aglit AI Chrome extension. It reuses a valid saved
-Aglit account. If you choose Anywhere Access, approve it in local user settings
+Aglit account. If you choose Remote Control, approve it in local user settings
 with Touch ID or Windows Hello. You can also enable it later from those settings.
 Setup keeps the computer's existing team assignment. New computers start in Personal Team.
 To create a team, move a computer, or invite someone, sign in on your own device and open Teams in the web or mobile app.
@@ -36,7 +36,7 @@ waiting up to 110 seconds for each grant before continuing. If macOS previously
 denied access, enable the application in the opened System Settings pane. An
 unapproved permission stops setup with remote access disabled; rerun `aglit init`
 to resume. macOS may require an application restart after a screen-capture grant.
-Setup with Anywhere Access enabled prints the direct employee link at
+Setup with Remote Control enabled prints the direct employee link at
 `https://console.aglit.ai/desktop?deviceId=<device-id>` and includes it as `employeeUrl`
 in JSON output.
 
@@ -66,7 +66,7 @@ invitation is not access. Shared computer enrollment needs an authoritative team
 device binding, which this CLI does not create from a caller-supplied team ID.
 
 `aglit teams enroll --team TEAM_ID` requests approval on reachable trusted team
-computers. Enter one Anywhere Access code from any of them. Submit one entry with `--codes-file PRIVATE_JSON_FILE`
+computers. Enter one Remote Control code from any of them. Submit one entry with `--codes-file PRIVATE_JSON_FILE`
 (`{"computer-id":"123456"}`); the file must be private to your OS account.
 One approval is broadcast through the encrypted team channel. Offline computers
 accept the signed enrollment when they reconnect; they do not need separate codes.
@@ -93,7 +93,7 @@ formats. It verifies the platform pointer against the immutable version receipt,
 asset size and SHA-256/SHA-512, contained archive paths/links, OS publisher admission,
 the exact source commit, obfuscation marker and native CLI protocol version before
 launch. Unsigned Windows releases require explicit acceptance; older Desktop releases are rejected.
-Computer Use starts with Anywhere Access disabled and a new per-install device
+Computer Use starts with Remote Control disabled and a new per-install device
 identity. It never adopts a managed guest's key or changes its registration.
 
 See [architecture and acceptance](computer-use.md). The source CLI can
@@ -141,9 +141,9 @@ Google currently rejects this proposed callback with `redirect_uri_mismatch`.
 No port change has shipped; provider registration and native acceptance remain
 required before qualifying coexistence.
 
-Anywhere Access requires a one-time security code and this requirement cannot be disabled. Incoming connection requests display the code in a native window without opening the full app. This requires a logged-in graphical desktop session; an SSH-only/server environment cannot display the prompt. Codes are not printed to the terminal.
+Remote Control requires a one-time security code and this requirement cannot be disabled. Incoming connection requests display the code in a native window without opening the full app. This requires a logged-in graphical desktop session; an SSH-only/server environment cannot display the prompt. Codes are not printed to the terminal.
 
-After computer-use permissions, setup enables Anywhere Access before offering
+After computer-use permissions, setup enables Remote Control before offering
 the Aglit AI Chrome extension. Browser setup failures do not undo computer
 registration. Run `aglit browser setup` to retry, or `aglit browser status --json`
 to inspect it separately. Interactive browser setup waits for installation;
@@ -159,13 +159,13 @@ Repository registration starts eligible Pipeline stages as soon as the native co
 
 Manage repositories with `aglit pipelines init --repo GIT_URL --branch master`, inspect local definitions with `aglit pipelines list`, and list accessible computers with `aglit pipelines devices`. Use `aglit teams list` to inspect memberships.
 
-Use `aglit models setup` to choose a provider account and model for the root assistant. `aglit models accounts` lists connected local accounts. Detected accounts are automatically available for proxying through authorized Anywhere Access.
+Use `aglit models setup` to choose a provider account and model for the root assistant. `aglit models accounts` lists connected local accounts. Detected accounts are automatically available for proxying through authorized Remote Control.
 
 Aglit discovers signed-in Codex accounts at `CODEX_HOME` and `~/.codex` on supported Desktop builds. Connect an additional existing private home with `aglit models import codex --home /absolute/path/to/codex-home --name Work`. Aglit associates the original home with its provider account ID and refreshes the credential there. To add a custom endpoint, open Desktop’s **Model proxying → Custom models → Add endpoint**.
 
 Use `aglit models pool POOL_ID --name NAME --connections local:ACCOUNT_A,local:ACCOUNT_B` to group local connections from the same provider. Select that pool in the employee’s AI Model settings to use it. `aglit models prefer CONNECTION_ID` sets the account owner’s default model connection. `aglit models prefer auto` clears that preference so the runtime can select an eligible connection. Agent-specific selections are saved separately.
 
-For a host that needs manual pairing, run `aglit models register --device DEVICE_ID --fingerprint SHA256`. The CLI verifies the pinned device through Anywhere Access and can prompt for that device’s security code. Combine `--challenge` and `--code` to complete an existing challenge. Use `aglit models remove remote:CONNECTION_ID` to remove a saved remote connection. Native account setup and repository operations require a compatible updated runtime.
+For a host that needs manual pairing, run `aglit models register --device DEVICE_ID --fingerprint SHA256`. The CLI verifies the pinned device through Remote Control and can prompt for that device’s security code. Combine `--challenge` and `--code` to complete an existing challenge. Use `aglit models remove remote:CONNECTION_ID` to remove a saved remote connection. Native account setup and repository operations require a compatible updated runtime.
 
 ### Windows unsigned release acceptance
 
@@ -184,9 +184,9 @@ a downloaded Desktop runtime.
 
 ## Private SSH (source implementation; native release required)
 
-**Anywhere Access** controls private SSH on supported personal Macs. Enable it in
+**Remote Control** controls private SSH on supported personal Macs. Enable it in
 local user settings on both Macs with the existing OS approval; there is no
-separate SSH prompt or switch. Disabling Anywhere Access closes SSH sessions.
+separate SSH prompt or switch. Disabling Remote Control closes SSH sessions.
 Use `aglit ssh list` to select a registered device, then connect with
 `aglit ssh DEVICE_ID`. The native command resolves its verified public key
 from the current account Personal enrollment; no manual fingerprint is needed.
@@ -194,9 +194,9 @@ from the current account Personal enrollment; no manual fingerprint is needed.
 Standard OpenSSH runs over the existing authenticated private Cloudflare WebSocket
 route. No public SSH hostname, public tunnel ingress, LAN SSH listener or router
 forwarding is added. The Worker requires private transport and current personal
-ownership; the destination verifies a one-use signed viewer session and Anywhere Access.
+ownership; the destination verifies a one-use signed viewer session and Remote Control.
 Host verification stays strict and forwarding is disabled. System Remote Login
-and existing SSH keys/configuration are untouched. Existing Anywhere Access
+and existing SSH keys/configuration are untouched. Existing Remote Control
 security-code preferences still apply.
 
 This source version qualifies macOS only; Windows SSH is not enabled. A compatible
@@ -205,7 +205,7 @@ required. See [architecture and validation](development/private-ssh-tunnel.md).
 
 ### Company account server
 
-Use `aglit account-server --server https://aglit.company.com`, then `aglit account-server --auth-provider work` to open company sign-in. The provider ID comes from your server configuration and is separate from an AI model provider. `aglit account-server --json` reports the selected origin and login status without credentials. Sign out before switching servers. An updated native runtime is required; Anywhere Access retains its local OS-authentication requirement.
+Use `aglit account-server --server https://aglit.company.com`, then `aglit account-server --auth-provider work` to open company sign-in. The provider ID comes from your server configuration and is separate from an AI model provider. `aglit account-server --json` reports the selected origin and login status without credentials. Sign out before switching servers. An updated native runtime is required; Remote Control retains its local OS-authentication requirement.
 
 ## Staging prereleases
 
@@ -373,6 +373,6 @@ Run `aglit console` to open the CLI environment website using the signed-in loca
 
 Use `aglit employees list` for employee IDs, `aglit devices list` for enrolled computer IDs, and `aglit devices list --employee EMPLOYEE_ID` for assigned device IDs. Use `aglit console --device DEVICE_ID` to open an enrolled computer or `aglit console --employee EMPLOYEE_ID [--device DEVICE_ID]` for an employee’s device view.
 
-Requires an existing login, registered device and locally approved Anywhere Access. A two-minute, one-use encrypted handoff restores the website session and completes existing PAKE verification. The private desktop device key stays on desktop. Browser keys stay non-extractable in the browser. Use Console’s device selector to reach another trusted enrolled computer with its existing E2E authorization. Use the WebRTC UI proxy for visual control, or `aglit ssh DEVICE_ID` on supported Macs and the installed SDK for programmatic tool access. The target is a registered device ID, not an employee ID or hostname.
+Requires an existing login, registered device and locally approved Remote Control. A two-minute, one-use encrypted handoff restores the website session and completes existing PAKE verification. The private desktop device key stays on desktop. Browser keys stay non-extractable in the browser. Use Console’s device selector to reach another trusted enrolled computer with its existing E2E authorization. Use the WebRTC UI proxy for visual control, or `aglit ssh DEVICE_ID` on supported Macs and the installed SDK for programmatic tool access. The target is a registered device ID, not an employee ID or hostname.
 
 Existing native Google-based Aglit logins are supported even without a saved browser cookie; the command completes the ordinary account sign-in exchange automatically. Required passkeys and native access approvals remain in force. First-time sign-in is still required.

@@ -35,7 +35,7 @@ identity. It binds the VM ID, the guest's installation ID and owner marker
 hash, the signed-in email and device ID, and a single-use nonce. Only the
 original mini computer runtime accepts it, as `host-access-grant`, after
 checking it against the single enrolled key in the guest user's
-`authorized_keys`; it then enables Anywhere Access without the local approval
+`authorized_keys`; it then enables Remote Control without the local approval
 dialog. Physical computers do not accept the action and keep their dialog.
 Windows VMs do not offer `vm-guest` yet.
 

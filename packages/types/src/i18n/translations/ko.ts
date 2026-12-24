@@ -267,14 +267,14 @@ export const ko = {
       },
       emptyAgents: {
         title: '에이전트가 없습니다',
-        description: '데스크톱 앱에서 Anywhere Access를 활성화하여 에이전트를 동기화하세요.',
+        description: '데스크톱 앱에서 Remote Control를 활성화하여 에이전트를 동기화하세요.',
         buildFirst: '첫 번째 에이전트 만들기',
       },
       anywhereAccess: {
-        enable: 'Anywhere Access 활성화',
+        enable: 'Remote Control 활성화',
         description: '모바일과 웹에서 Lucas와 모든 에이전트를 사용하세요.',
         enablePrompt:
-          'Anywhere Access를 활성화하여 모바일과 웹에서 Lucas와 모든 에이전트를 사용하세요.',
+          'Remote Control를 활성화하여 모바일과 웹에서 Lucas와 모든 에이전트를 사용하세요.',
         downloadApp: 'iOS 앱 다운로드',
         bestExperience: '최고의 모바일 경험을 위해.',
       },
@@ -424,7 +424,7 @@ export const ko = {
       twoFactor: {
         connecting: '연결 중...',
         deviceVerified: '기기 인증됨',
-        deviceAuthorized: '기기가 Anywhere Access에 인증되었습니다.',
+        deviceAuthorized: '기기가 Remote Control에 인증되었습니다.',
         closeWindow: '이 창을 닫고 앱으로 돌아갈 수 있습니다.',
         verifyDevice: '이 기기 인증',
         enterCodeDescription: '계속하려면 데스크톱 앱에 표시된 일회용 코드를 입력하세요.',
@@ -438,7 +438,7 @@ export const ko = {
         verifying: '확인 중…',
         waitingForCode: '데스크톱 앱에서 코드를 기다리는 중…',
         needCode:
-          '코드가 필요하신가요? Aglit 데스크톱 앱을 열고 Anywhere Access 승인 대화 상자를 확인하세요.',
+          '코드가 필요하신가요? Aglit 데스크톱 앱을 열고 Remote Control 승인 대화 상자를 확인하세요.',
         invalidCode: '잘못된 코드입니다. 다시 시도해 주세요.',
         codeExpired: '코드가 만료되었습니다. 새 코드를 요청하세요.',
         verificationFailed: '코드를 확인할 수 없습니다. 다시 시도해 주세요.',
@@ -531,7 +531,7 @@ export const ko = {
       },
       remoteDevice: {
         title: '원격 장치 승인',
-        enterCode: 'Anywhere Access를 승인하려면 {{device}}에서 이 코드를 입력하세요.',
+        enterCode: 'Remote Control를 승인하려면 {{device}}에서 이 코드를 입력하세요.',
         theRemoteDevice: '원격 장치',
         userEmail: '사용자 이메일',
         device: '장치',
@@ -576,13 +576,13 @@ export const ko = {
       closeWindowReturn: '이 창을 닫고 앱으로 돌아갈 수 있습니다.',
       setupInstructions: {
         openDesktopApp: 'Aglit 데스크톱 앱 열기',
-        goToSettings: '설정 → Anywhere Access로 이동',
-        enableAnywhereAccess: '"Anywhere Access"를 활성화하고 2FA가 켜져 있는지 확인하세요',
+        goToSettings: '설정 → Remote Control로 이동',
+        enableAnywhereAccess: '"Remote Control"를 활성화하고 2FA가 켜져 있는지 확인하세요',
         verifyDevice: '이 기기 인증',
         enterCode: '데스크톱에 표시된 6자리 코드를 입력하세요.',
         enterOneTimeCode: '데스크톱 앱에 표시된 일회용 코드를 입력하세요.',
         closeDialog: '대화 상자 닫기',
-        howToEnable: 'Anywhere Access 활성화 방법...',
+        howToEnable: 'Remote Control 활성화 방법...',
       },
     },
   },

@@ -40,7 +40,7 @@ for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => {
 // running agents lost their project (Miki, 2026-12-08). The next app adopts this worker
 // through its pid file; it reaches whichever app is current through the profile's control socket.
 const send = message => { if (process.connected) try { process.send(message); } catch { /* app went away */ } };
-process.once('message', async ({ groupId, directory: fixedDirectory, authentication, foreground, phase }) => {
+process.once('message', async ({ binding, groupId, directory: fixedDirectory, authentication, foreground, phase }) => {
   const config = path.join(process.env.AGLIT_PROJECT_MOUNT_PROFILE, 'ipc/sdk-ipc.json');
   const invoke = (action, fields) => control(config, action, fields);
   // One fixed folder per project: the first mount and every reconnect use it.
@@ -52,7 +52,7 @@ process.once('message', async ({ groupId, directory: fixedDirectory, authenticat
   // (the app quit mid-session), and that must count as a reconnect, not a failed first mount.
   process.on('aglit-project-mounted', () => { mounted = true; lastMounted = Date.now(); });
   await fs.mkdir(path.dirname(fixedDirectory), { recursive: true, mode: 0o700 });
-  await fs.writeFile(pidFile, JSON.stringify({ pid: process.pid, groupId, script: ownScript }), { mode: 0o600 });
+  await fs.writeFile(pidFile, JSON.stringify({ pid: process.pid, binding, groupId, script: ownScript }), { mode: 0o600 });
   try {
     for (;;) {
       try {
@@ -63,10 +63,12 @@ process.once('message', async ({ groupId, directory: fixedDirectory, authenticat
           ...(!mounted && phase === 'catalog' ? authentication : undefined),
         });
         if (source.authentication_required) {
-          throw Object.assign(Error('Verify Anywhere Access on the source computer to open this project.'), {
+          throw Object.assign(Error('Verify Remote Control on the source computer to open this project.'), {
             challengeId: source.challenge_id, consoleUrl: source.console_url,
           });
         }
+        if (stopping) break;
+        if (!binding || binding !== source.binding) throw Error('Project source identity changed');
         activePhase = 'transport';
         const started = Date.now();
         const result = await sshCommand(invoke, source.device_id, {
@@ -105,10 +107,10 @@ process.once('message', async ({ groupId, directory: fixedDirectory, authenticat
       const failingFor = mounted ? Date.now() - lastMounted : 0;
       // A source restart drops every share at once. Spread the retries so they do not all
       // reach the source, which is still starting, in the same second.
-      const wait = Math.round((0.75 + Math.random() * 0.5) *
+      const wait = Math.round((0.5 + Math.random()) *
         Math.min(failingFor > FAST_RETRY_MS ? MAX_SLOW_DELAY_MS : MAX_FAST_DELAY_MS, 1000 * 2 ** attempt++));
       const waitStarted = Date.now();
-      await delay(wait);
+      for (let remaining = wait; remaining > 0 && !stopping; remaining -= 1000) await delay(Math.min(1000, remaining));
       // Shift the reconnect window by any time spent asleep so waking never ends the worker.
       const overrun = Date.now() - waitStarted - wait;
       if (mounted && overrun > SLEEP_SLACK_MS) {

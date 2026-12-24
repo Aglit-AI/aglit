@@ -2,7 +2,7 @@
 
 From the monorepo root, use `scripts/vm/linux/preview.py` with QEMU, Python 3.9+
 and the repository's installed esbuild. This is a local development preview.
-It is independent of the Desktop catalog, account enrollment and Anywhere Access.
+It is independent of the Desktop catalog, account enrollment and Remote Control.
 
 For an interactive desktop, double-click [Open Aglit Linux.command](Open%20Aglit%20Linux.command)
 in Finder. The first run builds the image if absent. Shut down from XFCE or use
@@ -25,6 +25,17 @@ Use `--name NAME` before the action for an independent persistent guest. A secon
 Use `desktop click X Y`, `desktop type TEXT` and `desktop key Return` for input.
 The preview compiles Aglit's Linux desktop driver locally, then runs it over SSH
 inside the guest. No VNC listener or shared host folder is required.
+
+The default guest is ARM64 with hardware acceleration. For an x86-64 desktop,
+use `--arch x64` before every action, for example
+`./preview.py --arch x64 --name old-pc start` followed by
+`./preview.py --arch x64 --name old-pc desktop displays` and
+`./preview.py --arch x64 --name old-pc stop`. QEMU emulates a Nehalem CPU
+on Apple silicon. Allow extra time for software emulation, especially when
+installing XFCE. This preview uses a separate pinned Debian amd64 image,
+backing files, logs and guests under `~/.aglit-ai/linux-preview-x64/`.
+A successful preview checks the X11 driver only. It does not establish
+that a signed or published Desktop runtime exists.
 
 Each VM has two virtual CPUs, 2 GiB RAM, a sparse 12 GiB disk, and a private
 SSH key. The builder checks the Debian cloud image against its pinned SHA-512

@@ -29,5 +29,5 @@ In this checkout the app and its API live in `packages/desktop-app`. Shared scre
 
 - [The screen](screen.md)
 - [Browser](browser.md)
-- [Anywhere Access](anywhere-access.md)
+- [Remote Control](anywhere-access.md)
 - [Host](host.md)

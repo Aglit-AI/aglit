@@ -31,7 +31,7 @@ export const REMOTE_ACCESS_ERRORS = {
     code: 'desktop_unreachable' as const,
     title: 'Unable to reach your desktop app.',
     message: 'Make sure it is running and try again.',
-    hint: 'Disable and then re-enable Anywhere Access if the issue persists.',
+    hint: 'Disable and then re-enable Remote Control if the issue persists.',
   },
 
   /**
@@ -41,7 +41,7 @@ export const REMOTE_ACCESS_ERRORS = {
     code: 'chat_initialization_failed' as const,
     title: 'Unable to reach your desktop app.',
     message: 'Make sure it is running and try again.',
-    hint: 'Disable and then re-enable Anywhere Access if the issue persists.',
+    hint: 'Disable and then re-enable Remote Control if the issue persists.',
   },
 
   /**
@@ -51,7 +51,7 @@ export const REMOTE_ACCESS_ERRORS = {
     code: 'tunnel_unreachable' as const,
     title: 'Connecting to desktop agent…',
     message: "We couldn't reach the remote tunnel for this agent.",
-    hint: 'Confirm the Aglit desktop app is running and that Anywhere Access is enabled, then retry.',
+    hint: 'Confirm the Aglit desktop app is running and that Remote Control is enabled, then retry.',
   },
 
   /**
@@ -59,9 +59,9 @@ export const REMOTE_ACCESS_ERRORS = {
    */
   ANYWHERE_ACCESS_DISABLED: {
     code: 'anywhere_access_disabled' as const,
-    title: 'Anywhere Access is disabled',
-    message: 'This agent does not have Anywhere Access enabled on your desktop app.',
-    hint: 'Open the Aglit desktop app, enable Anywhere Access for the agent, then reload this page.',
+    title: 'Remote Control is disabled',
+    message: 'This agent does not have Remote Control enabled on your desktop app.',
+    hint: 'Open the Aglit desktop app, enable Remote Control for the agent, then reload this page.',
   },
 
   /**
@@ -80,7 +80,7 @@ export const REMOTE_ACCESS_ERRORS = {
   AUTH_REQUIRED: {
     code: 'auth_required' as const,
     title: 'Sign in required',
-    message: 'Sign in with your Google account to use Anywhere Access.',
+    message: 'Sign in with your Google account to use Remote Control.',
     hint: 'The web app needs to verify your identity before it can connect to your desktop agent.',
   },
 

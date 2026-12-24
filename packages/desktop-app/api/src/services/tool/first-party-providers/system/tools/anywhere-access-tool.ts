@@ -38,11 +38,11 @@ export class AnywhereAccessTool extends BaseTool {
   }
 
   get displayName(): string {
-    return 'Anywhere Access';
+    return 'Remote Control';
   }
 
   get description(): string {
-    return 'Inspect or change Anywhere Access for the authorized computer and its signed-in owner. Device enrollment verification remains required; no additional local OS authentication is needed.';
+    return 'Inspect or change Remote Control for the authorized computer and its signed-in owner. Device enrollment verification remains required; no additional local OS authentication is needed.';
   }
 
   get categories(): string[] {
@@ -73,7 +73,7 @@ export class AnywhereAccessTool extends BaseTool {
             enableAnywhereAccess: enabled,
           }) as { success?: boolean; enableAnywhereAccess?: boolean; requireTwoFactor?: boolean; publicUrl?: string };
           if (response.success !== true || response.enableAnywhereAccess !== enabled)
-            throw Error('Anywhere Access change was not confirmed');
+            throw Error('Remote Control change was not confirmed');
           result = { enabled, requireTwoFactor: response.requireTwoFactor, publicUrl: response.publicUrl, response };
           break;
         }
@@ -104,11 +104,11 @@ export class AnywhereAccessTool extends BaseTool {
           ...result,
         },
         'system',
-        `Anywhere access action "${action}" completed.`
+        `Remote Control action "${action}" completed.`
       );
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      return this.createErrorResult(`Anywhere access action "${action}" failed: ${message}`, {
+      return this.createErrorResult(`Remote Control action "${action}" failed: ${message}`, {
         windowId: 'system',
       });
     }
@@ -158,7 +158,7 @@ export class AnywhereAccessTool extends BaseTool {
       const message =
         (payload as { error?: string; message?: string }).error ||
         (payload as { error?: string; message?: string }).message ||
-        'Anywhere access request failed.';
+        'Remote Control request failed.';
       throw new Error(String(message));
     }
 

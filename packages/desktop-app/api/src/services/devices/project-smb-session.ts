@@ -5,7 +5,7 @@ import { createBearerAuthHeaders } from '../../utils/public-api-client';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { currentModelOwner } from '../provider/user-model-connections';
 import { folderSync, type FolderSyncService } from './folder-sync-service';
-import { serveProject } from './project-smb-host.cjs';
+import { assertProjectRoot, serveProject } from './project-smb-host.cjs';
 
 export type PhoneProjectProof = {device_id:string; expires:number; signature:string};
 
@@ -88,10 +88,31 @@ export async function openProjectShare(storage: FileStorageManager, groupId: str
   const binary = devRoot
     ? path.join(devRoot, 'packages/desktop-app/.build/project-smb', process.arch, 'project-smb')
     : path.join(process.resourcesPath, 'project-smb', 'project-smb');
-  const host = await serveProject({ binary, root: source.path, share: groupId, user, password, platform, excludes: source.excludes });
+  // Report a missing folder to the requester now; the share itself starts on claim.
+  await assertProjectRoot(source.path);
+  const stopped = new AbortController();
+  let finish!: () => void;
+  const closed = new Promise<void>(resolve => { finish = resolve; });
+  let host: ReturnType<typeof serveProject> | undefined;
   return {
-    port: host.port, user, password, groupId,
-    close: host.close, closed: host.closed,
+    user, password, groupId, closed,
+    /** Start the share process. Only a claimed tunnel needs one: a requester that timed out
+     * or queued never came back for its tunnel, yet each of those had started a process
+     * (2026-12-22: about 225 in one second on a busy source). */
+    async start(port = 0) {
+      stopped.signal.throwIfAborted();
+      host ??= serveProject({ binary, root: source.path, share: groupId, user, password, platform,
+        excludes: source.excludes, port, signal: stopped.signal });
+      const running = await host;
+      void running.closed.then(finish, finish);
+      return running.port;
+    },
+    async close() {
+      stopped.abort();
+      const running = await host?.catch(() => undefined);
+      await running?.close();
+      finish();
+    },
     async assertCurrent() {
       const registry = await service.account.snapshot().catch((error: unknown) => {
         const status = error instanceof Error && 'status' in error ? Number(error.status) : 0;

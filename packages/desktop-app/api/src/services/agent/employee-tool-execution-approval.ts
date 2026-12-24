@@ -408,7 +408,7 @@ export async function requestToolExecutionApproval(
     const review = nativeAccessReviews.get(req);
     nativeAccessReviews.delete(req);
     if (review) void review(pendingEntry, this.ports.toolApprovalService).catch(error =>
-      console.warn('[Anywhere Access] Could not deliver local decision', error instanceof Error ? error.name : 'Error'));
+      console.warn('[Remote Control] Could not deliver local decision', error instanceof Error ? error.name : 'Error'));
   }
 
   if (requestSessionId) {

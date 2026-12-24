@@ -118,7 +118,7 @@ export function initializeMiniComputerCli(
         });
         const source = record.folder.source;
         if (record.folder.role !== 'follow' || !source) throw Error('Registered project follower required');
-        if (lookup) return {device_id: source.device_id};
+        if (lookup) return {device_id: source.device_id, binding: folderSync(storage).mounts.binding(record)};
         if (input.device_id !== source.device_id || input.purpose !== 'smb3')
           throw Error('Registered project source required');
         const {sshTunnels} = await import('../api/src/services/remote/ssh-tunnel-service');

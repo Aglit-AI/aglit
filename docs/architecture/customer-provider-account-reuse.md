@@ -10,7 +10,7 @@ non-Codex and empty drafts, then displays Codex recovery choices. A selected Cod
 account keeps a currently valid Codex model, or receives the canonical default;
 non-Codex-only choices return to Connect Codex. The original stored record stays
 unchanged until an explicit save, and activation rejects unsaved recovery choices.
-Aglit sign-in and Anywhere Access remain optional after guest setup.
+Aglit sign-in and Remote Control remain optional after guest setup.
 
 Discovery reads metadata from fixed supported CLI locations and exact default
 Keychain items. It does not enumerate Keychain entries or copy browser profiles.

@@ -4,7 +4,7 @@
 
 An accepted team member starts enrollment. Reachable trusted team computers receive
 their existing local approval challenge automatically; no computer picker is shown.
-The user approves on any one device and enters its Anywhere Access code once.
+The user approves on any one device and enters its Remote Control code once.
 Console and CLI use the same runtime-api function. Requests and code-bound PAKE
 verification have at most four concurrent operations, with no background polling.
 The code is never sent in plaintext to the provider. One valid signed approval
@@ -38,7 +38,7 @@ keys transit the relay. Certificates bind exact recipient
 computer identities and do not expire: a device stays approved until it is removed or
 signs out. The `expiresAt` they carry only satisfies versions released before 2026-12-22,
 which still refuse certificates older than 30 days. Requests to change team security do expire. Native CLI client signing and ECDH private keys persist in
-its original private account/profile; enabling Anywhere Access is not required to
+its original private account/profile; enabling Remote Control is not required to
 create a client identity.
 
 A membership check on use/reconnect can only remove locally trusted peer keys.
@@ -48,7 +48,7 @@ last roster. A removed peer cannot mint new grants once removal is learned;
 independently pinned clients and established sessions remain separate. Revocation
 does not remove malicious scripts or data already stored on a computer.
 
-Anywhere Access enablement and the shared Teams security-code toggle belong in
+Remote Control enablement and the shared Teams security-code toggle belong in
 local user settings, with fresh Touch ID or Windows Hello approval on the original
 computer or Host. They are not public API-client mutations. The shared backend
 2FA default is enabled; explicit existing settings are preserved. Teams includes
@@ -158,7 +158,7 @@ must not be represented as full native Host/VM/mobile acceptance.
 
 ## Revoke a trusted client
 
-Anywhere Access lists remote client sessions grouped by signing key. Each row
+Remote Control lists remote client sessions grouped by signing key. Each row
 has Expand and Revoke controls; the local computer is not a revocable client.
 The existing local-owner DELETE remote-session route now revokes every session
 for the selected signing key, cancels matching pending pairings, clears cached

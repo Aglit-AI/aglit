@@ -18,6 +18,24 @@ function backendFailureSummary(text) {
     .join(' ').slice(-400);
 }
 
+/**
+ * The one worker version this Dev store uses. The engine never forgets a version it has
+ * seen and walks all of them on every worker renewal, so a new number per reload made an
+ * idle engine slower every day. Chosen once from the clock, above every earlier version,
+ * because the engine gives actors only to the newest live version.
+ */
+function devWorkerVersion(state) {
+  const file = path.join(state, 'worker-version.json');
+  try {
+    const {version} = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (Number.isSafeInteger(version) && version > 0) return version;
+    throw Error('The private Dev worker version file is invalid: ' + file);
+  } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  const version = Math.floor(Date.now() / 1000);
+  fs.writeFileSync(file, JSON.stringify({version}) + '\n', {flag: 'wx', mode: 0o600});
+  return version;
+}
+
 async function start() {
   const root = path.resolve(__dirname, '../..');
   const {privateDevOrigins, privateDevHealthHeaders} = require('./private-dev-origins.cjs');
@@ -215,7 +233,14 @@ async function start() {
   let engine;
   // Dev's store registers its first runner while the engine's caches are cold; the
   // default 5 s command deadline refused it on every start and crash-looped Dev.
-  try { engine = await startEngine({ directory: engineDirectory, engineBinary, commandTimeoutMs: 30000 }); }
+  // The block cache default is sized for Staging and grew to 1 GB here, twice Dev's whole
+  // store. The index and filter cache keeps its default: a small one re-reads whole files.
+  // Each worker renewal walks every worker version this store has ever seen (see
+  // devWorkerVersion), so renew every 5 s; two may be missed before the 15 s expiry.
+  try {
+    engine = await startEngine({ directory: engineDirectory, engineBinary, commandTimeoutMs: 30000,
+      blockCacheBytes: 256 * 1024 ** 2, nodePingIntervalMs: 5000 });
+  }
   catch (error) {
     await apns?.stop();
     await email?.stop();
@@ -238,10 +263,10 @@ async function start() {
   // Blue-green Worker. This launcher owns public port 58887 and never closes it
   // during a reload; each Worker backend serves on its own loopback port. KV, D1
   // and Durable Object state lives only in the single Rivet engine above (which
-  // holds its store lock), and a rising RIVET_NODE_VERSION makes Rivet drain each
-  // actor to the newest backend, so every object keeps exactly one owner. A source
-  // change starts and health-checks a replacement before new traffic flips; the
-  // old backend then stops and its streams reconnect once through this port.
+  // holds its store lock), so every object keeps exactly one owner. A source change
+  // starts and health-checks a replacement before new traffic flips; the old backend
+  // then stops, which moves its actors to the replacement, and its streams reconnect
+  // once through this port.
   // Auth, device keys and E2E checks are untouched: requests pass through as TCP.
   const publicPort = Number(process.env.AGLIT_PRIVATE_DEV_API_PORT ?? 58887);
   if (!Number.isInteger(publicPort) || publicPort < 1024 || publicPort > 65535) {
@@ -256,7 +281,7 @@ async function start() {
   const backends = new Set();
   let current, replacing, pending, cleaning, front;
   let shuttingDown = false, stopReason = 'unexpected_exit', exitCode = 1, checkingHealth = false;
-  let nodeVersion = Math.floor(Date.now() / 1000);
+  const nodeVersion = devWorkerVersion(state);
   let waiters = [];
   const logHealth = (level, event, fields = {}, backend = current) => console[level]('[dev-api-health] ' + JSON.stringify({
     event, at: new Date().toISOString(), supervisorPid: process.pid, workerPid: backend?.child.pid,
@@ -294,7 +319,7 @@ async function start() {
         // Node 22's hook-based context propagation gets expensive with many live actors.
         ...(process.allowedNodeEnvironmentFlags.has('--experimental-async-context-frame')
           ? {NODE_OPTIONS: '--experimental-async-context-frame'} : {}),
-        RIVET_NODE_VERSION: String(++nodeVersion)},
+        RIVET_NODE_VERSION: String(nodeVersion)},
         stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform === 'darwin'});
     const backend = {child, port: undefined, startedAt: performance.now(), sockets: new Set(), exited: false, stderrTail: '',
       health: createPrivateDevApiHealthPolicy(), memory: createPrivateDevApiMemoryBudget(), ready: false,

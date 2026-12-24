@@ -34,9 +34,9 @@ const enSettingsUiBatch1 = {
     },
     settings: {
       anywhereAccessUnlock: {
-        title: 'Unlock Anywhere Access',
+        title: 'Unlock Remote Control',
         description:
-          'Use a paid plan or share Aglit AI to get a one-time 30-day Anywhere Access unlock.',
+          'Use a paid plan or share Aglit AI to get a one-time 30-day Remote Control unlock.',
         shareText: 'I use Aglit AI to run agents from desktop, web, and mobile.',
         platform: {
           facebook: 'Facebook',
@@ -47,7 +47,7 @@ const enSettingsUiBatch1 = {
         },
         optionUpgrade: {
           title: 'Option 1: Upgrade your plan',
-          description: 'Paid plans include persistent Anywhere Access without a monthly re-share.',
+          description: 'Paid plans include persistent Remote Control without a monthly re-share.',
           action: 'Upgrade plan',
         },
         optionShare: {
@@ -63,7 +63,7 @@ const enSettingsUiBatch1 = {
           activating: 'Activating unlock...',
           selectPlatform: 'Select a platform to continue',
           confirmingShareIntent: 'Confirming share intent ({{seconds}}s)',
-          activateAfterShare: 'I shared on {{platform}} - Activate Anywhere Access',
+          activateAfterShare: 'I shared on {{platform}} - Activate Remote Control',
         },
         messages: {
           postThenClaim:
@@ -78,9 +78,9 @@ const enSettingsUiBatch1 = {
         errors: {
           copyFailedWithReason: '{{reason}}. You can still share manually: {{shareLink}}',
           copyFailed: 'Could not copy link. You can still share manually: {{shareLink}}',
-          activateFailed: 'Unable to activate Anywhere Access. Please try again.',
+          activateFailed: 'Unable to activate Remote Control. Please try again.',
           alreadyClaimed:
-            'This account has already used the one-time social unlock. Upgrade to keep Anywhere Access enabled.',
+            'This account has already used the one-time social unlock. Upgrade to keep Remote Control enabled.',
           claimFailed: 'Failed to claim unlock.',
         },
       },
@@ -122,8 +122,8 @@ export const manualLocalizationSettingsUiBatch1 = {
       },
       settings: {
         anywhereAccessUnlock: {
-          title: '解锁 Anywhere Access',
-          description: '升级付费方案或分享 Aglit AI，可一次性解锁 30 天 Anywhere Access。',
+          title: '解锁 Remote Control',
+          description: '升级付费方案或分享 Aglit AI，可一次性解锁 30 天 Remote Control。',
           shareText: '我在用 Aglit AI 从桌面、网页和手机运行智能体。',
           platform: {
             facebook: 'Facebook',
@@ -134,7 +134,7 @@ export const manualLocalizationSettingsUiBatch1 = {
           },
           optionUpgrade: {
             title: '方案 1：升级你的套餐',
-            description: '付费方案包含持续可用的 Anywhere Access，无需每月重复分享。',
+            description: '付费方案包含持续可用的 Remote Control，无需每月重复分享。',
             action: '升级套餐',
           },
           optionShare: {
@@ -150,7 +150,7 @@ export const manualLocalizationSettingsUiBatch1 = {
             activating: '正在激活解锁...',
             selectPlatform: '请选择一个平台继续',
             confirmingShareIntent: '正在确认分享意图（{{seconds}}秒）',
-            activateAfterShare: '我已在 {{platform}} 分享 - 激活 Anywhere Access',
+            activateAfterShare: '我已在 {{platform}} 分享 - 激活 Remote Control',
           },
           messages: {
             postThenClaim: '请在 {{platform}} 发布分享，然后回来领取你的一个月解锁。',
@@ -161,8 +161,8 @@ export const manualLocalizationSettingsUiBatch1 = {
           errors: {
             copyFailedWithReason: '{{reason}}。你仍可手动分享：{{shareLink}}',
             copyFailed: '复制链接失败。你仍可手动分享：{{shareLink}}',
-            activateFailed: '无法激活 Anywhere Access，请重试。',
-            alreadyClaimed: '该账号已使用过一次性社交解锁。请升级以继续使用 Anywhere Access。',
+            activateFailed: '无法激活 Remote Control，请重试。',
+            alreadyClaimed: '该账号已使用过一次性社交解锁。请升级以继续使用 Remote Control。',
             claimFailed: '领取解锁失败。',
           },
         },
@@ -201,7 +201,7 @@ export const manualLocalizationSettingsUiBatch1 = {
       },
       settings: {
         anywhereAccessUnlock: {
-          title: 'Anywhere Accessを解除',
+          title: 'Remote Controlを解除',
           description:
             '有料プランへのアップグレード、またはAglit AIの共有で、30日間の一回限り解除を利用できます。',
           shareText: 'Aglit AIでデスクトップ・Web・モバイルからエージェントを実行しています。',
@@ -214,7 +214,7 @@ export const manualLocalizationSettingsUiBatch1 = {
           },
           optionUpgrade: {
             title: '方法1: プランをアップグレード',
-            description: '有料プランなら毎月の再共有なしでAnywhere Accessを継続利用できます。',
+            description: '有料プランなら毎月の再共有なしでRemote Controlを継続利用できます。',
             action: 'プランをアップグレード',
           },
           optionShare: {
@@ -231,7 +231,7 @@ export const manualLocalizationSettingsUiBatch1 = {
             activating: '解除を有効化中...',
             selectPlatform: '続行するにはプラットフォームを選択してください',
             confirmingShareIntent: '共有意図を確認中（{{seconds}}秒）',
-            activateAfterShare: '{{platform}}で共有済み - Anywhere Accessを有効化',
+            activateAfterShare: '{{platform}}で共有済み - Remote Controlを有効化',
           },
           messages: {
             postThenClaim: '{{platform}}で投稿後、戻って1か月解除を申請してください。',
@@ -243,7 +243,7 @@ export const manualLocalizationSettingsUiBatch1 = {
           errors: {
             copyFailedWithReason: '{{reason}}。手動共有は可能です: {{shareLink}}',
             copyFailed: 'リンクをコピーできませんでした。手動共有は可能です: {{shareLink}}',
-            activateFailed: 'Anywhere Accessを有効化できませんでした。再試行してください。',
+            activateFailed: 'Remote Controlを有効化できませんでした。再試行してください。',
             alreadyClaimed:
               'このアカウントは一回限りのSNS解除を既に使用しています。継続利用にはアップグレードしてください。',
             claimFailed: '解除の申請に失敗しました。',
@@ -283,7 +283,7 @@ export const manualLocalizationSettingsUiBatch1 = {
       },
       settings: {
         anywhereAccessUnlock: {
-          title: 'Anywhere Access 잠금 해제',
+          title: 'Remote Control 잠금 해제',
           description:
             '유료 플랜 업그레이드 또는 Aglit AI 공유로 30일 1회 잠금 해제를 받을 수 있습니다.',
           shareText: '저는 Aglit AI로 데스크톱, 웹, 모바일에서 에이전트를 실행합니다.',
@@ -296,7 +296,7 @@ export const manualLocalizationSettingsUiBatch1 = {
           },
           optionUpgrade: {
             title: '옵션 1: 플랜 업그레이드',
-            description: '유료 플랜은 월별 재공유 없이 Anywhere Access를 지속 제공합니다.',
+            description: '유료 플랜은 월별 재공유 없이 Remote Control를 지속 제공합니다.',
             action: '플랜 업그레이드',
           },
           optionShare: {
@@ -312,7 +312,7 @@ export const manualLocalizationSettingsUiBatch1 = {
             activating: '잠금 해제 활성화 중...',
             selectPlatform: '계속하려면 플랫폼을 선택하세요',
             confirmingShareIntent: '공유 의도 확인 중 ({{seconds}}초)',
-            activateAfterShare: '{{platform}}에 공유함 - Anywhere Access 활성화',
+            activateAfterShare: '{{platform}}에 공유함 - Remote Control 활성화',
           },
           messages: {
             postThenClaim: '{{platform}}에 게시한 뒤 돌아와 1개월 잠금 해제를 신청하세요.',
@@ -323,7 +323,7 @@ export const manualLocalizationSettingsUiBatch1 = {
           errors: {
             copyFailedWithReason: '{{reason}}. 수동 공유는 가능합니다: {{shareLink}}',
             copyFailed: '링크를 복사할 수 없습니다. 수동 공유는 가능합니다: {{shareLink}}',
-            activateFailed: 'Anywhere Access를 활성화할 수 없습니다. 다시 시도하세요.',
+            activateFailed: 'Remote Control를 활성화할 수 없습니다. 다시 시도하세요.',
             alreadyClaimed:
               '이 계정은 1회 소셜 잠금 해제를 이미 사용했습니다. 계속 사용하려면 업그레이드하세요.',
             claimFailed: '잠금 해제 신청에 실패했습니다.',
@@ -364,9 +364,9 @@ export const manualLocalizationSettingsUiBatch1 = {
       },
       settings: {
         anywhereAccessUnlock: {
-          title: 'Anywhere Access अनलॉक करें',
+          title: 'Remote Control अनलॉक करें',
           description:
-            'पेड प्लान लें या Aglit AI शेयर करें और 30 दिनों का एक-बार वाला Anywhere Access अनलॉक पाएँ।',
+            'पेड प्लान लें या Aglit AI शेयर करें और 30 दिनों का एक-बार वाला Remote Control अनलॉक पाएँ।',
           shareText: 'मैं Aglit AI से डेस्कटॉप, वेब और मोबाइल पर एजेंट चलाता/चलाती हूँ।',
           platform: {
             facebook: 'Facebook',
@@ -377,7 +377,7 @@ export const manualLocalizationSettingsUiBatch1 = {
           },
           optionUpgrade: {
             title: 'विकल्प 1: प्लान अपग्रेड करें',
-            description: 'पेड प्लान में बिना मासिक री-शेयर के लगातार Anywhere Access मिलता है।',
+            description: 'पेड प्लान में बिना मासिक री-शेयर के लगातार Remote Control मिलता है।',
             action: 'प्लान अपग्रेड करें',
           },
           optionShare: {
@@ -394,7 +394,7 @@ export const manualLocalizationSettingsUiBatch1 = {
             activating: 'अनलॉक सक्रिय किया जा रहा है...',
             selectPlatform: 'जारी रखने के लिए प्लेटफ़ॉर्म चुनें',
             confirmingShareIntent: 'शेयर इंटेंट की पुष्टि ({{seconds}}से)',
-            activateAfterShare: 'मैंने {{platform}} पर शेयर किया - Anywhere Access सक्रिय करें',
+            activateAfterShare: 'मैंने {{platform}} पर शेयर किया - Remote Control सक्रिय करें',
           },
           messages: {
             postThenClaim: '{{platform}} पर पोस्ट करें, फिर लौटकर 1-महीने का अनलॉक क्लेम करें।',
@@ -408,9 +408,9 @@ export const manualLocalizationSettingsUiBatch1 = {
             copyFailedWithReason: '{{reason}}. आप फिर भी मैन्युअली शेयर कर सकते हैं: {{shareLink}}',
             copyFailed:
               'लिंक कॉपी नहीं हो सका। आप फिर भी मैन्युअली शेयर कर सकते हैं: {{shareLink}}',
-            activateFailed: 'Anywhere Access सक्रिय नहीं हो सका। कृपया फिर से प्रयास करें।',
+            activateFailed: 'Remote Control सक्रिय नहीं हो सका। कृपया फिर से प्रयास करें।',
             alreadyClaimed:
-              'इस खाते ने one-time social unlock पहले ही उपयोग कर लिया है। Anywhere Access जारी रखने के लिए अपग्रेड करें।',
+              'इस खाते ने one-time social unlock पहले ही उपयोग कर लिया है। Remote Control जारी रखने के लिए अपग्रेड करें।',
             claimFailed: 'अनलॉक क्लेम नहीं हो सका।',
           },
         },
@@ -442,7 +442,7 @@ export const manualLocalizationSettingsUiBatch1 = {
       },
       settings: {
         anywhereAccessUnlock: {
-          title: 'Desbloquear Anywhere Access',
+          title: 'Desbloquear Remote Control',
           description:
             'Usa un plan de pago o comparte Aglit AI para obtener un desbloqueo único de 30 días.',
           shareText: 'Uso Aglit AI para ejecutar agentes desde escritorio, web y móvil.',
@@ -456,7 +456,7 @@ export const manualLocalizationSettingsUiBatch1 = {
           optionUpgrade: {
             title: 'Opción 1: Mejora tu plan',
             description:
-              'Los planes de pago incluyen Anywhere Access persistente sin volver a compartir cada mes.',
+              'Los planes de pago incluyen Remote Control persistente sin volver a compartir cada mes.',
             action: 'Mejorar plan',
           },
           optionShare: {
@@ -470,7 +470,7 @@ export const manualLocalizationSettingsUiBatch1 = {
             activating: 'Activando desbloqueo...',
             selectPlatform: 'Selecciona una plataforma para continuar',
             confirmingShareIntent: 'Confirmando intención de compartir ({{seconds}}s)',
-            activateAfterShare: 'Compartí en {{platform}} - Activar Anywhere Access',
+            activateAfterShare: 'Compartí en {{platform}} - Activar Remote Control',
           },
           messages: {
             postThenClaim:
@@ -486,9 +486,9 @@ export const manualLocalizationSettingsUiBatch1 = {
             copyFailedWithReason: '{{reason}}. Aun así puedes compartir manualmente: {{shareLink}}',
             copyFailed:
               'No se pudo copiar el enlace. Aun así puedes compartir manualmente: {{shareLink}}',
-            activateFailed: 'No se pudo activar Anywhere Access. Inténtalo de nuevo.',
+            activateFailed: 'No se pudo activar Remote Control. Inténtalo de nuevo.',
             alreadyClaimed:
-              'Esta cuenta ya usó el desbloqueo social único. Mejora el plan para mantener Anywhere Access.',
+              'Esta cuenta ya usó el desbloqueo social único. Mejora el plan para mantener Remote Control.',
             claimFailed: 'No se pudo reclamar el desbloqueo.',
           },
         },
@@ -520,7 +520,7 @@ export const manualLocalizationSettingsUiBatch1 = {
       },
       settings: {
         anywhereAccessUnlock: {
-          title: 'Débloquer Anywhere Access',
+          title: 'Débloquer Remote Control',
           description:
             'Utilisez un plan payant ou partagez Aglit AI pour obtenir un déverrouillage unique de 30 jours.',
           shareText: 'J’utilise Aglit AI pour exécuter des agents depuis desktop, web et mobile.',
@@ -534,7 +534,7 @@ export const manualLocalizationSettingsUiBatch1 = {
           optionUpgrade: {
             title: 'Option 1 : Mettre à niveau votre plan',
             description:
-              'Les plans payants incluent un Anywhere Access persistant sans repartage mensuel.',
+              'Les plans payants incluent un Remote Control persistant sans repartage mensuel.',
             action: 'Mettre à niveau',
           },
           optionShare: {
@@ -551,7 +551,7 @@ export const manualLocalizationSettingsUiBatch1 = {
             activating: 'Activation du déverrouillage...',
             selectPlatform: 'Sélectionnez une plateforme pour continuer',
             confirmingShareIntent: 'Confirmation de l’intention de partage ({{seconds}}s)',
-            activateAfterShare: 'J’ai partagé sur {{platform}} - Activer Anywhere Access',
+            activateAfterShare: 'J’ai partagé sur {{platform}} - Activer Remote Control',
           },
           messages: {
             postThenClaim:
@@ -568,9 +568,9 @@ export const manualLocalizationSettingsUiBatch1 = {
               '{{reason}}. Vous pouvez quand même partager manuellement : {{shareLink}}',
             copyFailed:
               'Impossible de copier le lien. Vous pouvez quand même partager manuellement : {{shareLink}}',
-            activateFailed: 'Impossible d’activer Anywhere Access. Veuillez réessayer.',
+            activateFailed: 'Impossible d’activer Remote Control. Veuillez réessayer.',
             alreadyClaimed:
-              'Ce compte a déjà utilisé le déverrouillage social unique. Passez à un plan payant pour conserver Anywhere Access.',
+              'Ce compte a déjà utilisé le déverrouillage social unique. Passez à un plan payant pour conserver Remote Control.',
             claimFailed: 'Échec de la demande de déverrouillage.',
           },
         },
@@ -605,7 +605,7 @@ export const manualLocalizationSettingsUiBatch1 = {
       },
       settings: {
         anywhereAccessUnlock: {
-          title: 'Anywhere Access freischalten',
+          title: 'Remote Control freischalten',
           description:
             'Nutze einen kostenpflichtigen Plan oder teile Aglit AI, um eine einmalige 30-Tage-Freischaltung zu erhalten.',
           shareText: 'Ich nutze Aglit AI, um Agenten von Desktop, Web und Mobil auszuführen.',
@@ -619,7 +619,7 @@ export const manualLocalizationSettingsUiBatch1 = {
           optionUpgrade: {
             title: 'Option 1: Plan upgraden',
             description:
-              'Bezahlte Pläne enthalten dauerhaftes Anywhere Access ohne monatliches Re-Share.',
+              'Bezahlte Pläne enthalten dauerhaftes Remote Control ohne monatliches Re-Share.',
             action: 'Plan upgraden',
           },
           optionShare: {
@@ -636,7 +636,7 @@ export const manualLocalizationSettingsUiBatch1 = {
             activating: 'Freischaltung wird aktiviert...',
             selectPlatform: 'Wähle eine Plattform zum Fortfahren',
             confirmingShareIntent: 'Share-Intent wird bestätigt ({{seconds}}s)',
-            activateAfterShare: 'Ich habe auf {{platform}} geteilt - Anywhere Access aktivieren',
+            activateAfterShare: 'Ich habe auf {{platform}} geteilt - Remote Control aktivieren',
           },
           messages: {
             postThenClaim:
@@ -653,9 +653,9 @@ export const manualLocalizationSettingsUiBatch1 = {
             copyFailed:
               'Link konnte nicht kopiert werden. Du kannst trotzdem manuell teilen: {{shareLink}}',
             activateFailed:
-              'Anywhere Access konnte nicht aktiviert werden. Bitte erneut versuchen.',
+              'Remote Control konnte nicht aktiviert werden. Bitte erneut versuchen.',
             alreadyClaimed:
-              'Dieses Konto hat die einmalige Social-Freischaltung bereits genutzt. Upgrade erforderlich, um Anywhere Access zu behalten.',
+              'Dieses Konto hat die einmalige Social-Freischaltung bereits genutzt. Upgrade erforderlich, um Remote Control zu behalten.',
             claimFailed: 'Freischaltung konnte nicht beantragt werden.',
           },
         },
@@ -687,7 +687,7 @@ export const manualLocalizationSettingsUiBatch1 = {
       },
       settings: {
         anywhereAccessUnlock: {
-          title: 'Sblocca Anywhere Access',
+          title: 'Sblocca Remote Control',
           description:
             'Usa un piano a pagamento o condividi Aglit AI per ottenere uno sblocco una tantum di 30 giorni.',
           shareText: 'Uso Aglit AI per eseguire agent da desktop, web e mobile.',
@@ -701,7 +701,7 @@ export const manualLocalizationSettingsUiBatch1 = {
           optionUpgrade: {
             title: 'Opzione 1: Aggiorna il piano',
             description:
-              'I piani a pagamento includono Anywhere Access persistente senza nuova condivisione mensile.',
+              'I piani a pagamento includono Remote Control persistente senza nuova condivisione mensile.',
             action: 'Aggiorna piano',
           },
           optionShare: {
@@ -718,7 +718,7 @@ export const manualLocalizationSettingsUiBatch1 = {
             activating: 'Attivazione sblocco...',
             selectPlatform: 'Seleziona una piattaforma per continuare',
             confirmingShareIntent: 'Conferma intento di condivisione ({{seconds}}s)',
-            activateAfterShare: 'Ho condiviso su {{platform}} - Attiva Anywhere Access',
+            activateAfterShare: 'Ho condiviso su {{platform}} - Attiva Remote Control',
           },
           messages: {
             postThenClaim: 'Pubblica su {{platform}}, poi torna e richiedi 1 mese di sblocco.',
@@ -733,9 +733,9 @@ export const manualLocalizationSettingsUiBatch1 = {
               '{{reason}}. Puoi comunque condividere manualmente: {{shareLink}}',
             copyFailed:
               'Impossibile copiare il link. Puoi comunque condividere manualmente: {{shareLink}}',
-            activateFailed: 'Impossibile attivare Anywhere Access. Riprova.',
+            activateFailed: 'Impossibile attivare Remote Control. Riprova.',
             alreadyClaimed:
-              'Questo account ha già usato lo sblocco social una tantum. Aggiorna il piano per mantenere Anywhere Access.',
+              'Questo account ha già usato lo sblocco social una tantum. Aggiorna il piano per mantenere Remote Control.',
             claimFailed: 'Impossibile richiedere lo sblocco.',
           },
         },
@@ -767,7 +767,7 @@ export const manualLocalizationSettingsUiBatch1 = {
       },
       settings: {
         anywhereAccessUnlock: {
-          title: 'Desbloquear Anywhere Access',
+          title: 'Desbloquear Remote Control',
           description:
             'Use um plano pago ou compartilhe a Aglit AI para obter um desbloqueio único de 30 dias.',
           shareText: 'Uso Aglit AI para executar agentes no desktop, web e mobile.',
@@ -781,7 +781,7 @@ export const manualLocalizationSettingsUiBatch1 = {
           optionUpgrade: {
             title: 'Opção 1: Faça upgrade do plano',
             description:
-              'Planos pagos incluem Anywhere Access contínuo sem novo compartilhamento mensal.',
+              'Planos pagos incluem Remote Control contínuo sem novo compartilhamento mensal.',
             action: 'Fazer upgrade',
           },
           optionShare: {
@@ -798,7 +798,7 @@ export const manualLocalizationSettingsUiBatch1 = {
             activating: 'Ativando desbloqueio...',
             selectPlatform: 'Selecione uma plataforma para continuar',
             confirmingShareIntent: 'Confirmando intenção de compartilhamento ({{seconds}}s)',
-            activateAfterShare: 'Compartilhei no {{platform}} - Ativar Anywhere Access',
+            activateAfterShare: 'Compartilhei no {{platform}} - Ativar Remote Control',
           },
           messages: {
             postThenClaim:
@@ -815,9 +815,9 @@ export const manualLocalizationSettingsUiBatch1 = {
               '{{reason}}. Ainda é possível compartilhar manualmente: {{shareLink}}',
             copyFailed:
               'Não foi possível copiar o link. Ainda é possível compartilhar manualmente: {{shareLink}}',
-            activateFailed: 'Não foi possível ativar Anywhere Access. Tente novamente.',
+            activateFailed: 'Não foi possível ativar Remote Control. Tente novamente.',
             alreadyClaimed:
-              'Esta conta já usou o desbloqueio social único. Faça upgrade para manter Anywhere Access.',
+              'Esta conta já usou o desbloqueio social único. Faça upgrade para manter Remote Control.',
             claimFailed: 'Falha ao reivindicar desbloqueio.',
           },
         },
@@ -849,7 +849,7 @@ export const manualLocalizationSettingsUiBatch1 = {
       },
       settings: {
         anywhereAccessUnlock: {
-          title: 'Разблокировать Anywhere Access',
+          title: 'Разблокировать Remote Control',
           description:
             'Используйте платный план или поделитесь Aglit AI, чтобы получить разовую разблокировку на 30 дней.',
           shareText: 'Я использую Aglit AI для запуска агентов с десктопа, веба и мобильного.',
@@ -863,7 +863,7 @@ export const manualLocalizationSettingsUiBatch1 = {
           optionUpgrade: {
             title: 'Вариант 1: Обновить план',
             description:
-              'Платные планы включают постоянный Anywhere Access без ежемесячного повторного шаринга.',
+              'Платные планы включают постоянный Remote Control без ежемесячного повторного шаринга.',
             action: 'Обновить план',
           },
           optionShare: {
@@ -880,7 +880,7 @@ export const manualLocalizationSettingsUiBatch1 = {
             activating: 'Активация разблокировки...',
             selectPlatform: 'Выберите платформу для продолжения',
             confirmingShareIntent: 'Подтверждение намерения шаринга ({{seconds}}с)',
-            activateAfterShare: 'Я поделился в {{platform}} - Активировать Anywhere Access',
+            activateAfterShare: 'Я поделился в {{platform}} - Активировать Remote Control',
           },
           messages: {
             postThenClaim:
@@ -895,9 +895,9 @@ export const manualLocalizationSettingsUiBatch1 = {
           errors: {
             copyFailedWithReason: '{{reason}}. Можно поделиться вручную: {{shareLink}}',
             copyFailed: 'Не удалось скопировать ссылку. Можно поделиться вручную: {{shareLink}}',
-            activateFailed: 'Не удалось активировать Anywhere Access. Повторите попытку.',
+            activateFailed: 'Не удалось активировать Remote Control. Повторите попытку.',
             alreadyClaimed:
-              'Этот аккаунт уже использовал разовую social-разблокировку. Обновите план, чтобы сохранить Anywhere Access.',
+              'Этот аккаунт уже использовал разовую social-разблокировку. Обновите план, чтобы сохранить Remote Control.',
             claimFailed: 'Не удалось запросить разблокировку.',
           },
         },
@@ -929,7 +929,7 @@ export const manualLocalizationSettingsUiBatch1 = {
       },
       settings: {
         anywhereAccessUnlock: {
-          title: 'Odblokuj Anywhere Access',
+          title: 'Odblokuj Remote Control',
           description:
             'Użyj płatnego planu lub udostępnij Aglit AI, aby uzyskać jednorazowe odblokowanie na 30 dni.',
           shareText: 'Używam Aglit AI do uruchamiania agentów z desktopu, webu i mobile.',
@@ -943,7 +943,7 @@ export const manualLocalizationSettingsUiBatch1 = {
           optionUpgrade: {
             title: 'Opcja 1: Zaktualizuj plan',
             description:
-              'Płatne plany obejmują stały Anywhere Access bez comiesięcznego ponownego udostępniania.',
+              'Płatne plany obejmują stały Remote Control bez comiesięcznego ponownego udostępniania.',
             action: 'Zaktualizuj plan',
           },
           optionShare: {
@@ -960,7 +960,7 @@ export const manualLocalizationSettingsUiBatch1 = {
             activating: 'Aktywowanie odblokowania...',
             selectPlatform: 'Wybierz platformę, aby kontynuować',
             confirmingShareIntent: 'Potwierdzanie intencji udostępnienia ({{seconds}}s)',
-            activateAfterShare: 'Udostępniłem na {{platform}} - Aktywuj Anywhere Access',
+            activateAfterShare: 'Udostępniłem na {{platform}} - Aktywuj Remote Control',
           },
           messages: {
             postThenClaim:
@@ -975,9 +975,9 @@ export const manualLocalizationSettingsUiBatch1 = {
             copyFailedWithReason: '{{reason}}. Nadal możesz udostępnić ręcznie: {{shareLink}}',
             copyFailed:
               'Nie udało się skopiować linku. Nadal możesz udostępnić ręcznie: {{shareLink}}',
-            activateFailed: 'Nie udało się aktywować Anywhere Access. Spróbuj ponownie.',
+            activateFailed: 'Nie udało się aktywować Remote Control. Spróbuj ponownie.',
             alreadyClaimed:
-              'To konto już użyło jednorazowego social unlock. Ulepsz plan, aby zachować Anywhere Access.',
+              'To konto już użyło jednorazowego social unlock. Ulepsz plan, aby zachować Remote Control.',
             claimFailed: 'Nie udało się odebrać odblokowania.',
           },
         },
@@ -1009,7 +1009,7 @@ export const manualLocalizationSettingsUiBatch1 = {
       },
       settings: {
         anywhereAccessUnlock: {
-          title: 'Anywhere Access ontgrendelen',
+          title: 'Remote Control ontgrendelen',
           description:
             'Gebruik een betaald plan of deel Aglit AI om een eenmalige ontgrendeling van 30 dagen te krijgen.',
           shareText: 'Ik gebruik Aglit AI om agents te draaien vanaf desktop, web en mobiel.',
@@ -1023,7 +1023,7 @@ export const manualLocalizationSettingsUiBatch1 = {
           optionUpgrade: {
             title: 'Optie 1: Upgrade je plan',
             description:
-              'Betaalde plannen bevatten blijvende Anywhere Access zonder maandelijks opnieuw delen.',
+              'Betaalde plannen bevatten blijvende Remote Control zonder maandelijks opnieuw delen.',
             action: 'Plan upgraden',
           },
           optionShare: {
@@ -1040,7 +1040,7 @@ export const manualLocalizationSettingsUiBatch1 = {
             activating: 'Ontgrendeling activeren...',
             selectPlatform: 'Selecteer een platform om door te gaan',
             confirmingShareIntent: 'Share-intent bevestigen ({{seconds}}s)',
-            activateAfterShare: 'Ik heb gedeeld op {{platform}} - Anywhere Access activeren',
+            activateAfterShare: 'Ik heb gedeeld op {{platform}} - Remote Control activeren',
           },
           messages: {
             postThenClaim: 'Plaats je share op {{platform}} en kom terug om 1 maand te claimen.',
@@ -1053,9 +1053,9 @@ export const manualLocalizationSettingsUiBatch1 = {
           errors: {
             copyFailedWithReason: '{{reason}}. Je kunt nog handmatig delen: {{shareLink}}',
             copyFailed: 'Kon link niet kopiëren. Je kunt nog handmatig delen: {{shareLink}}',
-            activateFailed: 'Kon Anywhere Access niet activeren. Probeer opnieuw.',
+            activateFailed: 'Kon Remote Control niet activeren. Probeer opnieuw.',
             alreadyClaimed:
-              'Dit account heeft de eenmalige social unlock al gebruikt. Upgrade om Anywhere Access te behouden.',
+              'Dit account heeft de eenmalige social unlock al gebruikt. Upgrade om Remote Control te behouden.',
             claimFailed: 'Ontgrendeling claimen mislukt.',
           },
         },
@@ -1086,7 +1086,7 @@ export const manualLocalizationSettingsUiBatch1 = {
       },
       settings: {
         anywhereAccessUnlock: {
-          title: '解鎖 Anywhere Access',
+          title: '解鎖 Remote Control',
           description: '升級付費方案或者分享 Aglit AI，可獲得一次性 30 日解鎖。',
           shareText: '我用 Aglit AI 喺桌面、網頁同手機運行 agents。',
           platform: {
@@ -1098,7 +1098,7 @@ export const manualLocalizationSettingsUiBatch1 = {
           },
           optionUpgrade: {
             title: '方案 1：升級計劃',
-            description: '付費方案提供持續 Anywhere Access，唔使每月再分享。',
+            description: '付費方案提供持續 Remote Control，唔使每月再分享。',
             action: '升級計劃',
           },
           optionShare: {
@@ -1111,7 +1111,7 @@ export const manualLocalizationSettingsUiBatch1 = {
             activating: '啟動解鎖中...',
             selectPlatform: '請先揀一個平台再繼續',
             confirmingShareIntent: '確認分享意圖中（{{seconds}}秒）',
-            activateAfterShare: '我已喺 {{platform}} 分享 - 啟動 Anywhere Access',
+            activateAfterShare: '我已喺 {{platform}} 分享 - 啟動 Remote Control',
           },
           messages: {
             postThenClaim: '喺 {{platform}} 發佈後，返嚟申請 1 個月解鎖。',
@@ -1122,8 +1122,8 @@ export const manualLocalizationSettingsUiBatch1 = {
           errors: {
             copyFailedWithReason: '{{reason}}。你仍可手動分享：{{shareLink}}',
             copyFailed: '複製連結失敗。你仍可手動分享：{{shareLink}}',
-            activateFailed: '無法啟動 Anywhere Access，請再試。',
-            alreadyClaimed: '此帳戶已用過一次性社交解鎖。請升級以保留 Anywhere Access。',
+            activateFailed: '無法啟動 Remote Control，請再試。',
+            alreadyClaimed: '此帳戶已用過一次性社交解鎖。請升級以保留 Remote Control。',
             claimFailed: '申請解鎖失敗。',
           },
         },

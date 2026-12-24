@@ -8,7 +8,7 @@ $defs:
       action:
         type: string
         const: get_device_metadata
-        description: Return local Anywhere Access device metadata, including active device id and persistent local device hash.
+        description: Return local Remote Control device metadata, including active device id and persistent local device hash.
   P1SystemGetDeviceMetadataOutput:
     type: object
     required:

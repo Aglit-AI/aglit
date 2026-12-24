@@ -129,7 +129,7 @@ export const BLOG_POSTS: BlogPostEntry[] = [
     summary: 'Try a quick test before you leave your desk. Type a word on your computer, find it on your phone, then type a second word back.',
     description: 'Connect an iPhone, iPad or Android device to a Mac or Windows PC with Aglit. Check live video, test keyboard input and troubleshoot a missing computer.',
     topic: 'secure-computer-agent',
-    targetKeywords: ['control Mac from iPhone', 'control Windows PC from Android', 'Aglit Anywhere Access'],
+    targetKeywords: ['control Mac from iPhone', 'control Windows PC from Android', 'Aglit Remote Control'],
     relatedSlugs: ['two-ai-agents-shared-project-mac-windows', 'secure-computer-agent-guide'],
     publishedAt: '2026-12-12',
     updatedAt: '2026-12-12',
@@ -146,8 +146,8 @@ export const BLOG_POSTS: BlogPostEntry[] = [
       {
         heading: 'Check which mode you picked',
         paragraphs: [
-          'If you see “Ready for local use,” the computer is set up for local work. Run `aglit init` on that computer to reopen setup. Choose Sign in to Aglit, enable Anywhere Access and complete the device verification prompts.',
-          'Run `aglit status` and look for “Anywhere Access connected.” Make a note of the computer name. If you have two machines called MacBook, use setup to give this one a name you will recognize on the smaller screen.',
+          'If you see “Ready for local use,” the computer is set up for local work. Run `aglit init` on that computer to reopen setup. Choose Sign in to Aglit, enable Remote Control and complete the device verification prompts.',
+          'Run `aglit status` and look for “Remote Control connected.” Make a note of the computer name. If you have two machines called MacBook, use setup to give this one a name you will recognize on the smaller screen.',
         ],
         links: [{ label: 'See the setup prompts and Mac permissions', url: '/docs/#initialize-a-device' }],
       },
@@ -169,7 +169,7 @@ export const BLOG_POSTS: BlogPostEntry[] = [
           'Start with the viewer controls. A live picture establishes that video is working. Keyboard and mouse access require a separate check.',
         ],
         bullets: [
-          'Computer missing? Check the selected team and account, then confirm the computer is awake and Anywhere Access is connected.',
+          'Computer missing? Check the selected team and account, then confirm the computer is awake and Remote Control is connected.',
           'No picture on a Mac? Review the Screen Recording request in setup.',
           'Picture but no input? Select the document and take control. On a Mac, check the Accessibility permission for keyboard and mouse input. If macOS asks you to reopen the app, return to setup afterward.',
         ],
@@ -372,7 +372,7 @@ export const BLOG_POSTS: BlogPostEntry[] = [
   {
     "slug": "private-tunnels-2fa-end-to-end-encryption",
     "title": "How Aglit Protects Remote Access: Private Tunnels, 2FA, and End-to-End Encryption",
-    "summary": "How device pairing, signed requests, private tunnels, and encryption protect Anywhere Access and remote computer control.",
+    "summary": "How device pairing, signed requests, private tunnels, and encryption protect Remote Control and remote computer control.",
     "description": "Learn how Aglit pairs trusted devices, checks signed remote requests, protects desktop control, and limits the damage of a compromised relay.",
     "topic": "secure-computer-agent",
     "targetKeywords": [
@@ -429,7 +429,7 @@ export const BLOG_POSTS: BlogPostEntry[] = [
       {
         "heading": "What our device security code adds to account sign-in",
         "paragraphs": [
-          "Account authentication establishes who is asking. Aglit's optional Anywhere Access security-code setting adds verification at the destination computer: when a challenge is required, the connecting client must complete it using the code shown on that computer before the protected session or key exchange can proceed.",
+          "Account authentication establishes who is asking. Aglit's optional Remote Control security-code setting adds verification at the destination computer: when a challenge is required, the connecting client must complete it using the code shown on that computer before the protected session or key exchange can proceed.",
           "The product calls this setting two-factor authentication, or 2FA. More precisely, it is a device-verification step in addition to account sign-in. It is separate from the MFA settings on your Google or other identity-provider account. A challenge expires, has a bounded number of attempts, and is consumed when successfully verified.",
           "An approved session can be reused; this does not mean entering a code for every command. Review and revoke sessions you no longer trust. Codes can also be phished or relayed, so we do not describe this code-based mechanism as phishing-resistant MFA or claim a formal authentication assurance certification."
         ]
@@ -485,7 +485,7 @@ export const BLOG_POSTS: BlogPostEntry[] = [
         "paragraphs": [
           "On November 3, 2026, we ran a real owner-authenticated CLI SSH connection between two separate Macs through the production private Cloudflare route. We independently checked the destination fingerprint, OS username, and hostname, and verified an exact 64 KiB command output.",
           "Focused security checks rejected the wrong device fingerprint, unauthenticated and invalid-token API requests, an unauthenticated WebSocket upgrade, and a new connection after the destination opted out. Disabling SSH during a live PTY session closed the client, terminated the managed SSH processes and the test command, and removed session keys. The managed SSH processes had no retained TCP listener.",
-          "These are internal functional and security checks, not an independent penetration audit or a guarantee that no vulnerability exists. The verified SSH runtime is a macOS canary release. Stable paired CLI rollout remains gated; Windows SSH hosting and native SSH execution on mobile are not qualified by these tests. Existing mobile Anywhere Access does not require enabling a new VPN for this architecture."
+          "These are internal functional and security checks, not an independent penetration audit or a guarantee that no vulnerability exists. The verified SSH runtime is a macOS canary release. Stable paired CLI rollout remains gated; Windows SSH hosting and native SSH execution on mobile are not qualified by these tests. Existing mobile Remote Control does not require enabling a new VPN for this architecture."
         ]
       },
       {

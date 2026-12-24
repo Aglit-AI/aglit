@@ -134,14 +134,15 @@ export class SshTunnelService {
     const owner = await this.owner(projectOnly);
     const settings = await container.resolve(SystemSettingsService).getSettings();
     let fingerprint: string | null = null;
-    if (settings.enableAnywhereAccess) fingerprint = (await readRemoteDeviceIdentity(this.storage.userDataPath)).fingerprint;
-    const enabled = settings.enableAnywhereAccess === true && sshHostingSupported();
+    const allowed = projectOnly ? settings.projectSyncEnabled !== false : settings.enableAnywhereAccess === true;
+    if (allowed) fingerprint = (await readRemoteDeviceIdentity(this.storage.userDataPath)).fingerprint;
+    const enabled = allowed && sshHostingSupported();
     if (enabled) {
       if (!settings.remoteAccessDeviceId) throw Error('SSH registered device required');
       await this.assertRegisteredOwner(owner, settings.remoteAccessDeviceId);
       const current = await container.resolve(SystemSettingsService).getSettings();
-      if (!current.enableAnywhereAccess || current.remoteAccessDeviceId !== settings.remoteAccessDeviceId)
-        throw Error('Anywhere Access changed during SSH status');
+      if ((projectOnly ? current.projectSyncEnabled === false : !current.enableAnywhereAccess) || current.remoteAccessDeviceId !== settings.remoteAccessDeviceId)
+        throw Error('Remote Control changed during SSH status');
     }
     return { supported: sshHostingSupported(), enabled,
       available: enabled, device_id: settings.remoteAccessDeviceId ?? null,
@@ -174,6 +175,7 @@ export class SshTunnelService {
   async assertIncoming(email: string, token: string, expectedSession?: string, projectOnly = false) {
     const owner = await this.owner(projectOnly);
     const settings = await container.resolve(SystemSettingsService).getSettings();
+    if (projectOnly && settings.projectSyncEnabled === false) throw Error('Project Sync is off');
     if (!sshHostingSupported() || !settings.enableAnywhereAccess || (!projectOnly && email !== owner.email)) throw Error('SSH owner access denied');
     if (!settings.remoteAccessDeviceId) throw Error('SSH registered device required');
     await this.assertRegisteredOwner(owner, settings.remoteAccessDeviceId);
@@ -190,13 +192,19 @@ export class SshTunnelService {
       if (projectOnly && (!body.project_id || body.phone_proof ||
           (body.purpose !== 'project-smb' && body.purpose !== 'smb3')))
         throw Error('Authenticated project stream required');
+      const assertCurrent = async () => {
+        await this.assertIncoming(email, token, session, projectOnly);
+        if (body.project_id && (await container.resolve(SystemSettingsService).getSettings()).projectSyncEnabled === false)
+          throw Error('Project Sync is off');
+      };
+      if (body.project_id) await assertCurrent();
       if (body.purpose === 'project-smb') {
         if (!peerKey || !body.project_id || body.public_key) throw Error('Authenticated project stream required');
-        return this.incoming.openSmb(binding, async () => { await this.assertIncoming(email, token, session, projectOnly); },
+        return this.incoming.openSmb(binding, assertCurrent,
           () => openProjectShare(this.storage, body.project_id, peerKey, body.client_platform, email, body.phone_proof ? {proof:body.phone_proof,token} : undefined));
       }
       if (body.project_id && (body.purpose !== 'smb3' || !peerKey)) throw Error('Authenticated project viewer required');
-      return this.incoming.open(binding, body.public_key, async () => { await this.assertIncoming(email, token, session, projectOnly); },
+      return this.incoming.open(binding, body.public_key, assertCurrent,
         body.purpose, body.project_id ? () => openProjectShare(this.storage, body.project_id, peerKey!, body.client_platform, email) : undefined);
     }
     await this.incoming.close(body.tunnel_id, binding); return { closed: true };
@@ -206,7 +214,7 @@ export class SshTunnelService {
     return this.incoming.claim(JSON.stringify([email, sessionId, projectOnly]), tunnelId);
   }
   async mountWindowsProject(record: import('../devices/project-share-registry.cjs').FolderSyncRecord,
-      authentication?: {challenge_id:string; code:string}, foreground = false, preferredDrive?: string) {
+      authentication?: {challenge_id:string; code:string}, foreground = false) {
     const group = record.folder.account_group_id, source = record.folder.source;
     if (process.platform !== 'win32' || !group || !source || record.folder.role !== 'follow')
       throw Error('Registered Windows project required');
@@ -215,36 +223,38 @@ export class SshTunnelService {
       const current = await this.owner();
       const settings = await container.resolve(SystemSettingsService).getSettings();
       if (current.ownerId !== record.scope.ownerId || current.sessionId !== owner.sessionId ||
-          !settings.enableAnywhereAccess || settings.remoteAccessDeviceId !== record.scope.deviceId)
+          settings.projectSyncEnabled === false || settings.remoteAccessDeviceId !== record.scope.deviceId)
         throw Error('Project owner or enrollment changed');
       await this.assertRegisteredOwner(current, record.scope.deviceId);
       return current;
     };
     await identity();
-    const team = await currentEnrollmentTeam(this.storage, record.scope.deviceId, 'required');
-    if (trustedSshFingerprint(source.device_id,team?.computers ?? []) !== source.identity_fingerprint)
-      throw Error('Project source identity changed');
-    // The project host matches the signing key to the enrolled computer.
-    const deps = {...privateAccountDeviceChannel(this.storage, source, undefined, async () => team),
-      nativeDeviceOnly:true, origin:getPublicApiBaseUrl(), consoleOrigin:getAppBaseUrl(), identity};
-    const response = await requestPrivateDevice(deps,'openSshTunnel',
-      {purpose:'project-smb',project_id:group,client_platform:'win32'},AbortSignal.timeout(25000),authentication,{foreground});
-    if (!response.ok) throw Error('Project source declined the SMB connection');
-    const {tunnel_id,project} = await response.json() as {tunnel_id:string; project?:{groupId:string;user:string;password:string}};
-    if (typeof tunnel_id !== 'string' || !/^[a-f0-9-]{36}$/.test(tunnel_id)) throw Error('Invalid project session');
-    let closing: Promise<void> | undefined;
-    const close = () => closing ??= requestPrivateDevice(deps,'closeSshTunnel',{tunnel_id},AbortSignal.timeout(10000)).then(() => {}, () => {});
-    try {
+    let closeTunnel: (() => Promise<void>) | undefined;
+    const prepare = async () => {
+      await identity();
+      const team = await currentEnrollmentTeam(this.storage, record.scope.deviceId, 'required');
+      if (trustedSshFingerprint(source.device_id,team?.computers ?? []) !== source.identity_fingerprint)
+        throw Error('Project source identity changed');
+      // The project host matches the signing key to the enrolled computer.
+      const deps = {...privateAccountDeviceChannel(this.storage, source, undefined, async () => team),
+        nativeDeviceOnly:true, origin:getPublicApiBaseUrl(), consoleOrigin:getAppBaseUrl(), identity};
+      const response = await requestPrivateDevice(deps,'openSshTunnel',
+        {purpose:'project-smb',project_id:group,client_platform:'win32'},AbortSignal.timeout(25000),authentication,{foreground});
+      if (!response.ok) throw Error('Project source declined the SMB connection');
+      const {tunnel_id,project} = await response.json() as {tunnel_id:string; project?:{groupId:string;user:string;password:string}};
+      if (typeof tunnel_id !== 'string' || !/^[a-f0-9-]{36}$/.test(tunnel_id)) throw Error('Invalid project session');
+      let closing: Promise<void> | undefined;
+      closeTunnel = () => closing ??= requestPrivateDevice(deps,'closeSshTunnel',{tunnel_id},AbortSignal.timeout(10000)).then(() => {}, () => {});
       if (project?.groupId !== group || project.user !== 'projectmember' || !/^[a-f0-9]{64}$/.test(project.password))
         throw Error('Invalid project credentials');
-      const transport = startWindowsProject(
-        () => preparePrivateSshWebSocket(deps, tunnel_id), identity,
-        { share: group, user: project.user, password: project.password, preferred: preferredDrive },
-      );
-      this.projectSockets.add(transport);
-      void transport.closed.then(() => { this.projectSockets.delete(transport); void close(); });
-      return await transport.ready;
-    } catch (error) { await close(); throw error; }
+      return { request: await preparePrivateSshWebSocket(deps, tunnel_id),
+        project: { share: group, user: project.user, password: project.password } };
+    };
+    const transport = startWindowsProject(prepare, identity);
+    this.projectSockets.add(transport);
+    void transport.closed.then(() => { this.projectSockets.delete(transport); void closeTunnel?.(); });
+    try { return await transport.ready; }
+    catch (error) { await closeTunnel?.(); throw error; }
   }
   async connect(input: { device_id: string; identity_fingerprint?: string; challenge_id?: string; code?: string; purpose?: 'smb3' | 'exec'; project_id?: string; foreground?: 'true' }) {
     // No fixed tunnel count: idle tunnels close after 30 s and every open
@@ -253,16 +263,35 @@ export class SshTunnelService {
   }
   private async connectPrepared(input: { device_id: string; identity_fingerprint?: string; challenge_id?: string; code?: string; purpose?: 'smb3' | 'exec'; project_id?: string; foreground?: 'true' }) {
     const projectOnly = input.purpose === 'smb3' && Boolean(input.project_id);
-    const owner = await this.owner(projectOnly), status = await this.connectionStatus(projectOnly);
-    if (!status.enabled || !status.available) throw Error('Enable Anywhere Access before using private SSH');
-    const localDeviceId = status.device_id;
+    const owner = await this.owner(projectOnly);
+    if (process.platform !== 'win32' && (process.platform !== 'darwin' || process.getuid?.() === 0))
+      throw Error('SSH requires a Windows or non-root macOS client.');
+    // Hosting is optional for an enrolled client. Project tunnels still require Project Sync.
+    const settings = container.resolve(SystemSettingsService);
+    const localDeviceId = (await settings.getSettings()).remoteAccessDeviceId;
     if (!localDeviceId) throw Error('SSH local registered device required');
+    const assertClientAccess = async () => {
+      const access = await settings.getSettings();
+      if (projectOnly && access.projectSyncEnabled === false) throw Error('Project Sync is off');
+      if (access.remoteAccessDeviceId !== localDeviceId) throw Error('SSH client device changed');
+    };
+    await assertClientAccess();
+    await this.assertRegisteredOwner(owner, localDeviceId);
+    await assertClientAccess();
     const team = input.project_id
       ? await currentEnrollmentTeam(this.storage, localDeviceId, 'required')
       : await personalDeviceEnrollmentTeam(this.storage, localDeviceId);
     const fingerprint = trustedSshFingerprint(input.device_id, team?.computers ?? []);
     if (input.identity_fingerprint !== undefined && input.identity_fingerprint !== fingerprint)
       throw Error('SSH target identity changed');
+    if (input.project_id) {
+      if (!projectOnly) throw Error('Project access requires an SMB tunnel');
+      const { folderSync } = await import('../devices/folder-sync-service');
+      const { record } = await folderSync(this.storage).account.admission(input.project_id);
+      if (record.folder.role !== 'follow' || record.folder.source?.device_id !== input.device_id ||
+          record.folder.source.identity_fingerprint !== fingerprint)
+        throw Error('Project source identity changed');
+    }
     const refreshed = await this.owner(projectOnly);
     if (refreshed.ownerId !== owner.ownerId || refreshed.sessionId !== owner.sessionId ||
         refreshed.email !== owner.email) throw Error('SSH account changed during identity resolution');
@@ -270,18 +299,11 @@ export class SshTunnelService {
     const identity = async (requireEnabled: boolean) => {
       const current = await this.owner(projectOnly);
       if (current.ownerId !== owner.ownerId || current.sessionId !== owner.sessionId || current.email !== owner.email)
-        throw Error('SSH account or Anywhere Access changed');
+        throw Error('SSH account changed');
       if (requireEnabled) {
-        const settings = container.resolve(SystemSettingsService);
-        const assertAccess = async () => {
-          const access = await settings.getSettings();
-          if (!access.enableAnywhereAccess || access.remoteAccessDeviceId !== localDeviceId)
-            throw Error('SSH account or Anywhere Access changed');
-        };
-        await assertAccess();
-        // Wire exchanges need current authorization, not a new device fingerprint.
+        await assertClientAccess();
         await this.assertRegisteredOwner(current, localDeviceId);
-        await assertAccess();
+        await assertClientAccess();
       }
       return current;
     };
@@ -335,6 +357,7 @@ export class SshTunnelService {
       }
       const connection = await openPrivateSshWebSocket(deps, remoteId);
       socket = connection.socket;
+      await identity(true);
       const stream = connection.stream;
       stream.on('error', () => { /* Report connection failure on the next native read. */ });
       // A busy relay or source can answer one ping late. Two missed pongs (30 s)
@@ -408,6 +431,14 @@ export class SshTunnelService {
     this.outgoing.delete(id); entry.stopHeartbeat(); entry.stream.destroy();
     await entry.request('closeSshTunnel', { tunnel_id: entry.remoteId }).catch(() => undefined);
     await fs.rm(entry.directory, { recursive: true, force: true });
+  }
+  async stopIncoming() {
+    await this.incoming.closeAll();
+  }
+  async stopProjects() {
+    for (const socket of this.projectSockets) socket.terminate();
+    await Promise.all([this.incoming.closeProjects(), ...[...this.outgoing.values()]
+      .filter(entry => entry.projectId).map(entry => this.closeOutgoing(entry.id, 'Project Sync disabled'))]);
   }
   async stop() { for (const socket of this.projectSockets) socket.terminate(); this.registrationCheck = undefined; this.lastRegistration = undefined; await this.incoming.closeAll(); await Promise.all([...this.outgoing.keys()].map(id => this.closeOutgoing(id, 'app stopping'))); }
 }

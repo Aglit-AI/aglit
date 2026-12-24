@@ -25,4 +25,4 @@ Signing in is the account. The computer is the machine. The employee is the work
 - [Devices](devices.md)
 - [Invitations](invitations.md)
 - [Skills](skills.md)
-- [Anywhere Access](anywhere-access.md)
+- [Remote Control](anywhere-access.md)

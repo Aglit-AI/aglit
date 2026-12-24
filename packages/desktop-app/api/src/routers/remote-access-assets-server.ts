@@ -839,12 +839,12 @@ export async function render2FAPage({
   if (html.includes('<meta name="description"')) {
     html = html.replace(
       /<meta name="description" content=".*?"/,
-      '<meta name="description" content="Verify your device for Anywhere Access"'
+      '<meta name="description" content="Verify your device for Remote Control"'
     );
   } else {
     html = html.replace(
       '</head>',
-      '    <meta name="description" content="Verify your device for Anywhere Access" />\n  </head>'
+      '    <meta name="description" content="Verify your device for Remote Control" />\n  </head>'
     );
   }
 

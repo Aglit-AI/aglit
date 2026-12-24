@@ -545,7 +545,7 @@ export const es = {
       },
       remoteDevice: {
         title: 'Aprobar dispositivo remoto',
-        enterCode: 'Ingresa este código en {{device}} para aprobar Anywhere Access.',
+        enterCode: 'Ingresa este código en {{device}} para aprobar Remote Control.',
         theRemoteDevice: 'el dispositivo remoto',
         userEmail: 'Correo del usuario',
         device: 'Dispositivo',

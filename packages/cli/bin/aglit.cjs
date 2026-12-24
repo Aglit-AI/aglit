@@ -18,7 +18,7 @@ function parseCommandLine() {
     environment: {type:'string'}, file: {type:'string'}, to:{type:'string'}, run:{type:'string'}, source:{type:'string'}, bypass:{type:'boolean'}, reason:{type:'string'}, rebuild:{type:'boolean'}, 'request-id':{type:'string'}, 'expect-device':{type:'string'}, 'dry-run':{type:'boolean'},
     employee:{type:'string',multiple:true}, any:{type:'boolean'}, 'all-employees':{type:'boolean'}, task:{type:'string'}, chat:{type:'string'}, choice:{type:'string'}, message:{type:'string'}, 'source-session':{type:'string'},
     capacity:{type:'boolean'}, search:{type:'string'}, status:{type:'string'}, limit:{type:'string'}, cursor:{type:'string'}, last:{type:'string'}, timeout:{type:'string'},
-    new:{type:'boolean'}, os:{type:'string'}, 'disk-gb':{type:'string'}, restart:{type:'boolean'}, tty:{type:'boolean'}, 'keep-team':{type:'boolean'}, repair:{type:'boolean'}, 'anywhere-access':{type:'boolean'}, server:{type:'string'}, 'auth-provider':{type:'string'},
+    new:{type:'boolean'}, os:{type:'string'}, 'disk-gb':{type:'string'}, restart:{type:'boolean'}, tty:{type:'boolean'}, 'keep-team':{type:'boolean'}, repair:{type:'boolean'}, 'anywhere-access':{type:'boolean'}, 'remote-control':{type:'string'}, 'project-sync':{type:'string'}, server:{type:'string'}, 'auth-provider':{type:'string'},
     transport: { type: 'boolean' }, 'codes-file': { type: 'string' }, 'allow-ssh': { type: 'string' }, command: { type: 'string' }, 'smb-port': { type: 'string' }, 'smb-share': { type: 'string' }, 'smb-project': { type: 'string' }, 'smb-user': { type: 'string' }, connections: { type: 'string' }, attempt: { type: 'string' }, reauth: {type:'boolean'},
     harness: { type: 'boolean' }, 'accept-unsigned-windows': {type: 'boolean'}, 'migrate-existing-profile': {type:'boolean'}, application: {type: 'string'}, build: {type: 'string'},
     device: { type: 'string' }, fingerprint: { type: 'string' }, challenge: { type: 'string' }, code: { type: 'string' }, connection: { type: 'string' }, model: { type: 'string' }, 'reasoning-effort': { type: 'string' }, name: { type: 'string' }, provider: { type: 'string' }, account: { type: 'string' },
@@ -137,7 +137,7 @@ async function main(setup) {
     throw Error('This command is not available on a VM computer');
   if (installation.miniComputer && command === 'init' &&
       Object.keys(values).some(key => !['account','server','auth-provider','anywhere-access','keep-team','json','environment'].includes(key)))
-    throw Error('VM setup accepts account and Anywhere Access options. Use aglit vm VM_ID init on the host for guest installation and permissions.');
+    throw Error('VM setup accepts account and Remote Control options. Use aglit vm VM_ID init on the host for guest installation and permissions.');
   const options = {
     ...require('../src/management.cjs').options,
     'devices-discover': ['json'], 'devices-attached': ['json'], 'devices-interfaces': ['json'],
@@ -149,14 +149,20 @@ async function main(setup) {
     'account-server':['server','auth-provider','json'], 'access-codes': ['json'],
     'projects-mount': ['smb-port'], 'projects-list': ['team','json'], 'projects-register': ['team','name','json'], 'projects-rename': ['team','name','json'], 'projects-remove': ['team','json'],
     models: ['home','device','fingerprint','name','json','challenge','code','connection','connections','model','harness','attempt','reauth'],
-    install: ['json', 'channel', 'accept-unsigned-windows', 'migrate-existing-profile', 'build'], init: ['repair', 'name', 'provider', 'account', 'server', 'auth-provider', 'json', 'channel', 'accept-unsigned-windows', 'allow-ssh', 'anywhere-access', 'keep-team'],
+    install: ['json', 'channel', 'accept-unsigned-windows', 'migrate-existing-profile', 'build'], init: ['repair', 'name', 'provider', 'account', 'server', 'auth-provider', 'json', 'channel', 'accept-unsigned-windows', 'allow-ssh', 'anywhere-access', 'remote-control', 'project-sync', 'keep-team'],
     ssh: ['command', 'smb-port', 'smb-share', 'smb-user', 'smb-project', 'json'], ui: ['json', 'channel'], status: ['json', 'transport'], update: ['check', 'channel', 'json', 'application', 'build'], updates: ['json'], rename: ['name', 'json'], console: ['device', 'employee', 'json'], teams: ['json'], 'team-enroll': ['team','codes-file','json'], pipelines: ['json'], 'pipelines-list': ['json'], 'pipelines-init': ['repo','branch','json'], 'models-accounts': ['json'], browser: ['json'], uninstall: [], 'account-reset': ['json'],
   };
   if (!Object.hasOwn(options, command) || Object.keys(values).some(key => key !== 'environment' && !options[command].includes(key)) || require('../src/command-groups.cjs').commandGroups(positionals).length > (command === 'models' ? 3 : ['approvals-approve','approvals-reject','pipelines-promote','pipelines-candidates','pipelines-deploy','pipelines-cancel','pipelines-retry','tasks-get','tasks-send','chats-get','chats-stop','chats-wait', 'updates', 'browser', 'ssh', 'projects-mount', 'projects-register', 'projects-rename', 'projects-remove', 'devices-attach', 'devices-detach', 'devices-verify'].includes(command) ? 2 : 1)) throw Error('Invalid command or options. Run aglit --help.');
+  for (const key of ['remote-control', 'project-sync']) {
+    if (values[key] !== undefined && !['on','off'].includes(values[key]))
+      throw Error('Use --' + key + ' on|off.');
+  }
+  if (values['anywhere-access'] && values['remote-control'] === 'off')
+    throw Error('Choose either --anywhere-access or --remote-control off.');
   const management = Object.hasOwn(require('../src/management.cjs').options,command);
   if (management) require('../src/management.cjs').validate(command,email,values);
-  if (values['allow-ssh'] !== undefined) throw Error('SSH follows Anywhere Access. Remove --allow-ssh and change Anywhere Access in local user settings.');
-  if (command === 'ssh' && ['on','off'].includes(email)) throw Error('SSH follows Anywhere Access. Change Anywhere Access in local user settings.');
+  if (values['allow-ssh'] !== undefined) throw Error('Remove --allow-ssh. Remote Control on the target computer allows incoming SSH.');
+  if (command === 'ssh' && ['on','off'].includes(email)) throw Error('To allow incoming SSH, enable Remote Control on the target computer. An enrolled client can connect with Remote Control off.');
   if (command === 'ssh' && (!email || (['on','off','status','list'].includes(email) ? values.fingerprint || values.command || ['smb-port','smb-share','smb-user','smb-project'].some(key => values[key] !== undefined) : !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(email) || values.json))) throw Error('Use aglit ssh status|list or aglit ssh DEVICE_ID [--command COMMAND].');
   if (installation.development && !management && !deviceManagement && !['devices-verify','desktop-capture','desktop-status','desktop-setup','codex','projects-mount','projects-list','projects-register','projects-rename','projects-remove','account-server','ssh','devices-list','models','status','init','models-accounts','ui','browser','teams','team-enroll','console','pipelines','pipelines-list','pipelines-init','access-codes'].includes(command)) throw Error('Source profile supports model/setup, teams, access and window commands; installed runtime management is separate');
   if (command === 'projects-rename' && !values.name) throw Error('Provide --name for the project');
@@ -385,7 +391,7 @@ async function main(setup) {
       const code = await ui.projectAccessCode();
       project = await control('projects-mount-source', { ...fields, challenge_id: project.challenge_id, code });
     }
-    if (project.authentication_required) throw Error('Open this project interactively to verify Anywhere Access on its source.');
+    if (project.authentication_required) throw Error('Open this project interactively to verify Remote Control on its source.');
     const port = values['smb-port'] || String(await require('../src/smb-project-mount.cjs').availablePort());
     await require('../src/ssh.cjs').sshCommand(control, project.device_id, { 'smb-project': email, 'smb-port': port }, interactive ? ui.projectAccessCode : undefined);
     return;
@@ -429,7 +435,7 @@ async function main(setup) {
     const result = await require('../src/setup-readiness.cjs').completeAnywhereAccess(control, ui, state, {interactive});
     ui.result(result);
     if (result.setup?.complete === false) process.exitCode = 1;
-    ui.finish(result.connected ? 'Anywhere Access connected' : 'Anywhere Access setup pending');
+    ui.finish(result.connected ? 'Remote Control connected' : 'Remote Control setup pending');
     return;
   }
   if (command === 'access-codes') {
@@ -513,6 +519,15 @@ async function main(setup) {
       setup.stage = 'VERSION';
       assertSetupRuntime(state);
     }
+    if (!installation.miniComputer && state.localPreferencesVersion !== 1)
+      throw Error('Update the native app before choosing Remote Control and Project Sync.');
+    // Preserve a local opt-out across authentication and server selection.
+    const savedRemoteOff = state.remoteControlEnabled === false;
+    const savedSyncOff = state.projectSyncEnabled === false;
+    if (!installation.miniComputer && values['remote-control'] === 'off' && state.remoteControlEnabled !== false) {
+      state = await control('disable', state.email && state.deviceId ? {expectedDeviceId: state.deviceId} : {});
+      if (state.remoteControlEnabled !== false) throw Error('Remote Control could not be disabled before sign-in.');
+    }
     // Before sign-in, so the computer's first registration can say whether an AI coding agent ran setup.
     require('../src/setup-source.cjs').recordSetupSource(installation.profile);
     const { selectSetupAccountServer, setupAccount } = require('../src/setup-account.cjs');
@@ -527,15 +542,43 @@ async function main(setup) {
       interactive, expectedEmail: values.account, accountServer: server.accountServer, providerId: values['auth-provider'],
       accountChoice: server.accountChoice,
     });
-    if (values['anywhere-access'] && !state.email) throw Error('Sign in to Aglit before enabling Anywhere Access. Rerun aglit init --account EMAIL --anywhere-access.');
+    if (values['anywhere-access'] && !state.email) throw Error('Sign in to Aglit before enabling Remote Control. Rerun aglit init --account EMAIL --anywhere-access.');
     // Setup needs an Aglit account. Without one, saving the computer's settings failed minutes
     // later with "account session expired", though nobody had ever signed in. Say so now.
     if (!state.email && !installation.miniComputer)
       throw Error('This computer is not signed in to Aglit. Open a terminal and run aglit init to sign in, or rerun with --account EMAIL to sign in through this computer\'s browser.');
     if (setup.stage) setup.stage = 'ACCESS';
-    // Anywhere Access is part of setup for every signed-in computer; its local
-    // approval dialog is the consent. --anywhere-access stays accepted for scripts.
-    const requestedAnywhereAccess = Boolean(state.email);
+    const choice = async (key, label, saved) => {
+      if (values[key] !== undefined) return values[key] === 'on';
+      const fallback = saved !== false;
+      if (!modelQuestion) return fallback;
+      for (;;) {
+        const answer = (await modelQuestion(label + (fallback ? ' [Y/n] ' : ' [y/N] '))).trim();
+        if (!answer) return fallback;
+        if (/^(y|yes|n|no)$/i.test(answer)) return /^y/i.test(answer);
+      }
+    };
+    const requestedAnywhereAccess = Boolean(state.email && (installation.miniComputer || values['anywhere-access'] ||
+      await choice('remote-control', 'Enable Remote Control', savedRemoteOff ? false : state.remoteControlEnabled)));
+    if (!installation.miniComputer) {
+      const projectSyncEnabled = await choice('project-sync', 'Enable Project Sync', savedSyncOff ? false : state.projectSyncEnabled);
+      const account = state.accountSession;
+      const checkAccount = next => {
+        if (!account || next.accountSession !== account || next.email !== state.email ||
+            (state.deviceId && next.deviceId !== state.deviceId)) throw Error('Account or computer changed during setup.');
+        return next;
+      };
+      if (!requestedAnywhereAccess && state.remoteControlEnabled !== false)
+        state = checkAccount(await control('disable', state.deviceId ? {expectedDeviceId: state.deviceId} : {}));
+      if (state.projectSyncEnabled !== projectSyncEnabled)
+        state = checkAccount(await control('project-sync', {enabled: String(projectSyncEnabled)}));
+      if (state.projectSyncEnabled !== projectSyncEnabled || (!requestedAnywhereAccess && state.enabled !== false))
+        throw Error('Local settings did not persist. Check the tray before retrying.');
+      if (!requestedAnywhereAccess) {
+        state = checkAccount(await control('enroll-client'));
+        if (!state.clientEnrolled) throw Error('Client enrollment was not verified.');
+      }
+    }
     if (requestedAnywhereAccess && !installation.miniComputer) await requestSetupPermissions();
     if (requestedAnywhereAccess) {
       if (setup.stage) setup.stage = 'ACCESS';
@@ -562,10 +605,10 @@ async function main(setup) {
       if (!accessPending) await require('../src/browser-setup.cjs').showSetupNextSteps(control, ui, {
         interactive, connected, environment: installation.environment.name, openBrowser: false,
       });
-      ui.finish(accessPending ? 'Anywhere Access setup pending' : connected ? 'Anywhere Access connected' : state.email ? 'Signed in to Aglit' : 'VM is signed out');
+      ui.finish(accessPending ? 'Remote Control setup pending' : connected ? 'Remote Control connected' : state.email ? 'Signed in to Aglit' : 'VM is signed out');
       return;
     }
-    const useAnywhereAccess = Boolean(state.email && state.enabled === true && state.connected === true && state.deviceId &&
+    const useAnywhereAccess = Boolean(requestedAnywhereAccess && state.email && state.enabled === true && state.connected === true && state.deviceId &&
       state.setup?.complete !== false);
     const accessPending = requestedAnywhereAccess && !useAnywhereAccess;
     const pendingAccess = accessPending ? { requiresLocalApproval: state.requiresLocalApproval === true,
@@ -591,7 +634,7 @@ async function main(setup) {
     if (!installation.development) updates.rememberStatus(state);
     if (useAnywhereAccess && (typeof state.deviceId !== 'string' || !state.deviceId)) throw Error('Registration returned no device ID. Check aglit status before retrying.');
     setup.stage = 'TEAM';
-    const registrationTeam = useAnywhereAccess && !values['keep-team']
+    const registrationTeam = (useAnywhereAccess || (!requestedAnywhereAccess && state.clientEnrolled)) && !values['keep-team']
       ? await require('../src/setup-team.cjs').confirmSetupTeam(control, ui, state, interactive) : undefined;
     setup.stage = 'SSH';
     const ssh = useAnywhereAccess ? await require('../src/ssh.cjs').setupSsh(control, ui) : undefined;
@@ -602,11 +645,13 @@ async function main(setup) {
       name, connectionId: selected.connectionId, anywhereAccess: useAnywhereAccess,
       deferModelCheck: selected.unavailable === true, allowUnavailableDiscovery: true, localOnly: !useAnywhereAccess,
     });
+    if (!requestedAnywhereAccess && (state.remoteControlEnabled !== false || state.enabled || !state.clientEnrolled))
+      throw Error('Could not confirm client-only enrollment with Remote Control off.');
     if (pendingAccess) {
       require('../src/runtime-download.cjs').reportInstallIssue('ACCESS');
       state.setup = { ...state.setup, ...pendingAccess.setup };
       if (pendingAccess.requiresLocalApproval) state.requiresLocalApproval = true;
-      if (values['anywhere-access']) process.exitCode = 1;
+      if (values['anywhere-access'] || values['remote-control'] === 'on') process.exitCode = 1;
     }
     if (state.setup.modelStatus === 'deferred')
       ui.info('Model setup deferred. Run aglit models setup when you are ready to choose a model.');
@@ -620,10 +665,10 @@ async function main(setup) {
     if (agentSkill?.agents.length) state = { ...state, agentSkill };
     ui.result(state);
     if (agentSkill?.agents.length) ui.info('Added the Aglit skill for ' + agentSkill.agents.join(' and ') + '. Restart the agent to load it.');
-    if (state.setup.complete) await require('../src/browser-setup.cjs').showSetupNextSteps(control, ui, {
+    if (state.setup.complete && requestedAnywhereAccess) await require('../src/browser-setup.cjs').showSetupNextSteps(control, ui, {
       interactive, connected: useAnywhereAccess, environment: installation.development ? 'dev' : installation.environment.name,
     });
-    ui.finish(useAnywhereAccess ? 'Anywhere Access connected' : 'Anywhere Access setup pending');
+    ui.finish(!requestedAnywhereAccess ? 'Client enrolled. Remote Control is off.' : useAnywhereAccess ? 'Remote Control connected' : 'Remote Control setup pending');
     return;
   }
 

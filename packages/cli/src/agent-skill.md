@@ -24,11 +24,12 @@ installer for Mac or Windows from https://aglit.ai/docs/ instead.
 aglit
 ```
 
-Guided setup signs the user in, turns on **Anywhere Access**, and asks the
+Guided setup signs the user in and offers **Remote Control** and **Project Sync** separately.
+If the user chooses incoming control, setup asks the
 operating system for screen capture and keyboard and mouse control. It then
 connects the Chrome extension for browser control. The user signs in, picks
 a model provider and approves the permission prompts themselves; do not do
-those steps for them. Setup is done when it shows **Anywhere Access connected**.
+those steps for them. Client-only setup can finish with Remote Control off.
 Check with:
 
 ```sh

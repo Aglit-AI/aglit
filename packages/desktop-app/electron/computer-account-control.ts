@@ -27,6 +27,12 @@ export { COMPUTER_ACCOUNT_ACTIONS } from '../api/src/services/sdk/computer-use-c
 // Providers whose sign-in completes in this computer's own browser.
 const BROWSER_PROVIDERS = ['google', 'apple', 'microsoft'];
 
+// The CLI announces this wait before it starts (setup-team.cjs) and shows this
+// timeout text instead of a general hint, so keep the two in step.
+const LOCAL_SETUP_WAIT_MS = 120_000;
+// Window title and outcome only: no account, team, code or token.
+const logSetupApproval = (title: string, event: string) => console.info('[setup-approval] “' + title + '” window ' + event);
+
 // A parentless macOS alert runs its own modal loop and stalls the device relay,
 // including the desktop stream needed to see this prompt on a managed guest.
 async function confirmLocalSetup(caller: AbortSignal | undefined, prompt: {
@@ -36,8 +42,8 @@ async function confirmLocalSetup(caller: AbortSignal | undefined, prompt: {
   caller?.throwIfAborted();
   const controller = new AbortController();
   const cancel = () => controller.abort();
-  const deadline = Date.now() + 120_000;
-  const timer = setTimeout(cancel, 120_000);
+  const deadline = Date.now() + LOCAL_SETUP_WAIT_MS;
+  const timer = setTimeout(cancel, LOCAL_SETUP_WAIT_MS);
   caller?.addEventListener('abort', cancel, { once: true });
   app.once('before-quit', cancel);
   let owner: BaseWindow | undefined;
@@ -55,9 +61,19 @@ async function confirmLocalSetup(caller: AbortSignal | undefined, prompt: {
       type: 'question', title, message: prompt.message, detail: prompt.detail,
       buttons: ['Cancel', prompt.confirm], defaultId: 0, cancelId: 0,
     };
+    logSetupApproval(title, 'opened; waiting ' + LOCAL_SETUP_WAIT_MS / 60_000 + ' minutes');
     const choice = await (owner ? dialog.showMessageBox(owner, options) : dialog.showMessageBox(options));
-    if (Date.now() >= deadline) throw Error(prompt.action + ' timed out. Run aglit init to resume.');
-    if (controller.signal.aborted || choice.response !== 1) throw Error(prompt.action + ' cancelled.');
+    if (Date.now() >= deadline) {
+      logSetupApproval(title, 'timed out');
+      throw Error('Timed out waiting for the “' + prompt.message + '” window (' + title + ') on this computer\'s own desktop. ' +
+        'Nobody answered it within ' + LOCAL_SETUP_WAIT_MS / 60_000 + ' minutes. On a virtual machine it opens on the VM\'s own screen. ' +
+        'Open that screen, run aglit init again and choose “' + prompt.confirm + '”.');
+    }
+    if (controller.signal.aborted || choice.response !== 1) {
+      logSetupApproval(title, controller.signal.aborted ? 'closed because setup stopped' : 'answered: cancel');
+      throw Error(prompt.action + ' cancelled.');
+    }
+    logSetupApproval(title, 'answered: ' + prompt.confirm);
   } finally {
     clearTimeout(timer);
     caller?.removeEventListener('abort', cancel);
@@ -159,6 +175,22 @@ export function createComputerAccountControl(deps: {
       key: JSON.stringify([origin, session.user.id, credentials.sessionId, deviceId]) };
   }
 
+  async function refreshProjects() {
+    if ((await settings.getSettings()).projectSyncEnabled === false) return;
+    const { folderSync } = await import('../api/src/services/devices/folder-sync-service');
+    folderSync(storage).account.enrollmentChanged();
+  }
+  async function verifyClient(owner: Awaited<ReturnType<typeof accessOwner>>, signal?: AbortSignal) {
+    const { readEnrolledAccountDevices } = await import('../api/src/services/remote/personal-device-enrollment');
+    const devices = await readEnrolledAccountDevices(storage, signal, { view: 'enrollment', refreshOnce: true });
+    const self = devices.filter(row => row.deviceId === owner.deviceId);
+    const identity = await readRemoteDeviceIdentity(storage.userDataPath);
+    if (self.length !== 1 || self[0].owned !== true || self[0].accountSignedOutAt ||
+        self[0].publicKeyFingerprint !== identity.fingerprint || (await accessOwner()).key !== owner.key)
+      throw Error('This account and computer signing key could not be verified.');
+    signal?.throwIfAborted();
+    return identity.fingerprint;
+  }
   async function assertDevice(expected: string) {
     if (await remote.getRegisteredDeviceId() !== expected || (await settings.getSettings()).remoteAccessDeviceId !== expected)
       throw Error('This is a different computer. Check the enrolled device ID with aglit access status.');
@@ -208,6 +240,20 @@ export function createComputerAccountControl(deps: {
   }
 
   async function run(input: Record<string, string>, approvalSignal?: AbortSignal): Promise<unknown> {
+    // A local opt-out before login only saves a preference. Never enroll or start a listener here.
+    const remoteOff = input.action === 'disable' && !input.expectedDeviceId;
+    const syncOff = input.action === 'project-sync' && input.enabled === 'false';
+    if (approvalSignal && (remoteOff || syncOff)) {
+      const signedIn = await account().catch(error => {
+        if (error?.status !== 401) throw error;
+        return null;
+      });
+      if (!signedIn) {
+        approvalSignal.throwIfAborted();
+        await settings.updateSettings(remoteOff ? { enableAnywhereAccess: false } : { projectSyncEnabled: false });
+        return status();
+      }
+    }
     switch (input.action) {
       case 'account-sign-out': {
         const { userId } = await account();
@@ -292,13 +338,45 @@ export function createComputerAccountControl(deps: {
               storage.userDataPath, getPublicApiBaseUrl(), deviceId);
           },
         });
+      case 'project-sync': {
+        if (!approvalSignal) throw Error('Use the local tray or terminal to change Project Sync.');
+        const original = await accessOwner();
+        const enabled = input.enabled === 'true';
+        if (enabled && (await settings.getSettings()).projectSyncEnabled === false) {
+          await confirmLocalSetup(approvalSignal, {
+            action: 'Project Sync', message: 'Enable Project Sync on this computer?',
+            detail: original.email + '\nResume registered project shares and mounts for this computer.',
+            confirm: 'Enable',
+          });
+        }
+        if ((await accessOwner()).key !== original.key) throw Error('The setup account or computer changed.');
+        approvalSignal.throwIfAborted();
+        const { folderSync } = await import('../api/src/services/devices/folder-sync-service');
+        await settings.updateSettings({ projectSyncEnabled: enabled });
+        await folderSync(storage).applyPreference();
+        return status();
+      }
+      case 'enroll-client': {
+        if (!approvalSignal) throw Error('Run setup on this computer.');
+        const owner = await accessOwner();
+        if ((await settings.getSettings()).enableAnywhereAccess !== false)
+          throw Error('Turn off Remote Control before client-only enrollment.');
+        approvalSignal.throwIfAborted();
+        await remote.enrollClient(owner.userId, owner.deviceId);
+        const fingerprint = await verifyClient(owner, approvalSignal);
+        await storage.put('computer-use', 'registration-owner', {
+          userId: owner.userId, deviceId: owner.deviceId, fingerprint,
+        });
+        await refreshProjects();
+        return status();
+      }
       case 'enable': {
         const original = await accessOwner();
         const permissions = await deps.permissions?.() as { supported?: boolean; screenRecording?: string; accessibility?: string } | undefined;
         if (permissions?.supported && (permissions.screenRecording !== 'granted' || permissions.accessibility !== 'granted'))
-          throw new Error('Anywhere Access needs Screen Recording and Accessibility. Allow Aglit in System Settings → Privacy & Security, then run aglit access enable again.');
+          throw new Error('Remote Control needs Screen Recording and Accessibility. Allow Aglit in System Settings → Privacy & Security, then run aglit access enable again.');
         if ((await settings.getSettings()).enableAnywhereAccess === true) return status();
-        if (!approvalSignal) throw Error('Enable Anywhere Access from the local Aglit terminal.');
+        if (!approvalSignal) throw Error('Enable Remote Control from the local Aglit terminal.');
         const { confirmNativeAccessChange } = await import('../api/src/services/sdk/native-access-review');
         const beforeDecision = async () => {
           approvalSignal.throwIfAborted();
@@ -307,7 +385,8 @@ export function createComputerAccountControl(deps: {
           approvalSignal.throwIfAborted();
         };
         const approved = await confirmNativeAccessChange({ enable: true, email: original.email, settings,
-          approvalId: randomUUID(), beforeDecision, signal: approvalSignal });
+          // Three minutes, then Touch ID, stays inside the CLI's five-minute enable wait.
+          approvalId: randomUUID(), beforeDecision, signal: approvalSignal, timeoutMs: 180_000 });
         if (!approved) return { ...await status(), requiresLocalApproval: true };
         const { enableNativeComputerUseAccess } = await import('../api/src/services/sdk/computer-use-control');
         const result = await enableNativeComputerUseAccess(input.requireTwoFactor === 'true', async owner => {
@@ -315,7 +394,7 @@ export function createComputerAccountControl(deps: {
             throw Error('The accepted approval belongs to a different account or computer.');
           await beforeDecision();
         }) as { success?: boolean; error?: string };
-        if (result?.success !== true) throw Error(result?.error || 'Anywhere Access change failed');
+        if (result?.success !== true) throw Error(result?.error || 'Remote Control change failed');
         return status();
       }
       case 'remote-codes': {
@@ -332,7 +411,7 @@ export function createComputerAccountControl(deps: {
         if (input.expectedDeviceId) await assertDevice(input.expectedDeviceId);
         const result = await BaseRouter.handleApiRequest({ method: 'PUT', path: '/system/settings/anywhere-access',
           body: { enableAnywhereAccess: false } }, { isIpc: true }) as { success?: boolean; error?: string };
-        if (result?.success !== true) throw Error(result?.error || 'Anywhere Access change failed');
+        if (result?.success !== true) throw Error(result?.error || 'Remote Control change failed');
         return status();
       }
       case 'open-teams': {
@@ -354,11 +433,19 @@ export function createComputerAccountControl(deps: {
       await assertDevice(deviceId);
       const current = await account();
       if (current.userId !== actor.userId || current.session !== actor.session || current.origin !== actor.origin ||
-          current.email !== input.accountEmail || !(await settings.getSettings()).enableAnywhereAccess)
+          current.email !== input.accountEmail)
         throw Error('The setup account or computer changed. Rerun aglit init to choose its team.');
       signal?.throwIfAborted();
     };
     await assertCurrent();
+    if (!(await settings.getSettings()).enableAnywhereAccess) {
+      const owner = await accessOwner();
+      const saved = await storage.get<{userId: string; deviceId: string}>('computer-use', 'registration-owner');
+      if (saved?.userId !== actor.userId || saved?.deviceId !== deviceId || owner.userId !== actor.userId)
+        throw Error('Verified client enrollment required.');
+      await verifyClient(owner, signal);
+      await assertCurrent();
+    }
     const team = await assignment(actor.userId, deviceId);
     const { teamId, teamName } = team;
     if ((input.teamId !== teamId && !(input.teamId === 'personal' && isPersonalTeam(team))) ||
@@ -409,6 +496,7 @@ export function createComputerAccountControl(deps: {
       throw Error('Could not verify this computer in the current team roster. Run aglit teams check. Do not repeat the transfer.');
     await assertCurrent();
     await storage.put('computer-use', 'team', { teamId, accountUserId: actor.userId });
+    await refreshProjects();
     return { teamId, teamName };
   }
 
@@ -494,6 +582,7 @@ export function createComputerAccountControl(deps: {
       await storage.put('security/team-client-grants', key, result.approvals[0]);
       await storage.delete('security/team-client-workflows', key);
     }
+    if (result.complete) await refreshProjects();
     return { complete: result.complete, activated: result.activated,
       requested: (result.requested ?? []).map(deviceId => ({ deviceId, name: workflow.computerNames[deviceId] || deviceId })),
       pending: result.pending.map(value => ({ computer: workflow.computerNames[value.deviceId] || value.deviceId, reason: value.reason })),
@@ -513,7 +602,7 @@ export function createComputerAccountControl(deps: {
           (await accessOwner()).key !== original.key)
         throw Error('The signed-in account or registered computer changed during host setup.');
     }) as { success?: boolean; error?: string };
-    if (result?.success !== true) throw Error(result?.error || 'Anywhere Access change failed');
+    if (result?.success !== true) throw Error(result?.error || 'Remote Control change failed');
     return status();
   }
 

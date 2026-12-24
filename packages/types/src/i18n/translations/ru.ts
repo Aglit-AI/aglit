@@ -532,7 +532,7 @@ export const ru = {
       },
       remoteDevice: {
         title: 'Одобрить удалённое устройство',
-        enterCode: 'Введите этот код на {{device}}, чтобы одобрить Anywhere Access.',
+        enterCode: 'Введите этот код на {{device}}, чтобы одобрить Remote Control.',
         theRemoteDevice: 'удалённом устройстве',
         userEmail: 'Email пользователя',
         device: 'Устройство',

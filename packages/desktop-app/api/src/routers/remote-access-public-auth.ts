@@ -491,7 +491,7 @@ const resolveDeviceRemoteSessionBootstrap = async (
   encryptionKeyRegistered: boolean;
 } | null> => {
   if (!(await getSystemSettingsService().isAnywhereAccessEnabled()))
-    throw new Error('Anywhere Access is disabled.');
+    throw new Error('Remote Control is disabled.');
   const normalizedEmail = userEmail.trim().toLowerCase();
   if (!normalizedEmail) {
     return null;

@@ -6,7 +6,7 @@ import { AccountFolderSync } from './account-folder-sync';
 import { container } from 'tsyringe';
 import type { RuntimeApi } from '@aglit-ai/types';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
-import { canReadProjectDirectory, ProjectSmbMounts } from './project-smb-mounts';
+import { ProjectSmbMounts } from './project-smb-mounts';
 import { ProjectShareRegistry, type FolderSyncScope } from './project-share-registry.cjs';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { currentModelOwner } from '../provider/user-model-connections';
@@ -39,14 +39,30 @@ export class FolderSyncService {
       authorize: scope => this.authorize(scope),
     });
     this.account = new AccountFolderSync(storage,this.engine,async()=>{const deviceId=getLocalSessionDeviceId(),installed=await container.resolve(EmployeeManagementService).getInstalledEmployeeScope(deviceId);if(!installed)throw Error('Original installed employee identity required');return this.scope(installed.employeeId,deviceId);},this.drive);
+    void this.applyPreference().catch(error => console.warn('[Project Sync] Startup paused', error));
+  }
+  private preferenceGeneration = 0;
+  async applyPreference() {
+    const generation = ++this.preferenceGeneration;
+    const settings = await container.resolve(SystemSettingsService).getSettings();
+    if (generation !== this.preferenceGeneration) return;
+    if (settings.projectSyncEnabled === false) {
+      clearInterval(this.keepMountedTimer);
+      this.keepMountedTimer = undefined;
+      this.account.stop();
+      this.engine.stop();
+      const { sshTunnels } = await import('../remote/ssh-tunnel-service');
+      await Promise.all([this.mounts.stopAll(), sshTunnels(this.storage).stopProjects()]);
+      return;
+    }
+    if (this.keepMountedTimer) return;
     void ensureAglitDrive().then(result => {
       if (result.status !== 'ready' && result.status !== 'skipped') console.warn('[Aglit Drive] Discovery setup incomplete:', result.status);
     }).catch(() => console.warn('[Aglit Drive] Discovery setup unavailable; synchronization continues'));
     this.engine.start();
-    this.account.start();
+    this.account.start(() => this.keepProjectsMounted());
     this.keepMountedTimer = setInterval(() => void this.keepProjectsMounted(), KEEP_MOUNTED_INTERVAL_MS);
     this.keepMountedTimer.unref?.();
-    void this.keepProjectsMounted();
   }
   /**
    * Reopen every enabled project share of this device's installed employee that has no
@@ -54,21 +70,25 @@ export class FolderSyncService {
    * challenge stays cached by ProjectSmbMounts until the person confirms it.
    */
   async keepProjectsMounted(): Promise<void> {
-    if (this.keepMountedRunning) return;
+    if (!this.keepMountedTimer || this.keepMountedRunning) return;
     this.keepMountedRunning = true;
     try {
       const deviceId = getLocalSessionDeviceId();
       const installed = await container.resolve(EmployeeManagementService).getInstalledEmployeeScope(deviceId);
       if (!installed) return;
       const scope = await this.scope(installed.employeeId, deviceId);
-      const pending = (await this.engine.records()).filter(record =>
+      const records = await this.engine.records();
+      if (!this.keepMountedTimer) return;
+      await this.mounts.reconcileWindows(records, scope);
+      if (!this.keepMountedTimer) return;
+      const pending = records.filter(record =>
         record.scope.ownerId === scope.ownerId && record.scope.deviceId === scope.deviceId &&
         record.scope.employeeId === scope.employeeId && record.folder.enabled &&
-        this.mounts.supports(record) && !this.mounts.isOpen(record) && !this.mounts.status(record).failure);
+        this.mounts.supports(record) && (process.platform === 'win32' || !this.mounts.isOpen(record)) && !this.mounts.status(record).failure);
+      // Revalidate Windows mappings in place. A connected worker can outlive a broken link.
       // open() resolves once mounted; do not hold this pass while a slow share connects.
       for (const record of pending) {
-        void this.mounts.open(record).then(
-          directory => console.info('[Project Sync] Remounted ' + record.folder.account_group_id + ' at ' + directory),
+        void this.mounts.open(record).catch(
           error => console.warn('[Project Sync] Remount of ' + record.folder.account_group_id + ' failed: ' + (error?.message || error)));
       }
     } catch (error) {
@@ -80,7 +100,9 @@ export class FolderSyncService {
   async authorize(scope: FolderSyncScope) {
     const owner = await currentModelOwner(this.storage);
     if (owner.ownerId !== scope.ownerId || getLocalSessionDeviceId() !== scope.deviceId) throw Error('Synchronization owner or original device changed');
-    await container.resolve(SystemSettingsService).admitLocalExecution();
+    const settings = container.resolve(SystemSettingsService);
+    if ((await settings.getSettings()).projectSyncEnabled === false) throw Error('Project Sync is off');
+    await settings.admitLocalExecution();
     const installed = await container.resolve(EmployeeManagementService).getInstalledEmployeeScope(scope.deviceId);
     if (!installed || installed.employeeId !== scope.employeeId)
       throw Error('Original installed employee identity required');
@@ -133,9 +155,9 @@ export function folderSync(storage: FileStorageManager): FolderSyncService {
 }
 
 export async function hasCurrentWindowsProjectDrive(storage: FileStorageManager, employeeId: string, groupId: string,
-  teamId: string | undefined, directory: string): Promise<boolean> {
-  const ownsDrive = () => registry[registryKey]?.get(storage.userDataPath)?.mounts.hasWindowsDrive?.(employeeId, groupId, teamId, directory) === true;
-  return ownsDrive() && await canReadProjectDirectory(directory) && ownsDrive();
+  teamId: string | undefined, directory: string, subdirectory = ''): Promise<boolean> {
+  return registry[registryKey]?.get(storage.userDataPath)?.mounts.hasWindowsDrive?.(
+    employeeId, groupId, teamId, directory, subdirectory) ?? false;
 }
 
 /** Native source replacement must not interrupt the engine carrying its update. */

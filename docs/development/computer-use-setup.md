@@ -4,9 +4,9 @@ Use the same `aglit init` flow for an installed Desktop and an explicitly select
 isolated source profile. Starting Electron or loading a renderer only establishes
 that the app launched. Setup completion requires a saved name, a selected and
 available model connection, the required screen/input permissions, and a
-signed-in, enrolled and connected Anywhere Access device.
+signed-in, enrolled and connected Remote Control device.
 
-Setup always signs in and requests Anywhere Access; there is no local-only
+Setup always signs in and requests Remote Control; there is no local-only
 ending and no question to decline. `--anywhere-access` is still accepted, and
 with it a pending approval is a nonzero exit. The native
 Desktop settings window owns OS authentication. Interactive setup waits for that
@@ -58,7 +58,7 @@ source's signed output. It does not search another application's installation,
 download a replacement, or substitute an unsigned helper. An incompatible helper
 stops startup before selecting the source app entry and reports the required
 configuration. OS authentication still occurs separately for every protected
-Anywhere Access change.
+Remote Control change.
 
 ## Fleet validation
 

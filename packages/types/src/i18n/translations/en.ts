@@ -319,7 +319,7 @@ export const en = {
         dependencies: {
           chrome: 'Chrome',
           containers: 'containers',
-          anywhereAccess: 'anywhere access',
+          anywhereAccess: 'Remote Control',
           mediaTools: 'media tools',
           python: 'python',
           speechRecognition: 'automatic speech recognition',
@@ -439,7 +439,7 @@ export const en = {
             allFree: 'Everything in Free',
             noAds: 'No ads',
             mobileAccess: 'Mobile access',
-            anywhereAccess: 'Anywhere access',
+            anywhereAccess: 'Remote Control',
             unlimitedAgents: 'Unlimited agents & tools',
             prioritySupport: 'Priority support',
           },
@@ -451,7 +451,7 @@ export const en = {
             'Per seat. Put powerful agents into real company workflows with shared access built in.',
           features: {
             businessUse: 'Business-use rights',
-            anywhereAccess: 'Anywhere access',
+            anywhereAccess: 'Remote Control',
             teamSeats: 'Up to 5 seats',
             teamManagement: 'Team management',
             advancedSecurity: 'Advanced security',
@@ -765,14 +765,14 @@ export const en = {
       },
       emptyAgents: {
         title: 'No agents available',
-        description: 'Open the desktop app with Anywhere Access enabled to sync your agents here.',
+        description: 'Open the desktop app with Remote Control enabled to sync your agents here.',
         buildFirst: 'Build your first agent',
       },
       anywhereAccess: {
-        enable: 'Enable Anywhere Access',
+        enable: 'Enable Remote Control',
         description: 'Use Lucas and all your agents from mobile and web.',
         enablePrompt:
-          'Enable Anywhere Access to use Lucas and all your agents from mobile and web.',
+          'Enable Remote Control to use Lucas and all your agents from mobile and web.',
         downloadApp: 'Download our iOS app',
         downloadAndroidApp: 'Android app',
         or: 'or',
@@ -885,9 +885,9 @@ export const en = {
       modelSpiDocs: 'Custom Endpoint Docs',
       avatarDocs: 'Avatar Documentation',
       anywhereAccessUnlock: {
-        title: 'Unlock Anywhere Access',
+        title: 'Unlock Remote Control',
         description:
-          'Use a paid plan or share Aglit AI to get a one-time 30-day Anywhere Access unlock.',
+          'Use a paid plan or share Aglit AI to get a one-time 30-day Remote Control unlock.',
         shareText: 'I use Aglit AI to run agents from desktop, web, and mobile.',
         platform: {
           facebook: 'Facebook',
@@ -898,7 +898,7 @@ export const en = {
         },
         optionUpgrade: {
           title: 'Option 1: Upgrade your plan',
-          description: 'Paid plans include persistent Anywhere Access without a monthly re-share.',
+          description: 'Paid plans include persistent Remote Control without a monthly re-share.',
           action: 'Upgrade plan',
         },
         optionShare: {
@@ -914,7 +914,7 @@ export const en = {
           activating: 'Activating unlock...',
           selectPlatform: 'Select a platform to continue',
           confirmingShareIntent: 'Confirming share intent ({{seconds}}s)',
-          activateAfterShare: 'I shared on {{platform}} - Activate Anywhere Access',
+          activateAfterShare: 'I shared on {{platform}} - Activate Remote Control',
         },
         messages: {
           postThenClaim:
@@ -929,9 +929,9 @@ export const en = {
         errors: {
           copyFailedWithReason: '{{reason}}. You can still share manually: {{shareLink}}',
           copyFailed: 'Could not copy link. You can still share manually: {{shareLink}}',
-          activateFailed: 'Unable to activate Anywhere Access. Please try again.',
+          activateFailed: 'Unable to activate Remote Control. Please try again.',
           alreadyClaimed:
-            'This account has already used the one-time social unlock. Upgrade to keep Anywhere Access enabled.',
+            'This account has already used the one-time social unlock. Upgrade to keep Remote Control enabled.',
           claimFailed: 'Failed to claim unlock.',
         },
       },
@@ -946,7 +946,7 @@ export const en = {
       accountDeletionScheduled:
         'Account deleted. Cancel any App Store or Google Play subscription separately to stop future charges.',
       accountDeletionFailed: 'Failed to delete account.',
-      anywhereAccessUpdateFailed: 'Failed to update Anywhere Access settings.',
+      anywhereAccessUpdateFailed: 'Failed to update Remote Control settings.',
       twoFactorUpdateFailed: 'Failed to update two-factor settings.',
       authenticationFailed: 'Authentication failed.',
       authenticationRequired: 'Authentication required: {{error}}',
@@ -962,9 +962,9 @@ export const en = {
       signInToManage: 'Sign in to manage',
       anywhereAccessDescription:
         'Access your agents and chats from mobile and web when your desktop app is online.',
-      twoFactorTooltip: 'Two-factor authentication is required to enable Anywhere Access.',
+      twoFactorTooltip: 'Two-factor authentication is required to enable Remote Control.',
       twoFactorRequired: 'Two-factor required',
-      anywhereAccessToggleTooltip: 'Toggle Anywhere Access for this account.',
+      anywhereAccessToggleTooltip: 'Toggle Remote Control for this account.',
       deleteAccountDescription:
         'Deleting your account cancels Aglit web billing immediately. Cancel App Store or Google Play subscriptions separately.',
       openAs: 'Open as',
@@ -1282,16 +1282,16 @@ export const en = {
       invalidCode: 'Invalid code',
       verifying: 'Verifying...',
       verified: 'Verified',
-      twoFactorTitle: 'Anywhere Access Setup',
+      twoFactorTitle: 'Remote Control Setup',
       twoFactorDescription: 'A verification code has been sent to your desktop app.',
       conversationCount: '{{count}} conversation',
       conversationCount_other: '{{count}} conversations',
       connectionLostTapReconnect: 'Connection lost — tap to reconnect',
-      desktopUnavailableTapSetup: 'Desktop app unavailable — tap to set up Anywhere Access',
+      desktopUnavailableTapSetup: 'Desktop app unavailable — tap to set up Remote Control',
       twoFactor: {
         unableToStartVerification: 'Unable to start verification. Please try again.',
         unableToConnectDesktop:
-          'Unable to connect to desktop. Make sure Anywhere Access is enabled.',
+          'Unable to connect to desktop. Make sure Remote Control is enabled.',
         failedToConnect: 'Failed to connect. Check your desktop app and try again.',
         requestCodeFirst: 'Request a verification code first.',
         enterSixDigitCode: 'Enter the 6-digit code shown on your desktop.',
@@ -1302,17 +1302,17 @@ export const en = {
         desktopUnreachable: 'Desktop Unreachable',
         verifyDevice: 'Verify this device',
         desktopMayHaveRestarted: 'Your desktop app may have restarted',
-        enableAnywhereAccess: 'Enable Anywhere Access on your desktop',
+        enableAnywhereAccess: 'Enable Remote Control on your desktop',
         enterOneTimeCode: 'Enter the one-time code from your desktop app',
         connectionLostDescription:
           'The connection to your desktop app was lost. This usually happens when the desktop app restarts.',
-        desktopUnreachableDescription: 'Your desktop app is not reachable. To use Anywhere Access:',
+        desktopUnreachableDescription: 'Your desktop app is not reachable. To use Remote Control:',
         stepMakeSureRunning: 'Make sure your desktop app is running',
         stepTapReconnect: 'Tap "Reconnect" below to re-establish the connection',
         stepOpenDesktop: 'Open the Aglit AI desktop app on your computer',
         stepLoginSameAccount: 'Login with the same account you use on mobile',
         stepGoToSettings: 'Go to Settings (gear icon in sidebar)',
-        stepEnableToggle: 'Find "Anywhere Access" and enable the toggle',
+        stepEnableToggle: 'Find "Remote Control" and enable the toggle',
         stepKeepRunning: 'Keep the desktop app running while using mobile',
         reconnect: 'Reconnect',
         sixDigitCode: '6-DIGIT CODE',
@@ -1323,7 +1323,7 @@ export const en = {
         verifying: 'Verifying...',
         verifyAndConnect: 'Verify & Connect',
         needCodeHint:
-          'Need the code? Open the Aglit desktop app and look for the Anywhere Access approval dialog.',
+          'Need the code? Open the Aglit desktop app and look for the Remote Control approval dialog.',
       },
     },
     agents: {
@@ -1557,7 +1557,7 @@ export const en = {
           offer: {
             publicAndRemoteChatsLabel: 'Public & remote chats.',
             publicAndRemoteChatsDescription:
-              'Publish an agent to share curated public chats or grant Anywhere Access so collaborators can reach your desktop securely.',
+              'Publish an agent to share curated public chats or grant Remote Control so collaborators can reach your desktop securely.',
             easySharingLabel: 'Easy sharing.',
             easySharingDescription:
               'Generate signed ZIPs or remote download links so other desktops can import the exact same agent configuration, tools, and guardrails.',
@@ -1607,11 +1607,11 @@ export const en = {
           chatCreationHintPrefix: 'When automating chat creation, pass a',
           chatCreationHintSuffix:
             'so the provider receives hidden guidance (the session docs in the chat header show a verbatim payload).',
-          publishingTitle: 'Publishing & Anywhere Access',
+          publishingTitle: 'Publishing & Remote Control',
           publishingDescriptionPrefix: 'The',
           publishingLabel: 'Publishing',
           publishingDescriptionMiddle:
-            'tab issues signed Anywhere Access domains and remote chat links. Toggle',
+            'tab issues signed Remote Control domains and remote chat links. Toggle',
           requireApiKeyLabel: 'Require API key',
           publishingDescriptionSuffix:
             'to gate shared chats and generate scoped keys for remote automations. You can also publish local bundles for Sharing (ZIP download) flows.',
@@ -3611,7 +3611,7 @@ export const en = {
       twoFactor: {
         connecting: 'Connecting...',
         deviceVerified: 'Device Verified',
-        deviceAuthorized: 'Your device is now authorized for Anywhere Access.',
+        deviceAuthorized: 'Your device is now authorized for Remote Control.',
         closeWindow: 'You can close this window and return to your app.',
         verifyDevice: 'Verify this device',
         enterCodeDescription: 'Enter the one-time code shown on your desktop app to continue.',
@@ -3626,7 +3626,7 @@ export const en = {
         verifying: 'Verifying…',
         waitingForCode: 'Waiting for a code from your desktop app…',
         needCode:
-          'Need the code? Open the Aglit desktop app and look for the Anywhere Access approval dialog.',
+          'Need the code? Open the Aglit desktop app and look for the Remote Control approval dialog.',
         invalidCode: 'Invalid code. Please try again.',
         codeExpired: 'Code expired. Request a new one.',
         verificationFailed: 'Unable to verify the code. Please try again.',
@@ -3672,7 +3672,7 @@ export const en = {
           whatAreSessionsDescription:
             'The Sessions page is a live feed of every browser, desktop, or mobile device that has connected to your desktop app. Each entry tracks the device fingerprint, recent IP, approximate location, and any pending two-factor prompts so you can quickly revoke compromised hardware.',
           liveUpdatesDescription:
-            'Updates arrive through the streaming endpoint, which means the list mirrors what Anywhere Access clients see. If a teammate reports an unknown login, search here by email or city and revoke the matching session before auditing the host.',
+            'Updates arrive through the streaming endpoint, which means the list mirrors what Remote Control clients see. If a teammate reports an unknown login, search here by email or city and revoke the matching session before auditing the host.',
           revokeAccessDescription:
             'Immediately terminates the session and forces the device to re-authenticate.',
           twoFactorChallengesDescription:
@@ -4658,7 +4658,7 @@ export const en = {
       },
       remoteDevice: {
         title: 'Approve remote device',
-        enterCode: 'Enter this code on {{device}} to approve Anywhere Access.',
+        enterCode: 'Enter this code on {{device}} to approve Remote Control.',
         theRemoteDevice: 'the remote device',
         userEmail: 'User email',
         device: 'Device',
@@ -4856,7 +4856,7 @@ export const en = {
           recheckHint: 'If macOS just granted access, re-check here before continuing.',
         },
         anywhereAccessMobile: {
-          title: 'Download Anywhere Access mobile app',
+          title: 'Download Remote Control mobile app',
           subtitle: 'Optional. Install on iOS or Android, or press {{advanceLabel}} to skip.',
           markedComplete: 'Marked complete.',
           actions: {
@@ -5430,7 +5430,7 @@ export const en = {
             text: 'Just say "hey Lucas..."',
           },
           anywhereAccessPhone: {
-            title: 'Anywhere access from your phone',
+            title: 'Remote Control from your phone',
             shortTitle: 'Mobile',
             imageAlt: 'Aglit AI mobile app interface',
           },
@@ -5852,8 +5852,8 @@ export const en = {
         terms: 'Terms',
       },
       anywhereAccess: {
-        notSetUp: "Anywhere Access isn't set up for this device.",
-        enable: 'Enable Anywhere Access',
+        notSetUp: "Remote Control isn't set up for this device.",
+        enable: 'Enable Remote Control',
       },
       appPortal: {
         rootAgentName: 'Root Agent',
@@ -5898,9 +5898,9 @@ export const en = {
         },
       },
       sidebar: {
-        finishVerification: 'Finish verification to enable Anywhere Access on this device.',
+        finishVerification: 'Finish verification to enable Remote Control on this device.',
         enableAnywhereAccessHint:
-          'Enable Anywhere Access for an agent in the desktop app to see it here.',
+          'Enable Remote Control for an agent in the desktop app to see it here.',
         untitled: 'Untitled',
         messageCount: '{{count}} message',
         messageCount_other: '{{count}} messages',
@@ -5957,13 +5957,13 @@ export const en = {
       },
       setupInstructions: {
         openDesktopApp: 'Open the Aglit desktop app',
-        goToSettings: 'Go to Settings → Anywhere Access',
-        enableAnywhereAccess: 'Enable "Anywhere Access" and ensure 2FA is on',
+        goToSettings: 'Go to Settings → Remote Control',
+        enableAnywhereAccess: 'Enable "Remote Control" and ensure 2FA is on',
         verifyDevice: 'Verify this device',
         enterCode: 'Enter the 6-digit code shown on your desktop.',
         enterOneTimeCode: 'Enter the one-time code shown on your desktop app.',
         closeDialog: 'Close dialog',
-        howToEnable: 'How to enable Anywhere Access...',
+        howToEnable: 'How to enable Remote Control...',
       },
       voiceSettings: {
         title: 'Voice Settings',

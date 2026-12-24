@@ -221,12 +221,17 @@ function prepare(directory, {revision, bootstrap = false, typescript} = {}) {
   return manifest;
 }
 async function pairRuntime(manifest, revision, manifestFile, channel = 'stable', advancePlatform,
-  {promotion = false, pairedDesktop = false} = {}) {
+  {promotion = false, pairedDesktop = false, productionPlatform} = {}) {
   need(['stable', 'canary', 'staging'].includes(channel), 'RELEASE_RUNTIME_CHANNEL');
   need(advancePlatform === undefined || channel === 'staging' && ['mac', 'win'].includes(advancePlatform) &&
     manifest.bin?.['aglit-staging'] === 'bin/aglit.cjs', 'RELEASE_STAGING_ADVANCE_PLATFORM');
   const contract = require('./npm-runtime-contract.cjs');
-  const platforms = manifest.os ? ['mac', 'win'].filter(platform => manifest.os.includes(platform === 'mac' ? 'darwin' : 'win32')) : ['mac'];
+  if (productionPlatform) {
+    const target = contract.targetFor(productionPlatform);
+    need(channel === 'stable' && manifest.os?.length === 1 && manifest.os[0] === target.os &&
+      manifest.cpu?.length === 1 && manifest.cpu[0] === target.cpu, 'RELEASE_PLATFORM');
+  }
+  const platforms = productionPlatform ? [productionPlatform] : manifest.os ? ['mac', 'win'].filter(platform => manifest.os.includes(platform === 'mac' ? 'darwin' : 'win32')) : ['mac'];
   need(platforms.length > 0, 'RELEASE_SUPPORTED_PLATFORMS');
   const readiness = require('./npm-runtime-readiness.cjs');
   const scoped = manifest.aglitDesktopRuntimeEnvironmentsVersion === 1;
@@ -323,7 +328,7 @@ async function pairRuntime(manifest, revision, manifestFile, channel = 'stable',
       latest[index].archiveSha256 === runtimes[index].archiveSha256),
     'RELEASE_PRODUCTION_RUNTIME_PINS_CHANGED');
   }
-  manifest.aglitDesktopRuntimeVersions = Object.fromEntries(runtimes.map(runtime => [runtime.platform === 'mac' ? 'darwin-arm64' : 'win32-x64', runtime.runtimeVersion]));
+  manifest.aglitDesktopRuntimeVersions = Object.fromEntries(runtimes.map(runtime => [contract.platformKey(runtime.platform), runtime.runtimeVersion]));
   if (scoped) {
     const identity = require(path.join(path.dirname(manifestFile), 'src/environment.cjs')).current('staging').identity;
     let staging;
@@ -389,8 +394,8 @@ function registryMetadata(value, manifest, receipt, tag = 'latest') {
     publicVersion[field] = {...publicVersion[field]};
     for (const [name, spec] of Object.entries(publicVersion[field])) {
       if (typeof spec !== 'string' || !spec.startsWith('npm:@aglit-ai/cli@')) continue;
-      const alias = /^@aglit-ai\/desktop-runtime-(darwin-arm64|win32-x64)(?:-part-(\d{2}))?$/.exec(name);
-      const coordinate = /^npm:@aglit-ai\/cli@(\d+\.\d+\.\d+-runtime\.(darwin-arm64|win32-x64)(?:\.environment-(?:dev|staging))?(?:\.staging\.[a-f0-9]{12})?)(?:\.part-(\d{2}))?$/.exec(spec);
+      const alias = /^@aglit-ai\/desktop-runtime-(darwin-arm64|win32-x64|darwin-x64|linux-arm64|linux-x64)(?:-part-(\d{2}))?$/.exec(name);
+      const coordinate = /^npm:@aglit-ai\/cli@(\d+\.\d+\.\d+-runtime\.(darwin-arm64|win32-x64|darwin-x64|linux-arm64|linux-x64)(?:\.environment-(?:dev|staging))?(?:\.staging\.[a-f0-9]{12})?)(?:\.part-(\d{2}))?$/.exec(spec);
       need(alias && coordinate && alias[1] === coordinate[2] && alias[2] === coordinate[3], 'RELEASE_REGISTRY_DEPENDENCIES');
       delete publicVersion[field][name];
     }
@@ -468,7 +473,9 @@ async function main() {
   const args = process.argv.slice(2).filter(value => value !== '--');
   const platformFlag = args.indexOf('--platform');
   const releasePlatform = platformFlag >= 0 ? args[platformFlag + 1] : undefined;
-  if (platformFlag >= 0) { need(['mac', 'win'].includes(releasePlatform), 'RELEASE_PLATFORM'); args.splice(platformFlag, 2); }
+  const contract = require('./npm-runtime-contract.cjs');
+  const additionalTarget = contract.additionalTargets.includes(releasePlatform);
+  if (platformFlag >= 0) { need(additionalTarget || ['mac', 'win'].includes(releasePlatform), 'RELEASE_PLATFORM'); args.splice(platformFlag, 2); }
   need(args.length === 0 || args.length === 1 && ['--check', '--verify', '--candidate', '--staging', '--staging-check', '--staging-verify', '--shared-latest'].includes(args[0]), 'RELEASE_ARGUMENTS');
   const staging = args[0]?.startsWith('--staging') === true;
   let stagingPlatform = process.env.AGLIT_CLI_STAGING_PLATFORM;
@@ -506,6 +513,10 @@ async function main() {
   // One platform's production release: its own version and tag, no shared state.
   const productionPlatform = !staging && !check && !verify && !candidate ? releasePlatform : undefined;
   need(releasePlatform === undefined || productionPlatform || staging && !stagingPlatform, 'RELEASE_PLATFORM');
+  if (additionalTarget) {
+    need(productionPlatform && authority.hasPipelineContext() &&
+      process.env.AGLIT_PIPELINE_SOURCE_COMMIT === revision, 'RELEASE_PLATFORM_PIPELINE_REQUIRED');
+  }
   if (staging && releasePlatform) stagingPlatform = releasePlatform;
   const platformKey = value => require('./npm-runtime-contract.cjs').platformKey(value);
   const tag = staging ? (stagingPlatform ? 'staging-' + platformKey(stagingPlatform) : 'staging')
@@ -557,7 +568,10 @@ async function main() {
     if (productionPlatform || sharedLatest) delete manifest.aglitDesktopRuntimeEnvironmentsVersion;
     if(promotionCandidate?.tag==='staging')manifest.version=promotionCandidate.version;
     if (productionPlatform) {
-      const target = productionPlatform === 'mac' ? { os: 'darwin', cpu: 'arm64' } : { os: 'win32', cpu: 'x64' };
+      const target = contract.targetFor(productionPlatform);
+      // Linux is delivered only on CPU-specific tags. Keep the shared CLI
+      // limited to the two platforms for which it carries runtime pins.
+      if (additionalTarget && target.os === 'linux') manifest.os = ['linux'];
       need((manifest.os || ['darwin']).includes(target.os) && (manifest.cpu || ['arm64']).includes(target.cpu), 'RELEASE_PLATFORM_UNAVAILABLE');
       manifest.os = [target.os]; manifest.cpu = [target.cpu];
       manifest.bin = {aglit: 'bin/aglit.cjs'};
@@ -655,7 +669,7 @@ async function main() {
       try {
         assertPreviousStaging = await pairRuntime(manifest, revision, path.join(stage, 'package.json'),
           staging || promoteStaging ? 'staging' : candidate ? 'canary' : 'stable', advancePlatform,
-          {promotion: promoteStaging, pairedDesktop: pairedDesktopPipeline || canonicalPromotion});
+          {promotion: promoteStaging, pairedDesktop: pairedDesktopPipeline || canonicalPromotion, productionPlatform});
       } catch (error) {
         stagingSourceSelection?.assertUnchanged();
         if (supervised && check && stagingRuntimePending(error, revision)) return;
@@ -846,4 +860,4 @@ async function main() {
   } finally { fs.writeFileSync(config, 'registry=' + registry + '\n', {mode: 0o600}); }
 }
 module.exports = {stagingVersion, sourceFiles, prepare, registryMetadata, pairRuntime, candidateResult, promoteCandidate, stagingRuntimePending};
-if (require.main === module) main().catch(error => { console.error('npm release stopped: ' + (/^RELEASE_[A-Z_]+$/.test(error.code || '') ? error.code : 'RELEASE_UNEXPECTED_ERROR')); if (!/^RELEASE_[A-Z_]+$/.test(error.code || '')) { const at = /\((?:[^()]*\/)?((?:scripts\/deploy|packages)\/[\w./-]+:\d+):\d+\)/.exec(String(error?.stack || ''))?.[1]; const check = /(?:package-evidence-path|package-receipt-files)\.cjs:\d+$/.test(at || '') && /^[A-Za-z][A-Za-z0-9 ;:,.'()-]{0,160}$/.test(String(error?.message || '')) ? error.message : null; console.error(JSON.stringify({unexpected: {name: /^[A-Za-z]{1,40}$/.test(error?.name || '') ? error.name : 'Error', ...(at ? {at} : {}), ...(check ? {check} : {})}})); } if (Array.isArray(error.runtimeFailures) && error.runtimeFailures.length <= 2 && error.runtimeFailures.every(value => ['mac','win'].includes(value.platform) && /^NPM_RUNTIME_[A-Z_]+$/.test(value.reason))) console.error(JSON.stringify({runtimeFailures:error.runtimeFailures})); process.exitCode = 1; });
+if (require.main === module) main().catch(error => { console.error('npm release stopped: ' + (/^RELEASE_[A-Z_]+$/.test(error.code || '') ? error.code : 'RELEASE_UNEXPECTED_ERROR')); if (!/^RELEASE_[A-Z_]+$/.test(error.code || '')) { const at = /\((?:[^()]*\/)?((?:scripts\/deploy|packages)\/[\w./-]+:\d+):\d+\)/.exec(String(error?.stack || ''))?.[1]; const check = /(?:package-evidence-path|package-receipt-files)\.cjs:\d+$/.test(at || '') && /^[A-Za-z][A-Za-z0-9 ;:,.'()-]{0,160}$/.test(String(error?.message || '')) ? error.message : null; console.error(JSON.stringify({unexpected: {name: /^[A-Za-z]{1,40}$/.test(error?.name || '') ? error.name : 'Error', ...(at ? {at} : {}), ...(check ? {check} : {})}})); } if (Array.isArray(error.runtimeFailures) && error.runtimeFailures.length <= 2 && error.runtimeFailures.every(value => (['mac','win'].includes(value.platform) || require('./npm-runtime-contract.cjs').additionalTargets.includes(value.platform)) && /^NPM_RUNTIME_[A-Z_]+$/.test(value.reason))) console.error(JSON.stringify({runtimeFailures:error.runtimeFailures})); process.exitCode = 1; });

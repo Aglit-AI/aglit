@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const {spawn, spawnSync} = require('node:child_process');
-const {superviseDevelopmentMetro} = require('./supervise-development-metro.cjs');
+const {serveDevelopmentMetroOnDemand} = require('./on-demand-development-metro.cjs');
 
 function start(output) {
   const sourceRoot = path.resolve(__dirname, '../../..');
@@ -45,12 +45,11 @@ function start(output) {
   Object.assign(env, {NODE_ENV: 'development', EXPO_OFFLINE: '1', EXPO_NO_TELEMETRY: '1', TMPDIR: path.join(output, 'metro-tmp')});
   fs.mkdirSync(env.TMPDIR, {recursive: true, mode: 0o700});
   // One worker runs transforms inside Metro's HTTP process; two keep it responsive.
-  const child = spawn(process.execPath, [__filename, '--metro-child', 'start', '--dev-client', '--scheme', manifest.scheme, '--localhost', '--port', '57882', '--max-workers', '2'], {cwd: path.join(output, 'source/packages/mobile-app'), env, stdio: ['inherit', 'inherit', 'inherit', 'ipc']});
-  superviseDevelopmentMetro(child, manifest.metroOrigin);
-  for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => child.kill(signal));
-  child.once('error', error => {console.error(error.message); process.exitCode = 1;});
-  child.once('exit', code => process.exit(code ?? 1));
-  return child;
+  const launch = port => spawn(process.execPath, [__filename, '--metro-child', 'start', '--dev-client', '--scheme', manifest.scheme, '--localhost', '--port', String(port), '--max-workers', '2'], {cwd: path.join(output, 'source/packages/mobile-app'), env: {...env, AGLIT_METRO_PRIVATE_PORT: String(port)}, stdio: ['inherit', 'inherit', 'inherit', 'ipc']});
+  const metro = serveDevelopmentMetroOnDemand({launch, metroOrigin: manifest.metroOrigin});
+  metro.server.once('error', error => {console.error(error.message); process.exit(1);});
+  for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => void metro.close().finally(() => process.exit(0)));
+  return metro;
 }
 module.exports = {start};
 if (require.main === module && process.argv[2] === '--metro-child') {
@@ -64,7 +63,7 @@ if (require.main === module && process.argv[2] === '--metro-child') {
   const fork = require(forkFile);
   const runServer = fork.runServer;
   const privateRunServer = async (bundler, config, options, ...rest) => {
-    if (config.server.port !== 57882 || fs.realpathSync(config.projectRoot) !== fs.realpathSync(process.cwd())) throw Error('Original private Metro project required');
+    if (String(config.server.port) !== process.env.AGLIT_METRO_PRIVATE_PORT || fs.realpathSync(config.projectRoot) !== fs.realpathSync(process.cwd())) throw Error('Original private Metro project required');
     const active = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), '../../../development-client.json'), 'utf8'));
     const servingRoot = fs.realpathSync(path.resolve(__dirname, '../../..'));
     if (fs.realpathSync(active.sourceRoot) !== servingRoot) throw Error('Native proof must match the actual serving source');

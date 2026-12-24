@@ -22,9 +22,11 @@ Staging runtime instead of a second full build:
 `packages/desktop-app/scripts/linux/linux-runtime.cjs`
 
 - `from-npm --source <commit> --arch arm64|x64 --output <new dir>` downloads
-  the Mac Staging runtime for that commit (company npm publisher, npm sha512
-  integrity, per-part and whole-archive sha256 from the runtime descriptor),
-  then runs `assemble`.
+  the exact Mac Staging CLI version derived from the commit and its Git
+  history. This keeps both CPU builds on the same source even if the Staging
+  tag advances. The builder checks the company publisher, npm integrity,
+  runtime descriptor, part and archive digests, and packaged build identity
+  before assembling the Linux app.
 - `assemble --resources <Mac .app/Contents/Resources> --arch … --output …`:
   1. official Electron for Linux at the Mac build's Electron version, checked
      against Electron's `SHASUMS256.txt`; the binary is renamed to the
@@ -40,6 +42,11 @@ Staging runtime instead of a second full build:
   5. writes `<output>/<id>/{Aglit.<env>-<version>-linux-<arch>.zip,
      built-package-receipt.json, operation.json}` — the same local build
      capsule shape `aglit install --build <receipt>` reads.
+
+The registered build also checks the Electron and cloudflared archive hashes
+against the release pins in `linux-runtime.cjs`. Update the pins for both CPUs
+when changing either dependency. The builder checks the ELF architecture of
+both executables and records the input archive hashes in the build receipt.
 
 The Pipeline lane `linux` in `packages/cli/.aglit/pipelines.yaml` runs
 `from-npm` for ARM64 then x64 on Mike. It is `manualApproval` (parked) and
@@ -68,7 +75,7 @@ Mac lane's Publish CLI for the same commit.
 | Pipeline runners | Partial | Lane builds archives on Mike (Mac host). A native Linux runner is not needed for assembly; it would be needed for Linux-only binaries above. |
 | `packages/server` | Works | `@aglit-ai/server` refuses only win32; `workerd` has `linux-arm64`/`linux-64` builds. Started on Linux ARM64 with Node 24: `/health` 200, `/auth/providers` answers. |
 | tsidp (`aglit server init local`) | Supported | `server-tsidp.cjs` pins darwin/linux/freebsd arm64/x64 releases. Wizard runs on Linux; Tailscale enrollment itself not exercised. |
-| npm publication | Not wired | `scripts/deploy/npm-package-release.cjs` requires the shared CLI manifest `os` to be exactly `["darwin","win32"]` and maps only mac/win; `npm-runtime-contract.cjs`, `scan-npm-runtime.py`, `npm-desktop-runtime.schema.json` and `public_vendor_provenance.py` know only darwin/win32. Publishing needs: Linux runtime descriptor + parts (`X-runtime.linux-<arch>.environment-<env>`), `staging-linux-<arch>` CLI tags with a Linux runtime pin, and `"linux"` in `packages/cli/package.json` `os` at the same time as the release script change. |
+| npm publication | Manual CLI gates | The Linux x64 and ARM64 gates require the matching company-published production runtime and native inspection for the same source. The archive lane on Mike builds Staging only. Native Linux runtime publication still needs an admitted producer and verified vendor provenance. |
 | Install URL | Ready | `packages/server/src/worker.ts` serves `/install.sh` from the `staging-darwin-arm64` CLI; the script is platform-neutral, so Linux works once a CLI with the new script is published. |
 
 ## Known costs and limits

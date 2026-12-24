@@ -333,7 +333,7 @@ function createExternalNodeService(deps,options){
     if(Object.keys(index.authorizations).length>=64)throw Error('Native authorization limit reached');
     const result={...copy(input),id:crypto.randomUUID(),createdAt:instant()};index.authorizations[result.id]=result;save();return copy(result);
   }
-  function revokeNativeAuthorization(){throw Error('Manage device access in Anywhere Access');}
+  function revokeNativeAuthorization(){throw Error('Manage device access in Remote Control');}
   function setNativeBinding(input){
     closed(input,['sourcePipelineId','platform','nodeKey','targetDeviceId','scopeKind','ownerId','targetKeyFingerprint','authorizationId','sourceDeviceId','sourceKeyFingerprint','actorEmail']);init();
     if(!/^[a-z0-9][a-z0-9-]{0,127}$/.test(input.sourcePipelineId||'')||!['darwin','win32','linux'].includes(input.platform)||!device.test(input.sourceDeviceId||'')||!device.test(input.targetDeviceId||'')||input.sourceDeviceId===input.targetDeviceId||!hex.test(input.sourceKeyFingerprint||'')||!uuid.test(input.authorizationId||'')||!validScope(input)||typeof input.actorEmail!=='string'||input.actorEmail!==input.actorEmail.toLowerCase()||input.actorEmail.length>254||!/^[^\s@]+@[^\s@]+$/.test(input.actorEmail))throw Error('Invalid native pipeline source binding');

@@ -7,7 +7,7 @@ tags: [console, web, docs]
 
 The website does two jobs. The public site introduces the product and shows the docs. The Console is where you sign in and work.
 
-`aglit console` opens the Console already signed in from this computer. It aims at this computer, or at another enrolled computer you are allowed to open. [Anywhere Access](anywhere-access.md) has to be on for the computer you are opening.
+`aglit console` opens the Console already signed in from this computer. It aims at this computer, or at another enrolled computer you are allowed to open. [Remote Control](anywhere-access.md) has to be on for the computer you are opening.
 
 ```mermaid
 flowchart LR
@@ -26,6 +26,6 @@ In this checkout the site and the Console live in `packages/web-app`. The relay 
 ## Related
 
 - [CLI](cli.md)
-- [Anywhere Access](anywhere-access.md)
+- [Remote Control](anywhere-access.md)
 - [Mobile](mobile.md)
 - [Architecture](../code/architecture.md)

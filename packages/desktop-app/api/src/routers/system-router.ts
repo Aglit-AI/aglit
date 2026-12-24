@@ -122,7 +122,7 @@ const logResolvedOAuthUser = (userId: string, email?: string | null) => {
     return;
   }
   console.log(
-    `🔐 [SystemSettings] Resolved OAuth user for anywhere access state: ${userId}${
+    `🔐 [SystemSettings] Resolved OAuth user for Remote Control state: ${userId}${
       email ? ` (${email})` : ''
     }`
   );
@@ -163,7 +163,7 @@ export const createGetSystemUserSettingsHandler = (deps?: SystemRouterDependenci
           }
         } catch (resolveError) {
           console.warn(
-            '⚠️ [SystemSettings] Failed to resolve OAuth session for anywhere access lookup:',
+            '⚠️ [SystemSettings] Failed to resolve OAuth session for Remote Control lookup:',
             resolveError instanceof Error ? resolveError.message : resolveError
           );
         }
@@ -394,7 +394,14 @@ export function createSystemRouter(
     if (!enableAnywhereAccess || (requireTwoFactor === true && !previouslyRequired && requireTwoFactorNow)) {
       const storage = deps?.storageManager || container.resolve<FileStorageManager>('FileStorageManager');
       const { sshTunnels } = await import('../services/remote/ssh-tunnel-service');
-      try { await sshTunnels(storage).stop(); }
+      try {
+        if (!enableAnywhereAccess) {
+          const shutdown = Promise.all([sshTunnels(storage).stopIncoming(), remoteAccessService.stopIncomingControl()]);
+          const { RemoteDesktopWebRtcService } = await import('../services/core/desktop/remote-desktop-webrtc-service');
+          container.resolve(RemoteDesktopWebRtcService).closeIncomingSessions();
+          await shutdown;
+        } else await sshTunnels(storage).stop();
+      }
       finally {
         await container.resolve(RemoteSessionService).revokeAllSessions(
           enableAnywhereAccess ? 'two_factor_enabled' : 'anywhere_access_disabled');
@@ -1470,7 +1477,8 @@ export function createSystemRouter(
             error: 'Agent learning and proactive recording settings are retired',
           });
         }
-        if (Object.prototype.hasOwnProperty.call(req.body ?? {}, 'enableAnywhereAccess') ||
+        if (Object.prototype.hasOwnProperty.call(req.body ?? {}, 'projectSyncEnabled') ||
+            Object.prototype.hasOwnProperty.call(req.body ?? {}, 'enableAnywhereAccess') ||
             Object.prototype.hasOwnProperty.call(req.body ?? {}, 'requireTwoFactor') ||
             Object.prototype.hasOwnProperty.call(req.body ?? {}, 'requireAnywhereAccessTwoFactor'))
           return res.status(403).json({ success: false, error: 'desktop_agent_settings_required' });
@@ -1855,6 +1863,9 @@ export function createSystemRouter(
       try {
         const { AnywhereAccessSettingError } = await import('../services/remote/anywhere-access-setting');
         try {
+          // Only the native approval flow supplies the owner-bound callback.
+          if (req.body?.enableAnywhereAccess === true)
+            return res.status(403).json({ success: false, error: 'local_approval_required' });
           res.json(await updateAnywhereAccess(req.body));
         } catch (error) {
           if (error instanceof AnywhereAccessSettingError)
@@ -1862,8 +1873,8 @@ export function createSystemRouter(
           throw error;
         }
       } catch (error: any) {
-        console.error('❌ [SystemSettings] Failed to update anywhere access:', error);
-        res.status(500).json({ success: false, error: error.message || 'Failed to update anywhere access' });
+        console.error('❌ [SystemSettings] Failed to update Remote Control:', error);
+        res.status(500).json({ success: false, error: error.message || 'Failed to update Remote Control' });
       }
     }
   );
@@ -1915,10 +1926,10 @@ export function createSystemRouter(
         sharePlatforms: ANYWHERE_ACCESS_SHARE_PLATFORMS,
       });
     } catch (error: any) {
-      console.error('❌ [SystemSettings] Failed to load anywhere access eligibility:', error);
+      console.error('❌ [SystemSettings] Failed to load Remote Control eligibility:', error);
       res.status(500).json({
         success: false,
-        error: error?.message || 'Failed to load anywhere access eligibility',
+        error: error?.message || 'Failed to load Remote Control eligibility',
       });
     }
   };
@@ -2010,7 +2021,7 @@ export function createSystemRouter(
         return res.status(403).json({
           success: false,
           error: ANYWHERE_ACCESS_ENTITLEMENT_REQUIRED_ERROR,
-          message: 'Anywhere Access requires a paid plan or an active social share unlock.',
+          message: 'Remote Control requires a paid plan or an active social share unlock.',
           data: {
             ...entitlement,
             sharePlatforms: ANYWHERE_ACCESS_SHARE_PLATFORMS,
@@ -2027,10 +2038,10 @@ export function createSystemRouter(
         requireTwoFactor: await container.resolve(SystemSettingsService).isAnywhereAccessTwoFactorRequired(),
       } as any);
     } catch (error: any) {
-      console.error('❌ [SystemSettings] Failed to claim anywhere access social unlock:', error);
+      console.error('❌ [SystemSettings] Failed to claim Remote Control social unlock:', error);
       res.status(500).json({
         success: false,
-        error: error?.message || 'Failed to claim anywhere access social unlock',
+        error: error?.message || 'Failed to claim Remote Control social unlock',
       });
     }
   };

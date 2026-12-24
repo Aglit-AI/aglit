@@ -18,6 +18,10 @@ function driveEnvironment(env = process.env) {
 function drivePaths(home = os.homedir(), environment = driveEnvironment()) {
   const suffix = environment === 'production' ? '' : '-' + environment;
   return {
+    // One Explorer namespace, with separate allow-listed views. Never expose
+    // the backing roots wholesale (older ones contain Provider Accounts).
+    explorerRoot: path.join(home, '.aglit-ai', 'windows-drive'),
+    environmentFolder: {production:'Production', staging:'Staging', dev:'Dev'}[environment],
     root: path.join(home, 'aglit-ai' + suffix),
     privateRoot: path.join(home, '.aglit-ai', 'drive' + suffix),
     label: { production: 'Aglit Drive', dev: 'Aglit Drive (Dev)', staging: 'Aglit Drive (Staging)' }[environment],

@@ -57,7 +57,7 @@ The full guide lives at **[aglit.ai/docs](https://aglit.ai/docs)**.
 
 | Topic | What it covers |
 | --- | --- |
-| [Your first week](https://aglit.ai/docs#your-first-week-with-aglit) | Install, sign in, turn on Anywhere Access, try it from your phone |
+| [Your first week](https://aglit.ai/docs#your-first-week-with-aglit) | Install, sign in, turn on Remote Control, try it from your phone |
 | [Initialize a device](https://aglit.ai/docs#initialize-a-device) | Install on Mac or Windows, set up a computer, use Aglit from your coding agent |
 | [Mobile app control](https://aglit.ai/docs#mobile-app-control) | Control computers from the iOS and Android app |
 | [Phones and connected equipment](https://aglit.ai/docs#phones-and-connected-equipment) | Register and control iPhones, Android phones and other devices |
@@ -111,7 +111,7 @@ Teams use Aglit to:
   <tr>
     <td width="50%" valign="top">
       <h3>Connect a computer in minutes</h3>
-      <p>Paste one command on a Mac or Windows PC, sign in and turn on Anywhere Access. The computer then opens in the Console and on your phone.</p>
+      <p>Paste one command on a Mac or Windows PC, sign in and turn on Remote Control. The computer then opens in the Console and on your phone.</p>
       <img src="docs/readme/console-setup.webp" alt="The Console's Connect your first computer screen, with the install command and three setup steps" width="100%">
     </td>
     <td width="50%" valign="top">
@@ -172,7 +172,13 @@ There is more in the box:
 
 ### Use the hosted service
 
-Install Aglit on each computer you want to reach.
+Install Aglit on each computer you want to reach. Remote Control supports
+Apple silicon Macs running macOS 14 or later and x64 PCs running Windows 10
+or later. Intel Mac and Linux (x64 and ARM64) builds are in development
+and unavailable through the public installer.
+
+After installation, use `aglit` for setup, `aglit status` to check the
+computer, `aglit console` to open the Console and `aglit update` to update.
 
 **Apple silicon Mac** (Terminal):
 
@@ -186,7 +192,7 @@ curl -fsSL https://aglit.ai/install.sh | sh
 irm -UseBasicParsing https://aglit.ai/install.ps1 | iex
 ```
 
-During setup, choose **Sign in to Aglit** and turn on **Anywhere Access**. Then
+During setup, choose **Sign in to Aglit** and turn on **Remote Control**. Then
 open the same account from the Aglit phone app or <https://console.aglit.ai>.
 The full guide is at <https://aglit.ai/docs>.
 
