@@ -51,6 +51,16 @@ async function packageFile(manifest, file, maximum, signal = AbortSignal.timeout
     }
     const tar = process.platform === 'win32' ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32/tar.exe') :
       process.platform === 'linux' && !fs.existsSync('/usr/bin/tar') ? '/bin/tar' : '/usr/bin/tar';
+    // Older Windows 10 installations may lack System32/tar.exe. Use the
+    // bootstrap's bounded USTAR reader for small descriptors and as a fallback
+    // for parts. Only the requested, verified member can enter the private dir.
+    if (file === 'runtime/desktop-runtime.json' || !fs.existsSync(tar)) {
+      unpackPackage(fs.readFileSync(archive), directory, maximum + 2 * 1024 ** 2, new Set([file]));
+      const payload = path.join(directory, file);
+      const size = fs.statSync(payload).size;
+      need(size > 0 && size <= maximum, 'Runtime payload exceeds limit');
+      return fs.readFileSync(payload);
+    }
     const {stdout} = await run(tar, ['-xOf', archive, 'package/' + file], {encoding: 'buffer', maxBuffer: maximum + 1, timeout: 30000, windowsHide: true});
     need(stdout.length > 0 && stdout.length <= maximum, 'Runtime payload exceeds limit');
     return stdout;
@@ -341,7 +351,7 @@ async function stageRegistryPackages(directory, manifests, signal, runtimeRoot =
 // Platforms with published Desktop runtimes. Keep in step with environment.cjs
 // runtimePlatforms; this bootstrap runs standalone before the CLI is extracted.
 function supportedPlatform(platform = process.platform, arch = process.arch) {
-  return ['darwin-arm64', 'win32-x64', 'linux-x64', 'linux-arm64'].includes(platform + '-' + arch);
+  return ['darwin-arm64', 'darwin-x64', 'win32-x64', 'linux-x64', 'linux-arm64'].includes(platform + '-' + arch);
 }
 // Linux keeps the npm-free command shim under XDG_DATA_HOME (install.sh).
 function linuxDataHome() {
@@ -355,7 +365,7 @@ function isPlatformProductionCli(manifest, platform = process.platform, arch = p
   if (!supportedPlatform(platform, arch)) return false;
   const key = platform + '-' + arch;
   return typeof manifest?.version === 'string' &&
-    /^\d+\.\d+\.\d+-production\.[a-f0-9]{12}\.(darwin-arm64|win32-x64|linux-x64|linux-arm64)$/.test(manifest.version) &&
+    /^\d+\.\d+\.\d+-production\.[a-f0-9]{12}\.(darwin-arm64|darwin-x64|win32-x64|linux-x64|linux-arm64)$/.test(manifest.version) &&
     manifest.version.endsWith('.' + key) && manifest.os?.length === 1 && manifest.os[0] === platform &&
     manifest.cpu?.length === 1 && manifest.cpu[0] === arch &&
     manifest.bin?.aglit === 'bin/aglit.cjs' && Object.keys(manifest.bin).length === 1 &&
@@ -457,7 +467,7 @@ function setupReportPlatform() {
 function reportInstallIssue(stage, error) {
   const platform = process.platform === 'win32' ? 'WIN' : process.platform === 'darwin' ? 'MAC' : process.platform === 'linux' ? 'LINUX' : 'OTHER';
   const hints = {
-    PLATFORM: 'Use an Apple silicon Mac, a Windows x64 PC or a Linux x64/ARM64 computer and the official install command.',
+    PLATFORM: 'Use the official installer on an Apple silicon Mac or Windows x64 PC.',
     RELEASE: 'Check access to registry.npmjs.org and retry the installer later.',
     FOLDER: 'Check free disk space and write access to your user folder, then rerun the installer.',
     PACKAGE: 'Check your connection and free disk space, then retry the official installer.',
@@ -523,7 +533,7 @@ function reportInstallIssue(stage, error) {
 let bootstrapStage = 'PLATFORM';
 async function bootstrapCli(root, environment) {
   need(['production', 'staging'].includes(environment) && supportedPlatform(),
-    'Aglit requires an Apple silicon Mac, a Windows x64 PC or a Linux x64/ARM64 computer');
+    'Unsupported platform for Aglit setup');
   bootstrapStage = 'RELEASE';
   const tag = environment === 'staging' ? 'staging' : 'latest';
   const endpoint = 'https://registry.npmjs.org/@aglit-ai%2fcli/';
@@ -537,8 +547,14 @@ async function bootstrapCli(root, environment) {
   const versionOrder = (a, b) => a.version.split(/[.-]/).slice(0, 3).map(Number)
     .reduce((order, piece, index) => order || piece - Number(b.version.split(/[.-]/)[index]), 0);
   const command = environment === 'staging' ? 'aglit-staging' : 'aglit';
-  const release = manifests.filter(value => value?.aglitCliVendorBundle === 1 && value.name === '@aglit-ai/cli' &&
-    (/^\d+\.\d+\.\d+(?:-staging\.[a-f0-9]{12}(?:\.(?:darwin-arm64|win32-x64|linux-x64|linux-arm64|\d+))?)?$/.test(value.version) ||
+  // A shared CLI can list darwin and x64 for two different computers.
+  // Only consider it when it also carries this computer's runtime.
+  const key = process.platform + '-' + process.arch;
+  const release = manifests.filter(value => {
+    const pins = environment === 'staging' ? value?.aglitDesktopRuntimeEnvironments?.staging : value?.aglitDesktopRuntimeVersions;
+    return !['darwin-x64', 'linux-x64', 'linux-arm64'].includes(key) || Boolean(pins?.[key]);
+  }).filter(value => value?.aglitCliVendorBundle === 1 && value.name === '@aglit-ai/cli' &&
+    (/^\d+\.\d+\.\d+(?:-staging\.[a-f0-9]{12}(?:\.(?:darwin-arm64|darwin-x64|win32-x64|linux-x64|linux-arm64|\d+))?)?$/.test(value.version) ||
       environment === 'production' && isPlatformProductionCli(value)) &&
     (environment === 'staging') === value.version.includes('-staging.') &&
     (value.bin?.[command] === 'bin/aglit.cjs' || environment === 'staging' && value.bin?.aglit === 'bin/aglit.cjs') &&

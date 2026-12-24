@@ -896,14 +896,14 @@ function validateCriticalBundledDeps({ packageNodeModules, targetPlatform = proc
     }),
     darwin: codexNativeBinaryCandidates({
       packageNodeModules,
-      packageName: 'codex-darwin-arm64',
-      targetTriple: 'aarch64-apple-darwin',
+      packageName: 'codex-darwin-' + targetArch,
+      targetTriple: targetArch === 'x64' ? 'x86_64-apple-darwin' : 'aarch64-apple-darwin',
       binaryName: 'codex',
     }),
-    linux: linuxCodexPlatformBinaryCandidatesByArch[process.arch],
+    linux: linuxCodexPlatformBinaryCandidatesByArch[targetArch],
   };
 
-  const hostCodexBinaryCandidates = codexPlatformBinaryCandidatesByHost[process.platform] || [];
+  const hostCodexBinaryCandidates = codexPlatformBinaryCandidatesByHost[targetPlatform] || [];
   if (
     hostCodexBinaryCandidates.length > 0 &&
     !hostCodexBinaryCandidates.some(candidate => fs.existsSync(candidate))
@@ -954,7 +954,7 @@ function validateCriticalBundledDeps({ packageNodeModules, targetPlatform = proc
     },
   };
 
-  const hostSharpRuntime = sharpHostRuntimeByPlatformArch[process.platform]?.[process.arch] || null;
+  const hostSharpRuntime = sharpHostRuntimeByPlatformArch[targetPlatform]?.[targetArch] || null;
   const missingSharpRuntimePaths = [];
   if (hostSharpRuntime) {
     const nodePackageDir = path.join(

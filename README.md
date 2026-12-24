@@ -172,7 +172,13 @@ There is more in the box:
 
 ### Use the hosted service
 
-Install Aglit on each computer you want to reach.
+Install Aglit on each computer you want to reach. Remote Control supports
+Apple silicon Macs running macOS 14 or later and x64 PCs running Windows 10
+or later. Intel Mac and Linux (x64 and ARM64) builds are in development
+and unavailable through the public installer.
+
+After installation, use `aglit` for setup, `aglit status` to check the
+computer, `aglit console` to open the Console and `aglit update` to update.
 
 **Apple silicon Mac** (Terminal):
 

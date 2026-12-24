@@ -7,9 +7,14 @@ your team and pick up the same chats from anywhere.
 Aglit is open core. The source is at
 [github.com/Aglit-AI/aglit](https://github.com/Aglit-AI/aglit).
 
-You need an Apple silicon Mac with macOS 12 or later, or an x64 PC with
-Windows 10 or later. Browser control uses Google Chrome. The installer includes
-the command-line tools you need.
+Remote Control supports Apple silicon Macs running macOS 14 or later and
+x64 PCs running Windows 10 or later. Browser control uses Google Chrome.
+The installer includes the command-line tools you need.
+
+Intel Mac and Linux (x64 and ARM64) builds are in development and unavailable
+through the public installer. The same commands work on both supported platforms.
+Run `aglit` for setup, `aglit status` to check the computer, `aglit console`
+to open the Console and `aglit update` to update.
 
 The CLI is licensed under the [Apache License 2.0](./LICENSE). Use of Aglit customer applications and services is also subject to the [Aglit Terms of Service](https://aglit.ai/terms/).
 
