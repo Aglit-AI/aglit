@@ -165,8 +165,8 @@ export class CodexNativeConversation {
     }
   ) {}
 
-  private reportProtocolTiming(stage: string, elapsedMs: number): void {
-    try { this.options.protocolTiming?.(stage, elapsedMs); }
+  private reportProtocolTiming(stage: string, elapsedMs: number, detail?: string): void {
+    try { this.options.protocolTiming?.(stage, elapsedMs, detail); }
     catch { /* Timing observation cannot change native delivery. */ }
   }
 
@@ -224,6 +224,11 @@ export class CodexNativeConversation {
           initialize(),
           windowsStartup.bind().then(() => {
             if (this.stopped || !windowsStartup.isLive()) throw new Error('Native child closed during startup');
+            // A live pipe alone cannot prove ownership on the next turn. Never
+            // create an unretirable generation or park a child we cannot reattach.
+            if (this.options.resident && !this.nativeChild) {
+              throw new Error('Windows could not verify the Codex process. No turn was submitted. Please retry.');
+            }
             this.persistPendingMcpCalls();
             windowsStartup.resumeOutput();
           }),
@@ -876,7 +881,8 @@ export class CodexNativeConversation {
     if (!originalChildIsLive()) return;
     const started = performance.now();
     const binding = await captureNativeMcpChildBinding(childPid, command);
-    this.reportProtocolTiming('native-child-binding', Math.round(performance.now() - started));
+    this.reportProtocolTiming('native-child-binding', Math.round(performance.now() - started),
+      binding?.processRole ?? 'unverified');
     // The original ChildProcess object is stronger provenance than ps lstart.
     // Exit can precede close while inherited stdio stays open; never bind a reused PID.
     if (originalChildIsLive()) { this.nativeChild = binding; this.nativeChildIsLive = originalChildIsLive; }
