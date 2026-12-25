@@ -164,6 +164,11 @@ function setStartup(input,enabled,{refreshOnly=false}={}){
   // A handoff entry for any generation of this installation is ours, including
   // one whose generation an update already removed.
   const regex=value=>value.replace(/[\\^$.*+?()[\]{}|]/g,'\\$&');
+  // The first installation lived in <root>\runtime. After two upgrades
+  // even installation.previous.json can already name a newer generation.
+  const flatExecutable=path.join(input.root,'runtime',path.basename(input.executable));
+  const allowed=priorExecutables.map(p=>'"'+p+'" --computer-use');
+  allowed.push('"'+flatExecutable+'" --aglit-cli-startup');
   const ownedRuntime='^"'+regex(path.join(input.root,'runtimes')+path.sep)+'\\d+\\.\\d+\\.\\d+-[A-Za-z0-9]{6}\\\\runtime\\\\[^"\\\\]+\\.exe" --aglit-cli-startup$';
   // An entry this CLI wrote for the same launcher is ours even when it named another
   // node.exe (a machine can have several, and each CLI records the one that ran it), including
@@ -171,7 +176,7 @@ function setStartup(input,enabled,{refreshOnly=false}={}){
   const ownedPrefix='"'+powershell+'" -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -Command "& \'';
   const ownedSuffix="' "+plan.args.slice(1).map(ps).join(' ')+'"';
   const script=`$ErrorActionPreference='Stop';$k='HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';$n=$env:AGLIT_STARTUP_NAME;$old=$null;$run=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\\Microsoft\\Windows\\CurrentVersion\\Run');if($null -ne $run){try{$old=$run.GetValue($n,$null,[Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)}finally{$run.Dispose()}};if($env:AGLIT_STARTUP_REFRESH -eq '1' -and $null -eq $old){if($env:AGLIT_STARTUP_RESTORE -ne '1'){return};$ap=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run');if($null -ne $ap){try{$state=$ap.GetValue($n,$null)}finally{$ap.Dispose()};if($state -is [byte[]] -and $state.Length -gt 0 -and ($state[0] -band 1)){return}}};$allowed=ConvertFrom-Json $env:AGLIT_STARTUP_ALLOWED;$p=$env:AGLIT_STARTUP_OWNED_PREFIX;$x=$env:AGLIT_STARTUP_OWNED_SUFFIX;$owned=$null -ne $old -and $old.Length -gt $p.Length+$x.Length -and $old.StartsWith($p,[StringComparison]::Ordinal) -and $old.EndsWith($x,[StringComparison]::Ordinal) -and $old.Substring($p.Length,$old.Length-$p.Length-$x.Length) -cmatch '^[A-Za-z]:\\\\[^\'\'\"]+\\\\node(-[0-9.]+)?\\.exe$';if($null -ne $old -and $old -cmatch $env:AGLIT_STARTUP_OWNED_RUNTIME){$owned=$true};if($null -ne $old -and $old -cne $env:AGLIT_STARTUP_COMMAND -and $old -cnotin $allowed -and -not $owned){throw ('Unrelated startup entry preserved: HKCU Run value '+$n+' is '+$old+'; expected '+$env:AGLIT_STARTUP_COMMAND+'. Remove that value to let aglit manage sign-in startup.')};if($env:AGLIT_STARTUP_ENABLED -eq '1'){New-Item -Path $k -Force|Out-Null;Set-ItemProperty -LiteralPath $k -Name $n -Value $env:AGLIT_STARTUP_COMMAND}elseif($null -ne $old){Remove-ItemProperty -LiteralPath $k -Name $n}`;
-  runPowerShell(script,{AGLIT_STARTUP_NAME:plan.name,AGLIT_STARTUP_COMMAND:command,AGLIT_STARTUP_ALLOWED:JSON.stringify(priorExecutables.map(p=>'"'+p+'" --computer-use')),AGLIT_STARTUP_OWNED_PREFIX:ownedPrefix,AGLIT_STARTUP_OWNED_RUNTIME:ownedRuntime,AGLIT_STARTUP_OWNED_SUFFIX:ownedSuffix,AGLIT_STARTUP_ENABLED:enabled?'1':'0',AGLIT_STARTUP_REFRESH:refreshOnly?'1':'0',AGLIT_STARTUP_RESTORE:refreshOnly&&signedIn(input.root)?'1':'0'},'Windows sign-in startup entry was not updated');
+  runPowerShell(script,{AGLIT_STARTUP_NAME:plan.name,AGLIT_STARTUP_COMMAND:command,AGLIT_STARTUP_ALLOWED:JSON.stringify(allowed),AGLIT_STARTUP_OWNED_PREFIX:ownedPrefix,AGLIT_STARTUP_OWNED_RUNTIME:ownedRuntime,AGLIT_STARTUP_OWNED_SUFFIX:ownedSuffix,AGLIT_STARTUP_ENABLED:enabled?'1':'0',AGLIT_STARTUP_REFRESH:refreshOnly?'1':'0',AGLIT_STARTUP_RESTORE:refreshOnly&&signedIn(input.root)?'1':'0'},'Windows sign-in startup entry was not updated');
   return {enabled,label:plan.name};
  }
  if(process.platform==='linux')return setLinuxStartup(plan,enabled,refreshOnly);

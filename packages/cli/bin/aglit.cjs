@@ -116,7 +116,11 @@ async function main(setup) {
     return;
   }
   const [requestedCommand = 'init', email, connectionId] = require('../src/command-groups.cjs').commandGroups(positionals);
-  const command = requestedCommand === 'ui' ? 'console' : requestedCommand === 'setup' ? 'init' : requestedCommand;
+  // The Windows bootstrap explicitly requests a worker window mode. The
+  // public 'ui' alias still opens Console when called from a shell.
+  const windowHandoff = process.platform === 'win32' &&
+    ['headless', 'headed'].includes(process.env.AGLIT_CLI_UI_WINDOW);
+  const command = requestedCommand === 'ui' && !windowHandoff ? 'console' : requestedCommand === 'setup' ? 'init' : requestedCommand;
   let setupUi;
   if (command === 'init' && !installation.miniComputer && positionals.length <= 1) {
     const vm = require('../src/vm.cjs');

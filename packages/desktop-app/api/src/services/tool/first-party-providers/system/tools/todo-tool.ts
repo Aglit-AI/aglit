@@ -713,7 +713,7 @@ export class TodoTool extends BaseTool {
               ? 'Proof attached automatically.'
               : undefined,
           persistedStatus === 'completed' && remainingTodos?.allResolved && !manualCompletion
-            ? TASK_FINAL_REPLY_GUIDANCE
+            ? `All saved todos are resolved. ${TASK_FINAL_REPLY_GUIDANCE}`
             : undefined,
         ]
           .filter(Boolean)
