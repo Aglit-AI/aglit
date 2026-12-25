@@ -50,10 +50,12 @@ if (process.platform === 'win32' && process.type === 'browser' && !process.defau
   const runtimeDirectory = path.dirname(process.execPath);
   const generationDirectory = path.dirname(runtimeDirectory);
   const runtimesDirectory = path.dirname(generationDirectory);
-  const root = path.dirname(runtimesDirectory);
+  // A first install can use <root>/runtime before the first versioned update.
+  const versioned = path.basename(runtimesDirectory).toLowerCase() === 'runtimes' &&
+    /^\d+\.\d+\.\d+-[A-Za-z0-9]{6}$/.test(path.basename(generationDirectory));
+  const root = versioned ? path.dirname(runtimesDirectory) : generationDirectory;
   if ((startup || open) && path.basename(runtimeDirectory).toLowerCase() === 'runtime' &&
-      /^\d+\.\d+\.\d+-[A-Za-z0-9]{6}$/.test(path.basename(generationDirectory)) &&
-      path.basename(runtimesDirectory).toLowerCase() === 'runtimes' && /^Aglit Computer Use( \((Dev|Staging)\))?$/.test(path.basename(root))) {
+      /^Aglit Computer Use( Runtime| \((Dev|Staging)\))?$/.test(path.basename(root))) {
     try {
       const record = file => {
         const stat = fs.lstatSync(file);
@@ -72,7 +74,7 @@ if (process.platform === 'win32' && process.type === 'browser' && !process.defau
         if (key.startsWith('AGLIT_') || key.startsWith('VITE_') || ['ELECTRON_RUN_AS_NODE', 'NODE_OPTIONS', 'NODE_ENV'].includes(key)) delete env[key];
       }
       // `ui` starts Desktop in the background; a click also asks it for its window.
-      if (!startup) env.AGLIT_CLI_UI_WINDOW = 'headed';
+      env.AGLIT_CLI_UI_WINDOW = startup ? 'headless' : 'headed';
       const child = require('node:child_process').spawn(cli.nodeExecutable, [launcher, 'ui'],
         { cwd: root, detached: true, stdio: 'ignore', windowsHide: true, env });
       child.unref();

@@ -2011,6 +2011,17 @@ export class LiveStreamControllerService implements LiveStreamController {
       return null;
     }
 
+    // Both matchers need an identity. Avoid reading frames for unrelated tools.
+    const hints = params.hints ?? {};
+    if (
+      !hints.streamId &&
+      !this.toIdentifierString(hints.windowId) &&
+      !this.toIdentifierString(hints.tabId) &&
+      !(typeof hints.appId === 'string' && hints.appId.trim())
+    ) {
+      return null;
+    }
+
     let streams: LiveStream[] = [];
     try {
       const state = this.streamStateRepository.loadStateWithFrames(employeeId, sessionId);
@@ -2030,8 +2041,6 @@ export class LiveStreamControllerService implements LiveStreamController {
     }
 
     const normalizedToolId = (params.normalizedToolId ?? '').trim();
-    const hints = params.hints ?? {};
-
     return (
       this.findStreamMatchingHints(normalizedToolId, hints, streams) ??
       this.pickLatestStreamForTool(normalizedToolId, streams, hints)

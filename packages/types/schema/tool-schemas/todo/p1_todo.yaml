@@ -101,7 +101,7 @@ $defs:
     additionalProperties: false
   TodoMarkDoneInput:
     type: object
-    description: 'Mark a todo as completed or cancelled. Completion requires a clear completionSummary. Proof is required and attached automatically: when proof is omitted, the newest successful source tool result since the todo was created (a browser/desktop/device capture first, otherwise command or file output) is attached, and with none mark_done fails until you run the check. Cancellation requires cancelledType + cancelledReason.'
+    description: 'Mark a todo as completed or cancelled. Completion requires a clear completionSummary. For the last open todo, agents must provide proof.filePath or proof.assetUri. For earlier todos, omitting proof attaches the newest successful source result since the todo was created. Run the actual check first. Cancellation requires cancelledType + cancelledReason.'
     properties:
       action:
         type: string
@@ -117,7 +117,7 @@ $defs:
       proof:
         type: object
         description: >-
-          Explicit evidence of this todo's verified outcome. Omit it to attach the newest successful source tool result automatically. Supply it only to choose specific evidence, as exactly one inspected file/image reference or earlier successful source tool execution ID from this session. UI or visible bug fixes require a real capture of the changed component and resulting state after exercising the original failing case in the tested app; source files, diffs and PR receipts do not establish a UI fix. Inspect the exact capture at about 390px wide, correct poor design or framing and recapture. Caption the tested environment, action and observed result. Nonvisual bugs need actual reproducer or regression output. Reading/review uses the original file and relevant passage; no screenshot is required. A notification preview is derived automatically. Never reference this completion execution, another todo execution, or a task-status receipt. Keep blocked or unverified outcomes open.
+          Explicit evidence of this todo's verified outcome. For the last open todo, provide one inspected proof.filePath or proof.assetUri. Reuse the original verified result when suitable. For earlier todos you may also supply an earlier successful source proof.toolExecutionId from this session or omit proof for automatic attachment. UI or visible bug fixes require a real capture of the changed component and resulting state after exercising the original failing case in the tested app; source files, diffs and PR receipts do not establish a UI fix. Inspect the exact capture at about 390px wide, correct poor design or framing and recapture. Caption the tested environment, action and observed result. Nonvisual bugs need actual reproducer or regression output. Reading/review uses the original file and relevant passage; no screenshot is required. A notification preview is derived automatically. Never reference this completion execution, another todo execution, or a task-status receipt. Keep blocked or unverified outcomes open.
         oneOf:
           - required:
               - filePath

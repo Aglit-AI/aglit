@@ -21,7 +21,7 @@ import { SessionTodoService } from '../../../../chat/session-todo-service';
 import { TODO_COMPLETION_GUIDANCE } from '../../../../chat/todo-completion-guidance';
 import { excerptTerminalProof } from '../../../../chat/todo-proof-excerpt';
 import { createManualTodoProof, manualTodoActor } from '../../../../chat/todo-manual-completion';
-import { TASK_COMPLETION_PROOF_HINT, TASK_FINAL_REPLY_GUIDANCE } from '../../../../chat/todo-completion-guidance';
+import { FILE_RESULT_PROOF_GUIDANCE, TASK_COMPLETION_PROOF_HINT, TASK_FINAL_REPLY_GUIDANCE } from '../../../../chat/todo-completion-guidance';
 import { PathManager } from '../../../../../utils/path-manager';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseTool } from '../../base-tool';
@@ -440,13 +440,15 @@ export class TodoTool extends BaseTool {
         );
       }
 
+      let isLastOpenTodo = false;
       // The last todo needs proof a person can check during review.
       // Automatic proof and bare tool execution IDs are insufficient for this step.
       if (!hasCancellation && !manualCompletion && (!existingTodo.type || existingTodo.type === 'todo')) {
         const openOthers = (await this.todoService.list(employeeId, sessionId)).filter(item =>
           item.id !== existingTodo.id && (!item.type || item.type === 'todo') &&
           item.status !== 'completed' && item.status !== 'cancelled');
-        if (openOthers.length === 0 && !proofReference) {
+        isLastOpenTodo = openOthers.length === 0;
+        if (isLastOpenTodo && !proofReference) {
           return this.createErrorResult(TASK_COMPLETION_PROOF_HINT, { windowId: 'system' });
         }
       }
@@ -570,6 +572,14 @@ export class TodoTool extends BaseTool {
         (proof.proof?.mimeType?.startsWith('image/') ? proof.proof?.assetUri : undefined);
 
       if (!proofImagePath) {
+        // A bare execution ID would fail the final-item check on the next call.
+        if (isLastOpenTodo) {
+          return this.createErrorResult(
+            'This attachment has no review preview. Use an inspected image or recording for visible behavior. ' +
+              FILE_RESULT_PROOF_GUIDANCE + ' A tool execution ID alone cannot complete the last todo.',
+            { windowId: 'system' }
+          );
+        }
         // Proof is mandatory but never published by hand: it is taken from the
         // check the agent already ran. Only a todo with no check behind it fails.
         return this.createErrorResult(
@@ -703,7 +713,7 @@ export class TodoTool extends BaseTool {
               ? 'Proof attached automatically.'
               : undefined,
           persistedStatus === 'completed' && remainingTodos?.allResolved && !manualCompletion
-            ? TASK_FINAL_REPLY_GUIDANCE
+            ? `All saved todos are resolved. ${TASK_FINAL_REPLY_GUIDANCE}`
             : undefined,
         ]
           .filter(Boolean)

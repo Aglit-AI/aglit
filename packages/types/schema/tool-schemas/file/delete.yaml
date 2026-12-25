@@ -7,10 +7,11 @@ $defs:
         const: delete
       file_path:
         type: string
+        description: Exact path of the file to remove. Delete accepts no update or overwrite flags.
     required:
       - action
       - file_path
-    additionalProperties: true
+    additionalProperties: false
   P1FileDeleteOutput:
     type: object
     properties:
