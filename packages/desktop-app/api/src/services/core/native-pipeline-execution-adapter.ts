@@ -345,8 +345,13 @@ export function createNativePipelineExecutionAdapter(options: {
         logSnapshot = { available: rawLog.available, complete: rawLog.complete, truncated: rawLog.truncated,
           chunks: rawLog.chunks as {sequence:number;stream:'stdout'|'stderr';text:string}[] };
       } catch (error) {
-        // An authenticated terminal receipt is sufficient to settle the attempt.
-        if (!closed || (!terminal && !waiting)) throw error;
+        // A slow log read cannot invalidate a signed, identity-checked Windows
+        // Desktop heartbeat. Keep the previous snapshot. Only the receipt can
+        // establish execution, exit status or closure.
+        const runningDesktop = receipt.kind === 'command' && reference.platform === 'win32' &&
+          reference.nodeKey.startsWith('windows/desktop-cli-') && receipt.status === 'running' &&
+          receipt.executionStarted === true && receipt.closureConfirmed !== true;
+        if (!runningDesktop && (!closed || (!terminal && !waiting))) throw error;
       }
       return { status, closureConfirmed: closed,
         ...((terminal || waiting || receipt.status === 'interrupted') && closed && receipt.result ? {result:receipt.result} : {}),

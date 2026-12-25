@@ -181,6 +181,25 @@ function createDevicePipelineService(options = {}) {
   // Remote admissions this controller process is still sending. Any other
   // remote attempt without a runner reference was lost by an earlier process.
   const remoteStarts=new Set();
+  // The signed Windows Desktop read can take 60s plus a separate log fetch.
+  // Waiting on it inside the mutation lock stalls every release. Cutting it off
+  // at 15s marked an active publisher interrupted and blocked its origin read.
+  // Only the next normal reconciliation can apply a result. The callback has
+  // no run, admission or publication authority and never writes durable state.
+  const windowsPolls=new Map();
+  function pollWindowsDesktop(run,attempt,identity){
+    const entry={identity,pipelineId:run.pipelineId,runId:run.id,started:Date.now()};
+    windowsPolls.set(attempt.id,entry);
+    const reference=clone(attempt.execution);
+    const deadline=setTimeout(()=>{
+      entry.outcome={error:Error('Remote observation timed out; it will be retried')};
+    },90_000);
+    deadline.unref?.();
+    Promise.resolve().then(()=>options.executionAdapter.poll(reference)).then(
+      observation=>{entry.outcome??={observation};},
+      error=>{entry.outcome??={error};},
+    ).finally(()=>clearTimeout(deadline));
+  }
   function initialize() {
     if (closed) throw Error('Pipeline service closed');
     if (state) return;
@@ -1101,6 +1120,25 @@ function createDevicePipelineService(options = {}) {
         // cannot look up the missing reference. A later capable runtime must
         // still be allowed its first read without replaying the admission.
         let sendCancellation = false;
+        let windowsRead;
+        const windowsDesktop = run.packagePath==='packages/cli' && command.key?.startsWith('windows/desktop-cli-') &&
+          attempt.execution?.kind==='command' && attempt.execution.platform==='win32' && attempt.execution.receiptId;
+        const readIdentity=windowsDesktop&&!cancellationRequested&&!run.retiredAt
+          ? digest(JSON.stringify([run.id,command.key,attempt.execution,attempt.remoteReceiptReady])) : null;
+        const queued=windowsPolls.get(attempt.id);
+        if(queued){
+          if(queued.identity===readIdentity){
+            if(!queued.outcome)continue;
+            windowsRead=queued.outcome;
+            // Terminal receipts are durable. Never revive a publisher from an
+            // old running snapshot if another operation delayed this tick.
+            if(windowsRead.observation?.closureConfirmed!==true&&!windowsRead.error&&Date.now()-queued.started>=90_000)
+              windowsRead={error:Error('Remote observation expired; it will be retried')};
+          }
+          // Discard a superseded request, including a poll made before a
+          // cancellation or a new completion hint. Never reuse a result twice.
+          windowsPolls.delete(attempt.id);
+        }
         if (options.executionAdapter && (attempt.execution || options.executionAdapter.recoverAdmission)) {
           const observedAt = Date.now();
           const lastObservation = attempt.lastRemoteObservationAt;
@@ -1124,7 +1162,7 @@ function createDevicePipelineService(options = {}) {
           // so a lost or deferred completion event costs at most a minute. At
           // five minutes, 19 of 792 remote completions (2026-11-24) reached
           // their successors 4-5 min late. Missing admissions use the same interval.
-          if (Number.isFinite(lastObservation) && cancellationAt <= lastObservation && !sendCancellation) {
+          if (!windowsRead && Number.isFinite(lastObservation) && cancellationAt <= lastObservation && !sendCancellation) {
             const retryStaleObservation =
               (observedAt < lastObservation || observedAt - lastObservation >= 60_000);
             if (!attempt.remoteReceiptReady && !retryStaleObservation) continue;
@@ -1137,7 +1175,7 @@ function createDevicePipelineService(options = {}) {
               ? Math.min(600_000, 60_000 * 2 ** Math.min(4, (attempt.observationFailures || 1) - 1)) : 60_000;
             if (attempt.observationError && observedAt >= lastObservation && observedAt - lastObservation < errorWait) continue;
           }
-          attempt.lastRemoteObservationAt = observedAt;
+          if(!windowsRead)attempt.lastRemoteObservationAt = observedAt;
         }
         if (sendCancellation && attempt.execution) try {
           if (await bounded(options.executionAdapter.cancel(clone(attempt.execution)),"Remote cancellation")) attempt.remoteCancellationSent = true;
@@ -1164,7 +1202,13 @@ function createDevicePipelineService(options = {}) {
         try {
           if (attempt.remoteReceiptReady && attempt.execution.receiptId !== attempt.remoteReceiptReady)
             throw Error('Original native receipt event identity differs');
-          const observation = await bounded(options.executionAdapter.poll(clone(attempt.execution)),"Remote observation");
+          if(readIdentity&&!windowsRead){
+            pollWindowsDesktop(run,attempt,readIdentity);
+            continue;
+          }
+          if(windowsRead&&'error' in windowsRead)throw windowsRead.error??Error('Windows receipt unavailable');
+          const observation = windowsRead ? windowsRead.observation :
+            await bounded(options.executionAdapter.poll(clone(attempt.execution)),"Remote observation");
           if (attempt.remoteReceiptReady && observation?.closureConfirmed !== true)
             throw Error('Original native receipt closure is still unconfirmed');
           const receipt=admitWorkflowAcceptance(run,command,attempt,observation);
@@ -1521,7 +1565,7 @@ function createDevicePipelineService(options = {}) {
     // be confirmed and nothing runs locally) is settled: otherwise its run never
     // closes and wedges its platform lane for every newer commit (2026-12-01).
     const uncertain = command => command.attempts.some(attempt=>attempt.closureConfirmed!==true&&
-      !(attempt.status==='interrupted'&&attempt.closureReleased));
+      (!(attempt.status==='interrupted'&&attempt.closureReleased)||windowsPolls.has(attempt.id)));
     const unsettled = command => command.status==='running' || uncertain(command) ||
       isRepairActive(command.repair) || resourceRepair.active(state.resourceBlockages,command.resourceRepair);
     delete run.waitReason;delete value.lastError;
@@ -1628,7 +1672,8 @@ function createDevicePipelineService(options = {}) {
       // them (Eglit, 2026-12-13). Such a step is cancelled like an unstarted one.
       const last=command?.attempts.at(-1);
       const queuedOnRunner=command?.status==='running'&&last?.status==='running'&&last.execution?.kind==='command'&&
-        last.runnerExecutionStarted===false&&!attemptHasOutput(run,last)&&last.closureConfirmed!==true&&!run.cancelRequestedAt;
+        !windowsPolls.has(last.id)&&!last.remoteReceiptReady&&last.runnerExecutionStarted===false&&
+        !attemptHasOutput(run,last)&&last.closureConfirmed!==true&&!run.cancelRequestedAt;
       if((command?.status!=='pending'||command.attempts.length)&&!queuedOnRunner||command.cancelRequestedAt||isRunPromoted(run,node.key)||
         neededByApproved.has(node.key)||
         command.retainedRetryAttemptId||isRepairActive(command.repair))continue;
@@ -1940,6 +1985,10 @@ function createDevicePipelineService(options = {}) {
           let admission;
           try{await backfillCandidates(value);admission=await admit(value);}finally{await advance(value,admission);}
         }catch(error){value.lastError=String(error.message||error).slice(0,1000);value.status='attention';save();}
+      }
+      for(const [id,entry] of windowsPolls){
+        const value=state.pipelines[entry.pipelineId];
+        if(!value||!isOpenRun(value,entry.runId))windowsPolls.delete(id);
       }
       reclaimSettledCheckouts();
       return {checkedAt:now(),pipelines:Object.keys(state.pipelines).length};
