@@ -245,14 +245,23 @@ export async function executeVmCliControl(input: Record<string, string>, scope: 
     if (initializing || input.action === 'vm-start') {
       const observed = await vm.inspect(computer);
       if (!observed.ok) return { ...observed, id };
+      if (platform === 'win32' && observed.value === 'setup-running') {
+        await scope.assertCurrent();
+        if (initializing) throw Error('Stop the Windows VM before resuming guest setup.');
+        return { id, name, status: 'setup-running' };
+      }
       if (initializing && observed.value === 'setup-running' && computer.state.status === 'setting-up') {
         await scope.assertCurrent();
         const resumed = await vm.provision(computer);
         if (!resumed.ok) return { ...resumed, id };
         store.recordVmState(id, 'running');
       } else if (observed.value !== 'running') {
-        const started = await mutateComputerCatalog({ action: 'computers-start', id }, profile, store, scope) as VmResult;
+        // Only an explicit Windows CLI start may boot an enrolled guest independently of app setup.
+        const action = !initializing && platform === 'win32' ? 'vm-start' : 'computers-start';
+        const started = await mutateComputerCatalog({ action, id }, profile, store, scope) as VmResult;
         if (!started.ok) return { ...started, id };
+        if (action === 'vm-start' && observed.value === 'setup-stopped')
+          return { id, name, status: 'setup-running' };
       } else {
         store.recordVmState(id, 'running');
       }
@@ -392,7 +401,8 @@ async function mutateComputerCatalog(input: Record<string, string>, profile: str
   if (!vm || computer.platform !== platform) return removeUnconfigured ? store.remove(computer.id) : unavailableVm(computer.platform);
   const reconciled = await reconcileVm(store, vm, computer);
   if (!reconciled.ok && (input.action !== 'computers-stop' || !occupiesVmCapacity(computer))) return reconciled;
-  if (input.action === 'computers-start') {
+  const startOnly = input.action === 'vm-start' && platform === 'win32';
+  if (input.action === 'computers-start' || startOnly) {
     for (const entry of computers) {
       if (entry.kind !== 'vm' || entry.platform !== platform || entry.id === input.id) continue;
       const peer = await reconcileVm(store, vm, entry);
@@ -402,26 +412,33 @@ async function mutateComputerCatalog(input: Record<string, string>, profile: str
   ({ computers } = store.list());
   computer = computers.find((entry): entry is VmComputer => entry.kind === 'vm' && entry.id === input.id);
   if (!computer) throw Error('VM computer not found.');
-  if (input.action === 'computers-start') {
+  if (input.action === 'computers-start' || startOnly) {
     // A preserved setup may retry only after the engine verifies its original VM is stopped.
     const resumeSetup = computer.state.status === 'setting-up';
+    if (startOnly && computer.state.status === 'not-set-up')
+      return { ok: false, code: 'invalid-state', reason: 'Initialize this Windows VM before starting it.' };
     if (!resumeSetup && occupiesVmCapacity(computer)) return { ok: false, code: 'invalid-state', reason: `“${computer.name}” is already running or changing state.` };
     const needsSetup = resumeSetup || computer.state.status === 'not-set-up';
     if (!needsSetup && computer.state.status !== 'stopped') return { ok: false, code: 'invalid-state', reason: `Recover “${computer.name}” before starting it.` };
+    // Reconciliation confirmed setup-stopped. Count this VM's CPU once and
+    // keep the durable setup reservation until init succeeds.
+    const resumeEnrolled = startOnly && resumeSetup;
+    const resumingId = resumeEnrolled ? computer.id : undefined;
     let available;
     if (computer.platform === 'win32') {
       try {
         const disk = computer.state.status === 'stopped' ? undefined : statfsSync(profile);
-        const reservedCpu = computers.filter(entry => entry.platform === 'win32' && occupiesVmCapacity(entry))
+        const reservedCpu = computers.filter(entry => entry.id !== resumingId && entry.platform === 'win32' && occupiesVmCapacity(entry))
           .reduce((total, entry) => total + (entry.kind === 'vm' ? entry.resources.cpuCount : 0), 0);
         available = { cpuCount: Math.max(0, availableParallelism() - reservedCpu), memoryMiB: Math.floor(freemem() / 2 ** 20), ...(disk ? { diskGB: Math.floor(disk.bavail * disk.bsize / 1e9) } : {}) };
       } catch {
         return { ok: false, code: 'insufficient-resources', reason: 'Windows host capacity could not be measured.' };
       }
     }
-    const admission = admitVmStart(computer, computers, available);
+    const admission = admitVmStart(computer, computers, available, resumeEnrolled ? 'resume-enrolled' : 'standard');
     if (!admission.ok) return admission;
     await scope?.assertCurrent();
+    if (resumeEnrolled) return vm.start(computer);
     store.recordVmState(computer.id, needsSetup ? 'setting-up' : 'starting');
     const result = await (needsSetup ? vm.provision(computer) : vm.start(computer));
     if (!result.ok) {

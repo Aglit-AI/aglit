@@ -1466,6 +1466,46 @@ function createDevicePipelineService(options = {}) {
     }
     save();
   }
+  // A lost remote observation can release the controller for updates while
+  // the original runner is still building. A later receipt can go through
+  // running again before success, so use the durable release on that attempt.
+  // Only restore never-admitted descendants to normal scheduling. Never
+  // retry the parent, reopen history or transfer an approval between runs.
+  function recoverDependencySkips(value,run) {
+    if(run.deployment||run.imported||run.historicalOnly||run.cancelRequestedAt||run.completedAt||
+       run.supersededBy||run.sourceLeftBranch||!isOpenRun(value,run.id))return;
+    const skipped=command=>command?.status==='skipped'&&command.reason==='Dependency did not succeed'&&
+      !command.attempts.length&&!command.cancelRequestedAt&&!command.retainedRetryAttemptId&&!command.repair&&!command.resourceRepair;
+    if(!run.commands.some(skipped))return;
+    const successful=new Set(),recovered=new Set();
+    for(const command of run.commands){
+      const last=command.attempts.at(-1);
+      if(command.status!=='succeeded'||command.cancelRequestedAt||last?.status!=='succeeded'||
+          !command.attempts.every(attempt=>attempt.closureConfirmed===true))continue;
+      successful.add(command.id);
+      if(last.closureReleased&&last.execution?.kind==='command'&&last.execution.receiptId&&last.runnerExecutionStarted===true)
+        recovered.add(command.id);
+    }
+    if(!recovered.size)return;
+    // Another deployment may have taken over while the original was silent.
+    if(value.candidateAudit?.some(entry=>entry.runId!==run.id&&entry.binding?.sourceCommit===run.sourceCommit)||
+       openRunIds(value).some(id=>id!==run.id&&getRunRecord(value.id,id).sourceCommit===run.sourceCommit))return;
+    const commands=new Map(run.commands.map(command=>[command.id,command]));
+    let changed=true;
+    while(changed){
+      changed=false;
+      for(const node of run.nodes){
+        const child=commands.get(node.key);
+        if(!skipped(child)||!node.needs.some(key=>recovered.has(key))||
+           !node.needs.every(key=>successful.has(key)||recovered.has(key)))continue;
+        if(value.stageCandidates?.[node.key]?.some(entry=>entry.sourceCommit===run.sourceCommit&&entry.deployments?.length))continue;
+        child.status='pending';
+        delete child.reason;
+        recovered.add(node.key);
+        changed=true;
+      }
+    }
+  }
   async function advanceRun(value,run,admission) {
     const beforeReconcile=JSON.stringify(run);
     await reconcile(run);
@@ -1556,6 +1596,7 @@ function createDevicePipelineService(options = {}) {
       }
       saveRun(run);save();return;
     }
+    recoverDependencySkips(value,run);
     // Latest wins per stage. Once a newer commit has reached a stage (it is
     // running, finished, or waiting there with its predecessors done), an older
     // run's unstarted copy of that stage closes. Started work always finishes,

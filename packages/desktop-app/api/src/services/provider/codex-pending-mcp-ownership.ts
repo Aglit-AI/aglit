@@ -68,9 +68,14 @@ type MeasurementChannel = {
   close: () => void;
   measure: (pid: number) => Promise<string>;
 };
+// A cold Windows VM can spend more than 15s reading the executable. Give
+// the original measurement time to finish within the 120s initialize deadline.
+// Never restart a partial hash or substitute facts from a previous process.
+const WINDOWS_IMAGE_MEASUREMENT_MS = 45_000;
+const WINDOWS_HELPER_IDLE_MS = 120_000;
 let channel: MeasurementChannel | undefined;
 function measureWindowsChildOnce(helper: string, pid: number): Promise<string> {
-  return processQuery(helper, ['measure-image', String(pid)], { SystemRoot: process.env.SystemRoot }, 15_000);
+  return processQuery(helper, ['measure-image', String(pid)], { SystemRoot: process.env.SystemRoot }, WINDOWS_IMAGE_MEASUREMENT_MS);
 }
 function measureWindowsChild(helper: string, pid: number): Promise<string> {
   if (channel?.busy) return measureWindowsChildOnce(helper, pid);
@@ -117,7 +122,7 @@ function openMeasurementChannel(helper: string): MeasurementChannel {
       current.busy = true;
       return new Promise<string>((resolve, reject) => {
         pending = { pid: requestPid, prefix: String(requestPid) + '\t', resolve, reject };
-        timer = setTimeout(close, 15_000);
+        timer = setTimeout(close, WINDOWS_IMAGE_MEASUREMENT_MS);
         child.stdin.write(String(requestPid) + '\n');
       });
     },
@@ -147,7 +152,7 @@ function openMeasurementChannel(helper: string): MeasurementChannel {
     pending = undefined;
     output = '';
     current.busy = false;
-    timer = setTimeout(close, 120_000);
+    timer = setTimeout(close, WINDOWS_HELPER_IDLE_MS);
     timer.unref();
   });
   // Idle pipes must not keep the desktop API alive. EOF also releases the pin.
@@ -155,8 +160,9 @@ function openMeasurementChannel(helper: string): MeasurementChannel {
   for (const stream of [child.stdin, child.stdout]) {
     if ('unref' in stream && typeof stream.unref === 'function') stream.unref();
   }
-  // Preparation can be abandoned or a resident process reused.
-  timer = setTimeout(close, 15_000);
+  // Account and project setup may outlast a single measurement. Keep the
+  // prewarmed helper available for the same idle window as a reused helper.
+  timer = setTimeout(close, WINDOWS_HELPER_IDLE_MS);
   timer.unref();
   return current;
 }

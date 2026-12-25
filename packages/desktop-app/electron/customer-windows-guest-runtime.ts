@@ -601,8 +601,14 @@ if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false
  /** Poll only the original guest integration; all native custody/identity errors
   * remain terminal. Cancellation leaves the native owner to stop its own VM.
   */
- async waitForEnrollment(signal:AbortSignal):Promise<Readonly<CustomerWindowsGuestLocalOwner>>{
+ async waitForEnrollment(signal:AbortSignal,expected?:Readonly<CustomerWindowsGuestLocalOwner>):Promise<Readonly<CustomerWindowsGuestLocalOwner>>{
   signal.throwIfAborted();const existing=await this.load();
+  // An explicit resume must never fall through to initial enrollment, even
+  // if the original provisioning record changed while Windows was booting.
+  if(expected&&(existing?.state!=='enrolled'||!existing.enrollment||
+   existing.enrollment.enrollmentRevision!==expected.enrollmentRevision||existing.installationId!==expected.installationId||
+   existing.vmId!==expected.guestHardwareId||existing.enrollment.guestSid!==expected.guestSid))
+   throw Error('Original Windows guest enrollment changed');
   const deadline=Date.now()+60*60*1000;
   for(;;){
    signal.throwIfAborted();
@@ -904,9 +910,11 @@ if($task.State -eq 'Ready' -and $task.Settings.Enabled){[Console]::Write('idle')
   if(await this.run(script,{owner:v.enrollment,selection},signal)!=='selected')throw new Error('Native model selection unavailable');await this.assertEnrolledVm(v.vmId);
  }
  /** Local custody snapshot only. The existing product lease authenticates every transport request. */
- async readHostControlOwner(){
+ async readHostControlOwner(purpose?:'resume-pending-desktop'){
   const v=await this.load();
   if(!v?.enrollment||v.state!=='enrolled')throw Error('Existing native guest enrollment required');
+  if(purpose==='resume-pending-desktop'&&(!this.deps.desktopVm||!v.signInMode||v.pendingPassword||v.activation?.state==='installed'))
+   throw Error('Existing Windows sign-in and pending guest setup required');
   return Object.freeze({...v.enrollment});
  }
  /** Account transfer runs through native guest custody before the Desktop is installed. */
