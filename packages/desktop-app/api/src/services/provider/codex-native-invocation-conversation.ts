@@ -441,7 +441,9 @@ export class CodexNativeConversation {
     if (!this.canRetain() || !this.nativeChild || !this.threadId ||
         input.resumeSessionId !== this.threadId) throw new Error('Original idle native owner required');
     this.startupObservedAt = performance.now();
-    const current = await captureNativeMcpChildBinding(this.nativeChild.childPid, this.nativeChild.executablePath);
+    const current = await captureNativeMcpChildBinding(
+      this.nativeChild.childPid, this.nativeChild.executablePath, this.nativeChildIsLive
+    );
     if (!current || JSON.stringify(current) !== JSON.stringify(this.nativeChild) || !this.isResidentIdle())
       throw new Error('Original native process identity changed');
     await this.prepareGuard();
@@ -880,7 +882,7 @@ export class CodexNativeConversation {
     if (this.pendingMcpGeneration || this.nativeChild) throw new Error('Native child already bound');
     if (!originalChildIsLive()) return;
     const started = performance.now();
-    const binding = await captureNativeMcpChildBinding(childPid, command);
+    const binding = await captureNativeMcpChildBinding(childPid, command, originalChildIsLive);
     this.reportProtocolTiming('native-child-binding', Math.round(performance.now() - started),
       binding?.processRole ?? 'unverified');
     // The original ChildProcess object is stronger provenance than ps lstart.

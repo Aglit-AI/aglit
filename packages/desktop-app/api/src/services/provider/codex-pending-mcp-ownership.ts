@@ -65,6 +65,8 @@ type MeasuredWindowsImage = WindowsImage & { sha256: string; magic: string };
 type MeasurementChannel = {
   helper: string;
   busy: boolean;
+  lastMeasuredPid?: number;
+  originalChildIsLive?: () => boolean;
   close: () => void;
   measure: (pid: number) => Promise<string>;
 };
@@ -115,11 +117,23 @@ function openMeasurementChannel(helper: string): MeasurementChannel {
     pending?.reject(new Error('Windows process measurement unavailable'));
     pending = undefined;
   }
+  function expireIdleChannel() {
+    if (channel !== current || current.busy) return;
+    // The native helper pins the verified file against replacement. Keep that
+    // handle while its original ChildProcess is still alive, including a parked
+    // conversation. Every request still measures the live process and file ID.
+    // Never prolong a request timeout, a speculative launch or a stale owner.
+    if (!current.originalChildIsLive?.()) return close();
+    timer = setTimeout(expireIdleChannel, WINDOWS_HELPER_IDLE_MS);
+    timer.unref();
+  }
   const current: MeasurementChannel = {
     helper, busy: false, close,
     measure(requestPid) {
       clearTimeout(timer);
       current.busy = true;
+      current.lastMeasuredPid = undefined;
+      current.originalChildIsLive = undefined;
       return new Promise<string>((resolve, reject) => {
         pending = { pid: requestPid, prefix: String(requestPid) + '\t', resolve, reject };
         timer = setTimeout(close, WINDOWS_IMAGE_MEASUREMENT_MS);
@@ -148,11 +162,12 @@ function openMeasurementChannel(helper: string): MeasurementChannel {
     if (!output.includes('\n')) return;
     if (!output.startsWith(pending.prefix) || output.indexOf('\n') !== output.length - 1) return close();
     clearTimeout(timer);
+    current.lastMeasuredPid = pending.pid;
     pending.resolve(output.slice(pending.prefix.length).trim());
     pending = undefined;
     output = '';
     current.busy = false;
-    timer = setTimeout(close, WINDOWS_HELPER_IDLE_MS);
+    timer = setTimeout(expireIdleChannel, WINDOWS_HELPER_IDLE_MS);
     timer.unref();
   });
   // Idle pipes must not keep the desktop API alive. EOF also releases the pin.
@@ -231,7 +246,9 @@ export async function fingerprintNativeMcpExecutable(file: string): Promise<{ sh
     return { sha256: digest.digest('hex'), magic };
   } finally { await handle.close(); }
 }
-export async function captureNativeMcpChildBinding(pid: number, command: string): Promise<
+export async function captureNativeMcpChildBinding(
+  pid: number, command: string, originalChildIsLive?: () => boolean
+): Promise<
   Pick<NativeMcpOwner, 'childPid' | 'processStartIdentity' | 'executablePath' | 'executableSha256' | 'processRole'> | null> {
   try {
     if (!Number.isSafeInteger(pid) || pid <= 0) return null;
@@ -260,6 +277,10 @@ export async function captureNativeMcpChildBinding(pid: number, command: string)
       ['7f454c46','cffaedfe','feedfacf','cafebabe','bebafeca'].includes(magic);
     const processRole = binary && /^(codex|codex.exe)$/.test(leaf) ? 'native'
       : /^(node|node.exe|electron|electron.exe)$/.test(leaf) ? 'launcher' : 'unknown';
+    if (windows && processRole === 'native' && channel?.lastMeasuredPid === pid &&
+        !channel.busy && originalChildIsLive?.()) {
+      channel.originalChildIsLive = originalChildIsLive;
+    }
     return { childPid: pid, processStartIdentity, executablePath,
       executableSha256: fingerprint.sha256, processRole };
   } catch { return null; }
