@@ -129,6 +129,10 @@ export function createDesktopWindowsVmModule(input: {
       if (native.vmId !== computer.id || !native.runtime) return success('unresolved');
       const checkpoint = await context.runtime.activationCheckpoint();
       if (checkpoint?.state === 'installed' && await context.runtime.signInConfigured()) return success(native.runtime);
+      if (native.runtime === 'running' && computer.state.status === 'setting-up') {
+        const owner = await context.runtime.readHostControlOwner('resume-pending-desktop');
+        if (owner.guestHardwareId === computer.id) return success('setup-running');
+      }
       return success(native.runtime === 'stopped' ? 'setup-stopped' : 'unresolved');
     } catch { return success('unresolved'); }
   }
@@ -251,10 +255,20 @@ export function createDesktopWindowsVmModule(input: {
           await runtime.prepare(signal);
         } else if (!prepared) await runtime.resumeUnattendedPreparation(signal);
       }
+      // CLI start may resume an enrolled OS with an unfinished guest app.
+      // Verify the existing installation without running the installer or
+      // claiming that this guest has a host-managed Desktop.
+      const resume = !provision && computer.state.status === 'setting-up'
+        ? await runtime.readHostControlOwner('resume-pending-desktop') : undefined;
+      if (resume && resume.guestHardwareId !== computer.id) return failed('Original Windows guest identity changed.');
       stage('boot VM');
-      await custody.open('headless', signal);
+      await custody.open('headless', signal, resume?.installationId);
       stage('wait for guest enrollment');
-      await runtime.waitForEnrollment(signal);
+      await runtime.waitForEnrollment(signal, resume);
+      if (resume) {
+        if (await custody.readControlState() !== 'running') return failed('The original Windows VM stopped during startup.');
+        return success(undefined);
+      }
       if (provision) {
         stage('configure sign-in');
         await runtime.configureSignIn(async () => ({ mode: 'automatic' }), signal);

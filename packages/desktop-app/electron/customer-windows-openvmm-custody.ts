@@ -332,7 +332,11 @@ if([AglitPrivateGuestFile]::Exists($file)){$existing=[AglitPrivateGuestFile]::Re
   relay.stderr.on('data',bytes=>{const text=bytes.toString('utf8');for(const match of text.matchAll(/OpenVmmUi(?:NodeStage|Phase)=([a-z-]{1,40})/g))console.log(JSON.stringify({kind:'aglit-openvmm-ui-stage-v1',stage:match[1]}));for(const match of text.matchAll(/OpenVmmUiFailure=([A-Za-z][A-Za-z0-9_]{0,127}):([0-9]+)/g))console.error(JSON.stringify({kind:'aglit-openvmm-ui-failure-v1',nativeClass:match[1],line:Number(match[2])}));});return relay;
  }
 
- async open(display:'separate'|'headless'='separate',signal?:AbortSignal){signal?.throwIfAborted();await (this.opening??=this.openOriginal(display,signal).finally(()=>{this.opening=undefined;}));}
+ async open(display:'separate'|'headless'='separate',signal?:AbortSignal,installedId?:string){
+  signal?.throwIfAborted();
+  if(installedId!==undefined&&this.opening)throw Error('Original stopped Windows guest required');
+  await (this.opening??=this.openOriginal(display,signal,installedId).finally(()=>{this.opening=undefined;}));
+ }
  private async inspectNativeCommandControl(c:OwnedEngine,vmId:string){
   await this.native();const owner=await this.ownerRecord();
   if(owner.vmId!==vmId||live.get(this.root)!==c||c.exitCode!==null||!c.stdout||!c.stderr)throw Error('Original live development engine required');
@@ -351,8 +355,11 @@ if([AglitPrivateGuestFile]::Exists($file)){$existing=[AglitPrivateGuestFile]::Re
   fs.writeFileSync(path.join(this.root,'development-native-command-control-'+randomUUID()+'.json'),JSON.stringify({kind:'aglit-openvmm-native-command-control-v1',vmId,enginePid:c.pid,observedAt:new Date().toISOString(),available}),{flag:'wx',mode:0o600});
   console.log(JSON.stringify({kind:'aglit-openvmm-native-command-control-v1',available}));
  }
- private async openOriginal(_display:'separate'|'headless',signal?:AbortSignal){
-  signal?.throwIfAborted();await this.native();const r=await this.ownerRecord(),s=this.settings(),paths=await this.ownedPaths();if(live.get(this.root)?.exitCode===null)return;if(await this.readControlState()!=='stopped')throw Error('Original development owner must release the engine');this.booting=true;await this.recordUnattendedPreparation();await this.deps.assertConsent('open-mini-computer',r.vmId);const assets=await this.assetsVerified();const vmgs=path.join(paths.machine,'state.vmgs');signal?.throwIfAborted();
+ private async openOriginal(_display:'separate'|'headless',signal?:AbortSignal,installedId?:string){
+  signal?.throwIfAborted();await this.native();const r=await this.ownerRecord(),s=this.settings(),paths=await this.ownedPaths();
+  if(installedId!==undefined&&(!this.desktop||r.installationId!==installedId||!s.prepared||!s.installed||live.has(this.root)))
+   throw Error('Original installed Windows guest must be stopped before resuming');
+  if(live.get(this.root)?.exitCode===null)return;if(await this.readControlState()!=='stopped')throw Error('Original development owner must release the engine');this.booting=true;await this.recordUnattendedPreparation();await this.deps.assertConsent('open-mini-computer',r.vmId);const assets=await this.assetsVerified();const vmgs=path.join(paths.machine,'state.vmgs');signal?.throwIfAborted();
   const disk=path.join(paths.machine,'system.vhdx'),original=fs.lstatSync(disk,{bigint:true}),firstBoot=s.prepared&&!s.installed&&original.size===4194304n;
   const recordBytes=readOriginalMetadataBytes(path.join(this.root,'current.json')),settingsBytes=readOriginalMetadataBytes(path.join(this.root,'settings.json'));
   if(JSON.stringify(JSON.parse(recordBytes.toString()))!==JSON.stringify(r)||JSON.stringify(JSON.parse(settingsBytes.toString()))!==JSON.stringify(s))throw Error('Original first-boot metadata changed');
