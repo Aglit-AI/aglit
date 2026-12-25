@@ -5,7 +5,11 @@ export const TASK_FINAL_REPLY_GUIDANCE =
 
 /** Shared agent-facing completion contract; keep it on every todo tool projection. */
 export const TODO_COMPLETION_GUIDANCE =
-  'Finish a useful outcome, then explicitly call p1_todo with action="mark_done" and a completionSummary of what changed and how it was checked. Proof is required and attached automatically from your newest successful source tool result since the todo was created (a browser/desktop/device capture first, otherwise command or file output), so run the real check right before marking done (mark_done fails if no check ran since the todo was created): for UI or visible bugs, exercise the original failing case in the tested app and take a screenshot of the feature working at every width named by the task; for nonvisual bugs, run the actual reproducer/regression command. Pass proof.filePath, proof.assetUri or proof.toolExecutionId only to choose different evidence. Never keep a todo open, or add one, only to publish proof elsewhere (for example a PR comment). Before the final reply, mark verified finished todos done; leave blocked/unverified work open. ' +
+  'Verify the requested outcome before calling p1_todo action="mark_done". Include a completionSummary describing what changed, the check and any limits. ' +
+  'For the last open todo, pass an inspected proof.filePath or proof.assetUri on the first call. Reuse a matching capture or output from the actual check. ' +
+  'Earlier todos can use proof.toolExecutionId or automatically attach the newest successful source result since the todo was created. Run the check before marking done. ' +
+  'For visible fixes, reproduce the original case in the tested app and inspect a screenshot or recording at each requested width. For nonvisual bugs, preserve the real reproducer or regression output. ' +
+  'Mark verified todos done before the final reply. Leave blocked or unverified work open. Never add a todo just to publish proof elsewhere. ' +
   TASK_FINAL_REPLY_GUIDANCE;
 
 /** Returned when the last open to-do is marked done without proof a person can check. */

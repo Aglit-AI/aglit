@@ -16,14 +16,16 @@ export function AgentHintsSettingsPanel({ employeeId }: { employeeId: string }) 
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [page, setPage] = useState(0);
   const [expandedHint, setExpandedHint] = useState<string>();
-  const pageCount = Math.max(1, Math.ceil((hints?.length ?? 0) / hintsPerPage));
+  // Keep disabled custom reminders in the saved list even though the panel shows active ones.
+  const activeHints = hints?.filter(hint => hint.enabled);
+  const pageCount = Math.max(1, Math.ceil((activeHints?.length ?? 0) / hintsPerPage));
   const currentPage = Math.min(page, pageCount - 1);
   const goToPage = (next: number) => { setPage(next); setExpandedHint(undefined); };
   useEffect(() => {
     let current = true;
-    setError('');
+    setError(''); setHints(null); setDefaults([]); setSaved(false); setPage(0); setExpandedHint(undefined);
     action('hints', employeeId).then(result => {
-      if (current) { setHints(result.hints.filter(hint => hint.enabled)); setDefaults(result.defaults); }
+      if (current) { setHints(result.hints); setDefaults(result.defaults); }
     }).catch(failure => { if (current) setError(/Invalid arguments|unknown.*action|Invalid or unknown/i.test(failure.message)
       ? 'Hints aren’t available on this device yet. Update this device and try again.' : failure.message); });
     return () => { current = false; };
@@ -36,8 +38,12 @@ export function AgentHintsSettingsPanel({ employeeId }: { employeeId: string }) 
     if (!hints || saving) return;
     setSaving(true); setError(''); setSaved(false);
     try {
-      const result = await action('hints', employeeId, { hints });
-      setHints(result.hints); setSaved(true);
+      // The device reattaches its managed defaults. They can include runtime-only
+      // fields such as runtimeText that are deliberately invalid in a write.
+      const managedIds = new Set(defaults.map(hint => hint.id));
+      const custom = hints.filter(hint => !managedIds.has(hint.id));
+      const result = await action('hints', employeeId, { hints: custom });
+      setHints(result.hints); setDefaults(result.defaults); setSaved(true);
     } catch (failure) { setError(failure instanceof Error ? failure.message : 'Couldn’t save hints.'); }
     finally { setSaving(false); }
   };
@@ -49,7 +55,7 @@ export function AgentHintsSettingsPanel({ employeeId }: { employeeId: string }) 
     {!hints && error && <button type="button" onClick={() => setLoadAttempt(value => value + 1)} className="text-xs font-semibold text-neutral-700">Try again</button>}
     {!hints && !error && <p role="status">Loading hints…</p>}
     <fieldset disabled={saving} className="space-y-3">
-      {hints?.slice(currentPage * hintsPerPage, (currentPage + 1) * hintsPerPage).map(hint => {
+      {activeHints?.slice(currentPage * hintsPerPage, (currentPage + 1) * hintsPerPage).map(hint => {
         const original = defaults.find(value => value.id === hint.id);
         const expanded = expandedHint === hint.id;
         return <article key={hint.id} className="rounded-xl border border-neutral-200 bg-white">
@@ -80,7 +86,7 @@ export function AgentHintsSettingsPanel({ employeeId }: { employeeId: string }) 
       {hints && <button type="button" onClick={() => {
         const id = crypto.randomUUID();
         setHints([...hints, { id, title: 'New reminder', text: '', enabled: true, trigger: 'periodic' }]);
-        setPage(Math.floor(hints.length / hintsPerPage));
+        setPage(Math.floor((activeHints?.length ?? 0) / hintsPerPage));
         setExpandedHint(id);
         setSaved(false);
       }} disabled={hints.length >= 50} className="flex items-center gap-1.5 text-xs font-semibold text-neutral-700"><Plus className="h-3.5 w-3.5" />Add hint</button>}
