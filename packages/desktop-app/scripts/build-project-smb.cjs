@@ -52,7 +52,9 @@ function buildProjectSmb(arch) {
       if (text.split(start).length !== 2) throw Error('Review folder listing in the pinned SMB dependency');
       fs.writeFileSync(file,text.replace(start, () => start + '\n\t' + use));
     }
-    execFileSync(go,['build','-mod=vendor','-trimpath','-o',path.join(build,'project-smb'),'.'],{cwd:build,env,stdio:'inherit'});
+    // Omit compressed DWARF from the distributed helper. Its compressed
+    // location tables produced a spurious email match during release scanning.
+    execFileSync(go,['build','-mod=vendor','-trimpath','-ldflags=-w','-o',path.join(build,'project-smb'),'.'],{cwd:build,env,stdio:'inherit'});
     fs.renameSync(path.join(build, 'project-smb'), path.join(directory, 'project-smb'));
   } finally { fs.rmSync(build, { recursive: true, force: true }); }
 }
