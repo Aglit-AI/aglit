@@ -78,15 +78,19 @@ export function createCodexNativeGuard(
   const readScript = path.join(env.CODEX_HOME_DIR || home, 'hooks', CODEX_NATIVE_READ_HOOK_FILENAME);
   if (!fs.existsSync(script) || (read && !fs.existsSync(readScript)))
     throw new Error('Codex command guard script is missing');
-  // Shorten the shared directory once. Each per-file conversion otherwise starts
-  // cmd.exe synchronously, and these fixed filenames contain no spaces.
-  const nodePath = PathManager.getShortPath(nodeExecutable);
-  const hookHome = PathManager.getShortPath(home);
+  // Hook commands already quote each path. Keep that spelling stable across
+  // preparation, launch and resume. A short-name lookup can time out and
+  // otherwise change the guard manifest between two equivalent launches.
+  // Retain Windows alias handling for paths containing shell metacharacters.
+  const hookPath = (value: string) =>
+    process.platform === 'win32' && /[%!^&|<>()]/.test(value) ? PathManager.getShortPath(value) : value;
+  const nodePath = hookPath(nodeExecutable);
+  const hookHome = hookPath(home);
   const node = (file: string) => '"' + nodePath + '" "' + file + '"';
   return {
     manifestPath: path.join(home, 'hooks.json'),
     command: node(path.join(hookHome, path.basename(script))),
-    ...(read ? { readCommand: node(PathManager.getShortPath(readScript)) } : {}),
+    ...(read ? { readCommand: node(hookPath(readScript)) } : {}),
     stopGuard: createCodexPendingMcpGuard(home, nodePath, hookHome),
     lifecycleDirectory: codexLifecycleDirectory(env),
     lifecycleCommand: node(path.join(hookHome, CODEX_LIFECYCLE_HOOK_FILENAME)),
