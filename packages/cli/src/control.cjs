@@ -13,6 +13,11 @@ function control(configPath, action, fields = {}, sdkRequest, readTimeoutMs) {
   const chatInventory = action === 'chat-inventory-events';
   const chatEvents = action === 'chat-events';
   const chatHistory = action === 'chat-history';
+  const remoteChatRead = action === 'remote-chat-read';
+  if (remoteChatRead && (!['get','list'].includes(fields.action) ||
+      !Number.isInteger(fields.limit) || fields.limit < 1 || fields.limit > 100 ||
+      typeof fields.requestId !== 'string' || !/^[a-f0-9-]{36}$/.test(fields.requestId)))
+    throw Error('Provide a chat read action, limit and request ID.');
   const remoteChatHistory = action === 'remote-chat-history';
   // Read-only: one pipeline record from another enrolled computer, to find the one that runs it.
   const remotePipelineRead = action === 'remote-pipeline-get';
@@ -21,10 +26,12 @@ function control(configPath, action, fields = {}, sdkRequest, readTimeoutMs) {
       typeof fields.pipelineId === 'string' && /^[a-zA-Z0-9._:-]{1,200}$/.test(fields.pipelineId) &&
       typeof fields.requestId === 'string' && /^[a-f0-9-]{36}$/.test(fields.requestId)))
     throw Error('Provide an enrolled device, its employee, a pipeline ID and a request ID.');
-  if ((chatEvents || chatHistory || remoteChatHistory) && ![fields.sessionId,fields.employeeId].every(value =>
+  if ((chatEvents || chatHistory || remoteChatHistory || (remoteChatRead && fields.action === 'get')) && ![fields.sessionId,fields.employeeId].every(value =>
     typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/.test(value)))
     throw Error('Provide exact chat and employee IDs.');
-  if (remoteChatHistory && (typeof fields.deviceId !== 'string' || !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(fields.deviceId)))
+  if (remoteChatRead && (typeof fields.employeeId !== 'string' ||
+      !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/.test(fields.employeeId))) throw Error('Provide an exact employee ID.');
+  if ((remoteChatRead || remoteChatHistory) && (typeof fields.deviceId !== 'string' || !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(fields.deviceId)))
     throw Error('Provide an enrolled chat device ID.');
   if (sdkRequest && !(sdkRequest.method === 'GET' && sdkRequest.path === '/agents' ||
       sdkRequest.method === 'POST' && (sdkRequest.path === '/chats/init' || /^\/chats\/[A-Za-z0-9._-]+\/pending-message$/.test(sdkRequest.path) || /^\/agents\/[A-Za-z0-9._-]+\/tools\/execute$/.test(sdkRequest.path))))
@@ -43,7 +50,7 @@ function control(configPath, action, fields = {}, sdkRequest, readTimeoutMs) {
   }
   // The HTTP SDK route binds the authenticated native operator to the installed
   // employee. Generic socket tool dispatch has no operator receipt.
-  if (chatEvents || chatInventory || chatHistory || remoteChatHistory || remotePipelineRead || (action === 'sdk-request' && sdkRequest?.path.endsWith('/tools/execute') &&
+  if (chatEvents || chatInventory || chatHistory || remoteChatHistory || remoteChatRead || remotePipelineRead || (action === 'sdk-request' && sdkRequest?.path.endsWith('/tools/execute') &&
       sdkRequest.body?.params?.arguments?.__userInitiated === true)) {
     const endpoint = new URL(config.httpBaseUrl);
     if (!['http:', 'https:'].includes(endpoint.protocol) ||
@@ -68,6 +75,18 @@ function control(configPath, action, fields = {}, sdkRequest, readTimeoutMs) {
       else if (fields.messageOffset !== undefined) query.messageOffset = String(fields.messageOffset);
       body = {target_device_id:fields.deviceId,operation:{operationId:'getChat',
         pathParams:{sessionId:fields.sessionId},query,stream:false}};
+    } else if (remoteChatRead) {
+      url = new URL('/system/native-workspace/request', endpoint);
+      const args = fields.action === 'list' ? {action:'list',limit:fields.limit} : {
+        action:'get',session_id:fields.sessionId,include_tool_executions:false,include_full_tool_data:false,
+        message_limit:fields.limit,message_cursor:fields.messageCursor,message_offset:fields.messageOffset,
+      };
+      body = {target_device_id:fields.deviceId, operation:{operationId:'executeAgentTool',
+        pathParams:{employeeId:fields.employeeId},query:{},stream:false,
+        body:{jsonrpc:'2.0',id:fields.requestId,method:'tools/call',
+          params:{name:'p1_chat',arguments:{...args,employee_id:fields.employeeId,
+            x_aglit_ai_tool_reason:'CLI chats '+fields.action,x_aglit_ai_risk_score:1,__userInitiated:true}},
+          _meta:{source:'user',stream:false,sessionId:'hidden',conversationSessionId:'hidden',cliOwnerChatRead:true}}}};
     } else if (remotePipelineRead) {
       url = new URL('/system/native-workspace/request', endpoint);
       body = {target_device_id:fields.deviceId,operation:{operationId:'executeAgentTool',pathParams:{employeeId:fields.employeeId},query:{},stream:false,
@@ -91,7 +110,7 @@ function control(configPath, action, fields = {}, sdkRequest, readTimeoutMs) {
     return new Promise((resolve, reject) => {
       const req = transport.request(url, {
         method: chatHistory ? 'GET' : 'POST',
-        signal: chatHistory || remoteChatHistory || remotePipelineRead ? fields.signal : sdkRequest.signal,
+        signal: chatHistory || remoteChatHistory || remoteChatRead || remotePipelineRead ? fields.signal : sdkRequest.signal,
         headers: {'content-type': 'application/json', 'x-aglit-sdk-authorization': config.token},
       }, res => {
         const chunks = [];
@@ -104,7 +123,7 @@ function control(configPath, action, fields = {}, sdkRequest, readTimeoutMs) {
         });
         res.on('end', () => {
           const status = res.statusCode;
-          if (remoteChatHistory && [404, 405, 501].includes(status)) {
+          if ((remoteChatHistory || remoteChatRead) && [404, 405, 501].includes(status)) {
             reject(Object.assign(Error('Native workspace request unavailable'), {status,nativeWorkspaceUnavailable:true}));
             return;
           }
@@ -112,7 +131,7 @@ function control(configPath, action, fields = {}, sdkRequest, readTimeoutMs) {
           try {
             const result = JSON.parse(Buffer.concat(chunks).toString('utf8'));
             if (rejected) {
-              const reason = (remoteChatHistory || remotePipelineRead) && result?.reason;
+              const reason = (remoteChatHistory || remoteChatRead || remotePipelineRead) && result?.reason;
               throw Error(result?.error?.message || result?.message ||
                 'Native operator request rejected (HTTP '+status+(reason ? ': '+reason : '')+').');
             }
@@ -124,7 +143,7 @@ function control(configPath, action, fields = {}, sdkRequest, readTimeoutMs) {
               resolve(JSON.parse(Buffer.from(result.bodyBase64,'base64').toString('utf8')));
               return;
             }
-            if (remoteChatHistory) {
+            if (remoteChatHistory || remoteChatRead) {
               if (!Number.isInteger(result?.status) || typeof result.bodyBase64 !== 'string')
                 throw Error('Invalid private chat response.');
               if (result.status < 200 || result.status >= 300)

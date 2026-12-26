@@ -101,6 +101,9 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
       await scope?.assertCurrent();
       return res.json({
         success: true,
+        // A CLI can update before its runtime. Advertise employee routing on
+        // the directory response it already reads before choosing a transport.
+        ...(!scope ? { supportsOwnerChatRead: true } : {}),
         installedEmployeeId: scope?.employeeId ?? (await employeeManagementService.getInstalledEmployee()).id,
         agents: agents.map(serializeAgentMetadata),
       });

@@ -636,11 +636,16 @@ async function managementCommand(configPath, control, command, argument, values,
       }
       return {forwarded:true};
     };
-    if (target !== employee && !remoteGet) return forwardRemoteChat();
-    // Choose the signed owner transport before reading history on a controller.
-    // Never switch transports in response to a private chat authorization denial.
-    if (remoteGet && (await control('status')).remoteControlEnabled === false)
+    const remoteList = command === 'chats-list' && target !== employee;
+    if (target !== employee && !remoteGet && (!remoteList || !directory.supportsOwnerChatRead))
       return forwardRemoteChat();
+    // Read on the enrolled peer directly. SSH remains the single dispatch path
+    // for writes. Never retry a rejected read on another transport.
+    const ownerRead = async (deviceId, action, limit, signal, page) => {
+      const requestId = require('node:crypto').randomUUID();
+      return unwrap(await control('remote-chat-read',{deviceId,employeeId:target,requestId,action,limit,signal,
+        sessionId:argument,messageCursor:page?.message_cursor,messageOffset:page?.message_offset}),requestId);
+    };
     if (command === 'chats-wait') return values.any
       ? require('./chat-attention-wait.cjs').waitForAnyChat(configPath,request,employee,Number(values.timeout ?? 300),callInstalledTool)
       : waitForChat(configPath,request,employee,argument,Number(values.timeout ?? 300));
@@ -684,6 +689,8 @@ async function managementCommand(configPath, control, command, argument, values,
       const validDeviceId = typeof known === 'string' && /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(known);
       let remoteDevice = remoteGet ? (validDeviceId ? known : await resolveEmployeeDevice(call,configPath,target)) : undefined;
       let refreshedRemoteDevice = false;
+      const ownerHistory = remoteGet && (await control('status')).remoteControlEnabled === false;
+      if (ownerHistory && !directory.supportsOwnerChatRead) return forwardRemoteChat();
       let compact = remoteGet;
       // Bound history traversal even when many pages contain no visible assistant reply.
       const signal = AbortSignal.timeout(30000), maxPages = 20;
@@ -696,7 +703,8 @@ async function managementCommand(configPath, control, command, argument, values,
         }
         let page;
         try {
-          const result = compact ? await require('./control.cjs').control(configPath,remoteGet ? 'remote-chat-history' : 'chat-history',{
+          const result = ownerHistory ? await ownerRead(remoteDevice,'get',query.message_limit,signal,query)
+            : compact ? await require('./control.cjs').control(configPath,remoteGet ? 'remote-chat-history' : 'chat-history',{
             sessionId:argument,employeeId:target,deviceId:remoteDevice,messageLimit:query.message_limit,
             messageCursor:query.message_cursor,messageOffset:query.message_offset,signal,
           }) : await read(query);
@@ -764,7 +772,22 @@ async function managementCommand(configPath, control, command, argument, values,
         history:{truncated,reason:truncationReason,pagesRead,requestedAssistantReplies:count}};
     }
     if (!sending) {
-      const result = await call('p1_chat',{action:'list',employee_id:employee,limit:Number(values.limit ?? 20)});
+      const limit = Number(values.limit ?? 20);
+      let result;
+      if (remoteList) {
+        const known = readKnownEmployees(configPath)[target]?.deviceId;
+        const device = known || await resolveEmployeeDevice(call,configPath,target);
+        try {
+          result = await ownerRead(device,'list',limit,AbortSignal.timeout(30000));
+        } catch (error) {
+          if (error.nativeWorkspaceUnavailable) return forwardRemoteChat();
+          if (!known || error.status !== 404) throw error;
+          const refreshed = await resolveEmployeeDevice(call,configPath,target);
+          if (refreshed === device) throw error;
+          result = await ownerRead(refreshed,'list',limit,AbortSignal.timeout(30000));
+        }
+        if (!Array.isArray(result?.summaries)) throw Error('Invalid employee chat list.');
+      } else result = await call('p1_chat',{action:'list',employee_id:employee,limit});
       const summaries = [];
       for (const row of result.summaries ?? []) {
         // Each row carries its own latest error. Never read chats one by one here:
