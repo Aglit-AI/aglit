@@ -42,10 +42,14 @@ const NATIVE_READ_REPLACED_ACTIONS: Readonly<Record<string, ReadonlySet<string>>
 const NATIVE_READ_NOTE = 'Read text files with the native shell (one direct rg, cat, head, tail, sed -n, wc, ls, nl or du command; ' +
   'no pipes, redirects or chaining; set workdir instead of cd) and images with view_image. ' +
   'Use p1_file view for PDFs and other documents, and Aglit tools for every write or other command.';
-// Rarely used tools (near-zero calls across recent Staging sessions). Codex keeps them
+// Specialized tools are discoverable on demand. Codex keeps them
 // callable and in ALL_TOOLS but leaves their declarations out of every request.
 const DEFERRED_TOOL_IDS: ReadonlySet<string> = new Set([
   'p1_avatar', 'p1_camera', 'p1_pdf', 'p1_vm', 'p1_remote', 'p1_memory', 'p1_passwords',
+]);
+// Keep task coordination and pipeline schemas inline for admitted workflows.
+const CHAT_DEFERRED_TOOL_IDS = new Set([
+  'p1_livestream', 'p1_pipeline', 'p1_employee', 'p1_chat',
 ]);
 
 export async function createCodexRuntimeTools(employeeId: string, sessionId: string, taskRunIdentity?: Readonly<{taskId:string;runId:string;ownerId:string}>,
@@ -79,7 +83,8 @@ export async function createCodexRuntimeTools(employeeId: string, sessionId: str
     .filter(tool => visible.has(tool.id) && tool.inputSchema);
   // Deferred tools need p1_system to look up their arguments.
   const deferred = visible.has('p1_system')
-    ? tools.filter(tool => DEFERRED_TOOL_IDS.has(tool.id)).map(tool => tool.id)
+    ? tools.filter(tool => DEFERRED_TOOL_IDS.has(tool.id) ||
+        (!taskBinding && CHAT_DEFERRED_TOOL_IDS.has(tool.id))).map(tool => tool.id)
     : [];
   const deferredNote = deferred.length
     ? ` Also callable but not declared: ${deferred.join(', ')}; get arguments first with p1_system action="view_action_input_schema" tool_name and tool_action.`

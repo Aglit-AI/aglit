@@ -158,8 +158,11 @@ export class PipelineTool extends BaseTool {
         case 'list': {
           const selection = projectId && projectRepositoryKey ? { projectId, repositoryKey: projectRepositoryKey } : undefined;
           const { repositories } = await service.listRepositories(selection);
+          const listing = await service.listPipelines(canManage ? { deviceId, ownerId: owner.ownerId } : undefined, selection);
+          // A large listing can be truncated in the model context. Keep the scoped count up front.
           result = {
-            ...await service.listPipelines(canManage ? { deviceId, ownerId: owner.ownerId } : undefined, selection),
+            pipelineCount: listing.pipelines.length,
+            ...listing,
             repositories,
             ...(projectId ? { projectId, canRegisterProject: projectSource && canManage } : {}), deviceId, permissions,
           };
