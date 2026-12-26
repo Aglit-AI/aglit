@@ -119,6 +119,10 @@ export class ViewTerminalTool {
     if (args?.windowId && !args.windowId.trim()) {
       throw new Error('windowId cannot be empty.');
     }
+    if (args.lastLines !== undefined &&
+        (!Number.isInteger(args.lastLines) || args.lastLines < 1 || args.lastLines > 50)) {
+      throw new Error('lastLines must be an integer from 1 to 50.');
+    }
     if (args?.listSessions !== undefined && typeof args.listSessions !== 'boolean') {
       throw new Error('listSessions must be a boolean when provided.');
     }
@@ -259,7 +263,8 @@ Use \`p1_terminal\` with \`{"action":"list"}\` to list terminal window IDs for t
           resolvedSessionId,
           windowId,
           reason,
-          context
+          context,
+          args.lastLines
         );
       }
 
@@ -278,7 +283,8 @@ Use \`p1_terminal\` with \`{"action":"list"}\` to list terminal window IDs for t
         resolvedSessionId,
         windowId,
         reason,
-        context
+        context,
+        args.lastLines
       );
       const note = describeViewWait(outcome, waitedMs, waitFor);
       const first = result.content?.[0];
@@ -434,7 +440,8 @@ Use \`p1_terminal\` with \`{"action":"view","windowId":"<terminal-id>"}\` to pul
     sessionId: string,
     windowId: string,
     reason: string,
-    context?: ToolExecutionContext
+    context?: ToolExecutionContext,
+    lastLines?: number
   ): Promise<CallToolResult> {
     if (!session.headless) {
       const baseResult: CallToolResult = {
@@ -496,6 +503,46 @@ The headless stream remains the source of truth. Please recreate the session wit
         return '';
       }
     };
+
+    // Read newest output first. A bounded preview must neither consume
+    // unread events nor replace the full view's replay buffer.
+    if (lastLines !== undefined) {
+      const lines: string[] = [];
+      const collect = (text: string) => {
+        const chunk = text.trimEnd().split(/\r?\n/);
+        for (let i = chunk.length - 1; i >= 0 && lines.length < lastLines; i--) {
+          if (chunk[i].trim()) lines.push(chunk[i]);
+        }
+      };
+      for (let i = events.length - 1; i >= 0 && lines.length < lastLines; i--) {
+        const event = events[i];
+        if (event.type !== 'prompt' && event.type !== 'command_input') {
+          collect(formatTerminalEvent(event) ?? '');
+        }
+      }
+      if (!events.length) {
+        for (let i = history.length - 1; i >= 0 && lines.length < lastLines; i--) {
+          collect(history[i].output ?? '');
+        }
+        if (!history.length) collect(sanitizeTerminalPreview(await loadBacklogSnapshot()));
+      }
+      const preview = trimTerminalTextForModel(lines.reverse().join('\n'));
+      const state = {
+        sessionId, windowId, workingDirectory: session.workingDirectory,
+        processStatus: session.activeCommandEntryId ? 'running' : 'idle',
+        isProcessRunning: !!session.activeCommandEntryId,
+        alternateScreenActive: session.alternateScreenActive,
+        output: preview.text, outputTruncatedForChat: preview.truncated,
+        originalOutputLength: preview.originalLength,
+      };
+      return this.finalizeTerminalResult({
+        content: [{ type: 'text', text: formatTerminalViewForModel(state, 'Recent output (may include earlier commands).') }],
+        isError: false,
+        _meta: { toolName: 'terminal_session', sessionId, windowId, headless: true,
+          processStatus: state.processStatus, isProcessRunning: state.isProcessRunning,
+          delta: false, result: state },
+      }, sessionId, windowId, session.employeeId, reason, context);
+    }
 
     const isFirstView =
       (session.lastDeliveredEventIndex ?? 0) === 0 &&

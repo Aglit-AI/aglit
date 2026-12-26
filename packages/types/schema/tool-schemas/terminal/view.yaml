@@ -7,6 +7,11 @@ $defs:
         const: view
       windowId:
         type: string
+      lastLines:
+        type: integer
+        minimum: 1
+        maximum: 50
+        description: Return the last N nonempty output lines from terminal history, excluding recognized prompts and input, without advancing the incremental read cursor.
       wait_seconds:
         type: integer
         minimum: 1

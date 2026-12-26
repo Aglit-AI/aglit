@@ -2025,6 +2025,7 @@ export class TerminalService {
     try {
       const pty = this.ensurePty(session);
       if (pty) {
+        const firstWindowsCommand = process.platform === 'win32' && session.commandHistory.length === 0;
         const previousLength = session.ptyBacklog.length;
         const shouldRecordCommand = waitForOutput || input.includes('\n') || input.includes('\r');
         if (shouldRecordCommand) {
@@ -2048,7 +2049,9 @@ export class TerminalService {
         // submitted command a bounded chance to finish, returning immediately
         // on its own completion. Interactive input retains its snapshot delay.
         if (waitForOutput && entry && options?.clearPendingLine) {
-          const deadline = performance.now() + 2500;
+          // A new PowerShell session also loads the prompt hooks. Give its
+          // first command time to report an exit before requiring another turn.
+          const deadline = performance.now() + (firstWindowsCommand ? 5000 : 2500);
           while (session.activeCommandEntryId === entry.id &&
                  this.sessions.get(windowId) === session && performance.now() < deadline) {
             await new Promise(resolve => setTimeout(resolve, 25));

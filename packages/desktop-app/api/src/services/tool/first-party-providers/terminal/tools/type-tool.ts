@@ -462,7 +462,7 @@ Use \`p1_terminal\` with \`{"action":"view","windowId":"${resolvedTerminalId}"}\
           ? `\nCommand Status: completed${commandExitCode !== null ? ` (exit ${commandExitCode})` : ''}`
           : '';
       const outputHint = isProcessRunning
-        ? 'Live output continues in the terminal stream. Use `p1_terminal` with `{"action":"list"}` if you need the latest buffer.'
+        ? 'To wait for output, use p1_terminal with ' + JSON.stringify({ action: 'view', windowId: resolvedTerminalId, wait_seconds: 30 }) + '.'
         : 'The submitted command has returned to the terminal prompt.';
       const message = `**Input Sent to Terminal**
 

@@ -124,9 +124,21 @@ let browserWakeFailedAt = 0;
  * stays disconnected. Start the registered extension and wait for its host
  * rather than fail the browser call. Calls share one attempt. */
 /** One verified read with no wake: status probes must not open Chrome pages. */
-export function readRegisteredBrowserConnection(): Promise<Connection> {
+export async function readRegisteredBrowserConnection(): Promise<Connection> {
+  const profile = PathManager.getUserDataPath();
+  if (process.platform === 'win32') {
+    // Chrome writes the record last. When disconnected, even a directory
+    // check launches PowerShell and compiles C# on every tray refresh.
+    // Only short-circuit absence. Never accept a connection on metadata.
+    try { await fs.promises.lstat(connectionRecord(profile)); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      verifiedConnection = undefined;
+      throw new Error('Aglit browser extension is not connected.');
+    }
+  }
   const { host, resources } = browserExtensionRuntime();
-  return readBrowserConnection(host, resources, PathManager.getUserDataPath(), true);
+  return readBrowserConnection(host, resources, profile, true);
 }
 
 export async function resolveBrowserConnection(): Promise<Connection> {
