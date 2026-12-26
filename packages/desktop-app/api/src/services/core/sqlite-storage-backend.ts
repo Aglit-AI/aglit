@@ -63,6 +63,8 @@ type WorkerResponse = {
   id?: number;
   ready?: boolean;
   needsLegacyImport?: boolean;
+  workerReceivedAt?: number;
+  workerSentAt?: number;
   result?: unknown;
   error?: string;
 };
@@ -643,11 +645,18 @@ export class SqliteStorageBackend {
     this.pending.delete(response.id);
     const durationMs = performance.now() - request.startedAt;
     if (durationMs >= 100) {
+      // Worker time includes its internal queue. Delivery includes main-thread stalls.
+      const { workerReceivedAt, workerSentAt } = response;
+      const timing = workerReceivedAt !== undefined && workerSentAt !== undefined
+        ? ', beforeWorkerMs=' + (workerReceivedAt - request.startedAt).toFixed(1) +
+          ', workerMs=' + (workerSentAt - workerReceivedAt).toFixed(1) +
+          ', deliveryMs=' + (request.startedAt + durationMs - workerSentAt).toFixed(1)
+        : '';
       // Namespace-less operations (task-runtime, model-connections) name their action;
       // labelling them all "health" hid which query was slow.
       const action = typeof request.message.action === 'string' ? request.message.action : '';
       console.warn(
-        `[SqliteStorageBackend] Slow ${request.operation} for ${request.namespace || action || 'health'}: ${durationMs.toFixed(1)}ms (pending=${this.pending.size})`
+        `[SqliteStorageBackend] Slow ${request.operation} for ${request.namespace || action || 'health'}: ${durationMs.toFixed(1)}ms (pending=${this.pending.size}${timing})`
       );
     }
     request.flight?.finish(response.error ? 'error' : 'ok', response.result, this.pending.size);

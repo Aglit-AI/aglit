@@ -792,7 +792,7 @@ function buildSystemPromptWithAssetsInternal(
   // Opening a terminal changes session data, not the resident's tool policy.
   // Preserve the original cold prompt, including the exact active hint.
   const terminalPart = parts.length;
-  if (ambient && process.platform === 'darwin' && !voiceMode && hasP1TerminalTool &&
+  if (ambient && (process.platform === 'darwin' || process.platform === 'win32') && !voiceMode && hasP1TerminalTool &&
       typeof terminalSessionActive === 'boolean') {
     ambient.terminalSessionActive = terminalSessionActive;
     parts.push('For an active interactive terminal, use p1_terminal (type/view) when needed. Use list to find session terminal window IDs.');

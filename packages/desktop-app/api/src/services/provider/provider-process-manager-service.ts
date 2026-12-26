@@ -45,7 +45,7 @@ interface SpawnInvocationOptions {
 }
 
 interface ResidentCodexOwner {
-  employeeId: string; fingerprint: string; handle: CodexNativeInvocationHandle;
+  employeeId: string; fingerprint: string; launchParts: Map<string, string>; handle: CodexNativeInvocationHandle;
   adopting?: boolean; retiring?: Promise<void>; threadId?: string;
   startedNewThread: boolean;
 }
@@ -204,6 +204,7 @@ export class ProviderProcessManagerService {
             (env.AGLIT_MODEL_CONNECTION_ID === 'local:aglit-account-pool' ||
               /^local:team-pool:[a-f0-9]{32}$/.test(env.AGLIT_MODEL_CONNECTION_ID ?? ''))
             ? { managedImageModel: options.codexNative.input.turnModel?.model, managedImageConnection: env.AGLIT_MODEL_CONNECTION_ID } : {}) }));
+      const guardStart = Date.now();
       const nativeOptions: CodexNativeInvocationOptions = {
         command, args, cwd, displayCommand, cleanupFn, terminateFn,
         env: { HOME: process.env.HOME ?? process.env.USERPROFILE, PATH: buildPathEnv(), ...env },
@@ -211,6 +212,11 @@ export class ProviderProcessManagerService {
         tools: runtimeTools,
         guard: createCodexNativeGuard(env, fs.realpathSync(PathManager.getNodeExecutablePath())),
       };
+      const report = (stage: string, elapsed: number, detail?: string) => {
+        try { options.codexNative.onProtocolTiming?.(stage, elapsed, detail); }
+        catch { /* Timing observation cannot change the launch. */ }
+      };
+      report('native-guard', Date.now() - guardStart);
       if (!options.codexNative.resident) {
         const previousKey = env.CODEX_HOME ? path.resolve(env.CODEX_HOME) : null;
         const previous = previousKey ? this.residentCodex.get(previousKey) : undefined;
@@ -223,13 +229,20 @@ export class ProviderProcessManagerService {
       // A fresh caller resolves this tuple before the original per-chat process is selected.
       const home = env.CODEX_HOME;
       if (!home) throw new Error('Resident Codex requires its original scoped home');
+      // Keep only digests for diagnostics. Never log settings, paths or environment values.
+      const launchParts = new Map<string, string>();
       const fingerprintForLaunch = () => {
+        const started = Date.now();
         const digest = createHash('sha256');
-        digest.update(JSON.stringify({command, args, cwd, employeeId: options.codexNative.employeeId,
+        const settings = {command, args, cwd, employeeId: options.codexNative.employeeId,
           sessionId: options.codexNative.sessionId, taskRunIdentity: nativeOptions.tools.nativeTaskBinding, guard: nativeOptions.guard,
           tools: nativeOptions.tools.definitions, managedImageModel: nativeOptions.tools.managedImageModel,
           developerInstructions: options.codexNative.input.developerInstructions,
-          env: Object.entries(nativeOptions.env).sort(([a], [b]) => a.localeCompare(b))}));
+          env: Object.entries(nativeOptions.env).sort(([a], [b]) => a.localeCompare(b))};
+        digest.update(JSON.stringify(settings));
+        for (const [key, value] of Object.entries(settings)) {
+          launchParts.set(key, createHash('sha256').update(JSON.stringify(value) ?? 'undefined').digest('hex'));
+        }
         for (const name of ['config.toml', 'hooks.json', 'native-plugin.json', 'mcp-only-guard.cjs',
           'native-lifecycle.cjs', 'pending-native-mcp-stop.cjs', 'hooks/native-read-guard.cjs']) {
           const file = path.join(home, name); digest.update(name);
@@ -248,11 +261,14 @@ export class ProviderProcessManagerService {
                 throw new Error('Resident configuration changed during admission');
             } finally { fs.closeSync(descriptor); }
             digest.update(content);
+            launchParts.set(name, createHash('sha256').update(content).digest('hex'));
           } catch (error) {
             if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || name === 'config.toml') throw error;
             digest.update('absent');
+            launchParts.set(name, 'absent');
           }
         }
+        report('resident-fingerprint', Date.now() - started);
         return digest.digest('hex');
       };
       const key = path.resolve(home);
@@ -292,6 +308,10 @@ export class ProviderProcessManagerService {
             }
           }
           const stale = previous;
+          const reasons = [...launchParts.keys()].filter(key => launchParts.get(key) !== stale.launchParts.get(key));
+          if (stale.employeeId !== options.codexNative.employeeId) reasons.push('employee');
+          if (stale.threadId !== options.codexNative.input.resumeSessionId) reasons.push('thread');
+          report('resident-miss', 0, reasons.join(',') || 'unavailable');
           await timed('previous-process-close', () => this.retireResident(key, stale));
         }
       } finally { if (previous) previous.adopting = false; }
@@ -317,7 +337,7 @@ export class ProviderProcessManagerService {
       catch (error) { release(); throw error; }
       nativePid = handle.pid;
       this.residentCodex.set(key, {
-        employeeId: options.codexNative.employeeId, fingerprint, handle,
+        employeeId: options.codexNative.employeeId, fingerprint, launchParts, handle,
         startedNewThread: !options.codexNative.input.resumeSessionId,
       });
 
