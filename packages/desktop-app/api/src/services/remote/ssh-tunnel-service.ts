@@ -18,7 +18,6 @@ import { RemoteSessionService } from './remote-session-service';
 import { readRemoteDeviceIdentity } from './remote-device-identity';
 import { SshTunnelStreams, createPrivateSshSession, createSshKey, privateSshDirectory, readSshPublicKey, sshHostingSupported } from './ssh-tunnel-stream';
 import { getPublicApiBaseUrl, getAppBaseUrl } from '../../config/remote-config';
-import { createDesktopPublicApiClient, createBearerAuthHeaders } from '../../utils/public-api-client';
 import { describeSshAccess } from '@aglit-ai/runtime-api/provider/ssh-access';
 
 type Outgoing = {
@@ -153,24 +152,12 @@ export class SshTunnelService {
     try { owner = await this.owner(); }
     catch (error) { if (expectedEmail) throw error; return describeSshAccess(); }
     if (expectedEmail && owner.email !== expectedEmail) throw Error('SSH owner required');
-    const client = createDesktopPublicApiClient();
-    const response = await fetch(client.resolveUrl('/users/me/devices', { view: 'enrollment' }), {
-      headers: createBearerAuthHeaders(owner.token), redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(5000),
-    });
-    if (!response.ok) {
-      await response.body?.cancel();
-      throw Error(`SSH account inventory unavailable (HTTP ${response.status})`);
-    }
-    const reader = response.body?.getReader(); if (!reader) throw Error('Missing SSH account inventory');
-    const chunks: Uint8Array[] = []; let size = 0;
-    try { for (;;) { const item = await reader.read(); if (item.done) break;
-      size += item.value.byteLength; if (size > 4 * 1024 * 1024) throw Error('SSH inventory too large'); chunks.push(item.value); }
-    } finally { await reader.cancel().catch(() => undefined); reader.releaseLock(); }
-    const data = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    // Discovery is routing metadata. Reuse the same revision-aware inventory
+    // as the tunnel's registration checks instead of polling once per command.
+    const devices = await readEnrolledAccountDevices(this.storage, undefined, { view: 'enrollment' });
     const current = await this.owner();
     if (current.ownerId !== owner.ownerId || current.sessionId !== owner.sessionId || current.email !== owner.email) throw Error('SSH account changed');
-    if (!Array.isArray(data.devices)) throw Error('Invalid SSH inventory');
-    return describeSshAccess(data.devices);
+    return describeSshAccess(devices);
   }
   async assertIncoming(email: string, token: string, expectedSession?: string, projectOnly = false) {
     const owner = await this.owner(projectOnly);

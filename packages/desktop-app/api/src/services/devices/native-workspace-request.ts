@@ -50,9 +50,23 @@ export async function requestNativeWorkspace(storage: FileStorageManager, input:
   const peer = devices.find(device => device.deviceId === target);
   if (!peer || typeof peer.publicKeyFingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(peer.publicKeyFingerprint))
     throw Error('Enrolled peer identity required');
+  // The signed employee tool route requires the path and query employee to
+  // agree. Derive both from the same validated operation, never a caller URL.
+  const op = operation as { operationId: string; pathParams: Record<string,string> };
+  const rpc = request.body as { _meta?: { cliOwnerChatRead?: boolean }; method?: string; params?: { name?: string;
+    arguments?: { action?: string; employee_id?: string } } } | undefined;
+  const args = rpc?.params?.arguments;
+  const chatRead = op.operationId === 'executeAgentTool' && !request.stream &&
+    rpc?._meta?.cliOwnerChatRead === true && rpc.method === 'tools/call' && rpc.params?.name === 'p1_chat' &&
+    (args?.action === 'list' || args?.action === 'get');
+  const employeeId = op.pathParams.employeeId;
+  if (chatRead && (!employeeId || employeeId !== args?.employee_id || peer.owned !== true ||
+      !peer.employeeTeam?.id || !devices.some(local => local.deviceId === originalDevice &&
+        local.owned === true && local.employeeTeam?.id === peer.employeeTeam?.id)))
+    throw Error('An enrolled employee on an owned team computer is required');
   return requestPrivateDevice({
     ...privateAccountDeviceChannel(storage, { device_id: target, identity_fingerprint: peer.publicKeyFingerprint },
-      undefined, undefined, devices),
+      chatRead ? { employeeId } : undefined, undefined, devices),
     identity: async () => {
       const owner = await currentModelOwner(storage);
       if (owner.ownerId !== originalOwner.ownerId || owner.sessionId !== originalOwner.sessionId || owner.email !== originalOwner.email)
