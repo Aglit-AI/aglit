@@ -25,7 +25,7 @@ import { getAgentSessionPath } from '@aglit-ai/runtime-api/node/conversations/se
 import { perfLog } from '../../utils/perf-log';
 import { normalizeCodexCompatibleModel } from '../provider/codex-model-compat';
 import { hasCustomerModelCatalog, readCustomerModelCatalog } from '../provider/customer-model-catalog';
-import { discoverExplicitModelRoute, getModelProxyAvailabilityHint, hasUserModelConnectionBroker, prepareSelectedUserModelConnection, resolveUserModelConnection } from '../provider/model-connection-broker';
+import { discoverExplicitModelRoute, getModelProxyAvailabilityHint, hasUserModelConnectionBroker, isTeamPoolConnectionId, prepareSelectedUserModelConnection, resolveUserModelConnection } from '../provider/model-connection-broker';
 import { AGLIT_ACCOUNT_POOL_CONNECTION_ID } from '../provider/aglit-account-pool-connection';
 import { resolveProjectDirectory } from './project-directory';
 import { findSyncedProjectForDirectory, type ReassignmentProject } from '../devices/task-reassignment-project';
@@ -334,7 +334,7 @@ export async function initializeAgentSession(
         const useModelProxy = deviceSettings?.useModelProxy ?? true;
         const endpointId = deviceSettings?.chatEndpointId;
         const scopedCodex = provider && normalizedProvider === 'codex' && useModelProxy &&
-          (!endpointId || endpointId === AGLIT_ACCOUNT_POOL_CONNECTION_ID ||
+          (!endpointId || endpointId === AGLIT_ACCOUNT_POOL_CONNECTION_ID || isTeamPoolConnectionId(endpointId) ||
             /^(?:account:[a-f0-9]{64}|local:codex(?::[a-f0-9]{24})?)$/.test(endpointId));
         await prepareSelectedUserModelConnection(storageManager, scopedCodex ? 'codex' : undefined);
         if (hasUserModelConnectionBroker()) {

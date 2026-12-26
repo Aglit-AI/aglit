@@ -14,7 +14,7 @@ import { hasSourceDevelopmentModelCatalog } from '../../../source-development-mo
 import { codexCompactionEvents, codexCompactionHandoff, codexCompactionSummaryRequest, isCodexRemoteCompaction, readCodexCompactionSummary, recoverCodexCompactionInput, restoreCodexCompactionInput } from './codex-compaction-compat';
 
 const state = globalThis as typeof globalThis & { __aglitMatchesOriginalCodex?: (ownerId: string, sessionId: string, id: string) => boolean; __aglitPrepareUserModelConnections?: (hint?: 'codex') => Promise<void>; __aglitUserModelBrokerPreparationV1?: Promise<void>; __aglitUserModelBrokerV1?: { ownerId: string; sessionId: string; rejectedModels: Map<string, number>; close(): Promise<void> } };
-const isTeamPoolConnectionId = (value: unknown): value is string => typeof value === 'string' && /^local:team-pool:[a-f0-9]{32}$/.test(value);
+export const isTeamPoolConnectionId = (value: unknown): value is string => typeof value === 'string' && /^local:team-pool:[a-f0-9]{32}$/.test(value);
 const poolRouteUnavailable = (connectionId: string) => `Model Account Pool (${connectionId}) has no verified route for the requested model.`;
 const unavailableAccount = (message: string, connectionId?: string) => Object.assign(
   Error(message + (isTeamPoolConnectionId(connectionId) ? '\n\n' + poolRouteUnavailable(connectionId) : '')),

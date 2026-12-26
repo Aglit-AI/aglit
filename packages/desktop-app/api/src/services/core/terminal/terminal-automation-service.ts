@@ -114,7 +114,7 @@ export interface TerminalSession {
   networkAccess?: 'proxy' | 'host' | 'none';
   /** True after the currently attached PTY has emitted its first non-empty chunk. */
   initialPtyOutputSeen?: boolean;
-  zshPromptMarkerSeen?: boolean;
+  expectZshCommandMarker?: boolean;
   pendingZshCommandMarker?: string;
   workingDirectory: string;
   executionMode: 'unrestricted';
@@ -916,6 +916,8 @@ export class TerminalService {
         shellArgs,
         envOverrides: {
           ZDOTDIR: bootstrapRoot,
+          // Interactive updater prompts can consume the first command's input.
+          DISABLE_AUTO_UPDATE: 'true',
         },
       };
     }
@@ -2042,11 +2044,17 @@ export class TerminalService {
         }
         pty.write(input);
 
-        // Wait for output if requested
-        if (waitForOutput) {
-          // For input with carriage returns (command execution), wait longer
-          const hasCarriageReturn = input.includes('\r');
-          await new Promise(resolve => setTimeout(resolve, hasCarriageReturn ? 1000 : 400));
+        // A fresh shell can take longer than a second to start. Give a
+        // submitted command a bounded chance to finish, returning immediately
+        // on its own completion. Interactive input retains its snapshot delay.
+        if (waitForOutput && entry && options?.clearPendingLine) {
+          const deadline = performance.now() + 2500;
+          while (session.activeCommandEntryId === entry.id &&
+                 this.sessions.get(windowId) === session && performance.now() < deadline) {
+            await new Promise(resolve => setTimeout(resolve, 25));
+          }
+        } else if (waitForOutput) {
+          await new Promise(resolve => setTimeout(resolve, input.includes('\r') ? 1000 : 400));
         }
 
         let output = '';
@@ -2305,7 +2313,7 @@ export class TerminalService {
           hasAutoRunCommand: Boolean(options?.autoRunCommand),
         });
         session.shell = shellBinary;
-        return this.attachPtyToSession(session, pty);
+        return this.attachPtyToSession(session, pty, Boolean(bootstrap) && detectTerminalShellKind(shellBinary) === 'zsh');
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         spawnErrors.push(`${shellBinary}: ${message}`);
@@ -2322,11 +2330,13 @@ export class TerminalService {
 
 
 
-  private attachPtyToSession(session: TerminalSession, pty: PtyProcess): PtyProcess {
+  private attachPtyToSession(session: TerminalSession, pty: PtyProcess, expectZshCommandMarker: boolean): PtyProcess {
     session.isActive = true;
     session.pty = pty;
     session.initialPtyOutputSeen = false;
-    session.zshPromptMarkerSeen = false;
+    // A command can arrive before the first prompt. Ignore startup chatter
+    // and the shell's initial exit marker until our preexec hook fires.
+    session.expectZshCommandMarker = expectZshCommandMarker;
     session.pendingZshCommandMarker = undefined;
     session.ptyBacklog = session.ptyBacklog || '';
     const hasPreviousPtyOutput = Boolean(session.rawPtyBacklog);
@@ -2858,9 +2868,9 @@ export class TerminalService {
     const isZsh = detectTerminalShellKind(session.shell ?? '') === 'zsh';
     const startMarker = '\x1b]133;C\x07';
     if (isZsh && rawChunk.includes('\x1b]133;A\x07')) {
-      session.zshPromptMarkerSeen = true;
+      session.expectZshCommandMarker = true;
     }
-    if (session.zshPromptMarkerSeen && activeCommandId && !session.activeCommandStarted) {
+    if (session.expectZshCommandMarker && activeCommandId && !session.activeCommandStarted) {
       const boundary = (session.pendingZshCommandMarker ?? '') + rawChunk;
       const markerIndex = boundary.indexOf(startMarker);
       if (markerIndex < 0) {
