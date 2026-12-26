@@ -87,12 +87,12 @@ async function privateDeviceClientGrant(deps: Parameters<typeof requestPrivateDe
 function privateDeviceClientKey(origin: URL, endpoint: Parameters<typeof requestPrivateDevice>[0]['endpoint'], hasViewerGrant: boolean) {
   return JSON.stringify([origin.origin, endpoint.device_id, endpoint.identity_fingerprint, hasViewerGrant]);
 }
-type PrivateTransferPhase = 'identity' | 'device-admission' | 'key-read' | 'enrollment' | 'bootstrap' | 'reauthorize' | 'send' | 'download' | 'decode' | 'total' | 'entered';
-let privateTimingWindow = 0, privateTimingCount = 0;
+type PrivateTransferPhase = 'identity' | 'client-selection' | 'device-admission' | 'key-read' | 'enrollment' | 'bootstrap' | 'reauthorize' | 'send' | 'download' | 'decode' | 'total' | 'entered';
+let privateTimingWindow = 0, privateTimingCount = 0, transferSequence = 0;
 const privateTimingEntered = new Set<string>();
 if (process.env.NODE_ENV === 'development' && process.env.AGLIT_DEV_SOURCE_ROOT)
   console.info('[PrivateTransferTiming]', { operation: 'module', phase: 'client-loaded', elapsedMs: 0 });
-function reportPrivateTransferPhase(operation: 'list-agents' | 'folder-exchange', phase: PrivateTransferPhase, started: number): void {
+function reportPrivateTransferPhase(operation: 'list-agents' | 'folder-exchange' | 'employee-tool', phase: PrivateTransferPhase, started: number, transfer: number): void {
   const elapsedMs = Math.round(performance.now() - started);
   if (elapsedMs < 1000 && phase !== 'entered') return;
   const now = Date.now();
@@ -100,8 +100,8 @@ function reportPrivateTransferPhase(operation: 'list-agents' | 'folder-exchange'
   if (privateTimingCount++ >= 24) return;
   if(process.env.AGLIT_DEV_USER_DATA_PATH)void appendFile(
     path.join(process.env.AGLIT_DEV_USER_DATA_PATH,'logs','perf.log'),
-    JSON.stringify({event:'DevPrivateTransferPhase',observedAt:now,operation,phase,elapsedMs})+'\n','utf8').catch(()=>{});
-  console.info('[PrivateTransferTiming]', { operation, phase, elapsedMs });
+    JSON.stringify({event:'DevPrivateTransferPhase',observedAt:now,transfer,operation,phase,elapsedMs})+'\n','utf8').catch(()=>{});
+  console.info('[PrivateTransferTiming]', { transfer, operation, phase, elapsedMs });
 }
 /** Uses the existing viewer bootstrap, device identity proof, request signing,
  * AES-GCM and response-frame decoder. No plaintext success or TOFU fallback. */
@@ -135,20 +135,24 @@ export async function requestPrivateDevice(deps: {
   } else {
     route = buildRuntimeApiPath(operation, {});
   }
-  const timing = (operation === 'listAgents' || operation === 'exchangeFolderSync') && process.env.NODE_ENV === 'development' && Boolean(process.env.AGLIT_DEV_SOURCE_ROOT);
-  const timingOperation = operation === 'listAgents' ? 'list-agents' : 'folder-exchange';
+  // Rate-limited duration records only. Correlate phases with a process-local
+  // sequence number, never a device ID, account, task, request body or URL.
+  const devTiming = process.env.NODE_ENV === 'development' && Boolean(process.env.AGLIT_DEV_SOURCE_ROOT);
+  const timing = operation === 'listAgents' || operation === 'executeAgentTool' || (operation === 'exchangeFolderSync' && devTiming);
+  const timingOperation = operation === 'listAgents' ? 'list-agents' : operation === 'executeAgentTool' ? 'employee-tool' : 'folder-exchange';
+  const transfer = timing ? ++transferSequence : 0;
   const started = timing ? performance.now() : 0;
-  if (timing && !privateTimingEntered.has(timingOperation)) {
-    privateTimingEntered.add(timingOperation); reportPrivateTransferPhase(timingOperation, 'entered', started);
+  if (timing && devTiming && !privateTimingEntered.has(timingOperation)) {
+    privateTimingEntered.add(timingOperation); reportPrivateTransferPhase(timingOperation, 'entered', started, transfer);
   }
   let phaseStarted = started, waitingPhase: PrivateTransferPhase = 'identity';
   const completePhase = (phase: PrivateTransferPhase) => {
-    if (timing) { reportPrivateTransferPhase(timingOperation, phase, phaseStarted); phaseStarted = performance.now(); }
+    if (timing) { reportPrivateTransferPhase(timingOperation, phase, phaseStarted, transfer); phaseStarted = performance.now(); }
   };
   try {
   const owner = await deps.identity(); completePhase('identity'); waitingPhase = 'device-admission';
   await deps.assertDevice(deps.endpoint.device_id); completePhase('device-admission'); waitingPhase = 'key-read';
-  const deviceIdentity = await readRemoteDeviceIdentity(PathManager.getUserDataPath()); completePhase('key-read');
+  const deviceIdentity = await readRemoteDeviceIdentity(PathManager.getUserDataPath()); completePhase('key-read'); waitingPhase = 'client-selection';
   const original = new URL(deps.origin);
   if (original.protocol !== 'https:' && !(process.env.NODE_ENV === 'development' && original.protocol === 'http:' && original.hostname === '127.0.0.1')) throw Error('Secure Aglit origin required');
   const url = (route: string) => { const result = new URL('/remote-access/api' + route, original.origin); result.searchParams.set('deviceId', deps.endpoint.device_id); return result; };
@@ -252,6 +256,7 @@ export async function requestPrivateDevice(deps: {
     /^\/chats\/[^/]+\/remote-desktop\/webrtc\/sessions\/[^/]+\/events$/.test(nativeOperation.path);
   const lifetime = isSignalingStream && signal ? signal
     : signal ? AbortSignal.any([signal, AbortSignal.timeout(300000)]) : AbortSignal.timeout(300000);
+  completePhase('client-selection');
   if (!held.auth) {
     waitingPhase = 'enrollment';
     const enrollment = recovery ? recovery.certificate ?? null : approved?.certificate ?? native?.certificate ??
@@ -501,7 +506,7 @@ export async function requestPrivateDevice(deps: {
   }
   return response;
   } finally {
-    if (timing) { reportPrivateTransferPhase(timingOperation, waitingPhase, phaseStarted); reportPrivateTransferPhase(timingOperation, 'total', started); }
+    if (timing) { reportPrivateTransferPhase(timingOperation, waitingPhase, phaseStarted, transfer); reportPrivateTransferPhase(timingOperation, 'total', started, transfer); }
   }
 }
 
