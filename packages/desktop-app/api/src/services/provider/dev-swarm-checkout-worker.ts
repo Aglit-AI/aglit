@@ -13,6 +13,11 @@ type Preview = {
 };
 
 export type CheckoutOperation = {
+  kind: 'scan';
+  root: string;
+  head: string;
+  base?: string;
+} | {
   kind: 'inspect';
   root: string;
   gitDir: string;
@@ -62,5 +67,10 @@ const advance = ({ root, ref }: Extract<CheckoutOperation, {kind: 'advance'}>): 
 
 const operation = workerData as CheckoutOperation;
 if (!parentPort) throw new Error('Dev Swarm checkout worker requires a parent');
-const result = operation.kind === 'inspect' ? projectData(operation) : advance(operation);
-parentPort.postMessage(result);
+if (operation.kind === 'scan') {
+  const { scanRange } = require('../../../../../../scripts/dev/scan-git-content.cjs');
+  scanRange(operation.root, operation.head, operation.base, 'origin');
+  parentPort.postMessage(true);
+} else {
+  parentPort.postMessage(operation.kind === 'inspect' ? projectData(operation) : advance(operation));
+}

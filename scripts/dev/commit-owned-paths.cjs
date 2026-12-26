@@ -135,6 +135,7 @@ function main() {
       scratch.run(['read-tree', tip]);
       writeIndexInfo(scratch, entries);
       const tree = scratch.text(['write-tree']);
+      require('./scan-git-content.cjs').scanTree(root, tip, tree, opts.message);
       const commit = git.text(['commit-tree', tree, '-p', tip], { input: opts.message });
       const files = git.text(['diff-tree', '--no-commit-id', '--name-status', '-r', tip, commit]);
       console.log(`Candidate ${commit.slice(0, 10)} on ${tip.slice(0, 10)}:\n${files}`);

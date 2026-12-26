@@ -43,7 +43,7 @@ function checkoutWorkerPath(): string {
 }
 
 let checkoutQueue = Promise.resolve();
-function runCheckout<T extends CheckoutInspection | CheckoutAdvance>(operation: CheckoutOperation): Promise<T> {
+function runCheckout<T extends CheckoutInspection | CheckoutAdvance | true>(operation: CheckoutOperation): Promise<T> {
   // Retire the worker after each command. One checkout job at a time keeps
   // overlapping auto-sync and manual previews from increasing memory pressure.
   const next = checkoutQueue.then(() => new Promise<T>((resolveResult, reject) => {
@@ -100,6 +100,7 @@ async function createIntegrationBranch(projectPath: string, names: { baseBranch:
   if (await tip(projectPath, `refs/remotes/origin/${names.integrationBranch}`)) return false;
   const baseTip = await tip(projectPath, `refs/remotes/origin/${names.baseBranch}`);
   if (!baseTip) return false;
+  await runCheckout({ kind: 'scan', root: projectPath, head: baseTip });
   await git(projectPath, 'push', '-q', `--force-with-lease=refs/heads/${names.integrationBranch}:`, 'origin', `${baseTip}:refs/heads/${names.integrationBranch}`);
   await git(projectPath, 'update-ref', `refs/remotes/origin/${names.integrationBranch}`, baseTip).catch(() => undefined);
   return true;
@@ -228,8 +229,10 @@ export async function syncDevSwarmCheckout(projectPath: string, expectedBaseTip?
   }
   const head = await tip(projectPath, 'HEAD');
   let pushed = false, push_error: string | undefined;
-  if (head && head !== await tip(projectPath, `refs/remotes/origin/${names.integrationBranch}`)) {
+  const upstream = await tip(projectPath, `refs/remotes/origin/${names.integrationBranch}`);
+  if (head && head !== upstream) {
     try {
+      await runCheckout({ kind: 'scan', root: projectPath, head, base: upstream ?? undefined });
       await git(projectPath, 'push', '-q', 'origin', `${head}:refs/heads/${names.integrationBranch}`);
       pushed = true;
     } catch (error) {
@@ -288,6 +291,7 @@ export async function mergeDevSwarmRange(projectPath: string, through: string, {
     // check_dev_swarm_range: the same merge and checks, never pushed.
     if (build_check.state !== 'passed' || !push) return { ...summary, pushed: false, build_check };
     try {
+      await runCheckout({ kind: 'scan', root: projectPath, head: result.commit, base: result.base_tip });
       await git(projectPath, 'push', '-q', 'origin', `${result.commit}:refs/heads/${names.baseBranch}`);
       await git(projectPath, 'update-ref', `refs/remotes/origin/${names.baseBranch}`, result.commit).catch(() => undefined);
       return { ...summary, pushed: true, build_check };
