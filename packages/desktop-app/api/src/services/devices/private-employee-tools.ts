@@ -142,24 +142,40 @@ export async function privateEmployeeRoster(storage: FileStorageManager, context
     const message = error instanceof Error ? error.message : '';
     return !/enrollment_|authentication|denied|HTTP 40[0-9]|fingerprint|Invalid private employee/i.test(message);
   };
-  const recheck = (device: Device, key: string) => {
-    const failed = failedPeers.get(key);
-    if (!failed || failed.probing) return;
-    failed.probing = true;
-    void request(storage, device, undefined, 'listAgents', {}, AbortSignal.timeout(limits.timeoutMs), team).then(page => {
-      if (!Array.isArray(page.agents)) throw Error('Invalid private employee inventory');
-      if (failedPeers.get(key) === failed) failedPeers.delete(key);
-    }).catch(error => {
-      if (failedPeers.get(key) === failed) failedPeers.set(key, { at: Date.now(), advisory: peerAdvisory(error) });
-    });
+  const inventory = (device: Device, page: Record<string, any>): PrivateEmployee[] => {
+    if (!Array.isArray(page.agents) || page.agents.length > 100) throw Error('Invalid private employee inventory');
+    const result: PrivateEmployee[] = [];
+    for (const employee of page.agents) if (typeof employee?.id === 'string' && typeof employee.name === 'string')
+      result.push({ employeeId: employee.id, name: employee.name, deviceId: device.deviceId, fingerprint: device.publicKeyFingerprint, local: false });
+    return result;
   };
+  // Consume a signed recovery only in the roster that requested it, and only
+  // if it finishes before the other reads. Never wait on a known offline peer
+  // or let a late completion mutate a roster already returned to its caller.
+  const finishRechecks: Array<() => void> = [];
   const readDevice = async (device: Device) => {
     const key = failedPeerKey(storage, device);
     const failed = sourceDeviceId ? undefined : failedPeers.get(key);
     if (failed && Date.now() - failed.at < FAILED_PEER_RECHECK_MS) {
-      recheck(device, key);
-      unavailable.push({ device_id: device.deviceId, employee_id: '', employee_name: null, device_name: device.deviceName,
-        availability: 'unavailable', advisory: failed.advisory });
+      let recovered: PrivateEmployee[] | undefined;
+      let advisory = failed.advisory;
+      if (!failed.probing) {
+        failed.probing = true;
+        void request(storage, device, undefined, 'listAgents', {}, AbortSignal.timeout(limits.timeoutMs), team).then(page => {
+          const fresh = inventory(device, page);
+          if (failedPeers.get(key) !== failed) return;
+          recovered = fresh;
+          failedPeers.delete(key);
+        }).catch(error => {
+          advisory = peerAdvisory(error);
+          if (failedPeers.get(key) === failed) failedPeers.set(key, { at: Date.now(), advisory });
+        });
+      }
+      finishRechecks.push(() => {
+        if (recovered && !failedPeers.has(key)) employees.push(...recovered);
+        else unavailable.push({ device_id: device.deviceId, employee_id: '', employee_name: null, device_name: device.deviceName,
+          availability: 'unavailable', advisory });
+      });
       return;
     }
     const deadline = Date.now() + limits.timeoutMs;
@@ -177,9 +193,7 @@ export async function privateEmployeeRoster(storage: FileStorageManager, context
         context.abortSignal?.throwIfAborted();
         return read();
       });
-      if (!Array.isArray(page.agents) || page.agents.length > 100) throw Error('Invalid private employee inventory');
-      for (const employee of page.agents) if (typeof employee.id === 'string' && typeof employee.name === 'string')
-        employees.push({ employeeId: employee.id, name: employee.name, deviceId: device.deviceId, fingerprint: device.publicKeyFingerprint, local: false });
+      employees.push(...inventory(device, page));
       failedPeers.delete(key);
     } catch (error) {
       context.abortSignal?.throwIfAborted();
@@ -192,6 +206,8 @@ export async function privateEmployeeRoster(storage: FileStorageManager, context
   await Promise.all(Array.from({ length: Math.min(limits.concurrency, queue.length) }, async () => {
     for (let device = queue.shift(); device; device = queue.shift()) await readDevice(device);
   }));
+  context.abortSignal?.throwIfAborted();
+  for (const finish of finishRechecks) finish();
   return { employees, unavailable };
 }
 
