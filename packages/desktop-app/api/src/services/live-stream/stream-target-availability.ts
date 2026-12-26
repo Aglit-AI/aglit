@@ -2,8 +2,7 @@ import { randomUUID } from 'crypto';
 import { container } from 'tsyringe';
 import type { LiveStream } from '@aglit-ai/types';
 import { parseNativeWindowReference } from '@aglit-ai/types';
-import { PathManager } from '../../utils/path-manager';
-import { browserExtensionRuntime } from '../../utils/browser-extension-runtime';
+import { readRegisteredBrowserConnection } from '../../utils/browser-extension-runtime';
 
 // Shared across session fetches. Read metadata only; never claim, focus or capture a target.
 const CACHE_MS = 5000;
@@ -19,7 +18,9 @@ function cachedInventory(key: string, read: () => Promise<Set<string>>): Promise
 }
 
 async function browserTabs(): Promise<Set<string>> {
-  const connection = await browserExtensionRuntime().host.resolveConnection(PathManager.getUserDataPath());
+  // A tab inventory is a passive status check. Use the shared verifier so
+  // Windows runs its browser and transport checks off the chat event loop.
+  const connection = await readRegisteredBrowserConnection();
   const { OpenBrowserUseClient } = await import('open-browser-use-sdk');
   const id = randomUUID();
   const client = new OpenBrowserUseClient({ socketPath: connection.socketPath, sessionId: id, turnId: id, timeoutMs: 2000 });

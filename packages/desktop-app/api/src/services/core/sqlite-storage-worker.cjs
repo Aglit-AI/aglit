@@ -362,20 +362,22 @@ if (workerData.readOnly === true) {
     readOnly: true, selectMigration: migrated, databasePath: workerData.databasePath,
   });
   parentPort.on('message', message => {
+    const workerReceivedAt = performance.now();
     const { id, operation, namespace } = message;
+    const reply = payload => parentPort.postMessage({ id, ...payload, workerReceivedAt, workerSentAt: performance.now() });
     try {
       if (!['get', 'list', 'list-latest-group', 'entries', 'health', 'task-list', 'task-discovery', 'pending-requests', 'task-capacity', 'task-board', 'get-readonly', 'entries-readonly'].includes(operation))
         throw new Error('Unsupported read-only storage operation');
       if (operation === 'health') {
-        parentPort.postMessage({ id, result: database.prepare('SELECT 1 AS ok').get().ok === 1 });
+        reply({ result: database.prepare('SELECT 1 AS ok').get().ok === 1 });
         return;
       }
       if (operation === 'task-list') {
-        parentPort.postMessage({ id, result: taskList(message) });
+        reply({ result: taskList(message) });
         return;
       }
       if (operation === 'task-capacity') {
-        parentPort.postMessage({ id, result: capacity.queryTaskCapacity(message) });
+        reply({ result: capacity.queryTaskCapacity(message) });
         return;
       }
       if (operation === 'get-readonly' || operation === 'entries-readonly') {
@@ -390,13 +392,13 @@ if (workerData.readOnly === true) {
         const result = operation === 'get-readonly' ? (!row || row.deleted ? null : row.value)
           : database.prepare("SELECT key, value FROM storage_entries WHERE namespace=? AND deleted=0 AND key LIKE ? ESCAPE '\\' ORDER BY key")
             .all(namespace, `${escapeLike(selector)}%`).map(row => [row.key, row.value]);
-        parentPort.postMessage({ id, result });
+        reply({ result });
         return;
       }
       if (!migrated.get(namespace)) {
         // Only the primary writer owns one-time imports. Its normal namespace queue
         // also orders concurrent requests until that import has committed.
-        parentPort.postMessage({ id, needsLegacyImport: true });
+        reply({ needsLegacyImport: true });
         return;
       }
       let result;
@@ -415,9 +417,9 @@ if (workerData.readOnly === true) {
           .all(namespace, message.prefix ? `${escapeLike(message.prefix)}%` : '%');
         result = operation === 'list' ? rows.map(row => row.key) : rows.map(row => [row.key, row.value]);
       }
-      parentPort.postMessage({ id, result });
+      reply({ result });
     } catch (error) {
-      parentPort.postMessage({ id, error: `${operation} failed: ${error instanceof Error ? error.message : String(error)}` });
+      reply({ error: `${operation} failed: ${error instanceof Error ? error.message : String(error)}` });
     }
   });
   parentPort.postMessage({ ready: true });
@@ -2351,24 +2353,25 @@ const enqueue = createStorageRequestQueue(diagnose(execute));
 // A result that cannot be structured-cloned (for example an uncalled transaction
 // wrapper) must fail only its own request. Throwing here would crash the worker
 // and fail every other in-flight storage request with this request's error.
-const postResult = (message, result) => {
+const postResult = (message, result, workerReceivedAt) => {
   try {
-    parentPort.postMessage({ id: message.id, result });
+    parentPort.postMessage({ id: message.id, workerReceivedAt, workerSentAt: performance.now(), result });
   } catch (error) {
     parentPort.postMessage({
-      id: message.id,
+      id: message.id, workerReceivedAt, workerSentAt: performance.now(),
       error: `${message.operation || 'unknown'}${message.action ? `:${message.action}` : ''} failed: ` +
         `result could not be returned (${error instanceof Error ? error.name : 'Error'})`,
     });
   }
 };
 parentPort.on('message', message => {
+  const workerReceivedAt = performance.now();
   enqueue(message)
     .then(
-      result => postResult(message, result),
+      result => postResult(message, result, workerReceivedAt),
       error =>
         parentPort.postMessage({
-          id: message.id,
+          id: message.id, workerReceivedAt, workerSentAt: performance.now(),
           error: `${message.operation || 'unknown'}${
             message.action ? `:${message.action}` : ''
           } failed: ${error instanceof Error ? error.message : String(error)}`,

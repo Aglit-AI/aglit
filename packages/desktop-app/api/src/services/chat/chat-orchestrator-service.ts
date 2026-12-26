@@ -5711,7 +5711,8 @@ configEnv.OPENAI_MODEL = requestedModel;
           // Launch waits, thread resume and the first model reply are recorded on every
           // computer: a slow start hides in one of them. Voice stages stay development-only.
           if ([
-            'runtime-tools', 'previous-process-close', 'history-home-reserve', 'resident-reattach',
+            'runtime-tools', 'native-guard', 'resident-fingerprint', 'resident-miss',
+            'previous-process-close', 'history-home-reserve', 'resident-reattach',
             'native-auth-mode', 'resident-end',
             'native-child-binding', 'initialize', 'thread/start', 'thread/resume', 'thread-ready',
             'account/login/start', 'hooks/list', 'config/batchWrite', 'config/value/write', 'plugin/install',
