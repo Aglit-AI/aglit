@@ -7,7 +7,7 @@ import { PROVIDER_DEFAULT_MODEL_SELECTION } from '@aglit-ai/types';
 import { loginComputerUseCopilot, computerUseCopilotLoginState, restoreComputerUseCopilot, restoreComputerUseCopilotAccounts } from './computer-use-copilot';
 import { app, shell, systemPreferences } from 'electron';
 import { readRemoteDeviceIdentity } from '../api/src/services/remote/remote-device-identity';
-import { localCodexRefreshWarning, hasCurrentCodexRegistration, matchesOriginalCodexAccount, prepareComputerUseModelConnections, importComputerUseCodexAccount } from './computer-use-model-connection';
+import { localCodexRefreshWarning, matchesOriginalCodexAccount, prepareComputerUseModelConnections, importComputerUseCodexAccount } from './computer-use-model-connection';
 import { currentModelOwner, userModelConnections } from '../api/src/services/provider/user-model-connections';
 import { mountComputerUseHistoryOwner } from '../api/src/services/provider/computer-use-history-owner';
 import { prepareUserModelConnectionBroker, registerUserModelConnectionPreparation } from '../api/src/services/provider/model-connection-broker';
@@ -323,8 +323,8 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
   app.once('before-quit', () => { void sshTunnels(storage).stop(); });
 
   registerUserModelConnectionPreparation(async hint => {
-    if (hint === 'codex' && await hasCurrentCodexRegistration(storage)) return;
-    await prepareComputerUseModelConnections(storage);
+    await prepareComputerUseModelConnections(storage, hint);
+    if (hint === 'codex') return;
     await restoreComputerUseCopilotAccounts(storage);
     const owner = await currentModelOwner(storage);
     const saved = await storage.modelConnections<{ preferred_connection_id: string | null }>('read', { ownerId: owner.ownerId });

@@ -369,34 +369,24 @@ async function localModelRegistration(storage: FileStorageManager, ownerId: stri
   return { imported, hasAntigravity, signature, antigravityCommand };
 }
 
-// Reuse registration only. Dispatch still resolves the current account, model,
-// entitlement and quota and reads the credential through the normal broker.
-export async function hasCurrentCodexRegistration(storage: FileStorageManager): Promise<boolean> {
-  const mounted = current;
-  if (!mounted || mounted.lifetime.signal.aborted) return false;
-  const { currentModelOwner } = await import('../api/src/services/provider/user-model-connections');
-  const owner = await currentModelOwner(storage);
-  if (mounted.ownerId !== owner.ownerId || mounted.sessionId !== owner.sessionId) return false;
-  const registration = await storage.get<{ userId: string }>('computer-use', 'registration-owner');
-  if (registration && registration.userId !== owner.ownerId) throw Error('Original Computer Use owner required');
-  const { signature } = await localModelRegistration(storage, owner.ownerId);
-  return current === mounted && !mounted.lifetime.signal.aborted && mounted.signature === signature;
-}
-
-export async function prepareComputerUseModelConnections(storage: FileStorageManager) {
+export async function prepareComputerUseModelConnections(storage: FileStorageManager, hint?: 'codex') {
   const { currentModelOwner } = await import('../api/src/services/provider/user-model-connections');
   const owner = await currentModelOwner(storage);
   const registration = await storage.get<{ userId: string }>('computer-use', 'registration-owner');
   if (registration && registration.userId !== owner.ownerId) throw Error('Original Computer Use owner required');
-  await prepareComputerUseGrokConnections(storage, owner);
-  await Promise.all([
-    prepareComputerUseClaudeHomeConnection(storage, owner)
-      .catch(error => console.warn('[ComputerUseModels] Claude Code unavailable:', error instanceof Error ? error.message : error)),
-    import('./computer-use-oauth-accounts').then(module => module.prepareComputerUseOAuthConnections(storage))
-      .catch(error => console.warn('[ComputerUseOAuth] Accounts unavailable:', error instanceof Error ? error.message : error)),
-  ]);
+  // A pinned Codex route needs the same live registration checks even on
+  // first use, but no discovery or refresh of unrelated provider accounts.
+  if (hint !== 'codex') {
+    await prepareComputerUseGrokConnections(storage, owner);
+    await Promise.all([
+      prepareComputerUseClaudeHomeConnection(storage, owner)
+        .catch(error => console.warn('[ComputerUseModels] Claude Code unavailable:', error instanceof Error ? error.message : error)),
+      import('./computer-use-oauth-accounts').then(module => module.prepareComputerUseOAuthConnections(storage))
+        .catch(error => console.warn('[ComputerUseOAuth] Accounts unavailable:', error instanceof Error ? error.message : error)),
+    ]);
+  }
   const { imported, hasAntigravity, signature, antigravityCommand } = await localModelRegistration(storage, owner.ownerId);
-  if (current?.ownerId === owner.ownerId && current.sessionId === owner.sessionId && current.signature === signature) return;
+  if (current?.ownerId === owner.ownerId && current.sessionId === owner.sessionId && !current.lifetime.signal.aborted && current.signature === signature) return;
   current?.lifetime.abort(); const lifetime = new AbortController();
   const assertOwner = async () => {
     const latest = await currentModelOwner(storage);
