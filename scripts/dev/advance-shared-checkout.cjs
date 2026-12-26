@@ -104,6 +104,7 @@ function mergeCommit(git, head, ref, branch, resolutions = {}) {
     } finally { fs.rmSync(indexDir, { recursive: true, force: true }); }
   }
   const message = `Merge ${ref} into ${branch.replace(/^refs\/heads\//, '')}`;
+  require('./scan-git-content.cjs').scanTree(git.cwd, head, tree, message);
   return { target: git.text(['commit-tree', tree, '-p', head, '-p', other, '-m', message]), conflicts: [], autoResolved };
 }
 

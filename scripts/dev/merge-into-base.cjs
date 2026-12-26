@@ -43,9 +43,11 @@ function mergeIntoBase({ root, base, integration, through, remote = 'origin', dr
       const message = [`Merge ${integration} through ${selected.slice(0, 10)} into ${base}`, '',
         `${subjects.length} commit(s):`, ...subjects.slice(0, 60).map(line => `- ${line}`),
         ...(subjects.length > 60 ? [`- … and ${subjects.length - 60} more`] : [])].join('\n');
+      require('./scan-git-content.cjs').scanTree(root, baseTip, lines[0], message);
       result.commit = git.text(['commit-tree', lines[0], '-p', baseTip, '-p', selected], { input: message });
     }
     if (dryRun || !publish) return result;
+    require('./scan-git-content.cjs').scanRange(root, result.commit, baseTip);
     const push = git.run(['push', '-q', remote, `${result.commit}:refs/heads/${base}`], { allowFail: true });
     if (push.status === 0) {
       git.run(['update-ref', baseRef, result.commit, baseTip], { allowFail: true });
@@ -74,6 +76,7 @@ if (require.main === module) (async () => {
       for (const item of verified.checks) console.log(`${item.ok ? 'ok  ' : 'FAIL'} ${item.name} (${Math.round(item.ms / 1000)}s)${item.ok ? '' : '\n' + item.output}`);
       if (!verified.ok) throw Error(`not merged: the merged tree does not build on its own`);
       const git = createGit(options.root, {}, { hooks: true });
+      require('./scan-git-content.cjs').scanRange(options.root, result.commit, result.base_tip);
       const push = git.run(['push', '-q', options.remote, `${result.commit}:refs/heads/${result.base}`], { allowFail: true });
       if (push.status !== 0) throw Error(`push to ${result.base} was refused (it may have moved); run again: ${String(push.stderr).trim().split('\n').pop()}`);
       git.run(['update-ref', `refs/remotes/${options.remote}/${result.base}`, result.commit, result.base_tip], { allowFail: true });

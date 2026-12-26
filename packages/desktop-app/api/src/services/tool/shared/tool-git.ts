@@ -79,6 +79,20 @@ export async function commitToolVersion(
   const commitMessage = message || `Version ${version}`;
   const timestamp = new Date().toISOString();
 
+  // isomorphic-git does not run Git hooks. Inspect the staged blobs, including
+  // untracked files just added above, without reopening working tree paths.
+  const { scanText } = require('../../../../../../../scripts/dev/scan-git-content.cjs');
+  scanText('commit message', commitMessage);
+  await git.walk({
+    fs, dir: toolPath, trees: [git.STAGE()],
+    map: async (name, [entry]) => {
+      if (entry && await entry.type() === 'blob') {
+        const { blob } = await git.readBlob({ fs, dir: toolPath, oid: await entry.oid() });
+        scanText(name, Buffer.from(blob).toString('utf8'));
+      }
+    },
+  });
+
   const oid = await git.commit({
     fs,
     dir: toolPath,

@@ -16,7 +16,7 @@
 
 zero=0000000000000000000000000000000000000000
 PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
-command -v node >/dev/null 2>&1 || { echo "pre-push: node not found; merge guards skipped" >&2; exit 0; }
+command -v node >/dev/null 2>&1 || { echo "pre-push: node not found; sensitive data check unavailable" >&2; exit 1; }
 root=$(git rev-parse --show-toplevel 2>/dev/null) || root=$(pwd)
 
 tmp=
@@ -24,7 +24,8 @@ cleanup() { [ -n "$tmp" ] && rm -rf "$tmp"; }
 trap cleanup EXIT
 
 status=0
-updates=$(cat)
+updates=$(cat) || exit 1
+printf '%s\n' "$updates" | node "$root/scripts/dev/check-git-content.cjs" push "$1" || exit 1
 
 # Commits pushed straight from commit-tree (no ref holds them) must carry the
 # chat's session trailer when the shell names a chat or the commit has a Claude

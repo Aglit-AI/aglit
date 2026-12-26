@@ -99,6 +99,7 @@ function main() {
     const tree = git(['write-tree'], { env }).trim();
     const message = `Staging snapshot on ${base.slice(0, 12)} (${entries.length} local file(s))\n\n` +
       'Staging only; Production stages refuse this commit.\n\n' + entries.map(entry => `* ${entry.change} ${entry.file}`).join('\n') + '\n';
+    require('../dev/scan-git-content.cjs').scanTree(root, base, tree, message);
     const commit = git(['commit-tree', tree, '-p', base, '-F', '-'], { input: message }).trim();
     const ref = `refs/heads/release/staging-${commit}`;
     git(['push', '-q', 'origin', `${commit}:${ref}`]);

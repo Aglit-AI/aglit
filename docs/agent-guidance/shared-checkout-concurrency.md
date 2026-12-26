@@ -212,3 +212,13 @@ and needs the checkout owner's approval.
   `scripts/dev/reload-private-dev-runtime.sh` and check the changed behavior.
 - Git metadata synchronized between devices is not a distributed transaction.
   Install the guard in every synchronized copy and publish through the remote.
+
+## Credential and private data checks
+
+Install the repository guards once with `scripts/dev/install-git-guards.sh`. Preserve any local guards that already run. A normal commit checks the staged changes and commit message. A branch push checks every outgoing commit, including intermediate changes removed before the final tip. For new branches the comparison uses the destination's remote-tracking refs. A deletion sends no commits.
+
+The shared commit, merge and staging snapshot helpers inspect candidate trees before creating commits. The Desktop project actions use the bundled scanner in the checkout worker for pushes because synced project hooks are disabled. All inspection runs locally. A missing scanner, unreadable range or oversized diff blocks the operation.
+
+The checks flag common private keys, service tokens, literal passwords, credential URLs, sensitive files, private network identifiers, personal mailbox providers and labeled personal or payment identifiers. Findings name the category, file, line and outgoing commit when available. Move credentials to the project's managed credentials store. Remove private data from all affected unpublished commits and rotate any exposed credential. Use variable references in examples.
+
+These heuristics do not inspect the contents of encrypted or compressed files, remote LFS objects or earlier history already present on the destination. They cannot recognize every secret. Review changes before publishing. Local hooks only protect checkouts where they run.
