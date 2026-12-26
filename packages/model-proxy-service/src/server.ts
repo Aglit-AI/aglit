@@ -310,6 +310,7 @@ type ResponsesCompactionRewrite = {
 };
 
 type UpstreamAttemptMetrics = {
+  codexSessionHeader?: boolean;
   upstreamAttempts: number;
   codexHomeAttempts: number;
   codexHome: string | null;
@@ -4124,7 +4125,7 @@ const handleCodexBackendProxyRequest = async (
   managedImage = false
 ) => {
   const upstreamUrl = resolveCodexBackendUrl(req.url, config);
-  const retryableBody = (activeHome: string, ignorePriorState = false): string | null => {
+  const retryableBody = (activeHome: string, ignorePriorState: boolean, routingHeaders?: Headers): string | null => {
     const requestBody = responsesContinuationContext
       ? rewriteResponsesContinuationForHome(
           responsesContinuationContext,
@@ -4138,6 +4139,13 @@ const handleCodexBackendProxyRequest = async (
     const raw = requestBody.toString('utf8');
     try {
       const parsed = JSON.parse(raw) as Record<string, unknown>;
+      // Match the native Codex and LiteLLM routes. Account selection alone
+      // does not carry the thread's cache affinity to the upstream service.
+      const key = parsed?.prompt_cache_key;
+      if (routingHeaders && typeof key === 'string' && /^[A-Za-z0-9._:-]{1,256}$/.test(key)) {
+        routingHeaders.set('session_id', key);
+        attemptMetrics.codexSessionHeader = true;
+      }
       if (
         parsed.model === 'gpt-6-astra' ||
         parsed.model === 'gpt-5.6' ||
@@ -4160,12 +4168,19 @@ const handleCodexBackendProxyRequest = async (
     const headers = stripHopByHopHeaders(req.headers);
     applyManagedCodexAuthHeaders(headers, token);
     if (managedImage) headers.set('accept', 'text/event-stream');
-    const requestBody = retryableBody(activeHome, ignorePriorState);
     const hostedResponses =
       !config.localAccountScoped &&
       req.method === 'POST' &&
       upstreamUrl.origin === 'https://chatgpt.com' &&
       upstreamUrl.pathname === '/backend-api/codex/responses';
+    const managedTurn = hostedResponses && !managedImage &&
+      singleHeader(req.headers, 'x-aglit-signature-version') === TEAM_POOL_SIGNATURE_VERSION;
+    if (managedTurn) {
+      // Only the signed body supplies routing data. Never log the thread key.
+      headers.delete('session_id');
+      attemptMetrics.codexSessionHeader = false;
+    }
+    const requestBody = retryableBody(activeHome, ignorePriorState, managedTurn ? headers : undefined);
     const transport = hostedResponses
       ? { dispatcher: (await import('./codex-responses-dispatcher.js')).codexResponsesDispatcher }
       : {};
@@ -5370,6 +5385,7 @@ const handleProxyRequest = async (
         claudeFailure ?? (res.statusCode >= 400 ? upstreamErrorType(responseMetrics.textSample) : undefined),
       usage: responseMetrics.usage,
       upstreamAttempts: attemptMetrics.upstreamAttempts || undefined,
+      codexSessionHeader: attemptMetrics.codexSessionHeader,
       codexHomeAttempts: attemptMetrics.codexHomeAttempts || undefined,
       codexHome: attemptMetrics.codexHome,
       codexAccountId: attemptMetrics.codexHome
