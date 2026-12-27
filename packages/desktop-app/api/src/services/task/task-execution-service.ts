@@ -5125,7 +5125,10 @@ export class TaskExecutionService {
     const firstGroupWait = beforeFirstClaim && expectedWait?.waitCondition?.type === 'concurrency_available';
     const resumeGroup = firstGroupWait ? taskGroup(task) : undefined;
     if (firstGroupWait && (task.status !== 'active' || isTaskSchedulingDisabled(task) ||
-        !run.sessionId || task.chatSessionId !== run.sessionId ||
+        // A first admission wait can predate the task chat projection.
+        // Only accept the exact generated session of this durable run in that case.
+        !run.sessionId || (task.chatSessionId ?? `task-${task.id}-${run.id}`) !== run.sessionId ||
+        !isDeepStrictEqual(task.waitingCondition, run.waitCondition) ||
         !resumeGroup || groupKey(resumeGroup) !== run.waitCondition?.concurrencyId)) return null;
     const firstResourceWait = beforeFirstClaim && expectedWait?.waitCondition?.type === 'resource_available';
     if (firstResourceWait && (
@@ -6749,6 +6752,8 @@ export class TaskExecutionService {
 
     for (const task of this.sortTasksForScheduling(localTasks, now)) {
       if (!(await this.canContinueAutomaticScheduling())) return;
+      // The durable waiter owns the wake. Do not re-enqueue its time trigger every tick.
+      if (task.waitingCondition?.type === 'concurrency_available' && task.status === 'active') continue;
       if (task.delegatedExecution?.role === 'manager') continue;
       if (isTaskTerminalForAutomaticScheduling(task)) {
         if (task.nextRunAt) {
@@ -7693,6 +7698,7 @@ export class TaskExecutionService {
         if (await this.durableRuntime.pauseUntil({runId, ownerId: null, reason, condition})) {
           await this.taskService.updateTask(task.id, {
             nextRunAt: null, waitingReason: reason, waitingCondition: condition,
+            ...(!persistedTask.chatSessionId ? { chatSessionId: taskSessionId } : {}),
           }, undefined, {preserveCompleted:true});
           return {runId, sessionId:taskSessionId, completion:Promise.resolve(), waitingForResource:groupKey(group)};
         }
