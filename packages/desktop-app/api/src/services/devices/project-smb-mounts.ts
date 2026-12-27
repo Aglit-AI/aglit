@@ -11,6 +11,19 @@ import path from 'node:path';
 import { PathManager } from '../../utils/path-manager';
 import type { FolderSyncRecord } from './project-share-registry.cjs';
 
+// Keep this list in sync with the project-smb/client resources in electron-builder.config.cjs.
+// A versioned installation path changes on every Desktop deploy. Only a change
+// to the client bundle needs a different worker on the next transport drop.
+async function mountClientRevision(script: string): Promise<string> {
+  const hash = createHash('sha256');
+  for (const name of ['project-mount-worker.cjs', 'control.cjs', 'ssh.cjs', 'ssh-proxy.cjs',
+    'smb-project-mount.cjs', 'smb-project-login.exp']) {
+    const bytes = await readFile(path.join(path.dirname(script), name));
+    hash.update(name).update('\0').update(String(bytes.length)).update('\0').update(bytes);
+  }
+  return 'client-sha256:' + hash.digest('hex');
+}
+
 type Authentication = { challenge_id: string; code: string };
 type Mount = { ready: Promise<string>; directory?: string; volume?: number; remote?: string; closeWindows?: () => void; workerPid?: number; record: FolderSyncRecord };
 type ChallengePhase = 'catalog' | 'transport';
@@ -327,12 +340,10 @@ export class ProjectSmbMounts {
     const directory = this.fixedDirectory(record);
     const script = this.workerScript();
     await mkdir(path.dirname(directory), { recursive: true, mode: 0o700 });
-    // Name the current worker code; a worker on other code hands over at its next drop.
+    const revision = await mountClientRevision(script);
     let adopted = await this.runningWorker(directory);
-    // A source update can replace the script at the same path. An older
-    // worker must yield at disconnect even when its script name did not change.
     const mismatch = adopted && adopted.binding !== key;
-    await writeFile(directory + '.worker.want', mismatch ? script + ':handoff' : script, { mode: 0o600 });
+    await writeFile(directory + '.worker.want', mismatch ? revision + ':handoff' : revision, { mode: 0o600 });
     if (mismatch)
       throw Error('Existing mount has no matching project and source identity. Leave it in place until disconnected.');
     if (adopted && !adopted.script) {
@@ -408,7 +419,7 @@ export class ProjectSmbMounts {
     });
     const mount: Mount = { ready, record, workerPid: child.pid };
     this.mounts.set(key, mount);
-    child.send({ binding: key, groupId: record.folder.account_group_id, directory, authentication, foreground, phase: failure?.phase });
+    child.send({ revision, binding: key, groupId: record.folder.account_group_id, directory, authentication, foreground, phase: failure?.phase });
     return ready;
   }
   private profileDirectory() {
