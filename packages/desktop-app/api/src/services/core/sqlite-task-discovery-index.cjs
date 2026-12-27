@@ -6,6 +6,12 @@ const { createHash } = require('node:crypto');
 // Keep this generation's projection separate so overlapping older readers retain
 // their own table and triggers. Both observe the same canonical storage_entries.
 module.exports = function createTaskDiscoveryIndex(database, { readOnly = false } = {}) {
+  // Keep the rolling v3 read projection compatible with older writers.
+  // Only grouped task rows get entries. Use the identical SQL expression
+  // for lookup so SQLite can seek before applying the owner/cursor filters.
+  const groupFields = ['teamConcurrencyId', 'employeeConcurrencyId'];
+  const groupValue = field => `json_extract(CASE WHEN json_valid(value) THEN value END, '$.${field}')`;
+  const groupRows = field => `namespace='tasks' AND deleted=0 AND key LIKE 'task:%' AND ${groupValue(field)} IS NOT NULL`;
   const columns =
     'id, employee_id, ticket, name, title, status, parent_id, kind, updated_at, chat_session_id';
   const source = ref => `
@@ -80,6 +86,10 @@ module.exports = function createTaskDiscoveryIndex(database, { readOnly = false 
           WHEN OLD.namespace = 'tasks' AND OLD.key LIKE 'task:%'
         BEGIN DELETE FROM task_discovery_index_v3 WHERE id = substr(OLD.key, 6); END;
       `);
+      for (const field of groupFields) {
+        database.exec(`CREATE INDEX IF NOT EXISTS task_group_${field}_v1
+          ON storage_entries(${groupValue(field)}, substr(key,6)) WHERE ${groupRows(field)}`);
+      }
       // One-time SQL backfill. Future reads and writes never rehydrate the catalogue.
       if (rebuild)
         database.exec(`
@@ -146,6 +156,7 @@ module.exports = function createTaskDiscoveryIndex(database, { readOnly = false 
       'limit',
       'cursor',
       'current_only',
+      ...groupFields,
       'details',
     ]);
     for (const field of ['current_only', 'details'])
@@ -168,6 +179,7 @@ module.exports = function createTaskDiscoveryIndex(database, { readOnly = false 
     for (const [field, max] of [
       ['search', 200],
       ['project_id', 256],
+      ['teamConcurrencyId', 96], ['employeeConcurrencyId', 96],
       ['cursor', 2048],
     ]) {
       if (
@@ -191,11 +203,18 @@ module.exports = function createTaskDiscoveryIndex(database, { readOnly = false 
           query.project_id,
           query.current_only,
           query.details,
+          ...groupFields.flatMap(field => query[field] ? [[field,query[field]]] : []),
         ])
       )
       .digest('hex');
     const params = [employeeId];
     const where = ['task.employee_id = ?'];
+    for (const field of groupFields) {
+      if (query[field] === undefined) continue;
+      where.push(`task.id IN (SELECT substr(key,6) FROM storage_entries
+        WHERE ${groupRows(field)} AND ${groupValue(field)} = ?)`);
+      params.push(query[field]);
+    }
     if (query.current_only) where.push("task.status IN ('active', 'paused')");
     if (query.status) {
       where.push('task.status = ?');
@@ -304,6 +323,7 @@ module.exports = function createTaskDiscoveryIndex(database, { readOnly = false 
         }
         return {
           ...row,
+          ...Object.fromEntries(groupFields.filter(field => request.query?.[field]).map(field => [field,request.query[field]])),
           run_id: run?.id ?? null,
           run_state: unavailable ? (run ? 'unavailable' : null) : run.state,
           run_is_active: active,

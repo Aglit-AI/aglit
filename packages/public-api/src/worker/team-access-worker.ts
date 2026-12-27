@@ -9,6 +9,7 @@ import {
   requestTeamRealtimeVoicePreference,
   requestTeamTaskIds,
   type TeamTaskIdOperation,
+  requestTaskSlot,
 } from './team-access-state';
 import { OPENAI_CODEX_REALTIME_VOICES } from '@aglit-ai/types';
 import { authorizeHumanTeamAction, getTeamManagementActor } from './team-management-access';
@@ -95,6 +96,18 @@ app.post('/teams/:teamId/autopilot-request', async c => {
   if (!team) return c.json({ error: 'Team scope unavailable' }, 403);
   return c.json(await requestTeamPolicy(c.env, team, { action: 'request_autopilot', email: actor.email,
     expectedRevision: body.expectedRevision, autopilotEnabled: body.enabled }));
+});
+app.post('/teams/:teamId/task-slots', async c => {
+  const body = await c.req.json().catch(() => null);
+  if (!body || typeof body !== 'object' || Array.isArray(body) ||
+      Object.keys(body).some(key => !['action', 'teamConcurrencyId', 'employeeConcurrencyId', 'employeeId', 'teamMaxConcurrency', 'employeeMaxConcurrency', 'permit', 'cursor'].includes(key)))
+    return c.json({ error: 'Invalid task slot inputs' }, 400);
+  if (c.get('authContext')?.isImpersonating) return c.json({ error: 'Use your own team account' }, 403);
+  const team = await teamDefinition(c.env, c.req.param('teamId'));
+  if (!team) return c.json({ error: 'Forbidden' }, 403);
+  const email = c.get('authenticatedUser')!.email;
+  await requestTeamPolicy(c.env, team, { action: 'view', email });
+  return c.json(await requestTaskSlot(c.env, team, { ...body, email }));
 });
 app.post('/teams/:teamId/task-ids', async c => {
   const body = await c.req.json().catch(() => null);

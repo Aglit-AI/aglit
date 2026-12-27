@@ -8,11 +8,14 @@ $defs:
         type: string
         const: list_tasks
         description: Discover bounded task pages from your authorized roster without a delegation receipt. Search an exact ticket, task ID or title. Offline owners return explicit partial results.
+      groups_only: { type: boolean, description: List team and employee execution limits and occupied slots instead of tasks. }
       employee_id:
         type: string
         maxLength: 256
         minLength: 1
         description: Optional authorized owner; omit to search the authorized workspace roster. Required for read_task.
+      teamConcurrencyId: { type: string, pattern: '^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$' }
+      employeeConcurrencyId: { type: string, pattern: '^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$' }
       search:
         type: string
         minLength: 1
@@ -47,6 +50,7 @@ $defs:
     additionalProperties: false
     required: [ success, action, tasks, has_more, partial, unavailable_owners, observed_at, ordering ]
     properties:
+      groups: { type: array, items: { type: object, additionalProperties: true } }
       success: { type: boolean, const: true }
       action: { type: string, const: list_tasks }
       tasks:
@@ -57,6 +61,8 @@ $defs:
           additionalProperties: false
           required: [ task_id, ticket_id, name, status, employee_id, parent_id, kind, updated_at, chat_session_id, run_id, run_state,  employee_name, device_id, next_read, next_follow_up ]
           properties:
+            teamConcurrencyId: { type: string }
+            employeeConcurrencyId: { type: string }
             task_id: { type: string }
             ticket_id: { type: [ string, 'null' ] }
             name: { type: string }

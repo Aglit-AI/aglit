@@ -59,6 +59,26 @@ function generateTeamTaskPrefix(): string {
   return prefix;
 }
 
+export type TaskSlotOperation = {
+  action: 'configure' | 'claim' | 'release' | 'available' | 'list';
+  cursor?: string;
+  teamConcurrencyId?: string;
+  employeeConcurrencyId?: string;
+  employeeId?: string;
+  teamMaxConcurrency?: number;
+  employeeMaxConcurrency?: number;
+  permit?: string;
+  email: string;
+};
+
+export async function requestTaskSlot(env: TeamAccessEnv, team: TeamDefinition, operation: TaskSlotOperation) {
+  if (!env.TEAM_ACCESS_STATE) throw Error('Team task storage unavailable');
+  const stub = env.TEAM_ACCESS_STATE.get(env.TEAM_ACCESS_STATE.idFromName(`team-access:v1:${team.companyId}:${team.teamId}`)) as unknown as Pick<TeamAccessDurableObject, 'taskSlot'>;
+  const result = await stub.taskSlot(team, operation);
+  if (!result.ok) throw new TeamPolicyError(result.message, result.status);
+  return result.value;
+}
+
 export type TeamTaskIdOperation = { email: string } & (
   | { action: 'read' }
   | { action: 'write'; prefix: string; expectedRevision: number }
@@ -493,6 +513,76 @@ export class TeamAccessState {
       const updated = { revision: settings.revision + 1, accounts: next };
       await transaction.put(key, updated);
       return { ...updated, canManage };
+    });
+  }
+
+  // Only a bounded set of opaque permit IDs lives here. Tasks, queue order,
+  // approvals, execution and recovery stay on the enrolled computers.
+  async taskSlot(team: TeamDefinition, operation: TaskSlotOperation) {
+    const {action, teamConcurrencyId, employeeConcurrencyId, employeeId, permit} = operation;
+    if (action === 'list') {
+      const prefix = 'task-slots:v1:';
+      const cursor = operation.cursor;
+      if (cursor !== undefined && (typeof cursor !== 'string' || !cursor.startsWith(prefix) || cursor.length > 320))
+        throw new TeamPolicyError('Invalid task group cursor', 400);
+      return this.ctx.storage.transaction(async transaction => {
+        const policy = await transaction.get<TeamPolicy>('policy');
+        if (!policy) throw new TeamPolicyError('Team policy not initialized', 409);
+        applyTeamOperation(policy, team, { action: 'view', email: operation.email });
+        const rows = await transaction.list<{limit:number; holders:string[]}>({prefix, limit:101,
+          ...(cursor ? {startAfter:cursor} : {})});
+        const entries = Array.from(rows);
+        const groups = entries.slice(0,100).map(([key,row]) => {
+          const [scope,owner,id] = key.slice(prefix.length).split(':');
+          return {scope, id:id ?? owner, ...(id ? {employeeId:owner} : {}), limit:row.limit, inUse:row.holders.length};
+        });
+        return {groups, ...(entries.length > 100 ? {cursor:entries[99][0]} : {})};
+      });
+    }
+    const validId = (value: unknown): value is string =>
+      typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$/.test(value);
+    const validLimit = (id: unknown, n?: number) => n === undefined ||
+      (action === 'configure' && validId(id) && Number.isSafeInteger(n) && n > 0 && n <= 256);
+    if (!['configure','claim','release','available'].includes(action) ||
+        (!validId(teamConcurrencyId) && !validId(employeeConcurrencyId)) ||
+        (teamConcurrencyId !== undefined && !validId(teamConcurrencyId)) ||
+        (employeeConcurrencyId !== undefined && (!validId(employeeConcurrencyId) || !validId(employeeId))) ||
+        !validLimit(teamConcurrencyId, operation.teamMaxConcurrency) ||
+        !validLimit(employeeConcurrencyId, operation.employeeMaxConcurrency) ||
+        (action === 'claim' || action === 'release'
+          ? typeof permit !== 'string' || !/^[0-9a-f]{64}$/.test(permit) : permit !== undefined))
+      throw new TeamPolicyError('Invalid concurrency group or permit', 400);
+    return this.ctx.storage.transaction(async transaction => {
+      const policy = await transaction.get<TeamPolicy>('policy');
+      if (!policy) throw new TeamPolicyError('Team policy not initialized', 409);
+      applyTeamOperation(policy, team, { action: 'view', email: operation.email });
+      type Slots = { limit: number; holders: string[] };
+      const read = async (key: string, limit?: number) => {
+        const existing = await transaction.get<Slots>(key);
+        if (!existing && action !== 'configure') throw new TeamPolicyError('Unknown task concurrency group', 409);
+        if (existing && limit !== undefined && existing.limit !== limit)
+          throw new TeamPolicyError('This concurrency ID already has a different limit', 409);
+        const slots = existing ?? {limit: limit ?? 1, holders: [] as string[]};
+        if (!existing) await transaction.put(key, slots);
+        return {key, slots};
+      };
+      const teamGroup = teamConcurrencyId
+        ? await read('task-slots:v1:team:' + teamConcurrencyId, operation.teamMaxConcurrency) : undefined;
+      const personal = employeeConcurrencyId
+        ? await read('task-slots:v1:employee:' + employeeId + ':' + employeeConcurrencyId, operation.employeeMaxConcurrency) : undefined;
+      const groups = [teamGroup, personal].filter((g): g is NonNullable<typeof g> => Boolean(g));
+      // Check both before changing either. Repeating an attempt is idempotent.
+      const granted = action === 'claim' && groups.every(({slots}) =>
+        slots.holders.includes(permit!) || slots.holders.length < slots.limit);
+      for (const {key, slots} of groups) {
+        const index = permit ? slots.holders.indexOf(permit) : -1;
+        if (granted && index < 0) slots.holders.push(permit!);
+        else if (action === 'release' && index >= 0) slots.holders.splice(index, 1);
+        else continue;
+        await transaction.put(key, slots);
+      }
+      return {granted, teamMaxConcurrency:teamGroup?.slots.limit, employeeMaxConcurrency:personal?.slots.limit,
+        available:Math.min(...groups.map(({slots}) => slots.limit - slots.holders.length))};
     });
   }
 

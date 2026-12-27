@@ -75,6 +75,7 @@ import {
   type TaskContinuationAuthor,
 } from '../chat/task-continuation-author';
 import { getDelegatedTaskAuthor } from '../chat/delegated-task-author';
+import { TaskSlots, taskGroup, groupKey } from './task-slots';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { taskSessionLifecycle, type TaskSessionLifecycle } from './task-session-lifecycle';
 import { SessionTodoService } from '../chat/session-todo-service';
@@ -1894,10 +1895,21 @@ export class TaskExecutionService {
     this.scheduler.requestPass();
   }
 
-  private async claimDurableRun(runId: string, ownerId: string, leaseMs: number) {
+  private slots?: TaskSlots;
+  private taskSlots() {
+    return this.slots ??= new TaskSlots(container.resolve(FileStorageManager), this.durableRuntime,
+      () => { if (!this.disposed) this.scheduler.requestPass(); });
+  }
+
+  private async claimDurableRun(runId: string, ownerId: string, leaseMs: number, task: Task | null) {
     if (ownerId !== this.leaseOwnerId ||
         !(await this.tryOwnSchedulerLease('Claim', { runRecovery: false }))) return null;
-    return this.durableRuntime.claim(runId, ownerId, leaseMs);
+    const group = taskGroup(task);
+    if (!group) return this.durableRuntime.claim(runId, ownerId, leaseMs);
+    return this.taskSlots().claim(group, runId, async () => {
+      if (!(await this.tryOwnSchedulerLease('Claim', {runRecovery: false}))) return null;
+      return this.durableRuntime.claim(runId, ownerId, leaseMs);
+    });
   }
 
   private async tryOwnSchedulerLease(
@@ -3374,7 +3386,7 @@ export class TaskExecutionService {
         const claimed = await this.claimDurableRun(
           run.id,
           this.leaseOwnerId,
-          Math.max(DEFAULT_TASK_PROVIDER_STARTUP_GRACE_MS, 5 * 60_000)
+          Math.max(DEFAULT_TASK_PROVIDER_STARTUP_GRACE_MS, 5 * 60_000), task
         );
         if (!claimed) {
           recoveryAdmission?.reservation.release();
@@ -3663,6 +3675,7 @@ export class TaskExecutionService {
       taskTruthMaintenanceInFlight: Boolean(this.taskTruthMaintenanceInFlight),
     });
     this.disposed = true;
+    this.slots?.stop();
     this.releaseImmediateTaskListener?.();
     this.releaseImmediateTaskListener = undefined;
     this.releaseSessionEndListener?.();
@@ -3829,6 +3842,7 @@ export class TaskExecutionService {
     void recoverTaskReassignments(container.resolve(FileStorageManager)).catch(error =>
       console.warn('[TaskScheduler] Task reassignment recovery unavailable:', error instanceof Error ? error.message : 'unknown'));
     if (!(await this.canContinueAutomaticScheduling())) return false;
+    await this.taskSlots().restore().catch(() => console.warn('[TaskSlots] Pending receipts unavailable'));
     await this.resumeSatisfiedWaits();
     if (this.disposed) return true;
     await this.autoContinueParkedReplies();
@@ -3843,6 +3857,7 @@ export class TaskExecutionService {
     const horizon = Date.now() + TaskSchedulerService.MAX_IDLE_PASS_INTERVAL_MS;
     const busyTask = activeRuns > 0 ? undefined : this.scheduledTaskSnapshot.find(task => {
       if (task.status === 'paused' && task.waitingCondition) return true;
+      if (task.waitingCondition?.type === 'concurrency_available') return true;
       if (task.trigger?.some(trigger => trigger.type === 'email')) return true;
       const nextRunAt = task.nextRunAt ? Date.parse(task.nextRunAt) : NaN;
       return Number.isFinite(nextRunAt) && nextRunAt <= horizon;
@@ -4724,7 +4739,7 @@ export class TaskExecutionService {
           activeRun = await this.claimDurableRun(
             activeRun.id,
             this.leaseOwnerId,
-            Math.max(DEFAULT_TASK_PROVIDER_STARTUP_GRACE_MS, 5 * 60_000)
+            Math.max(DEFAULT_TASK_PROVIDER_STARTUP_GRACE_MS, 5 * 60_000), task
           );
           if (!activeRun || activeRun.ownerId !== this.leaseOwnerId) {
             continuationReservation.release();
@@ -5107,6 +5122,11 @@ export class TaskExecutionService {
     // Neither has a task-run projection until runTaskNow claims the resource.
     const beforeFirstClaim = run.attempt === 0 && run.startedAt === null && run.finishedAt === null &&
       run.ownerId === null && run.providerPid === null && run.leaseExpiresAt === null;
+    const firstGroupWait = beforeFirstClaim && expectedWait?.waitCondition?.type === 'concurrency_available';
+    const resumeGroup = firstGroupWait ? taskGroup(task) : undefined;
+    if (firstGroupWait && (task.status !== 'active' || isTaskSchedulingDisabled(task) ||
+        !run.sessionId || task.chatSessionId !== run.sessionId ||
+        !resumeGroup || groupKey(resumeGroup) !== run.waitCondition?.concurrencyId)) return null;
     const firstResourceWait = beforeFirstClaim && expectedWait?.waitCondition?.type === 'resource_available';
     if (firstResourceWait && (
       task.status !== 'active' || isTaskSchedulingDisabled(task) ||
@@ -5153,7 +5173,7 @@ export class TaskExecutionService {
       }
     }
     await options.automaticWait?.recordWake?.();
-    if (!firstResourceWait && run.sessionId) {
+    if (!firstGroupWait && !firstResourceWait && run.sessionId) {
       this.pendingUserMessageService.discardMatching(run.sessionId, {
         messagePrefix: LEGACY_TASK_PROVIDER_RECOVERY_MESSAGE_PREFIX,
       });
@@ -5181,7 +5201,7 @@ export class TaskExecutionService {
       persistedRunFound: Boolean(persistedRun),
       persistedRunStatus: persistedRun?.status ?? null,
     });
-    if (!persistedRun && !firstResourceWait && !firstChatWait) {
+    if (!persistedRun && !firstGroupWait && !firstResourceWait && !firstChatWait) {
       throw new Error(
         `Cannot resume durable run ${run.id}: its persisted task-run projection is missing.`
       );
@@ -6342,7 +6362,13 @@ export class TaskExecutionService {
     // Launch below is asynchronous. Give the first eligible waiter in priority
     // and enqueue order a chance to claim its lease before waking a competitor.
     const resumedResources = new Set<string>();
+    const checkedGroups = new Set<string>();
     for (const run of pausedRuns) {
+      // The wait snapshot is priority ordered. Once a group is known to be
+      // full, skip its remaining rows without per-task storage or network I/O.
+      if (run.waitCondition?.type === 'concurrency_available' &&
+          typeof run.waitCondition.concurrencyId === 'string' &&
+          checkedGroups.has(run.waitCondition.concurrencyId)) continue;
       if (!(await this.canContinueAutomaticScheduling())) return;
       try {
         // Pausing is durable before native shutdown. Do not satisfy its wait while
@@ -6357,7 +6383,14 @@ export class TaskExecutionService {
         let satisfied = false;
         let stalledPrerequisite: string | null = null;
         let recordWake: (() => Promise<void>) | undefined;
-        if (type === 'resource_available') {
+        if (type === 'concurrency_available') {
+          const queuedTask = await this.taskService.getTaskForExecution(run.taskId);
+          if (!queuedTask || isTaskSchedulingDisabled(queuedTask)) continue;
+          const group = taskGroup(queuedTask);
+          if (!group || groupKey(group) !== condition.concurrencyId || checkedGroups.has(groupKey(group))) continue;
+          checkedGroups.add(groupKey(group));
+          satisfied = await this.taskSlots().available(group);
+        } else if (type === 'resource_available') {
           const resourceKey =
             typeof condition.resource_key === 'string' ? condition.resource_key : run.resourceKey;
           satisfied = Boolean(
@@ -7649,13 +7682,27 @@ export class TaskExecutionService {
       taskSessionId = durableRun.sessionId ?? taskSessionId;
     }
     const durableLeaseMs = Math.max(DEFAULT_TASK_PROVIDER_STARTUP_GRACE_MS, 5 * 60_000);
-    let claimedRun = await this.claimDurableRun(runId, this.leaseOwnerId, durableLeaseMs);
+    let claimedRun = await this.claimDurableRun(runId, this.leaseOwnerId, durableLeaseMs, persistedTask);
     if (!claimedRun) {
+      const group = taskGroup(persistedTask);
+      if (group && (!durableRun.resourceKey || await this.durableRuntime.isLeaseAvailable(durableRun.resourceKey))) {
+        // A first run has no provider or history yet. Keep its exact queued
+        // identity and let the scheduler wake it like an exclusive resource.
+        const reason = 'Waiting for concurrency capacity: ' + [group.teamConcurrencyId, group.employeeConcurrencyId].filter(Boolean).join(' / ');
+        const condition = { type: 'concurrency_available', concurrencyId: groupKey(group) };
+        if (await this.durableRuntime.pauseUntil({runId, ownerId: null, reason, condition})) {
+          await this.taskService.updateTask(task.id, {
+            nextRunAt: null, waitingReason: reason, waitingCondition: condition,
+          }, undefined, {preserveCompleted:true});
+          return {runId, sessionId:taskSessionId, completion:Promise.resolve(), waitingForResource:groupKey(group)};
+        }
+        return {runId, sessionId:taskSessionId, completion:Promise.resolve(), reusedRunState:durableRun.state};
+      }
       if (durableRun.resourceKey) {
         const reason = `Waiting for exclusive access to ${durableRun.resourceKey}.`;
         const paused = await this.durableRuntime.waitForResource(runId, reason);
         if (!paused) {
-          claimedRun = await this.claimDurableRun(runId, this.leaseOwnerId, durableLeaseMs);
+          claimedRun = await this.claimDurableRun(runId, this.leaseOwnerId, durableLeaseMs, persistedTask);
         }
         if (!claimedRun) {
           // Resource admission is automatic waiting, not a user-visible lifecycle pause.

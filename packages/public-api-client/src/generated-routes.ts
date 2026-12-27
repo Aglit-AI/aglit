@@ -141,6 +141,34 @@ export interface GeneratedPublicApiRoutes {
   "ticketNumber"?: number;
 };
   };
+  '/companies/teams/:teamId/task-slots': {
+    input: {
+  "teamId": string;
+} & ({
+  "action": "configure" | "claim" | "release" | "available" | "list";
+  "cursor"?: string;
+  "teamConcurrencyId"?: string;
+  "employeeConcurrencyId"?: string;
+  "employeeId"?: string;
+  "teamMaxConcurrency"?: number;
+  "employeeMaxConcurrency"?: number;
+  "permit"?: string;
+});
+    output: {
+  "cursor"?: string;
+  "groups"?: {
+  "scope": string;
+  "id": string;
+  "employeeId"?: string;
+  "limit": number;
+  "inUse": number;
+}[];
+  "teamMaxConcurrency"?: number;
+  "employeeMaxConcurrency"?: number;
+  "available"?: number;
+  "granted"?: boolean;
+};
+  };
   '/companies/teams/:teamId/voice-preference': {
     input: {
   "teamId": string;
@@ -1509,6 +1537,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     target: 'api',
     responseKind: 'json',
     requestBodyKeys: ["action","prefix","expectedRevision","taskId"],
+  },
+  '/companies/teams/:teamId/task-slots': {
+    pathTemplate: '/companies/teams/:teamId/task-slots',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: ["action","cursor","teamConcurrencyId","employeeConcurrencyId","employeeId","teamMaxConcurrency","employeeMaxConcurrency","permit"],
   },
   '/companies/teams/:teamId/voice-preference': {
     pathTemplate: '/companies/teams/:teamId/voice-preference',
