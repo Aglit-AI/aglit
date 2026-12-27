@@ -653,7 +653,13 @@ function createCodexSystemAdapter(bindings) {
             if (selectedConnection) env.OPENAI_API_KEY = selectedConnection.token;
             // Attribution belongs to this native session, never the shared relay process. These
             // identifiers describe requests only; authentication and account pools remain server-owned.
+            const poolKey = selectedConnection && params.poolChatKey;
+            // Codex's built-in OpenAI provider has no custom header table.
+            // Prefix only the validated loopback URL, after original route validation.
+            if (poolKey && originalOpenAiBaseUrl)
+                originalOpenAiBaseUrl.pathname = '/pool-chats/' + poolKey + originalOpenAiBaseUrl.pathname;
             const attributionHeaders = {
+                ...(poolKey ? { 'x-aglit-pool-chat': poolKey } : {}),
                 'x-aglit-session-id': params.sessionId,
                 ...(env.AGLIT_MODEL_CONNECTION_ID ? { 'x-aglit-model-connection-id': env.AGLIT_MODEL_CONNECTION_ID } : {}),
                 ...(env.AGLIT_WORKSPACE_ID?.trim()
@@ -813,6 +819,7 @@ ${modelConnectionConfig}${nativeHistoryMcpConfig}`;
                 sessionId: params.sessionId,
                 commandPath: params.mcpStandalonePath,
                 projectPath: params.sessionPath,
+                poolChatKey: require('./account-pool.cjs').poolChatKey(params.sessionPath, params.sessionId),
                 env: { ...params.env, CODEX_HOME: params.env?.CODEX_HOME || codexConfigDir },
             };
             const writeConfig = content => {

@@ -1,5 +1,5 @@
 import { replaceJsonFileDurably, replaceJsonFileDurablySync } from '../approvals/native-mcp-durable-json';
-import { createHash } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import * as os from 'os';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -144,10 +144,14 @@ const writeSessionConfigFileUnlocked = async (
   let durableLinkage: Record<string, unknown> = {};
   let protectedTitle: Record<string, unknown> = {};
   let squadCreationScope: unknown;
+  // Only the first fenced creation may draw a seed. Preserve even its absence
+  // for legacy conversations, including config replacements and resumes.
+  let poolChatSeed: unknown;
   try {
     const raw = await fs.promises.readFile(configPath, 'utf-8');
     const { value: currentConfig } = parseSessionConfigPayload<Record<string, unknown>>(raw);
     squadCreationScope = currentConfig?.squadCreationScope;
+    poolChatSeed = currentConfig?.poolChatSeed;
     if (currentConfig) {
       durableLinkage = Object.fromEntries(
         [...DURABLE_SESSION_LINK_FIELDS, ...DURABLE_SESSION_TITLE_FIELDS,
@@ -176,10 +180,11 @@ const writeSessionConfigFileUnlocked = async (
       throw error;
     }
     squadCreationScope = initialSquadScope;
+    poolChatSeed = randomUUID();
   }
   const { workspaceId: _retiredWorkspaceId, squadCreationScope: _incomingSquadScope, ...sessionConfig } = config;
   const payload = JSON.stringify(
-    { deviceId: getLocalSessionDeviceId(), ...durableLinkage, ...sessionConfig, ...protectedTitle, squadCreationScope },
+    { deviceId: getLocalSessionDeviceId(), ...durableLinkage, ...sessionConfig, ...protectedTitle, squadCreationScope, poolChatSeed },
     null,
     2
   );

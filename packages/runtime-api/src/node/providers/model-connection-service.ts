@@ -570,7 +570,7 @@ export class ModelConnectionService {
       accounts:serving.map(connection=>this.accountView(connection)), data:[...data.values()] };
   }
   async dispatch(body: ModelResponseRequest, signal: AbortSignal, serving = false, rotations = 0,
-    avoid: ReadonlySet<string> = new Set()): Promise<ModelDispatch> {
+    avoid: ReadonlySet<string> = new Set(), poolChatKey?: string): Promise<ModelDispatch> {
     if (body.connection_id?.startsWith('account:')) {
       // Resolve before dispatch, never replay a request after inference starts.
       const account = (await this.snapshot(body.model, { connectionId: body.connection_id })).connections.find(value => value.id === body.connection_id);
@@ -579,17 +579,22 @@ export class ModelConnectionService {
       if (!account?.available || !account.routing_connection_id) {
         const { connection_id: _unavailable, ...rotated } = body;
         if (rotations >= 3) throw unavailable();
-        return this.dispatch(rotated as ModelResponseRequest, signal, false, rotations + 1, new Set([...avoid, body.connection_id]));
+        return this.dispatch(rotated as ModelResponseRequest, signal, false, rotations + 1, new Set([...avoid, body.connection_id]), poolChatKey);
       }
-      return this.dispatch({...body,connection_id:account.routing_connection_id},signal);
+      return this.dispatch({...body,connection_id:account.routing_connection_id},signal,false,rotations,avoid,poolChatKey);
     }
     const state = await this.state();
     const preferred = state.preferred_connection_id;
     const chosen = body.connection_id ?? (serving && (!preferred?.startsWith('local:') || preferred.startsWith('local:team-pool:')) ? null : preferred);
     const managedPool = chosen === managedId;
+    // Both the managed gateway and local host carry prompt_cache_key in
+    // their validated request body. Scope the cache to this chat on both
+    // sides of failover, before the device signs the hosted request.
+    const pooled = (request: ModelResponseRequest) => poolChatKey && !serving
+      ? { ...request, prompt_cache_key: poolChatKey } : request;
     if (serving && (managedPool || chosen?.startsWith('local:team-pool:'))) throw unavailable();
     if (chosen?.startsWith('remote:') && chosen.endsWith(':' + createHash('sha256').update('local:aglit-account-pool').digest('hex').slice(0,16))) throw unavailable();
-    if (chosen?.startsWith('account:')) return this.dispatch({...body,connection_id:chosen},signal,serving);
+    if (chosen?.startsWith('account:')) return this.dispatch({...body,connection_id:chosen},signal,serving,rotations,avoid,poolChatKey);
     const local = serving ? await this.readLocalAccounts(chosen ? [chosen] : undefined, undefined, { deviceOnly: true })
       : chosen?.startsWith('remote:') ? [] : await this.dispatchAccounts(chosen?.startsWith('local:') ? chosen : undefined, body.model);
     const localCandidates = local.filter(value => (value.expiresAt ?? Infinity) > Date.now());
@@ -605,7 +610,7 @@ export class ModelConnectionService {
         (localSelection.connection_id === team.id ||
           (localSelection.status !== 'selected' && managed.models.some(model => model.id === body.model)));
       if (managedPool || chosen === managed.teamPoolId || automaticTeam)
-        return dispatchModelPool(this.deps, chosen ?? managed.teamPoolId, body, signal, managed, team);
+        return dispatchModelPool(this.deps, chosen ?? managed.teamPoolId, pooled(body), signal, managed, team);
     }
     // An unavailable local choice can rotate to an account another device shares.
     const candidates = serving || localSelection.status === 'selected'
@@ -624,7 +629,7 @@ export class ModelConnectionService {
         coolDown(this.deps.ownerId, chosen, body.model, null);
         console.warn('[ModelConnections] Account cannot serve the model; rotating',
           { from: chosen, to: alternative.connection_id, model: body.model });
-        return this.dispatch({ ...body, connection_id: alternative.connection_id }, signal, false, rotations + 1, tried);
+        return this.dispatch({ ...body, connection_id: alternative.connection_id }, signal, false, rotations + 1, tried, poolChatKey);
       }
     }
     if (selection.status !== 'selected') throw Object.assign(Error(selection.status), { code: selection.status === 'choice-required' ? 'MODEL_CONNECTION_CHOICE' : 'MODEL_CONNECTION_UNAVAILABLE' });
@@ -649,18 +654,20 @@ export class ModelConnectionService {
       await result?.release().catch(() => undefined);
       console.warn('[ModelConnections] Account refused the request; rotating',
         { from: failedId, to: next.connection_id, status: result?.response.status ?? null, model: body.model });
-      try { return await this.dispatch({ ...body, connection_id: next.connection_id }, signal, false, rotations + 1, tried); }
+      try { return await this.dispatch({ ...body, connection_id: next.connection_id }, signal, false, rotations + 1, tried, poolChatKey); }
       catch (error) { if (result || signal.aborted) return give(); throw error; }
     };
     const own = local.find(value => value.id === selection.connection_id);
     // Rotated to another account on this computer: dispatch it through its own route.
     if (!own && rotations < 3 && selection.connection_id !== chosen && /^(?:local|account):/.test(selection.connection_id ?? ''))
-      return this.dispatch({ ...body, connection_id: selection.connection_id! }, signal, serving, rotations + 1, avoid);
+      return this.dispatch({ ...body, connection_id: selection.connection_id! }, signal, serving, rotations + 1, avoid, poolChatKey);
     if (own) {
       if (serving) {
         await this.assertPublished(body.model, own.id);
       }
-      return rotateOnRefusal(own.id, () => own.dispatch(request as ModelResponseRequest, signal));
+      const payload = own.id === managedId || own.id.startsWith('local:team-pool:')
+        ? pooled(request as ModelResponseRequest) : request as ModelResponseRequest;
+      return rotateOnRefusal(own.id, () => own.dispatch(payload, signal));
     }
     const selectedConnection=candidates.find(value=>value.id===selection.connection_id);
     if (!selectedConnection?.device_id) throw unavailable();

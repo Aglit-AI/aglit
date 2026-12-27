@@ -157,8 +157,8 @@ type CodexHomeFailure = {
 };
 
 type StickyHomeAssignment = {
+  home: string;
   poolId: string;
-  index: number;
 };
 
 type StickyProviderAssignment = 'codex' | 'grok' | 'glm';
@@ -1914,7 +1914,8 @@ const handleGrokBackendProxyRequest = async (
     runtimeState,
     grokPoolId,
     homes,
-    grokAffinityKey
+    grokAffinityKey,
+    teamPool?.homes
   );
   let lastError = 'Grok auth token is unavailable for the model proxy.';
 
@@ -2002,7 +2003,7 @@ const handleGrokBackendProxyRequest = async (
       lastError = `Grok quota exhausted for home ${activeHome}.`;
       if (attempts < homes.length - 1) {
         const nextIndex = (startIndex + attempts + 1) % homes.length;
-        stickHomeAssignment(runtimeState, grokPoolId, grokAffinityKey, nextIndex);
+        if (!grokAffinityKey?.startsWith('prompt:aglit-chat-v1-')) stickHomeAssignment(runtimeState, grokPoolId, grokAffinityKey, nextIndex, homes);
         await upstream.arrayBuffer().catch(() => undefined);
         continue;
       }
@@ -2026,7 +2027,7 @@ const handleGrokBackendProxyRequest = async (
         });
       }
       const nextIndex = (startIndex + attempts + 1) % homes.length;
-      stickHomeAssignment(runtimeState, grokPoolId, grokAffinityKey, nextIndex);
+      if (!grokAffinityKey?.startsWith('prompt:aglit-chat-v1-')) stickHomeAssignment(runtimeState, grokPoolId, grokAffinityKey, nextIndex, homes);
       await upstream.arrayBuffer().catch(() => undefined);
       continue;
     }
@@ -2037,7 +2038,7 @@ const handleGrokBackendProxyRequest = async (
         runtimeState,
         grokPoolId,
         grokAffinityKey,
-        successIndex >= 0 ? successIndex : startIndex
+        successIndex >= 0 ? successIndex : startIndex, homes
       );
       stickProviderAssignment(runtimeState, grokAffinityKey, 'grok');
       const routedModel = teamPool ? summarizeModelRequestBody(body).model : GROK_FALLBACK_MODEL;
@@ -2363,12 +2364,13 @@ const stickHomeAssignment = (
   state: RuntimeState,
   poolId: string,
   affinityKey: string | null,
-  index: number
+  index: number,
+  homes: string[]
 ): void => {
-  if (!affinityKey || index < 0) {
+  if (!affinityKey || index < 0 || index >= homes.length) {
     return;
   }
-  state.stickyHomesByAffinity.set(stickyHomeKey(poolId, affinityKey), { poolId, index });
+  state.stickyHomesByAffinity.set(stickyHomeKey(poolId, affinityKey), { poolId, home: homes[index] });
 };
 
 const stickProviderAssignment = (
@@ -2386,7 +2388,8 @@ const selectCodexHomeIndexForRequest = (
   state: RuntimeState,
   poolId: string,
   homes: string[],
-  affinityKey: string | null
+  affinityKey: string | null,
+  identities?: ReadonlyMap<string, string>
 ): number => {
   if (homes.length === 0) {
     return 0;
@@ -2398,18 +2401,14 @@ const selectCodexHomeIndexForRequest = (
     return selectNextCodexHomeIndexForPool(state, poolId, homes.length);
   }
   const sticky = state.stickyHomesByAffinity.get(stickyHomeKey(poolId, affinityKey));
-  if (
-    sticky &&
-    sticky.poolId === poolId &&
-    sticky.index >= 0 &&
-    sticky.index < homes.length &&
-    isAvailable(sticky.index)
-  ) {
-    return sticky.index;
+  if (sticky && sticky.poolId === poolId) {
+    const index = homes.indexOf(sticky.home);
+    if (index >= 0 && isAvailable(index)) return index;
   }
   const digest = createHash('sha256').update(`${poolId}\n${affinityKey}`).digest();
   const hash = digest.readUInt32BE(0);
-  const selected = selectAccountIndex({ count: homes.length, hash, available: isAvailable });
+  const selected = selectAccountIndex({ count: homes.length, hash, available: isAvailable,
+    chatKey: affinityKey, identity: index => identities?.get(homes[index]) ?? homes[index] });
   return selected < 0 ? hash % homes.length : selected;
 };
 
@@ -2426,7 +2425,8 @@ const advanceCodexHomeIndex = (
   setActiveCodexHomeIndexForPool(state, pool.poolId, nextIndex);
   state.nextCodexHomeIndexesByPool.set(poolKey(pool.poolId), nextIndex);
   const affinityKey = typeof details.affinityKey === 'string' ? details.affinityKey : null;
-  stickHomeAssignment(state, pool.poolId, affinityKey, nextIndex);
+  if (!affinityKey?.startsWith('prompt:aglit-chat-v1-'))
+    stickHomeAssignment(state, pool.poolId, affinityKey, nextIndex, homes);
   console.warn('[ModelProxy] Rotated active Codex home', {
     reason,
     poolId: pool.poolId,
@@ -4367,7 +4367,7 @@ const handleCodexBackendProxyRequest = async (
     if (upstream.status < 400) {
       setActiveCodexHomeIndexForPool(runtimeState, pool.poolId, activeIndex);
       clearCodexHomeFailure(runtimeState, activeHome);
-      stickHomeAssignment(runtimeState, pool.poolId, affinityKey, activeIndex);
+      stickHomeAssignment(runtimeState, pool.poolId, affinityKey, activeIndex, codexHomes);
       stickProviderAssignment(runtimeState, affinityKey, 'codex');
       attemptMetrics.fallbackProvider = attemptMetrics.fallbackProvider || 'codex';
       res.setHeader('x-aglit-routed-provider', 'codex');
@@ -4712,7 +4712,7 @@ const handleNativeCodexBackendRelayRequest = async (
         runtimeState,
         pool.poolId,
         affinityKey,
-        successIndex >= 0 ? successIndex : 0
+        successIndex >= 0 ? successIndex : 0, pool.homes
       );
       stickProviderAssignment(runtimeState, affinityKey, 'codex');
       attemptMetrics.fallbackProvider = attemptMetrics.fallbackProvider || 'codex';
@@ -5573,6 +5573,24 @@ const handleProxyRequest = async (
     if (!config.teamUsagePath) {
       json(res, 503, { error: 'team_pool_unavailable', message: 'Team usage accounting is not configured.' });
       return;
+    }
+    // A stateful continuation belongs to its successful upstream account.
+    // Restrict the already-authorized pool before either Responses transport
+    // can rotate. An unknown or revoked assignment must not be guessed.
+    if (!claudeCommand && !geminiCommand && codexHomeAffinityKey?.startsWith('prompt:aglit-chat-v1-') &&
+        stringField((safeJsonParse(body) as Record<string, unknown> | null)?.previous_response_id)) {
+      const poolId = grokRequest ? 'team-grok:' + teamScope.poolId : codexPool.poolId;
+      const home = runtimeState.stickyHomesByAffinity.get(stickyHomeKey(poolId, codexHomeAffinityKey))?.home;
+      if (!home || !(grokRequest ? teamGrokHomes.has(home) : codexPool.homes.includes(home)) ||
+          (runtimeState.codexHomeFailures.get(home)?.retryAfterMs ?? 0) > Date.now()) {
+        json(res, 409, { error: 'pool_continuation_unavailable' });
+        return;
+      }
+      if (grokRequest) {
+        for (const candidate of teamGrokHomes.keys()) if (candidate !== home) teamGrokHomes.delete(candidate);
+      } else {
+        codexPool = { ...codexPool, homes: [home] };
+      }
     }
     if (claudeCommand) {
       const controller = new AbortController();

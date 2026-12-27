@@ -108,6 +108,12 @@ export async function migrateTeamAccountPool(storage: FileStorageManager, owner:
 }
 
 
+// Qualified login IDs are provider-scoped. A bare local default (e.g.
+// local:codex) has no cross-device identity and must remain device-specific.
+function loginIdentity(connectionId: string, route: string) {
+  return /^local:[a-z0-9-]+:[a-f0-9]{24,64}$/.test(connectionId) ? connectionId : route;
+}
+
 const policies = new Map<string, ReturnType<typeof createModelAccountPoolPolicyState>>();
 function poolPolicy(owner: Owner, id: string) {
   const scope = JSON.stringify([owner.ownerId, owner.sessionId, id]);
@@ -187,6 +193,7 @@ async function projectedTeamPool(storage: FileStorageManager, owner: Owner, devi
       const router = createModelAccountPool({
         ownerId: owner.ownerId, poolId: id, signal, assertOwner, policyState,
         readAccounts: async () => accounts.map(account => ({ ownerId: owner.ownerId, id: account.key,
+          accountIdentity: loginIdentity(account.id, account.key),
           revision: account.revision, available: true, expiresAt: account.expiresAt, models: account.models.map(model => model.id) })),
         transport: account => ({ close() {}, async dispatch(body) {
           const source = byKey.get(account.id)!;
@@ -617,6 +624,7 @@ async function resolveTeamPoolConnection(deps: TeamPoolConnectionDependencies, n
         readAccounts: async () => (await readPool(true)).accounts.flatMap(ref => {
           const account = accounts.get(refKey(ref));
           return account && (account as PoolMember).protocol === protocol ? [{ ownerId: owner.ownerId, id: account.key, revision: account.revision,
+            accountIdentity: loginIdentity(ref.connectionId, account.key),
             available: account.available, expiresAt: account.expiresAt, models: account.models.map(model => model.id) }] : [];
         }),
         transport: account => ({ close() {}, async dispatch(body) {
