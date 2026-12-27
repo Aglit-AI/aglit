@@ -24,6 +24,7 @@ import { ComputerMetricsService } from '../core/computer-metrics-service';
 import { fetchTeamEnergySummary } from '../provider/team-energy-service';
 import { desktopTeamExtension } from '../../edition';
 import { getConfiguredTeamId } from '../remote/configured-team';
+import { configureTaskGroup } from './task-slots';
 import { teamTaskIds } from './team-task-ids';
 import { broadcastSessionEventGlobally, emitEventToSession } from '../chat/chat-orchestrator-service';
 import { ensureCanonicalStandupChat, stableStandupTitle } from '@aglit-ai/runtime-api/node/conversations/canonical-standup-chat';
@@ -3217,6 +3218,10 @@ export class TaskService {
         taskWithoutTicket.reportHandoffPolicy === 'hourly_persistent_chat'))
       throw new Error('A synced project must be attached to a newly provisioned task chat');
 
+    if (trustedIdentity?.delegatedExecution?.role !== 'manager') {
+      const group = await configureTaskGroup(this.storageManager, payload, getTaskDefinitionEmployeeId(taskWithoutTicket));
+      if (group) Object.assign(taskWithoutTicket, group);
+    }
     const task = await this.assignTaskTicketFields(taskWithoutTicket, {
       now,
     });
@@ -3958,9 +3963,13 @@ export class TaskService {
     const explicitCompletion = options?.explicitCompletion &&
       (updates.status === 'completed' || requestedResolution === 'completed');
     const previousCompletion = existing.status === 'completed' ? existing.humanCompletedAt : undefined;
+    // A generic edit cannot move a running task or change the group's shared limit.
+    const editable = {...updates} as Record<string, unknown>;
+    for (const key of ['teamConcurrencyId','teamMaxConcurrency','employeeConcurrencyId','employeeMaxConcurrency','concurrencyTeamId','concurrencyEmployeeId'])
+      delete editable[key];
     const mergedWithoutTicket: Task = {
       ...existing,
-      ...updates,
+      ...editable,
       humanCompletedAt: successfulCompletion ? previousCompletion ?? (explicitCompletion ? now : undefined) : undefined,
       creationOrigin: existing.creationOrigin,
       kind,
@@ -4019,7 +4028,7 @@ export class TaskService {
       delete mergedWithoutTicket.waitingResourceKey;
       delete mergedWithoutTicket.waitingReason;
     }
-    if (options?.clearReassignment) delete mergedWithoutTicket.reassignment;
+    if (options?.clearReassignment) delete (mergedWithoutTicket as Record<string,unknown>).reassignment;
     const internalTask = mergedWithoutTicket as Task & { todoReminderPauseSessionId?: string };
     internalTask.todoReminderPauseSessionId = options?.todoReminderPauseSessionId ?? (
       resolvedStatus === 'paused' && updates.status === undefined && updates.waitingReason === undefined &&

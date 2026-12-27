@@ -265,6 +265,12 @@ export class EmployeeTool extends BaseTool {
         return this.createErrorResult('Choose view "all" or "current_work" when listing employee tasks.');
       const validation = validateGeneratedToolInput('p1_employee', args);
       if (!validation.ok) return this.createErrorResult('Invalid employee task discovery input');
+      if (args.groups_only === true) {
+        if (!context?.employeeId || context.employeeTaskDelegation) throw Error('Original employee session required');
+        const {listTaskGroups} = await import('../../../../task/task-slots');
+        return this.createSuccessResult(await listTaskGroups(container.resolve(FileStorageManager),
+          typeof args.cursor === 'string' ? args.cursor : undefined));
+      }
       const discoveryArgs = Object.fromEntries(
         [
           'action',
@@ -272,6 +278,7 @@ export class EmployeeTool extends BaseTool {
           'search',
           'status',
           'project_id',
+          'teamConcurrencyId', 'employeeConcurrencyId',
           'limit',
           'cursor',
           'view',

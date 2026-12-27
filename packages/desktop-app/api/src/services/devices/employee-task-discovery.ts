@@ -23,7 +23,7 @@ export const privateToolData = (result: any): any => {
  * No company pack, reporting-line ACL or second task RPC protocol. */
 export async function listEmployeeTasks(args: Record<string, unknown>, context?: ToolExecutionContext) {
   if (!context?.employeeId || context.employeeTaskDelegation) throw Error('Original employee session required');
-  const allowed = new Set(['action','employee_id','search','status','project_id','limit','cursor','view','read_task',
+  const allowed = new Set(['action','employee_id','search','status','project_id','teamConcurrencyId','employeeConcurrencyId','limit','cursor','view','read_task',
     'x_aglit_ai_tool_reason','x_aglit_ai_risk_score','x_aglit_ai_approval_request','x_aglit_ai_tool_approval_image']);
   if (Object.keys(args).some(key => !allowed.has(key))) throw Error('Unknown employee discovery input');
   const current = args.view === 'current_work';
@@ -51,7 +51,7 @@ export async function listEmployeeTasks(args: Record<string, unknown>, context?:
   const owners = roster.employees.filter(e => args.employee_id === undefined || e.employeeId === args.employee_id)
     .sort((a,b) => a.employeeId.localeCompare(b.employeeId) || a.deviceId.localeCompare(b.deviceId));
   if (current && Number(limit) < owners.length) throw Error('Current-work limit must cover the selected devices');
-  const signature = createHash('sha256').update(JSON.stringify([owners, args.search, args.status, args.project_id, current])).digest('hex');
+  const signature = createHash('sha256').update(JSON.stringify([owners, args.search, args.status, args.project_id, current, ...(args.teamConcurrencyId || args.employeeConcurrencyId ? [args.teamConcurrencyId,args.employeeConcurrencyId] : [])])).digest('hex');
   let index = 0, cursor: string | undefined;
   if (args.cursor !== undefined) {
     if (typeof args.cursor !== 'string' || args.cursor.length > 2048) throw Error('Invalid task cursor');
@@ -76,7 +76,7 @@ export async function listEmployeeTasks(args: Record<string, unknown>, context?:
     context.abortSignal?.throwIfAborted();
     const deadline = AbortSignal.timeout(TASK_READ_TIMEOUT_MS);
     const ownerContext = { ...context, abortSignal: context.abortSignal ? AbortSignal.any([context.abortSignal, deadline]) : deadline };
-    const query: any = Object.fromEntries(['search','status','project_id'].filter(k => args[k] !== undefined).map(k => [k,args[k]]));
+    const query: any = Object.fromEntries(['search','status','project_id','teamConcurrencyId','employeeConcurrencyId'].filter(k => args[k] !== undefined).map(k => [k,args[k]]));
     query.limit = ownerLimit;
     if (ownerCursor) query.cursor = ownerCursor;
     if (readDetails) query.details = true;
@@ -84,12 +84,15 @@ export async function listEmployeeTasks(args: Record<string, unknown>, context?:
     let page: any;
     if (owner.local) page = await storage.queryTaskDiscovery({ employeeId: owner.employeeId, authorizedEmployeeIds: [owner.employeeId], query });
     else {
-      const input: any = { action:'list', summary_only:true, ...Object.fromEntries(['search','status','project_id','limit','cursor'].filter(k => query[k] !== undefined).map(k => [k,query[k]])),
+      const input: any = { action:'list', summary_only:true, ...Object.fromEntries(['search','status','project_id','teamConcurrencyId','employeeConcurrencyId','limit','cursor'].filter(k => query[k] !== undefined).map(k => [k,query[k]])),
         ...(current ? {prioritize_actionable:true} : {}) };
       const data = privateToolData(await executePrivateEmployeeTool(storage, owner, 'p1_task', input, ownerContext));
       if (!Array.isArray(data.tasks)) throw Error('Invalid private task list');
       const remote = current ? data.tasks.filter((t: any) => ['active','paused'].includes(t.status)).slice(0,query.limit) : data.tasks;
       page = { tasks: remote.map((task: any) => {
+        if ((query.teamConcurrencyId && task.teamConcurrencyId !== query.teamConcurrencyId) ||
+            (query.employeeConcurrencyId && task.employeeConcurrencyId !== query.employeeConcurrencyId))
+          throw Error('Employee does not support the requested concurrency filter');
         const execution = task.latestRunExecution;
         const runId = typeof task.latestRunId === 'string' && task.latestRunId ? task.latestRunId : null;
         const state = runId && execution?.runId === runId ? execution.state : null;
@@ -97,6 +100,8 @@ export async function listEmployeeTasks(args: Record<string, unknown>, context?:
         const active = live && execution.isActive === true;
         const available = active || ['waiting', 'paused', 'succeeded', 'failed', 'cancelled'].includes(state);
         return {
+          ...(task.teamConcurrencyId ? {teamConcurrencyId:task.teamConcurrencyId} : {}),
+          ...(task.employeeConcurrencyId ? {employeeConcurrencyId:task.employeeConcurrencyId} : {}),
           task_id:task.id,ticket_id:task.ticketId ?? '',name:task.name,status:task.status,parent_id:task.parentTaskId ?? '',kind:task.kind ?? 'task',
           updated_at:Date.parse(task.updatedAt ?? task.createdAt) || 0,chat_session_id:task.latestRunChatSessionId ?? task.chatSessionId ?? '',
           run_id:runId,run_state:available ? state : runId ? 'unavailable' : null,

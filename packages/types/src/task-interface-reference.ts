@@ -98,6 +98,10 @@ export interface TaskSequenceGraph {
 }
 
 export interface Task {
+  teamConcurrencyId?: string;
+  teamMaxConcurrency?: number;
+  employeeConcurrencyId?: string;
+  employeeMaxConcurrency?: number;
   /** Reasoning difficulty, independent of task size or priority; defaults to medium. */
   complexity?: 'low' | 'medium' | 'high';
   /** Stable identifier for the task. */
@@ -131,6 +135,10 @@ export interface Task {
 }
 
 export interface CreateTaskRequest {
+  teamConcurrencyId?: string;
+  teamMaxConcurrency?: number;
+  employeeConcurrencyId?: string;
+  employeeMaxConcurrency?: number;
   /** Reasoning difficulty, independent of task size or priority; defaults to medium. */
   complexity?: 'low' | 'medium' | 'high';
   /** Name for the new task. */

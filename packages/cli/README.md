@@ -1261,6 +1261,24 @@ task. Creating an employee task uses the enrolled device and the app’s
 delegation checks. Use `--search` to filter and pass the returned `--cursor`
 with the same filters for the next page.
 
+`--team-concurrency-id` shares a limit across the enrolled team. `--employee-concurrency-id` shares a separate limit among tasks assigned to one employee. Either ID is optional. If both are set the scheduler needs space in both groups before starting. Tasks without IDs skip group admission.
+
+```sh
+aglit tasks create --name "Build block 123" --file block-123.md --status active \
+  --team-concurrency-id world-artists --team-max-concurrency 20 \
+  --employee-concurrency-id buildings --employee-max-concurrency 4
+aglit tasks groups --json
+aglit tasks list --team-concurrency-id world-artists --limit 50 --json
+aglit tasks list --employee EMPLOYEE_ID --employee-concurrency-id buildings --json
+aglit tasks list --team-concurrency-id world-artists --employee-concurrency-id buildings --json
+```
+
+A new group defaults to one slot. Set its limit (1–256) on first use. Subsequent creates can omit the limit or repeat it. A conflicting limit is rejected. IDs are case-sensitive. Use `tasks groups` to see configured limits and occupied slots, including groups that are currently idle. Pass `--cursor` for the next page. Filtered task lists search authorized employees unless `--employee` is supplied. Both filters together return the intersection. Check `partial` and `unavailable_owners` in JSON when employees are offline.
+
+A task can show `status: active` while its run shows `run_state: paused` with a capacity reason. The scheduler resumes it automatically. Avoid submitting a second copy. Group IDs control parallelism and do not deduplicate tasks or choose an assignee.
+
+Queued tasks and parked approvals do not consume slots. Approved work waits for capacity before continuing. A disconnected computer keeps its reservations until its scheduler reconnects and reconciles the run.
+
 ### Chats
 
 ```sh

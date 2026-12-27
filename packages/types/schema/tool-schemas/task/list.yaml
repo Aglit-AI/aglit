@@ -29,6 +29,8 @@ $defs:
         enum: [ activity, created, updated ]
         default: activity
         description: Date used for filtering and ordering. Activity uses lastRunAt when present, otherwise createdAt; metadata edits do not move tasks between activity ranges.
+      teamConcurrencyId: { type: string, pattern: '^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$' }
+      employeeConcurrencyId: { type: string, pattern: '^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$' }
       search:
         type: string
         description: Search filter for list action.

@@ -16,6 +16,7 @@ import {
   type TeamRealtimeVoicePreferenceOperation,
   type TeamAccountPoolOperation,
   type TeamTaskIdOperation,
+  type TaskSlotOperation,
 } from './team-access-state';
 
 /** How long an invited account keeps its reserved identity before nobody has claimed it. */
@@ -193,6 +194,16 @@ export class TeamAccessDurableObject extends DurableObject {
   async accountPool(team: TeamDefinition, operation: TeamAccountPoolOperation) {
     try {
       return { ok: true as const, value: await this.policyState.accountPool(team, operation) };
+    } catch (error) {
+      if (error instanceof TeamPolicyError)
+        return { ok: false as const, status: error.status, message: error.message };
+      throw error;
+    }
+  }
+
+  async taskSlot(team: TeamDefinition, operation: TaskSlotOperation) {
+    try {
+      return { ok: true as const, value: await this.policyState.taskSlot(team, operation) };
     } catch (error) {
       if (error instanceof TeamPolicyError)
         return { ok: false as const, status: error.status, message: error.message };
