@@ -35,7 +35,7 @@ type ClientSession = {
   challengeExpiresAt?: number;
 };
 // Scoped to the existing account session, endpoint key and client grant.
-type RetryWindow = { status: number | 'timeout'; failures: number; until: number };
+type RetryWindow = { status: number | 'timeout'; failures: number; until: number; backgroundTimeout?: boolean };
 function nextRetry(response: Response | undefined, previous?: RetryWindow): RetryWindow | undefined {
   const status = response?.status ?? 'timeout';
   if (status !== 'timeout' && status !== 403 && status !== 429 && status < 500) return;
@@ -92,7 +92,7 @@ let privateTimingWindow = 0, privateTimingCount = 0, transferSequence = 0;
 const privateTimingEntered = new Set<string>();
 if (process.env.NODE_ENV === 'development' && process.env.AGLIT_DEV_SOURCE_ROOT)
   console.info('[PrivateTransferTiming]', { operation: 'module', phase: 'client-loaded', elapsedMs: 0 });
-function reportPrivateTransferPhase(operation: 'list-agents' | 'folder-exchange' | 'employee-tool', phase: PrivateTransferPhase, started: number, transfer: number): void {
+function reportPrivateTransferPhase(operation: 'list-agents' | 'folder-exchange' | 'employee-tool' | 'chat-read', phase: PrivateTransferPhase, started: number, transfer: number): void {
   const elapsedMs = Math.round(performance.now() - started);
   if (elapsedMs < 1000 && phase !== 'entered') return;
   const now = Date.now();
@@ -121,7 +121,7 @@ export async function requestPrivateDevice(deps: {
   isOwnedPeer?(): Promise<boolean>;
   /** Bind this channel to the enrolled computer's signing key. */
   nativeDeviceOnly?: boolean;
-}, operation: 'syncProviderAccountFolder' | 'proxyModelResponses' | 'openSshTunnel' | 'closeSshTunnel' | 'exchangeFolderSync' | 'listAgents' | 'executeAgentTool' | 'codexMemoryBackend' | 'publishCodexMemorySnapshot' | 'exchangeTaskReassignment' | 'listFolderSyncCatalog' | 'nativeRuntimeRequest', body: unknown, signal?: AbortSignal, authentication?: { challenge_id?: string; code?: string }, options?: { foreground?: boolean; employeeSource?: boolean }): Promise<Response> {
+}, operation: 'syncProviderAccountFolder' | 'proxyModelResponses' | 'openSshTunnel' | 'closeSshTunnel' | 'exchangeFolderSync' | 'listAgents' | 'executeAgentTool' | 'codexMemoryBackend' | 'publishCodexMemorySnapshot' | 'exchangeTaskReassignment' | 'listFolderSyncCatalog' | 'nativeRuntimeRequest', body: unknown, signal?: AbortSignal, authentication?: { challenge_id?: string; code?: string }, options?: { foreground?: boolean; employeeSource?: boolean; ownerChatRead?: boolean }): Promise<Response> {
   const nativeOperation = operation === 'nativeRuntimeRequest'
     ? prepareNativeRuntimeOperation(deps.nativeRuntimeOperation, deps.endpoint.device_id) : undefined;
   if (nativeOperation) body = nativeOperation.body;
@@ -138,8 +138,9 @@ export async function requestPrivateDevice(deps: {
   // Rate-limited duration records only. Correlate phases with a process-local
   // sequence number, never a device ID, account, task, request body or URL.
   const devTiming = process.env.NODE_ENV === 'development' && Boolean(process.env.AGLIT_DEV_SOURCE_ROOT);
-  const timing = operation === 'listAgents' || operation === 'executeAgentTool' || (operation === 'exchangeFolderSync' && devTiming);
-  const timingOperation = operation === 'listAgents' ? 'list-agents' : operation === 'executeAgentTool' ? 'employee-tool' : 'folder-exchange';
+  const ownerRead = operation === 'nativeRuntimeRequest' && options?.ownerChatRead === true;
+  const timing = ownerRead || operation === 'listAgents' || operation === 'executeAgentTool' || (operation === 'exchangeFolderSync' && devTiming);
+  const timingOperation = ownerRead ? 'chat-read' : operation === 'listAgents' ? 'list-agents' : operation === 'executeAgentTool' ? 'employee-tool' : 'folder-exchange';
   const transfer = timing ? ++transferSequence : 0;
   const started = timing ? performance.now() : 0;
   if (timing && devTiming && !privateTimingEntered.has(timingOperation)) {
@@ -243,7 +244,14 @@ export async function requestPrivateDevice(deps: {
   const sync = operation === 'syncProviderAccountFolder'
     ? body as { team_id?: string; part?: string } | undefined : undefined;
   const syncKey = sync ? JSON.stringify([sync.team_id, sync.part]) : undefined;
+  // Passive sync and employee inventory can have much shorter deadlines than
+  // an explicit chat read. Share successful bootstraps, but don't let a local
+  // background timeout suppress the next read for up to two minutes. This
+  // never overrides an HTTP response, an enrollment refusal or a challenge.
+  const canRetryBootstrap = (retry?: RetryWindow) =>
+    ownerRead && retry?.status === 'timeout' && retry.backgroundTimeout === true;
   const checkRetry = (retry?: RetryWindow) => {
+    if (canRetryBootstrap(retry)) return;
     if (passive && retry && retry.until > Date.now())
       throw Error('Private device retry deferred after ' +
         (retry.status === 'timeout' ? 'timeout' : 'HTTP ' + retry.status));
@@ -257,6 +265,15 @@ export async function requestPrivateDevice(deps: {
   const lifetime = isSignalingStream && signal ? signal
     : signal ? AbortSignal.any([signal, AbortSignal.timeout(300000)]) : AbortSignal.timeout(300000);
   completePhase('client-selection');
+  if (ownerRead && !held.auth && held.pending) {
+    const before = held.bootstrapRetry;
+    try { await held.pending; }
+    catch (error) {
+      if (before === held.bootstrapRetry || !canRetryBootstrap(held.bootstrapRetry) || lifetime.aborted) throw error;
+      // No tool request has been sent. Join or create just one new bootstrap
+      // below, using this read's own deadline and the normal enrollment checks.
+    }
+  }
   if (!held.auth) {
     waitingPhase = 'enrollment';
     const enrollment = recovery ? recovery.certificate ?? null : approved?.certificate ?? native?.certificate ??
@@ -313,7 +330,7 @@ export async function requestPrivateDevice(deps: {
             'x-aglit-bootstrap-version':'2','x-aglit-bootstrap-nonce':requestNonce, ...projectProof },
           body: JSON.stringify(payload) }).catch(error => {
             if (passive && bootstrapSignal.aborted && bootstrapSignal.reason?.name === 'TimeoutError')
-              held.bootstrapRetry = nextRetry(undefined, held.bootstrapRetry);
+              held.bootstrapRetry = { ...nextRetry(undefined, held.bootstrapRetry)!, backgroundTimeout: !ownerRead };
             throw error;
           });
         held.bootstrapRetry = nextRetry(bootstrap, held.bootstrapRetry);
