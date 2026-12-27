@@ -265,6 +265,16 @@ async function prepareUserModelConnectionBrokerNow(storage: FileStorageManager) 
     try {
       await assertOwner();
       const url = new URL(req.url ?? '/','http://127.0.0.1');
+      // Routing hint only. The connection service applies this after pool
+      // admission, never to a direct account or a remote serving request.
+      const prefix = /^\/pool-chats\/(aglit-chat-v1-[a-f0-9]{64})(?=\/(?:connections\/[^/]+\/)?v1\/(?:models|responses)$)/.exec(url.pathname);
+      if (prefix) url.pathname = url.pathname.slice(prefix[0].length);
+      const headerKey = req.headers['x-aglit-pool-chat'];
+      if (prefix && headerKey !== undefined && prefix[1] !== headerKey) throw Error('Conflicting pool chat');
+      const key = prefix?.[1] ?? headerKey;
+      const poolKey = typeof key === 'string' && /^aglit-chat-v1-[a-f0-9]{64}$/.test(key) ? key : undefined;
+      const dispatch = (request: Parameters<typeof service.dispatch>[0]) =>
+        service.dispatch(request, caller.signal, false, 0, undefined, poolKey);
       const routed = /^\/connections\/([^/]+)\/v1\/(models|responses)$/.exec(url.pathname);
       const routedId = routed ? decodeURIComponent(routed[1]) : undefined;
       const headerId = req.headers['x-aglit-model-connection-id'];
@@ -278,7 +288,7 @@ async function prepareUserModelConnectionBrokerNow(storage: FileStorageManager) 
       if (sharedClaude) {
         if (headerId !== undefined && headerId !== sharedClaude.connectionId || ![ '', '?beta=true' ].includes(url.search)) throw Error('Invalid shared Claude request');
         await forwardSharedClaudeRequest(req, res, { ...sharedClaude, pool: isTeamPoolConnectionId(sharedClaude.connectionId), betaQuery: url.search === '?beta=true', signal: caller.signal,
-          dispatch: body => service.dispatch(body, caller.signal),
+          dispatch,
           hold: value => { result = value; },
           hostLabel: async () => (await service.snapshot(sharedClaude.model, { connectionId: sharedClaude.connectionId })).connections
             .find((value: { id: string; name: string; connection_ids?: string[] }) => value.id === sharedClaude.connectionId || value.connection_ids?.includes(sharedClaude.connectionId))?.name });
@@ -320,7 +330,7 @@ async function prepareUserModelConnectionBrokerNow(storage: FileStorageManager) 
         const summarize = async (trimmed: boolean) => {
           await result?.response.body?.cancel().catch(() => undefined);
           await result?.release(); result = undefined;
-          result = await service.dispatch(codexCompactionSummaryRequest(body.model, input, connectionId ?? body.connection_id, trimmed) as Parameters<typeof service.dispatch>[0], caller.signal);
+          result = await dispatch(codexCompactionSummaryRequest(body.model, input, connectionId ?? body.connection_id, trimmed) as Parameters<typeof service.dispatch>[0]);
           return readCodexCompactionSummary(result.response);
         };
         const transient = (status?: number) => status === 408 || status === 409 || status === 429 || (status ?? 0) >= 500;
@@ -343,14 +353,14 @@ async function prepareUserModelConnectionBrokerNow(storage: FileStorageManager) 
       } else {
         const request = {...body,input,...(connectionId ? {connection_id:connectionId} : {})};
         dispatchAt = performance.now();
-        result = await service.dispatch(request, caller.signal);
+        result = await dispatch(request);
         headersAt = performance.now();
         const recovered = await recoverCodexCompactionInput(result.response, input);
         if (recovered && !caller.signal.aborted) {
           await result.response.body?.cancel().catch(() => undefined);
           await result.release();
           result = undefined;
-          result = await service.dispatch({...request, input: recovered}, caller.signal);
+          result = await dispatch({...request, input: recovered});
           headersAt = performance.now();
         }
         response = result.response;

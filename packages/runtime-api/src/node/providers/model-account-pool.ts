@@ -5,6 +5,8 @@ import type { LiteLLMAccountTransport } from './litellm-account-transport';
 export type ModelPoolAccount = Readonly<{
   ownerId: string;
   id: string;
+  /** Same provider login can be reachable through more than one device. */
+  accountIdentity?: string;
   /** Changes on re-login/credential replacement, never contains the credential. */
   revision: string;
   available: boolean;
@@ -88,6 +90,8 @@ export function createModelAccountPool(deps: {
         // us: with one account, a single provider error used to fail every chat's request for
         // 60 seconds with "pool unavailable". A rejected sign-in (401/403) stays excluded.
         const pick = (afterCoolDown: boolean): number => selectAccountIndex({ count: accounts.length, hash,
+          chatKey: affinityKey,
+          identity: index => accounts[index].accountIdentity ?? accounts[index].id,
           sticky: pinned ? accounts.findIndex(value => value.id === pinned) : undefined,
           available: (candidate: number): boolean => {
             const account = accounts[candidate], failure = failures.get(account.id);

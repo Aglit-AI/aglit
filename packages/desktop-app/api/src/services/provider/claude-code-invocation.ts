@@ -1,6 +1,7 @@
 import { execFile, spawn } from 'node:child_process';
 import { trackChatResource } from '../core/chat-resource-registry';
 import { randomUUID } from 'node:crypto';
+import { poolChatKey } from '@aglit-ai/runtime-api/provider/account-pool';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -268,6 +269,8 @@ export async function spawnClaudeCodeInvocation(options: ClaudeCodeInvocationOpt
     if (base.protocol !== 'http:' || base.hostname !== '127.0.0.1' || !base.port) throw new Error('Shared Claude account needs the local model broker');
     env.ANTHROPIC_BASE_URL = base.href.replace(/\/$/, '');
     env.ANTHROPIC_AUTH_TOKEN = options.sharedAccount.token;
+    const key = poolChatKey(options.sessionPath, options.aglitSessionId);
+    if (key) env.ANTHROPIC_CUSTOM_HEADERS = 'x-aglit-pool-chat: ' + key;
     // Only model requests go through the account host; nothing else is sent to Anthropic without a sign-in here.
     env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = '1';
   }

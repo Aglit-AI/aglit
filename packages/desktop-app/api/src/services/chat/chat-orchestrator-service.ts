@@ -5,6 +5,7 @@ import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/install
 import { prepareNativeHistoryExecutionHome, prepareNativeSessionHistory, persistNativeSessionHistory } from '../provider/codex-session-history';
 import { SessionEventStream } from '@aglit-ai/runtime-api/provider/session-store';
 import { resolveCodexDefaultSettings } from '@aglit-ai/runtime-api/provider/codex-config';
+import { poolChatKey } from '@aglit-ai/runtime-api/provider/account-pool';
 import { resolveNativeModelConnection, prepareNativeCodexResumeEnvironment } from '@aglit-ai/runtime-api/provider/model-connections';
 import type { CodexAmbientContext } from '../provider/codex-native-ambient-context';
 import { isOwnedResidentCodexProcess, idleResidentCodexHookGeneration } from '../provider/codex-native-invocation';
@@ -5635,6 +5636,18 @@ configEnv.OPENAI_MODEL = requestedModel;
         hostHomeDir: homeDir,
         env: configEnv,
       });
+    }
+    // Keep the built-in provider's environment override aligned with its
+    // config. Only the authenticated local model broker accepts this path.
+    if ((shareCodexHistoryIndex || historyProvider === 'openai') && hostEnv.OPENAI_BASE_URL &&
+        !usesCustomerDevelopmentCodexAccount() && baseEnv.AGLIT_NATIVE_CODEX_OAUTH !== '1') {
+      const key = poolChatKey(sessionPath, sessionId);
+      if (key) {
+        const broker = new URL(hostEnv.OPENAI_BASE_URL);
+        if (broker.protocol !== 'http:' || broker.hostname !== '127.0.0.1') throw Error('Original local model broker required');
+        broker.pathname = '/pool-chats/' + key + broker.pathname;
+        hostEnv.OPENAI_BASE_URL = broker.href;
+      }
     }
     appendProviderStartupStage(sessionPath, 'write_config_finished', { provider });
     endWriteConfigLoop();
