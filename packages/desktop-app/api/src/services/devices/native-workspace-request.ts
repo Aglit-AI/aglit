@@ -79,5 +79,5 @@ export async function requestNativeWorkspace(storage: FileStorageManager, input:
       if (deviceId !== target || current?.publicKeyFingerprint !== peer.publicKeyFingerprint)
         throw Error('Native peer enrollment changed');
     },
-  }, 'nativeRuntimeRequest', undefined, signal);
+  }, 'nativeRuntimeRequest', undefined, signal, undefined, { ownerChatRead: chatRead });
 }
