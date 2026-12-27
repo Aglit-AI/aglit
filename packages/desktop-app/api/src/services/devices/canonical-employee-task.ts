@@ -172,6 +172,8 @@ export async function ensureCanonicalManagerTask(
         categories: Array.isArray(input.categories)
           ? input.categories.map(String)
           : snapshot?.categories,
+        teamConcurrencyId: snapshot?.teamConcurrencyId, teamMaxConcurrency: snapshot?.teamMaxConcurrency,
+        employeeConcurrencyId: snapshot?.employeeConcurrencyId, employeeMaxConcurrency: snapshot?.employeeMaxConcurrency,
         priority: (input.priority ?? snapshot?.priority) as Task['priority'],
         complexity: (input.complexity ?? snapshot?.complexity ?? 'low') as Task['complexity'],
         // Employee completion does not replace the manager's proof review.

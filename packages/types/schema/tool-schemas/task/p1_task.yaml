@@ -446,6 +446,24 @@ p1_task:
             readOnly: true
             description: Effective human participants inherited from the parent task; presentation scope only.
             items: { type: string, format: email }
+          teamConcurrencyId:
+            type: string
+            pattern: '^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$'
+            description: Optional team concurrency group. Only executing runs occupy slots.
+          teamMaxConcurrency:
+            type: integer
+            minimum: 1
+            maximum: 256
+            description: Group limit. Defaults to one for a new ID and inherits the existing limit otherwise.
+          employeeConcurrencyId:
+            type: string
+            pattern: '^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$'
+            description: Optional group scoped to the executing employee. Only executing runs occupy slots.
+          employeeMaxConcurrency:
+            type: integer
+            minimum: 1
+            maximum: 256
+            description: Group limit. Defaults to one for a new ID and inherits the existing limit otherwise.
           parentTaskId:
             type: string
             description: Parent task/session ticket id or task id. Use this whenever creating a subtask for a larger user request so the Tasks page can group delegated work.

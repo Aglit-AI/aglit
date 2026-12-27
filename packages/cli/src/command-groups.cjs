@@ -1,7 +1,7 @@
 'use strict';
 function commandGroups(positionals) {
   const [group, action, argument] = positionals;
-  const management = {access:['status','enable','disable'], employees:['list'], soul:['get','set'], messages:['send'], tasks:['list','get','create','send'], chats:['list','get','view','wait','send','stop']};
+  const management = {access:['status','enable','disable'], employees:['list'], soul:['get','set'], messages:['send'], tasks:['list','groups','get','create','send'], chats:['list','get','view','wait','send','stop']};
   if (group === 'access' && action === 'codes' && positionals.length === 2) return ['access-codes'];
   if (group === 'account') {
     if (action === 'reset' && positionals.length === 2) return ['account-reset'];

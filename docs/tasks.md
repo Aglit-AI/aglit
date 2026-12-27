@@ -16,6 +16,35 @@ The scheduler validates persisted task definitions against their version and too
 
 Durable run records and leases prevent duplicate execution. Recover an interrupted run with the existing task, run, and chat IDs; startup or a generation change alone is not permission to create a replacement. A normal follow-up after a successful run does not reopen that run. Preserve explicit pauses during recovery.
 
+## Team and employee concurrency
+
+Use a team group to cap work across employees and an employee group to cap each assignee's share. For example, twenty building jobs can run across the team, with at most four per employee. Assign tasks to the intended employees as usual. A concurrency ID does not select an employee or prevent duplicate submissions.
+
+| Task field | CLI flag | Scope |
+| --- | --- | --- |
+| `teamConcurrencyId` | `--team-concurrency-id` | One group for the team |
+| `teamMaxConcurrency` | `--team-max-concurrency` | Concurrent runs in that team group |
+| `employeeConcurrencyId` | `--employee-concurrency-id` | Separate group for each assigned employee |
+| `employeeMaxConcurrency` | `--employee-max-concurrency` | Concurrent runs in that employee's group |
+
+```sh
+aglit tasks create --name "Build block 123" --file block-123.md --status active \
+  --employee "$EMPLOYEE_ID" \
+  --team-concurrency-id world-artists --team-max-concurrency 20 \
+  --employee-concurrency-id buildings --employee-max-concurrency 4
+
+aglit tasks groups --json
+aglit tasks list --team-concurrency-id world-artists --json
+aglit tasks list --employee "$EMPLOYEE_ID" --employee-concurrency-id buildings --json
+aglit tasks list --team-concurrency-id world-artists --employee-concurrency-id buildings --json
+```
+
+Use either ID or both. Without IDs the scheduler skips these limits. IDs are case-sensitive, start with a letter or digit and accept up to 96 ASCII letters, digits, dots, underscores or hyphens. The first task sets each limit (1–256, default 1). Later tasks inherit it. A conflicting limit or a limit without its ID is rejected.
+
+The scheduler reserves both slots together. When capacity is full, the task can remain `active` while its run shows `paused` with a capacity reason. Let the scheduler resume that run. Resubmitting creates another task. A parked approval returns capacity and must reacquire it before continuing. A finished run frees capacity even while its output awaits review. If a device disconnects, its reservations stay held until it reconnects and reconciles its runs.
+
+`tasks groups` includes idle groups. The two list filters together select matching tasks in both groups. Without `--employee`, results span authorized employees. Check `partial` and `unavailable_owners` before assuming an empty list means no matches. Supply `--cursor` with the returned `next_cursor` for another page.
+
 ## Continuation and complexity
 
 Continue the existing task and chat. Record the authenticated caller as the message sender, independently of who requested the task or which agent receives it. Internal recovery without a caller identifies the task runtime as sender. Message attribution does not grant permissions or select the target.

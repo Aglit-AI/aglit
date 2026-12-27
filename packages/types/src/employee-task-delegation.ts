@@ -157,7 +157,7 @@ export function parseEmployeeTaskDiscoveryRequest(value: unknown): EmployeeTaskD
   const query = exact(
     parsed.query,
     [],
-    ['search', 'status', 'project_id', 'limit', 'cursor', 'current_only', 'details']
+    ['search', 'status', 'project_id', 'teamConcurrencyId', 'employeeConcurrencyId', 'limit', 'cursor', 'current_only', 'details']
   );
   for (const field of ['current_only', 'details'])
     if (query[field] !== undefined && typeof query[field] !== 'boolean')
@@ -174,6 +174,7 @@ export function parseEmployeeTaskDiscoveryRequest(value: unknown): EmployeeTaskD
   for (const [key, max] of [
     ['search', 200],
     ['project_id', 256],
+    ['teamConcurrencyId', 96], ['employeeConcurrencyId', 96],
     ['cursor', 2048],
   ] as const) {
     if (
@@ -417,6 +418,7 @@ export function assertEmployeeTaskArguments(
       'complexity',
       'parentTaskId',
       'delegation_message',
+      'teamConcurrencyId', 'employeeConcurrencyId', 'teamMaxConcurrency', 'employeeMaxConcurrency',
       'estimated_duration_minutes',
     ],
     run: ['taskId', 'focus', 'message'],

@@ -1317,6 +1317,57 @@ paths:
         '401': { description: Registered device signature required }
         '403': { description: Human requests and non-team devices cannot check other senders }
         '503': { description: Consistent policy unavailable }
+  /api/companies/teams/{teamId}/task-slots:
+    parameters:
+      - { name: teamId, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: team_task_slots
+      summary: Reserve or return an execution slot for a named team task group
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [action]
+              properties:
+                action: { type: string, enum: [configure, claim, release, available, list] }
+                cursor: { type: string }
+                teamConcurrencyId: { type: string }
+                employeeConcurrencyId: { type: string }
+                employeeId: { type: string }
+                teamMaxConcurrency: { type: integer, minimum: 1, maximum: 256 }
+                employeeMaxConcurrency: { type: integer, minimum: 1, maximum: 256 }
+                permit: { type: string, pattern: '^[a-f0-9]{64}$' }
+      responses:
+        '200':
+          description: Current group capacity and admission result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  cursor: { type: string }
+                  groups:
+                    type: array
+                    items:
+                      type: object
+                      required: [scope, id, limit, inUse]
+                      properties:
+                        scope: { type: string }
+                        id: { type: string }
+                        employeeId: { type: string }
+                        limit: { type: integer }
+                        inUse: { type: integer }
+                  teamMaxConcurrency: { type: integer }
+                  employeeMaxConcurrency: { type: integer }
+                  available: { type: integer }
+                  granted: { type: boolean }
+        '400': { description: Invalid slot request }
+        '401': { description: Authentication required }
+        '403': { description: Team membership required }
+        '409': { description: Group limit mismatch or unknown group }
   /api/companies/teams/{teamId}/task-ids:
     parameters:
       - { name: teamId, in: path, required: true, schema: { type: string } }

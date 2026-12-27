@@ -100,6 +100,12 @@ type FlattenGeneratedInput<T> = {
   [K in T extends unknown ? keyof T : never]?: T extends { [P in K]?: infer V } ? V : never;
 };
 
+function taskConcurrencyFields(args: TaskToolArgs) {
+  const {teamConcurrencyId, teamMaxConcurrency, employeeConcurrencyId, employeeMaxConcurrency} =
+    args as TaskToolArgs & Pick<CreateTaskRequest,'teamConcurrencyId'|'teamMaxConcurrency'|'employeeConcurrencyId'|'employeeMaxConcurrency'>;
+  return {teamConcurrencyId, teamMaxConcurrency, employeeConcurrencyId, employeeMaxConcurrency};
+}
+
 type TaskAction = P1TaskInput['action'];
 
 type TaskToolRuntimeArgs = {
@@ -1301,6 +1307,7 @@ export class TaskTool extends BaseTool {
       source: resolvedSource,
       ...(typeof args.isSystemTask === 'boolean' ? { isSystemTask: args.isSystemTask } : {}),
       systemTaskKey: parseOptionalNonEmptyString(args.systemTaskKey),
+      ...taskConcurrencyFields(args),
       parentTaskId: requestedParentId,
       blockedByTaskIds: readStringList((args as Record<string, unknown>).blockedByTaskIds),
       requiredResources: Array.isArray((args as Record<string, unknown>).required_resources)
@@ -2318,6 +2325,35 @@ this.notifyTaskCreated(
     const originEmployeeId = args._nativeConsoleAuthority?.employeeId ?? args._contextEmployeeId;
     const originDeviceId = originSessionId ? getLocalSessionDeviceId() : undefined;
 
+    const {teamConcurrencyId, employeeConcurrencyId} = taskConcurrencyFields(args);
+    if (teamConcurrencyId || employeeConcurrencyId) {
+      const employeeId = args._contextEmployeeId;
+      if (statusFilter === 'cancelled') throw Error('Cancelled status is not available in employee discovery');
+      if (!employeeId || !args.summary_only || args.sort || args.range_start || args.range_end ||
+          args.category || args.model || args.assignee || args.parent_task_id || args.origin_session_id ||
+          args.needs_attention || args.kind)
+        throw Error('Concurrency filters require an employee summary list with optional search and status');
+      const page = await container.resolve(FileStorageManager).queryTaskDiscovery({
+        employeeId, authorizedEmployeeIds:[employeeId],
+        query:{teamConcurrencyId, employeeConcurrencyId, status:statusFilter, search:search || undefined,
+          limit:args.limit, cursor:args.cursor}
+      });
+      const records = await this.taskService.getTasksForCapacity(page.tasks.map(row => row.task_id));
+      const tasks = page.tasks.flatMap(row => {
+        const task = records.get(row.task_id);
+        if (!task || task.id !== row.task_id || !this.canReadTask(task,args) ||
+            (teamConcurrencyId && task.teamConcurrencyId !== teamConcurrencyId) ||
+            (employeeConcurrencyId && task.employeeConcurrencyId !== employeeConcurrencyId)) return [];
+        return [{id:task.id,ticketId:task.ticketId,name:task.name,status:task.status,kind:task.kind,
+          teamConcurrencyId:task.teamConcurrencyId,employeeConcurrencyId:task.employeeConcurrencyId,
+          parentTaskId:task.parentTaskId,updatedAt:task.updatedAt,chatSessionId:task.chatSessionId,
+          latestRunId:row.run_id,latestRunChatSessionId:row.chat_session_id,
+          latestRunExecution:{runId:row.run_id,state:row.run_state,isActive:row.run_is_active,reason:row.run_reason}}];
+      });
+      await args._nativeConsoleAuthority?.assertCurrent();
+      return this.createSuccessResult({success:true,action:'list',tasks,hasMore:page.has_more,nextCursor:page.next_cursor});
+    }
+
     // Task status is durable state. The board's hot list path must not inspect every task run or
     // session timeline: large task stores can otherwise exceed the remote generation proxy
     // deadline and render the board empty. Only the authorized output page reads scalar run
@@ -2645,7 +2681,8 @@ this.notifyTaskCreated(
     );
     const execution = detail.latestRunExecution;
     const pause = pausedRunSummary(
-      detail.latestRunStatus, execution?.state, execution?.reason,
+      typeof detail.latestRunStatus === 'string' ? detail.latestRunStatus : undefined,
+      execution?.state, execution?.reason,
       task.chatSessionId && task.chatSessionId === detail.latestRunChatSessionId
         ? task.reassignment?.status : undefined
     );
