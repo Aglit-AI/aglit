@@ -101,7 +101,11 @@ function reportPrivateTransferPhase(operation: 'list-agents' | 'folder-exchange'
   if(process.env.AGLIT_DEV_USER_DATA_PATH)void appendFile(
     path.join(process.env.AGLIT_DEV_USER_DATA_PATH,'logs','perf.log'),
     JSON.stringify({event:'DevPrivateTransferPhase',observedAt:now,transfer,operation,phase,elapsedMs})+'\n','utf8').catch(()=>{});
-  console.info('[PrivateTransferTiming]', { transfer, operation, phase, elapsedMs });
+  // Installed Staging persists warnings, not console.info. Keep the threshold
+  // and shared rate limit above, and never log a device, chat or account.
+  if (operation === 'chat-read' && elapsedMs >= 2000)
+    console.warn('[PrivateTransferTiming]', { transfer, operation, phase, elapsedMs });
+  else console.info('[PrivateTransferTiming]', { transfer, operation, phase, elapsedMs });
 }
 /** Uses the existing viewer bootstrap, device identity proof, request signing,
  * AES-GCM and response-frame decoder. No plaintext success or TOFU fallback. */

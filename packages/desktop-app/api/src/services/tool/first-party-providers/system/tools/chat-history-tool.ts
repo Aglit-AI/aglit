@@ -703,7 +703,21 @@ export class ChatHistoryTool extends BaseTool {
     }, 'system', `Loaded ${summaries.length} Codex chat summaries.`);
   }
 
+  private lastIoSample = -Infinity;
   private async listSessions(args: ChatListInput): Promise<CallToolResult> {
+    // A tiny asynchronous operation on a local file exercises the same worker
+    // queue as the history scan. Compare with a main-loop tick, off the request
+    // path, to distinguish queue or disk delays from a stalled event loop.
+    const startedAt = performance.now();
+    if (process.platform === 'win32' && startedAt - this.lastIoSample >= 10_000) {
+      this.lastIoSample = startedAt;
+      void Promise.all([
+        fsPromises.stat(process.execPath).then(() => Math.round(performance.now() - startedAt)),
+        new Promise<number>(resolve => setImmediate(() => resolve(Math.round(performance.now() - startedAt)))),
+      ]).then(([statMs, tickMs]) => {
+        if (statMs >= 1000) console.warn('[ChatHistory] Slow local file check', { statMs, tickMs });
+      }).catch(() => undefined);
+    }
     const requestedLimit =
       typeof args.limit === 'number' && Number.isFinite(args.limit)
         ? Math.min(Math.max(Math.trunc(args.limit), 1), 250)
@@ -775,11 +789,9 @@ export class ChatHistoryTool extends BaseTool {
         : Boolean(summary.preview) || summary.hasPendingApproval === true;
     };
 
-    const durableRuns = await container.resolve(DurableTaskRuntimeStore).list(500);
-    const activeSessionMap = buildActiveSessionStateMap(
-      getActiveProviderInvocations(),
-      durableRuns
-    );
+    // The first metadata page and durable run snapshot are independent.
+    // Keep one snapshot for all pages, including sparse histories.
+    let activeSessionMap: ReturnType<typeof buildActiveSessionStateMap> | undefined;
 
     // Fetch sessions until we have enough non-empty ones
     const allSummaries: any[] = [];
@@ -809,7 +821,14 @@ export class ChatHistoryTool extends BaseTool {
         includeHidden ||
         !(query.includeMessages === false && query.includeToolExecutions === false);
 
-      const result = await this.chatHistoryService.getRecentConversations(query);
+      const started = performance.now();
+      const [result, durableRuns] = await Promise.all([
+        this.chatHistoryService.getRecentConversations(query),
+        activeSessionMap ? undefined : container.resolve(DurableTaskRuntimeStore).list(500),
+      ]);
+      activeSessionMap ??= buildActiveSessionStateMap(getActiveProviderInvocations(), durableRuns ?? []);
+      const pageMs = Math.round(performance.now() - started);
+      if (pageMs >= 2000) console.warn('[ChatHistory] Slow summary page', { pageMs, batchSize, attempts });
       fetchedTotal = result.totalCount;
       lastScanTime = result.lastScanTime;
 

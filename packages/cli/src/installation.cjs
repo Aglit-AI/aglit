@@ -729,6 +729,13 @@ function start({watchStartup = true, preparedRuntime, onTiming = () => {}} = {})
     fs.closeSync(log);
     throw Error('Start Aglit from a graphical session: DISPLAY is not set. Screen control needs X11 (an Xorg session or Xvfb).');
   }
+  // Windows network-share calls and local chat history use the same libuv
+  // workers. Give the installed runtime headroom before Electron initializes
+  // the pool. Preserve an operator's explicit setting and guest sizing.
+  if (process.platform === 'win32' && !miniComputer && !development &&
+      !Object.keys(env).some(key => key.toUpperCase() === 'UV_THREADPOOL_SIZE')) {
+    env.UV_THREADPOOL_SIZE = '16';
+  }
   const child = spawn(installed.executable, [...launchArguments, ...(miniComputer ? ['--disable-renderer-backgrounding','--disable-backgrounding-occluded-windows','--disable-features=CalculateNativeWinOcclusion,DirectXCapturer'] : [])], { detached: true, windowsHide: true, stdio: ['ignore', log, log], env });
   child.on('error', error => { process.stderr.write(`Computer Use failed to start: ${error.message}\n`); });
   child.unref(); fs.closeSync(log);
