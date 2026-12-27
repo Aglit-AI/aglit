@@ -30,9 +30,8 @@ const writeLog = process.stderr.write.bind(process.stderr);
 process.stderr.write = (chunk, ...rest) =>
   writeLog(typeof chunk === 'string' ? new Date().toISOString() + ' ' + chunk : chunk, ...rest);
 // This worker outlives app updates, so it keeps running the code it started with. Each app
-// writes the worker script it would start into <folder>.worker.want; when that names other
-// code, the worker hands over at its next dropped connection (the folder is already
-// unmounted then) and the app starts a worker on the current code at once.
+// writes a digest of the entire mount client into <folder>.worker.want. Keep the
+// real script path in the PID record for process identity checks on explicit stop.
 const ownScript = __filename;
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => { stopping = true; });
 // The worker outlives the app that started it: a Desktop restart or update used to end it,
@@ -40,14 +39,23 @@ for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => {
 // running agents lost their project (Miki, 2026-12-08). The next app adopts this worker
 // through its pid file; it reaches whichever app is current through the profile's control socket.
 const send = message => { if (process.connected) try { process.send(message); } catch { /* app went away */ } };
-process.once('message', async ({ binding, groupId, directory: fixedDirectory, authentication, foreground, phase }) => {
+process.once('message', async ({ revision, binding, groupId, directory: fixedDirectory, authentication, foreground, phase }) => {
   const config = path.join(process.env.AGLIT_PROJECT_MOUNT_PROFILE, 'ipc/sdk-ipc.json');
   const invoke = (action, fields) => control(config, action, fields);
   // One fixed folder per project: the first mount and every reconnect use it.
   let directory = fixedDirectory, mounted = false, lastMounted = 0, attempt = 0, activePhase, firstFailures = 0;
   const pidFile = fixedDirectory + '.worker.json';
-  const superseded = () => fs.readFile(fixedDirectory + '.worker.want', 'utf8')
-    .then(want => Boolean(want.trim()) && want.trim() !== ownScript, () => false);
+  const superseded = async () => {
+    const want = await fs.readFile(fixedDirectory + '.worker.want', 'utf8').catch(() => '');
+    if (want.trim() && want.trim() !== (revision || ownScript)) return true;
+    // Retention may have removed the old runtime. A reconnect still needs
+    // the node executable, ProxyCommand and unattended login helper.
+    try {
+      await Promise.all([process.execPath, __filename, ...['ssh-proxy.cjs','control.cjs','smb-project-login.exp']
+        .map(name => path.join(__dirname, name))].map(file => fs.access(file)));
+      return false;
+    } catch { return true; }
+  };
   // Mark the share mounted the moment it mounts: the session can later end with an error
   // (the app quit mid-session), and that must count as a reconnect, not a failed first mount.
   process.on('aglit-project-mounted', () => { mounted = true; lastMounted = Date.now(); });
@@ -55,6 +63,7 @@ process.once('message', async ({ binding, groupId, directory: fixedDirectory, au
   await fs.writeFile(pidFile, JSON.stringify({ pid: process.pid, binding, groupId, script: ownScript }), { mode: 0o600 });
   try {
     for (;;) {
+      let waitingForSdk = false;
       try {
         activePhase = 'catalog';
         const source = await invoke('projects-mount-source', {
@@ -97,6 +106,7 @@ process.once('message', async ({ binding, groupId, directory: fixedDirectory, au
           process.stderr.write('Project share ' + groupId + ' did not mount; retrying: ' + (error?.message || error) + '\n');
         } else {
           if (Date.now() - lastMounted > RECONNECT_WINDOW_MS) throw error;
+          waitingForSdk = activePhase === 'catalog' && /ENOENT|ECONNREFUSED/.test(error?.message || '');
           process.stderr.write('Project share reconnect failed: ' + (error?.message || error) + '\n');
         }
       }
@@ -110,7 +120,20 @@ process.once('message', async ({ binding, groupId, directory: fixedDirectory, au
       const wait = Math.round((0.5 + Math.random()) *
         Math.min(failingFor > FAST_RETRY_MS ? MAX_SLOW_DELAY_MS : MAX_FAST_DELAY_MS, 1000 * 2 ** attempt++));
       const waitStarted = Date.now();
-      for (let remaining = wait; remaining > 0 && !stopping; remaining -= 1000) await delay(Math.min(1000, remaining));
+      // A local update briefly removes the SDK socket. Wake on its return
+      // instead of sleeping through the next backoff. Keep remote outage
+      // backoff and repeat the authenticated catalog lookup on every retry.
+      const sdkSocket = path.join(path.dirname(config), 'sdk.sock');
+      const socketReady = () => fs.lstat(sdkSocket).then(info => info.isSocket(), () => false);
+      const watchSocket = waitingForSdk && !(await socketReady());
+      for (let remaining = wait; remaining > 0 && !stopping; remaining -= 1000) {
+        await delay(Math.min(1000, remaining));
+        if (watchSocket && await socketReady()) {
+          attempt = 0;
+          await delay(Math.floor(Math.random() * 500));
+          break;
+        }
+      }
       // Shift the reconnect window by any time spent asleep so waking never ends the worker.
       const overrun = Date.now() - waitStarted - wait;
       if (mounted && overrun > SLEEP_SLACK_MS) {
