@@ -1,5 +1,5 @@
 import { useEscapeToClose } from '../../hooks/useEscapeToClose';
-import { isDeviceLiveReachable } from '../../utils/deviceReachability';
+import { isDeviceOffline, toDeviceMetaLine } from './RemoteEmployeeSelector.model';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 
@@ -60,8 +60,6 @@ export interface RemoteHeaderDeviceOption {
   isHealthy?: boolean;
   lastSeen?: string;
 }
-
-const DEVICE_OFFLINE_AFTER_MS = 5 * 60 * 1000;
 
 interface RemoteDeviceSelectorProps {
   devices: readonly RemoteHeaderDeviceOption[];
@@ -177,64 +175,6 @@ const formatDeviceHardwareLine = (device: RemoteHeaderDeviceOption): string | nu
     parts.push(`${device.specs.cpuCores} CPU cores`);
   }
   return parts.length > 0 ? parts.join(' • ') : null;
-};
-
-const formatDeviceLastSeen = (value: string | undefined): string | null => {
-  if (typeof value !== 'string' || value.trim().length === 0) {
-    return null;
-  }
-  const timestamp = Date.parse(value);
-  if (!Number.isFinite(timestamp)) {
-    return null;
-  }
-  const diffMinutes = Math.max(0, Math.round((Date.now() - timestamp) / 60000));
-  if (diffMinutes < 2) {
-    return 'Seen just now';
-  }
-  if (diffMinutes < 60) {
-    return `Seen ${diffMinutes}m ago`;
-  }
-  const diffHours = Math.round(diffMinutes / 60);
-  if (diffHours < 24) {
-    return `Seen ${diffHours}h ago`;
-  }
-  return `Seen ${new Date(timestamp).toLocaleDateString(undefined, {
-    month: 'short',
-    day: 'numeric',
-  })}`;
-};
-
-const isDeviceOffline = (device: RemoteHeaderDeviceOption): boolean => {
-  if (device.enabled === false) {
-    return true;
-  }
-  // A device that answered or streamed just now is online, whatever lastSeen says.
-  if (isDeviceLiveReachable(device.deviceId)) {
-    return false;
-  }
-  if (device.isHealthy === false) {
-    return true;
-  }
-  if (device.isHealthy === true || typeof device.lastSeen !== 'string') {
-    return false;
-  }
-  const timestamp = Date.parse(device.lastSeen);
-  return Number.isFinite(timestamp) && Date.now() - timestamp > DEVICE_OFFLINE_AFTER_MS;
-};
-
-const toDeviceMetaLine = (device: RemoteHeaderDeviceOption): string => {
-  if (device.accountSignedOutAt && isDeviceOffline(device)) return `Signed out — sign in on ${device.deviceName}`;
-  if (isDeviceOffline(device)) {
-    const lastSeen = formatDeviceLastSeen(device.lastSeen);
-    return lastSeen ? `Offline • ${lastSeen}` : 'Offline';
-  }
-  if (isDeviceLiveReachable(device.deviceId)) {
-    return 'Connected now';
-  }
-  if (device.isHealthy === true) {
-    return formatDeviceLastSeen(device.lastSeen) || 'Available now';
-  }
-  return formatDeviceLastSeen(device.lastSeen) || 'Status unknown';
 };
 
 const getDeviceIconClasses = (device: RemoteHeaderDeviceOption): string => {

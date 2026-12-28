@@ -1,3 +1,4 @@
+import { disabledAccessMessage } from './RemoteEmployeeSelector.model';
 import { employeeConnectionWarnings } from '../../hooks/useEmployeeConnectionWarnings';
 import type { EmployeeDeviceInventoryState } from './useEmployeeDeviceInventory';
 import { useEffect, useMemo, useState } from 'react';
@@ -30,7 +31,7 @@ function readRemoteEmployee(row: MobileRemoteEmployee): MobileRemoteEmployee | n
     id: row.id,
     name: row.name.slice(0, 256),
     team: typeof row.team === 'string' ? row.team.slice(0, 256) : undefined,
-    connectionWarning: row.connectionWarning === 'disconnected' || row.connectionWarning === 'pairing' ? row.connectionWarning : undefined,
+    connectionWarning: row.connectionWarning === 'disabled' || row.connectionWarning === 'disconnected' || row.connectionWarning === 'pairing' ? row.connectionWarning : undefined,
     lastDesktopFrameUrl: typeof row.lastDesktopFrameUrl === 'string' && row.lastDesktopFrameUrl.length <= 4096 ? row.lastDesktopFrameUrl : undefined,
     lastDesktopFrameUpdatedAt: typeof row.lastDesktopFrameUpdatedAt === 'string' && row.lastDesktopFrameUpdatedAt.length <= 128 ? row.lastDesktopFrameUpdatedAt : undefined,
     platform: row.platform === 'mac' || row.platform === 'win' || row.platform === 'linux' ? row.platform : undefined,
@@ -83,7 +84,7 @@ export function MobileComputerEmployees({ onClose, includeRemote = true, showLoc
         if (!page || !Array.isArray(page.employees) || page.employees.length > 1000) throw new Error('Remote employee list unavailable');
         const employees = page.employees.map(readRemoteEmployee).filter(employee => employee !== null);
         if (page.employees.length && !employees.length) throw new Error('Remote employee list unavailable');
-        const computers = employees.map(employee => ({ id: employee.id, hostDeviceId: employee.id, name: employee.name, group: employee.team, connectionWarning: employee.connectionWarning && employeeConnectionWarnings[employee.connectionWarning], canDelete: Boolean(bridge.removeRemote), desktopPreview: resolveEmployeeDesktopPreview({ deviceId: employee.id, deviceName: employee.name, lastDesktopFrameUrl: employee.lastDesktopFrameUrl, lastDesktopFrameUpdatedAt: employee.lastDesktopFrameUpdatedAt }).src ?? undefined, platform: employee.platform }));
+        const computers = employees.map(employee => ({ id: employee.id, hostDeviceId: employee.id, name: employee.name, group: employee.team, connectionWarning: employee.connectionWarning === 'disabled' ? disabledAccessMessage(employee.name) : employee.connectionWarning && employeeConnectionWarnings[employee.connectionWarning], canDelete: Boolean(bridge.removeRemote), desktopPreview: resolveEmployeeDesktopPreview({ deviceId: employee.id, deviceName: employee.name, lastDesktopFrameUrl: employee.lastDesktopFrameUrl, lastDesktopFrameUpdatedAt: employee.lastDesktopFrameUpdatedAt }).src ?? undefined, platform: employee.platform }));
         cachedOptions(bridge, 'remote', computers);
         return { computers };
       },

@@ -1016,6 +1016,8 @@ const areRemoteHeaderDeviceListsEquivalent = (
       device.desktopLabel === other.desktopLabel &&
       device.lastDesktopFrameUrl === other.lastDesktopFrameUrl &&
       device.lastDesktopFrameUpdatedAt === other.lastDesktopFrameUpdatedAt &&
+      device.enabled === other.enabled &&
+      device.accountSignedOutAt === other.accountSignedOutAt &&
       device.isHealthy === other.isHealthy &&
       areDeviceTelemetryEqual(device, other) &&
       device.platform === other.platform
