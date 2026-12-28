@@ -1,4 +1,4 @@
-import { isDeviceLatestFrameRequest } from '@/components/shared/deviceLatestFrame';
+import { isDeviceLatestFrameRequest } from '../shared/deviceLatestFrame';
 
 
 import type { RemoteHeaderDeviceOption } from './RemoteDeviceSelector';
