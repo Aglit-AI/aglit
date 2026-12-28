@@ -59,7 +59,9 @@ export class ProjectSmbMounts {
   // Consecutive failed opens per share. The remount pass runs every minute; a fixed 5 s
   // block let it start a new worker (three tunnels and SMB logins) per failing share each pass.
   private failureCounts = new Map<string, number>();
-  constructor(private profile: string, private storage: import('../core/file-storage-manager').FileStorageManager) {
+  private readonly reconnectAfter = new Map<string, number>();
+  constructor(private profile: string, private storage: import('../core/file-storage-manager').FileStorageManager,
+      private readonly recoverWindows?: (binding: string) => Promise<void>) {
     if (process.platform === 'win32') this.views = new WindowsProjectProjections(profile);
   }
   private readonly views?: WindowsProjectProjections;
@@ -186,6 +188,7 @@ export class ProjectSmbMounts {
   private generation = 0;
   async stopAll() {
     this.generation++;
+    this.reconnectAfter.clear();
     const mounts = [...this.mounts.values()];
     this.mounts.clear();
     this.failures.clear();
@@ -291,10 +294,23 @@ export class ProjectSmbMounts {
         if (this.mounts.get(key) !== mount) throw Error('Project mount cancelled');
         const volume = await sshTunnels(this.storage).mountWindowsProject(record, authentication, foreground);
         let view: Awaited<ReturnType<WindowsProjectProjections['show']>>;
-        const current = () => generation === this.generation && this.mounts.get(key) === mount;
+        let disconnected = false;
+        const current = () => !disconnected && generation === this.generation && this.mounts.get(key) === mount;
         const release = () => {
-          if (current()) this.mounts.delete(key);
+          const dropped = current() && !!mount.directory;
+          disconnected = true;
+          // Failed setup stays owned by pending.catch so its challenge/backoff is recorded.
+          if (dropped) this.mounts.delete(key);
           void view?.close().catch(() => console.warn('[Aglit Drive] Link cleanup deferred'));
+          // One prompt recovery per binding per minute. Explicit stops, replaced
+          // volumes and repeated drops continue to use the regular reconciliation pass.
+          if (!dropped || !this.recoverWindows || (this.reconnectAfter.get(key) ?? 0) > Date.now()) return;
+          this.reconnectAfter.set(key, Date.now() + 60_000);
+          setTimeout(() => {
+            if (generation !== this.generation || this.mounts.has(key)) return;
+            void this.recoverWindows?.(key).catch(() =>
+              console.warn('[Project Sync] Windows reconnect deferred to the next mount pass'));
+          }, 1000).unref();
         };
         void volume.closed.then(release, release);
         mount.closeWindows = volume.close;
