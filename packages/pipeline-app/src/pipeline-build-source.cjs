@@ -139,6 +139,10 @@ async function prepareBuildSource({repository,directory,sourceCommit,sourcePaths
   manifests=profile.workspaceManifests.map(p=>'/'+p);
  }
  await mkdir(parent);
+ // Detect and restore files with the same line-ending policy as checkout.
+ // A Windows Git default can otherwise hide a CRLF-only difference at status
+ // and then reject the same file as dirty when checkout requests LF.
+ const worktreeGit=[...longpaths,'-c','core.autocrlf=false','-c','core.eol=lf'];
  const exists=fs.existsSync(directory);let previous;const integrated=[];
  if(exists&&!fs.existsSync(receiptPath)){
   // Older controllers could reject the repository profile after these five
@@ -166,9 +170,9 @@ async function prepareBuildSource({repository,directory,sourceCommit,sourcePaths
   if(previous.repository!==repository||previous.commonDirectory!==commonDirectory)throw Error('Reusable Pipeline source repository changed');
   const head=await git(['rev-parse','HEAD'],directory);
   if(head!==previous.sourceCommit)throw Error('Reusable Pipeline source has authored edits; preserved');
-  if(await git([...longpaths,'status','--porcelain','--untracked-files=no'],directory)){
-   await git([...longpaths,'diff','--cached','--quiet'],directory);
-   const names=(await git([...longpaths,'diff','--name-only','-z','HEAD'],directory)).split('\0').filter(Boolean);
+  if(await git([...worktreeGit,'status','--porcelain','--untracked-files=no'],directory)){
+   await git([...worktreeGit,'diff','--cached','--quiet'],directory);
+   const names=(await git([...worktreeGit,'diff','--name-only','-z','HEAD'],directory)).split('\0').filter(Boolean);
    if(names.length>4096)throw Error('Reusable Pipeline source edit bound exceeded; preserved');
    for(const name of names){
     const file=path.join(directory,name);let stat;
@@ -176,12 +180,27 @@ async function prepareBuildSource({repository,directory,sourceCommit,sourcePaths
     catch(error){if(error.code==='ENOENT')throw Error('Reusable Pipeline source has authored deletions; preserved');throw error;}
     if(!file.startsWith(directory+path.sep)||fs.realpathSync(file)!==file||!stat.isFile()||stat.nlink!==1n||typeof process.getuid==='function'&&stat.uid!==BigInt(process.getuid()))throw Error('Reusable Pipeline source has authored edits; preserved');
     const mode=stat.mode&0o111n?'100755':'100644',entries=(await git(['--literal-pathspecs','ls-tree','-z',sourceCommit,'--',name])).split('\0').filter(Boolean);
-    const blob=await git([...longpaths,'hash-object','--',name],directory);
+    const blob=await git([...worktreeGit,'hash-object','--',name],directory);
     // Package installs mark bin targets executable (pnpm chmods packages/cli/bin/aglit.cjs).
     // Content still equal to HEAD is not an authored edit: restore the tracked mode.
     const tracked=(await git(['--literal-pathspecs','ls-tree','-z','HEAD','--',name],directory)).split('\0').filter(Boolean);
     if(tracked.length===1&&/^100(644|755)$/.test(tracked[0].slice(0,6))&&tracked[0]===tracked[0].slice(0,6)+' blob '+blob+'\t'+name){
      fs.chmodSync(file,tracked[0].startsWith('100755')?0o755:0o644);continue;
+    }
+    // Restrict legacy recovery to the two generated contracts. The raw
+    // bytes must be the exact CRLF expansion of the previous tracked blob.
+    // Recheck their *raw* Git identity and stamp before any restoration.
+    if(process.platform==='win32' && ['packages/public-api-client/src/generated-routes.ts','packages/types/schema/api.openapi.yaml'].includes(name) &&
+      stat.size<16777216n && tracked.length===1 && tracked[0].startsWith('100644 blob ')){
+     const data=fs.readFileSync(file);
+     const lf=Buffer.from(data.toString('utf8').replaceAll('\r\n','\n'));
+     const gitBlob=buf=>createHash('sha1').update('blob '+buf.length+'\0').update(buf).digest('hex');
+     if(!lf.includes(13)&&lf.length<data.length&&gitBlob(data)===blob&&
+       data.equals(Buffer.from(lf.toString('utf8').replaceAll('\n','\r\n')))&&
+       tracked[0]==='100644 blob '+gitBlob(lf)+'\t'+name){
+      integrated.push({name,blob,stamp:[stat.dev,stat.ino,stat.mode,stat.uid,stat.nlink,stat.size,stat.mtimeNs,stat.ctimeNs].map(String).join(':')});
+      continue;
+     }
     }
     if(entries.length!==1||entries[0]!==mode+' blob '+blob+'\t'+name)throw Error('Reusable Pipeline source has authored edits; preserved');
     integrated.push({name,blob,stamp:[stat.dev,stat.ino,stat.mode,stat.uid,stat.nlink,stat.size,stat.mtimeNs,stat.ctimeNs].map(String).join(':')});
@@ -245,9 +264,9 @@ async function prepareBuildSource({repository,directory,sourceCommit,sourcePaths
   // These exact bytes already live in the selected reviewed commit. Preserve
   // staged/unknown edits; only reconcile matching generated output before Git's
   // ordinary checkout, retaining its target binding if preparation is interrupted.
-  for(const row of integrated){const stat=fs.lstatSync(path.join(directory,row.name),{bigint:true});if(row.stamp!==[stat.dev,stat.ino,stat.mode,stat.uid,stat.nlink,stat.size,stat.mtimeNs,stat.ctimeNs].map(String).join(':')||await git([...longpaths,'hash-object','--',row.name],directory)!==row.blob)throw Error('Reusable Pipeline source changed during reconciliation; preserved');}
+  for(const row of integrated){const stat=fs.lstatSync(path.join(directory,row.name),{bigint:true});if(row.stamp!==[stat.dev,stat.ino,stat.mode,stat.uid,stat.nlink,stat.size,stat.mtimeNs,stat.ctimeNs].map(String).join(':')||await git([...worktreeGit,'hash-object','--',row.name],directory)!==row.blob)throw Error('Reusable Pipeline source changed during reconciliation; preserved');}
   fs.writeFileSync(path.join(parent,'integrated-source-'+randomUUID()+'.json'),JSON.stringify({source:previous.sourceCommit,target:sourceCommit,files:integrated.map(({name,blob})=>({name,blob}))})+'\n',{flag:'wx',mode:0o600});
-  await git([...longpaths,'--literal-pathspecs','restore','--source=HEAD','--worktree','--',...integrated.map(row=>row.name)],directory);
+  await git([...worktreeGit,'--literal-pathspecs','restore','--source=HEAD','--worktree','--',...integrated.map(row=>row.name)],directory);
  }
 
  // Keep the frozen Aglit workspace manifest envelope used by dependency
@@ -259,11 +278,11 @@ async function prepareBuildSource({repository,directory,sourceCommit,sourcePaths
  await git(['config','core.sparseCheckoutCone','false'],directory);
  fs.mkdirSync(path.join(directory,'.git/info'),{recursive:true});
  fs.writeFileSync(path.join(directory,'.git/info/sparse-checkout'),patterns.join('\n')+'\n',{mode:0o600});
- await git([...longpaths,'-c','core.autocrlf=false','-c','core.eol=lf','checkout','--detach',sourceCommit],directory);
+ await git([...worktreeGit,'checkout','--detach',sourceCommit],directory);
  if(await git(['rev-parse','HEAD'],directory)!==sourceCommit)throw Error('Reusable Pipeline source revision differs');
  // Git for Windows may leave long tracked paths absent despite a closed checkout.
  // Never accept an incomplete source projection as the next reusable baseline.
- if(await git([...longpaths,'status','--porcelain','--untracked-files=no'],directory))throw Error('Reusable Pipeline source checkout is incomplete; preserved');
+ if(await git([...worktreeGit,'status','--porcelain','--untracked-files=no'],directory))throw Error('Reusable Pipeline source checkout is incomplete; preserved');
  const next=record({kind:schema.properties.kind.const,version:1,directory,repository,commonDirectory,sourceCommit,inputsSha256,owner,completedAt:new Date().toISOString()});
  const temp=receiptPath+'.'+randomUUID();fs.writeFileSync(temp,JSON.stringify(next)+'\n',{flag:'wx',mode:0o600});fs.renameSync(temp,receiptPath);
  return {reused:false,layout:'reusable-v1',sourceCommit,inputsSha256};

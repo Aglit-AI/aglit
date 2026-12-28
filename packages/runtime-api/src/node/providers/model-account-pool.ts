@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { selectAccountIndex, accountRetryAt, accountAffinity } from '../../../provider/account-pool.cjs';
+import { createPoolLoad, selectAccountIndex, accountRetryAt, accountAffinity } from '../../../provider/account-pool.cjs';
 import type { LiteLLMAccountTransport } from './litellm-account-transport';
 
 export type ModelPoolAccount = Readonly<{
@@ -23,6 +23,8 @@ export type ModelAccountPoolPolicyState = {
   sticky: Map<string, string>;
   responses: Map<string, string>;
   cursor: number;
+  load?: ReturnType<typeof createPoolLoad>;
+  quotaUntil?: Map<string, number>;
 };
 export const createModelAccountPoolPolicyState = (): ModelAccountPoolPolicyState => ({ failures: new Map(), sticky: new Map(), responses: new Map(), cursor: 0 });
 
@@ -42,9 +44,12 @@ export function createModelAccountPool(deps: {
   transport(account: ModelPoolAccount): LiteLLMAccountTransport;
   now?(): number;
   policyState?: ModelAccountPoolPolicyState;
+  balanceResponses?: boolean;
 }) {
   const policy = deps.policyState ?? createModelAccountPoolPolicyState();
   const { failures, sticky, responses } = policy;
+  const load = deps.balanceResponses ? (policy.load ??= createPoolLoad()) : undefined;
+  const quotaUntil = policy.quotaUntil ??= new Map<string, number>();
   let closed = false;
   const now = deps.now ?? Date.now;
   const live = async () => { deps.signal.throwIfAborted(); if (closed) throw unavailable(); await deps.assertOwner(); deps.signal.throwIfAborted(); if (closed) throw unavailable(); };
@@ -54,13 +59,14 @@ export function createModelAccountPool(deps: {
         accounts.some(value => value.ownerId !== deps.ownerId || !value.id || !value.revision || value.models.length > 512 ||
           value.expiresAt !== undefined && !Number.isFinite(value.expiresAt))) throw unavailable();
     const ids = new Set(accounts.map(value => value.id));
+    for (const [id, until] of quotaUntil) if (until <= now()) quotaUntil.delete(id);
     for (const id of failures.keys()) if (!ids.has(id)) failures.delete(id);
     for (const [key, id] of sticky) if (!ids.has(id)) sticky.delete(key);
     for (const [key, id] of responses) if (!ids.has(id)) responses.delete(key);
     return accounts;
   };
   return {
-    close() { closed = true; sticky.clear(); failures.clear(); responses.clear(); },
+    close() { closed = true; quotaUntil.clear(); sticky.clear(); failures.clear(); responses.clear(); },
     async models() {
       return [...new Set((await read()).filter(value => value.available && (value.expiresAt ?? Infinity) > now()).flatMap(value => [...value.models]))];
     },
@@ -86,16 +92,18 @@ export function createModelAccountPool(deps: {
       for (let attempt = 0; attempt < 128; attempt++) {
         signal.throwIfAborted();
         const accounts = await read();
-        // An account that just answered 429 or 5xx is tried after the others, never refused by
-        // us: with one account, a single provider error used to fail every chat's request for
-        // 60 seconds with "pool unavailable". A rejected sign-in (401/403) stays excluded.
+        // Transient 5xx failures can be retried as a last resort. A quota refusal
+        // applies to the login across routes, even if its local revision changes.
+        const login = (index: number) => accounts[index].accountIdentity ?? accounts[index].id;
+        const rank = load?.rank(affinityKey, now());
         const pick = (afterCoolDown: boolean): number => selectAccountIndex({ count: accounts.length, hash,
           chatKey: affinityKey,
-          identity: index => accounts[index].accountIdentity ?? accounts[index].id,
-          sticky: pinned ? accounts.findIndex(value => value.id === pinned) : undefined,
+          identity: login, load: rank,
+          sticky: accounts.findIndex(value => value.id === (pinned ?? (affinity && sticky.get(affinity)))),
           available: (candidate: number): boolean => {
             const account = accounts[candidate], failure = failures.get(account.id);
-            return account.available && account.models.includes(requestedModel) && (account.expiresAt ?? Infinity) > now() &&
+            return (quotaUntil.get(login(candidate)) ?? 0) <= now() &&
+              account.available && account.models.includes(requestedModel) && (account.expiresAt ?? Infinity) > now() &&
               !attempted.has(account.id) && (!previousResponseId || account.id === pinned) &&
               (!failure || failure.revision !== account.revision || failure.retryAt <= now() ||
                 afterCoolDown && failure.retryAt !== Infinity);
@@ -106,6 +114,7 @@ export function createModelAccountPool(deps: {
         if (index < 0) throw unavailable();
         const account = accounts[index]; attempted.add(account.id);
         const transport = deps.transport(account);
+        load?.reserve(affinityKey, login(index), now());
         let result: Awaited<ReturnType<LiteLLMAccountTransport['dispatch']>>;
         try { result = await transport.dispatch(body, signal); }
         catch (error) { transport.close(); throw error; } // Unknown failures/owner revocation never authorize a retry.
@@ -114,6 +123,10 @@ export function createModelAccountPool(deps: {
           if (!current || current.revision !== account.revision || !current.models.includes(requestedModel) ||
               (current.expiresAt ?? Infinity) <= now() || signal.aborted) throw unavailable();
           const status = result.response.status;
+          if (status === 429) {
+            const until = accountRetryAt(result.response.headers.get('retry-after'), now(), 60000, true);
+            quotaUntil.set(login(index), Math.max(until, quotaUntil.get(login(index)) ?? 0));
+          }
           if ([401, 403, 429, 500, 502, 503, 504].includes(status) && !previousResponseId) {
             failures.set(account.id, { revision: account.revision,
               retryAt: status === 401 || status === 403 ? Infinity : accountRetryAt(result.response.headers.get('retry-after'), now(), 60000, status === 429) });
@@ -132,6 +145,7 @@ export function createModelAccountPool(deps: {
             } };
           }
           if (!current.available) throw unavailable();
+          if (result.response.ok) load?.accepted(affinityKey, login(index), now());
           if (result.response.ok && affinity) {
             if (sticky.size >= 4096 && !sticky.has(affinity)) sticky.delete(sticky.keys().next().value!);
             sticky.set(affinity, account.id);
