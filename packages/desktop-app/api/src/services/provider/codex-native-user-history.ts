@@ -34,6 +34,18 @@ const verifyThread = (fd: number, threadId: string): boolean => {
   return typeof parent === 'string' && parent.length > 0 && parent !== threadId;
 };
 
+// Windows Codex can return C:\... on creation and \\?\C:\... on resume.
+// Only tolerate that exact prefix on absolute drive paths. Keep case, thread,
+// file identity and cursor checks intact. Never resolve a saved mailbox path.
+function sameRolloutPath(saved: string, current: string): boolean {
+  if (saved === current) return true;
+  if (process.platform !== 'win32') return false;
+  const prefix = '\\\\?\\';
+  const alias = (plain: string, extended: string) =>
+    /^[A-Za-z]:\\/.test(plain) && extended === prefix + plain;
+  return alias(saved, current) || alias(current, saved);
+}
+
 /** Read only the rollout returned by the native thread RPC, never discover other chats. */
 export const nativeUserHistory: NativeUserHistory = {
   async capture(threadId, rolloutPath, stopped = () => false) {
@@ -80,7 +92,7 @@ export const nativeUserHistory: NativeUserHistory = {
     throw new Error('Native conversation closed');
   },
   async read(threadId, rolloutPath, cursor, boundary, stopped) {
-    if (boundary && (boundary.threadId !== threadId || boundary.rolloutPath !== rolloutPath))
+    if (boundary && (boundary.threadId !== threadId || !sameRolloutPath(boundary.rolloutPath, rolloutPath)))
       throw new Error('Pending native user input belongs to a different rollout');
     const offset = Number(cursor ?? 0);
     if (!Number.isSafeInteger(offset) || offset < 0)
