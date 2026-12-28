@@ -1,6 +1,7 @@
 import * as React from 'react';
 
 import { MarkdownRenderer } from '@/components/MarkdownRenderer';
+import { useTimelineToolPreview } from '../tool-previews/TimelineToolPreviewContext';
 import { CodePreview } from '../live-stream/CodePreview';
 import { getLanguageFromPath } from '../tool-previews/helpers';
 
@@ -18,6 +19,13 @@ export const FileTextContent = React.memo(function FileTextContent({
 }) {
   const [showSource, setShowSource] = React.useState(false);
   const isMarkdown = /\.(md|mdx)(?:[?#].*)?$/i.test(filePath ?? '') || language === 'markdown';
+
+  const captureSource = useTimelineToolPreview()?.captureFileSource;
+  // The notification audit compares the original excerpt, including Markdown
+  // punctuation. Capture the same source body without interactive tabs or clipping.
+  if (isMarkdown && captureSource) {
+    return <CodePreview value={content} language="markdown" textSize="xxs" compact scrollable={false} />;
+  }
 
   if (isMarkdown) {
     return (

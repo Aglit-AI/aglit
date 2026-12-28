@@ -10,6 +10,7 @@ export function updatePreviewOverflowMask(viewport: HTMLElement): void {
 }
 
 export type TimelineToolPreviewValue = {
+  captureFileSource?: boolean;
   frameSrc?: string | null;
   frameTimestamp?: number | null;
   streamId?: string | null;
