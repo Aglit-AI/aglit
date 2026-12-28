@@ -78,6 +78,8 @@ const DEFAULT_TASK_EXECUTION_METADATA: TaskExecutionMetadata = {
 const DEFAULT_TASK_LIFECYCLE_METADATA: TaskLifecycleMetadata = {
   ephemeral: false,
 };
+import { parseCompletionTask, type CompletionFields } from './task-completion';
+
 type TaskChatProject = {
   binding: import('../devices/task-reassignment-project').ReassignmentProject;
   workingDirectory: string;
@@ -2428,7 +2430,7 @@ export class TaskService {
       {
         const legacyKeys = (await this.storageManager.list(TASK_DATABASE))
           .filter(
-            key => !key.startsWith(TASK_KEY_PREFIX) && !key.startsWith(TASK_COUNTER_KEY_PREFIX)
+            key => !key.startsWith(TASK_KEY_PREFIX) && !key.startsWith('on-complete:') && !key.startsWith(TASK_COUNTER_KEY_PREFIX)
           )
           .filter(key => key > (checkpoint.legacyLastKey ?? ''))
           .sort();
@@ -3083,6 +3085,7 @@ export class TaskService {
     payload: CreateTaskRequest,
     trustedIdentity?: {
       taskId: string;
+      completionOf?: string;
       ticketId?: string;
       ticketNumber?: number;
       delegatedExecution?: NonNullable<Task['delegatedExecution']>;
@@ -3092,7 +3095,7 @@ export class TaskService {
     chatProject?: TaskChatProject,
     creationOrigin?: { employeeId: string; sessionId: string }
   ): Promise<Task> {
-    // Only authenticated employee-task admission supplies a preallocated identity.
+    // Delegation and durable completion delivery allocate identities internally.
     // Public task payloads cannot select or overwrite an existing task record.
     const id = trustedIdentity?.taskId ?? randomUUID();
     if (
@@ -3113,7 +3116,7 @@ export class TaskService {
     }
     const suppliedChatSessionId = toTrimmedString(payloadRecord.chatSessionId);
     const deferScheduledChat =
-      !trustedIdentity &&
+      (!trustedIdentity || Boolean(trustedIdentity.completionOf)) &&
       !chatProject &&
       payload.reportHandoffPolicy !== 'hourly_persistent_chat' &&
       (payload.sequence?.tool?.config?.toolId ?? TOOL_IDS.chat) === TOOL_IDS.chat &&
@@ -3148,6 +3151,10 @@ export class TaskService {
           allowedNotificationRecipientEmails: payloadRecord.allowedNotificationRecipientEmails,
         });
     const requestedStatus = payload.status ?? 'draft';
+    const onComplete = parseCompletionTask(payloadRecord.onComplete);
+    if (onComplete && (trustedIdentity?.completionOf || !['active','draft','paused'].includes(requestedStatus) ||
+        payload.sequence && payload.sequence.tool?.config?.toolId !== TOOL_IDS.chat))
+      throw Error('Completion follow-ups require a new, unfinished chat task.');
     const requestedResources = trustedIdentity?.reassignmentOrigin ? payload.requiredResources : undefined;
     const isResource = (value: unknown): value is NonNullable<Task['requiredResources']>[number] =>
       value !== null && typeof value === 'object' && 'kind' in value && value.kind === 'physical_iphone' &&
@@ -3162,6 +3169,8 @@ export class TaskService {
 
     const taskWithoutTicket: Task = {
       id: ensureTaskId(id),
+      ...(onComplete ? {onComplete, onCompleteTaskId:randomUUID(), completionProject:chatProject?.binding} : {}),
+      ...(trustedIdentity?.completionOf ? {completionOf:trustedIdentity.completionOf} : {}),
       ...(trustedIdentity?.delegatedExecution
         ? { delegatedExecution: trustedIdentity.delegatedExecution }
         : {}),
@@ -3240,7 +3249,14 @@ export class TaskService {
     // Persist the verified destination cwd before the scheduler can see an
     // active delegated task. The existing chatSessionId is its durable link.
     if (chatProject) await this.ensureTaskChatSession(provisionedTask, chatProject);
-    await this.storageManager.put(TASK_DATABASE, this.getTaskKey(id), provisionedTask);
+    if (trustedIdentity?.completionOf) {
+      await this.storageManager.putIfAbsent(TASK_DATABASE, this.getTaskKey(id), provisionedTask);
+      const saved = await this.storageManager.get<Task>(TASK_DATABASE, this.getTaskKey(id));
+      if (!saved || saved.createdAt !== provisionedTask.createdAt || saved.chatSessionId !== provisionedTask.chatSessionId)
+        throw Error('Completion follow-up already claimed');
+    } else {
+      await this.storageManager.put(TASK_DATABASE, this.getTaskKey(id), provisionedTask);
+    }
     if (!chatProject && !suppliedChatSessionId && !deferScheduledChat && provisionedTask.reportHandoffPolicy !== 'hourly_persistent_chat') {
       await this.ensureTaskChatSession(provisionedTask);
     }
@@ -3254,7 +3270,55 @@ export class TaskService {
     return provisionedTask;
   }
 
+  private readonly deliveringCompletions = new Set<string>();
+
+  async drainTaskCompletions(parentId?: string): Promise<void> {
+    const ids = parentId ? [parentId] : (await this.storageManager.list(TASK_DATABASE,'on-complete:'))
+      .map(key => key.slice('on-complete:'.length));
+    for (const id of ids) {
+      if (this.disposed || this.deliveringCompletions.has(id)) continue;
+      this.deliveringCompletions.add(id);
+      try {
+        const nextId = await this.storageManager.get<string>(TASK_DATABASE, 'on-complete:' + id);
+        if (!nextId) continue;
+        const task = await this.getTaskForLifecycle(id) as (Task & CompletionFields) | null;
+        if (!task || task.onCompleteTaskId !== nextId || task.status !== 'completed' ||
+            (task.resolution && task.resolution !== 'completed') || task.delegatedExecution?.role === 'manager' ||
+            task.reassignment?.status === 'committed' || task.reassignment?.status === 'completed') continue;
+        const next = parseCompletionTask(task.onComplete);
+        const employeeId = getTaskDefinitionEmployeeId(task);
+        if (!next || !employeeId) continue;
+        const {resolveReassignmentProject, readReassignmentProject} = await import('../devices/task-reassignment-project');
+        const binding = task.completionProject ?? (task.chatSessionId
+          ? await readReassignmentProject(this.storageManager, employeeId,
+              getAgentSessionPath(this.storageManager, employeeId, task.chatSessionId, {ensureParent:false}))
+          : undefined);
+        const project = binding ? {binding, workingDirectory:
+          await resolveReassignmentProject(this.storageManager, employeeId, binding)} : undefined;
+        const sequence = this.createDefaultSequence({employeeId, message:next.message});
+        const config = sequence.tool!.config!;
+        config.arguments = {...config.arguments, await_final_message:true};
+        config.metadata = {taskExecution:{autoApproveTools:false}};
+        const groups = task as Task & Parameters<typeof configureTaskGroup>[1];
+        await this.createTask({
+          name:next.name, description:next.message, status:next.status, kind:'task',
+          sequence, trigger:next.status === 'active' ? this.createDefaultTrigger() : [],
+          parentTaskId:task.parentTaskId, teamConcurrencyId:groups.teamConcurrencyId,
+          employeeConcurrencyId:groups.employeeConcurrencyId,
+        }, {taskId:nextId,completionOf:id}, await this.resolveTaskAudience(task), project);
+      } catch (error) {
+        console.warn('[TaskService] Pending completion follow-up', id, error instanceof Error ? error.message : 'Unavailable');
+      } finally {
+        this.deliveringCompletions.delete(id);
+      }
+    }
+  }
+
   private async recordTaskLifecycle(task: Task, previousStatus?: TaskStatus): Promise<void> {
+    if (previousStatus !== undefined && previousStatus !== 'completed' && task.status === 'completed' &&
+        (task as Task & CompletionFields).onCompleteTaskId) {
+      await this.drainTaskCompletions(task.id);
+    }
     try {
       const employeeId = task.sequence?.tool?.config?.employeeId;
       let completingEmployeeName: string | undefined;
@@ -3965,6 +4029,7 @@ export class TaskService {
     const previousCompletion = existing.status === 'completed' ? existing.humanCompletedAt : undefined;
     // Existing permits remain attached to the admitted run. Only future admissions use edits.
     const editable = {...updates} as Record<string, unknown>;
+    for (const key of ['onComplete','onCompleteTaskId','completionOf','completionProject']) delete editable[key];
     for (const key of ['teamConcurrencyId','teamMaxConcurrency','employeeConcurrencyId','employeeMaxConcurrency','concurrencyTeamId','concurrencyEmployeeId'])
       delete editable[key];
     if (updateRecord.teamConcurrencyId !== undefined || updateRecord.employeeConcurrencyId !== undefined) {
