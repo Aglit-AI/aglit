@@ -188,7 +188,11 @@ export class SshTunnelStreams {
       // A mounted raw SMB share can sit idle indefinitely and the proxy may
       // answer WebSocket pings itself. Once claimed, follow transport closure
       // and ongoing authorization instead of waiting for filesystem traffic.
-      if (!(entry.rawProjectStream && entry.claimed) && Date.now() - entry.touched > IDLE_MS) {
+      // A managed project forward can miss three 10s keepalives during a
+      // relay stall. Give the client its six probes plus a scheduling margin.
+      // Ordinary shells and unclaimed connections keep their 30s deadline.
+      const idleMs = entry.project && entry.claimed ? 75_000 : IDLE_MS;
+      if (!(entry.rawProjectStream && entry.claimed) && Date.now() - entry.touched > idleMs) {
         console.warn('[SshTunnel] closing idle tunnel', { id, project: Boolean(entry.project),
           claimed: Boolean(entry.claimed), idleSeconds: Math.round((Date.now() - entry.touched) / 1000) });
         void this.close(id, binding, 'idle');
