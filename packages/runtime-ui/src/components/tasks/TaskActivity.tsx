@@ -14,7 +14,7 @@ type Props = {
 };
 
 const quietMs = 10 * 60_000;
-const categories = ['Blocked', 'Queued', 'Quiet', 'Running', 'Review', 'Unknown'] as const;
+const categories = ['Waiting for sync', 'Blocked', 'Queued', 'Quiet', 'Running', 'Review', 'Unknown'] as const;
 
 function classify(summary: Summary, paused: boolean, time: number, now: number) {
   const label = getTaskExecutionLabel(summary);
@@ -38,7 +38,10 @@ export function TaskActivity({ columns, names, tickets, reason, activity, onOpen
   const rows = React.useMemo(() => columns.flatMap(column =>
     column.id === 'active' || column.id === 'paused' ? column.items.map(summary => {
       const time = activity(summary);
-      return { summary, time, kind: classify(summary, column.id === 'paused', time, now) };
+      const execution = getTaskExecution(summary);
+      const waiting = execution?.state === 'waiting' && execution.reason === 'Waiting for sync';
+      return { summary, time, kind: waiting && column.id !== 'paused'
+        ? 'Waiting for sync' : classify(summary, column.id === 'paused', time, now) };
     }) : []), [columns, activity, now]);
   if (!rows.length) return null;
   const matches = filter ? rows.filter(row => row.kind === filter).sort((a,b) => a.time-b.time) : [];
@@ -58,13 +61,14 @@ export function TaskActivity({ columns, names, tickets, reason, activity, onOpen
     {filter && <div className="mt-1 max-h-[30dvh] overflow-y-auto rounded-lg border border-neutral-400/30 p-2">
       <p className="mb-1 opacity-75">Oldest activity first · {filter === 'Quiet'
         ? 'Active runs with no recorded update in 10 minutes. Work may still be progressing.'
+        : filter === 'Waiting for sync' ? 'Aglit will recheck the registered folder before retrying these runs.'
         : filter === 'Unknown' ? 'No confirmed live execution. Open the task to check its last run.'
         : 'Times show the last recorded activity.'}</p>
       {!matches.length && <p>No remaining tasks in this group.</p>}
       {matches.slice(0,limit).map(({summary,time}) => {
         const owner = getTaskAssigneeName(summary,names) || summary.agentName || summary.employeeId || 'Unassigned';
         const label = getTaskExecutionLabel(summary);
-        const detail = sanitizeTaskPresentationText(reason(summary) || getTaskExecution(summary)?.reason || label);
+        const detail = sanitizeTaskPresentationText(filter === 'Waiting for sync' ? filter : reason(summary) || getTaskExecution(summary)?.reason || label);
         return <button type="button" key={summary.id} disabled={!onOpen} onClick={() => onOpen?.(summary)}
           className="block w-full break-words border-t border-neutral-400/20 px-1 py-2 text-left enabled:hover:bg-neutral-500/10">
           <strong>{owner} · {tickets.get(summary.id) || summary.id}</strong>

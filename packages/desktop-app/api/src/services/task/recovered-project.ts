@@ -44,5 +44,37 @@ export async function recoveredProject(storage: FileStorageManager, employeeId: 
       timer = setTimeout(() => reject(Error('Project unavailable')), 5000);
     })]);
     return { version, directory: project ? resolved : undefined };
+  } catch (error) {
+    if (!project) throw error;
+    throw Object.assign(Error('Waiting for sync'), { code: 'PROJECT_SYNC_UNAVAILABLE' });
   } finally { clearTimeout(timer); }
+}
+
+// Do not keep scheduler admission or a model slot while checking a disconnected
+// workspace. Probe in the background and consume readiness exactly once.
+// Normal startup revalidates the binding and permissions immediately before use.
+const health = new Map<string, { retryAt: number; readyUntil: number }>();
+let inFlight = 0;
+export function projectReadyForRecovery(storage: FileStorageManager, employeeId: string, file: string, runId: string) {
+  const key = JSON.stringify([employeeId, file, runId]);
+  const now = Date.now();
+  const state = health.get(key);
+  if (state && state.readyUntil > now) {
+    health.delete(key);
+    return true;
+  }
+  if (inFlight >= 4 || state && state.retryAt > now) return false;
+  const entry = { retryAt: Infinity, readyUntil: 0 };
+  health.set(key, entry);
+  inFlight++;
+  void recoveredProject(storage, employeeId, file).then(result => {
+    if (result.directory) entry.readyUntil = Date.now() + 30000;
+  }).catch(() => undefined).finally(() => {
+    inFlight--;
+    entry.retryAt = Date.now() + 15000;
+    setTimeout(() => {
+      if (health.get(key) === entry) health.delete(key);
+    }, 60000).unref();
+  });
+  return false;
 }

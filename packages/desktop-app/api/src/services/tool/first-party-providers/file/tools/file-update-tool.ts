@@ -1,3 +1,4 @@
+import { reserveFileWrites, commitText } from '../file-write-reservation';
 import { getCodexNativeIoService } from '../../../../provider/codex-native-io-service';
 import { CallToolResult } from '@aglit-ai/types';
 
@@ -14,7 +15,6 @@ import {
 import { FileEditorUIService } from '../file-editor-ui-service';
 import {
   assertExpectedCurrentText,
-  assertWrittenTextMatches,
   createBoundedMutationPreview,
   isDestructiveTextReduction,
   textSha256,
@@ -158,6 +158,7 @@ export class FileUpdateTool {
       `📝 [FileUpdateTool:${executionId}] Starting update for ${args?.file_path ?? args?.path}`
     );
 
+    let release: (() => void) | undefined;
     try {
       this.validateArgs(args);
 
@@ -191,7 +192,12 @@ export class FileUpdateTool {
         throw new Error(`Cannot update a directory: ${absolutePath}`);
       }
 
+      release = await reserveFileWrites([absolutePath]);
       const originalRaw = (await getCodexNativeIoService().readFile(absolutePath)).toString('utf8');
+      const expected = this.resolveAliasValue(args, 'expected_current_sha256', 'expectedCurrentSha256');
+      if (expected !== undefined) {
+        assertExpectedCurrentText({ currentContent: originalRaw, expectedSha256: expected, operation: 'File edit' });
+      }
       const newlineKind = originalRaw.includes('\r\n') ? '\r\n' : '\n';
       const normalizedOriginal = originalRaw.replace(/\r\n/g, '\n');
       let updatedNormalized = normalizedOriginal;
@@ -336,7 +342,7 @@ export class FileUpdateTool {
         updatedNormalized = updatedLines.join('\n');
         const originalEndedWithNewline = normalizedOriginal.endsWith('\n');
         if (
-          originalEndedWithNewline &&
+          !isFullFileReplacement && originalEndedWithNewline &&
           !updatedNormalized.endsWith('\n') &&
           updatedNormalized.length > 0
         ) {
@@ -385,14 +391,7 @@ export class FileUpdateTool {
         sessionId,
       });
       if (!backupPath) throw new Error('Cannot preserve a backup before update.');
-      try {
-        await getCodexNativeIoService().writeFile(absolutePath, Buffer.from(finalOutput, 'utf8'));
-        assertWrittenTextMatches((await getCodexNativeIoService().readFile(absolutePath)).toString('utf8'), finalOutput);
-      } catch (error: any) {
-        if (error?.indeterminate === true) throw error;
-        if (backupPath) await getCodexNativeIoService().writeFile(absolutePath, await getCodexNativeIoService().readFile(backupPath));
-        throw error;
-      }
+      await commitText(getCodexNativeIoService(), absolutePath, originalRaw, finalOutput);
 
       const bytesBefore = Buffer.byteLength(originalRaw, 'utf8');
       const bytesAfter = Buffer.byteLength(finalOutput, 'utf8');
@@ -490,6 +489,8 @@ export class FileUpdateTool {
           error: error?.message ?? String(error),
         },
       };
+    } finally {
+      release?.();
     }
   }
 

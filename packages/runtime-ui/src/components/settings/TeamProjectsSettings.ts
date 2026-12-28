@@ -35,13 +35,19 @@ export function mountTeamProjects(host: HTMLElement, team: Team, signal: AbortSi
     signal.throwIfAborted();
     return team.agents.flatMap(agent => {
       const device = devices.find(item => item.deviceId === agent.deviceId && item.enabled !== false);
-      return device?.employeeId ? [{ deviceId: agent.deviceId, employeeId: device.employeeId }] : [];
+      return device?.employeeId ? [{ deviceId: agent.deviceId, employeeId: device.employeeId, deviceName: device.deviceName }] : [];
     });
   };
 
   async function load() {
     const targets = await readTargets();
     const projects = new Map<string, { id: string; name: string; enabled: boolean; source_device_id?: string }>();
+    const connections = new Map<string, Map<string, string>>();
+    const statusNames = new Map(Object.entries({
+      current: 'Connected', sharing: 'Sharing', pending: 'Waiting for connection',
+      syncing: 'Syncing', paused: 'Paused', conflict: 'Review conflicting edits',
+      limited: 'Transfer limit reached', blocked: 'Needs attention',
+    }));
     let incomplete = targets.length < team.agents.length;
     for (let start = 0; start < targets.length && current(); start += 4) {
       await Promise.all(targets.slice(start, start + 4).map(async target => {
@@ -49,14 +55,20 @@ export function mountTeamProjects(host: HTMLElement, team: Team, signal: AbortSi
           const result = await p1_systemTools.system({
             action: 'get_team_projects', employee_id: target.employeeId, team_id: team.teamId, team_only: true,
           }, 'List projects for the selected team', {
-            ...target, persistExecution: false, signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+            deviceId: target.deviceId, employeeId: target.employeeId, persistExecution: false, signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
           });
           const data = result.data;
           if (!result.success || result.isError || !data || !('team_projects' in data) || !Array.isArray(data.team_projects))
             throw Error('Project list unavailable.');
           incomplete ||= data.sync_unavailable === true;
           for (const project of data.team_projects) {
-            if (isVisibleRegisteredProject(project) && (!projects.has(project.id) || project.source_device_id === target.deviceId))
+            if (!isVisibleRegisteredProject(project)) continue;
+            const states = connections.get(project.id) ?? new Map<string, string>();
+            const state = 'sync_status' in project ? project.sync_status : undefined;
+            states.set(target.deviceId, !project.enabled ? 'Paused' :
+              data.sync_unavailable ? 'Unavailable' : statusNames.get(String(state)) ?? 'Status unknown');
+            connections.set(project.id, states);
+            if (!projects.has(project.id) || project.source_device_id === target.deviceId)
               projects.set(project.id, project);
           }
         } catch { incomplete = true; }
@@ -69,6 +81,11 @@ export function mountTeamProjects(host: HTMLElement, team: Team, signal: AbortSi
       const copy = el('span');
       append(copy, el('strong', project.name));
       if (!project.enabled) append(copy, el('small', 'Sync paused'));
+      const states = connections.get(project.id);
+      for (const device of targets) {
+        const state = states?.get(device.deviceId);
+        if (state) append(copy, el('small', device.deviceName + ' · ' + state));
+      }
       append(row, copy);
       const source = targets.find(device => device.deviceId === project.source_device_id);
       if (team.canManageDevices && source) {
@@ -119,7 +136,7 @@ export function mountTeamProjects(host: HTMLElement, team: Team, signal: AbortSi
       if (!target) throw Error('Connect an enrolled team computer to create a project.');
       const result = await p1_systemTools.system({
         action: 'initialize_project', employee_id: target.employeeId, team_id: team.teamId, name: projectName,
-      }, 'Create a project for the selected team', { ...target, persistExecution: true });
+      }, 'Create a project for the selected team', { deviceId: target.deviceId, employeeId: target.employeeId, persistExecution: true });
       if (!result.success || result.isError || result.deferred) throw Error(result.error || 'Project creation could not be confirmed.');
       name.value = '';
       window.dispatchEvent(new Event('aglit-projects-changed'));

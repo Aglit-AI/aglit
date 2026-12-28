@@ -138,6 +138,9 @@ $defs:
             path: {type: string}
             enabled: {type: boolean}
             requires_mount: {type: boolean}
+            sync_status:
+              type: string
+              description: Device-local project connection state. Does not certify delivery of individual files.
             source_device_id: {type: string}
             source_employee_id: {type: string}
             surface: {$ref: '#/$defs/P1SystemProjectSurface'}

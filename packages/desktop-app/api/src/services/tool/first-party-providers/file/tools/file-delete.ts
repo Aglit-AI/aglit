@@ -1,3 +1,4 @@
+import { requireAbsent, reserveFileWrites } from '../file-write-reservation';
 import { getCodexNativeIoService } from '../../../../provider/codex-native-io-service';
 import { CallToolResult } from '@aglit-ai/types';
 import * as fs from 'fs';
@@ -48,6 +49,7 @@ export class FileDeleteTool {
     const executionId = `delete-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     console.log(`🗑️ [FileDeleteTool:${executionId}] Starting file delete for ${args?.file_path}`);
 
+    let release: (() => void) | undefined;
     try {
       this.validateArgs(args);
 
@@ -77,6 +79,7 @@ export class FileDeleteTool {
       }
 
       assertPathAllowedForRead(terminalService, windowId, absolutePath);
+      release = await reserveFileWrites([absolutePath]);
       const fileSize = formatFileSize(stats.size);
       const employeeId = context?.employeeId ?? 'default';
       const backupPath = await createSessionFileBackup({
@@ -87,8 +90,13 @@ export class FileDeleteTool {
 
       if (!backupPath) throw new Error('Cannot preserve a backup before deletion.');
 
-      // Delete the file
+      const latest = fs.statSync(absolutePath);
+      if (latest.dev !== stats.dev || latest.ino !== stats.ino || latest.size !== stats.size ||
+          latest.mtimeMs !== stats.mtimeMs || latest.ctimeMs !== stats.ctimeMs) {
+        throw Error('File changed before deletion. Reopen and review it first.');
+      }
       await getCodexNativeIoService().removeFile(absolutePath);
+      await requireAbsent(absolutePath);
 
       const backupNote = backupPath ? `\n📦 Backup saved at \`${backupPath}\`` : '';
       const result: CallToolResult = {
@@ -127,6 +135,8 @@ export class FileDeleteTool {
           error: error?.message ?? String(error),
         },
       };
+    } finally {
+      release?.();
     }
   }
 }

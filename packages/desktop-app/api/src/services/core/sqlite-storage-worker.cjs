@@ -845,6 +845,7 @@ const claimRuntimeRun = runTransaction((ownerId, now, expiresAt) => {
     .prepare(
       `
       UPDATE task_runtime_runs SET state = 'starting', owner_id = ?, lease_expires_at = ?,
+        wait_reason = CASE WHEN wait_reason = 'Waiting for sync' THEN NULL ELSE wait_reason END,
         provider_pid = NULL, started_at = COALESCE(started_at, ?),
         attempt = attempt + 1, updated_at = ?
       WHERE id = ? AND state = 'waiting'
@@ -1289,6 +1290,7 @@ function executeTaskRuntime(action, payload) {
         .prepare(
           `
           UPDATE task_runtime_runs SET state = 'starting', owner_id = ?, lease_expires_at = ?,
+            wait_reason = CASE WHEN wait_reason = 'Waiting for sync' THEN NULL ELSE wait_reason END,
             started_at = COALESCE(started_at, ?), attempt = attempt + 1, updated_at = ?
           WHERE id = ? AND state = 'waiting'
         `
@@ -1649,6 +1651,21 @@ function executeTaskRuntime(action, payload) {
     return Number(result.changes) > 0;
   }
   if (action === 'run.requeue-owned-startup') {
+    if (payload.syncAttempt !== undefined) {
+      if (!payload.sessionId || !payload.ownerId || !Number.isSafeInteger(payload.syncAttempt)) return false;
+      return runTransaction(() => {
+        const result = database.prepare(`
+          UPDATE task_runtime_runs SET state = 'waiting', owner_id = NULL, lease_expires_at = NULL,
+            wait_reason = 'Waiting for sync', available_at = ?, updated_at = ?
+          WHERE id = ? AND session_id = ? AND state = 'starting' AND owner_id = ? AND attempt = ?
+            AND provider_pid IS NULL AND wait_condition IS NULL AND wait_reason IS NULL
+        `).run(now + 15000, now, payload.runId, payload.sessionId, payload.ownerId, payload.syncAttempt);
+        if (!result.changes) return false;
+        database.prepare('DELETE FROM task_runtime_leases WHERE run_id = ? AND owner_id = ?')
+          .run(payload.runId, payload.ownerId);
+        return true;
+      })();
+    }
     const result = database
       .prepare(
         `
