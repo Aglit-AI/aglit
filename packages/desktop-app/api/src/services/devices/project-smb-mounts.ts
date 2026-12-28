@@ -25,7 +25,7 @@ async function mountClientRevision(script: string): Promise<string> {
 }
 
 type Authentication = { challenge_id: string; code: string };
-type Mount = { ready: Promise<string>; directory?: string; volume?: number; remote?: string; closeWindows?: () => void; workerPid?: number; record: FolderSyncRecord };
+type Mount = { ready: Promise<string>; reconnecting?: Promise<void>; directory?: string; volume?: number; remote?: string; closeWindows?: () => void; workerPid?: number; record: FolderSyncRecord };
 type ChallengePhase = 'catalog' | 'transport';
 type Challenge = { message: string; requiresPairing?: boolean; challengeId?: string; consoleUrl?: string; phase?: ChallengePhase; until: number };
 
@@ -273,7 +273,19 @@ export class ProjectSmbMounts {
       }
       if (this.mounts.get(key) !== existing) {
         assertEnabled();
-        if (existing.closeWindows && !this.mounts.has(key)) throw Error('Project mount changed');
+        if (existing.closeWindows && !this.mounts.has(key)) {
+          // Only a dropped established volume can schedule this authorized
+          // re-open. Never resurrect a removed registration or replay a code.
+          await existing.reconnecting;
+          assertEnabled();
+          const replacement = this.mounts.get(key);
+          if (!replacement || authentication) throw Error('Project mount changed');
+          const next = await replacement.ready;
+          assertEnabled();
+          if (this.mounts.get(key) !== replacement || next !== replacement.directory)
+            throw Error('Project mount changed');
+          return next;
+        }
         return this.open(record, authentication, foreground);
       }
       if (existing.closeWindows) {
@@ -306,11 +318,12 @@ export class ProjectSmbMounts {
           // volumes and repeated drops continue to use the regular reconciliation pass.
           if (!dropped || !this.recoverWindows || (this.reconnectAfter.get(key) ?? 0) > Date.now()) return;
           this.reconnectAfter.set(key, Date.now() + 60_000);
-          setTimeout(() => {
+          mount.reconnecting = new Promise<void>(resolve => {
+            setTimeout(resolve, 1000).unref();
+          }).then(async () => {
             if (generation !== this.generation || this.mounts.has(key)) return;
-            void this.recoverWindows?.(key).catch(() =>
-              console.warn('[Project Sync] Windows reconnect deferred to the next mount pass'));
-          }, 1000).unref();
+            await this.recoverWindows?.(key);
+          }).catch(() => console.warn('[Project Sync] Windows reconnect deferred to the next mount pass'));
         };
         void volume.closed.then(release, release);
         mount.closeWindows = volume.close;
