@@ -3819,6 +3819,7 @@ export class TaskExecutionService {
         if (!ownsLease || this.disposed) {
           return null;
         }
+        await this.taskService.drainTaskCompletions();
         let processed = 0;
         let reconciled = 0;
         let completed = false;

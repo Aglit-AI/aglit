@@ -2594,6 +2594,16 @@ components:
           items:
             type: string
             format: date
+        onComplete:
+          $ref: '#/components/schemas/TaskCompletionFollowUp'
+        onCompleteTaskId:
+          type: string
+          readOnly: true
+          description: Reserved successor ID. The task exists only after successful completion and delivery.
+        completionOf:
+          type: string
+          readOnly: true
+          description: The completed task that caused creation of this follow-up.
         teamConcurrencyId:
           type: string
           pattern: '^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$'
@@ -2725,6 +2735,15 @@ components:
           type: object
           additionalProperties: true
 
+    TaskCompletionFollowUp:
+      type: object
+      description: Create one follow-up on this employee only after successful task completion. A reply, review, pause, failed run or cancellation does not qualify.
+      additionalProperties: false
+      required: [name, message]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 100}
+        message: {type: string, minLength: 1, maxLength: 20000}
+        status: {type: string, enum: [active, draft], default: active}
     CreateTaskRequest:
       type: object
       additionalProperties: true
@@ -2778,6 +2797,8 @@ components:
         parentTaskId:
           type: string
           description: Parent task identifier used for task hierarchy display.
+        onComplete:
+          $ref: '#/components/schemas/TaskCompletionFollowUp'
         teamConcurrencyId:
           type: string
           pattern: '^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$'

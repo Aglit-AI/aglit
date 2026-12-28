@@ -1269,6 +1269,28 @@ with the same filters for the next page.
 
 `--team-concurrency-id` shares a limit across the enrolled team. `--employee-concurrency-id` shares a separate limit among tasks assigned to one employee. Either ID is optional. If both are set the scheduler needs space in both groups before starting. Tasks without IDs skip group admission.
 
+### Create a follow-up only on task completion
+
+```sh
+aglit tasks create --name "Inspect the hall" --file inspection.md --status active \
+  --on-complete '{"name":"Review the inspection","message":"Check the saved inspection against the floor plan.","status":"draft"}'
+```
+
+Use `--on-complete-file next.json` for a file containing the same object.
+The `tasks place` plan and `p1_task` and `p1_employee` create actions accept
+`onComplete`. Omit the field for no follow-up. Supply a name and a literal
+message. The optional status defaults to `active`, which queues the new task
+under the same employee and concurrency groups. Choose `draft` to defer execution.
+
+A successful transition to task status `completed` creates at most one follow-up.
+A run finishing, a reply, a pause, waiting for approval or review, and cancellation
+do not count. Only a successful resolution qualifies. Reopening and completing
+the original again cannot create a second follow-up. The original reserves
+`onCompleteTaskId` at creation. This ID alone does not indicate delivery.
+Use `aglit tasks get TASK_ID --json` to inspect the follow-up and its
+`completionOf` link. Temporary delivery failures are retried by the scheduler.
+The hook creates a task and cannot execute a shell command or call a URL directly.
+
 ### Schedule checks for a new chat or task
 
 Give each reminder its own interval in completed Aglit tool calls. For example, ask

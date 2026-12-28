@@ -113,6 +113,7 @@ type TaskToolRuntimeArgs = {
   // Injected routing/handoff state, deliberately absent from the public p1_task input schema.
   delegation_message?: string;
   hints?: unknown;
+  onComplete?: unknown;
   estimated_duration_minutes?: number;
   rangeStartMs?: number;
   rangeEndMs?: number;
@@ -389,6 +390,7 @@ const clearTaskPreviewImage = (sequence: unknown): unknown => {
 };
 
 import { parseSessionHints } from '../../../session-hints';
+import { parseCompletionTask } from '../../../../task/task-completion';
 
 const buildDefaultChatTaskSequence = (
   args: TaskToolArgs,
@@ -1316,6 +1318,7 @@ export class TaskTool extends BaseTool {
       source: resolvedSource,
       ...(typeof args.isSystemTask === 'boolean' ? { isSystemTask: args.isSystemTask } : {}),
       systemTaskKey: parseOptionalNonEmptyString(args.systemTaskKey),
+      ...(args.onComplete !== undefined ? {onComplete:parseCompletionTask(args.onComplete)} : {}),
       ...taskConcurrencyFields(args),
       parentTaskId: requestedParentId,
       blockedByTaskIds: readStringList((args as Record<string, unknown>).blockedByTaskIds),
