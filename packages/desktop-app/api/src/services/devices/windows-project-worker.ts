@@ -21,7 +21,11 @@ async function run({ request, project }: { request: PrivateStreamRequest; projec
   if (stopped) { disconnect(); return; }
   const heartbeat = setInterval(() => {
     // Never keep a detached channel alive indefinitely without its owner.
-    if (performance.now() - verifiedAt > 30_000) close();
+    if (stopped) return;
+    if (performance.now() - verifiedAt > 30_000) {
+      port.postMessage({ event: 'owner-heartbeat-expired' });
+      close();
+    }
     else if (socket.readyState === socket.OPEN) socket.ping();
   }, 5000);
   try {
