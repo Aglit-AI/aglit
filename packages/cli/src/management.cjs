@@ -173,8 +173,8 @@ function validate(command, argument, values) {
     for (const [scope,group] of [['team',values[ids[0]]],['employee',values['employee-concurrency-id']]]) {
       if (group !== undefined && !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$/.test(group)) throw Error('Invalid concurrency ID.');
       const limit = values[scope+'-max-concurrency'] ?? (scope === 'team' ? values['max-concurrency'] : undefined);
-      if (limit !== undefined && (!group || (!(command === 'tasks-groups' && limit === 'unlimited') && (!/^[1-9][0-9]*$/.test(limit) || !Number.isSafeInteger(Number(limit))))))
-        throw Error('Provide the matching '+scope+' concurrency ID and a positive safe integer limit.');
+      if (limit !== undefined && (!group || (!(command === 'tasks-groups' && limit === 'unlimited') && (!/^(?:0|[1-9][0-9]*)$/.test(limit) || !Number.isSafeInteger(Number(limit))))))
+        throw Error('Provide the matching '+scope+' concurrency ID and a nonnegative safe integer limit.');
     }
     if (values['team-max-concurrency'] !== undefined && values['max-concurrency'] !== undefined)
       throw Error('Use one team concurrency limit.');
@@ -1109,7 +1109,7 @@ async function managementCommand(configPath, control, command, argument, values,
     const id = values['team-concurrency-id'] || values['employee-concurrency-id'];
     const limit = values['team-max-concurrency'] ?? values['employee-max-concurrency'];
     if (limit !== undefined) return call('p1_employee',{action:'resize_group',id,
-      ...(values.employee ? {owner:values.employee} : {}),limit:limit === 'unlimited' ? 0 : Number(limit)});
+      ...(values.employee ? {owner:values.employee} : {}),...(limit === 'unlimited' ? {} : {limit:Number(limit)}),...(Number(limit) === 0 ? {zero_is_paused:true} : {})});
     if (id) {
       let cursor, group;
       do {
@@ -1158,7 +1158,7 @@ async function managementCommand(configPath, control, command, argument, values,
         cursor=page.next_cursor;
       } while (cursor);
       const unknown = groups.length < Number(Boolean(task.teamConcurrencyId))+Number(Boolean(task.employeeConcurrencyId));
-      const effective = Math.min(...groups.map(g=>g.limit || Infinity));
+      const effective = Math.min(...groups.map(g=>g.limit ?? Infinity));
       return {...result,capacity:{groups,effective:unknown?'unknown':Number.isFinite(effective)?effective:'unlimited',
         reason:task.run_reason || task.latestRunExecution?.reason || task.waitingReason}};
     }
@@ -1239,9 +1239,9 @@ function format(command,value) {
         vm.sshAlias ? '(vm ssh '+clean(vm.sshAlias)+' --device '+clean(row.device_id)+')' : '(discovery only)'].map(clean).join(' ')),
     ])];
   } else if (command === 'tasks-assign') lines = ['Updated assignment for '+clean(value.task?.ticketId || value.taskId || 'task')];
-  else if (command === 'tasks-groups' && value.action === 'resize_group') lines = [clean(value.id)+' limit '+(value.limit || 'unlimited')];
+  else if (command === 'tasks-groups' && value.action === 'resize_group') lines = [clean(value.id)+' limit '+(value.limit ?? 'unlimited')];
   else if (command === 'tasks-groups') lines = ['SCOPE\tID\tEMPLOYEE\tIN USE\tLIMIT\tQUEUED',...(value.groups || []).map(row =>
-    [row.scope,row.id,row.employeeId || '-',row.inUse,row.limit || 'unlimited',row.queued === null ? 'unknown' : row.queued === undefined ? '-' : row.queued+(value.partial ? ' (partial)' : '')].map(clean).join('\t')),
+    [row.scope,row.id,row.employeeId || '-',row.inUse,row.limit ?? 'unlimited',row.queued === null ? 'unknown' : row.queued === undefined ? '-' : row.queued+(value.partial ? ' (partial)' : '')].map(clean).join('\t')),
     ...(value.next_cursor ? ['Next cursor: '+value.next_cursor] : [])];
   else if (command === 'tasks-list') lines = ['TASK\tSTATUS\tEMPLOYEE\tNAME\tTEAM GROUP\tEMPLOYEE GROUP\tWAIT',...(value.tasks || []).map(row =>
     [row.ticketId || row.ticket_id || row.id || row.task_id,row.status,row.employee_name || row.employee_id || 'local',row.name,row.teamConcurrencyId || '-',row.employeeConcurrencyId || '-',row.run_reason || row.latestRunExecution?.reason || '-'].map(clean).join('\t')),
@@ -1251,7 +1251,7 @@ function format(command,value) {
     lines = task ? ['Task: '+clean(task.ticketId || task.ticket_id || task.id || task.task_id), 'Name: '+clean(task.name),
       'Status: '+clean(task.status),
       ...(value.capacity ? ['Effective limit: '+value.capacity.effective,...value.capacity.groups.map(g=>
-        g.scope+' '+clean(g.id)+' '+g.inUse+' in use / '+(g.limit || 'unlimited')),clean(value.capacity.reason || '')] : []),
+        g.scope+' '+clean(g.id)+' '+g.inUse+' in use / '+(g.limit ?? 'unlimited')),clean(value.capacity.reason || '')] : []),
       task.description ? 'Description: '+clean(task.description) : '',value.chatLink ? 'Chat: '+clean(value.chatLink) : ''].filter(Boolean)
       : ['Task unavailable.'];
   } else if (command === 'soul-set') lines = ['Saved soul for '+clean(value.employeeId)+' ('+value.characters+' characters).'];
@@ -1300,6 +1300,6 @@ function concurrencyFields(values) {
   const employeeLimit = values['employee-max-concurrency'];
   return {...(teamConcurrencyId ? {teamConcurrencyId} : {}),
     ...(employeeConcurrencyId ? {employeeConcurrencyId} : {}),
-    ...(teamLimit ? {teamMaxConcurrency:Number(teamLimit)} : {}),
-    ...(employeeLimit ? {employeeMaxConcurrency:Number(employeeLimit)} : {})};
+    ...(teamLimit !== undefined ? {teamMaxConcurrency:Number(teamLimit)} : {}),
+    ...(employeeLimit !== undefined ? {employeeMaxConcurrency:Number(employeeLimit)} : {})};
 }

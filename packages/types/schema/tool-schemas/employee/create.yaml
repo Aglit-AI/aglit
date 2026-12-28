@@ -41,16 +41,16 @@ $defs:
         description: Optional team concurrency group. Only executing runs occupy slots.
       teamMaxConcurrency:
         type: integer
-        minimum: 1
-        description: Optional initial limit. New groups are unlimited when omitted. Existing limits are inherited.
+        minimum: 0
+        description: Zero stops new starts. New groups are unlimited when omitted. Existing limits are inherited.
       employeeConcurrencyId:
         type: string
         pattern: '^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$'
         description: Optional group scoped to the executing employee. Only executing runs occupy slots.
       employeeMaxConcurrency:
         type: integer
-        minimum: 1
-        description: Optional initial limit. New groups are unlimited when omitted. Existing limits are inherited.
+        minimum: 0
+        description: Zero stops new starts. New groups are unlimited when omitted. Existing limits are inherited.
       parentTaskId:
         type: string
         description: Optional parent task or ticket id so delegated work stays grouped.

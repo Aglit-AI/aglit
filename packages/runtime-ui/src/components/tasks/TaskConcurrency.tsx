@@ -2,7 +2,7 @@ import React from 'react';
 import { executeTool, toolErrorMessage } from '../../hooks/useToolsAPI';
 
 type Scope = { employeeId?: string; deviceId?: string; agentName?: string };
-type Group = { id:string; employeeId?:string; limit:number; inUse:number };
+type Group = { id:string; employeeId?:string; limit?:number; inUse:number };
 type Row = {
   task_id:string; ticket_id?:string; employee_id:string; device_id:string; name:string;
   teamConcurrencyId?:string; employeeConcurrencyId?:string; run_state?:string; run_reason?:string;
@@ -12,7 +12,7 @@ type Assignment = {teamConcurrencyId?:string|null; employeeConcurrencyId?:string
 const field = 'rounded border border-neutral-500/40 bg-transparent px-2 py-1 min-w-0 max-w-full';
 const button = field + ' hover:bg-neutral-500/10 disabled:opacity-50';
 const key = (g:Group) => JSON.stringify([g.employeeId,g.id]);
-const capacity = (n:number) => n || 'Unlimited';
+const capacity = (n?:number) => n === 0 ? '0 (paused)' : n ?? 'Unlimited';
 
 export function TaskConcurrency({source, employees, save}:{
   source:Scope; employees?:Scope[]; save:(row:Row, values:Assignment)=>Promise<void>;
@@ -70,14 +70,14 @@ export function TaskConcurrency({source, employees, save}:{
     setCursor(page.next_cursor);
     setLoaded(true);
   }
-  async function resize(value:number) {
-    if (!id.trim() || !Number.isSafeInteger(value) || value<0) throw Error('Enter a group ID and a valid limit.');
-    const result = await executeTool({toolName:'p1_employee', args:{action:'resize_group',id:id.trim(),limit:value,...(owner?{owner}:{})},
+  async function resize(value?:number) {
+    if (!id.trim() || (value !== undefined && (!Number.isSafeInteger(value) || value<0))) throw Error('Enter a group ID and a valid limit.');
+    const result = await executeTool({toolName:'p1_employee', args:{action:'resize_group',id:id.trim(),...(value !== undefined ? {limit:value} : {}),...(value === 0 ? {zero_is_paused:true} : {}),...(owner?{owner}:{})},
       employeeId:source.employeeId,deviceId:source.deviceId,x_aglit_ai_tool_reason:'Set task group capacity'});
     if (!result.success) throw Error(toolErrorMessage(result.error) || 'Could not change limit. Team administrator access required.');
     reset(); await refresh();
     setSelected(JSON.stringify([owner || undefined,id.trim()]));
-    setLimit(value ? String(value) : '');
+    setLimit(value !== undefined ? String(value) : '');
     setNotice('Saved '+name(owner)+' / '+id.trim()+' · '+capacity(value));
   }
   return <details className="shrink-0 max-h-[48vh] overflow-y-auto px-4 py-2 text-sm border-b border-neutral-500/20"
@@ -88,7 +88,7 @@ export function TaskConcurrency({source, employees, save}:{
         <select className={field} aria-label="Concurrency group" value={selected} onChange={e=>{
           const g=groups.find(item=>key(item)===e.target.value);
           setSelected(e.target.value); setId(g?.id || ''); setOwner(g?.employeeId || '');
-          setLimit(g?.limit ? String(g.limit) : ''); reset(); setSearch('');
+          setLimit(g?.limit !== undefined ? String(g.limit) : ''); reset(); setSearch('');
         }}>
           <option value="">All tasks / new group</option>
           {groups.map(g=><option key={key(g)} value={key(g)}>{name(g.employeeId)} / {g.id} · {g.inUse} in use · {capacity(g.limit)}</option>)}
@@ -103,9 +103,9 @@ export function TaskConcurrency({source, employees, save}:{
             .map(v=>v ? <option key={v} value={v}>{name(v)}</option> : null)}
         </select>
         <input className={field} required aria-label="Group ID" placeholder="Group ID" value={id} onChange={e=>setId(e.target.value)}/>
-        <input className={field+' w-28'} required aria-label="Limit" placeholder="Limit" type="number" min="1" value={limit} onChange={e=>setLimit(e.target.value)}/>
+        <input className={field+' w-28'} required aria-label="Limit" placeholder="Limit" type="number" min="0" value={limit} onChange={e=>setLimit(e.target.value)}/>
         <button className={button}>Set limit</button>
-        <button type="button" disabled={!id.trim()} className={button} onClick={()=>void perform(()=>resize(0))}>Clear limit</button>
+        <button type="button" disabled={!id.trim()} className={button} onClick={()=>void perform(()=>resize())}>Clear limit</button>
       </form>
       <p>Both groups need space. Blank assignment fields remove that group on save. Running work keeps its slots.</p>
       {loaded && <p>{rows.length} matching tasks · {rows.filter(r=>r.run_state==='paused' && r.run_reason?.startsWith('Waiting for concurrency capacity')).length} queued for capacity{cursor?' on loaded pages':''}</p>}
@@ -113,7 +113,7 @@ export function TaskConcurrency({source, employees, save}:{
       {rows.map(row=>{
         const matched = groups.filter(g=>g.employeeId ? g.employeeId===row.employee_id && g.id===row.employeeConcurrencyId : g.id===row.teamConcurrencyId);
         const unknown = matched.length < Number(!!row.teamConcurrencyId)+Number(!!row.employeeConcurrencyId);
-        const effective = Math.min(...matched.map(g=>g.limit || Infinity));
+        const effective = Math.min(...matched.map(g=>g.limit ?? Infinity));
         return <form key={JSON.stringify([row.employee_id,row.task_id,row.teamConcurrencyId,row.employeeConcurrencyId])}
           className="border-t border-neutral-500/20 pt-2 space-y-1" onSubmit={e=>{
             e.preventDefault();

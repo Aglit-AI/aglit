@@ -100,14 +100,22 @@ app.post('/teams/:teamId/autopilot-request', async c => {
 app.post('/teams/:teamId/task-slots', async c => {
   const body = await c.req.json().catch(() => null);
   if (!body || typeof body !== 'object' || Array.isArray(body) ||
-      Object.keys(body).some(key => !['action', 'teamConcurrencyId', 'employeeConcurrencyId', 'employeeId', 'teamMaxConcurrency', 'employeeMaxConcurrency', 'permit', 'cursor'].includes(key)))
+      Object.keys(body).some(key => !['action', 'teamConcurrencyId', 'employeeConcurrencyId', 'employeeId', 'teamMaxConcurrency', 'employeeMaxConcurrency', 'permit', 'cursor', 'explicitLimits'].includes(key)))
     return c.json({ error: 'Invalid task slot inputs' }, 400);
   if (c.get('authContext')?.isImpersonating) return c.json({ error: 'Use your own team account' }, 403);
   const team = await teamDefinition(c.env, c.req.param('teamId'));
   if (!team) return c.json({ error: 'Forbidden' }, 403);
   const email = c.get('authenticatedUser')!.email;
   await requestTeamPolicy(c.env, team, { action: 'view', email });
-  return c.json(await requestTaskSlot(c.env, team, { ...body, email }));
+  const {explicitLimits, ...inputs} = body;
+  if (explicitLimits !== undefined && explicitLimits !== true) return c.json({error:'Invalid limit mode'}, 400);
+  const result = await requestTaskSlot(c.env, team, { ...inputs, email });
+  // Legacy schedulers require numeric receipts to release an existing permit.
+  // Keep those receipts usable while the fleet updates. Never reinterpret a claim.
+  if (!explicitLimits && ['configure','claim','release','available'].includes(body.action) && 'granted' in result)
+    return c.json({...result, ...(body.teamConcurrencyId ? {teamMaxConcurrency:result.teamMaxConcurrency ?? 0} : {}),
+      ...(body.employeeConcurrencyId ? {employeeMaxConcurrency:result.employeeMaxConcurrency ?? 0} : {})});
+  return c.json(result);
 });
 app.post('/teams/:teamId/task-ids', async c => {
   const body = await c.req.json().catch(() => null);

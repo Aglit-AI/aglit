@@ -1326,7 +1326,15 @@ For a CLI chat timeout, look up the same request ID on the original employee. A 
 
 Before resizing a group, use `tasks groups --json` to verify its exact ID, scope and employee. A new ID creates a new group. For a team ceiling of 120 across ten employees, a limit of 12 on each employee's existing group allows all 120 slots to be used if each employee has enough eligible work. Repeat the employee command for each intended owner. The `unlimited` example is an alternative to a numeric limit.
 
-New groups are unlimited unless given a positive integer limit. Existing caps, including one slot, stay in force. Team administrators can use `tasks groups` with a matching maximum to set or change one group at a time. Use `unlimited` to remove the cap (represented as zero in group JSON). Lowering a limit preserves running work. Raising or clearing it lets eligible work resume on scheduler checks. Independent holds and provider restrictions still apply.
+A limit of 0 stops new starts. An unset limit is unlimited and the group JSON omits the limit field. Omitting the limit when assigning a task preserves any existing group setting. Team administrators can pause a group or remove its limit in Tasks → Concurrency or with these commands.
+
+~~~sh
+aglit tasks groups --team-concurrency-id world-building-artists --team-max-concurrency 0
+aglit tasks groups --team-concurrency-id world-building-artists --team-max-concurrency unlimited
+aglit tasks groups --employee EMPLOYEE_ID --employee-concurrency-id buildings --employee-max-concurrency 0
+~~~
+
+Use Set limit with 0 to pause new starts and Clear limit to allow unlimited starts. Lowering a limit preserves running work. Raising or clearing it lets eligible work resume on scheduler checks. Independent holds and provider restrictions still apply.
 
 Open **Tasks → Concurrency** to choose a group, inspect tasks and change limits. Use **Save assignment** to update a task. Clearing an assignment removes only that task from the group for future admissions. Existing runs retain their reservations. To inspect the effective limit and both sources from the CLI, use `tasks get TASK_ID --capacity`. Select one group with `tasks groups` to count queued tasks across authorized pages. Incomplete results are marked partial. Update older employees that reject group filters.
 

@@ -1333,6 +1333,7 @@ paths:
               required: [action]
               properties:
                 action: { type: string, enum: [configure, claim, release, available, list, resize] }
+                explicitLimits: { type: boolean, description: Zero stops new claims. Omit the limit on resize to remove it. }
                 cursor: { type: string }
                 teamConcurrencyId: { type: string }
                 employeeConcurrencyId: { type: string }
@@ -1353,7 +1354,7 @@ paths:
                     type: array
                     items:
                       type: object
-                      required: [scope, id, limit, inUse]
+                      required: [scope, id, inUse]
                       properties:
                         scope: { type: string }
                         id: { type: string }
