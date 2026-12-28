@@ -256,7 +256,8 @@ async function main() {
         // Mac Verify deletes the staging payload after its npm readback; the
         // retained receipt then proves the published bytes, so a Build retry
         // needs only that receipt.
-        const published=scope?.environment==='staging'&&deletedAfterPublish(built,'staging');
+        const published=scope?.environment==='staging' ? deletedAfterPublish(built,'staging') :
+          !scope && process.env.AGLIT_PIPELINE_SOURCE_COMMIT===source && deletedAfterPublish(built,'stable');
         if(!published&&JSON.stringify(built.assets)!==JSON.stringify(await receiptCustody.assets(built.directory,built.version,'desktop-app',platform,scope)))
           throw Error('Original Desktop source candidate changed; preserve its accepted bytes');
         receiptFiles.unchanged(file,held);
@@ -298,13 +299,8 @@ async function main() {
       throw Error('Desktop Pipeline build source changed');
     if (process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID !== undefined)
       throw Error('Paired Desktop packaging requires the device Pipeline build lane');
-    // The Build step makes every identity the lane releases (Allen, 2026-12-17:
-    // "the build step should build things needed for staging and prod"): the
-    // staging identity that Staging uploads, then the production identity that
-    // Production promotes after approval. Each is its own child with its own
-    // receipt (.deploy-state/desktop-app-<source>[-staging]-package.json) and
-    // output folder, so Staging never reads production bytes. Both finish before
-    // the Windows staging seal, so nothing writes after it.
+    // The platform graph prepares Production separately after Publish CLI.
+    // A production hotfix has no Staging step and still builds its own identity.
     if (receiptCustody.sourceHead(root) !== source) throw Error('Desktop Pipeline build source changed');
     // A hotfix run (G1, Allen 2026-12-17) ships one Dev-verified commit straight
     // to Production: it builds only the production identity. The same commit's
@@ -313,53 +309,23 @@ async function main() {
     try {
       console.log(JSON.stringify({phase: 'desktop-native-inputs', platform, sourceCommit: source, hotfix, ...nativeInputDigest(source)}));
     } catch (error) { console.warn('Desktop native input hash unavailable: ' + String(error?.message || error).slice(0, 200)); }
-    const children = hotfix ? [['build', '--channel', 'stable']] : [['build-staging'], ['build', '--channel', 'stable']];
-    // A hotfix that ran first already shipped this commit's production identity
-    // and deleted its payload after the npm upload; this run's Production finds
-    // it published. Building it again would hold the runner for nothing.
-    const productionShipped = () => {
-      try {
-        const held = receiptFiles.read(state);
-        if (!held) return false;
-        const built = JSON.parse(held.bytes);
-        receiptCustody.validateBuild(built, 'desktop-app', platform);
-        return built.source === source && deletedAfterPublish(built, 'stable');
-      } catch { return false; }
-    };
-    // The production identity reuses what the staging identity of this same
-    // commit just prepared on Windows: the installed dependencies, the compiled
-    // shared packages and native helpers, and the VM inputs. Only a staging
-    // build made by this command counts; a retained one may be from an earlier
-    // checkout state.
-    const stagingState = receiptCustody.stateFileFor(root, 'desktop-app', source, require('../shared/desktop-environment.cjs').descriptor('staging'));
-    const stagingReceipt = () => { try { return receiptFiles.read(stagingState); } catch { return null; } };
-    const retainedStaging = stagingReceipt()?.sha256;
-    const preparedByStaging = child => {
-      if (platform !== 'win' || hotfix || child[0] !== 'build') return {};
-      const held = stagingReceipt();
-      if (!held || held.sha256 === retainedStaging) return {};
-      return { AGLIT_WINDOWS_DESKTOP_DEPENDENCIES_ROOT: root, AGLIT_WINDOWS_DESKTOP_PREBUILD_REUSE: source,
-        AGLIT_DESKTOP_WINDOWS_VM_REUSE: path.join(path.dirname(JSON.parse(held.bytes).directory), 'desktop-openvmm') };
-    };
+    const child = hotfix ? ['build', '--channel', 'stable'] : ['build-staging'];
     const reportStaging = !hotfix && platform === 'win' && process.env.AGLIT_PIPELINE_DESKTOP_RELEASE_SNAPSHOT === '1';
-    for (const child of children) {
-      if (!hotfix && child[0] === 'build' && productionShipped()) {
-        console.log('Desktop production identity of ' + source.slice(0, 12) + ' already shipped to Production; not rebuilt.');
-        continue;
-      }
-      const startedAtMs = Date.now();
-      execFileSync(process.execPath, [__filename, ...child], {
-        cwd: path.dirname(__dirname), stdio: 'inherit', windowsHide: true,
-        env: { ...process.env, ...preparedByStaging(child), AGLIT_DESKTOP_PAIRED_RESULT: reportStaging ? 'staging' : undefined },
-      });
-      console.log(JSON.stringify({phase: 'desktop-build-child', platform, identity: child[0] === 'build-staging' ? 'staging' : 'production',
-        startedAtMs, elapsedMs: Date.now() - startedAtMs}));
-      if (receiptCustody.sourceHead(root) !== source) throw Error('Desktop Pipeline build source changed');
-    }
+    const startedAtMs = Date.now();
+    execFileSync(process.execPath, [__filename, ...child], {
+      cwd: path.dirname(__dirname), stdio: 'inherit', windowsHide: true,
+      env: { ...process.env, AGLIT_DESKTOP_PAIRED_RESULT: reportStaging ? 'staging' : undefined },
+    });
+    console.log(JSON.stringify({phase: 'desktop-build-child', platform, identity: child[0] === 'build-staging' ? 'staging' : 'production',
+      startedAtMs, elapsedMs: Date.now() - startedAtMs}));
+    if (receiptCustody.sourceHead(root) !== source) throw Error('Desktop Pipeline build source changed');
     if (reportStaging) await sealWindowsBuild(source, 'staging');
     return;
   }
   if (action === 'build') {
+    // Bundling alone accepts undefined shorthand exports in CommonJS.
+    // Load the same pure policy module as Electron before signing a Desktop.
+    require('../../runtime-api/provider/account-pool.cjs');
     // Keep both Pipeline builds as named scripts. Inline assignments turn the
     // build into a generic shell command that cannot qualify for publication.
     if (platform === 'mac' && process.env.AGLIT_PIPELINE_SOURCE_COMMIT === source) {
@@ -428,6 +394,13 @@ async function main() {
             cached.windowsSigningPolicy === windowsSigningPolicy &&
             JSON.stringify(cached.aglitDesktopEnvironment) === JSON.stringify(environment)) {
           receiptCustody.sourceHead(root);
+          // A hotfix may already have published this exact Production payload.
+          if (!environment && args[1] === 'stable' && process.env.AGLIT_PIPELINE_SOURCE_COMMIT === source &&
+              process.env.AGLIT_PIPELINE_HOTFIX !== '1' && deletedAfterPublish(cached, 'stable')) {
+            receiptFiles.unchanged(state, cachedReceipt);
+            console.log('Production already published for ' + source.slice(0, 12));
+            return;
+          }
           let reusable = false;
           // Staging deletes the staging identity's payload after its npm upload
           // is confirmed. That receipt still proves the published bytes, so a

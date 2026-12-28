@@ -1,9 +1,17 @@
 # Computer Use application updates
 
-The Desktop and CLI pipeline builds both Staging and Production packages
-for each platform in the Build step. Production promotion uses the retained
-package from that build and still requires approval. The separate per-device
-Staging app workflows have been retired.
+The Mac and Windows Desktop and CLI pipelines publish Staging independently.
+Each platform builds its Staging identity, verifies its runtime and publishes
+the matching CLI before building the Production identity. Promotion still
+requires manual approval and uses that separate retained Production package.
+Production-only hotfixes continue to build their Production identity directly.
+
+Staging clients download up to four independently verified runtime parts at
+once when at least 3 GiB is available. Below 1 GiB or without a memory reading
+they download one at a time. Each request still checks registry integrity.
+This path uses the normal platform tags and requires no device allowlist.
+The signed application command below is separate. Native supervisor changes
+always require a full signed package.
 
 The Mac Desktop pipeline signs and notarizes each native release. Its
 Staging and Production builds enroll the reviewed Mac Desktop runtime verification
