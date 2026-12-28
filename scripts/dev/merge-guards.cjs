@@ -374,6 +374,22 @@ function syntaxGuard(context) {
     }
     if (!ts) continue;
     const error = firstError(file, text);
+    // Parsing and bundling both accept module.exports = { missingBinding }.
+    // Check the actual candidate blob in isolation, without running its code.
+    if (!error && file.endsWith('.cjs') && text.includes('exports')) {
+      const options = { allowJs: true, checkJs: true, noEmit: true, noResolve: true, noLib: true,
+        types: [], target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS };
+      const host = ts.createCompilerHost(options);
+      const source = ts.createSourceFile(file, text, options.target, true, ts.ScriptKind.JS);
+      host.getSourceFile = name => name === file ? source : undefined;
+      const program = ts.createProgram([file], options, host);
+      if (!program.getSourceFile(file)) throw Error('Cannot check CommonJS bindings in ' + file);
+      for (const diagnostic of program.getSemanticDiagnostics(source)) {
+        if (diagnostic.code !== 18004) continue;
+        const at = source.getLineAndCharacterOfPosition(diagnostic.start);
+        findings.push(`${file}:${at.line + 1}:${at.character + 1} TS18004 ${ts.flattenDiagnosticMessageText(diagnostic.messageText, ' ')}`);
+      }
+    }
     if (!error) continue;
     const before = context.git.blob(context.base, file);
     if (before !== null && firstError(file, before)) continue;

@@ -86,6 +86,23 @@ Never clone the repository on a follower, and never copy `.git` or a Git
 credential to one. The leader answers while
 `node scripts/dev/commit-request-server.cjs` is running there.
 
+## Required CI before merging dev-swarm
+
+For every dev-swarm merge to master, including focused PRs and emergency fixes,
+run the repository's device-owned CI on Agle against the exact proposed merge
+commit and current target. Resolve both to full SHAs first.
+
+```sh
+node scripts/dev/merge-guards.cjs --base "$base" --commit "$candidate" &&
+node scripts/dev/verify-merge-tree.cjs --wait --base "$base" --commit "$candidate"
+```
+
+Require both checks to pass. Record the SHAs and results in the PR. Recompute
+and repeat if either side changes. A pending, skipped or failed check blocks
+the merge. Bundling can succeed despite an undefined CommonJS export (TS18004).
+For startup changes, also validate the actual Dev launch and authenticated CLI
+readback, then confirm the installed Staging version and CLI response after rollout.
+
 ## Syncing without pausing everyone
 
 A sync never pauses the checkout or requires agents to rebase. Advisory path

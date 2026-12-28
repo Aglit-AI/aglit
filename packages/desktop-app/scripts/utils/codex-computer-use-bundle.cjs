@@ -45,6 +45,22 @@ function stage(bundle, resources) {
   if (fs.existsSync(destination)) throw Error('Codex helper destination already exists; preserved');
   fs.mkdirSync(path.dirname(destination), {recursive:true});
   fs.cpSync(bundle, destination, {recursive:true, dereference:false, verbatimSymlinks:true, preserveTimestamps:true, errorOnExist:true, force:false});
+  // cpSync creates directories subject to the runner's umask. The pinned
+  // digest includes their modes. Restore real files and directories in this new copy.
+  function restoreModes(from, to) {
+    if (!fs.lstatSync(to).isDirectory()) throw Error('Expected copied Codex helper directory');
+    for (const entry of fs.readdirSync(from, {withFileTypes:true})) {
+      const source = path.join(from, entry.name), copy = path.join(to, entry.name);
+      if (entry.isDirectory()) restoreModes(source, copy);
+      if (entry.isFile()) {
+        const stat = fs.lstatSync(copy);
+        if (!stat.isFile() || stat.nlink !== 1) throw Error('Expected copied Codex helper file');
+        fs.chmodSync(copy, fs.lstatSync(source).mode & 0o777);
+      }
+    }
+    fs.chmodSync(to, fs.lstatSync(from).mode & 0o777);
+  }
+  restoreModes(bundle, destination);
   const copied = inspect(destination);
   if (inspect(bundle).sha256 !== expected.sha256 || copied.sha256 !== expected.sha256) throw Error('Codex helper changed during copy');
   return {destination, ...copied};
