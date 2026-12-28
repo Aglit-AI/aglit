@@ -1,5 +1,6 @@
 /* eslint-disable max-lines */
 import React from 'react';
+import { TaskActivity } from './TaskActivity';
 import { taskCardCopy } from './taskCardCopy';
 import { TaskWaitingReason } from './TaskWaitingReason';
 import { HorizontalScrollbar } from '../shared/HorizontalScrollbar';
@@ -1190,6 +1191,8 @@ export function TaskBoardPanel({
           <span>Loading tasks</span>
         </div>
       ) : null}
+      <TaskActivity columns={visibleColumns} names={assigneeNames} tickets={issueKeyBySummaryId}
+        reason={getBlockedReason} activity={getLastActivityMs} onOpen={onTaskClick} />
       {isPhone && visibleColumns.length > 0 ? (
         <div className="aglit-task-column-chips mb-3 flex shrink-0 gap-2 overflow-x-auto pb-1" role="tablist" aria-label="Task columns">
           {visibleColumns.map(column => {

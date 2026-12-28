@@ -7,6 +7,7 @@ export class TaskSchedulerService {
   private inFlight: Promise<void> | undefined;
   private backfillRequested = false;
   private stopped = false;
+  private refillTimer: NodeJS.Timeout | undefined;
 
   // An idle pass (nothing running, waiting or due soon) backs the full pass off up to this long.
   // A local task write is seen within one interval through `changeRevision`, which costs nothing.
@@ -46,7 +47,19 @@ export class TaskSchedulerService {
     this.scheduleBackfill();
   }
 
+  // Only confirmed progress with queued successors earns an early pass.
+  // Re-enter through the normal lease, generation and single-flight checks.
+  requestRefill(): void {
+    if (this.stopped || this.refillTimer) return;
+    this.refillTimer = setTimeout(() => {
+      this.refillTimer = undefined;
+      this.requestPass();
+    }, 5_000);
+    this.refillTimer.unref();
+  }
+
   stop(): void {
+    clearTimeout(this.refillTimer);
     this.stopped = true;
     clearInterval(this.timer);
     clearTimeout(this.backfillTimer);
