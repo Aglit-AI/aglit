@@ -57,21 +57,36 @@ export function startWindowsProject(
       if (stopping) throw Error('Project mount cancelled');
       return await new Promise<Volume>((resolveVolume, reject) => {
         const active = worker = new Worker(projectWorkerPath(), { workerData: { request, project } });
+        const started = performance.now();
+        let mounted = false;
+        const report = (reason: string) => console.warn('[Project Sync] Windows share closed', {
+          projectId: project.share, reason, mounted, elapsedMs: Math.round(performance.now() - started),
+        });
         let checking = false;
         const check = setInterval(() => {
           if (checking || stopping) return;
           checking = true;
           void identity().then(() => {
             if (!stopping) active.postMessage('verified');
-          }).catch(terminate).finally(() => { checking = false; });
+          }).catch(() => {
+            if (!stopping) report('owner-check-failed');
+            terminate();
+          }).finally(() => { checking = false; });
         }, 5000);
         const timeout = setTimeout(() => {
           terminate();
           reject(Error('Windows project connection timed out'));
         }, 55_000);
-        active.on('message', (message: { directory?: string; error?: string }) => {
+        active.on('message', (message: { directory?: string; error?: string; event?: string }) => {
+          if (message.event === 'owner-heartbeat-expired') {
+            if (!stopping) report(message.event);
+            terminate();
+            reject(Error('Windows project owner check timed out'));
+            return;
+          }
           clearTimeout(timeout);
           if (!stopping && message.directory && isProjectUnc(message.directory, project.share)) {
+            mounted = true;
             resolveVolume({ directory: message.directory, close: terminate, closed });
           } else {
             terminate();
@@ -82,6 +97,7 @@ export function startWindowsProject(
         active.once('exit', () => {
           clearTimeout(timeout);
           clearInterval(check);
+          if (mounted && !stopping) report('transport-exit');
           finish();
           reject(Error('Project stream disconnected'));
         });
