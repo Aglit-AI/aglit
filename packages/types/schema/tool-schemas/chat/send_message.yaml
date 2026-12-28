@@ -92,6 +92,18 @@ $defs:
         enum:
           - device
         description: Use this device's saved model connection, account or pool settings and reasoning default for this chat. Explicit request or session reasoning overrides take precedence. This selects existing authorized connections only.
+      hints:
+        type: array
+        description: Optional checks for this new chat or default chat task only. Repeat each after its own number of provider tool calls.
+        minItems: 1
+        maxItems: 10
+        items:
+          type: object
+          additionalProperties: false
+          required: [text, everyToolCalls]
+          properties:
+            text: {type: string, minLength: 1, maxLength: 1000}
+            everyToolCalls: {type: integer, minimum: 1, maximum: 10000}
       reasoning_effort:
         type: string
         enum:

@@ -14,6 +14,7 @@ import { compactCodexToolCatalogue } from './codex-tool-schema-compaction';
 import { EmployeeManagementService } from '../agent/employee-management-service';
 import { ToolsProviderService } from '../tool/tools-provider-service';
 import { ComputerMetricsService } from '../core/computer-metrics-service';
+import { readSessionHints, dueSessionHints } from '../tool/session-hints';
 import { attachResourcePressureHint } from '../tool/resource-pressure-hint';
 import { readOverloadDelegation } from '../devices/teammate-capacity-hint';
 import { appendMcpControlMessages } from '../../standalone/mcp-tool-business-output';
@@ -171,9 +172,12 @@ export async function createCodexRuntimeTools(employeeId: string, sessionId: str
           container.resolve(ComputerMetricsService).getMetrics(), undefined,
           metrics => readOverloadDelegation(employeeId, sessionId, metrics)
         );
-        return withHint === result
-          ? result
-          : appendMcpControlMessages({ ...withHint }, { x_aglit_ai_hint: withHint._meta?.x_aglit_ai_hint });
+        // Native Codex calls bypass the MCP provider result handler.
+        const due = dueSessionHints(sessionPath, await readSessionHints(sessionPath));
+        if (withHint === result && !due.length) return result;
+        const notice = [withHint !== result ? withHint._meta?.x_aglit_ai_hint : undefined,
+          ...due.map(h => h.text)].filter(Boolean).join('\n\n');
+        return appendMcpControlMessages({ ...withHint }, { x_aglit_ai_hint: notice });
       });
     },
   };

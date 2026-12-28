@@ -417,7 +417,7 @@ export function assertEmployeeTaskArguments(
       'priority',
       'complexity',
       'parentTaskId',
-      'delegation_message',
+      'delegation_message', 'hints',
       'teamConcurrencyId', 'employeeConcurrencyId', 'teamMaxConcurrency', 'employeeMaxConcurrency',
       'estimated_duration_minutes',
     ],

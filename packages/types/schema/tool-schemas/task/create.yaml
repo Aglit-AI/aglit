@@ -80,6 +80,18 @@ $defs:
       systemTaskKey:
         type: string
         description: Stable identity used to dedupe app-managed system tasks.
+      hints:
+        type: array
+        description: Optional checks for this new chat or default chat task only. Repeat each after its own number of provider tool calls.
+        minItems: 1
+        maxItems: 10
+        items:
+          type: object
+          additionalProperties: false
+          required: [text, everyToolCalls]
+          properties:
+            text: {type: string, minLength: 1, maxLength: 1000}
+            everyToolCalls: {type: integer, minimum: 1, maximum: 10000}
       teamConcurrencyId:
         type: string
         pattern: '^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$'

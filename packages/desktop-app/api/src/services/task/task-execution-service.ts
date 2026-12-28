@@ -841,7 +841,9 @@ function resolveToolArguments(value: unknown, context: WorkflowContext): unknown
   if (value && typeof value === 'object') {
     const entries = Object.entries(value as Record<string, unknown>);
     return entries.reduce<Record<string, unknown>>((acc, [key, entryValue]) => {
-      acc[key] = resolveToolArguments(entryValue, context);
+      // User-supplied reminder text is literal, never a workflow template.
+      acc[key] = key === 'hints' && entries.some(([k,v]) => k === 'action' && v === 'send_message')
+        ? entryValue : resolveToolArguments(entryValue, context);
       return acc;
     }, {});
   }

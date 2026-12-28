@@ -1,6 +1,8 @@
 import type { CallToolResult } from '@aglit-ai/types';
 import { DEFAULT_AGENT_HINTS, resolveAgentHints, matchesAgentHintCondition, type AgentHint } from '@aglit-ai/types';
 
+import type { SessionHint } from './session-hints';
+
 const REMINDER_PROBABILITY = 0.2;
 /**
  * A delivered reminder stays in the model's context and is resent on every later call,
@@ -61,6 +63,7 @@ export const attachTodoProgressHints = (
     toolId: string; action?: string; hasUnresolvedTodos: boolean; hints?: AgentHint[]; includeAutonomyHint?: boolean;
     /** Chat identity for the repeat cooldown; omitted keeps per-call behavior. */
     sessionKey?: string;
+    sessionHints?: SessionHint[];
   },
   todoRandomValue = Math.random(),
   proofRandomValue = Math.random()
@@ -87,8 +90,11 @@ export const attachTodoProgressHints = (
     if (builtin && !checkpoint && !options.hasUnresolvedTodos) return false;
     return checkpoint || (index === 0 ? todoRandomValue : index === 1 ? proofRandomValue : Math.random()) < REMINDER_PROBABILITY;
   });
-  if (!selected.length) return result;
   cooldown.record(selected.map(hint => hint.id));
+  options.sessionHints?.forEach(({text}, index) => {
+    selected.push({id:'session:' + index, title:'Assignment check', text, enabled:true, trigger:'periodic'});
+  });
+  if (!selected.length) return result;
   const existing = typeof result._meta?.x_aglit_ai_hint === 'string' ? result._meta.x_aglit_ai_hint : '';
   return { ...result, _meta: { ...result._meta,
     x_aglit_ai_hint: [existing, ...selected.map(hint => hint.text).filter(text => !existing.includes(text))].filter(Boolean).join('\n\n'),
