@@ -327,24 +327,37 @@ async function stageRegistryPackages(directory, manifests, signal, runtimeRoot =
         index === 1 ? archiveLimit : 66 * 1024 ** 2, signal);
     }
   };
-  // Keep CLI and descriptor first. Only independent part directories can
-  // overlap. Drain both requests before the staging directory is removed.
-  for (let index = 0; index < manifests.length;) {
+  // First validate the launcher and descriptor. Use a sliding window for
+  // independent parts so one retry does not stall every later download.
+  for (let index = 0; index < Math.min(2, manifests.length); index++) {
     signal.throwIfAborted();
-    if (index < 2 || index + 1 === manifests.length || !(process.availableMemory?.() >= 1024 ** 3)) {
-      await stageOne(index++, signal);
-      continue;
+    await stageOne(index, signal);
+  }
+  if (manifests.length <= 2) return;
+  const staging = manifests[0].version.includes('-staging.');
+  const available = process.availableMemory?.() ?? 0;
+  const width = staging && available >= 3 * 1024 ** 3 ? 4 : available >= 1024 ** 3 ? 2 : 1;
+  const cancel = new AbortController();
+  const combined = AbortSignal.any([signal, cancel.signal]);
+  let next = 2;
+  async function downloadParts() {
+    while (next < manifests.length) {
+      combined.throwIfAborted();
+      // Always retain one worker. Retire extra workers under memory pressure.
+      if (next >= 2 + width && process.availableMemory?.() < 1024 ** 3 && remaining > 1) {
+        remaining--;
+        return;
+      }
+      await stageOne(next++, combined);
     }
-    const cancel = new AbortController();
-    const pair = AbortSignal.any([signal, cancel.signal]);
-    const requests = [stageOne(index, pair), stageOne(index + 1, pair)];
-    try { await Promise.all(requests); }
-    catch (error) {
-      cancel.abort();
-      await Promise.allSettled(requests);
-      throw error;
-    }
-    index += 2;
+  }
+  let remaining = Math.min(width, manifests.length - 2);
+  const workers = Array.from({ length: remaining }, downloadParts);
+  try { await Promise.all(workers); }
+  catch (error) {
+    cancel.abort();
+    await Promise.allSettled(workers);
+    throw error;
   }
 }
 
