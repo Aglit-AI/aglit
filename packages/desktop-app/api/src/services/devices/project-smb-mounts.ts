@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import { openSync, closeSync } from 'node:fs';
 import { WindowsProjectProjections } from './windows-project-projection';
 import { realpath, mkdir, opendir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
+import { readableMacVolume } from './project-smb-probe';
 import os from 'node:os';
 import path from 'node:path';
 import { PathManager } from '../../utils/path-manager';
@@ -146,23 +147,15 @@ export class ProjectSmbMounts {
     for (const [key, mount] of this.mounts) {
       const directory = this.fixedDirectory(mount.record);
       if (!file.startsWith(directory + path.sep)) continue;
-      const parent = await stat(path.dirname(directory));
-      // A dropped SMB volume can retain its device number while all reads fail.
-      // Confirm a directory read and recheck the same registered mount after it.
       const mounted = async () => {
         const current = this.mounts.get(key);
         if (!current || this.fixedDirectory(current.record) !== directory) return false;
-        const probe = async () => stat(directory).catch((error: NodeJS.ErrnoException) => {
-          if (!['ENOENT', 'ENXIO', 'ENOTCONN', 'ESTALE', 'EIO', 'ETIMEDOUT'].includes(error.code ?? '')) throw error;
-          return undefined;
-        });
-        const root = await probe();
-        if (!root?.isDirectory() || root.dev === parent.dev || !await canReadProjectDirectory(directory)) return false;
-        return (await probe())?.dev === root.dev && this.mounts.get(key) === current;
+        return await readableMacVolume(directory) !== undefined && this.mounts.get(key) === current;
       };
+      const deadline = Date.now() + 10_000;
       if (await mounted()) return false;
       // During handoff a new worker may take over the same registered key.
-      for (let retry = 0; retry < 10; retry++) {
+      while (Date.now() < deadline) {
         await new Promise(resolve => setTimeout(resolve, 1000));
         if (await mounted()) return true;
       }
@@ -245,13 +238,12 @@ export class ProjectSmbMounts {
     if (existing) {
       const directory = await existing.ready;
       // The macOS mount worker reconnects a dropped share at the same folder; wait for it.
+      const mac = process.platform === 'darwin';
+      const deadline = Date.now() + 30_000;
       for (let waited = 0; ; waited += 1000) {
-        const [own, parent] = await Promise.all([stat(directory), stat(path.dirname(directory))])
-          .then(([a, b]) => [a.dev, b.dev], () => [undefined, undefined]);
-        if (own !== undefined && (process.platform === 'darwin'
-          ? own !== parent && await canReadProjectDirectory(directory) &&
-            (await stat(directory).catch(() => undefined))?.dev === own
-          : own === existing.volume)) {
+        const own = mac ? await readableMacVolume(directory)
+          : await stat(directory).then(info => info.dev, () => undefined);
+        if (own !== undefined && (mac || own === existing.volume)) {
           if (existing.closeWindows && !await this.hasWindowsDrive(record.scope.employeeId,
               record.folder.account_group_id!,record.folder.team_id,directory)) {
             // A transient SMB enumeration error is not proof the drive disappeared.
@@ -267,7 +259,7 @@ export class ProjectSmbMounts {
         }
         // Only the Mac worker remounts in place. A Windows worker owns a single
         // mapping and must be replaced if the drive disappears or changes volume.
-        if (this.mounts.get(key) !== existing || waited >= (existing.closeWindows ? 2000 : 30_000)) break;
+        if (this.mounts.get(key) !== existing || (mac ? Date.now() >= deadline : waited >= 2000)) break;
         if (existing.closeWindows && own !== undefined && own !== existing.volume) break;
         await new Promise(resolve => setTimeout(resolve, 1000));
       }
@@ -491,11 +483,9 @@ export class ProjectSmbMounts {
   }
   /** The adopted worker reconnects on its own; wait until its share answers at the fixed folder. */
   private async waitForMount(directory: string, pid: number) {
-    for (let waited = 0; waited < 120_000; waited += 1000) {
-      const [own, parent] = await Promise.all([stat(directory), stat(path.dirname(directory))])
-        .then(([a, b]) => [a.dev, b.dev], () => [undefined, undefined]);
-      if (own !== undefined && own !== parent && await canReadProjectDirectory(directory) &&
-          (await stat(directory).catch(() => undefined))?.dev === own && alive(pid)) return;
+    const deadline = Date.now() + 120_000;
+    while (Date.now() < deadline) {
+      if (await readableMacVolume(directory) !== undefined && alive(pid)) return;
       if (!alive(pid)) throw Error('Project share closed before it was mounted');
       await new Promise(resolve => setTimeout(resolve, 1000));
     }

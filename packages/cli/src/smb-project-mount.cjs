@@ -26,13 +26,22 @@ const HEALTH_MISSES = 3;
 // Returns the volume's device number, or undefined when the volume errors or does not
 // answer within HEALTH_TIMEOUT_MS. Listing the root forces a server round trip; a bare
 // stat of the mount root can be answered from cache while every other path is dead.
-async function respondingDevice(directory, { list = false } = {}) {
+async function respondingDevice(directory, { list = false, session } = {}) {
   let timer;
   const timeout = new Promise(resolve => { timer = setTimeout(resolve, HEALTH_TIMEOUT_MS, undefined); timer.unref?.(); });
-  const check = (async () => {
-    if (list) await fs.readdir(directory);
+  // A timed-out native read still occupies a thread. Share it across misses
+  // of this login only, never with a replacement volume or a cleanup stat.
+  const check = session?.pending ?? (async () => {
+    if (list) {
+      const handle = await fs.opendir(directory, { bufferSize: 1 });
+      try { await handle.read(); } finally { await handle.close(); }
+    }
     return (await fs.stat(directory)).dev;
   })().catch(() => undefined);
+  if (session && !session.pending) {
+    session.pending = check;
+    void check.then(() => { delete session.pending; });
+  }
   try { return await Promise.race([check, timeout]); } finally { clearTimeout(timer); }
 }
 
@@ -271,9 +280,10 @@ async function mountProject(args, port, share, user, secretFile, reuseDirectory)
       // Finder eject or a lost enrolled connection ends this mount session.
       // An error or a hang (EFTO-503: Mike's aglit-smb-BN6Qap returned ENOTCONN on writes
       // while `ls` of the root blocked) means the SMB session died behind a live forward.
+      const session = {};
       let dead = false, misses = 0;
       while (forwardUp()) {
-        const current = await respondingDevice(directory, { list: true });
+        const current = await respondingDevice(directory, { list: true, session });
         if (current === undefined) {
           if (++misses >= HEALTH_MISSES) { dead = true; break; }
           await delay(2000);
