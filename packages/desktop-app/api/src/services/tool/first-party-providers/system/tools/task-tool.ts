@@ -112,6 +112,7 @@ type TaskAction = P1TaskInput['action'];
 type TaskToolRuntimeArgs = {
   // Injected routing/handoff state, deliberately absent from the public p1_task input schema.
   delegation_message?: string;
+  hints?: unknown;
   estimated_duration_minutes?: number;
   rangeStartMs?: number;
   rangeEndMs?: number;
@@ -387,6 +388,8 @@ const clearTaskPreviewImage = (sequence: unknown): unknown => {
   };
 };
 
+import { parseSessionHints } from '../../../session-hints';
+
 const buildDefaultChatTaskSequence = (
   args: TaskToolArgs,
   autoApproveTools = true
@@ -415,6 +418,7 @@ const buildDefaultChatTaskSequence = (
           message,
           create_session_id: '{{workflow.sessionId}}',
           await_final_message: true,
+          ...(args.hints !== undefined ? {hints:parseSessionHints(args.hints)} : {}),
         },
         metadata: {
           taskExecution: {
@@ -1192,6 +1196,8 @@ export class TaskTool extends BaseTool {
           runOnNextAvailability: true,
         }]
       : (trigger ?? (taskStatus === 'draft' ? [] : undefined)) as CreateTaskRequest['trigger'];
+    if (sequence && args.hints !== undefined)
+      return this.createErrorResult('For custom workflows, put hints on the new chat step.');
     const defaultSequence = sequence ?? buildDefaultChatTaskSequence(
       args,
       !delegatedCreate && !activateOnCreate && !startOnAvailability

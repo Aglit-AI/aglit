@@ -25,10 +25,10 @@ const options = {
   'chats-stop':['employee','json'],
   'chats-wait':['any','all-employees','employee','timeout','json'],
   'chats-receipt':['employee','request-id','json'],
-  'chats-send':['employee','chat','message','file','request-id','source-session','provider','model','reasoning-effort','json'],
+  'chats-send':['hints','hints-file','employee','chat','message','file','request-id','source-session','provider','model','reasoning-effort','json'],
   'tasks-queue':['name','status','file','source-session','cursor','search','json'],
-  'tasks-place':['file','status','source-session','json'],
-  'tasks-create':['employee','team-concurrency-id','team-max-concurrency','employee-concurrency-id','employee-max-concurrency','concurrency-id','concurrency-key','max-concurrency','name','message','file','status','source-session','json'],
+  'tasks-place':['hints','hints-file','file','status','source-session','json'],
+  'tasks-create':['hints','hints-file','employee','team-concurrency-id','team-max-concurrency','employee-concurrency-id','employee-max-concurrency','concurrency-id','concurrency-key','max-concurrency','name','message','file','status','source-session','json'],
   'tasks-send':['employee','message','file','source-session','json'],
   'tasks-groups':['cursor','employee','team-concurrency-id','employee-concurrency-id','team-max-concurrency','employee-max-concurrency','json'],
   'tasks-assign':['employee','team-concurrency-id','employee-concurrency-id','clear-team-concurrency','clear-employee-concurrency','source-session','json'],
@@ -55,6 +55,24 @@ function textFile(file, maximum) {
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const requestUuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 
+function assignmentHints(values, planHints) {
+  if (values.hints === '-' && !values._forwardedHints) throw Error('Missing forwarded hints.');
+  const supplied = [values.hints,values['hints-file'],planHints].filter(v=>v!==undefined);
+  if (!supplied.length) return undefined;
+  if (supplied.length !== 1 || values.chat) throw Error('Specify hints once and only for a new chat or task.');
+  let list = planHints ?? values._forwardedHints;
+  if (list === undefined) {
+    const json = values['hints-file'] === undefined ? values.hints : textFile(values['hints-file'],64000);
+    try { list = JSON.parse(json); } catch { throw Error('Provide a JSON array of hints.'); }
+  }
+  if (!Array.isArray(list) || !list.length || list.length>10 ||
+      list.some(h=>!h || typeof h!=='object' || Object.keys(h).some(k=>!['text','everyToolCalls'].includes(k)) ||
+        typeof h.text!=='string' || !h.text.trim() || h.text.length>1000 ||
+        !Number.isSafeInteger(h.everyToolCalls) || h.everyToolCalls<1 || h.everyToolCalls>10000))
+    throw Error('Provide 1–10 hints with text (1–1000 characters) and everyToolCalls (integer 1–10000).');
+  return list.map(h=>({text:h.text.trim(),everyToolCalls:h.everyToolCalls}));
+}
+
 async function readMessage(values, stdinAllowed = false) {
   let message;
   if (stdinAllowed && values.file === '-') {
@@ -63,13 +81,17 @@ async function readMessage(values, stdinAllowed = false) {
     for await (const chunk of process.stdin) {
       const buffer = Buffer.from(chunk);
       size += buffer.length;
-      if (size > (process.env.AGLIT_CLI_CHAT_LOCAL_ONLY === '1' ? 120002 : 80000)) throw Error('Message must contain 1–20000 characters.');
+      if (size > (process.env.AGLIT_CLI_CHAT_LOCAL_ONLY === '1' ? 184000 : 80000)) throw Error('Message must contain 1–20000 characters.');
       chunks.push(buffer);
     }
     message = new TextDecoder('utf-8', {fatal:true}).decode(Buffer.concat(chunks));
     if (process.env.AGLIT_CLI_CHAT_LOCAL_ONLY === '1') {
       const forwarded = require('./forwarded-chat-message.cjs').decodeForwardedChatMessage(message);
       message = forwarded.message;
+      if (forwarded.hints !== undefined) {
+        if (values.hints !== '-') throw Error('Unexpected forwarded hints.');
+        values._forwardedHints = forwarded.hints;
+      }
       // Display label only; never use the remote source as execution authority.
       if (forwarded.sourceSessionId) values._forwardedSourceSessionId = forwarded.sourceSessionId;
     }
@@ -606,6 +628,7 @@ async function managementCommand(configPath, control, command, argument, values,
     const sending = command === 'chats-send';
     if (sending && sessionId) await ensureSourceSession('CLI chat message');
     const message = sending ? await readMessage(values, true) : undefined;
+    const hints = sending ? assignmentHints(values) : undefined;
     const messageId = sending ? values['request-id'] || require('node:crypto').randomUUID() : undefined;
     const sourceSessionLabel = sessionId || values._forwardedSourceSessionId;
     const remoteGet = command === 'chats-get' && target !== employee;
@@ -630,6 +653,7 @@ async function managementCommand(configPath, control, command, argument, values,
       if (values.timeout) remote.push('--timeout',values.timeout);
       if (command==='chats-receipt') remote.push('--request-id',values['request-id']);
       if (sending) remote.push('--file','-','--request-id',messageId);
+      if (hints) remote.push('--hints','-');
       for (const key of ['provider','model','reasoning-effort']) {
         if (values[key]) remote.push('--'+key,values[key]);
       }
@@ -646,7 +670,7 @@ async function managementCommand(configPath, control, command, argument, values,
         throw Error('Cannot determine the selected computer’s SSH platform. Check aglit ssh list.');
       };
       if (sending) process.stderr.write('Chat request '+messageId+'\n');
-      const forward = () => require('./ssh.cjs').sshCommand(control,device,{command:shellFor(device)},question,sending ? require('./forwarded-chat-message.cjs').encodeForwardedChatMessage(message,sourceSessionLabel) : undefined);
+      const forward = () => require('./ssh.cjs').sshCommand(control,device,{command:shellFor(device)},question,sending ? require('./forwarded-chat-message.cjs').encodeForwardedChatMessage(message,sourceSessionLabel,hints) : undefined);
       // A thrown error means the private connection never opened, so nothing ran on
       // the other computer and nothing was sent. Open it once more; a command that
       // ran and failed reports through its exit code instead and is not repeated.
@@ -847,10 +871,10 @@ async function managementCommand(configPath, control, command, argument, values,
       [provider] = providers;
     }
     const workingDirectory = !values.chat && process.env.AGLIT_CLI_CHAT_LOCAL_ONLY !== '1' ? process.cwd() : undefined;
-    const initializeChat = !values.chat && (configureChat || workingDirectory !== undefined || Boolean(values._forwardedSourceSessionId));
+    const initializeChat = !values.chat && (hints || configureChat || workingDirectory !== undefined || Boolean(values._forwardedSourceSessionId));
     const applySettings = values.chat ? configureChat : reasoningEffort !== undefined;
     const record=require('./chat-receipts.cjs').record;
-    const input=[values.chat||null,message,sourceSessionLabel,values.provider,model,reasoningEffort,workingDirectory];
+    const input=[values.chat||null,message,sourceSessionLabel,values.provider,model,reasoningEffort,workingDirectory,...(hints ? [hints] : [])];
     const previous=record(configPath,employee,messageId,input);
     if(previous)return previous;
     process.stderr.write('Destination request '+messageId+'\n');
@@ -858,8 +882,10 @@ async function managementCommand(configPath, control, command, argument, values,
     if (initializeChat) {
       process.stderr.write('Initializing chat for request '+messageId+'\n');
       const initialized = await request({method:'POST',path:'/chats/init',
-        body:{employeeId:employee,focus:false,clientRequestId:messageId,...(provider ? {provider} : {}),...(model ? {model} : {}),
+        body:{employeeId:employee,focus:false,clientRequestId:messageId,...(hints ? {hints} : {}),...(provider ? {provider} : {}),...(model ? {model} : {}),
           ...(workingDirectory ? {workingDirectory} : {})}});
+      if (hints && JSON.stringify(initialized.hints)!==JSON.stringify(hints))
+        throw Error('The destination did not confirm this hint schedule. No message was sent.');
       chatId = id(initialized.sessionId,'initialized chat');
     }
     process.stderr.write('Chat request '+messageId+' for chat '+chatId+'\n');
@@ -930,9 +956,12 @@ async function managementCommand(configPath, control, command, argument, values,
     return send({op,...(values.cursor?{cursor:Number(values.cursor)}:{}),...(values.search?{filter:values.search}:{})});
   }
   if (command === 'tasks-place') {
+    const plan = JSON.parse(textFile(values.file,32000));
+    const hints = assignmentHints(values,plan.hints);
     return require('./task-placement.cjs').place({
-      plan:JSON.parse(textFile(values.file,32000)),call,control,employee,configPath,start:values.status==='active',
+      plan,call,control,employee,configPath,start:values.status==='active',
       submit:async (selected,args)=>{
+        if (hints) args.hints = hints;
         if (selected===employee) {
           if (sessionId) await ensureSourceSession('CLI task placement');
           return call('p1_task',args,45);
@@ -944,7 +973,9 @@ async function managementCommand(configPath, control, command, argument, values,
   }
   if (command === 'tasks-create') {
     const description = await readMessage(values);
-    const args = {action:'create',name:values.name,description,status:values.status || 'draft', ...concurrencyFields(values)};
+    const hints = assignmentHints(values);
+    const args = {action:'create',name:values.name,description,status:values.status || 'draft',
+      ...(hints ? {hints} : {}), ...concurrencyFields(values)};
     if (target === employee) {
       if (sessionId) await ensureSourceSession('CLI task creation');
       return call('p1_task',args,45);

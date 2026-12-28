@@ -1,3 +1,6 @@
+import { readSessionHints, dueSessionHints } from './session-hints';
+import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
+import { PathManager } from '../../utils/path-manager';
 import { ToolRegistry } from '@aglit-ai/runtime-api/provider/tools';
 import { isCustomerVmOnlyHost } from '../../middleware/customer-vm-host-boundary';
 import { CallToolResult, getToolActionInputSchema, getToolSchema, isRetiredCustomTool, retiredCustomToolMessage } from '@aglit-ai/types';
@@ -595,10 +598,13 @@ export class ToolsProviderService extends ToolRegistry {
       ) {
         const action = typeof args?.action === 'string' ? args.action.trim() : undefined;
         const hints = (await this.employeeManagementService.getAgent(enrichedContext.employeeId, {skipProviderHydration:true}).catch(() => null))?.hints;
+        const directory = employeeStoragePath(PathManager.getUserDataPath(),
+          enrichedContext.employeeId, 'sessions', enrichedContext.sessionId);
         finalResult = attachTodoProgressHints(finalResult, {
           toolId,
           action,
           hints,
+          sessionHints: dueSessionHints(directory, await readSessionHints(directory)),
           sessionKey: JSON.stringify([enrichedContext.employeeId, enrichedContext.sessionId]),
           includeAutonomyHint: this.shouldAttachAutonomyHint(enrichedContext.employeeId, enrichedContext.sessionId),
           hasUnresolvedTodos:

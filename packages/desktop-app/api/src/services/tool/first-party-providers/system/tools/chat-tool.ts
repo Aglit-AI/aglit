@@ -50,6 +50,8 @@ import { TaskWebhookService } from '../../../../task/task-webhook-service';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 
 // Extract variant types from discriminated union
+import { installSessionHints, parseSessionHints } from '../../../session-hints';
+
 type SendMessageInput = Extract<P1ChatInput, { action: 'send_message' }>;
 type SendMessageTextInput = Extract<P1ChatInput, { action: 'send_message'; message: string }>;
 type SendMessageAudioInput = Extract<P1ChatInput, { action: 'send_message'; audio_path: string }>;
@@ -1129,6 +1131,10 @@ export class ChatTool extends ChatInvocationTool {
       (args as { mode?: string }).mode === 'voice' || (args as { mode?: string }).mode === 'text'
         ? ((args as { mode?: 'text' | 'voice' }).mode ?? 'text')
         : 'text';
+    const hints = parseSessionHints((args as {hints?:unknown}).hints);
+    if (hints && (hasAudioPath || args.session_id)) {
+      return this.createErrorResult('Hints require a new text chat.');
+    }
     if (!hasMessage && !hasAudioPath) {
       return this.createErrorResult('message or audio_path is required for send_message action.');
     }
@@ -1269,6 +1275,15 @@ export class ChatTool extends ChatInvocationTool {
         resolvedExistingSession?.sessionPath ?? this.getSessionPath(employeeId, sessionId);
       const hasConversationHistory = this.sessionExists(sessionPath);
 
+      if (hasConversationHistory && hints) {
+        const owner = explicitCreateSessionId && explicitCreateSessionId === context?.sessionId
+          ? this.resolveTaskRuntimeIdentity(context) : null;
+        const task = owner && await this.resolveTaskService()?.getTaskForExecution(owner.taskId);
+        if (!task || task.chatSessionId !== sessionId || task.sequence?.tool?.config?.employeeId !== employeeId ||
+            JSON.stringify(parseSessionHints(task.sequence.tool.config.arguments?.hints)) !== JSON.stringify(hints))
+          return this.createErrorResult('Cannot change hints on an existing chat.');
+        await installSessionHints(sessionPath, hints);
+      }
       if (!hasConversationHistory && explicitSessionId) {
         return this.createErrorResult(
           `Session '${sessionId}' does not exist for agent '${employeeId}'. Verify the owning agent and device before retrying this existing session. For a delegated employee task, use p1_employee action="continue" with the original task and employee identifiers. Do not create a replacement chat to recover a missing session.`
@@ -1623,6 +1638,8 @@ export class ChatTool extends ChatInvocationTool {
       agentConfig,
       preferredSessionId
     );
+    const hints = parseSessionHints((args as {hints?:unknown}).hints);
+    if (hints) await installSessionHints(sessionPath, hints);
     this.maybeTransferEmailRelayTargetFromContext(context, sessionId);
     const modelForSession =
       explicitModel ??
