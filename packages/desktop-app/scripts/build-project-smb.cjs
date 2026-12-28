@@ -52,7 +52,22 @@ function buildProjectSmb(arch) {
       if (text.split(start).length !== 2) throw Error('Review folder listing in the pinned SMB dependency');
       fs.writeFileSync(file,text.replace(start, () => start + '\n\t' + use));
     }
-    execFileSync(go,['build','-mod=vendor','-trimpath','-o',path.join(build,'project-smb'),'.'],{cwd:build,env,stdio:'inherit'});
+    // Keep CREATE and ReplaceIfExists atomic at the source across devices.
+    // The pinned library otherwise calls an overwriting WriteFile after Stat
+    // and drops the client's no-replace flag on FILE_RENAME_INFORMATION.
+    for (const [name, anchor, replacement] of [
+      ['file.go', '} else if err := sh.fsys.WriteFile(p, nil, 0o644); err != nil {',
+        '} else if err := sh.fsys.(interface{ CreateExclusive(string, os.FileMode) error }).CreateExclusive(p, 0o644); err != nil {'],
+      ['info.go', 'of.share.fsys.Rename(of.path, to)',
+        'of.share.fsys.(interface{ RenameWithReplace(string,string,bool) error }).RenameWithReplace(of.path, to, in[0] != 0)'],
+    ]) {
+      const file = path.join(library,name), text = fs.readFileSync(file,'utf8');
+      if (text.split(anchor).length !== 2) throw Error('Review write semantics in the pinned SMB dependency');
+      fs.writeFileSync(file,text.replace(anchor,replacement));
+    }
+    // Omit compressed DWARF from the distributed helper. Its compressed
+    // location tables produced a spurious email match during release scanning.
+    execFileSync(go,['build','-mod=vendor','-trimpath','-ldflags=-w','-o',path.join(build,'project-smb'),'.'],{cwd:build,env,stdio:'inherit'});
     fs.renameSync(path.join(build, 'project-smb'), path.join(directory, 'project-smb'));
   } finally { fs.rmSync(build, { recursive: true, force: true }); }
 }
