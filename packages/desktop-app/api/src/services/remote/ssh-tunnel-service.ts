@@ -67,7 +67,13 @@ export class SshTunnelService {
 
     const timer = setInterval(() => {
       // An exchange in progress is not idle, however long a slow check takes.
-      for (const value of this.outgoing.values()) if (!value.busy && Date.now() - value.touched > 30_000) void this.closeOutgoing(value.id, 'no exchange for 30 s');
+      for (const value of this.outgoing.values()) {
+        // Match the source's window for established project forwards. The local
+        // proxy still needs to deliver six 10s SSH keepalives after an IPC stall.
+        const idleMs = value.projectId && value.sequence > 0 ? 75_000 : 30_000;
+        if (!value.busy && Date.now() - value.touched > idleMs)
+          void this.closeOutgoing(value.id, 'no exchange for ' + idleMs / 1000 + ' s');
+      }
     }, 1000); timer.unref();
   }
   private async owner(projectOnly = false) {
@@ -244,7 +250,7 @@ export class SshTunnelService {
     catch (error) { await closeTunnel?.(); throw error; }
   }
   async connect(input: { device_id: string; identity_fingerprint?: string; challenge_id?: string; code?: string; purpose?: 'smb3' | 'exec'; project_id?: string; foreground?: 'true' }) {
-    // No fixed tunnel count: idle tunnels close after 30 s and every open
+    // No fixed tunnel count: idle tunnels have bounded lifetimes and every open
     // tunnel is bound to a live, authorized peer connection.
     return await this.connectPrepared(input);
   }
