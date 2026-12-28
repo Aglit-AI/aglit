@@ -1279,6 +1279,21 @@ aglit tasks list --employee EMPLOYEE_ID --employee-concurrency-id buildings --js
 aglit tasks list --team-concurrency-id world-artists --employee-concurrency-id buildings --json
 ```
 
+Run `aglit employees list --capacity --json` and inspect `workers` for the combined local and teammate inventory. On the registered project source computer, preview a single new assignment with `aglit tasks place --file plan.json --json`. Use real IDs and existing groups in the plan.
+
+```json
+{
+  "project": "PROJECT_ID", "owners": ["EMPLOYEE_ID_1", "EMPLOYEE_ID_2"],
+  "site": "block-123", "phase": "model", "output": "src/block123.js",
+  "teamGroup": "world-artists", "employeeGroup": "buildings",
+  "name": "Model block 123", "message": "Check the source references before editing."
+}
+```
+
+Preview ranks visible project owners with nominal load and complete capacity readings at most 90 seconds old. It considers CPU, memory, provider slots, active runs, queue depth, group usage and recent placements. Partial inventories exclude unverified owners. Project visibility does not prove the mount is writable. Account selection stays with the provider. For work requiring a browser, add `"browserSlots": 1` to reserve one browser assignment per device in this project. Use the same ceiling for all browser work.
+
+Add `--status active` to recalculate and submit once. Use a single source profile for every placement. Its local ledger treats site and phase together as a permanent case-insensitive key and protects one relative output path at a time. Direct creates, other profiles and file aliases are outside this protection. Later placements release file and browser claims after confirming an inactive finished run in review or completed. An uncertain response retains the claim. Reconcile it against the task inventory before proceeding. Never change the key to retry.
+
 Before resizing a group, use `tasks groups --json` to verify its exact ID, scope and employee. A new ID creates a new group. For a team ceiling of 120 across ten employees, a limit of 12 on each employee's existing group allows all 120 slots to be used if each employee has enough eligible work. Repeat the employee command for each intended owner. The `unlimited` example is an alternative to a numeric limit.
 
 New groups are unlimited unless given a positive integer limit. Existing caps, including one slot, stay in force. Team administrators can use `tasks groups` with a matching maximum to set or change one group at a time. Use `unlimited` to remove the cap (represented as zero in group JSON). Lowering a limit preserves running work. Raising or clearing it lets eligible work resume on scheduler checks. Independent holds and provider restrictions still apply.
