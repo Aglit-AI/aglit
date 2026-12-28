@@ -1778,6 +1778,10 @@ this.notifyTaskCreated(
     const { action: _, ...cleanUpdates } = updates;
 
     const updateRequest: UpdateTaskRequest = {};
+    for (const key of ['teamConcurrencyId','employeeConcurrencyId'] as const) {
+      const value = (cleanUpdates as Record<string, unknown>)[key];
+      if (value !== undefined) Object.assign(updateRequest, {[key]:value});
+    }
     if (cleanUpdates.completion_artifacts !== undefined) {
       updateRequest.completionArtifacts = cleanUpdates.completion_artifacts;
     }

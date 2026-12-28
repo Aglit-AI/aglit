@@ -338,8 +338,8 @@ export async function receiveTaskReassignment(storage: FileStorageManager, body:
         sequence.tool.config.arguments = args;
         const payload: CreateTaskRequest = {
           name: sourceTask.name, description: sourceTask.description + '\n\nReassignment context: ' + snapshot.reason, categories: sourceTask.categories,
-          teamConcurrencyId: sourceTask?.teamConcurrencyId, teamMaxConcurrency: sourceTask?.teamMaxConcurrency,
-          employeeConcurrencyId: sourceTask?.employeeConcurrencyId, employeeMaxConcurrency: sourceTask?.employeeMaxConcurrency,
+          teamConcurrencyId: sourceTask?.teamConcurrencyId,
+          employeeConcurrencyId: sourceTask?.employeeConcurrencyId,
           complexity: sourceTask.complexity, priority: sourceTask.priority, trigger: sourceTask.trigger,
           icon: sourceTask.icon, source: sourceTask.source,
           parentTaskId: sourceTask.parentTaskId, requiredResources: sourceTask.requiredResources,
