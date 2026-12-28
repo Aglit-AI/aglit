@@ -211,6 +211,18 @@ func(p *project)ListDir(raw string)([]filesystem.DirEntry,error){
  return result,err
 }
 func(p *project)ReadFile(name string)([]byte,error){h,e:=p.open(name,false);if e!=nil{return nil,e};defer h.file.Close();st,e:=h.file.Stat();if e!=nil{return nil,e};if st.Size()>16<<20{return nil,fs.ErrInvalid};p.remember(h.name,h.file);return io.ReadAll(io.LimitReader(h.file,16<<20))}
+// The SMB server observed an absent name. Another session can win before
+// this call. Never fall back to opening or truncating the winner.
+func(p *project)CreateExclusive(raw string,mode os.FileMode)error{
+ name,e:=clean(raw);if e!=nil{return e}
+ if e=p.allow(name,false,true);e!=nil{return e}
+ dir,leaf,e:=p.parent(name);if e!=nil{return e};defer dir.Close()
+ fd,e:=unix.Openat(int(dir.Fd()),leaf,unix.O_CREAT|unix.O_EXCL|unix.O_RDWR|unix.O_CLOEXEC|unix.O_NOFOLLOW,uint32(mode.Perm()&0777))
+ if e!=nil{return e}
+ f:=os.NewFile(uintptr(fd),name)
+ p.remember(name,f)
+ return f.Close()
+}
 func(p *project)WriteFile(raw string,data []byte,mode os.FileMode)error{
  name,e:=clean(raw);if e!=nil{return e}
  h,e:=p.open(raw,true)
@@ -239,24 +251,51 @@ func(p *project)remove(raw string,directory bool)error{
 }
 func(p *project)DeleteFile(name string)error{return p.remove(name,false)}
 func(p *project)DeleteDir(name string)error{return p.remove(name,true)}
-func(p *project)Rename(from,to string)error{
+func(p *project)Rename(from,to string)error{return p.RenameWithReplace(from,to,true)}
+func(p *project)RenameWithReplace(from,to string,replace bool)error{
  h,e:=p.open(from,false);if e!=nil{return e};defer h.file.Close()
  actual,info,e:=p.actual(h.file);if e!=nil||actual!=h.name{return fs.ErrPermission}
  if _,e=h.check(true);e!=nil{return e}
  if info.IsDir(){_,e=h.file.Readdirnames(1);if e!=io.EOF{return fs.ErrPermission}}
  dest,e:=clean(to);if e!=nil{return e}
  if e=p.allow(dest,info.IsDir(),true);e!=nil{return e}
+ // Only replace a destination whose identity and policy we checked.
+ exclusive:=true
  // Replacing a name requires permission to the existing object at that spelling.
  other,e:=p.open(to,false)
  if e==nil{
   defer other.file.Close();target,_,err:=p.actual(other.file)
   if err!=nil||target!=dest{return fs.ErrPermission}
   if _,err=other.check(true);err!=nil{return err}
+  if !replace{return fs.ErrExist}
   if err=p.fresh(dest,other.file);err!=nil{return err}
+  exclusive=false
  }else if !errors.Is(e,fs.ErrNotExist){return e}
  srcDir,src,e:=p.parent(h.name);if e!=nil{return e};defer srcDir.Close()
  dstDir,dst,e:=p.parent(dest);if e!=nil{return e};defer dstDir.Close()
- if e=unix.Renameat(int(srcDir.Fd()),src,int(dstDir.Fd()),dst);e!=nil{return e}
+ // Serialize competing publications across the separate per-peer hosts.
+ // No network or policy calls while holding the destination directory lock.
+ deadline:=time.Now().Add(500*time.Millisecond)
+ for {
+  e=unix.Flock(int(dstDir.Fd()),unix.LOCK_EX|unix.LOCK_NB)
+  if e==nil{break}
+  if e!=unix.EWOULDBLOCK||time.Now().After(deadline){return e}
+  time.Sleep(2*time.Millisecond)
+ }
+ defer unix.Flock(int(dstDir.Fd()),unix.LOCK_UN)
+ current,e:=p.root.Lstat(h.name)
+ if e!=nil||!os.SameFile(info,current){return fs.ErrPermission}
+ if e=p.fresh(h.name,h.file);e!=nil{return e}
+ if !exclusive{
+  current,e=p.root.Lstat(dest);if e!=nil{return e}
+  checked,err:=other.file.Stat()
+  if err!=nil||!os.SameFile(checked,current){return fs.ErrPermission}
+  if e=p.fresh(dest,other.file);e!=nil{return e}
+  e=unix.Renameat(int(srcDir.Fd()),src,int(dstDir.Fd()),dst)
+ }else{
+  e=unix.RenameatxNp(int(srcDir.Fd()),src,int(dstDir.Fd()),dst,unix.RENAME_EXCL)
+ }
+ if e!=nil{return e}
  p.seenMu.Lock();delete(p.seen,h.name);p.seenMu.Unlock()
  p.remember(dest,h.file)
  return nil
