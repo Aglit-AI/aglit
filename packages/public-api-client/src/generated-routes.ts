@@ -145,7 +145,7 @@ export interface GeneratedPublicApiRoutes {
     input: {
   "teamId": string;
 } & ({
-  "action": "configure" | "claim" | "release" | "available" | "list";
+  "action": "configure" | "claim" | "release" | "available" | "list" | "resize";
   "cursor"?: string;
   "teamConcurrencyId"?: string;
   "employeeConcurrencyId"?: string;

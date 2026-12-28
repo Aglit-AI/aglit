@@ -16,7 +16,7 @@ const liveNativeQuestionSignals = new Map<string, AbortSignal>();
 
 export type NativeQuestionRelease =
   | { released: true }
-  | { released: false; reason: string; pendingApproval?: boolean };
+  | { released: false; reason: string; pendingApproval?: boolean; noPendingRequest?: boolean };
 
 const sameSessionPath = (left: string | undefined, right: string): boolean => {
   if (!left) return false;
@@ -36,7 +36,7 @@ export async function releaseNativeQuestionForTaskContinuation(options: {
   sessionPath: string;
   canDeliver: () => boolean;
 }): Promise<NativeQuestionRelease> {
-  const declined = (reason: string, pendingApproval = false): NativeQuestionRelease => {
+  const declined = (reason: string, pendingApproval = false): Extract<NativeQuestionRelease, { released: false }> => {
     try {
       fs.appendFileSync(path.join(options.sessionPath, 'provider-routing-debug.jsonl'), `${JSON.stringify({
         timestamp: new Date().toISOString(), event: 'native_question_release_declined', reason,
@@ -49,7 +49,9 @@ export async function releaseNativeQuestionForTaskContinuation(options: {
   await approvals.ensureStorageLoaded();
   if (!options.canDeliver()) return declined('the chat was stopped or paused');
   const pending = approvals.listPendingApprovalsForSession(options.sessionId);
-  if (pending.length === 0) return declined('no pending question was found');
+  if (pending.length === 0) {
+    return { ...declined('no pending question was found'), noPendingRequest: true };
+  }
   if (pending.length > 1) return declined(`${pending.length} requests are pending`);
   const entry = pending[0];
   if (entry.employeeId !== options.employeeId || !sameSessionPath(entry.sessionPath, options.sessionPath))

@@ -6222,8 +6222,7 @@ components:
         teamMaxConcurrency:
           type: integer
           minimum: 1
-          maximum: 256
-          description: Group limit. Defaults to one for a new ID and inherits the existing limit otherwise.
+          description: Optional initial limit. New groups are unlimited when omitted. Existing limits are inherited.
         employeeConcurrencyId:
           type: string
           pattern: '^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$'
@@ -6231,8 +6230,7 @@ components:
         employeeMaxConcurrency:
           type: integer
           minimum: 1
-          maximum: 256
-          description: Group limit. Defaults to one for a new ID and inherits the existing limit otherwise.
+          description: Optional initial limit. New groups are unlimited when omitted. Existing limits are inherited.
         blockedByTaskIds:
           type: array
           description: Task or ticket identifiers that must complete before this task should run.
@@ -6408,8 +6406,7 @@ components:
         teamMaxConcurrency:
           type: integer
           minimum: 1
-          maximum: 256
-          description: Group limit. Defaults to one for a new ID and inherits the existing limit otherwise.
+          description: Optional initial limit. New groups are unlimited when omitted. Existing limits are inherited.
         employeeConcurrencyId:
           type: string
           pattern: '^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$'
@@ -6417,8 +6414,7 @@ components:
         employeeMaxConcurrency:
           type: integer
           minimum: 1
-          maximum: 256
-          description: Group limit. Defaults to one for a new ID and inherits the existing limit otherwise.
+          description: Optional initial limit. New groups are unlimited when omitted. Existing limits are inherited.
         blockedByTaskIds:
           type: array
           description: Task or ticket identifiers that must complete before this task should run.
@@ -6454,6 +6450,8 @@ components:
       type: object
       additionalProperties: true
       properties:
+        teamConcurrencyId: { type: string, nullable: true, pattern: '^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$' }
+        employeeConcurrencyId: { type: string, nullable: true, pattern: '^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$' }
         attentionReason:
           type: string
           nullable: true
