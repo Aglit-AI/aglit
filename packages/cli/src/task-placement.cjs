@@ -19,7 +19,7 @@ function candidate(row, group, now) {
   const c = row.capacity, d = c?.device;
   if (!group || c?.status !== 'available' || c.incomplete !== false || !d ||
       d.load_status !== 'nominal' || d.available_provider_slots === 0 ||
-      ![c.active_count,c.queued_count,d.cpu_percent,d.memory_percent,d.active_provider_count,group.inUse,group.limit]
+      ![c.active_count,c.queued_count,d.cpu_percent,d.memory_percent,d.active_provider_count,group.inUse,group.limit ?? 0]
         .every(x=>Number.isFinite(x) && x>=0)) return;
   const times = [timestamp(c.observed_at),timestamp(d.metrics_captured_at)];
   if (times.some(t=>!Number.isFinite(t) || t>now+15000 || t<now-90000)) return;
@@ -95,7 +95,7 @@ async function place({plan,call,control,employee,configPath,start,submit}) {
       groups.push(...page.groups); cursor=page.next_cursor;
     } while(cursor);
     const shared=groups.find(g=>g.scope==='team' && g.id===teamGroup);
-    if (!shared || ![shared.limit,shared.inUse].every(n=>Number.isSafeInteger(n) && n>=0)) throw Error('Team group is not configured.');
+    if (!shared || ![shared.limit ?? 0,shared.inUse].every(n=>Number.isSafeInteger(n) && n>=0)) throw Error('Team group is not configured.');
     const current=await control('status');
     if(current.teamId!==status.teamId || current.deviceId!==status.deviceId) throw Error('Enrollment changed.');
     db.exec('BEGIN IMMEDIATE');
@@ -107,7 +107,7 @@ async function place({plan,call,control,employee,configPath,start,submit}) {
       const now=Date.now();
       const history=db.prepare('SELECT * FROM placements WHERE project=? AND (browser>0 AND released=0 OR created>?)').all(projectKey,now-3600000);
       const fresh=history.filter(h=>!h.released && h.created>=now-90000);
-      if (shared.limit && shared.inUse+fresh.filter(h=>h.teamGroup===teamGroup).length>=shared.limit)
+      if (shared.limit !== undefined && shared.inUse+fresh.filter(h=>h.teamGroup===teamGroup).length>=shared.limit)
         return {decision:'team_full'};
       const ranked=[];
       for (const row of eligible) {
@@ -116,7 +116,7 @@ async function place({plan,call,control,employee,configPath,start,submit}) {
         if (!worker) continue;
         const own=history.filter(h=>h.owner===id);
         const pending=own.filter(h=>!h.released && h.created>=worker.measured && h.employeeGroup===employeeGroup).length;
-        if (worker.limit && worker.inUse+pending>=worker.limit) continue;
+        if (worker.limit !== undefined && worker.inUse+pending>=worker.limit) continue;
         const deviceClaims=history.filter(h=>h.device===row.device_id && !h.released);
         const providerSlots=row.capacity.device.available_provider_slots;
         if (providerSlots!=null && deviceClaims.filter(h=>h.created>=worker.measured).length>=providerSlots) continue;
