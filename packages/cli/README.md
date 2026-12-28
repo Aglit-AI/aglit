@@ -1269,6 +1269,25 @@ with the same filters for the next page.
 
 `--team-concurrency-id` shares a limit across the enrolled team. `--employee-concurrency-id` shares a separate limit among tasks assigned to one employee. Either ID is optional. If both are set the scheduler needs space in both groups before starting. Tasks without IDs skip group admission.
 
+### Schedule checks for a new chat or task
+
+Give each reminder its own interval in completed Aglit tool calls. For example, ask
+for a door check every three calls and an exit check every seven. Both appear
+on call 21. These are reminders, not verification gates or timers.
+
+```sh
+aglit chats send --message "Walk through the hall" --hints '[{"text":"Check each door opens","everyToolCalls":3},{"text":"Verify the exit","everyToolCalls":7}]'
+aglit tasks create --name "Inspect the hall" --file task.md --hints-file checks.json
+```
+
+Use the same JSON array in `checks.json` or the `hints` field of a `tasks place` plan.
+Use one source of hints. The `p1_chat` text send and `p1_task` and `p1_employee`
+create inputs also accept `hints`. Supply 1–10 entries with 1–1000 characters of
+text and an integer interval from 1 to 10000. The schedule stays with that chat
+and leaves employee defaults in place. Existing chats cannot be reconfigured
+by a follow-up. The counter starts over after runtime restart or cache eviction.
+Idle time and native shell commands outside Aglit tools do not advance it.
+
 ```sh
 aglit tasks create --name "Build block 123" --file block-123.md --status active \
   --team-concurrency-id world-artists --team-max-concurrency 20 \

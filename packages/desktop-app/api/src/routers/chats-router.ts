@@ -77,6 +77,7 @@ import { PendingUserMessageService } from '../services/chat/pending-user-message
 import { SessionTodoService } from '../services/chat/session-todo-service';
 import { WindowRecordingService } from '../services/core/window/window-recording-service';
 import { DesktopService } from '../services/core/desktop-automation-service';
+import { installSessionHints, parseSessionHints } from '../services/tool/session-hints';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { TerminalService } from '../services/core/terminal/terminal-automation-service';
 import { LiveStreamControllerService } from '../services/live-stream/live-stream-controller-service';
@@ -1834,6 +1835,13 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     ))) {
       return res.status(403).json({ error: 'An authenticated owner must open the Oncall chat.' });
     }
+    let hints: ReturnType<typeof parseSessionHints>;
+    try {
+      hints = parseSessionHints(req.body?.hints);
+      if (hints && (delegator || oncall)) throw Error('Hints require an ordinary new chat.');
+    } catch (error) {
+      return res.status(400).json({error:(error as Error).message});
+    }
     const replayKey = oncall ? null : initSessionReplayKey(
       req.body?.clientRequestId, authenticatedRemoteAuth?.userEmail ?? '', normalizedEmployeeId,
       squadCreationScope && JSON.stringify([squadCreationScope.companyId, squadCreationScope.teamId, squadCreationScope.ownerUserId])
@@ -1870,7 +1878,13 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
 
         taskService,
       }
-    );
+    ).then(async outcome => {
+      if (!hints || outcome.status < 200 || outcome.status >= 300) return outcome;
+      const id = outcome.body?.sessionId;
+      if (typeof id !== 'string' || !id) throw Error('Missing chat for hints.');
+      await installSessionHints(getAgentSessionPath(storageManager, normalizedEmployeeId, id, {ensureDirectory:true}), hints);
+      return {...outcome, body:{...outcome.body, hints}};
+    });
     if (replayKey) rememberInitSession(replayKey, pending);
     const result = await pending;
 
