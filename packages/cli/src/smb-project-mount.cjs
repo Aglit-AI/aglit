@@ -107,6 +107,23 @@ async function sealMountPoint(directory, sealed) {
   if (code !== 0) throw Error('Could not ' + (sealed ? 'seal' : 'unseal') + ' project mount point ' + directory);
 }
 
+// Keep the covered local folder read-only even while SMB is mounted. Otherwise
+// an eject exposes a writable directory before the worker can restore uchg.
+// Pin the inode so a concurrent mount cannot redirect chmod to the share.
+async function guardLocalDirectory(directory) {
+  const { O_RDONLY, O_DIRECTORY, O_NOFOLLOW } = fs.constants;
+  const handle = await fs.open(directory, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+  try {
+    const point = await handle.stat();
+    if (point.uid !== process.getuid() || point.dev !== (await fs.stat(path.dirname(directory))).dev)
+      throw Error('Project mount point is occupied');
+    if ((point.mode & 0o777) !== 0o500) await handle.chmod(0o500);
+    if ((await fs.readdir(directory)).length) throw Error('Local project files appeared before mount');
+  } finally {
+    await handle.close();
+  }
+}
+
 // Never mount over local files: move anything written into an unmounted mount point
 // aside, loudly, so it can be recovered instead of silently disappearing under the share.
 async function setAsideStrandedWrites(directory, log = message => process.stderr.write(message + '\n')) {
@@ -115,7 +132,7 @@ async function setAsideStrandedWrites(directory, log = message => process.stderr
   const aside = directory + '.stranded-' + new Date().toISOString().replace(/[:.]/g, '-');
   await sealMountPoint(directory, false);
   await fs.rename(directory, aside);
-  await fs.mkdir(directory, { mode: 0o700 });
+  await fs.mkdir(directory, { mode: 0o500 });
   log('Project files written while the share was disconnected were moved to ' + aside + ': ' + entries.join(', '));
   return aside;
 }
@@ -145,7 +162,7 @@ async function mountProject(args, port, share, user, secretFile, reuseDirectory)
       throw Error('Project mount ownership changed');
     if (worker.groupId !== share) throw Error('Unexpected project share');
     await clearStaleProjectMounts(directory, share, user);
-    await fs.mkdir(directory, { recursive: true, mode: 0o700 });
+    await fs.mkdir(directory, { recursive: true, mode: 0o500 });
     // The SSH handshake can take minutes. Never expose a writable local
     // directory to project clients while waiting for the authenticated forward.
     await sealMountPoint(directory, true);
@@ -190,13 +207,16 @@ async function mountProject(args, port, share, user, secretFile, reuseDirectory)
         // moved aside by setAsideStrandedWrites before a new one is created.
         if (!await setAsideStrandedWrites(directory)) await sealMountPoint(directory, false);
       }
+      await guardLocalDirectory(directory);
+      // Both login paths explicitly retain the old 0700 SMB defaults rather
+      // than inheriting the read-only mode of the covered directory.
       if (password) {
         mount = spawn('/usr/bin/expect', ['-f', path.join(__dirname, 'smb-project-login.exp'), target, directory],
           { stdio: ['pipe', 'inherit', 'pipe'] });
         mount.stdin.on('error', () => {});
         mount.stdin.end(password + '\n');
       } else {
-        mount = spawn('/sbin/mount_smbfs', ['-s', '-o', 'sessionencrypt,soft,nosuid,nodev', target, directory],
+        mount = spawn('/sbin/mount_smbfs', ['-s', '-d', '0700', '-f', '0700', '-o', 'sessionencrypt,soft,nosuid,nodev', target, directory],
           { stdio: ['ignore', 'inherit', 'pipe'] });
       }
       // Keep mount_smbfs's last words: a bare exit status hides auth, protocol and encryption failures.
@@ -240,7 +260,10 @@ async function mountProject(args, port, share, user, secretFile, reuseDirectory)
       }
       mountedTarget = target;
       const mountedAt = Date.now();
-      const volume = (await fs.stat(directory)).dev;
+      const volume = await respondingDevice(directory, { list: true });
+      if (volume === undefined || volume === (await fs.stat(path.dirname(directory))).dev ||
+          !forwardUp() || (reuseDirectory && (await projectMountAt(directory))?.target !== target))
+        throw Error('Project share unavailable after login');
       process.emit('aglit-project-mounted', directory);
       // A mount worker keeps running after the app that started it exits; tell only a live parent.
       if (process.send) { if (process.connected) try { process.send({ directory }); } catch { /* parent exited */ } }
@@ -267,7 +290,7 @@ async function mountProject(args, port, share, user, secretFile, reuseDirectory)
       if (++failures >= SAME_TUNNEL_MOUNTS) break;
       process.stderr.write('Project share session at ' + directory + ' stopped responding; remounting over the same tunnel\n');
       if (!(await forceEject(directory, mountedTarget).catch(() => false))) break;
-      await fs.mkdir(directory, { recursive: true, mode: 0o700 });
+      await fs.mkdir(directory, { recursive: true, mode: 0o500 });
       await sealMountPoint(directory, true).catch(() => undefined);
       await delay(2000 * 2 ** (failures - 1));
       if (!forwardUp()) break;
