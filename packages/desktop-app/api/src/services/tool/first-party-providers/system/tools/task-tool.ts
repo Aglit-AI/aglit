@@ -1105,7 +1105,9 @@ export class TaskTool extends BaseTool {
         'matched every explicit task and chat session identifier',
       ]);
       const recoverableSessionIds: string[] = [];
-      if (typeof this.taskService.listTaskRuns === 'function') {
+      // An exact canonical chat needs no historical run hydration.
+      if ((!candidate.chatSessionId || (sessionId && candidate.chatSessionId !== sessionId)) &&
+          typeof this.taskService.listTaskRuns === 'function') {
         const runs = await this.taskService.listTaskRuns(candidate.taskId);
         recoverableSessionIds.push(
           ...runs
