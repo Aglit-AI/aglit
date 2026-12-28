@@ -317,6 +317,7 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
     const ownerSource = isOwner ? source : undefined;
     return {
       id:folder.account_group_id!, name:folder.name, path:folder.local_path, enabled:folder.enabled,
+      sync_status: !folder.enabled ? 'paused' : folder.status,
       ...(ownerSource ? {source_device_id:ownerSource.device_id, source_employee_id:ownerSource.employee_id}
         : args.team_only ? {source_device_id:folder.role === 'share' ? deviceId : folder.source?.device_id} : {}),
       ...(['darwin','win32'].includes(process.platform) && folder.role === 'follow' ? {requires_mount:true} : {}),

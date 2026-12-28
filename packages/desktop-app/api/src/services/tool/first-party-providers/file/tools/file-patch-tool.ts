@@ -1,3 +1,4 @@
+import { commitText, requireAbsent, reserveFileWrites } from '../file-write-reservation';
 import { CallToolResult } from '@aglit-ai/types';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -61,9 +62,11 @@ export class FilePatchTool {
   }
 
   async execute(terminal: TerminalService, args: any, context?: ToolExecutionContext): Promise<CallToolResult> {
+    let release: (() => void) | undefined;
     try {
       const { sessionId, windowId } = await ensureTerminalSessionForFileOps(terminal, context, args?.windowId);
       const prepared = this.prepare(args?.patch, terminal, windowId);
+      release = await reserveFileWrites(prepared.paths.keys());
       const io = getCodexNativeIoService();
       const before = new Map<string, Buffer | null>();
       const backups = new Map<string, string>();
@@ -75,11 +78,6 @@ export class FilePatchTool {
           if (!backup) throw new Error(`Cannot back up ${filePath}.`);
           backups.set(filePath, backup);
         }
-      }
-      // Reject concurrent edits between the native read and backup/preflight boundary.
-      for (const [filePath, buffer] of before) {
-        if (buffer && !buffer.equals(await io.readFile(filePath))) throw new Error(`File changed during patch preparation: ${filePath}`);
-        if (!buffer && fs.existsSync(filePath)) throw new Error(`File appeared during patch preparation: ${filePath}`);
       }
       const cwd = terminal.getSession(windowId)?.workingDirectory;
       if (!cwd) throw new Error('Patch permission scope has no working directory.');
@@ -96,6 +94,11 @@ export class FilePatchTool {
         assertPathAllowedForWrite(terminal, windowId, directory);
         return directory;
       }))];
+      // Reject concurrent edits between the native read and backup/preflight boundary.
+      for (const [filePath, buffer] of before) {
+        if (buffer && !buffer.equals(await io.readFile(filePath))) throw new Error(`File changed during patch preparation: ${filePath}`);
+        if (!buffer) await requireAbsent(filePath);
+      }
       try {
         const result = await io.executePatch(prepared.patch, cwd, writableRoots, policyGrant);
         if (result.exitCode !== 0) throw new Error(result.stderr || result.stdout || 'Native patch failed.');
@@ -113,28 +116,33 @@ export class FilePatchTool {
           if (!oldText.endsWith('\n')) restored = restored.replace(/\r?\n$/, '');
           if (restored !== nativeText) {
             assertPathAllowedForWrite(terminal, windowId, filePath);
-            await io.writeFile(filePath, Buffer.from(restored, 'utf8'));
+            await commitText(io, filePath, nativeText, restored);
           }
         }
       } catch (error: any) {
         if (error?.indeterminate === true) {
           throw new Error(`Native patch completion is unknown; no retry or rollback was attempted. Inspect these paths and backups before continuing: ${[...backups.entries()].map(([source, backup]) => `${source} -> ${backup}`).join(', ')}`);
         }
-        // Native apply_patch can partially commit; restore every authorized touched path.
-        const failures: string[] = [];
-        for (const [filePath, buffer] of before) {
+        // A partial native patch does not identify which bytes still belong
+        // to this operation. Blind rollback can erase a concurrent writer.
+        const changed = [];
+        for (const [file, original] of before) {
           try {
-            if (buffer) await io.writeFile(filePath, buffer);
-            else if (fs.existsSync(filePath)) await io.removeFile(filePath);
-          } catch { failures.push(filePath); }
+            if (original) {
+              if (!original.equals(await io.readFile(file))) changed.push(file);
+            } else await requireAbsent(file);
+          } catch { changed.push(file); }
         }
-        if (failures.length) throw new Error(`Native patch failed; recovery incomplete for: ${failures.join(', ')}. Backups: ${[...backups.values()].join(', ')}`);
+        if (changed.length) {
+          throw Error(`Delivery unconfirmed. Review partial changes before retrying: ${changed.join(', ')}. Backups: ${[...backups.values()].join(', ')}`);
+        }
         throw error;
       }
       const assetEvents = [];
       const diffPreview = createBoundedMutationPreview(args.patch);
       for (const [filePath, kind] of prepared.paths) {
-        const exists = fs.existsSync(filePath);
+        const exists = kind !== 'delete' && ![...prepared.moveSources.values()].includes(filePath);
+        if (!exists) await requireAbsent(filePath);
         const content = exists ? (await io.readFile(filePath)).toString('utf8') : '';
         const preview = createBoundedMutationPreview(content);
         assetEvents.push({ filePath, assetEvent: createTextAssetEventMetadata({
@@ -165,6 +173,8 @@ export class FilePatchTool {
     } catch (error: any) {
       return { content: [{ type: 'text', text: `Failed to apply patch: ${error?.message ?? String(error)}` }], isError: true,
         _meta: { action: 'file_patch', error: error?.message ?? String(error), executionBackend: 'codex-native' } };
+    } finally {
+      release?.();
     }
   }
 

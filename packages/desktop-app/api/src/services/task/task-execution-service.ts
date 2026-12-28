@@ -2382,7 +2382,7 @@ export class TaskExecutionService {
   private async restartRecoveredTaskProvider(
     task: Task,
     run: DurableTaskRun
-  ): Promise<{ providerPid: number | null; dispatched: boolean }> {
+  ): Promise<{ providerPid: number | null; dispatched: boolean; waitingForSync?: boolean }> {
     if (!run.sessionId || isTaskSchedulingDisabled(task)) {
       return { providerPid: null, dispatched: false };
     }
@@ -2447,6 +2447,10 @@ export class TaskExecutionService {
     try {
       await this.prepareRecoveredTaskProviderSession(task, run.sessionId, employeeId);
     } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code === 'PROJECT_SYNC_UNAVAILABLE' &&
+          await this.durableRuntime.deferProjectRecovery(run.id, this.leaseOwnerId, run.sessionId, run.attempt)) {
+        return { providerPid: null, dispatched: false, waitingForSync: true };
+      }
       appendTaskSchedulerDebugLog('durable_runtime.session_prepare_deferred', {
         taskId: run.taskId, runId: run.id, sessionId: run.sessionId,
         code: (error as NodeJS.ErrnoException)?.code ?? 'SESSION_OR_PROJECT_UNAVAILABLE',
@@ -3107,7 +3111,7 @@ export class TaskExecutionService {
                     'stale_generation_takeover'
                   );
                   const restart = await this.restartRecoveredTaskProvider(task, claimed);
-                  if (!restart.providerPid) {
+                  if (!restart.providerPid && !restart.waitingForSync) {
                     if (restart.dispatched) {
                       appendTaskSchedulerDebugLog(
                         'durable_runtime.provider_restart_awaiting_attach',
@@ -3383,6 +3387,16 @@ export class TaskExecutionService {
           if (this.getRecoveredProviderRetry(run.id, now).retryAt > now) continue;
           if ((await readTaskProviderLimitCooldown()).active) continue;
         }
+        if (!recoveredProviderPid && run.waitReason === 'Waiting for sync') {
+          if (!task || !run.sessionId || isTaskSchedulingDisabled(task) ||
+              isTaskTerminalForAutomaticScheduling(task) || run.availableAt > Date.now() ||
+              wasSessionUserCancelled(run.sessionId)) continue;
+          const employeeId = getConfiguredTaskEmployeeId(task);
+          if (!employeeId) continue;
+          const { projectReadyForRecovery } = await import('./recovered-project');
+          const file = employeeStoragePath(PathManager.getUserDataPath(), employeeId, 'sessions', run.sessionId, 'session-config.json');
+          if (!projectReadyForRecovery(container.resolve(FileStorageManager), employeeId, file, run.id)) continue;
+        }
         const recoveryAdmission = recoveredProviderPid
           ? null
           : reserveAutomaticProviderStart({
@@ -3416,6 +3430,7 @@ export class TaskExecutionService {
         try {
           if (!recoveredProviderPid && task) {
             const restart = await this.restartRecoveredTaskProvider(task, claimed);
+            if (restart.waitingForSync) continue;
             recoveredProviderPid = restart.providerPid;
             providerRestartDispatched = restart.dispatched;
           }

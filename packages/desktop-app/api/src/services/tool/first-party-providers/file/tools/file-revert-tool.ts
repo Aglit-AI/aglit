@@ -1,3 +1,4 @@
+import { reserveFileWrites, commitText } from '../file-write-reservation';
 import { getCodexNativeIoService } from '../../../../provider/codex-native-io-service';
 import { CallToolResult } from '@aglit-ai/types';
 import * as fs from 'fs';
@@ -17,7 +18,6 @@ import { FileEditorUIService } from '../file-editor-ui-service';
 import {
   assertExpectedCurrentText,
   assertTargetTextHash,
-  assertWrittenTextMatches,
   createBoundedMutationPreview,
   isDestructiveTextReduction,
   textSha256,
@@ -87,6 +87,7 @@ export class FileRevertTool {
     const executionId = `revert-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     console.log(`[FileRevertTool:${executionId}] Starting revert for ${args?.file_path}`);
 
+    let release: (() => void) | undefined;
     try {
       this.validateArgs(args);
 
@@ -114,7 +115,12 @@ export class FileRevertTool {
       assertPathAllowedForRead(terminalService, windowId, absolutePath);
       assertPathAllowedForWrite(terminalService, windowId, absolutePath);
 
+      release = await reserveFileWrites([absolutePath]);
       const currentContent = (await getCodexNativeIoService().readFile(absolutePath)).toString('utf8');
+      const expected = this.resolveAliasValue(args, 'expected_current_sha256', 'expectedCurrentSha256');
+      if (expected !== undefined) {
+        assertExpectedCurrentText({ currentContent: currentContent, expectedSha256: expected, operation: 'File edit' });
+      }
       const targetContent = args.target_content;
       const hasChanges = currentContent !== targetContent;
       const destructiveReduction = isDestructiveTextReduction(currentContent, targetContent);
@@ -160,14 +166,7 @@ export class FileRevertTool {
 
       if (hasChanges && !backupPath) throw new Error('Cannot preserve a backup before revert.');
       if (hasChanges) {
-        try {
-          await getCodexNativeIoService().writeFile(absolutePath, Buffer.from(targetContent, 'utf8'));
-          assertWrittenTextMatches((await getCodexNativeIoService().readFile(absolutePath)).toString('utf8'), targetContent);
-        } catch (error: any) {
-          if (error?.indeterminate === true) throw error;
-          if (backupPath) await getCodexNativeIoService().writeFile(absolutePath, await getCodexNativeIoService().readFile(backupPath));
-          throw error;
-        }
+        await commitText(getCodexNativeIoService(), absolutePath, currentContent, targetContent);
       }
 
       const diff = this.buildUnifiedDiff(absolutePath, currentContent, targetContent);
@@ -243,6 +242,8 @@ export class FileRevertTool {
           error: error?.message ?? String(error),
         },
       };
+    } finally {
+      release?.();
     }
   }
 

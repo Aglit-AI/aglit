@@ -1,3 +1,4 @@
+import { readVersion, saveVersion } from '../../../pages/reconciledText';
 import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { useTypedTranslation } from '@/i18n';
 
@@ -827,6 +828,9 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
   }, [fileFrames, pinnedFrameTimestamp]);
 
   // Interactive editing state
+  const editScope = JSON.stringify([deviceId, employeeId, sessionId, filePath]);
+  const [editOrigin, setEditOrigin] = useState<{ scope: string; text: string; partial: boolean } | null>(null);
+  const [editNotice, setEditNotice] = useState<string | null>(null);
   const [editedContent, setEditedContent] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [isReverting, setIsReverting] = useState(false);
@@ -840,7 +844,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
   }, [fileFrames]);
 
   // Initialize edited content when entering interact mode or when latest changes
-  const currentEditContent = editedContent ?? latestContent;
+  const currentEditContent = editOrigin?.scope === editScope ? editedContent ?? latestContent : latestContent;
 
   // Get the currently displayed frame (null when viewing "Latest")
   const currentFrame = useMemo(() => {
@@ -1073,41 +1077,29 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
 
   // Save file handler
   const handleSaveFile = useCallback(async () => {
-    if (!hasInteractionContext || !filePath || editedContent === null) return;
-
+    if (!hasInteractionContext || !filePath || editedContent === null || !editOrigin || isSaving) return;
+    const options = { employeeId, sessionId, source: 'user' as const, userInitiated: true,
+      userHidden: hideUserActionsFromAgent === true };
     setIsSaving(true);
+    setEditNotice(null);
     try {
-      await p1_fileTools.file(
-        {
-          action: 'update',
-          file_path: filePath,
-          content: editedContent,
-          // No line_numbers = replace entire file
-        },
-        'User edited file in live stream',
-        {
-          employeeId,
-          sessionId,
-          source: 'user',
-          userInitiated: true,
-          userHidden: hideUserActionsFromAgent === true,
+      if (editOrigin.scope !== editScope) throw Error('Return to the original session before saving.');
+      const current = await readVersion(filePath, options);
+      if (current.text !== editedContent) {
+        if (editOrigin.partial || current.text !== editOrigin.text) {
+          throw Error('The file changed or this frame is incomplete. Keep your draft and compare with the full file in File Editor.');
         }
-      );
-      // Reset edited content after successful save
+        await saveVersion(current, editedContent, options);
+      }
       setEditedContent(null);
+      setEditOrigin(null);
+      setEditNotice('Saved and verified on the connected computer.');
     } catch (error) {
-      console.error('[FileLiveStreamWindow] Failed to save file:', error);
+      setEditNotice(error instanceof Error ? error.message : 'Save unconfirmed. Your draft is still here.');
     } finally {
       setIsSaving(false);
     }
-  }, [
-    hasInteractionContext,
-    filePath,
-    editedContent,
-    employeeId,
-    sessionId,
-    hideUserActionsFromAgent,
-  ]);
+  }, [hasInteractionContext, filePath, editedContent, editOrigin, editScope, employeeId, sessionId, hideUserActionsFromAgent, isSaving]);
 
   // Handle opening file in editor
   const handleOpenInEditor = useCallback(async () => {
@@ -1144,9 +1136,18 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
 
     setIsReverting(true);
     try {
-      await p1_fileTools.file(
+      if (editedContent !== null && editedContent !== editOrigin?.text) throw Error('Review the current draft before reverting.');
+      const current = await readVersion(filePath, { employeeId, sessionId, source: 'user', userInitiated: true,
+        userHidden: hideUserActionsFromAgent === true });
+      const meta = currentFrame.metadata as Record<string, unknown> | undefined;
+      if (meta?.contentIsPartial || meta?.diffIsPartial || typeof currentFrame.after !== 'string') {
+        throw Error('Reopen the complete version before reverting.');
+      }
+      if (current.text !== latestContent) throw Error('The file changed. Refresh before reverting.');
+      const result = await p1_fileTools.file(
         {
           action: 'revert',
+          expected_current_sha256: current.sha,
           file_path: filePath,
           target_content: currentFrame.after ?? '',
           target_event_id: selectedFrameEventId,
@@ -1161,11 +1162,14 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
           userHidden: hideUserActionsFromAgent === true,
         }
       );
+      if (!result.success || result.deferred) throw Error(result.error || 'Revert unconfirmed.');
       setEditedContent(null);
+      setEditOrigin(null);
       setSelectedFrameIndex(-1);
       setPinnedFrameTimestamp(null);
+      setEditNotice('Reverted on the connected computer.');
     } catch (error) {
-      console.error('[FileLiveStreamWindow] Failed to revert file:', error);
+      setEditNotice(error instanceof Error ? error.message : 'Revert unconfirmed.');
     } finally {
       setIsReverting(false);
     }
@@ -1175,6 +1179,9 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
     hasInteractionContext,
     selectedFrameIndex,
     selectedFrameEventId,
+    editOrigin,
+    editedContent,
+    latestContent,
     employeeId,
     sessionId,
     hideUserActionsFromAgent,
@@ -1185,7 +1192,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
   const canOpenInEditor = Boolean(filePath && !isRemoteScopedStream);
 
   // Check if content has been modified
-  const hasUnsavedChanges = editedContent !== null && editedContent !== latestContent;
+  const hasUnsavedChanges = editedContent !== null && editOrigin?.scope === editScope && editedContent !== editOrigin.text;
   const fileDisplayPath = shortenFileDisplayPath(filePath || windowName || title);
   const fileModeLabel =
     selectedFrameIndex >= 0 && diffContent
@@ -1448,6 +1455,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
         ) : fileCategory === 'code' || fileFrames.length > 0 ? (
           /* Code/text files */
           <div className={editorShellClasses}>
+            {editNotice && selectedFrameIndex >= 0 && <p role="status" className="px-3 py-2 text-xs text-amber-100">{editNotice}</p>}
             {/* Interactive editor mode */}
             {isInteractive && selectedFrameIndex < 0 && hasInteractionContext && !isPreview ? (
               <div className="h-full flex flex-col">
@@ -1468,11 +1476,20 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
                     {isSaving ? t('liveStream.fileWindow.saving') : t('common.action.save')}
                   </button>
                 </div>
+                {editNotice && <p role="status" className="px-3 py-2 text-xs text-amber-100">{editNotice}</p>}
                 {/* Editable textarea */}
                 <textarea
                   ref={textareaRef}
                   value={currentEditContent}
-                  onChange={e => setEditedContent(e.target.value)}
+                  readOnly={isSaving || isReverting}
+                  onChange={e => {
+                    setEditNotice(null);
+                    if (!editOrigin || editOrigin.scope !== editScope) {
+                      const meta = fileFrames[fileFrames.length - 1]?.metadata as Record<string, unknown> | undefined;
+                      setEditOrigin({ scope: editScope, text: latestContent, partial: !!meta?.contentIsPartial || !!meta?.diffIsPartial });
+                    }
+                    setEditedContent(e.target.value);
+                  }}
                   className="flex-1 w-full resize-none bg-white p-4 font-mono text-xs text-neutral-900 focus:outline-none scrollbar-thin scrollbar-thumb-neutral-300 scrollbar-track-white"
                   spellCheck={false}
                   style={{ minHeight: '200px' }}
