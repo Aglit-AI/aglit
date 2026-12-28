@@ -34,6 +34,7 @@ p1_employee:
       - $ref: ./team_setup.yaml#/$defs/CreateTeamInput
       - $ref: ./team_setup.yaml#/$defs/TeamTaskIdsInput
       - $ref: ./resize_group.yaml#/$defs/ResizeGroupInput
+      - $ref: ./task_queue.yaml#/$defs/QueueInput
       - $ref: ./registration.yaml#/$defs/P1EmployeeRemoveRegistrationInput
       - $ref: ./device_settings.yaml#/$defs/P1EmployeeListDeviceInterfacesInput
       - $ref: ./device_settings.yaml#/$defs/P1EmployeeRegisterDeviceInput
@@ -72,6 +73,7 @@ p1_employee:
         admit_team_computer: ./team_security.yaml#/$defs/AdmitTeamComputerInput
         create_team: ./team_setup.yaml#/$defs/CreateTeamInput
         resize_group: ./resize_group.yaml#/$defs/ResizeGroupInput
+        task_queue: ./task_queue.yaml#/$defs/QueueInput
         team_task_ids: ./team_setup.yaml#/$defs/TeamTaskIdsInput
         remove_registration: ./registration.yaml#/$defs/P1EmployeeRemoveRegistrationInput
         list_device_interfaces: ./device_settings.yaml#/$defs/P1EmployeeListDeviceInterfacesInput
@@ -110,6 +112,7 @@ p1_employee:
       - $ref: ./team_setup.yaml#/$defs/CreateTeamOutput
       - $ref: ./team_setup.yaml#/$defs/TeamTaskIdsOutput
       - $ref: ./resize_group.yaml#/$defs/ResizeGroupOutput
+      - $ref: ./task_queue.yaml#/$defs/QueueOutput
       - $ref: ./registration.yaml#/$defs/P1EmployeeRemoveRegistrationOutput
       - $ref: ./device_settings.yaml#/$defs/P1EmployeeListDeviceInterfacesOutput
       - $ref: ./device_settings.yaml#/$defs/P1EmployeeDeviceSettingsOutput

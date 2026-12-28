@@ -1279,6 +1279,51 @@ aglit tasks list --employee EMPLOYEE_ID --employee-concurrency-id buildings --js
 aglit tasks list --team-concurrency-id world-artists --employee-concurrency-id buildings --json
 ```
 
+Run `aglit employees list --capacity --json` and inspect `workers` for the combined local and teammate inventory. On the registered project source computer, preview a single new assignment with `aglit tasks place --file plan.json --json`. Use real IDs and existing groups in the plan.
+
+```json
+{
+  "project": "PROJECT_ID", "owners": ["EMPLOYEE_ID_1", "EMPLOYEE_ID_2"],
+  "site": "block-123", "phase": "model", "output": "src/block123.js",
+  "teamGroup": "world-artists", "employeeGroup": "buildings",
+  "name": "Model block 123", "message": "Check the source references before editing."
+}
+```
+
+Preview ranks visible project owners with nominal load and complete capacity readings at most 90 seconds old. It considers CPU, memory, provider slots, active runs, queue depth, group usage and recent placements. Partial inventories exclude unverified owners. Project visibility does not prove the mount is writable. Account selection stays with the provider. For work requiring a browser, add `"browserSlots": 1` to reserve one browser assignment per device in this project. Use the same ceiling for all browser work.
+
+Add `--status active` to recalculate and submit once. Use a single source profile for every placement. Its local ledger treats site and phase together as a permanent case-insensitive key and protects one relative output path at a time. Direct creates, other profiles and file aliases are outside this protection. Later placements release file and browser claims after confirming an inactive finished run in review or completed. An uncertain response retains the claim. Reconcile it against the task inventory before proceeding. Never change the key to retry.
+
+#### Durable task queues
+
+Open **Tasks → Task queues** on the registered project source. Enter a batch ID and import a UTF-8 NDJSON file. The first line sets the project, eligible employees and existing concurrency groups. Each later line describes one independent task. Omit `owner` for automatic placement or set it to an employee in `owners`.
+
+```jsonl
+{"project":"PROJECT_ID","owners":["OWNER_A","OWNER_B"],"teamGroup":"world-artists","employeeGroup":"buildings"}
+{"site":"block-123","scope":"model","key":"block-123-model-v1","output":"src/block123.js","name":"Model block 123","message":"Use the reviewed references."}
+{"site":"block-124","scope":"model","key":"block-124-model-v1","output":"src/block124.js","name":"Model block 124","message":"Use the reviewed references.","owner":"OWNER_B"}
+```
+
+```sh
+aglit tasks queue --name district --status import --file district.ndjson --json
+aglit tasks queue --name district --json
+aglit tasks queue --name district --status start --source-session PROJECT_CHAT_UUID --json
+aglit tasks queue --name district --search blocked --json
+aglit tasks queue --name district --cursor LAST_ROW_NUMBER --json
+aglit tasks queue --name district --status pause --json
+aglit chats receipt --employee EMPLOYEE_ID --request-id REQUEST_UUID --json
+```
+
+Use the original local chat already scoped to the project when starting. Imports are paused until you start them. To resume an interrupted import, use the same file and batch ID. Each checkpoint verifies up to 100 records or 48,000 characters. A changed prefix is rejected. Review the first 50 rows or filter by state. Use the last row's `n` as the next cursor. Counts cover the entire batch. Rejected rows are included in blocked.
+
+Queued rows have no live task. Dispatched rows await a receipt or execution. Running means the last confirmed execution is active. Blocked rows identify malformed input, holds or failed submissions. Terminal rows no longer own their file. Pausing stops new claims and leaves existing tasks alone. Refresh to see the last observed state. Approvals, explicit pauses and provider restrictions still apply.
+
+Within the same owner, team and source profile, project plus site and scope identify work across batches. The key must also be unique per project. Exact retries are deduplicated. Correct rejected rows in a new batch and retain existing identities. Use one canonical relative output path per writer. File exclusion is local to this queue service and does not cover manual tasks, aliases, or separate placement ledgers. Never enqueue existing work again under another identity.
+
+The source scheduler pulls up to three new assignments per pass from each selected batch, one per eligible employee. It rotates through owners using fresh capacity readings. Group limits constrain live execution independently of manifest depth. Account selection stays with the configured provider and pool. Incomplete observations retain the last known state. For an unconfirmed create, stop and check the original destination before resuming the remaining rows. A missing receipt never automatically creates another task.
+
+For a CLI chat timeout, look up the same request ID on the original employee. A receipt confirms acceptance or resumption, not completion. An unknown or unconfirmed result requires checking the original chat. Older sends predate the receipt ledger.
+
 Before resizing a group, use `tasks groups --json` to verify its exact ID, scope and employee. A new ID creates a new group. For a team ceiling of 120 across ten employees, a limit of 12 on each employee's existing group allows all 120 slots to be used if each employee has enough eligible work. Repeat the employee command for each intended owner. The `unlimited` example is an alternative to a numeric limit.
 
 New groups are unlimited unless given a positive integer limit. Existing caps, including one slot, stay in force. Team administrators can use `tasks groups` with a matching maximum to set or change one group at a time. Use `unlimited` to remove the cap (represented as zero in group JSON). Lowering a limit preserves running work. Raising or clearing it lets eligible work resume on scheduler checks. Independent holds and provider restrictions still apply.

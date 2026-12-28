@@ -371,6 +371,11 @@ export function createLiteLLMAccountTransport(deps: {
         const head = JSON.parse(pending.subarray(0, split).toString('utf8'));
         if (!Number.isInteger(head.status) || head.status < 200 || head.status > 599 ||
             !record(head.headers) || Object.keys(head.headers).some(key => !['content-type', 'retry-after'].includes(key))) throw denied();
+        // Identity evidence only. Never log the upstream body, account or endpoint.
+        if (deps.provider === 'xai' && /^grok-[A-Za-z0-9._-]{1,80}$/.test(requestedModel)) {
+          console.info('[LiteLLMAccountTransport] Grok route', {requestedModel, status:head.status,
+            responseModel:head.modelMatch===true ? requestedModel : head.modelMatch===false ? 'mismatch' : 'unconfirmed'});
+        }
         const initial = pending.subarray(split + 1);
         stage = 'account-revalidation';
         await assertCurrent();

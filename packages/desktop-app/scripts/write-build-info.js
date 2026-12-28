@@ -47,6 +47,7 @@ const supervisorRuntimeFiles = [
   'api/src/services/core/sqlite-task-admission-fence.cjs',
   'api/src/services/core/sqlite-storage-request-scope.cjs',
   'api/src/services/core/sqlite-task-list-index.cjs',
+  'api/src/services/core/sqlite-task-queue.cjs',
   'api/src/services/core/sqlite-pending-requests.cjs',
   'api/src/services/core/sqlite-task-discovery-index.cjs',
   'api/src/services/core/sqlite-storage-revisions.cjs',

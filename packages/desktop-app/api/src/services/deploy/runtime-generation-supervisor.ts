@@ -3274,6 +3274,7 @@ export class RuntimeGenerationSupervisor {
       'electron/runtime-supervisor.js',
       'api/src/services/core/sqlite-storage-worker.cjs',
       'api/src/services/core/sqlite-task-list-index.cjs',
+      'api/src/services/core/sqlite-task-queue.cjs',
       servicePath,
     ]) {
       const expected = candidateFiles.find(file => file.path === artifact)?.sha256;

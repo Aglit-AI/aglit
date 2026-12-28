@@ -17,7 +17,8 @@ function stageSqliteStorageWorker({ packageDir, outputDirectory, release = false
     'sqlite-session-lifecycle.cjs', 'sqlite-chat-stars.cjs', 'sqlite-chat-project-index.cjs',
     'sqlite-verified-chat-input.cjs', 'sqlite-task-admission-fence.cjs',
     'sqlite-pending-requests.cjs',
-    'sqlite-task-list-index.cjs', 'sqlite-task-discovery-index.cjs', 'sqlite-task-capacity-reader.cjs',
+    'sqlite-task-list-index.cjs',
+    'sqlite-task-queue.cjs', 'sqlite-task-discovery-index.cjs', 'sqlite-task-capacity-reader.cjs',
     'sqlite-email-routing-index.cjs', 'sqlite-storage-diagnostics.cjs',
   ]) {
     let code = fs.readFileSync(path.join(sourceDirectory, filename), 'utf8');

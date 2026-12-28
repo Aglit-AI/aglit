@@ -3807,6 +3807,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           `Model ${configuredAccountModel} is unavailable on ${selectedAccountProvider}. Select an available model in the chat's model settings and retry.`
         );
       }
+      if (catalogSelection && catalogSelection.accountProvider !== selectedAccountProvider) {
+        throw new Error('The model catalog selected a different account provider. Check the selected model and account.');
+      }
       let selectedProviderForSession = selectedAccountProvider;
       let selectedModelForSession = effectiveModelForAgent;
       let selectedProviderTransport: 'local' | undefined;
@@ -4650,6 +4653,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             effectiveModelForAgent,
           });
           appendSessionProviderDebugLog(sessionPath, 'provider_start_invocation', {
+            accountProvider: selectedAccountProvider, requestedModel: sourceModel,
             employeeId,
             sessionId: actualSessionId,
             effectiveProviderForAgent,

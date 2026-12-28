@@ -1,0 +1,24 @@
+$defs:
+  QueueInput:
+    type: object
+    additionalProperties: false
+    required: [action, batch, op]
+    properties:
+      action: { type: string, const: task_queue }
+      batch: { type: string, pattern: '^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$' }
+      op: { type: string, enum: [append, seal, page, start, pause] }
+      header: { type: string, maxLength: 16000 }
+      chunk: { type: string, maxLength: 48000 }
+      offset: { type: integer, minimum: 0 }
+      cursor: { type: integer, minimum: 0 }
+      filter: { type: string, enum: [queued, dispatched, running, blocked, terminal] }
+  QueueOutput:
+    type: object
+    required: [action, success, batch, mode, offset]
+    properties:
+      action: { type: string, const: task_queue }
+      success: { type: boolean }
+      batch: { type: string }
+      mode: { type: string }
+      offset: { type: integer }
+      items: { type: array, items: { type: object } }
