@@ -462,17 +462,25 @@ function fileAccessScope(
   return { session, allowed: allowed ?? [], current };
 }
 
-// Keep fs.realpath's mapped-drive semantics while allowing Desktop to service SMB
-// traffic. A view can only read an existing file. Writes still need ancestor checks.
+// Keep mapped-drive semantics without blocking the relay on a slow project mount.
+// Creation still needs the separate nearest-existing-ancestor checks.
 const resolveExistingPath = promisify(fs.realpath);
 export async function statFileForView(
   terminalService: TerminalService, windowId: string, absolutePath: string
 ): Promise<fs.Stats> {
-  const scope = fileAccessScope('read', terminalService, windowId);
-  const grants = [...scope.allowed];
-  const current = [...scope.current];
+  return statAuthorizedExistingFile(terminalService, windowId, absolutePath, 'view');
+}
+
+export async function statAuthorizedExistingFile(
+  terminalService: TerminalService, windowId: string, absolutePath: string, operation: 'view' | 'update'
+): Promise<fs.Stats> {
+  const kinds: PermissionKind[] = operation === 'update' ? ['read', 'write'] : ['read'];
+  const scopes = kinds.map(kind => {
+    const scope = fileAccessScope(kind, terminalService, windowId);
+    return { kind, session: scope.session, grants: [...scope.allowed], current: [...scope.current] };
+  });
   const target = await resolveExistingPath(absolutePath).catch(async (error: NodeJS.ErrnoException) => {
-    if (process.platform !== 'darwin' || error.code !== 'ENOENT') throw error;
+    if (operation !== 'view' || process.platform !== 'darwin' || error.code !== 'ENOENT') throw error;
     const { waitForMacProjectRemount } = await import('../../../devices/folder-sync-service');
     if (!await waitForMacProjectRemount(storageManager, absolutePath)) throw error;
     // Resolve the original path again, then check both grants and session as usual.
@@ -490,16 +498,19 @@ export async function statFileForView(
     }
     return false;
   };
-  if (!(await permitted(grants)) || !(await permitted(current))) {
-    throw new Error(`Insufficient read permissions for ${absolutePath}. Allowed read directories: ${grants.join(', ') || 'none'}`);
+  for (const { kind, grants, current } of scopes) {
+    if (!(await permitted(grants)) || !(await permitted(current))) {
+      throw new Error(`Insufficient ${kind} permissions for ${absolutePath}. Allowed ${kind} directories: ${grants.join(', ') || 'none'}`);
+    }
   }
   const stats = await fs.promises.stat(target);
-  // Recheck the requested path, terminal and both grants after the async lookups.
   if (await resolveExistingPath(absolutePath) !== target) throw new Error('File changed during inspection');
-  const latest = fileAccessScope('read', terminalService, windowId);
-  if (latest.session !== scope.session || !isDeepStrictEqual(grants, latest.allowed) ||
-      !isDeepStrictEqual(current, latest.current)) {
-    throw new Error('File permission scope changed during inspection.');
+  for (const { kind, session, grants, current } of scopes) {
+    const latest = fileAccessScope(kind, terminalService, windowId);
+    if (latest.session !== session || !isDeepStrictEqual(grants, latest.allowed) ||
+        !isDeepStrictEqual(current, latest.current)) {
+      throw new Error('File permission scope changed during inspection.');
+    }
   }
   return stats;
 }
@@ -546,11 +557,7 @@ export async function createFileBackup(
   }
 ): Promise<string | null> {
   try {
-    if (!fs.existsSync(sourcePath)) {
-      return null;
-    }
-
-    const stats = fs.statSync(sourcePath);
+    const stats = await fs.promises.stat(sourcePath);
     if (stats.isDirectory()) {
       return null;
     }
@@ -566,7 +573,10 @@ export async function createFileBackup(
 
     // Avoid collisions in hot loops
     let counter = 1;
-    while (fs.existsSync(backupPath)) {
+    while (await fs.promises.lstat(backupPath).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') throw error;
+      return null;
+    })) {
       backupPath = path.join(dir, `${base}.bak-${stamp}-${counter++}`);
     }
 
