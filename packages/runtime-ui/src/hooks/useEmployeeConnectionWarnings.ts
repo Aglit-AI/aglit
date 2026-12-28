@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { requiresRemoteDevicePairing } from '@aglit-ai/public-api-client/browser-device-identity';
 import { getNativeRemoteDeviceId, isNativeRemoteSessionContext } from '@aglit-ai/public-api-client/browser-native-bootstrap';
-import { isDeviceOffline } from '../components/aglit/RemoteEmployeeSelector.model';
+import { isDeviceOffline, toDeviceMetaLine } from '../components/aglit/RemoteEmployeeSelector.model';
 import type { RemoteHeaderDeviceOption } from '../components/aglit/RemoteDeviceSelector';
 import { useRemoteBootstrapStore } from '../stores/remoteBootstrapStore';
 import { DISCONNECTED_COMPUTER_WARNING, TEAM_PAIRING_REQUIRED_WARNING } from '../utils/employeeConnectionError';
@@ -44,7 +44,9 @@ export function useEmployeeConnectionWarnings(devices?: readonly RemoteHeaderDev
     const selectedDevice = getRemoteDeviceId();
     for (const device of devices ?? roster) {
       if (device.deviceId === nativeDevice) continue;
-      if (isDeviceOffline(device)) {
+      if (device.enabled === false || (device.accountSignedOutAt && isDeviceOffline(device))) {
+        warnings.set(device.deviceId, toDeviceMetaLine(device));
+      } else if (isDeviceOffline(device)) {
         warnings.set(device.deviceId, employeeConnectionWarnings.disconnected);
       } else if (!native && account && device.employeeTeam && browserNeedsPairing(device.deviceId, account)) {
         // The open computer pairs through the page's own connection. For the others, pair with

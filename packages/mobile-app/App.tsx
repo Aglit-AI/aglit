@@ -1617,9 +1617,10 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         return { employees: roster().map(device => {
           const session = remoteSessionByDeviceRef.current[device.deviceId];
           const hasSession = session?.verifiedAccountId === remoteEmployeeAccount && Boolean(session.sessionToken);
-          let connectionWarning: 'disconnected' | 'pairing' | undefined;
-          if (paired) {
-            if (device.enabled === false || device.isHealthy === false) connectionWarning = 'disconnected';
+          let connectionWarning: 'disabled' | 'disconnected' | 'pairing' | undefined;
+          if (device.enabled === false) connectionWarning = 'disabled';
+          else if (paired) {
+            if (device.isHealthy === false) connectionWarning = 'disconnected';
             else if (nativeVerificationRequiredRef.current.has(device.deviceId) ||
                 (device.employeeTeam && !hasSession && !paired.has(device.deviceId))) connectionWarning = 'pairing';
           }
