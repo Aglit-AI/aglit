@@ -1,3 +1,4 @@
+import { reserveFileWrites, commitText } from '../file-write-reservation';
 import { getCodexNativeIoService } from '../../../../provider/codex-native-io-service';
 import { CallToolResult } from '@aglit-ai/types';
 import * as fs from 'fs';
@@ -18,7 +19,6 @@ import {
 import { FileEditorUIService } from '../file-editor-ui-service';
 import {
   assertExpectedCurrentText,
-  assertWrittenTextMatches,
   createBoundedMutationPreview,
 } from '../file-mutation-safety';
 
@@ -89,6 +89,7 @@ export class FileWriteTool {
     const executionId = `write-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     console.log(`✍️ [FileWriteTool:${executionId}] Starting file write for ${args?.file_path}`);
 
+    let release: (() => void) | undefined;
     try {
       this.validateArgs(args);
 
@@ -106,6 +107,7 @@ export class FileWriteTool {
       const absolutePath = resolveAbsoluteFilePath(normalizedPath, terminalService, windowId);
       assertPathAllowedForWrite(terminalService, windowId, absolutePath);
 
+      release = await reserveFileWrites([absolutePath]);
       const overwrite = args.overwrite === true;
       const existing = fs.existsSync(absolutePath);
       if (existing) {
@@ -132,9 +134,14 @@ export class FileWriteTool {
       const content = args.content;
       const bytesWritten = Buffer.byteLength(content, 'utf8');
       let backupPath: string | null = null;
+      let existingContent: string | undefined;
       if (existing) {
         assertPathAllowedForRead(terminalService, windowId, absolutePath);
-        const existingContent = (await getCodexNativeIoService().readFile(absolutePath)).toString('utf8');
+        existingContent = (await getCodexNativeIoService().readFile(absolutePath)).toString('utf8');
+        const expected = this.resolveAliasValue(args, 'expected_current_sha256', 'expectedCurrentSha256');
+        if (expected !== undefined) {
+          assertExpectedCurrentText({ currentContent: existingContent, expectedSha256: expected, operation: 'File edit' });
+        }
         const existingBytes = Buffer.byteLength(existingContent, 'utf8');
         const allowDestructiveOverwrite =
           this.resolveAliasValue(
@@ -178,14 +185,7 @@ export class FileWriteTool {
         if (!backupPath) throw new Error('Cannot preserve a backup before overwrite.');
       }
 
-      try {
-        await getCodexNativeIoService().writeFile(absolutePath, Buffer.from(content, 'utf8'));
-        assertWrittenTextMatches((await getCodexNativeIoService().readFile(absolutePath)).toString('utf8'), content);
-      } catch (error: any) {
-        if (error?.indeterminate === true) throw error;
-        if (backupPath) await getCodexNativeIoService().writeFile(absolutePath, await getCodexNativeIoService().readFile(backupPath));
-        throw error;
-      }
+      await commitText(getCodexNativeIoService(), absolutePath, existingContent, content);
       const formatHint = inferTextFormatFromPath(absolutePath);
       const statusLine = existing
         ? `Overwrote file (${bytesWritten} bytes)`
@@ -262,6 +262,8 @@ export class FileWriteTool {
           error: error?.message ?? String(error),
         },
       };
+    } finally {
+      release?.();
     }
   }
 
