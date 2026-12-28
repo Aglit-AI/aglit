@@ -744,6 +744,13 @@ async function acceptCandidate(config, pid, runtime, original) {
   need(result?.accepted === true && result.pid === pid && result.version === version, 'Updated runtime did not accept its continuity hold');
   return result;
 }
+function clearFailedPending(runtime) {
+  const pending = path.join(installation.root, 'pending-update.json');
+  if (!fs.existsSync(pending)) return;
+  const staged = privateJson(pending);
+  if (staged.runtime?.sha256 === runtime.sha256 && staged.runtime.executable === runtime.executable)
+    fs.unlinkSync(pending);
+}
 async function recoverActivation(ownedLock = false) {
   const file = path.join(installation.root, 'update-transaction.json');
   if (!fs.existsSync(file)) {
@@ -776,9 +783,9 @@ async function recoverActivation(ownedLock = false) {
       tx.runtime.executable.startsWith(path.join(installation.root, 'runtimes') + path.sep), 'Interrupted update recovery binding differs');
     validatePointer(tx.candidate); if (tx.previousCli.current) validatePointer(tx.previousCli.current);
     const holdFile = path.join(installation.root, 'update-activation.json');
+    const policy = settings();
+    const cancelled = tx.policy && (policy.channel !== tx.policy.channel || policy.revision !== tx.policy.revision && !policy.automatic);
     if (current.sha256 === tx.runtime.sha256 && current.executable === tx.runtime.executable) {
-      const policy = settings();
-      const cancelled = tx.policy && (policy.channel !== tx.policy.channel || policy.revision !== tx.policy.revision && !policy.automatic);
       let launched = null, measured = null;
       if (!cancelled && runtimeStopped(current)) { writeJson(holdFile, activationHold(tx.runtime, tx.original)); launched = installation.start(); }
       const deadline = Date.now() + 120000, config = path.join(installation.profile, 'ipc/sdk-ipc.json');
@@ -815,7 +822,10 @@ async function recoverActivation(ownedLock = false) {
     }
     removeHold(tx.runtime);
     writeJson(path.join(installation.root, 'installation.json'), tx.previous); savePointer(tx.previousCli); writeStartup();
-    if (runtimeStopped(tx.previous)) installation.start(); fs.unlinkSync(file);
+    if (runtimeStopped(tx.previous)) installation.start();
+    if (current.sha256 === tx.runtime.sha256 && !cancelled) writeJson(path.join(installation.root, 'update-recovery.json'), {...tx, rolledBack: true});
+    clearFailedPending(tx.runtime);
+    fs.unlinkSync(file);
     return {recovered: true, rolledBack: true};
   } finally { unlock(); }
 }
@@ -928,7 +938,9 @@ async function update({check = false, channel, cliFirst = false} = {}) {
   installation.readInstallation();
   const unlock = lock(path.join(installation.root, 'updating.lock')); if (!unlock) return {updated: false, updating: true};
   try {
-    await recoverActivation(true);
+    const recovery = await recoverActivation(true);
+    if (recovery.recoveryPending || recovery.rolledBack)
+      return {updated: false, deferred: true, reason: recovery.reason || 'previous-runtime-restored'};
     initialize(channel);
     const value = state(), policy = settings(), installed = installation.readInstallation();
     const selected = value.channel, latestCli = await offeredCli(selected), currentVersion = value.current?.version || identity.version;
@@ -972,6 +984,15 @@ async function update({check = false, channel, cliFirst = false} = {}) {
     const cli = cliAvailable || latestCli.version === currentVersion ? latestCli : await manifest('@aglit-ai/cli', currentVersion);
     if (compareVersions(runtimeVersion(latestRuntime), installed.version) <= 0)
       return {updated: cliAvailable, version: cli.version, runtimeVersion: installed.version, ...(cliAvailable ? {runtimeUpdated: false} : {}), softwareRetention: collectSoftwareRetention()};
+    // Keep automatic polling for a newer offer without cycling the same
+    // failed version. An explicit update can still retry after local repair.
+    const recoveryFile = path.join(installation.root, 'update-recovery.json');
+    if (cliFirst && fs.existsSync(recoveryFile)) {
+      const failed = privateJson(recoveryFile);
+      if (failed.rolledBack && failed.switched !== false && failed.previous?.sha256 === installed.sha256 &&
+          failed.policy?.channel === selected && failed.runtime?.version === runtimeVersion(latestRuntime))
+        return {updated: false, deferred: true, reason: 'runtime-previously-rolled-back'};
+    }
     let prepared = fs.existsSync(pendingFile) ? privateJson(pendingFile) : null;
     // A newer build replaces the staged record while the same installed Desktop is
     // still held. Carry the wait over so "since" names when the hold began, not
@@ -1186,6 +1207,11 @@ async function activatePreparedUpdate({prepared, installed, cli, cancelled, sele
       // A candidate can be retired only through its own authenticated
       // handoff. Never kill an unproven process or start two profile owners.
       let candidateStopped = runtimeStopped(runtime);
+      // The launcher can report exit just before OS process enumeration catches up.
+      for (let n = 0; launched && !live(launched.pid) && !candidateStopped && n < 20; n++) {
+        await delay(100);
+        candidateStopped = runtimeStopped(runtime);
+      }
       // Never stop a running candidate to roll back an update. It may already
       // own a resumed chat; retain recovery metadata until its normal exit.
       let restored = false;
@@ -1194,10 +1220,11 @@ async function activatePreparedUpdate({prepared, installed, cli, cancelled, sele
           removeHold(runtime);
           writeJson(path.join(installation.root, 'installation.json'), installed); savePointer(before.previousCli); writeStartup();
           if (runtimeStopped(installed)) installation.start();
+          if (switched) clearFailedPending(runtime);
           restored = true; if (fs.existsSync(transaction)) fs.unlinkSync(transaction);
         } catch { /* Durable recovery record retains original receipt and CLI. */ }
       }
-      writeJson(path.join(installation.root, 'update-recovery.json'), {...before, rolledBack: restored});
+      writeJson(path.join(installation.root, 'update-recovery.json'), {...before, switched, rolledBack: restored});
       const outcome = restored ? 'Updated Desktop failed; previous runtime restored with the original profile' : 'Update stopped; previous runtime and recovery receipt preserved';
       // Preserve the native failure so recovery can distinguish a retirement
       // denial from a transport timeout or a candidate continuity failure.

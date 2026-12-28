@@ -409,5 +409,11 @@ try {
   }
 } catch (error) {
   writeBootstrapLog(`require failed: ${error?.stack || error?.message || String(error)}`);
+  // Electron can keep a fatal exception dialog alive indefinitely. A failed
+  // bootstrap under an activation hold cannot answer the updater's handshake.
+  // Exit this candidate only, so the CLI can safely restore the prior install.
+  if (computerUseRequested && fs.existsSync(path.join(computerUseRoot, 'update-activation.json'))) {
+    process.exit(1);
+  }
   throw error;
 }
