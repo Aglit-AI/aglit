@@ -116,8 +116,12 @@ export const isDeviceOffline = (device: RemoteHeaderDeviceOption): boolean => {
   return Number.isFinite(timestamp) && Date.now() - timestamp > DEVICE_OFFLINE_AFTER_MS;
 };
 
-const toDeviceMetaLine = (device: RemoteHeaderDeviceOption): string => {
+export const disabledAccessMessage = (name: string): string =>
+  `Remote access is disabled for ${name.trim() || 'this computer'}.`;
+
+export const toDeviceMetaLine = (device: RemoteHeaderDeviceOption): string => {
   if (device.accountSignedOutAt && isDeviceOffline(device)) return `Signed out — sign in on ${device.deviceName}`;
+  if (device.enabled === false) return disabledAccessMessage(device.deviceName);
   if (isDeviceOffline(device)) {
     const lastSeen = formatDeviceLastSeen(device.lastSeen);
     return lastSeen ? `Offline • ${lastSeen}` : 'Offline';
