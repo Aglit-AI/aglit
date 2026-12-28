@@ -84,13 +84,21 @@ export async function manage(storage:Storage,args:Record<string,any>,context:Too
     if(typeof config!=='string')throw Error('Import and seal the queue first');
     await original(storage,context,id,header(config));
     data=await storage.taskQueue({...query,origin:context.sessionId});
+    // A queue write does not increment the task revision. Wake the existing
+    // lease owner instead of waiting for the idle scheduler's five-minute scan.
+    if((data as {mode?:string})?.mode==='active'){
+      due=0;
+      void import('./task-execution-service').then(({TaskExecutionService})=>
+        container.resolve(TaskExecutionService).requestSchedulerPass('manifest-start'))
+        .catch(()=>console.warn('[TaskScheduler] Queue saved; waiting for the next scheduler pass'));
+    }
   }else data=await storage.taskQueue(query);
   return {success:true,action:'task_queue',...data as object};
 }
 
 let busy=false;
 let due=0;
-export async function refill(storage:Storage,allowed:()=>boolean|Promise<boolean>){
+export async function refill(storage:Storage,allowed:()=>boolean|Promise<boolean>,onProgress?:()=>void){
   if(busy||Date.now()<due||!await allowed()||busy)return;
   busy=true;
   try{
@@ -110,7 +118,7 @@ export async function refill(storage:Storage,allowed:()=>boolean|Promise<boolean
         for(let item;(item=poll.shift());){
           const {n,owner,task}=item;
           try{
-            const result:any=await listEmployeeTasks({action:'list_tasks',employee_id:owner,search:task,read_task:true},ctx);
+            const result:any=await listEmployeeTasks({action:'list_tasks',employee_id:owner,search:task},{...ctx,id:randomUUID()});
             const row=result.tasks?.find((r:any)=>r.task_id===task && r.employee_id===owner);
             if(!row||row.run_state==='unavailable'){
               await q('reason',{reason:'Some task owners are unavailable. Retaining their last confirmed status.'});
@@ -121,13 +129,14 @@ export async function refill(storage:Storage,allowed:()=>boolean|Promise<boolean
               ended && ['completed','cancelled','ready_for_review'].includes(row.status) &&
                 ['succeeded','cancelled'].includes(row.run_state)?'terminal':
               row.run_state==='waiting' || row.run_reason?.startsWith('Waiting for concurrency capacity')?'dispatched':'blocked';
-            const reason=state==='blocked'?'Inspect the original task for a wait, approval or failure':
-              state==='dispatched'?'Waiting for execution capacity':null;
+            const detail=typeof row.run_reason==='string'?row.run_reason.trim().slice(0,240):'';
+            const reason=state==='blocked'?detail||('Check original task · '+(row.run_state||row.status||'unknown')):
+              state==='dispatched'?detail||'Waiting for execution capacity':null;
             await q('observe',{n,task,state,reason});
-          }catch{/* Retain the last confirmed state. */}
+          }catch{await q('reason',{reason:'Task status check failed. Retaining last confirmed state.'});}
         }
       };
-      await Promise.all([inspect(),inspect()]);
+      await Promise.all(Array.from({length:Math.min(4,poll.length)},inspect));
       if(!b.queued || !await allowed())return;
       const groups:any[]=[];
       let cursor:string|undefined;
@@ -140,7 +149,7 @@ export async function refill(storage:Storage,allowed:()=>boolean|Promise<boolean
         await q('reason',{reason:shared?'Team at capacity':'Missing team group'});return;
       }
       const roster:any=await listManagedEmployees(ctx,true);
-      const owners=[];
+      const candidates:{id:string;free:number;measured:number;score:number}[]=[];
       for(const row of [roster.self,...roster.teammates]){
         const employee=row?.employee_id;
         if(!c.owners.includes(employee))continue;
@@ -151,28 +160,31 @@ export async function refill(storage:Storage,allowed:()=>boolean|Promise<boolean
         const measured=Math.min(...[cap.observed_at,d.metrics_captured_at].map(t=>typeof t==='number'?t:Date.parse(t)));
         const free=Math.min(group.limit!==undefined?group.limit-group.inUse:Number.MAX_SAFE_INTEGER,d.available_provider_slots??Number.MAX_SAFE_INTEGER);
         if(!Number.isFinite(measured)||free<=0||measured>Date.now()+15000||Date.now()-measured>90000)continue;
-        if(employee!==id.employee&&!await visible(storage,ctx,id,c.project,employee).catch(()=>false))continue;
-        owners.push({id:employee,free,measured,score:(cap.active_count+Math.min(2,cap.queued_count))/(d.cpu_core_count||1)
+        candidates.push({id:employee,free,measured,score:(cap.active_count+Math.min(2,cap.queued_count))/(d.cpu_core_count||1)
           +(d.cpu_percent+d.memory_percent)/100+(group.limit?group.inUse/group.limit:0)});
       }
-      // A small bounded refill, at most one per destination per pass. Real
-      // execution permits are still acquired by the canonical task scheduler.
-      for(let i=0;i<3;i++){
-        if(!await allowed()||(await identity(storage)).scope!==id.scope)return;
-        const claim:any=await q('claim',{owners:owners.filter(o=>Date.now()-o.measured<90000),limit:shared.limit,used:shared.inUse});
-        if(!claim){
-          if(!i)await q('reason',{reason:'Waiting for fresh owner capacity, an eligible assignment or a free output file'});
-          return;
+      // Resolve independent destinations concurrently, but serialize claims.
+      // Never fan out more than three creates or submit twice to one employee.
+      const owners:typeof candidates=[];
+      const seen=new Set<string>();
+      const verify=async()=>{
+        for(let candidate;(candidate=candidates.shift());){
+          if(seen.has(candidate.id))continue;
+          seen.add(candidate.id);
+          if(candidate.id===id.employee||await visible(storage,{...ctx,id:randomUUID()},id,c.project,candidate.id).catch(()=>false))
+            owners.push(candidate);
         }
-        const {owner,n}=claim;
-        owners.splice(owners.findIndex(o=>o.id===owner),1);
-        const {name,message,output,site,scope,key}=JSON.parse(claim.body);
+      };
+      await Promise.all(Array.from({length:Math.min(4,candidates.length)},verify));
+      const dispatch=async({owner,n,body}:{owner:string;n:number;body:string})=>{
+        const {name,message,output,site,scope,key}=JSON.parse(body);
         const description='Project '+c.project+' / '+site+' / '+scope+' / '+key+'\nWrite only '+output+'.\n'+message;
         const args={action:'create',status:'active',name,description,teamConcurrencyId:c.teamGroup,
           employeeConcurrencyId:c.employeeGroup};
         try{
           await original(storage,ctx,id,c);
-          if(!await allowed()||(await identity(storage)).scope!==id.scope)throw Error('Source changed');
+          if(!await allowed()||(await identity(storage)).scope!==id.scope||
+              (await q('page') as {mode:string}).mode!=='active')throw Error('Source changed or queue paused');
           const source={...ctx,id:randomUUID()};
           let receipt;
           if(owner===id.employee){
@@ -191,8 +203,27 @@ export async function refill(storage:Storage,allowed:()=>boolean|Promise<boolean
           await q('receipt',{n,task,state:'dispatched',reason:'Awaiting run status'});
         }catch{
           await q('receipt',{n,task:null,state:'blocked',reason:'Unconfirmed create. Check the original destination before recovery.'});
-          return;
+          return false;
         }
+        return true;
+      };
+      const sends:Promise<boolean>[]=[];
+      try{
+        for(let i=0;i<3;i++){
+          if(!await allowed()||(await identity(storage)).scope!==id.scope)break;
+          const claim=await q('claim',{owners:owners.filter(o=>Date.now()-o.measured<90000),limit:shared.limit,used:shared.inUse}) as {owner:string;n:number;body:string}|null;
+          if(!claim){
+            if(!i)await q('reason',{reason:'Waiting for fresh owner capacity, an eligible assignment or a free output file'});
+            break;
+          }
+          owners.splice(owners.findIndex(o=>o.id===claim.owner),1);
+          sends.push(dispatch(claim).catch(()=>false));
+        }
+      }finally{
+        // Keep single-flight ownership until every admitted send has settled.
+        // Unconfirmed creates remain held for reconciliation, never retried.
+        const results=await Promise.all(sends);
+        if(results.length&&results.every(Boolean)&&b.queued>results.length)onProgress?.();
       }
     }catch{await q('reason',{reason:'Check source session, project access, owner connectivity and group registration'});}
   }finally{busy=false;}
