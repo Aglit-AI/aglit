@@ -1,6 +1,5 @@
 import { getCodexNativeIoService } from '../../../../provider/codex-native-io-service';
 import { CallToolResult } from '@aglit-ai/types';
-import * as fs from 'fs';
 
 import { TerminalService } from '../../../../core/terminal/terminal-automation-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
@@ -9,8 +8,7 @@ import {
   ensureTerminalSessionForFileOps,
   normalizeInputPath,
   resolveAbsoluteFilePath,
-  assertPathAllowedForRead,
-  assertPathAllowedForWrite,
+  statAuthorizedExistingFile,
   createSessionFileBackup,
 } from '../file-tool-service';
 import { FileEditorUIService } from '../file-editor-ui-service';
@@ -184,13 +182,11 @@ export class FileUpdateTool {
       }
 
       const absolutePath = resolveAbsoluteFilePath(normalizedPath, terminalService, windowId);
-      if (!fs.existsSync(absolutePath)) {
-        throw new Error(`Cannot update missing file: ${absolutePath}`);
-      }
-      assertPathAllowedForRead(terminalService, windowId, absolutePath);
-      assertPathAllowedForWrite(terminalService, windowId, absolutePath);
-
-      const stats = fs.statSync(absolutePath);
+      const stats = await statAuthorizedExistingFile(terminalService, windowId, absolutePath, 'update')
+        .catch((error: NodeJS.ErrnoException) => {
+          if (error.code === 'ENOENT') throw new Error(`Cannot update missing file: ${absolutePath}`);
+          throw error;
+        });
       if (stats.isDirectory()) {
         throw new Error(`Cannot update a directory: ${absolutePath}`);
       }
