@@ -136,7 +136,7 @@ export async function refill(storage:Storage,allowed:()=>boolean|Promise<boolean
         groups.push(...page.groups);cursor=page.next_cursor;
       }while(cursor);
       const shared=groups.find(g=>g.scope==='team'&&g.id===c.teamGroup);
-      if(!shared || shared.limit && shared.inUse>=shared.limit){
+      if(!shared || shared.limit !== undefined && shared.inUse>=shared.limit){
         await q('reason',{reason:shared?'Team at capacity':'Missing team group'});return;
       }
       const roster:any=await listManagedEmployees(ctx,true);
@@ -147,9 +147,9 @@ export async function refill(storage:Storage,allowed:()=>boolean|Promise<boolean
         const group=groups.find(g=>g.scope==='employee'&&g.id===c.employeeGroup&&g.employeeId===employee);
         const cap=row.capacity,d=cap?.device;
         if(!group||cap?.status!=='available'||cap.incomplete!==false||d?.load_status!=='nominal'||
-          ![d.cpu_percent,d.memory_percent,cap.active_count,cap.queued_count,group.limit,group.inUse].every(Number.isFinite))continue;
+          ![d.cpu_percent,d.memory_percent,cap.active_count,cap.queued_count,group.limit ?? 0,group.inUse].every(Number.isFinite))continue;
         const measured=Math.min(...[cap.observed_at,d.metrics_captured_at].map(t=>typeof t==='number'?t:Date.parse(t)));
-        const free=Math.min(group.limit?group.limit-group.inUse:Number.MAX_SAFE_INTEGER,d.available_provider_slots??Number.MAX_SAFE_INTEGER);
+        const free=Math.min(group.limit!==undefined?group.limit-group.inUse:Number.MAX_SAFE_INTEGER,d.available_provider_slots??Number.MAX_SAFE_INTEGER);
         if(!Number.isFinite(measured)||free<=0||measured>Date.now()+15000||Date.now()-measured>90000)continue;
         if(employee!==id.employee&&!await visible(storage,ctx,id,c.project,employee).catch(()=>false))continue;
         owners.push({id:employee,free,measured,score:(cap.active_count+Math.min(2,cap.queued_count))/(d.cpu_core_count||1)

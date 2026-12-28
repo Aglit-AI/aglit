@@ -519,6 +519,9 @@ export class TeamAccessState {
   // Only a bounded set of opaque permit IDs lives here. Tasks, queue order,
   // approvals, execution and recovery stay on the enrolled computers.
   async taskSlot(team: TeamDefinition, operation: TaskSlotOperation) {
+    // v1 persisted zero as unlimited. Only new, explicitly marked zeros pause.
+    type Slots = { limit?: number; paused?: boolean; holders: string[] };
+    const cap = (row: Slots) => row.limit === 0 && !row.paused ? undefined : row.limit;
     const {action, teamConcurrencyId, employeeConcurrencyId, employeeId, permit} = operation;
     if (action === 'list') {
       const prefix = 'task-slots:v1:';
@@ -529,12 +532,12 @@ export class TeamAccessState {
         const policy = await transaction.get<TeamPolicy>('policy');
         if (!policy) throw new TeamPolicyError('Team policy not initialized', 409);
         applyTeamOperation(policy, team, { action: 'view', email: operation.email });
-        const rows = await transaction.list<{limit:number; holders:string[]}>({prefix, limit:101,
+        const rows = await transaction.list<Slots>({prefix, limit:101,
           ...(cursor ? {startAfter:cursor} : {})});
         const entries = Array.from(rows);
         const groups = entries.slice(0,100).map(([key,row]) => {
           const [scope,owner,id] = key.slice(prefix.length).split(':');
-          return {scope, id:id ?? owner, ...(id ? {employeeId:owner} : {}), limit:row.limit, inUse:row.holders.length};
+          return {scope, id:id ?? owner, ...(id ? {employeeId:owner} : {}), limit:cap(row), inUse:row.holders.length};
         });
         return {groups, ...(entries.length > 100 ? {cursor:entries[99][0]} : {})};
       });
@@ -542,9 +545,8 @@ export class TeamAccessState {
     const validId = (value: unknown): value is string =>
       typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$/.test(value);
     const validLimit = (id: unknown, n?: number) => n === undefined ||
-      (validId(id) && Number.isSafeInteger(n) && (action === 'resize' ? n >= 0 : action === 'configure' && n > 0));
-    if ((action === 'resize' && (Boolean(teamConcurrencyId) === Boolean(employeeConcurrencyId) ||
-        (operation.teamMaxConcurrency ?? operation.employeeMaxConcurrency) === undefined)) ||
+      (validId(id) && Number.isSafeInteger(n) && (action === 'resize' || action === 'configure') && n >= 0);
+    if ((action === 'resize' && Boolean(teamConcurrencyId) === Boolean(employeeConcurrencyId)) ||
         !['resize','configure','claim','release','available'].includes(action) ||
         (!validId(teamConcurrencyId) && !validId(employeeConcurrencyId)) ||
         (teamConcurrencyId !== undefined && !validId(teamConcurrencyId)) ||
@@ -559,18 +561,17 @@ export class TeamAccessState {
       if (!policy) throw new TeamPolicyError('Team policy not initialized', 409);
       const access = applyTeamOperation(policy, team, { action: 'view', email: operation.email }) as TeamPolicyView;
       if (action === 'resize' && !access.canManage) throw new TeamPolicyError('Accepted team administrator required');
-      type Slots = { limit: number; holders: string[] };
       const read = async (key: string, limit?: number) => {
         const existing = await transaction.get<Slots>(key);
-        if (action === 'resize' && limit !== undefined) {
-          const slots = {limit, holders: existing?.holders ?? []};
+        if (action === 'resize') {
+          const slots: Slots = {limit, paused:limit === 0, holders: existing?.holders ?? []};
           await transaction.put(key, slots);
           return {key, slots};
         }
         if (!existing && action !== 'configure') throw new TeamPolicyError('Unknown task concurrency group', 409);
-        if (existing && limit !== undefined && existing.limit !== limit)
+        if (existing && limit !== undefined && cap(existing) !== limit)
           throw new TeamPolicyError('This concurrency ID already has a different limit', 409);
-        const slots = existing ?? {limit: limit ?? 0, holders: [] as string[]};
+        const slots: Slots = existing ?? {limit, paused:limit === 0, holders: []};
         if (!existing) await transaction.put(key, slots);
         return {key, slots};
       };
@@ -581,7 +582,7 @@ export class TeamAccessState {
       const groups = [teamGroup, personal].filter((g): g is NonNullable<typeof g> => Boolean(g));
       // Check both before changing either. Repeating an attempt is idempotent.
       const granted = action === 'claim' && groups.every(({slots}) =>
-        !slots.limit || slots.holders.includes(permit!) || slots.holders.length < slots.limit);
+        slots.holders.includes(permit!) || slots.holders.length < (cap(slots) ?? Infinity));
       for (const {key, slots} of groups) {
         const index = permit ? slots.holders.indexOf(permit) : -1;
         if (granted && index < 0) slots.holders.push(permit!);
@@ -589,8 +590,8 @@ export class TeamAccessState {
         else continue;
         await transaction.put(key, slots);
       }
-      return {granted, teamMaxConcurrency:teamGroup?.slots.limit, employeeMaxConcurrency:personal?.slots.limit,
-        available:Math.max(0, Math.min(...groups.map(({slots}) => slots.limit ? slots.limit - slots.holders.length : Number.MAX_SAFE_INTEGER)))};
+      return {granted, teamMaxConcurrency:teamGroup && cap(teamGroup.slots), employeeMaxConcurrency:personal && cap(personal.slots),
+        available:Math.max(0, Math.min(...groups.map(({slots}) => cap(slots) === undefined ? Number.MAX_SAFE_INTEGER : cap(slots)! - slots.holders.length)))};
     });
   }
 

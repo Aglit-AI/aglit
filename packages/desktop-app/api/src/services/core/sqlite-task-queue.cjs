@@ -96,7 +96,7 @@ module.exports = db => {
       if(op==='claim'){
         if(b.mode!=='active'||!b.queued)return null;
         const pending=owner=>get("SELECT count(*) count FROM tq_items WHERE scope=? AND batch=? AND state='dispatched'"+(owner?' AND owner=?':''),batch,...(owner?[owner]:[])).count;
-        if(limit && used+pending()>=limit)return null;
+        if(limit!==undefined && used+pending()>=limit)return null;
         const ranked=owners.map(o=>({...o,last:get('SELECT last FROM tq_turn WHERE scope=? AND owner=?',o.id)?.last||0}))
           .sort((a,b)=>a.last-b.last||a.score-b.score);
         for(const o of ranked){
