@@ -2205,6 +2205,7 @@ const queryEmailRouting = require('./sqlite-email-routing-index.cjs')(database, 
 runSqliteStartup(() => require('./sqlite-task-list-index.cjs').installCatalogue(database));
 runSqliteStartup(() => require('./sqlite-pending-requests.cjs').install(database));
 const queryTaskList = require('./sqlite-task-list-index.cjs')(database);
+const taskQueue = runSqliteStartup(() => require('./sqlite-task-queue.cjs')(database));
 const queryTaskDiscovery = runSqliteStartup(() =>
   require('./sqlite-task-discovery-index.cjs')(database)
 );
@@ -2253,6 +2254,7 @@ function execute(message) {
   if (operation === 'health') {
     return database.prepare('SELECT 1 AS ok').get().ok === 1;
   }
+  if (operation === 'task-queue') return taskQueue(message.payload);
   if (operation === 'task-runtime') {
     return executeTaskRuntime(message.action, message.payload || {});
   }

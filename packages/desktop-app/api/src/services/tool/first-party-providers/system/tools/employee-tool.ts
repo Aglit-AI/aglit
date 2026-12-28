@@ -139,6 +139,12 @@ export class EmployeeTool extends BaseTool {
       }
       return this.createSuccessResult(await readFleetHealth(args.local_only === true, context));
     }
+    if (args.action === 'task_queue') {
+      if (!validateGeneratedToolInput('p1_employee', args).ok || !context?.employeeId || context.employeeTaskDelegation)
+        return this.createErrorResult('An authorized source computer is required');
+      const { manage } = await import('../../../../task/manifest-queue');
+      return this.createSuccessResult(await manage(container.resolve(FileStorageManager),args,context));
+    }
     if (args.action === 'resize_group') {
       if (!validateGeneratedToolInput('p1_employee', args).ok || !context?.employeeId ||
           context.employeeTaskDelegation || !Number.isSafeInteger(args.limit) ||

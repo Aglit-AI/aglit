@@ -1,3 +1,4 @@
+import { ManifestQueue } from '../components/tasks/ManifestQueue';
 import { TaskConcurrency } from '../components/tasks/TaskConcurrency';
 import { Dialog } from '../components/Dialog';
 import {
@@ -3795,6 +3796,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true, showWork
               </div>
             </div>
           </div>
+          {shouldLoadTasks && <ManifestQueue key={JSON.stringify(employeeDirectory.sourceScope)} source={employeeDirectory.sourceScope} />}
           {shouldLoadTasks && <TaskConcurrency
             key={JSON.stringify(employeeDirectory.sourceScope)}
             source={employeeDirectory.sourceScope}
