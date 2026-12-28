@@ -112,4 +112,4 @@ function accountAffinity(body, sessionId) {
   const prompt = typeof value === 'string' ? value.trim() : '';
   return prompt ? `prompt:${prompt}` : sessionId ? `session:${sessionId}` : null;
 }
-module.exports = { createPoolChatSeed, createPoolLoad, poolChatKey, selectAccountIndex, accountRetryAt, accountAffinity };
+module.exports = { createPoolLoad, poolChatKey, selectAccountIndex, accountRetryAt, accountAffinity };
