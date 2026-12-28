@@ -11,6 +11,30 @@ const {AglitDriveReplicaSourceConflict}=require('./aglit-project-drive.cjs');
 const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const id = value => typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(value) && value !== '.' && value !== '..';
 const projectTeamId = value => id(value) || typeof value === 'string' && /^personal:[a-f0-9]{64}$/.test(value);
+// A detached worker keeps its path throughout a reconnect. Inspect the kernel
+// mount table once per overlapping catalog read, without walking any SMB volume.
+// This is a display hint only. Opening a project still requires the owned worker
+// and a readable volume. Never expose mount targets or credentials in the UI.
+let readingMounts;
+function macProjectVolumes() {
+  if (readingMounts) return readingMounts;
+  readingMounts = new Promise(resolve => {
+    const timeout = setTimeout(() => resolve(null), 1500);
+    require('node:child_process').execFile('/sbin/mount', [], { timeout: 1500, encoding: 'utf8' }, (error, output) => {
+      clearTimeout(timeout);
+      readingMounts = undefined;
+      if (error) return resolve(null);
+      const volumes = new Map();
+      for (const line of output.split('\n')) {
+        const match = /^\/\/[^@\s]+@(?:127\.0\.0\.1|aglit-project-[a-f0-9]{16}\.localhost):\d+\/([a-zA-Z0-9._-]+) on (\/.*\/aglit-smb-[^/\s]+) \(smbfs\b/.exec(line);
+        if (match) volumes.set(match[2], match[1]);
+      }
+      resolve(volumes);
+    });
+  });
+  return readingMounts;
+}
+
 async function directory(target) {
   const parent = path.dirname(target);
   if (parent !== target) {
@@ -194,18 +218,26 @@ class ProjectShareRegistry {
     const registered = await Promise.all(keys.map(key => this.readRegisteredFolder(key, this.locations(key.employeeId, key.folderId))));
     const records = registered.filter(record => record.scope.ownerId === scope.ownerId &&
       record.scope.deviceId === scope.deviceId && record.scope.employeeId === scope.employeeId);
+    const volumes = process.platform === 'darwin' && records.some(record =>
+      record.folder.enabled && record.folder.role === 'follow' && this.usesProjectShare(record) &&
+      this.mounts.status(record).directory) ? await macProjectVolumes() : undefined;
     return records.map(record => {
       const location = this.locations(scope.employeeId,record.folder.id);
       const supported = this.usesProjectShare(record);
       const {directory, mountPoint, failure} = supported ? this.mounts.status(record) : {};
       const layoutError = this.layoutErrors.get(record.employeeId+'/'+record.folder.id);
-      const available = supported && (record.folder.role === 'share' || Boolean(directory));
+      const missingVolume = process.platform === 'darwin' && record.folder.role === 'follow' &&
+        directory && volumes?.get(directory) !== record.folder.account_group_id;
+      const available = supported && (record.folder.role === 'share' || Boolean(directory && !missingVolume));
       const blocked = layoutError || failure || !supported;
       // A follower's state directory contains registration data, not project files.
       const projectPath = directory || (!blocked && mountPoint) || record.folder.path || location.source;
       return {...record.folder, local_path:projectPath,
         status:!record.folder.enabled ? 'paused' : blocked ? 'blocked' : available ? 'current' : 'pending',
-        message:layoutError?.message || failure?.message || (!supported ? this.unavailable(record) : available ? '' : 'Open the project to connect its SMB share.'),
+        message:layoutError?.message || failure?.message || (!supported ? this.unavailable(record) :
+          missingVolume ? (volumes ? 'Project share disconnected. Waiting for the mount to return.' :
+            'Cannot confirm the project mount. Waiting for a fresh status.') :
+          available ? '' : 'Open the project to connect its SMB share.'),
         revision:'', last_synced_at:'', transferred_bytes:0,
         ...(failure?.challengeId ? {auth_challenge_id:failure.challengeId, console_url:failure.consoleUrl} : {})};
     });
