@@ -3,6 +3,7 @@ import { container } from 'tsyringe';
 import { PausedToolService } from '../api/src/runtime/desktop-approvals';
 import { desktopVmUpdateBlocked, reserveDesktopUpdate } from '../api/src/services/computers/vm';
 import path from 'node:path';
+import { taskSubmissionBusy } from '../api/src/services/task/task-submission-activity';
 import { activeFolderSyncTransfers } from '../api/src/services/devices/folder-sync-service';
 
 // Electron's require.main can name its internal `electron` bootstrap. Resolve
@@ -225,6 +226,8 @@ export function createComputerUseUpdateControl(deps: {
   // After the limit the restart proceeds and the request shows as
   // disconnected in its chat, where it can be rejected and asked again.
   const APPROVAL_UPDATE_HOLD_MS = 30 * 60_000;
+  const taskWait = 'task submissions to finish and stay quiet for 30 seconds';
+  const submitting = () => process.env.NODE_ENV !== 'development' && taskSubmissionBusy();
   const approvalWait = 'a live tool approval to be resolved';
   const approvalPending = () => container.resolve(PausedToolService).hasLiveToolApproval(APPROVAL_UPDATE_HOLD_MS);
   const logOverdueApprovals = () => {
@@ -240,10 +243,11 @@ export function createComputerUseUpdateControl(deps: {
     const syncing = activeFolderSyncTransfers(deps.profile);
     const restartOnUpdate = Boolean(deps.checkpointChats && deps.stopProviders);
     const waitingForApproval = restartOnUpdate && approvalPending();
-    const busy = waitingForApproval || desktopVmUpdateBlocked();
+    const taskBusy = restartOnUpdate && submitting();
+    const busy = waitingForApproval || taskBusy || desktopVmUpdateBlocked();
     const source = (process as any)[Symbol.for('aglit.native-source-router-handoff.v1')];
     return { supported: true, restartOnUpdate, busy, pid: deps.pid, activeProviderInvocations: drain.activeProviderInvocations,
-      ...(waitingForApproval ? { busyReason: approvalWait } : {}),
+      ...(waitingForApproval ? { busyReason: approvalWait } : taskBusy ? { busyReason: taskWait } : {}),
       activeWebRtcSessions: drain.activeWebRtcSessions, activeFolderSyncTransfers: syncing,
       ...(process.env.NODE_ENV === 'development' && source?.version === 1 && Object.isFrozen(source)
         ? { sourceApi: source.read() } : {}),
@@ -325,14 +329,15 @@ export function createComputerUseUpdateControl(deps: {
         // A boot may have begun while Pipeline was handing off. Reserve
         // before checkpointing chats, notifying peers or stopping providers.
         const waitingForApproval = approvalPending();
-        const releaseRestart = waitingForApproval ? null : reserveDesktopUpdate();
+        const taskBusy = submitting();
+        const releaseRestart = waitingForApproval || taskBusy ? null : reserveDesktopUpdate();
         if (!releaseRestart) {
           try { await pipelinePromotion?.resume(); }
           catch (error) {
             retirementHeld = true;
             return deferred(state, 'pipeline restoration after a deferred restart', error);
           } finally { pipelinePreparation = null; }
-          return deferred(state, waitingForApproval ? approvalWait : vmWait);
+          return deferred(state, waitingForApproval ? approvalWait : taskBusy ? taskWait : vmWait);
         }
         try {
           const checkpointStartedAt = performance.now();
@@ -376,6 +381,7 @@ export function createComputerUseUpdateControl(deps: {
               // Admission is now closed. Abort retirement before signalling any
               // provider if a tool paused during the remote announcement.
               if (approvalPending()) throw new Error('Restart waiting for ' + approvalWait);
+              if (submitting()) throw new Error('Restart waiting for ' + taskWait);
               logOverdueApprovals();
               checkpointChats();
             });

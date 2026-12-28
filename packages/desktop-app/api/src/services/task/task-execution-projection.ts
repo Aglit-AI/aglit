@@ -11,7 +11,7 @@ export function pausedRunSummary(
   if (transfer === 'completed') return 'This run stopped here after the handoff. Open the task to check the receiving computer.';
   if (transfer === 'committed') return 'Control moved to the receiving computer. Its start is still unconfirmed.';
   if (transfer === 'pending' || transfer === 'staged') return 'This run is paused while the handoff is pending.';
-  if (reason === 'reply') return 'Execution paused for a reply.';
+  if (reason === 'reply') return 'The agent replied with the task still open. Check the checklist and the latest message.';
   return reason?.trim() ? `Execution paused. ${reason.trim()}`.slice(0, 1200) : 'Execution paused.';
 }
 
