@@ -1,3 +1,4 @@
+import { TaskConcurrency } from '../components/tasks/TaskConcurrency';
 import { Dialog } from '../components/Dialog';
 import {
   isMobileNativeRuntimeView,
@@ -3794,6 +3795,18 @@ export const TasksPage = React.memo(function TasksPage({ active = true, showWork
               </div>
             </div>
           </div>
+          {shouldLoadTasks && <TaskConcurrency
+            key={JSON.stringify(employeeDirectory.sourceScope)}
+            source={employeeDirectory.sourceScope}
+            employees={taskEmployeeScopes}
+            save={async (row, updates) => {
+              await updateTaskMutation.mutateAsync({
+                taskId:row.task_id, deviceId:row.device_id, employeeId:row.employee_id,
+                updates,
+              });
+              await handleTasksChanged();
+            }}
+          />}
           <section className="relative min-h-0 min-w-0 max-w-full flex-1 overflow-hidden">
             {tasksView === 'board' && tasksLoading ? (
               <p role="status" className="px-4 py-8 text-center text-sm text-neutral-500">

@@ -26,6 +26,18 @@ async function slotClient(storage: FileStorageManager) {
   return createPublicApiClient({ baseUrl: getAppBaseUrl(), credentials: 'omit', headers: createBearerAuthHeaders(token) });
 }
 
+export async function resizeTaskGroup(storage: FileStorageManager, id: string, limit: number, employeeId?: string) {
+  const teamId = await requireConfiguredTeamId(storage);
+  const client = await slotClient(storage);
+  const result = await client.invoke('/companies/teams/:teamId/task-slots', {teamId, action:'resize',
+    ...(employeeId ? {employeeId, employeeConcurrencyId:id, employeeMaxConcurrency:limit}
+      : {teamConcurrencyId:id, teamMaxConcurrency:limit})}, {signal:AbortSignal.timeout(10000)});
+  if (await requireConfiguredTeamId(storage) !== teamId ||
+      (employeeId ? result.employeeMaxConcurrency : result.teamMaxConcurrency) !== limit)
+    throw Error('Could not confirm concurrency change');
+  return {action:'resize_group', success:true, id, employeeId, limit};
+}
+
 export async function listTaskGroups(storage: FileStorageManager, cursor?: string) {
   const teamId = await requireConfiguredTeamId(storage);
   const client = await slotClient(storage);
@@ -63,14 +75,14 @@ export async function configureTaskGroup(storage: FileStorageManager, input: Def
   for (const [id,limit] of [[teamConcurrencyId,teamMaxConcurrency],[employeeConcurrencyId,employeeMaxConcurrency]]) {
     if (id === undefined && limit === undefined) continue;
     if (typeof id !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$/.test(id) ||
-        (limit !== undefined && (typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 1 || limit > 256)))
-      throw Error('Each concurrency limit requires a matching ID and an integer from 1 to 256');
+        (limit !== undefined && (typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 1)))
+      throw Error('Each concurrency limit requires a matching ID and a positive safe integer');
   }
   if (employeeConcurrencyId && !employeeId) throw Error('Employee concurrency requires an assigned employee');
   const group = {teamConcurrencyId, employeeConcurrencyId, teamMaxConcurrency, employeeMaxConcurrency,
     concurrencyTeamId:await requireConfiguredTeamId(storage), concurrencyEmployeeId:employeeConcurrencyId ? employeeId : undefined};
   const result = await request(storage, group, {action:'configure'});
-  return {...group, teamMaxConcurrency:result.teamMaxConcurrency, employeeMaxConcurrency:result.employeeMaxConcurrency};
+  return {...group, teamMaxConcurrency:result.teamMaxConcurrency || undefined, employeeMaxConcurrency:result.employeeMaxConcurrency || undefined};
 }
 
 export function taskGroup(task: unknown): Group | undefined {

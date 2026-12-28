@@ -27,8 +27,9 @@ const options = {
   'chats-send':['employee','chat','message','file','request-id','source-session','provider','model','reasoning-effort','json'],
   'tasks-create':['employee','team-concurrency-id','team-max-concurrency','employee-concurrency-id','employee-max-concurrency','concurrency-id','concurrency-key','max-concurrency','name','message','file','status','source-session','json'],
   'tasks-send':['employee','message','file','source-session','json'],
-  'tasks-groups':['cursor','json'],
-  'tasks-list':['team-concurrency-id','employee-concurrency-id','concurrency-key','concurrency-id','employee','search','status','limit','cursor','json'], 'tasks-get':['employee','json'],
+  'tasks-groups':['cursor','employee','team-concurrency-id','employee-concurrency-id','team-max-concurrency','employee-max-concurrency','json'],
+  'tasks-assign':['employee','team-concurrency-id','employee-concurrency-id','clear-team-concurrency','clear-employee-concurrency','source-session','json'],
+  'tasks-list':['team-concurrency-id','employee-concurrency-id','concurrency-key','concurrency-id','employee','search','status','limit','cursor','json'], 'tasks-get':['employee','capacity','json'],
 };
 const id = (value, label) => {
   if (typeof value !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/.test(value)) throw Error('Provide an exact '+label+' ID.');
@@ -148,14 +149,26 @@ function validate(command, argument, values) {
     if (!values.chat || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,199}$/.test(values.chat) || values.chat === 'hidden')
       throw Error('Provide an exact existing chat ID.');
   }
-  if (command === 'tasks-create' || command === 'tasks-list') {
+  if (command === 'tasks-assign') {
+    id(argument,'task');
+    if (!['team','employee'].some(scope => values[scope+'-concurrency-id'] || values['clear-'+scope+'-concurrency']))
+      throw Error('Specify a concurrency ID or a clear option.');
+    for (const scope of ['team','employee'])
+      if (values[scope+'-concurrency-id'] && values['clear-'+scope+'-concurrency']) throw Error('Choose set or clear for each scope.');
+  }
+  if (command === 'tasks-groups') {
+    const team = values['team-concurrency-id'], personal = values['employee-concurrency-id'];
+    if (team && personal || Boolean(personal) !== Boolean(values.employee) || values.cursor && (team || personal))
+      throw Error('Select one group. Employee groups require --employee. Use --cursor only for listing all groups.');
+  }
+  if (['tasks-create','tasks-list','tasks-groups','tasks-assign'].includes(command)) {
     const ids = ['team-concurrency-id','concurrency-key','concurrency-id'].filter(key => values[key] !== undefined);
     if (ids.length > 1) throw Error('Use one team concurrency ID.');
     for (const [scope,group] of [['team',values[ids[0]]],['employee',values['employee-concurrency-id']]]) {
       if (group !== undefined && !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$/.test(group)) throw Error('Invalid concurrency ID.');
       const limit = values[scope+'-max-concurrency'] ?? (scope === 'team' ? values['max-concurrency'] : undefined);
-      if (limit !== undefined && (!group || !/^[1-9][0-9]{0,2}$/.test(limit) || Number(limit)>256))
-        throw Error('Provide the matching '+scope+' concurrency ID and an integer limit from 1 to 256.');
+      if (limit !== undefined && (!group || (!(command === 'tasks-groups' && limit === 'unlimited') && (!/^[1-9][0-9]*$/.test(limit) || !Number.isSafeInteger(Number(limit))))))
+        throw Error('Provide the matching '+scope+' concurrency ID and a positive safe integer limit.');
     }
     if (values['team-max-concurrency'] !== undefined && values['max-concurrency'] !== undefined)
       throw Error('Use one team concurrency limit.');
@@ -1028,17 +1041,63 @@ async function managementCommand(configPath, control, command, argument, values,
     if (saved.systemPrompt !== text) throw Error('Soul saved response differs from persisted readback.');
     return {success:true,employeeId:args.employee_id,characters:text.length};
   }
+  if (command === 'tasks-assign') {
+    const args = {action:'update',taskId:argument,...concurrencyFields(values),
+      ...(values['clear-team-concurrency'] ? {teamConcurrencyId:null} : {}),
+      ...(values['clear-employee-concurrency'] ? {employeeConcurrencyId:null} : {})};
+    if (target === employee) return call('p1_task',args,45);
+    await ensureSourceSession('CLI task concurrency assignment');
+    return call('p1_employee',{...args,employee_id:target},60);
+  }
   if (command === 'tasks-groups') {
+    const id = values['team-concurrency-id'] || values['employee-concurrency-id'];
+    const limit = values['team-max-concurrency'] ?? values['employee-max-concurrency'];
+    if (limit !== undefined) return call('p1_employee',{action:'resize_group',id,
+      ...(values.employee ? {owner:values.employee} : {}),limit:limit === 'unlimited' ? 0 : Number(limit)});
+    if (id) {
+      let cursor, group;
+      do {
+        const page = await call('p1_employee',{action:'list_tasks',groups_only:true,...(cursor ? {cursor} : {})});
+        if (!Array.isArray(page.groups)) throw Error('Update Aglit to list groups.');
+        group = page.groups.find(row => row.id === id && row.employeeId === values.employee);
+        cursor = page.next_cursor;
+      } while (!group && cursor);
+      if (!group) throw Error('Group not found.');
+      let queued = 0, partial = false;
+      cursor = undefined;
+      do {
+        const page = await call('p1_employee',{action:'list_tasks',...concurrencyFields(values),limit:100,
+          ...(values.employee ? {employee_id:values.employee} : {}),...(cursor ? {cursor} : {})});
+        queued += page.tasks.filter(row => row.run_state === 'paused' && row.run_reason?.startsWith('Waiting for concurrency capacity')).length;
+        partial ||= Boolean(page.partial || page.has_more && !page.next_cursor);
+        cursor = page.next_cursor;
+      } while (cursor);
+      return {groups:[{...group,queued}],partial};
+    }
     const result = await call('p1_employee',{action:'list_tasks',groups_only:true,...(values.cursor ? {cursor:values.cursor} : {})});
     if (!Array.isArray(result.groups)) throw Error('Update Aglit to list task concurrency groups.');
     return result;
   }
   if (['tasks-get','tasks-list'].includes(command)) {
     if (command === 'tasks-get') {
-      if (!values.employee || values.employee === employee) return call('p1_task',{action:'get',taskId:argument});
-      const found = await call('p1_employee',{action:'list_tasks',employee_id:values.employee,search:argument,read_task:true});
-      // Same top-level field as a local read; the list envelope stays for existing scripts.
-      return found.tasks?.length === 1 ? {...found,task:found.tasks[0].task_details || found.tasks[0]} : found;
+      const found = target === employee ? await call('p1_task',{action:'get',taskId:argument})
+        : await call('p1_employee',{action:'list_tasks',employee_id:target,search:argument,read_task:true});
+      const result = found.tasks?.length === 1 ? {...found,task:found.tasks[0].task_details || found.tasks[0]} : found;
+      if (!values.capacity || !result.task) return result;
+      const task = {...found.tasks?.[0],...result.task};
+      const groups = [];
+      let cursor;
+      if (task.teamConcurrencyId || task.employeeConcurrencyId) do {
+        const page = await call('p1_employee',{action:'list_tasks',groups_only:true,...(cursor ? {cursor} : {})});
+        if (!Array.isArray(page.groups)) throw Error('Update Aglit to inspect capacity.');
+        groups.push(...page.groups.filter(g => g.employeeId ?
+          g.employeeId === (task.concurrencyEmployeeId || target) && g.id === task.employeeConcurrencyId : g.id === task.teamConcurrencyId));
+        cursor=page.next_cursor;
+      } while (cursor);
+      const unknown = groups.length < Number(Boolean(task.teamConcurrencyId))+Number(Boolean(task.employeeConcurrencyId));
+      const effective = Math.min(...groups.map(g=>g.limit || Infinity));
+      return {...result,capacity:{groups,effective:unknown?'unknown':Number.isFinite(effective)?effective:'unlimited',
+        reason:task.run_reason || task.latestRunExecution?.reason || task.waitingReason}};
     }
     const filters = Object.fromEntries(['search','status','cursor'].filter(key => values[key] !== undefined).map(key => [key,values[key]]));
     if (values.limit !== undefined) filters.limit = Number(values.limit);
@@ -1098,15 +1157,21 @@ function format(command,value) {
       ...(row.guests ?? []).map(vm => '  '+[vm.environment,vm.name,vm.id,'on',row.device_id,'managed by',vm.managedBy,
         vm.sshAlias ? '(vm ssh '+clean(vm.sshAlias)+' --device '+clean(row.device_id)+')' : '(discovery only)'].map(clean).join(' ')),
     ])];
-  } else if (command === 'tasks-groups') lines = ['SCOPE\tID\tEMPLOYEE\tIN USE\tLIMIT',...(value.groups || []).map(row =>
-    [row.scope,row.id,row.employeeId || '-',row.inUse,row.limit].map(clean).join('\t')),
+  } else if (command === 'tasks-assign') lines = ['Updated assignment for '+clean(value.task?.ticketId || value.taskId || 'task')];
+  else if (command === 'tasks-groups' && value.action === 'resize_group') lines = [clean(value.id)+' limit '+(value.limit || 'unlimited')];
+  else if (command === 'tasks-groups') lines = ['SCOPE\tID\tEMPLOYEE\tIN USE\tLIMIT\tQUEUED',...(value.groups || []).map(row =>
+    [row.scope,row.id,row.employeeId || '-',row.inUse,row.limit || 'unlimited',row.queued === undefined ? '-' : row.queued+(value.partial ? ' (partial)' : '')].map(clean).join('\t')),
     ...(value.next_cursor ? ['Next cursor: '+value.next_cursor] : [])];
-  else if (command === 'tasks-list') lines = ['TASK\tSTATUS\tEMPLOYEE\tNAME',...(value.tasks || []).map(row =>
-    [row.ticketId || row.ticket_id || row.id || row.task_id,row.status,row.employee_name || row.employee_id || 'local',row.name].map(clean).join('\t'))];
+  else if (command === 'tasks-list') lines = ['TASK\tSTATUS\tEMPLOYEE\tNAME\tTEAM GROUP\tEMPLOYEE GROUP\tWAIT',...(value.tasks || []).map(row =>
+    [row.ticketId || row.ticket_id || row.id || row.task_id,row.status,row.employee_name || row.employee_id || 'local',row.name,row.teamConcurrencyId || '-',row.employeeConcurrencyId || '-',row.run_reason || row.latestRunExecution?.reason || '-'].map(clean).join('\t')),
+    ...(value.partial ? ['Partial task list. Check --json for unavailable owners. Update employees that reject concurrency filters.'] : [])];
   else if (command === 'tasks-get') {
     const task = value.task || value.tasks?.[0]?.task_details || value.tasks?.[0];
     lines = task ? ['Task: '+clean(task.ticketId || task.ticket_id || task.id || task.task_id), 'Name: '+clean(task.name),
-      'Status: '+clean(task.status),task.description ? 'Description: '+clean(task.description) : '',value.chatLink ? 'Chat: '+clean(value.chatLink) : ''].filter(Boolean)
+      'Status: '+clean(task.status),
+      ...(value.capacity ? ['Effective limit: '+value.capacity.effective,...value.capacity.groups.map(g=>
+        g.scope+' '+clean(g.id)+' '+g.inUse+' in use / '+(g.limit || 'unlimited')),clean(value.capacity.reason || '')] : []),
+      task.description ? 'Description: '+clean(task.description) : '',value.chatLink ? 'Chat: '+clean(value.chatLink) : ''].filter(Boolean)
       : ['Task unavailable.'];
   } else if (command === 'soul-set') lines = ['Saved soul for '+clean(value.employeeId)+' ('+value.characters+' characters).'];
   else if (command === 'tasks-create') lines = ['Task: '+clean(value.task?.ticketId || value.taskId),

@@ -429,7 +429,7 @@ export function assertEmployeeTaskArguments(
     list_pending_approvals: ['task_id', 'session_id', 'limit'],
     approve_pending_tool: ['task_id', 'session_id', 'tool_execution_id', 'reason'],
     reject_pending_tool: ['task_id', 'session_id', 'tool_execution_id', 'reason'],
-    update: ['taskId', 'name', 'description', 'status', 'priority', 'complexity', 'parentTaskId'],
+    update: ['taskId', 'teamConcurrencyId', 'employeeConcurrencyId', 'name', 'description', 'status', 'priority', 'complexity', 'parentTaskId'],
     resume: ['task_id', 'run_id'],
     pause_until: ['task_id', 'run_id', 'session_id', 'reason', 'condition', 'resource'],
     continue: [
@@ -531,6 +531,8 @@ export function assertEmployeeTaskArguments(
         args.complexity === undefined &&
         args.name === undefined &&
         args.description === undefined &&
+        args.teamConcurrencyId === undefined &&
+        args.employeeConcurrencyId === undefined &&
         args.parentTaskId === undefined))
   )
     throw new Error('Provide a valid task status or task update');

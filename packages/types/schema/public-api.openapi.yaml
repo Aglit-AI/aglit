@@ -1332,13 +1332,13 @@ paths:
               additionalProperties: false
               required: [action]
               properties:
-                action: { type: string, enum: [configure, claim, release, available, list] }
+                action: { type: string, enum: [configure, claim, release, available, list, resize] }
                 cursor: { type: string }
                 teamConcurrencyId: { type: string }
                 employeeConcurrencyId: { type: string }
                 employeeId: { type: string }
-                teamMaxConcurrency: { type: integer, minimum: 1, maximum: 256 }
-                employeeMaxConcurrency: { type: integer, minimum: 1, maximum: 256 }
+                teamMaxConcurrency: { type: integer, minimum: 0 }
+                employeeMaxConcurrency: { type: integer, minimum: 0 }
                 permit: { type: string, pattern: '^[a-f0-9]{64}$' }
       responses:
         '200':
