@@ -32,7 +32,18 @@ export class FolderSyncService {
   private keepMountedTimer?: ReturnType<typeof setInterval>;
   private keepMountedRunning = false;
   constructor(private readonly storage: FileStorageManager) {
-    this.mounts = new ProjectSmbMounts(storage.userDataPath, storage);
+    this.mounts = new ProjectSmbMounts(storage.userDataPath, storage, async binding => {
+      // A transport close is not permission to reopen a stale registration.
+      const timer = this.keepMountedTimer;
+      if (!timer) return;
+      const matches = (await this.engine.records()).filter(record => record.folder.enabled &&
+        this.mounts.supports(record) && this.mounts.binding(record) === binding);
+      if (matches.length !== 1) return;
+      const [record] = matches;
+      await this.authorize(record.scope);
+      if (timer !== this.keepMountedTimer || this.mounts.isOpen(record) || this.mounts.status(record).failure) return;
+      await this.mounts.open(record);
+    });
     this.drive = new AglitProjectDrive();
     this.engine = new ProjectShareRegistry({ profile: storage.userDataPath, root:this.drive.stateRoot, layout:this.drive, mounts:this.mounts,
       onChange: () => publishDeviceChange('folder-sync'),
