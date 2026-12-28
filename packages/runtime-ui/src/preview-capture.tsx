@@ -99,7 +99,7 @@ const queryClient = new QueryClient({
             data-preview-surface="notification"
             data-audited-response={typeof auditedBody === 'string' ? auditedBody : ''}
           >
-            <TimelineToolPreviewProvider>
+            <TimelineToolPreviewProvider value={{ captureFileSource: true }}>
               <FormattedToolRequestAndResponse
                 execution={execution}
                 showResponse={input.phase === 'response'}
