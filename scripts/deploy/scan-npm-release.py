@@ -70,6 +70,11 @@ MEMBER_COHORTS += tuple(members | {'package/src/setup-source.cjs'} for members i
 # The Apache-2.0 CLI ships its NOTICE next to LICENSE from this release on.
 MEMBER_COHORTS += tuple(members | {'package/NOTICE'} for members in MEMBER_COHORTS if 'package/LICENSE' in members)
 
+# The reviewed queue and destination receipt modules ship together.
+MEMBER_COHORTS += tuple(members | {'package/src/task-placement.cjs', 'package/src/queue-import.cjs',
+                                  'package/src/chat-receipts.cjs'} for members in MEMBER_COHORTS
+                        if 'package/src/wait-reconnect.cjs' in members and 'package/NOTICE' in members)
+
 
 def identity(value):
     return (value.st_dev, value.st_ino, value.st_size, value.st_mtime_ns,

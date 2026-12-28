@@ -30,7 +30,7 @@ import https from 'node:https';
 import { delimiter as pathDelimiter, dirname, join } from 'node:path';
 import { fileURLToPath, URL } from 'node:url';
 import { homedir } from 'node:os';
-import { selectAccountIndex, accountRetryAt, accountAffinity } from '@aglit-ai/runtime-api/provider/account-pool';
+import { createPoolLoad, selectAccountIndex, accountRetryAt, accountAffinity } from '@aglit-ai/runtime-api/provider/account-pool';
 import type { OAuthProxyProvider, startOAuthProxyLibrary } from './oauth-proxy-library.js';
 import {
   buildNativeBrowserDispatch, isNativeBrowserNamespace, NATIVE_BROWSER_IDENTITY_PATH,
@@ -1925,7 +1925,7 @@ const handleGrokBackendProxyRequest = async (
     if (!teamPool) attemptMetrics.codexHome = activeHome;
     attemptMetrics.upstreamAttempts += 1;
     const now = Date.now();
-    const homeFailure = activeCodexHomeFailure(runtimeState, homes, activeHome, now);
+    const homeFailure = activeCodexHomeFailure(runtimeState, homes, activeHome, now, true);
     if (homeFailure) {
       lastError = `Grok home ${activeHome} is temporarily unavailable.`;
       continue;
@@ -2358,6 +2358,18 @@ const selectNextCodexHomeIndexForPool = (
   return selected;
 };
 
+const poolLoads = new WeakMap<RuntimeState, Map<string, ReturnType<typeof createPoolLoad>>>();
+function codexLoad(state: RuntimeState, poolId: string) {
+  let pools = poolLoads.get(state);
+  if (!pools) poolLoads.set(state, pools = new Map());
+  let load = pools.get(poolId);
+  if (!load) {
+    if (pools.size >= 256) pools.delete(pools.keys().next().value!);
+    pools.set(poolId, load = createPoolLoad());
+  }
+  return load;
+}
+
 const stickyHomeKey = (poolId: string, affinityKey: string): string => `${poolId}\n${affinityKey}`;
 
 const stickHomeAssignment = (
@@ -2407,8 +2419,11 @@ const selectCodexHomeIndexForRequest = (
   }
   const digest = createHash('sha256').update(`${poolId}\n${affinityKey}`).digest();
   const hash = digest.readUInt32BE(0);
+  const load = identities ? undefined : codexLoad(state, poolId);
   const selected = selectAccountIndex({ count: homes.length, hash, available: isAvailable,
+    load: load?.rank(affinityKey, now),
     chatKey: affinityKey, identity: index => identities?.get(homes[index]) ?? homes[index] });
+  if (selected >= 0) load?.reserve(affinityKey, homes[selected], now);
   return selected < 0 ? hash % homes.length : selected;
 };
 
@@ -2502,11 +2517,13 @@ const activeCodexHomeFailure = (
   state: RuntimeState,
   homes: string[],
   codexHome: string,
-  now: number
+  now: number,
+  retryIfAllCooling = false
 ): CodexHomeFailure | undefined => {
   const failure = state.codexHomeFailures.get(codexHome);
   if (!failure || failure.retryAfterMs <= now) return undefined;
-  if (failure.kind !== 'quota_exhausted') return failure;
+  // Exhausting the pool does not shorten a provider's Retry-After window.
+  if (!retryIfAllCooling || failure.kind !== 'quota_exhausted') return failure;
   return homes.some(other => other !== codexHome &&
     (state.codexHomeFailures.get(other)?.retryAfterMs ?? 0) <= now) ? failure : undefined;
 };
@@ -4367,6 +4384,7 @@ const handleCodexBackendProxyRequest = async (
     if (upstream.status < 400) {
       setActiveCodexHomeIndexForPool(runtimeState, pool.poolId, activeIndex);
       clearCodexHomeFailure(runtimeState, activeHome);
+      codexLoad(runtimeState, pool.poolId).accepted(affinityKey, activeHome, Date.now());
       stickHomeAssignment(runtimeState, pool.poolId, affinityKey, activeIndex, codexHomes);
       stickProviderAssignment(runtimeState, affinityKey, 'codex');
       attemptMetrics.fallbackProvider = attemptMetrics.fallbackProvider || 'codex';
@@ -4707,6 +4725,7 @@ const handleNativeCodexBackendRelayRequest = async (
 
     if (upstream.status < 400) {
       clearCodexHomeFailure(runtimeState, auth.codexHome);
+      codexLoad(runtimeState, pool.poolId).accepted(affinityKey, auth.codexHome, Date.now());
       const successIndex = pool.homes.indexOf(auth.codexHome);
       stickHomeAssignment(
         runtimeState,
