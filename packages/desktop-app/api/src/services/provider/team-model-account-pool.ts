@@ -115,8 +115,10 @@ function loginIdentity(connectionId: string, route: string) {
 }
 
 const policies = new Map<string, ReturnType<typeof createModelAccountPoolPolicyState>>();
-function poolPolicy(owner: Owner, id: string) {
-  const scope = JSON.stringify([owner.ownerId, owner.sessionId, id]);
+// Each router prunes missing members on read. A Responses-only snapshot must
+// never evict Claude login cooldowns or vice versa.
+function poolPolicy(owner: Owner, id: string, protocol: ReturnType<typeof requestProtocol>) {
+  const scope = JSON.stringify([owner.ownerId, owner.sessionId, id, protocol]);
   const policy = policies.get(scope) ?? createModelAccountPoolPolicyState();
   if (!policies.has(scope) && policies.size >= 128) policies.delete(policies.keys().next().value!);
   policies.set(scope, policy);
@@ -147,8 +149,11 @@ async function projectedTeamPool(storage: FileStorageManager, owner: Owner, devi
   const localIds = approved?.teamId === teamId ? projectionPolicy!.accounts
     .filter(ref => ref.deviceId === deviceId).map(ref => ref.connectionId) : [];
   const own = localIds.length ? await local(localIds) : [];
+  // Claude Code logins stay on their hosts. A partial credential projection
+  // cannot advertise the Claude harness or discover the other login hosts.
+  // Resolve Claude through the full, protocol-aware membership below.
   const accounts = [
-    ...own.filter(account => localIds.includes(account.id)).flatMap(account => {
+    ...own.filter(account => localIds.includes(account.id) && poolMemberProtocol(account.id) === 'responses').flatMap(account => {
       if (!account.available || account.shareable === false) { note?.('pool-member-unavailable', deviceId + '/' + account.id); return []; }
       if ((account.expiresAt ?? Infinity) <= Date.now()) { note?.('pool-member-expired', deviceId + '/' + account.id); return []; }
       return [{ id: account.id, key: JSON.stringify([deviceId, account.id]), models: account.models,
@@ -178,6 +183,8 @@ async function projectedTeamPool(storage: FileStorageManager, owner: Owner, devi
     catalog.set(model.id, model);
   }
   for (const conflict of conflicts) catalog.delete(conflict);
+  if ((!requestedModel || catalog.get(requestedModel)?.provider === 'claude') &&
+      projectionPolicy?.accounts.some(ref => poolMemberProtocol(ref.connectionId) === 'anthropic-messages')) return;
   if (!catalog.size || catalog.size > 512 || accounts.length > 128 || (requestedModel && !catalog.has(requestedModel))) {
     note?.(catalog.size > 512 || accounts.length > 128 ? 'projection-catalog-limit' : conflicts.has(requestedModel)
       ? 'projection-model-provider-conflict' : catalog.size ? 'projection-model-missing' : 'projection-catalog-empty');
@@ -185,13 +192,13 @@ async function projectedTeamPool(storage: FileStorageManager, owner: Owner, devi
   }
   await assertOwner();
   const byKey = new Map(accounts.map(account => [account.key, account]));
-  const policyState = poolPolicy(owner, id);
+
   return {
     id, name: 'Model Account Pool', kind: 'local', available: true, models: [...catalog.values()],
     async dispatch(request, signal) {
-      if (!catalog.has(request.model) || deviceId !== getLocalSessionDeviceId()) throw Error('Model Account Pool model unavailable');
+      if (requestProtocol(request) !== 'responses' || !catalog.has(request.model) || deviceId !== getLocalSessionDeviceId()) throw Error('Model Account Pool model unavailable');
       const router = createModelAccountPool({
-        ownerId: owner.ownerId, poolId: id, signal, assertOwner, policyState,
+        ownerId: owner.ownerId, poolId: id, signal, assertOwner, policyState: poolPolicy(owner, id, 'responses'), balanceResponses: true,
         readAccounts: async () => accounts.map(account => ({ ownerId: owner.ownerId, id: account.key,
           accountIdentity: loginIdentity(account.id, account.key),
           revision: account.revision, available: true, expiresAt: account.expiresAt, models: account.models.map(model => model.id) })),
@@ -574,7 +581,6 @@ async function resolveTeamPoolConnection(deps: TeamPoolConnectionDependencies, n
   const claudeCodeModels: string[] = [...new Set(([...accounts.values()] as PoolMember[]).filter(account => account.protocol === 'anthropic-messages' &&
     account.available && (account.expiresAt ?? Infinity) > Date.now()).flatMap(account => account.models.map((model: { id: string }) => model.id)))]
     .filter(model => catalog.has(model));
-  const policy = poolPolicy(owner, id);
   return {
     id, name: 'Model Account Pool', kind: 'local', available: models.length > 0 && models.length <= 512,
     models: models.length <= 512 ? models : [],
@@ -620,7 +626,7 @@ async function resolveTeamPoolConnection(deps: TeamPoolConnectionDependencies, n
       const cancellation = new AbortController();
       const combined = AbortSignal.any([signal, cancellation.signal]);
       const router = createModelAccountPool({
-        ownerId: owner.ownerId, poolId: id, signal: combined, assertOwner, policyState: policy,
+        ownerId: owner.ownerId, poolId: id, signal: combined, assertOwner, policyState: poolPolicy(owner, id, protocol), balanceResponses: protocol === 'responses',
         readAccounts: async () => (await readPool(true)).accounts.flatMap(ref => {
           const account = accounts.get(refKey(ref));
           return account && (account as PoolMember).protocol === protocol ? [{ ownerId: owner.ownerId, id: account.key, revision: account.revision,

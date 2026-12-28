@@ -147,11 +147,13 @@ const writeSessionConfigFileUnlocked = async (
   // Only the first fenced creation may draw a seed. Preserve even its absence
   // for legacy conversations, including config replacements and resumes.
   let poolChatSeed: unknown;
+  let poolChatPolicy: unknown;
   try {
     const raw = await fs.promises.readFile(configPath, 'utf-8');
     const { value: currentConfig } = parseSessionConfigPayload<Record<string, unknown>>(raw);
     squadCreationScope = currentConfig?.squadCreationScope;
     poolChatSeed = currentConfig?.poolChatSeed;
+    poolChatPolicy = currentConfig?.poolChatPolicy;
     if (currentConfig) {
       durableLinkage = Object.fromEntries(
         [...DURABLE_SESSION_LINK_FIELDS, ...DURABLE_SESSION_TITLE_FIELDS,
@@ -181,10 +183,11 @@ const writeSessionConfigFileUnlocked = async (
     }
     squadCreationScope = initialSquadScope;
     poolChatSeed = randomUUID();
+    poolChatPolicy = 'recent-load-v1';
   }
   const { workspaceId: _retiredWorkspaceId, squadCreationScope: _incomingSquadScope, ...sessionConfig } = config;
   const payload = JSON.stringify(
-    { deviceId: getLocalSessionDeviceId(), ...durableLinkage, ...sessionConfig, ...protectedTitle, squadCreationScope, poolChatSeed },
+    { deviceId: getLocalSessionDeviceId(), ...durableLinkage, ...sessionConfig, ...protectedTitle, squadCreationScope, poolChatSeed, poolChatPolicy },
     null,
     2
   );
