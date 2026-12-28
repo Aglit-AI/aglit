@@ -147,12 +147,12 @@ export class EmployeeTool extends BaseTool {
     }
     if (args.action === 'resize_group') {
       if (!validateGeneratedToolInput('p1_employee', args).ok || !context?.employeeId ||
-          context.employeeTaskDelegation || !Number.isSafeInteger(args.limit) ||
+          context.employeeTaskDelegation || (args.limit !== undefined && !Number.isSafeInteger(args.limit)) ||
           (await container.resolve(EmployeeManagementService).getInstalledEmployee()).id !== context.employeeId)
         return this.createErrorResult('Original enrolled computer and valid group settings required');
       const {resizeTaskGroup} = await import('../../../../task/task-slots');
       return this.createSuccessResult(await resizeTaskGroup(container.resolve(FileStorageManager),
-        args.id as string, args.limit as number, args.owner as string | undefined));
+        args.id as string, args.limit as number | undefined, args.owner as string | undefined));
     }
     if (args.action === 'team_task_ids') {
       if (!validateGeneratedToolInput('p1_employee', args).ok ||
