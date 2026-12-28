@@ -146,8 +146,9 @@ async function mountProject(args, port, share, user, secretFile, reuseDirectory)
     if (worker.groupId !== share) throw Error('Unexpected project share');
     await clearStaleProjectMounts(directory, share, user);
     await fs.mkdir(directory, { recursive: true, mode: 0o700 });
-    await sealMountPoint(directory, false);
-    await setAsideStrandedWrites(directory);
+    // The SSH handshake can take minutes. Never expose a writable local
+    // directory to project clients while waiting for the authenticated forward.
+    await sealMountPoint(directory, true);
   } else {
     directory = await fs.mkdtemp(path.join(os.tmpdir(), 'aglit-smb-'));
   }
@@ -184,6 +185,11 @@ async function mountProject(args, port, share, user, secretFile, reuseDirectory)
       // name (*.localhost resolves to 127.0.0.1, as on Windows) keeps every mount's session its own.
       const host = 'aglit-project-' + require('node:crypto').randomBytes(8).toString('hex') + '.localhost';
       const target = '//' + encodeURIComponent(user) + '@' + host + ':' + port + '/' + encodeURIComponent(share);
+      if (reuseDirectory) {
+        // Keep the seal through the directory scan. Nonempty directories are
+        // moved aside by setAsideStrandedWrites before a new one is created.
+        if (!await setAsideStrandedWrites(directory)) await sealMountPoint(directory, false);
+      }
       if (password) {
         mount = spawn('/usr/bin/expect', ['-f', path.join(__dirname, 'smb-project-login.exp'), target, directory],
           { stdio: ['pipe', 'inherit', 'pipe'] });
@@ -226,6 +232,7 @@ async function mountProject(args, port, share, user, secretFile, reuseDirectory)
         const detail = mountError.trim().split('\n').pop().replace(/\/\/\S*@\S*/g, '<share>').slice(0, 160);
         const error = Error('macOS could not mount the encrypted SMB share' + (detail ? ': ' + detail : ''));
         if (!forwardUp() || ++failures >= SAME_TUNNEL_MOUNTS) throw error;
+        if (reuseDirectory) await sealMountPoint(directory, true);
         process.stderr.write(error.message + '; retrying over the same tunnel\n');
         await delay(2000 * 2 ** (failures - 1));
         if (!forwardUp()) throw error;
@@ -264,8 +271,11 @@ async function mountProject(args, port, share, user, secretFile, reuseDirectory)
       await sealMountPoint(directory, true).catch(() => undefined);
       await delay(2000 * 2 ** (failures - 1));
       if (!forwardUp()) break;
-      await sealMountPoint(directory, false);
-      await setAsideStrandedWrites(directory);
+      // The next login unseals the directory after checking for local files.
+      if (!reuseDirectory) {
+        await sealMountPoint(directory, false);
+        await setAsideStrandedWrites(directory);
+      }
     }
   } finally {
     try {
