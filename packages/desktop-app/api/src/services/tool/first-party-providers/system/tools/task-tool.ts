@@ -1,3 +1,4 @@
+import { withTaskSubmission } from '../../../../task/task-submission-activity';
 import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import type { CustomerGuestConsolePrincipal } from '../../../../sdk/customer-guest-console-principal';
 import { readModelUsage, readTaskListCardFacts, readTaskListModelUsage } from '../../../../task/task-session-lifecycle';
@@ -955,11 +956,11 @@ export class TaskTool extends BaseTool {
             'Task progress must pass the authenticated manager boundary'
           );
         case 'create':
-          return await this.createTask(scopedArgs, context?.metadata?.enrolledEmployeeTaskCreate === true,
+          return await withTaskSubmission(() => this.createTask(scopedArgs, context?.metadata?.enrolledEmployeeTaskCreate === true,
             context?.metadata?.enrolledEmployeeTaskCreate === true
               ? context.metadata.enrolledEmployeeTaskAudience as TaskCreationAudience | undefined : undefined,
             context?.metadata?.enrolledEmployeeTaskCreate === true
-              ? context.metadata.enrolledEmployeeTaskProject as ReassignmentProject | undefined : undefined);
+              ? context.metadata.enrolledEmployeeTaskProject as ReassignmentProject | undefined : undefined));
         case 'create_ephemeral_browser_link_task':
           return await this.createEphemeralBrowserLinkTask(scopedArgs);
         case 'create_ephemeral_native_link_task':
@@ -976,7 +977,7 @@ export class TaskTool extends BaseTool {
           return await this.cloneTask(scopedArgs);
         case 'continue':
           return await this.withMessagePresentation(
-            await this.continueTask(scopedArgs, context),
+            await withTaskSubmission(() => this.continueTask(scopedArgs, context)),
             scopedArgs,
             context
           );
