@@ -208,6 +208,11 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
       throw Error('Current team access to this computer is required.');
     await assertOwner();
     const read = await readProjectSurface(selected);
+    // Surface lookup can outlive a Windows mapping. Never advertise a retired UNC.
+    if (process.platform === 'win32' && record.folder.role === 'follow' &&
+        sync.mounts.status(record).directory !== selected) {
+      throw Error('Project share reconnected during open. Reopen the registered project.');
+    }
     // A localhost page runs on the source computer, not on one that only mounts its files.
     const surface = read?.local && record.folder.role !== 'share' ? null : read;
     return {action, success:true, selected, project_id:args.project_id, project_name:record.folder.name, projects:[selected],
