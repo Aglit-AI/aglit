@@ -1252,7 +1252,13 @@ commands.
 ```sh
 aglit tasks create --employee EMPLOYEE_ID --name "Review the release" --file task.md
 aglit tasks list --employee EMPLOYEE_ID --status active --limit 20 --json
-aglit tasks get TASK_ID --employee EMPLOYEE_ID --json
+aglit tasks get TASK_ID --employee EMPLOYEE_ID --capacity --json
+aglit tasks groups --team-concurrency-id world-artists
+aglit tasks groups --team-concurrency-id world-artists --team-max-concurrency 120
+aglit tasks groups --employee EMPLOYEE_ID --employee-concurrency-id buildings --employee-max-concurrency 12
+aglit tasks groups --employee EMPLOYEE_ID --employee-concurrency-id buildings --employee-max-concurrency unlimited
+aglit tasks assign TASK_ID --employee EMPLOYEE_ID --team-concurrency-id world-artists --employee-concurrency-id buildings
+aglit tasks assign TASK_ID --employee EMPLOYEE_ID --clear-team-concurrency --clear-employee-concurrency
 ```
 
 Tasks default to this computer. Create a draft with `--name` and one of
@@ -1273,7 +1279,13 @@ aglit tasks list --employee EMPLOYEE_ID --employee-concurrency-id buildings --js
 aglit tasks list --team-concurrency-id world-artists --employee-concurrency-id buildings --json
 ```
 
-A new group defaults to one slot. Set its limit (1–256) on first use. Subsequent creates can omit the limit or repeat it. A conflicting limit is rejected. IDs are case-sensitive. Use `tasks groups` to see configured limits and occupied slots, including groups that are currently idle. Pass `--cursor` for the next page. Filtered task lists search authorized employees unless `--employee` is supplied. Both filters together return the intersection. Check `partial` and `unavailable_owners` in JSON when employees are offline.
+Before resizing a group, use `tasks groups --json` to verify its exact ID, scope and employee. A new ID creates a new group. For a team ceiling of 120 across ten employees, a limit of 12 on each employee's existing group allows all 120 slots to be used if each employee has enough eligible work. Repeat the employee command for each intended owner. The `unlimited` example is an alternative to a numeric limit.
+
+New groups are unlimited unless given a positive integer limit. Existing caps, including one slot, stay in force. Team administrators can use `tasks groups` with a matching maximum to set or change one group at a time. Use `unlimited` to remove the cap (represented as zero in group JSON). Lowering a limit preserves running work. Raising or clearing it lets eligible work resume on scheduler checks. Independent holds and provider restrictions still apply.
+
+Open **Tasks → Concurrency** to choose a group, inspect tasks and change limits. Use **Save assignment** to update a task. Clearing an assignment removes only that task from the group for future admissions. Existing runs retain their reservations. To inspect the effective limit and both sources from the CLI, use `tasks get TASK_ID --capacity`. Select one group with `tasks groups` to count queued tasks across authorized pages. Incomplete results are marked partial. Update older employees that reject group filters.
+
+Subsequent creates can omit the limit or repeat it. A conflicting limit is rejected. IDs are case-sensitive. Use `tasks groups` to see configured limits and occupied slots, including groups that are currently idle. Pass `--cursor` for the next page. Filtered task lists search authorized employees unless `--employee` is supplied. Both filters together return the intersection. Check `partial` and `unavailable_owners` in JSON when employees are offline.
 
 A task can show `status: active` while its run shows `run_state: paused` with a capacity reason. The scheduler resumes it automatically. Avoid submitting a second copy. Group IDs control parallelism and do not deduplicate tasks or choose an assignee.
 

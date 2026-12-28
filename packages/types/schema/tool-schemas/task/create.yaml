@@ -87,8 +87,7 @@ $defs:
       teamMaxConcurrency:
         type: integer
         minimum: 1
-        maximum: 256
-        description: Group limit. Defaults to one for a new ID and inherits the existing limit otherwise.
+        description: Optional initial limit. New groups are unlimited when omitted. Existing limits are inherited.
       employeeConcurrencyId:
         type: string
         pattern: '^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$'
@@ -96,8 +95,7 @@ $defs:
       employeeMaxConcurrency:
         type: integer
         minimum: 1
-        maximum: 256
-        description: Group limit. Defaults to one for a new ID and inherits the existing limit otherwise.
+        description: Optional initial limit. New groups are unlimited when omitted. Existing limits are inherited.
       parentTaskId:
         type: string
         description: Optional parent task/session ticket id or task id. Set this when creating a subtask for a larger user request so delegated work stays grouped on the Tasks page.

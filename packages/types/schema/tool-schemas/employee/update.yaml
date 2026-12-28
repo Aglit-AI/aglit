@@ -11,6 +11,8 @@ $defs:
       employee_id:
         type: string
         minLength: 1
+      teamConcurrencyId: { type: [string, 'null'], pattern: '^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$', description: Set the team group or clear with null. }
+      employeeConcurrencyId: { type: [string, 'null'], pattern: '^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$', description: Set the employee group or clear with null. }
       taskId:
         type: string
       name:

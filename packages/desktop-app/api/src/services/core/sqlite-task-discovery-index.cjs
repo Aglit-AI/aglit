@@ -298,9 +298,13 @@ module.exports = function createTaskDiscoveryIndex(database, { readOnly = false 
       throw new Error('Ambiguous canonical ticket; use an exact task ID');
     const page = rows.slice(0, built.limit);
     const last = page.at(-1);
+    // Read both actual assignments for the authorized page, including unfiltered discovery.
+    const assignments = database.prepare(`SELECT ${groupFields.map(field => groupValue(field)+' AS '+field).join(',')}
+      FROM storage_entries WHERE namespace='tasks' AND key=? AND deleted=0`);
     return {
       tasks: page.map(row => {
         const run = latestRun?.get(row.task_id);
+        const ids = assignments.get('task:' + row.task_id) || {};
         const liveState = run && ['running', 'starting'].includes(run.state);
         const active = Boolean(
           liveState && run.owner_id && Number(run.lease_expires_at) > Date.now()
@@ -316,14 +320,14 @@ module.exports = function createTaskDiscoveryIndex(database, { readOnly = false 
           const task = source ? JSON.parse(source.value) : null;
           if (task && task.sequence?.tool?.config?.employeeId === request.employeeId)
             details = Object.fromEntries(
-              ['id', 'ticketId', 'name', 'description', 'status', 'kind', 'parentTaskId']
+              ['id', 'ticketId', 'name', 'description', 'status', 'kind', 'parentTaskId', ...groupFields]
                 .filter(key => typeof task[key] === 'string')
                 .map(key => [key, task[key].slice(0, 20000)])
             );
         }
         return {
           ...row,
-          ...Object.fromEntries(groupFields.filter(field => request.query?.[field]).map(field => [field,request.query[field]])),
+          ...Object.fromEntries(groupFields.filter(field => typeof ids[field] === 'string').map(field => [field,ids[field]])),
           run_id: run?.id ?? null,
           run_state: unavailable ? (run ? 'unavailable' : null) : run.state,
           run_is_active: active,

@@ -3963,10 +3963,27 @@ export class TaskService {
     const explicitCompletion = options?.explicitCompletion &&
       (updates.status === 'completed' || requestedResolution === 'completed');
     const previousCompletion = existing.status === 'completed' ? existing.humanCompletedAt : undefined;
-    // A generic edit cannot move a running task or change the group's shared limit.
+    // Existing permits remain attached to the admitted run. Only future admissions use edits.
     const editable = {...updates} as Record<string, unknown>;
     for (const key of ['teamConcurrencyId','teamMaxConcurrency','employeeConcurrencyId','employeeMaxConcurrency','concurrencyTeamId','concurrencyEmployeeId'])
       delete editable[key];
+    if (updateRecord.teamConcurrencyId !== undefined || updateRecord.employeeConcurrencyId !== undefined) {
+      if (existing.delegatedExecution?.role === 'manager') throw Error('Edit the employee execution task');
+      const current = existing as Task & Parameters<typeof configureTaskGroup>[1];
+      const assignment = (key: 'teamConcurrencyId' | 'employeeConcurrencyId') => {
+        const value = updateRecord[key];
+        if (value === undefined) return current[key];
+        if (value === null) return undefined;
+        if (typeof value !== 'string') throw Error('Invalid concurrency ID');
+        return value;
+      };
+      const next = await configureTaskGroup(this.storageManager, {
+        teamConcurrencyId:assignment('teamConcurrencyId'), employeeConcurrencyId:assignment('employeeConcurrencyId')
+      }, getTaskDefinitionEmployeeId(existing));
+      Object.assign(editable, {teamConcurrencyId:undefined, employeeConcurrencyId:undefined,
+        teamMaxConcurrency:undefined, employeeMaxConcurrency:undefined,
+        concurrencyTeamId:undefined, concurrencyEmployeeId:undefined}, next);
+    }
     const mergedWithoutTicket: Task = {
       ...existing,
       ...editable,

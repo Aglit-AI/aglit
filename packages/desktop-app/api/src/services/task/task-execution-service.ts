@@ -1733,6 +1733,7 @@ export class TaskExecutionService {
   private pausedWaitSnapshot: DurableTaskRun[] | null = null;
   private readonly userReplyWatches = new DurableUserReplyWatches(() => this.scheduler.requestPass());
   private pausedWaitRevision = 0;
+  private pausedWaitRefreshAt = 0;
   private unsubscribePausedWaitChanges: (() => void) | null = null;
   private taskTruthMaintenanceInFlight: Promise<void> | null = null;
   private taskProgressInFlight: Promise<void> | null = null;
@@ -1905,6 +1906,10 @@ export class TaskExecutionService {
     if (ownerId !== this.leaseOwnerId ||
         !(await this.tryOwnSchedulerLease('Claim', { runRecovery: false }))) return null;
     const group = taskGroup(task);
+    if (task) {
+      const latest = await this.taskService.getTaskForExecution(task.id);
+      if (!latest || !isDeepStrictEqual(group, taskGroup(latest))) return null;
+    }
     if (!group) return this.durableRuntime.claim(runId, ownerId, leaseMs);
     return this.taskSlots().claim(group, runId, async () => {
       if (!(await this.tryOwnSchedulerLease('Claim', {runRecovery: false}))) return null;
@@ -5123,13 +5128,11 @@ export class TaskExecutionService {
     const beforeFirstClaim = run.attempt === 0 && run.startedAt === null && run.finishedAt === null &&
       run.ownerId === null && run.providerPid === null && run.leaseExpiresAt === null;
     const firstGroupWait = beforeFirstClaim && expectedWait?.waitCondition?.type === 'concurrency_available';
-    const resumeGroup = firstGroupWait ? taskGroup(task) : undefined;
     if (firstGroupWait && (task.status !== 'active' || isTaskSchedulingDisabled(task) ||
         // A first admission wait can predate the task chat projection.
         // Only accept the exact generated session of this durable run in that case.
         !run.sessionId || (task.chatSessionId ?? `task-${task.id}-${run.id}`) !== run.sessionId ||
-        !isDeepStrictEqual(task.waitingCondition, run.waitCondition) ||
-        !resumeGroup || groupKey(resumeGroup) !== run.waitCondition?.concurrencyId)) return null;
+        !isDeepStrictEqual(task.waitingCondition, run.waitCondition))) return null;
     const firstResourceWait = beforeFirstClaim && expectedWait?.waitCondition?.type === 'resource_available';
     if (firstResourceWait && (
       task.status !== 'active' || isTaskSchedulingDisabled(task) ||
@@ -5149,6 +5152,9 @@ export class TaskExecutionService {
     )) return null;
     if (run.state === 'paused' && run.sessionId) {
       await pruneReusedInMemoryProviderPidsForSession(run.sessionId);
+      if (expectedWait && (wasSessionUserCancelled(run.sessionId) ||
+          getResidentProviderInvocations().some(owner => owner.sessionId === run.sessionId &&
+            (owner.hasPendingApproval || owner.pausedByUser)))) return null;
       // A Codex process stays resident after its turn completes, stopped and awaiting the next
       // message, and never exits by itself. That idle resident takes the resumed turn; only a
       // provider still running a turn blocks resume (otherwise a paused task never resumes).
@@ -6347,36 +6353,54 @@ export class TaskExecutionService {
         appendRepeatedTaskSchedulerDebugLog('paused_waits.watch_failed', {
           error: error instanceof Error ? error.message : String(error),
         });
-        return;
+        // A failed subscription must not disable the indexed fallback below.
       }
     }
     const revision = this.pausedWaitRevision;
-    const pausedRuns = this.pausedWaitSnapshot ?? await this.durableRuntime.listPausedWaits();
+    // A missed namespace notification must not leave an empty snapshot cached
+    // indefinitely. Do not move this deadline on cache hits.
+    const refresh = !this.pausedWaitSnapshot || Date.now() >= this.pausedWaitRefreshAt;
+    const pausedRuns = refresh ? await this.durableRuntime.listPausedWaits() : this.pausedWaitSnapshot!;
     if (this.disposed) return;
     if (revision !== this.pausedWaitRevision) {
       this.scheduler.requestPass();
       return;
     }
     if (this.pausedWaitSnapshot !== pausedRuns) this.userReplyWatches.reconcile(pausedRuns);
+    if (refresh) this.pausedWaitRefreshAt = Date.now() + 15_000;
     this.pausedWaitSnapshot = pausedRuns;
     const residentSessions = new Set(
-      getResidentProviderInvocations().map(invocation => invocation.sessionId)
+      getResidentProviderInvocations()
+        // An idle Codex process stays open for the next turn. Match the
+        // final admission check in resumeTaskRun, retaining explicit holds.
+        .filter(owner => owner.status !== 'stopped' || owner.awaitingUserMessage !== true ||
+          owner.hasPendingApproval || owner.pausedByUser)
+        .map(owner => owner.sessionId)
     );
     // Launch below is asynchronous. Give the first eligible waiter in priority
     // and enqueue order a chance to claim its lease before waking a competitor.
     const resumedResources = new Set<string>();
     const checkedGroups = new Set<string>();
     for (const run of pausedRuns) {
-      // The wait snapshot is priority ordered. Once a group is known to be
-      // full, skip its remaining rows without per-task storage or network I/O.
-      if (run.waitCondition?.type === 'concurrency_available' &&
+      // Recheck edited assignments during the periodic sweep. Between sweeps
+      // skip redundant reads for the same group in a large backlog.
+      if (!refresh && run.waitCondition?.type === 'concurrency_available' &&
           typeof run.waitCondition.concurrencyId === 'string' &&
           checkedGroups.has(run.waitCondition.concurrencyId)) continue;
       if (!(await this.canContinueAutomaticScheduling())) return;
       try {
         // Pausing is durable before native shutdown. Do not satisfy its wait while
         // the old provider is still recording its final tool response or exiting.
-        if (run.sessionId && residentSessions.has(run.sessionId)) continue;
+        if (run.sessionId && (residentSessions.has(run.sessionId) || wasSessionUserCancelled(run.sessionId))) {
+          if (isDurableWaitCondition(run.waitCondition) && run.waitCondition.until.type === 'time' &&
+              Date.now() >= Date.parse(run.waitCondition.until.at ?? '')) {
+            appendRepeatedTaskSchedulerDebugLog('run.timer_held', {
+              taskId: run.taskId, runId: run.id,
+              reason: wasSessionUserCancelled(run.sessionId) ? 'user_cancelled' : 'resident_provider',
+            });
+          }
+          continue;
+        }
         // A satisfied prerequisite must never reopen a task that is itself completed or
         // cancelled (resumeTaskRun reopens terminal projections and reactivates the task).
         // Only an explicit continuation (p1_task resume, a user message) may do that.
@@ -6390,9 +6414,10 @@ export class TaskExecutionService {
           const queuedTask = await this.taskService.getTaskForExecution(run.taskId);
           if (!queuedTask || isTaskSchedulingDisabled(queuedTask)) continue;
           const group = taskGroup(queuedTask);
-          if (!group || groupKey(group) !== condition.concurrencyId || checkedGroups.has(groupKey(group))) continue;
-          checkedGroups.add(groupKey(group));
-          satisfied = await this.taskSlots().available(group);
+          // The saved wait identifies this run. Its assignment can change while queued.
+          if (group && checkedGroups.has(groupKey(group))) continue;
+          if (group) checkedGroups.add(groupKey(group));
+          satisfied = !group || await this.taskSlots().available(group);
         } else if (type === 'resource_available') {
           const resourceKey =
             typeof condition.resource_key === 'string' ? condition.resource_key : run.resourceKey;
