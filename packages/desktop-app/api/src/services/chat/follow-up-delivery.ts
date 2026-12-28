@@ -40,6 +40,8 @@ export interface FollowUpDeliveryInput {
   nativeQuestionReleased: boolean;
   /** Why the native question could not be closed, when a release was attempted. */
   nativeQuestionDecline?: string;
+  noPendingRequest?: boolean;
+  launchClaimed?: boolean;
   /** A scoped approval may outlive its provider process. */
   pendingNativeApproval?: boolean;
   wakeInBackground: boolean;
@@ -60,15 +62,18 @@ export function classifyFollowUpDelivery(input: FollowUpDeliveryInput): FollowUp
   const pendingApproval = owner.pendingApproval || input.pendingNativeApproval;
   if (!pendingApproval && input.wakeInBackground) return { delivery: 'background_wake' };
   if (!pendingApproval && owner.consumingInput) return { delivery: 'live_turn' };
-  const blocker = pendingApproval
-    ? 'The chat is waiting for a tool approval, so it cannot read the message until that approval is resolved.'
-    : owner.awaitingInput
-      ? `The chat is waiting for an answer to its own question, and that question could not be closed${
-          input.nativeQuestionDecline ? ` (${input.nativeQuestionDecline})` : ''
-        }.`
-      : owner.owner
-        ? 'The chat has a provider process that is not running a turn and cannot be restarted from here.'
-        : 'No provider turn could be started for the chat.';
+  let blocker = 'No provider turn could be started for the chat.';
+  if (pendingApproval) {
+    blocker = 'The chat is waiting for a tool approval, so it cannot read the message until that approval is resolved.';
+  } else if (input.launchClaimed) {
+    blocker = 'An existing provider holds the launch claim. Delivery of the saved message is not confirmed.';
+  } else if (owner.awaitingInput && input.noPendingRequest) {
+    blocker = 'No pending question was found. The saved message is awaiting a provider turn.';
+  } else if (owner.awaitingInput && input.nativeQuestionDecline) {
+    blocker = `The provider is waiting for input (${input.nativeQuestionDecline}).`;
+  } else if (owner.awaitingInput || owner.owner) {
+    blocker = 'The chat has a provider process that is not running a turn and cannot be restarted from here.';
+  }
   return input.wakeRequested
     ? { delivery: 'not_started', blocker }
     : { delivery: 'not_woken', blocker: `The chat was not woken. ${blocker}` };

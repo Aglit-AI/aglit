@@ -81,7 +81,7 @@ export class FollowUpDispatcher {
     await this.deps.storage.taskRuntime('follow-up.delete', { id: record.id });
   }
 
-  async dispatch(record: FollowUpDispatchRecord): Promise<boolean> {
+  async dispatch(record: FollowUpDispatchRecord, recheckOwner = false): Promise<boolean> {
     const { storage } = this.deps;
     const intent: FollowUpIntent = JSON.parse(record.payload);
     if (intent.failedTurnRetry && !record.ready && intent.failedTurnRetry.dueAt > Date.now()) {
@@ -145,7 +145,12 @@ export class FollowUpDispatcher {
         this.retry(intent.sessionId, rotation.retry_at - Date.now(), record.id);
         return false;
       }
-      if (this.deps.hasOwner(intent.sessionId)) return false;
+      if (this.deps.hasOwner(intent.sessionId)) {
+        // Only ingress asks for this one extra check. Reconciliation reuses
+        // the durable record and never schedules itself behind a live owner.
+        if (recheckOwner) this.retry(intent.sessionId, 5000, record.id);
+        return false;
+      }
       if (!intent.verifiedInput && !this.deps.hasPending(intent.sessionId, intent.messageId)) {
         // A prepare without a mailbox entry can still be an in-flight acceptance. Never
         // delete it here: a crash after publication but before ready must also recover.

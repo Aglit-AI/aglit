@@ -2152,9 +2152,12 @@ export const describeProviderOwnerForSession = (sessionId: string): {
   const awaitingInput = entries.some(
     entry => entry.awaitingUserMessage === true || entry.pausedAction?.type === 'manual'
   );
+  // A stopped resident can coexist with the new turn during handoff.
+  // It neither consumes input nor blocks a different live consumer.
   const consumingInput =
     !pendingApproval &&
-    !awaitingInput &&
+    !entries.some(entry => entry.status === 'active' &&
+      (entry.awaitingUserMessage === true || entry.pausedAction?.type === 'manual')) &&
     entries.some(
       entry =>
         entry.status === 'active' &&
