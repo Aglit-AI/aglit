@@ -1,0 +1,200 @@
+import {createHash,randomUUID} from 'node:crypto';
+import {container} from 'tsyringe';
+import {getLocalSessionDeviceId} from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
+import {resolveSessionPath} from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
+import {EmployeeManagementService} from '../agent/employee-management-service';
+import type {FileStorageManager} from '../core/file-storage-manager';
+import {readReassignmentProject} from '../devices/task-reassignment-project';
+import {listEmployeeTasks} from '../devices/employee-task-discovery';
+import {listManagedEmployees} from '../devices/employee-directory';
+import {projectPreferences} from '../provider/project-preferences';
+import {currentModelOwner} from '../provider/user-model-connections';
+import {requireConfiguredTeamId} from '../remote/configured-team';
+import type {ToolExecutionContext} from '../tool/tool-provider-types';
+import {listTaskGroups} from './task-slots';
+
+type Storage = FileStorageManager;
+type Config = {project:string;owners:string[];teamGroup:string;employeeGroup:string};
+const hash=(...parts:unknown[])=>createHash('sha256').update(JSON.stringify(parts)).digest('hex');
+const valid=(id:unknown):id is string=>typeof id==='string' && /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$/.test(id);
+function header(raw:string):Config {
+  const {project,owners,teamGroup,employeeGroup}=JSON.parse(raw);
+  if(![project,teamGroup,employeeGroup].every(valid)||!Array.isArray(owners)||!owners.length||
+     owners.length>128||!owners.every(valid)||new Set(owners).size!==owners.length)
+    throw Error('A project, distinct owner IDs and both existing groups are required');
+  return {project,owners,teamGroup,employeeGroup};
+}
+function parse(line:string,c:Config){
+  try{
+    const {site,scope,key,output,name,message,owner=''}=JSON.parse(line);
+    if(![site,scope,key].every(valid)||typeof output!=='string'||output.length>512||
+      output.split('/').some(part=>!valid(part)||part.endsWith('.'))||
+      typeof name!=='string'||!name.trim()||name.length>100||/[\x00-\x1f]/.test(name)||
+      typeof message!=='string'||!message.trim()||message.length>12000||message.includes('\0')||
+      (owner!==''&&!c.owners.includes(owner)))throw Error();
+    return {work:hash(c.project,site.toLowerCase(),scope.toLowerCase()),dedup:hash(c.project,key),
+      file:hash(c.project,output.toLowerCase()),fixed:owner,body:JSON.stringify({site,scope,key,output,name,message,owner})};
+  }catch{return {error:'Invalid JSON, work identity, owner, output or task text'};}
+}
+async function identity(storage:Storage,context?:ToolExecutionContext){
+  const owner=await currentModelOwner(storage);
+  const employee=(await container.resolve(EmployeeManagementService).getInstalledEmployee()).id;
+  const team=await requireConfiguredTeamId(storage);
+  const device=getLocalSessionDeviceId();
+  const email=(context?.metadata?.remoteAuth as {userEmail?:unknown}|undefined)?.userEmail;
+  if(!employee||!device||!team||(context&&(context.employeeId!==employee||context.employeeTaskDelegation||
+      (context.userId && context.userId!==owner.ownerId)||
+      (email!==undefined ? typeof email!=='string'||email.trim().toLowerCase()!==owner.email :
+        !context.userId&&(context.isRemoteSession||context.publicApiAccessToken)))))
+    throw Error('Use the enrolled project source as the signed-in owner');
+  return {employee,team,device,userId:owner.ownerId,scope:hash(owner.ownerId,team,employee,device)};
+}
+type Identity=Awaited<ReturnType<typeof identity>>;
+async function visible(storage:Storage,ctx:ToolExecutionContext,id:Identity,project:string,employee=id.employee){
+  const view:any=await projectPreferences(storage,{action:'get_team_projects',employee_id:employee,
+    team_id:id.team,team_only:true},ctx);
+  return !view.sync_unavailable && [...(view.team_projects||[]),...(view.shared_projects||[])].some(p=>
+    p.id===project&&p.enabled&&(employee!==id.employee||
+      (p.source_device_id===id.device&&p.source_employee_id===id.employee)));
+}
+async function original(storage:Storage,ctx:ToolExecutionContext,id:Identity,c:Config){
+  const {sessionId}=ctx;
+  if(!valid(sessionId)||sessionId==='hidden')throw Error('Choose an existing project source chat');
+  const path=resolveSessionPath(storage,{employeeId:id.employee,sessionId});
+  const project=await readReassignmentProject(storage,id.employee,path);
+  if(project?.groupId!==c.project||!await visible(storage,ctx,id,c.project))
+    throw Error('The source chat must be scoped to this registered project');
+}
+export async function manage(storage:Storage,args:Record<string,any>,context:ToolExecutionContext){
+  const id=await identity(storage,context);
+  const {batch,op,offset:before,filter:state,cursor}=args;
+  if(!valid(batch)||!['page','append','seal','start','pause'].includes(op))throw Error('Invalid batch or operation');
+  const query={scope:id.scope,batch,op,before,state,cursor};
+  let data:unknown;
+  if(op==='append'){
+    const c=header(args.header);
+    if(!Number.isSafeInteger(before)||before<0||typeof args.chunk!=='string'||!args.chunk||args.chunk.length>48000)
+      throw Error('Invalid manifest chunk');
+    const lines=args.chunk.split('\n');
+    if(lines.length>100)throw Error('At most 100 records per chunk');
+    if(!before&&!await visible(storage,context,id,c.project))throw Error('Import from the registered project source');
+    data=await storage.taskQueue({...query,config:JSON.stringify(c),digest:hash(args.chunk),rows:lines.map(line=>parse(line,c))});
+  }else if(op==='start'){
+    const config=await storage.taskQueue({...query,op:'config'});
+    if(typeof config!=='string')throw Error('Import and seal the queue first');
+    await original(storage,context,id,header(config));
+    data=await storage.taskQueue({...query,origin:context.sessionId});
+  }else data=await storage.taskQueue(query);
+  return {success:true,action:'task_queue',...data as object};
+}
+
+let busy=false;
+let due=0;
+export async function refill(storage:Storage,allowed:()=>boolean|Promise<boolean>){
+  if(busy||Date.now()<due||!await allowed()||busy)return;
+  busy=true;
+  try{
+    due=Date.now()+5000;
+    if(!await storage.taskQueue({op:'has'}))return;
+    const id=await identity(storage);
+    const b:any=await storage.taskQueue({scope:id.scope,op:'next'});
+    if(!b)return;
+    const q=(op:string,fields:Record<string,unknown>={})=>storage.taskQueue({op,scope:id.scope,batch:b.batch,...fields});
+    const ctx:ToolExecutionContext={id:randomUUID(),employeeId:id.employee,userId:id.userId,sessionId:b.origin};
+    const c=header(b.config);
+    try{
+      await original(storage,ctx,id,c);
+      const poll=await q('poll') as {n:number;task:string;owner:string}[];
+      // Never infer success or issue replacement work from a missing read.
+      const inspect=async()=>{
+        for(let item;(item=poll.shift());){
+          const {n,owner,task}=item;
+          try{
+            const result:any=await listEmployeeTasks({action:'list_tasks',employee_id:owner,search:task,read_task:true},ctx);
+            const row=result.tasks?.find((r:any)=>r.task_id===task && r.employee_id===owner);
+            if(!row||row.run_state==='unavailable'){
+              await q('reason',{reason:'Some task owners are unavailable. Retaining their last confirmed status.'});
+              continue;
+            }
+            const ended=row.run_is_active===false;
+            const state=!ended && ['running','starting'].includes(row.run_state)?'running':
+              ended && ['completed','cancelled','ready_for_review'].includes(row.status) &&
+                ['succeeded','cancelled'].includes(row.run_state)?'terminal':
+              row.run_state==='waiting' || row.run_reason?.startsWith('Waiting for concurrency capacity')?'dispatched':'blocked';
+            const reason=state==='blocked'?'Inspect the original task for a wait, approval or failure':
+              state==='dispatched'?'Waiting for execution capacity':null;
+            await q('observe',{n,task,state,reason});
+          }catch{/* Retain the last confirmed state. */}
+        }
+      };
+      await Promise.all([inspect(),inspect()]);
+      if(!b.queued || !await allowed())return;
+      const groups:any[]=[];
+      let cursor:string|undefined;
+      do{
+        const page=await listTaskGroups(storage,cursor);
+        groups.push(...page.groups);cursor=page.next_cursor;
+      }while(cursor);
+      const shared=groups.find(g=>g.scope==='team'&&g.id===c.teamGroup);
+      if(!shared || shared.limit && shared.inUse>=shared.limit){
+        await q('reason',{reason:shared?'Team at capacity':'Missing team group'});return;
+      }
+      const roster:any=await listManagedEmployees(ctx,true);
+      const owners=[];
+      for(const row of [roster.self,...roster.teammates]){
+        const employee=row?.employee_id;
+        if(!c.owners.includes(employee))continue;
+        const group=groups.find(g=>g.scope==='employee'&&g.id===c.employeeGroup&&g.employeeId===employee);
+        const cap=row.capacity,d=cap?.device;
+        if(!group||cap?.status!=='available'||cap.incomplete!==false||d?.load_status!=='nominal'||
+          ![d.cpu_percent,d.memory_percent,cap.active_count,cap.queued_count,group.limit,group.inUse].every(Number.isFinite))continue;
+        const measured=Math.min(...[cap.observed_at,d.metrics_captured_at].map(t=>typeof t==='number'?t:Date.parse(t)));
+        const free=Math.min(group.limit?group.limit-group.inUse:Number.MAX_SAFE_INTEGER,d.available_provider_slots??Number.MAX_SAFE_INTEGER);
+        if(!Number.isFinite(measured)||free<=0||measured>Date.now()+15000||Date.now()-measured>90000)continue;
+        if(employee!==id.employee&&!await visible(storage,ctx,id,c.project,employee).catch(()=>false))continue;
+        owners.push({id:employee,free,measured,score:(cap.active_count+Math.min(2,cap.queued_count))/(d.cpu_core_count||1)
+          +(d.cpu_percent+d.memory_percent)/100+(group.limit?group.inUse/group.limit:0)});
+      }
+      // A small bounded refill, at most one per destination per pass. Real
+      // execution permits are still acquired by the canonical task scheduler.
+      for(let i=0;i<3;i++){
+        if(!await allowed()||(await identity(storage)).scope!==id.scope)return;
+        const claim:any=await q('claim',{owners:owners.filter(o=>Date.now()-o.measured<90000),limit:shared.limit,used:shared.inUse});
+        if(!claim){
+          if(!i)await q('reason',{reason:'Waiting for fresh owner capacity, an eligible assignment or a free output file'});
+          return;
+        }
+        const {owner,n}=claim;
+        owners.splice(owners.findIndex(o=>o.id===owner),1);
+        const {name,message,output,site,scope,key}=JSON.parse(claim.body);
+        const description='Project '+c.project+' / '+site+' / '+scope+' / '+key+'\nWrite only '+output+'.\n'+message;
+        const args={action:'create',status:'active',name,description,teamConcurrencyId:c.teamGroup,
+          employeeConcurrencyId:c.employeeGroup};
+        try{
+          await original(storage,ctx,id,c);
+          if(!await allowed()||(await identity(storage)).scope!==id.scope)throw Error('Source changed');
+          const source={...ctx,id:randomUUID()};
+          let receipt;
+          if(owner===id.employee){
+            const {TaskTool}=await import('../tool/first-party-providers/system/tools/task-tool');
+            const {TaskService}=await import('./task-service');
+            const {TaskWebhookService}=await import('./task-webhook-service');
+            receipt=await new TaskTool(container.resolve(TaskService),container.resolve(TaskWebhookService),
+              container.resolve(EmployeeManagementService)).execute(args,source);
+          }else{
+            const {EmployeeTool}=await import('../tool/first-party-providers/system/tools/employee-tool');
+            receipt=await new EmployeeTool().execute({...args,employee_id:owner,delegation_message:description},source);
+          }
+          const result:any=receipt._meta?.result;
+          const task=result?.taskId||result?.task?.id;
+          if(receipt.isError||!valid(task))throw Error('No confirmed receipt');
+          await q('receipt',{n,task,state:'dispatched',reason:'Awaiting run status'});
+        }catch{
+          await q('receipt',{n,task:null,state:'blocked',reason:'Unconfirmed create. Check the original destination before recovery.'});
+          return;
+        }
+      }
+    }catch{await q('reason',{reason:'Check source session, project access, owner connectivity and group registration'});}
+  }finally{busy=false;}
+}
+

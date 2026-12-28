@@ -24,7 +24,9 @@ const options = {
   'chats-view':['employee','chat','json'],
   'chats-stop':['employee','json'],
   'chats-wait':['any','all-employees','employee','timeout','json'],
+  'chats-receipt':['employee','request-id','json'],
   'chats-send':['employee','chat','message','file','request-id','source-session','provider','model','reasoning-effort','json'],
+  'tasks-queue':['name','status','file','source-session','cursor','search','json'],
   'tasks-place':['file','status','source-session','json'],
   'tasks-create':['employee','team-concurrency-id','team-max-concurrency','employee-concurrency-id','employee-max-concurrency','concurrency-id','concurrency-key','max-concurrency','name','message','file','status','source-session','json'],
   'tasks-send':['employee','message','file','source-session','json'],
@@ -115,6 +117,7 @@ function validate(command, argument, values) {
     id(argument,'pipeline');
     if(values.to!==undefined&&(typeof values.to!=='string'||values.to.length>200||!/^[a-zA-Z0-9._:-]+(?:\/[a-zA-Z0-9._:-]+)*$/.test(values.to)))throw Error('Provide --to STAGE_ID or branch/stage.');
   }
+  if (command==='chats-receipt' && !values['request-id']) throw Error('Provide --request-id UUID');
   if (values['request-id'] !== undefined && !requestUuid.test(values['request-id'])) throw Error('Provide a UUID v4 --request-id.');
   if (values.employee !== undefined) {
     for (const employee of [].concat(values.employee)) id(employee,'employee');
@@ -142,7 +145,7 @@ function validate(command, argument, values) {
   }
   if (values.limit !== undefined && (!/^[0-9]+$/.test(values.limit) || Number(values.limit) < 1 || Number(values.limit) > 100))
     throw Error('--limit must be an integer from 1 to 100.');
-  if (values.status !== undefined && !['draft','active','paused','ready_for_review','completed'].includes(values.status)) throw Error('Use --status draft|active|paused|ready_for_review|completed.');
+  if (command !== 'tasks-queue' && values.status !== undefined && !['draft','active','paused','ready_for_review','completed'].includes(values.status)) throw Error('Use --status draft|active|paused|ready_for_review|completed.');
   if (values.search !== undefined && (!values.search.trim() || values.search.length > 200)) throw Error('--search must contain 1–200 characters.');
   if (values.cursor !== undefined && (!values.cursor || values.cursor.length > 2048)) throw Error('Use the cursor returned by the previous page.');
   if (command === 'soul-set' && !values.file) throw Error('Provide --file UTF8_FILE. An empty file explicitly clears the saved soul.');
@@ -625,6 +628,7 @@ async function managementCommand(configPath, control, command, argument, values,
       if (values.any) remote.push('--any');
       if (values.last) remote.push('--last',values.last);
       if (values.timeout) remote.push('--timeout',values.timeout);
+      if (command==='chats-receipt') remote.push('--request-id',values['request-id']);
       if (sending) remote.push('--file','-','--request-id',messageId);
       for (const key of ['provider','model','reasoning-effort']) {
         if (values[key]) remote.push('--'+key,values[key]);
@@ -668,6 +672,7 @@ async function managementCommand(configPath, control, command, argument, values,
     const remoteList = command === 'chats-list' && target !== employee;
     if (target !== employee && !remoteGet && (!remoteList || !directory.supportsOwnerChatRead))
       return forwardRemoteChat();
+    if (command==='chats-receipt') return require('./chat-receipts.cjs').record(configPath,employee,values['request-id']);
     // Read on the enrolled peer directly. SSH remains the single dispatch path
     // for writes. Never retry a rejected read on another transport.
     const ownerRead = async (deviceId, action, limit, signal, page) => {
@@ -831,7 +836,7 @@ async function managementCommand(configPath, control, command, argument, values,
     const model = values.model;
     const reasoningEffort = values['reasoning-effort'];
     const configureChat = provider !== undefined || model !== undefined || reasoningEffort !== undefined;
-    if (values.chat && model && !provider) {
+    if (model && !provider) {
       const catalog = await require('./model-connections.cjs').listModelConnections(control);
       if (catalog.selection.status === 'discovery-unavailable') throw Error('Cannot verify --model: model discovery is unavailable.');
       // Any available account may serve the model, not only the selected default; the
@@ -844,6 +849,11 @@ async function managementCommand(configPath, control, command, argument, values,
     const workingDirectory = !values.chat && process.env.AGLIT_CLI_CHAT_LOCAL_ONLY !== '1' ? process.cwd() : undefined;
     const initializeChat = !values.chat && (configureChat || workingDirectory !== undefined || Boolean(values._forwardedSourceSessionId));
     const applySettings = values.chat ? configureChat : reasoningEffort !== undefined;
+    const record=require('./chat-receipts.cjs').record;
+    const input=[values.chat||null,message,sourceSessionLabel,values.provider,model,reasoningEffort,workingDirectory];
+    const previous=record(configPath,employee,messageId,input);
+    if(previous)return previous;
+    process.stderr.write('Destination request '+messageId+'\n');
     let chatId = values.chat || messageId;
     if (initializeChat) {
       process.stderr.write('Initializing chat for request '+messageId+'\n');
@@ -853,7 +863,7 @@ async function managementCommand(configPath, control, command, argument, values,
       chatId = id(initialized.sessionId,'initialized chat');
     }
     process.stderr.write('Chat request '+messageId+' for chat '+chatId+'\n');
-    let accepted;
+    let accepted,delivery='accepted';
     let providerSettings;
     if (applySettings) {
       let saved = {};
@@ -876,7 +886,12 @@ async function managementCommand(configPath, control, command, argument, values,
     if (initializeChat || (values.chat && (!applySettings || values._forwardedSourceSessionId))) {
       const reply = await request({method:'POST',path:'/chats/'+chatId+'/pending-message',
         body:{employeeId:employee,clientMessageId:messageId,message,...(sourceSessionLabel ? {sourceSessionId:sourceSessionLabel} : {})}});
-      if (reply.success && reply.queued) accepted = reply.sessionId;
+      if(reply.receipt && (reply.receipt.requestId!==messageId||reply.receipt.sessionId!==chatId||reply.receipt.employeeId!==employee))
+        throw Error('Chat acceptance receipt does not match the request');
+      if (reply.success && reply.queued) {
+        accepted = reply.sessionId;
+        delivery = reply.resumed===true?'resumed':'queued';
+      }
     } else {
       const destination = values.chat || initializeChat ? {session_id:chatId} : {
         create_session_id:chatId,model_connection_source:'device',
@@ -889,9 +904,31 @@ async function managementCommand(configPath, control, command, argument, values,
       accepted = result.sessionId ?? result._meta?.sessionId;
     }
     if (accepted !== chatId) throw Error('The runtime did not confirm the selected chat. Inspect the chat before retrying.');
-    return {employeeId:employee,sessionId:chatId,requestId:messageId,queued:true};
+    return record(configPath,employee,messageId,input,{employeeId:employee,sessionId:chatId,requestId:messageId,queued:true,
+      delivery,requestedModel:model,requestedProvider:provider});
   }
 
+  if(command==='tasks-queue'){
+    const batch=id(values.name,'batch');
+    const op=values.status||'page';
+    if(!['page','pause','start','import'].includes(op)||Boolean(values.file)!==(op==='import'))
+      throw Error('Use --status import --file MANIFEST.ndjson, start, pause or page.');
+    if(op==='start'){
+      if(!sessionId)throw Error('Specify --source-session for the original project chat');
+      await ensureSourceSession('Queue source');
+    }
+    const send=async fields=>{
+      const result=await call('p1_employee',{action:'task_queue',batch,...fields},45);
+      if(result?.action!=='task_queue'||result.batch!==batch||!result.success)throw Error('Unconfirmed queue operation');
+      return result;
+    };
+    if(op==='import'){
+      const fs=require('node:fs');
+      if(!fs.lstatSync(values.file).isFile())throw Error('Use a regular NDJSON file');
+      return require('./queue-import.cjs').importQueue(fs.createReadStream(values.file),send);
+    }
+    return send({op,...(values.cursor?{cursor:Number(values.cursor)}:{}),...(values.search?{filter:values.search}:{})});
+  }
   if (command === 'tasks-place') {
     return require('./task-placement.cjs').place({
       plan:JSON.parse(textFile(values.file,32000)),call,control,employee,configPath,start:values.status==='active',
@@ -1162,6 +1199,7 @@ function format(command,value) {
   else if (command.startsWith('access-')) lines = ['Remote Control: '+(value.enabled ? 'enabled' : 'disabled')+(value.enabled ? value.connected ? ' (connected)' : ' (connecting)' : ''),
     value.name ? 'Computer: '+clean(value.name) : '', 'Device: '+clean(value.deviceId || 'unregistered'),
     value.teamId ? 'Registered team: '+clean(value.teamId) : ''].filter(Boolean);
+  else if (command === 'tasks-queue') lines=[JSON.stringify(value,null,2)];
   else if (command === 'tasks-place') lines = [value.decision,value.selected || value.owner || '',value.task || ''].filter(Boolean);
   else if (command === 'employees-list' && value.workers) {
     lines=['EMPLOYEE ID\tNAME\tCPU %\tMEMORY %\tACTIVE\tQUEUED\tLOAD',...value.workers.map(row=>{
@@ -1223,7 +1261,7 @@ function format(command,value) {
   else if (command === 'chats-view') lines = ['Chat: '+clean(value.sessionId),'Status: '+clean(value.status),
     'Provider: '+clean(value.provider ?? 'not set'),'Model: '+clean(value.model ?? 'not set'),
     ...(value.messages.length ? value.messages.map(message => '\n'+message.role+': '+message.content.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g,'')) : ['No recent messages.'])];
-  else if (command === 'chats-send') lines = ['Queued chat message: '+clean(value.sessionId),'Request: '+clean(value.requestId)];
+  else if (command === 'chats-send'||command==='chats-receipt') lines = ['Delivery: '+clean(value.delivery),'Chat: '+clean(value.sessionId||'-'),'Request: '+clean(value.requestId)];
   else if (['messages-send','tasks-send'].includes(command)) lines = [value.queued ? 'Queued task follow-up: '+clean(value.result.selectedTicketId || value.result.selectedTaskId)
     : 'Follow-up not queued: '+clean(value.result.rationale || value.result.decision), 'Source session: '+clean(value.source_session_id)];
   else if (command === 'pipelines-hotfix') lines = (value.hotfix || []).map(item => [clean(item.stage), clean(item.status), clean(item.run_id || ''), clean(item.error || '')].filter(Boolean).join('\t'));

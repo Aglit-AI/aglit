@@ -241,14 +241,22 @@ export class ProjectSmbMounts {
           .then(([a, b]) => [a.dev, b.dev], () => [undefined, undefined]);
         if (own !== undefined && (process.platform === 'darwin' ? own !== parent : own === existing.volume)) {
           if (existing.closeWindows && !await this.hasWindowsDrive(record.scope.employeeId,
-              record.folder.account_group_id!,record.folder.team_id,directory)) break;
+              record.folder.account_group_id!,record.folder.team_id,directory)) {
+            // A transient SMB enumeration error is not proof the drive disappeared.
+            // Never return an unverified directory or close a successor's mapping.
+            if (waited >= 2000 || this.mounts.get(key) !== existing) break;
+            await new Promise(resolve => setTimeout(resolve, 1000));
+            assertEnabled();
+            continue;
+          }
           if (this.mounts.get(key) !== existing) break;
           existing.volume = own;
           return directory;
         }
         // Only the Mac worker remounts in place. A Windows worker owns a single
         // mapping and must be replaced if the drive disappears or changes volume.
-        if (existing.closeWindows || this.mounts.get(key) !== existing || waited >= 30_000) break;
+        if (this.mounts.get(key) !== existing || waited >= (existing.closeWindows ? 2000 : 30_000)) break;
+        if (existing.closeWindows && own !== undefined && own !== existing.volume) break;
         await new Promise(resolve => setTimeout(resolve, 1000));
       }
       if (this.mounts.get(key) !== existing) {

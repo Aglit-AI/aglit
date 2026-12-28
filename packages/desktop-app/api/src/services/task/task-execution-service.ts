@@ -3848,6 +3848,9 @@ export class TaskExecutionService {
       console.warn('[TaskScheduler] Task reassignment recovery unavailable:', error instanceof Error ? error.message : 'unknown'));
     if (!(await this.canContinueAutomaticScheduling())) return false;
     await this.taskSlots().restore().catch(() => console.warn('[TaskSlots] Pending receipts unavailable'));
+    void import('./manifest-queue').then(({ refill }) =>
+      refill(container.resolve(FileStorageManager), () => !isTaskResumptionDisabled() && !this.disposed && this.canContinueAutomaticScheduling()))
+      .catch(() => console.warn('[TaskScheduler] Manifest queue unavailable'));
     await this.resumeSatisfiedWaits();
     if (this.disposed) return true;
     await this.autoContinueParkedReplies();

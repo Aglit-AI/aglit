@@ -16,6 +16,7 @@ type StorageOperation =
   | 'health'
   | 'watch'
   | 'model-connections'
+  | 'task-queue'
   | 'task-runtime'
   | 'task-list'
   | 'task-board'
@@ -445,6 +446,10 @@ export class SqliteStorageBackend {
 
   async health(): Promise<boolean> {
     return (await this.request('health', '', {})) === true;
+  }
+
+  async taskQueue(payload: Record<string,unknown>) {
+    return this.request('task-queue', '', {payload});
   }
 
   async queryTaskDiscovery(query: AuthorizedTaskDiscoveryQuery): Promise<TaskDiscoveryPage> {

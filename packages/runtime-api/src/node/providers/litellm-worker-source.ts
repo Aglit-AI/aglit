@@ -33,7 +33,7 @@ class Reply:
         headers = {'content-type': 'text/event-stream' if streaming else 'application/json'}
         if retry_after is not None:
             headers['retry-after'] = retry_after
-        self.write(json.dumps({'status': status, 'headers': headers}) + '\n')
+        self.write(json.dumps({'status': status, 'headers': headers, 'modelMatch': getattr(self, 'model_match', None)}) + '\n')
         self.flush()
         self.started = True
     def data(self, value):
@@ -55,6 +55,20 @@ def load():
     sdk.suppress_debug_info = True
     sdk.telemetry = False
     litellm = sdk
+class ModelMismatch(Exception):
+    status_code = 409
+
+def verify_model(binding, reply, value):
+    if binding['provider'] != 'xai' or not isinstance(value, dict): return
+    response = value.get('response') or value
+    if not isinstance(response, dict) or not response.get('model'): return
+    actual = response['model']
+    expected = binding['model']
+    if actual not in (expected, 'xai/' + expected):
+        reply.model_match = False
+        raise ModelMismatch()
+    reply.model_match = True
+
 async def handle(envelope, reply):
     load()
     binding, request = envelope['binding'], envelope['request']
@@ -136,6 +150,7 @@ async def handle(envelope, reply):
             chunks = []
             async for event in result:
                 value = event.model_dump(mode='json', exclude_none=True)
+                verify_model(binding, reply, value)
                 if streaming:
                     if not reply.started: reply.begin(200, True)
                     reply.data(value)
@@ -147,6 +162,7 @@ async def handle(envelope, reply):
                 reply.begin(200)
                 reply.write(litellm.stream_chunk_builder(chunks, messages=request.get('messages')).model_dump_json(exclude_none=True))
         else:
+            if provider == 'xai': verify_model(binding, reply, result.model_dump(mode='json', exclude_none=True))
             reply.begin(200)
             reply.write(result.model_dump_json(exclude_none=True))
         reply.flush()
@@ -160,6 +176,7 @@ async def handle(envelope, reply):
         items = []
         async for event in result:
             value = event.model_dump(mode='json', exclude_none=True) if hasattr(event, 'model_dump') else dict(event)
+            verify_model(binding, reply, value)
             if streaming:
                 if not reply.started: reply.begin(200, True)
                 reply.data(value)
@@ -180,6 +197,7 @@ async def handle(envelope, reply):
             reply.begin(200)
             reply.write(json.dumps(final, separators=(',', ':')))
     else:
+        if provider == 'xai': verify_model(binding, reply, result.model_dump(mode='json', exclude_none=True))
         reply.begin(200)
         reply.write(result.model_dump_json(exclude_none=True))
     reply.flush()
@@ -202,6 +220,8 @@ def fail(reply, error):
                  'APIConnectionError', 'Timeout', 'InternalServerError'}
         kind = type(error).__name__
         details = {'code': 'provider_unavailable', 'message': 'Provider request unavailable'}
+        if kind == 'ModelMismatch':
+            details = {'code': 'model_mismatch', 'message': 'Grok returned a different model than requested. Output rejected.'}
         if kind in kinds: details['type'] = kind
         if kind == 'UnsupportedParamsError':
             message = str(error).lower()

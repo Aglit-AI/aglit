@@ -388,6 +388,10 @@ export class FileStorageManager implements StorageInterface {
     return this.getSqliteBackend().queryTaskList(tasks, query);
   }
 
+  async taskQueue(payload: Record<string,unknown>) {
+    return this.getSqliteBackend().taskQueue(payload);
+  }
+
   async queryTaskDiscovery(query: import('./task-discovery-query').AuthorizedTaskDiscoveryQuery) {
     return this.getSqliteBackend().queryTaskDiscovery(query);
   }
