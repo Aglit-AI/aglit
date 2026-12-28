@@ -109,7 +109,7 @@ const peerAdvisory = (error: unknown) => error instanceof Error ? error.message.
 /** Device inventory supplies routing; the existing paired, signed private channel supplies authority.
  * Each computer gets one deadline; the roster returns whatever answered and lists the rest as unavailable. */
 export async function privateEmployeeRoster(storage: FileStorageManager, context: ToolExecutionContext, enrolledTeam?: EnrollmentTeam, sourceDeviceId?: string,
-  limits: { timeoutMs: number; concurrency: number } = { timeoutMs: 8_000, concurrency: 4 }) {
+  limits: { timeoutMs: number; concurrency: number; firstAttemptMs?: number } = { timeoutMs: 8_000, concurrency: 4 }) {
   if (!context.employeeId) throw Error('Original employee session required');
   const ownDevice = getLocalSessionDeviceId();
   const local = await container.resolve(EmployeeManagementService).getAgent(context.employeeId, { skipProviderHydration: true });
@@ -180,12 +180,12 @@ export async function privateEmployeeRoster(storage: FileStorageManager, context
     }
     const deadline = Date.now() + limits.timeoutMs;
     try {
-      const read = () => {
-        const budget = AbortSignal.timeout(Math.max(1, deadline - Date.now()));
+      const read = (maxMs = limits.timeoutMs) => {
+        const budget = AbortSignal.timeout(Math.max(1, Math.min(maxMs, deadline - Date.now())));
         const signal = context.abortSignal ? AbortSignal.any([context.abortSignal, budget]) : budget;
         return request(storage, device, undefined, 'listAgents', {}, signal, team);
       };
-      const page = await read().catch(async error => {
+      const page = await read(limits.firstAttemptMs).catch(async error => {
         context.abortSignal?.throwIfAborted();
         // Too little of the deadline left for a second read: report the computer instead.
         if (!transient(error) || deadline - Date.now() < 2_000) throw error;
@@ -228,7 +228,10 @@ export async function privateEmployeeRosterFor(storage: FileStorageManager, cont
   const assigned = (catalog as AccountDeviceRoute[] | undefined)?.filter(device =>
     device.employeeId === employeeId && device.deviceId !== ownDevice) ?? [];
   if (assigned.length === 1) {
-    const roster = await privateEmployeeRoster(storage, context, undefined, assigned[0].deviceId);
+    // Leave time for one fresh signed inventory read when the first times out.
+    // Only a known single destination gets this budget. Never replay the operation.
+    const roster = await privateEmployeeRoster(storage, context, undefined, assigned[0].deviceId,
+      { firstAttemptMs: 8_000, timeoutMs: 20_000, concurrency: 1 });
     if (roster.unavailable.length || roster.employees.some(employee => employee.employeeId === employeeId)) return roster;
   }
   return privateEmployeeRoster(storage, context);

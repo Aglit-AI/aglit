@@ -1167,12 +1167,21 @@ async function managementCommand(configPath, control, command, argument, values,
   if (['messages-send','tasks-send'].includes(command)) {
     const message = await readMessage(values);
     const task = command === 'tasks-send' ? argument : values.task;
-    if (sessionId) await ensureSourceSession('CLI task follow-up');
-    // Exact task read precedes continuation. The receiver keeps task ownership and approvals.
     const local = target === employee;
-    const selected = local ? await call('p1_task',{action:'get',taskId:task})
-      : await call('p1_employee',{action:'list_tasks',employee_id:target,search:task,read_task:true});
-    if (!local && selected.tasks?.length !== 1) throw Error('Destination task is unavailable or ambiguous; no message sent.');
+    if (sessionId) await ensureSourceSession('CLI task follow-up');
+    // A UUID is already exact. Continue checks ownership and the chat binding on the
+    // receiver. Avoid a separate roster, search and detail read before that signed call.
+    if (!uuid.test(task)) {
+      if (local) await call('p1_task',{action:'get',taskId:task});
+      else {
+        const selected = await call('p1_employee',{action:'list_tasks',employee_id:target,search:task,read_task:true});
+        if (selected.partial || selected.unavailable_owners?.length) {
+          const timeout = selected.unavailable_owners?.some(owner => /timeout|timed out/i.test(owner.advisory));
+          throw Error('Destination task lookup '+(timeout ? 'timed out' : 'was incomplete')+'; no message sent.');
+        }
+        if (selected.tasks?.length !== 1) throw Error('Destination task is unavailable or ambiguous; no message sent.');
+      }
+    }
     if (!sessionId) await ensureSourceSession('CLI task follow-up');
     const result = await call(local ? 'p1_task' : 'p1_employee',{action:'continue',...(local ? {} : {employee_id:target}),
       task_id:task,objective:message,send_follow_up:true,focus:false},60);
