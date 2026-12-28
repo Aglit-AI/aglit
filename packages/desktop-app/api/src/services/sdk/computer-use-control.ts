@@ -63,7 +63,7 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
     'devices-discover': [], 'devices-attached': [], 'devices-interfaces': [],
     'devices-attach': ['device_id'], 'devices-detach': ['device_id'], 'devices-register': ['registration'],
     'ssh-discover': [], 'ssh-status': [], 'ssh-configure': ['enabled'], 'ssh-connect': ['device_id', 'identity_fingerprint', 'challenge_id', 'code', 'purpose', 'project_id', 'foreground'],
-    'ssh-exchange': ['tunnel_id', 'sequence', 'data', 'eof'], 'ssh-close': ['tunnel_id'],
+    'ssh-exchange': ['tunnel_id', 'sequence', 'data', 'eof', 'wake'], 'ssh-close': ['tunnel_id'],
     'application-status': [], 'application-prepare': ['archive_sha256'], 'application-activate': ['archive_sha256'], 'application-accept': ['source'],
     'update-status': [], 'remote-codes': [], 'update-prepare': [], 'update-accept': [], status: ['repair_activity', 'continuity'], 'transport-status': [], 'open-web': ['environment', 'browser'], 'open-console': ['environment', 'employee_id', 'device_id', 'browser'], login: ['provider_id','email','code'], 'account-server':['operation','server_url','provider_id'], 'account-sign-out': [], 'account-reset': [], 'pipelines-list': [], 'pipelines-cli-acceptance': ['run_id','source'], 'pipelines-init': ['repository_url','branch'], permissions: ['permission'], providers: [], 'browser-setup': [], 'browser-status': [], configure: ['name', 'teamId', 'provider', 'model_connection_id', 'model_id'], window: ['mode'],
     'models-list': ['local_only'], 'models-setup': ['connection_id', 'provider', 'model_id'], 'models-import': ['provider_id','home','name'], 'models-proxying': ['enabled'], 'models-login': ['provider_id','reauth'], 'models-login-status': ['provider_id','attempt_id'], 'models-register': ['device_id','name','identity_fingerprint','challenge_id','code'],
@@ -117,6 +117,7 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
         input.code && (!/^[0-9]{4,12}$/.test(input.code) || !/^[A-Za-z0-9._:-]{1,256}$/.test(input.challenge_id)))) throw Error('A registered SSH device and valid challenge are required');
     if (['ssh-exchange', 'ssh-close'].includes(input.action) && !/^[a-f0-9-]{36}$/.test(input.tunnel_id ?? '')) throw Error('SSH tunnel ID required');
     if (input.action === 'ssh-exchange' && (!/^(0|[1-9][0-9]{0,15})$/.test(input.sequence ?? '') || !Number.isSafeInteger(Number(input.sequence)) ||
+        (input.wake !== undefined && (input.wake !== 'true' || input.data !== '' || input.eof !== 'false')) ||
         !['true', 'false'].includes(input.eof) || typeof input.data !== 'string' || input.data.length > 21848 ||
         Buffer.from(input.data, 'base64').toString('base64') !== input.data || Buffer.from(input.data, 'base64').length > 16384)) throw Error('Invalid SSH stream data');
   }

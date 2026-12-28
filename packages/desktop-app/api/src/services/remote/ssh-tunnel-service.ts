@@ -25,6 +25,7 @@ type Outgoing = {
   stream: Duplex; disconnected(): boolean; assertCurrent(): Promise<unknown>; stopHeartbeat(): void;
   request(operation: 'closeSshTunnel', body: unknown): Promise<Response>;
   authorizedAt: number; idleRounds: number; projectId?: string;
+  wakeSequence?: number; wakeRead?: () => void;
 };
 type RegistrationCheck = { scope: string; expires: number; devices: Promise<ReadonlySet<string>> };
 const RETRYABLE_REGISTRATION_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
@@ -42,10 +43,18 @@ const EXCHANGE_AUTHORIZATION_MS = 2_000;
 // instead of returning at once, so a quiet session costs ~1 exchange a second.
 const IDLE_EXCHANGE_WAIT_MS = 1_000;
 const ACTIVE_EXCHANGE_WAIT_MS = 40;
-function waitForReadable(stream: Duplex, ms: number) {
+function waitForReadable(entry: Outgoing, ms: number) {
+  const { stream } = entry;
+  if (entry.wakeSequence === entry.sequence) return Promise.resolve();
   if (stream.readableLength || stream.destroyed || stream.readableEnded) return Promise.resolve();
   return new Promise<void>(resolve => {
-    const done = () => { clearTimeout(timer); for (const event of ['readable', 'end', 'close', 'error']) stream.off(event, done); resolve(); };
+    const done = () => {
+      entry.wakeRead = undefined;
+      clearTimeout(timer);
+      for (const event of ['readable', 'end', 'close', 'error']) stream.off(event, done);
+      resolve();
+    };
+    entry.wakeRead = done;
     const timer = setTimeout(done, ms);
     for (const event of ['readable', 'end', 'close', 'error']) stream.once(event, done);
   });
@@ -370,8 +379,17 @@ export class SshTunnelService {
       throw error;
     }
   }
-  async exchangeOutgoing(input: { tunnel_id: string; sequence: number; data: string; eof: boolean }) {
+  async exchangeOutgoing(input: { tunnel_id: string; sequence: number; data: string; eof: boolean; wake?: boolean }) {
     const entry = this.outgoing.get(input.tunnel_id);
+    // A local write may arrive during an idle read. Only interrupt that exact
+    // poll. Never move bytes, extend a lease or consume a sequence on a wake.
+    if (input.wake) {
+      if (entry?.projectId && !input.data && !input.eof && entry.sequence === input.sequence) {
+        entry.wakeSequence = input.sequence;
+        entry.wakeRead?.();
+      }
+      return {woken:true};
+    }
     if (!entry || entry.busy || entry.sequence !== input.sequence) throw Error('SSH source tunnel unavailable or out of sequence');
     entry.busy = true; entry.touched = Date.now();
     try {
@@ -386,12 +404,12 @@ export class SshTunnelService {
       if (input.eof && !entry.stream.writableEnded) entry.stream.end();
       // Wait briefly while bytes are flowing; once a round passed with nothing
       // either way, hold the request until output arrives (long poll).
-      if (!bytes.length) await waitForReadable(entry.stream, entry.idleRounds ? IDLE_EXCHANGE_WAIT_MS : ACTIVE_EXCHANGE_WAIT_MS);
+      if (!bytes.length) await waitForReadable(entry, entry.idleRounds ? IDLE_EXCHANGE_WAIT_MS : ACTIVE_EXCHANGE_WAIT_MS);
       await authorize();
       const bytesRead = Math.min(16384, entry.stream.readableLength);
       const output: Buffer = bytesRead ? entry.stream.read(bytesRead) : Buffer.alloc(0);
       entry.idleRounds = bytes.length || output.length ? 0 : entry.idleRounds + 1;
-      const result = { sequence: input.sequence, data: output.toString('base64'), closed: (entry.disconnected() || entry.stream.destroyed || entry.stream.readableEnded) && !entry.stream.readableLength };
+      const result = { ...(entry.projectId ? { canWake:true } : {}), sequence: input.sequence, data: output.toString('base64'), closed: (entry.disconnected() || entry.stream.destroyed || entry.stream.readableEnded) && !entry.stream.readableLength };
       entry.sequence++; entry.touched = Date.now();
       if (result.closed) await this.closeOutgoing(entry.id, entry.disconnected() ? 'relay connection closed' : 'stream ended');
       return result;
