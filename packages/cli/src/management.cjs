@@ -1122,8 +1122,15 @@ async function managementCommand(configPath, control, command, argument, values,
       let queued = 0, partial = false;
       cursor = undefined;
       do {
+        // Slot usage came from the team ledger. A changing roster invalidates
+        // the queue cursor only. Never restart it and count a page twice.
         const page = await call('p1_employee',{action:'list_tasks',...concurrencyFields(values),limit:100,
-          ...(values.employee ? {employee_id:values.employee} : {}),...(cursor ? {cursor} : {})});
+          ...(values.employee ? {employee_id:values.employee} : {}),...(cursor ? {cursor} : {})}).catch(error => {
+          if (!cursor || !/Private device inventory changed; restart discovery/.test(error.message)) throw error;
+          return null;
+        });
+        if (!page) return {groups:[{...group,queued:null}],partial:true,
+          advisory:'Device inventory changed during queue discovery. Queue depth is unknown.'};
         queued += page.tasks.filter(row => row.run_state === 'paused' && row.run_reason?.startsWith('Waiting for concurrency capacity')).length;
         partial ||= Boolean(page.partial || page.has_more && !page.next_cursor);
         cursor = page.next_cursor;
@@ -1234,7 +1241,7 @@ function format(command,value) {
   } else if (command === 'tasks-assign') lines = ['Updated assignment for '+clean(value.task?.ticketId || value.taskId || 'task')];
   else if (command === 'tasks-groups' && value.action === 'resize_group') lines = [clean(value.id)+' limit '+(value.limit || 'unlimited')];
   else if (command === 'tasks-groups') lines = ['SCOPE\tID\tEMPLOYEE\tIN USE\tLIMIT\tQUEUED',...(value.groups || []).map(row =>
-    [row.scope,row.id,row.employeeId || '-',row.inUse,row.limit || 'unlimited',row.queued === undefined ? '-' : row.queued+(value.partial ? ' (partial)' : '')].map(clean).join('\t')),
+    [row.scope,row.id,row.employeeId || '-',row.inUse,row.limit || 'unlimited',row.queued === null ? 'unknown' : row.queued === undefined ? '-' : row.queued+(value.partial ? ' (partial)' : '')].map(clean).join('\t')),
     ...(value.next_cursor ? ['Next cursor: '+value.next_cursor] : [])];
   else if (command === 'tasks-list') lines = ['TASK\tSTATUS\tEMPLOYEE\tNAME\tTEAM GROUP\tEMPLOYEE GROUP\tWAIT',...(value.tasks || []).map(row =>
     [row.ticketId || row.ticket_id || row.id || row.task_id,row.status,row.employee_name || row.employee_id || 'local',row.name,row.teamConcurrencyId || '-',row.employeeConcurrencyId || '-',row.run_reason || row.latestRunExecution?.reason || '-'].map(clean).join('\t')),
