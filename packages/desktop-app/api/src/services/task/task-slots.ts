@@ -109,8 +109,31 @@ export class TaskSlots {
     if (!run || !receipt || run.sessionId !== sessionId) return decision;
     let returned = this.approvalHolds.get(run.id);
     if (!returned) {
-      returned = request(this.storage,receipt,{action:'release',permit:receipt.permit})
-        .then(() => { this.blocked.clear(); this.wake(); }, () => undefined);
+      // A failed release used to be forgotten for the entire approval wait:
+      // reconciliation deliberately skips running turns. Only retry the same
+      // idempotent permit, and drain its release before reacquiring below.
+      const settled = decision.then(() => true, () => true);
+      returned = (async () => {
+        for (const delay of [0, 1500, 4000]) {
+          if (delay) {
+            if (await Promise.race([settled, new Promise<boolean>(resolve => setTimeout(() => resolve(false), delay))])) return;
+            const current = await this.runtime.get(run.id);
+            if (signal?.aborted || this.held.get(run.id) !== receipt || !current ||
+                current.ownerId !== run.ownerId || current.attempt !== run.attempt ||
+                current.sessionId !== sessionId || !['running','starting'].includes(current.state)) return;
+          }
+          try {
+            await request(this.storage,receipt,{action:'release',permit:receipt.permit});
+          } catch (error) {
+            if (!/timeout|timed out|fetch failed|ECONNRESET|EAI_AGAIN|HTTP 50[0234]/i.test(String(error))) throw error;
+            continue;
+          }
+          this.blocked.clear();
+          this.wake();
+          return;
+        }
+        throw Error('Approval slot release timed out');
+      })().catch(() => console.warn('[TaskSlots] Approval release unconfirmed; rechecking before resume'));
       this.approvalHolds.set(run.id,returned);
     }
     const result = await decision;
