@@ -2421,7 +2421,7 @@ export class TaskExecutionService {
       });
       return { providerPid: null, dispatched: false };
     }
-    await this.prepareRecoveredTaskProviderSession(task, run.sessionId, employeeId);
+
 
     // A recovery turn that ends without closing the run releases its provider, and lease recovery
     // moves run.updatedAt, so the event key below is new every time. Without spacing, the scheduler
@@ -2442,6 +2442,15 @@ export class TaskExecutionService {
 
     const eventKey = this.getRecoveredTaskProviderRestartEventKey(task, run);
     if (await this.durableRuntime.getEvent(eventKey)) {
+      return { providerPid: null, dispatched: false };
+    }
+    try {
+      await this.prepareRecoveredTaskProviderSession(task, run.sessionId, employeeId);
+    } catch (error) {
+      appendTaskSchedulerDebugLog('durable_runtime.session_prepare_deferred', {
+        taskId: run.taskId, runId: run.id, sessionId: run.sessionId,
+        code: (error as NodeJS.ErrnoException)?.code ?? 'SESSION_OR_PROJECT_UNAVAILABLE',
+      });
       return { providerPid: null, dispatched: false };
     }
     await this.durableRuntime.appendEvent({
@@ -2556,8 +2565,11 @@ export class TaskExecutionService {
 
     // Merge against the latest session config so a concurrent Stop or preference
     // change survives workspace repair. A valid config needs no write.
+    const configPath = path.join(sessionPath, 'session-config.json');
+    const { recoveredProject, projectVersion } = await import('./recovered-project');
+    const checked = await recoveredProject(container.resolve(FileStorageManager), employeeId, configPath);
     await ensureSessionConfigFile(
-      path.join(sessionPath, 'session-config.json'),
+      configPath,
       { autoApproveTools, createdAt: now, updatedAt: now },
       current => {
         if (typeof current.autoApproveTools === 'boolean') {
@@ -2565,11 +2577,11 @@ export class TaskExecutionService {
         }
         const configuredDirectory =
           coerceOptionalString(current.workingDirectory) ?? coerceOptionalString(current.project);
-        const workspace = !configuredDirectory ||
-          isAppBundleExecutableDirectory(configuredDirectory) ||
-          !fs.existsSync(configuredDirectory)
-          ? resolveAglitWorkspaceRoot()
-          : null;
+        if (projectVersion(current) !== checked.version) throw Error('Session project changed');
+        const workspace = checked.directory ?? (!configuredDirectory ||
+          isAppBundleExecutableDirectory(configuredDirectory) ? resolveAglitWorkspaceRoot() : null);
+        if (workspace && workspace === current.project && workspace === current.workingDirectory &&
+            current.autoApproveTools === autoApproveTools) return {};
         if (!workspace && current.autoApproveTools === autoApproveTools) return {};
         return {
           autoApproveTools,
