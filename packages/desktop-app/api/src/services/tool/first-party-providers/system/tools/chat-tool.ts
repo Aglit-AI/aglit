@@ -42,6 +42,7 @@ import { isStagedHandoffSession } from '../../../../devices/staged-handoff-sessi
 import { TaskEmailRelayService } from '../../../../task/task-email-relay-service';
 import { clearSessionTerminalState } from '../../../../../runtime/desktop-conversation-lifecycle';
 import { randomUUID } from 'crypto';
+import { hasProviderSessionLaunchClaim } from '../../../../provider/provider-session-launch-claim';
 import { getFollowUpDispatcher } from '../../../../chat/follow-up-dispatch-runtime';
 import { resolveChatTaskInput } from '../../../../chat/chat-task-target';
 import { TaskTool } from './task-tool';
@@ -954,6 +955,7 @@ export class ChatTool extends ChatInvocationTool {
       let wakeInBackground = false;
       let deliveredToWaitingClarification = false;
       let nativeQuestionReleased = false;
+      let noPendingRequest = false;
       let nativeQuestionDecline: string | undefined;
       let pendingNativeApproval = false;
       try {
@@ -1007,6 +1009,7 @@ export class ChatTool extends ChatInvocationTool {
                 if (release.released) nativeQuestionReleased = true;
                 else {
                   nativeQuestionDecline = release.reason;
+                  noPendingRequest = release.noPendingRequest === true;
                   pendingNativeApproval = release.pendingApproval === true;
                 }
               } catch (questionError) {
@@ -1027,7 +1030,7 @@ export class ChatTool extends ChatInvocationTool {
                 console.warn('[ChatTool] Follow-up remains durably pending', error);
               });
             } else {
-              resumedInactiveSession = await dispatcher.dispatch(dispatchRecord);
+              resumedInactiveSession = await dispatcher.dispatch(dispatchRecord, noPendingRequest);
             }
           }
         } catch (error) {
@@ -1044,6 +1047,8 @@ export class ChatTool extends ChatInvocationTool {
         resumedInactiveSession,
         nativeQuestionReleased,
         nativeQuestionDecline,
+        noPendingRequest,
+        launchClaimed: noPendingRequest && hasProviderSessionLaunchClaim(sessionId),
         pendingNativeApproval,
         wakeInBackground,
         ownerState: describeProviderOwnerForSession(sessionId),
