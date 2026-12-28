@@ -50,6 +50,26 @@ export const loadAccountSignedOutAt = async (
   return Number.isFinite(seen) && seen >= reported ? undefined : at;
 };
 
+// Status only. Never refresh lastSeen or change device authorization.
+const disabledKey = (device: SignedOutDeviceIdentity) =>
+  device.ownerUserId && device.publicKeyFingerprint
+    ? `workspace-device:control-off:${encodeURIComponent(device.deviceId)}:${encodeURIComponent(device.ownerUserId)}:${device.publicKeyFingerprint}`
+    : null;
+
+export async function recordControlOff(kv: KVNamespace, device: SignedOutDeviceIdentity, at: string) {
+  const key = disabledKey(device);
+  if (!key || !Number.isFinite(Date.parse(at))) return false;
+  await kv.put(key, at, { expirationTtl: 15 * 60 });
+  return true;
+}
+
+export async function controlOffSince(kv: KVNamespace | undefined, device: SignedOutDeviceIdentity, lastSeen?: string) {
+  const key = disabledKey(device);
+  if (!kv || !key) return false;
+  const at = Date.parse((await kv.get(key, 'text')) ?? '');
+  return Number.isFinite(at) && at > Date.now() - 15 * 60_000 && (!lastSeen || at > Date.parse(lastSeen));
+}
+
 const stringFields = [
   'modelName',
   'model',

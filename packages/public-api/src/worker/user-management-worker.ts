@@ -31,7 +31,7 @@ import { acceptedTeamNotificationRecipient } from './team-notification-recipient
 import { buildFcmData } from './fcm-notification-data';
 import { getCachedAPNsProviderToken } from './apns-provider-token-cache';
 import { buildDeterministicDeviceApiOrigin } from './remote-access/device-registry';
-import { loadAccountSignedOutAt, mergeDeviceTelemetry } from './device-telemetry';
+import { controlOffSince, loadAccountSignedOutAt, mergeDeviceTelemetry } from './device-telemetry';
 import { loadCurrentDeviceTelemetries, writeCurrentDeviceTelemetry } from './device-telemetry-store';
 import { authorizedDevicesInTeam } from './remote-access/team-device-access';
 import { globalRemoteDeviceKey } from './global-device-registration-key';
@@ -6274,7 +6274,14 @@ const listAccountDevices = async (
     if (!identities[index] || isRemoteDeviceHealthy(device, now)) return false;
     return hostedRelayDesktopConnected(c.env as HostedRelayBindings, registration.deviceId).catch(() => false);
   }));
-  const [accountSignedOut, relayLive] = await Promise.all([signOutChecks, relayChecks]);
+  const controlChecks = Promise.all(registrations.map((registration, index) => {
+    const identity = identities[index];
+    const device = mergeDeviceTelemetry(registration, [telemetry.get(registration.deviceId)]);
+    if (!identity || isRemoteDeviceHealthy(device, now)) return false;
+    return controlOffSince(c.env.SCOPED_REMOTE_DEVICES, { ...identity, deviceId: registration.deviceId }, device.lastSeen)
+      .catch(() => false);
+  }));
+  const [accountSignedOut, relayLive, controlOff] = await Promise.all([signOutChecks, relayChecks, controlChecks]);
   const devices = registrations.map((registration, index) => {
     const device = mergeDeviceTelemetry(registration, [telemetry.get(registration.deviceId)]);
     const employee = projectEmployee(device);
@@ -6294,6 +6301,7 @@ const listAccountDevices = async (
       registeredAt: device.registeredAt,
       lastUpdated: device.lastUpdated,
       lastSeen: relayLive[index] ? new Date(now).toISOString() : device.lastSeen,
+      ...(controlOff[index] && !relayLive[index] && !accountSignedOut[index] ? { enabled: false } : {}),
       ...(accountSignedOut[index] && !relayLive[index] ? { accountSignedOutAt: accountSignedOut[index] } : {}),
       lastDesktopFrameUrl: buildLatestDesktopFrameUrl(device.deviceId),
       lastDesktopFrameUpdatedAt: device.lastSeen ?? device.lastUpdated,

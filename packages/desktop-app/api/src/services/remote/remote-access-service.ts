@@ -2181,6 +2181,16 @@ export class RemoteAccessService extends EventEmitter {
     });
   }
 
+  public async reportRemoteControlDisabled(deviceId: string): Promise<void> {
+    if (deviceId !== await this.getRegisteredDeviceId() || await this.isSystemAnywhereAccessEnabled()) return;
+    const appKey = await this.getOrGenerateAppRSAKeypair();
+    const target = new URL('devices/heartbeat', this.managementServiceUrl.replace(/\/+$/, '') + '/');
+    await signedManagedDeviceRequest({
+      baseUrl: target.origin, path: target.pathname, method: 'POST', deviceId, privateKey: appKey.privateKey,
+      body: { runtimeStatus: 'remote_control_disabled' }, fetchImpl: (await getFetch()) as typeof fetch, timeoutMs: 10_000,
+    });
+  }
+
   /** Publish a short verified window before the native updater stops this listener. */
   public async announceDesktopUpdate(signal: AbortSignal): Promise<void> {
     if (!this.userRemoteAccessUserId) return;

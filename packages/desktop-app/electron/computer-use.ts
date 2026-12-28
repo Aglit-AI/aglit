@@ -202,6 +202,21 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
       enabled: Boolean(owner && owner.deviceId === config.remoteAccessDeviceId) };
   }
 
+  // A client-only installation has no remote listener to send presence.
+  // Report just the setting, without registering a route or changing trust.
+  async function reportClientOnly() {
+    const config = await settings.getSettings();
+    if (config.enableAnywhereAccess !== false || !config.remoteAccessDeviceId) return;
+    const device = await readConsoleDevice(config);
+    if (!device.enabled || !device.ownerId || device.ownerId !== (await account()).userId) return;
+    await remote.reportRemoteControlDisabled(device.deviceId);
+  }
+  const report = () => { void reportClientOnly().catch(() => undefined); };
+  const reportTimer = setInterval(report, 5 * 60_000);
+  reportTimer.unref();
+  app.once('will-quit', () => clearInterval(reportTimer));
+  report();
+
   function readStagedUpdateVersion(): string | undefined {
     try {
       const pending = JSON.parse(fs.readFileSync(path.join(root, 'pending-update.json'), 'utf8'));

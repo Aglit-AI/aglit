@@ -1,6 +1,6 @@
 import type { Context } from 'hono';
 import type { RemoteAccessApiVariables } from './remote-access-api-worker';
-import { deviceTelemetryKey, isAccountSignedOutReport, isDeviceHeartbeat, loadDeviceTelemetry, recordAccountSignedOut } from './device-telemetry';
+import { recordControlOff, deviceTelemetryKey, isAccountSignedOutReport, isDeviceHeartbeat, loadDeviceTelemetry, recordAccountSignedOut } from './device-telemetry';
 import { announceDesktopUpdate } from './device-update-lease';
 import { writeCurrentDeviceTelemetry, type DeviceTelemetryStoreEnv } from './device-telemetry-store';
 
@@ -32,6 +32,14 @@ export const handleDeviceHeartbeat = async (
     } catch {
       return c.json({ error: 'device_update_status_unavailable' }, 503);
     }
+  }
+  if (payload && typeof payload === 'object' && !Array.isArray(payload) &&
+      Object.keys(payload).length === 1 && 'runtimeStatus' in payload &&
+      payload.runtimeStatus === 'remote_control_disabled') {
+    if (!kv) return c.json({ error: 'device_telemetry_unavailable' }, 503);
+    if (!await recordControlOff(kv, auth, c.req.header('x-aglit-request-timestamp') ?? ''))
+      return c.json({ error: 'invalid_control_status' }, 400);
+    return c.json({ success: true });
   }
   if (isAccountSignedOutReport(payload)) {
     if (!kv) return c.json({ error: 'device_telemetry_unavailable' }, 503);
