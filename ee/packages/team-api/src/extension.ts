@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 Aglit AI, Inc. Licensed under the Aglit Enterprise License (ee/LICENSE).
+// Copyright (c) 2024-2026 Aglit Labs. Licensed under the Aglit Enterprise License (ee/LICENSE).
 // The team features of the Public API, handed to the core through @aglit-ai/edition-spi.
 // Register this before the core Worker is evaluated (see register-edition.ts).
 import type { PublicApiTeamExtension } from '../../../../packages/public-api/src/worker/team-extension';

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 Aglit AI, Inc. Licensed under the Aglit Enterprise License (ee/LICENSE).
+// Copyright (c) 2024-2026 Aglit Labs. Licensed under the Aglit Enterprise License (ee/LICENSE).
 import type { FileStorageManager } from '../../../../packages/desktop-app/api/src/services/core/file-storage-manager';
 import { getLocalSessionDeviceId } from '../../../../packages/desktop-app/api/src/edition/host';
 import { checkTeamEmailAccess } from '../../../../packages/desktop-app/api/src/services/auth/team-email-access';

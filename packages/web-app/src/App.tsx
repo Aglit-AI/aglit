@@ -407,7 +407,7 @@ function SeoListener() {
           author: { '@type': 'Person', name: BLOG_AUTHOR },
           publisher: {
             '@type': 'Organization',
-            name: 'Aglit AI Inc.',
+            name: 'Aglit Labs',
             logo: {
               '@type': 'ImageObject',
               url: HOME_OG_IMAGE,

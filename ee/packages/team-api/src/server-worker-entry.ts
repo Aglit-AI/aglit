@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 Aglit AI, Inc. Licensed under the Aglit Enterprise License (ee/LICENSE).
+// Copyright (c) 2024-2026 Aglit Labs. Licensed under the Aglit Enterprise License (ee/LICENSE).
 //
 // Self-hosted server Worker entry for `packages/server/scripts/build.cjs --edition ee`.
 // It registers the self-hosted team edition, then serves the core server Worker

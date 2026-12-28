@@ -16,5 +16,5 @@
   </dict>
   <key>AudioServerPlugIn_MachServices</key><array/>
   <key>sandboxSafe</key><true/>
-  <key>NSHumanReadableCopyright</key><string>Copyright Aglit AI. Includes libASPL under the MIT license.</string>
+  <key>NSHumanReadableCopyright</key><string>Copyright Aglit Labs. Includes libASPL under the MIT license.</string>
 </dict></plist>

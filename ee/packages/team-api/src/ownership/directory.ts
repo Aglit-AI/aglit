@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 Aglit AI, Inc. Licensed under the Aglit Enterprise License (ee/LICENSE).
+// Copyright (c) 2024-2026 Aglit Labs. Licensed under the Aglit Enterprise License (ee/LICENSE).
 // People-only operations of the account team directory. The core directory owns its tables.
 import type { DurableObjectStorage } from '@cloudflare/workers-types';
 import { isTeamInvitationUuid } from '@aglit-ai/types';

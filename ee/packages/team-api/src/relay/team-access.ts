@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 Aglit AI, Inc. Licensed under the Aglit Enterprise License (ee/LICENSE).
+// Copyright (c) 2024-2026 Aglit Labs. Licensed under the Aglit Enterprise License (ee/LICENSE).
 // Access to another person's computers through an accepted team membership and role.
 import type { TeamRole } from '@aglit-ai/types';
 import type { ComputerIdentityEnv } from '../../../../../packages/public-api/src/worker/computer-identity';

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 Aglit AI, Inc. Licensed under the Aglit Enterprise License (ee/LICENSE).
+// Copyright (c) 2024-2026 Aglit Labs. Licensed under the Aglit Enterprise License (ee/LICENSE).
 // Team administration routes that need a second person: owner changes, members' sign-ins, squads and membership.
 import type { DurableObjectNamespace, KVNamespace } from '@cloudflare/workers-types';
 import type { Context } from 'hono';

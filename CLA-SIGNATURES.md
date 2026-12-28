@@ -3,7 +3,7 @@
 Each line below is a signature of the Aglit Contributor License Agreement
 ([`CLA.md`](./CLA.md)). By adding a line in a pull request opened from your
 own GitHub account, you sign the agreement and accept its terms for all your
-present and future contributions to Aglit AI, Inc. projects.
+present and future contributions to Aglit Labs projects.
 
 How to sign, in your first pull request:
 

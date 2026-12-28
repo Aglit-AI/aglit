@@ -36,7 +36,7 @@ export function buildHomeStructuredData(origin: string) {
     '@graph': [
       {
         '@type': 'Organization',
-        name: 'Aglit AI Inc.',
+        name: 'Aglit Labs',
         url: origin,
         logo: `${origin}/logo.png`,
         sameAs: ['https://github.com/Aglit-AI', 'https://www.youtube.com/@aglit-ai'],
@@ -57,7 +57,7 @@ export function buildHomeStructuredData(origin: string) {
         downloadUrl: `${origin}${downloadMarketing.path}`,
         publisher: {
           '@type': 'Organization',
-          name: 'Aglit AI Inc.',
+          name: 'Aglit Labs',
         },
       },
     ],

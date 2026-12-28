@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 Aglit AI, Inc. Licensed under the Aglit Enterprise License (ee/LICENSE).
+// Copyright (c) 2024-2026 Aglit Labs. Licensed under the Aglit Enterprise License (ee/LICENSE).
 import type { Context } from 'hono';
 import { isTeamInvitationId } from '@aglit-ai/types';
 import { loadStaticChatTemplate } from '../../../../../packages/public-api/src/worker/remote-access/static-shell';

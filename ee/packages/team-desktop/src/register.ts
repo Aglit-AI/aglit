@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 Aglit AI, Inc. Licensed under the Aglit Enterprise License (ee/LICENSE).
+// Copyright (c) 2024-2026 Aglit Labs. Licensed under the Aglit Enterprise License (ee/LICENSE).
 // The desktop half of the team edition. packages/desktop-app/api/src/edition loads this file when a build contains ee/.
 import { registerEdition } from '../../../../packages/edition-spi/index.js';
 import type { DesktopTeamExtension } from '../../../../packages/desktop-app/api/src/edition';

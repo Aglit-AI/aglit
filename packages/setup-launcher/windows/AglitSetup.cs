@@ -13,7 +13,7 @@ using System.Reflection;
 
 [assembly: AssemblyTitle("Aglit Setup")]
 [assembly: AssemblyProduct("Aglit")]
-[assembly: AssemblyCompany("Aglit AI")]
+[assembly: AssemblyCompany("Aglit Labs")]
 [assembly: AssemblyDescription("Opens PowerShell and runs the Aglit installer")]
 
 static class AglitSetup

@@ -245,7 +245,7 @@ type AssociatedCompanyInfo = {
 };
 
 const BUILTIN_COMPANY_DOMAIN = 'aglit.ai';
-const BUILTIN_COMPANY_NAME = 'Aglit AI, Inc.';
+const BUILTIN_COMPANY_NAME = 'Aglit Labs';
 
 const ENV_LINE_PATTERN = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$/;
 

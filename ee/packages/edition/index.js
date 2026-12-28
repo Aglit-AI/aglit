@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 Aglit AI, Inc. Licensed under the Aglit Enterprise License (ee/LICENSE).
+// Copyright (c) 2024-2026 Aglit Labs. Licensed under the Aglit Enterprise License (ee/LICENSE).
 //
 // The team edition policy: seats, the 30-day team trial and self-host license
 // seats. Core reads it only through @aglit-ai/edition-spi; ee/ entry points

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 Aglit AI, Inc. Licensed under the Aglit Enterprise License (ee/LICENSE).
+// Copyright (c) 2024-2026 Aglit Labs. Licensed under the Aglit Enterprise License (ee/LICENSE).
 import type { TeamPeopleUi } from '../../../../../packages/runtime-ui/src/management/teams/people';
 
 export const leaveButton: TeamPeopleUi['leaveButton'] = ({ el, action, confirm, request, current, close }, team) => {

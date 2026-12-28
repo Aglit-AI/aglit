@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 Aglit AI, Inc. Licensed under the Aglit Enterprise License (ee/LICENSE).
+// Copyright (c) 2024-2026 Aglit Labs. Licensed under the Aglit Enterprise License (ee/LICENSE).
 import type { components, operations } from '@aglit-ai/types/generated/public-api-types';
 import { UserInformationService } from '../../../../../packages/public-api/src/core/services/user-information-service';
 import type { TeamDirectoryActor } from '../../../../../packages/public-api/src/worker/account-team-directory';

@@ -3,7 +3,7 @@
 Modeled on the Apache Software Foundation Individual and Corporate CLAs
 (v2.2), with an added right for Aglit to relicense.
 
-Aglit AI, Inc. ("Aglit") accepts contributions to its projects only under one
+Aglit Labs ("Aglit") accepts contributions to its projects only under one
 of the two agreements below:
 
 - **Part A, Individual CLA**: for a person contributing on their own behalf.
@@ -30,7 +30,7 @@ them while you keep the copyright in your work.
 ## Part A: Individual Contributor License Agreement
 
 Thank you for your interest in contributing to software projects managed by
-Aglit AI, Inc. This agreement documents the rights you grant to Aglit for your
+Aglit Labs. This agreement documents the rights you grant to Aglit for your
 contributions. It is for your protection as well as Aglit's. It does not
 change your rights to use your own contributions for any other purpose.
 
@@ -147,7 +147,7 @@ username, date, "individual"), as described above.
 ## Part B: Entity (Corporate) Contributor License Agreement
 
 Thank you for your interest in contributing to software projects managed by
-Aglit AI, Inc. This agreement documents the rights granted by contributors
+Aglit Labs. This agreement documents the rights granted by contributors
 to Aglit, and allows a corporation or other entity (the "Corporation") to
 submit Contributions to Aglit, to authorize Contributions submitted by its
 designated employees to Aglit, and to grant copyright and patent licenses

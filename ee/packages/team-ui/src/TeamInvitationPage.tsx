@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 Aglit AI, Inc. Licensed under the Aglit Enterprise License (ee/LICENSE).
+// Copyright (c) 2024-2026 Aglit Labs. Licensed under the Aglit Enterprise License (ee/LICENSE).
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, Check, Users } from 'lucide-react';
 import { PublicApiClientError } from '@aglit-ai/public-api-client';

@@ -5,7 +5,7 @@
 These layouts are for requested service messages. A template does not determine
 whether the message is promotional. Do not use these senders for marketing.
 
-**Blocked for marketing - physical postal address: [REQUIRED: verified Aglit AI, Inc. mailing address].**
+**Blocked for marketing - physical postal address: [REQUIRED: verified Aglit Labs mailing address].**
 This placeholder is documentation only. Never render it in an email.
 
 Before enabling promotional delivery, require a real postal address, a visible

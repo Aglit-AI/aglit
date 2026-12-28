@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 Aglit AI, Inc. Licensed under the Aglit Enterprise License (ee/LICENSE).
+// Copyright (c) 2024-2026 Aglit Labs. Licensed under the Aglit Enterprise License (ee/LICENSE).
 // Ownership transfer: one pending owner change per team, kept inside the team policy transaction.
 import type { DurableObjectTransaction } from '@cloudflare/workers-types';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
