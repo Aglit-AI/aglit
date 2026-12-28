@@ -39,8 +39,10 @@ export async function mapWindowsProject(stream: Duplex, share: string, user: str
   const stop = () => { server.close(); connection?.destroy(); };
   try {
     const addresses = await lookup(serverName, { all: true }).catch(() => []);
-    const useLocalhost = addresses.some(entry => entry.address === '127.0.0.1') &&
-      addresses.every(entry => entry.address === '127.0.0.1' || entry.address === '::1');
+    // Dual-stack wildcard names make Windows race ::1 against an IPv4-only
+    // listener. Use a single loopback literal for those hosts, as on machines
+    // without wildcard DNS. Retain the IPv4-only path for IPv4-only hosts.
+    const useLocalhost = addresses.length > 0 && addresses.every(entry => entry.address === '127.0.0.1');
     server.listen(0, useLocalhost ? '127.0.0.1' : '::1');
     await once(server, 'listening');
     const address = server.address();
