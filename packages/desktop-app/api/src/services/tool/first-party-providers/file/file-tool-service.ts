@@ -480,7 +480,8 @@ export async function statAuthorizedExistingFile(
     return { kind, session: scope.session, grants: [...scope.allowed], current: [...scope.current] };
   });
   const target = await resolveExistingPath(absolutePath).catch(async (error: NodeJS.ErrnoException) => {
-    if (operation !== 'view' || process.platform !== 'darwin' || error.code !== 'ENOENT') throw error;
+    if (operation !== 'view' || process.platform !== 'darwin' ||
+        !['ENOENT', 'ENXIO', 'ENOTCONN', 'ESTALE', 'EIO', 'ETIMEDOUT'].includes(error.code ?? '')) throw error;
     const { waitForMacProjectRemount } = await import('../../../devices/folder-sync-service');
     if (!await waitForMacProjectRemount(storageManager, absolutePath)) throw error;
     // Resolve the original path again, then check both grants and session as usual.
@@ -504,6 +505,19 @@ export async function statAuthorizedExistingFile(
     }
   }
   const stats = await fs.promises.stat(target);
+  // A local file created under an empty mount point can resolve successfully.
+  // Never report that detached copy as a shared project read or update.
+  if (process.platform === 'darwin') {
+    const base = path.join(os.homedir(), '.aglit-ai', 'project-mounts');
+    for (const file of new Set([absolutePath, target])) {
+      const [profile, share] = path.relative(base, file).split(path.sep);
+      if (!/^[a-f0-9]{12}$/.test(profile) || !share?.startsWith('aglit-smb-') || share.includes('.')) continue;
+      const parent = path.join(base, profile);
+      const root = await fs.promises.stat(path.join(parent, share));
+      if (root.dev === (await fs.promises.stat(parent)).dev || stats.dev !== root.dev)
+        throw new Error('Project share disconnected during file inspection. Wait for it to reconnect.');
+    }
+  }
   if (await resolveExistingPath(absolutePath) !== target) throw new Error('File changed during inspection');
   for (const { kind, session, grants, current } of scopes) {
     const latest = fileAccessScope(kind, terminalService, windowId);

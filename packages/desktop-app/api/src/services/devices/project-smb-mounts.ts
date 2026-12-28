@@ -145,18 +145,24 @@ export class ProjectSmbMounts {
       const directory = this.fixedDirectory(mount.record);
       if (!file.startsWith(directory + path.sep)) continue;
       const parent = await stat(path.dirname(directory));
+      // A dropped SMB volume can retain its device number while all reads fail.
+      // Confirm a directory read and recheck the same registered mount after it.
       const mounted = async () => {
-        const root = await stat(directory).catch((error: NodeJS.ErrnoException) => {
-          if (error.code !== 'ENOENT') throw error;
+        const current = this.mounts.get(key);
+        if (!current || this.fixedDirectory(current.record) !== directory) return false;
+        const probe = async () => stat(directory).catch((error: NodeJS.ErrnoException) => {
+          if (!['ENOENT', 'ENXIO', 'ENOTCONN', 'ESTALE', 'EIO', 'ETIMEDOUT'].includes(error.code ?? '')) throw error;
           return undefined;
         });
-        return root?.isDirectory() && root.dev !== parent.dev;
+        const root = await probe();
+        if (!root?.isDirectory() || root.dev === parent.dev || !await canReadProjectDirectory(directory)) return false;
+        return (await probe())?.dev === root.dev && this.mounts.get(key) === current;
       };
       if (await mounted()) return false;
       // During handoff a new worker may take over the same registered key.
       for (let retry = 0; retry < 10; retry++) {
         await new Promise(resolve => setTimeout(resolve, 1000));
-        if (await mounted() && this.mounts.has(key)) return true;
+        if (await mounted()) return true;
       }
       throw Error('Project share is reconnecting. Retry the file read shortly.');
     }
@@ -239,7 +245,10 @@ export class ProjectSmbMounts {
       for (let waited = 0; ; waited += 1000) {
         const [own, parent] = await Promise.all([stat(directory), stat(path.dirname(directory))])
           .then(([a, b]) => [a.dev, b.dev], () => [undefined, undefined]);
-        if (own !== undefined && (process.platform === 'darwin' ? own !== parent : own === existing.volume)) {
+        if (own !== undefined && (process.platform === 'darwin'
+          ? own !== parent && await canReadProjectDirectory(directory) &&
+            (await stat(directory).catch(() => undefined))?.dev === own
+          : own === existing.volume)) {
           if (existing.closeWindows && !await this.hasWindowsDrive(record.scope.employeeId,
               record.folder.account_group_id!,record.folder.team_id,directory)) {
             // A transient SMB enumeration error is not proof the drive disappeared.
@@ -456,7 +465,8 @@ export class ProjectSmbMounts {
     for (let waited = 0; waited < 120_000; waited += 1000) {
       const [own, parent] = await Promise.all([stat(directory), stat(path.dirname(directory))])
         .then(([a, b]) => [a.dev, b.dev], () => [undefined, undefined]);
-      if (own !== undefined && own !== parent) return;
+      if (own !== undefined && own !== parent && await canReadProjectDirectory(directory) &&
+          (await stat(directory).catch(() => undefined))?.dev === own && alive(pid)) return;
       if (!alive(pid)) throw Error('Project share closed before it was mounted');
       await new Promise(resolve => setTimeout(resolve, 1000));
     }
