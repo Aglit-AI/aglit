@@ -1,3 +1,4 @@
+import { availableProjectLinks } from './windows-project-link-names';
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { lstat, mkdir, readlink, realpath, symlink, unlink, readdir } from 'node:fs/promises';
@@ -109,10 +110,8 @@ export class WindowsProjectProjections {
           /^(?:provider accounts\b|.*\bcredentials\b)/i.test(name) ||
           (!remote && isHiddenProjectName(path.basename(target))) || await hasHiddenProjectMarker(target)) return;
       const token = randomUUID();
-      const alternate = name.slice(0,75) + ' (' + key.slice(0,12) + ')';
-      for (const candidate of new Set([previous === alternate ? alternate : name, alternate])) {
+      for await (const candidate of availableProjectLinks(this.root, name, key.slice(0, 12), previous, remote)) {
         const link = path.join(this.root, candidate);
-        if (await inspect(link) || await inspect(link + '.lnk')) continue;
         let fallback = false;
         try { await symlink(target, link, remote ? 'dir' : 'junction'); }
         catch (error) {
