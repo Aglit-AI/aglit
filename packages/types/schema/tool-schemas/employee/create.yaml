@@ -35,6 +35,15 @@ $defs:
         type: string
         enum: [low, medium, high]
         description: Reasoning complexity, independent of urgency or task size.
+      onComplete:
+        type: object
+        description: Create one follow-up on this employee only after successful task completion. A reply, review, pause, failed run or cancellation does not qualify.
+        additionalProperties: false
+        required: [name, message]
+        properties:
+          name: {type: string, minLength: 1, maxLength: 100}
+          message: {type: string, minLength: 1, maxLength: 20000}
+          status: {type: string, enum: [active, draft], default: active}
       hints:
         type: array
         description: Optional checks for this new chat or default chat task only. Repeat each after its own number of provider tool calls.

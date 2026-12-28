@@ -27,8 +27,8 @@ const options = {
   'chats-receipt':['employee','request-id','json'],
   'chats-send':['hints','hints-file','employee','chat','message','file','request-id','source-session','provider','model','reasoning-effort','json'],
   'tasks-queue':['name','status','file','source-session','cursor','search','json'],
-  'tasks-place':['hints','hints-file','file','status','source-session','json'],
-  'tasks-create':['hints','hints-file','employee','team-concurrency-id','team-max-concurrency','employee-concurrency-id','employee-max-concurrency','concurrency-id','concurrency-key','max-concurrency','name','message','file','status','source-session','json'],
+  'tasks-place':['on-complete','on-complete-file','hints','hints-file','file','status','source-session','json'],
+  'tasks-create':['on-complete','on-complete-file','hints','hints-file','employee','team-concurrency-id','team-max-concurrency','employee-concurrency-id','employee-max-concurrency','concurrency-id','concurrency-key','max-concurrency','name','message','file','status','source-session','json'],
   'tasks-send':['employee','message','file','source-session','json'],
   'tasks-groups':['cursor','employee','team-concurrency-id','employee-concurrency-id','team-max-concurrency','employee-max-concurrency','json'],
   'tasks-assign':['employee','team-concurrency-id','employee-concurrency-id','clear-team-concurrency','clear-employee-concurrency','source-session','json'],
@@ -54,6 +54,24 @@ function textFile(file, maximum) {
 }
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const requestUuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+
+function completionTask(values, fromPlan) {
+  const options = [values['on-complete'],values['on-complete-file'],fromPlan].filter(v=>v!==undefined);
+  if (!options.length) return;
+  if (options.length !== 1) throw Error('Supply one follow-up task.');
+  let next = fromPlan;
+  if (next === undefined) {
+    const json = values['on-complete-file'] === undefined ? values['on-complete'] : textFile(values['on-complete-file'],96000);
+    try { next = JSON.parse(json); } catch { throw Error('Provide a JSON object for --on-complete.'); }
+  }
+  if (!next || typeof next !== 'object' || Object.keys(next).some(k=>!['name','message','status'].includes(k)) ||
+      typeof next.name !== 'string' || !next.name.trim() || next.name.length>100 || /[\x00-\x1f\x7f]/.test(next.name) ||
+      typeof next.message !== 'string' || !next.message.trim() || next.message.length>20000 ||
+      next.name.includes('{{') || next.message.includes('{{') ||
+      (next.status !== undefined && !['active','draft'].includes(next.status)))
+    throw Error('Supply a follow-up name, literal message and optional active or draft status.');
+  return next;
+}
 
 function assignmentHints(values, planHints) {
   if (values.hints === '-' && !values._forwardedHints) throw Error('Missing forwarded hints.');
@@ -958,10 +976,12 @@ async function managementCommand(configPath, control, command, argument, values,
   if (command === 'tasks-place') {
     const plan = JSON.parse(textFile(values.file,32000));
     const hints = assignmentHints(values,plan.hints);
+    const onComplete = completionTask(values,plan.onComplete);
     return require('./task-placement.cjs').place({
       plan,call,control,employee,configPath,start:values.status==='active',
       submit:async (selected,args)=>{
         if (hints) args.hints = hints;
+        if (onComplete) args.onComplete = onComplete;
         if (selected===employee) {
           if (sessionId) await ensureSourceSession('CLI task placement');
           return call('p1_task',args,45);
@@ -974,7 +994,9 @@ async function managementCommand(configPath, control, command, argument, values,
   if (command === 'tasks-create') {
     const description = await readMessage(values);
     const hints = assignmentHints(values);
+    const onComplete = completionTask(values);
     const args = {action:'create',name:values.name,description,status:values.status || 'draft',
+      ...(onComplete ? {onComplete} : {}),
       ...(hints ? {hints} : {}), ...concurrencyFields(values)};
     if (target === employee) {
       if (sessionId) await ensureSourceSession('CLI task creation');

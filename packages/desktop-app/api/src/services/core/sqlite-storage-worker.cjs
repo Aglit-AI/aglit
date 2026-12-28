@@ -732,10 +732,39 @@ const deleteEntry = database.prepare(`
 // history. Only a new/reassigned label is rejected; legacy import stays intact.
 const putTaskEntry = runTransaction((namespace, key, value, updatedAt, onlyIfAbsent) => {
   const previous = selectEntry.get(namespace, key);
-  if (onlyIfAbsent && previous) return null;
   const record = JSON.parse(value);
+  if (onlyIfAbsent && previous) {
+    if (record?.completionOf) throw Error('Follow-up already claimed');
+    return null;
+  }
   const ticket = typeof record?.ticketId === 'string' ? record.ticketId.trim().toUpperCase() : '';
   const oldRecord = previous && !previous.deleted ? JSON.parse(previous.value) : null;
+  // The run can succeed long before its task is complete. Only the actual
+  // task status transition can enqueue a successor, in this same transaction.
+  const completed = task => task?.kind === 'task' && task.status === 'completed' &&
+    (task.resolution == null || task.resolution === 'completed') &&
+    task.delegatedExecution?.role !== 'manager';
+  if (!onlyIfAbsent && oldRecord?.onCompleteTaskId && oldRecord.status !== 'completed' &&
+      completed(record) && oldRecord.onCompleteTaskId === record.onCompleteTaskId &&
+      record.onComplete && record.id === oldRecord.id) {
+    // A consumed entry remains a tombstone even if the successor is deleted.
+    database.prepare('INSERT INTO storage_entries(namespace,key,value,deleted,updated_at) VALUES(?,?,?,0,?) ON CONFLICT(namespace,key) DO NOTHING')
+      .run(namespace, 'on-complete:' + record.id, JSON.stringify(record.onCompleteTaskId), updatedAt);
+  }
+  if (onlyIfAbsent && record?.completionOf) {
+    const parent = selectEntry.get(namespace, 'task:' + record.completionOf);
+    const ticketKey = 'on-complete:' + record.completionOf;
+    const request = selectEntry.get(namespace, ticketKey);
+    const source = parent && !parent.deleted ? JSON.parse(parent.value) : null;
+    if (!completed(source) || source.onCompleteTaskId !== record.id ||
+        !request || request.deleted || JSON.parse(request.value) !== record.id ||
+        source.sequence?.tool?.config?.employeeId !== record.sequence?.tool?.config?.employeeId ||
+        source.concurrencyTeamId !== record.concurrencyTeamId ||
+        source.teamConcurrencyId !== record.teamConcurrencyId ||
+        source.employeeConcurrencyId !== record.employeeConcurrencyId)
+      throw Error('The original task is no longer eligible for its completion follow-up');
+    deleteEntry.run(namespace, ticketKey, updatedAt);
+  }
   const oldTicket = typeof oldRecord?.ticketId === 'string' ? oldRecord.ticketId.trim().toUpperCase() : '';
   if (ticket && ticket !== oldTicket) {
     const conflict = database.prepare(`
