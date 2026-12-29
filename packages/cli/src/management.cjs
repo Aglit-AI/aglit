@@ -26,7 +26,7 @@ const options = {
   'chats-wait':['any','all-employees','employee','timeout','json'],
   'chats-receipt':['employee','request-id','json'],
   'chats-send':['hints','hints-file','employee','chat','message','file','request-id','source-session','provider','model','reasoning-effort','json'],
-  'tasks-queue':['name','status','file','source-session','cursor','search','json'],
+  'tasks-queue':['name','status','task','chat','run','file','source-session','cursor','search','json'],
   'tasks-place':['on-complete','on-complete-file','hints','hints-file','file','status','source-session','json'],
   'tasks-create':['on-complete','on-complete-file','hints','hints-file','employee','team-concurrency-id','team-max-concurrency','employee-concurrency-id','employee-max-concurrency','concurrency-id','concurrency-key','max-concurrency','name','message','file','status','source-session','json'],
   'tasks-send':['employee','message','file','source-session','json'],
@@ -955,6 +955,19 @@ async function managementCommand(configPath, control, command, argument, values,
   if(command==='tasks-queue'){
     const batch=id(values.name,'batch');
     const op=values.status||'page';
+    const isolation=op==='isolate'||op==='unisolate';
+    const identifiers=[values.task,values.run,values.chat];
+    if(isolation){
+      if(!sessionId||!identifiers.slice(0,2).every(value=>uuid.test(value))||!values.chat||!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$/.test(values.chat)||values.file||values.cursor||values.search)
+        throw Error('Specify --source-session, --task, --run and --chat with the original identifiers only.');
+      await ensureSourceSession('Queue source');
+      const result=await call('p1_employee',{action:'task_queue',batch,op,task:values.task,run:values.run,chat:values.chat},45);
+      if(!result?.success||result.action!=='task_queue'||result.batch!==batch||result.task!==values.task||
+          result.run!==values.run||result.chat!==values.chat||result.isolated!==(op==='isolate'))
+        throw Error('Unconfirmed isolation. Keep team capacity at zero and inspect the original batch.');
+      return result;
+    }
+    if(identifiers.some(value=>value!==undefined))throw Error('Task, run and chat require isolate or unisolate.');
     if(!['page','pause','start','once','import'].includes(op)||Boolean(values.file)!==(op==='import'))
       throw Error('Use --status import --file MANIFEST.ndjson, once, start, pause or page.');
     if(op==='start'||op==='once'){
@@ -1294,7 +1307,7 @@ function format(command,value) {
   } else if (command === 'tasks-assign') lines = ['Updated assignment for '+clean(value.task?.ticketId || value.taskId || 'task')];
   else if (command === 'tasks-groups' && value.action === 'resize_group') lines = [clean(value.id)+' limit '+(value.limit ?? 'unlimited')];
   else if (command === 'tasks-groups') lines = ['SCOPE\tID\tEMPLOYEE\tIN USE\tLIMIT\tQUEUED',...(value.groups || []).map(row =>
-    [row.scope,row.id,row.employeeId || '-',row.inUse,row.limit ?? 'unlimited',row.queued === null ? 'unknown' : row.queued === undefined ? '-' : row.queued+(value.partial ? ' (partial)' : '')].map(clean).join('\t')),
+    [row.scope,row.id+(row.isolated?' (isolated)':''),row.employeeId || '-',row.inUse,row.limit ?? 'unlimited',row.queued === null ? 'unknown' : row.queued === undefined ? '-' : row.queued+(value.partial ? ' (partial)' : '')].map(clean).join('\t')),
     ...(value.next_cursor ? ['Next cursor: '+value.next_cursor] : [])];
   else if (command === 'tasks-list') lines = ['TASK\tSTATUS\tEMPLOYEE\tNAME\tTEAM GROUP\tEMPLOYEE GROUP\tWAIT',...(value.tasks || []).map(row =>
     [row.ticketId || row.ticket_id || row.id || row.task_id,row.status,row.employee_name || row.employee_id || 'local',row.name,row.teamConcurrencyId || '-',row.employeeConcurrencyId || '-',row.run_reason || row.latestRunExecution?.reason || '-'].map(clean).join('\t')),

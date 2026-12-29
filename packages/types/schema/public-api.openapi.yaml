@@ -1332,7 +1332,8 @@ paths:
               additionalProperties: false
               required: [action]
               properties:
-                action: { type: string, enum: [configure, claim, release, available, list, resize] }
+                action: { type: string, enum: [configure, claim, release, available, list, resize, isolate, unisolate, check_isolation] }
+                binding: { type: string, pattern: '^[a-f0-9]{64}$' }
                 explicitLimits: { type: boolean, description: Zero stops new claims. Omit the limit on resize to remove it. }
                 cursor: { type: string }
                 teamConcurrencyId: { type: string }
@@ -1361,6 +1362,9 @@ paths:
                         employeeId: { type: string }
                         limit: { type: integer }
                         inUse: { type: integer }
+                        isolated: { type: boolean }
+                  isolated: { type: boolean }
+                  checkOtherRuns: { type: boolean }
                   teamMaxConcurrency: { type: integer }
                   employeeMaxConcurrency: { type: integer }
                   available: { type: integer }
