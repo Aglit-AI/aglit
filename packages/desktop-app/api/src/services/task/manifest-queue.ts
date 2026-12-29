@@ -75,6 +75,19 @@ async function original(storage:Storage,ctx:ToolExecutionContext,id:Identity,c:C
 export async function manage(storage:Storage,args:Record<string,any>,context:ToolExecutionContext){
   const id=await identity(storage,context);
   const {batch,op,offset:before,filter:state,cursor}=args;
+  if(op==='reserve-first'||op==='release-first'){
+    const {task,run,chat,team_group:teamGroup,employee_group:employeeGroup,expected_updated_at:revision}=args;
+    if(!valid(batch)||!valid(task)||!valid(run)||!valid(teamGroup)||!valid(employeeGroup)||
+       !Number.isSafeInteger(revision)||revision<1||!valid(chat)||chat!=='task-'+task+'-'+run||
+       [args.header,args.chunk,args.offset,args.cursor,args.filter].some(v=>v!==undefined))
+      throw Error('Exact first admission identifiers required');
+    const config={project:batch,owners:[id.employee],teamGroup,employeeGroup};
+    if(op==='reserve-first')await original(storage,context,id,config);
+    const {reserveFirst}=await import('./first-admission');
+    return reserveFirst(storage,id,context.sessionId!,{task,run,chat,teamGroup,employeeGroup,project:batch,revision},op==='reserve-first');
+  }
+  if(args.team_group!==undefined||args.employee_group!==undefined||args.expected_updated_at!==undefined)
+    throw Error('Unexpected first admission parameters');
   if(!valid(batch)||!['page','append','seal','start','once','pause','isolate','unisolate'].includes(op))throw Error('Invalid batch or operation');
   const query={scope:id.scope,batch,op,before,state,cursor};
   let data:unknown;

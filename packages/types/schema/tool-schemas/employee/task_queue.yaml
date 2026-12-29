@@ -6,7 +6,10 @@ $defs:
     properties:
       action: { type: string, const: task_queue }
       batch: { type: string, pattern: '^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$' }
-      op: { type: string, enum: [append, seal, page, start, once, pause, isolate, unisolate] }
+      op: { type: string, enum: [append, seal, page, start, once, pause, isolate, unisolate, reserve-first, release-first] }
+      team_group: { type: string }
+      employee_group: { type: string }
+      expected_updated_at: { type: integer, minimum: 1 }
       task: { type: string }
       run: { type: string }
       chat: { type: string }
@@ -28,5 +31,8 @@ $defs:
       run: { type: string }
       chat: { type: string }
       owner: { type: string }
+      team_group: { type: string }
+      employee_group: { type: string }
+      expected_updated_at: { type: integer }
       offset: { type: integer }
       items: { type: array, items: { type: object } }
