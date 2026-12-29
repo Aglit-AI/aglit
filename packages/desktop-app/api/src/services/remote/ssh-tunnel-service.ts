@@ -379,7 +379,7 @@ export class SshTunnelService {
       throw error;
     }
   }
-  async exchangeOutgoing(input: { tunnel_id: string; sequence: number; data: string; eof: boolean; wake?: boolean }) {
+  async exchangeOutgoing(input: { tunnel_id: string; sequence: number; data: string; eof: boolean; wake?: boolean; wideRead?: boolean }) {
     const entry = this.outgoing.get(input.tunnel_id);
     // A local write may arrive during an idle read. Only interrupt that exact
     // poll. Never move bytes, extend a lease or consume a sequence on a wake.
@@ -406,10 +406,13 @@ export class SshTunnelService {
       // either way, hold the request until output arrives (long poll).
       if (!bytes.length) await waitForReadable(entry, entry.idleRounds ? IDLE_EXCHANGE_WAIT_MS : ACTIVE_EXCHANGE_WAIT_MS);
       await authorize();
-      const bytesRead = Math.min(16384, entry.stream.readableLength);
+      // Drain bytes already available without waiting to fill a larger frame.
+      // Older proxies and non-project tunnels retain the 16 KiB wire limit.
+      const wideRead = entry.projectId && input.wideRead === true;
+      const bytesRead = Math.min(wideRead ? 65536 : 16384, entry.stream.readableLength);
       const output: Buffer = bytesRead ? entry.stream.read(bytesRead) : Buffer.alloc(0);
       entry.idleRounds = bytes.length || output.length ? 0 : entry.idleRounds + 1;
-      const result = { ...(entry.projectId ? { canWake:true } : {}), sequence: input.sequence, data: output.toString('base64'), closed: (entry.disconnected() || entry.stream.destroyed || entry.stream.readableEnded) && !entry.stream.readableLength };
+      const result = { ...(entry.projectId ? { canWake:true, canRead64KiB:true, moreBuffered:entry.stream.readableLength > 0 } : {}), sequence: input.sequence, data: output.toString('base64'), closed: (entry.disconnected() || entry.stream.destroyed || entry.stream.readableEnded) && !entry.stream.readableLength };
       entry.sequence++; entry.touched = Date.now();
       if (result.closed) await this.closeOutgoing(entry.id, entry.disconnected() ? 'relay connection closed' : 'stream ended');
       return result;
