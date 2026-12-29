@@ -626,7 +626,10 @@ function runtimePorts() {
   fs.writeFileSync(file, JSON.stringify(ports) + '\n', {flag:'wx',mode:0o600});
   return ports;
 }
-function start({watchStartup = true, preparedRuntime, onTiming = () => {}} = {}) {
+function start(options = {}) {
+  return startSelected(options, true);
+}
+function startSelected({watchStartup = true, preparedRuntime, onTiming = () => {}}, allowReselect) {
   onTiming('startEntered');
   if (development) throw Error('Start the source runtime with scripts/dev/run-computer-use.cjs before invoking this CLI');
   if (fs.existsSync(path.join(root, 'uninstalling.json'))) throw Error('Computer Use is uninstalling. Run aglit uninstall to finish cleanup.');
@@ -643,6 +646,14 @@ function start({watchStartup = true, preparedRuntime, onTiming = () => {}} = {})
   if (preparedRuntime) require('./runtime-preparation.cjs').consume(preparedRuntime, installed.executable, installed);
   else { verifyRuntime(installed.executable, installed, {allowLegacyInstalled: true}); onTiming('codesignDone'); }
   onTiming('identityChecked');
+  // Signature and tree checks can outlast a concurrent update. Never launch
+  // the path we verified if the private installation has since moved on.
+  const selectionChanged = () => {
+    if (fs.existsSync(path.join(root, 'uninstalling.json'))) throw Error('Computer Use is uninstalling');
+    const current = readInstallation();
+    return !same(current.executable, installed.executable) || current.version !== installed.version ||
+      current.sourceCommit !== installed.sourceCommit || current.sha256 !== installed.sha256;
+  };
   // Desktop requires a protected profile DACL for native scheduler custody.
   if (process.platform === 'win32' && !miniComputer) {
     privateDirectory(profile, {protectInherited: true});
@@ -688,6 +699,13 @@ function start({watchStartup = true, preparedRuntime, onTiming = () => {}} = {})
     fs.closeSync(log);
     const watchdog = miniComputer ? null : require('./startup-watchdog.cjs');
     const existing = watchdog?.findRuntime(installed.executable);
+    if (selectionChanged()) {
+      // The updater owns prepared launches. Never transfer a preparation or
+      // its activation result to another generation. An ordinary Mac launch
+      // can reverify once and reuse the replacement's exact process.
+      if (!allowReselect || preparedRuntime || miniComputer) throw Error('Desktop selection changed during launch');
+      return startSelected({watchStartup, onTiming}, false);
+    }
     if (existing) {
       if (watchStartup) watchdog.arm(existing);
       onTiming('pidFound');
@@ -736,6 +754,10 @@ function start({watchStartup = true, preparedRuntime, onTiming = () => {}} = {})
       !Object.keys(env).some(key => key.toUpperCase() === 'UV_THREADPOOL_SIZE')) {
     env.UV_THREADPOOL_SIZE = '16';
   }
+  // Other platforms do not have the Mac process lookup to avoid a duplicate.
+  try {
+    if (selectionChanged()) throw Error('Desktop selection changed during launch');
+  } catch (error) { fs.closeSync(log); throw error; }
   const child = spawn(installed.executable, [...launchArguments, ...(miniComputer ? ['--disable-renderer-backgrounding','--disable-backgrounding-occluded-windows','--disable-features=CalculateNativeWinOcclusion,DirectXCapturer'] : [])], { detached: true, windowsHide: true, stdio: ['ignore', log, log], env });
   child.on('error', error => { process.stderr.write(`Computer Use failed to start: ${error.message}\n`); });
   child.unref(); fs.closeSync(log);
