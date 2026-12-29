@@ -1194,6 +1194,38 @@ function executeTaskRuntime(action, payload) {
       .get(String(payload.resourceKey));
     return !lease || Number(lease.expires_at) <= now;
   }
+  if (action === 'run.amend-first') {
+    return runTransaction(() => {
+      const {task, run, chat, revision, employee, wait, brief} = payload;
+      const row = database.prepare('SELECT * FROM task_runtime_runs WHERE id = ?').get(run);
+      const key = 'task:' + task;
+      const entry = selectEntry.get('tasks', key);
+      const record = entry && !entry.deleted && JSON.parse(entry.value);
+      const tool = record?.sequence?.tool;
+      const args = tool?.config?.arguments;
+      const matches = value => value?.type === 'concurrency_available' && value.concurrencyId === wait;
+      if (!record || record.id !== task || record.status !== 'active' || record.kind !== 'task' ||
+          record.reassignment || record.delegatedExecution || Date.parse(record.updatedAt) !== revision ||
+          !matches(record.waitingCondition) || !row || row.task_id !== task || row.session_id !== chat ||
+          row.state !== 'paused' || row.attempt !== 0 || row.started_at != null || row.finished_at != null ||
+          row.owner_id != null || row.provider_pid != null || row.lease_expires_at != null ||
+          !matches(JSON.parse(row.wait_condition || 'null')) || hasCompetingRun(row) ||
+          Object.keys(record.sequence || {}).length !== 1 || tool?.type !== 'call-tool' ||
+          tool.config?.toolId !== 'p1_chat' || tool.config.employeeId !== employee ||
+          args?.action !== 'send_message' || args.message !== record.name + '\n\n' + record.description.trim() ||
+          typeof brief !== 'string' || !brief.trim() || brief.length > 12000 || brief === record.description)
+        throw Error('First run, objective or capacity wait changed. Read back before proceeding.');
+      const stamp = Math.max(Date.now(), revision + 1);
+      const backup = 'first-brief:' + run + ':' + revision;
+      if (selectEntry.get('tasks',backup)) throw Error('Brief revision already consumed');
+      putEntry.run('tasks',backup,entry.value,stamp);
+      record.description = brief;
+      args.message = record.name + '\n\n' + brief;
+      record.updatedAt = new Date(stamp).toISOString();
+      putEntry.run('tasks',key,JSON.stringify(record),stamp);
+      return stamp;
+    })();
+  }
   if (action === 'run.fence-unstarted-admission') {
     return taskAdmissionFences.fence(payload);
   }
