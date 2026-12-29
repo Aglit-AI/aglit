@@ -17,6 +17,9 @@ const documentation = [
   'await cua.getState(); // lists existing tabs; do not claim another session’s tabs',
   'const tab = await cua.getTab(actualTabId, {browser:"chrome"});',
   'const tab = await cua.createBrowserTab("chrome", "https://example.com", {sessionName:"TICKET · task title"});',
+  'Dedicated empty QA session only: const qa = await browser.openQAWindow(url); // separate unfocused Chrome window, same browser profile',
+  'After load check await qa.check() or await qa.check("iframe") for a same-origin guest. Require ready before and after interactions. Browser frames do not prove app progress.',
+  'Use only qa.tab, never focus it. Always await qa.close() and verify closed, including if hidden or blocked.',
   'await tab.goto(url); await tab.reload(); await tab.getState();',
   'console.log(await tab.playwright.domSnapshot()); console.log(await tab.playwright.evaluate(() => document.title));',
   'await tab.playwright.getByRole("button", {name:"Continue"}).click();',
@@ -171,7 +174,74 @@ function tab(value) {
     }
   });
 }
+// Runs in the admitted page. Browser frames alone cannot prove game movement.
+function sampleQAFrames(selector) {
+  const frame = selector ? document.querySelector(selector) : null;
+  const doc = selector ? frame?.contentDocument : document;
+  const view = doc?.defaultView;
+  if (!view || doc.URL === 'about:blank') return {ready:false,reason:'document-unavailable'};
+  const visible = () => !document.hidden && doc.visibilityState === 'visible' && view.innerWidth > 0 && view.innerHeight > 0 &&
+    (!frame || (frame.isConnected && frame.contentDocument === doc && !frame.inert &&
+      frame.checkVisibility({visibilityProperty:true,opacityProperty:true}) &&
+      frame.getBoundingClientRect().bottom > 0 && frame.getBoundingClientRect().top < innerHeight &&
+      frame.getBoundingClientRect().right > 0 && frame.getBoundingClientRect().left < innerWidth));
+  return new Promise(resolve => {
+    let request, first;
+    const finish = (reason,last) => {
+      clearTimeout(timer);
+      view.cancelAnimationFrame(request);
+      document.removeEventListener('visibilitychange',changed);
+      resolve({ready:reason==='advancing',reason,visibility:doc.visibilityState,
+        width:view.innerWidth,height:view.innerHeight,first,last});
+    };
+    const changed = () => finish('visibility-changed');
+    const timer = setTimeout(()=>finish('frame-timeout'),2500);
+    const step = time => {
+      if (!visible()) return finish('hidden-or-unavailable');
+      if (first !== undefined && time > first) return finish('advancing',time);
+      first = time;
+      request = view.requestAnimationFrame(step);
+    };
+    document.addEventListener('visibilitychange',changed);
+    if (!visible()) return finish('hidden-or-unavailable');
+    request = view.requestAnimationFrame(step);
+  });
+}
+async function openQAWindow(url) {
+  const target = new URL(url);
+  if (!['https:','http:'].includes(target.protocol) || target.username || target.password)
+    throw Error('QA requires an HTTP(S) URL without embedded credentials');
+  if ((await rpc('getInfo'))?.metadata?.isolatedQAWindow !== true)
+    throw Error('Connected extension lacks isolated QA windows. No tab opened.');
+  const created = await rpc('createTab',{isolatedQAWindow:true});
+  const id = idOf(created.id);
+  const guest = tab(id);
+  let closing;
+  const close = () => closing ??= (async () => {
+    await guest.close();
+    const inventory = await rpc('getTabs');
+    const tabs = Array.isArray(inventory) ? inventory : inventory?.tabs;
+    if (!Array.isArray(tabs) || tabs.some(t=>Number(t.id)===id))
+      throw Error('QA tab closure unconfirmed. Do not retry.');
+    return {closed:true,tabId:id};
+  })();
+  const check = async (selector='') => {
+    if (closing) throw Error('QA window already closing');
+    if (typeof selector !== 'string') throw Error('Expected an optional frame selector');
+    const sample = await evaluate(id,'('+sampleQAFrames.toString()+')('+JSON.stringify(selector)+')');
+    return sample ?? {ready:false,reason:'no-frame-evidence'};
+  };
+  try {
+    if (created.isolatedQAWindow !== true) throw Error('QA window not confirmed');
+    await guest.goto(target.href);
+    return Object.freeze({tab:guest,check,close});
+  } catch (error) {
+    await close();
+    throw error;
+  }
+}
 const browser = Object.freeze({
+  openQAWindow,
   id:'chrome',
   nameSession:name=>rpc('nameSession',{name}),
   getTabs:()=>rpc('getTabs'),

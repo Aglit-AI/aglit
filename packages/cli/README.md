@@ -1430,6 +1430,22 @@ aglit chats send --employee EMPLOYEE_ID --message "Summarize this week’s activ
 aglit chats send --employee EMPLOYEE_ID --chat CHAT_ID --file follow-up.md
 ```
 
+For a new, dedicated QA chat on an available device, use
+`aglit chats send --employee EMPLOYEE_ID --qa-window https://example.com/guest --message "Check the guest landing page"`.
+The flag adds instructions to the chat. It grants no permissions or reservations.
+Use a public guest URL without tokens. The unfocused Chrome window shares the
+connected profile's cookies. For signed-out QA use an isolated guest page.
+A queued receipt only confirms delivery to the employee.
+
+The browser tool's `execute` action requires a title. In an empty session use
+`const qa = await (await cua.getBrowser()).openQAWindow(url)`. One window is
+allowed per connected Chrome profile. After loading, check `await qa.check()`
+or `await qa.check("iframe")` for a same-origin guest. Require `ready` before
+and after actions on `qa.tab`. Advancing animation timestamps establish browser
+rendering only. Verify application progress separately. Stop on hidden, stalled
+or unsupported surfaces. Always call `await qa.close()` in cleanup and confirm
+`closed` before releasing the slot. Never activate an existing tab as a fallback.
+
 `chats list` includes the saved chat model and, when available, the latest tool
 error as a short one-line summary. For a new chat, `--model`
 selects a model from the target employee's active connection. Use `aglit models list`
