@@ -5,6 +5,10 @@ const timestampMissing=-67882; // Security.framework errSecTimestampMissing
 const timestampServiceUnavailable=-67885; // Security.framework errSecTimestampServiceNotAvailable
 // Use the builder's first two backoffs without repackaging the app.
 const timestampRetryDelaysMs=[15_000,30_000];
+// On Staging a missing timestamp on one nested binary restarted the entire
+// 197-second Electron packaging step. Spread the same 45 seconds of sleep
+// across more attempts on that binary, still under the original deadline.
+const stagingTimestampRetryDelaysMs=[2_000,4_000,8_000,15_000,16_000];
 const signingStages=new Set(['open','identity','static-code','signer-create','sign']);
 function need(v){if(!v)throw Error('Exact private Desktop signing operation required');}
 function parseSigningArguments(args,env){
@@ -43,7 +47,8 @@ function signMacCode(args,{env=process.env,timeout=120000}={}){
  const signerOptions={input:JSON.stringify(input),encoding:'utf8',stdio:['pipe','pipe','pipe'],env:{...env,...scoped}};
  const deadline=performance.now()+timeout;
  let result,proof;
- for(const delayMs of [...timestampRetryDelaysMs,null]){
+ const delays=env.AGLIT_DESKTOP_ENVIRONMENT==='staging'?stagingTimestampRetryDelaysMs:timestampRetryDelaysMs;
+ for(const delayMs of [...delays,null]){
   result=cp.spawnSync('/usr/bin/python3',signerArgs,{...signerOptions,timeout:Math.max(1,Math.floor(deadline-performance.now()))});
   try{proof=JSON.parse(result.stdout||'null');}catch{proof=null;}
   const canRetry=!result.error&&result.status!==0&&proof?.signed===false&&proof.identityKeyIsOwned===true&&
