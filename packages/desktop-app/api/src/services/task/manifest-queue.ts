@@ -75,16 +75,23 @@ async function original(storage:Storage,ctx:ToolExecutionContext,id:Identity,c:C
 export async function manage(storage:Storage,args:Record<string,any>,context:ToolExecutionContext){
   const id=await identity(storage,context);
   const {batch,op,offset:before,filter:state,cursor}=args;
-  if(op==='reserve-first'||op==='release-first'){
+  const transfer=op==='lend-first'||op==='restore-first';
+  const prior=args.original;
+  if(transfer ? !prior || !valid(prior.task) || !valid(prior.run) || prior.task===args.task ||
+       prior.run===args.run || !Number.isSafeInteger(prior.revision) || prior.revision<1 ||
+       !valid('task-'+prior.task+'-'+prior.run) : prior!==undefined)
+    throw Error('Specify the exact original task, run and original admission revision');
+  if(transfer||op==='reserve-first'||op==='release-first'){
     const {task,run,chat,team_group:teamGroup,employee_group:employeeGroup,expected_updated_at:revision}=args;
     if(!valid(batch)||!valid(task)||!valid(run)||!valid(teamGroup)||!valid(employeeGroup)||
        !Number.isSafeInteger(revision)||revision<1||!valid(chat)||chat!=='task-'+task+'-'+run||
        [args.header,args.chunk,args.offset,args.cursor,args.filter].some(v=>v!==undefined))
       throw Error('Exact first admission identifiers required');
     const config={project:batch,owners:[id.employee],teamGroup,employeeGroup};
-    if(op==='reserve-first')await original(storage,context,id,config);
+    if(op==='reserve-first'||op==='lend-first')await original(storage,context,id,config);
     const {reserveFirst}=await import('./first-admission');
-    return reserveFirst(storage,id,context.sessionId!,{task,run,chat,teamGroup,employeeGroup,project:batch,revision},op==='reserve-first');
+    return reserveFirst(storage,id,context.sessionId!,{task,run,chat,teamGroup,employeeGroup,project:batch,revision},op==='reserve-first',
+      transfer?{task:prior.task,run:prior.run,revision:prior.revision,lend:op==='lend-first'}:undefined);
   }
   if(args.team_group!==undefined||args.employee_group!==undefined||args.expected_updated_at!==undefined)
     throw Error('Unexpected first admission parameters');
