@@ -1371,6 +1371,36 @@ aglit tasks queue --status reserve-first --name PROJECT_UUID --source-session SO
 
 The team must already be idle at zero. Keep it there unless the exact reservation receipt and group both confirm isolation. Only then may an authorized operator set the team limit to one. The scheduler admits only the selected run when its other requirements pass. Do not send a separate start. After completion or to withdraw the reservation, restore zero, verify zero occupancy and repeat the same command with `--status release-first` and the original timestamp. A closed reservation cannot be reused. If confirmation is lost, keep zero and reconcile using the same identifiers.
 
+#### Temporarily reserve a construction task while QA waits
+
+A team administrator can temporarily switch an existing first-admission reservation
+to one other never-started task on the same employee and groups. The original
+run must be paused for a reply. Keep the group idle at zero. Verify the target
+already specifies an exclusive patch output, defers rendering to independent
+QA and has no overlapping assignment. This command does not change its brief.
+
+Use the original coordination session and project. Put only the **original**
+first-admission receipt values in `original.json` as
+`{"task":"ORIGINAL_TASK_UUID","run":"ORIGINAL_RUN_UUID","revision":1790000000000}`.
+Use the original admission timestamp, not the later pause timestamp. Supply the
+**target** identifiers and exact current revision separately.
+
+```sh
+aglit tasks queue --status lend-first --file original.json --name PROJECT_UUID \
+  --source-session SOURCE_CHAT_UUID --team-concurrency-id TEAM_GROUP \
+  --employee-concurrency-id EMPLOYEE_GROUP --task TARGET_UUID --run TARGET_RUN_UUID \
+  --chat TARGET_CHAT_ID --expected-updated-at TARGET_MILLISECONDS --json
+```
+
+Require `lent`, the exact target and original run, and isolated zero capacity.
+Recheck both tasks before separately authorizing one slot. A transition alone
+starts nothing. When the target finishes or is withdrawn, return to zero,
+verify no holders, and repeat with `--status restore-first` and the identical
+file and identifiers. Require `restored`. The original wait remains intact and
+the temporary binding is retired. Never clear isolation to recover a timeout.
+Retry only the identical operation at idle zero. Older services reject the
+transition. Keep the hold if a receipt is uncertain.
+
 #### Isolate a paused Run one assignment
 
 Use the updated team API, source and employee runtimes together. On the registered project source, a team administrator can restrict an idle team group already held at zero to the single paused assignment from **Run one**. Verify the original task UUID, run UUID, chat ID and employee with `tasks get`. The source session is the original queue coordination chat.

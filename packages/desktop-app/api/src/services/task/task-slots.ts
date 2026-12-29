@@ -65,8 +65,18 @@ export async function isolateTaskRun(storage: FileStorageManager, group: Group,
     throw Error('Run isolation unconfirmed. Keep the group at zero.');
 }
 
+export async function transitionIsolation(storage:FileStorageManager, group:Group,
+  original:{id:string;taskId:string;sessionId:string}, target:{id:string;taskId:string;sessionId:string},
+  lend:boolean) {
+  const result = await request(storage,group,{action:lend?'lend_isolation':'restore_isolation',
+    binding:runBinding(target)!, originalBinding:runBinding(original)!});
+  if (result.isolated !== true || result.temporary !== lend || result.teamMaxConcurrency !== 0 ||
+      result.granted || result.available !== 0) throw Error('Transition unconfirmed. Keep capacity at zero.');
+}
+
 async function request(storage: FileStorageManager, group: Group,
   operation: {action: 'configure'} | {action:'available'; binding?:string} |
+    {action:'lend_isolation'|'restore_isolation';binding:string;originalBinding:string} |
     {action:'isolate'|'unisolate'|'check_isolation'; binding:string} | {action: 'claim' | 'release'; permit: string; binding?:string}) {
   const {concurrencyTeamId:teamId, teamConcurrencyId, employeeConcurrencyId, concurrencyEmployeeId:employeeId} = group;
   if (await requireConfiguredTeamId(storage) !== teamId) throw Error('Task concurrency team changed');

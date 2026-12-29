@@ -977,7 +977,17 @@ async function managementCommand(configPath, control, command, argument, values,
   if(command==='tasks-queue'){
     const batch=id(values.name,'batch');
     const op=values.status||'page';
-    const first=op==='reserve-first'||op==='release-first';
+    const transfer=op==='lend-first'||op==='restore-first';
+    const first=transfer||op==='reserve-first'||op==='release-first';
+    let original;
+    if(transfer){
+      if(!values.file || values.file==='-') throw Error('Use --file with the original reservation identifiers.');
+      original=JSON.parse(textFile(values.file,4096));
+      if(!original||Object.keys(original).sort().join(',')!=='revision,run,task'||
+          !uuid.test(original.task)||!uuid.test(original.run)||original.task===values.task||
+          original.run===values.run||!Number.isSafeInteger(original.revision)||original.revision<1)
+        throw Error('Specify a distinct original task, run and numeric revision.');
+    }
     const team=values['team-concurrency-id'], personal=values['employee-concurrency-id'], revision=values['expected-updated-at'];
     if(!first && [team,personal,revision].some(v=>v!==undefined))throw Error('First admission options require reserve-first or release-first.');
     if(first){
@@ -988,13 +998,14 @@ async function managementCommand(configPath, control, command, argument, values,
     const isolation=first||op==='isolate'||op==='unisolate';
     const identifiers=[values.task,values.run,values.chat];
     if(isolation){
-      if(!sessionId||!identifiers.slice(0,2).every(value=>uuid.test(value))||!values.chat||!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$/.test(values.chat)||values.file||values.cursor||values.search)
+      if(!sessionId||!identifiers.slice(0,2).every(value=>uuid.test(value))||!values.chat||!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$/.test(values.chat)||(values.file&&!transfer)||values.cursor||values.search)
         throw Error('Specify --source-session, --task, --run and --chat with the original identifiers only.');
       await ensureSourceSession('Queue source');
       const result=await call('p1_employee',{action:'task_queue',batch,op,task:values.task,run:values.run,chat:values.chat,
-        ...(first?{team_group:team,employee_group:personal,expected_updated_at:Number(revision)}:{})},45);
+        ...(transfer?{original}:{}),...(first?{team_group:team,employee_group:personal,expected_updated_at:Number(revision)}:{})},45);
       if(!result?.success||result.action!=='task_queue'||result.batch!==batch||result.task!==values.task||
-          result.run!==values.run||result.chat!==values.chat||result.isolated!==(op==='isolate'||op==='reserve-first')||
+          result.run!==values.run||result.chat!==values.chat||result.isolated!==(transfer||op==='isolate'||op==='reserve-first')||
+          (transfer&&(result.original_run!==original.run||result.mode!==(op==='lend-first'?'lent':'restored')))||
           (first&&(result.owner!==employee||result.team_group!==team||result.employee_group!==personal||
             result.expected_updated_at!==Number(revision))))
         throw Error('Unconfirmed isolation. Keep team capacity at zero and inspect the original batch.');
