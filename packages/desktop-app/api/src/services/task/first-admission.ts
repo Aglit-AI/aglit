@@ -17,7 +17,7 @@ type FirstAdmission = {
 // permissions, resource leases, employee capacity and execution.
 export async function reserveFirst(storage: FileStorageManager,
   id: {scope:string; employee:string; team:string}, origin: string, input: FirstAdmission, reserve: boolean,
-  transfer?: {task:string;run:string;revision:number;lend:boolean}) {
+  transfer?: {task:string;run:string;revision:number;lend:boolean;brief?:string}) {
   const {project,task,run,chat,teamGroup,employeeGroup,revision} = input;
   if (!origin || origin === 'hidden') throw Error('Original coordination session required');
   const group = {concurrencyTeamId:id.team, concurrencyEmployeeId:id.employee,
@@ -61,6 +61,23 @@ export async function reserveFirst(storage: FileStorageManager,
           held.leaseExpiresAt || held.waitCondition?.type!=='wait_until' ||
           held.waitCondition.until.type!=='user_reply')
         throw Error('Original run must be paused for a reply on this employee');
+      if (transfer.brief !== undefined) {
+        if (!await isolateTaskRun(storage,group,'check_isolation',prior))
+          throw Error('Original idle reservation required');
+        const updated = await storage.taskRuntime<number>('run.amend-first',{
+          task,run,chat,revision,employee:id.employee,wait:groupKey(group),brief:transfer.brief,
+        });
+        const current = await container.resolve(TaskService).getTaskForExecution(task);
+        const waiting = await runtime.get(run);
+        if (!current || current.description !== transfer.brief || Date.parse(String(current.updatedAt)) !== updated ||
+            current.status !== 'active' || waiting?.taskId !== task || waiting.sessionId !== chat ||
+            waiting.state !== 'paused' || waiting.attempt !== 0 || waiting.startedAt != null ||
+            waiting.waitCondition?.type !== 'concurrency_available' || waiting.waitCondition.concurrencyId !== groupKey(group))
+          throw Error('Amendment readback changed. Keep held and inspect before any further action.');
+        return {success:true,action:'task_queue',batch:project,mode:'amended',isolated:true,offset:0,
+          task,run,chat,owner:id.employee,team_group:teamGroup,employee_group:employeeGroup,
+          expected_updated_at:revision,original_run:prior.id,updated_at:updated};
+      }
       // Persist before the network call so a lost acknowledgement can be reconciled.
       await storage.put('tasks',receiptKey,{...input,origin,prior});
       await verify();
