@@ -273,6 +273,7 @@ async function authenticate(
     assertAccount();
     const endpoint = new URL(url);
     if (pairingChallenge) endpoint.searchParams.set('pairDevice', '1');
+    else if (!body) endpoint.searchParams.set('devicePolicy', '1');
     const requestNonce = body ? createRemoteBootstrapNonce() : null;
     if (deviceCooldownRemaining(scope.deviceId)) {
       throw Object.assign(new Error('The device is not reachable right now. Check that Aglit is running on it, then retry.'),
@@ -311,7 +312,8 @@ async function authenticate(
     // Only the primary viewer can collect a code. Probe policy before sending
     // keys, since an unpaired POST can open an unrelated approval window.
     const policy = await request();
-    if (policy?.viewerAuthorized !== true || policy?.requiresKeyEnrollment !== true ||
+    // Older gateways return discovery metadata even for a policy query.
+    if (policy?.selectedDeviceId || policy?.viewerAuthorized !== true || policy?.requiresKeyEnrollment !== true ||
         policy?.requiresTwoFactor !== false || policy.challenge) throw pairingRequiredError();
     if (!canProbeCachedPreview && !registeredFingerprint) {
       registeredFingerprint = await dependencies.loadRegisteredDeviceFingerprint?.(scope.deviceId) ?? null;

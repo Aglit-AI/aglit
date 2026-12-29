@@ -332,7 +332,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
     feedback.setAttribute('role', 'status');
     append(copy, el('strong', 'Require device 2FA'), feedback);
     const toggle = el('input');
-    toggle.type = 'checkbox'; toggle.checked = true; toggle.disabled = true;
+    toggle.type = 'checkbox'; toggle.hidden = true; toggle.disabled = true;
     toggle.setAttribute('role', 'switch');
     append(field, copy, toggle);
     let value: TeamSecuritySnapshot | undefined;
@@ -341,12 +341,20 @@ export async function teamManagementBrowser(management: typeof managementCompone
     const show = (next: TeamSecuritySnapshot) => {
       value = next;
       toggle.checked = next.requireTwoFactor;
+      toggle.hidden = false;
       toggle.disabled = !team.canManage || Boolean(next.pending) || !navigation?.changeSecurity;
       feedback.textContent = next.pending
         ? `${next.pending.acknowledged} of ${next.pending.total} devices acknowledged. Change pending.`
         : next.requireTwoFactor
           ? 'A new browser needs a code from a trusted team computer.'
           : 'A new browser can connect to a trusted team computer without a code.';
+      // Directory entries can outlive a computer's trusted enrollment.
+      const trusted = new Set(next.proposal.computers.map(peer => peer.deviceId));
+      const missing = team.agents.filter(agent => !trusted.has(agent.deviceId));
+      if (missing.length) {
+        const names = missing.map(agent => agent.name || agent.deviceId).join(', ');
+        feedback.textContent += ` Outside the current verification roster (${missing.length} of ${team.agents.length} listed computers) — ${names}. Check enrollment before relying on this setting for them.`;
+      }
     };
     const load = async () => {
       if (loading || !navigation?.securityStatus) return;
@@ -357,10 +365,14 @@ export async function teamManagementBrowser(management: typeof managementCompone
       } catch (error) {
         // Device routes answer machine codes such as device_forbidden; never show those raw.
         const text = error instanceof Error ? error.message : '';
-        if (visible()) feedback.textContent = text && !/^[a-z0-9_]+$/.test(text) ? text
+        if (!visible()) return;
+        value = undefined;
+        toggle.disabled = true;
+        toggle.hidden = true;
+        feedback.textContent = 'Device 2FA status unavailable. ' + (text && !/^[a-z0-9_]+$/.test(text) ? text
           : text === 'device_forbidden'
             ? 'This team’s managing computer isn’t available to you right now. Open it, then reopen Security.'
-            : 'Connect a team device to read its security.';
+            : 'Connect a team device to read its security.');
       } finally { loading = false; }
     };
     toggle.onchange = async () => {

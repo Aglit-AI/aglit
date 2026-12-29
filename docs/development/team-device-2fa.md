@@ -33,13 +33,29 @@ policy database. Offline devices leave the request pending. An expired incomplet
 prepare requires a fresh code. A complete quorum may finish commit after an
 offline peer returns, but only against its persisted matching acknowledgement.
 
-Policy defaults back to required if membership or keys change. Revisions are
+A new computer can adopt the committed policy while all original approving
+computers and keys remain trusted. Display name changes do not affect trust.
+Removing or replacing an approver requires approval for the new roster. Revisions are
 scoped to the exact trusted key roster. Unknown fields, wrong issuers, outsiders,
 conflicting requests, mismatched revisions and incomplete quorums fail closed.
 Only a complete native quorum can make ordinary account-authorized key enrollment
 skip the device-code challenge. Account authentication, current membership,
 signing, encryption, identity checks and explicit key revocation remain required.
-Explicit re-pairing and subsequent security changes still require a code.
+Subsequent security changes still require a code.
+
+## Diagnosing an unexpected prompt
+
+Account discovery establishes access only. For a background enrollment check,
+the Console requests devicePolicy=1 for one explicit computer. Only the native
+response can confirm that a code is unnecessary. A disabled or missing control
+after a failed Security read means the setting is unknown.
+
+Check the target computer's TeamSecurity decision log. A missing policy, an
+explicit requirement, a pending increase, a different team, and a removed or
+re-keyed approver all require a code. If the roster is unavailable, the device
+rechecks once through signed membership before requiring a code. Never infer
+a removal from display names. After a transfer, verify Security on the current
+roster and check a new browser before handing out demo access.
 
 Source compilation and generation do not establish rollout. Every participating
 native runtime must adopt this protocol before an all-device acknowledgement can

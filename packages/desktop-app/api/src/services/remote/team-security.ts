@@ -434,17 +434,33 @@ export async function teamSecurityStatus(storage: FileStorageManager, deviceId: 
       total:pending.certificate.computers.length, phase:pending.phase } : null,
     proposal: { teamId,requestId:crypto.randomUUID(),computers:team.computers.map(peer=>({deviceId:peer.deviceId,publicKey:canonicalKey(peer.publicKey)})) } satisfies TeamEnrollmentProposal };
 }
-/** Missing records, changed membership and unavailable trust always default on. */
-export async function teamSecurityRequired(storage: FileStorageManager, deviceId: string): Promise<boolean> {
+// Log transitions only. Never log membership, key material or the challenge.
+const lastDecision = new WeakMap<FileStorageManager, string>();
+async function teamSecurityDecision(storage: FileStorageManager, deviceId: string, retry = false) {
   try {
     const current = await storage.get<State>(database,'current');
-    if (!current || current.requireTwoFactor !== false) return true;
+    if (!current) return 'no_policy';
+    if (current.requireTwoFactor !== false) return 'enabled';
     const prepared = await storage.get<{ certificate: Certificate }>(database, 'prepared');
     // This device's acknowledgement lets the team commit an increase in
     // security while this device is offline. Require 2FA while it catches up.
     if (prepared?.certificate.teamId === current.teamId && prepared.certificate.security.requireTwoFactor &&
-        prepared.certificate.security.revision === current.revision + 1) return true;
-    const team = await currentEnrollmentTeam(storage,deviceId);
-    return !team || team.teamId !== current.teamId || !rosterIncludes(team.computers, current.certificate.computers);
-  } catch { return true; }
+        prepared.certificate.security.revision === current.revision + 1) return 'pending_enable';
+    const team = await currentEnrollmentTeam(storage, deviceId, retry ? 'required' : false);
+    // A transient membership refusal can withhold even this computer. Allow one
+    // signed recovery read, rechecking the policy and any pending increase first.
+    if (!team) return 'roster_unavailable';
+    if (team.teamId !== current.teamId) return 'team_changed';
+    return rosterIncludes(team.computers, current.certificate.computers) ? 'disabled' : 'approver_changed';
+  } catch { return 'policy_unavailable'; }
+}
+
+export async function teamSecurityRequired(storage: FileStorageManager, deviceId: string): Promise<boolean> {
+  let decision = await teamSecurityDecision(storage, deviceId);
+  if (decision === 'roster_unavailable') decision = await teamSecurityDecision(storage, deviceId, true);
+  if (lastDecision.get(storage) !== decision) {
+    lastDecision.set(storage, decision);
+    console.info('[TeamSecurity] Device verification decision', { decision });
+  }
+  return decision !== 'disabled';
 }
