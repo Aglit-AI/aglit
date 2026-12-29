@@ -21,6 +21,7 @@ module.exports = db => {
     CREATE UNIQUE INDEX IF NOT EXISTS tq_writer ON tq_items(scope,file) WHERE owner IS NOT NULL AND state!='terminal';
     CREATE INDEX IF NOT EXISTS tq_active ON tq_items(scope,owner,state) WHERE owner IS NOT NULL AND state IN ('dispatched','running');
     CREATE TABLE IF NOT EXISTS tq_scan(scope TEXT,batch TEXT,fixed TEXT,after INTEGER,PRIMARY KEY(scope,batch,fixed));
+    CREATE TABLE IF NOT EXISTS tq_isolation(scope TEXT,batch TEXT,binding TEXT NOT NULL,owner TEXT,closed INTEGER DEFAULT 0,PRIMARY KEY(scope,batch));
     CREATE TABLE IF NOT EXISTS tq_turn(scope TEXT, owner TEXT, last INTEGER, PRIMARY KEY(scope,owner));
     CREATE TABLE IF NOT EXISTS tq_chunks(scope TEXT,batch TEXT,offset INTEGER,digest TEXT,PRIMARY KEY(scope,batch,offset));
     CREATE TRIGGER IF NOT EXISTS tq_counts AFTER UPDATE OF state ON tq_items WHEN OLD.state!=NEW.state BEGIN
@@ -80,6 +81,40 @@ module.exports = db => {
         return summary();
       }
       const b=current();if(!b)throw Error('Unknown queue');
+      // Lock the already-issued row before crossing the network. A timeout
+      // leaves an inert batch, recoverable only with the original identifiers.
+      if(op==='inspectIsolation'||op==='lockIsolation'||op==='unlockIsolation'){
+        if(!origin||b.origin!==origin||!task||!digest)throw Error('Require original source and run');
+        const lock=get('SELECT binding,owner,closed FROM tq_isolation WHERE scope=? AND batch=?',batch);
+        if(state==='unisolate'&&!lock)throw Error('No local isolation to clear');
+        if(lock && lock.binding!==digest)throw Error('Different run already selected');
+        if(lock?.closed){
+          if(state!=='unisolate')throw Error('Run isolation already closed');
+          return op==='inspectIsolation'?{owner:lock.owner,task,closed:true}:summary();
+        }
+        if(b.blocked!==1||b.rejected||b.dispatched||b.running||b.terminal)
+          throw Error('Require a single blocked Run one assignment');
+        const item=get("SELECT n,owner,task FROM tq_items WHERE scope=? AND batch=? AND state='blocked' AND task=?",batch,task);
+        if(!item?.owner||lock&&lock.owner!==item.owner)throw Error('Missing original queue assignment');
+        if(op==='unlockIsolation'){
+          if(!lock||!['isolated','paused'].includes(b.mode))throw Error('No matching isolated run');
+          if(b.mode==='isolated'){
+            run('UPDATE tq_isolation SET closed=1 WHERE scope=? AND batch=?',batch);
+            // Reconcile only this receipt on the next normal observation.
+            db.prepare("UPDATE tq_items SET state='dispatched',checked=0,reason='Verify original execution' WHERE n=?").run(item.n);
+            run("UPDATE tq_batches SET mode='draining',reason='Reconciling original assignment' WHERE scope=? AND batch=?",batch);
+          }
+          return summary();
+        }
+        if(lock ? b.mode!=='isolated' : b.mode!=='paused'||b.reason!=='One dispatch processed. Review the task before starting more.')
+          throw Error('Require a paused Run one batch awaiting review');
+        if(op==='inspectIsolation')return item;
+        if(!lock){
+          db.prepare('INSERT INTO tq_isolation(scope,batch,binding,owner) VALUES(?,?,?,?)').run(scope,batch,digest,item.owner);
+          run("UPDATE tq_batches SET mode='isolated',reason='Original run only. Confirm team isolation before resuming.' WHERE scope=? AND batch=?",batch);
+        }
+        return summary();
+      }
       if(op==='seal' && b.mode==='importing' && before===b.offset)run("UPDATE tq_batches SET mode='paused' WHERE scope=? AND batch=?",batch);
       // A first dispatch is a durable batch transition. Replaying the command,
       // including after a lost acknowledgement, must never grant a second row.
@@ -88,6 +123,7 @@ module.exports = db => {
           throw Error('Run one requires a fresh paused batch without blocked rows. Check its current state.');
         db.prepare("UPDATE tq_batches SET mode='once',origin=?,reason=NULL WHERE scope=? AND batch=?").run(origin,scope,batch);
       }
+      if(op==='start' && b.mode==='isolated')throw Error('Isolated original run. Continuous refill is disabled.');
       if(op==='start' && b.mode==='paused')db.prepare("UPDATE tq_batches SET mode='active',origin=?,reason=NULL WHERE scope=? AND batch=?").run(origin,scope,batch);
       if(op==='pause' && (b.mode==='active'||b.mode==='once'))run("UPDATE tq_batches SET mode='paused' WHERE scope=? AND batch=?",batch);
       if(op==='reason' && ['active','once','draining'].includes(b.mode))db.prepare('UPDATE tq_batches SET reason=? WHERE scope=? AND batch=?').run(reason,scope,batch);

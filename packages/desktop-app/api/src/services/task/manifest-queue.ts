@@ -11,7 +11,7 @@ import {projectPreferences} from '../provider/project-preferences';
 import {currentModelOwner} from '../provider/user-model-connections';
 import {requireConfiguredTeamId} from '../remote/configured-team';
 import type {ToolExecutionContext} from '../tool/tool-provider-types';
-import {listTaskGroups} from './task-slots';
+import {isolateTaskRun,listTaskGroups} from './task-slots';
 
 type Storage = FileStorageManager;
 type Config = {project:string;owners:string[];teamGroup:string;employeeGroup:string};
@@ -75,9 +75,43 @@ async function original(storage:Storage,ctx:ToolExecutionContext,id:Identity,c:C
 export async function manage(storage:Storage,args:Record<string,any>,context:ToolExecutionContext){
   const id=await identity(storage,context);
   const {batch,op,offset:before,filter:state,cursor}=args;
-  if(!valid(batch)||!['page','append','seal','start','once','pause'].includes(op))throw Error('Invalid batch or operation');
+  if(!valid(batch)||!['page','append','seal','start','once','pause','isolate','unisolate'].includes(op))throw Error('Invalid batch or operation');
   const query={scope:id.scope,batch,op,before,state,cursor};
   let data:unknown;
+  if(op==='isolate'||op==='unisolate'){
+    const {task,run,chat}=args;
+    if(![task,run,chat].every(valid))throw Error('Specify the original task, run and chat');
+    const config=await storage.taskQueue({...query,op:'config'});
+    if(typeof config!=='string')throw Error('Unknown batch');
+    const c=header(config);
+    await original(storage,context,id,c);
+    const exact={...query,origin:context.sessionId,task,digest:hash(task,run,chat),state:op};
+    const item=await storage.taskQueue({...exact,op:'inspectIsolation'}) as {owner:string;closed?:boolean;task:string};
+    if(item.task!==task||!c.owners.includes(item.owner))throw Error('Assignment owner changed');
+    if(op==='isolate'){
+      if(!await visible(storage,context,id,c.project,item.owner))throw Error('Project unavailable on original employee');
+      const view:any=await listEmployeeTasks({action:'list_tasks',employee_id:item.owner,search:task,view:'all'},context);
+      const row=view.tasks?.find((r:any)=>r.task_id===task && r.employee_id===item.owner);
+      if(view.partial!==false||view.has_more||!row||row.run_id!==run||row.chat_session_id!==chat||
+          row.status!=='paused'||row.run_state!=='paused'||row.run_is_active!==false||
+          row.teamConcurrencyId!==c.teamGroup||row.employeeConcurrencyId!==c.employeeGroup)
+        throw Error('Confirm a complete read of the same paused task, run, chat and groups');
+    }
+    if((await identity(storage,context)).scope!==id.scope)throw Error('Source identity changed');
+    const group={concurrencyTeamId:id.team,teamConcurrencyId:c.teamGroup,
+      employeeConcurrencyId:c.employeeGroup,concurrencyEmployeeId:item.owner};
+    const selected={id:run,taskId:task,sessionId:chat};
+    if(op==='isolate'){
+      // Check admin rights and zero before locking locally. The transaction
+      // repeats both checks, including after a lost acknowledgement.
+      await isolateTaskRun(storage,group,'check_isolation',selected);
+      await storage.taskQueue({...exact,op:'lockIsolation'});
+    }
+    if(!item.closed)await isolateTaskRun(storage,group,op,selected);
+    const state=await storage.taskQueue({...exact,op:op==='isolate'||item.closed?'page':'unlockIsolation',state:op==='isolate'||item.closed?undefined:op});
+    if(op==='isolate'&&(state as {mode?:string}).mode!=='isolated')throw Error('Isolation changed during confirmation');
+    return {success:true,action:'task_queue',...state as object,isolated:op==='isolate',task,run,chat,owner:item.owner};
+  }
   if(op==='append'){
     const c=header(args.header);
     if(!Number.isSafeInteger(before)||before<0||typeof args.chunk!=='string'||!args.chunk||args.chunk.length>48000)
@@ -157,6 +191,7 @@ export async function refill(storage:Storage,allowed:()=>boolean|Promise<boolean
         groups.push(...page.groups);cursor=page.next_cursor;
       }while(cursor);
       const shared=groups.find(g=>g.scope==='team'&&g.id===c.teamGroup);
+      if(shared?.isolated){await q('reason',{reason:'Team reserved for an existing run'});return;}
       if(!shared || shared.limit !== undefined && shared.inUse>=shared.limit){
         await q('reason',{reason:shared?'Team at capacity':'Missing team group'});return;
       }

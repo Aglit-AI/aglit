@@ -6,7 +6,10 @@ $defs:
     properties:
       action: { type: string, const: task_queue }
       batch: { type: string, pattern: '^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$' }
-      op: { type: string, enum: [append, seal, page, start, once, pause] }
+      op: { type: string, enum: [append, seal, page, start, once, pause, isolate, unisolate] }
+      task: { type: string }
+      run: { type: string }
+      chat: { type: string }
       header: { type: string, maxLength: 16000 }
       chunk: { type: string, maxLength: 48000 }
       offset: { type: integer, minimum: 0 }
@@ -20,5 +23,10 @@ $defs:
       success: { type: boolean }
       batch: { type: string }
       mode: { type: string }
+      isolated: { type: boolean }
+      task: { type: string }
+      run: { type: string }
+      chat: { type: string }
+      owner: { type: string }
       offset: { type: integer }
       items: { type: array, items: { type: object } }
