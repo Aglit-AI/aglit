@@ -955,9 +955,9 @@ async function managementCommand(configPath, control, command, argument, values,
   if(command==='tasks-queue'){
     const batch=id(values.name,'batch');
     const op=values.status||'page';
-    if(!['page','pause','start','import'].includes(op)||Boolean(values.file)!==(op==='import'))
-      throw Error('Use --status import --file MANIFEST.ndjson, start, pause or page.');
-    if(op==='start'){
+    if(!['page','pause','start','once','import'].includes(op)||Boolean(values.file)!==(op==='import'))
+      throw Error('Use --status import --file MANIFEST.ndjson, once, start, pause or page.');
+    if(op==='start'||op==='once'){
       if(!sessionId)throw Error('Specify --source-session for the original project chat');
       await ensureSourceSession('Queue source');
     }
