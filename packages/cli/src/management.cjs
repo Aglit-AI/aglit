@@ -25,7 +25,7 @@ const options = {
   'chats-stop':['employee','json'],
   'chats-wait':['any','all-employees','employee','timeout','json'],
   'chats-receipt':['employee','request-id','json'],
-  'chats-send':['hints','hints-file','employee','chat','message','file','request-id','source-session','provider','model','reasoning-effort','json'],
+  'chats-send':['qa-window','hints','hints-file','employee','chat','message','file','request-id','source-session','provider','model','reasoning-effort','json'],
   'tasks-queue':['name','team-concurrency-id','employee-concurrency-id','expected-updated-at','status','task','chat','run','file','source-session','cursor','search','json'],
   'tasks-place':['on-complete','on-complete-file','hints','hints-file','file','status','source-session','json'],
   'tasks-create':['on-complete','on-complete-file','hints','hints-file','employee','team-concurrency-id','team-max-concurrency','employee-concurrency-id','employee-max-concurrency','concurrency-id','concurrency-key','max-concurrency','name','message','file','status','source-session','json'],
@@ -176,6 +176,13 @@ function validate(command, argument, values) {
   if (values.last !== undefined && (!/^[0-9]+$/.test(values.last) || Number(values.last) < 1 || Number(values.last) > 100))
     throw Error('--last must be an integer from 1 to 100.');
   if (command === 'chats-send') {
+    if (values['qa-window'] !== undefined) {
+      if (values.chat !== undefined) throw Error('--qa-window requires a new dedicated chat.');
+      let url;
+      try { url = new URL(values['qa-window']); } catch {}
+      if (!url || !['http:','https:'].includes(url.protocol) || url.username || url.password)
+        throw Error('--qa-window requires an HTTP(S) URL without embedded credentials.');
+    }
     if (values.model !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._:/+-]{0,199}$/.test(values.model))
       throw Error('Provide an exact --model MODEL_ID.');
     if (values.provider !== undefined && !/^[a-z0-9._-]{1,64}$/.test(values.provider))
@@ -645,7 +652,22 @@ async function managementCommand(configPath, control, command, argument, values,
   if (command.startsWith('chats-')) {
     const sending = command === 'chats-send';
     if (sending && sessionId) await ensureSourceSession('CLI chat message');
-    const message = sending ? await readMessage(values, true) : undefined;
+    let message = sending ? await readMessage(values, true) : undefined;
+    // Build once before forwarding, so local and remote chats receive the same instructions.
+    if (sending && values['qa-window'] !== undefined) {
+      const target = JSON.stringify(new URL(values['qa-window']).href);
+      message = [
+        'Dedicated read-only browser QA. Respect reservations and holds. Stop if busy or unavailable.',
+        'Use only p1_browser_use execute with a title. No user tabs, focus actions or fallback.',
+        'const browser = await cua.getBrowser(); const qa = await browser.openQAWindow('+target+');',
+        'Use only qa.tab. Check the intended guest is signed out. After load require (await qa.check()).ready',
+        'before and after interaction. For an embedded same-origin guest check qa.check("iframe") too.',
+        'Stop on hidden, blocked or stalled. Report actual build, viewport, frame timestamps and separate app progress.',
+        'Always await qa.close() and report confirmed closure, even on failure. Never reopen on uncertain cleanup.',
+        '',message
+      ].join('\n');
+      if (message.length > 20000) throw Error('Shorten the QA message to fit the 20000 character limit.');
+    }
     const hints = sending ? assignmentHints(values) : undefined;
     const messageId = sending ? values['request-id'] || require('node:crypto').randomUUID() : undefined;
     const sourceSessionLabel = sessionId || values._forwardedSourceSessionId;
