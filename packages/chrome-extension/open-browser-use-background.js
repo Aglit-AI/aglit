@@ -387,6 +387,7 @@ class BrowserBackend {
         tab: webMcpEnabled ? [WEBMCP_CAPABILITY] : []
       },
       metadata: {
+        isolatedQAWindow: true,
         extensionId: chrome.runtime.id,
         extensionInstanceId,
         nativeHostName: NATIVE_HOST_NAME
@@ -396,10 +397,50 @@ class BrowserBackend {
 
   async createTab(params) {
     const session = await this.requireSession(params);
+    if (params.isolatedQAWindow === true) {
+      return this.withTabLifecycle(() => this.#createQAWindow(session.sessionId));
+    }
     const chromeTab = await createBackgroundTab();
     await this.ensureSessionGroup(session.sessionId, chromeTab, "agent");
     await this.setSessionActiveTab(session.sessionId, chromeTab.id);
     return { ...toBrowserTab(chromeTab), active: true };
+  }
+
+  async #createQAWindow(sessionId) {
+    // One QA surface per connected profile, including across worker suspension.
+    const key = "aglitQAWindowTab";
+    const previous = (await chrome.storage.session.get(key))[key];
+    if (typeof previous === "number") {
+      const existing = await chrome.tabs.get(previous).catch(error => {
+        if (!/No tab with id/i.test(error.message)) throw error;
+      });
+      if (existing) throw new Error("QA window already reserved. Close the original session tab first.");
+    }
+    const state = await this.store.getSession(sessionId);
+    // Grouping into another window could move the guest into a user's workspace.
+    if (typeof state.chromeGroupId === "number" &&
+        (await chrome.tabs.query({ groupId: state.chromeGroupId })).length)
+      throw new Error("Use a dedicated empty QA browser session.");
+    const win = await chrome.windows.create({
+      focused: false, type: "normal", url: "about:blank", width: 1024, height: 768
+    });
+    const guest = win.tabs?.length === 1 && hasTabId(win.tabs[0]) ? win.tabs[0] : null;
+    if (!guest) throw new Error("QA tab identity unavailable. Verify window cleanup before retrying.");
+    try {
+      await chrome.storage.session.set({ [key]: guest.id });
+      if (win.focused !== false || !guest.active) throw new Error("Unfocused QA window unavailable");
+      state.chromeGroupId = null;
+      await this.ensureSessionGroup(sessionId, guest, "agent");
+      await this.setSessionActiveTab(sessionId, guest.id, { publishCursor: false });
+      const current = await chrome.tabs.get(guest.id);
+      if (current.windowId !== win.id || !current.active || (await chrome.windows.get(win.id)).focused)
+        throw new Error("QA window isolation changed");
+      return { ...toBrowserTab(current), isolatedQAWindow: true };
+    } catch (error) {
+      // Never close the window itself. Other tabs may have arrived since creation.
+      await chrome.tabs.remove(guest.id).catch(() => { throw new Error("QA setup failed and tab closure is unconfirmed. Do not retry."); });
+      throw error;
+    }
   }
 
   async getTabs(params) {
