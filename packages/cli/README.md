@@ -1359,6 +1359,19 @@ For a first assignment, choose **Run one** in Task queues or use `aglit tasks qu
 
 The queue waits in `once` for eligible capacity. Zero team or employee slots prevent admission. The first eligible claim moves the batch to `draining` before sending. It observes that task without refilling and returns to `paused` for review. If the command times out, inspect the batch and original task. A repeated request cannot issue a second claim. **Start queue** enables continuous refill after review.
 
+#### Isolate a paused Run one assignment
+
+Use the updated team API, source and employee runtimes together. On the registered project source, a team administrator can restrict an idle team group already held at zero to the single paused assignment from **Run one**. Verify the original task UUID, run UUID, chat ID and employee with `tasks get`. The source session is the original queue coordination chat.
+
+```sh
+aglit tasks queue --name district --status isolate --source-session SOURCE_CHAT_UUID --task TASK_UUID --run RUN_UUID --chat ORIGINAL_CHAT_ID --json
+aglit tasks groups --team-concurrency-id TEAM_GROUP --json
+```
+
+Confirm the matching task, run, owner and chat in the receipt, and `isolated: true` on the team group. The batch stays locked against refill. Isolation leaves capacity at zero and preserves pauses and permissions. An authorized operator may separately open one team slot and explicitly resume the original task with its run ID (employee tool action `resume`, fields `employee_id`, `task_id`, `run_id`). Respect manual holds and answer any pending clarification through the original chat. The employee limit still applies. While the task waits, its slot can show zero in use and remains restricted to this run.
+
+After completion and output verification, return the team limit to zero and wait for zero occupied slots. Repeat the isolation command with `--status unisolate` and the same identifiers to remove the restriction and reconcile the original receipt. This does not start the queue. If confirmation is lost, keep zero and retry only the identical operation. A local lock can persist after a network failure. Verify both the queue and team group before changing capacity.
+
 Use the original local chat already scoped to the project when starting. Imports are paused until you start them. To resume an interrupted import, use the same file and batch ID. Each checkpoint verifies up to 100 records or 48,000 characters. A changed prefix is rejected. Review the first 50 rows or filter by state. Use the last row's `n` as the next cursor. Counts cover the entire batch. Rejected rows are included in blocked.
 
 Queued rows have no live task. Dispatched rows await a receipt or execution. Running means the last confirmed execution is active. Blocked rows identify malformed input, holds or failed submissions. Terminal rows no longer own their file. Pausing stops new claims and leaves existing tasks alone. Refresh to see the last observed state. Approvals, explicit pauses and provider restrictions still apply.

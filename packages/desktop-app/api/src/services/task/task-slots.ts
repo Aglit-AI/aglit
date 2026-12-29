@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { createPublicApiClient } from '@aglit-ai/public-api-client';
 import { getAppBaseUrl } from '../../config/remote-config';
 import { createBearerAuthHeaders } from '../../utils/public-api-client';
@@ -50,16 +50,41 @@ export async function listTaskGroups(storage: FileStorageManager, cursor?: strin
     has_more:Boolean(result.cursor),next_cursor:result.cursor};
 }
 
+// A selector, never an authorization token. The device derives it from
+// durable execution state, never from a continuation message or a new task.
+function runBinding(run: {id:string; taskId:string; sessionId?:string|null}) {
+  if (!run.sessionId) return undefined;
+  return createHash('sha256').update(JSON.stringify([run.taskId,run.id,run.sessionId])).digest('hex');
+}
+
+export async function isolateTaskRun(storage: FileStorageManager, group: Group,
+  action: 'isolate'|'unisolate'|'check_isolation', run: {id:string; taskId:string; sessionId:string}) {
+  const result = await request(storage,group,{action,binding:runBinding(run)!});
+  if (typeof result.isolated !== 'boolean' || (action !== 'check_isolation' && result.isolated !== (action === 'isolate')) ||
+      result.teamMaxConcurrency !== 0 || result.granted)
+    throw Error('Run isolation unconfirmed. Keep the group at zero.');
+}
+
 async function request(storage: FileStorageManager, group: Group,
-  operation: {action: 'configure' | 'available'} | {action: 'claim' | 'release'; permit: string}) {
+  operation: {action: 'configure'} | {action:'available'; binding?:string} |
+    {action:'isolate'|'unisolate'|'check_isolation'; binding:string} | {action: 'claim' | 'release'; permit: string; binding?:string}) {
   const {concurrencyTeamId:teamId, teamConcurrencyId, employeeConcurrencyId, concurrencyEmployeeId:employeeId} = group;
   if (await requireConfiguredTeamId(storage) !== teamId) throw Error('Task concurrency team changed');
   const client = await slotClient(storage);
-  const result = await client.invoke('/companies/teams/:teamId/task-slots', {
+  // Keep ordinary claims compatible with the previous API during rollout.
+  // An isolated group rejects unbound claims atomically. Only the selected
+  // employee may then present the durable selector with the very same permit.
+  const selector = operation.action === 'available' || operation.action === 'claim'
+    ? operation.binding : undefined;
+  const invoke = (binding?:string) => client.invoke('/companies/teams/:teamId/task-slots', {
     teamId, teamConcurrencyId, employeeConcurrencyId, employeeId, ...operation,
+    ...(selector ? {binding} : {}),
     ...(operation.action === 'configure' ? {explicitLimits:true,teamMaxConcurrency:group.teamMaxConcurrency,
       employeeMaxConcurrency:group.employeeMaxConcurrency} : {}),
   }, {signal: AbortSignal.timeout(10000)});
+  let result = await invoke();
+  if (selector && result.isolated && !result.granted && result.checkOtherRuns &&
+      await requireConfiguredTeamId(storage) === teamId) result = await invoke(selector);
   if (await requireConfiguredTeamId(storage) !== teamId || typeof result.granted !== 'boolean' ||
       (result.teamMaxConcurrency !== undefined && !Number.isSafeInteger(result.teamMaxConcurrency)) ||
       (result.employeeMaxConcurrency !== undefined && !Number.isSafeInteger(result.employeeMaxConcurrency)) ||
@@ -151,7 +176,7 @@ export class TaskSlots {
         continue;
       }
       this.claiming.add(run.id);
-      const grant = await request(this.storage, receipt, {action:'claim',permit:receipt.permit})
+      const grant = await request(this.storage, receipt, {action:'claim',permit:receipt.permit,binding:runBinding(current)})
         .catch(() => null).finally(() => this.claiming.delete(run.id));
       if (grant?.granted) {
         const latest = await this.runtime.get(run.id);
@@ -220,13 +245,14 @@ export class TaskSlots {
     } finally { this.releasing.delete(runId); }
   }
 
-  async available(group: Group) {
-    if ((this.blocked.get(groupKey(group)) ?? 0) > Date.now()) return false;
-    this.blocked.set(groupKey(group), Date.now() + 3000);
-    const result = await request(this.storage, group, {action:'available'});
-    if (!result.available) return false;
-    this.blocked.delete(groupKey(group));
-    return true;
+  async available(group: Group, run: Parameters<typeof runBinding>[0]) {
+    const key = groupKey(group);
+    if ((this.blocked.get(key) ?? 0) > Date.now()) return {ready:false, checkOtherRuns:false};
+    this.blocked.set(key,Date.now()+3000);
+    const result = await request(this.storage,group,{action:'available',binding:runBinding(run)});
+    // A different run on this employee may be the sole eligible waiter.
+    if (result.available || result.checkOtherRuns) this.blocked.delete(key);
+    return {ready:Boolean(result.available),checkOtherRuns:result.checkOtherRuns === true};
   }
 
   async claim(group: Group, runId: string, start: () => ReturnType<DurableTaskRuntimeStore['claim']>) {
@@ -235,6 +261,8 @@ export class TaskSlots {
         (this.blocked.get(groupKey(group)) ?? 0) > Date.now()) return null;
     this.claiming.add(runId);
     try {
+      const run = await this.runtime.get(runId);
+      if (!run || run.id !== runId) return null;
       let receipt = this.held.get(runId);
       if (!receipt) {
         receipt = {...group, runId, permit:randomBytes(32).toString('hex')};
@@ -245,9 +273,9 @@ export class TaskSlots {
       if (groupKey(receipt) !== groupKey(group))
         throw Error('Task group mismatch');
       const result = await request(this.storage, group,
-        {action:'claim', permit:receipt.permit}).catch(() => null);
+        {action:'claim', permit:receipt.permit, binding:runBinding(run)}).catch(() => null);
       if (!result?.granted) {
-        this.blocked.set(groupKey(group), Date.now() + 3000);
+        if (!result?.isolated) this.blocked.set(groupKey(group), Date.now() + 3000);
         if (result) {
           await this.storage.delete('tasks', prefix + runId);
           this.held.delete(runId);

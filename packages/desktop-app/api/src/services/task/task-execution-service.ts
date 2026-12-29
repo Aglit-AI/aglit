@@ -6451,8 +6451,11 @@ export class TaskExecutionService {
           const group = taskGroup(queuedTask);
           // The saved wait identifies this run. Its assignment can change while queued.
           if (group && checkedGroups.has(groupKey(group))) continue;
-          if (group) checkedGroups.add(groupKey(group));
-          satisfied = !group || await this.taskSlots().available(group);
+          if (group) {
+            const admission = await this.taskSlots().available(group,run);
+            if (!admission.checkOtherRuns) checkedGroups.add(groupKey(group));
+            satisfied = admission.ready;
+          } else satisfied = true;
         } else if (type === 'resource_available') {
           const resourceKey =
             typeof condition.resource_key === 'string' ? condition.resource_key : run.resourceKey;

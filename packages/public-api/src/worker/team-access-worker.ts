@@ -100,7 +100,7 @@ app.post('/teams/:teamId/autopilot-request', async c => {
 app.post('/teams/:teamId/task-slots', async c => {
   const body = await c.req.json().catch(() => null);
   if (!body || typeof body !== 'object' || Array.isArray(body) ||
-      Object.keys(body).some(key => !['action', 'teamConcurrencyId', 'employeeConcurrencyId', 'employeeId', 'teamMaxConcurrency', 'employeeMaxConcurrency', 'permit', 'cursor', 'explicitLimits'].includes(key)))
+      Object.keys(body).some(key => !['action', 'teamConcurrencyId', 'employeeConcurrencyId', 'employeeId', 'teamMaxConcurrency', 'employeeMaxConcurrency', 'permit', 'binding', 'cursor', 'explicitLimits'].includes(key)))
     return c.json({ error: 'Invalid task slot inputs' }, 400);
   if (c.get('authContext')?.isImpersonating) return c.json({ error: 'Use your own team account' }, 403);
   const team = await teamDefinition(c.env, c.req.param('teamId'));
