@@ -621,7 +621,8 @@ async function waitPublishedPackages(packages, context, manifests, recoverLost, 
     if (context.staging && waiting.length && (attempt % 4 === 0 || unavailable)) {
       const missingManifests = waiting.filter(entry => entry.unknown).length;
       console.log(JSON.stringify({phase: 'npm-runtime-waiting', missingManifests,
-        missingArchives: waiting.length - unavailable - missingManifests, unavailable, elapsedMs: Date.now() - started}));
+        missingArchives: waiting.length - unavailable - missingManifests, unavailable,
+        pendingVersions: waiting.map(entry => entry.item.version), elapsedMs: Date.now() - started}));
     }
     if (!waiting.length) {
       context.assert();
@@ -802,6 +803,10 @@ async function publishPackage(item, context, token, native, deferReadback = fals
             output = await npm.runAsync(packageRoot, ['publish', '.', '--dry-run=false', '--ignore-scripts', '--access', 'public', '--registry=https://registry.npmjs.org/', '--tag', 'runtime-' + contract.platformKey(native) + '-staged', '--logs-max=0', '--json'], options);
             break;
           } catch (error) {
+            // A lost-upload probe already has a matching accepted intent. On
+            // conflict, go straight to the authoritative read below instead
+            // of sending the same archive three more times during polling.
+            if (context.staging && prepared?.lostUploadProbe && previous?.accepted && republish) throw error;
             if (error?.code !== 'E409' || conflicts >= PUBLISH_CONFLICT_RETRIES || await registry.manifest(item.manifest.version)) throw error;
             console.warn(JSON.stringify({phase: 'npm-runtime-publish-conflict', version: item.manifest.version, retry: conflicts + 1}));
             await new Promise(resolve => setTimeout(resolve, 3000 + Math.floor(Math.random() * 7000)));
@@ -1005,9 +1010,16 @@ async function publishPrepared(context, channel, prepared, token, earlyReadbacks
       const prepared = await preparePackage(item, context, true);
       if (prepared.existing) return false;
       operation = 'publish';
-      await publishPackage(item, context, token, context.built.platform, true, prepared);
+      await publishPackage(item, context, token, context.built.platform, true, {...prepared, lostUploadProbe: true});
       return true;
     } catch (error) {
+      // A conflict with no readable manifest is not another acknowledgement.
+      // Keep polling under the original Staging deadline and preserve the
+      // pending result if it expires. A fresh accepted write still gets 15 min.
+      if (context.staging && operation === 'publish' && ['EPUBLISHCONFLICT', 'E409'].includes(error?.code)) {
+        console.warn(JSON.stringify({phase: 'npm-runtime-recovery-conflict', version, reason: error.code}));
+        return false;
+      }
       console.warn(JSON.stringify({phase: 'npm-runtime-lost-upload-retry-failed', version, operation,
         reason: failureCode(error), exitCode: error?.exitCode}));
       return operation === 'publish' && ['EPUBLISHCONFLICT', 'E409'].includes(error?.code);
