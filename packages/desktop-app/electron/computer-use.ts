@@ -529,7 +529,7 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
       case 'ssh-status': return sshTunnels(storage).status();
       case 'ssh-configure': throw Error('Incoming SSH uses Remote Control on the target computer. There is no separate SSH switch.');
       case 'ssh-connect': return sshTunnels(storage).connect(input as Parameters<ReturnType<typeof sshTunnels>['connect']>[0]);
-      case 'ssh-exchange': return sshTunnels(storage).exchangeOutgoing({ tunnel_id: input.tunnel_id, sequence: Number(input.sequence), data: input.data, eof: input.eof === 'true', wake: input.wake === 'true' });
+      case 'ssh-exchange': return sshTunnels(storage).exchangeOutgoing({ tunnel_id: input.tunnel_id, sequence: Number(input.sequence), data: input.data, eof: input.eof === 'true', wake: input.wake === 'true', wideRead: input.wide_read === 'true' });
       case 'ssh-close': await sshTunnels(storage).closeOutgoing(input.tunnel_id); return { closed: true };
       case 'open-web':
       case 'open-console': {
