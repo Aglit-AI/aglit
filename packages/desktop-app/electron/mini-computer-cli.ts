@@ -134,7 +134,7 @@ export function initializeMiniComputerCli(
       const {sshTunnels} = await import('../api/src/services/remote/ssh-tunnel-service');
       const tunnels = sshTunnels(storage);
       if (input.action === 'ssh-exchange') return tunnels.exchangeOutgoing({
-        tunnel_id:input.tunnel_id, sequence:Number(input.sequence), data:input.data, eof: input.eof === 'true', wake: input.wake === 'true',
+        tunnel_id:input.tunnel_id, sequence:Number(input.sequence), data:input.data, eof: input.eof === 'true', wake: input.wake === 'true', wideRead: input.wide_read === 'true',
       });
       await tunnels.closeOutgoing(input.tunnel_id);
       return {closed:true};
