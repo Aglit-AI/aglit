@@ -25,6 +25,20 @@ const stagingSnapshotSteps=new Map([
 ]);
 const stagingSnapshotStep=(packagePath,node)=>Boolean(node&&node.manualApproval!==true&&!node.agent&&!node.shellCommand&&
   typeof node.command==='string'&&stagingSnapshotSteps.get(packagePath+'/'+node.key)===node.command);
+// A Mac Desktop build admitted at 12.39 GB crossed the 10 GB live floor
+// in five minutes. Leave room for packaging before taking native custody.
+async function macDesktopSpace(packagePath,node,stateRoot){
+  if(process.platform!=='darwin'||packagePath!=='packages/desktop-app'||
+      node.key!=='mac/desktop-cli-build'||node.command!=='build'||node.shellCommand)return;
+  const {RUNNING_RESERVE_BYTES}=require('../../../scripts/deploy/pipeline-disk-budget.cjs');
+  const required=RUNNING_RESERVE_BYTES+5_000_000_000;
+  for(const root of new Set([require('node:os').homedir(),stateRoot])){
+    const disk=await fs.promises.statfs(root).catch(()=>null);
+    const free=disk&&disk.bavail*disk.bsize;
+    if(!Number.isSafeInteger(free)||free<0)return 'Waiting for Mac Desktop disk inventory';
+    if(free<required)return 'Waiting for Mac Desktop build space: '+free+' bytes free, '+required+' required including reserve';
+  }
+}
 // On the Windows runner a Desktop build wrote 4.90 GB under the home cache.
 // Free space on the temp volume fell 4.14 GB during installer inspection.
 // Check before taking custody. The supervisor still enforces the live reserve.
@@ -228,6 +242,41 @@ function createExternalNodeService(deps,options){
     commandObservations.set(row.id,work);
     return work;
   }
+  // An external attempt belongs to this machine. A lost supervisor alone
+  // cannot rule out detached children. Require a later boot as well, and
+  // never use this path for a deploy, successful artifact or implicit retry.
+  function inspectStoppedMacBuild(row,receipt){
+    if(process.platform!=='darwin'||row.kind!=='command'||row.status!=='interrupted'||
+       row.nodeKey!=='mac/desktop-cli-build'||row.command!=='build'||row.packagePath!=='packages/desktop-app'||
+       row.executionStarted!==true||row.closureConfirmed!==false||row.repair||row.result||row.hostExecution||
+       row.task||row.custodyReleasePending||!index.active.includes(row.id)||
+       receipt.status!=='interrupted'||receipt.executionStarted!==true||receipt.closureConfirmed!==false||
+       receipt.capacityReason!=='guest-reserve'||receipt.result||!receipt.token||receipt.token!==row.token||
+       !receipt.supervisorIdentity||receipt.supervisorPid!==receipt.supervisorIdentity.pid||
+       row.completedAt!==receipt.completedAt)return;
+    if(!row.request||['runId','pipelineId','sourceAttemptId','authorizationId','nodeKey','sourceCommit','configRevision','command','kind']
+      .some(key=>!row[key]||row[key]!==row.request[key]))return;
+    if(row.parentCustodyReference&&!held.has(row.id))return;
+    const finished=Date.parse(receipt.completedAt);
+    if(!Number.isFinite(finished)||finished<=0||finished+120000>=Date.now()-require('node:os').uptime()*1000)return;
+    const {supervisorLostToRestart}=require('./device-pipeline-closure-inspector.cjs');
+    const proof=supervisorLostToRestart(receipt.supervisorIdentity);
+    if(!proof||!(Date.parse(proof.bootTime)>finished+120000))return;
+    const directory=row.attemptDirectory;
+    if(path.dirname(directory)!==path.join(root,'commands',row.id)||!uuid.test(path.basename(directory)))return;
+    const file=path.join(directory,'receipt.json'),launch=deps.read(path.join(directory,'launch.json'),null);
+    if(!launch||launch.shellCommand||launch.script!==row.command||launch.receiptPath!==file||
+       launch.stateDirectory!==deps.stateRoot||['token','sourceCommit','configRevision','runId'].some(k=>!row[k]||row[k]!==launch[k])||
+       !isDeepStrictEqual(row,readRow(row.id))||!isDeepStrictEqual(receipt,deps.read(file,null)))return;
+    const evidence={method:'external-build-lost-to-restart',attemptId:row.id,bootTime:proof.bootTime,
+      observedAt:instant(),launchSha256:sha(JSON.stringify(launch)),receiptSha256:sha(JSON.stringify(receipt))};
+    deps.atomic(path.join(directory,'interrupted-build-closure.json'),{evidence,original:receipt});
+    if(!isDeepStrictEqual(receipt,deps.read(file,null))||!isDeepStrictEqual(row,readRow(row.id)))return;
+    const failed={...receipt,status:'failed',closureConfirmed:true,closureEvidence:evidence,
+      error:'Disk reserve stopped the Mac build. Restart verified closure. No artifact accepted.'};
+    deps.atomic(file,failed);
+    return failed;
+  }
   async function observeOnce(row){
     if(held.has(row.id)&&closedCapacityHistory(row,deps.stateRoot,deps.read))return closeCapacityLimit(row);
     // Older runners recorded this joined source-preparation check as uncertain.
@@ -302,6 +351,10 @@ function createExternalNodeService(deps,options){
     }
     if(!receipt){row.status='interrupted';row.reason='Native command receipt is unavailable; original command closure remains unconfirmed';saveRow(row);return;}
     if(receipt.token!==row.token){row.status='interrupted';row.reason='Native receipt ownership differs';saveRow(row);return;}
+    if(receipt.status==='interrupted'){
+      try{receipt=inspectStoppedMacBuild(row,receipt)||receipt;}
+      catch(error){options.onError?.(error);return;}
+    }
     retainResult(row,receipt);
     retainDesktopBuildSnapshot(row,receipt);
     if(['succeeded','failed','waiting','interrupted'].includes(receipt.status)){
@@ -566,7 +619,7 @@ function createExternalNodeService(deps,options){
       if(input.kind==='command'){
         const command=node.shellCommand??JSON.parse(await deps.source(repository,(packagePath==='.'?'':packagePath+'/')+'package.json',input.sourceCommit)).scripts?.[node.command];
         if(typeof command!=='string'||sha(command)!==input.scriptSha256)throw Error('Frozen native command differs');
-        const wait=await windowsDesktopSpace(packagePath,node,deps.stateRoot);
+        const wait=await macDesktopSpace(packagePath,node,deps.stateRoot)||await windowsDesktopSpace(packagePath,node,deps.stateRoot);
         if(wait){
           row.status='waiting';row.reason=wait;row.closureConfirmed=true;
           row.notBefore=Date.now()+30000;saveRow(row);return publicReceipt(row);
