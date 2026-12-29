@@ -1392,6 +1392,14 @@ aglit tasks queue --status lend-first --file original.json --name PROJECT_UUID \
   --chat TARGET_CHAT_ID --expected-updated-at TARGET_MILLISECONDS --json
 ```
 
+Before lending, use the same identifiers with `--status amend-first` and a
+separate JSON file adding a `brief` string to the original receipt fields.
+This replaces the entire objective of an untouched, generated single-message
+task waiting for its first slot. It saves the previous definition and changes
+neither the reservation nor the run. Verify `amended`, reread the task and
+use the new `updated_at` for the subsequent lend with the original receipt file.
+After an uncertain response inspect the original task before proceeding.
+
 Require `lent`, the exact target and original run, and isolated zero capacity.
 Recheck both tasks before separately authorizing one slot. A transition alone
 starts nothing. When the target finishes or is withdrawn, return to zero,

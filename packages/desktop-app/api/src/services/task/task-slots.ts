@@ -63,6 +63,7 @@ export async function isolateTaskRun(storage: FileStorageManager, group: Group,
   if (typeof result.isolated !== 'boolean' || (action !== 'check_isolation' && result.isolated !== (action === 'isolate')) ||
       result.teamMaxConcurrency !== 0 || result.granted)
     throw Error('Run isolation unconfirmed. Keep the group at zero.');
+  return result.isolated;
 }
 
 export async function transitionIsolation(storage:FileStorageManager, group:Group,

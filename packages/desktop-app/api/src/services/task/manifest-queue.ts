@@ -75,7 +75,10 @@ async function original(storage:Storage,ctx:ToolExecutionContext,id:Identity,c:C
 export async function manage(storage:Storage,args:Record<string,any>,context:ToolExecutionContext){
   const id=await identity(storage,context);
   const {batch,op,offset:before,filter:state,cursor}=args;
-  const transfer=op==='lend-first'||op==='restore-first';
+  const amend=op==='amend-first';
+  if(amend ? typeof args.brief!=='string'||!args.brief.trim()||args.brief.length>12000 : args.brief!==undefined)
+    throw Error('Specify a replacement brief only for amend-first');
+  const transfer=amend||op==='lend-first'||op==='restore-first';
   const prior=args.original;
   if(transfer ? !prior || !valid(prior.task) || !valid(prior.run) || prior.task===args.task ||
        prior.run===args.run || !Number.isSafeInteger(prior.revision) || prior.revision<1 ||
@@ -88,10 +91,10 @@ export async function manage(storage:Storage,args:Record<string,any>,context:Too
        [args.header,args.chunk,args.offset,args.cursor,args.filter].some(v=>v!==undefined))
       throw Error('Exact first admission identifiers required');
     const config={project:batch,owners:[id.employee],teamGroup,employeeGroup};
-    if(op==='reserve-first'||op==='lend-first')await original(storage,context,id,config);
+    if(amend||op==='reserve-first'||op==='lend-first')await original(storage,context,id,config);
     const {reserveFirst}=await import('./first-admission');
     return reserveFirst(storage,id,context.sessionId!,{task,run,chat,teamGroup,employeeGroup,project:batch,revision},op==='reserve-first',
-      transfer?{task:prior.task,run:prior.run,revision:prior.revision,lend:op==='lend-first'}:undefined);
+      transfer?{task:prior.task,run:prior.run,revision:prior.revision,lend:amend||op==='lend-first',brief:args.brief}:undefined);
   }
   if(args.team_group!==undefined||args.employee_group!==undefined||args.expected_updated_at!==undefined)
     throw Error('Unexpected first admission parameters');
