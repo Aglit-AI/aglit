@@ -60,7 +60,8 @@ function generateTeamTaskPrefix(): string {
 }
 
 export type TaskSlotOperation = {
-  action: 'resize' | 'configure' | 'claim' | 'release' | 'available' | 'list' | 'isolate' | 'unisolate' | 'check_isolation';
+  action: 'resize' | 'configure' | 'claim' | 'release' | 'available' | 'list' | 'isolate' | 'unisolate' | 'check_isolation' | 'lend_isolation' | 'restore_isolation';
+  originalBinding?: string;
   binding?: string;
   cursor?: string;
   teamConcurrencyId?: string;
@@ -522,7 +523,7 @@ export class TeamAccessState {
   async taskSlot(team: TeamDefinition, operation: TaskSlotOperation) {
     // v1 persisted zero as unlimited. Only new, explicitly marked zeros pause.
     type Slots = { limit?: number; paused?: boolean; holders: string[];
-      isolation?: { binding: string; employeeId: string; group: string } };
+      isolation?: { binding: string; employeeId: string; group: string; originalBinding?: string } };
     const cap = (row: Slots) => row.limit === 0 && !row.paused ? undefined : row.limit;
     const {action, teamConcurrencyId, employeeConcurrencyId, employeeId, permit} = operation;
     if (action === 'list') {
@@ -548,7 +549,11 @@ export class TeamAccessState {
       typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$/.test(value);
     const validLimit = (id: unknown, n?: number) => n === undefined ||
       (validId(id) && Number.isSafeInteger(n) && (action === 'resize' || action === 'configure') && n >= 0);
-    const changeIsolation = action === 'isolate' || action === 'unisolate' || action === 'check_isolation';
+    const transition = action === 'lend_isolation' || action === 'restore_isolation';
+    const original = operation.originalBinding;
+    if (transition ? typeof original !== 'string' || !/^[a-f0-9]{64}$/.test(original) || original === operation.binding
+        : original !== undefined) throw new TeamPolicyError('Invalid original reservation', 400);
+    const changeIsolation = transition || action === 'isolate' || action === 'unisolate' || action === 'check_isolation';
     const binding = operation.binding;
     if ((changeIsolation && (!teamConcurrencyId || !employeeConcurrencyId || !binding)) ||
         (binding !== undefined && (typeof binding !== 'string' || !/^[a-f0-9]{64}$/.test(binding) ||
@@ -594,7 +599,31 @@ export class TeamAccessState {
       const fence = teamGroup?.slots.isolation;
       const matches = fence && fence.binding === binding && fence.employeeId === employeeId &&
         fence.group === employeeConcurrencyId;
+      if (transition) {
+        // Compare and swap within one team transaction. Never expose an open group,
+        // change a limit, issue a permit or touch either task's wait condition.
+        if (!teamGroup || !personal || !fence || !original || !binding ||
+            cap(teamGroup.slots) !== 0 || teamGroup.slots.holders.length ||
+            fence.employeeId !== employeeId || fence.group !== employeeConcurrencyId)
+          throw new TeamPolicyError('Require the original owner and idle isolation at zero', 409);
+        const home = fence.binding === original && !fence.originalBinding;
+        const lent = matches && fence.originalBinding === original;
+        const retired = 'task-isolation-closed:v1:' + teamConcurrencyId + ':' + binding;
+        const closed = await transaction.get(retired);
+        if (action === 'lend_isolation') {
+          if (closed || (!home && !lent)) throw new TeamPolicyError('Reservation changed or target retired', 409);
+          teamGroup.slots.isolation = {...fence, binding, originalBinding:original};
+        } else {
+          if (!lent && !(home && closed)) throw new TeamPolicyError('No matching temporary reservation', 409);
+          await transaction.put(retired,true);
+          teamGroup.slots.isolation = {binding:original,employeeId:fence.employeeId,group:fence.group};
+        }
+        await transaction.put(teamGroup.key,teamGroup.slots);
+        return {isolated:true,granted:false,available:0,teamMaxConcurrency:0,
+          employeeMaxConcurrency:cap(personal.slots),temporary:action === 'lend_isolation'};
+      }
       if (changeIsolation) {
+        if (fence?.originalBinding) throw new TeamPolicyError('Restore temporary reservation first',409);
         if (!teamGroup || !personal || cap(teamGroup.slots) !== 0 || teamGroup.slots.holders.length ||
             (fence && !matches))
           throw new TeamPolicyError('Require an idle team group held at zero and the original run', 409);

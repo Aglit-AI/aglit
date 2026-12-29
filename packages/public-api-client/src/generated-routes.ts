@@ -145,7 +145,8 @@ export interface GeneratedPublicApiRoutes {
     input: {
   "teamId": string;
 } & ({
-  "action": "configure" | "claim" | "release" | "available" | "list" | "resize" | "isolate" | "unisolate" | "check_isolation";
+  "action": "configure" | "claim" | "release" | "available" | "list" | "resize" | "isolate" | "unisolate" | "check_isolation" | "lend_isolation" | "restore_isolation";
+  "originalBinding"?: string;
   "binding"?: string;
   "explicitLimits"?: boolean;
   "cursor"?: string;
@@ -167,6 +168,7 @@ export interface GeneratedPublicApiRoutes {
   "isolated"?: boolean;
 }[];
   "isolated"?: boolean;
+  "temporary"?: boolean;
   "checkOtherRuns"?: boolean;
   "teamMaxConcurrency"?: number;
   "employeeMaxConcurrency"?: number;
@@ -1549,7 +1551,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["POST"],
     target: 'api',
     responseKind: 'json',
-    requestBodyKeys: ["action","binding","explicitLimits","cursor","teamConcurrencyId","employeeConcurrencyId","employeeId","teamMaxConcurrency","employeeMaxConcurrency","permit"],
+    requestBodyKeys: ["action","originalBinding","binding","explicitLimits","cursor","teamConcurrencyId","employeeConcurrencyId","employeeId","teamMaxConcurrency","employeeMaxConcurrency","permit"],
   },
   '/companies/teams/:teamId/voice-preference': {
     pathTemplate: '/companies/teams/:teamId/voice-preference',

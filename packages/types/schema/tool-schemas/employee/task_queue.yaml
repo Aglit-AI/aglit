@@ -6,13 +6,21 @@ $defs:
     properties:
       action: { type: string, const: task_queue }
       batch: { type: string, pattern: '^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$' }
-      op: { type: string, enum: [append, seal, page, start, once, pause, isolate, unisolate, reserve-first, release-first] }
+      op: { type: string, enum: [append, seal, page, start, once, pause, isolate, unisolate, reserve-first, release-first, lend-first, restore-first] }
       team_group: { type: string }
       employee_group: { type: string }
       expected_updated_at: { type: integer, minimum: 1 }
       task: { type: string }
       run: { type: string }
       chat: { type: string }
+      original:
+        type: object
+        additionalProperties: false
+        required: [task, run, revision]
+        properties:
+          task: { type: string }
+          run: { type: string }
+          revision: { type: integer, minimum: 1 }
       header: { type: string, maxLength: 16000 }
       chunk: { type: string, maxLength: 48000 }
       offset: { type: integer, minimum: 0 }
@@ -30,6 +38,7 @@ $defs:
       task: { type: string }
       run: { type: string }
       chat: { type: string }
+      original_run: { type: string }
       owner: { type: string }
       team_group: { type: string }
       employee_group: { type: string }

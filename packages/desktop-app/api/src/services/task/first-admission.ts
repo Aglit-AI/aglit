@@ -6,7 +6,7 @@ import type { FileStorageManager } from '../core/file-storage-manager';
 import { isDeviceMaintenanceTask } from './default-device-tasks';
 import { getTaskDefinitionEmployeeId } from './task-definition-contract';
 import { TaskService } from './task-service';
-import { groupKey, isolateTaskRun, taskGroup } from './task-slots';
+import { groupKey, isolateTaskRun, taskGroup, transitionIsolation } from './task-slots';
 
 type FirstAdmission = {
   project: string; task: string; run: string; chat: string;
@@ -16,7 +16,8 @@ type FirstAdmission = {
 // Only restrict eligibility. The normal scheduler stays responsible for admission,
 // permissions, resource leases, employee capacity and execution.
 export async function reserveFirst(storage: FileStorageManager,
-  id: {scope:string; employee:string; team:string}, origin: string, input: FirstAdmission, reserve: boolean) {
+  id: {scope:string; employee:string; team:string}, origin: string, input: FirstAdmission, reserve: boolean,
+  transfer?: {task:string;run:string;revision:number;lend:boolean}) {
   const {project,task,run,chat,teamGroup,employeeGroup,revision} = input;
   if (!origin || origin === 'hidden') throw Error('Original coordination session required');
   const group = {concurrencyTeamId:id.team, concurrencyEmployeeId:id.employee,
@@ -41,6 +42,36 @@ export async function reserveFirst(storage: FileStorageManager,
         queued.waitCondition.concurrencyId !== groupKey(group) ||
         !isDeepStrictEqual(definition.waitingCondition,queued.waitCondition))
       throw Error('Expected the unchanged local task waiting for its first concurrency slot');
+  }
+  if (transfer) {
+    const prior = {taskId:transfer.task,id:transfer.run,sessionId:'task-'+transfer.task+'-'+transfer.run};
+    const priorKey = 'first-admission:' + createHash('sha256')
+      .update(JSON.stringify([id.scope,origin,project,prior.taskId,prior.id,prior.sessionId,
+        teamGroup,employeeGroup,transfer.revision])).digest('hex');
+    if (!await storage.get('tasks',priorKey)) throw Error('Original first admission receipt required');
+    const receiptKey = 'temporary-admission:'+priorKey+':'+key;
+    if (transfer.lend) {
+      await verify();
+      const held = await runtime.get(prior.id);
+      const owner = await container.resolve(TaskService).getTaskForExecution(prior.taskId);
+      if (!owner || owner.status !== 'paused' || owner.reassignment || owner.delegatedExecution ||
+          getTaskDefinitionEmployeeId(owner)!==id.employee || !isDeepStrictEqual(taskGroup(owner),group) ||
+          owner.chatSessionId!==prior.sessionId || !held || held.taskId!==prior.taskId ||
+          held.sessionId!==prior.sessionId || held.state!=='paused' || held.ownerId || held.providerPid ||
+          held.leaseExpiresAt || held.waitCondition?.type!=='wait_until' ||
+          held.waitCondition.until.type!=='user_reply')
+        throw Error('Original run must be paused for a reply on this employee');
+      // Persist before the network call so a lost acknowledgement can be reconciled.
+      await storage.put('tasks',receiptKey,{...input,origin,prior});
+      await verify();
+    } else if (!await storage.get('tasks',receiptKey)) {
+      throw Error('Exact handoff receipt required');
+    }
+    await transitionIsolation(storage,group,prior,selected,transfer.lend);
+    if (transfer.lend) await verify();
+    return {success:true,action:'task_queue',batch:project,mode:transfer.lend?'lent':'restored',
+      isolated:true,offset:0,task,run,chat,owner:id.employee,team_group:teamGroup,
+      employee_group:employeeGroup,expected_updated_at:revision,original_run:prior.id};
   }
   if (reserve) {
     await verify();
