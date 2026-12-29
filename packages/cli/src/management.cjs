@@ -26,7 +26,7 @@ const options = {
   'chats-wait':['any','all-employees','employee','timeout','json'],
   'chats-receipt':['employee','request-id','json'],
   'chats-send':['hints','hints-file','employee','chat','message','file','request-id','source-session','provider','model','reasoning-effort','json'],
-  'tasks-queue':['name','status','task','chat','run','file','source-session','cursor','search','json'],
+  'tasks-queue':['name','team-concurrency-id','employee-concurrency-id','expected-updated-at','status','task','chat','run','file','source-session','cursor','search','json'],
   'tasks-place':['on-complete','on-complete-file','hints','hints-file','file','status','source-session','json'],
   'tasks-create':['on-complete','on-complete-file','hints','hints-file','employee','team-concurrency-id','team-max-concurrency','employee-concurrency-id','employee-max-concurrency','concurrency-id','concurrency-key','max-concurrency','name','message','file','status','source-session','json'],
   'tasks-send':['employee','message','file','source-session','json'],
@@ -955,15 +955,26 @@ async function managementCommand(configPath, control, command, argument, values,
   if(command==='tasks-queue'){
     const batch=id(values.name,'batch');
     const op=values.status||'page';
-    const isolation=op==='isolate'||op==='unisolate';
+    const first=op==='reserve-first'||op==='release-first';
+    const team=values['team-concurrency-id'], personal=values['employee-concurrency-id'], revision=values['expected-updated-at'];
+    if(!first && [team,personal,revision].some(v=>v!==undefined))throw Error('First admission options require reserve-first or release-first.');
+    if(first){
+      id(team,'team group');id(personal,'employee group');
+      if(values.chat!=='task-'+values.task+'-'+values.run || !/^[1-9][0-9]*$/.test(revision)||!Number.isSafeInteger(Number(revision)))
+        throw Error('Provide the generated chat ID and original updated_at in milliseconds.');
+    }
+    const isolation=first||op==='isolate'||op==='unisolate';
     const identifiers=[values.task,values.run,values.chat];
     if(isolation){
       if(!sessionId||!identifiers.slice(0,2).every(value=>uuid.test(value))||!values.chat||!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$/.test(values.chat)||values.file||values.cursor||values.search)
         throw Error('Specify --source-session, --task, --run and --chat with the original identifiers only.');
       await ensureSourceSession('Queue source');
-      const result=await call('p1_employee',{action:'task_queue',batch,op,task:values.task,run:values.run,chat:values.chat},45);
+      const result=await call('p1_employee',{action:'task_queue',batch,op,task:values.task,run:values.run,chat:values.chat,
+        ...(first?{team_group:team,employee_group:personal,expected_updated_at:Number(revision)}:{})},45);
       if(!result?.success||result.action!=='task_queue'||result.batch!==batch||result.task!==values.task||
-          result.run!==values.run||result.chat!==values.chat||result.isolated!==(op==='isolate'))
+          result.run!==values.run||result.chat!==values.chat||result.isolated!==(op==='isolate'||op==='reserve-first')||
+          (first&&(result.owner!==employee||result.team_group!==team||result.employee_group!==personal||
+            result.expected_updated_at!==Number(revision))))
         throw Error('Unconfirmed isolation. Keep team capacity at zero and inspect the original batch.');
       return result;
     }

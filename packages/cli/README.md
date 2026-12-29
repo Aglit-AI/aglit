@@ -1359,6 +1359,18 @@ For a first assignment, choose **Run one** in Task queues or use `aglit tasks qu
 
 The queue waits in `once` for eligible capacity. Zero team or employee slots prevent admission. The first eligible claim moves the batch to `draining` before sending. It observes that task without refilling and returns to `paused` for review. If the command times out, inspect the batch and original task. A repeated request cannot issue a second claim. **Start queue** enables continuous refill after review.
 
+#### Reserve a first start on the project source
+
+When a local task is waiting for its first slot, use the exact task UUID, durable run UUID, generated chat ID and millisecond `updated_at` from the complete task list. Verify the project, output ownership and task instructions independently. The project ID below checks the original coordination chat's scope. It does not change or assign the task's project.
+
+```sh
+aglit tasks queue --status reserve-first --name PROJECT_UUID --source-session SOURCE_CHAT_UUID \
+  --team-concurrency-id TEAM_GROUP --employee-concurrency-id EMPLOYEE_GROUP \
+  --task TASK_UUID --run RUN_UUID --chat GENERATED_CHAT_ID --expected-updated-at MILLISECONDS --json
+```
+
+The team must already be idle at zero. Keep it there unless the exact reservation receipt and group both confirm isolation. Only then may an authorized operator set the team limit to one. The scheduler admits only the selected run when its other requirements pass. Do not send a separate start. After completion or to withdraw the reservation, restore zero, verify zero occupancy and repeat the same command with `--status release-first` and the original timestamp. A closed reservation cannot be reused. If confirmation is lost, keep zero and reconcile using the same identifiers.
+
 #### Isolate a paused Run one assignment
 
 Use the updated team API, source and employee runtimes together. On the registered project source, a team administrator can restrict an idle team group already held at zero to the single paused assignment from **Run one**. Verify the original task UUID, run UUID, chat ID and employee with `tasks get`. The source session is the original queue coordination chat.
