@@ -941,9 +941,25 @@ function publishConcurrency() {
   need(/^[1-4]$/.test(value), 'NPM_RUNTIME_PUBLISH_CONCURRENCY');
   return Number(value);
 }
+// The Mac Staging runner shares its volume with other build steps. A reserve
+// interruption after npm starts can leave a remote publication unacknowledged.
+// Sample after extraction, before packing. This only reduces simultaneous work.
+// The native reserve monitor and publication custody checks remain authoritative.
+function stagingUploadWidth(plan, context, requested) {
+  if (!context.staging || context.pairedProduction || context.built.platform !== 'mac') return requested;
+  const { RESERVE_BYTES, DEFAULT_ALLOWANCE_BYTES } = require('./heavy-deploy-lease-disk-admission.cjs');
+  const disk = fs.statfsSync(plan.directory);
+  const freeBytes = disk.bavail * disk.bsize;
+  // Leave one normal build allowance for other writers. Budget one GB per
+  // active pack/publish pair for temporary archives, npm cache and swap.
+  const available = freeBytes - RESERVE_BYTES - DEFAULT_ALLOWANCE_BYTES;
+  const width = Math.max(1, Math.min(requested, Math.floor(available / 1_000_000_000)));
+  console.log(JSON.stringify({phase:'npm-runtime-staging-width',freeBytes,requested,width}));
+  return width;
+}
 async function publishParts(plan, context, token, earlyReadbacks) {
   const published = new Array(plan.packages.length);
-  const concurrency = publishConcurrency(), custody = sharedCustody(context);
+  const concurrency = stagingUploadWidth(plan, context, publishConcurrency()), custody = sharedCustody(context);
   const prepared = new Map(), uploads = new Set();
   let next = 0, failure;
   const prepare = index => {
