@@ -1,7 +1,7 @@
 import React from 'react';
 import {executeTool,toolErrorMessage} from '../../hooks/useToolsAPI';
 
-type Page={batch:string;mode:string;offset:number;reason?:string;items?:{
+type Page={batch:string;mode:string;canRunOne?:boolean;offset:number;reason?:string;items?:{
   n:number;line:number;state:string;owner?:string;task?:string;reason?:string
 }[]}&Partial<Record<typeof counts[number],number>>;
 const counts=['queued','dispatched','running','blocked','terminal','duplicate','rejected'] as const;
@@ -16,9 +16,9 @@ export function ManifestQueue({source}:{source:{employeeId?:string;deviceId?:str
   const [page,setPage]=React.useState<Page>();
   const [busy,setBusy]=React.useState(false);
   const [error,setError]=React.useState('');
-  async function send(op:'append'|'seal'|'page'|'start'|'pause',fields:Record<string,unknown>={}){
+  async function send(op:'append'|'seal'|'page'|'start'|'once'|'pause',fields:Record<string,unknown>={}){
     const result=await executeTool({toolName:'p1_employee',employeeId:source.employeeId,deviceId:source.deviceId,
-      ...(op==='start'?{sessionId:session}:{}),args:{action:'task_queue',batch,op,...fields},
+      ...(op==='start'||op==='once'?{sessionId:session}:{}),args:{action:'task_queue',batch,op,...fields},
       x_aglit_ai_tool_reason:'Manage task queue on the registered project source'});
     if(!result.success||!result.data)throw Error(toolErrorMessage(result.error)||'Queue unavailable');
     const data=result.data as unknown as Page;
@@ -58,7 +58,7 @@ export function ManifestQueue({source}:{source:{employeeId?:string;deviceId?:str
       if(result.offset!==offset||result.mode==='importing')throw Error('Incomplete or changed manifest');
     }finally{await reader.cancel();}
   }
-  async function run(op:'page'|'import'|'pause'|'start',cursor=0){
+  async function run(op:'page'|'import'|'pause'|'start'|'once',cursor=0){
     setBusy(true);setError('');
     try{
       if(op==='import'){if(file)await upload(file);}
@@ -75,8 +75,9 @@ export function ManifestQueue({source}:{source:{employeeId?:string;deviceId?:str
       <input aria-label="NDJSON manifest" className="max-w-full" type="file" onChange={e=>setFile(e.target.files?.[0])}/>
       <button className={button} disabled={!file||!batch} onClick={()=>void run('import')}>Import or resume</button>
       <input aria-label="Source chat ID" className={field} placeholder="Project source chat ID" value={session} onChange={e=>setSession(e.target.value)}/>
-      <button className={button} disabled={!session||page?.mode!=='paused'} onClick={()=>void run('start')}>Start</button>
-      <button className={button} disabled={page?.mode!=='active'} onClick={()=>void run('pause')}>Pause new claims</button>
+      <button className={button} disabled={!session||!page?.canRunOne} onClick={()=>void run('once')}>Run one</button>
+      <button className={button} disabled={!session||page?.mode!=='paused'} onClick={()=>void run('start')}>Start queue</button>
+      <button className={button} disabled={page?.mode!=='active'&&page?.mode!=='once'} onClick={()=>void run('pause')}>Pause new claims</button>
       <select className={field} aria-label="Queue state" value={filter} onChange={e=>{setFilter(e.target.value);setPage(undefined);}}>
         <option value="">All states</option>{counts.slice(0,5).map(s=><option key={s}>{s}</option>)}
       </select>
@@ -86,6 +87,8 @@ export function ManifestQueue({source}:{source:{employeeId?:string;deviceId?:str
     {error&&<p role="alert">{error}</p>}
     {page&&<div className="mt-2 break-words">
       <p aria-live="polite">{page.mode} · {page.offset} rows · {counts.map(k=>k+' '+(page[k]??0)).join(' · ')}</p>
+      {page.mode==='once'&&<p>Waiting for capacity to assign one task.</p>}
+      {page.mode==='draining'&&<p>Monitoring one assignment. No further tasks will start automatically.</p>}
       <p>{page.reason}</p>
       <ol className="max-h-64 overflow-y-auto">{page.items?.map(r=><li className="border-b border-neutral-500/20 py-1" key={r.n}>
         Row {r.line} · {r.state} {r.owner} {r.task} {r.reason}
@@ -93,4 +96,3 @@ export function ManifestQueue({source}:{source:{employeeId?:string;deviceId?:str
     </div>}
   </details>;
 }
-

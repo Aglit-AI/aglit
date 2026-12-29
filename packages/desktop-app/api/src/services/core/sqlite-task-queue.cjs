@@ -39,11 +39,12 @@ module.exports = db => {
     const run=(sql,...a)=>db.prepare(sql).run(scope,...a);
     const current=()=>get('SELECT * FROM tq_batches WHERE scope=? AND batch=?',batch);
     const summary=()=>{const b=current(); if (!b) return {batch,mode:'absent',offset:0};
+      b.canRunOne=b.mode==='paused'&&b.origin===null&&b.queued>0&&!b.dispatched&&!b.running&&!b.blocked&&!b.terminal;
       delete b.origin;delete b.config;delete b.scope;delete b.turn;return b;};
     function apply(){
-      if(op==='has')return !!db.prepare("SELECT 1 FROM tq_batches WHERE mode='active' LIMIT 1").get();
+      if(op==='has')return !!db.prepare("SELECT 1 FROM tq_batches WHERE mode IN ('active','once','draining') LIMIT 1").get();
       if(op==='next'){
-        const b=get("SELECT * FROM tq_batches WHERE scope=? AND mode='active' ORDER BY turn LIMIT 1");
+        const b=get("SELECT * FROM tq_batches WHERE scope=? AND mode IN ('active','once','draining') ORDER BY turn LIMIT 1");
         if(!b)return null;
         db.prepare('UPDATE tq_batches SET turn=? WHERE scope=? AND batch=?').run(now,scope,b.batch);
         return b;
@@ -80,10 +81,21 @@ module.exports = db => {
       }
       const b=current();if(!b)throw Error('Unknown queue');
       if(op==='seal' && b.mode==='importing' && before===b.offset)run("UPDATE tq_batches SET mode='paused' WHERE scope=? AND batch=?",batch);
+      // A first dispatch is a durable batch transition. Replaying the command,
+      // including after a lost acknowledgement, must never grant a second row.
+      if(op==='once'){
+        if(!summary().canRunOne||!origin)
+          throw Error('Run one requires a fresh paused batch without blocked rows. Check its current state.');
+        db.prepare("UPDATE tq_batches SET mode='once',origin=?,reason=NULL WHERE scope=? AND batch=?").run(origin,scope,batch);
+      }
       if(op==='start' && b.mode==='paused')db.prepare("UPDATE tq_batches SET mode='active',origin=?,reason=NULL WHERE scope=? AND batch=?").run(origin,scope,batch);
-      if(op==='pause' && b.mode==='active')run("UPDATE tq_batches SET mode='paused' WHERE scope=? AND batch=?",batch);
-      if(op==='reason')db.prepare('UPDATE tq_batches SET reason=? WHERE scope=? AND batch=?').run(reason,scope,batch);
+      if(op==='pause' && (b.mode==='active'||b.mode==='once'))run("UPDATE tq_batches SET mode='paused' WHERE scope=? AND batch=?",batch);
+      if(op==='reason' && ['active','once','draining'].includes(b.mode))db.prepare('UPDATE tq_batches SET reason=? WHERE scope=? AND batch=?').run(reason,scope,batch);
       if(op==='poll'){
+        if(b.mode==='draining'&&!b.dispatched&&!b.running){
+          run("UPDATE tq_batches SET mode='paused',reason='One dispatch processed. Review the task before starting more.' WHERE scope=? AND batch=?",batch);
+          return [];
+        }
         if(!b.queued&&!b.dispatched&&!b.running&&b.blocked===b.rejected){
           run("UPDATE tq_batches SET mode='finished' WHERE scope=? AND batch=?",batch);
           return [];
@@ -94,9 +106,9 @@ module.exports = db => {
         return result;
       }
       if(op==='claim'){
-        if(b.mode!=='active'||!b.queued)return null;
+        if((b.mode!=='active'&&b.mode!=='once')||!b.queued||b.origin!==origin)return null;
         const pending=owner=>get("SELECT count(*) count FROM tq_items WHERE scope=? AND batch=? AND state='dispatched'"+(owner?' AND owner=?':''),batch,...(owner?[owner]:[])).count;
-        if(limit!==undefined && used+pending()>=limit)return null;
+        if(limit===0 || (limit!==undefined && used+pending()>=limit))return null;
         const ranked=owners.map(o=>({...o,last:get('SELECT last FROM tq_turn WHERE scope=? AND owner=?',o.id)?.last||0}))
           .sort((a,b)=>a.last-b.last||a.score-b.score);
         for(const o of ranked){
@@ -117,7 +129,9 @@ module.exports = db => {
           if(!item)continue;
           db.prepare("UPDATE tq_items SET owner=?,state='dispatched',checked=?,reason='Awaiting task receipt' WHERE n=?").run(o.id,now,item.n);
           run('INSERT OR REPLACE INTO tq_turn VALUES(?,?,?)',o.id,now);
-          run('UPDATE tq_batches SET reason=NULL WHERE scope=? AND batch=?',batch);
+          // Spend the one claim in the same savepoint as the writer reservation,
+          // before network I/O. Draining batches can observe but cannot claim.
+          run("UPDATE tq_batches SET mode=CASE WHEN mode='once' THEN 'draining' ELSE mode END,reason=NULL WHERE scope=? AND batch=?",batch);
           return {...item,owner:o.id};
         }
         return null;
@@ -132,4 +146,3 @@ module.exports = db => {
     catch(e){db.exec('ROLLBACK TO queue_write');db.exec('RELEASE queue_write');throw e;}
   };
 };
-
