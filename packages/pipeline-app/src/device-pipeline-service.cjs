@@ -57,6 +57,30 @@ const stagingSnapshotSteps=new Map([
 const stagingSnapshotStep=(packagePath,node)=>Boolean(node&&node.manualApproval!==true&&!node.agent&&!node.shellCommand&&
   typeof node.command==='string'&&stagingSnapshotSteps.get(packagePath+'/'+node.key)===node.command);
 
+function recordFastLaneSkip(run, node, command, attempt, receipt) {
+  if (attempt.status !== 'succeeded' || receipt.exitCode !== 0 || attempt.closureConfirmed !== true ||
+      run.packagePath !== 'packages/cli' || !(
+        node?.key === 'staging-app/build' && node.command === 'desktop:staging-application' ||
+        node?.key === 'staging-app/apply' && node.command === 'desktop:staging-application-apply' ||
+        node?.key === 'windows-staging-app/build' && node.command === 'desktop:staging-application' ||
+        node?.key === 'windows-staging-app/apply' && node.command === 'desktop:windows-staging-application-local' ||
+        node?.key === 'windows-staging-app/apply-joe' && node.command === 'desktop:staging-application-apply') ||
+      command.cancelRequestedAt || run.cancelRequestedAt || !receipt.result) return;
+  let report;
+  try {
+    const result = validatePipelineResult(receipt.result);
+    if (result.truncated) return;
+    report = JSON.parse(result.message);
+  } catch {
+    return;
+  }
+  if (report?.kind !== 'aglit-staging-application-lane-v1' || report.phase !== 'skipped' ||
+      report.source !== run.sourceCommit || typeof report.reason !== 'string' ||
+      !/^[a-z][a-z0-9-]{0,79}$/.test(report.reason)) return;
+  command.status = attempt.status = 'skipped';
+  command.reason = report.reason;
+}
+
 const now = () => new Date().toISOString();
 // An agent workflow that never reports would otherwise hold its run for hours.
 const DEFAULT_AGENT_TIMEOUT_MINUTES = 5;
@@ -1238,6 +1262,7 @@ function createDevicePipelineService(options = {}) {
           }
           if(receipt?.logSnapshot){const snapshot=validateLogSnapshot(receipt.logSnapshot);if(snapshot.available)atomic(path.join(attemptDirectory(run,attempt),'log.json'),snapshot);}
           if (receipt?.status && terminal.has(receipt.status)) {attempt.closureConfirmed=receipt.closureConfirmed===true;command.status=attempt.status=attempt.closureConfirmed?receipt.status:'interrupted';attempt.completedAt=receipt.completedAt||now();if(Number.isInteger(receipt.exitCode))attempt.exitCode=receipt.exitCode; if(receipt.task)attempt.task=receipt.task;}
+          if (receipt?.status === 'succeeded') recordFastLaneSkip(run, timeoutNode, command, attempt, receipt);
           // The runner fenced a lost admission before it started: send the step again.
           if(attempt.recoveryFenceRequestedAt&&observation?.unstartedAdmissionFenced===true&&attempt.closureConfirmed===true&&!cancellationRequested){
             attempt.status='interrupted';attempt.error='Lost when the controller restarted; the runner never started it, so it was sent again';
@@ -1268,6 +1293,7 @@ function createDevicePipelineService(options = {}) {
           if(Number.isInteger(receipt.exitCode))attempt.exitCode=receipt.exitCode;
           else if(Object.hasOwn(receipt,'exitSignal'))attempt.exitSignal=receipt.exitSignal;
           if(receipt.error)attempt.error=receipt.error;
+          if (receipt.status === 'succeeded') recordFastLaneSkip(run, timeoutNode, command, attempt, receipt);
         } else if (!alive(receipt?.supervisorPid || attempt.supervisorPid)) {
           // Uncertain commands are visible and require a deliberate new run.
           command.status=attempt.status='interrupted';attempt.completedAt??=now();attempt.error='Command supervisor missing without an exit receipt; command was not replayed';
