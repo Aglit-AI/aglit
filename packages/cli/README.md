@@ -1355,6 +1355,10 @@ aglit tasks queue --name district --status pause --json
 aglit chats receipt --employee EMPLOYEE_ID --request-id REQUEST_UUID --json
 ```
 
+For a first assignment, choose **Run one** in Task queues or use `aglit tasks queue --name district --status once --source-session PROJECT_CHAT_UUID --json` on a fresh paused batch with no blocked rows. This requires a source runtime supporting `once`. An older runtime may reject it. Never substitute `start` to run one task.
+
+The queue waits in `once` for eligible capacity. Zero team or employee slots prevent admission. The first eligible claim moves the batch to `draining` before sending. It observes that task without refilling and returns to `paused` for review. If the command times out, inspect the batch and original task. A repeated request cannot issue a second claim. **Start queue** enables continuous refill after review.
+
 Use the original local chat already scoped to the project when starting. Imports are paused until you start them. To resume an interrupted import, use the same file and batch ID. Each checkpoint verifies up to 100 records or 48,000 characters. A changed prefix is rejected. Review the first 50 rows or filter by state. Use the last row's `n` as the next cursor. Counts cover the entire batch. Rejected rows are included in blocked.
 
 Queued rows have no live task. Dispatched rows await a receipt or execution. Running means the last confirmed execution is active. Blocked rows identify malformed input, holds or failed submissions. Terminal rows no longer own their file. Pausing stops new claims and leaves existing tasks alone. Refresh to see the last observed state. Approvals, explicit pauses and provider restrictions still apply.

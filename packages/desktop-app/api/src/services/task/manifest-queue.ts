@@ -24,11 +24,18 @@ function header(raw:string):Config {
     throw Error('A project, distinct owner IDs and both existing groups are required');
   return {project,owners,teamGroup,employeeGroup};
 }
+// Allow the project-local workspace only at this exact root. Keep the full
+// relative path for ownership and deduplication, and validate every child.
+const localOutputRoot = 'tools/_local/';
+function validOutput(output: unknown): output is string {
+  if (typeof output !== 'string' || output.length > 512) return false;
+  const path = output.startsWith(localOutputRoot) ? output.slice(localOutputRoot.length) : output;
+  return path.split('/').every(part => valid(part) && !part.endsWith('.'));
+}
 function parse(line:string,c:Config){
   try{
     const {site,scope,key,output,name,message,owner=''}=JSON.parse(line);
-    if(![site,scope,key].every(valid)||typeof output!=='string'||output.length>512||
-      output.split('/').some(part=>!valid(part)||part.endsWith('.'))||
+    if(![site,scope,key].every(valid)||!validOutput(output)||
       typeof name!=='string'||!name.trim()||name.length>100||/[\x00-\x1f]/.test(name)||
       typeof message!=='string'||!message.trim()||message.length>12000||message.includes('\0')||
       (owner!==''&&!c.owners.includes(owner)))throw Error();
@@ -68,7 +75,7 @@ async function original(storage:Storage,ctx:ToolExecutionContext,id:Identity,c:C
 export async function manage(storage:Storage,args:Record<string,any>,context:ToolExecutionContext){
   const id=await identity(storage,context);
   const {batch,op,offset:before,filter:state,cursor}=args;
-  if(!valid(batch)||!['page','append','seal','start','pause'].includes(op))throw Error('Invalid batch or operation');
+  if(!valid(batch)||!['page','append','seal','start','once','pause'].includes(op))throw Error('Invalid batch or operation');
   const query={scope:id.scope,batch,op,before,state,cursor};
   let data:unknown;
   if(op==='append'){
@@ -79,14 +86,14 @@ export async function manage(storage:Storage,args:Record<string,any>,context:Too
     if(lines.length>100)throw Error('At most 100 records per chunk');
     if(!before&&!await visible(storage,context,id,c.project))throw Error('Import from the registered project source');
     data=await storage.taskQueue({...query,config:JSON.stringify(c),digest:hash(args.chunk),rows:lines.map(line=>parse(line,c))});
-  }else if(op==='start'){
+  }else if(op==='start'||op==='once'){
     const config=await storage.taskQueue({...query,op:'config'});
     if(typeof config!=='string')throw Error('Import and seal the queue first');
     await original(storage,context,id,header(config));
     data=await storage.taskQueue({...query,origin:context.sessionId});
     // A queue write does not increment the task revision. Wake the existing
     // lease owner instead of waiting for the idle scheduler's five-minute scan.
-    if((data as {mode?:string})?.mode==='active'){
+    if((data as {mode?:string})?.mode===(op==='once'?'once':'active')){
       due=0;
       void import('./task-execution-service').then(({TaskExecutionService})=>
         container.resolve(TaskExecutionService).requestSchedulerPass('manifest-start'))
@@ -128,8 +135,13 @@ export async function refill(storage:Storage,allowed:()=>boolean|Promise<boolean
             const state=!ended && ['running','starting'].includes(row.run_state)?'running':
               ended && ['completed','cancelled','ready_for_review'].includes(row.status) &&
                 ['succeeded','cancelled'].includes(row.run_state)?'terminal':
-              row.run_state==='waiting' || row.run_reason?.startsWith('Waiting for concurrency capacity')?'dispatched':'blocked';
-            const detail=typeof row.run_reason==='string'?row.run_reason.trim().slice(0,240):'';
+              row.status==='active' && (row.run_state==='waiting' ||
+                row.run_reason?.startsWith('Waiting for concurrency capacity'))?'dispatched':'blocked';
+            // A parked task keeps its writer reservation. The reason on its last
+            // run can predate the hold and must not suggest automatic recovery.
+            const detail=row.status==='draft'?'In Backlog. Review the original task before activating.':
+              row.status==='paused'?'Task paused. Preserve the hold.':
+              typeof row.run_reason==='string'?row.run_reason.trim().slice(0,240):'';
             const reason=state==='blocked'?detail||('Check original task · '+(row.run_state||row.status||'unknown')):
               state==='dispatched'?detail||'Waiting for execution capacity':null;
             await q('observe',{n,task,state,reason});
@@ -137,7 +149,7 @@ export async function refill(storage:Storage,allowed:()=>boolean|Promise<boolean
         }
       };
       await Promise.all(Array.from({length:Math.min(4,poll.length)},inspect));
-      if(!b.queued || !await allowed())return;
+      if(b.mode==='draining'||!b.queued || !await allowed())return;
       const groups:any[]=[];
       let cursor:string|undefined;
       do{
@@ -184,7 +196,7 @@ export async function refill(storage:Storage,allowed:()=>boolean|Promise<boolean
         try{
           await original(storage,ctx,id,c);
           if(!await allowed()||(await identity(storage)).scope!==id.scope||
-              (await q('page') as {mode:string}).mode!=='active')throw Error('Source changed or queue paused');
+              (await q('page') as {mode:string}).mode!==(b.mode==='once'?'draining':'active'))throw Error('Source changed or queue paused');
           const source={...ctx,id:randomUUID()};
           let receipt;
           if(owner===id.employee){
@@ -209,9 +221,9 @@ export async function refill(storage:Storage,allowed:()=>boolean|Promise<boolean
       };
       const sends:Promise<boolean>[]=[];
       try{
-        for(let i=0;i<3;i++){
+        for(let i=0;i<(b.mode==='once'?1:3);i++){
           if(!await allowed()||(await identity(storage)).scope!==id.scope)break;
-          const claim=await q('claim',{owners:owners.filter(o=>Date.now()-o.measured<90000),limit:shared.limit,used:shared.inUse}) as {owner:string;n:number;body:string}|null;
+          const claim=await q('claim',{origin:b.origin,owners:owners.filter(o=>Date.now()-o.measured<90000),limit:shared.limit,used:shared.inUse}) as {owner:string;n:number;body:string}|null;
           if(!claim){
             if(!i)await q('reason',{reason:'Waiting for fresh owner capacity, an eligible assignment or a free output file'});
             break;
@@ -223,7 +235,7 @@ export async function refill(storage:Storage,allowed:()=>boolean|Promise<boolean
         // Keep single-flight ownership until every admitted send has settled.
         // Unconfirmed creates remain held for reconciliation, never retried.
         const results=await Promise.all(sends);
-        if(results.length&&results.every(Boolean)&&b.queued>results.length)onProgress?.();
+        if(b.mode==='active'&&results.length&&results.every(Boolean)&&b.queued>results.length)onProgress?.();
       }
     }catch{await q('reason',{reason:'Check source session, project access, owner connectivity and group registration'});}
   }finally{busy=false;}
