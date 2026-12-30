@@ -1,6 +1,6 @@
 import type { DurableObjectNamespace, KVNamespace } from '@cloudflare/workers-types';
 import { enrolledComputerIdentities, enrolledComputerIdentity } from './computer-identity';
-import { loadDeviceTelemetry, type DeviceTelemetry } from './device-telemetry';
+import type { DeviceTelemetry } from './device-telemetry';
 
 export type DeviceTelemetryStoreEnv = {
   REALTIME_SESSION_STATE?: DurableObjectNamespace;
@@ -8,9 +8,7 @@ export type DeviceTelemetryStoreEnv = {
 };
 const partition = async (env: DeviceTelemetryStoreEnv, deviceId: string): Promise<string> =>
   `device-telemetry:v1:${(await enrolledComputerIdentity(env, deviceId))?.ownerUserId || deviceId}`;
-async function dispatch(env: DeviceTelemetryStoreEnv, partitionKey: string, path: string, body: unknown): Promise<Response | null> {
-  const namespace = env.REALTIME_SESSION_STATE;
-  if (!namespace) return null;
+async function dispatch(namespace: DurableObjectNamespace, partitionKey: string, path: string, body: unknown): Promise<Response> {
   const result = await namespace.get(namespace.idFromName(partitionKey)).fetch(`https://telemetry.internal${path}`, {
     method: path === '/telemetry/read' ? 'POST' : 'PUT', body: JSON.stringify(body),
     signal: AbortSignal.timeout(5_000) as unknown as import('@cloudflare/workers-types').AbortSignal,
@@ -22,6 +20,8 @@ async function dispatch(env: DeviceTelemetryStoreEnv, partitionKey: string, path
 /** Input IDs come from the caller's freshly authorized device catalog. */
 export async function loadCurrentDeviceTelemetries(env: DeviceTelemetryStoreEnv, deviceIds: readonly string[]): Promise<Map<string, DeviceTelemetry>> {
   const result = new Map<string, DeviceTelemetry>();
+  const namespace = env.REALTIME_SESSION_STATE;
+  if (!namespace) return result;
   const groups = new Map<string, string[]>();
   const uniqueIds = [...new Set(deviceIds)];
   const identities = await enrolledComputerIdentities(env, uniqueIds);
@@ -32,20 +32,12 @@ export async function loadCurrentDeviceTelemetries(env: DeviceTelemetryStoreEnv,
   await Promise.all([...groups].map(async ([partitionKey, ids]) => {
     for (let offset = 0; offset < ids.length; offset += 50) {
       const batch = ids.slice(offset, offset + 50);
-      const response = await dispatch(env, partitionKey, '/telemetry/read', { deviceIds: batch });
-      const snapshot = response ? await response.json() as { samples: DeviceTelemetry[]; legacyFallbackHandled?: boolean } : null;
-      const samples = snapshot?.samples ?? [];
+      const response = await dispatch(namespace, partitionKey, '/telemetry/read', { deviceIds: batch });
+      const { samples } = await response.json() as { samples: DeviceTelemetry[] };
       for (const sample of samples) {
         if (!batch.includes(sample.deviceId)) throw new Error('Device telemetry scope mismatch');
         result.set(sample.deviceId, sample);
       }
-      // Older state instances and unbound environments retain the legacy path.
-      // A current instance already resolved missing telemetry inside its owner
-      // partition, where repeated callers share the bounded lookup cache.
-      if (snapshot?.legacyFallbackHandled !== true) await Promise.all(batch.filter(id => !result.has(id)).map(async id => {
-        const legacy = await loadDeviceTelemetry(env.SCOPED_REMOTE_DEVICES, id);
-        if (legacy) result.set(id, legacy);
-      }));
     }
   }));
   return result;
@@ -54,5 +46,6 @@ export async function loadCurrentDeviceTelemetries(env: DeviceTelemetryStoreEnv,
 /** The sample's device ID and timestamp are derived from verified signatures. */
 export async function writeCurrentDeviceTelemetry(env: DeviceTelemetryStoreEnv, sample: DeviceTelemetry): Promise<boolean> {
   if (!env.REALTIME_SESSION_STATE) return false;
-  return Boolean(await dispatch(env, await partition(env, sample.deviceId), '/telemetry/sample', sample));
+  await dispatch(env.REALTIME_SESSION_STATE, await partition(env, sample.deviceId), '/telemetry/sample', sample);
+  return true;
 }

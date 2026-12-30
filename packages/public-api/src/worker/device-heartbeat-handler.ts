@@ -1,6 +1,6 @@
 import type { Context } from 'hono';
 import type { RemoteAccessApiVariables } from './remote-access-api-worker';
-import { recordControlOff, deviceTelemetryKey, isAccountSignedOutReport, isDeviceHeartbeat, loadDeviceTelemetry, recordAccountSignedOut } from './device-telemetry';
+import { recordControlOff, isAccountSignedOutReport, isDeviceHeartbeat, recordAccountSignedOut } from './device-telemetry';
 import { announceDesktopUpdate } from './device-update-lease';
 import { writeCurrentDeviceTelemetry, type DeviceTelemetryStoreEnv } from './device-telemetry-store';
 
@@ -48,25 +48,12 @@ export const handleDeviceHeartbeat = async (
     return c.json({ success: true });
   }
   if (!isDeviceHeartbeat(payload)) return c.json({ error: 'invalid_device_telemetry' }, 400);
-  if (!kv) return c.json({ error: 'device_telemetry_unavailable' }, 503);
   // Signed sample time, not arrival time: replay never refreshes lastSeen.
-  const lastSeen = c.req.header('x-aglit-request-timestamp')!;
-  if (await writeCurrentDeviceTelemetry(c.env, { deviceId: auth.deviceId, platform: payload.platform, specs: payload.specs, ...(payload.attachedDevices !== undefined ? {attachedDevices:payload.attachedDevices} : {}), lastSeen })) {
-    return c.json({ success: true });
-  }
-  // Compatibility for environments without the existing private state binding.
-  const existing = await loadDeviceTelemetry(kv, auth.deviceId);
-  if (!existing || Date.parse(lastSeen) > Date.parse(existing.lastSeen)) {
-    await kv.put(
-      deviceTelemetryKey(auth.deviceId),
-      JSON.stringify({
-        deviceId: auth.deviceId,
-        platform: payload.platform,
-        specs: payload.specs,
-        ...(payload.attachedDevices !== undefined ? {attachedDevices:payload.attachedDevices} : existing?.attachedDevices !== undefined ? {attachedDevices:existing.attachedDevices} : {}),
-        lastSeen,
-      })
-    );
-  }
+  const accepted = await writeCurrentDeviceTelemetry(c.env, {
+    deviceId: auth.deviceId, platform: payload.platform, specs: payload.specs,
+    ...(payload.attachedDevices !== undefined ? { attachedDevices: payload.attachedDevices } : {}),
+    lastSeen: c.req.header('x-aglit-request-timestamp')!,
+  });
+  if (!accepted) return c.json({ error: 'device_telemetry_unavailable' }, 503);
   return c.json({ success: true });
 };

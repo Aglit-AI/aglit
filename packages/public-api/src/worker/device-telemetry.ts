@@ -10,9 +10,6 @@ export type DeviceTelemetry = {
   lastSeen: string;
 };
 
-export const deviceTelemetryKey = (deviceId: string): string =>
-  `workspace-device:telemetry:${encodeURIComponent(deviceId)}`;
-
 type SignedOutDeviceIdentity = { deviceId: string; ownerUserId?: string; publicKeyFingerprint?: string };
 /** A computer whose Aglit account session ended can no longer send its account
  * heartbeat. It reports that with its own enrolled device key instead, so the
@@ -149,28 +146,6 @@ export const isDeviceHeartbeat = (
       return false;
   }
   return true;
-};
-
-export const loadDeviceTelemetry = async (
-  kv: KVNamespace | undefined,
-  deviceId: string
-): Promise<DeviceTelemetry | null> => {
-  if (!kv) return null;
-  const raw = await kv.get(deviceTelemetryKey(deviceId), 'text');
-  if (!raw) return null;
-  try {
-    const value = JSON.parse(raw);
-    if (
-      value.deviceId !== deviceId ||
-      typeof value.lastSeen !== 'string' ||
-      !Number.isFinite(Date.parse(value.lastSeen)) ||
-      !isDeviceHeartbeat({ platform: value.platform, specs: value.specs, ...(value.attachedDevices !== undefined ? {attachedDevices:value.attachedDevices} : {}) })
-    )
-      return null;
-    return value;
-  } catch {
-    return null;
-  }
 };
 
 type DeviceMetadata = {
