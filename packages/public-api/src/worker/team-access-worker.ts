@@ -110,6 +110,9 @@ app.post('/teams/:teamId/task-slots', async c => {
   const {explicitLimits, ...inputs} = body;
   if (explicitLimits !== undefined && explicitLimits !== true) return c.json({error:'Invalid limit mode'}, 400);
   const result = await requestTaskSlot(c.env, team, { ...inputs, email });
+  // Advertise only after the authenticated slot handler has read the selected team.
+  if (body.action === 'list') return c.json({...result, slotContract:'aglit.task-slots/2',
+    slotEnvironment:c.env.ENVIRONMENT, slotActions:['lend_isolation','restore_isolation']});
   // Legacy schedulers require numeric receipts to release an existing permit.
   // Keep those receipts usable while the fleet updates. Never reinterpret a claim.
   if (!explicitLimits && ['configure','claim','release','available'].includes(body.action) && 'granted' in result)

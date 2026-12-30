@@ -418,8 +418,24 @@ function createDevicePipelineService(options = {}) {
     // of this frozen catalog is never mistaken for live fleet progress.
     if(repository.admissionHold)resultValue.admissionHold=repository.admissionHold;
     const closures=unconfirmedClosures(value);if(closures.length)resultValue.unconfirmedClosures=closures;
+    // A newer tracked build may fail while an older run waits for approval.
+    // Preserve activeRunId for operations, but never attribute old steps to new code.
     const latest=value.activeRunId||value.lastRunId||value.runIds?.[0];
     if(latest){try{resultValue.currentRun=publicRun(getRunRecord(value.id,latest));for(const command of resultValue.currentRun.commands)command.attempts=command.attempts.slice(-1);}catch{resultValue.currentRunUnavailable=true;}}
+    if(resultValue.currentRun){
+      const run=resultValue.currentRun;
+      const deployed=value.stageDeployed?.staging;
+      const step=run.commands.find(command=>command.id==='staging');
+      const attempt=step?.attempts.at(-1);
+      resultValue.revisionStatus={
+        selectedCommit:value.sourceCommit,runCommit:run.sourceCommit,
+        runMatchesSelection:run.sourceCommit===value.sourceCommit,
+        deployedStagingCommit:deployed?.sourceCommit??null,
+        stagingMatchesSelection:Boolean(deployed && deployed.runId===run.id &&
+          deployed.sourceCommit===value.sourceCommit && run.sourceCommit===value.sourceCommit &&
+          step?.status==='succeeded' && attempt?.status==='succeeded' && attempt.exitCode===0),
+      };
+    }
     return clone(resultValue);
   }
   async function affected(record, previous, current) {
