@@ -2,7 +2,7 @@ import { appControlInterface, phoneControlInterface } from '@aglit-ai/types/devi
 import { isFloatingChatViewport } from '../../../constants/responsiveLayout';
 import { isHostDesktopStream } from './hostDesktopStream';
 import { readDeviceViewLaunchIntent, updateDeviceViewSelection } from '../../../utils/deviceViewLaunchIntent';
-import { isElectronDesktopContext } from '../../../config/app-execution-context';
+import { isElectronDesktopContext, isRemoteBrowserContext } from '../../../config/app-execution-context';
 import { recordNativeInputStage } from './nativeInputDiagnostics';
 import { nativeBrowserUi as p1_browserTools, nativeComputerUi as p1_desktopTools } from '../../../utils/native-control-ui';
 /* eslint-disable max-lines */
@@ -320,6 +320,10 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     deviceId,
     registeredDeviceId ?? deviceId,
   ]);
+  // Silent Console desktops can park the peer without keeping audio capture alive.
+  // Once requested, retain audio for this target so subsequent mute clicks are local.
+  const [speakerCaptureScope, setSpeakerCaptureScope] = useState<string | null>(null);
+  const deferSpeakerCapture = isDeviceScopedDesktop && isRemoteBrowserContext() && !registeredDeviceId;
   const usesAssignedDeviceMedia = Boolean(registeredDeviceId && registeredDeviceId !== deviceId);
   const selectedMediaEvent = useMemo(
     () =>
@@ -750,6 +754,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     : null;
   const handleToggleSpeakerAudio = useCallback(() => {
     const nextValue = !speakerAudioEnabled;
+    if (nextValue && deferSpeakerCapture) setSpeakerCaptureScope(mediaScopeKey);
     setWebRtcAudioWarnings(previous => ({ ...previous, speaker: undefined }));
     const video = webRtcVideoRef.current;
     if (video) {
@@ -759,7 +764,6 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     }
     if (nextValue && video) {
       // Unlock audible playback while this click still has browser activation.
-      // Playback changes here do not renegotiate capture or reconnect the peer.
       try {
         void video.play().catch(error => {
           if (!video.muted && error instanceof Error && error.name === 'NotAllowedError') {
@@ -771,7 +775,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
       }
     }
     setSpeakerAudioEnabled(nextValue);
-  }, [handleAudioPlaybackBlocked, speakerAudioEnabled, webRtcVideoRef]);
+  }, [deferSpeakerCapture, handleAudioPlaybackBlocked, mediaScopeKey, speakerAudioEnabled, webRtcVideoRef]);
   const handleToggleViewerMicrophone = useCallback(() => {
     handleAudioWarning('microphone', null);
     setViewerMicrophoneEnabled(value => !value);
@@ -996,7 +1000,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     browserTabId,
     deviceId,
     desktopDisplayId,
-    captureSpeakerAudio: !selectedPeripheral && supportsAudio,
+    captureSpeakerAudio: !selectedPeripheral && supportsAudio && (!deferSpeakerCapture || speakerCaptureScope === mediaScopeKey),
     viewerMicrophoneEnabled: selectedPeripheral || !supportsAudio ? false : viewerMicrophoneEnabled,
     onAudioWarning: handleAudioWarning,
     onDeviceInputWarning: notifyDeviceInputWarning,

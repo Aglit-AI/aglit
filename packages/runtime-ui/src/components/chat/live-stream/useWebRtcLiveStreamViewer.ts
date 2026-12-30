@@ -1657,7 +1657,7 @@ export const useWebRtcLiveStreamViewer = ({
         return;
       }
       const standbyBinding = viewerBindingKeyRef.current;
-      const standbyKey = (import.meta.env.DEV || isMobileWebRtcClient()) &&
+      const standbyKey = !captureSpeakerAudio &&
         isRemoteBrowserContext() && verifiedSelectedDesktop && deviceId && standbyBinding &&
         !registeredDeviceId && !viewerMicrophoneEnabled && !webAuthnEnabled
         ? directDesktopStandbyKey(deviceId, standbyBinding)
@@ -1709,7 +1709,7 @@ export const useWebRtcLiveStreamViewer = ({
       if (instanceToken !== webRtcInstanceTokenRef.current) return;
       if (!standby) recordViewerDebugStep('before-create-session', { createPath, transport: 'direct-webrtc' });
       // Fetch relay credentials alongside session setup so direct attempts never wait on them.
-      const cloudTurnServersPromise = normalizedStreamType === 'desktop'
+      const cloudTurnServersPromise = !standby && normalizedStreamType === 'desktop'
         ? fetchRemoteDesktopCloudTurnServers(deviceId) : Promise.resolve<RTCIceServer[]>([]);
       const createBody = standby ? {
         sessionId: standby.sessionId,
@@ -2304,9 +2304,12 @@ export const useWebRtcLiveStreamViewer = ({
         }
       };
 
-      const videoTransceiver = peer.addTransceiver('video', { direction: 'recvonly' });
-      preferScreenRenderableVideoCodecs(videoTransceiver, Boolean(registeredDeviceId && registeredDeviceId !== deviceId));
-      peer.addTransceiver('audio', { direction: 'recvonly' });
+      // A resumed peer already owns its negotiated transceivers.
+      if (!standby) {
+        const videoTransceiver = peer.addTransceiver('video', { direction: 'recvonly' });
+        preferScreenRenderableVideoCodecs(videoTransceiver, Boolean(registeredDeviceId && registeredDeviceId !== deviceId));
+        peer.addTransceiver('audio', { direction: 'recvonly' });
+      }
       if (!watchOnly && viewerMicrophoneEnabled) {
         let microphoneStream: MediaStream | null = null;
         try {
