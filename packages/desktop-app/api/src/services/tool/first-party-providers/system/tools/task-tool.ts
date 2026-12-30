@@ -1,3 +1,4 @@
+import { agentChatPolicy } from '../../../../task/agent-chat-policy';
 import { withTaskSubmission } from '../../../../task/task-submission-activity';
 import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import type { CustomerGuestConsolePrincipal } from '../../../../sdk/customer-guest-console-principal';
@@ -111,6 +112,8 @@ type TaskAction = P1TaskInput['action'];
 
 type TaskToolRuntimeArgs = {
   // Injected routing/handoff state, deliberately absent from the public p1_task input schema.
+  notifications?: boolean;
+  require_review?: boolean;
   delegation_message?: string;
   hints?: unknown;
   onComplete?: unknown;
@@ -1357,7 +1360,8 @@ export class TaskTool extends BaseTool {
             } : undefined), chatProject,
         !delegatedCreate && callerConfig && callerEmployeeId && callerSessionId
           ? { employeeId: callerEmployeeId, sessionId: callerSessionId }
-          : undefined)
+          : undefined,
+        delegatedCreate || callerConfig ? agentChatPolicy(args) : undefined)
     );
 
 this.notifyTaskCreated(

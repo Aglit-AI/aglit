@@ -1,3 +1,4 @@
+import { agentChatPolicy, type AgentChatPolicy } from './agent-chat-policy';
 import { createHash, randomUUID } from 'crypto';
 import { isDeviceMaintenanceTask } from './default-device-tasks';
 import { persistTaskLifecycleEvent } from '../chat/task-lifecycle-presentation';
@@ -616,6 +617,7 @@ const readTodoSummaryForSessionPath = async (
 export type EnsureTaskForChatSessionParams = {
   sessionId: string;
   employeeId: string;
+  agentChatPolicy?: AgentChatPolicy;
   startedByUserTurn?: boolean;
   taskId?: string | null;
   agentName?: string | null;
@@ -3093,7 +3095,8 @@ export class TaskService {
     },
     sourceParticipants?: { requesterEmail?: string; participantEmails: string[] },
     chatProject?: TaskChatProject,
-    creationOrigin?: { employeeId: string; sessionId: string }
+    creationOrigin?: { employeeId: string; sessionId: string },
+    policy?: AgentChatPolicy
   ): Promise<Task> {
     // Delegation and durable completion delivery allocate identities internally.
     // Public task payloads cannot select or overwrite an existing task record.
@@ -3178,6 +3181,8 @@ export class TaskService {
         ? { ticketId: trustedIdentity.ticketId, ticketNumber: trustedIdentity.ticketNumber }
         : {}),
       ...(trustedIdentity?.reassignmentOrigin ? { reassignmentOrigin: trustedIdentity.reassignmentOrigin } : {}),
+      ...(policy || trustedIdentity?.delegatedExecution
+        ? { agentChatPolicy: policy ?? agentChatPolicy({}) } : {}),
       ...(creationOrigin ? { creationOrigin } : {}),
       ...(requiredResources ? { requiredResources } : {}),
       name: payload.name || 'Untitled Task',
@@ -3686,6 +3691,7 @@ export class TaskService {
       categories: [],
       status: 'active',
       source: 'chat-session',
+      ...(params.agentChatPolicy ? { agentChatPolicy: params.agentChatPolicy } : {}),
       ...(params.startedByUserTurn
         ? { workDays: [workDay] }
         : {}),

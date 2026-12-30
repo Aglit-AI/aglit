@@ -76,6 +76,20 @@ $defs:
       client_message_id:
         type: string
         description: Stable client-generated identity for this message. Retries reuse the same identity; separate messages use different identities even when text is identical.
+      notifications:
+        type: boolean
+        description: Opt into routine notifications for newly created agent work. Defaults to false. Approvals and questions still reach the user.
+      require_review:
+        type: boolean
+        description: Request a human review card when new agent work finishes. Defaults to false. Does not approve or close the task.
+      participants:
+        type: array
+        uniqueItems: true
+        maxItems: 20
+        items:
+          type: string
+          format: email
+        description: Additional authorized team emails for a new text chat. Omit for no additions. Existing participant permissions apply.
       create_session_id:
         type: string
         not:

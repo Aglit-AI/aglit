@@ -12,6 +12,12 @@ $defs:
           create:
             actionLabel: Delegate Task
             resolvedToolId: p1_employee
+      notifications:
+        type: boolean
+        description: Opt into routine notifications for newly created agent work. Defaults to false. Approvals and questions still reach the user.
+      require_review:
+        type: boolean
+        description: Request a human review card when new agent work finishes. Defaults to false. Does not approve or close the task.
       employee_id:
         type: string
         minLength: 1

@@ -1,3 +1,4 @@
+import { readAgentChatPolicy } from '../../../task/agent-chat-policy';
 import { resolveModelProxyPreference } from '@aglit-ai/runtime-api/provider/account-model';
 import { projectPreferences } from '../../../provider/project-preferences';
 import { projectPreferencePrincipal } from '../../../provider/project-preference-resolution';
@@ -2117,7 +2118,7 @@ export class SystemToolsProvider {
               return record.type === 'time' && record.frequency !== 'once';
             })
           : false;
-        if (!shouldSuppressFocusedAppNotifications) {
+        if (!shouldSuppressFocusedAppNotifications && readAgentChatPolicy(linkedTask)?.notifications !== false) {
           sendDesktopSessionCompletedNotification(
             agentName,
             resolvedFinalMessage.trim(),

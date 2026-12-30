@@ -1,3 +1,4 @@
+import { agentChatPolicy, type AgentChatPolicy } from '../../../../task/agent-chat-policy';
 import { getLocalSdkAuthorizationHeaders } from '../../../../sdk/local-sdk-authorization';
 import { listPendingRequests } from './pending-requests-tool';
 import { NATIVE_MAILBOX_CONTINUATION_PROMPT } from '../../../../chat/native-mailbox-continuation';
@@ -1166,6 +1167,11 @@ export class ChatTool extends ChatInvocationTool {
       (args as { create_session_id?: string }).create_session_id!.trim().length > 0
         ? (args as { create_session_id?: string }).create_session_id!.trim()
         : null;
+    const creationOptions = args as { participants?: string[]; notifications?: boolean; require_review?: boolean };
+    if (explicitSessionId &&
+      (creationOptions.participants || creationOptions.notifications !== undefined || creationOptions.require_review !== undefined)) {
+      return this.createErrorResult('Participants, notifications and require_review apply only when starting a new chat.');
+    }
     if (explicitSessionId && explicitCreateSessionId) {
       return this.createErrorResult(
         'Provide either session_id for an existing chat or create_session_id for a new chat, not both.'
@@ -1305,6 +1311,9 @@ export class ChatTool extends ChatInvocationTool {
         );
       }
 
+      if (creationOptions.participants || creationOptions.notifications !== undefined || creationOptions.require_review !== undefined) {
+        return this.createErrorResult('Use a new chat ID for creation options.');
+      }
       return this.sendFollowUp(
         args as SendMessageTextInput,
         resolvedEmployeeId,
@@ -1442,7 +1451,14 @@ export class ChatTool extends ChatInvocationTool {
       );
       await this.persistTaskRuntimeIdentity(sessionPath, context);
       if (createdSessionId) {
+        const { policy, error } = await this.configureNewAgentChat(
+          args as SendMessageAudioInput & { notifications?: boolean; require_review?: boolean; participants?: string[] },
+          employeeId, createdSessionId, sessionPath,
+          await this.getMessageAuthorMetadata(employeeId, context, createdSessionId), context
+        );
+        if (error) return error;
         taskMetadata = await this.ensureTaskForNewChatSession({
+          agentChatPolicy: policy,
           sessionId: createdSessionId,
           sessionPath,
           employeeId,
@@ -1562,6 +1578,29 @@ export class ChatTool extends ChatInvocationTool {
    * @param awaitResponse - If true, wait for the LLM response instead of fire-and-forget
    */
 
+  private async configureNewAgentChat(
+    options: { notifications?: boolean; require_review?: boolean; participants?: string[] },
+    employeeId: string, sessionId: string, sessionPath: string,
+    authorMetadata: Record<string, unknown>, context?: ToolExecutionContext
+  ): Promise<{ policy?: AgentChatPolicy; error?: CallToolResult }> {
+    const sender = authorMetadata.author as { kind?: string; role?: string } | undefined;
+    const policy = sender?.kind === 'agent' && sender.role !== 'operator' &&
+      !getScheduledTaskOrigin(context) && !getTaskContinuationAuthor(context)
+      ? agentChatPolicy(options) : undefined;
+    if (policy) {
+      await patchSessionConfigFile(path.join(sessionPath, 'session-config.json'), () => ({
+        agentChatPolicy: policy, updatedAt: new Date().toISOString(),
+      }));
+    }
+    for (const email of options.participants ?? []) {
+      const result = await this.chatHistoryTool.execute({
+        action: 'add_participant', employee_id: employeeId, session_id: sessionId, email,
+      } as ChatHistoryInput, context);
+      if (result.isError) return { error: result };
+    }
+    return { policy };
+  }
+
   private async createChat(
     args: SendMessageTextInput,
     employeeId: string,
@@ -1579,6 +1618,9 @@ export class ChatTool extends ChatInvocationTool {
       : awaitResponse
         ? 'response'
         : 'queued';
+    const options = args as SendMessageTextInput & {
+      notifications?: boolean; require_review?: boolean; participants?: string[];
+    };
     const message = args.message;
     const sessionContextValue = typeof args.context === 'string' ? args.context.trim() : '';
     const normalizedSessionContext = sessionContextValue.length > 0 ? sessionContextValue : null;
@@ -1696,6 +1738,10 @@ export class ChatTool extends ChatInvocationTool {
 
     const attachmentMetadata = this.buildAttachmentMetadata(attachments);
     const authorMetadata = await this.getMessageAuthorMetadata(employeeId, context, sessionId);
+    const { policy, error } = await this.configureNewAgentChat(
+      options, employeeId, sessionId, sessionPath, authorMetadata, context
+    );
+    if (error) return error;
     this.appendConversationEntry(
       sessionPath,
       {
@@ -1742,6 +1788,7 @@ export class ChatTool extends ChatInvocationTool {
     const taskMetadataPromise = this.ensureTaskForNewChatSession({
       sessionId,
       sessionPath,
+      agentChatPolicy: policy,
       startedByUserTurn: true,
       employeeId,
       agentConfig,
@@ -3451,6 +3498,7 @@ export class ChatTool extends ChatInvocationTool {
   private async ensureTaskForNewChatSession(params: {
     sessionId: string;
     sessionPath: string;
+    agentChatPolicy?: AgentChatPolicy;
     startedByUserTurn?: boolean;
     employeeId: string;
     agentConfig?: AgentConfig | null;
@@ -3529,6 +3577,7 @@ export class ChatTool extends ChatInvocationTool {
     const taskMetadata = await taskService.ensureTaskForChatSession({
       sessionId: params.sessionId,
       employeeId: params.employeeId,
+      agentChatPolicy: params.agentChatPolicy,
       startedByUserTurn: params.startedByUserTurn,
       taskId: sourceTaskId,
       agentName: params.agentName,
