@@ -475,7 +475,7 @@ const recentChatTargets = async (deviceId?: string) => {
   return eligibleRecentChatTargets(inventory, deviceId);
 };
 
-const loadRecentConversationSummaries = async (
+export const loadRecentConversationSummaries = async (
   limit: number,
   employeeId?: string,
   offset?: number,

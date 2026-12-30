@@ -25,6 +25,9 @@ $defs:
       include_messages:
         type: boolean
         description: Include full message history (default true).
+      include_todos:
+        type: boolean
+        description: Include a bounded checklist with completion notes and proof references on the first page.
       include_tool_executions:
         type: boolean
         description: Include tool execution records (default true).

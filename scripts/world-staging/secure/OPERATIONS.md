@@ -1,160 +1,190 @@
-# Separate Aglitica service candidate
+# Private Production candidate on Miki
 
-Prepared for review only. The private preview still runs its original user
-agent. Do not start a second bridge on its port. See ../ROUTING.md and
-RESULTS.md. A compromised host process is outside the guest isolation
-boundary. Do not treat the Node permission model as a VM or assume that
-any checklist proves the absence of remote code execution.
+Review only. Nothing here authorizes installation, a network change or release.
+Use a separate Tailscale node named aglitica-prod on Miki with independent
+state and a game-only policy. This needs the owner's approval for a node,
+its identity, ACL and HTTPS name. Do not reuse Miki's device hostname on
+another port. Cookies ignore ports. Do not create the node, enable Funnel
+or replace an existing Serve configuration. No Staging deployment.
 
-## Approval-gated installation
+## Owner approval 1 — accounts and offline files
 
-After Allen approves account and system job creation, use a maintenance
-window on the selected Mac. Run the following as root from a trusted clean
-shell, once per environment. Set E explicitly, choose an unused local
-system ID (example 411), and abort on collisions. B is an independently
-verified root-owned release bundle. Do not execute a writable checkout as
-root. Require Python 3.11+ with root-owned libraries and a patched standalone
-Node binary. Validate Apple signing, virtualization entitlement and hashes
-before installation. Use the kernel extraction and entitlement instructions
-in ../RUNTIME.md with this directory's Boot.swift. Include the matching
-Alpine v3.25 aarch64 netboot initramfs-virt as alpine.img and pinned APK
-cache. Never mount or parse journey images on macOS.
+One-time commands for a trusted root Bash shell on Miki. Stop on any error.
+Require a separately reviewed root-only bundle and independently approved
+SHA256SUMS covering every input, including the operator, standalone Python
+3.11+ and its libraries, signed virtualization launcher, runtime files,
+distribution, trust policy and a freshly initialized empty 1 GiB ext4 disk.
+Prepare that disk only in a disposable unprivileged VM with disk.py create,
+pack.sh DISTRIBUTION initialize and the signed boot launcher. Require
+!initialized, a stopped launcher and verified image hash. Never use the
+formatter image in either game slot or initialize an existing journey disk.
+Do not run unreviewed checkout code as root.
 
-```sh
-set -eu
-E=staging
-N=411
+```bash
+set -euo pipefail
+umask 077
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 B=/private/var/root/reviewed-aglitica
-case "$E" in dev|staging|production) ;; *) exit 1;; esac
-U=_aglitica_$E
-D=/Library/Aglitica/$E
-test ! -e "$D"
-! id "$U" >/dev/null 2>&1 || exit 1
-test -z "$(dscl . -search /Users UniqueID "$N")"
-test -z "$(dscl . -search /Groups PrimaryGroupID "$N")"
-if dscl . -read "/Groups/$U" >/dev/null 2>&1; then exit 1; fi
-dscl . -create "/Groups/$U"
-dscl . -create "/Groups/$U" PrimaryGroupID "$N"
-dscl . -create "/Users/$U"
-dscl . -create "/Users/$U" UniqueID "$N"
-dscl . -create "/Users/$U" PrimaryGroupID "$N"
-dscl . -create "/Users/$U" UserShell /usr/bin/false
-dscl . -create "/Users/$U" NFSHomeDirectory /var/empty
-dscl . -create "/Users/$U" IsHidden 1
-dscl . -create "/Users/$U" Password '*'
+D=/Library/Aglitica/production
+E=production
+test "$(id -u)" = 0
+test ! -e /Library/Aglitica
+cd "$B"
+shasum -a 256 -c SHA256SUMS
+test "$(stat -f %z blank.ext4)" = 1073741824
+codesign --verify --strict boot
+for pair in bridge:411 gateway:412 login:413; do
+  U=_agp_${pair%:*}
+  N=${pair#*:}
+  if id "$U" >/dev/null 2>&1 || dscl . -read "/Groups/$U" >/dev/null 2>&1; then exit 1; fi
+  test -z "$(dscl . -search /Users UniqueID "$N")"
+  test -z "$(dscl . -search /Groups PrimaryGroupID "$N")"
+done
+for pair in bridge:411 gateway:412 login:413; do
+  U=_agp_${pair%:*}
+  N=${pair#*:}
+  dscl . -create "/Groups/$U"
+  dscl . -create "/Groups/$U" PrimaryGroupID "$N"
+  dscl . -create "/Users/$U"
+  dscl . -create "/Users/$U" UniqueID "$N"
+  dscl . -create "/Users/$U" PrimaryGroupID "$N"
+  dscl . -create "/Users/$U" UserShell /usr/bin/false
+  dscl . -create "/Users/$U" NFSHomeDirectory /var/empty
+  dscl . -create "/Users/$U" IsHidden 1
+  dscl . -create "/Users/$U" Password '*'
+done
 install -d -o root -g wheel -m 755 /Library/Aglitica
-install -d -o root -g "$U" -m 750 "$D"
+install -d -o root -g _agp_gateway -m 751 "$D"
 cd "$D"
-install -d -m 700 operator operator/secure apk
+touch disabled
+install -d -m 700 operator operator/secure apk modules packages
 install -m 700 "$B/python3" operator/
-install -m 600 "$B/runtime.sha256" operator/
 install -m 600 "$B"/secure/* operator/secure/
 install -m 600 "$B"/apk/*.apk apk/
-install -m 600 "$B"/{kernel.efi,alpine.img,trust.json} .
-install -g "$U" -m 750 "$B"/{node,boot} .
-install -g "$U" -m 640 "$B/kernel" "$B"/secure/{gateway,policy,bridge,guard}.mjs .
-touch disabled
-operator/python3 -I operator/secure/disk.py create
-chown "$U:$U" journeys.img vm.lock
-chmod 600 journeys.img vm.lock
-operator/python3 -I operator/secure/install.py "$E"
-for f in ai.aglit.aglitica."$E".*.plist; do
-  plutil -lint "$f"
+install -m 600 "$B"/modules/*.ko modules/
+install -m 600 "$B"/packages/*.apk packages/
+install -m 600 "$B"/{kernel.efi,trust.json} .
+install -m 755 "$B/node" .
+install -g _agp_bridge -m 750 "$B/boot" .
+install -g _agp_bridge -m 640 "$B/kernel" "$B/secure/bridge.mjs" .
+install -g _agp_gateway -m 640 "$B"/secure/{gateway,policy}.mjs .
+install -m 600 "$B/secure/guard.mjs" .
+install -o _agp_bridge -g _agp_bridge -m 600 "$B/blank.ext4" journeys.img
+printf 'clean\n' > vm.lock
+chown _agp_bridge:_agp_bridge vm.lock
+chmod 600 vm.lock
+ditto --noacl /Applications/Tailscale.app operator/Tailscale.app
+chown -Rh root:wheel operator/Tailscale.app
+chmod -R go-w operator/Tailscale.app
+codesign --verify --deep --strict -R='anchor apple generic and identifier "io.tailscale.ipn.macsys" and certificate leaf[subject.OU] = "W5364U7YZB"' operator/Tailscale.app
+shasum -a 256 -c operator/secure/runtime.sha256
+operator/python3 -I operator/secure/install.py production
+for f in ai.aglit.aglitica.production.*.plist; do plutil -lint "$f"; done
+```
+
+Set cliSHA256 in the reviewed trust.json to the exact approved executable's
+digest. Miki's signed binary measured a8d539cb475bdbb2dcea329194700410b385b0f46642ee5476e6c214b1dee13a.
+Updates require revalidation. The guard checks root ownership and modes on
+the entire path and refuses symlinks. A dedicated node must have its own
+status client. The current system client may describe the device node,
+so a correct game-only baseline and node-bound status checks are gates
+before enabling any access.
+
+## Owner approval 2 — private service and maintenance
+
+Keep disabled present. Require the dedicated private node and verified
+private.json baseline before starting the guard. Require trust.json with
+env production, exact HTTPS origin including port 8443, frames, public false,
+runtime (SHA-256 by filename for boot, kernel, node, bridge.mjs, gateway.mjs,
+guard.mjs and policy.mjs), cliSHA256, approved image hashes and blocked
+versions or hashes. Never approve a hash just because a build produced it.
+The controller uses ignored .aglit/ship.env, PUBLIC=0, and an empty PREPARE
+for rehearsal. The private package requires --forwarded --environment
+production, no --public and no --preview. No remote pipeline receives root.
+
+```bash
+run_release() { /bin/bash operator/secure/deploy.sh production "$@"; }
+run_release prepare "$B/distribution"
+# Stop here for independent review of candidate.json and candidate.gz.
+# Resume only once an approved policy covers this exact hash.
+operator/python3 -I -c 'import runpy,json,pathlib as p; r=runpy.run_path("operator/secure/release.py"); r["safe"](json.load(open("trust.json")),p.Path("candidate.gz"),json.load(open("candidate.json")))'
+install -g _agp_bridge -m 640 candidate.gz current.gz
+install -g _agp_gateway -m 640 candidate.json manifest.json
+for role in gateway bridge guard daily; do
+  f=ai.aglit.aglitica.production.$role.plist
   test ! -e "/Library/LaunchDaemons/$f"
   install -o root -g wheel -m 644 "$f" /Library/LaunchDaemons/
+  launchctl bootstrap system "/Library/LaunchDaemons/$f"
 done
-```
-
-The account has no interactive login, home, team group, code checkout,
-SSH agent or keychain. Only vm.lock and journeys.img are writable by it.
-LaunchDaemon profiles deny outbound traffic except the gateway's exact
-localhost TCP port. The bridge profile also wraps the launcher. The
-guard and maintenance jobs run separately as root and never relay guest
-bytes. Keep runtime and operator paths root-owned. Verify these assumptions
-under the final account, including lack of tailnet CLI and keychain access.
-sandbox-exec is deprecated. Failure or lack of enforcement blocks rollout.
-Verify launchd log paths are writable at startup by precreating root-owned
-logs with service group write for bridge and gateway. Rotate locally with
-newsyslog at 1 MiB, retain five, reopen during a maintenance restart.
-
-## Release contract
-
-trust.json contains env, origin (the exact HTTPS machine name and port),
-frames (exact same-environment Console origins), runtime (mapping of boot,
-kernel, node, bridge.mjs, gateway.mjs, guard.mjs and policy.mjs to reviewed
-SHA-256), approved (image hashes) and blocked (hashes or versions).
-Generate those hashes on a trusted build machine, compare on target and
-keep trust.json root-only. Only an authorized operator updates it. Verify
-the whole bundle including operator scripts offline. Always use distinct
-origins, storage, users, builds and trust files. Do not reuse release
-artifacts across environments.
-
-From D in a root bash shell use the following commands one phase at a time.
-
-```sh
-run_release() { /bin/bash operator/secure/deploy.sh "$E" "$@"; }
-run_release prepare "$B/distribution"
-# Inspect candidate.json, version, image hash and files against the reviewed
-# distribution. Approve the exact hash in trust.json before activating.
-# First installation only, while disabled and before opening Serve
-for role in guard bridge gateway daily; do
-  launchctl bootstrap system "/Library/LaunchDaemons/ai.aglit.aglitica.$E.$role.plist"
-done
+curl -fsS -H "Host: $(operator/python3 -I -c 'import json;print(json.load(open("trust.json"))["origin"][8:])')" http://127.0.0.1:58382/health
 run_release activate
-# Only after routing checks, private.json and a fresh route lease
-test -s route && rm disabled
-# Emergency shutdown, including established streams within 500 ms
-run_release close
-# Maintenance recovery, only from a still approved image
-run_release rollback
 ```
 
-Before first bootstrap, stage approved candidate.gz as current.gz and
-candidate.json as manifest.json with install -g "$U" -m 640 for each.
-No service may be exposed before guarded activation. If no safe image
-exists the gateway stays closed. A stale maintenance lock needs operator
-inspection. Restart disconnects rooms. The 26 s drain admits no new work.
+No sign-in job is registered. The separate profile denies all outbound
+traffic. Production needs a reviewed exchange restricted to Aglit's exact
+login endpoint, plus a guest account binding that never forwards a login
+cookie. Never enable the Dev-only handler or give the guest a NIC.
+Sign-in, reboot, true launchd rollback, private team HTTPS and monitoring
+must pass before launch. Require the coordinator to verify the external
+address header on a controlled route and check every other port stays
+private. No public switch is provided here.
 
-The gateway allows exact GET files checked by size and hash, redacted
-GET /health and same-origin /ws upgrade. All other routes and methods
-are refused. It does not implement saves or auth. Require the game team
-to define the save methods, limits, ownership, quota and atomic writes
-under DATA_DIR, and handle a missing /auth/status for anonymous mode.
-Require hosted.json environment and preview=false for Production, a
-non-preview anonymous client and an explicit asset inventory before release.
-No echo or arbitrary upload target. Verify browser gameplay after integration.
+## Recovery and monitoring
 
-Monitor guard.log, bridge.log, gateway.log, launchctl exits, route freshness,
-private health, backup age and free disk every minute. Alert the host operator
-on two failed probes, lease loss, any restart loop, backup older than 26 h
-or less than 2 GiB free. Keep the gateway off on trust failures. Configure
-alert delivery and rotation before enabling access. With no guest NIC, no
-mounted host share, chroot read-only and UID 1001, the only intended write
-target is /data on a synchronous nodev,nosuid,noexec 128 MiB FAT volume.
+Run each operation separately under the same root shell after approval.
 
-Backups at 04:15 local stop the guest and interrupt rooms. Budget 512 MiB
-for live, daily, temporary and prior restore copies, plus runtime and images.
-This is a local crash-consistent copy, not off-device disaster recovery.
-To restore in a scheduled window, run run_release close, mkdir .maintenance,
-launchctl bootout "system/ai.aglit.aglitica.$E.bridge", then
-operator/python3 -I operator/secure/disk.py restore. Archive any prior
-before-restore.img first. Bootstrap the same bridge plist, rmdir .maintenance,
-verify health and restored data privately and only then remove disabled
-and reactivate. Keep backups separate between environments.
+```bash
+run_release close
+# To roll back to an approved, unblocked image after closing
+run_release rollback
+# To restore a snapshot in a separate maintenance window
+run_release close
+mkdir .maintenance
+launchctl bootout system/ai.aglit.aglitica.production.bridge
+# Wait until clean unmount and exclusive disk access are confirmed.
+test "$(cat vm.lock)" = clean
+operator/python3 -I operator/secure/disk.py restore
+launchctl bootstrap system /Library/LaunchDaemons/ai.aglit.aglitica.production.bridge.plist
+rmdir .maintenance
+```
+
+Closing cuts the gateway lease and disconnects clients. Disabled stays in
+place through recovery. Recheck health and the journey privately. Never
+remove the maintenance lock after an interrupted operation without checking
+launcher and disk state. The daily 04:15 local backup interrupts rooms.
+The 1 GiB live disk plus seven snapshots, one pending and one pre-restore
+copy need 10 GiB plus runtime and build space. Keep extra room for repeated
+restores. Use encrypted off-device storage with an independent access
+policy before real saves. Only a synthetic off-device copy was tested.
+
+Check every minute for a stale 15-second route lease, two failed health
+checks, restarts, snapshots older than 26 hours or less than 2 GiB spare.
+Set up alerts and rotate service logs at 1 MiB with five copies before
+enabling access. No alert destination or backup transport has been enabled.
+
+## Review guide
+
+Run node gateway.test.mjs against local stubs. Inspect the size and time
+bounds, isolated cookie handling and the four-per-address and 16-total
+socket limits. Check the fail-closed operator with a disposable VM, both
+versions and a synthetic journey. Tests on Miki used a temporary launcher,
+simulated browser addresses and reduced drain waits. They did not install
+accounts or jobs. The sandboxed launcher and gateway returned health
+success together and denied unrelated file and socket operations.
 
 ## Advisory review on 2026-12-22
 
 [Alpine 3.22 main](https://secdb.alpinelinux.org/v3.22/main.json) lists
 fixes through nodejs 22.24.0-r0 (including CVE-2026-143941), openssl
 3.5.10-r0 (CVE-2026-84785) and busybox 1.37.0-r24 (CVE-2026-38755).
-These match the guest pins. The host used Node 22.18.0 in the trial.
+These match the guest pins. Miki used Node 22.24.0 for the latest private tests.
 Replace it with a current patched version and check
 [Node security](https://nodejs.org/en/blog/vulnerability/) and
 [OpenSSL advisories](https://openssl-library.org/news/vulnerabilities/)
 before rollout. Do not infer coverage of later advisories from Alpine.
 [Alpine 3.25](https://secdb.alpinelinux.org/v3.25/main.json) did not
 establish kernel coverage. [Kernel releases](https://www.kernel.org/releases.json)
-listed 7.3.10 on 2026-12-19, newer than pinned 7.3.9-0-virt.
+listed 7.3.10 on 2026-12-19. The private VM now pins 7.3.10 and its modules.
 Block public release until kernel and matching modules are refreshed and
 reviewed against [Linux CVEs](https://www.kernel.org/doc/html/latest/process/cve.html).
 The host operator should subscribe to upstream security notices and review

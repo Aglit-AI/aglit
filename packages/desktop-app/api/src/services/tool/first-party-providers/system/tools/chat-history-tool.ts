@@ -12,6 +12,8 @@ import * as path from 'path';
 import { isAnySessionAssetUri, stripAnySessionAssetScheme } from '@aglit-ai/runtime-api/node/conversations/app-scheme';
 
 import { ConversationSearchService } from '../../../../chat/conversation-search-service';
+import { chatChecklist } from '../../../../chat/chat-checklist';
+import { SessionTodoService } from '../../../../chat/session-todo-service';
 import { ChatHistoryService } from '../../../../chat/chat-history-service';
 import { readModelUsage, withLatestTurnFailures } from '../../../../task/task-session-lifecycle';
 import { FileStorageManager } from '../../../../core/file-storage-manager';
@@ -1030,6 +1032,9 @@ export class ChatHistoryTool extends BaseTool {
           executionStatus,
           ...(blockingReason ? { blockingReason } : {}),
           sessionContext: { ...normalized.sessionContext, ...(usage ? { usage } : {}), executionStatus,
+            ...(args.include_todos && !messageOffset && !args.message_cursor
+              ? { checklist: await chatChecklist(container.resolve(SessionTodoService), conversation.employeeId, conversation.id) }
+              : {}),
             ...(state?.providerTurnError ? { providerTurnError: state.providerTurnError } : {}) },
         },
       },

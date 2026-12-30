@@ -9,15 +9,36 @@ ip link set lo up
 ip addr add 127.0.0.1/8 dev lo || true
 chmod 600 /dev/hvc0 /dev/console
 stty raw -echo < /dev/hvc0
-for m in virtio_blk fat vfat nls_cp437 nls_iso8859-1; do insmod "/modules/$m.ko"; done
+for m in virtio_blk crc16 mbcache jbd2 ext4; do insmod "/modules/$m.ko"; done
 for n in 1 2 3 4 5; do test -b /dev/vda && break; sleep 1; done
 mkdir -p /jail/dev
 touch /jail/dev/null
 mount --bind /jail /jail
 mount -o remount,bind,ro,nosuid,nodev /jail /jail
 mount --bind /dev/null /jail/dev/null
-mount -t vfat -o nodev,nosuid,noexec,sync,iocharset=iso8859-1,uid=1001,gid=1001,umask=077 /dev/vda /jail/data || { dmesg | tail -5; exit 1; }
+if test -f /initialize; then
+  test "$(cat /sys/block/vda/size)" = 2097152
+  test "$(sha256sum /dev/vda | cut -d ' ' -f1)" = "49bc20df15e412a64472421e13fe86ff1c5165e18b2afccf160d4dc19fe68a14"
+  /sbin/mke2fs -t ext4 -q -m 1 -L JOURNEYS -E lazy_itable_init=0,lazy_journal_init=0 /dev/vda
+fi
+mount -t ext4 -o nodev,nosuid,noexec,sync,errors=remount-ro /dev/vda /jail/data
+if test -f /initialize; then
+  chown 1001:1001 /jail/data
+  chmod 700 /jail/data
+  sync
+  umount /jail/data
+  echo '!initialized' >/dev/hvc0
+  poweroff -f
+  exit 1
+fi
 mount -t proc -o ro,nosuid,nodev,noexec,hidepid=2 proc /jail/proc
 grep '/jail ' /proc/mounts
 grep '/jail/data ' /proc/mounts
-exec chroot /jail /usr/bin/node /bridge.mjs guest </dev/hvc0 >/dev/hvc0 2>&1
+ulimit -u 48
+ulimit -n 512
+test "$(ulimit -Hu)" = 48
+chroot /jail /usr/bin/node /bridge.mjs guest </dev/hvc0 >/dev/hvc0 2>&1
+sync
+umount /jail/data
+echo '!clean' >/dev/hvc0
+poweroff -f

@@ -3706,6 +3706,12 @@ paths:
           schema:
             type: boolean
             default: true
+        - name: includeTodos
+          in: query
+          description: Include checklist items and proof references on the first page.
+          schema:
+            type: boolean
+            default: false
         - name: includeToolExecutions
           in: query
           schema:

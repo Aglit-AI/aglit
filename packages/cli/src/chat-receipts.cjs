@@ -24,4 +24,3 @@ function record(config,employeeId,requestId,body,receipt) {
   }finally{db.close();}
 }
 module.exports={record};
-

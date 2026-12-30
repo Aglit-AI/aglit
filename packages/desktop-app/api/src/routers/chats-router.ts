@@ -74,6 +74,7 @@ import { withTaskLifecycleActor } from '../services/chat/task-lifecycle-context'
 import { readSessionConfig, updateSessionVoiceMode } from '../services/chat/chat-history-service';
 import { readProjectSurface } from '../services/provider/project-surface';
 import { PendingUserMessageService } from '../services/chat/pending-user-message-service';
+import { chatChecklist } from '../services/chat/chat-checklist';
 import { SessionTodoService } from '../services/chat/session-todo-service';
 import { WindowRecordingService } from '../services/core/window/window-recording-service';
 import { DesktopService } from '../services/core/desktop-automation-service';
@@ -1751,6 +1752,10 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         conversation.sessionContext = (conversation.sessionContext as Record<string, unknown> | undefined)?.latestTurnFailed === true
           ? { ...conversation.sessionContext, ...state.sessionContext }
           : { ...conversation.sessionContext, ...{ executionStatus: state.executionStatus } };
+        if (parseBooleanQuery('includeTodos', false) && !messageCursor && !messageOffset && !historyHandoffId) {
+          const checklist = await chatChecklist(sessionTodoService, conversation.employeeId, deliverySessionId);
+          conversation.sessionContext = { ...conversation.sessionContext, ...{ checklist, blockingReason: state.blockingReason } };
+        }
         if (usage) conversation.sessionContext = { ...conversation.sessionContext, usage };
       }
       return sendTimedChatDetailResponse(

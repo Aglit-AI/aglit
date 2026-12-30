@@ -179,6 +179,10 @@ function start(filename) {
         Date.parse(consoleLeaf.validFrom)>Date.now() || Date.parse(consoleLeaf.validTo)<=Date.now()) throw Error('Valid Console environment certificate required');
     consoleContext=tls.createSecureContext({cert:consoleCert,key:consoleKey,minVersion:'TLSv1.2'});
   }
+  // The game is optional and exists only on the original private Dev gateway.
+  const worldCert = config.version===3 && consoleTls ? require('./renew-console-certificate.cjs') : null;
+  const world = worldCert?.worldAvailable() ? require('./world-dev-route.cjs') : null;
+  let worldIngress;
   const isConsoleTlsHost = host => ['console.dev.aglit.ai','console.staging.aglit.ai'].includes(host);
   const coversDev = host => Boolean(devLeaf?.checkHost(host) || isConsoleTlsHost(host) && consoleLeaf?.checkHost(host));
   const coversStaging = host => Boolean(stagingLeaf?.checkHost(host) || isConsoleTlsHost(host) && consoleLeaf?.checkHost(host));
@@ -287,6 +291,9 @@ function start(filename) {
   };
   process.on('SIGUSR2', renewDiagnostics);
   const selectTlsContext = (name, callback) => {
+    if(world && name===world.name){
+      try { return callback(null,worldCert.worldContext()); } catch(e) { return callback(e); }
+    }
     if (isConsoleTlsHost(name) && (!stagingOnly || isStagingHost(name)) && consoleLeaf?.checkHost(name)) return callback(null, consoleContext);
     if (isDevHost(name) && devLeaf?.checkHost(name)) return callback(null, devContext);
     return callback(null, isStagingHost(name) && stagingLeaf?.checkHost(name) ? stagingContext : undefined);
@@ -311,6 +318,7 @@ function start(filename) {
   // and TLS connections can continue to use the transport during startup.
   const devSourceAgent = new http.Agent({keepAlive: true, maxFreeSockets: 4, maxSockets: 18, maxTotalSockets: 24});
   const server = http2.createSecureServer({cert, key, ...(devContext || stagingOnly ? {SNICallback: selectTlsContext} : {}), minVersion: 'TLSv1.2', allowHTTP1: true, settings: {maxConcurrentStreams: 128}}, (request, response) => {
+    if(world?.route(request,response,undefined,worldIngress))return;
     const forwardedHost = request.headers.host || request.headers[':authority'];
     const browserAlias = /^console\.(dev|staging)\.aglit\.ai(?::443)?$/.test(String(forwardedHost));
     let upstreamHost = browserAlias ? String(forwardedHost).replace(/^console\./, '') : forwardedHost;
@@ -718,6 +726,7 @@ function start(filename) {
     }
   });
   server.on('upgrade', (request, socket, head) => {
+    if(world?.route(request,socket,head,worldIngress))return;
     const destination = target(request);
     if (!destination) {socket.destroy();return;}
     const host = request.headers.host;
@@ -757,6 +766,7 @@ function start(filename) {
   });
   server.headersTimeout = 15000;
   server.once('close', () => process.removeListener('SIGUSR2', renewDiagnostics));
+  if(world)server.once('listening',()=>{worldIngress=world.ingress(server);});
   server.listen(config.tlsPort, '127.0.0.1', () => console.log('Private development TLS gateway ready'));
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => server.close(() => process.exit(0)));
   return server;

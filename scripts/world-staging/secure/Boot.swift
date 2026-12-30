@@ -17,7 +17,7 @@ guard lock >= 0, flock(lock, LOCK_EX | LOCK_NB) == 0 else { exit(1) }
 let disk = base.appendingPathComponent("journeys.img")
 let attrs = try FileManager.default.attributesOfItem(atPath: disk.path)
 guard attrs[.type] as? FileAttributeType == .typeRegular,
-      attrs[.referenceCount] as? Int == 1, attrs[.size] as? Int == 134217728,
+      attrs[.referenceCount] as? Int == 1, attrs[.size] as? Int == 1073741824,
       attrs[.ownerAccountID] as? Int == Int(getuid()),
       attrs[.posixPermissions] as? Int == 0o600 else { exit(1) }
 let attachment = try VZDiskImageStorageDeviceAttachment(url: disk, readOnly: false)

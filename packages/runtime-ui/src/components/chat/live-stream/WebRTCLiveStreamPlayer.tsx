@@ -2305,7 +2305,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
           </div>,
           deviceSelectorHost
         ) : inToolbar(
-          <div className={toolbar ? 'pointer-events-auto order-first min-w-0' : 'absolute left-3 top-3 z-[60]'} data-testid="assigned-device-control">
+          <div className={toolbar ? 'pointer-events-auto -order-1 min-w-0' : 'absolute left-3 top-3 z-[60]'} data-testid="assigned-device-control">
             {deviceSelector}
           </div>, 'device'
         )

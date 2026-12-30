@@ -7,7 +7,7 @@ $defs:
       action:
         type: string
         const: cancel
-        description: Manager requests cancellation of the exact employee task's current run. This does not complete or delete the task, or disable future triggers. Pause the task separately if future work must stop, and read get_run to verify termination.
+        description: Request cancellation of this exact employee task. Verify the task closed and any active run ended on its owner. Use update for a reversible pause.
       employee_id:
         type: string
         minLength: 1

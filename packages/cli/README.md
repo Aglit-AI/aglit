@@ -1305,6 +1305,11 @@ commands.
 aglit tasks create --employee EMPLOYEE_ID --name "Review the release" --file task.md
 aglit tasks list --employee EMPLOYEE_ID --status active --limit 20 --json
 aglit tasks get TASK_ID --employee EMPLOYEE_ID --capacity --json
+aglit tasks swarm --team-concurrency-id world-artists --json
+aglit tasks swarm --help
+aglit tasks pause TASK_ID --employee EMPLOYEE_ID
+aglit tasks park TASK_ID --employee EMPLOYEE_ID --team-concurrency-id world-artists --dry-run
+aglit tasks cancel TASK_ID --employee EMPLOYEE_ID --reason "Superseded by reviewed work" --dry-run
 aglit tasks groups --team-concurrency-id world-artists
 aglit tasks groups --team-concurrency-id world-artists --team-max-concurrency 120
 aglit tasks groups --employee EMPLOYEE_ID --employee-concurrency-id buildings --employee-max-concurrency 12
@@ -1320,6 +1325,32 @@ delegation checks. Use `--search` to filter and pass the returned `--cursor`
 with the same filters for the next page.
 
 `--team-concurrency-id` shares a limit across the enrolled team. `--employee-concurrency-id` shares a separate limit among tasks assigned to one employee. Either ID is optional. If both are set the scheduler needs space in both groups before starting. Tasks without IDs skip group admission.
+
+### Swarm
+
+Use a single source computer to assign independent outputs, one writer per file. Verify a small sample on the source before scaling. The durable queue refills available slots. Use the following report to decide where a person needs to step in.
+
+```sh
+aglit tasks swarm
+aglit tasks swarm --team-concurrency-id world-artists --minutes 1440 --limit 50 --json
+aglit tasks swarm --employee EMPLOYEE_ID --employee-concurrency-id buildings
+aglit tasks swarm --minutes 30 --until 2026-12-28T12:00:00Z --json
+aglit tasks queue --name district --search blocked --json
+aglit tasks get TASK_ID --employee EMPLOYEE_ID --capacity --json
+```
+
+The report reads authorized owners in parallel. It shows trailing 1, 10 and 60 minute counts plus a custom window of 1–10080 minutes. `--until` sets the UTC end of all windows. Events exactly at the end are included. Current status always reflects the latest read. Filters use current ownership and group membership. Omit both groups to include ungrouped tasks.
+
+- **Completed** counts the first observed transition of an execution task to successful completion. Reopening and completing it again adds nothing. Mirrors, cancelled tasks, review submissions and successful runs are separate. The TO REVIEW column counts first submissions for review in the window. No completion dates are guessed from edits. Check the actual output before signing off.
+- **Interventions** count explicit task follow-ups, including queued messages and answers. These may come from a person or an agent. Clarification requests and generic reply pauses are separate signals. Automatic wakeups, recovery and completion reports are excluded from follow-ups. No message text is returned.
+- **Events** show the newest requests, reply pauses and follow-ups for the selected window. `--limit` sets the displayed event count from 1 to 100, default 20. Counts cover the full window. Use `--until` or narrow the owner if `events_truncated` is true.
+- **Open input** lists outstanding questions linked to the latest task run and current chat turn. Counts separate active tasks from paused tasks. Respect holds. The list has its own `--limit` and does not include unlinked chats.
+- **Active** includes live leases, waiting runs, parked runs and unconfirmed execution. A parked run can be an intentional wait. Check the original ticket before intervening. A growing review count calls for acceptance checks before adding workers.
+- **Coverage** starts when each owner installs tracking. Older runtime events may still appear. JSON reports per-owner counts, unavailable owners, coverage, completions per minute and interventions per completion. Rates are null for incomplete windows. Partial owner reads exit with code 2. Keep the original work when an owner is unavailable.
+
+To move an idle task waiting for concurrency back to Backlog, preview `aglit tasks park TASK_ID --employee EMPLOYEE_ID --dry-run`. A draft stays out of automatic scheduling when capacity returns. Use `aglit tasks cancel TASK_ID --employee EMPLOYEE_ID --reason "Reason" --dry-run` only for confirmed obsolete work. Cancellation can terminate execution. Both commands require an exact ticket or UUID. Remove `--dry-run` to apply. The CLI checks the owner again before changing state and reads back the result. An unconfirmed stop requires inspection on the original owner. Never retry blindly.
+
+To deliberately pause one active task, run `aglit tasks pause TASK_ID --employee EMPLOYEE_ID`. This can stop its current run. A group cap of zero instead prevents new starts and preserves running work. After a timeout read the original ticket before retrying.
 
 ### Create a follow-up only on task completion
 
@@ -1406,6 +1437,8 @@ aglit tasks queue --name district --cursor LAST_ROW_NUMBER --json
 aglit tasks queue --name district --status pause --json
 aglit chats receipt --employee EMPLOYEE_ID --request-id REQUEST_UUID --json
 ```
+
+For device-local multi-stage coordination, see [Workflow reservations](docs/task-workflow.md). A workflow reserves work locally. Importing those reservations is a separate operation, and launching a queue still requires the original project source.
 
 For a first assignment, choose **Run one** in Task queues or use `aglit tasks queue --name district --status once --source-session PROJECT_CHAT_UUID --json` on a fresh paused batch with no blocked rows. This requires a source runtime supporting `once`. An older runtime may reject it. Never substitute `start` to run one task.
 
@@ -1509,6 +1542,7 @@ Queued tasks and parked approvals do not consume slots. Approved work waits for 
 ```sh
 aglit chats list --employee EMPLOYEE_ID --limit 20
 aglit chats get CHAT_ID --employee EMPLOYEE_ID --last 3 --json
+aglit chats get CHAT_ID --employee EMPLOYEE_ID --check --last 3 --json
 aglit chats view --chat CHAT_ID
 aglit chats stop CHAT_ID --employee EMPLOYEE_ID
 aglit chats wait CHAT_ID --employee EMPLOYEE_ID --timeout 120 --json
@@ -1541,9 +1575,30 @@ error as a short one-line summary. For a new chat, `--model`
 selects a model from the target employee's active connection. Use `aglit models list`
 on the target to see available models. Follow-ups use the existing chat's model.
 
+Select a saved login or API-key connection for a new or existing chat with
+`--model MODEL_ID --connection CONNECTION_ID` or `--model MODEL_ID --account NAME`.
+For example, `aglit chats send --account artist --model grok-4.7 --message "Check the route"`.
+The receiving employee resolves an exact name, email or unique email local part
+(case insensitive). Use the connection ID for ambiguous names. Never pass raw keys.
+The selection updates this chat's settings and leaves the device default unchanged.
+Changing settings can interrupt an active turn. The JSON receipt includes the
+selected connection ID and `exactConnectionConfirmed`. When false, an older
+runtime saved the requested endpoint but may still rotate accounts after a
+failure. Check the chat for progress after submission.
+
 `chats get` shows the newest visible assistant replies (one by default), execution
 status, and todo summary. Use `--last N` for up to 100 replies and `--json` for
 structured output. Omit `--employee` to read a chat on the local employee.
+
+For a delegated task, pass its `chat_session_id` and `employee_id` to
+`chats get --check`. It reads without sending a message. The JSON `check`
+contains a reason, last activity, checklist with completion notes and proof
+references, and session asset links from the requested replies. A null checklist
+means unavailable. Check `check.checklist.truncated` before relying on the list
+(256 KiB limit). Links are references, not downloaded or verified evidence.
+A running or resuming chat with 15 minutes of silence is flagged as quiet.
+Check it again before intervening. Queued work is reported separately.
+Use `chats wait --any --all-employees` for questions, approvals and stopped work.
 
 `chats view --chat CHAT_ID` shows a chat's status, provider, model and its
 recent messages from both sides.

@@ -121,7 +121,10 @@ type TaskToolRuntimeArgs = {
   rangeStartMs?: number;
   rangeEndMs?: number;
   rangeLabel?: string;
+  swarm_until?: number;
+  swarm_minutes?: number;
   prioritize_actionable?: boolean;
+  reason?: string;
   complete_session_id?: string;
 };
 
@@ -2346,6 +2349,20 @@ this.notifyTaskCreated(
     const originDeviceId = originSessionId ? getLocalSessionDeviceId() : undefined;
 
     const {teamConcurrencyId, employeeConcurrencyId} = taskConcurrencyFields(args);
+    if (args.swarm_until !== undefined || args.swarm_minutes !== undefined) {
+      const employeeId = args._contextEmployeeId;
+      if (!employeeId || !args.summary_only || args._nativeConsoleAuthority || args.cursor ||
+          args.search || args.status || args.prioritize_actionable ||
+          args.category || args.model || args.assignee || args.parent_task_id || args.origin_session_id ||
+          args.needs_attention || args.kind || args.range_start || args.range_end || args.sort)
+        throw Error('Swarm reporting requires an authorized employee summary and group filters only');
+      const page = await container.resolve(FileStorageManager).queryTaskDiscovery({
+        employeeId, authorizedEmployeeIds:[employeeId],
+        query:{teamConcurrencyId,employeeConcurrencyId,limit:args.limit,
+          swarm_until:args.swarm_until,swarm_minutes:args.swarm_minutes}
+      });
+      return this.createSuccessResult({success:true,action:'list',tasks:[],swarm:page.swarm});
+    }
     if (teamConcurrencyId || employeeConcurrencyId) {
       const employeeId = args._contextEmployeeId;
       if (statusFilter === 'cancelled') throw Error('Cancelled status is not available in employee discovery');
@@ -3262,9 +3279,9 @@ this.notifyTaskCreated(
       const resolution = args.resolution === 'duplicate' || args.resolution === 'wont_do' ? args.resolution : 'cancelled';
       const closed = await this.taskService.updateTask(task.id, {
         status: 'cancelled', nextRunAt: null, resolution,
-        resolutionNote: operatorCancel
+        resolutionNote: args.reason?.trim() || (operatorCancel
           ? 'Cancelled from the task UI; remaining work was cancelled.'
-          : 'Cancelled; remaining work was cancelled.',
+          : 'Cancelled; remaining work was cancelled.'),
       }, undefined, { preserveCompleted: true });
       if (closed.status !== 'cancelled' && closed.status !== 'completed')
         return this.createErrorResult('The task could not be verified as cancelled.');

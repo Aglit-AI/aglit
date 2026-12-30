@@ -18,6 +18,7 @@ export type TaskDiscoveryRecord = {
   task_details?: Record<string, unknown>;
 };
 export type TaskDiscoveryPage = {
+  swarm?: Record<string, unknown>;
   tasks: TaskDiscoveryRecord[];
   has_more: boolean;
   next_cursor?: string;
@@ -25,7 +26,7 @@ export type TaskDiscoveryPage = {
 export type AuthorizedTaskDiscoveryQuery = {
   employeeId: string;
   authorizedEmployeeIds?: string[];
-  query: EmployeeTaskDiscoveryQuery;
+  query: EmployeeTaskDiscoveryQuery & {swarm_until?: number; swarm_minutes?: number};
 };
 
 /** Internal read-only capacity projection; selectors never confer task authority. */

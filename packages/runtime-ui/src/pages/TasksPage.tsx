@@ -3751,9 +3751,9 @@ export const TasksPage = React.memo(function TasksPage({ active = true, showWork
               </div>
             </div>
           </div>
-          {shouldLoadTasks && <ManifestQueue key={JSON.stringify(employeeDirectory.sourceScope)} source={employeeDirectory.sourceScope} />}
+          {shouldLoadTasks && <ManifestQueue key={`queues:${JSON.stringify(employeeDirectory.sourceScope)}`} source={employeeDirectory.sourceScope} />}
           {shouldLoadTasks && <TaskConcurrency
-            key={JSON.stringify(employeeDirectory.sourceScope)}
+            key={`concurrency:${JSON.stringify(employeeDirectory.sourceScope)}`}
             source={employeeDirectory.sourceScope}
             employees={taskEmployeeScopes}
             save={async (row, updates) => {

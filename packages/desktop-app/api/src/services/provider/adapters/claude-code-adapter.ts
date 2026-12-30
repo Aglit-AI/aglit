@@ -17,11 +17,11 @@ import type {
  * prints. Text replies are recorded as they arrive. A turn the CLI reports as failed
  * becomes a provider failure that names Claude Code and carries the CLI's own reason.
  */
-type TurnState = { replied: boolean; failure: string | null; sawResult: boolean };
+type TurnState = { usedTool?: boolean; replied: boolean; failure: string | null; sawResult: boolean };
 
 const LIMIT = /usage limit|rate limit|limit reached|quota|\b429\b|overloaded/i;
 /** The CLI reports request failures as reply text that starts this way; it is not a reply. */
-const CLI_ERROR_TEXT = /^(?:API Error\b|Invalid API key|Please run \/login|Claude (?:AI )?usage limit reached|Credit balance is too low)/i;
+const CLI_ERROR_TEXT = /^(?:Claude Code can['’]t use your Claude subscription|API Error\b|Invalid API key|Not logged in|Please run \/login|Claude (?:AI )?usage limit reached|Credit balance is too low)/i;
 
 export class ClaudeCodeAdapter implements HarnessAdapter {
   readonly provider = 'claude' as const;
@@ -57,6 +57,7 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
 
     if (event.type === 'assistant' && Array.isArray(event.message?.content)) {
       for (const block of event.message.content) {
+        if (block?.type === 'tool_use') turn.usedTool = true;
         if (block?.type !== 'text' || typeof block.text !== 'string' || !block.text.trim()) continue;
         // The CLI also prints an API failure as assistant text; a shared-account failure is a failure note, not a reply.
         const shared = sharedClaudeFailureText(block.text.trim());
@@ -101,6 +102,9 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
         type: limited ? 'provider_quota_exceeded' : 'provider_error',
         message: `⚠️ **Claude Code ${limited ? 'reached a limit' : 'could not finish the turn'}**\n\n${detail}`,
         details: { error: detail,
+          claudeAccountRefused: !turn?.usedTool && !turn?.replied && !needsSignIn &&
+            (/Claude Code can['’]t use your Claude subscription|not logged in|please run \/login|invalid api key|authentication_error|(?:oauth|token|sign-in).*expired|API Error: 401|usage limit|quota|credit balance is too low|\b429\b/i.test(detail) ||
+             detail === CLAUDE_SHARED_MESSAGE_PREFIX + CLAUDE_POOL_UNAVAILABLE),
           ...(needsSignIn ? { code: 'model_account_wait', retryAfterMs: 5 * 60_000 }
             : detail === CLAUDE_SHARED_MESSAGE_PREFIX + CLAUDE_POOL_UNAVAILABLE ? { code: 'model_account_wait' } : {}),
           metadata: { provider: 'claude',

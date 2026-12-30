@@ -29,6 +29,8 @@ $defs:
         enum: [ activity, created, updated ]
         default: activity
         description: Date used for filtering and ordering. Activity uses lastRunAt when present, otherwise createdAt; metadata edits do not move tasks between activity ranges.
+      swarm_until: { type: integer, minimum: 1, maximum: 8640000000000000, description: End of authorized swarm report in UTC epoch milliseconds. }
+      swarm_minutes: { type: integer, minimum: 1, maximum: 10080, description: Additional rolling window and intervention lookback in minutes. }
       teamConcurrencyId: { type: string, pattern: '^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$' }
       employeeConcurrencyId: { type: string, pattern: '^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$' }
       search:
@@ -98,6 +100,7 @@ $defs:
         type: boolean
         const: true
         description: Success.
+      swarm: { type: object, additionalProperties: true }
       tasks:
         type: array
         items:

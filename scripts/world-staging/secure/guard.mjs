@@ -1,4 +1,5 @@
 // Run separately from the service account. Only reads routing configuration.
+import {createHash} from 'node:crypto'
 import fs from 'node:fs'
 import assert from 'node:assert/strict'
 import {execFileSync} from 'node:child_process'
@@ -9,8 +10,26 @@ assert(mode==='private'||env==='production')
 const cfg=JSON.parse(fs.readFileSync('trust.json'))
 assert.equal(cfg.env,env)
 const dns=new URL(cfg.origin).hostname
-const read=kind=>JSON.parse(execFileSync('/Applications/Tailscale.app/Contents/MacOS/Tailscale',
-  [kind,'status','--json'],{encoding:'utf8',timeout:3500,maxBuffer:131072,stdio:['ignore','pipe','ignore']}))
+// Pin a reviewed, root-only copy. Never execute the mutable Applications bundle.
+const cli='/Library/Aglitica/'+env+'/operator/Tailscale.app/Contents/MacOS/Tailscale'
+function checkedCLI(){
+  let path=''
+  for(const part of cli.slice(1).split('/')){
+    path+='/'+part
+    const st=fs.lstatSync(path)
+    assert(st.uid===0 && !(st.mode&0o022) && (path===cli?st.isFile():st.isDirectory()))
+  }
+  const st=fs.statSync(cli,{bigint:true})
+  if(st.ino!==last?.ino||st.ctimeNs!==last?.ctimeNs){
+    assert.equal(createHash('sha256').update(fs.readFileSync(cli)).digest('hex'),cfg.cliSHA256)
+    last=st
+  }
+  return cli
+}
+let last
+const read=kind=>JSON.parse(execFileSync(checkedCLI(),
+  [kind,'status','--json'],{encoding:'utf8',timeout:3500,maxBuffer:131072,stdio:['ignore','pipe','ignore'],
+    env:{HOME:'/var/root',PATH:'/usr/bin:/bin'}}))
 function refresh(){
   try {
     const state=read('serve')

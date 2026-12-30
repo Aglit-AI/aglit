@@ -1,0 +1,4 @@
+interface:
+  display_name: "Aglit Swarm"
+  short_description: "Split independent work and verify swarm deliveries"
+  default_prompt: "Use $aglit-swarm to coordinate and measure this batch."

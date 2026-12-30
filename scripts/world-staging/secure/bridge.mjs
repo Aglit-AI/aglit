@@ -5,15 +5,16 @@ import fs from 'node:fs'
 const guest=process.argv[2]==='guest'
 const port={dev:58282,staging:58182,production:58382,test:58482}[process.argv[2]]
 if(!guest&&!Number.isInteger(port)) throw Error('environment required')
+if(!guest)fs.writeFileSync('vm.lock','dirty\n',{flag:'r+'})
 const vm=guest?null:spawn('./boot',[],{stdio:['pipe','pipe','ignore'],env:{}})
 const input=guest?process.stdin:vm.stdout, output=guest?process.stdout:vm.stdin
 const streams=new Map(), ready=new Set()
 const windowSize=65536, frame=8192
-let id=0, outstanding=0, pending='', scheduled=false, pulse=Date.now(), lines=0, acks=0, writes=0
+let stopping=false, game, id=0, outstanding=0, pending='', scheduled=false, pulse=Date.now(), lines=0, acks=0, writes=0
 const fail=()=>process.exit(1)
 if(vm){
   process.on('exit',()=>vm.kill())
-  process.on('SIGTERM',()=>process.exit())
+  process.once('SIGTERM',()=>{stopping=true;send('!stop');setTimeout(fail,18000)})
   vm.once('exit',fail)
 }
 function send(line,ack=false){
@@ -65,10 +66,10 @@ function attach(key,s){
 setInterval(()=>{lines=0},1000)
 if(guest){
   function start(){
-    const child=spawn('/usr/bin/node',['--permission','--allow-fs-read=/game','--allow-fs-read=/data',
+    const child=game=spawn('/usr/bin/node',['--permission','--allow-fs-read=/game','--allow-fs-read=/data',
       '--allow-fs-write=/data','--disable-sigusr1','--max-old-space-size=160','server/index.mjs'],
-      {cwd:'/game',uid:1001,gid:1001,env:{PORT:'8080',DATA_DIR:'/data'},stdio:'ignore'})
-    child.once('exit',()=>{send('!exit');setTimeout(start,750)})
+      {cwd:'/game',uid:1001,gid:1001,env:{PORT:'8080',AGLIT_DATA_DIR:'/data'},stdio:'ignore'})
+    child.once('exit',()=>{if(stopping)process.exit(0);send('!exit');setTimeout(start,750)})
     setTimeout(()=>{
       if(child.exitCode!==null||child.signalCode)return
       const status=fs.readFileSync('/proc/'+child.pid+'/status','utf8')
@@ -88,6 +89,14 @@ if(guest){
   }).listen(port,'127.0.0.1')
 }
 function receive(line){
+  if(guest&&line==='!stop'){
+    stopping=true
+    if(game.exitCode!==null||game.signalCode)process.exit(0)
+    game.kill('SIGTERM')
+    return
+  }
+  if(!guest&&stopping&&line==='!clean'){fs.writeFileSync('vm.lock','clean\n',{flag:'r+'});console.error('!clean');process.exit(0)}
+
   if(!guest&&line==='!pulse'){pulse=Date.now();return}
   if(!guest&&(line==='!restricted'||line==='!exit')){
     if(++lines<=3)console.error(line)
