@@ -23,7 +23,7 @@ import { resolveInvocationEmployeeId, resolveSessionActionEmployeeId } from './r
 import { resolveSessionActionDeviceId } from './resolveSessionActionDeviceId';
 import { streamSessionProviderInvocation } from './streamSessionProviderInvocation';
 import { resolveRuntimeChatConversation } from './runtimeChatResponse';
-import { classifySendRefusal, notifyChatSendFailure, SEND_REFUSED_BY_ROLE_REASON } from '../shared/chatSendFailure';
+import { classifySendRefusal, DELIVERY_UNCONFIRMED, notifyChatSendFailure, SEND_REFUSED_BY_ROLE_REASON } from '../shared/chatSendFailure';
 
 // A send that fails in transport (dropped connection, network change, release swap,
 // busy gateway) is re-posted with the same message ID. The owning device recognizes
@@ -161,7 +161,7 @@ export const useChatInputStream = (
       // the fallback when no composer for that chat is on screen. Paths that hand the message
       // to the queue pass no reason here because the queue reports its own.
       const reportDeliveryFailure = (
-        failure?: { reason: string; sessionId?: string | null; employeeId?: string | null }
+        failure?: { reason: string; unconfirmed?: boolean; sessionId?: string | null; employeeId?: string | null }
       ) => {
         if (deliveryFailureReported) return;
         deliveryFailureReported = true;
@@ -172,7 +172,7 @@ export const useChatInputStream = (
           sessionId: failure.sessionId ?? sessionIdRef.current ?? sessionId ?? currentSession?.id ?? null,
           employeeId: failure.employeeId ?? currentSession?.employeeId ?? employeeId ?? null,
           deviceId: deviceId ?? null,
-        }, failure.reason);
+        }, failure.reason, failure.unconfirmed);
         if (!shown) showError(failure.reason);
       };
       const trimmed = resolveChatSendText(userMessage, Boolean(attachments?.length));
@@ -1039,8 +1039,20 @@ export const useChatInputStream = (
                 console.warn('[ChatDialogController] Could not reconcile send delivery', receiptError);
               }
               if (delivered) {
+                if (controller.signal.aborted) return;
                 onTurnStarted?.(resolvedSessionId);
-                handleError(error);
+                if (isTransientSendFailure(error) || runtimeAPI.isTransientRemoteTunnelError(error)) {
+                  // The device saved this turn. Leave the no-event flag intact so the
+                  // remote finally path refreshes history and reconnects the stream.
+                  clearStopLatch();
+                  updateStreamingOutput(() => '');
+                  setErrorBanner(null);
+                  if (!isScopedRemoteContext) {
+                    void hydrateSession(resolvedSessionId, { force: true });
+                  }
+                } else {
+                  handleError(error);
+                }
                 break;
               }
             }
@@ -1103,11 +1115,14 @@ export const useChatInputStream = (
                 employeeId: normalizedInvocationEmployeeId,
               });
             }
-            const hasRetryRemaining = !explicitlyRejected && attempt < maxRetries;
+            // The fallback retry needs the same device deduplication guarantee as reattachment.
+            const hasRetryRemaining = canReattach && !explicitlyRejected && attempt < maxRetries;
             if (!hasRetryRemaining) {
               if (!receivedStreamEvent) {
                 reportDeliveryFailure({
-                  reason: refusedByRole ? SEND_REFUSED_BY_ROLE_REASON
+                  unconfirmed: !explicitlyRejected,
+                  reason: !explicitlyRejected ? DELIVERY_UNCONFIRMED
+                    : refusedByRole ? SEND_REFUSED_BY_ROLE_REASON
                     : error instanceof Error && error.message ? error.message : 'The computer did not answer.',
                   sessionId: resolvedSessionId,
                   employeeId: normalizedInvocationEmployeeId,
