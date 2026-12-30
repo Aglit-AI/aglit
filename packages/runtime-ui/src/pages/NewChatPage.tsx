@@ -2134,7 +2134,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
   const projectDeviceId = isProjectsSurface || localPhone ? effectiveRemoteDeviceId : selectedLiveStreamDeviceId;
   const newChatProjectScope = JSON.stringify([submissionAccount, effectiveRemoteDeviceId ?? 'local', projectEmployeeId, isProjectsSurface ? projectEmployeeId : selectedEmployee.id]);
   const projectScopeKey = isProjectsSurface ? `code:${newChatProjectScope}` : newChatProjectScope;
-  const [selectedProjectDirectory, selectProjectDirectory, registeredProjects, projectPreferenceError, projectDirectoryLabel, clearDraftProject, registeredProjectId, registeredProjectSource, projectIdToRemember, selectedProjectSurface, projectCatalog] = useNewChatProjectDirectory(projectScopeKey, {
+  const [selectedProjectDirectory, selectProjectDirectory, registeredProjects, projectPreferenceError, projectDirectoryLabel, registeredProjectId, registeredProjectSource, projectIdToRemember, selectedProjectSurface, projectCatalog] = useNewChatProjectDirectory(projectScopeKey, {
     // A restored chat uses its saved workspace. Avoid probing every paired
     // computer for a hidden composer unless the user opens Projects.
     employeeId: localPhone && concreteRouteSessionId && !isProjectsSurface ? null : projectEmployeeId,
@@ -4458,7 +4458,6 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
             { ...submissionScope, sessionId: resolvedSessionId, employeeId: launchEmployeeId },
             { ...submittedPreview, windowed: undefined }
           );
-          clearDraftProject();
           openLaunchedTextChat(resolvedSessionId, launchEmployeeId, trimmedDraft);
           hideSubmission();
           await dispatch;
@@ -4511,7 +4510,6 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
       endSubmission,
       retainSubmissionHandoff,
       clearSubmissionHandoff,
-      clearDraftProject,
       selectedEmployee.id,
       effectiveRemoteDeviceId,
       shouldOpenNewChatAsMiniChat,
@@ -4579,7 +4577,6 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
             rememberMobileVoiceLaunch(mobileLaunch, voiceSessionId, currentVoiceSettings ?? undefined, agentDisplayName);
           }
           markOptimisticRemoteSessionActive(voiceSessionId, voiceEmployeeId, agentDisplayName);
-          clearDraftProject();
           openChatViewForSession(voiceSessionId, { mode: 'voice', employeeId: voiceEmployeeId });
           const voiceModeResult = await runtimeAPI.updateVoiceMode(
             voiceEmployeeId,
@@ -4611,7 +4608,6 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
       agentDisplayName,
 
       createSession,
-      clearDraftProject,
       composerVoiceAvailable,
       currentVoiceSettings,
       getCreatedSessionEmployeeId,

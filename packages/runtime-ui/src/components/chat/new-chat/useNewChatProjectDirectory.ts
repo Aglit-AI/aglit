@@ -469,16 +469,6 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
     setFailure({scope, error: ''});
     if (catalog.current.scope !== scope || !catalog.current.projects.some(project => pathKey(project.path) === pathKey(next))) register(next, version);
   }, [scope, persist, register, identity, openShared, offerConfirmation, reviewOnly, account, employeeId]);
-  const clearDraftProject = useCallback(() => {
-    if (reviewOnly || activeIdentity.current !== identity) return;
-    revision.current++;
-    pending.current = null;
-    manualIdentity.current = null;
-    rememberedChoice.current = readChoice(scope, false);
-    setSelection(current => ({scope, path: null, projects: current.scope === scope ? current.projects : readProjects(scope)}));
-    setFailure({scope, error: ''});
-    setRefresh(value => value + 1);
-  }, [scope, identity, reviewOnly]);
   const currentLabel = selection.scope === scope ? selection.label : undefined;
   const displayKey = context?.displayKey;
   const settled = selection.scope === scope && Boolean(employeeId);
@@ -496,6 +486,6 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
   const projectIdToRemember = reviewOnly ? undefined : project?.id;
   const surfacePlace = path ? pathKey(path) : currentLabel ? `name:${currentLabel}` : undefined;
   const surface = surfacePlace ? surfaces.current.get(JSON.stringify([identity, surfacePlace])) ?? null : null;
-  return [path, select, projects, failure.scope === scope ? failure.error : '', label, clearDraftProject, project?.id, source, projectIdToRemember, surface,
+  return [path, select, projects, failure.scope === scope ? failure.error : '', label, project?.id, source, projectIdToRemember, surface,
     catalog.current.scope === scope ? catalog.current.projects : undefined] as const;
 }
