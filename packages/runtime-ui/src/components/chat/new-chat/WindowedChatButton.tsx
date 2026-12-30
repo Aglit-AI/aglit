@@ -8,6 +8,8 @@ import { useRemoteRouteStore } from '../../../stores/remoteRouteStore';
 import { useRemoteScopeStore } from '../../../stores/remoteScopeStore';
 import { type MiniChatDescriptor, useWebChatDockStore } from '../../../stores/webChatDockStore';
 
+import { saveChatModelSelection, type ChatModelPickerProps } from '../shared/ChatModelPicker';
+
 const defaultChatExamples = [
   'What can you help me with?',
   'Help me plan my next steps.',
@@ -21,7 +23,7 @@ export function useOpenWindowedChat(employeeId?: string | null, deviceId?: strin
   const { error: showError } = useToast();
 
   const openChatFor = async (employeeId?: string | null, deviceId?: string | null, name?: string,
-    source?: MiniChatDescriptor
+    source?: MiniChatDescriptor, workingDirectory?: string, model?: ChatModelPickerProps['value']
   ) => {
     const targetEmployeeId = employeeId?.trim();
     if (!targetEmployeeId || pending.current || !isFloatingChatViewport(window)) return;
@@ -36,6 +38,7 @@ export function useOpenWindowedChat(employeeId?: string | null, deviceId?: strin
         userInitiated: true,
         autoApproveTools: false,
         focus: false,
+        ...(workingDirectory ? { workingDirectory } : {}),
       });
       const sessionId = result.sessionId?.trim();
       if (!result.success || !sessionId) throw new Error(result.error || 'Could not open a chat.');
@@ -49,6 +52,9 @@ export function useOpenWindowedChat(employeeId?: string | null, deviceId?: strin
       const agent = useAgentStore.getState().agents.find(candidate => candidate.id === ownerId);
       const configuredExamples = normalizeExamplePhraseList(scopedContext?.resolvedAgentExamplePhrases ?? agent?.examplePhrases);
       if (ownerId !== targetEmployeeId) throw new Error('Could not open the selected employee’s chat.');
+      if (workingDirectory && model && (model.chatModel || model.chatEndpointId || model.reasoningEffort))
+        await saveChatModelSelection(ownerId, deviceId, sessionId, model);
+      if (dock.accountScopeKey !== useWebChatDockStore.getState().accountScopeKey) return;
       const next: MiniChatDescriptor = {
         sessionId,
         isNewWindow: true,
@@ -61,9 +67,9 @@ export function useOpenWindowedChat(employeeId?: string | null, deviceId?: strin
         returnView,
       };
       // Check again after the request. The original may have been closed or used meanwhile.
-      const original = source && dock.chats.find(chat => chat.sessionId === source.sessionId &&
+      const original = source && useWebChatDockStore.getState().chats.find(chat => chat.sessionId === source.sessionId &&
         chat.employeeId === source.employeeId && chat.deviceId === source.deviceId);
-      if (source && !original) return;
+      if (source && (!original || (workingDirectory && !original.isNewWindow))) return;
       if (original?.isNewWindow) dock.replaceChat(original, next);
       else dock.openChat(next, { highlight: true });
     } catch (error) {

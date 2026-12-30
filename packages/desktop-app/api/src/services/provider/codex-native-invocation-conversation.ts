@@ -198,7 +198,7 @@ export class CodexNativeConversation {
     }
     // Preserve native startup deadlines and platform timing observation.
     return this.rpc.request(method, params, {
-      timeoutMs: timeoutMs ?? (method === 'initialize' || method === 'thread/resume' ? 120_000 : 30_000),
+      timeoutMs: timeoutMs ?? (method === 'initialize' || method === 'thread/resume' || method === 'hooks/list' ? 120_000 : 30_000),
       timeoutMessage: 'Codex native request timed out: ' + method,
     }).finally(() => {
       this.reportProtocolTiming(method, Math.round(performance.now() - startedAt));

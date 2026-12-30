@@ -495,6 +495,58 @@ keep a registered folder out of project pickers, set
 `"project": { "kind": "credentials" }` in `.aglit-config`. This controls
 picker visibility. Use the project's access rules to restrict shared files.
 
+### Display your project in Aglit
+
+To keep your app beside the chat, create `.aglit/surface.json` in the registered
+project root. This file is separate from `.aglit-config`. For one page, use
+a title and a URL.
+
+```json
+{
+  "title": "Team dashboard",
+  "url": "https://example.com/dashboard/"
+}
+```
+
+For an environment switcher, replace `url` with `environments`. Include only
+the environments you use. This example opens a local preview in Dev and a
+hosted page in Production.
+
+```json
+{
+  "title": "Team dashboard",
+  "environments": {
+    "dev": "http://localhost:5173/",
+    "production": "https://example.com/dashboard/"
+  }
+}
+```
+
+1. Start the site on the project computer or use an existing HTTPS site
+   that allows the Console to embed it. Aglit does not start a server or
+   publish your site. Viewers still need access to the site.
+2. Reload the Console, select the project in New Chat and choose **Project**.
+   Switch to **Device** to see the computer and back to **Project** to resume
+   the page. **Reload** restarts the embedded page.
+3. If you supplied environments, choose **Dev**, **Staging** or **Prod**.
+   Aglit starts with the first available environment in that order and
+   remembers your choice in this browser.
+
+If the switch is missing, check the filename and JSON. Use a title of up to
+80 characters and exactly one of `url` or `environments`. Only `dev`,
+`staging` and `production` are valid environment keys. Extra fields are
+rejected. Use HTTPS or `http://localhost` with an explicit port of 1024 or
+higher. Keep credentials and tokens out of the file. For localhost, keep
+the project computer online and the server running.
+
+**Local previews require the Production Console**, even when the environment
+is named Dev. Other Consoles skip localhost entries. The server must return
+`Aglit-Page: allow` on every response, including scripts and images. Set
+this header only on files you intend to share. Each file can be up to 16 MB.
+Use an `ETag` for caching. The local preview supports reads only. Use an
+HTTPS site for form submissions or WebSockets. Viewers need access to the
+computer, and team viewers also need the project to belong to that team.
+
 ## Project wikis
 
 Put Markdown pages under `.aglit/wiki/` at the project root. Select the

@@ -4821,7 +4821,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
   const showVmStreamStage = vmDisplayVisible ||
     (employeeConnectionPending && (!activeChatSessionId || pairingRequired || Boolean(remoteBootstrapError))) ||
     Boolean(participantBaseStream && !isVisualLiveStream(participantBaseStream));
-  const showConversationTextOnly = shouldShowConversationTextOnly({
+  const conversationPrefersTextOnly = shouldShowConversationTextOnly({
     hasActiveChat: Boolean(activeChatSessionId) || chatPanelPending,
     participantDesktopOpen,
     hasStreamStageSurface: showVmStreamStage && Boolean(participantBaseStream || streamStagePrimaryConfiguredStream),
@@ -5044,6 +5044,27 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
   const rightChatPanelOpen = Boolean(
     activeChatSessionId || chatPanelPending
   );
+  // An open chat shows its own project's page. Until its context arrives, keep the selected one running.
+  const activeChatContext = useSessionConversationStore(state => activeChatSessionId
+    ? (effectiveRemoteDeviceId
+        ? selectEmployeeConversation(state.conversations, activeChatSessionId, { deviceId: effectiveRemoteDeviceId })
+        : state.getConversation(activeChatSessionId))?.sessionContext
+    : undefined);
+  // The employee-scoped project catalog clears while switching computers. Keep
+  // the existing frame until the opened chat supplies its own project binding.
+  const lastProject = React.useRef<{ account: typeof submissionAccount; surface: typeof selectedProjectSurface } | null>(null);
+  const previousSurface = lastProject.current?.account === submissionAccount ? lastProject.current?.surface : null;
+  const resolvedSurface = activeChatContext?.projectSurface !== undefined
+    ? activeChatContext.projectSurface
+    : activeChatContext?.projectFolderName !== undefined ? null
+    : activeChatSessionId && previousSurface ? previousSurface : selectedProjectSurface;
+  const projectSurface = embeddableSurface(resolvedSurface);
+  React.useLayoutEffect(() => {
+    lastProject.current = { account: submissionAccount, surface: projectSurface };
+  }, [submissionAccount, projectSurface]);
+  const [streamPaneView, setStreamPaneView] = useStreamPaneView(projectSurface);
+  const showConversationTextOnly = conversationPrefersTextOnly &&
+    (isCompactStreamViewport || !projectSurface || streamPaneView !== 'project');
   // A chat expanded beside the stream is the focus: windowed chats move left of it.
   useExpandedChatDockInset(
     chatDrawerElementRef,
@@ -5063,17 +5084,6 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
       !fullscreenLiveStreamId &&
       !isMobileEmbeddedNewChat
   );
-  // An open chat shows its own project's page. Until its context arrives, keep the selected one running.
-  const activeChatContext = useSessionConversationStore(state => activeChatSessionId
-    ? (effectiveRemoteDeviceId
-        ? selectEmployeeConversation(state.conversations, activeChatSessionId, { deviceId: effectiveRemoteDeviceId })
-        : state.getConversation(activeChatSessionId))?.sessionContext
-    : undefined);
-  const projectSurface = embeddableSurface(
-    activeChatContext?.projectSurface !== undefined ? activeChatContext.projectSurface
-      : activeChatContext?.projectFolderName !== undefined ? null
-      : selectedProjectSurface);
-  const [streamPaneView, setStreamPaneView] = useStreamPaneView(projectSurface);
   // Hidden, not closed: the page keeps its state while another view covers the stage.
   const projectSurfaceCovered = showConversationTextOnly || companionPaneVisible || Boolean(fullscreenLiveStreamId || avatarMonitorTarget) ||
     employeeConnectionPending && Boolean(pairingRequired || remoteBootstrapError);
@@ -5088,7 +5098,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
   const showDesktopLauncher = Boolean(deferSelfPreview && !rightChatPanelOpen &&
     !participantPrimaryStream && !fullscreenLiveStreamId && !employeeConnectionPending && !companionPaneVisible);
   const hasVisibleStreamSurface =
-    showVmStreamStage && Boolean(hasPrimaryStreamStageSurface || participantPrimaryStream || showDesktopLauncher || projectSurfaceShown) && !showConversationTextOnly;
+    (projectSurfaceShown || (showVmStreamStage && Boolean(hasPrimaryStreamStageSurface || participantPrimaryStream || showDesktopLauncher))) && !showConversationTextOnly;
   // Collapsed chats still leave a row of bars along the bottom that the composer must clear.
   const windowedChatsPresent = useWebChatDockStore(state => state.chats.length > 0);
   // Collapsed (minimized) windowed chats leave the stream free, so only expanded ones count.
@@ -5463,7 +5473,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                   />
                 </React.Suspense>
               </PageStreamSurface>}
-              {showVmStreamStage && <div
+              {(showVmStreamStage || projectSurface) && <div
                 ref={streamStageElementRef}
                 className={`aglit-new-chat-stream-stage ${rightChatPanelOpen ? 'is-chat-open' : ''} ${employeeConnectionPending ? 'is-employee-connecting' : ''}`}
                 data-stream-count={streamStageStreams.length}

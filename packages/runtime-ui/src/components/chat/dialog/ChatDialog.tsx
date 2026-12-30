@@ -123,7 +123,11 @@ import { desktopStreamForTarget } from '../live-stream/hostDesktopStream';
 import { openStreamAuditTarget } from '../multi-chat/streamAuditNavigation';
 import { openRegisteredDeviceStream } from '../live-stream/registeredDeviceStreamNavigation';
 import { ChatInputPanel } from '../shared/ChatInputPanel';
-import { saveChatModelSelection, type ChatModelPickerProps } from '../shared/ChatModelPicker';
+import { NewChatProjectCard } from '../new-chat/NewChatProjectCard';
+import { useNewChatProjectDirectory } from '../new-chat/useNewChatProjectDirectory';
+import { useOpenWindowedChat } from '../new-chat/WindowedChatButton';
+import { useWebChatDockStore, type MiniChatDescriptor } from '../../../stores/webChatDockStore';
+import { ChatModelPicker, saveChatModelSelection, type ChatModelPickerProps } from '../shared/ChatModelPicker';
 import { TaskReassignForm } from '../../tasks/TaskReassignForm';
 import {
   SKETCH_APP_ICON,
@@ -389,6 +393,30 @@ const toTimestamp = (value: unknown): number | null => {
   }
   return null;
 };
+
+function EmptyWindowControls({ chat, model, folder, disabled }: {
+  chat: MiniChatDescriptor; model: ChatModelPickerProps; folder?: string | null; disabled: boolean;
+}) {
+  const account = useWebChatDockStore(state => state.accountScopeKey);
+  const { openChatFor, busy } = useOpenWindowedChat();
+  const { employeeId, deviceId } = chat;
+  const scope = JSON.stringify([account, deviceId ?? 'local', employeeId, employeeId]);
+  const [, select, projects, error, , , , , , catalog] = useNewChatProjectDirectory(scope, {
+    employeeId, deviceId,
+    onPickedPath: path => {
+      if (!disabled) void openChatFor(employeeId, deviceId, chat.participants[0]?.name, chat, path, model.value);
+    },
+  });
+  return <div className="flex min-w-0 items-center justify-between gap-1 pb-1">
+    <div className="min-w-0">
+      <NewChatProjectCard employeeId={employeeId} deviceId={deviceId ?? undefined}
+        value={folder ?? null} projects={projects} catalog={catalog} preferenceError={error}
+        disabled={disabled || busy} onSelect={select} onOpenChange={ignorePickerChange} />
+    </div>
+    <ChatModelPicker {...model} disabled={model.disabled || busy} compact />
+  </div>;
+}
+const ignorePickerChange = () => {};
 
 const normalizeNonEmptyString = (value: unknown): string | null => {
   if (typeof value !== 'string') {
@@ -7318,7 +7346,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     () => orderedStreams.filter(canRenderInLiveStreamSurface),
     [orderedStreams]
   );
-  const showTodoReassign = !!(chatModelPicker && canUseSessionActions && employeeId && settingsSessionId);
+  const emptyWindow = useWebChatDockStore(state => windowed && !sessionForTimeline.messages?.length
+    ? state.chats.find(item => item.isNewWindow && item.sessionId === settingsSessionId &&
+        item.employeeId === employeeId && (item.deviceId ?? null) === (effectiveRemoteDeviceId ?? null))
+    : undefined);
+  const showTodoReassign = !emptyWindow && !!(chatModelPicker && canUseSessionActions && employeeId && settingsSessionId);
   const visibleCollapsedStreams = useMemo(
     () => getVisibleCollapsedStreams({
       orderedStreams,
@@ -7483,6 +7515,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         {audioPlayback ? (
           <SessionAudioPlayer playback={audioPlayback} onDismiss={dismissAudioPlayback} />
         ) : null}
+        {emptyWindow && chatModelPicker && canUseSessionActions && (
+          <EmptyWindowControls key={emptyWindow.sessionId} chat={emptyWindow} model={chatModelPicker}
+            folder={sessionForTimeline.sessionContext?.projectFolderName}
+            disabled={Boolean(message || localSendPending || modelSavePending || stopAvailable)} />
+        )}
         <ChatInputPanel
           sessionId={sessionIdForStreams ?? voiceSessionId}
           attachmentStorageKey={attachmentKey}
