@@ -5066,12 +5066,16 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
         : folder && folder === selectedFolder ? selectedProjectSurface : null
     : activeChatSessionId && previousSurface ? previousSurface : composerSurface;
   const projectSurface = embeddableSurface(resolvedSurface);
+  // A chat can report no page (including a timed-out project read). Keep
+  // the pre-existing document offscreen without binding it to that chat.
+  const mountedSurface = projectSurface ?? (activeChatSessionId ? previousSurface : null);
   React.useLayoutEffect(() => {
+    if (!projectSurface && mountedSurface) return;
     lastProject.current = {
       account: submissionAccount, surface: projectSurface,
       folder: folder ?? (projectSurface && projectSurface === previousSurface ? lastProject.current?.folder : selectedFolder),
     };
-  }, [submissionAccount, projectSurface, folder, previousSurface, selectedFolder]);
+  }, [submissionAccount, projectSurface, mountedSurface, folder, previousSurface, selectedFolder]);
   const [streamPaneView, setStreamPaneView] = useStreamPaneView(projectSurface);
   const showConversationTextOnly = conversationPrefersTextOnly &&
     (isCompactStreamViewport || !projectSurface || streamPaneView !== 'project');
@@ -5483,7 +5487,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                   />
                 </React.Suspense>
               </PageStreamSurface>}
-              {(showVmStreamStage || projectSurface) && <div
+              {(showVmStreamStage || mountedSurface) && <div
                 ref={streamStageElementRef}
                 className={`aglit-new-chat-stream-stage ${rightChatPanelOpen ? 'is-chat-open' : ''} ${employeeConnectionPending ? 'is-employee-connecting' : ''}`}
                 data-stream-count={streamStageStreams.length}
@@ -5518,19 +5522,19 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                     )}
                   </div>
                 )}
-                {projectSurface ? (
+                {mountedSurface ? (
                   <div
-                    className={projectSurfaceCovered ? 'hidden' : projectSurfaceShown
+                    className={!projectSurface || projectSurfaceCovered ? 'hidden' : projectSurfaceShown
                       ? `aglit-project-preview absolute inset-0 z-[15] flex flex-col bg-[#000] ${showNewChatComposer && !projectSurfaceExpanded ? '[html[data-aglit-mobile-layout=true]_&]:pb-[9.25rem]' : ''}`
                       // Phones keep the stream's own buttons at the top left.
                       : 'pointer-events-none absolute left-0 top-0 z-[15] [html[data-aglit-mobile-layout=true]_&]:left-auto [html[data-aglit-mobile-layout=true]_&]:right-0'}
                   >
                     <ProjectSurfacePane
-                      key={projectSurface.url}
-                      surface={projectSurface}
-                      controlSession={rightChatPanelOpen && activeChatContext?.projectSurface
+                      key={mountedSurface.url}
+                      surface={mountedSurface}
+                      controlSession={projectSurface && rightChatPanelOpen && activeChatContext?.projectSurface
                         ? activeChatSessionId ?? undefined : undefined}
-                      view={projectSurfaceCovered ? 'device' : streamPaneView}
+                      view={!projectSurface || projectSurfaceCovered ? 'device' : streamPaneView}
                       onViewChange={setStreamPaneView}
                       expanded={projectSurfaceExpanded}
                       onExpandedChange={setProjectExpanded}
