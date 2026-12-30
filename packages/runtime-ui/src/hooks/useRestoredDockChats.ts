@@ -5,6 +5,7 @@ import { getRuntimeAPI } from '../api/runtime-api';
 import { customerHostChatDeviceMatches, subscribeCustomerHostTransport } from '../api/customer-host-transport';
 import { privateNativeRuntimeBridge, subscribePrivateNativeRuntimeInvalidation } from '../api/private-native-runtime';
 import { chatReadReconnectDelay, isConfirmedMissingChatError, shouldRevokeChatRead } from '../utils/restoredChatRead';
+import { deviceCooldownRemaining } from '../utils/deviceReachability';
 import { resolveSessionTaskId } from '../utils/persistedTaskTitle';
 import { captureWarmChatRead, nativeChatReadScope, revokeWarmChatRead } from '../utils/warmChatRead';
 import { deleteRecentChatSnapshot, readRecentChatSnapshot } from '../utils/recentChatSnapshotCache';
@@ -28,7 +29,7 @@ import { readDocumentVisibility, useDocumentVisibility } from './useDocumentVisi
 const SAVED_CHAT_READ_CONCURRENCY = 3;
 
 /** Why a saved chat's content is not showing. The card itself always stays open. */
-export type SavedDockChatStatus = 'offline' | 'no-access' | 'other-computer' | 'deleted' | 'unavailable';
+export type SavedDockChatStatus = 'retrying' | 'no-access' | 'other-computer' | 'deleted' | 'unavailable';
 type SavedDockChatStatuses = { account: string | null; byKey: Record<string, SavedDockChatStatus> };
 
 function waitForRestoreRetry(signal: AbortSignal, delayMs: number): Promise<void> {
@@ -295,11 +296,12 @@ export function useRestoredDockChatState(
               result = await readQueued();
             } catch (error) {
               const delayMs = chatReadReconnectDelay(error, 0);
-              if (!currentRequest() || !initialPages.has(key) || keys.has(key) || delayMs === null) throw error;
+              if (!currentRequest() || !initialPages.has(key) || keys.has(key) ||
+                  retryCounts.has(key) || delayMs === null) throw error;
               // Wait outside the device queue so the cooldown takes no read slot.
               includeFirstPage = false;
               silentReconnect = true;
-              await waitForRestoreRetry(controller.signal, delayMs);
+              await waitForRestoreRetry(controller.signal, Math.max(delayMs, deviceCooldownRemaining(chat.deviceId)));
               if (!currentRequest()) throw error;
               result = await readQueued();
             }
@@ -423,11 +425,14 @@ export function useRestoredDockChatState(
             const status = (error as { status?: number } | null)?.status;
             const otherComputer = chat.deviceId && chat.deviceId !== selectedDeviceId &&
               (status === 401 || status === 403);
+            // Retry eligibility says nothing about device presence (e.g. 429 or
+            // a scope change). Leave the first retries in the loading shell.
+            const readStatus = delayMs === null ? 'unavailable' : attempt >= 2 ? 'retrying' : null;
             setStatus(key, deleted ? 'deleted' : denied ? (otherComputer ? 'other-computer' : 'no-access')
-              : delayMs !== null ? 'offline' : keys.has(key) ? null : 'unavailable');
+              : keys.has(key) ? null : readStatus);
             if (delayMs !== null) {
               retryCounts.set(key, attempt + 1);
-              retryDelayMs = Math.min(retryDelayMs, delayMs);
+              retryDelayMs = Math.min(retryDelayMs, Math.max(delayMs, deviceCooldownRemaining(chat.deviceId)));
               retryKeys.add(key);
               // This is still reconnecting, not a failed saved chat. Keep the
               // quiet loading shell and any previously authorized transcript.
