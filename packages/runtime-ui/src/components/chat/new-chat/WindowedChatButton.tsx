@@ -3,6 +3,7 @@ import { useRef, useState } from 'react';
 import { runtimeAPI } from '../../../api/runtime-api';
 import { isFloatingChatViewport } from '../../../constants/responsiveLayout';
 import { useToast } from '../../../hooks/useToast';
+import { useRemoteNewChatLaunchStore } from '../../../stores/remoteNewChatLaunchStore';
 import { useRemoteBootstrapStore } from '../../../stores/remoteBootstrapStore';
 import { deriveSessionActivityState, useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import { getDeviceEmployeeEmployeeId, isDeviceOffline, mergeCanonicalDeviceOptions, toEmployeeNameFromDevice } from '../../aglit/RemoteEmployeeSelector.model';
@@ -76,6 +77,12 @@ export function useOpenWindowedChat(employeeId?: string | null, deviceId?: strin
       const original = source && useWebChatDockStore.getState().chats.find(chat => chat.sessionId === source.sessionId &&
         chat.employeeId === source.employeeId && chat.deviceId === source.deviceId);
       if (source && !original) return;
+      // The device just created an empty chat. Show the composer while the dock
+      // confirms history, using the same scoped handoff as a first message.
+      useRemoteNewChatLaunchStore.getState().setPendingLaunch({
+        sessionId, employeeId: ownerId, deviceId, accountScopeKey,
+        message: '', clientMessageId: null, dispatchState: 'dispatching', createdAt: Date.now(),
+      });
       if (onCreated) { onCreated(next); return; }
       if (original?.isNewWindow) dock.replaceChat(original, next);
       else dock.openChat(next, { highlight: true });
