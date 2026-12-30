@@ -496,5 +496,6 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
   const projectIdToRemember = reviewOnly ? undefined : project?.id;
   const surfacePlace = path ? pathKey(path) : currentLabel ? `name:${currentLabel}` : undefined;
   const surface = surfacePlace ? surfaces.current.get(JSON.stringify([identity, surfacePlace])) ?? null : null;
-  return [path, select, projects, failure.scope === scope ? failure.error : '', label, clearDraftProject, project?.id, source, projectIdToRemember, surface] as const;
+  return [path, select, projects, failure.scope === scope ? failure.error : '', label, clearDraftProject, project?.id, source, projectIdToRemember, surface,
+    catalog.current.scope === scope ? catalog.current.projects : undefined] as const;
 }

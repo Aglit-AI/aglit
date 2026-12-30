@@ -18,6 +18,7 @@ type Props = {
   value: string | null;
   projectLabel?: string;
   projects?: string[];
+  catalog?: SharedProject[];
   preferenceError?: string;
   disabled: boolean;
   onSelect: (path: string, project?: SharedProject) => void;
@@ -46,7 +47,7 @@ export function ProjectPickerButton({ path, label, disabled, open, onClick, prob
   </button>;
 }
 
-export function NewChatProjectCard({ employeeSelector, deviceSelector, deviceSelectorHostRef, employeeId: requestedEmployeeId, deviceId, teamId, value, projectLabel, projects = [], preferenceError, disabled, onSelect, onOpenChange }: Props) {
+export function NewChatProjectCard({ employeeSelector, deviceSelector, deviceSelectorHostRef, employeeId: requestedEmployeeId, deviceId, teamId, value, projectLabel, catalog, projects = [], preferenceError, disabled, onSelect, onOpenChange }: Props) {
   const drag = useRef<{ pointerId: number; x: number; scrollLeft: number; moved: boolean } | null>(null);
   const employeeId = useProjectEmployeeIdentity(requestedEmployeeId);
   // null while the computer is being asked: "no folder browsing" is only said once it answered.
@@ -55,7 +56,10 @@ export function NewChatProjectCard({ employeeSelector, deviceSelector, deviceSel
   const available = support?.target === target ? support.available : null;
   const [isOpen, setIsOpen] = useState(false);
   // A busy or reconnecting computer can miss the first check; opening the picker asks again.
-  const [check, setCheck] = useState(0);
+  const pickerKey = JSON.stringify([employeeId, deviceId, teamId]);
+  const cached = useRef<{ key: string; projects: SharedProject[]; catalog?: SharedProject[] } | null>(null);
+  const initialProjects = cached.current?.key === pickerKey && cached.current.catalog === catalog
+    ? cached.current.projects : catalog;
   useEffect(() => {
     let current = true;
     const publish = (supported: boolean) => {
@@ -64,7 +68,7 @@ export function NewChatProjectCard({ employeeSelector, deviceSelector, deviceSel
     };
     // Only retain a confirmed answer from this employee on this computer.
     setSupport(previous => previous?.target === target && previous.available ? previous : null);
-    if (!employeeId) return () => { current = false; };
+    if (!isOpen || !employeeId || (support?.target === target && support.available)) return () => { current = false; };
     {
       void p1_systemTools.system({ action: 'view_action_input_schema', tool_name: 'p1_file' },
         'Check project folder support from Console', { employeeId, deviceId, userInitiated: true, source: 'user', userHidden: true, persistExecution: false }
@@ -74,9 +78,9 @@ export function NewChatProjectCard({ employeeSelector, deviceSelector, deviceSel
       }).catch(() => publish(false));
     }
     return () => { current = false; };
-  }, [employeeId, deviceId, target, check]);
+  }, [employeeId, deviceId, target, isOpen]);
   useEffect(() => () => onOpenChange(false), [onOpenChange]);
-  const open = () => { if (available !== true) setCheck(value => value + 1); setIsOpen(true); onOpenChange(true); };
+  const open = () => { setIsOpen(true); onOpenChange(true); };
   const close = () => { setIsOpen(false); onOpenChange(false); };
   return <div className="contents" onPointerDownCapture={preserveEditableFocus} onMouseDownCapture={preserveEditableFocus}>
     <div className="mb-2 flex max-w-full items-center gap-2 overflow-x-auto overscroll-x-contain pb-1" data-testid="chat-context-controls"
@@ -113,6 +117,7 @@ export function NewChatProjectCard({ employeeSelector, deviceSelector, deviceSel
       <ProjectPickerButton path={value} label={projectLabel} problem={projectLabel?.trim() ? preferenceError : undefined} disabled={disabled || !employeeId} open={isOpen} onClick={open} />
       </div>
     </div>
-    {isOpen && employeeId && <ProjectDirectoryPicker key={`${employeeId}:${deviceId ?? ''}:${teamId ?? ''}`} employeeId={employeeId} deviceId={deviceId} teamId={teamId} value={value} projects={projects} preferenceError={preferenceError} supported={available} onSelect={onSelect} onClose={close} />}
+    {isOpen && employeeId && <ProjectDirectoryPicker key={pickerKey} initialProjects={initialProjects}
+      onProjectsLoaded={projects => { cached.current = { key: pickerKey, projects, catalog }; }} employeeId={employeeId} deviceId={deviceId} teamId={teamId} value={value} projects={projects} preferenceError={preferenceError} supported={available} onSelect={onSelect} onClose={close} />}
   </div>;
 }

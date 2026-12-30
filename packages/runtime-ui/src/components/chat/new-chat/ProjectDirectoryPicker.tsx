@@ -11,14 +11,14 @@ import { browseProject, directoryCompletionQuery, isVisibleProjectDirectory, isV
 
 const primaryButtonStyle = { backgroundColor: 'var(--aglit-color-raised)', color: 'var(--aglit-color-text)' };
 const button = 'min-h-11 rounded-lg border border-[var(--aglit-color-border)] bg-[var(--aglit-color-surface)] text-[var(--aglit-color-text)] px-3 py-2 text-xs disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-neutral-500';
-type Props = { employeeId: string; deviceId?: string; teamId?: string; value: string | null; projects: string[]; preferenceError?: string; supported: boolean | null; onSelect(path: string, project?: SharedProject): void; onClose(): void; onAddProject?(): void; embedded?: boolean; initiallyCreating?: boolean };
+type Props = { initialProjects?: SharedProject[]; onProjectsLoaded?(projects: SharedProject[]): void; employeeId: string; deviceId?: string; teamId?: string; value: string | null; projects: string[]; preferenceError?: string; supported: boolean | null; onSelect(path: string, project?: SharedProject): void; onClose(): void; onAddProject?(): void; embedded?: boolean; initiallyCreating?: boolean };
 
-export function ProjectDirectoryPicker({ employeeId, deviceId, teamId, value, projects, preferenceError, supported, onSelect, onClose, onAddProject, embedded = false, initiallyCreating = false }: Props) {
-  const [teamProjects, setTeamProjects] = useState<SharedProject[]>([]);
+export function ProjectDirectoryPicker({ initialProjects, onProjectsLoaded, employeeId, deviceId, teamId, value, projects, preferenceError, supported, onSelect, onClose, onAddProject, embedded = false, initiallyCreating = false }: Props) {
+  const [teamProjects, setTeamProjects] = useState<SharedProject[]>(initialProjects ?? []);
   const [teamError, setTeamError] = useState('');
   const [loadingTeamProjects, setLoadingTeamProjects] = useState(true);
   useEffect(() => {
-    const controller = new AbortController(); setTeamProjects([]); setTeamError(''); setLoadingTeamProjects(true);
+    const controller = new AbortController(); if (!initialProjects) setTeamProjects([]); setTeamError(''); setLoadingTeamProjects(true);
     const load = () => p1_systemTools.system({action:'get_team_projects',employee_id:employeeId,...(teamId?{team_id:teamId}:{})},
       'Load team projects from Console', {employeeId,deviceId,userInitiated:true,source:'user',userHidden:true,persistExecution:false})
       .then(result => {
@@ -26,6 +26,7 @@ export function ProjectDirectoryPicker({ employeeId, deviceId, teamId, value, pr
         const data = result.data;
         if (!result.success || !data || !('team_projects' in data) || !Array.isArray(data.team_projects)) throw Error('Team folders unavailable');
         setTeamProjects(data.team_projects);
+        onProjectsLoaded?.(data.team_projects);
         setTeamError(data.sync_unavailable ? 'Sync is temporarily unavailable. Saved team folders are still listed.' : '');
       })
       .catch(() => { if (!controller.signal.aborted) setTeamError('Couldn’t load team folders. Retry by reopening the picker.'); })
@@ -144,7 +145,7 @@ export function ProjectDirectoryPicker({ employeeId, deviceId, teamId, value, pr
   const content = <div className="space-y-4 text-[var(--aglit-color-text)]">
       {!creating && <label className="flex items-center gap-2 rounded-lg border border-[var(--aglit-color-border)] px-3 focus-within:ring-2 focus-within:ring-neutral-400"><Search size={16} className="shrink-0 text-[var(--aglit-color-secondary)]" /><input aria-label="Search projects" value={search} onChange={event => setSearch(event.target.value)} placeholder="Search projects…" className="min-h-11 min-w-0 flex-1 bg-transparent text-base outline-none" /></label>}
       {!creating && !!shared.length && <section className="space-y-2" aria-label={sharedLabel}><p className="text-xs font-semibold">{sharedLabel}</p><VirtualList items={shared} itemKey={project => project.id} estimatedHeight={56}>{projectRow}</VirtualList></section>}
-      {!creating && loadingTeamProjects && <p role="status" className="text-sm text-[var(--aglit-color-secondary)]">Loading projects…</p>}
+      {!creating && !teamProjects.length && loadingTeamProjects && <p role="status" className="text-sm text-[var(--aglit-color-secondary)]">Loading projects…</p>}
       {!creating && !loadingTeamProjects && !shared.length && !teamError && <p className="text-sm text-[var(--aglit-color-secondary)]">{search ? 'No matching projects.' : onAddProject ? 'No synced projects yet.' : 'Add a project to start chats there.'}</p>}
       {preferenceError && <p role="status" className="text-xs text-[var(--aglit-color-secondary)]">{preferenceError}</p>}
       {!creating && <ProjectConfirmationPrompt />}

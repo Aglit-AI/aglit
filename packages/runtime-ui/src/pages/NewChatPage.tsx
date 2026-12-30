@@ -2134,7 +2134,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
   const projectDeviceId = isProjectsSurface || localPhone ? effectiveRemoteDeviceId : selectedLiveStreamDeviceId;
   const newChatProjectScope = JSON.stringify([submissionAccount, effectiveRemoteDeviceId ?? 'local', projectEmployeeId, isProjectsSurface ? projectEmployeeId : selectedEmployee.id]);
   const projectScopeKey = isProjectsSurface ? `code:${newChatProjectScope}` : newChatProjectScope;
-  const [selectedProjectDirectory, selectProjectDirectory, registeredProjects, projectPreferenceError, projectDirectoryLabel, clearDraftProject, registeredProjectId, registeredProjectSource, projectIdToRemember, selectedProjectSurface] = useNewChatProjectDirectory(projectScopeKey, {
+  const [selectedProjectDirectory, selectProjectDirectory, registeredProjects, projectPreferenceError, projectDirectoryLabel, clearDraftProject, registeredProjectId, registeredProjectSource, projectIdToRemember, selectedProjectSurface, projectCatalog] = useNewChatProjectDirectory(projectScopeKey, {
     // A restored chat uses its saved workspace. Avoid probing every paired
     // computer for a hidden composer unless the user opens Projects.
     employeeId: localPhone && concreteRouteSessionId && !isProjectsSurface ? null : projectEmployeeId,
@@ -5697,11 +5697,13 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                   <MovableNewChatGroup>
                     <NewChatProjectCard
                       employeeSelector={projectEmployeeSelector}
+                      catalog={projectCatalog}
                       deviceSelectorHostRef={setDeviceSelectorHost}
                       // The phone bridge owns one local computer and has no desktop
                       // inventory endpoint. Peer selection stays in the employee menu.
-                      deviceSelector={(nativePeer && !participantPrimaryStream) || (!localPhone && useLocalDesktopTransport && (!showVmStreamStage || !participantPrimaryStream)) ? (
-                        <ComposerDeviceSelector employeeId={activeChatEmployeeId} deviceId={runtimeDeviceId}
+                      deviceSelector={!localPhone && (!showVmStreamStage || !participantPrimaryStream) &&
+                        (useLocalDesktopTransport || runtimeDeviceId) ? (
+                        <ComposerDeviceSelector employeeId={projectEmployeeId || activeChatEmployeeId} deviceId={runtimeDeviceId}
                           localTransport={useLocalDesktopTransport} onSelect={chatDesktopParticipants.setSelectedId} />
                       ) : undefined}
                       key={projectScopeKey}
