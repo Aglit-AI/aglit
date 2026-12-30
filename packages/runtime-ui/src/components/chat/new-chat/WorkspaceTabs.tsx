@@ -1,15 +1,56 @@
-import { Globe, Monitor, Smartphone, Plus, X } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Globe, Monitor, Smartphone, Plus } from 'lucide-react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { useMobilePreviewFrame } from '../live-stream/nativeDesktopPreviewFrame';
+import { EmployeeStreamThumbnail } from '../../aglit/EmployeeStreamThumbnail';
+import { HorizontalScrollbar } from '../../shared/HorizontalScrollbar';
+import type { WorkspacePromptKey } from './workspacePrompts';
 
-export type Display = { mobile?: boolean; host?: string; id: string; label: string; open: () => void };
+const AddWorkspaceDisplay = lazy(() => import('./AddWorkspaceDisplay'));
 
-export function WorkspaceTabs({ desktops, projects, active, children }: {
+export type Display = {
+  id: string;
+  label: string;
+  previewSrc?: string | null;
+  website?: string;
+  mobile?: { hostId: string; deviceId: string };
+  host?: string;
+  open: () => void;
+};
+
+function MobileIcon({ hostId, deviceId }: NonNullable<Display['mobile']>) {
+  const preview = useMobilePreviewFrame(hostId, deviceId);
+  return preview ? (
+    <img src={preview} alt="" draggable={false}
+      className="h-5 w-[15px] shrink-0 rounded-[3px] object-cover ring-1 ring-black/10" />
+  ) : <Smartphone size={15} className="shrink-0" aria-hidden="true" />;
+}
+
+function WebsiteIcon({ website }: { website: string }) {
+  const [attempt, setAttempt] = useState(0);
+  // Use only the approved site's origin. Never forward project paths or query strings.
+  const url = new URL(website);
+  const paths = /^world(?:[.](?:dev|staging))?[.]aglit[.]ai$/.test(url.hostname)
+    ? ['/assets/world-favicon.png', '/favicon.ico']
+    : ['/favicon.ico', '/favicon.png', '/favicon.svg'];
+  if (url.protocol !== 'https:' || !paths[attempt]) {
+    return <Globe size={15} className="shrink-0" aria-hidden="true" />;
+  }
+  const src = url.origin + paths[attempt];
+  return (
+    <img key={src} src={src} alt="" draggable={false} referrerPolicy="no-referrer"
+      className="size-4 shrink-0 rounded-sm object-contain"
+      onError={() => setAttempt(attempt + 1)} />
+  );
+}
+
+export function WorkspaceTabs({ desktops, projects, active, onStartChat }: {
+  onStartChat: (key: WorkspacePromptKey) => Promise<void>;
   desktops: Display[];
   projects: Display[];
   active: string;
-  children: ReactNode;
 }) {
   const [setup, setSetup] = useState(false);
+  const row = useRef<HTMLElement>(null);
   const selected = useRef<HTMLButtonElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -36,48 +77,51 @@ export function WorkspaceTabs({ desktops, projects, active, children }: {
     trigger.current?.focus();
   };
   return <div className="aglit-display-tabs relative shrink-0">
-    <nav aria-label="Workspace displays" className="flex items-center gap-1 overflow-x-auto overscroll-x-contain px-2 py-1.5">
-      {[desktops, projects].map((items, group) => {
-        return items.map(({ id, label, open, mobile, host }, index) => {
-          const Icon = group ? Globe : mobile ? Smartphone : Monitor;
-          const title = host ? `${label} · ${host}` : label;
-          const slot = index + 1 + (group ? desktops.length : 0);
-          return (
-          <button key={id} type="button" ref={active === id ? selected : undefined}
-            aria-label={`${label} ${group ? 'webview' : mobile ? `on ${host}` : 'desktop'}`} aria-pressed={active === id}
-            title={slot <= 9 ? `${title} · Alt/Option + ${slot}` : title}
-            aria-keyshortcuts={slot <= 9 ? `Alt+${slot}` : undefined}
-            onClick={() => { setSetup(false); if (active !== id) open(); }}
-            className={`inline-flex h-9 shrink-0 items-center gap-2 rounded-lg px-3 text-[13px] font-medium transition-colors ${
-              group && !index && desktops.length
-                ? 'relative ml-3 before:absolute before:-left-2 before:h-[18px] before:w-px before:bg-[var(--aglit-new-chat-hairline-strong)]'
-                : ''
-            }`}>
-            <Icon size={15} aria-hidden="true" /><span className="max-w-44 truncate">{label}</span>
-          </button>
-          );
-        });
-      })}
-      <button type="button" ref={trigger} aria-label="Add project webview" title="Add project webview"
-        aria-expanded={setup} onClick={() => setSetup(!setup)}
-        className="grid size-9 shrink-0 place-items-center rounded-lg text-[var(--aglit-muted-ink)] hover:bg-[var(--aglit-new-chat-stage)]">
-        <Plus size={17} />
-      </button>
+    <nav ref={row} aria-label="Workspace displays" className="overflow-x-auto overscroll-x-contain">
+      {/* Reserve 16px of padding, the 32px add button and 112px plus a gap per tab. */}
+      <div className="flex h-full items-center gap-1 px-2 pt-1"
+        style={{ minWidth: 48 + 116 * (desktops.length + projects.length) }}>
+        {[desktops, projects].map((items, group) => {
+          return items.map(({ id, label, open, mobile, host, previewSrc, website }, index) => {
+            const Icon = group ? Globe : Monitor;
+            const shortLabel = mobile
+              ? label.replace(/\s*\((?:iOS simulator|Android emulator)\)$/i, '')
+                  .replace(/^(?:Aglit|[A-Z]+-\d+)\s+/, '').trim()
+              : label;
+            const title = host ? `${label} · ${host}` : label;
+            const slot = index + 1 + (group ? desktops.length : 0);
+            return (
+              <button key={id} type="button" ref={active === id ? selected : undefined}
+                aria-label={`${label} ${group ? 'webview' : mobile ? `on ${host}` : 'desktop'}`} aria-pressed={active === id}
+                title={slot <= 9 ? `${title} · Alt/Option + ${slot}` : title}
+                aria-keyshortcuts={slot <= 9 ? `Alt+${slot}` : undefined}
+                onClick={() => { setSetup(false); if (active !== id) open(); }}
+                className="relative inline-flex h-8 w-[152px] min-w-0 items-center gap-2 rounded-lg px-3 text-[13px] font-medium transition-colors">
+                {mobile ? (
+                  <MobileIcon {...mobile} />
+                ) : website ? (
+                  <WebsiteIcon key={website} website={website} />
+                ) : previewSrc ? (
+                  <EmployeeStreamThumbnail
+                    src={previewSrc}
+                    className="h-4 w-[22px] rounded-[3px]"
+                  />
+                ) : <Icon size={15} className="shrink-0" aria-hidden="true" />}
+                <span className="truncate">{shortLabel || label}</span>
+              </button>
+            );
+          });
+        })}
+        <button type="button" ref={trigger} aria-label="Add a view" title="Add a view" aria-haspopup="dialog"
+          aria-expanded={setup} onClick={() => setSetup(!setup)}
+          className="grid size-8 shrink-0 place-items-center rounded-full text-[var(--aglit-muted-ink)] hover:bg-[var(--aglit-new-chat-focus)]">
+          <Plus size={17} />
+        </button>
+      </div>
     </nav>
-    {setup && <>
-      <div className="fixed inset-0 z-[125] bg-black/20" onClick={close} />
-      <section role="dialog" aria-label="Add project webview" onKeyDown={event => {
-        if (event.key === 'Escape' && !event.defaultPrevented) close();
-      }} className="absolute left-2 top-full z-[126] max-h-[70dvh] w-[min(28rem,calc(100vw-2rem))] overflow-auto rounded-2xl border border-[var(--aglit-new-chat-hairline)] bg-[var(--aglit-new-chat-surface)] text-[var(--aglit-new-chat-ink)] p-4 text-sm shadow-xl">
-        <div className="flex items-center justify-between">
-          <h2 className="font-semibold">Add a project webview</h2>
-          <button autoFocus type="button" className="grid size-8 place-items-center" aria-label="Close" onClick={close}><X size={16} /></button>
-        </div>
-        <p className="my-3">Create <code>.aglit/surface.json</code> in your project. Replace the title and URL with yours.</p>
-        <pre className="overflow-auto rounded-lg bg-[var(--aglit-new-chat-stage)] p-3 text-xs">{JSON.stringify({ title: 'My app', url: 'https://example.com' }, null, 2)}</pre>
-        <p className="my-3">Use an embeddable HTTPS page or a local server such as <code>http://localhost:5173</code>. Reopen the project to load the tab.</p>
-        {children}
-      </section>
-    </>}
+    <HorizontalScrollbar target={row} label="Scroll workspace displays" />
+    {setup && <Suspense fallback={<span role="status" className="sr-only">Loading setup…</span>}>
+      <AddWorkspaceDisplay onStartChat={onStartChat} onClose={close} />
+    </Suspense>}
   </div>;
 }

@@ -46,7 +46,7 @@ import { WebRTCLiveStreamPlayer } from './WebRTCLiveStreamPlayer';
 import { FullscreenDeviceSelector } from './FullscreenDeviceSelector';
 import { registerVoiceDesktop } from '../../../utils/voiceDesktop';
 import { StreamCollaborationOverlay, useStreamCollaboration } from './StreamCollaborationOverlay';
-import { observeNativeDesktopPreview, useNativeDesktopPreviewKey } from './nativeDesktopPreviewFrame';
+import { observeNativeDesktopPreview, useMobilePreviewKey, useNativeDesktopPreviewKey } from './nativeDesktopPreviewFrame';
 import { WebRtcLiveStreamHeaderControls } from './WebRtcLiveStreamHeaderControls';
 import { useDesktopWebAuthnViewer } from './useDesktopWebAuthnViewer';
 import {
@@ -666,7 +666,8 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     ? customerHostConfiguredEmployeeId() : null;
   const nativePreviewDeviceId = registeredDeviceId ?? deviceId ??
     (nativeOriginalAgent ? `agent:${nativeOriginalAgent}` : null);
-  const nativeDesktopPreviewKey = useNativeDesktopPreviewKey(nativePreviewDeviceId);
+  const mobilePreviewKey = useMobilePreviewKey(deviceId, registeredDeviceId);
+  const nativeDesktopPreviewKey = useNativeDesktopPreviewKey(nativePreviewDeviceId) ?? mobilePreviewKey;
   useEffect(() => {
     observeNativeDesktopPreview('publisher', nativeDesktopPreviewKey, {
       device: !nativePreviewDeviceId ? 'missing' : nativePreviewDeviceId.startsWith('agent:') ? 'presentation' : 'device',

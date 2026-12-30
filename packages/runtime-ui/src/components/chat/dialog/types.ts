@@ -95,7 +95,6 @@ export type ChatDialogProps = {
   draftModelPicker?: import('../shared/ChatModelPicker').ChatModelPickerProps;
   headerOverride?: ReactNode | ((controls: {
     settingsId: string | null;
-    employee: ReactNode;
     blank: boolean;
   }) => ReactNode);
   /**

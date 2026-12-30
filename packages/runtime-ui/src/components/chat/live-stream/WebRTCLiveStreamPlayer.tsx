@@ -558,6 +558,8 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     // Wait for the new admitted RTC MediaStream rather than borrowing its pixels.
     if (previous?.source === source && previous.key !== key) return;
     if (previous?.source !== source) nativePreviewSourceOwnerRef.current = { source, key };
+    // Publish as soon as the first real frame is decoded, even for a brief tab visit.
+    if (renderableVideoSource !== source) return;
     const canvas = document.createElement('canvas');
     const publish = () => {
       const video = webRtcVideoRef.current;
@@ -581,7 +583,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       } catch { /* An unavailable decoded frame never starts another capture. */ }
     };
     return scheduleDesktopPreview(key, publish);
-  }, [nativeDesktopPreviewKey, webRtcConnected, webRtcRemoteStream, webRtcVideoRef, streamType]);
+  }, [nativeDesktopPreviewKey, renderableVideoSource, webRtcConnected, webRtcRemoteStream, webRtcVideoRef, streamType]);
   const foregroundMediaRecoveryInFlightRef = useRef(false);
   const foregroundMediaRecoveryTimerRef = useRef<number | null>(null);
 

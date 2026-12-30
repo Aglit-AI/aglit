@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
+import { useRemoteScopeStore } from '../../../stores/remoteScopeStore';
 import { customerHostBridge, customerHostMediaReadScope, subscribeCustomerHostTransport } from '../../../api/customer-host-transport';
 
 const TTL_MS = 30_000;
@@ -63,9 +64,27 @@ function previewKey(deviceId: string | null | undefined): string | null {
   } catch { return null; }
 }
 
+// Attached device identifiers (especially simulators) are local to their host.
+function mobilePreviewKey(host: string, device: string, { activeContext, cacheEpoch } = useRemoteScopeStore.getState()): string | null {
+  const account = activeContext?.authenticatedEmail;
+  return account && host && device && device !== host
+    ? JSON.stringify(['mobile', cacheEpoch, account, host, device]) : null;
+}
+
+export function useMobilePreviewKey(host?: string | null, device?: string | null) {
+  return useRemoteScopeStore(state => host && device ? mobilePreviewKey(host, device, state) : null);
+}
+
 function isCurrentKey(key: string): boolean {
-  try { const value = JSON.parse(key); return Array.isArray(value) && value.length === 3 &&
-    typeof value[2] === 'string' && previewKey(value[2]) === key; } catch { return false; }
+  try {
+    const value = JSON.parse(key);
+    if (!Array.isArray(value)) return false;
+    if (value.length === 5 && value[0] === 'mobile') {
+      return mobilePreviewKey(value[3], value[4]) === key;
+    }
+    return value.length === 3 &&
+      typeof value[2] === 'string' && previewKey(value[2]) === key;
+  } catch { return false; }
 }
 
 /** Native presentation partition only. Publication additionally requires the
@@ -107,6 +126,16 @@ export function useNativeDesktopPreviewFrame(deviceId: string | null | undefined
     binding: enabled, current: Boolean(key && isCurrentKey(key)), demand: Boolean(key && listeners.get(key)?.size),
     frame: Boolean(key && frames.has(key)),
   }); }, [key, deviceId, enabled]);
+  return usePreviewFrame(key);
+}
+
+export function useMobilePreviewFrame(host: string, device: string) {
+  const remote = useMobilePreviewKey(host, device);
+  const native = useNativeDesktopPreviewKey(device);
+  return usePreviewFrame(native ?? remote);
+}
+
+function usePreviewFrame(key: string | null) {
   return useSyncExternalStore(useCallback(listener => {
     if (!key) return () => {};
     const current = listeners.get(key) ?? new Set<() => void>();
