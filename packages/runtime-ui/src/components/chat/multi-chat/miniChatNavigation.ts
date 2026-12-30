@@ -22,7 +22,6 @@ import {
   setPreferredRemoteChatSurface,
 } from '../../../utils/remoteScopedNavigation';
 import { buildRemoteDesktopStreamSessionId } from '../remoteDesktopSessionIds';
-import { requestCloudflareRealtimeViewerHandoff } from '../live-stream/cloudflareRealtimeViewerHandoff';
 import { runChatPresentationTransition } from './chatPresentationTransition';
 
 let expandedChat: MiniChatDescriptor | null = null;
@@ -90,22 +89,6 @@ export function watchExpandedChatNavigation(): () => void {
 const resolveReturnView = (chat: Pick<MiniChatDescriptor, 'returnView'>): MiniChatReturnView =>
   chat.returnView === 'tasks' ? 'tasks' : 'new-chat';
 
-const requestDesktopStreamHandoff = (
-  chat: Pick<MiniChatDescriptor, 'employeeId' | 'deviceId' >,
-  streamId = 'display-1'
-): void => {
-  const employeeId = chat.employeeId.trim();
-  const deviceId = chat.deviceId?.trim();
-  if (!employeeId || !deviceId) {
-    return;
-  }
-  requestCloudflareRealtimeViewerHandoff({
-    employeeId,
-    deviceId,
-    streamId,
-  });
-};
-
 export function expandMiniChat(chat: MiniChatDescriptor): void {
   const dock = useWebChatDockStore.getState();
   void dock.viewChatUpdate(chat);
@@ -141,7 +124,6 @@ export function selectMiniChatDesktop(
     .filter(isDesktopStream);
   const desktop = desktops.find(stream => stream.status === 'running') ?? desktops[0];
   const streamId = desktop?.streamId || 'display-1';
-  requestDesktopStreamHandoff(chat, streamId);
   const inline = typeof window !== 'undefined' && isFloatingChatViewport(window);
   const route = useRemoteRouteStore.getState();
   if (inline) minimizeExpandedChatForStream();
@@ -158,10 +140,6 @@ export function selectMiniChatDesktop(
     employeeId: chat.employeeId, deviceId: chat.deviceId,
   });
   usePageStore.getState().setCurrentView('new-chat');
-}
-
-export function requestMiniChatStreamHandoff(chat: MiniChatDescriptor): void {
-  requestDesktopStreamHandoff(chat);
 }
 
 function isRoutedChat(chat: MiniChatDescriptor): boolean {
@@ -205,7 +183,6 @@ export async function leaveMiniChatSession(
 }
 
 export function minimizeMiniChatSession(chat: MiniChatDescriptor): void {
-  requestDesktopStreamHandoff(chat);
   runChatPresentationTransition(() => {
     const dockChat = { ...chat, returnView: 'new-chat' as const };
     useWebChatDockStore.getState().openChat(dockChat);
