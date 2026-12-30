@@ -413,7 +413,7 @@ function EmptyWindowControls({ chat, model, folder, disabled }: {
         value={folder ?? null} projects={projects} catalog={catalog} preferenceError={error}
         disabled={disabled || busy} onSelect={select} onOpenChange={ignorePickerChange} />
     </div>
-    <ChatModelPicker {...model} disabled={model.disabled || busy} compact />
+    <ChatModelPicker {...model} disabled={model.disabled || busy} inline />
   </div>;
 }
 const ignorePickerChange = () => {};
