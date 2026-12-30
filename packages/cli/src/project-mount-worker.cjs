@@ -44,6 +44,7 @@ process.once('message', async ({ revision, binding, groupId, directory: fixedDir
   const invoke = (action, fields) => control(config, action, fields);
   // One fixed folder per project: the first mount and every reconnect use it.
   let directory = fixedDirectory, mounted = false, lastMounted = 0, attempt = 0, activePhase, firstFailures = 0;
+  let detachedForwardFailures = 0;
   const pidFile = fixedDirectory + '.worker.json';
   const superseded = async () => {
     const want = await fs.readFile(fixedDirectory + '.worker.want', 'utf8').catch(() => '');
@@ -58,7 +59,7 @@ process.once('message', async ({ revision, binding, groupId, directory: fixedDir
   };
   // Mark the share mounted the moment it mounts: the session can later end with an error
   // (the app quit mid-session), and that must count as a reconnect, not a failed first mount.
-  process.on('aglit-project-mounted', () => { mounted = true; lastMounted = Date.now(); });
+  process.on('aglit-project-mounted', () => { mounted = true; lastMounted = Date.now(); detachedForwardFailures = 0; });
   await fs.mkdir(path.dirname(fixedDirectory), { recursive: true, mode: 0o700 });
   await fs.writeFile(pidFile, JSON.stringify({ pid: process.pid, binding, groupId, script: ownScript }), { mode: 0o600 });
   try {
@@ -99,6 +100,15 @@ process.once('message', async ({ revision, binding, groupId, directory: fixedDir
       } catch (error) {
         // Before the first mount, report the failure (and any confirmation challenge) to the app.
         if (stopping || error?.challengeId) throw error;
+        // After a Desktop restart, an adopted macOS worker can reach the new
+        // app's catalog but repeatedly fail to launch SSH (local UID lookup).
+        // Only hand off a dropped share. A live mount never reaches this branch.
+        detachedForwardFailures = mounted && !process.connected && activePhase === 'transport' &&
+          error?.code === 'SMB_FORWARD_START_FAILED' ? detachedForwardFailures + 1 : 0;
+        if (detachedForwardFailures >= 2) {
+          process.stderr.write('Project share ' + groupId + ' returning to Desktop after repeated SSH startup failures\n');
+          break;
+        }
         if (!mounted) {
           // A missing Remote Access confirmation carries a challengeId key, even when it is empty.
           if (activePhase !== 'transport' || (error && typeof error === 'object' && 'challengeId' in error) ||

@@ -1059,13 +1059,16 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
   const isTodoCompletionCard = cardKind === 'todo-completion';
   const isRespondToUserReply = cardKind === 'reply';
   const isRequestClarificationReply = cardKind === 'clarification';
-  const completionProofStreams = useLiveStreamStore(state => state.streams[session.id]);
   const completedTodoProofItems = useMemo(() => {
     // Green completion chrome is reserved for todo cards. A task-complete
     // respond_to_user reply is the final card and must not grow a nested banner.
     if (!isTodoCompletionCard || isRespondToUserReply || truncateToOneLine) return [];
     return resolveCompletedTodoProofItemsFromMetadata(messageMetadata);
   }, [isRespondToUserReply, isTodoCompletionCard, messageMetadata, truncateToOneLine]);
+  const needsProofStream = completedTodoProofItems.some(item => item.proofImagePath == null);
+  const completionProofStreams = useLiveStreamStore(state =>
+    needsProofStream ? state.streams[session.id] : undefined
+  );
   const isTodoCompletedOnlyCard =
     isAssistantMessage && completedTodoProofItems.length > 0 && !messageText.trim();
   const resolvedBubbleClass = isTodoCompletedOnlyCard ? 'w-full break-words relative' : bubbleClass;

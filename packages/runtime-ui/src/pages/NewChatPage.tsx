@@ -24,7 +24,7 @@ import { EmployeePageHeader } from '@/components/aglit/EmployeePageHeader';
 import { EmployeeLoadingState } from '@/components/aglit/EmployeeLoadingState';
 import { useMobileChatViewport } from '@/components/chat/shared/useMobileChatViewport';
 import { normalizePrimaryAssistantEmployeeId } from '../utils/employee-identity';
-import { type AttachmentPayload, ROOT_EMPLOYEE_ID } from '@/components/chat/dialog/types';
+import { ROOT_EMPLOYEE_ID } from '@/components/chat/dialog/types';
 import { compareStreamThumbnailOrder } from '@/components/chat/dialog/useLiveStreamUIHelpers';
 import { useLiveStreams } from '@/components/chat/dialog/useLiveStreams';
 import { CollapsedStreamPreview, PagePreviewCard } from '@/components/chat/live-stream/CollapsedStreamPreview';
@@ -82,8 +82,9 @@ import {
 } from '@/utils/remoteEmployeeSelection';
 
 import React from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { resolveChatSendText } from '../components/chat/dialog/chatInputSessionActivity';
-import { dispatchRemoteNewChatLaunch, handoffNewChatAttachments } from '../utils/handoffNewChatAttachments';
+import { handoffNewChatAttachments } from '../utils/handoffNewChatAttachments';
 
 import type {
   ExamplePhraseWithTags,
@@ -104,8 +105,8 @@ import { AlertTriangle, FolderGit2, ListTodo, Loader2, Monitor, RefreshCw, X } f
 import { CHAT_COMPANION_PAGE_LABELS, useChatCompanionPageStore } from '@/stores/chatCompanionPageStore';
 
 import { NativeRuntimeAgentContext } from '../components/setup/CustomerHostAgentContext';
-import { type SendMessageAttachmentInput, runtimeAPI } from '../api/runtime-api';
-import { RecentConversationsPanel } from '../components/RecentConversationsPanel';
+import { runtimeAPI } from '../api/runtime-api';
+import { retryTransientModuleLoad } from '../config/stale-chunk-recovery';
 import { deriveQueuedTodoPendingCount } from '../components/chat/dialog/todoPendingCount';
 import { chatPresentationTransitionName } from '../components/chat/multi-chat/chatPresentationTransition';
 import { selectMiniChatDesktop } from '../components/chat/multi-chat/miniChatNavigation';
@@ -150,14 +151,13 @@ import { useRemoteEmployeeSelection } from '../hooks/useRemoteEmployeeSelection'
 import { useToast } from '../hooks/useToast';
 import { useAgentStore } from '../stores/agentStore';
 import {
-  type PendingAttachmentState,
   normalizePendingAttachments,
   useAttachmentStore,
   useAttachmentStorageKey,
   attachmentStorageKey as buildAttachmentStorageKey,
 } from '../stores/attachmentStore';
 import { useFocusedLiveStreamStore } from '../stores/focusedLiveStreamStore';
-import { useLiveStreamStore } from '../stores/liveStreamStore';
+import { useLiveStreamStore, type LiveStreamState } from '../stores/liveStreamStore';
 import { usePageStore } from '../stores/pageStore';
 import { useProviderSettingsStore } from '../stores/providerSettingsStore';
 import { useRemoteBootstrapStore } from '../stores/remoteBootstrapStore';
@@ -188,10 +188,7 @@ import {
   persistMobileComposerDraftToNative,
   requestMobileComposerDraftFromNative,
 } from '../utils/mobileEmbed';
-import {
-  appendNewChatLaunchMessage,
-  markNewChatLaunchMessageSent,
-} from '../utils/newChatLaunchMessage';
+import { buildAttachmentPayloadFromPending, queuePendingRemoteNewChatLaunch } from '../utils/queueNewChatLaunch';
 import { resolveSessionTaskId } from '../utils/persistedTaskTitle';
 import { openWindowedChat } from '../components/employeeChatLinkNavigation';
 import { buildRemoteChatReturnRoute } from '../utils/remoteChatReturnRoute';
@@ -204,7 +201,6 @@ import {
 } from '../utils/remoteScopedNavigation';
 import { authenticateRemoteSurface } from '../utils/remoteSurfaceAuthApi';
 import {
-  beginOptimisticRemoteSessionTurn,
   markOptimisticRemoteSessionActive,
 } from '../utils/sessionStreaming';
 import {
@@ -212,6 +208,18 @@ import {
   shouldShowConversationTextOnly,
   shouldUseCompactStreamThumbnails,
 } from './newChatCompactStreamViewport';
+
+const LazyRecentConversations = React.lazy(() =>
+  retryTransientModuleLoad(() => import('../components/RecentConversationsPanel'))
+    .then(module => ({ default: module.RecentConversationsPanel }))
+);
+
+// The header clones the panel to pass its search and layout props.
+function RecentConversationsPanel(props: React.ComponentProps<typeof LazyRecentConversations>) {
+  return <React.Suspense fallback={<div role="status" className="p-4 text-sm">Loading recent chats…</div>}>
+    <LazyRecentConversations {...props} />
+  </React.Suspense>;
+}
 
 const RemoteStreamVerification = React.lazy(() => import('./RemoteTwoFactorPage').then(module => ({ default: module.RemoteTwoFactorPage })));
 
@@ -1111,80 +1119,6 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
 
   const { error: showError } = useToast();
 
-  const queuePendingRemoteNewChatLaunch = React.useCallback(
-    async (input: {
-      sessionId: string;
-      employeeId: string;
-      agentName?: string;
-      deviceId?: string | null;
-      projectId?: string;
-      projectAccount?: string | null;
-      message: string;
-      attachments?: SendMessageAttachmentInput[] | null;
-    }) => {
-      const trimmedMessage = input.message.trim();
-      const attachments = input.attachments?.length ? input.attachments : undefined;
-      if (!trimmedMessage && !attachments) {
-        return;
-      }
-
-      const selectedDeviceId =
-        input.deviceId?.trim() ||
-        useRemoteRouteStore.getState().deviceId ||
-        useRemoteScopeStore.getState().deviceId ||
-        null;
-      const accountScopeKey = useWebChatDockStore.getState().accountScopeKey;
-      const existingLaunch = useRemoteNewChatLaunchStore.getState().peekLaunch(input.sessionId);
-      if (existingLaunch?.dispatchState === 'dispatching' &&
-        matchesRemoteNewChatLaunchScope(existingLaunch, {
-          sessionId: input.sessionId,
-          employeeId: input.employeeId,
-          deviceId: selectedDeviceId,
-          accountScopeKey,
-        })) {
-        return;
-      }
-
-      const clientMessageId = appendNewChatLaunchMessage(input);
-
-      const rollbackTurn = beginOptimisticRemoteSessionTurn(input.sessionId, input.employeeId, input.agentName);
-
-      const createdAt = Date.now();
-      try {
-        await dispatchRemoteNewChatLaunch(
-          {
-            sessionId: input.sessionId,
-            employeeId: input.employeeId,
-            deviceId: selectedDeviceId,
-            accountScopeKey,
-            projectId: input.projectAccount === accountScopeKey ? input.projectId : undefined,
-            message: trimmedMessage,
-            attachments: attachments ?? null,
-            clientMessageId,
-            dispatchState: 'dispatching',
-            createdAt,
-          },
-          signal => runtimeAPI.sendMessage(trimmedMessage, input.employeeId, input.sessionId, {
-            signal,
-            attachments: attachments ?? null,
-            deviceId: selectedDeviceId,
-            clientMessageId,
-          }),
-          runtimeAPI.instance
-        );
-        markNewChatLaunchMessageSent(input, clientMessageId);
-      } catch (error) {
-        rollbackTurn();
-        console.warn('[NewChatPage] New chat dispatch is awaiting retry', {
-          sessionId: input.sessionId,
-          clientMessageId,
-          error: error instanceof Error ? error.message : String(error),
-        });
-        throw error;
-      }
-    },
-    []
-  );
   const nativeAgent = React.useContext(NativeRuntimeAgentContext);
   const workspace = useNativeWorkspaceEmployees();
   const nativePeer = workspace.peer;
@@ -2088,12 +2022,12 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
       setPreservedStreamSessionId(null);
     }
   }, [selectedLiveStreamDeviceId]);
-  const preferredLiveStreamMap = useLiveStreamStore(state =>
-    preferredStreamSessionId ? (state.streams[preferredStreamSessionId] ?? null) : null
+  const preferredHasStreams = useLiveStreamStore(state =>
+    !!preferredStreamSessionId && hasLiveStreamEntries(state.streams[preferredStreamSessionId])
   );
   const streamSessionId = isDeviceScopedDesktop
     ? streamOnlySessionId
-    : hasLiveStreamEntries(preferredLiveStreamMap)
+    : preferredHasStreams
       ? preferredStreamSessionId
       : (preservedStreamSessionId ?? preferredStreamSessionId);
   const todoSessionId = activeRouteSessionId ?? draftSessionId;
@@ -2179,54 +2113,41 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
     normalizePendingAttachments(state.attachments[composerAttachmentKey])
   );
   const pendingAttachment = pendingAttachments[0] ?? null;
-  const liveStreamMap = useLiveStreamStore(state =>
-    streamSessionId ? (state.streams[streamSessionId] ?? null) : null
+  const hasCurrentDesktop = useLiveStreamStore(state =>
+    !!streamSessionId && Object.values(state.streams[streamSessionId] ?? {}).some(isDesktopLiveStream)
   );
-  const currentLiveStreams = React.useMemo<LiveStream[]>(
-    () => (liveStreamMap ? Object.values(liveStreamMap) : []),
-    [liveStreamMap]
-  );
-  const allLiveStreamMaps = useLiveStreamStore(state => state.streams);
-  const latestDesktopStreamSessionId = React.useMemo(() => {
-    let bestSessionId: string | null = null;
-    let bestScore = Number.NEGATIVE_INFINITY;
-    for (const [sessionId, streamMap] of Object.entries(allLiveStreamMaps)) {
-      for (const stream of Object.values(streamMap ?? {})) {
-        if (!isDesktopLiveStream(stream)) {
-          continue;
+  // A frame from another session must not render the whole workspace. Cache
+  // each session's best desktop until that session's immutable map changes.
+  const selectLatestDesktop = React.useMemo(() => {
+    type Candidate = { id: string; score: number };
+    const candidates = new WeakMap<LiveStreamState['streams'][string], Candidate | null>();
+    return ({ streams }: LiveStreamState) => {
+      let best: Candidate | null = null;
+      for (const sessionId in streams) {
+        const map = streams[sessionId];
+        if (!map) continue;
+        let candidate = candidates.get(map);
+        if (candidate === undefined) {
+          candidate = null;
+          for (const stream of Object.values(map)) {
+            const id = stream.sessionId || sessionId;
+            if (!isDesktopLiveStream(stream) || isElectronDefaultStreamOnlySession(id)) continue;
+            if (isRemoteScopedRoute && !liveStreamSessionBelongsToRemoteDevice({
+              sessionId: id, deviceId: selectedLiveStreamDeviceId,
+            })) continue;
+            const timestamp = typeof stream.updatedAt === 'number' ? stream.updatedAt :
+              typeof stream.timestamp === 'number' ? stream.timestamp : 0;
+            const score = (stream.status === 'running' ? 10_000_000_000_000 : 0) + timestamp;
+            if (!candidate || score > candidate.score) candidate = { id, score };
+          }
+          candidates.set(map, candidate);
         }
-        if (isElectronDefaultStreamOnlySession(stream.sessionId || sessionId)) {
-          continue;
-        }
-        if (
-          isRemoteScopedRoute &&
-          !liveStreamSessionBelongsToRemoteDevice({
-            sessionId: stream.sessionId || sessionId,
-            deviceId: selectedLiveStreamDeviceId,
-          })
-        ) {
-          continue;
-        }
-        const timestamp =
-          typeof stream.updatedAt === 'number'
-            ? stream.updatedAt
-            : typeof stream.timestamp === 'number'
-              ? stream.timestamp
-              : 0;
-        const score = (stream.status === 'running' ? 10_000_000_000_000 : 0) + timestamp;
-        if (score > bestScore) {
-          bestScore = score;
-          bestSessionId = stream.sessionId || sessionId;
-        }
+        if (candidate && (!best || candidate.score > best.score)) best = candidate;
       }
-    }
-    return bestSessionId;
-  }, [
-    allLiveStreamMaps,
-    isElectronDefaultStreamOnlySession,
-    isRemoteScopedRoute,
-    selectedLiveStreamDeviceId,
-  ]);
+      return best?.id ?? null;
+    };
+  }, [isElectronDefaultStreamOnlySession, isRemoteScopedRoute, selectedLiveStreamDeviceId]);
+  const latestDesktopStreamSessionId = useLiveStreamStore(selectLatestDesktop);
   const streamSessionIdsForDisplay = React.useMemo(() => {
     const ids = [
       streamSessionId,
@@ -2260,11 +2181,14 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
     streamOnlySessionId,
     streamSessionId,
   ]);
+  const displayedMaps = useLiveStreamStore(useShallow((state: LiveStreamState) =>
+    streamSessionIdsForDisplay.map(id => state.streams[id])
+  ));
   const liveStreams = React.useMemo<LiveStream[]>(() => {
     const streams: LiveStream[] = [];
     const seen = new Set<string>();
-    for (const sessionId of streamSessionIdsForDisplay) {
-      const streamMap = allLiveStreamMaps[sessionId];
+    for (const [index, sessionId] of streamSessionIdsForDisplay.entries()) {
+      const streamMap = displayedMaps[index];
       if (!streamMap) {
         continue;
       }
@@ -2278,7 +2202,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
       }
     }
     return streams.sort(compareStreamThumbnailOrder);
-  }, [allLiveStreamMaps, streamSessionIdsForDisplay]);
+  }, [displayedMaps, streamSessionIdsForDisplay]);
   const liveStreamsRef = React.useRef<LiveStream[]>([]);
   React.useEffect(() => {
     streamSessionIdRef.current = streamSessionId ?? null;
@@ -2287,14 +2211,8 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
     liveStreamsRef.current = liveStreams;
   }, [liveStreams]);
   React.useEffect(() => {
-    if (!streamSessionId || currentLiveStreams.length === 0) {
-      return;
-    }
-    const hasCurrentDesktopStream = currentLiveStreams.some(isDesktopLiveStream);
-    if (hasCurrentDesktopStream) {
-      setPreservedStreamSessionId(streamSessionId);
-    }
-  }, [currentLiveStreams, preservedStreamSessionId, streamSessionId]);
+    if (streamSessionId && hasCurrentDesktop) setPreservedStreamSessionId(streamSessionId);
+  }, [hasCurrentDesktop, streamSessionId]);
   const markSessionEnded = useSessionStreamingStore(state => state.markSessionEnded);
   const { forceHydrateLiveStreams } = useLiveStreams({
     employeeId: isRemoteScopedRoute ? (deviceDesktopEmployeeId ?? undefined) : stableSessionLaunchEmployeeId,
@@ -2506,16 +2424,19 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
     })
       ? retainedRemoteDesktopStream
       : null);
+  const routeTerminal = useLiveStreamStore(state =>
+    concreteRouteSessionId && fullscreenLiveStreamId
+      ? state.streams[concreteRouteSessionId]?.[fullscreenLiveStreamId] : null
+  );
   const expandedLiveStream = React.useMemo(() => {
     const displayed = liveStreams.find(stream => stream.streamId === fullscreenLiveStreamId);
     if (displayed) return displayed;
     // A terminal is owned by the open chat, rather than the device desktop session.
-    const terminal = concreteRouteSessionId && fullscreenLiveStreamId
-      ? allLiveStreamMaps[concreteRouteSessionId]?.[fullscreenLiveStreamId] : null;
+    const terminal = routeTerminal;
     return isTerminalLikeLiveStream(terminal) &&
       terminal?.sessionId === concreteRouteSessionId &&
       terminal.employeeId === stableSessionLaunchEmployeeId ? terminal : null;
-  }, [fullscreenLiveStreamId, liveStreams, allLiveStreamMaps, concreteRouteSessionId,
+  }, [fullscreenLiveStreamId, liveStreams, routeTerminal, concreteRouteSessionId,
     stableSessionLaunchEmployeeId]);
   const streamStageElementRef = React.useRef<HTMLDivElement | null>(null);
   const [avatarMonitorTarget, setAvatarMonitorTarget] = React.useState<HTMLElement | null>(null);
@@ -3304,26 +3225,6 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
       installedLaunchEmployeeId,
       writeDevNewChatDebug,
     ]
-  );
-
-  const buildAttachmentPayloadFromPending = React.useCallback(
-    async (attachment: PendingAttachmentState): Promise<AttachmentPayload> => {
-      const base64 = await useAttachmentStore.getState().readAttachmentAsBase64(attachment.file);
-      const mimeType = attachment.mimeType || attachment.file.type || 'application/octet-stream';
-      return {
-        ...attachment,
-        name: attachment.name || attachment.file.name || 'attachment',
-        mimeType,
-        size: attachment.size ?? attachment.file.size,
-        base64,
-        // The attachment store revokes previewUrl as soon as the composer clears. Keep the
-        // optimistic timeline preview alive until the uploaded session asset replaces it.
-        localUri: `data:${mimeType};base64,${base64}`,
-        // previewUrl is the composer's object URL, revoked with it; the data URL stays valid.
-        previewUrl: undefined,
-      };
-    },
-    []
   );
 
   const ensureDraftSession = React.useCallback(async (): Promise<string | null> => {
@@ -4403,7 +4304,6 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
       installedLaunchEmployeeId,
       draft,
       handleDraftChange,
-      buildAttachmentPayloadFromPending,
       createSession,
       selectedProjectDirectory,
       projectIdToRemember,
@@ -4418,7 +4318,6 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
       effectiveRemoteDeviceId,
       pendingAttachments,
       primaryAssistantId,
-      queuePendingRemoteNewChatLaunch,
       concreteRouteSessionId,
       queuedMessages.length,
       selectedEmployee.id,
@@ -4496,7 +4395,6 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
       showError,
         selectedEmployee.id,
       openChatViewForSession,
-      queuePendingRemoteNewChatLaunch,
       effectiveRemoteDeviceId,
       projectIdToRemember,
       submissionAccount,
@@ -4690,7 +4588,8 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
         return;
       }
       if (type !== 'live_stream_expand' && type !== 'live_stream_focus') return;
-      const terminal = Object.values(allLiveStreamMaps[activeChatSessionId] ?? {}).find(stream =>
+      const current = Object.values(useLiveStreamStore.getState().streams[activeChatSessionId] ?? {});
+      const terminal = current.find(stream =>
         stream.streamId === streamId && isTerminalLikeLiveStream(stream) &&
         stream.sessionId === activeChatSessionId &&
         stream.employeeId === activeChatEmployeeId);
@@ -4702,7 +4601,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
         setFullscreenLiveStreamId(type === 'live_stream_expand' || isCompactStreamViewport ? terminal.streamId : null);
         return;
       }
-      const selected = Object.values(allLiveStreamMaps[activeChatSessionId] ?? {}).find(stream =>
+      const selected = current.find(stream =>
         stream.streamId === streamId && stream.employeeId === activeChatEmployeeId);
       if (!selected) return;
       event.preventDefault();
@@ -4719,7 +4618,6 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
   }, [
     activeChatSessionId,
     activeChatEmployeeId,
-    allLiveStreamMaps,
     desktopLiveStream,
     isCompactStreamViewport,
     runtimeDeviceId,
@@ -5342,7 +5240,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
     } else if (owner && isRemoteScopedRoute && !nativeAgent) {
       // A display selection must not change the recipient of an open chat or draft.
       const sessionId = buildRemoteDesktopStreamSessionId({ deviceId: device.deviceId, remoteScoped: true });
-      const desktop = Object.values(allLiveStreamMaps[sessionId] ?? {}).find(stream =>
+      const desktop = Object.values(useLiveStreamStore.getState().streams[sessionId] ?? {}).find(stream =>
         isDesktopLiveStream(stream) && stream.employeeId === owner && stream.status === 'running' && !stream.registeredDeviceId
       );
       // Never inherit the previous computer's stream ID, frame paths or input geometry.

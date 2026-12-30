@@ -1,7 +1,21 @@
 import { useCallback, useEffect, useState } from 'react';
 
-import { UpdateInfo, UpdateProgress } from '../components/UpdateNotification';
 import analyticsService from '../analytics';
+
+export interface UpdateInfo {
+  version: string;
+  releaseNotes?: string;
+  releaseName?: string;
+  releaseDate?: string;
+  isRequired?: boolean;
+}
+
+export interface UpdateProgress {
+  bytesPerSecond: number;
+  percent: number;
+  transferred: number;
+  total: number;
+}
 
 interface UpdateNotification {
   id: string;

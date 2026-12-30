@@ -192,7 +192,7 @@ async function mountProject(args, port, share, user, secretFile, reuseDirectory)
       once(ssh.stdout, 'data').then(([chunk]) => chunk.toString().trim() === 'ready'),
       closed.then(() => false),
     ]);
-    if (!ready) throw Error('The private SMB forward could not start');
+    if (!ready) throw Object.assign(Error('The private SMB forward could not start'), { code: 'SMB_FORWARD_START_FAILED' });
     // The source starts this share once per tunnel. Keep its password for the life of the
     // forward, so a failed or dropped SMB login is retried over the same tunnel instead of
     // tearing it down and opening another (Miki, 2026-12-07: seven shares opened a new

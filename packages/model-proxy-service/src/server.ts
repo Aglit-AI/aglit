@@ -3053,6 +3053,16 @@ const runCodexRefreshProbe = (config: ServiceConfig, codexHome?: string): Promis
     });
   });
 
+// A native session coalesces concurrent calls, but subsequent account checks
+// can immediately retry the same rejected grant, even after the session closes.
+// Keep only a bounded, process-local digest. A new grant bypasses the delay.
+const nativeRefreshRetryAt = new Map<string, number>();
+const refreshGrantKey = (token: string) => createHash('sha256').update(token).digest('hex');
+
+export function isCustomerCodexRefreshDeferred(refreshToken: string): boolean {
+  return (nativeRefreshRetryAt.get(refreshGrantKey(refreshToken)) ?? 0) > Date.now();
+}
+
 const refreshCodexAuthTokenDirect = async (
   config: ServiceConfig,
   codexHome?: string,
@@ -3064,6 +3074,20 @@ const refreshCodexAuthTokenDirect = async (
   if (!authJson || !refreshToken) {
     return false;
   }
+
+  const grant = persist ? refreshGrantKey(refreshToken) : null;
+  if (grant && (nativeRefreshRetryAt.get(grant) ?? 0) > Date.now()) return false;
+  const deferNativeRefresh = (response?: globalThis.Response) => {
+    if (!grant) return;
+    const now = Date.now();
+    const rejected = response && [400, 401, 403].includes(response.status);
+    const delay = rejected ? resolveCodexHomeFailureCooldownMs(config) : CODEX_REFRESH_TIMEOUT_MS;
+    const retryAt = accountRetryAt(response?.headers.get('retry-after') ?? null, now, delay, false);
+    for (const [key, until] of nativeRefreshRetryAt) {
+      if (until <= now || nativeRefreshRetryAt.size >= 256) nativeRefreshRetryAt.delete(key);
+    }
+    nativeRefreshRetryAt.set(grant, Math.max(now + delay, retryAt));
+  };
 
   const controller = new AbortController();
   const timeout = setTimeout(
@@ -3083,6 +3107,7 @@ const refreshCodexAuthTokenDirect = async (
       signal: controller.signal,
     });
   } catch (error) {
+    deferNativeRefresh();
     if (persist) console.warn('[CodexRefresh] Provider exchange unavailable');
     else console.warn('[ModelProxy] Direct Codex auth token refresh failed', {
       message: error instanceof Error ? error.message : String(error),
@@ -3093,10 +3118,12 @@ const refreshCodexAuthTokenDirect = async (
   }
 
   if (persist && !response.ok) {
-    await response.body?.cancel();
+    deferNativeRefresh(response);
+    await response.body?.cancel().catch(() => undefined);
     console.warn('[CodexRefresh] Provider rejected refresh', { status: response.status });
     return false;
   }
+  if (grant) nativeRefreshRetryAt.delete(grant);
   const text = await response.text().catch(() => '');
   if (!response.ok) {
     const errorSummary = summarizeErrorBody(text);

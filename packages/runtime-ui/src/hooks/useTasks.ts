@@ -449,6 +449,7 @@ export function useTasks(options?: {
   dateField?: 'activity' | 'created' | 'updated';
   kind?: 'task';
   paginate?: boolean;
+  fillBoard?: boolean;
 }) {
   const identity = useTaskQueryIdentity(options?.deviceId);
   const queryClient = useQueryClient();
@@ -586,6 +587,7 @@ export function useTasks(options?: {
     options?.dateField ?? 'activity',
     options?.kind ?? null,
     options?.paginate === true,
+    options?.fillBoard === true,
     category ?? null,
     model ?? null,
     assignee ?? null,
@@ -668,6 +670,13 @@ export function useTasks(options?: {
       ...(originSessionId ? { sessionId: originSessionId } : {}),
       signal,
     });
+  // Keep the combiner stable across chat renders. Its only external inputs
+  // are the fallback rows and the one scope authorized to display them.
+  const snapshotIndex = scopesToLoad.findIndex(scope =>
+    scope.deviceId === boardDeviceId && scope.employeeId === boardEmployeeId);
+  const combine = useMemo(() => (results: UseQueryResult<Task[], Error>[]) =>
+    combineTaskQueries(results, index => index === snapshotIndex ? authorizedBoardSnapshot?.tasks : undefined),
+    [snapshotIndex, authorizedBoardSnapshot]);
   const result = useQueries({
     queries: scopesToLoad.map(scope => ({
       queryKey: scopeQueryKey(scope),
@@ -701,9 +710,8 @@ export function useTasks(options?: {
           // Revalidate only the range the user has loaded. Keep the current rows
           // visible until that range is authoritative, including removals.
           const refreshCount = Math.max(CONSOLE_LIST_PAGE_SIZE, previousTasks.length);
-          // A date-bounded board read is one filtered SQL result: load all of it so
-          // closed columns are not starved behind actionable pages. Cap runaway ranges.
-          const loadWholeRange = Boolean(options?.paginate && options.rangeStart && options.rangeEnd);
+          // Only the board needs every column populated. Lists advance on scroll.
+          const targetCount = options?.fillBoard ? Math.max(1000, refreshCount) : refreshCount;
           const loadedTasks: Task[] = [];
           const seenCursors = new Set<string>();
           let cursor: string | undefined;
@@ -745,12 +753,6 @@ export function useTasks(options?: {
                 ...(scope.agentName ? { __remoteAgentName: scope.agentName } : {}),
               }))
             );
-            // Publish each authorized page immediately. Keep existing rows during a
-            // refresh until the complete response can authoritatively remove them.
-            queryClient.setQueryData(
-              queryKey,
-              sortTasksByActivity(dedupeTasks([...previousTasks, ...loadedTasks]))
-            );
             const nextCursor = page.nextCursor?.trim();
             if (!page.hasMore || !nextCursor || seenCursors.has(nextCursor)) {
               cursor = undefined;
@@ -758,7 +760,13 @@ export function useTasks(options?: {
               seenCursors.add(nextCursor);
               cursor = nextCursor;
             }
-          } while (cursor && (!options?.paginate || loadedTasks.length < (loadWholeRange ? Math.max(1000, refreshCount) : refreshCount)));
+            if (!cursor || (options?.paginate && loadedTasks.length >= targetCount)) break;
+            // Give a cold board its first page immediately. On refresh the cached
+            // rows stay visible until the query returns its authoritative result.
+            if (!previousTasks.length && seenCursors.size === 1) {
+              queryClient.setQueryData(queryKey, sortTasksByActivity(dedupeTasks([...loadedTasks])));
+            }
+          } while (cursor);
           if (options?.paginate) {
             const cursorKey = [...queryKey, 'next-page'];
             if (!search) queryClient.setQueryDefaults(cursorKey, { gcTime: Infinity });
@@ -843,12 +851,7 @@ export function useTasks(options?: {
           }
         : {}),
     })),
-    combine: results => combineTaskQueries(results, index => {
-      const scope = scopesToLoad[index];
-      return scope?.deviceId === boardDeviceId && scope?.employeeId === boardEmployeeId
-        ? authorizedBoardSnapshot?.tasks
-        : undefined;
-    }),
+    combine,
   });
   const failedScopes = new Set(result.errors.map(error => error.scopeIndex));
   useLiveTaskChanges(

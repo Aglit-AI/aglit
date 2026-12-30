@@ -51,7 +51,7 @@ export function FullscreenDeviceSelector({ deviceId, employeeId, devices, select
   // The stream toolbar is dark; the default card style is for the light composer.
   return <AssignedDevicePicker devices={options} selectedId={selectedId} groupHeaders={headers} appearance="dock" rotated={rotated}
     onOpenChange={setOpen}
-    notice={open && !inventory.settled ? 'Loading devices…' : undefined}
+    notice={open ? inventory.notice : undefined}
     onSelect={nextId => {
       const owner = owners.get(nextId);
       if (!owner || owner.employee_id === employeeId) { onSelect(nextId); return; }

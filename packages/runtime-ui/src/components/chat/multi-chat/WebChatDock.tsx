@@ -7,6 +7,7 @@ import type { SavedDockChatStatus } from '../../../hooks/useRestoredDockChats';
 import { reportLoadFailure } from '../../../utils/failureLog';
 import { chatReadReconnectDelay, isInterruptedChatRead, shouldRevokeChatRead } from '../../../utils/restoredChatRead';
 import {
+  Activity,
   type RefObject,
   memo,
   useCallback,
@@ -206,30 +207,6 @@ const SAVED_CHAT_STATUS_MESSAGES: Record<SavedDockChatStatus, string> = {
   unavailable: 'Couldn’t open this saved chat.',
 };
 
-// Switching computers invalidates a whole dock at once. Bound only speculative
-// transcript work. A card entering the viewport cancels its queued callback
-// and joins or starts its own protected read immediately.
-class DockHistoryReads extends IdentitySingleFlight {
-  private readonly waiting = new Map<string, () => void>();
-  private prefetching = 0;
-
-  prefetch(scope: string, read: () => Promise<void>) {
-    const start = () => {
-      this.waiting.delete(scope);
-      this.prefetching++;
-      void read().finally(() => {
-        this.prefetching--;
-        this.waiting.values().next().value?.();
-      });
-    };
-    if (this.prefetching < 2) start();
-    else this.waiting.set(scope, start);
-    return () => {
-      if (this.waiting.get(scope) === start) this.waiting.delete(scope);
-    };
-  }
-}
-
 type WebChatDockProps = {
   chats: MiniChatDescriptor[];
   /** Complete saved layout: authorization and expanded-route filtering are not open actions. */
@@ -257,7 +234,7 @@ const MiniChat = memo(function MiniChat({
   onRestore,
 }: {
   chat: MiniChatDescriptor;
-  hydrationReads: DockHistoryReads;
+  hydrationReads: IdentitySingleFlight;
   viewportRootRef: RefObject<HTMLElement | null>;
   dockViewport: ReturnType<typeof createChatDockViewport>;
   appearedChats: Set<string>;
@@ -297,13 +274,10 @@ const MiniChat = memo(function MiniChat({
   const conversation = useSessionConversationStore(state =>
     selectScopedConversation(state.conversations, chat.sessionId, chat)
   );
-  const storedAgentName = useAgentStore(state => {
-    const resolved = state.agents.find(candidate => candidate.id === chat.employeeId);
-    return resolved?.name?.trim() || null;
-  });
   const storedAgent = useAgentStore(
     state => state.agents.find(candidate => candidate.id === chat.employeeId) ?? null
   );
+  const storedAgentName = storedAgent?.name?.trim() || null;
   const activeSession = useSessionStreamingStore(state => state.activeSessions[chat.sessionId]);
   const isSessionActive = deriveSessionActivityState(activeSession).isRunActive;
   const hasPendingApproval = activeSession?.hasPendingApproval === true;
@@ -312,7 +286,7 @@ const MiniChat = memo(function MiniChat({
   // but the person had it open: hiding or removing it closed their chats on refresh.
   const automaticTask = Boolean(linkedTaskId && chat.openReason === 'attention');
   const { data: persistedTaskMetadata } = usePersistedTaskMetadata({
-    enabled: automaticTask || isRuntimeInRange,
+    enabled: automaticTask || (isRuntimeInRange && !minimized),
     taskId: linkedTaskId,
     sessionId: chat.sessionId,
     employeeId: chat.employeeId,
@@ -400,10 +374,10 @@ const MiniChat = memo(function MiniChat({
       rememberPresentedHydrationScope(hydrationScopeKey);
     }
   }, [hasWarmHistory, hasPendingLaunch, hasAuthoritativeConversation, hydrationScopeKey]);
-  const needsHistoryNow = isRuntimeInRange || hasPendingLaunch;
-  const backgroundHistory = chat.openReason === 'restored' && !needsHistoryNow &&
-    !hasFocusWithin && !isReadingHistory && !isSessionActive && !hasPendingApproval;
-  const canReadHistory = isDocumentVisible && !hideAutomaticTask && (hasPendingLaunch || !minimized);
+  // Keep the dock header live, but never walk every transcript on startup.
+  const needsHistoryNow = isRuntimeInRange || hasFocusWithin || isReadingHistory || hasPendingLaunch;
+  const shouldShowChatBody = !minimized && needsHistoryNow;
+  const canReadHistory = isDocumentVisible && !hideAutomaticTask && (shouldShowChatBody || hasPendingLaunch);
   const historyAdmission = useRef<{ scope: string; readScope: string; allowed: boolean; foreground: boolean } | null>(null);
   const pendingHistoryRead = useRef<string | null>(null);
   const launchHistoryScopeRef = useRef<string | null>(null);
@@ -413,10 +387,6 @@ const MiniChat = memo(function MiniChat({
     historyAdmission.current = { scope: hydrationScopeKey, readScope: chatReadScopeKey, allowed: canReadHistory, foreground: needsHistoryNow };
     return () => { historyAdmission.current = null; };
   }, [hydrationScopeKey, chatReadScopeKey, canReadHistory, needsHistoryNow, hydrationReads]);
-  // A remount can temporarily replace the rows the reader is viewing with the latest page.
-  const shouldShowChatBody = !minimized && (
-    isRuntimeInRange || hasFocusWithin || isReadingHistory || hasPendingLaunch
-  );
   const hasRenderableConversation = deniedHydrationScopeKey !== chatReadScopeKey && (
     hasAuthoritativeConversation ||
     hasWarmHistory ||
@@ -726,10 +696,8 @@ const MiniChat = memo(function MiniChat({
               historyAdmission.current.allowed) setHydrationAttempt(attempt => attempt + 1);
         }
       });
-    if (backgroundHistory) return hydrationReads.prefetch(hydrationScopeKey, read);
     void read();
   }, [
-    backgroundHistory,
     hydrationScopeKey,
     chatReadScopeKey,
     accountScopeKey,
@@ -959,11 +927,8 @@ const MiniChat = memo(function MiniChat({
         onRestore={minimized ? () => onRestore(renderedChat) : undefined}
         onClose={() => onClose(renderedChat)}
       />
-      <div
-        className={`flex min-h-0 flex-1 flex-col bg-white ${minimized ? 'invisible h-0 overflow-hidden' : ''}`}
-        aria-hidden={minimized}
-        inert={minimized}
-      >
+      <Activity mode={minimized ? 'hidden' : 'visible'}>
+      <div className="flex min-h-0 flex-1 flex-col bg-white">
         {shouldRenderChatBody && hasRenderableConversation && hydrationError === chatReadScopeKey ? (
           <button type="button" className="w-full shrink-0 px-3 py-1 text-xs text-neutral-600"
             title={chatHydrationFailureDescription(hydrationFailure, chatReadScopeKey, !onSelectedComputer)}
@@ -1036,6 +1001,7 @@ const MiniChat = memo(function MiniChat({
           />
         ) : null}
       </div>
+      </Activity>
     </article>
   );
 });
@@ -1070,7 +1036,7 @@ export function WebChatDock({
   const chatRevealRequest = useWebChatDockStore(state => state.chatRevealRequest);
   const acknowledgeChatReveal = useWebChatDockStore(state => state.acknowledgeChatReveal);
   // Every visible dock reads at once over the device channel; one read per chat scope.
-  const [hydrationReads] = useState(() => new DockHistoryReads());
+  const [hydrationReads] = useState(() => new IdentitySingleFlight());
   const [dockViewport] = useState(() => createChatDockViewport(readDocumentVisibility));
   const appearedChats = useMemo(() => new Set<string>(), [accountScopeKey]);
   const isDocumentVisible = useDocumentVisibility();

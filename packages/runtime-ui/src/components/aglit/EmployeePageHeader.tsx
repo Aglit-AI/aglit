@@ -6,7 +6,6 @@ import { useEscapeToClose } from '@/hooks/useEscapeToClose';
 import { useRemoteBootstrapStore } from '@/stores/remoteBootstrapStore';
 import { detectMobileEmbed } from '@/utils/mobileEmbed';
 import { useSettingsStore } from '@/stores/settingsStore';
-import { useRecentConversationsPreload } from '@/hooks/useRecentConversationsPreload';
 import { getRememberedProjectsHost, runRouteTransition } from '@/utils/appNavigation';
 
 import React, { useCallback, useRef, useState } from 'react';
@@ -68,7 +67,6 @@ export function EmployeePageHeader({
   reviewSummary,
   chatMode,
 }: EmployeePageHeaderProps) {
-  useRecentConversationsPreload(showChatToggle && Boolean(chatsPanel), recentChatDeviceId);
   const openSettings = useSettingsStore(state => state.openSettings);
   const previewDevices = useRemoteBootstrapStore(state => state.remoteHeaderDevices);
   const account = useRemoteBootstrapStore(state => state.remoteAccountLabel);

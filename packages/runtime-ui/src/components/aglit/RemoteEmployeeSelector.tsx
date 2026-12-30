@@ -2,7 +2,7 @@ import { EmployeeSelectorTriggerContent, employeeSelectorTriggerClassName } from
 import { useEmployeeConnectionWarnings } from '../../hooks/useEmployeeConnectionWarnings';
 import { EmployeeConnectionWarning } from './EmployeeConnectionWarning';
 import { useEmployeeDeviceInventory } from './useEmployeeDeviceInventory';
-import { invalidateRemoteDeviceInventory } from '../../stores/remoteDeviceInventory';
+
 import { HoverScrollTitle } from '../chat/shared/HoverScrollTitle';
 import { EmployeeDeviceList } from './EmployeeDeviceList';
 import { resolveEmployeeSettingsTarget } from './employee-settings-target';
@@ -59,7 +59,6 @@ interface RemoteEmployeeSelectorProps {
   onRefresh?: () => Promise<void> | void;
   refreshing?: boolean;
   devicePreviewSrcs?: Record<string, string>;
-  deferOpenUntilOptionsReady?: boolean;
   onOpenAgentSettings?: (target: {
     employeeId: string;
     agentName: string;
@@ -129,7 +128,6 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
   onDeleteDevice,
   onRefresh,
   devicePreviewSrcs,
-  deferOpenUntilOptionsReady = false,
   onOpenAgentSettings,
 }: RemoteEmployeeSelectorProps) {
   const workspace = useNativeWorkspaceEmployees();
@@ -155,9 +153,6 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
   const settingsRequest = useRef(0);
   const deviceInventory = useEmployeeDeviceInventory(isOpen,selectedDeviceId);
   const connectionWarnings = useEmployeeConnectionWarnings(devices);
-  const [openingSelectorRefresh, setOpeningSelectorRefresh] = useState(false);
-  const [pendingOpen, setPendingOpen] = useState(false);
-  const [openingSelectedLabel, setOpeningSelectedLabel] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const menuListRef = useRef<HTMLDivElement | null>(null);
@@ -167,9 +162,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
     bottom?: number;
     maxHeight: number;
   }>();
-  const pendingOpenFallbackTimerRef = useRef<number | null>(null);
   const selectorRefreshInFlightRef = useRef(false);
-  const selectorRefreshQueuedRef = useRef(false);
   const [selectorRefreshing, setSelectorRefreshing] = useState(false);
 
   useEscapeToClose(isOpen, () => setIsOpen(false), 1000);
@@ -253,14 +246,6 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
     document.addEventListener('pointerdown', handlePointerDown);
     return () => document.removeEventListener('pointerdown', handlePointerDown);
   }, [isOpen]);
-
-  useEffect(() => {
-    return () => {
-      if (pendingOpenFallbackTimerRef.current !== null) {
-        window.clearTimeout(pendingOpenFallbackTimerRef.current);
-      }
-    };
-  }, []);
 
   const normalizedDevices = useMemo(() => {
     if (!workspace.computers.length) return mergeCanonicalDeviceOptions(devices);
@@ -354,48 +339,19 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
     (selectedDevice ? toEmployeeNameFromDevice(selectedDevice) : null) ||
     (selectedDeviceNameLoading ? 'Loading employee' : null) ||
     selectedDeviceLabel;
-  const refreshSelectorOptions = async () => {
-    await Promise.all([Promise.resolve(onRefreshDevices?.()), Promise.resolve(onRefresh?.())]);
-  };
-
-  const refreshSelectorOptionsInBackground = () => {
-    if (typeof window === 'undefined') {
-      return;
-    }
-    if (selectorRefreshInFlightRef.current) {
-      selectorRefreshQueuedRef.current = true;
-      return;
-    }
+  const refreshSelectorOptionsInBackground = async () => {
+    if (selectorRefreshInFlightRef.current) return;
     selectorRefreshInFlightRef.current = true;
     setSelectorRefreshing(true);
-    void refreshSelectorOptions()
-      .catch(() => undefined)
-      .finally(() => {
-        selectorRefreshInFlightRef.current = false;
-        if (selectorRefreshQueuedRef.current) {
-          selectorRefreshQueuedRef.current = false;
-          refreshSelectorOptionsInBackgroundRef.current();
-          return;
-        }
-        setSelectorRefreshing(false);
-      });
+    try {
+      await Promise.all([onRefreshDevices?.(), onRefresh?.()]);
+    } catch {
+      // The directory reports its own errors and retains the last known roster.
+    } finally {
+      selectorRefreshInFlightRef.current = false;
+      setSelectorRefreshing(false);
+    }
   };
-  const refreshSelectorOptionsInBackgroundRef = useRef(refreshSelectorOptionsInBackground);
-  refreshSelectorOptionsInBackgroundRef.current = refreshSelectorOptionsInBackground;
-
-  useEffect(() => {
-    if (!pendingOpen || deferOpenUntilOptionsReady) {
-      return;
-    }
-    if (pendingOpenFallbackTimerRef.current !== null) {
-      window.clearTimeout(pendingOpenFallbackTimerRef.current);
-      pendingOpenFallbackTimerRef.current = null;
-    }
-    setPendingOpen(false);
-    setOpeningSelectorRefresh(false);
-    setOpeningSelectedLabel(null);
-    setIsOpen(true);
-  }, [deferOpenUntilOptionsReady, pendingOpen]);
 
   useEffect(() => {
     if (!isOpen || !focusMenuOnOpen.current) return;
@@ -413,7 +369,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
 
   {
     const isLocalEmployee = Boolean(localEmployee && selectedDevice?.employeeId === localEmployee.employeeId);
-    const visibleSelectedLabel = openingSelectedLabel ?? (
+    const visibleSelectedLabel = (
       !effectiveSelectedDeviceId && phoneBridge && emptyDirectory ? 'This Phone' :
       localSetup && !effectiveSelectedDeviceId && !selectedDevice ? 'Employees' : selectedLabel
     );
@@ -430,19 +386,8 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
           ref={triggerRef}
           type="button"
           onClick={event => {
-            const nextOpen = !isOpen;
-            if (!nextOpen) {
+            if (isOpen) {
               setIsOpen(false);
-              setPendingOpen(false);
-              setOpeningSelectorRefresh(false);
-              setOpeningSelectedLabel(null);
-              if (pendingOpenFallbackTimerRef.current !== null) {
-                window.clearTimeout(pendingOpenFallbackTimerRef.current);
-                pendingOpenFallbackTimerRef.current = null;
-              }
-              return;
-            }
-            if (openingSelectorRefresh) {
               return;
             }
             focusMenuOnOpen.current = event.detail === 0;
@@ -453,39 +398,8 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
                 (focusedElement.isContentEditable || focusedElement.matches('input, textarea'))) {
               focusedElement.blur();
             }
-            const hasCachedEmployeeOptions =
-              employeeOptions.length > 0 ||
-              lastNonEmptyEmployeeOptionsRef.current.length > 0;
-            if (deferOpenUntilOptionsReady && !hasCachedEmployeeOptions && !getMobileComputersBridge()) {
-              setOpeningSelectorRefresh(true);
-              setOpeningSelectedLabel(selectedLabel);
-              setPendingOpen(true);
-              void refreshSelectorOptions().finally(() => {
-                if (pendingOpenFallbackTimerRef.current !== null) {
-                  window.clearTimeout(pendingOpenFallbackTimerRef.current);
-                  pendingOpenFallbackTimerRef.current = null;
-                }
-                setPendingOpen(false);
-                setOpeningSelectorRefresh(false);
-                setOpeningSelectedLabel(null);
-                setIsOpen(true);
-              });
-              if (pendingOpenFallbackTimerRef.current !== null) {
-                window.clearTimeout(pendingOpenFallbackTimerRef.current);
-              }
-              pendingOpenFallbackTimerRef.current = window.setTimeout(() => {
-                pendingOpenFallbackTimerRef.current = null;
-                setPendingOpen(false);
-                setOpeningSelectorRefresh(false);
-                setOpeningSelectedLabel(null);
-                setIsOpen(true);
-              }, 1200);
-              return;
-            }
             setIsOpen(true);
-            // Opening the selector is the one explicit re-read; other changes are pushed.
-            invalidateRemoteDeviceInventory();
-            refreshSelectorOptionsInBackground();
+            void refreshSelectorOptionsInBackground();
           }}
           className={employeeSelectorTriggerClassName}
           aria-haspopup="dialog"
@@ -497,7 +411,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
             label={visibleSelectedLabel}
             open={isOpen}
             isCurrent={isLocalEmployee}
-            loading={selectedDeviceNameLoading || openingSelectorRefresh}
+            loading={selectedDeviceNameLoading}
           />
         </button>
 
@@ -531,6 +445,14 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
               <span className="text-base font-semibold">Employees</span>
             </div>
             <div ref={menuListRef} className="min-h-0 overflow-y-auto overscroll-contain pb-1 pr-1 max-sm:flex-1 max-sm:px-2 max-sm:pb-[env(safe-area-inset-bottom)]">
+              {deviceInventory.notice && (
+                <p role="status" className="px-3 py-2 text-xs text-[var(--aglit-color-secondary)]">
+                  {deviceInventory.notice}
+                  {deviceInventory.retry && (
+                    <button type="button" className="ml-2 font-semibold underline underline-offset-2" onClick={deviceInventory.retry}>Retry</button>
+                  )}
+                </p>
+              )}
               {actionError && <p role="alert" className="px-3 py-2 text-xs text-[var(--aglit-color-danger)]">{actionError}</p>}
               {actionStatus && <p role="status" className="px-3 py-2 text-xs text-[var(--aglit-color-secondary)]">{actionStatus}</p>}
               {workspace.error && <p role="status" className="px-3 py-2 text-xs text-[var(--aglit-color-secondary)]">{workspace.error}<button type="button" className="ml-2 underline" onClick={workspace.retry}>Retry</button></p>}

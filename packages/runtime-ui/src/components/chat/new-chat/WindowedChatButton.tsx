@@ -5,8 +5,7 @@ import { isFloatingChatViewport } from '../../../constants/responsiveLayout';
 import { useToast } from '../../../hooks/useToast';
 import { useRemoteNewChatLaunchStore } from '../../../stores/remoteNewChatLaunchStore';
 import { useRemoteBootstrapStore } from '../../../stores/remoteBootstrapStore';
-import { deriveSessionActivityState, useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
-import { getDeviceEmployeeEmployeeId, isDeviceOffline, mergeCanonicalDeviceOptions, toEmployeeNameFromDevice } from '../../aglit/RemoteEmployeeSelector.model';
+import { toEmployeeNameFromDevice } from '../../aglit/RemoteEmployeeSelector.model';
 import { useAgentStore } from '../../../stores/agentStore';
 import { useRemoteRouteStore } from '../../../stores/remoteRouteStore';
 import { useRemoteScopeStore } from '../../../stores/remoteScopeStore';
@@ -21,7 +20,7 @@ const defaultChatExamples = [
 ];
 
 /** Opens a new windowed chat for the employee and device; shared by the header and employee picker. */
-export function useOpenWindowedChat(employeeId?: string | null, deviceId?: string | null) {
+export function useOpenWindowedChat() {
   const pending = useRef(false);
   const [busy, setBusy] = useState(false);
   const { error: showError } = useToast();
@@ -94,28 +93,7 @@ export function useOpenWindowedChat(employeeId?: string | null, deviceId?: strin
     }
   };
 
-  return { openChat: () => openChatFor(employeeId, deviceId), openChatFor, busy };
-}
-
-// Read the latest presence and run snapshot synchronously. No per-device probes
-// on the click path. Never carry a local project directory to a different Mac.
-function pickOnlineEmployee(deviceId?: string | null) {
-  const devices = mergeCanonicalDeviceOptions(useRemoteBootstrapStore.getState().remoteHeaderDevices);
-  const current = devices.find(device => device.deviceId === deviceId);
-  if (!current) return;
-  const runs = Object.values(useSessionStreamingStore.getState().activeSessions)
-    .filter(session => deriveSessionActivityState(session).isRunActive);
-  const candidates = devices.flatMap(device => {
-    if (device.employeeTeam?.id !== current.employeeTeam?.id || device.teamId !== current.teamId || device.organizationId !== current.organizationId ||
-        device.companyId !== current.companyId || device.scopeId !== current.scopeId ||
-        device.isDemoComputer || device.accountSignedOutAt || isDeviceOffline(device)) return [];
-    const employeeId = device.employeeId?.trim() || getDeviceEmployeeEmployeeId(device);
-    if (!employeeId) return [];
-    const load = runs.filter(run => run.deviceId ? run.deviceId === device.deviceId : run.employeeId === employeeId).length;
-    return [{ device, employeeId, load }];
-  });
-  return candidates.sort((a,b) => a.load - b.load ||
-    Number(b.device.deviceId === deviceId) - Number(a.device.deviceId === deviceId))[0];
+  return { openChatFor, busy };
 }
 
 export function useNewChatAction(
@@ -123,14 +101,10 @@ export function useNewChatAction(
   deviceId: string | null | undefined,
   openPage: () => void
 ) {
-  const { openChatFor } = useOpenWindowedChat(employeeId, deviceId);
+  const { openChatFor } = useOpenWindowedChat();
   return () => {
-    if (typeof window !== 'undefined' && isFloatingChatViewport(window) && employeeId?.trim()) {
-      const target = pickOnlineEmployee(deviceId);
-      if (target) void openChatFor(target.employeeId, target.device.deviceId, toEmployeeNameFromDevice(target.device));
-      else void openChatFor(employeeId, deviceId);
-    } else {
-      openPage();
-    }
+    if (!employeeId?.trim() || !isFloatingChatViewport(window)) return openPage();
+    const device = useRemoteBootstrapStore.getState().remoteHeaderDevices.find(d => d.deviceId === deviceId);
+    void openChatFor(employeeId, deviceId, device ? toEmployeeNameFromDevice(device) : undefined);
   };
 }
